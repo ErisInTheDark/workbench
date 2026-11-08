@@ -3678,6 +3678,9 @@ test("adopting an idle settled top-level row as a subagent starts the child unse
     lifecycle: { kind: "completed", reason: "providerInactive", settled: true },
     metadata: { archived: false, pinned: false, snoozed: false }, title: "Child",
   });
+  // An idle adopted child has no later provider event, so observers learn of it only from the adoption itself.
+  const published: string[] = [];
+  controller.subscribe((_projectId, entry) => { if (entry.entryKind !== "draft" && entry.identity.threadId === identity.threadId) published.push(entry.entryKind); });
   const adopted = await controller.ensureProviderEntry(fixtureProjectIds["project"], {
     activityAt: 1, title: "Child", identity,
     lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
@@ -3688,6 +3691,7 @@ test("adopting an idle settled top-level row as a subagent starts the child unse
   assert.equal(adopted?.entryKind, "subagent");
   assert.equal(adopted?.lifecycle.settled, false);
   assert.equal(adopted?.settledAt, null);
+  assert.deepEqual(published, ["subagent"]);
 });
 
 test("profile admission publishes only accepted candidates and orders later edits without blocking lifecycle writes", async (context) => {

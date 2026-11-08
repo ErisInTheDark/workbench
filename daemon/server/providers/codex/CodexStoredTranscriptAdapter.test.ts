@@ -107,6 +107,10 @@ test("SQL reads select the exact window and retain answered interactions without
     })), [{ path: "src/blocked.ts", additions: 2, deletions: 1 }]);
     assert.equal(await reader.readFileChange(threadId, newer, "message-1"), null);
     assert.equal(await reader.readFileChange(threadId, newer, "missing"), null);
+    // Whole-thread history keeps only side entries and user messages; actions proving a specific item read its turn.
+    assert.equal((await reader.history(threadId)).turns.flatMap(turn => turn.items).some(item => item.id === "blocked-change"), false);
+    assert.equal((await canonical.readItem(threadId, newer, "blocked-change"))?.type, "fileChange");
+    assert.equal(await canonical.readItem(threadId, newer, "missing"), null);
 
     repository.settle([{
       kind: "item", threadId, turnId: newer, observedAt: 6, lifecycle: "completed",

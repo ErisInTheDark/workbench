@@ -15,7 +15,7 @@ import type WorkbenchThreadIdentityController from "../thread/WorkbenchThreadIde
 import type { WorkbenchSubagentControllerOptions } from "./WorkbenchSubagentController";
 import type { WorkbenchSubagentPersistence } from "../database/thread-state/workbench-thread-state-persistence";
 import type { ProjectId, ThreadReference, WorkbenchThreadId } from "workbench-shared/workbench/identity";
-import type { NetworkTarget } from "workbench-shared/workbench/network/network-access";
+import type { NetworkHistoryEntry, NetworkTarget } from "workbench-shared/workbench/network/network-access";
 import WorkbenchRemoteSubagents, { type RemoteSubagentNetwork } from "./WorkbenchRemoteSubagents";
 
 export interface WorkbenchSubagentFeatureContext {
@@ -38,6 +38,8 @@ export interface WorkbenchSubagentFeatureContext {
   };
   /** One way into a top-level thread; a former parent on another daemon stays in its network history. */
   promoteThread(threadId: WorkbenchThreadId, formerParent: NetworkTarget | null): Promise<void>;
+  /** Remote targets the user approved for a thread, including a promoted thread's former parent. */
+  networkHistory: { read(threadId: WorkbenchThreadId): Promise<NetworkHistoryEntry[]> };
   /** Live Workbench-owned approvals: listed, read and decided per thread, and asked on a parent's thread. */
   approvals: NonNullable<WorkbenchSubagentControllerOptions["approvals"]> & {
     list: NonNullable<WorkbenchSubagentControllerOptions["liveApprovals"]>;
@@ -77,6 +79,7 @@ export default class WorkbenchSubagentFeature {
       threadState: context.threadState,
       stopThread: context.stopThread,
       promoteThread: context.promoteThread,
+      networkHistory: context.networkHistory,
       approvals: {
         list: context.approvals.list,
         pendingFor: threadId => [...context.approvals.pendingFor(threadId)],

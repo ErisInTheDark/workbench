@@ -2,10 +2,11 @@
  * Exports:
  * - RemoteSubagentNetwork: relayed calls a parent's daemon makes to its children's daemons.
  * - RemoteSubagentCaller: the local parent thread behind one cross-folder subagent command.
+ * - adoptablePromotedThread: a promoted thread's title and profile, if it may become a subagent again.
  * - default WorkbenchRemoteSubagents: own subagents whose parent and child live in different folders or daemons: the parent side
- *   creates, reads, stops, settles, promotes, decides approvals and pushes sibling rosters through relayed calls; the child side
- *   executes those calls and tells the parent's daemon when a child changes. The child's daemon owns its lifecycle; the parent's
- *   owns the relationship.
+ *   creates, reads, stops, settles, promotes, takes back, decides approvals and pushes sibling rosters through relayed calls; the
+ *   child side executes those calls and tells the parent's daemon when a child changes. The child's daemon owns its lifecycle;
+ *   the parent's owns the relationship.
  */
 import { randomUUID } from "node:crypto";
 import type {
@@ -14,10 +15,10 @@ import type {
 import {
   ThreadReferenceSchema, WorkbenchThreadIdSchema, type DaemonId, type ProjectId, type ThreadReference, type WorkbenchThreadId,
 } from "workbench-shared/workbench/identity";
-import type { NetworkTarget } from "workbench-shared/workbench/network/network-access";
+import type { NetworkHistoryEntry, NetworkTarget } from "workbench-shared/workbench/network/network-access";
 import {
-  RemoteChildApprovalSchema, RemoteChildRowSchema, type RemoteCall, type RemoteCaller, type RemoteChildApproval, type RemoteChildRow,
-  type SiblingRosterEntry,
+  RemoteChildApprovalSchema, RemoteChildRowSchema, RemoteTakenBackChildSchema, type RemoteCall, type RemoteCaller,
+  type RemoteChildApproval, type RemoteChildRow, type RemoteTakenBackChild, type SiblingRosterEntry,
 } from "workbench-shared/workbench/network/network-remote-calls";
 import type { WorkbenchApprovalDecision } from "workbench-shared/workbench/provider/provider-approval";
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
@@ -40,6 +41,8 @@ export interface RemoteSubagentCaller {
 export interface RemoteSubagentNetwork {
   self(): { daemonId: DaemonId; hostname: string } | null;
   resolveFolder(caller: RemoteSubagentCaller, address: string, signal: AbortSignal): Promise<FolderTarget>;
+  /** The daemon a thread id lives on, as the relay finds it. */
+  resolveThread(threadId: WorkbenchThreadId, signal: AbortSignal): Promise<{ daemonId: DaemonId; hostname: string }>;
   /** A call the target authorizes against a folder grant; refusals prompt the user once. */
   call(caller: RemoteSubagentCaller, input: { daemonId: DaemonId; call: RemoteCall; reason: string; target: () => Promise<NetworkTarget> },
     signal: AbortSignal): Promise<Outcome>;
@@ -52,6 +55,16 @@ const PARENT_AGENT_NAME = "parent agent";
 const subagentContext = (name: string, workbenchOrigin: string | null): WorkbenchMessageContext => ({
   subagentName: name, workbenchOrigin, workflowIds: ["default"],
 });
+
+/** A promoted thread that may become a subagent again: still top-level, unsettled and unarchived, keeping its own profile. */
+export async function adoptablePromotedThread(entry: WorkbenchThreadSidebarEntry | null, name: string,
+  readProfiles: () => Promise<{ profiles: WorkbenchComposerProfile[] }>) {
+  if (entry?.entryKind !== "thread") throw new Error(`${name} is not a sidebar thread any more.`);
+  if (entry.lifecycle.settled || entry.metadata.archived) throw new Error(`${name} is settled or archived; restore it first.`);
+  const profileId = entry.profile?.kind === "profile" ? entry.profile.profileId : "";
+  const profileName = profileId ? (await readProfiles()).profiles.find(profile => profile.id === profileId)?.name ?? "" : "";
+  return { title: entry.title, profileId, profileName };
+}
 
 export default class WorkbenchRemoteSubagents {
   readonly #changes = new Set<(parentThreadIds: readonly WorkbenchThreadId[]) => void>();
@@ -71,8 +84,9 @@ export default class WorkbenchRemoteSubagents {
       mutate(request: WorkbenchThreadStateRequest): Promise<{ accepted: boolean }>;
       subscribe(listener: (projectId: string, entry: WorkbenchThreadSidebarEntry) => void): () => void;
     };
+    networkHistory: { read(threadId: WorkbenchThreadId): Promise<NetworkHistoryEntry[]> };
     stopThread(threadId: WorkbenchThreadId): Promise<void>;
-    /** One way into a top-level thread; a former parent on another daemon stays in its network history. */
+    /** Into a top-level thread; a former parent on another daemon stays in its network history. */
     promoteThread(threadId: WorkbenchThreadId, formerParent: NetworkTarget | null): Promise<void>;
     approvals: {
       list(): readonly WorkbenchPendingUserInputRequest[];
@@ -182,6 +196,45 @@ export default class WorkbenchRemoteSubagents {
   /** Turns a remote child into a top-level thread on its own daemon; ending the relationship stays with the caller. */
   async promote(caller: RemoteSubagentCaller, record: WorkbenchSubagentRelationship, signal: AbortSignal) {
     await this.ports.network.family(caller, record.location!.daemonId, { kind: "childPromote", threadId: record.threadId }, signal);
+  }
+
+  /**
+   * The user takes back a thread the caller promoted from another folder or daemon, rebuilding the record pair `create`
+   * makes. A child on this daemon is adopted directly; one elsewhere is asked over the relay. Returns its host when remote.
+   */
+  async takeBack(caller: RemoteSubagentCaller & { harness: WorkbenchHarness }, input: { threadId: WorkbenchThreadId; name: string },
+    signal: AbortSignal) {
+    const self = this.ports.network.self();
+    if (!self) throw new Error("Agent networking is unavailable on this daemon.");
+    const local = Boolean(await this.ports.resolveThread(input.threadId));
+    const host = local ? self : await this.ports.network.resolveThread(input.threadId, signal);
+    const now = Date.now();
+    const reservationId = randomUUID();
+    // Folder, harness and profile stay the parent's until the child's daemon reports its own.
+    const reservation = await this.ports.store.reserve({
+      createdAt: now, cwd: caller.cwd, harness: caller.harness, name: input.name, parentThreadId: caller.threadId,
+      profileId: "", profileName: "", projectId: caller.projectId, reservationId, title: "", updatedAt: now,
+    });
+    try {
+      const call = {
+        kind: "childTakeBack" as const, threadId: input.threadId, name: input.name,
+        directSubagentIndex: reservation.directSubagentIndex, siblings: await this.roster(caller),
+      };
+      const child = local
+        ? await this.adoptForParent({ daemonId: self.daemonId, hostname: self.hostname, threadId: caller.threadId }, call)
+        : RemoteTakenBackChildSchema.parse((await this.ports.network.family(caller, host.daemonId, call, signal)).data);
+      const { reservationId: _reservation, ...metadata } = reservation;
+      await this.ports.store.replace(caller.threadId, reservationId, {
+        ...metadata, threadId: input.threadId, harness: child.harness, cwd: child.cwd, title: child.title,
+        profileId: child.profileId, profileName: child.profileName, updatedAt: Date.now(),
+        location: { daemonId: host.daemonId, hostname: host.hostname, projectId: child.projectId, settledAt: null },
+      });
+    } catch (error) {
+      await this.ports.store.remove(caller.threadId, reservationId);
+      throw error;
+    }
+    await this.pushRosters(caller, signal);
+    return { hostname: local ? null : host.hostname };
   }
 
   async approvals(caller: RemoteSubagentCaller, record: WorkbenchSubagentRelationship, signal: AbortSignal) {
@@ -310,6 +363,30 @@ export default class WorkbenchRemoteSubagents {
       title: caller.title, projectName: "former parent", daemonProject: false,
     };
     await this.ports.promoteThread(threadId, formerParent);
+  }
+
+  /** Whether the thread still networks with `caller`, as promotion leaves a former parent on another daemon. */
+  async promotedFrom(caller: RemoteCaller, threadId: WorkbenchThreadId) {
+    return (await this.ports.networkHistory.read(threadId)).some(({ target, revokedAt }) => revokedAt === null
+      && target.kind === "thread" && target.daemonId === caller.daemonId && target.threadId === caller.threadId);
+  }
+
+  /** A top-level thread here becomes `parent`'s subagent again, recorded as `createForRemoteParent` records a new one. */
+  async adoptForParent(parent: Pick<RemoteCaller, "daemonId" | "hostname" | "threadId">,
+    call: Extract<RemoteCall, { kind: "childTakeBack" }>): Promise<RemoteTakenBackChild> {
+    const resolved = await this.ports.resolveThread(call.threadId);
+    if (!resolved) throw new Error(`${call.name} is not on this daemon.`);
+    const entry = await this.ports.threadState.getEntry(resolved.projectId, resolved.harness, call.threadId);
+    const { title, profileId, profileName } = await adoptablePromotedThread(entry, call.name, this.ports.profiles);
+    const project = await this.ports.resolveProject(resolved.projectId);
+    const now = Date.now();
+    await this.ports.installChild({
+      threadId: call.threadId, parentThreadId: parent.threadId, projectId: project.id, harness: resolved.harness, cwd: project.rootPath,
+      name: call.name, title, profileId, profileName, directSubagentIndex: call.directSubagentIndex, createdAt: now, updatedAt: now,
+      parent: { daemonId: parent.daemonId, hostname: parent.hostname },
+    });
+    await this.ports.store.writeRoster(call.threadId, call.siblings);
+    return { projectId: project.id, cwd: project.rootPath, harness: resolved.harness, title, profileId, profileName };
   }
 
   approvalsOf(threadId: WorkbenchThreadId) {

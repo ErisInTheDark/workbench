@@ -20,6 +20,7 @@ function harness(options: {
   threads?: Record<string, RemoteCallThread["parent"]>;
   roster?: SiblingRosterEntry[];
   remoteChildOf?: WorkbenchThreadId[];
+  promotedFrom?: RemoteCaller[];
 }) {
   const executed: string[] = [];
   const ports = {
@@ -34,6 +35,9 @@ function harness(options: {
     message: async () => { executed.push("message"); },
     childStop: async () => { executed.push("stop"); },
     childPromote: async () => { executed.push("promote"); },
+    promotedFrom: async (_threadId: WorkbenchThreadId, who: RemoteCaller) => (options.promotedFrom ?? [])
+      .some(former => former.daemonId === who.daemonId && former.threadId === who.threadId),
+    childTakeBack: async () => { executed.push("take back"); return { projectId: "folder", cwd: "/p", harness: "codex" }; },
     childApprovals: () => { executed.push("approvals"); return []; },
     childApprovalDecide: async () => { executed.push("decide"); },
     subagentCreate: async () => { executed.push("create"); return { threadId: id("child"), cwd: "/p", harness: "codex" }; },
@@ -121,6 +125,21 @@ test("creating subagents needs a folder grant for that exact folder", async () =
   const granted = harness({ grants: [grant({ kind: "folder", targetThreadId: null, targetProjectId: ProjectIdSchema.parse("folder") })] });
   assert.equal((await run(granted.controller, create)).kind, "ok");
   assert.deepEqual(granted.executed, ["create"]);
+});
+
+test("only a top-level thread's former parent may take it back; a grant or another thread of that daemon is not enough", async () => {
+  const takeBack: RemoteCall = { kind: "childTakeBack", threadId: id("child"), name: "Rowan", directSubagentIndex: 2, siblings: [] };
+  const former = harness({ threads: { child: null }, promotedFrom: [caller] });
+  assert.equal((await run(former.controller, takeBack, { ...caller, threadId: id("stranger") })).kind, "denied");
+  assert.equal((await run(former.controller, takeBack, { ...caller, daemonId: self })).kind, "denied");
+  assert.equal((await run(former.controller, takeBack)).kind, "ok");
+  assert.deepEqual(former.executed, ["take back"]);
+
+  const granted = harness({ threads: { child: null }, grants: [grant({ targetThreadId: id("child") })] });
+  assert.equal((await run(granted.controller, takeBack)).kind, "denied");
+  const alreadyChild = harness({ threads: { child: { threadId: id("caller"), daemonId: remote } }, promotedFrom: [caller] });
+  assert.equal((await run(alreadyChild.controller, takeBack)).kind, "denied");
+  assert.deepEqual([...granted.executed, ...alreadyChild.executed], []);
 });
 
 test("a caller may always release its own grants", async () => {

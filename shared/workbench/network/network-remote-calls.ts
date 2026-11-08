@@ -5,11 +5,12 @@
  * - RemoteCallSchema/RemoteCall: every call a daemon executes for another daemon's thread; anything else is refused.
  * - RemoteCallOutcomeSchema/RemoteCallOutcome: a call's text or data, a denial naming the grant it needs, or a failure.
  * - RemoteChildRowSchema/RemoteChildRow: a remote child's lifecycle as its own daemon reports it to the parent.
+ * - RemoteTakenBackChildSchema/RemoteTakenBackChild: a taken-back child's folder, harness and profile, for the parent's record.
  * - RemoteChildApprovalSchema/RemoteChildApproval: one shown outside-sandbox request of a remote child.
  */
 import { z } from "zod";
 import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "../identity";
-import { WorkbenchThreadLifecycleSchema } from "../thread/thread-state";
+import { WorkbenchHarnessSchema, WorkbenchThreadLifecycleSchema } from "../thread/thread-state";
 import { WorkbenchApprovalDecisionSchema, WorkbenchApprovalSubjectSchema } from "../provider/provider-approval";
 import { NetworkNeedSchema } from "./network-grants";
 
@@ -49,8 +50,13 @@ export const RemoteCallSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("childStop"), threadIds: z.array(WorkbenchThreadIdSchema).min(1) }).strict(),
   z.object({ kind: z.literal("childSettle"), threadId: WorkbenchThreadIdSchema }).strict(),
   z.object({ kind: z.literal("siblingRoster"), threadId: WorkbenchThreadIdSchema, siblings: z.array(SiblingRosterEntrySchema) }).strict(),
-  /** One way: the child becomes a top-level thread on its own daemon and leaves its parent. */
+  /** The child becomes a top-level thread on its own daemon and leaves its parent; only the user takes it back. */
   z.object({ kind: z.literal("childPromote"), threadId: WorkbenchThreadIdSchema }).strict(),
+  /** The user takes a promoted thread back: it becomes its former parent's subagent again. */
+  z.object({
+    kind: z.literal("childTakeBack"), threadId: WorkbenchThreadIdSchema, name: text,
+    directSubagentIndex: z.number().int().nonnegative(), siblings: z.array(SiblingRosterEntrySchema),
+  }).strict(),
   /** The child's shown outside-sandbox requests, for its parent to forward or deny. */
   z.object({ kind: z.literal("childApprovals"), threadId: WorkbenchThreadIdSchema }).strict(),
   z.object({
@@ -77,7 +83,18 @@ export const RemoteChildRowSchema = z.object({
 }).strict();
 export type RemoteChildRow = z.infer<typeof RemoteChildRowSchema>;
 
-export const RemoteChildApprovalSchema = z.object({ requestKey: text, subject: WorkbenchApprovalSubjectSchema }).strict();
+/** A taken-back child's facts, as its own daemon reports them for the parent's relationship record. */
+export const RemoteTakenBackChildSchema = z.object({
+  projectId: ProjectIdSchema,
+  cwd: z.string().min(1),
+  harness: WorkbenchHarnessSchema,
+  title: z.string(),
+  profileId: z.string(),
+  profileName: z.string(),
+}).strict();
+export type RemoteTakenBackChild = z.infer<typeof RemoteTakenBackChildSchema>;
+
+export const RemoteChildApprovalSchema =z.object({ requestKey: text, subject: WorkbenchApprovalSubjectSchema }).strict();
 export type RemoteChildApproval = z.infer<typeof RemoteChildApprovalSchema>;
 
 export const RemoteCallOutcomeSchema = z.discriminatedUnion("kind", [

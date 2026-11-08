@@ -2,7 +2,8 @@
  * Exports:
  * - WorkbenchTranscriptReaderOptions: canonical storage and metadata ports, without provider access.
  * - threadPayloadStatus: thread payload status derived from a saved Workbench lifecycle.
- * - default WorkbenchTranscriptReader: own canonical pages, latest-turn facts, history projection and stored recovery facts.
+ * - default WorkbenchTranscriptReader: own canonical pages, latest-turn facts, history projection, single stored items and stored
+ *   recovery facts.
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { WorkbenchApprovalOutcomeEntry } from "workbench-shared/workbench/provider/provider-approval";
@@ -153,7 +154,8 @@ export default class WorkbenchTranscriptReader {
     };
   }
 
-  async readFileChange(threadId: string, turnId: string, itemId: string): Promise<WorkbenchFileChangeItem | null> {
+  /** One stored item of one materialised turn, by its id or a source alias; whole-thread `history` omits most items. */
+  async readItem(threadId: string, turnId: string, itemId: string): Promise<ThreadItem | null> {
     const catalog = await this.catalog(threadId);
     const turn = catalog?.turns.find(candidate => candidate.id === turnId || candidate.native_turn_id === turnId);
     if (!catalog || !turn) return null;
@@ -164,7 +166,11 @@ export default class WorkbenchTranscriptReader {
       && source.reference === itemId && source.component_kind === "item" && source.component_index === 0);
     const root = direct ?? snapshot.rows.threadItems.find(root => root.turn_id === turn.id && root.public_id === alias?.item_identity_id);
     if (!root) return null;
-    const item = this.content(snapshot).turns.flatMap(turn => turn.items).find(item => item.id === root.public_id);
+    return this.content(snapshot).turns.flatMap(turn => turn.items).find(item => item.id === root.public_id) ?? null;
+  }
+
+  async readFileChange(threadId: string, turnId: string, itemId: string): Promise<WorkbenchFileChangeItem | null> {
+    const item = await this.readItem(threadId, turnId, itemId);
     return item?.type === "fileChange" ? item : null;
   }
 

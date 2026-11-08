@@ -37,7 +37,7 @@ import type WorkbenchMessageWaitController from "../agent/WorkbenchMessageWaitCo
 import type { RemoteChildRow } from "workbench-shared/workbench/network/network-remote-calls";
 import { formatUntrustedRemoteOutput } from "../network/network-untrusted-output";
 import type WorkbenchRemoteSubagents from "./WorkbenchRemoteSubagents";
-import type { RemoteSubagentNetwork } from "./WorkbenchRemoteSubagents";
+import { adoptablePromotedThread, type RemoteSubagentNetwork } from "./WorkbenchRemoteSubagents";
 import type { WorkbenchApprovalDecision, WorkbenchApprovalSubject } from "workbench-shared/workbench/provider/provider-approval";
 import { resolveSubagentApproval, type SubagentApprovalChoice } from "./subagent-approvals";
 import { formatPromotedSubagent, formatUnpromotedSubagent } from "workbench-shared/workbench/subagent/subagent-promotion";
@@ -54,6 +54,8 @@ const REMOTE_WAIT_POLL_MS = 15_000;
 // The deadline still fails fast for a genuinely working child instead of waiting open-ended.
 const SETTLE_READY_TIMEOUT_MS = 30_000;
 const PARENT_AGENT_NAME = "parent agent";
+/** A take back's relayed call; the child's daemon may need to wake first. */
+const REMOTE_TAKE_BACK_TIMEOUT_MS = 60_000;
 const SETTLEMENT_HOLD_REASONS: Record<WorkbenchThreadSettlementHold, string> = {
   requiredTodos: "still holds required todos",
   addressedFeedback: "still addresses feedback that is not resolved or detached",
@@ -471,8 +473,9 @@ export default class WorkbenchSubagentController {
   }
 
   /**
-   * The user undoing a parent's promotion: a same-folder sidebar thread becomes that parent's subagent again, keeping
-   * its turn and work, and the parent hears it from the child. The caller proves the parent promoted it.
+   * The user undoing a parent's promotion: the promoted thread, in this folder, another folder or on another daemon, becomes
+   * that parent's subagent again, keeping its turn and work, and the parent hears it from the child. The caller proves the
+   * parent promoted it.
    */
   async takeBack({ cwd, name, parentThreadId, childThreadId, projectId }: {
     cwd: string; name: string; parentThreadId: WorkbenchThreadId; childThreadId: WorkbenchThreadId; projectId: ProjectId;
@@ -482,35 +485,39 @@ export default class WorkbenchSubagentController {
         this.identities.resolve({ threadId: parentThreadId }), this.identities.resolve({ threadId: childThreadId }),
       ]);
       const parentHarness = parent?.bindings[0]?.harness;
-      const childHarness = child?.bindings[0]?.harness;
-      if (!parentHarness || !childHarness || parent?.projectId !== projectId || child?.projectId !== projectId) {
-        throw new Error(`${name} is not in this thread's folder.`);
-      }
+      if (!parentHarness || parent?.projectId !== projectId) throw new Error("This thread is not on this daemon.");
       const relationships = await this.subagentStore.list({ projectId });
       if (relationships.subagents.some(({ threadId }) => threadId === parentThreadId)) {
-        throw new Error("Workbench subagents cannot have subagents of their own.");
+        throw new Error("This thread is a subagent, and subagents can't have their own.");
       }
-      const entry = await this.threadState?.getEntry(projectId, childHarness, childThreadId);
-      if (entry?.entryKind !== "thread") throw new Error(`${name} is not a sidebar thread any more.`);
-      if (entry.lifecycle.settled || entry.metadata.archived) throw new Error(`${name} is settled or archived; restore it first.`);
       await this.assertChildNameFree(parentThreadId, projectId, name);
-      const profileId = entry.profile?.kind === "profile" ? entry.profile.profileId : "";
-      const profileName = profileId ? (await this.profileStore.read()).profiles.find(profile => profile.id === profileId)?.name ?? "" : "";
-      const now = Date.now();
-      const reservationId = randomUUID();
-      const { reservationId: _reservationId, ...metadata } = await this.subagentStore.reserve({
-        createdAt: now, cwd, harness: childHarness, name, parentThreadId, profileId, profileName, projectId, reservationId,
-        title: entry.title, updatedAt: now,
-      });
-      const record = { ...metadata, threadId: childThreadId };
-      await this.subagentStore.replace(parentThreadId, reservationId, record);
-      await this.onRelationshipCommitted(record);
+      const childHarness = child?.bindings[0]?.harness;
+      let senderHost: string | null = null;
+      if (child && childHarness && child.projectId === projectId) {
+        const { title, profileId, profileName } = await adoptablePromotedThread(
+          await this.threadState?.getEntry(projectId, childHarness, childThreadId) ?? null, name, () => this.profileStore.read());
+        const now = Date.now();
+        const reservationId = randomUUID();
+        const { reservationId: _reservationId, ...metadata } = await this.subagentStore.reserve({
+          createdAt: now, cwd, harness: childHarness, name, parentThreadId, profileId, profileName, projectId, reservationId, title, updatedAt: now,
+        });
+        const record = { ...metadata, threadId: childThreadId };
+        await this.subagentStore.replace(parentThreadId, reservationId, record);
+        await this.onRelationshipCommitted(record);
+      } else {
+        const parentEntry = await this.threadState?.getEntry(projectId, parentHarness, parentThreadId);
+        ({ hostname: senderHost } = await this.requireRemote().takeBack(
+          { threadId: parentThreadId, cwd, projectId, harness: parentHarness, title: parentEntry?.entryKind === "draft" ? "agent" : parentEntry?.title || "agent" },
+          { threadId: childThreadId, name }, AbortSignal.timeout(REMOTE_TAKE_BACK_TIMEOUT_MS)));
+      }
+      const publicChildId = child ? await this.publicThreadId(childThreadId, child.projectId) : childThreadId;
       await this.provider(parentHarness).threads.messageAgent({
         threadId: parentThreadId, cwd,
         message: {
-          message: `The user made me (${name}, thread ${await this.publicThreadId(childThreadId, projectId)}) your subagent again. I keep my turn, claims and todos; manage and settle me like any child.`,
+          message: `The user made me (${name}, thread ${publicChildId}) your subagent again. I keep my turn and my work; manage and settle me like any child.`,
           senderName: name,
           senderThreadId: childThreadId,
+          ...(senderHost ? { senderHost } : {}),
           userVisibleSimpleVersion: `${name} is a subagent again.`,
         },
       });

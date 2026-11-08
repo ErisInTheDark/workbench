@@ -6,7 +6,7 @@
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { NetworkGrant, type NetworkNeed, type NetworkGrant as Grant } from "workbench-shared/workbench/network/network-grants";
 import type {
-  RemoteCall, RemoteCaller, RemoteCallOutcome, RemoteChildApproval, RemoteChildRow, SiblingRosterEntry,
+  RemoteCall, RemoteCaller, RemoteCallOutcome, RemoteChildApproval, RemoteChildRow, RemoteTakenBackChild, SiblingRosterEntry,
 } from "workbench-shared/workbench/network/network-remote-calls";
 
 /** A local thread's subagent facts, as authorization reads them. */
@@ -37,6 +37,9 @@ export interface RemoteCallPorts {
   childSettle(threadId: WorkbenchThreadId): Promise<string>;
   writeRoster(threadId: WorkbenchThreadId, siblings: readonly SiblingRosterEntry[]): Promise<void>;
   childPromote(caller: RemoteCaller, threadId: WorkbenchThreadId): Promise<void>;
+  /** Whether `threadId`'s unrevoked network history holds `caller`; promotion records a former parent on another daemon there. */
+  promotedFrom(threadId: WorkbenchThreadId, caller: RemoteCaller): Promise<boolean>;
+  childTakeBack(caller: RemoteCaller, input: Extract<RemoteCall, { kind: "childTakeBack" }>): Promise<RemoteTakenBackChild>;
   childApprovals(threadId: WorkbenchThreadId): RemoteChildApproval[];
   childApprovalDecide(input: Extract<RemoteCall, { kind: "childApprovalDecide" }>): Promise<void>;
   childChanged(parentThreadIds: readonly WorkbenchThreadId[]): void;
@@ -160,6 +163,14 @@ export const remoteCallRegistry: { [Kind in RemoteCall["kind"]]: RemoteCallEntry
       await ports.childPromote(caller, call.threadId);
       return text("Promoted.");
     },
+  },
+  childTakeBack: {
+    authorize: async (ports, caller, call) => {
+      const thread = await ports.thread(call.threadId);
+      return thread && !thread.parent && await ports.promotedFrom(call.threadId, caller) ? allowed
+        : { allowed: false, need: null, failure: `Thread ${call.threadId} does not list you as its former parent.` };
+    },
+    execute: async (ports, caller, call) => data(await ports.childTakeBack(caller, call)),
   },
   childApprovals: {
     authorize: (ports, caller, call) => ownChildren(ports, caller, [call.threadId]),

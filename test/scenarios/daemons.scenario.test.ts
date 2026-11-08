@@ -1,6 +1,7 @@
 /*
  * No exports. Two isolated installations with fake Codex models; installation A's app also reaches installation B's daemon,
- * standing in for a tailnet. Threads on A and B network only through that app relay and B's own grants.
+ * standing in for a tailnet. Threads on A and B network only through that app relay and B's own grants; a child promoted
+ * across daemons comes back only through B's record of its former parent.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -254,7 +255,8 @@ test("threads on two daemons network only through the app relay and the target's
       fakeCodexTool("message_wait", { names: ["Ada"] }),
       fakeCodexTool("subagent_wait", { names: ["Ada"] }),
       fakeCodexTool("subagent_wait", { names: ["Bea"] }),
-      tool("subagent_settle", { names: ["Bea", "Ada"] }),
+      tool("subagent_promote", { names: ["Bea"] }),
+      tool("subagent_settle", { names: ["Ada"] }),
       ...turn({ text: "Children settled." }),
     ]);
     fakeB.enqueue([
@@ -301,12 +303,26 @@ test("threads on two daemons network only through the app relay and the target's
     await settled(fakes, stranger, "Refused as expected.");
     assert.ok(!JSON.stringify(await beaJourney.durable()).includes("forged"), "Bea must not receive a message from outside its family");
 
-    mark("Ada reports back, and T settles both children before completing");
+    mark("Ada reports back; T promotes Bea and settles Ada before completing");
     await adaJourney.waitTurn(await adaJourney.submit("Tell T."));
     await tJourney.waitTurn(orchestration);
     await drained(fakes, signal);
     const settle = await toolResult(tJourney, "subagent_settle");
-    assert.ok(!/fail|cannot/iu.test(settle), `T must settle both children: ${settle.slice(0, 400)}`);
+    assert.ok(!/fail|cannot/iu.test(settle), `T must settle Ada: ${settle.slice(0, 400)}`);
+    await poll(() => b.threadSummary(bea, signal), summary => summary?.summary.row.entryKind === "thread", signal, fakes);
+
+    mark("the user takes Bea back from T's promote item; B relinks her and T settles her");
+    const promoted = (await tJourney.durable()).turns.flatMap(turn => turn.items.map(item => ({ turnId: turn.id, item })))
+      .find(({ item }) => (item as { tool?: unknown }).tool === "subagent_promote");
+    assert.ok(promoted, "T's transcript must hold its promote item");
+    fakeA.enqueueLane("Message U.", turn({ incoming: ["your subagent again"], steps: [tool("subagent_settle", { names: ["Bea"] })], text: "Bea settled again." }));
+    await a.daemon.threads.subagent.takeBack({ threadId: tId, turnId: promoted.turnId, itemId: promoted.item.id, childThreadId: bea });
+    const relinked = await poll(() => b.threadSummary(bea, signal), summary => summary?.summary.row.entryKind === "subagent", signal, fakes);
+    assert.equal(relinked?.summary.row.entryKind === "subagent" && relinked.summary.row.parentThreadId, tId, "Bea must be T's subagent again");
+    await drained(fakes, signal);
+    await settled(fakes, tJourney, "Bea settled again.");
+    const resettled = await toolResult(tJourney, "subagent_settle");
+    assert.ok(!/fail|cannot/iu.test(resettled), `T must settle Bea after taking her back: ${resettled.slice(0, 400)}`);
     await poll(() => b.threadSummary(bea, signal), summary => summary?.summary.row.lifecycle.settled === true, signal);
   } catch (error) {
     failed = true;

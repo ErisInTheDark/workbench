@@ -53,7 +53,7 @@ export interface WorkbenchThreadActionOwners {
   compaction: Pick<WorkbenchThreadCompactionController, "compact">;
   approvals: Pick<WorkbenchApprovalController, "list">;
   reconciliation: Pick<WorkbenchTranscriptReconciliationController, "reconcile">;
-  transcripts: Pick<WorkbenchTranscriptReader, "readPage" | "history">;
+  transcripts: Pick<WorkbenchTranscriptReader, "readPage" | "history" | "readItem">;
   /** Canonical transcript writes for Workbench-owned steer decisions and vis ends; latest-turn reads for shell stops and vis ends. */
   transcript: Pick<DaemonTranscriptRegistration, "record" | "read">;
   /** Running wb shell calls the user can stop. */
@@ -505,12 +505,12 @@ export default class WorkbenchThreadActionController {
   }
 
   /** Only a child this thread's own completed promote item names may be taken back, so the item is the proof. */
-  private async takeBackSubagent({ threadId, itemId, childThreadId }: WorkbenchThreadPromotedChildTarget) {
+  private async takeBackSubagent({ threadId, turnId, itemId, childThreadId }: WorkbenchThreadPromotedChildTarget) {
     const { identity } = await this.target(threadId);
-    const item = (await this.owners.transcripts.history(identity.threadId)).turns.flatMap(turn => turn.items)
-      .find(candidate => candidate.id === itemId);
+    const item = await this.owners.transcripts.readItem(identity.threadId, turnId, itemId);
+    if (!item) throw new Error("This promotion is no longer in stored history.");
     const child = findPromotedChild(item, childThreadId);
-    if (!child) throw new Error("Only a thread this thread's completed promotion promoted can be taken back.");
+    if (!child) throw new Error("This card didn't promote that thread.");
     const project = await this.owners.projects.resolveProjectById(identity.projectId);
     await this.owners.subagents.takeBack({
       cwd: project.rootPath, name: child.name, parentThreadId: identity.threadId,

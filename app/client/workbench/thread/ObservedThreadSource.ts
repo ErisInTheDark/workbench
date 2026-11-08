@@ -367,7 +367,9 @@ export default function createObservedThreadSource(
         catch (error) { throw new Error(`The command could not be started: ${sanitize(error instanceof Error ? error.message : String(error)).slice(0, 300)}`); }
       },
       async takeBackPromotedSubagent(itemId, childThreadId) {
-        try { await ports.daemon.threads.subagent.takeBack({ threadId, itemId, childThreadId }); }
+        const turnId = projection()?.turns.find(turn => turn.items.some(item => item.id === itemId))?.id;
+        if (!turnId) throw new Error("This promotion is no longer loaded; reopen the thread and try again.");
+        try { await ports.daemon.threads.subagent.takeBack({ threadId, turnId, itemId, childThreadId }); }
         catch (error) { throw new Error(sanitize(error instanceof Error ? error.message : String(error)).slice(0, 300)); }
       },
       async submitQuestionnaire(response, options = {}) {

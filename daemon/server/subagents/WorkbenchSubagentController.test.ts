@@ -6,6 +6,8 @@ import { test } from "node:test";
 
 import * as identitySchemas from "workbench-shared/workbench/identity";
 import type { WorkbenchSubagentRelationship } from "workbench-shared/types";
+import type { RemoteCall } from "workbench-shared/workbench/network/network-remote-calls";
+import WorkbenchRemoteSubagents from "./WorkbenchRemoteSubagents";
 import WorkbenchSubagentController from "./WorkbenchSubagentController";
 
 const projectId = identitySchemas.ProjectIdSchema.parse("project");
@@ -162,9 +164,146 @@ test("taking back a promoted child relinks it under its parent and tells the par
     await assert.rejects(takeBack(), /settled/u);
     entries.mira = topLevel;
     relationships = [{ ...sibling("Parent", "parent"), parentThreadId: identitySchemas.WorkbenchThreadIdSchema.parse("grandparent") }];
-    await assert.rejects(takeBack(), /subagents cannot/u);
+    await assert.rejects(takeBack(), /subagents can't have their own/u);
     assert.equal(replaced.length, 1);
   } finally { await controller.dispose(); }
+});
+
+function crossTakeBackFixture(options: { childProjectId: string | null; family?: (call: RemoteCall) => Promise<unknown> }) {
+  const self = identitySchemas.DaemonIdSchema.parse("11111111-1111-4111-8111-111111111111");
+  const far = identitySchemas.DaemonIdSchema.parse("22222222-2222-4222-8222-222222222222");
+  const parentThreadId = identitySchemas.WorkbenchThreadIdSchema.parse("parent");
+  const childThreadId = identitySchemas.WorkbenchThreadIdSchema.parse("rowan");
+  const replaced: WorkbenchSubagentRelationship[] = [];
+  const removed: string[] = [];
+  const installed: WorkbenchSubagentRelationship[] = [];
+  const rosters: string[] = [];
+  const familyCalls: RemoteCall["kind"][] = [];
+  const messages: Array<{ threadId: string; senderThreadId: string; senderHost?: string }> = [];
+  const entries: Record<string, object> = {
+    parent: { entryKind: "thread", title: "Coordinator", lifecycle: { settled: false }, metadata: { archived: false } },
+    rowan: { entryKind: "thread", title: "Build derived state runtime", lifecycle: { settled: false }, metadata: { archived: false },
+      profile: { kind: "profile", profileId: "builder" } },
+  };
+  const located = (threadId: string) => threadId === "parent" ? { projectId, harness: "codex" as const }
+    : threadId === "rowan" && options.childProjectId ? { projectId: identitySchemas.ProjectIdSchema.parse(options.childProjectId), harness: "claude" as const }
+      : null;
+  const store = {
+    getOwnedMany: async () => [],
+    list: async () => ({ nextCursor: null, subagents: [] }),
+    remove: async (_parent: string, identifier: string) => { removed.push(identifier); },
+    replace: async (_parent: string, _reservation: string, record: WorkbenchSubagentRelationship) => { replaced.push(record); },
+    reserve: async (record: object) => ({ ...record, directSubagentIndex: 3 }),
+    setRemoteSettled: async () => true,
+    writeRoster: async (threadId: string) => { rosters.push(threadId); },
+    parentsOfRemoteChild: async () => [],
+  };
+  const provider = () => ({
+    threads: { messageAgent: async ({ threadId, message }: { threadId: string; message: { senderThreadId: string; senderHost?: string } }) => {
+      messages.push({ threadId, senderThreadId: message.senderThreadId, ...(message.senderHost ? { senderHost: message.senderHost } : {}) });
+    } },
+  }) as never;
+  const threadState = {
+    getEntry: async (_project: string, _harness: string, threadId: string) => entries[threadId] ?? null,
+    mutate: async () => ({ accepted: true }),
+    subscribe: () => () => {},
+  } as never;
+  const remote = new WorkbenchRemoteSubagents({
+    network: {
+      self: () => ({ daemonId: self, hostname: "tower" }),
+      resolveFolder: async () => { throw new Error("Take back never resolves folders."); },
+      resolveThread: async () => ({ daemonId: far, hostname: "far" }),
+      call: async () => { throw new Error("Take back never prompts."); },
+      family: async (_caller, _daemonId, call) => {
+        familyCalls.push(call.kind);
+        return { text: null, data: await options.family?.(call) ?? null };
+      },
+    },
+    store: store as never,
+    provider,
+    profiles: async () => ({ profiles: [{ id: "builder", name: "Builder" }] as never }),
+    resolveProject: async id => ({ id, rootPath: `C:/${id}`, daemonProject: false }),
+    publicThreadId: async threadId => identitySchemas.WorkbenchThreadIdSchema.parse(threadId),
+    resolveThread: async threadId => located(threadId),
+    installChild: async record => { installed.push(record); },
+    threadState,
+    networkHistory: { read: async () => [] },
+    stopThread: async () => {},
+    promoteThread: async () => {},
+    approvals: { list: () => [], pendingFor: () => [], decide: async () => {} },
+    workbenchOrigin: null,
+    warn: () => {},
+  });
+  const controller = new WorkbenchSubagentController({
+    provider,
+    stopThread: async () => { throw new Error("No thread stop is needed."); },
+    onRelationshipCommitted: async () => { throw new Error("Cross-folder children install on their own side."); },
+    identities: {
+      knownThread: (threadId: string) => ({ threadId }) as never,
+      resolve: async ({ threadId }: { threadId: string }) => {
+        const found = located(threadId);
+        return found ? { threadId, projectId: found.projectId, bindings: [{ harness: found.harness }] } as never : null;
+      },
+    },
+    publicThreadId: async threadId => identitySchemas.WorkbenchThreadIdSchema.parse(threadId),
+    profileStore: { read: async () => ({ profiles: [] }), mutate: async () => { throw new Error("Unexpected profile mutation."); } },
+    resolveProjectFromCwd: async () => { throw new Error("Take back is not an agent call."); },
+    subagentStore: store as never,
+    threadState,
+    remote,
+    network: { self: () => ({ daemonId: self, hostname: "tower" }) },
+  });
+  return {
+    controller, remote, far, self, replaced, removed, installed, rosters, familyCalls, messages,
+    takeBack: () => controller.takeBack({ cwd: "C:/repo", name: "Rowan", parentThreadId, childThreadId, projectId }),
+  };
+}
+
+test("taking back a child promoted from another folder of this daemon rebuilds the cross-folder record pair", async () => {
+  const f = crossTakeBackFixture({ childProjectId: "kitsui" });
+  try {
+    await f.takeBack();
+    assert.deepEqual(f.installed.map(({ threadId, parentThreadId, projectId: project, harness, cwd, directSubagentIndex, parent, profileName }) =>
+      ({ threadId, parentThreadId, project, harness, cwd, directSubagentIndex, parent, profileName })), [{
+      threadId: "rowan", parentThreadId: "parent", project: "kitsui", harness: "claude", cwd: "C:/kitsui", directSubagentIndex: 3,
+      parent: { daemonId: f.self, hostname: "tower" }, profileName: "Builder",
+    }]);
+    assert.deepEqual(f.replaced.map(({ threadId, harness, cwd, title, location }) => ({ threadId, harness, cwd, title, location })), [{
+      threadId: "rowan", harness: "claude", cwd: "C:/kitsui", title: "Build derived state runtime",
+      location: { daemonId: f.self, hostname: "tower", projectId: "kitsui", settledAt: null },
+    }]);
+    assert.deepEqual(f.rosters, ["rowan"]);
+    assert.equal(f.familyCalls.includes("childTakeBack"), false);
+    assert.deepEqual(f.messages, [{ threadId: "parent", senderThreadId: "rowan" }]);
+  } finally { await f.controller.dispose(); f.remote.dispose(); }
+});
+
+test("taking back a child on another daemon asks that daemon, and a refusal releases the parent's reservation", async () => {
+  const taken = crossTakeBackFixture({
+    childProjectId: null,
+    family: async call => call.kind === "childTakeBack" ? {
+      projectId: "far-folder", cwd: "/far", harness: "codex", title: "Build derived state runtime", profileId: "builder", profileName: "Builder",
+    } : null,
+  });
+  try {
+    await taken.takeBack();
+    assert.deepEqual(taken.familyCalls.slice(0, 1), ["childTakeBack"]);
+    assert.deepEqual(taken.replaced.map(({ cwd, location }) => ({ cwd, location })), [{
+      cwd: "/far", location: { daemonId: taken.far, hostname: "far", projectId: "far-folder", settledAt: null },
+    }]);
+    assert.deepEqual(taken.messages, [{ threadId: "parent", senderThreadId: "rowan", senderHost: "far" }]);
+  } finally { await taken.controller.dispose(); taken.remote.dispose(); }
+
+  const refused = crossTakeBackFixture({
+    childProjectId: null,
+    family: async () => { throw new Error("Thread rowan does not list you as its former parent."); },
+  });
+  try {
+    await assert.rejects(refused.takeBack(), /former parent/u);
+    assert.equal(refused.replaced.length, 0);
+    assert.equal(refused.removed.length, 1);
+    assert.deepEqual(refused.messages, []);
+  } finally { await refused.controller.dispose(); refused.remote.dispose(); }
 });
 
 test("Git adoption names resolve only an unsettled unlocked direct child", async () => {

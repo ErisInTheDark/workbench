@@ -99,6 +99,7 @@ export default class WorkbenchCoreSubagentsFeature {
         if (formerParent) await facts.networkHistory.record(threadId, formerParent);
         else await facts.networkHistory.refresh(threadId);
       },
+      networkHistory: { read: threadId => facts.networkHistory.read(threadId) },
       onRelationshipCommitted: async (record) => {
         await threadState.installSubagentRelationship(record);
         // A parent on another daemon networks the child from its first moment, so apps reaching only this daemon see its summary alone.

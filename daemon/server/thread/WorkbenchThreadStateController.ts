@@ -654,7 +654,10 @@ export default class WorkbenchThreadStateController {
       if (existing?.entryKind === "subagent" && providerEntry.entryKind === "thread") return existing;
       const previousEntries = new Map(state.entries);
       const changed = this.installProviderSnapshot(state, providerEntry.identity.harness, [providerEntry], { complete: false }, previousEntries);
-      if (changed) await this.persist(projectId, state, [key]);
+      if (changed) {
+        await this.persist(projectId, state, [key]);
+        this.publish(projectId, state, state.entries.get(key));
+      }
       const entry = state.entries.get(key);
       return entry?.entryKind === "draft" ? null : entry ?? null;
     });

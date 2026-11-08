@@ -58,7 +58,7 @@ function fixture(providerWarning?: string) {
     compaction: { compact: unused },
     approvals: { list: () => [] },
     reconciliation: { reconcile: unused },
-    transcripts: { readPage: unused, history: unused },
+    transcripts: { readPage: unused, history: unused, readItem: unused },
     transcript: { record: async observations => { recorded.push(...observations); return undefined as never; }, read: unused },
     shells: {
       stopCall: () => { throw new Error("Unexpected call stop."); },

@@ -140,6 +140,7 @@ export const WorkbenchThreadRunningItemTargetSchema = WorkbenchThreadTargetSchem
 export type WorkbenchThreadRunningItemTarget = z.infer<typeof WorkbenchThreadRunningItemTargetSchema>;
 /** A child this thread's `subagent_promote` item promoted, for the user to make its subagent again. */
 export const WorkbenchThreadPromotedChildTargetSchema = WorkbenchThreadTargetSchema.extend({
+  turnId: z.string().min(1),
   itemId: z.string().min(1),
   childThreadId: z.string().min(1),
 });

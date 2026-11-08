@@ -57,6 +57,11 @@ export default class WorkbenchCoreNetworkFeature {
         if (target.kind !== "folder") throw new Error(`${address} is not a folder.`);
         return target;
       },
+      resolveThread: async (threadId, signal) => {
+        const target = await access.resolveOne({ kind: "thread", threadId }, signal);
+        if (target.kind !== "thread") throw new Error(`${threadId} is not a thread.`);
+        return { daemonId: target.daemonId, hostname: target.hostname };
+      },
       call: async (caller, input, signal) => {
         const outcome = await access.call(caller, input, signal);
         return { text: outcome.text, data: outcome.data };
