@@ -44,8 +44,6 @@ Record separate follow-up work via <tool id="todo" />, exactly `Short simple tit
 - Never complete task and end turn with required follow-ups only in commentary.
 </docs>
 
-<harness:claude>
 <docs tools="rm">
-**Hard rule: never use shell commands to edit, create or delete files.** Use Edit/Write to change files and <tool id="rm" /> to delete them.
+**Hard rule: never use shell commands to edit, create or delete files.** Use your file edit tools to change files and <tool id="rm" /> to delete them.
 </docs>
-</harness:claude>

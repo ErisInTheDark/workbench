@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchFileRemovalExecutionRequestSchema: validate claim-checked file removal requests from one managed caller.
  * - WorkbenchFileRemovalExecutionRequest: parsed file removal request.
- * - WORKBENCH_FILE_REMOVAL_COMMANDS: expose claim-checked file deletion as wb rm for Claude callers.
+ * - WORKBENCH_FILE_REMOVAL_COMMANDS: expose claim-checked file deletion as wb rm for Claude and OpenCode callers.
  */
 import { z } from "zod";
 
@@ -30,7 +30,7 @@ export type WorkbenchFileRemovalExecutionRequest = z.output<typeof WorkbenchFile
 const rm = defineWorkbenchAgentCommand({
   description: "Delete claimed files, or directories with recursive. Every Git-visible path deleted must be covered by this thread's active claims; gitignored content needs none.",
   effects: { destructive: true, idempotent: false },
-  audience: { harnesses: ["claude"] },
+  audience: { harnesses: ["claude", "opencode"] },
   helpGroups: [],
   words: ["rm"],
   usage: "wb rm [--recursive] [--] <path>...",
