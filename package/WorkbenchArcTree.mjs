@@ -2,11 +2,16 @@
  * Exports:
  * - default WorkbenchArcTree: the worktree as the calling agent thread builds it (other threads' held paths at the
  *   caller's arc baseline, everything else from disk), with in-process reads and a Node child-process environment.
- *   Warns when held bytes differ from disk. Falls back to the plain filesystem outside agent threads or when the daemon view fails.
+ *   Loads by hashing held files on disk and receiving only the baseline bytes that differ, as an arc-held frame; it
+ *   holds the exact disk bytes it hashed for the rest, so a sibling's later edit never shows through. Older daemons
+ *   get the whole-contents JSON request. Warns when held bytes differ from disk. Falls back to the plain filesystem
+ *   outside agent threads or when the daemon view fails.
  */
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { requestArcHeldFrame } from "./arc-tree-fetch.mjs";
 import { ARC_TREE_MANIFEST_ENV, arcTreePathKey, writeArcTreeManifest } from "./arc-tree-manifest.mjs";
 import { daemonGitArcIdentity, requestDaemonGitArc } from "./workbench-daemon.mjs";
 
@@ -17,44 +22,37 @@ function nonEmptyString(value) {
 }
 
 /**
- * Keep every well-formed repository, held entry and held path's daemon-read bytes; each malformed one drops only
- * itself, so its path reads from disk.
+ * Keep every well-formed repository and held entry; each malformed one drops only itself. `hasBytes(index, relative)`
+ * says whether a held path's bytes are known; paths without them drop, so they read from disk.
  */
-function conformRepositories(body, warn) {
+function conformRepositories(body, warn, hasBytes = () => true) {
   if (!body || typeof body !== "object" || !Array.isArray(body.repositories)) {
     throw new Error("the daemon's held-paths response lacks repositories");
   }
   let dropped = 0;
-  const files = new Map();
-  const repositories = body.repositories.flatMap((repository) => {
+  const repositories = body.repositories.flatMap((repository, index) => {
     if (!repository || typeof repository !== "object" || !nonEmptyString(repository.repoRoot) || !TREE_SHA.test(String(repository.baseline))) {
       dropped++;
       return [];
     }
-    const root = path.resolve(repository.repoRoot);
-    const contents = repository.contents && typeof repository.contents === "object" ? repository.contents : {};
     const held = (Array.isArray(repository.held) ? repository.held : []).flatMap((entry) => {
       if (!entry || typeof entry !== "object" || !nonEmptyString(entry.threadId) || !Array.isArray(entry.paths)) {
         dropped++;
         return [];
       }
-      const paths = entry.paths.filter((relative) => nonEmptyString(relative)
-        && Object.hasOwn(contents, relative) && (contents[relative] === null || typeof contents[relative] === "string"));
+      const paths = entry.paths.filter((relative) => nonEmptyString(relative) && hasBytes(index, relative));
       dropped += entry.paths.length - paths.length;
-      for (const relative of paths) {
-        files.set(path.resolve(root, relative), contents[relative] === null ? null : Buffer.from(contents[relative], "base64"));
-      }
       return [{ threadId: entry.threadId, paths }];
     });
     const head = typeof repository.head === "string" && TREE_SHA.test(repository.head) ? repository.head : null;
-    return [{ root, head, baseline: repository.baseline, held }];
+    return [{ index, root: path.resolve(repository.repoRoot), head, baseline: repository.baseline, held }];
   });
   if (dropped) warn(`Workbench arc tree dropped ${dropped} malformed daemon entr${dropped === 1 ? "y" : "ies"}; their paths read from disk.`);
-  return { files, repositories };
+  return repositories;
 }
 
 const MIXED_SAMPLE_LIMIT = 5;
-const MIXED_READ_BATCH = 64;
+const DISK_READ_BATCH = 64;
 
 async function readDisk(target) {
   try {
@@ -64,18 +62,94 @@ async function readDisk(target) {
   }
 }
 
-/** One notice naming held paths whose bytes differ from disk, or null when the build reads as one tree. */
-async function describeMixing(files, repositories, signal) {
-  const targets = [...files.keys()];
-  const differing = new Set();
-  for (let offset = 0; offset < targets.length; offset += MIXED_READ_BATCH) {
+function digest(bytes) {
+  return bytes === null ? null : createHash("sha256").update(bytes).digest("hex");
+}
+
+/** Each target's disk bytes, null where unreadable, a batch at a time. */
+async function readDiskFiles(targets, signal) {
+  const bytes = new Map();
+  for (let offset = 0; offset < targets.length; offset += DISK_READ_BATCH) {
     signal?.throwIfAborted();
-    await Promise.all(targets.slice(offset, offset + MIXED_READ_BATCH).map(async (target) => {
-      const held = files.get(target);
-      const disk = await readDisk(target);
-      if (held === null ? disk !== null : disk === null || !held.equals(disk)) differing.add(target);
-    }));
+    await Promise.all(targets.slice(offset, offset + DISK_READ_BATCH).map(async (target) => { bytes.set(target, await readDisk(target)); }));
   }
+  return bytes;
+}
+
+function sameBytes(left, right) {
+  return left === null ? right === null : right !== null && left.equals(right);
+}
+
+/** The whole-contents JSON request older daemons answer: every held path's baseline bytes as base64. */
+async function loadWholeContents({ root, holdOwn, env, fetch, signal, warn }) {
+  const body = await requestDaemonGitArc({ action: "arcHeld", contents: true, cwd: root, holdOwn }, { env, fetch, signal });
+  const contentsOf = (index) => {
+    const contents = body?.repositories?.[index]?.contents;
+    return contents && typeof contents === "object" ? contents : {};
+  };
+  const repositories = conformRepositories(body, warn, (index, relative) => {
+    const contents = contentsOf(index);
+    return Object.hasOwn(contents, relative) && (contents[relative] === null || typeof contents[relative] === "string");
+  });
+  const files = new Map();
+  for (const { index, root: repoRoot, held } of repositories) {
+    for (const { paths } of held) {
+      for (const relative of paths) {
+        const content = contentsOf(index)[relative];
+        files.set(path.resolve(repoRoot, relative), content === null ? null : Buffer.from(content, "base64"));
+      }
+    }
+  }
+  const disk = await readDiskFiles([...files.keys()], signal);
+  const differing = new Set([...files].flatMap(([target, held]) => sameBytes(held, disk.get(target) ?? null) ? [] : [target]));
+  return { files, verified: new Map(), repositories, differing };
+}
+
+/**
+ * Lists held paths, hashes their disk bytes, then receives baseline bytes only where those differ (or where the held
+ * set grew in between); every other held path keeps the exact disk bytes that were hashed.
+ */
+async function loadDigested({ root, holdOwn, env, fetch, signal, warn }) {
+  const listing = conformRepositories(await requestDaemonGitArc({ action: "arcHeld", cwd: root, holdOwn }, { env, fetch, signal }), () => {});
+  const disk = await readDiskFiles([...new Set(listing.flatMap(({ root: repoRoot, held }) => held.flatMap(({ paths }) => (
+    paths.map(relative => path.resolve(repoRoot, relative))
+  ))))], signal);
+  const diskDigests = Object.fromEntries(listing.map(({ root: repoRoot, held }) => [repoRoot, Object.fromEntries(held.flatMap(({ paths }) => (
+    paths.map(relative => [relative, digest(disk.get(path.resolve(repoRoot, relative)) ?? null)])
+  )))]));
+  const frame = await requestArcHeldFrame({ action: "arcHeld", cwd: root, diskDigests, holdOwn }, { env, fetch, signal });
+  const shipped = new Map(frame.files.flatMap(({ repository, path: relative, contents }) => (
+    Number.isInteger(repository) && nonEmptyString(relative) ? [[`${repository}\0${relative}`, contents]] : []
+  )));
+  const repositories = conformRepositories({ repositories: frame.repositories }, warn, (index, relative) => (
+    shipped.has(`${index}\0${relative}`) || disk.has(path.resolve(String(frame.repositories[index].repoRoot), relative))
+  ));
+  const files = new Map();
+  const verified = new Map();
+  const differing = new Set();
+  for (const { index, root: repoRoot, baseline, held } of repositories) {
+    for (const { paths } of held) {
+      for (const relative of paths) {
+        const target = path.resolve(repoRoot, relative);
+        const key = `${index}\0${relative}`;
+        if (!shipped.has(key)) {
+          const bytes = disk.get(target) ?? null;
+          files.set(target, bytes);
+          if (bytes) verified.set(target, { digest: digest(bytes), repoRoot, baseline, relative });
+          continue;
+        }
+        const content = shipped.get(key);
+        files.set(target, content);
+        // A path the listing lacked was never digested; it only mixes when disk really differs.
+        if (!disk.has(target) ? !sameBytes(content, await readDisk(target)) : true) differing.add(target);
+      }
+    }
+  }
+  return { files, verified, repositories, differing };
+}
+
+/** One notice naming held paths whose bytes differ from disk, or null when the build reads as one tree. */
+function describeMixing(files, repositories, differing) {
   if (!differing.size) return null;
   const threads = repositories.flatMap(({ root, held }) => held.flatMap(({ paths, threadId }) => {
     const listed = paths.filter(relative => differing.has(path.resolve(root, relative)));
@@ -99,12 +173,15 @@ function missing(target) {
 export default class WorkbenchArcTree {
   #held;
   #manifest = null;
+  /** Held paths whose disk bytes matched the baseline when hashed: their digest, repository and baseline tree. */
+  #verified;
 
-  constructor(source, cwd, files, repositories) {
+  constructor(source, cwd, files, repositories, verified = new Map()) {
     this.source = source;
     this.cwd = cwd;
     this.files = files;
     this.repositories = repositories;
+    this.#verified = verified;
     this.#held = new Map([...files].map(([target, content]) => [arcTreePathKey(target), content]));
   }
 
@@ -113,24 +190,27 @@ export default class WorkbenchArcTree {
     const warn = notify ?? (() => {});
     signal?.throwIfAborted();
     if (!daemonGitArcIdentity(env)) return new WorkbenchArcTree("filesystem", root, new Map(), []);
+    const request = { root, holdOwn, env, fetch, signal, warn };
     let view;
     try {
-      view = conformRepositories(
-        await requestDaemonGitArc({ action: "arcHeld", contents: true, cwd: root, holdOwn }, { env, fetch, signal }),
-        warn,
-      );
+      // A daemon predating digests rejects them; it still answers the whole-contents request.
+      view = await loadDigested(request).catch(async (error) => {
+        signal?.throwIfAborted();
+        return await loadWholeContents(request).catch(() => { throw error; });
+      });
       if (!view.repositories.length) throw new Error(`no Workbench arc covers ${root}`);
     } catch (error) {
       signal?.throwIfAborted();
       warn(`Workbench arc tree unavailable (${error instanceof Error ? error.message : String(error)}); reading the filesystem, including other threads' live edits.`);
       return new WorkbenchArcTree("filesystem", root, new Map(), []);
     }
-    const { files, repositories } = view;
+    const { files, differing, verified } = view;
+    const repositories = view.repositories.map(({ root: repoRoot, head, baseline, held }) => ({ root: repoRoot, head, baseline, held }));
     if (notify && !holdOwn) {
-      const mixing = await describeMixing(files, repositories, signal);
+      const mixing = describeMixing(files, repositories, differing);
       if (mixing) notify(mixing);
     }
-    return new WorkbenchArcTree("arc", root, files, repositories);
+    return new WorkbenchArcTree("arc", root, files, repositories, verified);
   }
 
   static fromFiles(cwd, files, repositories = []) {
@@ -162,10 +242,11 @@ export default class WorkbenchArcTree {
 
   async nodeEnvironment({ env = process.env, directory } = {}) {
     if (this.isEmpty) return {};
-    this.#manifest ??= this.#writeManifest(path.resolve(this.cwd, directory ?? path.join("node_modules", ".cache", "wb-arc-tree")));
+    const parent = path.resolve(this.cwd, directory ?? path.join("node_modules", ".cache", "wb-arc-tree"));
+    this.#manifest ??= writeArcTreeManifest(parent, { files: this.files, verified: this.#verified });
     let file;
     try {
-      ({ file } = await this.#manifest);
+      file = await this.#manifest;
     } catch (error) {
       this.#manifest = null;
       throw error;
@@ -174,24 +255,9 @@ export default class WorkbenchArcTree {
     return { [ARC_TREE_MANIFEST_ENV]: file, NODE_OPTIONS: env.NODE_OPTIONS ? `${env.NODE_OPTIONS} ${preload}` : preload };
   }
 
-  async #writeManifest(parent) {
-    await fs.promises.mkdir(parent, { recursive: true });
-    const directory = await fs.promises.mkdtemp(path.join(parent, "manifest-"));
-    const file = path.join(directory, "manifest.json");
-    try {
-      await writeArcTreeManifest(file, this.files);
-    } catch (error) {
-      await fs.promises.rm(directory, { force: true, recursive: true });
-      throw error;
-    }
-    return { directory, file };
-  }
-
+  /** Manifests are content-addressed and shared by runs holding the same view; pruning, not disposal, retires them. */
   async dispose() {
-    const manifest = this.#manifest;
     this.#manifest = null;
-    const written = await manifest?.catch(() => null);
-    if (written) await fs.promises.rm(written.directory, { force: true, maxRetries: 5, recursive: true, retryDelay: 50 });
   }
 
   async [Symbol.asyncDispose]() {

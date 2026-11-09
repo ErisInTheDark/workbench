@@ -33,7 +33,7 @@ export interface WorkbenchArcTreeRepository {
 export interface WorkbenchArcTreeNodeEnvironmentOptions {
   /** `NODE_OPTIONS` is appended to, not replaced. Defaults to `process.env`. */
   env?: NodeJS.ProcessEnv;
-  /** Parent of the manifest directory, relative to `cwd`. Defaults to `node_modules/.cache/wb-arc-tree`. Only the first call's value applies. */
+  /** Directory holding manifests, relative to `cwd`. Defaults to `node_modules/.cache/wb-arc-tree`. Only the first call's value applies. */
   directory?: string;
 }
 
@@ -63,9 +63,11 @@ export default class WorkbenchArcTree implements AsyncDisposable {
   readonly deletedOnDisk: string[];
   /**
    * Variables to merge into a Node child's environment so it and its Node descendants read this tree. Empty when
-   * nothing is held. Writes a manifest that `dispose` removes.
+   * nothing is held. Names a content-addressed manifest holding only bytes that differed from disk, written once per
+   * view and reused by later runs; children use a held path's disk bytes only while they still hash to the baseline.
    */
   nodeEnvironment(options?: WorkbenchArcTreeNodeEnvironmentOptions): Promise<Record<string, string>>;
+  /** Manifests are shared across runs holding the same view and pruned once unused, so disposal leaves them. */
   dispose(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }

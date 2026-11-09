@@ -433,6 +433,24 @@ export default class WorkbenchGitRepository {
     return [...new Set(normalized)].sort((left, right) => left.localeCompare(right));
   }
 
+  /** Paths the worktree's ignore rules exclude, judged as if nothing were tracked. */
+  async listIgnoredUntrackedPaths(paths: readonly string[]) {
+    if (!paths.length) return [];
+    const result = await this.runWithInputResult(
+      ["check-ignore", "-z", "--stdin", "--no-index"],
+      `${this.normalizePaths([...paths]).join("\0")}\0`,
+      process.env,
+      [0, 1],
+    );
+    return result.exitCode === 1 ? [] : parseNullPaths(result.stdout);
+  }
+
+  /** Each path's file entry in a tree (null when absent or a directory). */
+  async readTreeEntries(treeish: string, paths: readonly string[]) {
+    if (!paths.length) return new Map<string, GitTreeEdit>();
+    return await this.trees.entriesAt(await this.resolveTree(treeish), this.normalizePaths([...paths]));
+  }
+
   async listIgnoredPaths(paths: string[]) {
     if (!paths.length) return [];
     const normalized = this.normalizePaths(paths);

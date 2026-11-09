@@ -11,6 +11,7 @@ import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rej
 import { checkpointNamespace } from "workbench-shared/workbench/git/git-arc-storage";
 import GitArcRegistry from "./GitArcRegistry";
 import GitArcStackController from "./GitArcStackController";
+import { checkoutDigest } from "./GitCheckoutCache";
 import GitCheckpointStore from "./GitCheckpointStore";
 import GitObjectReadSession from "./GitObjectReadSession";
 import GitTestFixtureCache, { type GitTestFixtureCopy } from "./GitTestFixtureCache";
@@ -21,6 +22,15 @@ import { STACK_OPERATIONS_FIXTURE, type StackFixtureState } from "./GitArcContro
 
 const fixtures = new GitTestFixtureCache();
 const controller = new WorkbenchGitCheckpointController();
+
+/** A held-paths read with every held path's baseline bytes (base64), as `contents: true` answers it. */
+async function readHeld(input: Parameters<WorkbenchGitCheckpointController["readHeldPaths"]>[0]) {
+  const held = await controller.readHeldPaths(input);
+  const bytes = await controller.readHeldContents({
+    baseline: held.baseline, paths: [...new Set(held.held.flatMap(({ paths }) => paths))], repoRoot: held.repoRoot, signal: input.signal,
+  });
+  return { ...held, contents: Object.fromEntries([...bytes].map(([file, content]) => [file, content?.toString("base64") ?? null])) };
+}
 let fixture: GitTestFixtureCopy<StackFixtureState> | null = null;
 let batchRoot = "";
 let familyRoot = "";
@@ -333,7 +343,7 @@ test("transferred claims keep sealed proposals committable, never lower a stack 
   const view = async (threadId: string, holdOwn = false) => {
     const built = await controller.readClaimView({ cwd, threadId, holdOwn });
     // Held-path reads skip composing the view but must list its held paths and read its bytes there.
-    const held = await controller.readHeldPaths({ cwd, threadId, holdOwn, contents: true });
+    const held = await readHeld({ cwd, threadId, holdOwn });
     const files = built.held.flatMap(({ paths }) => paths);
     const viewFiles = await repository.readTreeFiles(built.tree, files);
     assert.deepEqual(
@@ -447,7 +457,11 @@ test("arc tree and held-path composition and mirroring stop once their caller di
   await fs.appendFile(path.resolve(cwd, (await git("rev-parse", "--git-path", "info/exclude")).trim()), "\nabort-out/\n");
   const aborted = AbortSignal.abort(new Error("caller left"));
   await assert.rejects(controller.readClaimView({ cwd, threadId: "owner", holdOwn: false, signal: aborted }), /caller left/u);
-  await assert.rejects(controller.readHeldPaths({ cwd, threadId: "owner", holdOwn: false, contents: true, signal: aborted }), /caller left/u);
+  await assert.rejects(controller.readHeldPaths({ cwd, threadId: "owner", holdOwn: false, signal: aborted }), /caller left/u);
+  const held = await controller.readHeldPaths({ cwd, threadId: "owner", holdOwn: false });
+  await assert.rejects(controller.readHeldContents({
+    baseline: held.baseline, paths: held.held.flatMap(({ paths }) => paths), repoRoot: held.repoRoot, signal: aborted,
+  }), /caller left/u);
   const view = await controller.readClaimView({ cwd, threadId: "owner", holdOwn: false });
   const out = path.join(cwd, "abort-out");
   await assert.rejects(controller.mirrorClaimView({ into: out, paths: [], repoRoot: view.repoRoot, signal: aborted, tree: view.tree }), /caller left/u);
@@ -458,7 +472,7 @@ test("held paths cover other threads' whole claims at the view's bytes, before a
   const { cwd, git } = branch("stacked");
   await fs.mkdir(path.join(cwd, "empty-folder"));
   await controller.editArcClaims({ cwd, threadId: "other", inherit: true, addPaths: ["empty-folder", "fresh.txt", "planned.txt"] });
-  const read = async () => await controller.readHeldPaths({ cwd, threadId: "owner", holdOwn: false, contents: true });
+  const read = async () => await readHeld({ cwd, threadId: "owner", holdOwn: false });
   const expected = {
     "fresh.txt": null,
     "planned.txt": null,
@@ -475,7 +489,26 @@ test("held paths cover other threads' whole claims at the view's bytes, before a
     listed(clean.held),
     "arc trees list the same held paths",
   );
-  assert.equal((await controller.readHeldPaths({ cwd, threadId: "owner", holdOwn: false, contents: false })).contents, undefined);
+});
+
+test("held contents ship only paths whose baseline bytes differ from the caller's disk digests, or that it did not digest", async () => {
+  const { cwd, git } = branch("stacked");
+  await controller.editArcClaims({ cwd, threadId: "other", inherit: true, addPaths: ["planned.txt"] });
+  const held = await controller.readHeldPaths({ cwd, threadId: "owner", holdOwn: false });
+  const paths = held.held.flatMap(({ paths }) => paths).sort();
+  assert.ok(paths.includes("planned.txt") && paths.includes("two.txt"), paths.join(", "));
+  const matching = new Map(await Promise.all(paths.map(async file => [
+    file, await git("show", `HEAD:${file}`).then(text => checkoutDigest(Buffer.from(text)), () => null),
+  ] as const)));
+  const read = async (diskDigests: Map<string, string | null>) => [...(await controller.readHeldContents({
+    baseline: held.baseline, diskDigests, paths, repoRoot: held.repoRoot,
+  })).keys()].sort();
+  assert.deepEqual(await read(matching), [], "disk matching the baseline (absences included) ships nothing");
+  assert.deepEqual(await read(new Map([...matching, ["two.txt", checkoutDigest(Buffer.from("half-written"))]])), ["two.txt"],
+    "a sibling's live or partial edit ships the baseline bytes instead");
+  const created = new Map([...matching, ["planned.txt", checkoutDigest(Buffer.from("created"))]]);
+  created.delete("two.txt");
+  assert.deepEqual(await read(created), ["planned.txt", "two.txt"], "undigested paths ship, and a file the baseline lacks ships as absent");
 });
 
 async function family(name: string) {
@@ -490,7 +523,7 @@ async function family(name: string) {
     return await tip("owner");
   };
   const held = async (threadId: string, file: string) => {
-    const bytes = (await controller.readHeldPaths({ cwd, threadId, holdOwn: false, contents: true })).contents?.[file];
+    const bytes = (await readHeld({ cwd, threadId, holdOwn: false })).contents[file];
     return typeof bytes === "string" ? Buffer.from(bytes, "base64").toString() : bytes;
   };
   return { cwd, held, seal, tip };
@@ -538,7 +571,7 @@ test("a child on a stack that fully landed follows the parent's next one", async
 test("a child that never plans builds on its parent's pending stack", async () => {
   const { cwd, seal } = await family("family-reader");
   const read = async (stackParentThreadId: string | null) => {
-    const held = await controller.readHeldPaths({ cwd, threadId: "reviewer", holdOwn: false, contents: true, stackParentThreadId });
+    const held = await readHeld({ cwd, threadId: "reviewer", holdOwn: false, stackParentThreadId });
     return Buffer.from(held.contents?.["one.txt"] ?? "", "base64").toString();
   };
   assert.equal(await read("owner"), "first\n");
@@ -598,7 +631,7 @@ test("pending layers shape a thread's view after its last claims leave, until th
 
 test("uncommitted attributes change nothing a held read returns", async () => {
   const { cwd, git } = branch("stacked");
-  const read = async () => (await controller.readHeldPaths({ cwd, threadId: "owner", holdOwn: false, contents: true })).contents;
+  const read = async () => (await readHeld({ cwd, threadId: "owner", holdOwn: false })).contents;
   const expected = Buffer.from(await git("show", "HEAD:two.txt")).toString("base64");
   await fs.writeFile(path.join(cwd, ".gitattributes"), "two.txt text eol=crlf\n");
   try {

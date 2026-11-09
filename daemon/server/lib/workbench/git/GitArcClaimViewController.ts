@@ -1,13 +1,13 @@
 /*
  * Exports:
  * - GitArcClaimViewInput: owner and hold-own choice for a build view.
- * - GitArcHeldPathsInput: that choice plus whether held paths' view bytes are read too.
+ * - GitArcHeldContentsInput: an immutable baseline's held paths, optionally with the caller's disk digests.
  * - default GitArcClaimViewController: write the worktree as one owner builds it (every file of other live owners' claims
  *   at HEAD plus the sealed layers the caller builds on, written through one index); list just those held paths
- *   and the baseline holding their view bytes (with those bytes as a checkout writes them on request), diffing only
- *   claimed paths; and mirror selected paths of a view into an
- *   ignored directory, checking out only files whose content differs and removing only files its own record says it
- *   wrote. All stop once the caller's signal aborts.
+ *   and the baseline holding their view bytes without walking the worktree; read those bytes as a checkout writes
+ *   them from the shared checkout cache, only where they differ from the caller's disk when it sends digests; and
+ *   mirror selected paths of a view into an ignored directory, checking out only files whose content differs and
+ *   removing only files its own record says it wrote. All stop once the caller's signal aborts.
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -19,6 +19,7 @@ import { type GitArcHarness, normalizeThreadId } from "workbench-shared/workbenc
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import GitArcRegistry, { getGitArcLiveClaimPaths, type GitArcRegistryEntry } from "./GitArcRegistry";
 import GitArcStackController from "./GitArcStackController";
+import GitCheckoutCache from "./GitCheckoutCache";
 import GitObjectReadSession from "./GitObjectReadSession";
 import WorkbenchGitRepository, { GIT_SYMLINK_MODE } from "./WorkbenchGitRepository";
 import { passthroughGitArcThreadIdentityResolver, type GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
@@ -34,9 +35,14 @@ export interface GitArcClaimViewInput {
   threadId: string;
 }
 
-export interface GitArcHeldPathsInput extends GitArcClaimViewInput {
-  /** Also read each held path's bytes in the view. */
-  contents: boolean;
+export interface GitArcHeldContentsInput {
+  /** A held-paths read's baseline: immutable, so this runs outside the Git gate. */
+  baseline: string;
+  /** The caller's disk bytes per held path (sha256 hex, null where absent); only differing or undigested paths are read. */
+  diskDigests?: ReadonlyMap<string, string | null>;
+  paths: readonly string[];
+  repoRoot: string;
+  signal?: AbortSignal;
 }
 
 interface WantedFile {
@@ -134,7 +140,10 @@ async function writeManifest(file: string, files: ReadonlyMap<string, MirroredSt
 }
 
 export default class GitArcClaimViewController {
-  constructor(private readonly resolveThreadIdentity: GitArcThreadIdentityResolver = passthroughGitArcThreadIdentityResolver) {}
+  constructor(
+    private readonly resolveThreadIdentity: GitArcThreadIdentityResolver = passthroughGitArcThreadIdentityResolver,
+    private readonly checkouts: GitCheckoutCache = GitCheckoutCache.shared,
+  ) {}
 
   /** Build the view from the live worktree and registry; callers hold the repository's read gate around this only. */
   async readClaimView(input: GitArcClaimViewInput): Promise<GitArcClaimView> {
@@ -154,55 +163,75 @@ export default class GitArcClaimViewController {
     });
   }
 
-  /** The view's held paths without composing it: only claimed paths are compared with the caller's baseline. */
-  async readHeldPaths(input: GitArcHeldPathsInput): Promise<GitArcHeldPaths> {
+  /**
+   * The view's held paths without composing it or walking the worktree: claims name files, so a claim outside the
+   * baseline is a new file exactly when it exists on disk unignored.
+   */
+  async readHeldPaths(input: GitArcClaimViewInput): Promise<GitArcHeldPaths> {
     return await GitObjectReadSession.run(async () => {
       input.signal?.throwIfAborted();
       const repository = await WorkbenchGitRepository.open(input.cwd);
       const { baseline, head, owners } = await this.readOwners(repository, input);
-      const claimed = [...new Set(owners.flatMap(({ claimed }) => claimed))];
       input.signal?.throwIfAborted();
-      const changed = claimed.length ? await repository.listWorktreeChangedPaths(baseline, claimed, input.signal) : [];
-      const held = await this.heldFiles(repository, baseline, owners, changed);
-      const tree = await repository.resolveTree(baseline);
-      const paths = [...new Set(held.flatMap(({ paths }) => paths))];
-      return {
-        baseline: tree, head, held, repoRoot: repository.root,
-        ...input.contents ? { contents: await this.readContents(repository, tree, paths, input.signal) } : {},
-      };
+      const held = await this.heldFiles(repository, baseline, owners, null);
+      return { baseline: await repository.resolveTree(baseline), head, held, repoRoot: repository.root };
+    });
+  }
+
+  /**
+   * Held paths' bytes in the baseline (null where it lacks them). With digests, only paths whose bytes differ from the
+   * caller's disk, or that it did not digest; it holds its own disk bytes for the rest.
+   */
+  async readHeldContents(input: GitArcHeldContentsInput): Promise<Map<string, Buffer | null>> {
+    if (!input.paths.length) return new Map();
+    return await GitObjectReadSession.run(async () => {
+      input.signal?.throwIfAborted();
+      const repository = await WorkbenchGitRepository.open(input.repoRoot);
+      const { diskDigests } = input;
+      let paths = input.paths;
+      if (diskDigests) {
+        const digests = await this.checkouts.readDigests(repository, input.baseline, paths, input.signal);
+        paths = paths.filter(relative => !diskDigests.has(relative) || diskDigests.get(relative) !== digests.get(relative));
+      }
+      return await this.checkouts.readBytes(repository, input.baseline, paths, input.signal);
     });
   }
 
   /**
    * A claim announces intent to edit, so clean claims hold too: builds reading disk must not see edits made after this
    * read. Claims with no file yet are planned new files; links and empty folders exist on disk and stay readable there.
+   * `changed` (a composed view's changes from the baseline) names the new files; without it, present unignored claims
+   * outside the baseline are.
    */
   private async heldFiles(
     repository: WorkbenchGitRepository,
     baseline: string | null,
     owners: ReadonlyArray<{ claimed: string[]; threadId: string }>,
-    changed: readonly string[],
+    changed: readonly string[] | null,
   ) {
     const claimed = [...new Set(owners.flatMap(({ claimed }) => claimed))];
     if (!claimed.length) return [];
-    const known = new GitArcPathSet([...await repository.listTreePaths(baseline, claimed), ...changed]);
-    const planned = await Promise.all(claimed.filter(claim => !known.overlaps(claim)).map(async claim => (
-      await lstatOrNull(repository.resolvePath(claim)) ? [] : [claim]
-    )));
-    const files = [...known.values(), ...planned.flat()];
+    const known = new GitArcPathSet([...await repository.listTreePaths(baseline, claimed), ...changed ?? []]);
+    const outside = claimed.filter(claim => !known.overlaps(claim));
+    const stats = await Promise.all(outside.map(async claim => await lstatOrNull(repository.resolvePath(claim))));
+    const present = stats.map(stat => stat !== null);
+    // Folders (an empty one claimed by name) stay readable on disk; only files can be new.
+    const existing = outside.filter((_claim, index) => stats[index] && !stats[index].isDirectory());
+    const ignored = changed || !existing.length ? null : new Set(await repository.listIgnoredUntrackedPaths(existing));
+    const files = [
+      ...known.values(),
+      ...ignored ? existing.filter(claim => !ignored.has(claim)) : [],
+      ...outside.filter((_claim, index) => !present[index]),
+    ];
+    const order = new Map(files.map((file, index) => [file, index]));
+    const fileSet = new GitArcPathSet(files);
     return owners.flatMap(({ claimed: scopes, threadId }) => {
       const scope = new GitArcPathSet(scopes);
-      const paths = files.filter(file => scope.covers(file));
+      const paths = [...new Set(scopes.flatMap(claim => fileSet.overlapping(claim)))]
+        .filter(file => scope.covers(file))
+        .sort((left, right) => order.get(left)! - order.get(right)!);
       return paths.length ? [{ paths, threadId }] : [];
     });
-  }
-
-  /** Each path's bytes as a checkout of `tree` writes them (base64), or null where the tree lacks it. */
-  private async readContents(repository: WorkbenchGitRepository, tree: string, paths: readonly string[], signal?: AbortSignal) {
-    if (!paths.length) return {};
-    signal?.throwIfAborted();
-    const bytes = await repository.readCheckoutBytes(tree, paths, signal);
-    return Object.fromEntries(paths.map(relative => [relative, bytes.get(relative)?.toString("base64") ?? null]));
   }
 
   /** Other live owners (and the caller's with `holdOwn`) and the caller's baseline they are held at. */

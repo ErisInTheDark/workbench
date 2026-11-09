@@ -9,6 +9,10 @@
  */
 import type http from "node:http";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { ARC_HELD_FRAME_TYPE, encodeArcHeldFrame } from "../../../package/arc-held-wire.mjs";
+import { comparablePath } from "../lib/comparable-path";
 import { logProcess } from "workbench-shared/process/process-log";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import type { WorkbenchApprovalDecision, WorkbenchApprovalSubject } from "workbench-shared/workbench/provider/provider-approval";
@@ -72,7 +76,8 @@ import {
   type NestedGitWorktreeCatalogProject,
 } from "./nested-git-worktree-roots";
 
-const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
+/** Held-path reads carry a digest per held path; projects holding tens of thousands of files stay well within this. */
+const MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024;
 const UNSTASH_CONFLICT_CONTEXT = "Git arc unstash left editable conflict markers. Inspect `wb git arc status` and resolve the markers before continuing.";
 
 export interface WorkbenchGitArcFeatureOptions {
@@ -255,11 +260,28 @@ async function readBody(request: http.IncomingMessage) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** Streams the body, so a large held-paths frame is never copied into one buffer. */
 async function sendResponse(response: http.ServerResponse, upstream: Response) {
   response.statusCode = upstream.status;
   response.setHeader("Cache-Control", "no-store");
   response.setHeader("Content-Type", upstream.headers.get("content-type") ?? "application/json; charset=utf-8");
-  response.end(Buffer.from(await upstream.arrayBuffer()));
+  if (!upstream.body) {
+    response.end();
+    return;
+  }
+  await pipeline(Readable.fromWeb(upstream.body as import("node:stream/web").ReadableStream<Uint8Array>), response);
+}
+
+/** A response streaming `chunks` in order without joining them. */
+function streamedResponse(chunks: readonly Uint8Array[], contentType: string) {
+  let index = 0;
+  return new Response(new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const chunk = chunks[index++];
+      if (chunk) controller.enqueue(chunk);
+      else controller.close();
+    },
+  }), { headers: { "Content-Type": contentType } });
 }
 
 export default class WorkbenchGitArcFeature {
@@ -547,6 +569,11 @@ export default class WorkbenchGitArcFeature {
     try {
       await sendResponse(response, await this.executeRequest(JSON.parse(await readBody(request)) as object));
     } catch (error) {
+      // A stream that failed part way (the caller left) has no response left to answer with.
+      if (response.headersSent) {
+        response.destroy();
+        return;
+      }
       await sendResponse(response, failureResponse(createGitArcOperationRejected(
         "unknown",
         error instanceof Error ? error.message : "Invalid Git arc request.",
@@ -601,6 +628,14 @@ export default class WorkbenchGitArcFeature {
         throw new Error("The managed thread creation timestamp is unavailable for Git arc inspection.");
       }
       await this.approveMachineClaims(project, effectiveRequest, owner, adoptionSource, this.lifecycleSignal(signal), invocation);
+      // Immutable tree reads take no Git gate and change no arc state.
+      if (effectiveRequest.action === "arcTreeFiles") {
+        try {
+          return await this.readTreeFiles(project, effectiveRequest, this.lifecycleSignal(signal));
+        } catch (error) {
+          throw new GitArcFailureException(await this.createFailure(project.project.id, effectiveRequest, error));
+        }
+      }
       if (effectiveRequest.action === "arcWait") {
         try {
           const proposalId = effectiveRequest.proposalId;
@@ -693,6 +728,10 @@ export default class WorkbenchGitArcFeature {
                   into, paths, repoRoot: view.repoRoot, signal: this.lifecycleSignal(signal), tree: view.tree,
                 }) }],
               } satisfies GitArcClaimViewResult);
+            }
+            // Held bytes come from immutable baselines, so they too are read after the Git gate is released.
+            if (response.ok && effectiveRequest.action === "arcHeld" && (effectiveRequest.contents || effectiveRequest.diskDigests)) {
+              response = await this.withHeldContents(effectiveRequest.diskDigests ?? null, await response.json() as GitArcHeldPathsResult, this.lifecycleSignal(signal));
             }
             // Only an owner reading its own status has viewed its accepted rows; the stamp takes its own lease.
             if (response.ok && effectiveRequest.action === "arcStatus" && !effectiveRequest.targetThreadId) {
@@ -1338,6 +1377,40 @@ export default class WorkbenchGitArcFeature {
     };
   }
 
+  /**
+   * Held paths with their baseline bytes. Without disk digests, every path as base64 JSON (older clients and the CLI);
+   * with them, an arc-held frame of only the paths whose bytes differ from the caller's disk.
+   */
+  private async withHeldContents(diskDigests: Record<string, Record<string, string | null>> | null, view: GitArcHeldPathsResult, signal?: AbortSignal) {
+    const digestsByRoot = diskDigests ? new Map(Object.entries(diskDigests).map(([root, digests]) => [comparablePath(root), digests])) : null;
+    const repositories = await Promise.all(view.repositories.map(async repository => {
+      const digests = digestsByRoot ? new Map(Object.entries(digestsByRoot.get(comparablePath(repository.repoRoot)) ?? {})) : null;
+      return { repository, contents: await this.controller.readHeldContents({
+        baseline: repository.baseline, paths: [...new Set(repository.held.flatMap(({ paths }) => paths))], repoRoot: repository.repoRoot, signal,
+        ...digests ? { diskDigests: digests } : {},
+      }) };
+    }));
+    if (!digestsByRoot) {
+      return Response.json({ repositories: repositories.map(({ repository, contents }) => ({
+        ...repository, contents: Object.fromEntries([...contents].map(([relative, bytes]) => [relative, bytes?.toString("base64") ?? null])),
+      })) } satisfies GitArcHeldPathsResult);
+    }
+    return streamedResponse(encodeArcHeldFrame({
+      repositories: repositories.map(({ repository }) => repository),
+      files: repositories.flatMap(({ contents }, index) => [...contents].map(([relative, bytes]) => ({ repository: index, path: relative, contents: bytes }))),
+    }), ARC_HELD_FRAME_TYPE);
+  }
+
+  /** Bytes at `paths` of an immutable tree in the project's repository or one nested inside it, as an arc-held frame. */
+  private async readTreeFiles(project: AgentEndpointProjectResolution, request: Extract<GitCheckpointRequest, { action: "arcTreeFiles" }>, signal?: AbortSignal) {
+    if (!isPathWithinRoot(request.repoRoot, project.cwd)) throw new Error("Tree reads stay inside the caller's project.");
+    const contents = await this.controller.readHeldContents({ baseline: request.tree, paths: request.paths, repoRoot: request.repoRoot, signal });
+    return streamedResponse(encodeArcHeldFrame({
+      repositories: [],
+      files: request.paths.map(relative => ({ repository: 0, path: relative, contents: contents.get(relative) ?? null })),
+    }), ARC_HELD_FRAME_TYPE);
+  }
+
   private async dispatch(input: GitCheckpointRequest, modifiedSince?: number, signal?: AbortSignal, stackFamily?: GitArcStackFamily) {
     const common = { cwd: input.cwd, harness: input.harness, threadId: input.threadId };
     const stackParentThreadId = stackFamily?.parentThreadId ?? null;
@@ -1345,6 +1418,7 @@ export default class WorkbenchGitArcFeature {
       case "planClaims": return Response.json(await this.controller.editPlanClaims({ ...common, ...input, stackParentThreadId }));
       case "arcClaims": return Response.json(await this.controller.editArcClaims({ ...common, ...input }));
       case "arcAdoptSource": throw new Error("Source adoption requires canonical identity ingress.");
+      case "arcTreeFiles": throw new Error("Tree reads answer before Git gates as arc-held frames.");
       case "proposalCommitMany": throw new Error("Batched acceptance reports per-proposal failures through its own ingress.");
       case "arcTransferClaims": throw new Error("Selected claim transfer requires canonical child identity ingress.");
       case "arcScope": return Response.json(await this.controller.readScope(common));
@@ -1353,7 +1427,7 @@ export default class WorkbenchGitArcFeature {
         repositories: [await this.controller.readClaimView({ ...common, holdOwn: input.holdOwn, signal, stackParentThreadId })],
       } satisfies GitArcClaimViewResult);
       case "arcHeld": return Response.json({
-        repositories: [await this.controller.readHeldPaths({ ...common, contents: input.contents, holdOwn: input.holdOwn, signal, stackParentThreadId })],
+        repositories: [await this.controller.readHeldPaths({ ...common, holdOwn: input.holdOwn, signal, stackParentThreadId })],
       } satisfies GitArcHeldPathsResult);
       case "plan": return Response.json(await this.controller.createPlan({
         ...common, adoptPaths: input.adoptPaths, intentDescription: input.intentDescription, intentName: input.intentName, paths: input.paths, stackParentThreadId,

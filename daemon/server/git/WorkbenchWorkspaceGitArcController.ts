@@ -636,7 +636,7 @@ export default class WorkbenchWorkspaceGitArcController {
       }
       case "arcHeld": {
         const values = await this.runMembers(await this.joinedMembers(members, request.harness, request.threadId), async member => await this.local.readHeldPaths({
-          cwd: member.repoRoot, harness: request.harness, threadId: request.threadId, contents: request.contents, holdOwn: request.holdOwn,
+          cwd: member.repoRoot, harness: request.harness, threadId: request.threadId, holdOwn: request.holdOwn,
           signal: options.signal, stackParentThreadId: options.stackFamily?.parentThreadId ?? null,
         }), undefined, "read");
         return { repositories: values.map(({ result }) => result) } satisfies GitArcHeldPathsResult;

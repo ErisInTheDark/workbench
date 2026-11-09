@@ -329,9 +329,23 @@ export const GitCheckpointRequestSchema = z.discriminatedUnion("action", [
     ...checkpointBaseRequest,
   }).strict(),
   z.object({
+    action: z.literal("arcTreeFiles"),
+    /** Repository holding `tree`: the project's own, or one nested inside it. */
+    repoRoot: nonEmptyString,
+    /** An immutable tree, such as a held-paths read's baseline; answered as an arc-held frame of `paths`' bytes in it. */
+    tree: checkpointSha,
+    paths: z.array(nonEmptyString).min(1).max(10_000),
+    ...checkpointBaseRequest,
+  }).strict(),
+  z.object({
     action: z.literal("arcHeld"),
     /** Include each held path's bytes in the view, so callers never read Git themselves. */
     contents: z.boolean().default(false),
+    /**
+     * The caller's disk bytes per held path (sha256 hex, null where absent), by repository root then repository-relative
+     * path. Answers with an arc-held frame carrying only paths whose view bytes differ, or that the caller did not digest.
+     */
+    diskDigests: z.record(nonEmptyString, z.record(nonEmptyString, z.string().regex(/^[0-9a-f]{64}$/u).nullable())).optional(),
     /** Hold the caller's own dirty claims back too, for a matched "before" build. */
     holdOwn: z.boolean().default(false),
     ...checkpointBaseRequest,

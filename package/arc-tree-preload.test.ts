@@ -2,10 +2,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import WorkbenchTemporaryDirectory from "../shared/WorkbenchTemporaryDirectory";
+import { publishDaemonEndpoint } from "../shared/process/workbench-daemon-endpoint";
+import { ARC_HELD_FRAME_TYPE, encodeArcHeldFrame } from "./arc-held-wire.mjs";
 import WorkbenchArcTree from "./WorkbenchArcTree.mjs";
 
 const PROBE = `
@@ -30,6 +34,50 @@ console.log(JSON.stringify({
   })(),
 }));
 `;
+
+test("a disk-verified held path reads disk while it still matches, and the baseline from the daemon once a sibling edits it", async t => {
+  const temporary = await WorkbenchTemporaryDirectory.create("arc-tree-verified-");
+  t.after(() => temporary.dispose());
+  const root = path.join(temporary.path, "repo");
+  const data = path.join(temporary.path, "data");
+  await fs.mkdir(root);
+  await fs.writeFile(path.join(root, "edited.txt"), "baseline edited");
+  await fs.writeFile(path.join(root, "kept.txt"), "baseline kept");
+  const baseline: Record<string, string> = { "edited.txt": "baseline edited", "kept.txt": "baseline kept" };
+  const repository = { baseline: "a".repeat(40), head: null, held: [{ threadId: "other", paths: Object.keys(baseline) }], repoRoot: root };
+  const treeReads: string[][] = [];
+  const server = http.createServer(async (request, response) => {
+    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString()) as { action: string; paths: string[] };
+    treeReads.push(body.paths);
+    response.setHeader("Content-Type", ARC_HELD_FRAME_TYPE);
+    response.end(Buffer.concat(encodeArcHeldFrame({
+      repositories: [], files: body.paths.map(relative => ({ repository: 0, path: relative, contents: Buffer.from(baseline[relative]!) })),
+    })));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  await publishDaemonEndpoint(path.join(data, "daemon/runtime.json"), {
+    version: 1, pid: 1, instanceId: "00000000-0000-4000-8000-000000000001", origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+  });
+  const env = { WORKBENCH_DATA_ROOT: data, WORKBENCH_THREAD_ID: "caller" };
+  await using tree = await WorkbenchArcTree.load({ cwd: root, env, fetch: async (_url, init) => {
+    const request = JSON.parse(String(init?.body)) as { diskDigests?: object };
+    return request.diskDigests
+      ? new Response(Buffer.concat(encodeArcHeldFrame({ repositories: [repository], files: [] })), { headers: { "Content-Type": ARC_HELD_FRAME_TYPE } })
+      : Response.json({ repositories: [repository] });
+  } });
+  const environment = await tree.nodeEnvironment({ directory: path.join(temporary.path, "manifests") });
+  await fs.writeFile(path.join(root, "edited.txt"), "a sibling's live edit");
+
+  const probe = path.join(temporary.path, "probe.mjs");
+  await fs.writeFile(probe, `import fs from "node:fs";
+const [directory] = process.argv.slice(2);
+console.log(JSON.stringify(["edited.txt", "kept.txt"].map(name => fs.readFileSync(directory + "/" + name, "utf8"))));`);
+  const { stderr, stdout } = await promisify(execFile)(process.execPath, [probe, root], { env: { ...process.env, ...env, ...environment } });
+  assert.equal(stderr, "");
+  assert.deepEqual(JSON.parse(stdout), ["baseline edited", "baseline kept"], "a child never sees a sibling's edit to a held path");
+  assert.deepEqual(treeReads, [["edited.txt"]], "only the edited path is fetched; a still-matching one reads from disk");
+});
 
 test("node processes and their node children read held paths from the arc tree", async t => {
   const temporary = await WorkbenchTemporaryDirectory.create("arc-tree-preload-");

@@ -65,7 +65,7 @@ import {
 import GitArcRetentionController, { type GitArcRetentionResult } from "./GitArcRetentionController";
 import GitArcStackController from "./GitArcStackController";
 import GitArcStackEditor from "./GitArcStackEditor";
-import GitArcClaimViewController, { type GitArcClaimViewInput, type GitArcHeldPathsInput } from "./GitArcClaimViewController";
+import GitArcClaimViewController, { type GitArcClaimViewInput, type GitArcHeldContentsInput } from "./GitArcClaimViewController";
 import GitCheckpointStore from "./GitCheckpointStore";
 import GitObjectReadSession from "./GitObjectReadSession";
 import GitProcessDocumentStore from "./GitProcessDocumentStore";
@@ -287,9 +287,14 @@ export default class WorkbenchGitCheckpointController {
     return await this.views.readClaimView({ ...input, harness: normalizeHarness(input.harness) });
   }
 
-  /** That view's held paths and baseline (and their bytes on request), without composing it; hold the repository read gate around this only. */
-  async readHeldPaths(input: ControllerInput & Pick<GitArcHeldPathsInput, "contents" | "holdOwn" | "signal" | "stackParentThreadId">) {
+  /** That view's held paths and baseline, without composing it; hold the repository read gate around this only. */
+  async readHeldPaths(input: ControllerInput & Pick<GitArcClaimViewInput, "holdOwn" | "signal" | "stackParentThreadId">) {
     return await this.views.readHeldPaths({ ...input, harness: normalizeHarness(input.harness) });
+  }
+
+  /** Held paths' baseline bytes, outside any Git gate: the baseline tree is immutable. */
+  async readHeldContents(input: GitArcHeldContentsInput) {
+    return await this.views.readHeldContents(input);
   }
 
   /** Mirror a view tree into an ignored directory, outside any Git gate. */
