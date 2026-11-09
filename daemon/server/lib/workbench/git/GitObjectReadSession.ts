@@ -5,12 +5,14 @@
  * - GitObjectReadResult: object identity and optional raw contents; null means missing.
  * - GitObjectReadProcess: injectable process boundary for protocol/lifecycle tests.
  * Notable members: yieldSlice lets loops whose size grows with ref count hand the event loop back between bounded slices;
- * detached runs queue-owned work in a fresh scope independent of the request that started it.
+ * detached runs queue-owned work in a fresh scope independent of the request that started it; read answers full-id
+ * reads of already found objects from GitImmutableObjects.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { logProcess } from "workbench-shared/process/process-log";
 import type { Readable, Writable } from "node:stream";
 import { setImmediate as nextTurn } from "node:timers/promises";
+import GitImmutableObjects, { isFullGitObjectId } from "./GitImmutableObjects";
 import { gitProcesses } from "./GitProcessHost";
 import { machineGitEnvironment } from "./machine-git-worktrees";
 
@@ -160,15 +162,26 @@ export default class GitObjectReadSession {
     for (const key of scope.memos.keys()) if (key.startsWith(prefix)) scope.memos.delete(key);
   }
 
-  static async read(root: string, expressions: string[], mode: Request["mode"] = "contents") {
+  /** Full-id reads of objects any earlier operation found are answered from memory; only the rest reach `cat-file`. */
+  static async read(root: string, expressions: string[], mode: Request["mode"] = "contents"): Promise<GitObjectReadResult[]> {
     return await this.run(async () => {
+      const cache = GitImmutableObjects.shared;
+      const results = expressions.map(expression => isFullGitObjectId(expression) ? cache.get(root, expression, mode) : null);
+      const misses = expressions.flatMap((expression, index) => results[index] ? [] : [{ expression, index }]);
+      if (!misses.length) return results;
       const scope = scopes.getStore()!;
       let reader = scope.readers.get(root);
       if (!reader) {
         reader = new GitObjectReadSession(root);
         scope.readers.set(root, reader);
       }
-      return await reader.read(expressions, mode);
+      const read = await reader.read(misses.map(({ expression }) => expression), mode);
+      misses.forEach(({ expression, index }, position) => {
+        const object = read[position] ?? null;
+        results[index] = object;
+        if (object && isFullGitObjectId(expression)) cache.remember(root, expression, object);
+      });
+      return results;
     });
   }
 

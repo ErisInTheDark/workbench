@@ -1,10 +1,14 @@
-/* No production exports. Regression wards cover stream framing, concurrent readers, deterministic failure cleanup and detached queue work. */
+/*
+ * No production exports. Regression wards cover stream framing, concurrent readers, deterministic failure cleanup,
+ * detached queue work and cross-operation reuse of found objects.
+ */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
 import test from "node:test";
 
 import GitObjectReadSession, { type GitObjectReadProcess } from "./GitObjectReadSession";
+import { gitProcesses } from "./GitProcessHost";
 
 function processFixture(closeOnEnd = true) {
   const events = new EventEmitter();
@@ -111,6 +115,20 @@ test("stdin closure failures terminate the owned process", async (context) => {
   context.mock.method(fixture.stdin, "end", () => { throw new Error("end failure"); });
   await assert.rejects(fixture.reader.close(), /end failure/u);
   assert.equal(fixture.isClosed(), true);
+});
+
+test("a commit found by full id is read from Git once across operations, while names keep reaching Git", async (context) => {
+  const root = process.cwd();
+  const [head] = await GitObjectReadSession.run(async () => await GitObjectReadSession.read(root, ["HEAD"], "info"));
+  assert.equal(head?.type, "commit");
+  const commit = head!.objectId;
+  const [first] = await GitObjectReadSession.run(async () => await GitObjectReadSession.read(root, [commit]));
+  const open = context.mock.method(gitProcesses, "open");
+  const [again] = await GitObjectReadSession.run(async () => await GitObjectReadSession.read(root, [commit]));
+  assert.equal(open.mock.callCount(), 0);
+  assert.deepEqual(again?.contents, first?.contents);
+  await GitObjectReadSession.run(async () => await GitObjectReadSession.read(root, ["HEAD"], "info"));
+  assert.equal(open.mock.callCount(), 1);
 });
 
 test("a stream accepts aggregate replies beyond a single command output limit", async () => {

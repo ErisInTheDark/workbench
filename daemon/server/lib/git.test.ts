@@ -141,16 +141,25 @@ test("explorer changes report real edits without writing the shared index", asyn
     await fs.writeFile(path.join(root, "unterminated.txt"), "a\r\nb");
     await fs.writeFile(path.join(root, "binary.bin"), Buffer.from([0x61, 0x0a, 0x00, 0x0a]));
     await fs.writeFile(path.join(root, "oversized.log"), Buffer.alloc(8 * 1024 * 1024 + 1, 0x0a));
+    // Past the binary sniff, so the count needs the rest of the file.
+    await fs.writeFile(path.join(root, "long.txt"), "x\n".repeat(10_000));
     const index = await fs.readFile(path.join(root, ".git", "index"));
 
     assert.deepEqual(await getGitChanges(root), {
       "edited.txt": { additions: 1, deletions: 0 },
+      "binary.bin": { additions: 0, deletions: 0 },
+      "long.txt": { additions: 10_000, deletions: 0 },
+      "oversized.log": { additions: 0, deletions: 0 },
       "untracked.txt": { additions: 2, deletions: 0 },
       "unterminated.txt": { additions: 2, deletions: 0 },
-      "binary.bin": { additions: 0, deletions: 0 },
-      "oversized.log": { additions: 0, deletions: 0 },
     });
     assert.deepEqual(await fs.readFile(path.join(root, ".git", "index")), index);
+
+    // Same size, new content: a remembered count must follow the file's modification time.
+    await fs.writeFile(path.join(root, "untracked.txt"), "abc\n");
+    const later = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    await fs.utimes(path.join(root, "untracked.txt"), later, later);
+    assert.deepEqual((await getGitChanges(root))["untracked.txt"], { additions: 1, deletions: 0 });
   } finally { await temporary.dispose(); }
 });
 

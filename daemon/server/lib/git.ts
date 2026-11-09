@@ -13,7 +13,7 @@
  * - initGitRepository: create an empty Git repository in an existing folder.
  * - syncGitInfoExclude: replace one owner's block of exact root-anchored paths in the repository's `info/exclude`, keeping other lines.
  */
-import fs from "node:fs/promises";
+import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -54,17 +54,48 @@ const MAX_COUNTED_UNTRACKED_BYTES = 8 * 1024 * 1024;
 const BINARY_SNIFF_BYTES = 8_000;
 const LINE_FEED = 0x0a;
 
+/** Untracked files counted at once; each count opens a file, so a worktree of thousands never floods the file pool. */
+const UNTRACKED_COUNT_CONCURRENCY = 16;
+/** Counts by absolute path, kept while size and mtime match, so polls of an unchanged worktree only stat each file. */
+const untrackedCounts = new Map<string, { size: number; mtimeMs: number; lines: number }>();
+const UNTRACKED_COUNT_LIMIT = 50_000;
+
+/** Positional, so the earlier head read leaves nothing to rewind. */
+async function readWhole(handle: FileHandle, size: number) {
+  const bytes = Buffer.alloc(size);
+  let offset = 0;
+  while (offset < size) {
+    const { bytesRead } = await handle.read(bytes, offset, size - offset, offset);
+    if (!bytesRead) break;
+    offset += bytesRead;
+  }
+  return bytes.subarray(0, offset);
+}
+
+function countLines(bytes: Buffer) {
+  let lines = 0;
+  for (let index = bytes.indexOf(LINE_FEED); index !== -1; index = bytes.indexOf(LINE_FEED, index + 1)) lines += 1;
+  return bytes.at(-1) === LINE_FEED ? lines : lines + 1;
+}
+
 /** Lines Git's numstat would report for a new file; oversized and binary files count none, like binary numstat rows. */
 async function countUntrackedAdditions(filePath: string) {
   const handle = await fs.open(filePath, "r");
   try {
-    const { size } = await handle.stat();
-    if (!size || size > MAX_COUNTED_UNTRACKED_BYTES) return 0;
-    const bytes = await handle.readFile();
-    if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return 0;
+    const { size, mtimeMs } = await handle.stat();
+    const known = untrackedCounts.get(filePath);
+    if (known && known.size === size && known.mtimeMs === mtimeMs) return known.lines;
     let lines = 0;
-    for (let index = bytes.indexOf(LINE_FEED); index !== -1; index = bytes.indexOf(LINE_FEED, index + 1)) lines += 1;
-    return bytes.at(-1) === LINE_FEED ? lines : lines + 1;
+    if (size && size <= MAX_COUNTED_UNTRACKED_BYTES) {
+      // Binaries are recognised from their head alone, so images and archives are never read in full.
+      const head = Buffer.alloc(Math.min(size, BINARY_SNIFF_BYTES));
+      const { bytesRead } = await handle.read(head, 0, head.length, 0);
+      if (!head.subarray(0, bytesRead).includes(0)) lines = countLines(size <= head.length ? head.subarray(0, bytesRead) : await readWhole(handle, size));
+    }
+    untrackedCounts.delete(filePath);
+    untrackedCounts.set(filePath, { size, mtimeMs, lines });
+    if (untrackedCounts.size > UNTRACKED_COUNT_LIMIT) untrackedCounts.delete(untrackedCounts.keys().next().value!);
+    return lines;
   } finally {
     await handle.close();
   }
@@ -361,14 +392,17 @@ export async function getGitChanges(rootDir: string): Promise<Record<string, Cha
     mergeChange(changes, filePath, Number.parseInt(parts[0], 10) || 0, Number.parseInt(parts[1], 10) || 0);
   }
 
-  for (const filePath of untrackedPaths) {
-    if (!isVisibleGitPath(filePath)) continue;
-    try {
-      mergeChange(changes, filePath, await countUntrackedAdditions(path.resolve(rootDir, filePath)), 0);
-    } catch {
-      mergeChange(changes, filePath, 1, 0);
+  const visibleUntracked = untrackedPaths.filter(isVisibleGitPath);
+  const counts = new Array<number>(visibleUntracked.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(UNTRACKED_COUNT_CONCURRENCY, visibleUntracked.length) }, async () => {
+    while (next < visibleUntracked.length) {
+      const index = next++;
+      counts[index] = await countUntrackedAdditions(path.resolve(rootDir, visibleUntracked[index]!)).catch(() => 1);
     }
-  }
+  }));
+  // Merged in status order, so the summary's key order does not depend on which count finished first.
+  visibleUntracked.forEach((filePath, index) => mergeChange(changes, filePath, counts[index]!, 0));
 
   return Object.fromEntries(changes);
 }

@@ -12,8 +12,10 @@
  * and checkoutInto writes them into a directory through a temporary index, both under the tree's own attributes;
  * listWorktreeChangedPaths reuses the real index's stat cache so clean files are not re-hashed;
  * readCommitRef finds a commit's ref through GitCommitRefLocator, which every ref writer here keeps current;
- * allAncestors checks containment in one walk; worktree snapshots seed temporary indexes from the previous snapshot's
- * index (worktree-snapshot-index, reconciled to the base) or else the real index, so only changed files, untracked ones
+ * allAncestors checks containment in one walk; classifyHeadMovement's ancestry check and listTreePaths' listing of a
+ * full object id are remembered across operations, and commit parses are shared per cached object; worktree snapshots
+ * seed temporary indexes from the previous snapshot's index (worktree-snapshot-index, reconciled to the base) or else
+ * the real index, so only changed files, untracked ones
  * included, are re-hashed, retry staging while another writer rewrites a file mid-read (worktree-indexing-retry),
  * and scoped worktree reads pass literal pathspecs; listRefsContaining finds refs holding a commit in one walk;
  * buildFileChanges/buildChangeTotals/buildFileChangeSummaries list changed files in-process, then diff them in pathspec batches
@@ -37,6 +39,7 @@ import { logProcess } from "workbench-shared/process/process-log";
 import WorkbenchTemporaryDirectory from "../WorkbenchTemporaryDirectory";
 import GitCommitRefLocator from "./GitCommitRefLocator";
 import GitIndexLock from "./GitIndexLock";
+import { isFullGitObjectId } from "./GitImmutableObjects";
 import GitObjectReadSession from "./GitObjectReadSession";
 import GitObjectWriter from "./GitObjectWriter";
 import { gitProcesses, GitProcessError } from "./GitProcessHost";
@@ -72,6 +75,37 @@ export const GIT_SYMLINK_MODE = "120000";
 const GIT_DIFF_CONCURRENCY = 4;
 /** More ignored files than this under edit scopes means dependency or build trees, which no edit means to rewrite. */
 const IGNORED_FILE_LIMIT = 50_000;
+
+/**
+ * Answers about objects named by full ids (ancestry, full tree listings) never change, so they are kept across
+ * operations, least recently used first out. Only settled answers are kept; a failure is recomputed next time.
+ */
+class ImmutableFacts<T> {
+  readonly #values = new Map<string, T>();
+
+  constructor(private readonly limit: number) {}
+
+  async remember(key: string, compute: () => Promise<T>): Promise<T> {
+    const known = this.#values.get(key);
+    if (known !== undefined) {
+      this.#values.delete(key);
+      this.#values.set(key, known);
+      return known;
+    }
+    const value = await compute();
+    this.#values.set(key, value);
+    for (const oldest of this.#values.keys()) {
+      if (this.#values.size <= this.limit) break;
+      this.#values.delete(oldest);
+    }
+    return value;
+  }
+}
+
+/** Whether `head..base` holds any commit, by root and both full ids. */
+const commitsOnlyOnBase = new ImmutableFacts<boolean>(512);
+/** Every path of a full-id tree-ish, by root; a listing of 10k paths is well under a megabyte. */
+const fullTreePaths = new ImmutableFacts<readonly string[]>(32);
 
 type GitProcessLimit = <T>(work: () => Promise<T>) => Promise<T>;
 
@@ -228,7 +262,19 @@ function parseCommitActor(line: string, label: string) {
   return { date: `${match[3]} ${match[4]}`, email: match[2]!, name: match[1]! };
 }
 
+/** Parsed identities per cached commit buffer; GitImmutableObjects shares the buffer, so the parse is shared too. */
+const parsedCommits = new WeakMap<Buffer, GitCommitIdentity>();
+
 function parseRawCommit(contents: Buffer): GitCommitIdentity {
+  let identity = parsedCommits.get(contents);
+  if (!identity) {
+    identity = parseCommitContents(contents);
+    parsedCommits.set(contents, identity);
+  }
+  return { ...identity, parents: [...identity.parents] };
+}
+
+function parseCommitContents(contents: Buffer): GitCommitIdentity {
   const separator = contents.indexOf("\n\n");
   if (separator < 0) throw new Error("Git commit headers are invalid.");
   const headers = contents.subarray(0, separator).toString("utf8").split("\n");
@@ -1275,8 +1321,12 @@ export default class WorkbenchGitRepository {
     }
     if (currentHead === null) return { changedPaths: [], currentHead, kind: "incompatible" };
     if (ancestryBaseCommit !== null) {
-      const commitsOnlyOnBase = (await this.run(["rev-list", "--max-count=1", `${currentHead}..${ancestryBaseCommit}`])).trim();
-      if (commitsOnlyOnBase) return { changedPaths: [], currentHead, kind: "incompatible" };
+      const range = `${currentHead}..${ancestryBaseCommit}`;
+      const readDiverged = async () => Boolean((await this.run(["rev-list", "--max-count=1", range])).trim());
+      const diverged = isFullGitObjectId(currentHead) && isFullGitObjectId(ancestryBaseCommit)
+        ? await commitsOnlyOnBase.remember(`${this.root}\0${range}`, readDiverged)
+        : await readDiverged();
+      if (diverged) return { changedPaths: [], currentHead, kind: "incompatible" };
     }
     return {
       changedPaths: await this.listChangedPaths(contentBaseline, currentHead, paths),
@@ -1398,9 +1448,10 @@ export default class WorkbenchGitRepository {
 
   async listTreePaths(treeish: string | null, paths?: string[]) {
     const scopes = paths?.length && !paths.includes(".") ? this.normalizePaths(paths) : [];
-    return filterPathsByScopes(parseNullPaths(await this.run([
-      "ls-tree", "-r", "--name-only", "-z", await this.contentBase(treeish),
-    ])), scopes);
+    const base = await this.contentBase(treeish);
+    const list = async () => parseNullPaths(await this.run(["ls-tree", "-r", "--name-only", "-z", base]));
+    const all = isFullGitObjectId(base) ? await fullTreePaths.remember(`${this.root}\0${base}`, list) : await list();
+    return filterPathsByScopes([...all], scopes);
   }
 
   /** Every real-index writer calls this first, so a lock stranded by a dead writer never needs manual removal. */

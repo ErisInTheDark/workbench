@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default GitTreeObjects: tree diffs and path surgery in-process, reading through the operation's object reader and writing loose objects.
+ * - default GitTreeObjects: tree diffs and path surgery in-process, reading through the operation's object reader (parsing
+ *   each cached tree once) and writing loose objects.
  * - GitTreeEntry: one raw tree entry; name bytes are kept so untouched entries re-serialise byte-for-byte.
  */
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
@@ -40,6 +41,29 @@ function entriesByName(entries: readonly GitTreeEntry[]) {
   return byName;
 }
 
+/** Parsed entries per cached tree buffer; the buffer is shared through GitImmutableObjects, so its parse is too. */
+const parsedTrees = new WeakMap<Buffer, readonly GitTreeEntry[]>();
+
+function parseTree(id: string, bytes: Buffer): readonly GitTreeEntry[] {
+  const idBytes = id.length / 2;
+  const entries: GitTreeEntry[] = [];
+  let offset = 0;
+  while (offset < bytes.length) {
+    const space = bytes.indexOf(0x20, offset);
+    const nul = bytes.indexOf(0, space + 1);
+    if (space < 0 || nul < 0 || nul + 1 + idBytes > bytes.length) throw new Error(`Git tree ${id} is malformed.`);
+    const nameBytes = bytes.subarray(space + 1, nul);
+    entries.push(Object.freeze({
+      id: bytes.subarray(nul + 1, nul + 1 + idBytes).toString("hex"),
+      mode: bytes.subarray(offset, space).toString("ascii"),
+      name: nameBytes.toString("utf8"),
+      nameBytes: Buffer.from(nameBytes),
+    }));
+    offset = nul + 1 + idBytes;
+  }
+  return entries;
+}
+
 export default class GitTreeObjects {
   constructor(private readonly root: string, private readonly writer: GitObjectWriter) {}
 
@@ -50,24 +74,12 @@ export default class GitTreeObjects {
   async readTree(id: string): Promise<GitTreeEntry[]> {
     const [object] = await GitObjectReadSession.read(this.root, [id]);
     if (!object || object.type !== "tree" || !object.contents) throw new Error(`Git object ${id} is not a tree.`);
-    const bytes = object.contents;
-    const idBytes = id.length / 2;
-    const entries: GitTreeEntry[] = [];
-    let offset = 0;
-    while (offset < bytes.length) {
-      const space = bytes.indexOf(0x20, offset);
-      const nul = bytes.indexOf(0, space + 1);
-      if (space < 0 || nul < 0 || nul + 1 + idBytes > bytes.length) throw new Error(`Git tree ${id} is malformed.`);
-      const nameBytes = bytes.subarray(space + 1, nul);
-      entries.push({
-        id: bytes.subarray(nul + 1, nul + 1 + idBytes).toString("hex"),
-        mode: bytes.subarray(offset, space).toString("ascii"),
-        name: nameBytes.toString("utf8"),
-        nameBytes: Buffer.from(nameBytes),
-      });
-      offset = nul + 1 + idBytes;
+    let entries = parsedTrees.get(object.contents);
+    if (!entries) {
+      entries = parseTree(id, object.contents);
+      parsedTrees.set(object.contents, entries);
     }
-    return entries;
+    return [...entries];
   }
 
   async writeTree(entries: GitTreeEntry[]) {
