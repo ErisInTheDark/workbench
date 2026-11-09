@@ -3,9 +3,12 @@
  * - PRE_MODE_DENIAL: why a tool is refused before the thread's first mode.
  * - describeModeToolDenial/describeModeEditDenial: why the current mode refuses a tool or file edits.
  * - describeCompactionEditDenial: why an unrecovered compaction refuses edits.
+ * - describeLanesWaitDenial: why a subagent wait after a settle is refused until the lanes checklist is filed.
  * - isWorkflowDenialText: whether tool output carries any of these refusals, including inside a wrapper's own failure text.
  */
-import { describeCompactionRecovery, PRE_MODE_TOOLS, THREAD_STATE_TOOL, type CompactionRecovery } from "./workflow-modes.ts";
+import {
+  describeCompactionRecovery, LANES_CHECKLIST, PRE_MODE_TOOLS, SUBAGENT_WAIT_TOOL, THREAD_STATE_TOOL, type CompactionRecovery,
+} from "./workflow-modes.ts";
 
 export const PRE_MODE_DENIAL = `No mode entered yet; only ${[...PRE_MODE_TOOLS].join(", ")} run. Enter a mode with ${THREAD_STATE_TOOL} first.`;
 
@@ -21,10 +24,15 @@ export function describeCompactionEditDenial(recovery: CompactionRecovery) {
   return `Context was compacted; edits need ${describeCompactionRecovery(recovery)} first.`;
 }
 
+export function describeLanesWaitDenial(ids: readonly string[]) {
+  return `${SUBAGENT_WAIT_TOOL} needs the ${LANES_CHECKLIST} checklist (${ids.join(", ")}) filed after your latest settle. File it with ${THREAD_STATE_TOOL} first.`;
+}
+
 const DENIAL_PATTERNS = [
   /(?:^|[\s:])[^\s:]+ mode denies \S/u,
   /No mode entered yet; only \S/u,
   /Context was compacted; edits need \S/u,
+  /needs the \S+ checklist \([^)]*\) filed after your latest settle/u,
 ];
 
 export function isWorkflowDenialText(text: string) {

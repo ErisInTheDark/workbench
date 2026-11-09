@@ -42,6 +42,13 @@ Let the active agent identity influence child names. Do not use task slugs, role
 
 Pass every active child in one wait call. Treat it as a Workbench Long Wait. Do not use separate concurrent waits.
 
+<!-- Parents running many children kept settling a finished one, replying, then waiting on the rest while free lanes sat empty; counts were only checked when a wait woke them, so they drifted down unnoticed. A settle is the moment a lane frees: its receipt shows what still works per profile, and this gate makes refilling the price of the next wait. Not-applicable never resolves an item, so the count cannot be skipped. -->
+After a settle, <tool id="subagent_wait" /> is denied until you file this **Gotcha Checklist**:
+<proof-of-work id="lanes">
+- [ ] **Lanes [lanes.count]:** Per profile, children working now (from the settle result) against how many you may run.
+- [ ] **Refill [lanes.refill]:** For each free lane, the child you started, or the concrete reason no independent work can start.
+</proof-of-work>
+
 DO NOT USE <tool id="message_wait" /> TO WAIT FOR SUBAGENTS; IT MISSES SUBAGENT EVENTS.
 </docs>
 

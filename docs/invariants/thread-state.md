@@ -19,6 +19,7 @@
 - A thread has one live turn: admitting a turn settles earlier unsettled turns, and their undelivered agent-message steers resend into the new turn.
 - Agent messages never compact a sidebar thread or start a turn over its held questionnaire: when compaction is due or a questionnaire's turn is not live they are held pending and the send succeeds; a completed thread needs attention; the holds steer its next running turn.
 - Before a thread first enters a declared mode, only thread_state, recall and messaging tools run. After a completed compaction, edits and entering checklist-gated modes wait until an unfiltered own-thread recall and the compaction checklist follow it.
+- After a successful settle, `subagent_wait` is refused until the declared lanes checklist is answered after it; not-applicable never resolves an item.
 - Workflow state reads a Workbench tool the same whether called directly or through `mcp_call` on server `wb`.
 - A thread's workflow selection is recorded at creation; messages without `workflowIds` keep it. Cross-folder subagents start on the default workflow.
 - Promotion is owned by the child's daemon: an unsettled subagent becomes a top-level thread, its parent relationship ends, and a former remote parent stays in its network history. Only the user undoes it, from the promoting parent's own promote item; a child on another daemon admits it only while its network history still holds that parent.

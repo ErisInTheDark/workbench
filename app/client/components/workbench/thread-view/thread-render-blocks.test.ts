@@ -334,6 +334,17 @@ test("settling a subagent after waiting on its reply completes one coordination,
   ]).map(blockShape), [["subagentCoordination", ["wait", "reply", "stop"]]]);
 });
 
+test("a lanes-only proof between a settle and the next wait stays inside the coordination; a mixed filing splits it", () => {
+  const filing = (id: string, proofs: Record<string, string>) => mcpWithOutput(id, "thread_state", { proofs }, "Recorded.\nlanes: complete.\n");
+  const lanes = { "lanes.count": "2 ds41f of 8", "lanes.refill": "started Posy" };
+  const around = (proof: ThreadItem, settle: ThreadItem = mcp("settle", "subagent_settle", { names: ["Burdock"] })) => buildRenderableBlocks([
+    mcpWait("wait", ["Burdock"]), note("reply", "Burdock"), settle, proof, mcpWait("next", ["Posy"]),
+  ]).map(block => block.kind);
+  assert.deepEqual(around(filing("lanes", lanes)), ["subagentCoordination"]);
+  assert.deepEqual(around(filing("lanes", lanes), command("settle", "wb subagent settle --name Burdock")), ["subagentCoordination"], "beside a CLI settle row too");
+  assert.deepEqual(around(filing("mixed", { ...lanes, "plan.result": "a" })), ["subagentCoordination", "commandSequence", "item"]);
+});
+
 test("CLI waits fold only from blocks that are nothing but waits, and held messages never join an exchange", () => {
   const cliWait = (id: string, names: string[]) => command(id, `wb subagent wait ${names.map(name => `--name ${name}`).join(" ")}`);
   const folded = buildRenderableBlocks([cliWait("c1", ["Rose"]), note("m1", "Rose"), cliWait("c2", ["Rose", "Iris"]), note("m2", "Iris")]);

@@ -1,5 +1,5 @@
 /*
- * No exports. Tests protect coordination qualification, channel grouping, and hard transcript boundaries.
+ * No exports. Tests protect coordination qualification, channel grouping, lanes proofs as their own runs, and hard transcript boundaries.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -11,6 +11,7 @@ import {
   findThreadSubagentCoordinationSpans,
   groupThreadSubagentCoordinationConversation,
   readThreadSubagentCoordinationClaimAction,
+  readThreadSubagentCoordinationLanesProof,
   type ThreadSubagentCoordinationRole,
 } from "./thread-subagent-coordination";
 
@@ -257,6 +258,18 @@ test("subagent creation stays visible as a boundary inside the coordination conv
     { ids: ["to-luna"], kind: "outgoing" },
     { ids: ["create"], kind: "create" },
     { ids: ["to-luna-again"], kind: "outgoing" },
+  ]);
+});
+
+test("a lanes-only filing is its own conversation run; filings with other families or none are not coordination", () => {
+  const lanes = mcp("lanes", "thread_state", { proofs: { "lanes.count": "2 of 8" }, notApplicable: ["lanes.refill"] });
+  assert.equal(readThreadSubagentCoordinationLanesProof(mcp("mixed", "thread_state", { proofs: { "lanes.count": "2", "plan.result": "a" } })), null);
+  assert.equal(readThreadSubagentCoordinationLanesProof(mcp("title", "thread_state", { title: "Climb" })), null);
+  const runs = groupThreadSubagentCoordinationConversation([
+    mcp("to-luna", "message", { message: "prepare", name: "luna" }), lanes, mcp("to-luna-again", "message", { message: "go", name: "luna" }),
+  ], (target) => `${target.kind}:${target.value ?? ""}`);
+  assert.deepEqual(runs.map((run) => [run.kind, run.items.map((item) => item.id)]), [
+    ["outgoing", ["to-luna"]], ["lanesProof", ["lanes"]], ["outgoing", ["to-luna-again"]],
   ]);
 });
 

@@ -3,7 +3,7 @@
  * - WorkbenchThreadWorkflowPorts: where one thread's instruction selection, skills, pinned instructions and workflow ledger come from.
  * - WorkbenchThreadWorkflow: a thread's resolved overlays, ledger, current mode and process documents.
  * - default WorkbenchThreadWorkflowReader: own reading a thread's workflow state from the instructions it was given, and the edit and
- *   tool denials its lock state and current mode impose.
+ *   tool denials its lock state, lanes gate and current mode impose.
  */
 import path from "node:path";
 import { z } from "zod";
@@ -11,11 +11,11 @@ import { parseProcessDocumentRevision } from "workbench-shared/workbench/git/git
 import type { WorkbenchInstructionSelection } from "workbench-shared/workbench/provider/provider-input";
 import type { WorkbenchThreadSkill } from "workbench-shared/workbench/thread/thread-skill-state";
 import {
-  describeCompactionEditDenial, describeModeEditDenial, describeModeToolDenial, PRE_MODE_DENIAL,
+  describeCompactionEditDenial, describeLanesWaitDenial, describeModeEditDenial, describeModeToolDenial, PRE_MODE_DENIAL,
 } from "workbench-shared/workbench/thread/workflow-denials";
 import {
   awaitsFirstMode, compactionRecoveryNeeds, currentProcessDocuments, currentWorkflowMode, effectiveWorkflowMode, findWorkflowMode,
-  PRE_MODE_TOOLS, THREAD_STATE_TOOL, type WorkflowLedgerEntry, type WorkflowMode,
+  lanesWaitNeeds, PRE_MODE_TOOLS, SUBAGENT_WAIT_TOOL, THREAD_STATE_TOOL, type WorkflowLedgerEntry, type WorkflowMode,
 } from "workbench-shared/workbench/thread/workflow-modes";
 import {
   mergeWorkbenchInstructionLayers, readWorkbenchInstructionBaseLayers, readWorkbenchSkillLayers, type WorkbenchInstructionOverlays,
@@ -128,7 +128,7 @@ export default class WorkbenchThreadWorkflowReader {
   }
 
   /**
-   * thread_state can never be denied, so a lock or denying mode can always be left. Edit denials and the compaction lock also
+   * thread_state can never be denied, so a lock, the lanes gate or a denying mode can always be left. Edit denials and the compaction lock also
    * cover Git arc tools that write the worktree; `read` names native file-read tools. Process documents are editable in every
    * mode, so restoring one from its backups is too, though the locks still hold.
    */
@@ -139,6 +139,8 @@ export default class WorkbenchThreadWorkflowReader {
     if (awaitsFirstMode(state.ledger, state.overlays.modes)) return PRE_MODE_TOOLS.has(toolName) ? null : PRE_MODE_DENIAL;
     const lock = this.#lockDenial(state, worktreeTool);
     if (lock) return lock;
+    const lanes = toolName === SUBAGENT_WAIT_TOOL ? lanesWaitNeeds(state.ledger, state.overlays.checklists) : [];
+    if (lanes.length) return describeLanesWaitDenial(lanes);
     const definition = effectiveWorkflowMode(state.ledger, state.overlays.modes);
     const deny = definition?.deny ?? [];
     const editTool = worktreeTool && !isProcessDocumentRestore(toolName, input) && deny.some(token => token === "edit" || token === "edit:claims");

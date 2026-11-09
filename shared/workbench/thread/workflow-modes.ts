@@ -8,9 +8,13 @@
  * - WorkflowModeSchema/WorkflowMode: one instruction-declared mode: its icon, colour, proofs due on entry, resets, entry sources, message precondition, status pairing and denials.
  * - WorkflowLedgerSource/WorkflowLedgerEntry/readWorkflowLedgerEntries: what one recorded Workbench call contributed to a thread's workflow;
  *   user-visible agent messages join the ledger as user message entries, successful messages to the parent as parent ones,
- *   completed compactions as compaction entries and unfiltered recalls of the thread's own history as recall entries.
+ *   completed compactions as compaction entries, unfiltered recalls of the thread's own history as recall entries, and
+ *   successful settles (or stops that settle) as settle entries.
  * - PRE_MODE_TOOLS: the only tools a thread runs before it first enters a declared mode.
  * - COMPACTION_CHECKLIST: the checklist family a compaction needs resolved before edits or checklist-gated modes.
+ * - LANES_CHECKLIST/SUBAGENT_SETTLE_TOOLS/SUBAGENT_WAIT_TOOL: the checklist a settle needs answered before the next subagent wait,
+ *   and the tools that settle and wait.
+ * - lanesWaitNeeds: the lanes items still owed since the latest settle.
  * - awaitsFirstMode: whether a workflow declaring modes has never entered one.
  * - CompactionRecovery/compactionRecoveryNeeds/describeCompactionRecovery: what the latest compaction still needs, and its readable form.
  * - readThreadStateCall/readModeEntered/readFiledProofs: a transcript call's thread_state arguments, entered mode, and filed proofs.
@@ -35,11 +39,16 @@ const LEGACY_MODE_TOOL = "mode_set";
 const LEGACY_PROOF_TOOL = "proof_of_work";
 const MESSAGE_AGENT_TOOL = "message_agent";
 const RECALL_TOOL = "thread_recall";
+const SETTLE_TOOL = "subagent_settle";
+const STOP_TOOL = "subagent_stop";
+export const SUBAGENT_SETTLE_TOOLS = [SETTLE_TOOL, STOP_TOOL] as const;
+export const SUBAGENT_WAIT_TOOL = "subagent_wait";
 
 export const PRE_MODE_TOOLS: ReadonlySet<string> = new Set([
   THREAD_STATE_TOOL, RECALL_TOOL, "thread_recall_search", "message_user", MESSAGE_AGENT_TOOL,
 ]);
 export const COMPACTION_CHECKLIST = "compaction";
+export const LANES_CHECKLIST = "lanes";
 
 export const ThreadStateSchema = z.object({
   ...ProofOfWorkBuckets,
@@ -96,9 +105,11 @@ export type WorkflowLedgerEntry =
   | { readonly kind: "processDocuments"; readonly paths: readonly string[] }
   | { readonly kind: "message"; readonly audience: MessageAudience }
   | { readonly kind: "compaction" }
-  | { readonly kind: "recall" };
+  | { readonly kind: "recall" }
+  | { readonly kind: "settle" };
 
 const ParentMessageSchema = z.object({ parent: z.literal(true) }).passthrough();
+const StopSettleSchema = z.object({ settle: z.literal(true) }).passthrough();
 const RecallSchema = z.object({ threadId: z.string().optional(), kinds: z.array(z.string()).optional(), turn: z.string().optional() }).passthrough();
 
 function proofOf(state: ThreadState): ProofOfWork | null {
@@ -133,6 +144,8 @@ export function readWorkflowLedgerEntries({ threadId, tool, args, failed }: Work
   }
   if (failed) return [];
   if (tool === MESSAGE_AGENT_TOOL) return ParentMessageSchema.safeParse(args).success ? [{ kind: "message", audience: "parent" }] : [];
+  if (tool === SETTLE_TOOL) return [{ kind: "settle" }];
+  if (tool === STOP_TOOL) return StopSettleSchema.safeParse(args).success ? [{ kind: "settle" }] : [];
   if (tool === RECALL_TOOL) {
     const parsed = RecallSchema.safeParse(args);
     if (!parsed.success || parsed.data.kinds?.length || parsed.data.turn) return [];
@@ -218,19 +231,36 @@ export interface CompactionRecovery {
   readonly proofs: readonly string[];
 }
 
-/** Null when the thread never compacted or has recovered since its latest compaction; not-applicable never resolves an item. */
+/**
+ * The entries after the latest `boundary` entry, and which items of `checklist` they leave unanswered; null without such an
+ * entry. Not-applicable never resolves an item, and an undeclared checklist owes none.
+ */
+function sinceLatest(
+  ledger: readonly WorkflowLedgerEntry[], boundary: WorkflowLedgerEntry["kind"], catalogue: readonly ProofOfWorkChecklist[], checklist: string,
+) {
+  let index = ledger.length - 1;
+  while (index >= 0 && ledger[index]!.kind !== boundary) index -= 1;
+  if (index < 0) return null;
+  const after = ledger.slice(index + 1);
+  const filed = mergeProofs(after.flatMap(entry => entry.kind === "proof" ? [entry.proof] : []));
+  const unanswered = catalogue.find(declared => declared.id === checklist)?.items
+    .map(item => item.id).filter(id => filed.get(id)?.kind !== "answered") ?? [];
+  return { after, unanswered };
+}
+
+/** Null when the thread never compacted or has recovered since its latest compaction. */
 export function compactionRecoveryNeeds(
   ledger: readonly WorkflowLedgerEntry[], catalogue: readonly ProofOfWorkChecklist[],
 ): CompactionRecovery | null {
-  let boundary = ledger.length - 1;
-  while (boundary >= 0 && ledger[boundary]!.kind !== "compaction") boundary -= 1;
-  if (boundary < 0) return null;
-  const after = ledger.slice(boundary + 1);
-  const recall = !after.some(entry => entry.kind === "recall");
-  const filed = mergeProofs(after.flatMap(entry => entry.kind === "proof" ? [entry.proof] : []));
-  const proofs = catalogue.find(checklist => checklist.id === COMPACTION_CHECKLIST)?.items
-    .map(item => item.id).filter(id => filed.get(id)?.kind !== "answered") ?? [];
-  return recall || proofs.length ? { recall, proofs } : null;
+  const since = sinceLatest(ledger, "compaction", catalogue, COMPACTION_CHECKLIST);
+  if (!since) return null;
+  const recall = !since.after.some(entry => entry.kind === "recall");
+  return recall || since.unanswered.length ? { recall, proofs: since.unanswered } : null;
+}
+
+/** The lanes checklist items a wait still needs answered since the latest settle; empty when it may wait. */
+export function lanesWaitNeeds(ledger: readonly WorkflowLedgerEntry[], catalogue: readonly ProofOfWorkChecklist[]): readonly string[] {
+  return sinceLatest(ledger, "settle", catalogue, LANES_CHECKLIST)?.unanswered ?? [];
 }
 
 export function describeCompactionRecovery({ recall, proofs }: CompactionRecovery) {

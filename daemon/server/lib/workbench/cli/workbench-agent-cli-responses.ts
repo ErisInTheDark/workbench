@@ -5,7 +5,7 @@
  */
 import type { WorkbenchAgentCliRequest } from "./workbench-agent-cli-commands.ts";
 import { renderGitArcResponse } from "./git-arc-output";
-import { renderSubagentListOutput, renderSubagentSettleOutput } from "../subagent/subagent-output";
+import { renderSubagentListOutput, renderSubagentSettleOutput, type SubagentLanes } from "../subagent/subagent-output";
 import type { WorkbenchSubagentSummary } from "workbench-shared/types";
 import { createGitArcOperationRejected, formatGitArcFailureReceipt, GitArcFailureEnvelopeSchema } from "workbench-shared/workbench/git/git-arc-failures";
 import type { GitArcMcpResult } from "workbench-shared/workbench/git/git-arc-mcp-result";
@@ -83,7 +83,8 @@ export function adaptWorkbenchAgentCliResponse({
         } : null;
         return name && threadId ? [{ name, threadId, ...handover ? { handover } : {} }] : [];
       }) : [];
-      return succeeded(renderSubagentSettleOutput({ settled, blocked: [] }));
+      const lanes = readSubagentLanes(payload?.lanes);
+      return succeeded(renderSubagentSettleOutput({ settled, blocked: [], ...lanes ? { lanes } : {} }));
     }
     case "browse-command":
       return adaptBrowseCommand(payload, text);
@@ -143,6 +144,17 @@ function adaptDaemonReload(payload: Record<string, unknown> | null, fallback: st
     `Applied: ${applied.length ? applied.join(", ") : "none"}`,
     `Queued: ${queued.length ? queued.join(", ") : "none"}`,
   ].join("\n"));
+}
+
+function readSubagentLanes(value: unknown): SubagentLanes | null {
+  if (!isRecord(value)) return null;
+  const unreadable = readString(value, "unreadable");
+  if (unreadable) return { unreadable };
+  const working = Array.isArray(value.working) ? value.working.filter(isRecord).flatMap((entry) => {
+    const profile = readString(entry, "profile");
+    return profile && typeof entry.count === "number" ? [{ profile, count: entry.count }] : [];
+  }) : [];
+  return { working, idle: readStringArray(value, "idle") };
 }
 
 function readError(payload: Record<string, unknown> | null) {

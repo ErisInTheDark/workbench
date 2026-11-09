@@ -66,6 +66,7 @@ import {
   findThreadSubagentCoordinationSpans,
   readThreadSubagentCoordinationClaimAction,
   readThreadSubagentCoordinationCreate,
+  readThreadSubagentCoordinationLanesProof,
   readThreadSubagentCoordinationTargetAction,
   readThreadSubagentCoordinationOutgoingMessage,
   readThreadSubagentCoordinationQueueCheck,
@@ -410,7 +411,8 @@ function splitCoordinationCommandSequence(
     || segment.kind === "subagentWait"
     || segment.kind === "subagentQueueCheck"
     || segment.kind === "subagent" && readThreadSubagentCoordinationCreate(segment.item)
-    || segment.kind === "gitArc" && readThreadSubagentCoordinationClaimAction(segment.item))) return [block];
+    || segment.kind === "gitArc" && readThreadSubagentCoordinationClaimAction(segment.item)
+    || segment.kind === "commands" && segment.items.every(item => readThreadSubagentCoordinationLanesProof(item)))) return [block];
   return segments.map(segment => {
     if (segment.kind === "approval" || segment.kind === "commands") {
       return { items: segment.items, kind: "commandSequence" };
@@ -423,6 +425,10 @@ function splitCoordinationCommandSequence(
 }
 
 function getCoordinationBlockRole(block: ThreadRenderableBlock): ThreadSubagentCoordinationRole | null {
+  // thread_state filings outside mode switches draw as command rows, so a lanes filing arrives as a sequence of its own.
+  if (block.kind === "commandSequence" && block.items.length && block.items.every(item => readThreadSubagentCoordinationLanesProof(item))) {
+    return { incoming: false, itemCount: 1, outgoing: false };
+  }
   if (block.kind === "agentMessageSequence") {
     return block.state === "delivered" ? { incoming: true, itemCount: block.items.length, outgoing: false } : null;
   }

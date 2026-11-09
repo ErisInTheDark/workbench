@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchSubagentControllerOptions: provider operations, durable store, message-wait observations, settle handover ports and validated project dependencies.
- * - default WorkbenchSubagentController: own durable parent-child metadata, authorization, cross-harness lifecycle, per-child settlement with optional handover, promotion into top-level threads and the user taking a promoted child back, forwarding or denying children's approvals, and waits that end on caller abort or runtime drain; children in other folders or on other daemons go through WorkbenchRemoteSubagents.
+ * - default WorkbenchSubagentController: own durable parent-child metadata, authorization, cross-harness lifecycle, per-child settlement with optional handover and the lanes left working after it, promotion into top-level threads and the user taking a promoted child back, forwarding or denying children's approvals, and waits that end on caller abort or runtime drain; children in other folders or on other daemons go through WorkbenchRemoteSubagents.
  */
 import { randomUUID } from "node:crypto";
 
@@ -16,6 +16,7 @@ import {
   type AgentEndpointProjectResolution,
 } from "../lib/workbench/project/agent-endpoint-project";
 import {
+  countSubagentLanes,
   renderSubagentQuestionnaireOutput,
   renderSubagentSettleOutput,
   renderSubagentTurnOutput,
@@ -342,14 +343,15 @@ export default class WorkbenchSubagentController {
     return { callerThreadId: caller.threadId, cwd, harness: caller.harness, project: resolvedProject.project };
   }
 
-  private async list(params: Record<string, unknown>) {
+  /** Every direct child of the caller, settled or not, joined with its lifecycle here or on its own daemon. */
+  private async summaries(params: Record<string, unknown>, signal: AbortSignal): Promise<WorkbenchSubagentSummary[]> {
     const cwd = requiredString(params, "cwd");
     const parentThreadId = this.readThreadId(params, typeof params.parentThreadId === "string" ? "parentThreadId" : "callerThreadId");
     const project = await this.resolveProjectFromCwd(cwd, { endpointName: "Workbench subagent list", ownerThreadId: parentThreadId });
     const relationships = (await this.subagentStore.list({ parentThreadId, projectId: project.project.id })).subagents;
     const remoteRows = this.remote && relationships.some(record => record.location)
-      ? await this.remote.read(await this.remoteCaller(params), relationships, this.lifetime.signal) : new Map<WorkbenchThreadId, RemoteChildRow>();
-    const joined: WorkbenchSubagentSummary[] = await Promise.all(relationships.map(async (relationship) => {
+      ? await this.remote.read(await this.remoteCaller(params), relationships, signal) : new Map<WorkbenchThreadId, RemoteChildRow>();
+    return await Promise.all(relationships.map(async (relationship) => {
       const row = remoteRows.get(relationship.threadId);
       if (row) return { ...relationship, activityStatus: row.lifecycle.kind === "working" ? "active" as const : "inactive" as const, lastActivityAt: row.activityAt, lifecycle: row.lifecycle, pinned: row.pinned };
       const entry = await this.threadState?.getEntry(project.project.id, relationship.harness, relationship.threadId);
@@ -357,6 +359,10 @@ export default class WorkbenchSubagentController {
         ? { ...relationship, activityStatus: entry.lifecycle.kind === "working" ? "active" as const : "inactive" as const, lastActivityAt: entry.activityAt, lifecycle: entry.lifecycle, pinned: entry.pinned }
         : { ...relationship, activityStatus: "unknown" as const, lastActivityAt: relationship.updatedAt, pinned: false };
     }));
+  }
+
+  private async list(params: Record<string, unknown>) {
+    const joined = await this.summaries(params, this.lifetime.signal);
     const wantsSettled = params.settled === true;
     const filtered = joined.filter((relationship) => Boolean(relationship.lifecycle?.settled) === wantsSettled).sort((left, right) => {
       const rank = (record: WorkbenchSubagentSummary) => record.lifecycle?.kind === "needsAttention" ? 0 : record.lifecycle?.kind === "completed" || record.lifecycle?.kind === "stopped" ? 1 : 2;
@@ -835,8 +841,22 @@ export default class WorkbenchSubagentController {
     return params.settle === true ? await this.settle(params, signal) : {};
   }
 
-  /** Settles every selected child it can and reports each outcome; any child left unsettled fails the call with the full receipt. */
-  private async settle(params: Record<string, unknown>, signal: AbortSignal) {
+  /**
+   * Settles every selected child it can and reports each outcome with the lanes left after it; any child left unsettled fails
+   * the call with the full receipt. Lanes that cannot be read say why rather than undo a settle that happened.
+   */
+  private async settle(params: Record<string, unknown>, signal: AbortSignal): Promise<SubagentSettleReceipt> {
+    const outcome = await this.settleChildren(params, signal);
+    const lanes = await this.summaries(params, signal).then(
+      children => countSubagentLanes(children.filter(child => !child.lifecycle?.settled)),
+      (error: unknown) => ({ unreadable: error instanceof Error ? error.message : "unknown failure" }),
+    );
+    const receipt = { ...outcome, lanes };
+    if (receipt.blocked.length) throw new Error(renderSubagentSettleOutput(receipt));
+    return receipt;
+  }
+
+  private async settleChildren(params: Record<string, unknown>, signal: AbortSignal): Promise<SubagentSettleReceipt> {
     const threadState = this.threadState;
     if (!threadState) throw new Error("Subagent lifecycle state is unavailable.");
     const owned = await this.ownedRecords(params);
@@ -858,10 +878,7 @@ export default class WorkbenchSubagentController {
       }
     }
     const records = owned.filter(item => !item.location);
-    if (!records.length) {
-      if (remoteReceipt.blocked.length) throw new Error(renderSubagentSettleOutput(remoteReceipt));
-      return remoteReceipt;
-    }
+    if (!records.length) return remoteReceipt;
     const parent = handover ? {
       harness: WorkbenchHarnessSchema.parse(params.callerHarness),
       threadId: this.readThreadId(params, "callerThreadId"),
@@ -902,7 +919,6 @@ export default class WorkbenchSubagentController {
     if (receipt.settled.some(settled => records.some(record => record.threadId === settled.threadId))) {
       await this.pushRostersIfRemote(params, signal);
     }
-    if (receipt.blocked.length) throw new Error(renderSubagentSettleOutput(receipt));
     return receipt;
   }
 

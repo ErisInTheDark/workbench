@@ -180,7 +180,7 @@ const stop = defineWorkbenchAgentCommand({
 });
 
 const settle = defineWorkbenchAgentCommand({
-  description: "Settle one or more completed or stopped direct children, reporting each outcome. handover first moves each child's Git claims, saved stash and todos to you.",
+  description: "Settle one or more completed or stopped direct children, reporting each outcome and how many children each profile still has working. handover first moves each child's Git claims, saved stash and todos to you.",
   helpGroups: ["subagent"],
   words: ["subagent", "settle"],
   usage: "wb subagent settle (--id <id> | --name <name>) [...] [--handover]",

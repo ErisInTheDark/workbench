@@ -1,17 +1,20 @@
 /*
- * Exports:
- * - No production exports; Node tests cover subagent wait output and empty questionnaire responses. Keywords: subagent, wait, questionnaire, output, test.
+ * No production exports. Tests subagent questionnaire, approval, turn and wait output, empty questionnaire responses, and the lanes
+ * a settle reports.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
+import { WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
+import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
-import type { WorkbenchUserInputRequest } from "workbench-shared/types";
+import type { WorkbenchSubagentSummary, WorkbenchUserInputRequest } from "workbench-shared/types";
 import { buildWorkbenchApprovalPresentation } from "../approval-presentation.ts";
 import {
+  countSubagentLanes,
   createEmptySubagentQuestionnaireResponse,
   renderSubagentQuestionnaireOutput,
+  renderSubagentSettleOutput,
   renderSubagentTurnOutput,
   renderSubagentWaitResultOutput,
 } from "./subagent-output.ts";
@@ -110,6 +113,27 @@ test("leads with the thread error or interruption instead of empty output", () =
   assert.match(renderSubagentTurnOutput(thread([partial]), { kind: "needsAttention", reason: "interrupted", settled: false, turnId }), /^Turn was interrupted\.[^]*\n\nHalfway$/u);
   assert.match(renderSubagentTurnOutput(thread([]), { ...failed, resumeAt: 5_000 }), /^Thread error: Selected model is at capacity\. .*resumes/u);
   assert.equal(renderSubagentTurnOutput(thread([partial]), null), "Halfway");
+});
+
+test("lanes count working children per profile, most first, and name the unsettled ones not working", () => {
+  const child = (name: string, profileName: string, kind: "working" | "completed" | null): WorkbenchSubagentSummary => ({
+    createdAt: 1, cwd: ".", directSubagentIndex: 0, harness: "opencode", name, parentThreadId: WorkbenchThreadIdSchema.parse("parent"),
+    profileId: profileName, profileName, projectId: testProjectIds.project, threadId: WorkbenchThreadIdSchema.parse(name), title: name,
+    updatedAt: 1, activityStatus: "unknown", lastActivityAt: 1,
+    ...kind === "working" ? { lifecycle: { kind: "working", settled: false } as never }
+      : kind === "completed" ? { lifecycle: { kind: "completed", reason: "providerInactive", settled: false } } : {},
+  });
+  const lanes = countSubagentLanes([
+    child("Posy", "Opus", "working"), child("Hazel", "ds41f", "working"), child("Clover", "ds41f", "working"),
+    child("Basil", "", "working"), child("Aspen", "ds41f", "completed"), child("Lost", "ds41f", null),
+  ]);
+  assert.deepEqual(lanes, {
+    working: [{ profile: "ds41f", count: 2 }, { profile: "Opus", count: 1 }, { profile: "unnamed profile", count: 1 }],
+    idle: ["Aspen", "Lost"],
+  });
+  const receipt = renderSubagentSettleOutput({ settled: [{ name: "Yuzu", threadId: "child-1" }], blocked: [], lanes });
+  for (const fact of ["Yuzu", "2 ds41f", "1 Opus", "Aspen", "Lost"]) assert.ok(receipt.includes(fact), fact);
+  assert.match(renderSubagentSettleOutput({ settled: [], blocked: [], lanes: { unreadable: "daemon offline" } }), /daemon offline/u);
 });
 
 test("identifies multiplexed wait results while preserving singular output", () => {

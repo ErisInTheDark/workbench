@@ -2,7 +2,8 @@
  * Exports: none. Tests protect subagent settle: a late terminal lifecycle is awaited, a still-working child is
  * reported at the deadline, a runtime drain aborts the wait, every selected child gets its own outcome, refused
  * mutations name held claims, stash, required todos or addressed feedback, handover moves Git work and todos
- * before settling while a refused adoption leaves the child untouched, and stop settles only when asked.
+ * before settling while a refused adoption leaves the child untouched, stop settles only when asked, and every receipt counts the
+ * lanes still working per profile and the unsettled children not working.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -23,7 +24,9 @@ const childThreadId = identitySchemas.WorkbenchThreadIdSchema.parse("child-threa
 const secondThreadId = identitySchemas.WorkbenchThreadIdSchema.parse("second-child-thread");
 const projectId = testProjectIds.independent;
 
-type Lifecycle = { kind: "working" | "completed" | "stopped" };
+type Lifecycle = { kind: "working" | "completed" | "stopped"; settled?: boolean };
+/** Mochi starts working under the Lily profile, so a settle of Yuzu alone leaves this. */
+const mochiWorking = { working: [{ profile: "Lily", count: 1 }], idle: [] };
 interface ChildState {
   gitArc: unknown;
   hold: WorkbenchThreadSettlementHold | null;
@@ -93,7 +96,9 @@ async function createHarness() {
         const threadId = (request as { identity: { threadId: string } }).identity.threadId;
         events.push(`settle:${threadId}`);
         const state = child(threadId);
-        return { accepted: !state.refuseMutation && !state.hold && !state.gitArc };
+        const accepted = !state.refuseMutation && !state.hold && !state.gitArc;
+        if (accepted) state.lifecycle = { ...state.lifecycle, settled: true };
+        return { accepted };
       },
       subscribe: () => () => undefined,
     },
@@ -130,7 +135,7 @@ test("settle waits for a late terminal lifecycle before mutating", async (contex
 
   const response = await pending;
   assert.equal(response.error, undefined);
-  assert.deepEqual(response.result, { settled: [{ name: "Yuzu", threadId: childThreadId }], blocked: [] });
+  assert.deepEqual(response.result, { settled: [{ name: "Yuzu", threadId: childThreadId }], blocked: [], lanes: mochiWorking });
   assert.equal(harness.mutations.length, 1);
   assert.equal(harness.mutations[0]?.method, "workbench/thread-state/settle");
 });
@@ -144,7 +149,7 @@ test("stop settles only when asked, and reports a child it stopped but could not
 
   harness.setLifecycle({ kind: "working" });
   const settled = await harness.stop({ settle: true });
-  assert.deepEqual(settled.result, { settled: [{ name: "Yuzu", threadId: childThreadId }], blocked: [] });
+  assert.deepEqual(settled.result, { settled: [{ name: "Yuzu", threadId: childThreadId }], blocked: [], lanes: mochiWorking });
   assert.deepEqual(harness.events, [`stop:${childThreadId}`, `stop:${childThreadId}`, `settle:${childThreadId}`]);
 
   harness.setSettlementHold("requiredTodos");
@@ -169,7 +174,21 @@ test("a child still working at the deadline is reported while its terminal sibli
   const response = await pending;
   assert.match(response.error?.message ?? "", /Not settled Yuzu \(child-thread\): can be settled only after it is Completed or Stopped/u);
   assert.match(response.error?.message ?? "", /Settled Mochi \(second-child-thread\)\./u);
+  assert.ok(response.error?.message.includes("1 Lily"), "a partial settle still reports the lane left working");
   assert.deepEqual(harness.mutations.map(({ identity }) => (identity as { threadId: string }).threadId), [secondThreadId]);
+});
+
+test("lanes leave out every settled child and name an unsettled one that is not working", async (context) => {
+  const harness = await createHarness();
+  context.after(() => harness.controller.dispose());
+  harness.setLifecycle({ kind: "completed" });
+  harness.setLifecycle({ kind: "completed" }, secondThreadId);
+  assert.deepEqual((await harness.settle()).result, {
+    settled: [{ name: "Yuzu", threadId: childThreadId }], blocked: [], lanes: { working: [], idle: ["Mochi"] },
+  });
+  assert.deepEqual((await harness.settle([secondThreadId])).result, {
+    settled: [{ name: "Mochi", threadId: secondThreadId }], blocked: [], lanes: { working: [], idle: [] },
+  });
 });
 
 test("a runtime drain aborts a pending settle wait", async (context) => {
@@ -242,6 +261,7 @@ test("handover adopts Git work with its stash, then moves todos, then settles", 
   assert.deepEqual(response.result, {
     settled: [{ name: "Yuzu", threadId: childThreadId, handover: { claimCount: 2, stashedPathCount: 1, todoIds: [4, 5] } }],
     blocked: [],
+    lanes: mochiWorking,
   });
 });
 

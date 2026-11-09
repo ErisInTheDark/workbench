@@ -1,6 +1,6 @@
 /*
  * No production exports. Tests pinned instruction layers over current files, and mode denials: claimed edits vs gitignored ones,
- * process document exemptions, tool and arc worktree denials, the pre-mode and compaction locks, the first declared mode standing in
+ * process document exemptions, tool and arc worktree denials, the pre-mode and compaction locks, the lanes gate on waits after a settle, the first declared mode standing in
  * for an undeclared one, and that thread_state is never denied.
  */
 import assert from "node:assert/strict";
@@ -127,6 +127,17 @@ test("an unrecovered compaction denies every edit and worktree tool until a reca
   const recovered = compacted({ kind: "recall" }, { kind: "proof", proof: { proofs: { "compaction.narrative": "request, plan" } } });
   assert.equal(await recovered.readEditDenial("t", [claimed], [claimed]), null);
   assert.equal(await recovered.readToolDenial("t", "git_arc_restore"), null);
+});
+
+test("after a settle, subagent_wait waits for the lanes checklist answered after it; other tools stay open", async () => {
+  const open: WorkflowMode = { ...review, name: "Open", deny: [] };
+  const lanes = { id: "lanes", hidden: false, items: [{ id: "lanes.count", label: "Lanes" }, { id: "lanes.refill", label: "Refill" }] };
+  const counted = { kind: "proof", proof: { proofs: { "lanes.count": "3 ds41f of 8", "lanes.refill": "started Posy" } } } as const;
+  const settled = (...after: WorkflowLedgerEntry[]) => reader([{ kind: "mode", mode: "Open" }, counted, { kind: "settle" }, ...after], [open], [lanes]);
+  assert.match(await settled().readToolDenial("t", "subagent_wait") ?? "", /lanes\.count, lanes\.refill/u, "a proof before the settle is stale");
+  assert.equal(await settled().readToolDenial("t", "subagent_create"), null);
+  assert.equal(await settled(counted).readToolDenial("t", "subagent_wait"), null);
+  assert.equal(await reader([{ kind: "mode", mode: "Open" }, { kind: "settle" }], [open]).readToolDenial("t", "subagent_wait"), null, "undeclared, no gate");
 });
 
 test("a mode denies its listed tools and, with edit denials, arc tools that write the worktree; never thread_state", async () => {

@@ -1,6 +1,6 @@
 /*
  * No production exports. Tests the workflow ledger keeps Workbench filings, only successful switches, user-visible agent messages,
- * successful messages to the parent, completed compactions and own unfiltered recalls, in transcript order across turns, anchored by
+ * successful messages to the parent, successful settles, completed compactions and own unfiltered recalls, in transcript order across turns, anchored by
  * a mode entered before its window.
  */
 import assert from "node:assert/strict";
@@ -187,6 +187,26 @@ test("a mode entered through mcp_call before the ledger window still governs the
     })));
 
     assert.deepEqual(new WorkbenchWorkflowLedgerRepository(database).read("thread")[0], { kind: "mode", mode: "Implement" });
+  } finally { database.close(); }
+});
+
+test("successful settles and settling stops join the ledger, directly or through mcp_call; plain and failed ones do not", () => {
+  const database = new Database(":memory:");
+  try {
+    database.pragma("foreign_keys = ON");
+    installWorkbenchDatabaseSchema(database);
+    seedThread(database, "thread");
+    settleTurn(database, "thread", 0, [
+      call("open", "thread_state", { mode: "Implement" }),
+      call("settle", "subagent_settle", { names: ["posy"], handover: true }),
+      call("stop", "subagent_stop", { names: ["posy"] }),
+      call("blocked", "subagent_settle", { names: ["posy"] }, { failed: true }),
+      call("stop-settle", "mcp_call", { server: "wb", tool: "subagent_stop", arguments: { names: ["posy"], settle: true } }),
+    ]);
+
+    assert.deepEqual(new WorkbenchWorkflowLedgerRepository(database).read("thread"), [
+      { kind: "mode", mode: "Implement" }, { kind: "settle" }, { kind: "settle" },
+    ]);
   } finally { database.close(); }
 });
 

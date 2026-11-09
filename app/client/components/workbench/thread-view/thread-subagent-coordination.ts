@@ -7,13 +7,16 @@
  * - readThreadSubagentCoordinationTargetAction: read one successful or active subagent settle or stop.
  * - readThreadSubagentCoordinationCreate: read one visible successful or active subagent creation.
  * - readThreadSubagentCoordinationQueueCheck: read one visible read-only CLI or MCP queue check.
- * - groupThreadSubagentCoordinationConversation: regroup message channels around create and queue-check boundaries.
+ * - readThreadSubagentCoordinationLanesProof: read one filing of only the lanes checklist.
+ * - groupThreadSubagentCoordinationConversation: regroup message channels around create, settle, lanes proof and queue-check boundaries.
  */
 
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { readGitArcMcpResult } from "workbench-shared/workbench/git/git-arc-mcp-result";
 import reportClientSchemaError from "workbench-shared/workbench/report-client-schema-error";
 import { readWorkbenchAgentMessageItem } from "workbench-shared/workbench/thread/thread-agent-message";
+import { proofFamily } from "workbench-shared/workbench/thread/proof-of-work";
+import { LANES_CHECKLIST, readFiledProofs } from "workbench-shared/workbench/thread/workflow-modes";
 import {
   getThreadCommandDisplay,
   getThreadCommandExecutionOutcome,
@@ -74,11 +77,14 @@ export type ThreadSubagentCoordinationTarget = {
 
 type IncomingCoordinationItem = Extract<ThreadItem, { type: "functionCallOutput" | "userMessage" }>;
 
+type CoordinationLanesProofItem = Extract<ThreadItem, { type: "mcpToolCall" }>;
+
 export type ThreadSubagentCoordinationConversationRun =
   | { items: IncomingCoordinationItem[]; kind: "incoming" }
   | { items: [CoordinationCreateItem]; kind: "create" }
   | { items: [CoordinationQueueCheckItem]; kind: "queueCheck" }
   | { items: [CoordinationCreateItem]; kind: "targetAction" }
+  | { items: [CoordinationLanesProofItem]; kind: "lanesProof" }
   | { items: ThreadItem[]; kind: "outgoing"; target: ThreadSubagentCoordinationTarget };
 
 function getCommandDisplay(item: Extract<ThreadItem, { type: "commandExecution" }>) {
@@ -192,6 +198,14 @@ export function readThreadSubagentCoordinationCreate(
     && operation.title
     ? { item, name: operation.name }
     : null;
+}
+
+/** A filing of only the lanes checklist belongs with the settles it counts; any other family keeps a filing in the main transcript. */
+export function readThreadSubagentCoordinationLanesProof(item: ThreadItem): CoordinationLanesProofItem | null {
+  if (item.type !== "mcpToolCall") return null;
+  const filed = readFiledProofs(item);
+  const ids = filed ? [...Object.keys(filed.proofs ?? {}), ...filed.notApplicable ?? []] : [];
+  return ids.length && ids.every(id => proofFamily(id) === LANES_CHECKLIST) ? item : null;
 }
 
 export function readThreadSubagentCoordinationQueueCheck(
@@ -330,6 +344,12 @@ export function groupThreadSubagentCoordinationConversation(
     if (targetAction) {
       flush();
       runs.push({ items: [targetAction.item], kind: "targetAction" });
+      continue;
+    }
+    const lanesProof = readThreadSubagentCoordinationLanesProof(item);
+    if (lanesProof) {
+      flush();
+      runs.push({ items: [lanesProof], kind: "lanesProof" });
       continue;
     }
     const incoming = (item.type === "functionCallOutput" || item.type === "userMessage")

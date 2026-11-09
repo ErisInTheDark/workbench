@@ -3,8 +3,9 @@
  * - createEmptySubagentQuestionnaireResponse: resolve every pending question without a selection.
  * - renderSubagentQuestionnaireOutput/renderSubagentTurnOutput: render paused and settled WB turns, leading with the lifecycle's thread error or interruption; an approval shows what it asks and the parent's forward/deny route.
  * - renderSubagentWaitResultOutput: identify which child triggered a multiplexed wait while preserving singular output.
- * - SubagentSettleHandover/SubagentSettleReceipt: what a settle moved to the parent and every child's outcome.
- * - renderSubagentListOutput/renderSubagentSettleOutput: render relationship lists and per-child settlement receipts.
+ * - SubagentSettleHandover/SubagentLanes/SubagentSettleReceipt: what a settle moved to the parent, every child's outcome, and the lanes left.
+ * - countSubagentLanes: per profile, how many unsettled children work now, and which are not working.
+ * - renderSubagentListOutput/renderSubagentSettleOutput: render relationship lists and per-child settlement receipts with their lanes.
  */
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import { isWorkbenchApprovalRequest } from "workbench-shared/workbench/thread/thread-user-input-requests";
@@ -119,9 +120,38 @@ export interface SubagentSettleHandover {
   todoIds: number[];
 }
 
+export type SubagentLanes =
+  /** `working`: children working now per profile, most first; `idle`: names of unsettled children not working. */
+  | { working: Array<{ profile: string; count: number }>; idle: string[] }
+  | { unreadable: string };
+
 export interface SubagentSettleReceipt {
   settled: Array<{ name: string; threadId: string; handover?: SubagentSettleHandover }>;
   blocked: Array<{ name: string; threadId: string; reason: string }>;
+  lanes?: SubagentLanes;
+}
+
+const UNNAMED_PROFILE = "unnamed profile";
+
+export function countSubagentLanes(unsettled: readonly WorkbenchSubagentSummary[]): SubagentLanes {
+  const counts = new Map<string, number>();
+  const idle: string[] = [];
+  for (const child of unsettled) {
+    if (child.lifecycle?.kind !== "working") { idle.push(child.name); continue; }
+    const profile = child.profileName || UNNAMED_PROFILE;
+    counts.set(profile, (counts.get(profile) ?? 0) + 1);
+  }
+  const working = [...counts].map(([profile, count]) => ({ profile, count }))
+    .sort((left, right) => right.count - left.count || left.profile.localeCompare(right.profile));
+  return { working, idle };
+}
+
+function describeLanes(lanes: SubagentLanes) {
+  if ("unreadable" in lanes) return [`Working now: could not be read: ${lanes.unreadable}`];
+  return [
+    `Working now: ${lanes.working.length ? lanes.working.map(({ profile, count }) => `${count} ${profile}`).join(", ") : "none"}.`,
+    ...lanes.idle.length ? [`Not working, unsettled: ${lanes.idle.join(", ")}.`] : [],
+  ];
 }
 
 function describeHandover({ claimCount, stashedPathCount, todoIds }: SubagentSettleHandover) {
@@ -136,10 +166,10 @@ function describeHandover({ claimCount, stashedPathCount, todoIds }: SubagentSet
   return parts.length ? ` with handover: ${parts.join("; ")}` : " with handover: nothing to move";
 }
 
-export function renderSubagentSettleOutput({ settled, blocked }: SubagentSettleReceipt) {
+export function renderSubagentSettleOutput({ settled, blocked, lanes }: SubagentSettleReceipt) {
   const lines = [
     ...settled.map(entry => `Settled ${entry.name} (${entry.threadId})${entry.handover ? describeHandover(entry.handover) : ""}.`),
     ...blocked.map(entry => `Not settled ${entry.name} (${entry.threadId}): ${entry.reason}`),
   ];
-  return lines.length ? lines.join("\n") : "No subagents were settled.";
+  return [lines.length ? lines.join("\n") : "No subagents were settled.", ...lanes ? describeLanes(lanes) : []].join("\n");
 }
