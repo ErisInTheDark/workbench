@@ -424,7 +424,7 @@ test("selected release keeps a parent's inactive plan while narrowing its retain
   assert.deepEqual((await controller.readScope({ cwd, threadId: "child" }))?.claimedPaths, ["one.txt"]);
 });
 
-test("selected release rejects unowned paths and uncovered child plans before changing ownership", async context => {
+test("selected release rejects unowned paths and widens a child plan that lacks the incoming claims", async context => {
   const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
   context.after(() => fixture.dispose());
   const cwd = fixture.root;
@@ -444,9 +444,39 @@ test("selected release rejects unowned paths and uncovered child plans before ch
     cwd, threadId: "child", inherit: false, intentName: "other work",
     addPaths: ["one.txt"], removePaths: [], adoptPaths: [],
   });
-  await assert.rejects(controller.prepareReleaseToChild({ ...input, selectedPaths: ["two.txt"] }), /plan.*cover/i);
-  assert.deepEqual((await controller.readScope({ cwd, threadId: "parent" }))?.claimedPaths, ["two.txt"]);
-  assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).cleanClaims, []);
+  await (await controller.prepareReleaseToChild({ ...input, selectedPaths: ["two.txt"] })).apply();
+  assert.deepEqual((await controller.readScope({ cwd, threadId: "parent" }))?.claimedPaths ?? [], []);
+  const child = await controller.readScope({ cwd, threadId: "child" });
+  assert.deepEqual([child?.phase, child?.plannedPaths, child?.claimedPaths], ["plan", ["one.txt", "two.txt"], ["two.txt"]]);
+  await controller.startArc({ cwd, threadId: "child" });
+  assert.deepEqual((await controller.readScope({ cwd, threadId: "child" }))?.claimedPaths, ["one.txt", "two.txt"]);
+});
+
+test("a child's inherited baseline guard outside its republished plan does not block later releases", async context => {
+  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  context.after(() => fixture.dispose());
+  const cwd = fixture.root;
+  const controller = new WorkbenchGitCheckpointController();
+  await start(controller, cwd, "parent", ["one.txt", "two.txt"]);
+  await fs.writeFile(path.join(cwd, "one.txt"), "parent sealed\n");
+  await controller.createProposal({ cwd, description: "", threadId: "parent", title: "parent work", paths: ["one.txt"] });
+  await controller.stackArc({ cwd, threadId: "parent", title: "parent layer" });
+  await planChild(controller, cwd, ["one.txt"]);
+  await releaseFromPlan(controller, cwd);
+  await planChild(controller, cwd, ["two.txt"]);
+
+  const released = await (await controller.prepareReleaseToChild({
+    cwd, threadId: "child", source: PLAN_SOURCE, selectedPaths: ["two.txt"],
+  })).apply();
+
+  assert.deepEqual(released.releasedClaims, ["two.txt"]);
+  await controller.startArc({ cwd, threadId: "child" });
+  const child = await controller.readStatus({ cwd, threadId: "child" });
+  assert.deepEqual([child.cleanClaims, child.baselineClaims], [["two.txt"], ["one.txt"]]);
+  await assert.rejects(start(controller, cwd, "other", ["one.txt"]), (error: Error) => {
+    assert.equal(error.name, "GitArcCollisionError", `the inherited guard still protects unlanded sealed content: ${error.message}`);
+    return true;
+  });
 });
 
 const PLAN_SOURCE = { harness: "codex" as const, threadId: "parent" };

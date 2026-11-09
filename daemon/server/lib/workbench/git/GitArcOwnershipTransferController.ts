@@ -4,7 +4,7 @@
  * - GitArcSelectedTransferInput: selected live claims released to a child, optionally editing its inactive plan.
  * - GitArcPlanTransferEdit/GitArcPlanTransferInput: edits a parent applies to a child's inactive plan, and the input resolving what that plan selects.
  * - gitArcAdoptionHandlesStash/assertGitArcAdoptionStashChoice: classify and validate the source-stash move, leave or discard choice.
- * - default GitArcOwnershipTransferController: resolve plan-selected transfers and prepare atomic claim/stash ownership transfers, optionally discarding the source stash; children inherit stack baselines (fast-forwarding from the releaser's lower layers), sealed proposals survive and selected transfers reject unsealed ones.
+ * - default GitArcOwnershipTransferController: resolve plan-selected transfers and prepare atomic claim/stash ownership transfers, widening a recipient's inactive plan to cover incoming claims and optionally discarding the source stash; children inherit stack baselines (fast-forwarding from the releaser's lower layers), sealed proposals survive and selected transfers reject unsealed ones.
  */
 import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import type { GitArcHarness } from "workbench-shared/workbench/git/git-arc-storage";
@@ -253,11 +253,14 @@ export default class GitArcOwnershipTransferController {
     const claimedPaths = [...new Set([...existing, ...incoming])].sort();
     const plan = await readRecipientPlan(store, harness, caller.threadId, target);
     if (planEdit && !plan) throw new GitArcRejectionError({ reason: "missingInactivePlan" }, "Plan edits need the recipient's inactive plan.");
-    const editedPlan = plan && planEdit ? await editPlanScope(repository, plan.metadata.scopePaths, planEdit) : null;
+    const planned = new GitArcPathSet(plan?.metadata.scopePaths ?? []);
+    const widening = plan ? incoming.filter(value => !planned.covers(value)) : [];
+    const edit = planEdit || widening.length
+      ? { addPaths: [...planEdit?.addPaths ?? [], ...widening], removePaths: planEdit?.removePaths ?? [] } : null;
+    const editedPlan = plan && edit ? await editPlanScope(repository, plan.metadata.scopePaths, edit) : null;
     const planScope = new GitArcPathSet(editedPlan?.scopePaths ?? plan?.metadata.scopePaths);
-    if (plan && claimedPaths.some(value => !planScope.covers(value))) {
-      throw new Error("The recipient's pending plan does not cover the incoming claims. Revise it before transfer.");
-    }
+    const uncovered = plan ? targetActive.filter(value => !planScope.covers(value)) : [];
+    if (uncovered.length) throw new Error(`The recipient's plan edits exclude incoming or active claims: ${uncovered.join(", ")}`);
     const updates: GitRefUpdate[] = [];
     const deletes: Array<{ oldValue?: string; ref: string }> = [];
     // Seeding from the old plan tree keeps existing paths' baselines, so edits never swallow the recipient's drift.
