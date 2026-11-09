@@ -12,8 +12,9 @@
  * and checkoutInto writes them into a directory through a temporary index, both under the tree's own attributes;
  * listWorktreeChangedPaths reuses the real index's stat cache so clean files are not re-hashed;
  * readCommitRef finds a commit's ref through GitCommitRefLocator, which every ref writer here keeps current;
- * allAncestors checks containment in one walk; worktree snapshots seed temporary indexes from the real index so only
- * changed files are re-hashed, retry staging while another writer rewrites a file mid-read (worktree-indexing-retry),
+ * allAncestors checks containment in one walk; worktree snapshots seed temporary indexes from the previous snapshot's
+ * index (worktree-snapshot-index, reconciled to the base) or else the real index, so only changed files, untracked ones
+ * included, are re-hashed, retry staging while another writer rewrites a file mid-read (worktree-indexing-retry),
  * and scoped worktree reads pass literal pathspecs; listRefsContaining finds refs holding a commit in one walk;
  * buildFileChanges/buildChangeTotals/buildFileChangeSummaries list changed files in-process, then diff them in pathspec batches
  * that fit the command line, with at most four Git processes in flight. listIgnoredWorktreePaths walks wholly-ignored
@@ -32,6 +33,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
+import { dim, yellow } from "workbench-shared/process/terminal-style";
 import WorkbenchTemporaryDirectory from "../WorkbenchTemporaryDirectory";
 import GitCommitRefLocator from "./GitCommitRefLocator";
 import GitIndexLock from "./GitIndexLock";
@@ -45,6 +47,7 @@ import { BoundaryWalkLimitError, listBoundaryFiles, nestedRepositoryScopes } fro
 import { isMachineGitWorktree, machineGitEnvironment, readMachineKnownPaths } from "./machine-git-worktrees";
 import retryWorktreeIndexing from "./worktree-indexing-retry";
 import WorktreeLinks from "./worktree-links";
+import WorktreeSnapshotIndex, { copyGitIndex } from "./worktree-snapshot-index";
 import { comparablePath, isPathInside as isWithinRoot } from "../../comparable-path";
 import type { GitCheckpointFileChange } from "workbench-shared/workbench/git/checkpoint-contracts";
 
@@ -720,7 +723,7 @@ export default class WorkbenchGitRepository {
     const base = await this.contentBase(baseTreeish);
     const realIndex = await realIndexPath(this);
     try {
-      await fs.copyFile(realIndex, indexPath);
+      await copyGitIndex(realIndex, indexPath);
     } catch (error) {
       // Repositories without a real index yet (fresh or unborn) simply have no stat cache to reuse.
       if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error;
@@ -739,19 +742,73 @@ export default class WorkbenchGitRepository {
   }
 
   async writeWorktreeTree(baseTreeish: string | null = "HEAD", signal?: AbortSignal) {
-    return await this.withTemporaryIndex(async (indexPath) => {
-      const env = { ...process.env, GIT_INDEX_FILE: indexPath };
-      await this.seedTemporaryIndex(indexPath, baseTreeish, env, signal);
-      if (this.machine) {
+    if (this.machine) {
+      return await this.withTemporaryIndex(async (indexPath) => {
+        const env = { ...process.env, GIT_INDEX_FILE: indexPath };
+        await this.seedTemporaryIndex(indexPath, baseTreeish, env, signal);
         // Tracked files plus paths arcs requested, which may be new and untracked; an empty index rejects a `.` pathspec.
         await retryWorktreeIndexing(async () => await this.run(["add", "-u"], env, signal), { signal });
         const known = await readMachineKnownPaths(this.root);
         if (known.length) await this.stageScopedPaths(known, env, signal);
-      } else {
-        await retryWorktreeIndexing(async () => await this.run(["add", "-A", "--", "."], env, signal), { signal });
-      }
-      return (await this.run(["write-tree"], env, signal)).trim();
+        return (await this.run(["write-tree"], env, signal)).trim();
+      });
+    }
+    const base = await this.contentBase(baseTreeish);
+    const cache = new WorktreeSnapshotIndex(await realIndexPath(this));
+    const stage = async (indexPath: string, fromCache: boolean) => {
+      const env = { ...process.env, GIT_INDEX_FILE: indexPath };
+      await retryWorktreeIndexing(async () => await this.run(["add", "-A", "--", "."], env, signal), { signal });
+      if (fromCache) await this.reconcileSnapshotIndex(base, env, signal);
+      const tree = (await this.run(["write-tree"], env, signal)).trim();
+      await cache.store(indexPath);
+      return tree;
+    };
+    try {
+      const cached = await this.withTemporaryIndex(async (indexPath) => await cache.seed(indexPath) ? await stage(indexPath, true) : null);
+      if (cached) return cached;
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      console.warn(` GIT snapshot stat cache ${yellow("unusable")} ${dim(`(${path.basename(this.root)}; snapshotting from the real index: ${
+        (error instanceof Error ? error.message : String(error)).slice(0, 200)})`)}`);
+      await cache.forget();
+    }
+    return await this.withTemporaryIndex(async (indexPath) => {
+      await this.seedTemporaryIndex(indexPath, base, { ...process.env, GIT_INDEX_FILE: indexPath }, signal);
+      return await stage(indexPath, false);
     });
+  }
+
+  /**
+   * Makes an index staged from the snapshot cache equal a fresh snapshot of `base`, which holds every unignored file plus
+   * the base's own ignored files still on disk: entries for files ignored since they were cached leave, and base files
+   * the cache dropped while they were missing return. Directories never return, since Git would stage ignored files inside.
+   */
+  private async reconcileSnapshotIndex(base: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
+    const fields = parseNullPaths(await this.run(["diff-index", "--cached", "--name-status", "--no-renames", "-z", base], env, signal));
+    const added: string[] = [];
+    const missing: string[] = [];
+    for (let index = 0; index + 1 < fields.length; index += 2) {
+      if (fields[index] === "A") added.push(fields[index + 1]!);
+      else if (fields[index] === "D") missing.push(fields[index + 1]!);
+    }
+    const ignored = added.length
+      ? await this.runWithInputResult(["check-ignore", "-z", "--no-index", "--stdin"], `${added.join("\0")}\0`, env, [0, 1], signal)
+      : null;
+    const leaving = ignored?.exitCode === 0 ? parseNullPaths(ignored.stdout) : [];
+    if (leaving.length) await this.runWithInput(["update-index", "-z", "--force-remove", "--stdin"], `${leaving.join("\0")}\0`, env, signal);
+    const returning: string[] = [];
+    for (const filePath of missing) {
+      const stats = await fs.lstat(path.join(this.root, filePath)).catch((error: unknown) => {
+        if (error && typeof error === "object" && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")) return null;
+        throw error;
+      });
+      if (stats && !stats.isDirectory()) returning.push(filePath);
+    }
+    if (returning.length) {
+      await retryWorktreeIndexing(async () => await this.runWithInput([
+        "add", "-A", "-f", "--pathspec-from-file=-", "--pathspec-file-nul",
+      ], pathspecInput(returning), env, signal), { signal });
+    }
   }
 
   async writeWorktreeSnapshot(signal?: AbortSignal): Promise<GitWorktreeSnapshot> {

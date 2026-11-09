@@ -2,7 +2,7 @@
  * Exports:
  * - default WorkbenchCoreGitFeature: build Git arcs (machine claims approved through the thread's approval mode), thread Git
  *   selections, working-tree reads, Git peers, branch positions with upstream fetches, and checkout object reads, ref
- *   moves and upstream pulls over shared worktree transitions.
+ *   moves and upstream pulls over shared worktree transitions; opts the daemon's git processes into slow-run log lines.
  */
 import { ProjectIdSchema, ThreadReferenceSchema, type WorkbenchThreadId, type WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
@@ -11,6 +11,7 @@ import type { DaemonDatabaseRegistration, DaemonRuntimeObjects } from "../daemon
 import { HistoryQuerySchema } from "../database/history/history-query-contract";
 import { projectRoot } from "../lib/project-root";
 import GitArcRegistry, { getGitArcLiveClaimPaths } from "../lib/workbench/git/GitArcRegistry";
+import { gitProcesses } from "../lib/workbench/git/GitProcessHost";
 import type { GitArcThreadIdentityResolver } from "../lib/workbench/git/git-arc-thread-identity";
 import type WorkbenchStatsController from "../stats/WorkbenchStatsController";
 import type WorkbenchAgentContextController from "../agent/WorkbenchAgentContextController";
@@ -60,6 +61,7 @@ export default class WorkbenchCoreGitFeature {
     warn(message: string): void;
   }) {
     const { database, identities, projectCatalog, transitions, warn } = ports;
+    gitProcesses.reportSlowRuns(line => console.warn(line));
     const requireThreadState = (purpose: string) => {
       const state = ports.threadState();
       if (!state) throw new Error(`Thread state is not ready for Git arc ${purpose}.`);

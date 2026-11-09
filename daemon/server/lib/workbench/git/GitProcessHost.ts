@@ -5,12 +5,15 @@
  * - GitProcessRunOptions/GitProcessResult: one buffered git command and its output.
  * - GitWorkerProcess: a streaming git process whose spawning and I/O happen off the event loop.
  * - GitProcessWorkerRequest/GitProcessWorkerEvent: the worker message protocol.
- * - default GitProcessHost: run every git subprocess from one worker thread with bounded concurrency; `gitProcesses` is
- *   the daemon's host.
+ * - default GitProcessHost: run every git subprocess from one worker thread with bounded concurrency, reporting slow runs once opted in;
+ *   `gitProcesses` is the daemon's host.
  */
 import { EventEmitter } from "node:events";
+import path from "node:path";
 import { PassThrough } from "node:stream";
 import { SHARE_ENV, Worker } from "node:worker_threads";
+
+import { dim, green, red, yellow } from "workbench-shared/process/terminal-style";
 
 /** Differences from the daemon's environment; `null` removes a variable. Most commands send none. */
 export type GitProcessEnvironmentDelta = Record<string, string | null>;
@@ -79,6 +82,7 @@ export class GitWorkerProcess extends EventEmitter {
 }
 
 interface Queued {
+  queuedAt: number;
   options: GitProcessRunOptions;
   resolve: (result: GitProcessResult) => void;
   reject: (error: Error) => void;
@@ -86,6 +90,9 @@ interface Queued {
 
 const DEFAULT_MAX_BUFFER = 64 * 1024 * 1024;
 const DEFAULT_CONCURRENCY = 8;
+/** Runs slower than this, queueing included, are reported once a process opts in. */
+const SLOW_RUN_MS = 1_000;
+const seconds = (ms: number) => ms < 1_000 ? `${Math.round(ms)}ms` : `${(ms / 1_000).toFixed(1)}s`;
 /** An idle worker exits, so no process or retired reload generation keeps one alive. */
 const IDLE_SHUTDOWN_MS = 30_000;
 const WORKER_URL = new URL("./git-process-worker-bootstrap.mjs", import.meta.url);
@@ -116,6 +123,7 @@ export default class GitProcessHost {
   #idleTimer: NodeJS.Timeout | null = null;
   #nextId = 0;
   #active = 0;
+  #reportSlowRun: ((line: string) => void) | null = null;
 
   // SHARE_ENV keeps the worker's environment the daemon's own, so commands only send their differences.
   constructor({ concurrency = DEFAULT_CONCURRENCY, createWorker = () => new Worker(WORKER_URL, { env: SHARE_ENV }) }: {
@@ -130,9 +138,14 @@ export default class GitProcessHost {
   run(options: GitProcessRunOptions): Promise<GitProcessResult> {
     if (options.signal?.aborted) return Promise.reject(abortError(options.signal));
     return new Promise((resolve, reject) => {
-      this.#queue.push({ options, resolve, reject });
+      this.#queue.push({ queuedAt: performance.now(), options, resolve, reject });
       this.#pump();
     });
+  }
+
+  /** Opts this host into one log line per run slower than SLOW_RUN_MS; tests leave it silent. */
+  reportSlowRuns(report: (line: string) => void) {
+    this.#reportSlowRun = report;
   }
 
   async runText(options: GitProcessRunOptions) {
@@ -182,9 +195,10 @@ export default class GitProcessHost {
     }
   }
 
-  async #start({ options, resolve, reject }: Queued) {
+  async #start({ queuedAt, options, resolve, reject }: Queued) {
     const worker = this.#ensureWorker();
     const id = ++this.#nextId;
+    const startedAt = performance.now();
     const onAbort = () => worker.postMessage({ kind: "kill", id } satisfies GitProcessWorkerRequest);
     options.signal?.addEventListener("abort", onAbort, { once: true });
     const event = await new Promise<GitProcessWorkerEvent>(settle => {
@@ -197,6 +211,13 @@ export default class GitProcessHost {
     this.#runs.delete(id);
     options.signal?.removeEventListener("abort", onAbort);
     const command = maskUrlCredentials(`git ${options.args.join(" ")}`).slice(0, 300);
+    const elapsedMs = performance.now() - queuedAt;
+    if (this.#reportSlowRun && elapsedMs >= SLOW_RUN_MS) {
+      const outcome = options.signal?.aborted ? yellow("aborted")
+        : event.kind === "result" && event.code === 0 && !event.overflow ? green("ok") : red("failed");
+      this.#reportSlowRun(` GIT ${command.slice(0, 160)} ${outcome} in ${seconds(elapsedMs)} ${
+        dim(`(queued ${seconds(startedAt - queuedAt)}; ${path.basename(options.cwd)})`)}`);
+    }
     if (options.signal?.aborted) {
       reject(abortError(options.signal));
       return;
