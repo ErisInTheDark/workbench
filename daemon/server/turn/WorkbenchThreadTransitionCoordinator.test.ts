@@ -303,7 +303,9 @@ test("a long wait is reported once with holder and waiter sites, and keeps waiti
     now: () => now,
   });
   const held = gate();
-  const holder = coordinator.run("repo", async () => { await held.promise; });
+  // "repo" sorts second, so its lease nests inside the "a" scope: the case whose site once showed only lease plumbing.
+  const holdRepositories = async () => await coordinator.runMany(["repo", "a"], async () => { await held.promise; });
+  const holder = holdRepositories();
   await settle();
   const waiter = coordinator.read("repo", async () => "granted");
   await settle();
@@ -312,7 +314,7 @@ test("a long wait is reported once with holder and waiter sites, and keeps waiti
   scheduled[0]!();
   assert.equal(warnings.length, 1);
   assert.match(warnings[0]!, /read lease on "repo" has waited 61s/u);
-  assert.match(warnings[0]!, /held write for 61s/u);
+  assert.match(warnings[0]!, /held write for 61s at:\n[^\n]*holdRepositories/u);
   held.open();
   assert.equal(await waiter, "granted");
   await holder;

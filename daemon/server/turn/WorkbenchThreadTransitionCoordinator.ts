@@ -3,7 +3,7 @@
  * - TransitionLeaseUpgradeError: a flow holding a read lease asked for a write lease on the same key.
  * - TransitionLeaseDeadlockError: waiting for a lease would close a wait cycle among leases.
  * - TransitionLeaseHandoff: live lock table and flow context passed to the next reload generation (shape changes must stay additive).
- * - TransitionLeaseSnapshot: per-key holders and waiters with kind, age and acquisition site, for diagnostics.
+ * - TransitionLeaseSnapshot: per-key holders and waiters with kind, age and acquisition site (caller frames, past lease plumbing), for diagnostics.
  * - default WorkbenchThreadTransitionCoordinator: deadlock-free, async-context-aware shared reads and exclusive writes by stable keys across reload generations.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -69,14 +69,20 @@ export class TransitionLeaseDeadlockError extends Error {
 /** A waiter still blocked after this long is reported once; it keeps waiting, because late completion is still correct. */
 const LONG_WAIT_WARNING_MS = 60_000;
 const SITE_FRAMES = 6;
+/** Nested acquisitions (one lease scope per key) stack this module's frames deep enough to bury the caller at V8's default limit. */
+const SITE_STACK_LIMIT = 60;
+const LEASE_PLUMBING_FRAME = /WorkbenchThreadTransitionCoordinator\.ts:|\(node:|at node:/u;
 
 function describeKey(key: string) {
   return JSON.stringify(key.replace(/\0/gu, " "));
 }
 
 function captureSite() {
-  const lines = (new Error().stack ?? "").split("\n").slice(1).map(line => line.trim())
-    .filter(line => !line.includes("WorkbenchThreadTransitionCoordinator"));
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = SITE_STACK_LIMIT;
+  const stack = new Error().stack ?? "";
+  Error.stackTraceLimit = limit;
+  const lines = stack.split("\n").slice(1).map(line => line.trim()).filter(line => !LEASE_PLUMBING_FRAME.test(line));
   return lines.slice(0, SITE_FRAMES).join("\n");
 }
 
