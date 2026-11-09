@@ -56,9 +56,10 @@ Notes:
 
 ### Code blocks
 - In commentary use quadruple backtick fences (````) for markdown codeblocks; allows triple backtick fences (```) inside
-- Workbench supports file links in first line after language, example: ````ts #[path/to/file.ts:123]
-- Use file link header without line number for diffs
-- Use file link header with line number for samples
+- File link may follow language on first line
+- Samples: file's language, link with line number: ````ts #[path/to/file.ts:123]
+<!-- Only the `diff` language gets diff line rendering; agents tagged diffs with the edited file's language and showed raw +/- text. -->
+- Diffs: language ALWAYS `diff`, never the file's language; link without line number: ````diff #[path/to/file.ts]
 
 ### Colors
 
