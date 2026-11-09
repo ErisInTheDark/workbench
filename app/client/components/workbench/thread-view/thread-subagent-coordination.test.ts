@@ -1,5 +1,5 @@
 /*
- * No exports. Tests protect coordination qualification, channel grouping, lanes proofs as their own runs, and hard transcript boundaries.
+ * No exports. Tests protect coordination qualification, channel grouping, coordination proofs as their own runs, and hard transcript boundaries.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -11,7 +11,7 @@ import {
   findThreadSubagentCoordinationSpans,
   groupThreadSubagentCoordinationConversation,
   readThreadSubagentCoordinationClaimAction,
-  readThreadSubagentCoordinationLanesProof,
+  readThreadSubagentCoordinationProof,
   type ThreadSubagentCoordinationRole,
 } from "./thread-subagent-coordination";
 
@@ -261,15 +261,15 @@ test("subagent creation stays visible as a boundary inside the coordination conv
   ]);
 });
 
-test("a lanes-only filing is its own conversation run; filings with other families or none are not coordination", () => {
-  const lanes = mcp("lanes", "thread_state", { proofs: { "lanes.count": "2 of 8" }, notApplicable: ["lanes.refill"] });
-  assert.equal(readThreadSubagentCoordinationLanesProof(mcp("mixed", "thread_state", { proofs: { "lanes.count": "2", "plan.result": "a" } })), null);
-  assert.equal(readThreadSubagentCoordinationLanesProof(mcp("title", "thread_state", { title: "Climb" })), null);
+test("a coordination-only filing is its own conversation run; filings with other families or none are not coordination", () => {
+  const filing = mcp("filing", "thread_state", { proofs: { "coordination.lanes": "2 of 8" }, notApplicable: ["coordination.refill"] });
+  assert.equal(readThreadSubagentCoordinationProof(mcp("mixed", "thread_state", { proofs: { "coordination.lanes": "2", "plan.result": "a" } })), null);
+  assert.equal(readThreadSubagentCoordinationProof(mcp("title", "thread_state", { title: "Climb" })), null);
   const runs = groupThreadSubagentCoordinationConversation([
-    mcp("to-luna", "message", { message: "prepare", name: "luna" }), lanes, mcp("to-luna-again", "message", { message: "go", name: "luna" }),
+    mcp("to-luna", "message", { message: "prepare", name: "luna" }), filing, mcp("to-luna-again", "message", { message: "go", name: "luna" }),
   ], (target) => `${target.kind}:${target.value ?? ""}`);
   assert.deepEqual(runs.map((run) => [run.kind, run.items.map((item) => item.id)]), [
-    ["outgoing", ["to-luna"]], ["lanesProof", ["lanes"]], ["outgoing", ["to-luna-again"]],
+    ["outgoing", ["to-luna"]], ["coordinationProof", ["filing"]], ["outgoing", ["to-luna-again"]],
   ]);
 });
 

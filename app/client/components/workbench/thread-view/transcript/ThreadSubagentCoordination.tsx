@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default ThreadSubagentCoordination: a turn's subagent coordination as one conversation card: creates, messages each way,
- *   settles with their lanes proofs, queue checks and waits, headed by every participant.
+ *   settles with their coordination proofs, queue checks and waits, headed by every participant.
  * - ThreadSubagentWaitExchange: settled waits that ping-ponged with incoming messages: one wait row for every target, then one message group.
  * Keep runtime exports component-only for React Refresh.
  */
@@ -271,7 +271,7 @@ export default function ThreadSubagentCoordination({
         if (run.kind === "queueCheck" || run.kind === "targetAction") {
           return <ThreadRegularCommandItem item={run.items[0]} itemTimeline={itemTimeline} key={run.items[0].id} />;
         }
-        if (run.kind === "lanesProof") return <ThreadProofOfWorkItem items={run.items} key={run.items[0].id} />;
+        if (run.kind === "coordinationProof") return <ThreadProofOfWorkItem items={run.items} key={run.items[0].id} />;
         return <ThreadCoordinationOutgoingChannel items={run.items} key={run.items[0]!.id} target={run.target} />;
       })}
     </ThreadSubagentCoordinationItem>

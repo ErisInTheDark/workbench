@@ -12,9 +12,9 @@
  *   successful settles (or stops that settle) as settle entries.
  * - PRE_MODE_TOOLS: the only tools a thread runs before it first enters a declared mode.
  * - COMPACTION_CHECKLIST: the checklist family a compaction needs resolved before edits or checklist-gated modes.
- * - LANES_CHECKLIST/SUBAGENT_SETTLE_TOOLS/SUBAGENT_WAIT_TOOL: the checklist a settle needs answered before the next subagent wait,
+ * - COORDINATION_CHECKLIST/SUBAGENT_SETTLE_TOOLS/SUBAGENT_WAIT_TOOL: the checklist a settle needs answered before the next subagent wait,
  *   and the tools that settle and wait.
- * - lanesWaitNeeds: the lanes items still owed since the latest settle.
+ * - coordinationWaitNeeds: the coordination items still owed since the latest settle.
  * - awaitsFirstMode: whether a workflow declaring modes has never entered one.
  * - CompactionRecovery/compactionRecoveryNeeds/describeCompactionRecovery: what the latest compaction still needs, and its readable form.
  * - readThreadStateCall/readModeEntered/readFiledProofs: a transcript call's thread_state arguments, entered mode, and filed proofs.
@@ -48,7 +48,7 @@ export const PRE_MODE_TOOLS: ReadonlySet<string> = new Set([
   THREAD_STATE_TOOL, RECALL_TOOL, "thread_recall_search", "message_user", MESSAGE_AGENT_TOOL,
 ]);
 export const COMPACTION_CHECKLIST = "compaction";
-export const LANES_CHECKLIST = "lanes";
+export const COORDINATION_CHECKLIST = "coordination";
 
 export const ThreadStateSchema = z.object({
   ...ProofOfWorkBuckets,
@@ -258,9 +258,9 @@ export function compactionRecoveryNeeds(
   return recall || since.unanswered.length ? { recall, proofs: since.unanswered } : null;
 }
 
-/** The lanes checklist items a wait still needs answered since the latest settle; empty when it may wait. */
-export function lanesWaitNeeds(ledger: readonly WorkflowLedgerEntry[], catalogue: readonly ProofOfWorkChecklist[]): readonly string[] {
-  return sinceLatest(ledger, "settle", catalogue, LANES_CHECKLIST)?.unanswered ?? [];
+/** The coordination checklist items a wait still needs answered since the latest settle; empty when it may wait. */
+export function coordinationWaitNeeds(ledger: readonly WorkflowLedgerEntry[], catalogue: readonly ProofOfWorkChecklist[]): readonly string[] {
+  return sinceLatest(ledger, "settle", catalogue, COORDINATION_CHECKLIST)?.unanswered ?? [];
 }
 
 export function describeCompactionRecovery({ recall, proofs }: CompactionRecovery) {

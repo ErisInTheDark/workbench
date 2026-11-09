@@ -17,7 +17,7 @@ const LEDGER_ROW_LIMIT = 1000;
 const LEGACY_MODE_TOOL = "mode_set";
 /**
  * `proof_of_work` and `mode_set` keep gate windows and modes of threads that filed before thread_state; `message_agent` opens
- * parent-message gates; `thread_recall` settles compaction recovery; settles open the lanes gate.
+ * parent-message gates; `thread_recall` settles compaction recovery; settles open the coordination gate.
  */
 const LEDGER_TOOLS = [THREAD_STATE_TOOL, "proof_of_work", LEGACY_MODE_TOOL, "message_agent", "thread_recall", ...SUBAGENT_SETTLE_TOOLS];
 const MODE_TOOLS = [THREAD_STATE_TOOL, LEGACY_MODE_TOOL];

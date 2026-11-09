@@ -1,6 +1,6 @@
 /*
  * No production exports. Tests pinned instruction layers over current files, and mode denials: claimed edits vs gitignored ones,
- * process document exemptions, tool and arc worktree denials, the pre-mode and compaction locks, the lanes gate on waits after a settle, the first declared mode standing in
+ * process document exemptions, tool and arc worktree denials, the pre-mode and compaction locks, the coordination gate on waits after a settle, the first declared mode standing in
  * for an undeclared one, and that thread_state is never denied.
  */
 import assert from "node:assert/strict";
@@ -129,12 +129,16 @@ test("an unrecovered compaction denies every edit and worktree tool until a reca
   assert.equal(await recovered.readToolDenial("t", "git_arc_restore"), null);
 });
 
-test("after a settle, subagent_wait waits for the lanes checklist answered after it; other tools stay open", async () => {
+test("after a settle, subagent_wait waits for the coordination checklist answered after it; other tools stay open", async () => {
   const open: WorkflowMode = { ...review, name: "Open", deny: [] };
-  const lanes = { id: "lanes", hidden: false, items: [{ id: "lanes.count", label: "Lanes" }, { id: "lanes.refill", label: "Refill" }] };
-  const counted = { kind: "proof", proof: { proofs: { "lanes.count": "3 ds41f of 8", "lanes.refill": "started Posy" } } } as const;
-  const settled = (...after: WorkflowLedgerEntry[]) => reader([{ kind: "mode", mode: "Open" }, counted, { kind: "settle" }, ...after], [open], [lanes]);
-  assert.match(await settled().readToolDenial("t", "subagent_wait") ?? "", /lanes\.count, lanes\.refill/u, "a proof before the settle is stale");
+  const coordination = {
+    id: "coordination", hidden: false, items: [{ id: "coordination.lanes", label: "Lanes" }, { id: "coordination.refill", label: "Refill" }],
+  };
+  const counted = { kind: "proof", proof: { proofs: { "coordination.lanes": "3 ds41f of 8", "coordination.refill": "started Posy" } } } as const;
+  const settled = (...after: WorkflowLedgerEntry[]) => reader([{ kind: "mode", mode: "Open" }, counted, { kind: "settle" }, ...after], [open], [coordination]);
+  assert.match(
+    await settled().readToolDenial("t", "subagent_wait") ?? "", /coordination\.lanes, coordination\.refill/u, "a proof before the settle is stale",
+  );
   assert.equal(await settled().readToolDenial("t", "subagent_create"), null);
   assert.equal(await settled(counted).readToolDenial("t", "subagent_wait"), null);
   assert.equal(await reader([{ kind: "mode", mode: "Open" }, { kind: "settle" }], [open]).readToolDenial("t", "subagent_wait"), null, "undeclared, no gate");

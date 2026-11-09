@@ -1,14 +1,14 @@
 /*
  * No production exports. Tests mode transitions: fresh proofs per loop, cross-turn filings, missing items, ungated modes, retired defer arguments,
  * entry sources, user and parent message preconditions, undeclared and unentered modes, the completed-status pairing, compaction recovery, the
- * lanes items a wait owes after a settle, and what refused, legacy, parent-message, recall and settle calls contribute to the ledger.
+ * coordination items a wait owes after a settle, and what refused, legacy, parent-message, recall and settle calls contribute to the ledger.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ProofOfWork, ProofOfWorkChecklist } from "./proof-of-work";
 import {
   awaitsFirstMode, compactionRecoveryNeeds, currentProcessDocuments, effectiveWorkflowMode, evaluateThreadStateTransition, gatedProofWindows,
-  lanesWaitNeeds, readFiledProofs, readModeEntered, readWorkflowLedgerEntries, type ThreadState, type WorkflowLedgerEntry, type WorkflowMode,
+  coordinationWaitNeeds, readFiledProofs, readModeEntered, readWorkflowLedgerEntries, type ThreadState, type WorkflowLedgerEntry, type WorkflowMode,
 } from "./workflow-modes";
 
 const plan: ProofOfWorkChecklist = {
@@ -154,16 +154,21 @@ test("only successful settles, or stops asked to settle, join the ledger as sett
   assert.deepEqual([called("subagent_stop", { names: ["posy"] }), called("subagent_settle", { names: ["posy"] }, true)], [[], []]);
 });
 
-test("a wait after a settle owes the lanes items answered since the latest settle", () => {
-  const lanes: ProofOfWorkChecklist = { id: "lanes", hidden: false, items: [{ id: "lanes.count", label: "Lanes" }, { id: "lanes.refill", label: "Refill" }] };
+test("a wait after a settle owes the coordination items answered since the latest settle", () => {
+  const coordination: ProofOfWorkChecklist = {
+    id: "coordination", hidden: false, items: [{ id: "coordination.lanes", label: "Lanes" }, { id: "coordination.refill", label: "Refill" }],
+  };
   const settled: WorkflowLedgerEntry = { kind: "settle" };
-  const counted = proof({ proofs: { "lanes.count": "3 of 8", "lanes.refill": "started Posy" } });
-  const needs = (ledger: WorkflowLedgerEntry[], catalogue = [lanes]) => lanesWaitNeeds(ledger, catalogue);
+  const counted = proof({ proofs: { "coordination.lanes": "3 of 8", "coordination.refill": "started Posy" } });
+  const needs = (ledger: WorkflowLedgerEntry[], catalogue = [coordination]) => coordinationWaitNeeds(ledger, catalogue);
   assert.deepEqual(needs([counted]), [], "never settled");
-  assert.deepEqual(needs([counted, settled]), ["lanes.count", "lanes.refill"], "an earlier count does not cover a later settle");
-  assert.deepEqual(needs([settled, proof({ proofs: { "lanes.count": "3 of 8" } }), proof({ notApplicable: ["lanes.refill"] })]), ["lanes.refill"]);
+  assert.deepEqual(needs([counted, settled]), ["coordination.lanes", "coordination.refill"], "an earlier count does not cover a later settle");
+  assert.deepEqual(
+    needs([settled, proof({ proofs: { "coordination.lanes": "3 of 8" } }), proof({ notApplicable: ["coordination.refill"] })]),
+    ["coordination.refill"],
+  );
   assert.deepEqual(needs([settled, counted]), []);
-  assert.deepEqual(needs([settled, counted, settled]), ["lanes.count", "lanes.refill"], "each settle needs its own");
+  assert.deepEqual(needs([settled, counted, settled]), ["coordination.lanes", "coordination.refill"], "each settle needs its own");
   assert.deepEqual(needs([settled], []), [], "an undeclared checklist owes nothing");
 });
 
