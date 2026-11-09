@@ -5,17 +5,18 @@
  * - summarizeCpuProfile: attribute a profile's sample time to frames.
  * - formatCpuProfileSummary: render a summary as shares and ranked frames.
  * - captureDaemonCpuProfile: sample the daemon main thread in-process for a while, write the `.cpuprofile` under the data
- *   root's diagnostics folder, and return its path with a summary that also reports whole-process CPU.
+ *   root's diagnostics folder, and return its path with a summary at source lines that also reports whole-process CPU.
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { Session } from "node:inspector/promises";
+import { findSourceMap, type SourceMapping } from "node:module";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 export interface DaemonCpuProfile {
   nodes: Array<{
     id: number;
-    callFrame: { functionName: string; url: string; lineNumber: number };
+    callFrame: { functionName: string; url: string; lineNumber: number; columnNumber?: number };
     children?: number[];
   }>;
   samples?: number[];
@@ -108,6 +109,22 @@ export function formatCpuProfileSummary(summary: CpuProfileSummary) {
   ].join("\n");
 }
 
+/** The profile with each frame at its source line: V8 reports positions in tsx's transpiled output, which packs many source lines into few. */
+function atSourceLines(profile: DaemonCpuProfile): DaemonCpuProfile {
+  return {
+    ...profile,
+    nodes: profile.nodes.map(node => {
+      const { url, lineNumber, columnNumber } = node.callFrame;
+      const entry = url.startsWith("file:") && columnNumber !== undefined
+        ? findSourceMap(url)?.findEntry(lineNumber, columnNumber)
+        : undefined;
+      // An unmapped position yields an empty entry.
+      const original = entry && "originalLine" in entry ? (entry as SourceMapping).originalLine : undefined;
+      return original === undefined ? node : { ...node, callFrame: { ...node.callFrame, lineNumber: original } };
+    }),
+  };
+}
+
 /** Profiles only the main thread; worker threads, the libuv pool and native work show up in the process CPU line. */
 export async function captureDaemonCpuProfile(dataRootPath: string, seconds: number, signal: AbortSignal) {
   const directory = path.join(dataRootPath, "daemon", "diagnostics");
@@ -128,7 +145,7 @@ export async function captureDaemonCpuProfile(dataRootPath: string, seconds: num
     await writeFile(target, JSON.stringify(profile));
     const processCpu = `process CPU (all threads): ${(((cpu.user + cpu.system) / 1_000 / elapsedMs) * 100).toFixed(0)}% of one core`
       + ` (user ${(cpu.user / 1e6).toFixed(1)}s, system ${(cpu.system / 1e6).toFixed(1)}s over ${(elapsedMs / 1_000).toFixed(1)}s)`;
-    return { path: target, summary: `${processCpu}\n${formatCpuProfileSummary(summarizeCpuProfile(profile))}` };
+    return { path: target, summary: `${processCpu}\n${formatCpuProfileSummary(summarizeCpuProfile(atSourceLines(profile)))}` };
   } finally {
     // Disconnecting stops a running profiler, so an aborted capture leaves none behind in the daemon.
     session.disconnect();
