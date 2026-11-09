@@ -1,6 +1,6 @@
 /*
  * No production exports. Protect read-only origin parsing without checkout trust, Git-directory classification,
- * lock-free explorer change reads, and owned exact-path `info/exclude` blocks.
+ * lock-free explorer change reads with bounded untracked line counts, and owned exact-path `info/exclude` blocks.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -138,11 +138,17 @@ test("explorer changes report real edits without writing the shared index", asyn
     await fs.utimes(path.join(root, "touched.txt"), future, future);
     await fs.writeFile(path.join(root, "edited.txt"), "one\ntwo\n");
     await fs.writeFile(path.join(root, "untracked.txt"), "a\nb\n");
+    await fs.writeFile(path.join(root, "unterminated.txt"), "a\r\nb");
+    await fs.writeFile(path.join(root, "binary.bin"), Buffer.from([0x61, 0x0a, 0x00, 0x0a]));
+    await fs.writeFile(path.join(root, "oversized.log"), Buffer.alloc(8 * 1024 * 1024 + 1, 0x0a));
     const index = await fs.readFile(path.join(root, ".git", "index"));
 
     assert.deepEqual(await getGitChanges(root), {
       "edited.txt": { additions: 1, deletions: 0 },
-      "untracked.txt": { additions: 3, deletions: 0 },
+      "untracked.txt": { additions: 2, deletions: 0 },
+      "unterminated.txt": { additions: 2, deletions: 0 },
+      "binary.bin": { additions: 0, deletions: 0 },
+      "oversized.log": { additions: 0, deletions: 0 },
     });
     assert.deepEqual(await fs.readFile(path.join(root, ".git", "index")), index);
   } finally { await temporary.dispose(); }

@@ -48,12 +48,26 @@ function mergeChange(
   map.set(filePath, existing);
 }
 
-function countLines(contents: string) {
-  if (!contents) {
-    return 0;
-  }
+/** Explorer polls recount every untracked file, so one large artefact would be re-read in full on each poll. */
+const MAX_COUNTED_UNTRACKED_BYTES = 8 * 1024 * 1024;
+/** Git's binary heuristic: a NUL byte within the first 8000 bytes. */
+const BINARY_SNIFF_BYTES = 8_000;
+const LINE_FEED = 0x0a;
 
-  return contents.split(/\r?\n/).length;
+/** Lines Git's numstat would report for a new file; oversized and binary files count none, like binary numstat rows. */
+async function countUntrackedAdditions(filePath: string) {
+  const handle = await fs.open(filePath, "r");
+  try {
+    const { size } = await handle.stat();
+    if (!size || size > MAX_COUNTED_UNTRACKED_BYTES) return 0;
+    const bytes = await handle.readFile();
+    if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return 0;
+    let lines = 0;
+    for (let index = bytes.indexOf(LINE_FEED); index !== -1; index = bytes.indexOf(LINE_FEED, index + 1)) lines += 1;
+    return bytes.at(-1) === LINE_FEED ? lines : lines + 1;
+  } finally {
+    await handle.close();
+  }
 }
 
 async function runGit(rootDir: string, args: string[], signal?: AbortSignal) {
@@ -350,8 +364,7 @@ export async function getGitChanges(rootDir: string): Promise<Record<string, Cha
   for (const filePath of untrackedPaths) {
     if (!isVisibleGitPath(filePath)) continue;
     try {
-      const contents = await fs.readFile(path.resolve(rootDir, filePath), "utf8");
-      mergeChange(changes, filePath, countLines(contents), 0);
+      mergeChange(changes, filePath, await countUntrackedAdditions(path.resolve(rootDir, filePath)), 0);
     } catch {
       mergeChange(changes, filePath, 1, 0);
     }

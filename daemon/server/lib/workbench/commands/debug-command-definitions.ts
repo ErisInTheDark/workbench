@@ -5,7 +5,8 @@
  * - WorkbenchMcpSpyRequestSchema: validate one `{ query }` search or read of recent raw MCP server traffic.
  * - formatWorkbenchMcpSpy: render MCP traffic answers in the socket spy's format.
  * - WorkbenchHeapSnapshotRequestSchema: the (empty) `wb debug heap` request.
- * - WORKBENCH_DEBUG_COMMANDS: `wb debug socket`, `wb debug mcp` and `wb debug heap`; CLI only, shown and runnable only from the Workbench repo cwd.
+ * - WorkbenchCpuProfileRequestSchema: the `wb debug cpu` sampling length.
+ * - WORKBENCH_DEBUG_COMMANDS: `wb debug socket`, `wb debug mcp`, `wb debug heap` and `wb debug cpu`; CLI only, shown and runnable only from the Workbench repo cwd.
  */
 import { z } from "zod";
 
@@ -175,4 +176,26 @@ const heap = defineWorkbenchAgentCommand({
   },
 });
 
-export const WORKBENCH_DEBUG_COMMANDS = [socket, mcp, heap] as const;
+const DEFAULT_CPU_PROFILE_SECONDS = 30;
+const MAX_CPU_PROFILE_SECONDS = 120;
+export const WorkbenchCpuProfileRequestSchema = z.object({
+  seconds: z.number().int().min(1).max(MAX_CPU_PROFILE_SECONDS),
+}).strict();
+
+const cpu = defineWorkbenchAgentCommand({
+  ...DEBUG_VISIBILITY,
+  description: "Sample the daemon main thread's CPU for a while, write the .cpuprofile, and print where the time went beside whole-process CPU.",
+  effects: { idempotent: false, openWorld: false, readOnly: false },
+  words: ["debug", "cpu"],
+  usage: `wb debug cpu [--seconds <1-${MAX_CPU_PROFILE_SECONDS}>]`,
+  inputSchema: WorkbenchCpuProfileRequestSchema,
+  parseCliArgs: args => {
+    const seconds = new WorkbenchAgentCommandFlags(args, { values: ["--seconds"] }).optional("--seconds");
+    return WorkbenchCpuProfileRequestSchema.parse({ seconds: seconds === null ? DEFAULT_CPU_PROFILE_SECONDS : Number(seconds) });
+  },
+  buildRequest(input) {
+    return postWorkbenchAgentCommand("/internal/debug/cpu", input);
+  },
+});
+
+export const WORKBENCH_DEBUG_COMMANDS = [socket, mcp, heap, cpu] as const;

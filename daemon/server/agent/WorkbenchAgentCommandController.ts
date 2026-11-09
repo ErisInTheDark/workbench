@@ -47,6 +47,7 @@ interface WorkbenchAgentDirectPort {
   executeSocketSpy?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeMcpSpy?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeHeapSnapshot?: (body: object, signal: AbortSignal) => Promise<Response>;
+  executeCpuProfile?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeClaimStats?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeToolStats?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeFeedbackSubmit?: (body: object, signal: AbortSignal) => Promise<Response>;
@@ -466,6 +467,10 @@ export default class WorkbenchAgentCommandController {
     if (request.path === "/internal/debug/heap" && request.body) {
       if (!this.direct.executeHeapSnapshot) throw new Error("Heap snapshots are not configured.");
       return await this.direct.executeHeapSnapshot(request.body, signal);
+    }
+    if (request.path === "/internal/debug/cpu" && request.body) {
+      if (!this.direct.executeCpuProfile) throw new Error("CPU profiles are not configured.");
+      return await this.direct.executeCpuProfile(request.body, signal);
     }
     if (request.path === "/internal/stats/claims" && request.body) {
       if (!this.direct.executeClaimStats) throw new Error("Claim statistics are not configured.");

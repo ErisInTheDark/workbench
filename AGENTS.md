@@ -24,7 +24,7 @@
 | /test | test runner |
 | /scripts | stuff used by package scripts, installation |
 | /docs | glossary and invariants ONLY |
-| /.workbench/logs | daemon & app logs. ignore host logs |
+| /.workbench/logs | daemon & app logs. newest `workbench-daemon-*.log` is live; listings show it stale (often 0B), read it anyway. NEVER use host logs |
 
 ## Updating Instructions
 
@@ -80,3 +80,4 @@ also available:
 - `wb transcript` read-only search and inspection of stored canonical transcripts, INCLUDING tool calls. less token efficient than thread recall, but thread recall is narrative-only
 - `wb stats` diagnostics for claim, feedback, and tool-usage
 - `wb debug socket` inspection of recent daemon/app WebSocket frames and exact payloads
+- `wb debug cpu` profiles the live daemon in-process; use it, never attach an external inspector

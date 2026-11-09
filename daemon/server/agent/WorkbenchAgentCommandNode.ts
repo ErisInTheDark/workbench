@@ -15,8 +15,10 @@ import { formatVisControls, formatVisSessionResult, parseVisProject } from "work
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import { isWorkbenchAgentMcpRuntimeReloadInterruption } from "../lib/workbench/commands/workbench-agent-command-definition";
 import {
-  WorkbenchHeapSnapshotRequestSchema, WorkbenchMcpSpyRequestSchema, WorkbenchSocketSpyRequestSchema, formatWorkbenchMcpSpy, formatWorkbenchSocketSpy,
+  WorkbenchCpuProfileRequestSchema, WorkbenchHeapSnapshotRequestSchema, WorkbenchMcpSpyRequestSchema, WorkbenchSocketSpyRequestSchema,
+  formatWorkbenchMcpSpy, formatWorkbenchSocketSpy,
 } from "../lib/workbench/commands/debug-command-definitions";
+import { captureDaemonCpuProfile } from "../runtime/daemon-cpu-profile";
 import { writeDaemonHeapSnapshot } from "../runtime/daemon-heap-snapshot";
 import WorkbenchThreadRecallController from "../lib/workbench/thread/WorkbenchThreadRecallController";
 import ReloadableNode from "../runtime/ReloadableNode";
@@ -434,6 +436,13 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           `Wrote ${snapshot.path}\n${Math.round(snapshot.bytes / 1_048_576)}MB, daemon paused ${(snapshot.pauseMs / 1_000).toFixed(1)}s.\n`,
           { headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" } },
         );
+      },
+      executeCpuProfile: async (body, signal) => {
+        const { seconds } = WorkbenchCpuProfileRequestSchema.parse(body);
+        const profile = await captureDaemonCpuProfile(context.dataRootPath, seconds, signal);
+        return new Response(`Wrote ${profile.path}\n${profile.summary}\n`, {
+          headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" },
+        });
       },
       executeClaimStats: async (body, signal) => await claimStats.execute(body, signal),
       executeToolStats: async (body, signal) => await toolStats.execute(body, signal),
