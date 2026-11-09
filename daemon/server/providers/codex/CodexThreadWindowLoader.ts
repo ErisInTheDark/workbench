@@ -5,6 +5,7 @@
  * - CodexThreadWindowStore: cursor and source-aware ordered recording port.
  * - default CodexThreadWindowLoader: bounded provider paging and recovery.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import type { Thread as NativeThread } from "workbench-shared/codex/generated/app-server/v2/Thread";
 import type { ThreadTurnsListParams } from "workbench-shared/codex/generated/app-server/v2/ThreadTurnsListParams";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
@@ -344,7 +345,7 @@ export default class CodexThreadWindowLoader {
       if (cursor === null || visited.has(cursor)) break;
       visited.add(cursor);
     } while (true);
-    console.warn("[workbench-transcript] Provider metadata did not recover the requested paging boundary.");
+    logProcess({ source: "TRANSCRIPT", subject: "codex paging boundary", status: "unavailable", detail: "provider metadata did not recover it" });
     return undefined;
   }
 
@@ -380,7 +381,7 @@ export default class CodexThreadWindowLoader {
     const metadataLatestTurn = metadataPage.data[0] ?? null;
     if (!metadataLatestTurn) {
       if (hydratedLatestTurn) {
-        console.warn("[workbench-transcript] Empty Codex latest catalog; retaining stored content.");
+        logProcess({ source: "TRANSCRIPT", subject: "codex latest catalog", status: "skipped", detail: "empty; stored content kept" });
         return false;
       }
       if (storedLatestTurnId !== null) {
@@ -411,7 +412,7 @@ export default class CodexThreadWindowLoader {
     const latestTurn = firstPage.data[0] ?? null;
     if (!latestTurn) {
       if (hydratedLatestTurn) {
-        console.warn("[workbench-transcript] Empty Codex latest body page; retaining stored content.");
+        logProcess({ source: "TRANSCRIPT", subject: "codex latest body page", status: "skipped", detail: "empty; stored content kept" });
         return false;
       }
       throw new Error(`Codex did not materialize latest turn ${metadataLatestTurn.id}.`);
@@ -419,7 +420,7 @@ export default class CodexThreadWindowLoader {
     if (reconcile && latestTurn.itemsView !== "full") throw new Error("Codex latest recovery returned an incomplete turn.");
     if (storedTurnIds.has(latestTurn.id)) {
       if (latestTurn.id !== storedLatestTurnId) {
-        console.warn("[workbench-transcript] Codex latest page overlaps earlier stored history; retaining omitted turns.");
+        logProcess({ source: "TRANSCRIPT", subject: "codex latest page", status: "merged", detail: "overlaps stored history; omitted turns kept" });
       }
       return createWindowLoad({
         page: { previousCursor: firstPage.nextCursor, turn: latestTurn },
@@ -455,7 +456,7 @@ export default class CodexThreadWindowLoader {
     }
     if (storedLatestTurnId !== null && reachedStoredTurnId !== storedLatestTurnId) {
       // The provider catalog is not a deletion authority for independently recorded history.
-      console.warn("[workbench-transcript] Codex catalog omitted the stored latest turn; merging available history without removing stored turns.");
+      logProcess({ source: "TRANSCRIPT", subject: "codex catalog", status: "merged", detail: "omitted the stored latest turn; stored turns kept" });
     }
 
     const turns = descendingTurns.slice().reverse();

@@ -5,6 +5,7 @@
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { parentPort } from "node:worker_threads";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { GitProcessEnvironmentDelta, GitProcessWorkerRequest, GitProcessWorkerEvent } from "./GitProcessHost";
 
 const port = parentPort;
@@ -30,7 +31,10 @@ function settleAfterExit(child: ChildProcessWithoutNullStreams, args: readonly s
   const arm = () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      console.warn(`[git-process-worker] git ${args.join(" ").slice(0, 200)} exited but its output pipes stayed open (another process holds them); finishing from its exit.`);
+      logProcess({
+        source: "GIT", subject: `git ${args.join(" ").slice(0, 200)}`, status: "warning",
+        detail: "exited but another process still holds its output pipes; finishing from its exit",
+      });
       child.stdout.destroy();
       child.stderr.destroy();
     }, EXITED_PIPE_QUIET_MS);

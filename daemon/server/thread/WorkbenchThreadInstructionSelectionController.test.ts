@@ -1,5 +1,6 @@
 /* No production exports. Tests protect which instruction selection a message launches with and when it is recorded. */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchInstructionSelection } from "workbench-shared/workbench/provider/provider-input";
@@ -25,7 +26,7 @@ function fixture(kind: "thread" | "subagent", options: { stored?: WorkbenchInstr
     readSkills: async () => [review],
     recordSkillActivations: async (_thread, paths) => { activations.push([...paths]); },
     now: () => 1,
-    warn: message => { warnings.push(message); },
+    log: entry => { warnings.push(formatProcessLog(entry)); },
   });
   return { owner, warnings, activations, stored: () => stored };
 }

@@ -1,5 +1,6 @@
 /* No production exports. Protect independent observations, generation fencing and retained failure facts. */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import test, { type TestContext } from "node:test";
 import { randomUUID } from "node:crypto";
 import { NativeThreadIdSchema, ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema, type ProjectId } from "workbench-shared/workbench/identity";
@@ -47,7 +48,7 @@ function fixture(context: TestContext, overrides: Partial<Owners> = {}) {
       updates.push({ client, value, change });
       for (const listener of [...listeners]) listener();
     },
-    warn: message => warnings.push(message), cooperate: async () => {},
+    log: entry => warnings.push(formatProcessLog(entry)), cooperate: async () => {},
     ...overrides,
   };
   const owner = new WorkbenchWorkspaceObservationController(owners);
@@ -384,7 +385,7 @@ function indexedSummaries(context: TestContext) {
     },
     subscribeProjects: () => () => {},
     seedFacts: async () => new Map(),
-    warn: message => { throw new Error(message); },
+    log: entry => { throw new Error(entry.subject); },
   });
   context.after(() => index.dispose());
   const f = fixture(context, { summaries: index });

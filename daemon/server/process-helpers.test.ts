@@ -1,5 +1,6 @@
 /* No production exports. Tests protect process argument transport and retirement failure propagation. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import { spawn, spawnSync } from "node:child_process";
 import test from "node:test";
 import { EventEmitter, once } from "node:events";
@@ -25,7 +26,7 @@ test("agent processes and everything they start later run below the daemon's pri
     // Start from normal priority even when the test runner itself is already deprioritised.
     try { setPriority(child.pid!, osConstants.priority.PRIORITY_NORMAL); }
     catch { t.skip("cannot raise a child to normal priority here"); return; }
-    lowerAgentProcessPriority(child, message => warnings.push(message));
+    lowerAgentProcessPriority(child, entry => warnings.push(plainProcessLog(entry)));
     const lines = createInterface({ input: child.stdout });
     // Closing stdin lets the child exit after it reports, instead of idling on an open pipe.
     child.stdin.end("go\n");
@@ -44,9 +45,9 @@ test("lowering an agent's priority after it already exited is quiet; other failu
   const fake = (code: string) => () => {
     throw Object.assign(new Error(`set failed ${code}`), { code: "ERR_SYSTEM_ERROR", info: { code } });
   };
-  lowerAgentProcessPriority({ pid: 4242 } as ChildProcess, message => warnings.push(message), fake("ESRCH"));
+  lowerAgentProcessPriority({ pid: 4242 } as ChildProcess, entry => warnings.push(plainProcessLog(entry)), fake("ESRCH"));
   assert.equal(warnings.length, 0);
-  lowerAgentProcessPriority({ pid: 4242 } as ChildProcess, message => warnings.push(message), fake("EACCES"));
+  lowerAgentProcessPriority({ pid: 4242 } as ChildProcess, entry => warnings.push(plainProcessLog(entry)), fake("EACCES"));
   assert.equal(warnings.length, 1);
   assert.match(warnings[0]!, /pid 4242.*set failed EACCES/u);
 });

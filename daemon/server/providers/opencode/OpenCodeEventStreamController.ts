@@ -4,6 +4,7 @@
  * - default OpenCodeEventStreamController: own one reconnecting OpenCode event subscription; a session's event failure rebaselines only that session.
  */
 import type { OpenCodeEvent } from "@opencode/client";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 
 export interface OpenCodeEventStreamControllerOptions {
   subscribe(signal: AbortSignal): AsyncIterable<OpenCodeEvent>;
@@ -11,7 +12,7 @@ export interface OpenCodeEventStreamControllerOptions {
   /** Baseline native activity: every session after connecting, or `sessionID` alone after its event failed. */
   reconcile(input: { signal: AbortSignal; wasTouched(sessionID: string): boolean; sessionID?: string }): Promise<void>;
   waitBeforeRetry(signal: AbortSignal): Promise<void>;
-  warn(message: string): void;
+  log: ProcessLogPort;
 }
 
 function supersedesActivitySnapshot(event: OpenCodeEvent) {
@@ -44,7 +45,7 @@ export default class OpenCodeEventStreamController {
     void running.then(
       () => { if (this.running === running) this.running = null; },
       error => {
-        if (!this.lifetime.signal.aborted) this.options.warn(`OpenCode event owner failed (${this.errorName(error)}).`);
+        if (!this.lifetime.signal.aborted) this.fail("event owner", error);
         if (this.running === running) this.running = null;
       },
     );
@@ -106,7 +107,7 @@ export default class OpenCodeEventStreamController {
             if (connection.signal.aborted) return;
             await this.options.reconcile({ signal: connection.signal, wasTouched: id => observed.has(id), sessionID });
           } catch (error) {
-            if (!connection.signal.aborted) this.options.warn(`OpenCode session rebaseline failed (${this.errorName(error)}).`);
+            if (!connection.signal.aborted) this.fail(`session ${sessionID} rebaseline`, error);
           } finally {
             fences.delete(observed);
             rebaselining.delete(sessionID);
@@ -130,7 +131,7 @@ export default class OpenCodeEventStreamController {
               for (const waiter of this.readiness) waiter.resolve(connection.signal);
             }).catch(error => {
               if (!connection.signal.aborted) {
-                this.options.warn(`OpenCode activity reconciliation failed (${this.errorName(error)}).`);
+                this.fail("activity reconciliation", error);
                 connection.abort(new Error("OpenCode activity reconciliation failed."));
               }
             }).finally(() => {
@@ -155,7 +156,7 @@ export default class OpenCodeEventStreamController {
               await this.options.onEvent(event);
             } catch (error) {
               if (!connection.signal.aborted) {
-                this.options.warn(`OpenCode event reconciliation failed (${this.errorName(error)}).`);
+                this.fail(typeof sessionID === "string" ? `session ${sessionID} event reconciliation` : "event reconciliation", error);
                 // Other sessions keep their stream; only a session-less failure needs a fresh connection baseline.
                 if (typeof sessionID === "string") rebaseline(sessionID);
                 else connection.abort(new Error("OpenCode event reconciliation failed."));
@@ -167,10 +168,11 @@ export default class OpenCodeEventStreamController {
           });
         }
         await work;
-        if (!connection.signal.aborted) this.options.warn(connected
-          ? "OpenCode event stream ended unexpectedly." : "OpenCode event stream ended before connection.");
+        if (!connection.signal.aborted) {
+          this.options.log({ source: "OPENCODE", subject: "event stream", status: "closed", detail: connected ? "unexpectedly" : "before connection" });
+        }
       } catch (error) {
-        if (!connection.signal.aborted) this.options.warn(`OpenCode event stream failed (${this.errorName(error)}).`);
+        if (!connection.signal.aborted) this.fail("event stream", error);
       } finally {
         connection.abort(new Error("OpenCode event connection ended."));
         this.lifetime.signal.removeEventListener("abort", cancel);
@@ -181,13 +183,14 @@ export default class OpenCodeEventStreamController {
       try {
         await this.options.waitBeforeRetry(this.lifetime.signal);
       } catch (error) {
-        if (!this.lifetime.signal.aborted) this.options.warn(`OpenCode event reconnect wait failed (${this.errorName(error)}).`);
+        if (!this.lifetime.signal.aborted) this.fail("event reconnect wait", error);
         break;
       }
     }
   }
 
-  private errorName(error: unknown) {
-    return error instanceof Error ? error.name.slice(0, 80) : "unknown error";
+  /** Only the error's name: OpenCode failures can quote session content. */
+  private fail(subject: string, error: unknown) {
+    this.options.log({ source: "OPENCODE", subject, status: "failed", detail: error instanceof Error ? error.name.slice(0, 80) : "unknown error" });
   }
 }

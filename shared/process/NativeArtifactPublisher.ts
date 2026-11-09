@@ -6,13 +6,14 @@
  * - NativeArtifactPublisher (default): validate and replace committed native artifacts safely.
  */
 import { randomUUID } from "node:crypto";
+import { logProcess, type ProcessLogPort } from "./process-log.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
 
 export interface NativeArtifactPublisherOptions {
   platform?: NodeJS.Platform;
   arch?: string;
-  warn?: (message: string) => void;
+  log?: ProcessLogPort;
 }
 
 export interface NativeImageValidationOptions {
@@ -54,12 +55,12 @@ export async function validateNativeImage(file: string, options: NativeImageVali
 export default class NativeArtifactPublisher {
   private readonly platform: NodeJS.Platform;
   private readonly arch: string;
-  private readonly warn: (message: string) => void;
+  private readonly log: ProcessLogPort;
 
   constructor(options: NativeArtifactPublisherOptions = {}) {
     this.platform = options.platform ?? process.platform;
     this.arch = options.arch ?? process.arch;
-    this.warn = options.warn ?? console.warn;
+    this.log = options.log ?? logProcess;
   }
 
   async validate(file: string) {
@@ -100,7 +101,7 @@ export default class NativeArtifactPublisher {
       catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (code !== "EBUSY" && code !== "EPERM") throw error;
-        this.warn(`Retained running native image: ${path.join(directory, entry)}`);
+        this.log({ source: "HOST", subject: `native image ${path.join(directory, entry)}`, status: "kept", detail: "still running" });
       }
     }
     return await fs.stat(destination);

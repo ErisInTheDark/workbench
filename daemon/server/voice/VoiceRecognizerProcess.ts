@@ -4,6 +4,7 @@
  * - default VoiceRecognizerProcess: private warm native recogniser and bounded JSON-line transport.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { logProcess } from "workbench-shared/process/process-log";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -109,7 +110,7 @@ export default class VoiceRecognizerProcess {
         // Native diagnostics may contain recognitions; never forward raw output.
         if (reportedDiagnostics || this.child !== child) return;
         reportedDiagnostics = true;
-        console.warn("[voice-native] recogniser emitted diagnostics");
+        logProcess({ source: "VOICE", subject: "native recogniser", status: "warning", detail: "emitted diagnostics" });
       });
       child.once("error", () => this.fail(new Error("Unable to launch native voice recogniser.")));
       child.once("exit", () => { if (!this.closed) this.fail(new Error("Native voice recogniser exited.")); });

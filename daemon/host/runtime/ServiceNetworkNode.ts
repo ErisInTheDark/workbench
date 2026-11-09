@@ -21,7 +21,7 @@ export default ReloadableNode.define<ServiceProcessContext, ServiceRuntimeObject
     const database = build.get("database");
     const create = () => new WorkbenchNetworkController({
       repository: new WorkbenchNetworkRepository(database), root: context.root,
-      stage: new NativeArtifactStage({ runtimeRoot: context.dataRoot, warn: context.warn }),
+      stage: new NativeArtifactStage({ runtimeRoot: context.dataRoot, log: context.log }),
       stateDirectory: path.join(context.dataRoot, "app", "network"),
       target: () => ({
         appOrigin: context.sessions.current?.appOrigin ?? null,
@@ -37,7 +37,7 @@ export default ReloadableNode.define<ServiceProcessContext, ServiceRuntimeObject
         retainedPort: context.sessions.current?.retainedHostPort ?? null,
       }),
       keepPublication: context.daemonAvailable,
-      warn: context.warn,
+      log: context.log,
     });
     const network = create();
     const handoff = build.handoffState as { releaseCandidate?(): Promise<void> } | undefined;

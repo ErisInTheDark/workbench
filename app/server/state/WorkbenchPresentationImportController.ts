@@ -132,7 +132,8 @@ export default class WorkbenchPresentationImportController {
     let imported = 0;
     let skipped = 0;
     let failed = 0;
-    this.options.logger.line("app", "presentation import started");
+    const subject = `presentation import from ${target.daemonId.slice(0, 8)}`;
+    this.options.logger.log("app", { source: "APP", subject, status: "started" });
     try {
       const catalogue = await source.read({ kind: "catalogue" });
       if (catalogue.kind !== "catalogue" || !catalogue.locations) throw new Error("Attached project catalogue is unavailable.");
@@ -176,7 +177,10 @@ export default class WorkbenchPresentationImportController {
         cursor = page.nextCursor;
       } while (cursor !== null);
       this.publishStatus({ phase: failed ? "partial" : "complete", scanned, imported, failed });
-      this.options.logger.line("app", `presentation import ${failed ? "partial" : "complete"}: ${imported} added, ${skipped} present, ${failed} failed of ${scanned} in ${Date.now() - startedAt}ms`);
+      this.options.logger.log("app", {
+        source: "APP", subject, status: failed ? "degraded" : "ok", elapsedMs: Date.now() - startedAt,
+        detail: `${imported} added, ${skipped} present, ${failed} failed of ${scanned}`,
+      });
     } finally {
       if (this.source === source) this.retireSource();
       this.activeKey = null;
@@ -353,7 +357,7 @@ export default class WorkbenchPresentationImportController {
         : error instanceof Error && expectedImportFailures.has(error.message)
           ? error.message
           : "unexpected failure";
-    this.options.logger.error("app", `presentation import ${kind} failed: ${reason}`);
+    this.options.logger.log("app", { source: "APP", subject: `presentation import ${kind}`, status: "failed", error: reason });
   }
 
   private publishStatus(status: WorkbenchPresentationImportStatus) {

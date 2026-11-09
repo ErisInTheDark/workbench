@@ -42,7 +42,7 @@ test("thread ownership waits through a presentation handoff and reprojects on re
     subscribe: () => () => {},
   } as unknown as WorkbenchPresentationController;
   const owner = new WorkbenchWorkspaceThreads({
-    sources, presentation, warn: () => {}, canProject: () => !paused,
+    sources, presentation, log: () => {}, canProject: () => !paused,
   });
   owner.start();
   const observation = owner.observe(ThreadReferenceSchema.parse("00000000-0000-4000-8000-000000000001"), () => {});
@@ -73,7 +73,7 @@ test("back-to-back thread commands share one daemon owner lookup until it idles 
   const sources = { all: () => [source], subscribe: () => () => {} } as unknown as WorkbenchDaemonSources;
   const presentation = { read: () => ({ locations: [], members: [], drafts: [] }), subscribe: () => () => {} } as unknown as WorkbenchPresentationController;
   const owner = new WorkbenchWorkspaceThreads({
-    sources, presentation, warn: () => {},
+    sources, presentation, log: () => {},
     schedule: run => {
       const timer = { run, cleared: false };
       timers.push(timer);
@@ -110,7 +110,7 @@ test("owner lookups stay linear as displays observe many threads", () => {
     read: () => { presentationReads++; return { locations: [], members: [], drafts: [] }; },
     subscribe: () => () => {},
   } as unknown as WorkbenchPresentationController;
-  const owner = new WorkbenchWorkspaceThreads({ sources, presentation, warn: () => {}, schedule: () => () => {} });
+  const owner = new WorkbenchWorkspaceThreads({ sources, presentation, log: () => {}, schedule: () => () => {} });
   const ids = Array.from({ length: 200 }, (_, index) =>
     ThreadReferenceSchema.parse(`00000000-0000-4000-8000-${String(index).padStart(12, "0")}`));
   for (const id of ids.slice(0, 100)) owner.observe(id, () => {});

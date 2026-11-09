@@ -16,6 +16,7 @@
  * - listGitArcUnclaimedPaths: changed paths no live claim covers; none on machine repositories.
  */
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
+import { logProcess } from "workbench-shared/process/process-log";
 import { GitArcSavedStashSchema, type GitArcSavedStash } from "workbench-shared/workbench/git/git-arc-storage";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import type { DaemonReloadScope } from "workbench-shared/types";
@@ -246,7 +247,7 @@ function parseState(contents: string): GitArcRegistryState {
       : [conformed.data];
   });
   if (repaired.length) {
-    console.warn(`[git-arc-registry] repaired stored fields: ${repaired.slice(0, 10).join(", ")}`);
+    logProcess({ source: "GIT", subject: "arc registry", status: "recovered", detail: `repaired stored fields: ${repaired.slice(0, 10).join(", ")}` });
   }
   return {
     entries: parsedEntries.map((entry) => {

@@ -5,6 +5,7 @@
  * - measureGpt5Tokens: measure untrusted texts in order, inline when long runs are few, otherwise on a worker with a deadline.
  */
 import { Worker } from "node:worker_threads";
+import { logProcess } from "workbench-shared/process/process-log";
 
 import Gpt5TextTokens, { type Gpt5TokenMeasure } from "./gpt-5-text-tokens";
 
@@ -34,7 +35,7 @@ function measureOnWorker(texts: readonly string[], signal: AbortSignal | undefin
       settled = true;
       clearTimeout(deadline);
       signal?.removeEventListener("abort", onAbort);
-      worker.terminate().catch((error: unknown) => console.error(`[tokens] worker termination failed: ${error instanceof Error ? error.message : String(error)}`));
+      worker.terminate().catch((error: unknown) => logProcess({ source: "CLI", subject: "token count worker termination", status: "failed", error }));
       finish();
     };
     const deadline = setTimeout(() => settle(() => reject(new Gpt5TokenDeadlineError())), deadlineMs);

@@ -2,6 +2,7 @@
  * No production exports. Protect first-turn admission against duplicate and ambiguous dispatch.
  */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
 import { WorkbenchThreadLaunchRequestSchema, type WorkbenchThreadLaunchState } from "workbench-shared/workbench/thread/thread-launch";
@@ -90,7 +91,7 @@ function fixture({ failMessage = false, failBeforeCreation = false, failNaming =
     addressedFeedback: {
       record: async (threadId, feedback) => { addressed.push({ threadId, ids: feedback.map(({ id }) => id) }); },
     },
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(formatProcessLog(entry)),
   });
   return {
     controller, addressed, admissions, warnings, get state() { return state; }, get creations() { return creations; },
@@ -169,7 +170,7 @@ test("a listing failure only warns: the created thread still receives its first 
   const owner = fixture({ failNaming: true });
   assert.equal((await owner.controller.launch(request)).phase, "accepted");
   assert.equal(owner.messages, 1);
-  assert.match(owner.warnings.join("\n"), /not listed/u);
+  assert.match(owner.warnings.join("\n"), /launch listing/u);
 });
 
 test("a retained created thread sends only its still-unstarted first input", async () => {

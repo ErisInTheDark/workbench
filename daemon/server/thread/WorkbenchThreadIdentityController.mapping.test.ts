@@ -368,7 +368,7 @@ test("cold native thread lookup admits exact metadata before public request rout
 });
 
 test("repeated provider catalogues admit only new identity evidence without hiding conflicts", async (context) => {
-  const warnings = captureTestOutput(context, process.stderr, text => text.startsWith("[workbench-transcript] conflicting aliases retained"));
+  const warnings = captureTestOutput(context, process.stderr, text => / TRANSCRIPT thread \S+ item identity .*conflicting alias owners kept/u.test(text.replace(/\u001b\[[0-9;]*m/gu, "")));
   context.after(() => assert.equal(warnings.length, 1));
   const fixture = await setup();
   const { database, owners, native, parent, turn } = fixture;

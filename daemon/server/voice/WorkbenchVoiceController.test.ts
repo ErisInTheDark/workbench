@@ -29,7 +29,7 @@ const provider: WorkbenchProviderSingleFile = {
 };
 
 test("late failure from cancelled startup cannot cancel its successor", async context => {
-  context.mock.method(console, "warn", () => {});
+  context.mock.method(console, "error", () => {});
   let reject!: (error: Error) => void;
   let entered!: () => void;
   const starting = new Promise<void>(resolve => { entered = resolve; });
@@ -131,7 +131,7 @@ for (const route of ["cancel", "disconnect", "dispose"] as const) {
 }
 
 test("a recording failure is visible and still retires the provider", async context => {
-  context.mock.method(console, "warn", () => {});
+  context.mock.method(console, "error", () => {});
   const retired = Promise.withResolvers<void>();
   const h = createHarness({ ...provider, cancel: async () => { retired.resolve(); } }, () => ({
     async prepare() {},

@@ -4,6 +4,7 @@
  * - default WorkbenchMcpSignInRoutes: own the MCP OAuth callback; relay the provider's answer to its daemon, answer the popup and announce the outcome.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { DaemonIdSchema, type DaemonId } from "workbench-shared/workbench/identity";
 import type { McpServerSignInFinishParams, McpServerSignInFinishResult } from "workbench-shared/workbench/mcp/mcp-server-settings";
 
@@ -47,7 +48,7 @@ export default class WorkbenchMcpSignInRoutes {
 
   constructor(private readonly options: {
     sources: { get(id: DaemonId): McpSignInSource | null };
-    warn(message: string): void;
+    log: ProcessLogPort;
   }) {}
 
   subscribe(listener: (event: McpSignInEvent) => void) {
@@ -75,7 +76,7 @@ export default class WorkbenchMcpSignInRoutes {
       result = await source.daemon.mcpServers.finishSignIn(code ? { state, code } : { state, error: error!.slice(0, 500) });
     } catch (failure) {
       const detail = failure instanceof Error ? failure.message.slice(0, 300) : "The daemon could not finish sign-in.";
-      this.options.warn(`MCP sign-in callback failed: ${detail}`);
+      this.options.log({ source: "MCP", subject: "sign-in callback", status: "failed", error: detail });
       this.#publish({ daemonId: daemonId.data, outcome: "failed" });
       page(response, 502, "Sign-in failed", detail, false);
       return true;

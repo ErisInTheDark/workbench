@@ -6,6 +6,7 @@
  */
 
 import type { WorkbenchLocalCapabilitySettings } from "workbench-shared/types";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchInstructionFacts, WorkbenchInstructionWorkspaceFact } from "./instruction-context-filter";
 import type { WorkbenchPromptContext } from "./workbench-prompt-types";
 import { isDaemonWorkspacePath } from "../../daemon-workspace-paths";
@@ -32,7 +33,8 @@ export async function readWorkbenchInstructionCapabilities(
   try {
     return await readLocalCapabilities();
   } catch {
-    console.error("[workbench-instructions] failed to read local capabilities; capability-gated tools remain unavailable.");
+    // The cause can quote local settings, so only the outcome is logged.
+    logProcess({ source: "THREAD", subject: "local capabilities read", status: "failed", detail: "capability-gated tools stay unavailable" });
     return DISABLED_CAPABILITIES;
   }
 }

@@ -114,7 +114,7 @@ export default class WorkbenchAppRuntime {
       hostname: "127.0.0.1",
       handleRequest: async (request, response) => await host.run("http", router => router.handleVis(request, response),
         `app vis: ${request.method ?? "UNKNOWN"}`),
-      onError: error => options.logger.error("app", `vis http ${error.message}`),
+      onError: error => options.logger.log("app", { source: "VIS", subject: "http", status: "failed", error }),
     });
     const context: AppProcessContext = {
       visPort: () => this.visAddress?.port ?? null,
@@ -203,8 +203,9 @@ export default class WorkbenchAppRuntime {
     );
     host = new ReloadableNodeHost(context, loader, {
       sourceExclusions: ["app/client/**"],
+      log: entry => options.logger.log("app", entry),
       onSwap: (scopes) => {
-        options.logger.line("app", `reloaded app nodes: ${scopes.join(", ")}`);
+        options.logger.log("app", { source: "RELOAD", subject: "app nodes", status: "reloaded", detail: scopes.join(", ") });
         if (this.runtimeSourcesReady) {
           this.bindRuntimeSources();
           this.publishRuntimeChange();
@@ -284,8 +285,7 @@ export default class WorkbenchAppRuntime {
     for (const listener of this.launchUrlListeners) {
       try { listener(); }
       catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown launch URL listener failure.";
-        this.options.logger.error("app", `Launch URL notice failed: ${message.slice(0, 500)}`);
+        this.options.logger.log("app", { source: "APP", subject: "launch URL notice", status: "failed", error });
       }
     }
   }
@@ -402,8 +402,7 @@ export default class WorkbenchAppRuntime {
     for (const listener of new Set([...this.runtimeListeners, ...this.controlListeners])) {
       try { listener(); }
       catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown runtime listener failure.";
-        this.options.logger.error("app", `Runtime notice failed: ${message.slice(0, 500)}`);
+        this.options.logger.log("app", { source: "APP", subject: "runtime notice", status: "failed", error });
       }
     }
   }
@@ -455,10 +454,7 @@ export default class WorkbenchAppRuntime {
         response.once("finish", () => {
           acknowledged = true;
           void admission.start().catch((error) => {
-            this.options.logger.error(
-              "app",
-              `reload execution failed: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            this.options.logger.log("app", { source: "RELOAD", subject: "app reload", status: "failed", error });
           });
         });
         response.once("close", () => {

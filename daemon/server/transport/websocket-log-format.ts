@@ -8,8 +8,8 @@
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import { boundWebSocketLogText as bounded } from "workbench-shared/process/websocket-traffic-format";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 
-const ANSI_RESET = "\u001b[0m";
 const SHORT_ID_LENGTH = 8;
 
 const record = (value: unknown): Record<string, unknown> | null => (
@@ -61,6 +61,5 @@ export function formatWebSocketSendFailure(message: unknown, error: unknown) {
     project: params?.projectId ?? sidebar?.projectId ?? summary?.projectId,
     thread: params?.threadId ?? identity?.threadId,
   }).flatMap(([key, value]) => typeof value === "string" ? [`${key}=${JSON.stringify(bounded(value))}`] : []).join(" ");
-  const detail = bounded(error instanceof Error ? error.message : String(error), 800);
-  return ` WS ${label} \u001b[31msend-error${ANSI_RESET}${context ? ` ${context}` : ""} ${detail}`;
+  return formatProcessLog({ source: "WS", subject: label, status: "send-error", detail: context || null, error });
 }

@@ -4,6 +4,7 @@
  * - defaultThreadInstructionSelection: the workflows a thread with no recorded selection runs, by thread kind.
  * - default WorkbenchThreadInstructionSelectionController: remember each thread's chosen instructions, supply them to messages that carry none, and activate the skills a message names before it is admitted.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchSkillSummary } from "workbench-shared/types";
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import {
@@ -21,16 +22,13 @@ export interface WorkbenchThreadInstructionSelectionPorts {
   readSkills(threadId: WorkbenchThreadId): Promise<readonly WorkbenchSkillSummary[]>;
   recordSkillActivations(threadId: WorkbenchThreadId, paths: readonly string[]): Promise<void>;
   now(): number;
-  warn(message: string): void;
+  log: ProcessLogPort;
 }
 
 export function defaultThreadInstructionSelection(kind: "thread" | "subagent" | null): WorkbenchInstructionSelection {
   return { workflowIds: [kind === "subagent" ? "subagent" : "default"] };
 }
 
-function failure(error: unknown) {
-  return (error instanceof Error ? error.message : String(error)).slice(0, 300);
-}
 
 export default class WorkbenchThreadInstructionSelectionController {
   constructor(private readonly ports: WorkbenchThreadInstructionSelectionPorts) {}
@@ -74,7 +72,7 @@ export default class WorkbenchThreadInstructionSelectionController {
       const selection = await this.withRecordedWorkflows(threadId, sent);
       await this.ports.store({ kind: "record", threadId, selection, at: this.ports.now() });
     } catch (error) {
-      this.ports.warn(`Instruction selection was not recorded for ${threadId}: ${failure(error)}`);
+      this.ports.log({ source: "THREAD", subject: `${threadId} instruction selection record`, status: "failed", error });
     }
   }
 
@@ -84,7 +82,7 @@ export default class WorkbenchThreadInstructionSelectionController {
     try {
       await this.ports.recordSkillActivations(threadId, paths);
     } catch (error) {
-      this.ports.warn(`Skill activations were not recorded for ${threadId}: ${failure(error)}`);
+      this.ports.log({ source: "SKILL", subject: `${threadId} activation record`, status: "failed", error });
     }
   }
 }

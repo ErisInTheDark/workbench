@@ -3,6 +3,7 @@
  * - OpenCodeEventControllerOptions: provider-local event, transcript, and lifecycle ports.
  * - default OpenCodeEventController: translate OpenCode events (commentary-tool input as exact commentary; synthetic hint deliveries as no user intent) into direct live facts, compaction reports, and one terminal canonical settlement; apply per-session activity baselines.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import type { OpenCodeEvent, SessionInfo, SessionToolFailed, SessionToolSuccess } from "@opencode/client";
 import type { WorkbenchProviderObservation, WorkbenchTranscriptNotification } from "workbench-shared/workbench/provider/provider-observation";
 import type { JsonValue, ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
@@ -124,7 +125,7 @@ export default class OpenCodeEventController {
         await this.applyActivity(fact, wasTouched);
       } catch (error) {
         if (signal.aborted) throw error;
-        console.warn(`[opencode] activity reconciliation failed for session ${fact.sessionID}: ${describeErrorCauseChain(error, 500)}`);
+        logProcess({ source: "OPENCODE", subject: `session ${fact.sessionID} activity reconciliation`, status: "failed", error });
       }
     }
   }

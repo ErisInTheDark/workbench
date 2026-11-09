@@ -4,6 +4,7 @@
  * - default WorkbenchDaemonSleepController: check unattended work and negotiate safe sleep.
  */
 import { randomUUID } from "node:crypto";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { DaemonHostMessage, DaemonSleepMessage } from "workbench-shared/http/workbench-daemon-lifecycle";
 
 export interface DaemonSleepPorts {
@@ -12,7 +13,7 @@ export interface DaemonSleepPorts {
   idle(): boolean;
   send(message: DaemonSleepMessage): Promise<void>;
   commit(id: string): Promise<void>;
-  warn(message: string): void;
+  log: ProcessLogPort;
   schedule?(check: () => void): () => void;
 }
 
@@ -90,8 +91,8 @@ export default class WorkbenchDaemonSleepController {
     this.pending = null;
     if (id && this.ports) {
       void this.ports.send({ type: "workbench-daemon-sleep-result", id, accepted: false })
-        .catch(() => this.ports?.warn("Could not release the host's pending sleep request: IPC is unavailable."));
+        .catch(() => this.ports?.log({ source: "DAEMON", subject: "pending sleep release", status: "failed", detail: "IPC unavailable" }));
     }
-    this.ports?.warn(`Automatic sleep disabled: ${error instanceof Error ? error.message.slice(0, 300) : "unknown failure"}`);
+    this.ports?.log({ source: "DAEMON", subject: "automatic sleep", status: "degraded", detail: "disabled", error });
   }
 }

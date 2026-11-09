@@ -131,13 +131,14 @@ export default class WorkbenchAppHttpRouter {
     visPort?: () => number | null;
   }) {
     this.assets = options.sources ? new WorkbenchWorkspaceAssetRoutes({
-      sources: options.sources, warn: message => options.logger.error("app", message),
+      sources: options.sources, log: entry => options.logger.log("app", entry),
     }) : null;
     this.vis = options.sources ? new WorkbenchVisRoutes({
-      sources: options.sources, network: options.network, warn: message => options.logger.error("app", message),
+      sources: options.sources, network: options.network,
+      log: entry => options.logger.log("app", entry),
     }) : null;
     this.mcpSignIn = options.sources ? new WorkbenchMcpSignInRoutes({
-      sources: options.sources, warn: message => options.logger.error("app", message),
+      sources: options.sources, log: entry => options.logger.log("app", entry),
     }) : null;
     this.importController = options.presentationImport ?? null;
     this.networkRoutes = options.network
@@ -166,7 +167,7 @@ export default class WorkbenchAppHttpRouter {
           return origin.origin;
         } catch { return null; }
       },
-      onDiagnostic: (message) => options.logger.error("app", `http ${message}`),
+      onDiagnostic: (message) => options.logger.log("app", { source: "APP", subject: "settings routes", status: "warning", detail: message }),
     });
     this.settingsRoutes = options.readAppliedReactDevelopmentMode
       ? new WorkbenchAppSettingsController({
@@ -245,14 +246,17 @@ export default class WorkbenchAppHttpRouter {
     const record = (closed: boolean) => {
       if (recorded) return;
       recorded = true;
-      const duration = `${Date.now() - startedAt}ms`;
-      this.options.logger.line("app", `${method} ${kind} ${response.statusCode} ${closed ? "closed " : ""}in ${duration}`);
+      this.options.logger.log("app", {
+        source: "HTTP", subject: `${method} ${kind}`, elapsedMs: Date.now() - startedAt, detail: String(response.statusCode),
+        // A refused or missing route answered as designed; only a server error means the app failed.
+        status: closed ? "closed" : response.statusCode >= 500 ? "failed" : "ok",
+      });
     };
     response.once("finish", () => record(stream));
     response.once("close", () => record(true));
     await this.route(request, response);
     if (stream && response.headersSent && !recorded && !response.writableEnded) {
-      this.options.logger.line("app", `${method} ${kind} ${response.statusCode} open`);
+      this.options.logger.log("app", { source: "HTTP", subject: `${method} ${kind}`, status: "connected", detail: String(response.statusCode) });
     }
   }
 
@@ -271,7 +275,7 @@ export default class WorkbenchAppHttpRouter {
 
   handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
     if (!this.admitConnection(request) || !this.eventSockets) {
-      this.options.logger.error("app", "WS network upgrade rejected: app ingress unavailable.");
+      this.options.logger.log("app", { source: "WS", subject: "network upgrade", status: "rejected", detail: "app ingress unavailable" });
       socket.destroy();
       return;
     }
@@ -311,7 +315,11 @@ export default class WorkbenchAppHttpRouter {
     }
     try {
       const entries = parseClientLogs(await readBoundedJson(request));
-      for (const entry of entries) this.options.logger.error("client", `[${entry.level}] ${entry.message}`);
+      for (const entry of entries) {
+        this.options.logger.log("client", entry.level === "error"
+          ? { source: "CLIENT", subject: "browser", status: "error", error: entry.message }
+          : { source: "CLIENT", subject: "browser", status: "warning", detail: entry.message });
+      }
       sendJson(response, 202, { accepted: entries.length });
     } catch (error) {
       sendJson(response, 400, {

@@ -6,6 +6,7 @@
  * - GitPeerLocation: one folder on one daemon.
  */
 import type { DaemonId, ProjectId } from "workbench-shared/workbench/identity";
+import { logProcess } from "workbench-shared/process/process-log";
 import {
   GIT_PEER_NO_BUNDLE_HEADER, GIT_PEER_ROUTES, GIT_PEER_TIP_HEADER, GitPeerHavesResultSchema, GitPeerIntegrationResultSchema,
   GitPeerReceiveResultSchema, GitPeerIntegrationSnapshotSchema, type GitPeerIntegrationResult, type GitPeerApplyOptions,
@@ -143,7 +144,10 @@ export default class WorkbenchGitPeerRelay {
   private async json<Schema extends z.ZodType>(response: Response, schema: Schema): Promise<z.infer<Schema>> {
     const conformed = conformToZodSchema(schema.nullable(), await response.json(), null);
     if (conformed.repairedPaths.length) {
-      console.warn(bounded(`Conformed daemon peer response: ${conformed.repairedPaths.map(path => path.join(".")).join(", ")}`));
+      logProcess({
+        source: "GIT", subject: "daemon peer response", status: "warning",
+        detail: bounded(`conformed fields: ${conformed.repairedPaths.map(path => path.join(".")).join(", ")}`),
+      });
     }
     if (conformed.data === null) throw new Error("The daemon returned an invalid peer transfer response.");
     return conformed.data;

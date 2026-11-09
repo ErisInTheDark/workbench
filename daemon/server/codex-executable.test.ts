@@ -1,5 +1,6 @@
 /* Exports: none. Protect that Codex runs from a staged data-root copy that outlives checkout dependency changes. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -37,7 +38,7 @@ async function checkout(context: TestContext, version: string) {
   const stage = () => stageCodexRuntime({
     ...location,
     probe: async executable => { probes.push(executable); return `codex-cli ${version}`; },
-    warn: message => { warnings.push(message); },
+    log: entry => { warnings.push(plainProcessLog(entry)); },
   });
   const locate = () => locateCodexRuntime(location);
   return { tree, modules, probes, warnings, stage, locate, dataRoot: location.dataRoot };
@@ -74,7 +75,7 @@ test("the staged Codex binary is the pinned dependency's version", async context
   const temporary = await WorkbenchTemporaryDirectory.create("codex-runtime-real-");
   context.after(() => temporary.dispose());
   const pinned = (require("../package.json") as { dependencies: Record<string, string> }).dependencies["@openai/codex"];
-  const resolve = await stageCodexRuntime({ dataRoot: temporary.path, warn: assert.fail });
+  const resolve = await stageCodexRuntime({ dataRoot: temporary.path, log: entry => assert.fail(entry.subject) });
   const { stdout } = await promisify(execFile)(resolve(), ["--version"], { windowsHide: true });
   assert.equal(stdout.trim(), `codex-cli ${pinned}`);
 });

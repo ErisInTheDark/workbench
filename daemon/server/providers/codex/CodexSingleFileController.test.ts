@@ -7,7 +7,11 @@ import type { SingleFileEvent } from "workbench-shared/workbench/provider/provid
 import type { SingleFileJournalTag } from "./CodexSingleFileDocuments";
 import { decodeVoiceDocument } from "workbench-shared/workbench/voice/voice-document";
 
-beforeEach(context => { if ("mock" in context) context.mock.method(console, "info", () => {}); });
+beforeEach(context => {
+  if (!("mock" in context)) return;
+  context.mock.method(console, "info", () => {});
+  context.mock.method(console, "error", () => {});
+});
 
 test("a recoverable preparation failure can retry on the same owned transport", async () => {
   let attempts = 0;

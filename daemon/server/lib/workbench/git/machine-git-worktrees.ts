@@ -16,6 +16,7 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
+import { logProcess } from "workbench-shared/process/process-log";
 import { createHash, randomUUID } from "node:crypto";
 import resolveWorkbenchDataRoot from "workbench-shared/workbench-data-root";
 
@@ -170,7 +171,7 @@ export async function pruneMachineGitObjectsIfDue(root: string, now = Date.now()
   try {
     await pruneMachineGitObjects(root);
   } catch (error) {
-    console.warn(`[machine-git] prune failed for ${root}: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`);
+    logProcess({ source: "GIT", subject: `machine ${root} object prune`, status: "failed", error });
   }
 }
 

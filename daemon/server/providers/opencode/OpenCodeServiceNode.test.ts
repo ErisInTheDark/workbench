@@ -120,7 +120,7 @@ test("a service that cannot restart leaves its owner usable instead of failing t
     failServices = false;
     await host.run("openCodeService", service => service.acquire());
     assert.equal(active.has(fresh), true);
-    assert.equal(errors.filter(line => /restart failed: service cannot start/u.test(line)).length, 2);
+    assert.equal(errors.filter(line => /service restart \S*failed[\s\S]*service cannot start/u.test(line)).length, 2);
   } finally { await host.dispose(); }
 });
 
@@ -146,7 +146,7 @@ test("restart intent survives a retried detach after the old service could not r
       await fresh.start(() => undefined, new AbortController().signal);
       fresh.afterCommit?.();
       assert.deepEqual(acquired, ["old", "fresh"]);
-      assert.ok(errors.some(line => /restart failed: old service cannot start/u.test(line)));
+      assert.ok(errors.some(line => /service restart \S*failed[\s\S]*old service cannot start/u.test(line)));
     } finally { await fresh.dispose(); }
   } finally { await old.dispose(); }
 });

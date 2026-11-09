@@ -45,7 +45,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
     }, state?.dirt);
     const updatePrediction = new WorkbenchAppUpdatePrediction({
       predict: (incomingPaths, target, signal) => dirt.predict(incomingPaths, target, signal),
-      warn: message => context.processLogger.error("app", message),
+      log: entry => context.processLogger.log("app", entry),
     });
     const reload = new WorkbenchAppReloadController({
       dirt,
@@ -76,7 +76,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
       reloadHost: (scopes, signal) => context.runRuntimeObject("network", async network => { await network.reloadHost(scopes, signal); }),
       admitClient: context.admitAppReload,
       holdBusy: reason => context.busy.hold("update", reason),
-      warn: message => context.processLogger.error("app", message),
+      log: entry => context.processLogger.log("app", entry),
     }, state?.orchestration);
     let detached = false;
     const detach = () => {

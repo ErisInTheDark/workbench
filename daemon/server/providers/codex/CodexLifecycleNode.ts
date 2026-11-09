@@ -8,7 +8,7 @@ import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../../dae
 import CodexAppServerNode from "./CodexAppServerNode";
 import CodexBridgeNode from "./CodexBridgeNode";
 import CodexLifecycleController from "./CodexLifecycleController";
-import { log, logError } from "../../process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 
 export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects, DaemonProviderNotification>()({
   access: "cli",
@@ -16,8 +16,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   create: (context, build) => {
     const controller = new CodexLifecycleController({
       isShuttingDown: () => context.isShuttingDown() || !build.lease.isCurrent(),
-      log: message => log("codex-recovery", message),
-      logError: message => logError("codex-recovery", message),
+      log: logProcess,
       recover: async () => {
         // This owner is outside the child closure. Never hold a child lease
         // while asking the host to replace that child.

@@ -6,6 +6,7 @@
  * - default ProviderSignInSession: own one provider's sign-in attempt lifecycle: start or join, codes, expiry, cancel and waiters.
  */
 import { randomUUID } from "node:crypto";
+import { logProcess } from "workbench-shared/process/process-log";
 import type {
   ProviderAccountIntegration, ProviderAccountSnapshot, ProviderSignInAttempt, ProviderSignInStartRequest,
 } from "workbench-shared/workbench/provider/provider-account-sign-in";
@@ -187,6 +188,6 @@ export default class ProviderSignInSession {
   private async stop(active: ActiveAttempt, state: "failed" | "cancelled", error: string | null) {
     if (!this.finish(active, state, error)) return;
     try { await active.flow.cancel(); }
-    catch (failure) { console.warn(`[provider-sign-in] ${this.options.provider} cancel failed: ${message(failure)}`); }
+    catch (failure) { logProcess({ source: "PROVIDER", subject: `${this.options.provider} sign-in cancel`, status: "failed", error: failure }); }
   }
 }

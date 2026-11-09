@@ -51,7 +51,7 @@ test("a sample still pending at the next tick is marked instead of stacked", asy
   const first = f.reporter.tick();
   await f.reporter.tick();
   assert.equal(reads, 1);
-  assert.deepEqual(f.logs.map(plain), [" MEM sample still pending after 60s"]);
+  assert.deepEqual(f.logs.map(plain), [" MEM sample pending after 60.0s"]);
   release();
   await first;
   assert.equal(f.logs.length, 2);
@@ -82,7 +82,7 @@ test("failed samples warn once each and disposal stops the schedule", async () =
   assert.equal(f.scheduled(), 1);
   await f.reporter.tick();
   assert.equal(f.warnings.length, 1);
-  assert.match(plain(f.warnings[0]!), /MEM sample failed \(worker gone\)/u);
+  assert.match(plain(f.warnings[0]!), /MEM sample failed\n MEM sample Error: worker gone/u);
   f.reporter.dispose();
   assert.equal(f.stopped(), true);
   await f.reporter.tick();

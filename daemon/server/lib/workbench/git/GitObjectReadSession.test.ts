@@ -70,7 +70,7 @@ test("interleaved reads preserve split byte framing, missing objects and identit
 });
 
 test("stream failures reject every waiting reader and complete disposal", async (context) => {
-  context.mock.method(console, "warn", () => {});
+  context.mock.method(console, "error", () => {});
   for (const failure of ["header", "terminator", "truncated", "process", "stdin", "exit"] as const) {
     const fixture = processFixture();
     const first = assert.rejects(fixture.reader.read(["one"]));
@@ -106,7 +106,7 @@ test("invalid requests leave the stream usable and graceful close drains pending
 });
 
 test("stdin closure failures terminate the owned process", async (context) => {
-  context.mock.method(console, "warn", () => {});
+  context.mock.method(console, "error", () => {});
   const fixture = processFixture();
   context.mock.method(fixture.stdin, "end", () => { throw new Error("end failure"); });
   await assert.rejects(fixture.reader.close(), /end failure/u);

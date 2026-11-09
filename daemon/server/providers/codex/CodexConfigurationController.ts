@@ -5,6 +5,7 @@
  * - default CodexConfigurationController: translate native models, account, limits and sign-in without owning another cache.
  */
 import { z } from "zod";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { ModelListResponse } from "workbench-shared/codex/generated/app-server/v2/ModelListResponse";
 import type { WorkbenchModelContextCapability, WorkbenchModelOption } from "workbench-shared/types";
 import { WorkbenchAccountLimitsSchema, type WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
@@ -18,7 +19,7 @@ export type CodexAccount = { type: string; planType?: string | null; email?: str
 
 export interface CodexConfigurationOperations {
   request(method: string, params: object, options?: { background?: boolean }): Promise<unknown>;
-  warn(message: string): void;
+  log: ProcessLogPort;
 }
 
 export default class CodexConfigurationController {
@@ -71,7 +72,8 @@ export default class CodexConfigurationController {
         model.maxContextWindowTokens = context.maximumTokens;
       }
     } catch {
-      this.operations.warn("Codex context capabilities are unavailable; model choices and saved settings are retained.");
+      // The failure can quote local settings, so the line names the step only.
+      this.operations.log({ source: "CODEX", subject: "context capabilities", status: "unavailable", detail: "model choices and saved settings kept" });
     }
     return models;
   }

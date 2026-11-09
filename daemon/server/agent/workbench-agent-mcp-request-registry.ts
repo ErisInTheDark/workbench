@@ -16,6 +16,7 @@
  * - isWorkbenchAgentMcpCallStop: identify a deliberate stop of one shell command or stoppable call, by its user, its agent or its turn ending, across module generations.
  */
 import { formatDuration } from "workbench-shared/workbench/format-duration";
+import { logProcess } from "workbench-shared/process/process-log";
 import {
   NativeThreadIdSchema,
   WorkbenchThreadIdSchema,
@@ -1072,8 +1073,7 @@ export class WorkbenchAgentMcpRequestRegistry {
       if (!takesSteer(entry)) return;
       for (const { senderThreadId } of messages) this.interruptForSteer(threadId, senderThreadId);
     }, (error: unknown) => {
-      console.warn("[workbench-mcp] a new wait could not check for undelivered messages",
-        error instanceof Error ? error.message.slice(0, 300) : "unknown failure");
+      logProcess({ source: "MCP", subject: `thread ${threadId.slice(0, 8)} wait undelivered-message check`, status: "failed", error });
     });
   }
 

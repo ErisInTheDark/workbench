@@ -4,6 +4,7 @@
  *   request, reading what Thread Recall reaches for named threads and the caller's own project otherwise.
  */
 import { z } from "zod";
+import { logProcess } from "workbench-shared/process/process-log";
 import {
   HistoryCommandQuerySchema,
   HistoryQueryError,
@@ -65,7 +66,7 @@ export default class WorkbenchTranscriptCommandController {
         .replace(/\b[A-Za-z]:[\\/][^\r\n]*/gu, "[path]")
         .replace(/(^|\s)\/[^\r\n]*/gu, "$1[path]")
         .replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").slice(0, 500);
-      console.warn("[transcript-query] stored transcript query failed", { action: query.action, detail });
+      logProcess({ source: "TRANSCRIPT", subject: `stored ${query.action} query`, status: "failed", error: detail });
       return new Response("Stored transcript query failed. The owning database/command logs contain the failure boundary.\n", { status: 500 });
     }
   }

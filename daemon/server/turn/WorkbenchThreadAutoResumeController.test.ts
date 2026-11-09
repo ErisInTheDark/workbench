@@ -2,6 +2,7 @@
  * No production exports. Regression wards for when threads auto resume: attribution, waiting, spreading, re-gating, due compaction and giving up.
  */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 import { WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
@@ -73,7 +74,7 @@ function harness(options: {
     schedule: (run, delayMs) => { const timer = { at: now + delayMs, run }; timers.add(timer); return timer; },
     cancel: timer => { timers.delete(timer as { at: number; run: () => void }); },
     now: () => now,
-    warn: message => { warnings.push(message); },
+    log: entry => { warnings.push(formatProcessLog(entry)); },
   });
   const settle = async () => { for (let index = 0; index < 20; index += 1) await new Promise(resolve => { setImmediate(resolve); }); };
   return {

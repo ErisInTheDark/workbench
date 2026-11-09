@@ -3,6 +3,7 @@
  * - WorkbenchThreadSummaryIndexPorts: thread ownership, project snapshots and live-fact seeds the index reads.
  * - default WorkbenchThreadSummaryIndex: batch concurrent reads by project and own canonical thread summaries, their seeded and pushed facts, and their change announcements.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import type { ProjectId } from "workbench-shared/workbench/identity";
 import type { WorkbenchThreadSidebarSnapshot } from "workbench-shared/workbench/thread/thread-state";
@@ -18,7 +19,7 @@ export interface WorkbenchThreadSummaryIndexPorts {
   subscribeProjects(listener: (projectId: ProjectId) => void): () => void;
   /** Every thread's stored facts, read once; later changes arrive through `setFacts`. */
   seedFacts(): Promise<ReadonlyMap<string, ThreadSummaryFacts>>;
-  warn(message: string): void;
+  log: ProcessLogPort;
 }
 
 export default class WorkbenchThreadSummaryIndex {
@@ -45,7 +46,7 @@ export default class WorkbenchThreadSummaryIndex {
         this.setFacts(threadId, unknown);
       }
     }, error => {
-      ports.warn(`Thread summary facts could not be seeded: ${error instanceof Error ? error.message.slice(0, 300) : "unknown failure"}`);
+      ports.log({ source: "THREAD", subject: "summary facts seed", status: "failed", error });
     });
   }
 
@@ -153,7 +154,7 @@ export default class WorkbenchThreadSummaryIndex {
     if (!this.owners.has(threadId)) return;
     for (const listener of this.listeners) {
       try { listener(threadId); }
-      catch (error) { this.ports.warn(`Thread summary listener failed: ${error instanceof Error ? error.message.slice(0, 300) : "unknown failure"}`); }
+      catch (error) { this.ports.log({ source: "THREAD", subject: "summary listener", status: "failed", error }); }
     }
   }
 }

@@ -5,6 +5,7 @@
 import path from "node:path";
 import type Database from "better-sqlite3";
 import { preserveWorkbenchDatabaseBackup } from "workbench-shared/database/workbench-database-migration";
+import { logProcess } from "workbench-shared/process/process-log";
 
 const earliestMs = BigInt(Date.UTC(2000, 0, 1));
 const latestMs = BigInt(Date.UTC(2100, 0, 1));
@@ -47,7 +48,9 @@ export default class WorkbenchTranscriptTimestampRepair {
       repairs.push({ id: turn.id, startedAt: startedAt.value, endedAt: endedAt.value });
     }
     if (!repairs.length) {
-      if (skipped && !this.database.memory) console.warn(`[database] transcript timestamp repair skipped ${skipped} ambiguous Codex turns.`);
+      if (skipped && !this.database.memory) {
+        logProcess({ source: "DB", subject: "transcript timestamp repair", status: "skipped", detail: `${skipped} ambiguous Codex turns` });
+      }
       return { repaired: 0, skipped };
     }
     if (!this.database.memory) {
@@ -60,8 +63,10 @@ export default class WorkbenchTranscriptTimestampRepair {
       for (const repair of repairs) update.run(repair.startedAt, repair.endedAt, repair.id);
     })();
     if (!this.database.memory) {
-      console.info(`[database] transcript timestamp repair corrected ${repairs.length} Codex turns.`);
-      if (skipped) console.warn(`[database] transcript timestamp repair skipped ${skipped} ambiguous Codex turns.`);
+      logProcess({
+        source: "DB", subject: "transcript timestamp repair", status: "ok",
+        detail: `${repairs.length} Codex turns corrected${skipped ? `, ${skipped} ambiguous skipped` : ""}`,
+      });
     }
     return { repaired: repairs.length, skipped };
   }

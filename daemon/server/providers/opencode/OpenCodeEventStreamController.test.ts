@@ -2,6 +2,7 @@
  * No production exports. Tests protect OpenCode stream recovery, per-session failure isolation, snapshot fencing, and disposal.
  */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 import type { OpenCodeEvent } from "@opencode/client";
 import OpenCodeEventStreamController from "./OpenCodeEventStreamController";
@@ -31,7 +32,7 @@ test("connection readiness waits for reconciliation and retires on disconnect", 
       signal.addEventListener("abort", () => resolve(), { once: true });
       retry.resolve();
     }),
-    warn: () => {},
+    log: () => {},
   });
   let ready = false;
   const work = controller.waitForConnection(new AbortController().signal).then(signal => {
@@ -68,7 +69,7 @@ test("failed connection, caller cancellation and disposal reject readiness witho
         signal.addEventListener("abort", () => resolve(), { once: true });
         retry.resolve();
       }),
-      warn: () => {},
+      log: () => {},
     });
     const rejected = assert.rejects(controller.waitForConnection(caller.signal));
     if (cause === "connection") { end.resolve(); await retry.promise; }
@@ -117,7 +118,7 @@ test("reconnects an ended daemon event stream and fences a connection snapshot b
       } else secondConnected.resolve();
     },
     waitBeforeRetry: async () => { await retry.promise; },
-    warn: () => {},
+    log: () => {},
   });
   controller.start();
   assert.equal(connections, 1);
@@ -152,7 +153,7 @@ test("ephemeral status and usage events fence an older connection activity snaps
       observed.resolve({ busy: wasTouched("session"), usage: wasTouched("usage-session") });
     },
     waitBeforeRetry: async () => {},
-    warn: () => {},
+    log: () => {},
   });
   controller.start();
   await queued.promise;
@@ -200,7 +201,7 @@ test("a session's event failure rebaselines only that session, fenced by its new
       if (event.id === "other") outcome.resolve();
     },
     waitBeforeRetry: async () => {},
-    warn: message => { warnings.push(message); },
+    log: entry => { warnings.push(plainProcessLog(entry)); },
   });
   controller.start();
   await outcome.promise;
@@ -227,7 +228,7 @@ test("a connection-level event failure reconnects instead of leaving a dead subs
     reconcile: async () => { if (connections === 2) reconnected.resolve(); },
     onEvent: async () => { throw new Error("catalogue failed"); },
     waitBeforeRetry: async () => {},
-    warn: () => {},
+    log: () => {},
   });
   controller.start();
   await reconnected.promise;

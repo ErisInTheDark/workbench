@@ -6,7 +6,7 @@
  * - default WorkbenchAgentCommandLogger: own pending warnings, terminal timing logs and failure reasons for CLI/MCP commands.
  */
 
-import { green, red, yellow } from "workbench-shared/process/terminal-style";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import { isWorkbenchAgentMcpRuntimeReloadInterruption } from "../lib/workbench/commands/workbench-agent-command-definition";
 
 const DEFAULT_PENDING_THRESHOLD_MS = 2_000;
@@ -29,19 +29,8 @@ export interface WorkbenchAgentCommandLoggerOptions {
   writeLine?: (line: string) => void;
 }
 
-function formatDuration(value: number) {
-  const duration = Math.max(0, value);
-  return duration < 1_000 ? `${Math.round(duration)}ms` : `${(duration / 1_000).toFixed(1)}s`;
-}
-
 function describeError(error: unknown) {
   return error instanceof Error ? error.message : String(error);
-}
-
-function completionToken(outcome: WorkbenchAgentCommandLogOutcome) {
-  if (outcome === "ok") return green("ok");
-  if (outcome === "cancelled") return yellow("cancelled");
-  return red("error");
 }
 
 export default class WorkbenchAgentCommandLogger {
@@ -75,7 +64,7 @@ export default class WorkbenchAgentCommandLogger {
     const startedAt = this.now();
     let timer: Timer | null = null;
     const warn = () => {
-      this.writeLine(` CLI ${label} ${yellow("pending")} after ${formatDuration(this.now() - startedAt)}`);
+      this.writeLine(formatProcessLog({ source: "CLI", subject: label, status: "pending", elapsedMs: this.now() - startedAt }));
       timer = this.schedule(warn, PENDING_WARNING_INTERVAL_MS);
     };
     if (!omitted && !PENDING_WARNING_OMISSION_LABELS.has(label)) {
@@ -106,9 +95,10 @@ export default class WorkbenchAgentCommandLogger {
           || outcome === "ok"
         )
       ) {
-        this.writeLine(` CLI ${label} ${completionToken(outcome)} in ${formatDuration(this.now() - startedAt)}`);
         const reason = failure?.trimEnd();
-        if (reason) this.writeLine(` CLI ${label} ${red(reason)}`);
+        this.writeLine(formatProcessLog({
+          source: "CLI", subject: label, status: outcome, elapsedMs: this.now() - startedAt, ...reason ? { error: reason } : {},
+        }));
       }
     }
   }

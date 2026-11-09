@@ -6,6 +6,7 @@
  * - default WorkbenchQuestionnaireController: own pending questionnaire waits, viability, delivery, correlation, and restart-preserving disposal.
  */
 import { randomUUID } from "node:crypto";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 
 import type { WorkbenchDurableQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
 import { WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
@@ -24,7 +25,7 @@ export interface WorkbenchQuestionnaireControllerOptions {
   beforeAnswer?: (threadId: WorkbenchThreadId, signal: AbortSignal) => Promise<void>;
   clearPending(threadId: WorkbenchThreadId, requestKey: string, answered?: true): Promise<void>;
   createRequestKey?: () => string;
-  logError?: (message: string) => void;
+  log?: ProcessLogPort;
   publishPending(threadId: WorkbenchThreadId, questionnaire: WorkbenchQuestionnaire): Promise<void>;
   resolveThread(cwd: string, threadId: WorkbenchThreadId): Promise<{
     projectId: ProjectId;
@@ -235,8 +236,11 @@ export default class WorkbenchQuestionnaireController {
     try {
       await this.options.beforeAnswer?.(pending.threadId, pending.signal);
     } catch {
-      // The answer already owns settlement. Context failure must not ask the user to send it twice.
-      this.options.logError?.("Questionnaire context preparation failed; the accepted answer will still settle.");
+      // The answer already owns settlement. Context failure must not ask the user to send it twice. Its error can quote
+      // private context, so the line names the step only.
+      this.options.log?.({
+        source: "THREAD", subject: `${pending.threadId} questionnaire context preparation`, status: "failed", detail: "answer still settles",
+      });
     }
     this.pendingByThreadId.delete(pending.threadId);
     pending.stopAbort?.();
@@ -297,7 +301,7 @@ export default class WorkbenchQuestionnaireController {
     try {
       await this.options.clearPending(pending.threadId, pending.questionnaire.requestKey);
     } catch {
-      this.options.logError?.("Workbench questionnaire cleanup failed.");
+      this.options.log?.({ source: "THREAD", subject: `${pending.threadId} questionnaire cleanup`, status: "failed" });
     }
     this.pendingByThreadId.delete(pending.threadId);
     pending.reject(error);

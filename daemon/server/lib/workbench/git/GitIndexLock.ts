@@ -5,6 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
+import { logProcess } from "workbench-shared/process/process-log";
 import fs from "node:fs/promises";
 
 export type GitIndexLockState = "absent" | "complete" | "held" | "removed" | "unverifiable";
@@ -79,8 +80,10 @@ export default class GitIndexLock {
       if (errorCode(error) === "EBUSY" || errorCode(error) === "EPERM") return "held";
       throw error;
     }
-    console.warn(`[git] removed orphaned ${size}-byte index lock ${lockPath} (unchanged for ${
-      Math.max(0, Math.round((Date.now() - modifiedAt) / 1000))}s)`);
+    logProcess({
+      source: "GIT", subject: `index lock ${lockPath}`, status: "recovered",
+      detail: `removed orphaned ${size}-byte lock, unchanged for ${Math.max(0, Math.round((Date.now() - modifiedAt) / 1000))}s`,
+    });
     return "removed";
   }
 }

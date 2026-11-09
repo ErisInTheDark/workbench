@@ -12,6 +12,7 @@ import { HistoryQuerySchema } from "../database/history/history-query-contract";
 import { projectRoot } from "../lib/project-root";
 import GitArcRegistry, { getGitArcLiveClaimPaths } from "../lib/workbench/git/GitArcRegistry";
 import { gitProcesses } from "../lib/workbench/git/GitProcessHost";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { GitArcThreadIdentityResolver } from "../lib/workbench/git/git-arc-thread-identity";
 import type WorkbenchStatsController from "../stats/WorkbenchStatsController";
 import type WorkbenchAgentContextController from "../agent/WorkbenchAgentContextController";
@@ -58,10 +59,10 @@ export default class WorkbenchCoreGitFeature {
     approvals: () => Pick<WorkbenchApprovalController, "request">;
     /** The thread's in-progress turn, so a claim approval sits on the turn that asked for it. */
     activeTurn(threadId: WorkbenchThreadId, harness: WorkbenchHarness): Promise<WorkbenchTurnId | null>;
-    warn(message: string): void;
+    log: ProcessLogPort;
   }) {
-    const { database, identities, projectCatalog, transitions, warn } = ports;
-    gitProcesses.reportSlowRuns(line => console.warn(line));
+    const { database, identities, projectCatalog, transitions, log } = ports;
+    gitProcesses.reportSlowRuns(log);
     const requireThreadState = (purpose: string) => {
       const state = ports.threadState();
       if (!state) throw new Error(`Thread state is not ready for Git arc ${purpose}.`);
@@ -81,7 +82,7 @@ export default class WorkbenchCoreGitFeature {
         if (!state) return new Map();
         try { return await state.controller.readDurableProposalIds(threadIds); }
         catch (error) {
-          warn(`Durable proposal read failed: ${error instanceof Error ? error.message : "unknown failure"}`);
+          log({ source: "GIT", subject: "durable proposal ids read", status: "failed", detail: "publishing every accepted proposal", error });
           return new Map();
         }
       },
@@ -146,10 +147,10 @@ export default class WorkbenchCoreGitFeature {
       transitions,
     });
     const resolveCheckoutRoot = async (projectId: string) => (await projectCatalog.resolveProjectById(projectId)).rootPath;
-    this.gitPeer = new WorkbenchGitPeerController({ resolveRoot: resolveCheckoutRoot, transitions, warn });
+    this.gitPeer = new WorkbenchGitPeerController({ resolveRoot: resolveCheckoutRoot, transitions, log });
     // The installation updater already fetches the running checkout on its own schedule.
     const branchPositions = new WorkbenchBranchPositionController({
-      resolveRoot: resolveCheckoutRoot, backgroundFetchedElsewhere: [projectRoot], warn,
+      resolveRoot: resolveCheckoutRoot, backgroundFetchedElsewhere: [projectRoot], log,
     });
     this.branchPositions = branchPositions;
     this.gitCheckout = new WorkbenchGitCheckoutController({

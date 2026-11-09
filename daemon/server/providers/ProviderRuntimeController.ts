@@ -4,6 +4,7 @@
  * - default ProviderRuntimeController: own single-flight installs, status reads and pin auto-follow for Workbench-installed provider runtimes.
  */
 import { existsSync, readdirSync } from "node:fs";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { runBundledNpm } from "../lib/managed-npm-install";
@@ -35,7 +36,7 @@ export interface ProviderRuntimeControllerOptions {
   dataRoot: string;
   /** Pins this daemon process loaded; installs and status never follow a newer checkout before a restart. */
   pins: ProviderRuntimePins;
-  warn: (message: string) => void;
+  log: ProcessLogPort;
   definitions?: Record<ProviderRuntimeKey, ProviderRuntimeDefinition>;
   target?: ProviderRuntimeTarget;
   /** Runs npm with the given arguments; rejects with npm's failure. */
@@ -137,7 +138,7 @@ export default class ProviderRuntimeController {
       if (signal.aborted) return;
       const message = bounded(error);
       this.failures.set(key, message);
-      this.options.warn(`${this.definitions[key].label} runtime install failed: ${message}`);
+      this.options.log({ source: "PROVIDER", subject: `${this.definitions[key].label} runtime install`, status: "failed", error });
     }).finally(() => { this.flights.delete(key); });
     this.flights.set(key, flight);
     return flight;
@@ -170,11 +171,11 @@ export default class ProviderRuntimeController {
         }
         const marker: InstalledProviderRuntime = { packageName, packageVersion: pin.packageVersion, version: pin.version, executable };
         await commitProviderRuntime(staging, versionRoot, marker, signal);
-        await removeOtherProviderRuntimeVersions(root, pin.packageVersion, this.options.warn);
+        await removeOtherProviderRuntimeVersions(root, pin.packageVersion, this.options.log);
         return;
       } catch (error) {
         await rm(staging, { recursive: true, force: true, maxRetries: 3 }).catch((cleanup: unknown) => {
-          this.options.warn(`Could not remove runtime staging ${staging}: ${bounded(cleanup)}`);
+          this.options.log({ source: "PROVIDER", subject: `runtime staging ${staging} removal`, status: "failed", error: cleanup });
         });
         if (!(error instanceof VerifyFailure)) throw error;
         verifyFailure = error;

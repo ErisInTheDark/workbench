@@ -4,6 +4,7 @@
  * - default WorkbenchTranscriptReconciliationController: own serial demanded recovery entered under each waiter's reload lease, coalesced
  *   observed-thread restoration, change reporting, and capture-gap healing.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadReconcile, WorkbenchThreadReconcileResult } from "workbench-shared/workbench/thread/thread-actions";
 import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import type WorkbenchThreadIdentityController from "../thread/WorkbenchThreadIdentityController";
@@ -22,7 +23,7 @@ export interface WorkbenchTranscriptReconciliationOptions {
   /** Run work under a reload lease on the harness's provider, entered from the calling async context. */
   lease(harness: string, work: () => Promise<void>): Promise<void>;
   recover(input: WorkbenchThreadReconcile & { harness: string; gapIds: string[] }, signal: AbortSignal): Promise<WorkbenchThreadReconcileResult>;
-  warn(message: string): void;
+  log: ProcessLogPort;
 }
 
 type Target = WorkbenchThreadReconcile & { harness: string };
@@ -37,7 +38,7 @@ type Job = {
   changed?: boolean;
 };
 
-/** One redacted, single-line, bounded failure message. */
+/** One redacted, single-line, bounded failure message; provider errors can quote credentials, so logs get this, never the error. */
 function boundedMessage(error: unknown) {
   return (error instanceof Error ? error.message : String(error))
     .replace(/\b(Bearer\s+)[^\s,;]+/giu, "$1[redacted]")
@@ -96,7 +97,9 @@ export default class WorkbenchTranscriptReconciliationController {
       this.observedRecoveries.set(identity.threadId, task);
       await task;
     } catch (error) {
-      if (!this.controller.signal.aborted) this.options.warn(`[transcript-reconciliation] observed recovery failed: ${boundedMessage(error)}`);
+      if (!this.controller.signal.aborted) {
+        this.options.log({ source: "TRANSCRIPT", subject: `${threadId} observed recovery`, status: "failed", error: boundedMessage(error) });
+      }
     }
   }
 
@@ -108,7 +111,7 @@ export default class WorkbenchTranscriptReconciliationController {
       if (!this.options.isThreadObserved(threadId)) return;
       if (!expired.has(turn.id)) continue;
       if (!turn.native_turn_id) {
-        this.options.warn(`[transcript-reconciliation] expired turn has no provider recovery identity: ${boundedMessage(turn.id)}`);
+        this.options.log({ source: "TRANSCRIPT", subject: `${threadId} expired turn ${turn.id}`, status: "unavailable", detail: "no provider recovery identity" });
         continue;
       }
       const result = await this.enqueue({
@@ -116,7 +119,7 @@ export default class WorkbenchTranscriptReconciliationController {
       }, undefined, true).catch(() => null); // The queue reports failures; one unavailable turn must not strand the rest.
       if (!this.options.isThreadObserved(threadId)) return;
       if (result && !result.turnIds.includes(turn.id)) {
-        this.options.warn(`[transcript-reconciliation] provider did not recover expired turn: ${boundedMessage(turn.id)}`);
+        this.options.log({ source: "TRANSCRIPT", subject: `${threadId} expired turn ${turn.id}`, status: "unavailable", detail: "provider did not recover it" });
       }
     }
     await this.recoverMissingHistory(threadId);
@@ -132,7 +135,7 @@ export default class WorkbenchTranscriptReconciliationController {
       let target: Target | null;
       if (missing) {
         if (!missing.native_turn_id) {
-          this.options.warn(`[transcript-reconciliation] missing turn has no provider recovery identity: ${boundedMessage(missing.id)}`);
+          this.options.log({ source: "TRANSCRIPT", subject: `${threadId} missing turn ${missing.id}`, status: "unavailable", detail: "no provider recovery identity" });
           return;
         }
         target = {
@@ -154,13 +157,13 @@ export default class WorkbenchTranscriptReconciliationController {
       catalog = await this.options.transcripts.catalog(threadId);
       if (missing) {
         if ((await this.options.readMaterializedTurnIds(threadId, [missing.id])).includes(missing.id)) continue;
-        this.options.warn(`[transcript-reconciliation] provider did not materialise requested turn: ${boundedMessage(missing.id)}`);
+        this.options.log({ source: "TRANSCRIPT", subject: `${threadId} missing turn ${missing.id}`, status: "unavailable", detail: "provider did not materialise it" });
         return;
       }
       const oldest = catalog?.turns[0];
       if (!oldest || oldest.id === before?.id) {
         if (!result.exhausted || result.turnIds.length) {
-          this.options.warn(`[transcript-reconciliation] provider made no stored history progress: ${boundedMessage(threadId)}`);
+          this.options.log({ source: "TRANSCRIPT", subject: `${threadId} history recovery`, status: "stale", detail: "provider made no stored history progress" });
         }
         return;
       }
@@ -192,7 +195,9 @@ export default class WorkbenchTranscriptReconciliationController {
         if (target) void this.enqueue(target).catch(() => undefined);
       }
     } catch (error) {
-      if (!this.controller.signal.aborted) this.options.warn(`[transcript-reconciliation] capture-gap healing failed: ${boundedMessage(error)}`);
+      if (!this.controller.signal.aborted) {
+        this.options.log({ source: "TRANSCRIPT", subject: `${threadId} capture-gap healing`, status: "failed", error: boundedMessage(error) });
+      }
     }
   }
 
@@ -318,8 +323,10 @@ export default class WorkbenchTranscriptReconciliationController {
 
   private warnFailure(target: Target, error: unknown) {
     if (this.controller.signal.aborted) return;
-    const safe = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 160);
-    this.options.warn(`[transcript-reconciliation] ${safe(target.harness)} ${safe(target.threadId)} ${target.target.mode} failed: ${boundedMessage(error)}`);
+    this.options.log({
+      source: "TRANSCRIPT", subject: `${target.threadId} ${target.target.mode} reconcile`, status: "failed", detail: target.harness,
+      error: boundedMessage(error),
+    });
   }
 
   async dispose() {

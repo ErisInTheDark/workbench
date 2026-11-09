@@ -3,6 +3,7 @@
  * - No production exports; Node tests cover deferred Browse result ownership, ordering, failure logging, and screenshot steering.
  */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 
 import type { ThreadPayload, WorkbenchBrowseResultEntry } from "workbench-shared/types";
@@ -59,7 +60,7 @@ test("expired enrichment cannot write or steer after rollback resumes the owner"
   let steers = 0;
   const controller = new WorkbenchBrowseResultController({
     listHarnesses: () => ["opencode"],
-    logError: () => {},
+    log: () => {},
     readThread: async () => { entered.resolve(); return await read.promise; },
     recordResult: async entry => { writes.push(entry); },
     screenshot: async () => { steers++; return { kind: "steered", turnId: "turn" }; },
@@ -86,7 +87,7 @@ test("expiry retains the barrier for a result write that has already started", a
   const release = deferred<void>();
   const controller = new WorkbenchBrowseResultController({
     listHarnesses: () => ["codex"],
-    logError: () => {},
+    log: () => {},
     readThread: async () => createThreadResponse("thread-1", "turn"),
     recordResult: async () => { writing.resolve(); await release.promise; },
     screenshot: async () => { throw new Error("Unexpected screenshot"); },
@@ -107,7 +108,7 @@ test("records one thread's deferred results in emission order", async () => {
   const recorded: WorkbenchBrowseResultEntry[] = [];
   const controller = new WorkbenchBrowseResultController({
     listHarnesses: () => ["codex", "copilot", "opencode"],
-    logError: () => undefined,
+    log: () => undefined,
     readThread: async () => createThreadResponse("thread-1", "turn-1"),
     recordResult: async (entry) => { await writeGate.promise; recorded.push(entry); },
     screenshot: async () => { throw new Error("Unexpected screenshot"); },
@@ -142,7 +143,7 @@ test("attaches Browse sidecars to the active wbex MCP Browse item", async () => 
   }]);
   const controller = new WorkbenchBrowseResultController({
     listHarnesses: () => ["codex", "copilot", "opencode"],
-    logError: () => undefined,
+    log: () => undefined,
     readThread: async () => response,
     recordResult: async (entry) => { recorded.push(entry); },
     screenshot: async () => { throw new Error("Unexpected screenshot"); },
@@ -158,7 +159,7 @@ test("logs background metadata failures without rejecting Browse execution", asy
   const errors: string[] = [];
   const controller = new WorkbenchBrowseResultController({
     listHarnesses: () => ["codex", "copilot", "opencode"],
-    logError: (message) => { errors.push(message); },
+    log: entry => { errors.push(plainProcessLog(entry)); },
     readThread: async () => { throw new Error("thread unavailable"); },
     recordResult: async () => undefined,
     screenshot: async () => { throw new Error("Unexpected screenshot"); },
@@ -166,14 +167,15 @@ test("logs background metadata failures without rejecting Browse execution", asy
 
   controller.record(createEvent("status"), await controller.captureOrigin("thread-1"));
   await controller.waitForIdle();
-  assert.deepEqual(errors, ["thread unavailable"]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0]!, /result origin failed\n.*thread unavailable/u);
 });
 
 test("delayed results keep their originating command after a newer turn starts", async () => {
   const recorded: WorkbenchBrowseResultEntry[] = [];
   const controller = new WorkbenchBrowseResultController({
     listHarnesses: () => ["codex"],
-    logError: assert.fail,
+    log: entry => assert.fail(entry.subject),
     readThread: async () => createThreadResponse("thread-1", "new-turn"),
     recordResult: async entry => { recorded.push(entry); },
     screenshot: async () => { throw new Error("Unexpected screenshot"); },
@@ -189,7 +191,7 @@ test("delayed results keep their originating command after a newer turn starts",
 test("screenshot delivery keeps canonical turn references at the provider boundary", async () => {
   const controller = new WorkbenchBrowseResultController({
     listHarnesses: () => ["codex"],
-    logError: assert.fail,
+    log: entry => assert.fail(entry.subject),
     readThread: async () => createThreadResponse("thread-1", "public-turn"),
     recordResult: async () => {},
     screenshot: async (harness, request) => {
@@ -204,7 +206,7 @@ test("resolves non-codex screenshot steering behind the thread-owned boundary", 
   const steers: string[] = [];
   const controller = new WorkbenchBrowseResultController({
     listHarnesses: () => ["copilot"],
-    logError: () => undefined,
+    log: () => undefined,
     readThread: async () => createThreadResponse("thread-1", "turn-1"),
     recordResult: async () => undefined,
     screenshot: async (_harness, { threadId, turnId }) => {
@@ -221,7 +223,7 @@ test("provider screenshot delivery preserves passive acceptance without provider
   const delivered: object[] = [];
   const controller = new WorkbenchBrowseResultController({
     listHarnesses: () => ["another-provider"],
-    logError() {}, recordResult: async () => undefined,
+    log() {}, recordResult: async () => undefined,
     readThread: async () => createThreadResponse("thread-1", "turn-1"),
     screenshot: async (harness, request) => {
       assert.equal(harness, "another-provider");
@@ -240,7 +242,7 @@ test("screenshot delivery never wakes stopped targets and propagates injection f
   let active = false;
   let injections = 0;
   const controller = new WorkbenchBrowseResultController({
-    listHarnesses: () => ["codex"], logError() {}, recordResult: async () => undefined,
+    listHarnesses: () => ["codex"], log() {}, recordResult: async () => undefined,
     readThread: async () => {
       const response = createThreadResponse("thread-1", "turn-1");
       if (!active) {

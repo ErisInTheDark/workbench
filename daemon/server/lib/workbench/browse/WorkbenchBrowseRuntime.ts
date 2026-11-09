@@ -17,7 +17,8 @@ import { normalizeRelativePath } from "../../project-paths";
 import { appRoot } from "../../project-root";
 import type { ResolvedProject } from "../../project";
 import type { WorkbenchBrowseCommandRequest, WorkbenchBrowseCommandResponse } from "workbench-shared/types";
-import { killProcessTreeAsync, logError, lowerAgentProcessPriority } from "../../../process-helpers";
+import { killProcessTreeAsync, lowerAgentProcessPriority } from "../../../process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { AgentEndpointProjectResolver } from "../project/agent-endpoint-project";
 import type { WorkbenchBrowseAgentCommand } from "./actions/browse-action-registry";
 import type { BrowseJsonValue, BrowseRuntimeRequest } from "./actions/session-actions";
@@ -355,7 +356,7 @@ export default class WorkbenchBrowseRuntime {
       if (pid) await this.retireProcess(pid);
       await this.client.cleanupRuntimeFiles(session);
     } catch (error) {
-      logError("browse-retirement", "session retirement or runtime-record cleanup failed");
+      logProcess({ source: "BROWSE", subject: `session ${session} retirement`, status: "failed", error });
       throw new BrowseRetirementError(error);
     }
   }

@@ -19,7 +19,6 @@ test("recovery supervisor coalesces in-flight requests and preserves the latest 
     initialRetryDelayMs: 10,
     isShuttingDown: () => false,
     log: () => undefined,
-    logError: () => undefined,
     maxRetryDelayMs: 40,
     recover: async (reason) => {
       calls.push(reason);
@@ -43,7 +42,6 @@ test("recovery supervisor retries failures and disposal cancels later retries", 
     initialRetryDelayMs: 10,
     isShuttingDown: () => false,
     log: () => undefined,
-    logError: () => undefined,
     maxRetryDelayMs: 40,
     recover: async () => {
       attempts += 1;
@@ -69,7 +67,6 @@ test("failed replacement resumes pending recovery without admitting work during 
     initialRetryDelayMs: 10,
     isShuttingDown: () => false,
     log: () => undefined,
-    logError: () => undefined,
     maxRetryDelayMs: 40,
     recover: async reason => {
       calls.push(reason);

@@ -14,6 +14,7 @@
  * - resolveProviderRuntime: absolute executable and version of the runtime for a captured pin, or ProviderRuntimeMissingError.
  */
 import { execFile } from "node:child_process";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -180,10 +181,10 @@ export async function commitProviderRuntime(staging: string, versionRoot: string
 }
 
 /** A running executable can hold an old version on Windows; the next commit sweeps it. */
-export async function removeOtherProviderRuntimeVersions(root: string, keep: string, warn: (message: string) => void) {
+export async function removeOtherProviderRuntimeVersions(root: string, keep: string, log: ProcessLogPort) {
   for (const entry of readdirSync(root).filter(name => name !== keep)) {
     await rm(path.join(root, entry), { recursive: true, force: true }).catch((error: unknown) => {
-      warn(`Could not remove old runtime ${path.join(root, entry)}: ${error instanceof Error ? error.message.slice(0, 500) : String(error)}`);
+      log({ source: "PROVIDER", subject: `old runtime ${path.join(root, entry)} removal`, status: "deferred", detail: "next commit retries", error });
     });
   }
 }

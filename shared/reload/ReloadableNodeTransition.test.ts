@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import ReloadableNodeTransition from "./ReloadableNodeTransition";
+import { formatProcessLog } from "../process/process-log";
 
 function signal() {
   let resolve!: () => void;
@@ -15,7 +16,7 @@ test("failed lifecycle steps log phase and nested cause without changing the thr
   const logs: string[] = [];
   const deadline = signal();
   const transition = new ReloadableNodeTransition(
-    { cancel() {}, expired: deadline.promise }, 30_000, () => "", message => logs.push(message),
+    { cancel() {}, expired: deadline.promise }, 30_000, () => "", entry => logs.push(formatProcessLog(entry)),
   );
   const failure = new Error("service failed", { cause: new Error("spawn denied") });
   try {
@@ -68,7 +69,7 @@ test("a finished phase reporter cannot replace the current blocked operation", a
   const logs: string[] = [];
   let retiredReport!: (phase: string) => void;
   const transition = new ReloadableNodeTransition(
-    { cancel: () => undefined, expired: deadline.promise }, 30_000, () => "", (message) => { logs.push(message); },
+    { cancel: () => undefined, expired: deadline.promise }, 30_000, () => "", (entry) => { logs.push(formatProcessLog(entry)); },
   );
   await transition.step("previous", (report) => { retiredReport = report; });
   const starting = transition.step("current", async (report) => {

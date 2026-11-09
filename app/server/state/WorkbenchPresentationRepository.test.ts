@@ -8,7 +8,7 @@ import WorkbenchTemporaryDirectory from "../../../shared/WorkbenchTemporaryDirec
 import path from "node:path";
 import { test } from "node:test";
 import Database from "better-sqlite3";
-import { DATABASE_LOG_PREFIX } from "workbench-shared/database/database-log-format";
+import { processLogPrefix } from "workbench-shared/process/process-log";
 import { applyWorkbenchDatabaseSchema } from "workbench-shared/database/schema/schema-history";
 import { presentationSchema } from "workbench-shared/state/workbench-presentation-schema";
 import { captureTestOutput } from "../../../test/capture-test-output.mts";
@@ -459,7 +459,7 @@ test("equal path identities share one project without losing concrete daemon tar
 });
 
 test("v1 path duplicates converge transactionally without losing saved owners or layout order", async context => {
-  captureTestOutput(context, process.stdout, text => text.startsWith(DATABASE_LOG_PREFIX));
+  captureTestOutput(context, process.stdout, text => text.startsWith(processLogPrefix("DB")));
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-presentation-v1-");
   const root = temporary.path;
   const databasePath = path.join(root, "presentation.sqlite3");

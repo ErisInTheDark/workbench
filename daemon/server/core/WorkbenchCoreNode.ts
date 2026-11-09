@@ -49,7 +49,7 @@ import WorkbenchMcpServerController from "../mcp-servers/WorkbenchMcpServerContr
 import McpDownloadStore from "../mcp-servers/McpDownloadStore";
 import McpPackageInstaller from "../mcp-servers/McpPackageInstaller";
 import McpProjectServerLifetime from "../mcp-servers/McpProjectServerLifetime";
-import { logError } from "../process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 import WorkbenchNativeFileController from "../project/WorkbenchNativeFileController";
 import type { WorkbenchMessageWaitHandoff } from "../agent/WorkbenchMessageWaitController";
 import type { WorkbenchAgentContextHeld } from "../agent/WorkbenchAgentContextController";
@@ -118,9 +118,6 @@ function createWorkbenchCoreFeature(
   const projects = new WorkbenchCoreProjectsFeature({ context, database, initialCatalog });
   const { catalog: projectCatalog, settings } = projects;
   const worktreeGitTransitions = createWorktreeGitTransitions(threadTransitions);
-  const logThreadStateWarning = (message: string) => {
-    console.warn("[thread-state-ws]", message.slice(0, 500));
-  };
   let threadState: WorkbenchThreadStateFeature | null = null;
   /** Turn runtime and thread facts are wired before thread state exists; their facts reach the index once it does. */
   let threadSummaries: WorkbenchThreadSummaryIndex | null = null;
@@ -154,14 +151,14 @@ function createWorkbenchCoreFeature(
     pins: threadInstructionPins,
   });
   const turns = new WorkbenchTurnRuntimeFeature({
-    context, database, transcript, turnRecovery, identities: threadIdentity, lookup, settings, projectCatalog, run,
+    database, transcript, turnRecovery, identities: threadIdentity, lookup, settings, projectCatalog, run,
     providers: () => providers,
     accountLimits: () => accountLimits,
     setSummaryFacts,
     readPendingApproval: threadId => interactions.readPendingApproval(threadId),
     shells: getProcessWorkbenchAgentMcpRequestRegistry(),
     prefixes: threadInstructionPins,
-    warn: logThreadStateWarning,
+    log: logProcess,
   });
   let stopShellObservation: (() => void) | null = null;
   const undeliveredMessagesOwner = {};
@@ -238,11 +235,11 @@ function createWorkbenchCoreFeature(
       const turn = await lookup.provider(harness).threads.latestTurn(threadId);
       return turn?.status === "inProgress" ? WorkbenchTurnIdSchema.parse(turn.id) : null;
     },
-    warn: logThreadStateWarning,
+    log: logProcess,
   });
   const { gitArc, threadGit, workingTree, gitPeer, branchPositions, gitCheckout } = git;
   coreStats = new WorkbenchCoreStatsFeature({
-    context, database, providers, harnesses, projectCatalog, gitArc, run, warn: logThreadStateWarning,
+    context, database, providers, harnesses, projectCatalog, gitArc, run, log: logProcess,
   });
   const { stats, accountLimits } = coreStats;
   const threadStateFeature = threadState = new WorkbenchThreadStateFeature({
@@ -260,7 +257,7 @@ function createWorkbenchCoreFeature(
     compactThread: input => threadContextRollover.acceptSummary(input),
     refreshThread: (harness, target) => continuations.refresh(harness, target),
     listSubagents: (projectId) => collaboration.subagents.listRelationships(projectId),
-    log: logThreadStateWarning,
+    log: logProcess,
     resolveProjectById: (projectId) => projectCatalog.resolveProjectById(projectId),
     resolveProjectFromCwd: (cwd, options) => projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, options),
     transitions: worktreeGitTransitions,
@@ -274,7 +271,7 @@ function createWorkbenchCoreFeature(
         await threadIdentity.refreshThreads(merge.threadIds.map(threadId => WorkbenchThreadIdSchema.parse(threadId)));
         await threadStateController.absorbMergedProject(merge.sourceId, merge.targetId);
       }
-    })().catch(error => logThreadStateWarning(`project merge absorption failed: ${error instanceof Error ? error.message : String(error)}`));
+    })().catch(error => logProcess({ source: "PROJECT", subject: "merge absorption", status: "failed", error }));
   });
   threadSummaries = new WorkbenchThreadSummaryIndex({
     resolveProject: async threadId => (await lookup.identity(threadId))?.projectId ?? null,
@@ -282,7 +279,7 @@ function createWorkbenchCoreFeature(
     readProject: projectId => threadStateController.readProject(projectId),
     subscribeProjects: listener => threadStateController.subscribeProjects(listener),
     seedFacts: () => database.readThreadSummaryFactSeeds(),
-    warn: logThreadStateWarning,
+    log: logProcess,
   });
   const summaries = threadSummaries;
   const busyThreads = threadBusy = new WorkbenchThreadBusyTracker({
@@ -292,14 +289,14 @@ function createWorkbenchCoreFeature(
       if (entry.entryKind !== "draft") listener(entry.identity.threadId, entry.lifecycle.kind === "working");
     }),
     hold: reason => context.busy.hold("threads", reason),
-    warn: logThreadStateWarning,
+    log: logProcess,
   });
   facts.endVisOnSettlement(listener => threadStateController.subscribe(listener));
   const network = new WorkbenchCoreNetworkFeature({
     database,
     questionnaires: () => interactions.questionnaires,
     history: facts.networkHistory,
-    warn: message => { console.warn("[network]", message.slice(0, 500)); },
+    log: logProcess,
   });
   network.releaseOnSettlement(listener => threadStateController.subscribe(listener));
   const collaboration = new WorkbenchCoreSubagentsFeature({
@@ -317,7 +314,7 @@ function createWorkbenchCoreFeature(
     projectCatalog, threadState: threadStateFeature, agentContext, facts, harnesses, providers, turnLiveness, transcriptReader,
     publishRuntime: (threadId, change) => turns.publish(threadId, change),
     gitArc,
-    warn: logThreadStateWarning,
+    log: logProcess,
   });
   const { approvalReview, approvals, questionnaires, questionnaireSteers, questionnaireResponses } = interactions;
   const mcpDownloads = new McpDownloadStore({
@@ -329,12 +326,12 @@ function createWorkbenchCoreFeature(
       }),
       settled: async threadId => (await lookup.entry(threadId))?.lifecycle.settled ?? null,
     },
-    onError: error => logError("mcp-downloads", `cleanup failed: ${error instanceof Error ? error.message : String(error)}`),
+    onError: error => logProcess({ source: "MCP", subject: "download cleanup", status: "failed", error }),
   });
   mcpDownloads.start();
   const mcpPackages = new McpPackageInstaller({
     root: path.join(context.dataRootPath, "daemon", "mcp-servers", "packages"),
-    warn: message => logError("mcp-packages", message),
+    log: logProcess,
   });
   const mcpServers = new WorkbenchMcpServerController({
     database, readDeviceIdentity, downloads: mcpDownloads, packages: mcpPackages,
@@ -358,9 +355,9 @@ function createWorkbenchCoreFeature(
     active: projectId => mcpServers.noteFolderActive(projectId),
     release: projectId => {
       void mcpServers.releaseProject(projectId).catch((error: unknown) =>
-        logError("mcp-servers", `project servers were not released: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`));
+        logProcess({ source: "MCP", subject: "project servers release", status: "failed", error }));
     },
-    warn: message => logError("mcp-servers", message),
+    log: logProcess,
   });
   const threadActions = new WorkbenchThreadActionController({
     questionnaireSteers,
@@ -377,15 +374,16 @@ function createWorkbenchCoreFeature(
     profiles: threadStateFeature, state: threadStateController,
     skills: facts.skills, components: facts.components, goals: facts.goals, todos: facts.todos, addressedFeedback: facts.addressedFeedback, vis,
     subagents, readSkills: threadId => facts.readThreadSkills(threadId),
-    warn: message => logThreadStateWarning(message),
+    log: logProcess,
   });
   // A new turn retires the dead turns beneath it, then takes the agent messages they stranded.
   const unsubscribeTurnStarted = transcript.subscribeTurnStarted(async ({ threadId, turnId }) => {
     if (!lease.isCurrent()) return;
     // A newly live turn means any questionnaire its steers waited on was answered or dropped.
     if (await turnLiveness.turnStarted(threadId)) {
-      void questionnaireSteers.release(threadId).catch(error => logThreadStateWarning(
-        `Virtual steer release failed for ${threadId.slice(0, 120)}: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`));
+      void questionnaireSteers.release(threadId).catch(error => logProcess({
+        source: "THREAD", subject: `${threadId} virtual steer release`, status: "failed", error,
+      }));
     }
     await turnSettlement.settleSuperseded(threadId, turnId);
     if (lease.isCurrent()) await threadActions.resendUndeliveredAgentMessages(threadId, turnId);
@@ -415,7 +413,7 @@ function createWorkbenchCoreFeature(
     readProjectSkills: projectId => skillCatalog.readActivatableSkills(projectId),
     database, projects: projectCatalog, actions: threadActions, threadState: threadStateFeature,
     addressedFeedback: facts.addressedFeedback,
-    warn: message => logThreadStateWarning(message),
+    log: logProcess,
   });
   const { snapshot: projectSnapshot, search, store: projectStore, files: projectFiles } = projects;
   const daemonRequests = new WorkbenchDaemonRequestController({
@@ -462,7 +460,7 @@ function createWorkbenchCoreFeature(
         const thread = await providers.get(key).threads.read(identity.threadId, { background: true });
         return isThreadStatusActive(thread.status);
       } catch (error) {
-        console.warn("[browse-cleanup]", (error instanceof Error ? error.message : String(error)).slice(0, 500));
+        logProcess({ source: "BROWSE", subject: "session cleanup", status: "failed", error });
         return null;
       }
     },
@@ -499,7 +497,7 @@ function createWorkbenchCoreFeature(
           const threadId = observed.lifecycle.threadId;
           getProcessWorkbenchAgentMcpRequestRegistry().stopBackgroundShells(threadId);
           void mcpServers.endTurn(threadId).catch((error: unknown) =>
-            logError("mcp-servers", `thread servers of a finished turn were not forgotten: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`));
+            logProcess({ source: "MCP", subject: "finished turn thread servers release", status: "failed", error }));
         }
         continuations.observe(harness, observed, lifecycle);
         autoResume.observe(observed);
@@ -534,10 +532,10 @@ function createWorkbenchCoreFeature(
             if (lease.isCurrent()) messages.delivered(threadId, message);
           }
         }
-      })().catch(error => logThreadStateWarning(
-        `Undelivered agent mail reconciliation failed: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`));
-      const startAutoResume = () => autoResume.start().catch((error: unknown) => logThreadStateWarning(
-        `Auto resume could not read armed threads: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`));
+      })().catch(error => logProcess({ source: "THREAD", subject: "undelivered agent mail reconciliation", status: "failed", error }));
+      const startAutoResume = () => autoResume.start().catch((error: unknown) => logProcess({
+        source: "THREAD", subject: "auto resume armed threads", status: "failed", error,
+      }));
       void startAutoResume();
       // The sweep settles turns a previous daemon left running without passing through provider observation.
       if (coldStart) void turnSettlement.startColdSweep().finally(startAutoResume);
@@ -546,7 +544,7 @@ function createWorkbenchCoreFeature(
       void mcpProjectServers.start();
       void readWorkingThreads()
         .then(working => mcpServers.sweepThreadServers(new Set(working.map(thread => thread.threadId))))
-        .catch((error: unknown) => logError("mcp-servers", `thread server sweep failed: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`));
+        .catch((error: unknown) => logProcess({ source: "MCP", subject: "thread server sweep", status: "failed", error }));
       if (!initialCatalog) return;
       stats.start();
       browseSessionCleanup.start();
@@ -556,7 +554,7 @@ function createWorkbenchCoreFeature(
         ["project discovery", () => projectCatalog.readCatalog()],
       ] as const) {
         void start().catch((error: unknown) => {
-          logThreadStateWarning(`Core background ${phase} failed: ${error instanceof Error ? error.message.slice(0, 300) : "non-Error rejection"}`);
+          logProcess({ source: "DAEMON", subject: `background ${phase}`, status: "failed", error });
         });
       }
     },
@@ -632,17 +630,20 @@ function createWorkbenchCoreFeature(
     },
     registrations,
     start: async (reportPhase) => {
-      if (startupDiagnostics) console.info("[startup] daemon project catalogue loading");
+      const startedAt = performance.now();
+      const ready = (subject: string) => {
+        if (startupDiagnostics) logProcess({ source: "DAEMON", subject, status: "ready", elapsedMs: performance.now() - startedAt });
+      };
       if (initialCatalog) {
         reportPhase("validate retained project catalog");
         await projectCatalog.start();
-        if (startupDiagnostics) console.info("[startup] daemon project catalogue ready");
-        if (startupDiagnostics) console.info("[startup] daemon core ready");
+        ready("project catalogue");
+        ready("core");
         return;
       }
       reportPhase("prepared project catalog");
       await projectCatalog.start();
-      if (startupDiagnostics) console.info("[startup] daemon project catalogue ready");
+      ready("project catalogue");
       reportPhase("composer profile startup");
       await profileStore.start();
       reportPhase("stats startup");
@@ -650,7 +651,7 @@ function createWorkbenchCoreFeature(
       reportPhase("browse session cleanup startup");
       browseSessionCleanup.start();
       void vis.start();
-      if (startupDiagnostics) console.info("[startup] daemon core ready");
+      ready("core");
     },
   });
 }

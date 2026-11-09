@@ -425,7 +425,7 @@ test("connection reconciliation restores active work and settles missed terminal
 
 test("connection reconciliation isolates one session's failure and scopes single-session rebaselines", async t => {
   const warnings: string[] = [];
-  t.mock.method(console, "warn", (message: string) => { warnings.push(message); });
+  t.mock.method(console, "error", (message: string) => { warnings.push(message); });
   const calls: string[] = [];
   const scopes: (string | undefined)[] = [];
   let poisoned = true;

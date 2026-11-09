@@ -20,6 +20,7 @@ import {
   type VisControls, type VisLiveSession, type VisProject, type VisSnapshot, type VisSnapshotKind, type VisThread,
 } from "workbench-shared/workbench/vis/vis-contract";
 import type { VisVariant } from "workbench-shared/workbench/vis/vis-url";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { renderVisDocument, visWantsCss } from "workbench-shared/workbench/vis/vis-document";
 import type { ThreadVisCommand, ThreadVisResult, ThreadVisStoredBuild, ThreadVisStoredSession } from "../database/vis/WorkbenchThreadVisStore";
 import { WORKBENCH_PROJECT_CONFIG_FILE } from "workbench-shared/workbench/project-config/workbench-project-config";
@@ -51,7 +52,7 @@ export interface WorkbenchVisControllerOptions {
   /** Calls `onChange` whenever the file may have changed; returns a stop function. */
   watch?(file: string, onChange: () => void): () => void;
   now?(): number;
-  log(message: string): void;
+  log: ProcessLogPort;
 }
 
 interface Rendered {
@@ -121,7 +122,7 @@ export default class WorkbenchVisController {
 
   /** Resumes sessions the previous generation left live. */
   start() {
-    this.#restoring ??= this.#restore().catch(error => this.#options.log(`Vis sessions could not resume: ${message(error)}`));
+    this.#restoring ??= this.#restore().catch(error => this.#options.log({ source: "VIS", subject: "session resume", status: "failed", error }));
     return this.#restoring;
   }
 
@@ -258,7 +259,7 @@ export default class WorkbenchVisController {
     for (const live of [...this.#live.values()]) {
       if (live.stored.threadId !== threadId) continue;
       try { await this.#end(live); }
-      catch (error) { this.#options.log(`Vis session ${live.stored.path} could not end: ${message(error)}`); }
+      catch (error) { this.#options.log({ source: "VIS", subject: `session ${live.stored.path} end`, status: "failed", error }); }
     }
   }
 
@@ -530,7 +531,7 @@ export default class WorkbenchVisController {
   #publish(threadId: string) {
     for (const listener of [...this.#listeners.get(threadId) ?? []]) {
       try { listener(); }
-      catch (error) { this.#options.log(`Vis observer failed: ${message(error)}`); }
+      catch (error) { this.#options.log({ source: "VIS", subject: "observer", status: "failed", error }); }
     }
   }
 

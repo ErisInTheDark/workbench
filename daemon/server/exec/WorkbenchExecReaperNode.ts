@@ -10,7 +10,7 @@ import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../daemon-runtime-objects";
 import WorkbenchExecRootStore from "../database/exec/WorkbenchExecRootStore";
 import WorkbenchExecReaper from "./WorkbenchExecReaper";
-import { logError } from "../process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 import { requireWorkbenchPowerShellExecutable } from "../runtime/windows-powershell-runtime";
 
 export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects, DaemonProviderNotification>()({
@@ -18,7 +18,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   children: [],
   create: (context, { get }) => {
     const processes = get("codexTools").processes;
-    const log = (message: string) => logError("exec-reaper", message.slice(0, 500));
+    const log = logProcess;
     const root = path.join(context.dataRootPath, "daemon", "exec");
     const reaper = processes ? new WorkbenchExecReaper({
       executor: processes.executor,
@@ -33,7 +33,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       afterCommit: () => {
         if (!reaper) return;
         void mkdir(root, { recursive: true }).then(() => reaper.start())
-          .catch(error => log(`Reaping leftover commands failed: ${error instanceof Error ? error.message : String(error)}`));
+          .catch(error => log({ source: "EXEC", subject: "leftover command reaping", status: "failed", error }));
       },
       start: () => undefined,
       dispose: () => { reaper?.dispose(); },

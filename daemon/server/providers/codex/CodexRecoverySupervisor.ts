@@ -3,12 +3,12 @@
  * - CodexRecoverySupervisorOptions: configure native recovery, retry timing and shutdown awareness.
  * - default CodexRecoverySupervisor: own coalesced recovery attempts and reversible reload suspension.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 
 export type CodexRecoverySupervisorOptions = {
   initialRetryDelayMs: number;
   isShuttingDown: () => boolean;
-  log: (message: string) => void;
-  logError: (message: string) => void;
+  log: ProcessLogPort;
   maxRetryDelayMs: number;
   recover: (reason: string) => Promise<void>;
 };
@@ -98,14 +98,15 @@ export default class CodexRecoverySupervisor {
     try {
       await this.options.recover(reason);
       this.failureCount = 0;
-      this.options.log(`Recovered Codex after: ${reason}`);
+      this.options.log({ source: "CODEX", subject: "recovery", status: "recovered", detail: reason });
     } catch (error) {
       this.failureCount += 1;
       this.recoveryRequested = true;
       nextDelayMs = this.retryDelayMs();
-      this.options.logError(
-        `Codex recovery attempt ${this.failureCount} failed: ${error instanceof Error ? error.message : String(error)}; retrying in ${nextDelayMs}ms`,
-      );
+      this.options.log({
+        source: "CODEX", subject: `recovery attempt ${this.failureCount}`, status: "failed",
+        detail: `retrying in ${nextDelayMs}ms`, error,
+      });
     } finally {
       this.inFlight = false;
       if (this.recoveryRequested && !this.disposed && !this.paused && !this.options.isShuttingDown()) {

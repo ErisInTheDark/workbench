@@ -21,7 +21,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
     const compiler = context.createCompiler?.(logger, readReactDevelopmentMode)
       ?? new WorkbenchFrontendCompiler({
         logger,
-        onDiagnostic: message => logger.error("app", `tailwind ${message}`),
+        onDiagnostic: message => logger.log("app", { source: "APP", subject: "frontend compiler", status: "warning", detail: message }),
         outputDirectoryPath: context.outputDirectoryPath,
         readReactDevelopmentMode,
         repositoryRootPath: context.repositoryRootPath,
@@ -37,7 +37,9 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
         if (build.mode === "initial") return;
         void compiler.startWatching().catch((error: unknown) => {
           if (compiler.isRetirement(error)) return;
-          logger.error("app", `replacement build failed; last successful frontend remains available: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`);
+          logger.log("app", {
+            source: "APP", subject: "replacement frontend build", status: "failed", detail: "the last successful frontend stays served", error,
+          });
         });
       },
       beginHandoff: () => ({

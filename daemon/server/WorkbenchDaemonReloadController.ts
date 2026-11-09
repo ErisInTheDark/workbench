@@ -7,6 +7,7 @@
  * - default WorkbenchDaemonReloadController: own user-requested reload execution, dirt observation, handoff completion, and hard reload.
  */
 import type { WorkbenchReloadDirtSnapshot } from "workbench-shared/reload/workbench-reload";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { DaemonReloadRequest, DaemonReloadResponse, DaemonReloadScope } from "workbench-shared/types";
 import {
   expandDaemonReloadScopes,
@@ -42,7 +43,7 @@ export interface WorkbenchHardReloadNotification {
 export interface WorkbenchHardReloadOptions {
   createDeadline?: (timeoutMs: number) => HardReloadDeadline;
   exitProcess(): void;
-  logError?: (message: string) => void;
+  log?: ProcessLogPort;
   notifications(): readonly WorkbenchHardReloadNotification[];
   timeoutMs?: number;
 }
@@ -243,15 +244,14 @@ export default class WorkbenchDaemonReloadController {
     if (this.state.hardReloadPhase !== "admitted") throw new Error("Hard reload was not admitted before shutdown began.");
     this.state.hardReloadPhase = "stopping";
     this.attached = false;
-    const logError = options.logError ?? (() => undefined);
+    const log = options.log ?? (() => undefined);
     const deadline = (options.createDeadline ?? createDeadline)(options.timeoutMs ?? DEFAULT_HARD_RELOAD_TIMEOUT_MS);
     const settlements = options.notifications().map(({ name, notify }) => {
+      const failed = (error: unknown) => log({ source: "RELOAD", subject: `hard reload notification ${name}`, status: "failed", error });
       try {
-        return Promise.resolve(notify()).catch((error: unknown) => {
-          logError(`${name} hard-reload notification failed: ${error instanceof Error ? error.message : String(error)}`);
-        });
+        return Promise.resolve(notify()).catch(failed);
       } catch (error) {
-        logError(`${name} hard-reload notification failed: ${error instanceof Error ? error.message : String(error)}`);
+        failed(error);
         return Promise.resolve();
       }
     });

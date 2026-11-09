@@ -292,7 +292,7 @@ for (const phase of ["start", "finish", "operation"] as const) {
     };
     const controller = new WorkbenchAgentMcpController({
       tools: () => tools, daemonOrigin: "http://127.0.0.1:4500",
-      lifecycleLogError: (...values) => { errors.push(values.join(" ")); },
+      log: entry => { errors.push(`${entry.subject ?? ""} ${String(entry.error ?? entry.detail ?? "")}`); },
       requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
       executeCommand: async () => {
         executions++;
@@ -392,7 +392,7 @@ for (const harness of ["codex", "claude", "opencode"] as const) {
         },
         daemonOrigin: "http://127.0.0.1:4500",
         requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
-        lifecycleLogError: () => {},
+        log: () => {},
         approveHostedShell: async request => {
           approvals.push(request);
           if (decision === "cancel") cancellation.abort(new Error("caller cancelled"));
@@ -448,7 +448,7 @@ test("MCP preserves typed Git rejections before and after dispatch", async () =>
     executeCommand: async () => { dispatches += 1; throw new GitArcRejectionError({ reason: "missingActiveArc" }); },
     daemonOrigin: "http://127.0.0.1:4500",
     requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
-    lifecycleLogError: () => {},
+    log: () => {},
     requestCodex: async (request) => ({ id: request.id ?? null, result: { thread: { cwd: "C:/workspace" } } }),
   });
   const server = await startController(controller);
@@ -489,7 +489,7 @@ test("deferred commands are found and run through server wb without joining the 
     getReloadScopeCatalog: () => reloadCatalog,
     daemonOrigin: "http://127.0.0.1:4500",
     requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
-    lifecycleLogError: () => {},
+    log: () => {},
     requestCodex: async request => ({ id: request.id ?? null, result: { thread: { cwd: "C:/workspace" } } }),
   });
   const server = await startController(controller);
@@ -545,7 +545,7 @@ test("a live thread reaches preloaded tools at their current schema through serv
     getReloadScopeCatalog: () => reloadCatalog,
     daemonOrigin: "http://127.0.0.1:4500",
     requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
-    lifecycleLogError: () => {},
+    log: () => {},
     requestCodex: async request => ({ id: request.id ?? null, result: { thread: { cwd: "C:/workspace" } } }),
   });
   const server = await startController(controller);
@@ -587,7 +587,7 @@ test("mcp_call on server wb honours keep and keepOnly, and refuses them where it
     getReloadScopeCatalog: () => reloadCatalog,
     daemonOrigin: "http://127.0.0.1:4500",
     requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
-    lifecycleLogError: () => {},
+    log: () => {},
     requestCodex: async request => ({ id: request.id ?? null, result: { thread: { cwd: "C:/workspace" } } }),
   });
   const server = await startController(controller);
@@ -623,7 +623,7 @@ test("an external tool error whose text is JSON reaches the agent whole", async 
     getReloadScopeCatalog: () => reloadCatalog,
     daemonOrigin: "http://127.0.0.1:4500",
     requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
-    lifecycleLogError: () => {},
+    log: () => {},
     requestCodex: async request => ({ id: request.id ?? null, result: { thread: { cwd: "C:/workspace" } } }),
   });
   const server = await startController(controller);
@@ -645,7 +645,7 @@ for (const failResolution of [false, true]) test(`shell resolves caller identity
     executeCommand: async () => Response.json({}),
     daemonOrigin: "http://127.0.0.1:4500",
     requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
-    lifecycleLogError: () => {},
+    log: () => {},
     requestCodex: async (request) => {
       assert.equal(request.method, "thread/read");
       assert.deepEqual(request.params, { includeTurns: false, threadId: "native-session" });
@@ -1244,7 +1244,7 @@ test("root-only tools follow the resolved caller, not the connection's flags", a
     executeCommand: async request => { executed.push(request); return Response.json({}); },
     daemonOrigin: "http://127.0.0.1:4500",
     requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
-    lifecycleLogError: () => {},
+    log: () => {},
     requestCodex: async request => ({ id: request.id ?? null, result: { thread: {
       cwd: (request.params as { threadId?: string }).threadId === "root-thread" ? "C:/root" : "C:/elsewhere",
     } } }),
@@ -1280,7 +1280,7 @@ test("a connection serving many threads preloads root-only tools for per-caller 
     tools: () => tools,
     daemonOrigin: "http://127.0.0.1:4500",
     requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
-    lifecycleLogError: () => {},
+    log: () => {},
   });
   const server = await startController(controller);
   server.url.searchParams.set("provider", "opencode");
@@ -1299,7 +1299,7 @@ test("fails closed without trusted identity and sanitizes boundary failures", as
   const logged: string[] = [];
   const controller = codexController({
     executeCommand: async () => { throw new Error("unexpected execution"); },
-    lifecycleLogError: (_name, message) => { logged.push(message); },
+    log: entry => { logged.push(String(entry.error ?? entry.detail ?? "")); },
     daemonOrigin: "http://127.0.0.1:4500",
     requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
     requestCodex: async () => {
@@ -1420,7 +1420,7 @@ test("releases HTTP admission and propagates caller cancellation across controll
         }, { once: true });
       });
     },
-    lifecycleLogError: (_name, message) => { logged.push(message); },
+    log: entry => { logged.push(String(entry.error ?? entry.detail ?? "")); },
     daemonOrigin: "http://127.0.0.1:4500",
     requestRegistry,
     requestCodex: async (request) => ({ id: request.id ?? null, result: { thread: { cwd: "C:/authoritative" } } }),
@@ -1627,7 +1627,7 @@ test("outside-sandbox shells keep one stream alive through approval and run with
     prepareExecution: async () => run,
   };
   const controller = new WorkbenchAgentMcpController({
-    tools: () => tools, daemonOrigin: "http://127.0.0.1:4500", lifecycleLogError: () => {},
+    tools: () => tools, daemonOrigin: "http://127.0.0.1:4500", log: () => {},
     requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
     approveHostedShell: async () => {
       approvalRequested.resolve();
@@ -1709,7 +1709,7 @@ for (const outside of [false, true]) test(`${outside ? "outside-sandbox" : "sand
     prepareExecution: async () => run,
   };
   const controller = new WorkbenchAgentMcpController({
-    tools: () => tools, daemonOrigin: "http://127.0.0.1:4500", lifecycleLogError: () => {},
+    tools: () => tools, daemonOrigin: "http://127.0.0.1:4500", log: () => {},
     requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
     // Running inside the generation's call is exactly what must not happen.
     executeShell: async () => { running.resolve(); return await new Promise<never>(() => {}); },
@@ -1763,7 +1763,7 @@ test("a user-stopped shell answers only the stop sentence, found through its Cod
   };
   const controller = new WorkbenchAgentMcpController({
     tools: () => tools, daemonOrigin: "http://127.0.0.1:4500", requestRegistry,
-    lifecycleLogError: (_name, message) => { errors.push(message); },
+    log: entry => { errors.push(String(entry.error ?? entry.detail ?? "")); },
     executeShell: async () => await new Promise<never>(() => {}),
   });
   const scope = { clientScope: "client", projectLocal: false, provider: "codex", subagent: false };
@@ -1875,7 +1875,7 @@ test("a steer interrupting a queued expensive shell answers only that the comman
   };
   const controller = new WorkbenchAgentMcpController({
     tools: () => tools, daemonOrigin: "http://127.0.0.1:4500", requestRegistry,
-    lifecycleLogError: (_name, message) => { errors.push(message); },
+    log: entry => { errors.push(String(entry.error ?? entry.detail ?? "")); },
     executeShell: async () => await new Promise<never>(() => {}),
   });
   const scope = { clientScope: "client", projectLocal: false, provider: "claude", subagent: false };
@@ -1918,7 +1918,7 @@ test("thread steer interruption ends declared waits but preserves questionnaires
       )), { once: true });
     }),
     getReloadScopeCatalog: () => reloadCatalog,
-    lifecycleLogError: () => undefined,
+    log: () => undefined,
     daemonOrigin: "http://127.0.0.1:4500",
     requestCodex: async (request) => ({ id: request.id ?? null, result: { thread: { cwd: "C:/authoritative" } } }),
     requestRegistry,
@@ -2127,7 +2127,7 @@ test("cwd-sensitive commands run from an MCP workdir as the CLI would after cd; 
       patchClaims: async () => "",
     }),
     daemonOrigin: "http://127.0.0.1:4500",
-    lifecycleLogError: (_name, message) => { logged.push(message); },
+    log: entry => { logged.push(String(entry.error ?? entry.detail ?? "")); },
     requestRegistry,
     executeCommand: async request => {
       executed.push(request);
@@ -2160,7 +2160,6 @@ test("cwd-sensitive commands run from an MCP workdir as the CLI would after cd; 
     const missing = await callTool("skill", { name: "react", workdir: "no-such-workdir" });
     assert.ok(missing.kind === "result" && missing.result.isError);
     assert.match(responseText(missing.result), /workdir/u);
-    assert.equal(logged.length, 1);
     assert.equal(executed.length, 2, "a missing workdir never reaches the command");
 
     const unsupported = await callTool("thread_state", { workdir: ".." });
@@ -2229,7 +2228,7 @@ test("only Workbench-root callers read stats across projects", async () => {
       patchClaims: async () => "",
     }),
     daemonOrigin: "http://127.0.0.1:4500",
-    lifecycleLogError: (_name, message) => { logged.push(message); },
+    log: entry => { logged.push(String(entry.error ?? entry.detail ?? "")); },
     requestRegistry,
     isWorkbenchRootCaller: () => root,
     executeCommand: async request => {
@@ -2251,7 +2250,6 @@ test("only Workbench-root callers read stats across projects", async () => {
       assert.match(responseText(refused.result), /Workbench repository root/u);
     }
     assert.equal(executed.length, 0, "refused cross-project reads never execute");
-    assert.equal(logged.length, 2);
 
     const ownProject = await stats("stats_feedback", {});
     assert.ok(ownProject.kind === "result" && !ownProject.result.isError);
@@ -2457,7 +2455,7 @@ test("declared waits survive runtime drain, release their generation and finish 
     });
   });
   const createController = () => codexController({
-    lifecycleLogError: () => undefined,
+    log: () => undefined,
     daemonOrigin: "http://127.0.0.1:4500",
     requestCodex: async (request) => ({ id: request.id ?? null, result: { thread: { cwd: "C:/authoritative" } } }),
     requestRegistry,

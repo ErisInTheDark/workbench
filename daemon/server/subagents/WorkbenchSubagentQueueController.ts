@@ -7,6 +7,7 @@
  * - default WorkbenchSubagentQueueController: own parent-scoped turn-taking queues, holds, lifecycle pauses, freezes and handoffs,
  *   including members that are children on other daemons.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchSubagentRelationship } from "workbench-shared/types";
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { WorkbenchThreadLifecycle, WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
@@ -67,7 +68,7 @@ export interface WorkbenchSubagentQueuePorts {
     message: string;
     userVisibleSimpleVersion: string;
   }): Promise<void>;
-  warn(message: string): void;
+  log: ProcessLogPort;
   now?(): number;
 }
 
@@ -329,7 +330,7 @@ export default class WorkbenchSubagentQueueController {
       if (!lifecycle || classify(lifecycle) !== "active") return;
       await this.ports.sendNotice({ threadId, senderThreadId: queue.ownerThreadId, senderName: `queue ${queue.name}`, ...notice });
     })().catch((error: unknown) => {
-      this.ports.warn(`Queue ${queue.name} ${kind} notice failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 300)}`);
+      this.ports.log({ source: "SUBAGENT", subject: `queue ${queue.name} ${kind} notice`, status: "failed", error });
     });
   }
 

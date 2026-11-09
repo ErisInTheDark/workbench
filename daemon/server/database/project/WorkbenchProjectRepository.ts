@@ -12,6 +12,7 @@ import path from "node:path";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { ProjectIdSchema, ProjectIdentityKeySchema, type ProjectId } from "workbench-shared/workbench/identity";
+import { logProcess } from "workbench-shared/process/process-log";
 import { REMOVED_PROJECTS_ID, WorkbenchProjectIconSchema, WorkbenchProjectOptionSchema } from "workbench-shared/workbench/project/project-state";
 import type { ProjectSchemaRows } from "workbench-shared/workbench/database/schema/project-schema";
 import { nativeLocationKey } from "../thread-identity/native-location-key.ts";
@@ -152,8 +153,10 @@ export default class WorkbenchProjectRepository {
       })();
       return true;
     } catch (error) {
-      console.warn(`[projects] vanished project ${projectId} stays hidden; retiring it failed: ${
-        (error instanceof Error ? error.message : String(error)).slice(0, 300)}`);
+      logProcess({
+        source: "PROJECT", subject: `vanished ${projectId} retirement`, status: "failed",
+        detail: `stays hidden; ${error instanceof Error ? error.message : String(error)}`,
+      });
       return false;
     }
   }
@@ -282,8 +285,10 @@ export default class WorkbenchProjectRepository {
     try {
       return this.fold(source.id, target.id, true);
     } catch (error) {
-      console.warn(`[projects] vanished project ${source.id} could not merge into ${target.id}: ${
-        (error instanceof Error ? error.message : String(error)).slice(0, 300)}`);
+      logProcess({
+        source: "PROJECT", subject: `vanished ${source.id} merge into ${target.id}`, status: "failed",
+        detail: error instanceof Error ? error.message : String(error),
+      });
       return null;
     }
   }
@@ -313,7 +318,10 @@ export default class WorkbenchProjectRepository {
       if (!FIXED_PROJECT_IDS.has(row.kind)
         && !withinDiscovery(row.workspace_path ?? roots[0]!.root_path)) continue;
       if (!row.identity_key || roots.some(root => !root.identity_key) || !row.icon_source_key) {
-        console.warn("[projects] retained catalogue entry needs identity rediscovery");
+        logProcess({
+          source: "PROJECT", subject: `retained ${row.id}`, status: "skipped",
+          detail: `${row.workspace_path ?? roots[0]!.root_path} needs identity rediscovery`,
+        });
         continue;
       }
       const project = WorkbenchProjectOptionSchema.parse({
@@ -456,7 +464,10 @@ export default class WorkbenchProjectRepository {
       }
       if (conflict) {
         for (const root of project.roots) excludedRootPaths.add(root.rootPath);
-        console.warn(`[projects] identity conflict (${conflict}); retained data was not changed`);
+        logProcess({
+          source: "PROJECT", subject: `discovered ${project.roots[0]?.rootPath ?? id}`, status: "refused",
+          detail: `identity conflict: ${conflict}; retained data unchanged`,
+        });
         continue;
       }
       const { identityKey: _identityKey, roots: candidateRoots, ...candidateMetadata } = project;

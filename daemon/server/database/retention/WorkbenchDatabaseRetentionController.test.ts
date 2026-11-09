@@ -187,5 +187,6 @@ test("retention failures surface at the owner", async () => {
   } finally {
     console.error = original;
   }
-  assert.deepEqual(messages, ["database retention failed: retention exploded"]);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0]!.replace(/\u001b\[[0-9;]*m/gu, ""), /^ DB retention failed\n DB retention Error: retention exploded/u);
 });

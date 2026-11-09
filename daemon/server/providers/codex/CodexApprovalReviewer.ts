@@ -7,6 +7,7 @@
  * - default CodexApprovalReviewer: judge one approval with Codex's hidden auto-review model in an ephemeral, read-only, tool-less thread.
  */
 import { z } from "zod";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { ApprovalReviewerAvailability, ApprovalReviewVerdict } from "workbench-shared/workbench/approval-review/approval-review-settings";
 import type { CodexAccount } from "./CodexConfigurationController";
 import type { CodexIsolatedTransport } from "./CodexIsolatedAppServerTransport";
@@ -179,7 +180,7 @@ export default class CodexApprovalReviewer {
     this.transport = null;
     this.ready = null;
     void transport?.dispose().catch(cleanup => {
-      console.warn("[approval-review] Codex auto-review cleanup failed:", String(cleanup instanceof Error ? cleanup.message : cleanup).slice(0, 300));
+      logProcess({ source: "APPROVAL", subject: "codex auto-review cleanup", status: "failed", error: cleanup });
     });
   }
 }

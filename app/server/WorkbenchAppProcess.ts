@@ -5,7 +5,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WorkbenchProcessLogger from "workbench-shared/process/WorkbenchProcessLogger";
-import { describeErrorCauseChain } from "workbench-shared/process/error-cause-chain";
 import resolveWorkbenchDataRoot from "../../shared/workbench-data-root.ts";
 import WorkbenchApp from "./WorkbenchApp.ts";
 import WorkbenchAppControl from "./WorkbenchAppControl.ts";
@@ -30,8 +29,11 @@ async function main() {
   const outputDirectoryPath = path.join(resolveWorkbenchRuntimeRoot(repositoryRootPath), "frontend");
   let protocol: WorkbenchAppProcessProtocol | null = null;
   let runtime: WorkbenchAppRuntime | null = null;
+  /** A port whose messages each describe one problem with `subject`. */
+  const warnAbout = (subject: string) => (message: string) =>
+    processLogger.log("app", { source: "APP", subject, status: "warning", detail: message });
   const busy = new WorkbenchBusyLease({
-    dataRoot: resolveWorkbenchDataRoot(), holder: "app", warn: message => processLogger.error("app", message),
+    dataRoot: resolveWorkbenchDataRoot(), holder: "app", warn: warnAbout("busy lease"),
   });
   process.once("exit", () => busy.close());
   // The tray learns the chosen browser address after readiness and whenever networking changes it.
@@ -39,12 +41,12 @@ async function main() {
     const url = runtime?.readLaunchUrl();
     if (!protocol || !url) return;
     try { protocol.announceLaunchUrl(url); }
-    catch (error) { processLogger.error("app", `launch URL announcement failed: ${describeErrorCauseChain(error)}`); }
+    catch (error) { processLogger.log("app", { source: "APP", subject: "launch URL announcement", status: "failed", error }); }
   };
   const control = new WorkbenchAppControl({
     endpointPath: path.join(resolveWorkbenchDataRoot(), "app", "runtime.json"),
     root: repositoryRootPath,
-    warn: message => processLogger.error("app", message),
+    log: entry => processLogger.log("app", entry),
     readRuntime: () => runtime?.readControlRuntime() ?? null,
     subscribeRuntime: listener => runtime?.subscribeControlRuntime(listener) ?? (() => {}),
     reloadAll: () => runtime?.admitReloadAll() ?? null,
@@ -81,7 +83,7 @@ async function main() {
     },
     createServer: (runtime, port) => new WorkbenchFrontendServer({
       hostname,
-      onDiagnostic: (message) => processLogger.error("app", `http ${message}`),
+      onDiagnostic: warnAbout("frontend server"),
       port,
       requests: {
         handleRequest: async (request, response) => {
@@ -95,14 +97,14 @@ async function main() {
       await control.publish(address.url);
       protocol?.announceReady(address.url, false);
     },
-    onDiagnostic: (message) => processLogger.error("app", message),
+    onDiagnostic: warnAbout("listener"),
   });
   let closing: Promise<void> | null = null;
   const close = () => {
     closing ??= control.close().finally(() => app.close())
       .then(() => protocol?.dispose())
       .catch((error) => {
-        processLogger.error("app", `shutdown failed: ${describeErrorCauseChain(error)}`);
+        processLogger.log("app", { source: "APP", subject: "shutdown", status: "failed", error });
         process.exitCode = 1;
       });
     return closing;
@@ -111,7 +113,7 @@ async function main() {
   process.once("SIGTERM", () => void close());
   const result = await app.start();
   if (result.kind === "already-running") {
-    processLogger.line("app", "already running");
+    processLogger.log("app", { source: "APP", subject: "startup", status: "skipped", detail: "already running" });
     if (desktopProtocolEnabled) {
       new WorkbenchAppProcessProtocol({
         onQuit: async () => {},
@@ -119,11 +121,11 @@ async function main() {
     }
     return;
   }
-  processLogger.line("app", `listening at ${result.address.url}`);
+  processLogger.log("app", { source: "APP", subject: "startup", status: "ready", detail: `listening at ${result.address.url}` });
 
   if (desktopProtocolEnabled) {
     protocol = new WorkbenchAppProcessProtocol({
-      onDiagnostic: (message) => processLogger.error("app", message),
+      onDiagnostic: warnAbout("desktop protocol"),
       onQuit: close,
     });
     protocol.start();
@@ -135,7 +137,7 @@ async function main() {
 
 export default function startWorkbenchAppProcess() {
   return main().catch((error) => {
-    processLogger.error("app", `failed to start: ${error instanceof Error ? `${error.stack}` : String(error)}`);
+    processLogger.log("app", { source: "APP", subject: "startup", status: "failed", error });
     process.exitCode = 1;
   });
 }

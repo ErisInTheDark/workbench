@@ -4,6 +4,7 @@
  * - WorkbenchBrowseSerializedRunner: daemon-owned FIFO callback used to serialize command producers only.
  */
 import fs from "node:fs/promises";
+import { logProcess } from "workbench-shared/process/process-log";
 import os from "node:os";
 import path from "node:path";
 
@@ -1183,7 +1184,7 @@ async function runBrowseAgentCommand(
       .then((screenshot) => recordResult(screenshot?.assetUrl ?? null))
       .catch((error: unknown) => {
         if (error !== execution.signal.reason) {
-          console.warn(`[browse] screenshot capture failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`);
+          logProcess({ source: "BROWSE", subject: "screenshot capture", status: "failed", error });
         }
         recordResult(null);
       }));

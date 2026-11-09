@@ -341,10 +341,10 @@ test("reloads the database with a fresh repository constructor and no process re
     logger: new WorkbenchProcessLogger({
       color: false,
       writeError: (line) => {
-        if (line.includes("reload execution failed:")) rejectReload(new Error(line.trim()));
+        if (line.includes("RELOAD app reload failed")) rejectReload(new Error(line.trim()));
       },
       writeOutput: (line) => {
-        if (!line.includes("reloaded app nodes:")) return;
+        if (!line.includes("RELOAD app nodes reloaded")) return;
         reloadLine = line;
         resolveReload();
       },

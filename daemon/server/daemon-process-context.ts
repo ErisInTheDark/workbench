@@ -56,7 +56,8 @@ export interface DaemonProcessContext {
   installSubagentRelationship(record: WorkbenchSubagentRelationship): Promise<void>;
   legacyMigrationProjectRoot: string;
   localDaemonOrigin: string;
-  logTurnRecovery(message: string): void;
+  /** A manual resume failed outside the recovery boundary. */
+  logTurnRecovery(error: unknown): void;
   publishThreadState(connectionId: string, snapshot: WorkbenchThreadStateSnapshot): void;
   reportWebSocketDelivery(delivery: WorkbenchWebSocketDelivery): void;
   refreshWorkbenchPromptFiles(): Promise<void>;

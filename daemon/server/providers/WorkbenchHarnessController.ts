@@ -4,6 +4,7 @@
  * - WorkbenchHarnessControllerOptions: shared identity and provider operation owners.
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchStatsHydrationResult } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import type { WorkbenchStatsUsageImportCandidate } from "../database/stats/WorkbenchStatsImportRepository";
 import type WorkbenchThreadIdentityController from "../thread/WorkbenchThreadIdentityController";
@@ -36,8 +37,7 @@ export default class WorkbenchHarnessController {
     return installedProviderKeys.filter((key, index) => {
       const probe = probes[index]!;
       if (probe.status === "fulfilled") return probe.value;
-      console.warn(`[stats] ${key} usage hydration is unavailable for this import run:`,
-        probe.reason instanceof Error ? probe.reason.message.slice(0, 300) : "unknown failure");
+      logProcess({ source: "STATS", subject: `${key} usage hydration`, status: "unavailable", detail: "for this import run", error: probe.reason });
       return false;
     });
   }

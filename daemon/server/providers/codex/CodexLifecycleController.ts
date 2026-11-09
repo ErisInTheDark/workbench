@@ -4,13 +4,13 @@
  * - default CodexLifecycleController: own native readiness, recover the child process, and stop recovery when it cannot help.
  */
 import { createInitializeCapabilities, createInitializeRequest } from "workbench-shared/codex/protocol";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type CodexStdioBridge from "./CodexStdioBridge";
 import CodexRecoverySupervisor from "./CodexRecoverySupervisor";
 
 export interface CodexLifecycleControllerOptions {
   isShuttingDown(): boolean;
-  log(message: string): void;
-  logError(message: string): void;
+  log: ProcessLogPort;
   recover(reason: string): Promise<void>;
 }
 
@@ -50,7 +50,7 @@ export default class CodexLifecycleController {
   /** Recovery cannot help (the executable is missing); a lifecycle reload or daemon restart starts a fresh supervisor. */
   stopRecovery(reason: string) {
     this.supervisor.dispose();
-    this.options.logError(`Codex recovery stopped: ${reason}`);
+    this.options.log({ source: "CODEX", subject: "recovery", status: "refused", detail: `stopped: ${reason}` });
   }
 
   pause() { this.supervisor.pause(); }

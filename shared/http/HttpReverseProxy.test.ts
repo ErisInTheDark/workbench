@@ -23,7 +23,7 @@ test("forwarding keeps method and body, and never retries a rejected mutation", 
     },
   });
   const target = await upstream.start();
-  const proxy = new HttpReverseProxy({ target: async () => target.url, warn: message => assert.fail(message) });
+  const proxy = new HttpReverseProxy({ target: async () => target.url, log: entry => assert.fail(entry.subject) });
   const listener = new HttpServer({ hostname: "127.0.0.1", handleRequest: (request, response) => proxy.handle(request, response) });
   context.after(async () => { proxy.close(); await listener.close({ force: true }); await upstream.close({ force: true }); });
   const address = await listener.start();
@@ -41,7 +41,7 @@ test("disposing forwarding cancels endpoint admission without sending a request"
       enter(signal);
       return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
     },
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
   });
   const listener = new HttpServer({ hostname: "127.0.0.1", handleRequest: (request, response) => proxy.handle(request, response) });
   context.after(async () => { proxy.close(); await listener.close({ force: true }); });
@@ -66,7 +66,7 @@ test("forwarding remains busy until an admitted response finishes", async contex
   } });
   const target = await upstream.start();
   const proxy = new HttpReverseProxy({
-    target: async () => target.url, warn: message => assert.fail(message),
+    target: async () => target.url, log: entry => assert.fail(entry.subject),
     activityChanged: () => { if (!proxy.hasPendingWork()) idle.resolve(); },
   });
   const listener = new HttpServer({ hostname: "127.0.0.1", handleRequest: (request, response) => proxy.handle(request, response) });

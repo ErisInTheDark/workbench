@@ -6,6 +6,7 @@
  *   repeat; disposal stops the pass between steps, and an in-flight pass reports pending work so the daemon does not sleep through it.
  */
 import fs from "node:fs";
+import { logProcess } from "workbench-shared/process/process-log";
 import type WorkbenchDatabaseController from "../WorkbenchDatabaseController.ts";
 
 const DAY_MS = 86_400_000;
@@ -89,7 +90,7 @@ export default class WorkbenchDatabaseRetentionController {
       this.record.writeCompletedAt(now);
     }).catch((error: unknown) => {
       if (signal.aborted) return;
-      console.error(`database retention failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1_000));
+      logProcess({ source: "DB", subject: "retention", status: "failed", error });
     }).finally(() => { this.active = null; });
     return await this.active;
   }

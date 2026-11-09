@@ -5,6 +5,7 @@
  * - default HttpServer: own an HTTP listener and its upgraded connections.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { logProcess } from "../process/process-log.ts";
 import type { Duplex } from "node:stream";
 
 export interface HttpServerAddress {
@@ -55,7 +56,7 @@ export default class HttpServer {
     this.displayHostname = options.displayHostname?.trim() || undefined;
     this.handle = options.handleRequest;
     this.hostname = options.hostname?.trim() || "0.0.0.0";
-    this.onError = options.onError ?? ((error) => console.error(`HTTP server failed: ${error.message}`));
+    this.onError = options.onError ?? ((error) => logProcess({ source: "HTTP", subject: "server", status: "failed", error }));
     this.port = boundedPort(options.port);
   }
 

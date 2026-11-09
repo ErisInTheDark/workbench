@@ -1,5 +1,6 @@
 /* Exports: none; protect demanded history refresh and watched-checkout cleanup. */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -24,7 +25,7 @@ test("history demand refreshes on ref changes and released readers ignore late r
   });
   const owner = new WorkbenchBranchPositionController({
     resolveRoot: async () => temporary.path,
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(formatProcessLog(entry)),
     watch: async (_directories, _names, changed) => {
       watched.resolve(changed);
       return () => { stops++; };

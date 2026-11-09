@@ -10,7 +10,7 @@ import WorkbenchTemporaryDirectory from "../WorkbenchTemporaryDirectory.ts";
 import { captureTestOutput } from "../../test/capture-test-output.mts";
 
 import Database from "better-sqlite3";
-import { DATABASE_LOG_PREFIX } from "./database-log-format.ts";
+import { processLogPrefix } from "../process/process-log.ts";
 import type { WorkbenchDatabaseDiagnosticEvent } from "./workbench-database-diagnostic.ts";
 import { defineTable, integer, text } from "./schema/schema-definition.ts";
 import {
@@ -47,7 +47,7 @@ const day = 86_400_000;
 async function fixture(context: TestContext, targetVersion = 1) {
   const temporary = await WorkbenchTemporaryDirectory.create("wb-migration-backup-");
   const directory = temporary.path;
-  captureTestOutput(context, process.stdout, text => text.startsWith(DATABASE_LOG_PREFIX));
+  captureTestOutput(context, process.stdout, text => text.startsWith(processLogPrefix("DB")));
   const database = new Database(path.join(directory, "source.sqlite3"));
   context.after(async () => {
     if (database.open) database.close();

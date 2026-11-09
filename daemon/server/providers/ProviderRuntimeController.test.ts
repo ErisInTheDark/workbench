@@ -1,5 +1,6 @@
 /* Exports: none. Protect provider runtime install commits, single-flight installs, baseline fallback, failure state, auto-follow and disposal. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -51,7 +52,7 @@ async function harness(context: TestContext, options: {
     pins: { claude: pin, opencode: pin },
     definitions,
     target,
-    warn: message => { warnings.push(message); },
+    log: entry => { warnings.push(plainProcessLog(entry)); },
     runNpm: async (args, signal) => {
       const spec = args.at(-1)!;
       installs.push(spec);

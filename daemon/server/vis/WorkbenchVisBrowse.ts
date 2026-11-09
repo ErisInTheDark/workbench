@@ -11,6 +11,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchBrowseAgentScriptInlineRequest, WorkbenchBrowseCommandResponse } from "workbench-shared/types";
 import { formatVisScreenshotResult } from "workbench-shared/workbench/vis/vis-contract";
 import {
@@ -56,11 +57,11 @@ export default class WorkbenchVisBrowse {
   readonly #directory: string;
   readonly #port: VisBrowsePort;
   readonly #visOrigin: () => string | null;
-  readonly #log: (message: string) => void;
+  readonly #log: ProcessLogPort;
   /** Each session's page writes and removal, in order, so an older render never lands over a newer one or after the end. */
   readonly #pageWrites = new Map<string, Promise<void>>();
 
-  constructor(options: { directory: string; port: VisBrowsePort; visOrigin(): string | null; log(message: string): void }) {
+  constructor(options: { directory: string; port: VisBrowsePort; visOrigin(): string | null; log: ProcessLogPort }) {
     this.#directory = options.directory;
     this.#port = options.port;
     this.#visOrigin = options.visOrigin;
@@ -89,7 +90,7 @@ export default class WorkbenchVisBrowse {
     try {
       await this.#load(target, this.#hostPage(target), `Opening vis of ${target.path}`);
     } catch (error) {
-      this.#log(`Vis browser for ${target.path} could not open: ${message(error)}`);
+      this.#log({ source: "VIS", subject: `browser ${target.path} open`, status: "failed", error });
     }
   }
 
@@ -98,7 +99,7 @@ export default class WorkbenchVisBrowse {
     try {
       await this.#writePage(target.sessionId, this.#hostPage(target));
     } catch (error) {
-      this.#log(`Vis browser page for ${target.path} could not refresh: ${message(error)}`);
+      this.#log({ source: "VIS", subject: `browser page ${target.path} refresh`, status: "failed", error });
     }
   }
 
@@ -120,13 +121,13 @@ export default class WorkbenchVisBrowse {
     try {
       await this.#port.stop({ session: WorkbenchVisBrowse.sessionName(target.sessionId), threadId: target.threadId, cwd: target.cwd });
     } catch (error) {
-      this.#log(`Vis browser ${WorkbenchVisBrowse.sessionName(target.sessionId)} could not stop: ${message(error)}`);
+      this.#log({ source: "VIS", subject: `browser ${WorkbenchVisBrowse.sessionName(target.sessionId)} stop`, status: "failed", error });
       failures.push(error instanceof Error ? error : new Error(String(error)));
     }
     try {
       await this.#queuePage(target.sessionId, () => rm(this.#page(target.sessionId), { force: true }));
     } catch (error) {
-      this.#log(`Vis browser page for ${target.sessionId} could not be removed: ${message(error)}`);
+      this.#log({ source: "VIS", subject: `browser page ${target.sessionId} removal`, status: "failed", error });
       failures.push(error instanceof Error ? error : new Error(String(error)));
     }
     this.#pageWrites.delete(target.sessionId);

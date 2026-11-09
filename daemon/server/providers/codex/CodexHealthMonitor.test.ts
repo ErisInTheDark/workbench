@@ -24,7 +24,6 @@ test("health monitor arms on success and signals only after the configured failu
     isProbeAllowed: () => allowed,
     isShuttingDown: () => false,
     log: () => undefined,
-    logError: () => undefined,
     probe: async () => { if (shouldFail) throw new Error("wedged"); },
     requestRecovery: (reason) => recoveries.push(reason),
   });
@@ -58,7 +57,6 @@ test("a retired probe cannot affect resumed monitoring", async (context) => {
     isProbeAllowed: () => true,
     isShuttingDown: () => false,
     log: () => undefined,
-    logError: () => undefined,
     probe: () => ++probes === 1 ? probe : current,
     requestRecovery: reason => recoveries.push(reason),
   });

@@ -19,7 +19,7 @@ function fixture(stale: ExecRootRecord[]) {
     },
     runSandboxed: async command => { runs.push(command); return { code: 0, stdout: "reaped 10\n" }; },
     powerShellExecutable: async () => "C:\\workbench\\powershell\\pwsh.exe",
-    root: "C:/data", platform: "win32", log: line => logs.push(line),
+    root: "C:/data", platform: "win32", log: entry => logs.push(`${entry.subject} ${entry.status} (${entry.detail})`),
   });
   return { reaper, writes, runs, logs, emit: (event: CodexExecRootEvent) => listener?.(event), listening: () => listener !== null };
 }
@@ -30,7 +30,7 @@ test("earlier generations' roots are reaped through the sandbox and this generat
   assert.equal(f.runs.length, 1);
   assert.deepEqual(f.runs[0]!.slice(0, 4), ["C:\\workbench\\powershell\\pwsh.exe", "-NoProfile", "-NonInteractive", "-Command"]);
   assert.match(f.runs[0]![4]!, /@\{ Id = 10; Start = '133' \}/u);
-  assert.deepEqual(f.logs, ["Stopped 1 command(s) left running by an earlier executor."]);
+  assert.deepEqual(f.logs, ["leftover command reaping ok (1 of 1 stopped)"]);
   f.emit({ kind: "root", processId: "b", pid: 20, startedAt: "5" });
   f.emit({ kind: "settled", processId: "b" });
   await Promise.resolve();

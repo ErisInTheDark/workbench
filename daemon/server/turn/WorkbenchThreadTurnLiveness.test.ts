@@ -21,7 +21,7 @@ function setup() {
     }),
     resolveHarness: async () => "claude",
     publish: (threadId, turnLive) => { published.push([threadId, turnLive]); },
-    warn: () => {},
+    log: () => {},
   });
   return { liveness, running, published, providerReads: () => providerReads };
 }
@@ -55,7 +55,7 @@ test("a known latest turn asks the provider about liveness only while it is in p
     }),
     resolveHarness: async () => "codex",
     publish: () => {},
-    warn: () => {},
+    log: () => {},
   });
   assert.equal(await liveness.observe("thread", "codex", { id: "done", status: "completed" } as Turn), false);
   assert.equal(await liveness.observe("thread", "codex", null), false);

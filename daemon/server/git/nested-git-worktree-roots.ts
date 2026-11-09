@@ -11,6 +11,7 @@
  */
 import path from "node:path";
 import { isSamePath } from "workbench-shared/same-path";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchProjectOption } from "workbench-shared/types";
 
 import { readRegisteredGitWorktrees, resolveGitDirectory } from "../lib/git";
@@ -88,7 +89,10 @@ export async function withNestedGitWorktreeRoots(
       ? rootIdText(relativePath.replace(/\/+/gu, "-"))
       : basenameId;
     if (taken.has(id.toLowerCase()) || nested.some(root => root.id.toLowerCase() === id.toLowerCase())) {
-      console.warn(`[git arc] nested worktree root id ${id.slice(0, 200)} is ambiguous; the worktree stays outside its containing project's arc.`);
+      logProcess({
+        source: "GIT", subject: `nested worktree root ${id.slice(0, 200)}`, status: "skipped",
+        detail: "ambiguous id; the worktree stays outside its containing project's arc",
+      });
       continue;
     }
     nested.push({

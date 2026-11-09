@@ -1494,7 +1494,7 @@ test("connection recovery includes a persisted working OpenCode thread after its
 
 test("connection recovery retires only the interrupted turn's undelivered queue item after compaction", async t => {
   const warnings: string[] = [];
-  t.mock.method(console, "warn", (message: string) => { warnings.push(message); });
+  t.mock.method(console, "error", (message: string) => { warnings.push(message); });
   const cancelled: string[] = [];
   let failCancel = false;
   const queued = {

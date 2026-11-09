@@ -13,6 +13,7 @@ import {
 } from "workbench-shared/workbench/transcript/workbench-transcript-projection";
 import { planCanonicalTranscriptDisplay } from "workbench-shared/workbench/transcript/thread-transcript-display-planner";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
+import { logProcess } from "workbench-shared/process/process-log";
 import {
   applyTranscriptStructure,
   createTranscriptLayout,
@@ -78,7 +79,7 @@ export default class WorkbenchTranscriptLiveController {
   readonly #reportFailure: (error: unknown) => void;
 
   constructor(reportFailure: (error: unknown) => void = error => {
-    console.warn(`[workbench-transcript] live publication failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`);
+    logProcess({ source: "TRANSCRIPT", subject: "live publication", status: "failed", detail: error instanceof Error ? error.message : String(error) });
   }) {
     this.#reportFailure = reportFailure;
   }

@@ -6,6 +6,7 @@ import test from "node:test";
 
 import type CodexAppServer from "./CodexAppServer";
 import CodexAppServerRuntime from "./CodexAppServerRuntime";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import type CodexStdioBridge from "./CodexStdioBridge";
 
 function deferred<TValue = void>() {
@@ -19,7 +20,7 @@ function runtimeOwner(stopAsync = async () => {}, retirePrevious = async () => {
   const appServer = { stopAsync, retirePrevious } as unknown as CodexAppServer;
   const ports = {
     appServer: {
-      logError() {},
+      log() {},
       projectRoot: "C:/repo", resolveExecutable: () => "codex",
     },
     onFatalExit() {},
@@ -272,7 +273,10 @@ function stallFixture() {
   const errors: string[] = [];
   let deliver!: (message: unknown) => void;
   const runtime = new CodexAppServerRuntime({
-    appServer: { projectRoot: "C:/repo", resolveExecutable: () => "codex", logError: (_name, message) => { errors.push(message); } },
+    appServer: {
+      projectRoot: "C:/repo", resolveExecutable: () => "codex",
+      log: (entry) => { errors.push(formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "")); },
+    },
     onFatalExit() {},
   }, {
     createAppServer(options) {
@@ -330,7 +334,7 @@ test("a stuck upstream handler is named in the log until it finishes, and health
   assert.deepEqual(errors, []);
   advance(1);
   assert.equal(errors.length, 1);
-  assert.match(errors[0]!, /upstream request model\/list id=7 handler still pending after 10\.0s/u);
+  assert.match(errors[0]!, /upstream request model\/list id=7 handler pending after 10\.0s/u);
   advance(30_000);
   assert.equal(errors.length, 2);
   release.resolve();
@@ -362,7 +366,7 @@ test("slow-but-moving ingress names the message that waited too long in the queu
   releases[1]!.resolve();
   await entered[2]!.promise;
   assert.equal(errors.length, 1, "no single handler stalled, but the queue did");
-  assert.match(errors[0]!, /upstream response id=9 waited 12\.0s in the ingress queue/u);
+  assert.match(errors[0]!, /upstream response id=9 ingress queue slow in 12\.0s/u);
   releases[2]!.resolve();
   await runtime.stop();
 });

@@ -8,6 +8,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import resolveWorkbenchDataRoot from "workbench-shared/workbench-data-root";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import {
   INSTALLATION_REPAIR_JOURNAL_SEGMENTS, INSTALLATION_UPDATE_MAX_CONFLICTS,
   InstallationRepairJournalSchema, InstallationUpdateFailureSchema,
@@ -41,7 +42,7 @@ type Options = {
   dataRoot?: string;
   transitions: Pick<ReturnType<typeof createWorktreeGitTransitions>, "run" | "read">;
   projectId(): Promise<ProjectId | null>;
-  warn(message: string): void;
+  log: ProcessLogPort;
   schedule?: (check: () => void, intervalMs: number) => () => void;
   watch?: (changed: () => void) => (() => void) | Promise<() => void>;
   observe?: (changed: () => void) => Promise<() => void>;
@@ -160,7 +161,7 @@ export default class WorkbenchInstallationUpdateController {
     this.background = work;
     void work.then(() => { this.background = null; }, error => {
       this.background = null;
-      this.options.warn(`Installation update scheduling failed: ${message(error)}`);
+      this.options.log({ source: "UPDATE", subject: "scheduling", status: "failed", error });
     });
   }
 
@@ -173,15 +174,15 @@ export default class WorkbenchInstallationUpdateController {
         const gitDir = path.resolve(this.options.repoRoot, (await this.required(["rev-parse", "--git-dir"])).trim());
         const commonDir = path.resolve(this.options.repoRoot, (await this.required(["rev-parse", "--git-common-dir"])).trim());
         stops.push(await watchGitRefs({ gitDir, commonDir }, ["heads"], changed,
-          error => this.options.warn(`Installation update watcher failed: ${message(error)}`)));
+          error => this.options.log({ source: "UPDATE", subject: "watcher", status: "failed", error })));
       }
     } catch (error) {
-      this.options.warn(`Installation update watcher unavailable: ${message(error)}`);
+      this.options.log({ source: "UPDATE", subject: "watcher", status: "unavailable", error });
     }
     try {
       if (this.options.observe) stops.push(await this.options.observe(changed));
     } catch (error) {
-      this.options.warn(`Installation project observation unavailable: ${message(error)}`);
+      this.options.log({ source: "UPDATE", subject: "project observation", status: "unavailable", error });
     }
     const stop = () => { for (const stop of stops) stop(); };
     if (this.closed) stop();
@@ -200,7 +201,7 @@ export default class WorkbenchInstallationUpdateController {
         this.fetchFailure = null;
       } catch (error) {
         const reason = message(error);
-        if (reason !== this.fetchFailure) this.options.warn(`Installation update check failed: ${reason}`);
+        if (reason !== this.fetchFailure) this.options.log({ source: "UPDATE", subject: "check", status: "failed", error: reason });
         this.fetchFailure = reason;
       }
     }
@@ -210,7 +211,7 @@ export default class WorkbenchInstallationUpdateController {
     } catch (error) {
       if (this.closed) return this.value;
       const reason = message(error);
-      if (reason !== this.fetchFailure) this.options.warn(`Installation update check failed: ${reason}`);
+      if (reason !== this.fetchFailure) this.options.log({ source: "UPDATE", subject: "check", status: "failed", error: reason });
       this.fetchFailure = reason;
       this.publish({ ...this.value, state: "unavailable", reason, checkedAt: Date.now() });
     }
@@ -283,7 +284,7 @@ export default class WorkbenchInstallationUpdateController {
       return await this.options.predict(incomingPaths, target, this.lifetime.signal);
     } catch (error) {
       if (this.lifetime.signal.aborted) throw error;
-      this.options.warn(`Installation update prediction failed: ${message(error)}`);
+      this.options.log({ source: "UPDATE", subject: "prediction", status: "failed", error });
       return null;
     }
   }
@@ -297,7 +298,7 @@ export default class WorkbenchInstallationUpdateController {
           ? "Dependencies changed; update from that device." : null;
       if (!before || refusal) return { inspection: before, refusal, result: null };
       const { fromSha, toSha, warnings } = await this.integration.apply(before.plan);
-      for (const warning of warnings) this.options.warn(`Installation pull: ${message(warning)}`);
+      for (const warning of warnings) this.options.log({ source: "UPDATE", subject: "pull", status: "warning", error: warning });
       const result = { fromSha, toSha, lockfileChanged: before.plan.incomingPaths.includes("pnpm-lock.yaml") };
       return { inspection: await this.inspect(), refusal: null, result };
     });
@@ -319,12 +320,12 @@ export default class WorkbenchInstallationUpdateController {
     let decoded: unknown;
     try { decoded = JSON.parse(text); }
     catch {
-      this.options.warn("Installation repair journal contains malformed JSON.");
+      this.options.log({ source: "UPDATE", subject: "repair journal", status: "invalid", detail: "malformed JSON" });
       return { source: null, failure: unknownFailure, canDismiss: false };
     }
     const source = conformToZodSchema(journalSource, decoded);
     if (!source.success) {
-      this.options.warn("Installation repair journal is not an object.");
+      this.options.log({ source: "UPDATE", subject: "repair journal", status: "invalid", detail: "not an object" });
       return { source: null, failure: unknownFailure, canDismiss: false };
     }
     const { failure: storedFailure, ...fields } = source.data;
@@ -341,7 +342,7 @@ export default class WorkbenchInstallationUpdateController {
     if (repairedPaths.length) {
       const paths = repairedPaths.slice(0, 5).map(path => path.map(String).join(".") || "<root>").join(", ")
         .replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").slice(0, 512);
-      this.options.warn(`Installation repair journal repaired: ${paths}`);
+      this.options.log({ source: "UPDATE", subject: "repair journal", status: "repaired", detail: `paths ${paths}` });
     }
     return {
       source: source.data,

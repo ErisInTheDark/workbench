@@ -4,6 +4,7 @@
  * - ClaudeUsageHydratorOptions: session log, thread reader, usage recorder, and clock.
  * - default ClaudeUsageHydrator: derive every Claude turn's billing usage from Claude's session log, one read per thread at a time.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import { ClaudeSessionCallReader, claudeTurnUsage, type ClaudeTurnUsage } from "./claude-session-usage";
 import type ClaudeSessionLog from "./claude-session-log";
@@ -20,13 +21,14 @@ export interface ClaudeUsageHydratorOptions {
   record(threadId: WorkbenchThreadId, usage: ClaudeTurnUsage, observedAt: number): Promise<void>;
   signal: AbortSignal;
   now?: () => number;
-  warn?: (message: string) => void;
+  diagnostics?: ProcessLogPort;
 }
 
 type HydrationState = "completed" | "unavailable";
 
 export default class ClaudeUsageHydrator {
   private readonly runs = new Map<string, { dirty: boolean; done: Promise<HydrationState> }>();
+  private readonly reportedMalformed = new Map<string, number>();
 
   constructor(private readonly options: ClaudeUsageHydratorOptions) {}
 
@@ -70,8 +72,10 @@ export default class ClaudeUsageHydrator {
     if (!file) return "unavailable";
     const reader = new ClaudeSessionCallReader();
     for await (const line of this.options.log.lines(file)) reader.push(line);
-    if (reader.malformed) {
-      this.options.warn?.(`[claude] session usage skipped ${reader.malformed} malformed call line(s) in ${thread.sessionId}`);
+    // Every hydration rereads the whole log, so the same malformed lines are reported only when their count changes.
+    if (reader.malformed && this.reportedMalformed.get(thread.sessionId) !== reader.malformed) {
+      this.reportedMalformed.set(thread.sessionId, reader.malformed);
+      this.options.diagnostics?.({ source: "CLAUDE", subject: `session ${thread.sessionId} usage`, status: "skipped", detail: `${reader.malformed} malformed call lines` });
     }
     const observedAt = (this.options.now ?? Date.now)();
     for (const usage of claudeTurnUsage(reader.read(), thread.turns)) {

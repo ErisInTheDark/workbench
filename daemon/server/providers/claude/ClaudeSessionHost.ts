@@ -11,6 +11,7 @@
  * - default ClaudeSessionHost: own live Claude Code processes, their commentary nudge, hooks, tool batch declarations and commentary
  *   server across bridge reloads, routing hook collaborators to the attached bridge.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import {
   query, type Options, type Query, type SDKMessage, type SDKUserMessage, type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -266,7 +267,7 @@ export default class ClaudeSessionHost {
     const nudge = new ClaudeCommentaryNudge();
     const batchCall = (operation: (batch: ClaudeSessionHandlers["toolBatch"]) => void) => {
       void this.call(async handlers => operation(handlers.toolBatch)).catch((error: unknown) => {
-        console.warn("[claude] tool batch update was not recorded", error instanceof Error ? error.message.slice(0, 300) : "unknown failure");
+        logProcess({ source: "CLAUDE", subject: "tool batch update record", status: "failed", error });
       });
     };
     // Claude yields a message before running its calls, and each call's result as it ends: the batch's one source of
@@ -296,8 +297,7 @@ export default class ClaudeSessionHost {
             readModeToolDenial: toolName => this.call(handlers => handlers.readModeToolDenial({ threadId, toolName })),
             onDenied: toolUseId => {
               void this.call(async handlers => handlers.recordNativeToolDenial(turnId, toolUseId)).catch((error: unknown) => {
-                console.warn("[claude] native tool denial was not recorded",
-                  error instanceof Error ? error.message.slice(0, 300) : "unknown failure");
+                logProcess({ source: "CLAUDE", subject: "native tool denial record", status: "failed", error });
               });
             },
             batch: {

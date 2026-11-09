@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - CodexRuntimeLocateOptions: data root plus injectable platform and package source.
- * - CodexRuntimeStageOptions: locate options plus warnings and an injectable executable probe.
+ * - CodexRuntimeStageOptions: locate options plus a log port and an injectable executable probe.
  * - locateCodexRuntime: the pinned Codex binary the daemon runs, without staging it.
  * - default stageCodexRuntime: copy the daemon's pinned Codex platform package into the data root once per version and resolve its binary there.
  */
@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import {
   PROVIDER_RUNTIME_STAGING_PREFIX,
   commitProviderRuntime,
@@ -38,7 +39,7 @@ export interface CodexRuntimeLocateOptions {
 }
 
 export interface CodexRuntimeStageOptions extends CodexRuntimeLocateOptions {
-  warn: (message: string) => void;
+  log: ProcessLogPort;
   probe?: (executable: string) => Promise<string>;
 }
 
@@ -122,16 +123,15 @@ export default async function stageCodexRuntime(options: CodexRuntimeStageOption
       });
     } catch (error) {
       await rm(staging, { recursive: true, force: true, maxRetries: 3 }).catch((cleanup: unknown) => {
-        options.warn(`Could not remove Codex staging ${staging}: ${cleanup instanceof Error ? cleanup.message.slice(0, 300) : String(cleanup)}`);
+        options.log({ source: "CODEX", subject: `runtime staging ${staging} removal`, status: "failed", error: cleanup });
       });
       throw error;
     }
-    await removeOtherProviderRuntimeVersions(root, source.version, options.warn);
+    await removeOtherProviderRuntimeVersions(root, source.version, options.log);
     return staged;
   } catch (error) {
     const sourceExecutable = path.join(source.tree, executable);
-    options.warn(`Codex ${source.version} could not be staged; running it from the checkout. ${
-      error instanceof Error ? error.message.slice(0, 500) : String(error)}`);
+    options.log({ source: "CODEX", subject: `runtime ${source.version} staging`, status: "degraded", detail: "running it from the checkout", error });
     return () => sourceExecutable;
   }
 }

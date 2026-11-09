@@ -5,7 +5,7 @@
 import { createReloadableNodeModuleLoader as createSharedLoader } from "workbench-shared/reload/reloadable-node-loader";
 import path from "node:path";
 import ProjectImportGraph from "./lib/workbench/ProjectImportGraph";
-import { log } from "./process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 
 export function createReloadableNodeModuleLoader<TContext, TObjects extends object, TNotification>() {
   const repoRoot = path.resolve(__dirname, "../..");
@@ -21,6 +21,8 @@ export function createReloadableNodeModuleLoader<TContext, TObjects extends obje
       const relative = path.relative(sharedRoot, filename);
       return !!relative && !relative.startsWith("..") && !path.isAbsolute(relative);
     },
-    report: ({ kept, reloaded }) => log("daemon", `reload kept ${kept} unchanged shared modules, re-evaluated ${reloaded}`),
+    report: ({ kept, reloaded }) => logProcess({
+      source: "RELOAD", subject: "modules", status: "kept", detail: `${kept} unchanged shared modules kept, ${reloaded} re-evaluated`,
+    }),
   });
 }

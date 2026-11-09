@@ -4,6 +4,7 @@
  * - default WorkbenchSubagentFeature: own the reloadable subagent controller, its cross-folder and cross-daemon children, the
  *   durable relationship-store wrapper, and the user taking a promoted child back.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness, WorkbenchSubagentRelationship } from "workbench-shared/types";
 import type { WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
 import type { AgentEndpointProjectResolver } from "../lib/workbench/project/agent-endpoint-project";
@@ -86,7 +87,7 @@ export default class WorkbenchSubagentFeature {
         decide: context.approvals.decide,
       },
       workbenchOrigin: context.workbenchOrigin,
-      warn: message => { console.warn("[remote-subagents]", message.slice(0, 500)); },
+      log: logProcess,
     });
     this.controller = new WorkbenchSubagentController({
       provider: context.provider,

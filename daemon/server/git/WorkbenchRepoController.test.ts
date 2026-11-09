@@ -1,5 +1,6 @@
 /* Exports: none. Tests cover virtual repository leases, expiry, restart reconciliation, availability, hydration and handoff. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -47,7 +48,7 @@ async function fixture(options: { commits?: string[]; availability?: VirtualRepo
       return sidecar;
     },
     bumpToolRevision: () => { bumps++; },
-    warn: message => { warnings.push(message); },
+    log: entry => { warnings.push(plainProcessLog(entry)); },
     now: () => now,
     setTimer: (callback, delayMs) => {
       timer = { callback, delayMs };

@@ -12,7 +12,7 @@ function fixture(seed: readonly string[] | Promise<readonly string[]> = []) {
     readWorkingThreadIds: async () => await seed,
     subscribe: listener => { emit = listener; return () => { emit = () => {}; }; },
     hold: reason => { held.push(reason); },
-    warn: () => {},
+    log: () => {},
   });
   return { tracker, held, emit: (threadId: string, working: boolean) => emit(threadId, working) };
 }

@@ -8,6 +8,7 @@
  */
 import type { SDKResultMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { ProjectId, WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
 import type { ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-context-usage";
@@ -191,7 +192,7 @@ export default class ClaudeLiveTurn {
     } catch (error) {
       warning = `Turn started, but its working state could not be published: ${
         error instanceof Error ? error.message.slice(0, 300) : "unknown failure"}`;
-      console.warn("[claude]", warning);
+      logProcess({ source: "CLAUDE", subject: `turn ${this.turnId.slice(0, 8)} prompt`, status: "warning", detail: warning });
     }
     this.beforePrompt = null;
     this.options.session.push(claudePrompt(deferred.context.length
@@ -258,7 +259,10 @@ export default class ClaudeLiveTurn {
       this.ending = true;
       if (!this.stopped) {
         this.failure = error instanceof Error ? error.message.slice(0, 500) : "unknown failure";
-        console.error("[claude] query failed", this.failure, this.options.session.stderr().slice(-1000));
+        logProcess({
+          source: "CLAUDE", subject: `turn ${this.turnId.slice(0, 8)} query`, status: "failed", error: this.failure,
+          trace: this.options.session.stderr().slice(-1000),
+        });
       }
     } finally {
       this.running = false;

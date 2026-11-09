@@ -19,7 +19,7 @@ test("app control authenticates, follows port movement and routes Quit once", as
   const quitted = new Promise<void>(resolve => { quit = resolve; });
   const control = new WorkbenchAppControl({
     root, endpointPath, quit: () => { quitCount++; quit(); },
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
   });
   const servers: http.Server[] = [];
   const listen = async () => {
@@ -88,7 +88,7 @@ test("private runtime, update and launch-url endpoints require local admission a
   let launchUrl: string | null = null;
   const control = new WorkbenchAppControl({
     root: temporary.path, endpointPath, quit: () => assert.fail("Unexpected Quit."),
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
     readLaunchUrl: () => launchUrl,
     readRuntime: () => ready ? Promise.resolve({
       dirty, destructive: false, update: null, operation: IDLE_RELOAD_OPERATION,

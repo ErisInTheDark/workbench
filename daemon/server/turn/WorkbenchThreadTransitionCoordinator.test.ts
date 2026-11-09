@@ -1,5 +1,6 @@
 /* No production exports. Tests protect keyed transition serialization, cross-key concurrency, failure recovery, queue cleanup, reentrancy, and deadlock refusal. */
 import assert from "node:assert/strict";
+import type { ProcessLogEntry } from "workbench-shared/process/process-log";
 import test from "node:test";
 
 import { createWorktreeGitTransitions } from "../git/worktree-git-transitions";
@@ -294,11 +295,11 @@ test("a write that would close a cycle with a read holder is refused", async () 
 });
 
 test("a long wait is reported once with holder and waiter sites, and keeps waiting", async () => {
-  const warnings: string[] = [];
+  const warnings: ProcessLogEntry[] = [];
   const scheduled: Array<() => void> = [];
   let now = 0;
   const coordinator = new WorkbenchThreadTransitionCoordinator({
-    warn: message => { warnings.push(message); },
+    log: entry => { warnings.push(entry); },
     schedule: callback => { scheduled.push(callback); return () => { scheduled.splice(scheduled.indexOf(callback), 1); }; },
     now: () => now,
   });
@@ -313,8 +314,9 @@ test("a long wait is reported once with holder and waiter sites, and keeps waiti
   now = 61_000;
   scheduled[0]!();
   assert.equal(warnings.length, 1);
-  assert.match(warnings[0]!, /read lease on "repo" has waited 61s/u);
-  assert.match(warnings[0]!, /held write for 61s at:\n[^\n]*holdRepositories/u);
+  assert.match(warnings[0]!.subject!, /^read .*repo/u);
+  assert.equal(warnings[0]!.elapsedMs, 61_000);
+  assert.match(warnings[0]!.trace!, /held write for 61s at:\n[^\n]*holdRepositories/u);
   held.open();
   assert.equal(await waiter, "granted");
   await holder;

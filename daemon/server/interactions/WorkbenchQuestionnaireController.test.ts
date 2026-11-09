@@ -2,6 +2,7 @@
  * No production exports. Tests protect Workbench questionnaire publication, answer correlation, cancellation, dismissal, restart, and disposal.
  */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 import { z } from "zod";
 
@@ -43,7 +44,7 @@ function deferred<TValue>() {
 
 function createHarness(options: {
   beforeAnswer?: WorkbenchQuestionnaireControllerOptions["beforeAnswer"];
-  logError?: WorkbenchQuestionnaireControllerOptions["logError"];
+  log?: WorkbenchQuestionnaireControllerOptions["log"];
   beforeClear?: () => Promise<void>;
   beforePublish?: () => Promise<void>;
   publishUnrelatedStateFirst?: boolean;
@@ -60,7 +61,7 @@ function createHarness(options: {
   };
   const controller = new WorkbenchQuestionnaireController({
     beforeAnswer: options.beforeAnswer,
-    logError: options.logError,
+    log: options.log,
     clearPending: async (_threadId, requestKey) => {
       clearCount += 1;
       await options.beforeClear?.();
@@ -157,7 +158,7 @@ test("answer-owned context collection survives caller cancellation and reports p
         await release.promise;
         if (fail) throw new Error("private context data");
       },
-      logError: message => warnings.push(message),
+      log: entry => warnings.push(formatProcessLog(entry)),
     });
     const abort = new AbortController();
     const waiting = harness.controller.request(freeformInput, abort.signal);

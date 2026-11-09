@@ -4,6 +4,7 @@
  * - WorkbenchAppReloadOrchestratorState: operation state shared across runtime-owner handoff.
  * - default WorkbenchAppReloadOrchestrator: own one response-first update or reload sequence.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchReloadDirtSnapshot } from "workbench-shared/reload/workbench-reload";
 import {
   IDLE_DEVICE_RELOAD_OPERATION, toBaseReloadOperation, type DeviceReloadOperation,
@@ -34,7 +35,7 @@ export interface WorkbenchAppReloadOrchestratorPorts {
   admitClient(scopes: string[], options?: { installFromSha?: string }): WorkbenchAppReloadAdmission;
   /** The process busy reason this orchestrator owns; null when no operation runs. */
   holdBusy(reason: string | null): void;
-  warn(message: string): void;
+  log: ProcessLogPort;
 }
 
 export interface WorkbenchAppReloadOrchestratorState {
@@ -137,7 +138,7 @@ export default class WorkbenchAppReloadOrchestrator {
           const message = (error instanceof Error ? error.message : "Reload or update failed.")
             .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 500);
           this.publish({ ...this.state.operation, phase: "failed", error: message });
-          this.ports.warn(`Reload or update failed: ${message}`);
+          this.ports.log({ source: "RELOAD", subject: "reload or update", status: "failed", error });
         } finally {
           this.state.running = this.state.operation.phase === "restarting";
         }
@@ -175,7 +176,7 @@ export default class WorkbenchAppReloadOrchestrator {
     for (const listener of [...this.state.listeners]) {
       try { listener(); }
       catch (error) {
-        this.ports.warn(`Reload operation observer failed: ${error instanceof Error ? error.message.slice(0, 500) : "Unexpected failure."}`);
+        this.ports.log({ source: "RELOAD", subject: "operation observer", status: "failed", error });
       }
     }
   }

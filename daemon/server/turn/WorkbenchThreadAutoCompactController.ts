@@ -10,6 +10,7 @@
  *   compact-before-message policy, including held questionnaire answers, user messages queued behind compaction, queues handed over by a
  *   retiring generation, bouncing sends that expected no compaction, and holding messages whose sender holds rather than compacts.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import {
   ThreadAutoCompactRules, type ThreadAutoCompactAction, type ThreadAutoCompactCause, type ThreadAutoCompactSettings,
 } from "workbench-shared/workbench/settings/thread-auto-compact";
@@ -119,7 +120,7 @@ export default class WorkbenchThreadAutoCompactController {
     schedule?(callback: () => void, delayMs: number): unknown;
     cancel?(timer: unknown): void;
     now(): number;
-    warn(message: string): void;
+    log: ProcessLogPort;
   }) {
     this.schedule = ports.schedule ?? ((callback, delayMs) => setTimeout(callback, delayMs));
     this.cancel = ports.cancel ?? (timer => clearTimeout(timer as ReturnType<typeof setTimeout>));
@@ -421,7 +422,6 @@ export default class WorkbenchThreadAutoCompactController {
   }
 
   private warn(threadId: string, error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    this.ports.warn(`Auto-compact status refresh failed for ${threadId.slice(0, 120)}: ${message.slice(0, 300)}`);
+    this.ports.log({ source: "THREAD", subject: `${threadId} auto-compact status refresh`, status: "failed", error });
   }
 }

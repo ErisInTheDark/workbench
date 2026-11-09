@@ -8,6 +8,7 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
+import { logProcess } from "workbench-shared/process/process-log";
 import { Worker } from "node:worker_threads";
 
 import type { GitArcEditFile, GitArcEditOperation } from "workbench-shared/workbench/git/git-arc-edit-contracts";
@@ -65,7 +66,7 @@ export function runGitArcEditWorker(input: GitArcEditWorkInput, signal?: AbortSi
       if (settled) return;
       settled = true;
       signal?.removeEventListener("abort", onAbort);
-      worker.terminate().catch((error: unknown) => console.error(`[git-arc-edit] worker termination failed: ${error instanceof Error ? error.message : String(error)}`));
+      worker.terminate().catch((error: unknown) => logProcess({ source: "GIT", subject: "arc edit worker termination", status: "failed", error }));
       finish();
     };
     const onAbort = () => settle(() => reject(signal!.reason));

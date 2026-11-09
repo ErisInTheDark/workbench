@@ -8,6 +8,7 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import NativeArtifactStage, { type NativeArtifactStager } from "../../shared/process/NativeArtifactStage.ts";
 import WorkbenchServiceClient from "../../shared/process/WorkbenchServiceClient.ts";
+import { plainProcessLog, type ProcessLogPort } from "../../shared/process/process-log.ts";
 import { readServiceEndpoint, verifyServiceEndpoint } from "../../shared/process/workbench-service-endpoint.ts";
 import type { WorkbenchServiceEndpoint } from "../../shared/http/workbench-service.ts";
 
@@ -41,6 +42,9 @@ export default class WorkbenchForegroundHost {
     return this.options.read?.() ?? readServiceEndpoint(path.join(this.options.dataRoot, "service", "runtime.json"));
   }
 
+  /** Shared owners report through log entries; this host's terminal shows them as plain lines beside its own warnings. */
+  private readonly terminalLog: ProcessLogPort = entry => this.options.warn(plainProcessLog(entry));
+
   private warnAttachmentFailure(stage: string, error: unknown) {
     const message = (error instanceof Error ? error.message : String(error)).replace(/[\r\n]/gu, " ").slice(0, 512);
     this.options.warn(`Foreground ${stage} failed: ${message}`);
@@ -70,7 +74,7 @@ export default class WorkbenchForegroundHost {
     let args: string[];
     if (platform === "win32") {
       const executable = path.join(this.options.root, "daemon", "host", "bin", `windows-${process.arch}`, "workbench-daemon-host.exe");
-      const stage = this.options.stage ?? new NativeArtifactStage({ runtimeRoot: this.options.dataRoot, warn: this.options.warn });
+      const stage = this.options.stage ?? new NativeArtifactStage({ runtimeRoot: this.options.dataRoot, log: this.terminalLog });
       command = await stage.stage({ label: "host", executable });
       args = [this.options.root, process.execPath, this.options.dataRoot, "--foreground"];
     } else if (platform === "linux") {
@@ -112,7 +116,7 @@ export default class WorkbenchForegroundHost {
         catch (error) { this.warnAttachmentFailure("retired control cleanup", error); }
         this.endpoint = null;
         const control = this.options.createControl?.() ?? new WorkbenchServiceClient({
-          endpointPath: path.join(this.options.dataRoot, "service", "runtime.json"), warn: this.options.warn,
+          endpointPath: path.join(this.options.dataRoot, "service", "runtime.json"), log: this.terminalLog,
         });
         this.control = control;
         await control.start();

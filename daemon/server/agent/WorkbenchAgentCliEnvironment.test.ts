@@ -1,5 +1,6 @@
 /* No exports. Tests protect launcher staging, exact argv delivery from agent shells, checkout redirects and local ports dispatch. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import { execFile } from "node:child_process";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import http from "node:http";
@@ -54,7 +55,7 @@ async function installFixture(temporary: string, dataRoot: string, legacyShimDir
     checkoutRoot: repositoryRoot,
     legacyShimDirectoryPath,
     stage: new NativeArtifactStage({ runtimeRoot: path.join(temporary, "runtime") }),
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(plainProcessLog(entry)),
   }).install(env);
   return { env, installed, warnings };
 }

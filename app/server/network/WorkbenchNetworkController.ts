@@ -9,6 +9,7 @@ import {
 } from "workbench-shared/http/workbench-network";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import WorkbenchServiceClient from "workbench-shared/process/WorkbenchServiceClient";
 import type { WorkbenchServiceIntent } from "workbench-shared/process/WorkbenchServiceClient";
 import { assertAppTailnetPort } from "workbench-shared/http/workbench-daemon-endpoint";
@@ -103,11 +104,11 @@ export default class WorkbenchNetworkController {
     readTarget: () => { appOrigin: string; visOrigin?: string | null } | null;
     wakeLocal: boolean;
     appPort?: Pick<WorkbenchAppPortControl, "read" | "current" | "update">;
-    warn: (message: string) => void;
+    log: ProcessLogPort;
     privateIssue?: () => string | null;
     createClient?: () => ServiceClient;
   }) {
-    this.hostPlatform = detectHostCertificatePlatform({ warn: options.warn });
+    this.hostPlatform = detectHostCertificatePlatform({ log: options.log });
   }
 
   start() {
@@ -118,7 +119,7 @@ export default class WorkbenchNetworkController {
     this.session = session;
     this.ingressToken = randomBytes(32).toString("hex");
     const client = this.options.createClient?.() ?? new WorkbenchServiceClient({
-      endpointPath: this.options.endpointPath, warn: this.options.warn,
+      endpointPath: this.options.endpointPath, log: this.options.log,
     });
     this.client = client;
     this.unsubscribe = client.subscribe(() => this.acceptService(client, session));
@@ -555,15 +556,14 @@ export default class WorkbenchNetworkController {
     if (this.phase !== "closed") for (const listener of this.listeners) {
       try { listener(); }
       catch (error) {
-        this.options.warn(`Network observer failed: ${(error instanceof Error ? error.message : "Unknown failure")
-          .replace(/[\u0000-\u001f]/gu, "").slice(0, 512)}`);
+        this.options.log({ source: "APP", subject: "network observer", status: "failed", error });
       }
     }
   }
 
   private report(error: unknown) {
     const message = error instanceof Error ? error.message.slice(0, 512) : "Network action failed.";
-    if (this.failure !== message) this.options.warn(message);
+    if (this.failure !== message) this.options.log({ source: "APP", subject: "network action", status: "failed", error });
     this.failure = message;
     this.publish();
   }

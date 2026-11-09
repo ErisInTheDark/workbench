@@ -2,6 +2,7 @@
  * Exports:
  * - default WorkbenchTurnLifecycleNode: own shared recovery and tool catalogue revision above their dependants.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../daemon-runtime-objects";
 import ReloadableNode from "../runtime/ReloadableNode";
@@ -99,13 +100,14 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         context.reportDiagnostic({
           source: "startup", operation: "reloadSourceBaseline", phase: "pending", elapsedMs: null,
         });
-        if (process.env.WORKBENCH_STARTUP_DIAGNOSTICS === "1") console.info("[startup] daemon reload-source baseline loading");
         await reloadDirt.start();
         context.reportDiagnostic({
           source: "startup", operation: "reloadSourceBaseline", phase: "completed",
           elapsedMs: performance.now() - startedAt,
         });
-        if (process.env.WORKBENCH_STARTUP_DIAGNOSTICS === "1") console.info(`[startup] daemon reload-source baseline ready in ${Math.round(performance.now() - startedAt)}ms`);
+        if (process.env.WORKBENCH_STARTUP_DIAGNOSTICS === "1") {
+          logProcess({ source: "RELOAD", subject: "reload-source baseline", status: "ready", elapsedMs: performance.now() - startedAt });
+        }
         daemonSleep.refresh();
       },
     };

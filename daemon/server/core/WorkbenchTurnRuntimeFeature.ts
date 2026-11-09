@@ -6,10 +6,10 @@
  *   plus the `threadRuntime` registration.
  */
 import { ProjectIdSchema, ThreadReferenceSchema, TurnReferenceSchema, WorkbenchThreadIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import providerRegistrations, { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { WorkbenchHarnessSchema, type ThreadRuntime, type WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import type { ThreadSummaryFacts } from "workbench-shared/workbench/thread/thread-summary";
-import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonDatabaseRegistration, DaemonRuntimeObjects, DaemonTranscriptRegistration } from "../daemon-runtime-objects";
 import type WorkbenchServerSettings from "../lib/workbench/settings/WorkbenchServerSettings";
 import type { ReloadableNodeBuild } from "../runtime/ReloadableNode";
@@ -62,7 +62,6 @@ export default class WorkbenchTurnRuntimeFeature {
     "readShellQueue" | "subscribeShellQueue" | "readShellOutput" | "readYieldedShells" | "subscribeShellOutput">;
 
   constructor(ports: {
-    context: Pick<DaemonProcessContext, "logTurnRecovery">;
     database: DaemonDatabaseRegistration;
     transcript: WorkbenchCoreTranscript;
     turnRecovery: DaemonRuntimeObjects["turnRecovery"];
@@ -83,22 +82,22 @@ export default class WorkbenchTurnRuntimeFeature {
       "readShellQueue" | "subscribeShellQueue" | "readShellOutput" | "readYieldedShells" | "subscribeShellOutput">;
     /** Whether a thread's next prefix would differ from what it was last given. */
     prefixes: Pick<WorkbenchThreadInstructionPins, "prefixStale" | "knownPrefixStale">;
-    warn(message: string): void;
+    log: ProcessLogPort;
   }) {
     this.#shells = ports.shells;
-    const { context, database, transcript, identities, lookup, providers, warn } = ports;
+    const { database, transcript, identities, lookup, providers, log } = ports;
     const admission = this.admission;
     const turnLiveness = this.turnLiveness = new WorkbenchThreadTurnLiveness({
       threads: harness => providers().get(installedProvider(harness)).threads,
       resolveHarness: async threadId => (await lookup.identity(threadId))?.bindings[0]?.harness ?? null,
       publish: (threadId, turnLive) => this.publish(threadId, { turnLive }),
-      warn,
+      log,
     });
     const compaction = this.compaction = new WorkbenchThreadCompactionController(admission, {
       record: transcript.record.bind(transcript),
       setCompacting: (threadId, compacting) => ports.setSummaryFacts(threadId, { compacting }),
       now: Date.now,
-      warn: message => console.warn(`[compaction] ${message.slice(0, 500)}`),
+      log,
       // The host resolves the current owner, so a retiring generation's queue reaches its replacement.
       handoff: (threadId, handoff) => ports.run("threadActions", actions => actions.adoptCompactionQueue(
         WorkbenchThreadIdSchema.parse(threadId), handoff,
@@ -128,7 +127,7 @@ export default class WorkbenchTurnRuntimeFeature {
       prefixStale: threadId => ports.prefixes.prefixStale(threadId),
       knownPrefixStale: threadId => ports.prefixes.knownPrefixStale(threadId),
       now: Date.now,
-      warn: message => console.warn(`[auto-compact] ${message.slice(0, 500)}`),
+      log,
     });
     this.contextRollover = new WorkbenchThreadContextRolloverController(admission, {
       readSelectedCap: async threadId => (await lookup.entry(threadId))?.profile?.settings.contextWindowTokens ?? null,
@@ -146,7 +145,7 @@ export default class WorkbenchTurnRuntimeFeature {
         await rollover.replace(input);
       },
       now: Date.now,
-      warn: message => console.warn(`[context-rollover] ${message.slice(0, 500)}`),
+      log,
     });
     const transcriptReader = this.transcriptReader = new WorkbenchTranscriptReader({
       readProviderCursor: (threadId, turnId) => database.readTranscriptProviderCursor!(threadId, turnId),
@@ -182,7 +181,7 @@ export default class WorkbenchTurnRuntimeFeature {
         if (!provider.threads.reconcile) throw new Error("Transcript provider does not support reconciliation.");
         return provider.threads.reconcile(input, signal);
       },
-      warn,
+      log,
     });
     this.continuations = new WorkbenchTurnContinuationController({
       coordinator: ports.turnRecovery,
@@ -195,7 +194,7 @@ export default class WorkbenchTurnRuntimeFeature {
       interrupt: async (harness, threadId) => { await lookup.provider(harness).threads.interrupt(threadId); },
       admitHiddenTurn: async (harness, turn) => await providers().admitHiddenTurn(installedProvider(harness), turn),
       reportFailed: async (projectId, harness, threadId) => await lookup.requireThreadState().controller.reportRecoveryFailed(projectId, harness, threadId),
-      log: context.logTurnRecovery,
+      log,
     });
     const continuations = this.continuations;
     const autoResumeThread = (entry: { identity: { harness: string; threadId: WorkbenchThreadId }; lifecycle: WorkbenchThreadLifecycle }) => ({
@@ -232,7 +231,7 @@ export default class WorkbenchTurnRuntimeFeature {
         });
       },
       now: Date.now,
-      warn: message => console.warn(`[auto-resume] ${message.slice(0, 500)}`),
+      log,
     });
     this.turnSettlement = new WorkbenchTurnSettlementController({
       providers: { get: key => providers().get(key) }, identities, transcripts: transcriptReader, transcript,
@@ -249,7 +248,7 @@ export default class WorkbenchTurnRuntimeFeature {
         return threads;
       },
       readAbandonedHoldThreadIds: before => transcript.readAbandonedHoldThreadIds(before),
-      warn,
+      log,
     });
     const readTokenUsage = async (threadId: string) => (await transcript.readContextUsage(threadId))?.tokenUsage ?? null;
     this.threadRuntime = {
@@ -259,13 +258,13 @@ export default class WorkbenchTurnRuntimeFeature {
         let facts: Awaited<ReturnType<typeof database.readThreadRuntimeFacts>>;
         try { facts = await database.readThreadRuntimeFacts(entries.map(({ identity }) => identity.threadId)); }
         catch (error) {
-          warn(`Thread runtime read failed: ${error instanceof Error ? error.message.slice(0, 300) : "unknown failure"}`);
+          log({ source: "THREAD", subject: "runtime facts read", status: "failed", detail: `${entries.length} thread(s)`, error });
           return new Map();
         }
         const turnLive = await Promise.all(entries.map(async ({ identity }, index) => {
           try { return await turnLiveness.observe(identity.threadId, identity.harness, facts[index]!.latestTurn); }
           catch (error) {
-            warn(`Thread runtime turn liveness read failed: ${error instanceof Error ? error.message.slice(0, 300) : "unknown failure"}`);
+            log({ source: "THREAD", subject: `${identity.threadId} turn liveness read`, status: "failed", error });
             return undefined;
           }
         }));

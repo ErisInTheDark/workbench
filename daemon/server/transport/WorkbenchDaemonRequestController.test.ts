@@ -328,7 +328,7 @@ test("model catalogue credits provider-reported alias use to its canonical model
 
 test("model catalogue remains usable if accepted-use storage fails", async context => {
   const warnings: string[] = [];
-  context.mock.method(console, "warn", (message: string) => { warnings.push(message); });
+  context.mock.method(console, "error", (message: string) => { warnings.push(message); });
   const { controller } = createController({
     models: [{ id: "model" }] as WorkbenchModelOption[],
     modelUsage: { read: async () => { throw new Error("private-storage-marker"); } },

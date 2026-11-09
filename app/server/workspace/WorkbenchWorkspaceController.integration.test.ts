@@ -1,5 +1,6 @@
 /* No production exports. Protect independent source arrival, app registration and conflicting thread owners. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import test, { type TestContext } from "node:test";
 import fs from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "../../../shared/WorkbenchTemporaryDirectory";
@@ -103,9 +104,9 @@ async function fixture(context: TestContext, canProject: () => boolean = () => t
       canAccessPeer: () => true, memberPeer: () => null, subscribe: () => () => {},
     },
     knownDaemons: { read: () => [], remember: () => {} },
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(plainProcessLog(entry)),
     createSource: descriptor => new WorkbenchDaemonSource(descriptor, {
-      warn: message => warnings.push(message),
+      log: entry => warnings.push(plainProcessLog(entry)),
       createSocket: url => {
         const socket = new Socket(url);
         sockets.get(descriptor.daemonId)!.resolve(socket);
@@ -113,8 +114,8 @@ async function fixture(context: TestContext, canProject: () => boolean = () => t
       },
     }),
   });
-  const workspace = new WorkbenchWorkspaceController({ sources, presentation, warn: message => warnings.push(message), canProject });
-  const threads = new WorkbenchWorkspaceThreads({ sources, presentation, warn: message => warnings.push(message), canProject });
+  const workspace = new WorkbenchWorkspaceController({ sources, presentation, log: entry => warnings.push(plainProcessLog(entry)), canProject });
+  const threads = new WorkbenchWorkspaceThreads({ sources, presentation, log: entry => warnings.push(plainProcessLog(entry)), canProject });
   context.after(async () => {
     threads.dispose(); workspace.dispose(); sources.dispose(); presentation.close();
     await repository.close();
@@ -326,11 +327,11 @@ test("real app sockets share daemon interests, route mutations and isolate a hel
       canAccessPeer: () => true, memberPeer: () => null, subscribe: () => () => {},
     },
     knownDaemons: { read: () => [], remember: () => {} },
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(plainProcessLog(entry)),
   });
-  const workspace = new WorkbenchWorkspaceController({ sources, presentation, warn: message => warnings.push(message) });
-  const threads = new WorkbenchWorkspaceThreads({ sources, presentation, warn: message => warnings.push(message) });
-  const threadPlacements = new WorkbenchThreadPlacementController({ sources, presentation, threads, warn: message => warnings.push(message) });
+  const workspace = new WorkbenchWorkspaceController({ sources, presentation, log: entry => warnings.push(plainProcessLog(entry)) });
+  const threads = new WorkbenchWorkspaceThreads({ sources, presentation, log: entry => warnings.push(plainProcessLog(entry)) });
+  const threadPlacements = new WorkbenchThreadPlacementController({ sources, presentation, threads, log: entry => warnings.push(plainProcessLog(entry)) });
   const network = {
     getFacts: () => ({ phase: "pending" as const, failure: null, snapshot: null }),
     ingress: () => ({ deviceNodeId: null, manageApp: true, manageNetwork: true, trustHost: false }),

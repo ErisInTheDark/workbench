@@ -15,7 +15,7 @@ function setup(working: { projectId: string; threadId: string }[] = []) {
     subscribe: listener => { publish = listener; return () => undefined; },
     release: projectId => released.push(projectId),
     active: projectId => active.push(projectId),
-    warn: () => undefined,
+    log: () => undefined,
   });
   return { lifetime, released, active, publish: (...args: Parameters<typeof publish>) => publish(...args) };
 }

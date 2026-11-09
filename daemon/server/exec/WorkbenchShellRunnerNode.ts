@@ -6,7 +6,7 @@ import path from "node:path";
 
 import NativeArtifactStage from "workbench-shared/process/NativeArtifactStage";
 import ReloadableNode from "../runtime/ReloadableNode";
-import { logError } from "../process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 import { getProcessWorkbenchAgentMcpRequestRegistry } from "../agent/workbench-agent-mcp-request-registry";
 import WorkbenchShellRunner from "./WorkbenchShellRunner";
 import type { DaemonProcessContext } from "../daemon-process-context";
@@ -17,7 +17,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   children: [],
   create: (context, build) => {
     // Each command runs a staged copy, so republishing the committed binary never meets a locked file.
-    const stage = new NativeArtifactStage({ runtimeRoot: context.dataRootPath, warn: message => logError("shell-runner", message) });
+    const stage = new NativeArtifactStage({ runtimeRoot: context.dataRootPath, log: logProcess });
     const windowsJobRunner = async () => await stage.stage({
       label: "host",
       executable: path.join(context.daemonPackageRoot, "host", "bin", `windows-${process.arch}`, "workbench-daemon-host.exe"),

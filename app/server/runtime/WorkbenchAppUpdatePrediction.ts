@@ -3,13 +3,14 @@
  * - default WorkbenchAppUpdatePrediction: own the app's prediction of the client scopes the attached daemon's pending
  *   update would dirty, recomputed only when the update's incoming change set moves.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { ReloadDirtScope as WorkbenchReloadDirtScope } from "workbench-shared/reload/reload-dirt-scope";
 import type { PredictedInstallationUpdate as InstallationUpdate } from "workbench-shared/workbench/installation-update-prediction";
 import type WorkbenchDaemonSources from "../workspace/WorkbenchDaemonSources";
 
 interface Ports {
   predict(incomingPaths: readonly string[], target: string, signal: AbortSignal): Promise<WorkbenchReloadDirtScope[]>;
-  warn(message: string): void;
+  log: ProcessLogPort;
 }
 
 /** The change set a prediction depends on; null when there is nothing to predict. */
@@ -50,7 +51,7 @@ export default class WorkbenchAppUpdatePrediction {
       if (this.running === running) this.publish(scopes);
     }, (error: unknown) => {
       if (this.running !== running) return;
-      this.ports.warn(`Update prediction failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`);
+      this.ports.log({ source: "UPDATE", subject: "prediction", status: "failed", error });
       this.publish(null);
     }).finally(() => { if (this.running === running) this.running = null; });
   }

@@ -6,6 +6,7 @@
 import ReloadableNode from "workbench-shared/reload/ReloadableNode";
 import WorkbenchDaemonSources from "../workspace/WorkbenchDaemonSources";
 import WebSocketTrafficBuffer from "workbench-shared/process/WebSocketTrafficBuffer";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import WorkbenchWorkspaceController from "../workspace/WorkbenchWorkspaceController";
 import WorkbenchWorkspaceThreads from "../workspace/WorkbenchWorkspaceThreads";
 import WorkbenchWorkspaceDrafts from "../workspace/WorkbenchWorkspaceDrafts";
@@ -25,7 +26,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
     let admitting = true;
     const canAdmit = () => admitting;
     const presentation = build.get("presentation");
-    const warn = (message: string) => build.get("logger").error("app", message);
+    const log: ProcessLogPort = entry => build.get("logger").log("app", entry);
     // Browser frames for `wb socket spy`: recorded by the HTTP node's sockets, read through the attached daemon.
     const socketTraffic = new WebSocketTrafficBuffer();
     // The relay answers through the sources it is built from, so their requests reach it once it exists.
@@ -33,28 +34,28 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
     const relayStarting = (): never => { throw new Error("The app relay is starting."); };
     const database = build.get("database");
     const sources = new WorkbenchDaemonSources({
-      network: build.get("network"), warn, traffic: socketTraffic,
+      network: build.get("network"), log, traffic: socketTraffic,
       knownDaemons: { read: () => database.readKnownDaemons(), remember: daemon => database.rememberDaemon(daemon) },
       relay: {
         answer: async (source, request, accept) => await (agentRelay ?? relayStarting()).answer(source, request, accept),
         presence: (source, standby) => (agentRelay ?? relayStarting()).presence(source, standby),
       },
     });
-    const workspaceThreads = new WorkbenchWorkspaceThreads({ sources, presentation, warn, canProject: canAdmit });
+    const workspaceThreads = new WorkbenchWorkspaceThreads({ sources, presentation, log, canProject: canAdmit });
     const threadPlacements = new WorkbenchThreadPlacementController({
-      sources, presentation, threads: workspaceThreads, warn, canProject: canAdmit,
+      sources, presentation, threads: workspaceThreads, log, canProject: canAdmit,
     });
     const workspace = new WorkbenchWorkspaceController({
-      sources, presentation, placements: threadPlacements, warn, canProject: canAdmit,
+      sources, presentation, placements: threadPlacements, log, canProject: canAdmit,
     });
     const workspaceDrafts = new WorkbenchWorkspaceDrafts({
-      sources, presentation, warn, canAdmit, origin: () => context.appPort.current?.()?.appOrigin ?? null,
+      sources, presentation, log, canAdmit, origin: () => context.appPort.current?.()?.appOrigin ?? null,
     });
     const presentationImport = new WorkbenchPresentationImportController({
       sources, presentation, logger: build.get("logger"), canAdmit,
     });
     const gitPeerRelay = new WorkbenchGitPeerRelay({ sources });
-    const peerSync = new WorkbenchGitPeerSync({ sources, workspace, relay: gitPeerRelay, warn });
+    const peerSync = new WorkbenchGitPeerSync({ sources, workspace, relay: gitPeerRelay, log });
     const relayLifetime = new AbortController();
     const relay = agentRelay = new WorkbenchAgentRelay({
       sources, threads: workspaceThreads, workspace,

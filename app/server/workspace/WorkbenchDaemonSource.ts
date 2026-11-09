@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { DaemonId } from "workbench-shared/workbench/identity";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import WorkbenchSocketClient from "workbench-shared/workbench/WorkbenchSocketClient";
 import { WorkbenchRpcRequestInterruptedError } from "workbench-shared/workbench/WorkbenchRpcSocketClient";
@@ -131,7 +132,7 @@ export default class WorkbenchDaemonSource {
   constructor(
     private descriptor: WorkbenchDaemonSourceDescriptor,
     private readonly options: {
-      warn(message: string): void;
+      log: ProcessLogPort;
       createSocket?: (url: string) => WebSocket;
       /** Answers `wb socket spy` for this daemon; null withholds browser traffic (e.g. from peer daemons). */
       answerSpy?: (query: WebSocketTrafficQuery) => WebSocketTrafficResult | null;
@@ -198,10 +199,13 @@ export default class WorkbenchDaemonSource {
         if (notification.method !== WORKSPACE_UPDATED_METHOD) return;
         const parsed = conformDaemonWorkspaceObservation(notification.params);
         if (parsed.repairedPaths.length) {
-          this.options.warn(`Daemon ${parsed.success ? parsed.data.kind : "observation"} repaired: ${describeObservationRepairs(parsed.repairedPaths)}`);
+          this.options.log({
+            source: "WS", subject: `daemon ${parsed.success ? parsed.data.kind : "observation"}`, status: "repaired",
+            detail: describeObservationRepairs(parsed.repairedPaths),
+          });
         }
         if (!parsed.success) {
-          this.options.warn("Daemon workspace observation did not match its contract.");
+          this.options.log({ source: "WS", subject: "daemon observation", status: "invalid", detail: "did not match its contract" });
           const address = conformToZodSchema(observationAddress, notification.params);
           const interest = address.success ? this.interests.get(address.data.subscriptionId) : null;
           if (interest && address.success && address.data.generation === this.socket.getSnapshot().generation) {
@@ -337,7 +341,7 @@ export default class WorkbenchDaemonSource {
         || generation !== this.socket.getSnapshot().generation) return;
       if (!(error instanceof WorkbenchDaemonRequestError)) {
         interest.failure = bounded(error);
-        this.options.warn(`Daemon observation retarget failed: ${interest.failure}`);
+        this.options.log({ source: "WS", subject: `daemon ${interest.query.kind} retarget`, status: "failed", error });
         this.publishInterest(interest);
         return;
       }
@@ -378,7 +382,7 @@ export default class WorkbenchDaemonSource {
         subscriptionId: interest.subscriptionId, generation: this.socket.getSnapshot().generation,
       }).catch(error => {
         if (!(error instanceof WorkbenchRpcRequestInterruptedError)) {
-          this.options.warn(`Daemon observation release failed: ${bounded(error)}`);
+          this.options.log({ source: "WS", subject: "daemon observation release", status: "failed", error });
         }
       });
     }
@@ -426,7 +430,7 @@ export default class WorkbenchDaemonSource {
       if (this.available) void this.request(workbenchTranscriptOperations.unsubscribe.method, {
         subscriptionId: retained.id,
       }).catch(error => {
-        if (!(error instanceof WorkbenchRpcRequestInterruptedError)) this.options.warn(`Transcript release failed: ${bounded(error)}`);
+        if (!(error instanceof WorkbenchRpcRequestInterruptedError)) this.options.log({ source: "TRANSCRIPT", subject: "daemon release", status: "failed", error });
       });
       this.updateDemand();
     } };
@@ -504,7 +508,7 @@ export default class WorkbenchDaemonSource {
           throw new Error("The daemon returned invalid transcript prefetch data.");
         }
         if (conformed.repairedPaths.length) {
-          this.options.warn(`Daemon transcript prefetch required ${conformed.repairedPaths.length} schema repairs.`);
+          this.options.log({ source: "TRANSCRIPT", subject: "daemon prefetch", status: "repaired", detail: `${conformed.repairedPaths.length} schema repairs` });
         }
         return conformed.data;
       },
@@ -544,7 +548,7 @@ export default class WorkbenchDaemonSource {
         || generation !== this.socket.getSnapshot().generation) return;
       if (!(error instanceof WorkbenchRpcRequestInterruptedError)) {
         interest.failure = bounded(error);
-        this.options.warn(`Transcript observation failed: ${interest.failure}`);
+        this.options.log({ source: "TRANSCRIPT", subject: `daemon observation ${interest.request.threadId}`, status: "failed", error });
       }
       this.publishTranscriptState(interest);
     });
@@ -561,7 +565,7 @@ export default class WorkbenchDaemonSource {
   private receiveTranscript(notification: { method: string; params: unknown }) {
     const address = conformToZodSchema(z.object({ subscriptionId: z.uuid() }), notification.params);
     if (!address.success) {
-      this.options.warn("Daemon transcript notification has an invalid subscription address.");
+      this.options.log({ source: "TRANSCRIPT", subject: "daemon notification", status: "invalid", detail: "subscription address" });
       return;
     }
     const interest = address.success ? this.transcripts.get(address.data.subscriptionId) : null;
@@ -574,7 +578,7 @@ export default class WorkbenchDaemonSource {
         this.failTranscript(interest, "The daemon published an invalid transcript snapshot.");
         return;
       }
-      if (parsed.repairedPaths.length) this.options.warn(`Daemon transcript snapshot required ${parsed.repairedPaths.length} schema repairs.`);
+      if (parsed.repairedPaths.length) this.options.log({ source: "TRANSCRIPT", subject: "daemon snapshot", status: "repaired", detail: `${parsed.repairedPaths.length} schema repairs` });
       event = { kind: "transcriptSnapshot", data: parsed.data };
       baseline = true;
       if (parsed.data.snapshot) this.seedTranscriptReservoir(interest, parsed.data.snapshot);
@@ -584,7 +588,7 @@ export default class WorkbenchDaemonSource {
         this.failTranscript(interest, "The daemon published an invalid transcript stream.");
         return;
       }
-      if (parsed.repairedPaths.length) this.options.warn(`Daemon transcript stream required ${parsed.repairedPaths.length} schema repairs.`);
+      if (parsed.repairedPaths.length) this.options.log({ source: "TRANSCRIPT", subject: "daemon stream", status: "repaired", detail: `${parsed.repairedPaths.length} schema repairs` });
       event = { kind: "transcriptStream", data: parsed.data };
       baseline = parsed.data.update.kind === "absent"
         || parsed.data.update.kind === "structure" && parsed.data.update.reset;
@@ -631,7 +635,7 @@ export default class WorkbenchDaemonSource {
   }
 
   private failTranscript(interest: TranscriptInterest, message: string) {
-    if (interest.failure !== message) this.options.warn(message);
+    if (interest.failure !== message) this.options.log({ source: "TRANSCRIPT", subject: `daemon observation ${interest.request.threadId}`, status: "failed", error: message });
     interest.failure = message;
     this.publishTranscriptState(interest);
   }
@@ -658,7 +662,7 @@ export default class WorkbenchDaemonSource {
     const previous = interest.subscriptionId;
     void this.request(WORKSPACE_RELEASE_METHOD, { subscriptionId: previous, generation: this.socket.getSnapshot().generation })
       .catch(error => {
-        if (!(error instanceof WorkbenchRpcRequestInterruptedError)) this.options.warn(`Daemon observation release failed: ${bounded(error)}`);
+        if (!(error instanceof WorkbenchRpcRequestInterruptedError)) this.options.log({ source: "WS", subject: "daemon observation release", status: "failed", error });
       });
     this.interests.delete(previous);
     interest.subscriptionId = randomUUID();
@@ -678,7 +682,7 @@ export default class WorkbenchDaemonSource {
         || generation !== this.socket.getSnapshot().generation) return;
       const parsed = conformDaemonWorkspaceObservation(value);
       if (parsed.repairedPaths.length) {
-        this.options.warn(`Daemon ${interest.query.kind} response repaired: ${describeObservationRepairs(parsed.repairedPaths)}`);
+        this.options.log({ source: "WS", subject: `daemon ${interest.query.kind} response`, status: "repaired", detail: describeObservationRepairs(parsed.repairedPaths) });
       }
       if (!parsed.success) {
         throw new Error("The daemon returned an invalid observation.");
@@ -692,7 +696,7 @@ export default class WorkbenchDaemonSource {
         return;
       }
       interest.failure = bounded(error);
-      this.options.warn(`Daemon observation failed: ${interest.failure}`);
+      this.options.log({ source: "WS", subject: `daemon ${interest.query.kind} observation`, status: "failed", error });
       this.publishInterest(interest);
     });
   }
@@ -702,7 +706,7 @@ export default class WorkbenchDaemonSource {
     if (!interest || !this.available || value.generation !== this.socket.getSnapshot().generation) return;
     if (value.kind !== interest.query.kind) {
       interest.failure = "The daemon returned a different observation kind.";
-      this.options.warn(interest.failure);
+      this.options.log({ source: "WS", subject: `daemon ${interest.query.kind} observation`, status: "invalid", detail: interest.failure });
       this.publishInterest(interest);
       return;
     }
@@ -718,7 +722,7 @@ export default class WorkbenchDaemonSource {
   private receiveDelta(params: unknown) {
     const parsed = conformWorkspaceObservationDelta(params);
     if (parsed.repairedPaths.length) {
-      this.options.warn(`Daemon ${parsed.success ? parsed.data.kind : "delta"} repaired: ${describeObservationRepairs(parsed.repairedPaths)}`);
+      this.options.log({ source: "WS", subject: `daemon ${parsed.success ? parsed.data.kind : "delta"}`, status: "repaired", detail: describeObservationRepairs(parsed.repairedPaths) });
     }
     if (!parsed.success) {
       const address = conformToZodSchema(observationAddress, params);
@@ -751,7 +755,7 @@ export default class WorkbenchDaemonSource {
     let next: DaemonWorkspaceObservation;
     try {
       const applied = applyObservationDelta(raw, delta.delta, daemonObservationShape(raw.kind),
-        paths => this.options.warn(`Daemon ${raw.kind} delta repaired: ${describeObservationRepairs(paths)}`));
+        paths => this.options.log({ source: "WS", subject: `daemon ${raw.kind} delta`, status: "repaired", detail: describeObservationRepairs(paths) }));
       const conformed = conformDaemonWorkspaceObservation(applied);
       if (!conformed.success || conformed.discardedPaths.length) throw new Error("The daemon delta discarded invalid data.");
       next = { ...conformed.data, revision: delta.revision };
@@ -764,7 +768,7 @@ export default class WorkbenchDaemonSource {
 
   /** A delta that cannot apply means this copy diverged; re-observing returns the daemon's current full value. */
   private resync(interest: Interest, reason: string) {
-    this.options.warn(`Daemon ${interest.query.kind} observation resync: ${reason}`);
+    this.options.log({ source: "WS", subject: `daemon ${interest.query.kind} observation`, status: "stale", detail: `resync: ${reason}` });
     interest.raw = null;
     if (this.available) this.openInterest(interest);
   }
@@ -889,6 +893,6 @@ export default class WorkbenchDaemonSource {
 
   private deliver(listener: () => void) {
     try { listener(); }
-    catch (error) { this.options.warn(`Daemon source observer failed: ${bounded(error)}`); }
+    catch (error) { this.options.log({ source: "WS", subject: "daemon source observer", status: "failed", error }); }
   }
 }

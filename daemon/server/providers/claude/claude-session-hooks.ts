@@ -9,6 +9,7 @@
  *   proposal holds, and end finished batches.
  */
 import path from "node:path";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { HookCallbackMatcher, HookJSONOutput, SDKAssistantMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { BATCH_TURN_INTERRUPTION_TEXT, SKIPPED_AFTER_FAILURE_TEXT } from "workbench-shared/workbench/thread/tool-batch-turn-results";
 import type { WorkbenchAgentBatchTurn } from "../../agent/workbench-agent-mcp-request-registry";
@@ -103,7 +104,7 @@ export function createClaudeSessionHooks(options: {
           return denial ? deny(denial) : {};
         } catch (error) {
           const message = error instanceof Error ? error.message.slice(0, 500) : "unknown failure";
-          console.warn("[claude] mode check failed; read denied.", message);
+          logProcess({ source: "CLAUDE", subject: "workflow mode check", status: "failed", detail: "read denied", error: message });
           return deny(`Workflow mode check failed. ${message}`);
         }
       }],
@@ -128,7 +129,7 @@ export function createClaudeSessionHooks(options: {
           return deny(`Unclaimed file changes: ${result.uncoveredPaths.join(", ")}. Claim every path before editing.`);
         } catch (error) {
           const message = error instanceof Error ? error.message.slice(0, 500) : "unknown failure";
-          console.warn("[claude] file claim check failed; edit denied.", message);
+          logProcess({ source: "CLAUDE", subject: "file claim check", status: "failed", detail: "edit denied", error: message });
           return deny(`File claim check failed. ${message}`);
         }
       }],

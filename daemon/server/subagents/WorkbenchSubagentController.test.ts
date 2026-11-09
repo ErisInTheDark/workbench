@@ -232,7 +232,7 @@ function crossTakeBackFixture(options: { childProjectId: string | null; family?:
     promoteThread: async () => {},
     approvals: { list: () => [], pendingFor: () => [], decide: async () => {} },
     workbenchOrigin: null,
-    warn: () => {},
+    log: () => {},
   });
   const controller = new WorkbenchSubagentController({
     provider,

@@ -8,7 +8,8 @@
 
 import os from "node:os";
 import { monitorEventLoopDelay } from "node:perf_hooks";
-import { dim, yellow } from "workbench-shared/process/terminal-style";
+import { dim } from "workbench-shared/process/terminal-style";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 type WorkerHeap = { used: number; total: number };
 
 export interface WorkbenchMemoryReporterOptions {
@@ -98,7 +99,9 @@ export default class WorkbenchMemoryReporter {
     if (this.disposed || this.timer) return;
     this.timer = (this.options.schedule ?? defaultSchedule)(() => { void this.tick(); }, this.intervalMs);
     this.loop = (this.options.watchEventLoop ?? defaultWatchEventLoop)((blockedMs) => {
-      if (!this.disposed) this.options.warn(` LOOP ${yellow(`blocked ${(blockedMs / 1_000).toFixed(1)}s`)} ${dim("(synchronous work held the daemon event loop)")}`);
+      if (!this.disposed) {
+        this.options.warn(formatProcessLog({ source: "LOOP", status: "blocked", elapsedMs: blockedMs, detail: "synchronous work held the daemon event loop" }));
+      }
     });
   }
 
@@ -106,7 +109,7 @@ export default class WorkbenchMemoryReporter {
     if (this.disposed) return;
     // A sample that outlives its interval means the event loop or the workers stalled.
     if (this.pendingSince !== null) {
-      this.options.log(` MEM sample ${yellow("still pending")} after ${Math.round(this.intervalMs / 1_000)}s`);
+      this.options.log(formatProcessLog({ source: "MEM", subject: "sample", status: "pending", elapsedMs: this.intervalMs }));
       return;
     }
     this.pendingSince = Date.now();
@@ -123,7 +126,7 @@ export default class WorkbenchMemoryReporter {
           + `db workers: writer ${heap(workers.writer)}, readers ${workers.readers.length ? workers.readers.map(reader => heap(reader)).join(" ") : "off"}${loopMax})`),
       );
     } catch (error) {
-      if (!this.disposed) this.options.warn(` MEM sample failed ${dim(`(${(error instanceof Error ? error.message : String(error)).slice(0, 300)})`)}`);
+      if (!this.disposed) this.options.warn(formatProcessLog({ source: "MEM", subject: "sample", status: "failed", error }));
     } finally {
       this.pendingSince = null;
     }

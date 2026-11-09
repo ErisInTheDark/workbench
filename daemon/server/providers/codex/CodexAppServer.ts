@@ -6,11 +6,10 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 
+import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import {
     createSpawnOptions,
     killProcessTreeAsync,
-    log,
-    logError,
     lowerAgentProcessPriority,
     pipeChildStream,
 } from "../../process-helpers";
@@ -18,8 +17,7 @@ import {
 export type CodexAppServerOptions = {
   args?: readonly string[];
   createChild?: () => ChildProcess;
-  log?: (name: string, message: string) => void;
-  logError?: (name: string, message: string) => void;
+  log?: ProcessLogPort;
   /** `retry: false` means another launch cannot succeed until Workbench's dependencies are reinstalled. */
   onFatalExit: (reason: string, options: { retry: boolean }) => void;
   onMessage: (message: unknown) => void;
@@ -76,8 +74,7 @@ export default class CodexAppServer {
   private state: ProcessState = { kind: "idle" };
   private generation = 0;
   private readonly createChild: () => ChildProcess;
-  private readonly log: NonNullable<CodexAppServerOptions["log"]>;
-  private readonly logError: NonNullable<CodexAppServerOptions["logError"]>;
+  private readonly log: ProcessLogPort;
   private readonly onFatalExit: CodexAppServerOptions["onFatalExit"];
   private readonly onMessage: CodexAppServerOptions["onMessage"];
   private readonly projectRoot: string;
@@ -86,10 +83,9 @@ export default class CodexAppServer {
   private previousAppServer: CodexAppServer | undefined;
   private readonly terminateChildAsync: (child: ChildProcess) => Promise<void>;
 
-  constructor({ args, createChild, log: lifecycleLog, logError: lifecycleLogError, onFatalExit, onMessage, previousAppServer, projectRoot, resolveExecutable, terminateChildAsync }: CodexAppServerOptions) {
+  constructor({ args, createChild, log, onFatalExit, onMessage, previousAppServer, projectRoot, resolveExecutable, terminateChildAsync }: CodexAppServerOptions) {
     this.createChild = createChild ?? (() => this.createStdioChild());
-    this.log = lifecycleLog ?? log;
-    this.logError = lifecycleLogError ?? logError;
+    this.log = log ?? logProcess;
     this.onFatalExit = onFatalExit;
     this.onMessage = onMessage;
     this.projectRoot = projectRoot;
@@ -131,18 +127,22 @@ export default class CodexAppServer {
     if (this.state.kind === "retiring") return this.state.completion;
     const child = this.state.child;
     this.generation += 1;
+    const startedAt = performance.now();
+    const subject = `app-server pid ${child.pid ?? "unknown"}`;
     const completion = Promise.resolve()
       .then(() => this.terminateChildAsync(child))
       .then(() => {
         this.state = { kind: "idle" };
-        this.log("codex-stdio", "process retirement completed");
+        this.log({ source: "CODEX", subject, status: "retired", elapsedMs: performance.now() - startedAt });
       }, (error: unknown) => {
         this.state = { kind: "retirement-failed", child, error };
-        this.logError("codex-stdio", `process retirement failed; replacement remains blocked: ${error instanceof Error ? error.message.replace(/\s+/gu, " ").slice(0, 500) : "non-Error rejection"}`);
+        this.log({
+          source: "CODEX", subject: `${subject} retirement`, status: "failed", elapsedMs: performance.now() - startedAt,
+          detail: "replacement stays blocked", error,
+        });
         throw error;
       });
     this.state = { kind: "retiring", child, completion };
-    this.log("codex-stdio", "waiting for process retirement");
     return completion;
   }
 
@@ -177,7 +177,7 @@ export default class CodexAppServer {
     this.generation = generation;
     this.state = { kind: "running", child: codexProcess };
     this.bindStdout(codexProcess, generation);
-    pipeChildStream("codex-stdio", codexProcess.stderr, (chunk) => process.stderr.write(chunk));
+    pipeChildStream("codex app-server", codexProcess.stderr, (chunk) => process.stderr.write(chunk));
 
     codexProcess.once("error", (error) => {
       if (!this.owns(codexProcess, generation)) return;
@@ -187,12 +187,12 @@ export default class CodexAppServer {
         this.reportMissingExecutable(error);
         return;
       }
-      this.logError("codex-stdio", `failed to start: ${error instanceof Error ? error.message : String(error)}`);
+      this.log({ source: "CODEX", subject: "app-server start", status: "failed", error });
       this.onFatalExit("Codex app-server failed to start.", { retry: true });
     });
 
     codexProcess.once("exit", (code, signal) => {
-      this.log("codex-stdio", `exited (code=${code ?? "null"}, signal=${signal ?? "null"})`);
+      this.log({ source: "CODEX", subject: `app-server pid ${codexProcess.pid ?? "unknown"}`, status: "exited", detail: `code ${code ?? "none"}, signal ${signal ?? "none"}` });
       if (!this.owns(codexProcess, generation)) return;
       this.state = {
         kind: "retirement-failed",
@@ -202,12 +202,16 @@ export default class CodexAppServer {
       this.onFatalExit("Codex app-server exited.", { retry: true });
     });
 
-    this.log("codex-stdio", "launched app-server child; awaiting protocol initialization");
+    // Launching proves nothing about the protocol, so the line must not read as started or ready.
+    this.log({ source: "CODEX", subject: `app-server pid ${codexProcess.pid ?? "unknown"} launch`, status: "pending", detail: "awaiting protocol initialization" });
     return codexProcess;
   }
 
   private reportMissingExecutable(error: unknown) {
-    this.logError("codex-stdio", `Codex executable not found (${error instanceof Error ? error.message : String(error)}); recovery stopped. Reinstall Workbench dependencies, then restart the daemon.`);
+    this.log({
+      source: "CODEX", subject: "executable", status: "unavailable",
+      detail: "recovery stopped; reinstall Workbench dependencies, then restart the daemon", error,
+    });
     this.onFatalExit("Codex executable not found.", { retry: false });
   }
 
@@ -233,7 +237,7 @@ export default class CodexAppServer {
         try {
           this.onMessage(JSON.parse(trimmedLine) as unknown);
         } catch (error) {
-          this.logError("codex-bridge", `invalid upstream JSON: ${error instanceof Error ? error.message : String(error)}`);
+          this.log({ source: "CODEX", subject: "app-server output", status: "invalid", detail: "not JSON", error });
         }
       }
     });

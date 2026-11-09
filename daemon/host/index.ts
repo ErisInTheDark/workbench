@@ -37,11 +37,11 @@ async function main() {
     root, session,
     foreground: process.env.WORKBENCH_FOREGROUND_PIPE === "1",
     onDiagnostic: relayDiagnostic,
-    warn: message => logger.error("host", message),
+    log: entry => logger.log("host", entry),
     restart: fatal => setImmediate(() => stop("supervisor replacement", fatal ? 78 : 1)),
     stop: () => stop("explicit shutdown", 0),
     emergencyStop: () => {
-      logger.error("host", "Emergency host halt requested; exiting the supervised crash unit without graceful disposal.");
+      logger.log("host", { source: "HOST", subject: "emergency halt", status: "exited", detail: "supervised crash unit, no graceful disposal" });
       process.exit(78);
     },
     writeLog: write,

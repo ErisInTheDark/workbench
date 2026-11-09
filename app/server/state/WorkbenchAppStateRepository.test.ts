@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { captureTestOutput } from "../../../test/capture-test-output.mts";
 
 import Database from "better-sqlite3";
-import { DATABASE_LOG_PREFIX } from "workbench-shared/database/database-log-format";
+import { processLogPrefix } from "workbench-shared/process/process-log";
 import {
   insertRow,
   selectRows,
@@ -24,7 +24,7 @@ async function temporaryDatabase(context: TestContext) {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-app-state-");
   const directory = temporary.path;
   captureTestOutput(context, process.stdout, text =>
-    text.startsWith(DATABASE_LOG_PREFIX) || text.startsWith("[database] restored schema "));
+    text.startsWith(processLogPrefix("DB")));
   context.after(() => temporary.dispose());
   return path.join(directory, "state.sqlite3");
 }

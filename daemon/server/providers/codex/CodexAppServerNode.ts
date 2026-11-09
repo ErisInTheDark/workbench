@@ -8,7 +8,7 @@ import type { DaemonProcessContext } from "../../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../../daemon-runtime-objects";
 import ReloadableNode from "../../runtime/ReloadableNode";
 import type CodexAppServer from "./CodexAppServer";
-import { log, logError } from "../../process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 
 interface CodexServerHandoff {
   appServer: CodexAppServer;
@@ -21,11 +21,11 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     const previous = build.handoffState as CodexServerHandoff | undefined;
     const lifecycle = build.get("codexLifecycle");
     const runtime = new CodexAppServerRuntime({
-      appServer: { log, logError, projectRoot: context.daemonPackageRoot, resolveExecutable: context.resolveCodexExecutable },
+      appServer: { log: logProcess, projectRoot: context.daemonPackageRoot, resolveExecutable: context.resolveCodexExecutable },
       onFatalExit: (reason, { retry }) => retry ? lifecycle.requestRecovery(reason) : lifecycle.stopRecovery(reason),
     }, { previousAppServer: previous?.appServer });
     const reportRetirement = (error: unknown) => {
-      logError("codex-server", `previous process retirement failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`);
+      logProcess({ source: "CODEX", subject: "previous app-server retirement", status: "failed", error });
     };
     return {
       afterCommit: () => {

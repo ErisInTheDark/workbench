@@ -5,7 +5,7 @@
  * - WorkbenchTranscriptAgentMessageDelivery: one agent message that reached its recipient's model.
  * - default WorkbenchTranscriptController: own readiness, recording, recovery, reads, subscriptions, item-activity, settled-thread, turn-start, held-steer, agent-message delivery and live compaction publication, and disposal.
  */
-import { logError } from "../../process-helpers.ts";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import {
   readWorkbenchAgentMessageInput,
@@ -154,31 +154,24 @@ export interface WorkbenchTranscriptItemActivity {
 }
 
 function reportSettlementFailure(error: unknown, threadId: string) {
-  const message = error instanceof Error ? error.message : String(error);
-  logError("workbench-transcript-settlement", `thread=${threadId.slice(0, 80)} failed: ${message.slice(0, 500)}`);
+  logProcess({ source: "TRANSCRIPT", subject: `thread ${threadId.slice(0, 8)} settlement`, status: "failed", error });
 }
 
-function reportItemActivityFailure(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
-  logError("workbench-transcript-item-activity", `listener failed: ${message.slice(0, 500)}`);
+function reportListenerFailure(listener: string) {
+  return (error: unknown) => logProcess({ source: "TRANSCRIPT", subject: `${listener} listener`, status: "failed", error });
 }
+
+const reportItemActivityFailure = reportListenerFailure("item activity");
 
 export interface WorkbenchTranscriptTurnEvent {
   threadId: WorkbenchThreadId;
   turnId: WorkbenchTurnId;
 }
 
-function reportListenerFailure(scope: string) {
-  return (error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    logError(scope, `listener failed: ${message.slice(0, 500)}`);
-  };
-}
-
-const reportCompactionFailure = reportListenerFailure("workbench-transcript-compaction");
-const reportTurnStartFailure = reportListenerFailure("workbench-transcript-turn-start");
-const reportHeldSteerFailure = reportListenerFailure("workbench-transcript-held-steer");
-const reportAgentMessageDeliveryFailure = reportListenerFailure("workbench-transcript-agent-message-delivery");
+const reportCompactionFailure = reportListenerFailure("compaction");
+const reportTurnStartFailure = reportListenerFailure("turn start");
+const reportHeldSteerFailure = reportListenerFailure("held steer");
+const reportAgentMessageDeliveryFailure = reportListenerFailure("agent message delivery");
 
 export interface WorkbenchTranscriptAgentMessageDelivery {
   threadId: WorkbenchThreadId;
@@ -209,11 +202,7 @@ function notifyListeners<Event>(listeners: ReadonlySet<(event: Event) => Promise
 }
 
 function reportSubscriptionFailure(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
-  logError(
-    "workbench-transcript-subscription",
-    `latest-window refresh failed: ${message.slice(0, 500)}`,
-  );
+  logProcess({ source: "TRANSCRIPT", subject: "subscription latest-window refresh", status: "failed", error });
 }
 
 function requestsSubscriptionRefresh(

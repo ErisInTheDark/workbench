@@ -2,6 +2,7 @@
  * Exports:
  * - default WorkbenchThreadTurnLiveness: own whether each thread's latest provider turn is live (asking the provider only about in-progress turns), publishing changes as a thread runtime fact.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchProviderThreads } from "workbench-shared/workbench/provider/provider-thread";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 
@@ -15,7 +16,7 @@ export default class WorkbenchThreadTurnLiveness {
     threads(harness: string): LivenessThreads;
     resolveHarness(threadId: string): Promise<string | null>;
     publish(threadId: string, turnLive: boolean): void;
-    warn(message: string): void;
+    log: ProcessLogPort;
   }) {}
 
   async read(threadId: string, harness: string) {
@@ -48,7 +49,7 @@ export default class WorkbenchThreadTurnLiveness {
       try {
         if (!await this.read(threadId, harness)) this.ports.publish(threadId, false);
       } catch (error) {
-        this.ports.warn(`Turn liveness check failed for ${threadId.slice(0, 120)}: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`);
+        this.ports.log({ source: "THREAD", subject: `${threadId} turn liveness check`, status: "failed", error });
       }
     }));
   }

@@ -3,6 +3,7 @@
  * - default WorkbenchPresentationRoutes: bounded app-local attachment upload and streaming.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { logProcess } from "workbench-shared/process/process-log";
 import { z } from "zod";
 import WorkbenchPresentationController from "./WorkbenchPresentationController.ts";
 
@@ -92,8 +93,8 @@ export default class WorkbenchPresentationRoutes {
       return true;
     } catch (error) {
       if (response.headersSent) {
-        console.error("[presentation] attachment stream failed",
-          error instanceof Error ? error.name.slice(0, 80) : "unknown failure");
+        // Only the error's name: its message can quote attachment content.
+        logProcess({ source: "APP", subject: "presentation attachment stream", status: "failed", detail: error instanceof Error ? error.name : "unknown failure" });
         response.destroy();
       } else {
         respond(response, 400, {

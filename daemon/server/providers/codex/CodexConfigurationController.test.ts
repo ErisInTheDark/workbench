@@ -1,5 +1,6 @@
 /* Exports: none. Exercises provider model capabilities and account translation. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 import type { Model } from "workbench-shared/codex/generated/app-server/v2/Model";
 import CodexConfigurationController from "./CodexConfigurationController";
@@ -26,7 +27,7 @@ test("model pages retain capabilities and enrich matching local context", async 
         ? { data: [model("first", { inputModalities: ["text", "image"], additionalSpeedTiers: ["fast"] })], nextCursor: "second" }
         : { data: [model("second")], nextCursor: null };
     },
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
   });
   const models = await controller.models(async () => [
     { model: "first", defaultTokens: 100, maximumTokens: 200 },
@@ -43,7 +44,7 @@ test("local context failure preserves provider choices while provider failure pr
   const warnings: string[] = [];
   const controller = new CodexConfigurationController({
     request: async () => ({ data: [model("available")], nextCursor: null }),
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(plainProcessLog(entry)),
   });
   const models = await controller.models(async () => { throw new Error("unavailable local context"); });
   assert.equal(models[0].id, "available");
@@ -51,7 +52,7 @@ test("local context failure preserves provider choices while provider failure pr
   const failure = new Error("provider unavailable");
   const unavailable = new CodexConfigurationController({
     request: async () => { throw failure; },
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
   });
   await assert.rejects(unavailable.models(async () => []), error => error === failure);
 });
@@ -70,7 +71,7 @@ test("account translation preserves quota units and accepts newly named plan typ
         rateLimitsByLimitId: null,
       };
     },
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
   });
   const result = await controller.accountLimits();
   assert.deepEqual(result.rateLimits.primary, { usedPercent: 37, windowDurationMins: 180, resetsAt: 12345 });
@@ -99,7 +100,7 @@ function limitsController(failures: Error[]) {
       if (failure) throw failure;
       return limitsResponse;
     },
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
   });
   return { calls, controller };
 }
@@ -126,7 +127,7 @@ test("an API-key Codex account reports limits without an identity", async () => 
     request: async (method) => method === "account/read"
       ? { account: { type: "apiKey" } }
       : { rateLimits: { limitId: null, limitName: null, primary: null, secondary: null, credits: null, planType: null }, rateLimitsByLimitId: null },
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
   });
   assert.equal((await controller.accountLimits()).identity, null);
 });

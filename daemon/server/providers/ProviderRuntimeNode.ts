@@ -2,6 +2,7 @@
  * Exports:
  * - default ProviderRuntimeNode: reload Workbench-installed provider runtime installs and their browser requests.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../daemon-runtime-objects";
 import ReloadableNode from "../runtime/ReloadableNode";
@@ -14,7 +15,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     const controller = new ProviderRuntimeController({
       dataRoot: context.dataRootPath,
       pins: context.providerRuntimePins,
-      warn: message => console.warn(`[provider-runtimes] ${message.slice(0, 2000)}`),
+      log: logProcess,
     });
     const unregister = get("daemonRequests").registerProviderRuntimes(controller);
     return {

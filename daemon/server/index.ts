@@ -14,10 +14,7 @@ import type {
 } from "workbench-shared/types";
 import type { WorkbenchThreadStateSnapshot } from "workbench-shared/workbench/thread/thread-state";
 import type { BridgeClient, JsonRpcNotification } from "./bridge-types";
-import {
-    log,
-    logError,
-} from "./process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 import { DAEMON_PROCESS_REQUIRED_REGISTRATIONS, type DaemonProcessContext } from "./daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "./daemon-runtime-objects";
 import { createReloadableNodeModuleLoader } from "./reloadable-node-loader";
@@ -52,13 +49,14 @@ const daemonListener = new WorkbenchDaemonListener({
 });
 
 const busyLease = new WorkbenchBusyLease({
-  dataRoot: WORKBENCH_DATA_ROOT, holder: "daemon", warn: message => logError("busy", message),
+  dataRoot: WORKBENCH_DATA_ROOT, holder: "daemon",
+  warn: message => logProcess({ source: "DAEMON", subject: "busy lease", status: "warning", detail: message }),
 });
 const bridgeConnections = new Set<BridgeClient>();
 const serviceAttachmentAbort = new AbortController();
 const serviceLauncher = process.env.WORKBENCH_SERVICE_MANAGED === "1" ? null : new WorkbenchServiceLauncher({
   root: PROJECT_ROOT,
-  warn: message => logError("daemon", message),
+  log: logProcess,
 });
 let bridgeServer: http.Server | null = null;
 let bridgeWebSocketServer: WebSocketServer | null = null;
@@ -82,7 +80,7 @@ const reportDiagnostic = (diagnostic: DaemonDiagnosticMessage["diagnostic"]) => 
   if (process.env.WORKBENCH_SCENARIO_DIAGNOSTICS !== "1" || !process.connected || !process.send) return;
   const message = { type: "workbench-daemon-diagnostic", diagnostic } satisfies DaemonDiagnosticMessage;
   process.send(message, error => {
-    if (error) logError("daemon", `diagnostic relay failed: ${error.message.slice(0, 500)}`);
+    if (error) logProcess({ source: "DAEMON", subject: "diagnostic relay", status: "failed", error });
   });
 };
 let nextBridgeConnectionId = 0;
@@ -95,9 +93,9 @@ function createFeatureHost(endpoint: WorkbenchDaemonEndpoint, providers: DaemonP
   createDaemonFeatureContext(endpoint, providers),
   createReloadableNodeModuleLoader(),
   {
-    logError: (message) => logError("runtime-drain", message),
+    log: logProcess,
     onSwap: (nodeIds) => {
-      log("daemon", `reloaded daemon feature nodes: ${nodeIds.join(", ")}`);
+      logProcess({ source: "RELOAD", subject: "feature nodes", status: "reloaded", detail: nodeIds.join(", ") });
       if (nodeIds.includes("server:core")) {
         for (const client of bridgeConnections) sendJsonToClient(client, { method: "workbench/thread-state/reset", params: {} });
       }
@@ -241,7 +239,7 @@ function createDaemonFeatureContext(endpoint: WorkbenchDaemonEndpoint, providers
       connected: () => [...bridgeConnections].some(client => !new ProcessNetworkRelay().standbyOnly(client)),
       idle: () => !shuttingDown && featureHost.isIdle(),
       send: sendSleepMessage,
-      warn: (message: string) => logError("sleep", message),
+      log: logProcess,
       commit: async (id: string) => {
         shuttingDown = true;
         try {
@@ -249,7 +247,7 @@ function createDaemonFeatureContext(endpoint: WorkbenchDaemonEndpoint, providers
           await stopAllChildren();
           process.exit(0);
         } catch (error) {
-          logError("sleep", `shutdown failed: ${error instanceof Error ? error.message.slice(0, 500) : "unknown failure"}`);
+          logProcess({ source: "DAEMON", subject: "sleep shutdown", status: "failed", error });
           process.exit(1);
         }
       },
@@ -272,7 +270,7 @@ function createDaemonFeatureContext(endpoint: WorkbenchDaemonEndpoint, providers
     getReloadScopesForPaths: (paths) => featureHost.getReloadScopesForPaths(paths),
     hardReload: {
       exitProcess: () => process.exit(0),
-      logError: (message) => logError("hard-reload", message),
+      log: logProcess,
       notifications: () => createHardReloadNotifications(),
       timeoutMs: 5_000,
     },
@@ -283,12 +281,12 @@ function createDaemonFeatureContext(endpoint: WorkbenchDaemonEndpoint, providers
     ),
     legacyMigrationProjectRoot: PROJECT_ROOT,
     localDaemonOrigin: endpoint.origin,
-    logTurnRecovery: (message) => log("turn-recovery", message),
+    logTurnRecovery: (error) => logProcess({ source: "THREAD", subject: "manual resume", status: "failed", error }),
     publishThreadState,
     reportWebSocketDelivery: (delivery) => {
       // Do not hold physical send completion behind the reload admission gate.
       void featureHost.run("webSocketRequests", (controller) => controller.completeDelivery(delivery), "WebSocket delivery receipt")
-        .catch((error: unknown) => logError("websocket", `delivery receipt failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`));
+        .catch((error: unknown) => logProcess({ source: "WS", subject: "delivery receipt", status: "failed", error }));
     },
     refreshWorkbenchPromptFiles: ensureWorkbenchPromptFiles,
     reportDiagnostic,
@@ -347,7 +345,7 @@ function queueReload(scopes: DaemonReloadScope[]) {
         error: message,
         state: "failed",
       });
-      logError("daemon", error instanceof Error ? error.stack ?? error.message : message);
+      logProcess({ source: "RELOAD", subject: scopes.join(", "), status: "failed", error });
     });
   });
 }
@@ -371,7 +369,7 @@ function handleHardDaemonReload(response: http.ServerResponse) {
   response.once("finish", () => {
     acknowledged = true;
     void featureHost.get("reloadController").beginHardReload().catch((error) => {
-      logError("hard-reload", error instanceof Error ? error.stack ?? error.message : String(error));
+      logProcess({ source: "RELOAD", subject: "hard reload", status: "failed", error });
       process.exit(1);
     });
   });
@@ -429,8 +427,7 @@ async function handleReloadHttpRequest(request: http.IncomingMessage, response: 
 
 const controlIngress = new WorkbenchDaemonControlIngress({
   getReloadController: () => featureHost.get("reloadController"),
-  log: (message) => log("daemon", message),
-  logError: (message) => logError("daemon-control", message),
+  log: logProcess,
   dispatch: async (client, connectionId, data) => await featureHost.run(
     "webSocketRequests",
     (controller) => controller.handleMessage(client, connectionId, data, featureHost.get("reloadController").isHardReloadPending()),
@@ -498,7 +495,7 @@ async function startBridgeServer() {
   };
   bridgeServer = http.createServer((request, response) => {
     void handleRequest(request, response).catch((error: unknown) => {
-      logError("network", error instanceof Error ? error.message.slice(0, 300) : "Daemon ingress failed.");
+      logProcess({ source: "DAEMON", subject: `ingress ${request.method ?? ""} ${request.url ?? ""}`, status: "failed", error });
       if (!response.headersSent) sendHttpJson(response, 503, { error: "Workbench ingress is unavailable." });
       else response.destroy();
     });
@@ -520,7 +517,7 @@ async function startBridgeServer() {
         bridgeWebSocketServer?.emit("connection", client, request);
       });
     })().catch((error: unknown) => {
-      logError("network", error instanceof Error ? error.message.slice(0, 300) : "WebSocket ingress failed.");
+      logProcess({ source: "WS", subject: "upgrade", status: "failed", error });
       socket.destroy();
     });
   });
@@ -531,11 +528,11 @@ async function startBridgeServer() {
     bridgeClientsByConnectionId.set(connectionId, bridgeClient);
     bridgeConnections.add(bridgeClient);
     featureHost.get("daemonSleep").refresh();
-    log("workbench-socket", `client connected (${bridgeConnections.size} active)`);
+    logProcess({ source: "WS", subject: connectionId, status: "connected", detail: `${bridgeConnections.size} active` });
 
     bridgeClient.on("message", (payload) => {
       void controlIngress.handle(bridgeClient, connectionId, payload).catch((error) => {
-        logError("workbench-socket", error instanceof Error ? error.message : String(error));
+        logProcess({ source: "WS", subject: `${connectionId} message`, status: "failed", error });
       });
     });
 
@@ -544,15 +541,15 @@ async function startBridgeServer() {
       new ProcessNetworkRelay().disconnect(bridgeClient);
       if (!shuttingDown) {
         void featureHost.run("webSocketRequests", (controller) => controller.disconnect(bridgeClient, connectionId), "browser WebSocket disconnect")
-          .catch(error => logError("workbench-socket", `disconnect failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`));
+          .catch(error => logProcess({ source: "WS", subject: `${connectionId} disconnect`, status: "failed", error }));
       }
       bridgeConnections.delete(bridgeClient);
       if (!shuttingDown) featureHost.get("daemonSleep").refresh();
-      log("workbench-socket", `client disconnected (${bridgeConnections.size} active)`);
+      logProcess({ source: "WS", subject: connectionId, status: "disconnected", detail: `${bridgeConnections.size} active` });
     });
 
     bridgeClient.once("error", (error) => {
-      logError("workbench-socket", error instanceof Error ? error.message : String(error));
+      logProcess({ source: "WS", subject: connectionId, status: "error", error });
     });
   });
 
@@ -564,22 +561,14 @@ async function startBridgeServer() {
 }
 
 function shutdownAndExit(exitCode: number, error?: unknown) {
-  if (shuttingDown) {
-    if (error) {
-      logError("daemon", error instanceof Error ? error.stack ?? error.message : String(error));
-    }
-    return;
-  }
-
+  if (error) logProcess({ source: "DAEMON", subject: shuttingDown ? "fault while shutting down" : "fatal fault", status: "error", error });
+  if (shuttingDown) return;
   shuttingDown = true;
-  if (error) {
-    logError("daemon", error instanceof Error ? error.stack ?? error.message : String(error));
-  }
 
   void stopAllChildren().then(
     () => process.exit(exitCode),
     (failure: unknown) => {
-      logError("daemon", `shutdown failed: ${(failure instanceof Error ? failure.stack ?? failure.message : String(failure)).slice(0, 4000)}`);
+      logProcess({ source: "DAEMON", subject: "shutdown", status: "failed", error: failure });
       process.exit(1);
     },
   );
@@ -597,47 +586,58 @@ process.on("exit", () => {
 });
 
 async function startDaemon() {
-  log("daemon", "starting a random loopback listener");
+  const startedAt = performance.now();
+  // Each phase names itself with its own time, so a stalled startup shows where it stopped.
+  let phaseStartedAt = startedAt;
+  const phaseDone = (subject: string, detail?: string) => {
+    const now = performance.now();
+    logProcess({ source: "DAEMON", subject, status: "ready", elapsedMs: now - phaseStartedAt, ...detail ? { detail } : {} });
+    phaseStartedAt = now;
+  };
   if (process.env.CODEX_APP_SERVER_URL) {
-    log("daemon", "CODEX_APP_SERVER_URL no longer selects a local listener; the bound endpoint is published automatically.");
+    logProcess({
+      source: "DAEMON", subject: "CODEX_APP_SERVER_URL", status: "skipped",
+      detail: "no longer selects a listener; the bound endpoint is published automatically",
+    });
   }
   const endpoint = await startBridgeServer();
   if (shuttingDown) return;
-  log("daemon", "loopback listener bound");
+  phaseDone("loopback listener", endpoint.origin);
   // Captured before any provider code runs, so a later checkout install cannot move this process's pins.
   const providers: DaemonProviderBoot = {
     providerRuntimePins: captureProviderRuntimePins(),
     resolveCodexExecutable: await stageCodexRuntime({
       dataRoot: WORKBENCH_DATA_ROOT,
-      warn: message => logError("codex-runtime", message),
+      log: logProcess,
     }),
   };
   await preloadProviderRuntimeClients();
   if (shuttingDown) return;
-  log("daemon", "provider runtimes pinned");
+  phaseDone("provider runtimes");
   featureHost = createFeatureHost(endpoint, providers);
-  log("daemon", "feature graph loaded");
   const relay = new ProcessNetworkRelay();
   relay.attachTransport((client, message) => sendJsonToClient(client as BridgeClient, message));
   relay.subscribe(() => { if (!shuttingDown) featureHost.get("daemonSleep").refresh(); });
   await ensureWorkbenchPromptFiles();
   if (shuttingDown) return;
-  log("daemon", "prompt library ready");
+  phaseDone("prompt library");
   await featureHost.start();
   if (shuttingDown) return;
-  log("daemon", "feature graph started");
+  phaseDone("feature graph");
   await daemonListener.publish();
-  log("daemon", "runtime endpoint published");
   if (process.connected && process.send) {
     await new Promise<void>((resolve, reject) => {
       process.send!({ type: "workbench-daemon-ready", endpoint }, error => error ? reject(error) : resolve());
     });
   }
-  log("workbench-socket", `listening on ${endpoint.origin.replace("http:", "ws:")}`);
+  logProcess({
+    source: "DAEMON", subject: "startup", status: "ready", elapsedMs: performance.now() - startedAt,
+    detail: `listening on ${endpoint.origin.replace("http:", "ws:")}`,
+  });
   // Publication and provider startup finish before independent networking attaches.
   if (serviceLauncher) {
     void serviceLauncher.ensure(serviceAttachmentAbort.signal).catch(error => {
-      if (!serviceAttachmentAbort.signal.aborted) logError("daemon", `network attachment failed: ${error instanceof Error ? error.message.slice(0, 512) : "unknown failure"}`);
+      if (!serviceAttachmentAbort.signal.aborted) logProcess({ source: "HOST", subject: "network attachment", status: "failed", error });
     });
   }
 }
@@ -651,7 +651,7 @@ else if (!process.connected) ownership.reject(new Error("Daemon ownership requir
 process.on("message", message => {
   if (DaemonOwnedMessageSchema.safeParse(message).success) { ownership.resolve(); return; }
   const parsed = DaemonHostMessageSchema.safeParse(message);
-  if (!parsed.success) { logError("sleep", "Invalid daemon host lifecycle message."); return; }
+  if (!parsed.success) { logProcess({ source: "DAEMON", subject: "host lifecycle message", status: "invalid" }); return; }
   if (parsed.data.type === "workbench-daemon-demand") {
     hostDemand = parsed.data.required;
     featureHost?.get("daemonSleep").refresh();

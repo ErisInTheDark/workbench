@@ -1,5 +1,6 @@
 /* Exports: none; real Git tests protect installation pull admission, replay recovery and lifecycle ownership. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -50,7 +51,7 @@ async function fixture(t: test.TestContext) {
   const warnings: string[] = [];
   const controller = new WorkbenchInstallationUpdateController({
     repoRoot: local, dataRoot: path.join(temporary.path, "data"),
-    transitions, projectId: async () => null, warn: warning => warnings.push(warning),
+    transitions, projectId: async () => null, log: entry => warnings.push(plainProcessLog(entry)),
     schedule: () => () => {}, watch: () => () => {},
   });
   t.after(() => controller.dispose());
@@ -259,7 +260,7 @@ test("failed fetch stays unavailable through local recomputes and logs each fail
   let fetchFails = true;
   const controller = new WorkbenchInstallationUpdateController({
     repoRoot: f.local, dataRoot: path.join(f.temporary.path, "data"), transitions: f.transitions,
-    projectId: async () => null, warn: warning => warnings.push(warning),
+    projectId: async () => null, log: entry => warnings.push(plainProcessLog(entry)),
     git: async args => {
       if (args[0] === "fetch" && fetchFails) return { code: 1, stdout: "", stderr: "private network details" };
       const result = await execute("git", args, { cwd: f.local, windowsHide: true });
@@ -283,7 +284,7 @@ test("selected-project demand switches one schedule and survives overlapping obs
   const schedules: Array<{ interval: number; stopped: boolean }> = [];
   const controller = new WorkbenchInstallationUpdateController({
     repoRoot: f.local, dataRoot: path.join(f.temporary.path, "data"), transitions: f.transitions,
-    projectId: () => identity.promise, warn: warning => assert.fail(warning),
+    projectId: () => identity.promise, log: entry => assert.fail(entry.subject),
     watch: () => () => {},
     schedule: (_check, interval) => {
       const schedule = { interval, stopped: false };
@@ -324,7 +325,7 @@ test("start owns one injected schedule and watcher and disposal stops both", asy
   let schedules = 0, watchers = 0, stoppedSchedules = 0, stoppedWatchers = 0;
   const controller = new WorkbenchInstallationUpdateController({
     repoRoot: f.local, dataRoot: path.join(f.temporary.path, "data"), transitions: f.transitions,
-    projectId: async () => null, warn: warning => assert.fail(warning),
+    projectId: async () => null, log: entry => assert.fail(entry.subject),
     schedule: () => { schedules++; return () => { stoppedSchedules++; }; },
     watch: () => { watchers++; return () => { stoppedWatchers++; }; },
   });
@@ -341,7 +342,7 @@ test("disposal aborts a fetch that would never finish on its own", async t => {
   const fetching = Promise.withResolvers<void>();
   const controller = new WorkbenchInstallationUpdateController({
     repoRoot: f.local, dataRoot: path.join(f.temporary.path, "data"), transitions: f.transitions,
-    projectId: async () => null, warn: () => undefined,
+    projectId: async () => null, log: () => undefined,
     schedule: () => () => undefined, watch: () => () => undefined,
     git: async (args, signal) => {
       if (args[0] === "fetch") {
@@ -365,7 +366,7 @@ test("a hung project lookup neither holds the worktree lease nor blocks disposal
   const lookingUp = Promise.withResolvers<void>();
   const controller = new WorkbenchInstallationUpdateController({
     repoRoot: f.local, dataRoot: path.join(f.temporary.path, "data"), transitions: createWorktreeGitTransitions(leases),
-    projectId: () => { lookingUp.resolve(); return new Promise<never>(() => {}); }, warn: () => undefined,
+    projectId: () => { lookingUp.resolve(); return new Promise<never>(() => {}); }, log: () => undefined,
     schedule: () => () => undefined, watch: () => () => undefined,
   });
   controller.start();
@@ -383,7 +384,7 @@ test("bursts coalesce without losing a scheduled fetch behind an active check", 
   let fetches = 0, reads = 0;
   const controller = new WorkbenchInstallationUpdateController({
     repoRoot: f.local, dataRoot: path.join(f.temporary.path, "data"), transitions: f.transitions,
-    projectId: async () => { if (++reads === 2) readAgain(); return null; }, warn: warning => assert.fail(warning),
+    projectId: async () => { if (++reads === 2) readAgain(); return null; }, log: entry => assert.fail(entry.subject),
     schedule: callback => { tick = callback; return () => {}; },
     watch: callback => { changed = callback; return () => {}; },
     git: async args => {

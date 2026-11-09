@@ -55,6 +55,9 @@ test("send failure diagnostics bound untrusted fields and prevent injected log l
     method: `event\nforged-line\u001b[31m${"a".repeat(10_000)}`,
     params: { projectId: `project\r\nforged-line${"b".repeat(10_000)}` },
   }, new Error(`failure\r\nforged-line${"c".repeat(10_000)}`));
-  assert.ok(!line.includes("\n") && !line.includes("\r"));
-  assert.ok(line.length < 2_000);
+  // The error itself follows on its own lines, but every line keeps the source and subject, so nothing can pose as another entry.
+  const lines = line.split("\n");
+  assert.ok(!line.includes("\r"));
+  assert.ok(lines.every(entry => entry.startsWith(lines[0]!.slice(0, lines[0]!.indexOf(" ", 4)))), "an injected line lost its prefix");
+  assert.ok(lines.every(entry => entry.length < 2_000));
 });

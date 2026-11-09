@@ -6,6 +6,7 @@
  *   (placed where the model wrote it, its request recording over that place), native tool (with effective Edit/Write diffs and claim denials), steer, screenshot steer, context and billing usage to canonical history, recover a settled turn from its session log, expose which turns this daemon still owns, and report compaction start and end to Workbench.
  */
 import path from "node:path";
+import { logProcess } from "workbench-shared/process/process-log";
 import type {
   SDKAssistantMessage, SDKCompactBoundaryMessage, SDKPartialAssistantMessage, SDKStatusMessage, SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -452,7 +453,7 @@ export default class ClaudeTranscriptAdapter {
         : status?.compact_result === "failed" ? "failed" : null;
     if (!phase) return;
     if (phase === "failed") {
-      console.warn("[claude] context compaction failed", status?.compact_error?.slice(0, 300) ?? "no reason given");
+      logProcess({ source: "CLAUDE", subject: `thread ${threadId.slice(0, 8)} context compaction`, status: "failed", error: status?.compact_error ?? "no reason given" });
     }
     await this.reportCompaction(threadId, scope?.turnId ?? turnId, phase,
       boundary?.compact_metadata.duration_ms ?? null, scope?.itemId);

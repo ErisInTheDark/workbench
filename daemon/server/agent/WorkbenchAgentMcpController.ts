@@ -55,7 +55,7 @@ import {
   type WorkbenchShellInput,
 } from "workbench-shared/workbench/commands/workbench-shell-command";
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
-import { logError } from "../process-helpers";
+import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import WorkbenchToolAdmissionController, { type WorkbenchToolAdmissionOptions } from "./WorkbenchToolAdmissionController";
 import { readWorkbenchShellPartialOutput } from "../exec/workbench-shell-partial-output";
 import {
@@ -139,7 +139,7 @@ export interface WorkbenchAgentMcpControllerOptions {
   getReloadScopeCatalog?: () => readonly DaemonReloadScopeDescriptor[];
   /** Read per request so the catalogue follows the virtual repository runtime as it appears or disappears. */
   virtualReposAvailable?: () => boolean;
-  lifecycleLogError?: (name: string, message: string) => void;
+  log?: ProcessLogPort;
   daemonOrigin: string;
   requestRegistry?: WorkbenchAgentMcpRequestRegistry;
   scheduleProgress?: WorkbenchMcpProgressScheduler;
@@ -262,7 +262,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
   private readonly injectedExecuteCommand: WorkbenchAgentMcpControllerOptions["executeCommand"];
   private readonly getReloadScopeCatalog: NonNullable<WorkbenchAgentMcpControllerOptions["getReloadScopeCatalog"]>;
   private readonly virtualReposAvailable: NonNullable<WorkbenchAgentMcpControllerOptions["virtualReposAvailable"]>;
-  private readonly lifecycleLogError: NonNullable<WorkbenchAgentMcpControllerOptions["lifecycleLogError"]>;
+  private readonly log: ProcessLogPort;
   private readonly daemonOrigin: string;
   private readonly requestRegistry: WorkbenchAgentMcpRequestRegistry;
   private readonly injectedScheduleProgress: WorkbenchAgentMcpControllerOptions["scheduleProgress"];
@@ -284,7 +284,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     executeShell,
     getReloadScopeCatalog = () => [],
     virtualReposAvailable = () => false,
-    lifecycleLogError = logError,
+    log = logProcess,
     daemonOrigin,
     tools,
     approveHostedShell,
@@ -306,7 +306,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     this.executeCommand = executeCommand ?? (async (request, signal) => await requestRegistry.executeCommand(request, signal));
     this.getReloadScopeCatalog = getReloadScopeCatalog;
     this.virtualReposAvailable = virtualReposAvailable;
-    this.lifecycleLogError = lifecycleLogError;
+    this.log = log;
     this.daemonOrigin = daemonOrigin;
     this.requestRegistry = requestRegistry;
     this.injectedScheduleProgress = scheduleProgress;
@@ -372,7 +372,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     }
     // The ingress owns the accepted request and resolves the current generation for each of its steps.
     serveWorkbenchMcpHttpRequest(request, response, {
-      logError: this.lifecycleLogError, registry: this.requestRegistry, scope,
+      log: this.log, registry: this.requestRegistry, scope,
       ...(this.injectedScheduleProgress ? { scheduleProgress: this.injectedScheduleProgress } : {}),
     });
   }
@@ -923,7 +923,8 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     // Only a queued shell is steer-interruptible, so the command never ran; an error keeps it a readable failed command.
     if (signal.aborted && isWorkbenchAgentMcpSteerInterruption(signal.reason)) return failed(QUEUED_SHELL_STEER_INTERRUPTION_TEXT);
     const message = sanitizeError(error) || "Workbench shell tool call failed.";
-    if (!signal.aborted || error !== signal.reason) this.lifecycleLogError("workbench-mcp", message);
+    // `wb shell` keeps out of the CLI log, so its failures are logged here.
+    if (!signal.aborted || error !== signal.reason) this.log({ source: "MCP", subject: "wb shell", status: "failed", error: message });
     return failed(`Workbench shell failed: ${message}`);
   }
 
@@ -994,7 +995,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
         }, signal, { clientScope }) : null,
       };
     } catch (error) {
-      this.lifecycleLogError("workbench-mcp", sanitizeError(error));
+      this.log({ source: "MCP", subject: `${tool} transcript admission`, status: "failed", error: sanitizeError(error) });
       return { kind: "failed", result: { content: [{ type: "text", text: "Tool was not executed because transcript admission failed." }], isError: true } };
     }
   }
@@ -1010,7 +1011,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       await tools.transcript.finish(reference, ProviderToolResultSchema.parse(capturedResult));
       return returnedResult;
     } catch (error) {
-      this.lifecycleLogError("workbench-mcp", sanitizeError(error));
+      this.log({ source: "MCP", subject: "transcript finish", status: "failed", error: sanitizeError(error) });
       return {
         ...returnedResult, isError: true,
         content: [...returnedResult.content, {
@@ -1125,7 +1126,6 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       return { content: [{ type: "text" as const, text: (signal.reason as Error).message }], isError: true };
     }
     const message = sanitizeError(error) || "Workbench MCP tool call failed.";
-    if (!signal.aborted || error !== signal.reason) this.lifecycleLogError("workbench-mcp", message);
     if (definition?.words[0] === "git" && (definition.words[1] === "arc" || definition.words[1] === "plan")) {
       const failure = createGitArcFailureFromError("unknown", error);
       return {

@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type WorkbenchDaemonSource from "./WorkbenchDaemonSource";
 
 const REQUEST_HEADERS = ["if-none-match", "if-modified-since", "range"] as const;
@@ -19,7 +20,7 @@ export default class DaemonResponseStreams {
   readonly #active = new Set<AbortController>();
   #closed = false;
 
-  constructor(private readonly options: { warn(message: string): void; fetcher?: typeof fetch }) {}
+  constructor(private readonly options: { log: ProcessLogPort; fetcher?: typeof fetch }) {}
 
   /** `daemonPath` includes any query; the daemon is told which daemon the app meant, so a stale origin cannot answer for another. */
   async stream(source: WorkbenchDaemonSource | null, daemonPath: string, request: IncomingMessage, response: ServerResponse, label: string) {
@@ -59,7 +60,7 @@ export default class DaemonResponseStreams {
       else await pipeline(Readable.fromWeb(upstream.body as unknown as NodeReadableStream<Uint8Array>),
         response, { signal: cancellation.signal });
     } catch (error) {
-      if (!cancellation.signal.aborted) this.options.warn(`${label} failed: ${error instanceof Error ? error.message.slice(0, 512) : "Unexpected failure."}`);
+      if (!cancellation.signal.aborted) this.options.log({ source: "HTTP", subject: label, status: "failed", error });
       if (!response.destroyed && !response.writableEnded) {
         if (response.headersSent) response.destroy();
         else response.writeHead(502, { "Cache-Control": "no-store" }).end();

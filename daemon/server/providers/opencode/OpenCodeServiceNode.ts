@@ -9,7 +9,7 @@ import OpenCodeBridgeNode from "./OpenCodeBridgeNode";
 import OpenCodeServiceController from "./OpenCodeServiceController";
 import OpenCodeProvider from "./OpenCodeProvider";
 import { resolveProviderRuntime } from "../provider-runtimes";
-import { logError } from "../../process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { DaemonProcessContext } from "../../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../../daemon-runtime-objects";
 
@@ -30,7 +30,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     // that reload's own gates. Restarts run once gates reopen; failures leave the next on-demand acquire to retry.
     const restartInBackground = () => {
       void service.acquire().catch((error: unknown) => {
-        logError("opencode", `OpenCode service restart failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500));
+        logProcess({ source: "OPENCODE", subject: "service restart", status: "failed", error });
       });
     };
     const detach = async () => {

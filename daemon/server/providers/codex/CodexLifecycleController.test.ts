@@ -11,7 +11,6 @@ test("failed readiness stops its bridge and requests recovery without hiding the
   const controller = new CodexLifecycleController({
     isShuttingDown: () => false,
     log: () => undefined,
-    logError: () => undefined,
     recover: async () => { order.push("recover"); },
   });
   try {
@@ -30,7 +29,6 @@ test("stopped recovery ignores every later recovery request", async () => {
   const controller = new CodexLifecycleController({
     isShuttingDown: () => false,
     log: () => undefined,
-    logError: () => undefined,
     recover: async () => { recoveries++; },
   });
   try {
@@ -55,7 +53,6 @@ test("retired readiness propagates failure without restarting a newer provider",
   const controller = new CodexLifecycleController({
     isShuttingDown: () => retired,
     log: () => undefined,
-    logError: () => undefined,
     recover: async () => { effects.push("recover"); },
   });
   const readiness = controller.ready({

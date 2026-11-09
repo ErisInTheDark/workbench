@@ -10,7 +10,7 @@ import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDire
 import { join } from "node:path";
 import { test } from "node:test";
 import { captureTestOutput } from "../../../test/capture-test-output.mts";
-import { DATABASE_LOG_PREFIX } from "workbench-shared/database/database-log-format";
+import { processLogPrefix } from "workbench-shared/process/process-log";
 import type { WorkbenchDatabaseDiagnosticEvent } from "workbench-shared/database/workbench-database-diagnostic";
 
 import Database from "better-sqlite3";
@@ -168,9 +168,9 @@ test("opening recovers a historical checkout before serving without backups or r
 test("retention protects current observers while reclaiming a historical database", async (context) => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-retention-reclaim-");
   const databasePath = join(temporary.path, "workbench.sqlite3");
-  captureTestOutput(context, process.stdout, text => text.startsWith(DATABASE_LOG_PREFIX));
+  captureTestOutput(context, process.stdout, text => text.startsWith(processLogPrefix("DB")));
   // Reclaiming pages can cross the slow-writer threshold on a loaded machine; that warning is expected here.
-  captureTestOutput(context, process.stderr, text => text.startsWith(DATABASE_LOG_PREFIX));
+  captureTestOutput(context, process.stderr, text => text.startsWith(processLogPrefix("DB")));
   const seeded = new Database(databasePath);
   seeded.pragma("foreign_keys = ON");
   installWorkbenchDatabaseSchema(seeded);
@@ -252,9 +252,9 @@ test("retention protects current observers while reclaiming a historical databas
 test("writes queued during retention run between retention steps instead of after the whole pass", async (context) => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-retention-yield-");
   const databasePath = join(temporary.path, "workbench.sqlite3");
-  captureTestOutput(context, process.stdout, text => text.startsWith(DATABASE_LOG_PREFIX));
+  captureTestOutput(context, process.stdout, text => text.startsWith(processLogPrefix("DB")));
   // Reclaiming pages can cross the slow-writer threshold on a loaded machine; that warning is expected here.
-  captureTestOutput(context, process.stderr, text => text.startsWith(DATABASE_LOG_PREFIX));
+  captureTestOutput(context, process.stderr, text => text.startsWith(processLogPrefix("DB")));
   const seeded = new Database(databasePath);
   seeded.pragma("foreign_keys = ON");
   installWorkbenchDatabaseSchema(seeded);
@@ -346,7 +346,7 @@ test("committed reads continue while a writer waits for a SQLite write lock", as
 test("worker migration waits for its owner to retain the rollback checkpoint", async (context) => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-migration-ack-");
   const directory = temporary.path;
-  captureTestOutput(context, process.stdout, text => text.startsWith(DATABASE_LOG_PREFIX));
+  captureTestOutput(context, process.stdout, text => text.startsWith(processLogPrefix("DB")));
   const databasePath = join(directory, "workbench.sqlite3");
   const version = databaseReleases.projectOwnership.version;
   const old = new Database(databasePath);
@@ -371,7 +371,7 @@ test("worker migration waits for its owner to retain the rollback checkpoint", a
 test("worker startup retains its old-schema backup even when closed during opening", async (context) => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-migration-worker-");
   const directory = temporary.path;
-  captureTestOutput(context, process.stdout, text => text.startsWith(DATABASE_LOG_PREFIX));
+  captureTestOutput(context, process.stdout, text => text.startsWith(processLogPrefix("DB")));
   const databasePath = join(directory, "workbench.sqlite3");
   const version = databaseReleases.projectOwnership.version;
   const old = new Database(databasePath);
@@ -439,7 +439,7 @@ for (const rejectCheckpoint of [false, true]) {
   test(`worker startup recovers a newer database before readiness (reject checkpoint: ${rejectCheckpoint})`, async context => {
     const temporary = await WorkbenchTemporaryDirectory.create("workbench-worker-recovery-");
     const directory = temporary.path;
-    captureTestOutput(context, process.stdout, text => text.startsWith(DATABASE_LOG_PREFIX)
+    captureTestOutput(context, process.stdout, text => text.startsWith(processLogPrefix("DB"))
       || (text.startsWith("[database]") && text.includes(directory)));
     const databasePath = join(directory, "workbench.sqlite3");
     const backups = join(directory, "backups", "workbench.sqlite3");
@@ -483,7 +483,7 @@ for (const rejectCheckpoint of [false, true]) {
 test("database lifecycle reuses retained state across cold workers", async (context) => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-database-");
   const directory = temporary.path;
-  captureTestOutput(context, process.stdout, text => text.startsWith(DATABASE_LOG_PREFIX));
+  captureTestOutput(context, process.stdout, text => text.startsWith(processLogPrefix("DB")));
   const databasePath = join(directory, "workbench.sqlite3");
   const controller = new WorkbenchDatabaseController({ databasePath });
   let reopened: WorkbenchDatabaseController | null = null;

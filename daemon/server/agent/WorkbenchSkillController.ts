@@ -2,6 +2,7 @@
  * Exports:
  * - default WorkbenchSkillController: load and render one precedence-selected skill for a managed caller, reporting the load, or list every copy's source path.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchSkillDefinition, WorkbenchHarness, WorkbenchLocalCapabilitySettings } from "workbench-shared/types";
 import type { WorkbenchInstructionTool } from "../lib/workbench/instructions/instruction-tool-reference";
 import path from "node:path";
@@ -82,15 +83,13 @@ export default class WorkbenchSkillController {
       const rendered = `${filter(body, skill.path)?.trim() ?? ""}${formatSkillComponentHints(skill.content)}`.trim();
       if (recordLoad) {
         await this.options.onLoaded?.({ threadId: request.threadId, path: skill.path }).catch((error: unknown) => {
-          const detail = error instanceof Error ? error.message : "unknown error";
-          console.warn(`[workbench-skill] Skill load was not recorded: ${detail.replace(/[\u0000-\u001f\u007f]/gu, " ").slice(0, 300)}`);
+          logProcess({ source: "SKILL", subject: `${skill.path} load record`, status: "failed", error });
         });
       }
       return plainText(rendered);
     } catch (error) {
       if (signal.aborted) throw signal.reason;
-      const detail = error instanceof Error ? error.message : "unknown error";
-      console.warn(`[workbench-skill] Failed to render skill: ${detail.replace(/[\u0000-\u001f\u007f]/gu, " ").slice(0, 300)}`);
+      logProcess({ source: "SKILL", subject: "render", status: "failed", error });
       return new Response("Workbench skill could not be rendered.\n", { status: 500 });
     }
   }

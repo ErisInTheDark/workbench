@@ -256,7 +256,7 @@ test("ordinary observation timeout never retires the session", async () => {
 });
 
 test("force stop preserves runtime records when retirement fails", async (context) => {
-  const diagnostics = captureTestOutput(context, process.stderr, (text) => text.startsWith("[browse-retirement] "));
+  const diagnostics = captureTestOutput(context, process.stderr, (text) => text.startsWith(" BROWSE session research retirement "));
   context.after(() => assert.equal(diagnostics.length, 1));
   const client = new FakeBrowseTransport();
   const runtime = createRuntime({
@@ -292,7 +292,7 @@ test("cooperative stop retires the process before cleaning runtime records", asy
 });
 
 test("stale process retirement completes before replacement preparation", async (context) => {
-  const diagnostics = captureTestOutput(context, process.stderr, (text) => text.startsWith("[browse-retirement] "));
+  const diagnostics = captureTestOutput(context, process.stderr, (text) => text.startsWith(" BROWSE session research retirement "));
   context.after(() => assert.equal(diagnostics.length, 1));
   for (const retirementFails of [false, true]) {
     const events: string[] = [];

@@ -3,6 +3,7 @@
  * - default WorkbenchNetworkSettlementController: end a settled thread's network access on both sides: drop this daemon's grants
  *   naming it, and ask each daemon it still reaches to drop the grants it holds there.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { DaemonId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { NetworkHistoryEntry } from "workbench-shared/workbench/network/network-access";
 
@@ -14,7 +15,7 @@ export interface NetworkSettlementPorts {
   };
   /** Asks `daemonId` to drop every grant `caller` holds there; rejects when that daemon cannot be reached. */
   release(caller: { threadId: WorkbenchThreadId; title: string }, daemonId: DaemonId): Promise<void>;
-  warn(message: string): void;
+  log: ProcessLogPort;
 }
 
 export default class WorkbenchNetworkSettlementController {
@@ -41,13 +42,13 @@ export default class WorkbenchNetworkSettlementController {
         try {
           await this.ports.release(thread, daemonId);
         } catch (error) {
-          this.ports.warn(`Settled thread ${threadId} kept its grants on ${entries[0]!.target.hostname}: ${error instanceof Error ? error.message : String(error)}`);
+          this.ports.log({ source: "THREAD", subject: `${threadId} grant release on ${entries[0]!.target.hostname}`, status: "failed", detail: "grants kept", error });
           return;
         }
         for (const entry of entries) await this.ports.history.revoke(threadId, entry.id);
       }));
     } catch (error) {
-      this.ports.warn(`Settled thread ${threadId} network release failed: ${error instanceof Error ? error.message : String(error)}`);
+      this.ports.log({ source: "THREAD", subject: `${threadId} network release`, status: "failed", error });
     } finally {
       this.#running.delete(threadId);
     }

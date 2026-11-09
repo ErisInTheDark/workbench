@@ -5,14 +5,14 @@
  */
 import { WORKBENCH_DAEMON_HEALTH_METHOD, WorkbenchDaemonHealthParamsSchema } from "workbench-shared/workbench/daemon-health";
 import { DaemonReloadRequestSchema, WORKBENCH_RELOAD_METHOD } from "workbench-shared/workbench/daemon-reload";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { BridgeClient, JsonRpcResponse } from "./bridge-types";
 import type WorkbenchDaemonReloadController from "./WorkbenchDaemonReloadController";
 
 export interface WorkbenchDaemonControlIngressOptions {
   dispatch(client: BridgeClient, connectionId: string, data: Buffer): Promise<void>;
   getReloadController(): Pick<WorkbenchDaemonReloadController, "admitUserReload">;
-  logError(message: string): void;
-  log?(message: string): void;
+  log: ProcessLogPort;
 }
 
 export default class WorkbenchDaemonControlIngress {
@@ -55,16 +55,19 @@ export default class WorkbenchDaemonControlIngress {
         admission.cancel();
         throw error;
       }
-      this.options.log?.(`WS wb:daemon/reload admitted (${admission.response.requestedScopes.join(", ")})`);
+      const scopes = admission.response.requestedScopes.join(", ");
+      this.options.log({ source: "RELOAD", subject: scopes, status: "admitted" });
       void Promise.resolve().then(() => admission.start()).catch((error: unknown) => {
-        this.options.logError(this.describeError(error));
+        this.options.log({ source: "RELOAD", subject: scopes, status: "failed", error });
       });
       return;
     }
     try {
       await this.options.dispatch(client, connectionId, data);
     } catch (error) {
-      this.options.logError(this.describeError(error));
+      this.options.log({
+        source: "WS", subject: `${connectionId} ${typeof message?.method === "string" ? message.method : "message"}`, status: "failed", error,
+      });
       if (!request) throw error;
       await this.send(client, { id, error: { code: -32000, message: this.describeError(error) } });
     }

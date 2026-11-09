@@ -5,6 +5,7 @@
  *   release its project-scoped MCP servers when its last working thread stops; a server first used while none works is released at
  *   that project's next such stop.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 
 export interface McpProjectServerLifetimePorts {
   /** Threads working now, with their projects. */
@@ -14,7 +15,7 @@ export interface McpProjectServerLifetimePorts {
   release(projectId: string): void;
   /** A thread of this project started working, or was working at start. */
   active(projectId: string): void;
-  warn(message: string): void;
+  log: ProcessLogPort;
 }
 
 export default class McpProjectServerLifetime {
@@ -36,7 +37,7 @@ export default class McpProjectServerLifetime {
         if (!this.#observedDuringSeed?.has(threadId)) this.#set(projectId, threadId, true);
       }
     } catch (error) {
-      this.ports.warn(`Working threads could not be read for MCP project servers: ${error instanceof Error ? error.message.slice(0, 300) : "unknown failure"}`);
+      this.ports.log({ source: "MCP", subject: "project servers working threads", status: "failed", error });
     } finally {
       this.#observedDuringSeed = null;
     }

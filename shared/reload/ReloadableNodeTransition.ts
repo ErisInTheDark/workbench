@@ -3,7 +3,7 @@
  * - ReloadableNodeTransitionDeadline: cancellable process-owned old-work grace deadline.
  * - default ReloadableNodeTransition: own one grace budget and generation-fenced phase diagnostics.
  */
-import { describeErrorCauseChain } from "../process/error-cause-chain";
+import type { ProcessLogPort } from "../process/process-log";
 
 export interface ReloadableNodeTransitionDeadline {
   cancel(): void;
@@ -20,7 +20,7 @@ export default class ReloadableNodeTransition {
     private readonly deadline: ReloadableNodeTransitionDeadline,
     timeoutMs: number,
     describePending: () => string,
-    private readonly logError: (message: string) => void,
+    private readonly log: ProcessLogPort,
   ) {
     void deadline.expired.then(() => {
       if (this.finished) return;
@@ -31,9 +31,12 @@ export default class ReloadableNodeTransition {
       } catch {
         details = "Pending-work diagnostics failed.";
       }
-      this.logError(`Reload grace expired after ${timeoutMs}ms during ${this.phase}; forcing old work to retire. ${details}`);
+      this.log({
+        source: "RELOAD", subject: this.phase, status: "timeout", elapsedMs: timeoutMs,
+        detail: `grace expired; forcing old work to retire. ${details}`,
+      });
     }).catch((error: unknown) => {
-      console.error(`[reload] Grace diagnostics failed (${error instanceof Error ? error.name : "non-Error rejection"}).`);
+      this.log({ source: "RELOAD", subject: "grace diagnostics", status: "failed", error });
     });
   }
 
@@ -51,7 +54,7 @@ export default class ReloadableNodeTransition {
     this.phaseOwner = null;
     expire();
     void waiting.catch((error: unknown) => {
-      this.logError(`Retired reload work later failed during ${phase.slice(0, 200)} (${error instanceof Error ? error.name : "non-Error rejection"}).`);
+      this.log({ source: "RELOAD", subject: phase.slice(0, 200), status: "failed", detail: "retired work, after its grace expired", error });
     });
   }
 
@@ -66,7 +69,7 @@ export default class ReloadableNodeTransition {
         this.phase = `${label}: ${detail.replace(/\s+/gu, " ").trim().slice(0, 200)}`;
       });
     } catch (error) {
-      this.logError(`Reload failed during ${label}: ${describeErrorCauseChain(error)}`);
+      this.log({ source: "RELOAD", subject: label, status: "failed", error });
       throw error;
     } finally {
       if (this.phaseOwner === owner) this.phaseOwner = null;

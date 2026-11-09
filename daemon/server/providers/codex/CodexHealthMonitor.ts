@@ -3,14 +3,14 @@
  * - CodexHealthMonitorOptions: configure native health polling and recovery signalling.
  * - default CodexHealthMonitor: own cancellable health probes, not restart execution.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 
 export interface CodexHealthMonitorOptions {
   failureThreshold: number;
   intervalMs: number;
   isProbeAllowed: () => boolean;
   isShuttingDown: () => boolean;
-  log: (message: string) => void;
-  logError: (message: string) => void;
+  log: ProcessLogPort;
   probe: (signal: AbortSignal) => Promise<void>;
   requestRecovery: (reason: string) => void;
 }
@@ -65,7 +65,7 @@ export default class CodexHealthMonitor {
     try {
       await this.options.probe(signal);
       if (signal.aborted) return;
-      if (!this.armed) this.options.log("Codex end-to-end health monitor armed after a successful probe.");
+      if (!this.armed) this.options.log({ source: "CODEX", subject: "health monitor", status: "ready", detail: "armed after a successful probe" });
       this.armed = true;
       this.consecutiveFailures = 0;
     } catch (error) {
@@ -73,7 +73,10 @@ export default class CodexHealthMonitor {
       if (this.armed) {
         this.consecutiveFailures += 1;
         const message = error instanceof Error ? error.message : String(error);
-        this.options.logError(`Codex health probe failed (${this.consecutiveFailures}/${this.options.failureThreshold}): ${message}`);
+        this.options.log({
+          source: "CODEX", subject: "health probe", status: "failed",
+          detail: `${this.consecutiveFailures} of ${this.options.failureThreshold} before recovery`, error,
+        });
         if (this.consecutiveFailures >= this.options.failureThreshold) {
           this.consecutiveFailures = 0;
           this.options.requestRecovery(`Codex health probe failed ${this.options.failureThreshold} consecutive times; latest error: ${message}`);

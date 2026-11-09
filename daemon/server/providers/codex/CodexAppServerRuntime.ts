@@ -205,8 +205,10 @@ export default class CodexAppServerRuntime implements DaemonCodexAppServerRuntim
     const startedAt = this.timers.now();
     let timer: ReturnType<typeof setTimeout> | null = null;
     const warn = () => {
-      const seconds = ((this.timers.now() - startedAt) / 1_000).toFixed(1);
-      this.ports.appServer.logError?.("codex-bridge", `${stage} still pending after ${seconds}s; later Codex responses are queued behind it.`);
+      this.ports.appServer.log?.({
+        source: "CODEX", subject: stage, status: "pending", elapsedMs: this.timers.now() - startedAt,
+        detail: "later Codex responses are queued behind it",
+      });
       timer = this.timers.setTimeout(warn, STALL_REPEAT_MS);
     };
     timer = this.timers.setTimeout(warn, STALL_WARNING_MS);
@@ -223,8 +225,10 @@ export default class CodexAppServerRuntime implements DaemonCodexAppServerRuntim
     if (waitedMs < STALL_WARNING_MS) return;
     if (this.lastQueueWaitWarningAt !== null && now - this.lastQueueWaitWarningAt < STALL_REPEAT_MS) return;
     this.lastQueueWaitWarningAt = now;
-    this.ports.appServer.logError?.("codex-bridge",
-      `upstream ${label} waited ${(waitedMs / 1_000).toFixed(1)}s in the ingress queue (${this.queuedMessages} still queued behind it); handlers are slower than Codex traffic.`);
+    this.ports.appServer.log?.({
+      source: "CODEX", subject: `upstream ${label} ingress queue`, status: "slow", elapsedMs: waitedMs,
+      detail: `${this.queuedMessages} still queued behind it; handlers are slower than Codex traffic`,
+    });
   }
 
   private enqueueMessage(message: unknown) {
@@ -251,7 +255,7 @@ export default class CodexAppServerRuntime implements DaemonCodexAppServerRuntim
       });
       const work = bridge.handleUpstreamMessage(message).catch(error => {
         if (signal.aborted && error !== signal.reason) {
-          this.ports.appServer.logError?.("codex-bridge", `retired upstream handler failed: ${String(error).slice(0, 500)}`);
+          this.ports.appServer.log?.({ source: "CODEX", subject: `retired upstream ${label} handler`, status: "failed", error });
         }
         throw error;
       });
@@ -265,7 +269,7 @@ export default class CodexAppServerRuntime implements DaemonCodexAppServerRuntim
         signal.removeEventListener("abort", onAbort);
       }
     }).catch((error) => {
-      this.ports.appServer.logError?.("codex-bridge", `failed to handle upstream message: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`);
+      this.ports.appServer.log?.({ source: "CODEX", subject: "upstream message handling", status: "failed", error });
     });
   }
 

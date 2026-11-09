@@ -5,6 +5,7 @@
  *   connections, holding each on relay standby and routing every daemon's agent relay requests to the app's relay.
  */
 import { DaemonIdSchema, type DaemonId } from "workbench-shared/workbench/identity";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type WorkbenchNetworkController from "../network/WorkbenchNetworkController";
 import WorkbenchDaemonSource, { type WorkbenchDaemonSourceDescriptor } from "./WorkbenchDaemonSource";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
@@ -49,7 +50,7 @@ export default class WorkbenchDaemonSources {
     network: Network;
     /** Durable memory of verified daemons, so an offline daemon this app may reach stays in reach after a restart. */
     knownDaemons: { read(): readonly KnownDaemon[]; remember(daemon: KnownDaemon): void };
-    warn(message: string): void;
+    log: ProcessLogPort;
     createSource?: (descriptor: WorkbenchDaemonSourceDescriptor) => WorkbenchDaemonSource;
     /** Browser traffic for `wb socket spy`; only the attached local daemon may read it. */
     traffic?: Pick<WebSocketTrafficBuffer, "query">;
@@ -65,7 +66,7 @@ export default class WorkbenchDaemonSources {
     try {
       for (const daemon of this.options.knownDaemons.read()) this.known.set(daemon.daemonId, daemon);
     } catch (error) {
-      this.options.warn(`Remembered daemons could not be read: ${error instanceof Error ? error.message.slice(0, 512) : "Unexpected failure."}`);
+      this.options.log({ source: "APP", subject: "remembered daemons read", status: "failed", error });
     }
     this.unsubscribe = this.options.network.subscribe(() => this.reconcile());
     this.reconcile();
@@ -93,7 +94,7 @@ export default class WorkbenchDaemonSources {
     this.known.set(daemon.daemonId, daemon);
     try { this.options.knownDaemons.remember(daemon); }
     catch (error) {
-      this.options.warn(`Daemon ${daemon.hostname} could not be remembered: ${error instanceof Error ? error.message.slice(0, 512) : "Unexpected failure."}`);
+      this.options.log({ source: "APP", subject: `daemon ${daemon.hostname} remember`, status: "failed", error });
     }
     return true;
   }
@@ -172,7 +173,7 @@ export default class WorkbenchDaemonSources {
         }
         const entry = this.entries.get(id);
         if (next.descriptor.failure && entry?.descriptor.failure !== next.descriptor.failure) {
-          this.options.warn(next.descriptor.failure);
+          this.options.log({ source: "APP", subject: `daemon ${id} source`, status: "failed", error: next.descriptor.failure });
         }
         if (entry) {
           entry.descriptor = next.descriptor;
@@ -205,7 +206,7 @@ export default class WorkbenchDaemonSources {
         entry.source.update(entry.descriptor);
       }
     } catch (error) {
-      this.options.warn(`Daemon source discovery failed: ${error instanceof Error ? error.message.slice(0, 512) : "Invalid publication."}`);
+      this.options.log({ source: "APP", subject: "daemon source discovery", status: "failed", error });
     } finally { this.reconciling = false; }
     this.publish();
   }
@@ -215,7 +216,7 @@ export default class WorkbenchDaemonSources {
     const traffic = this.options.traffic;
     const source = this.options.createSource?.(descriptor)
       ?? new WorkbenchDaemonSource(descriptor, {
-        warn: this.options.warn,
+        log: this.options.log,
         transcriptReservoir: this.transcriptReservoir,
         answerSpy: traffic ? query => id === this.attachedId ? traffic.query(query) : null : undefined,
         ...(this.options.relay ? { relay: this.options.relay } : {}),
@@ -238,7 +239,7 @@ export default class WorkbenchDaemonSources {
     for (const listener of [...this.listeners]) {
       try { listener(); }
       catch (error) {
-        this.options.warn(`Daemon source subscriber failed: ${error instanceof Error ? error.message.slice(0, 512) : "Unexpected failure."}`);
+        this.options.log({ source: "APP", subject: "daemon source subscriber", status: "failed", error });
       }
     }
   }

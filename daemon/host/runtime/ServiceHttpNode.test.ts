@@ -12,7 +12,7 @@ test("identity negotiation publishes real endpoints without changing legacy resp
     identity: () => ({ protocol: 1, daemonId, hostname: "peer", state: "sleeping", wakeEnabled: true }),
     ingressToken: "a".repeat(64),
     daemonTarget: async () => { wakeCount++; return "http://127.0.0.1:1"; },
-    warn: () => {},
+    log: () => {},
     control: () => {},
   }, {
     browserEndpoints: () => ({

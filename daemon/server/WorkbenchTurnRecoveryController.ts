@@ -11,7 +11,7 @@ export default class WorkbenchTurnRecoveryController {
   private accepting = true;
 
   constructor(
-    private readonly log: (message: string) => void,
+    private readonly reportResumeFailure: (error: unknown) => void,
     private readonly runTask: (label: string, task: () => Promise<void>) => Promise<void> = async (_label, task) => task(),
   ) {}
 
@@ -26,7 +26,7 @@ export default class WorkbenchTurnRecoveryController {
       await new Promise<void>(resolve => { setImmediate(resolve); });
       if (!signal.aborted) await operation();
     }).catch(error => {
-      this.log(`Manual resume failed outside the recovery boundary: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`);
+      this.reportResumeFailure(error);
     }).finally(() => { this.tasks.delete(task); });
     this.tasks.set(task, { label, signal, cancel, startedAt: Date.now() });
   }

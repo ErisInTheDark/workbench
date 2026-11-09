@@ -4,6 +4,7 @@
  * - WorkbenchBrowseIdentityPort: map declared public targets and native session results without touching browser payloads.
  */
 import type http from "node:http";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { NativeThreadId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 
 import type { WorkbenchBrowseSessionControlRequest, WorkbenchBrowseSessionListRequest } from "workbench-shared/types";
@@ -315,7 +316,7 @@ export default class WorkbenchBrowseController {
         return task(signal);
       }).catch((error: unknown) => {
         if (signal.aborted && error !== signal.reason) {
-          console.warn(`[browse] retired command failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`);
+          logProcess({ source: "BROWSE", subject: "retired command", status: "failed", error });
         }
         throw error;
       });

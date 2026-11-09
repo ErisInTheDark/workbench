@@ -5,6 +5,7 @@
  *   without applying anything else, or list process documents, retitle, set status and back documents up on a mode switch;
  *   every answer reports the full state.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import {
   formatProofOfWorkReport, mergeProofs, ProofOfWorkSchema, proofFamily, reconcileProofOfWork,
   type ProofOfWork, type ProofState,
@@ -82,7 +83,9 @@ export default class WorkbenchThreadStateCommandController {
     const ledger: WorkflowLedgerEntry[] = proof ? [...workflow.ledger, { kind: "proof", proof }] : workflow.ledger;
     const transition = evaluateThreadStateTransition(ledger, modes, checklists, state);
     const message = transition.needsMessage ? messageNeed(transition.target) : null;
-    if (transition.undeclared.length) console.warn(`[thread-state] ${state.mode} requires undeclared checklists: ${transition.undeclared.join(", ")}.`);
+    if (transition.undeclared.length) {
+      logProcess({ source: "THREAD", subject: `mode ${state.mode}`, status: "invalid", detail: `requires undeclared checklists: ${transition.undeclared.join(", ")}` });
+    }
     const refusals = [
       ...unknown.length ? [`Unknown checklist ids: ${unknown.join(", ")}.`] : [],
       ...transition.unknown ? [`Unknown mode "${state.mode}"; declared: ${modes.map(mode => mode.name).join(", ")}.`] : [],

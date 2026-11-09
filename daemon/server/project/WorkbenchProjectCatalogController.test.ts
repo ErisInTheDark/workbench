@@ -351,7 +351,7 @@ test("catalogue publication discovers never-checked icons without tree observati
       if (roots[0]!.rootPath === failing.rootPath) throw new Error("icon scan failed");
       return { rootId: iconic.roots[0].id, path: "favicon.png" };
     },
-    logError: message => errors.push(message),
+    log: entry => errors.push(String(entry.error ?? entry.detail ?? "")),
     createWatcher: (root, listener, recursive) => new FakeWatcher(root, listener, recursive),
   });
   let publications = 0;
@@ -391,7 +391,7 @@ test("every disposal caller waits for icon settlement and unexpected settlement 
       settleProjectIcon: () => { entered.resolve(); return settlement.promise; },
     },
     discoverIcon: async () => null,
-    logError: message => errors.push(message),
+    log: entry => errors.push(String(entry.error ?? entry.detail ?? "")),
     createWatcher: (root, listener, recursive) => new FakeWatcher(root, listener, recursive),
   });
   const work = controller.observeProjectIcon(project.id);
@@ -746,7 +746,7 @@ function createHarness() {
       discoveryReads += 1;
       return await readProjects();
     }),
-    logError: (message) => { loggedErrors.push(message); },
+    log: (entry) => { loggedErrors.push(`${entry.subject} ${String(entry.error ?? entry.detail ?? "")}`); },
     now: () => now,
     projectsRootPath: "C:/projects",
     resolveProjectByIdFromCatalog,

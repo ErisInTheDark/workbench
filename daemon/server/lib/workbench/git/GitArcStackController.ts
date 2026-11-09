@@ -7,6 +7,7 @@
  * - GitArcStackedProposalState: waiting, replayable or broken stacked proposal classification.
  */
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
+import { logProcess } from "workbench-shared/process/process-log";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import type { GitArcStackResult } from "workbench-shared/workbench/git/checkpoint-contracts";
 import type { GitArcStackedProposal } from "workbench-shared/workbench/git/git-arc-receipts";
@@ -105,7 +106,7 @@ export default class GitArcStackController {
         const resolved = await this.repository.readCommitAt(cursor);
         if (!resolved) {
           GitObjectReadSession.forget(key);
-          console.warn(`Git arc stack tip ${cursor.slice(0, 12)} is unreadable; ignoring it and lower layers.`);
+          logProcess({ source: "GIT", subject: `arc stack tip ${cursor.slice(0, 12)}`, status: "unavailable", detail: "unreadable; it and lower layers are ignored" });
           break;
         }
         const metadata = parseMarkedMetadata<CheckpointMetadata>(resolved.identity.message, CHECKPOINT_METADATA_MARKER);
@@ -253,7 +254,7 @@ export default class GitArcStackController {
     const rewrite = await new GitArcHistoryRewriter(this.repository).prepare(revision.commits, {
       excludeRefs: [REGISTRY_REF, ...revision.replacedRefs],
     });
-    if (rewrite.warnings.length) console.warn(`Git arc stack rebase skipped refs: ${rewrite.warnings.slice(0, 5).join("; ")}`);
+    if (rewrite.warnings.length) logProcess({ source: "GIT", subject: "arc stack rebase", status: "skipped", detail: rewrite.warnings.slice(0, 5).join("; ") });
     const registryUpdate = await this.registry().prepareCommitRemap(rewrite.commits);
     await this.repository.updateRefs(
       [...revision.updates, ...rewrite.updates, ...registryUpdate ? [registryUpdate] : []],

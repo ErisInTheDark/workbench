@@ -110,13 +110,18 @@ import {
 import type CodexStoredTranscriptAdapter from "./CodexStoredTranscriptAdapter";
 import { createInitializeCapabilities, createInitializeRequest } from "workbench-shared/codex/protocol";
 import type { WorkbenchThreadPageReadParams } from "workbench-shared/workbench/thread/workbench-thread-page";
-import { log, logError } from "../../process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 import { WORKBENCH_PROMPT_CONTEXT_FIELD } from "../workbench-prompt-context";
 import { admitProviderNotifications, admitProviderThreads, mapProviderNotification, mapProviderThread } from "./CodexProviderIdentity";
 import type { TranscriptTextField, TranscriptLiveUpdate } from "workbench-shared/workbench/transcript/thread-transcript-stream";
 import {
   type NativeTranscriptIdentityOwners,
 } from "../../transcript/thread-identity-transcript-mapping";
+
+/** A Codex bridge step failed with an already-sanitized reason. */
+function codexFailure(subject: string, reason: string) {
+  logProcess({ source: "CODEX", subject, status: "failed", error: reason });
+}
 
 class CodexTranscriptSqliteRecordingFailure extends Error {
   constructor(cause: unknown) {
@@ -1168,7 +1173,6 @@ export default class CodexStdioBridge {
       throw new Error(`SQLite transcript recovery has no unique admitted Codex binding for thread ${threadId}.`);
     }
     const nativeThreadId = bindings[0]?.nativeThreadId ?? threadId;
-    log("codex-transcript", `capture recovery started thread=${threadId}`);
     const response = await this.dispatchManagedProviderRequest({
       method: "thread/read",
       params: { includeTurns: false, threadId: nativeThreadId },
@@ -1209,7 +1213,7 @@ export default class CodexStdioBridge {
         ...scope, completeTurnIds: turns.map(turn => NativeTurnIdSchema.parse(turn.id)),
       }], { source: "provider" }));
     }, { requireSqlite: true });
-    log("codex-transcript", `capture recovery completed thread=${threadId} turns=${turns.length}`);
+    logProcess({ source: "CODEX", subject: `thread ${threadId.slice(0, 8)} capture recovery`, status: "recovered", detail: `${turns.length} turns` });
   }
 
   async steerTurnForBrowse(threadId: string, expectedTurnId: string, input: UserInput[]) {
@@ -1444,7 +1448,7 @@ export default class CodexStdioBridge {
         }));
       }
     }).catch(error => {
-      if (error !== signal.reason) logError("codex-tool-context", sanitizeTranscriptErrorMessage(error));
+      if (error !== signal.reason) codexFailure("tool context", sanitizeTranscriptErrorMessage(error));
     });
   }
 
@@ -1554,7 +1558,7 @@ export default class CodexStdioBridge {
     } catch (failure) {
       if (signal.aborted) return;
       const detail = sanitizeTranscriptErrorMessage(failure);
-      logError("codex-patch-findings", detail);
+      codexFailure(`thread ${threadId.slice(0, 8)} patch findings`, detail);
       await this.recordPatchFindings(threadId, turnId, {
         ...item, changes: item.changes.map((change) => ({
           ...change,
@@ -1573,7 +1577,7 @@ export default class CodexStdioBridge {
     // Capture the patch before stop clears in-memory attempts. Persistence stays on the transcript queue.
     const attempt = patch ? this.fileChanges.get(threadId, turnId, patch.itemId)?.item : null;
     try {
-      if (error) logError("codex-tool-context", error);
+      if (error) codexFailure(`thread ${threadId.slice(0, 8)} tool context injection`, error);
       const finding = patch ? {
         ...(attempt ?? { id: patch.itemId, type: "fileChange" as const, changes: [] }),
         status: "failed" as const, workbenchPolicy: "automaticEscalation" as const,
@@ -1595,7 +1599,7 @@ export default class CodexStdioBridge {
       return error ? response : { id: response.id, result: { acceptedAt, itemId: item.id, turnId } };
     } catch (failure) {
       const detail = sanitizeTranscriptErrorMessage(failure);
-      logError("codex-tool-context", detail);
+      codexFailure(`thread ${threadId.slice(0, 8)} tool context settlement`, detail);
       if (patch) {
         const failed: WorkbenchFileChangeItem = {
           ...(attempt ?? { id: patch.itemId, type: "fileChange", changes: [] }),
@@ -1616,7 +1620,7 @@ export default class CodexStdioBridge {
           this.send({ id: approvalId, result: { decision: "decline" satisfies FileChangeApprovalDecision } });
           if (context.approvalRequestKey) this.pendingApprovals.delete(context.approvalRequestKey);
         } catch (failure) {
-          logError("codex-patch-approval", sanitizeTranscriptErrorMessage(failure));
+          codexFailure("patch approval", sanitizeTranscriptErrorMessage(failure));
         }
       }
     }
@@ -1629,7 +1633,7 @@ export default class CodexStdioBridge {
       `phase: ${phase}`,
       ...(upstreamId === undefined || upstreamId === null ? [] : [`upstream: ${safeId(upstreamId)}`]),
     ];
-    log("daemon", `WS codex:thread/start phase (${fields.join(", ")})`);
+    logProcess({ source: "WS", subject: "codex:thread/start", status: "pending", detail: fields.join(", ") });
   }
 
   /** Until native `thread/start` is written, every failure is a definite non-dispatch; after it, the thread may exist. */
@@ -1678,7 +1682,7 @@ export default class CodexStdioBridge {
       await this.prepareInputContext?.(threadId, trigger, text => this.injectAgentContext(threadId, text, signal), signal);
     } catch {
       signal.throwIfAborted();
-      logError("agent-context", "Context preparation failed; native input delivery will continue.");
+      logProcess({ source: "THREAD", subject: "agent context preparation", status: "failed", detail: "native input delivery continues" });
     }
     signal.throwIfAborted();
   }
@@ -1791,7 +1795,7 @@ export default class CodexStdioBridge {
         signal.throwIfAborted();
         return task();
       }).catch((error: unknown) => {
-        if (signal.aborted && error !== signal.reason) logError("codex-command", sanitizeTranscriptErrorMessage(error));
+        if (signal.aborted && error !== signal.reason) codexFailure("command", sanitizeTranscriptErrorMessage(error));
         throw error;
       });
     const nextCommand = Promise.race([work, cancellation]).finally(() => signal.removeEventListener("abort", onAbort));
@@ -1876,7 +1880,7 @@ export default class CodexStdioBridge {
     } catch (error) {
       // Removing a pending response transfers settlement here. Identity failure
       // must reject that caller, never leave it waiting forever.
-      logError("codex-response", sanitizeTranscriptErrorMessage(error));
+      codexFailure("response", sanitizeTranscriptErrorMessage(error));
       pending.reject(error);
     } finally {
       this.pendingResponses.delete(Number(message.id));
@@ -1893,7 +1897,7 @@ export default class CodexStdioBridge {
             });
           } catch { return true; }
         });
-        if (unbound) logError("codex-creation", "Early native start was not admitted because its owner was uncorrelated.");
+        if (unbound) logProcess({ source: "CODEX", subject: "early native start", status: "refused", detail: "its owner was uncorrelated" });
       }
     }
   }
@@ -2138,7 +2142,7 @@ export default class CodexStdioBridge {
         if (!failedPatch) return;
         const { threadId, turnId, item } = failedPatch;
         this.trackBackground(this.analyseFailedPatch(threadId, turnId, item, this.settledTranscriptLane(threadId))
-          .catch((failure) => logError("codex-patch-findings", sanitizeTranscriptErrorMessage(failure))));
+          .catch((failure) => codexFailure("patch findings", sanitizeTranscriptErrorMessage(failure))));
       };
       if (message.method === "turn/started") {
         const threadId = asString(asRecord(message.params)?.threadId)?.trim();
@@ -2336,7 +2340,7 @@ export default class CodexStdioBridge {
     });
     if (!diagnostic) return;
     this.transcriptLastLogAt = diagnostic.loggedAt;
-    logError("codex-transcript", diagnostic.message);
+    codexFailure("transcript", diagnostic.message);
   }
 
   private captureTranscriptClientRequest(
@@ -2423,7 +2427,8 @@ export default class CodexStdioBridge {
             for (let depth = 0; depth < 4 && cause instanceof Error && cause.cause instanceof Error; depth++) {
               cause = cause.cause;
             }
-            logError("codex-transcript", `capture failed ${label.slice(0, 200)}: ${sanitizeTranscriptErrorMessage(error).slice(0, 500)}${cause !== error ? ` cause=${sanitizeTranscriptErrorMessage(cause).slice(0, 500)}` : ""}`);
+            codexFailure(`capture ${label.slice(0, 200)}`,
+              `${sanitizeTranscriptErrorMessage(error).slice(0, 500)}${cause !== error ? `\ncause: ${sanitizeTranscriptErrorMessage(cause).slice(0, 500)}` : ""}`);
           }
           if (options.requireSqlite || (options.propagateFailure && !(error instanceof CodexTranscriptSqliteRecordingFailure))) {
             throw error;
@@ -2496,7 +2501,7 @@ export default class CodexStdioBridge {
     }, error => {
       if (this.pendingApprovals.get(pending.requestKey) !== pending) return;
       // Nobody can see this request, so fail closed rather than leaving the turn waiting forever.
-      logError("codex-approval", `Approval could not be shown; declining: ${sanitizeTranscriptErrorMessage(error)}`);
+      logProcess({ source: "CODEX", subject: "approval display", status: "failed", detail: "declining it", error: sanitizeTranscriptErrorMessage(error) });
       this.applyApprovalDecision(pending, { kind: "decline" });
     });
   }
@@ -2517,7 +2522,7 @@ export default class CodexStdioBridge {
         threadId: pending.threadId, turnId: pending.params.turnId,
         approvalId: pending.upstreamRequestId, approvalRequestKey: pending.requestKey,
         item: { id: randomUUID(), type: "functionCallOutput", name: "command_approval", namespace: "workbench", output: decision.feedback },
-      }).catch(error => logError("codex-command-approval", sanitizeTranscriptErrorMessage(error)));
+      }).catch(error => codexFailure("command approval", sanitizeTranscriptErrorMessage(error)));
       return;
     }
     this.pendingApprovals.delete(pending.requestKey);
@@ -2902,7 +2907,7 @@ export default class CodexStdioBridge {
       return stored ?? undefined;
     } catch {
       signal.throwIfAborted();
-      logError("codex-context-usage", "Unable to restore context usage; thread content remains available.");
+      logProcess({ source: "CODEX", subject: "context usage restore", status: "failed", detail: "thread content remains available" });
       return undefined;
     }
   }
@@ -3594,7 +3599,7 @@ export default class CodexStdioBridge {
           snapshot: { tokenUsage: readCodexContextUsage(observation.threadId, notification) }, initialise: false,
         }];
       } catch {
-        logError("codex-context-usage", "Rejected malformed context measurement; accounting observation retained.");
+        logProcess({ source: "CODEX", subject: "context measurement", status: "rejected", detail: "malformed; the accounting observation is kept" });
         return [observation];
       }
     }

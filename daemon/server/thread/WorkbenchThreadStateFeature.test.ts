@@ -1,5 +1,6 @@
 /* Exports: none. Tests protect provider normalization, state routing, relationships, reconciliation, Git projection, retention, resume, and titles. */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import fs from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import path from "node:path";
@@ -1116,7 +1117,7 @@ test("a project gone from the catalogue reconciles quietly as stored, without as
       return { id: request.id ?? null, result: { data: [], nextCursor: null } };
     }),
     listSubagents: async () => ({ subagents: [] }),
-    log: message => logs.push(message),
+    log: entry => logs.push(formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "")),
     resolveProjectById: async () => { throw new Error("Unknown project."); },
     resolveProjectFromCwd: async () => { throw new Error("Unknown project."); },
     transitions: passthroughTransitions,
@@ -1517,7 +1518,7 @@ test("Git snapshot reconciliation failures reach the bounded feature log", async
     getProjectCatalog: () => discoveredProject("C:/workspace"),
     gitArcs: { ...noGitArcs, listLifecycleStates: async () => { throw new Error("Git snapshot exploded."); } },
     listSubagents: async () => ({ subagents: [] }),
-    log: (message) => logs.push(message),
+    log: entry => logs.push(formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "")),
     harnesses: createHarnesses(async () => { throw new Error("Provider reconciliation must not start after the initial Git snapshot fails."); }),
     resolveProjectById: async () => ({ id: fixtureIdentityValues.ProjectId.project, rootPath: "C:/workspace" }),
     resolveProjectFromCwd: async (cwd) => ({ cwd, project: { id: fixtureIdentityValues.ProjectId.project, rootPath: "C:/workspace" } }),
@@ -1527,7 +1528,7 @@ test("Git snapshot reconciliation failures reach the bounded feature log", async
   await feature.controller.readProject(fixtureIdentityValues.ProjectId["project"]);
   await waitFor(() => logs.length === 1, "Git snapshot reconciliation failure was not logged.");
   assert.ok(logs[0]?.includes(fixtureIdentityValues.ProjectId.project));
-  assert.match(logs[0] ?? "", /reconciliation failed .*error=Git snapshot exploded\./u);
+  assert.match(logs[0] ?? "", /reconciliation failed\n.*Git snapshot exploded\./u);
   assert.equal((await feature.controller.getSnapshot(fixtureIdentityValues.ProjectId["project"])).error, "Git snapshot exploded.");
   await feature.dispose();
   await temporary.dispose();

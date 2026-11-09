@@ -3,6 +3,7 @@
  * and a review only runs with a selected, usable reviewer.
  */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 import Database from "better-sqlite3";
 import { compileWorkbenchDatabaseStatement, type WorkbenchDatabaseRow } from "workbench-shared/database/workbench-database-statements";
@@ -36,7 +37,7 @@ function setup(overrides: Partial<WorkbenchApprovalReviewOptions> = {}) {
   };
   const create = (options: Partial<WorkbenchApprovalReviewOptions> = {}) => new WorkbenchApprovalReviewController({
     database: port, readDeviceIdentity: async () => "device-a", readOpenCodeApiKey: async () => null,
-    codexReviewer: () => null, user: () => "chiri", warn: message => { warnings.push(message); },
+    codexReviewer: () => null, user: () => "chiri", log: entry => { warnings.push(plainProcessLog(entry)); },
     fetch: (async () => { throw new Error("offline in tests"); }) as unknown as typeof fetch,
     ...overrides, ...options,
   });

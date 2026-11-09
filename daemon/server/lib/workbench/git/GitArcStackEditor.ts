@@ -8,6 +8,7 @@
  * - GitArcStackEditResult: per-proposal outcomes, rewritten layers, stack tip and paths returned to active claims.
  */
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
+import { logProcess } from "workbench-shared/process/process-log";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import type { GitArcRestackOutcome } from "workbench-shared/workbench/git/git-arc-restack";
 import {
@@ -247,7 +248,7 @@ export default class GitArcStackEditor {
         freezeSettledProposals: true,
       })
       : { commits: new Map<string, string>(), deletes: [], updates: [], warnings: [] };
-    if (rewrite.warnings.length) console.warn(`Git arc stack edit skipped refs: ${rewrite.warnings.slice(0, 5).join("; ")}`);
+    if (rewrite.warnings.length) logProcess({ source: "GIT", subject: "arc stack edit", status: "skipped", detail: rewrite.warnings.slice(0, 5).join("; ") });
     const commits = rewrite.commits;
 
     const proposalUpdates: GitRefUpdate[] = [];

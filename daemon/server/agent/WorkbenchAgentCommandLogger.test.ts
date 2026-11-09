@@ -86,7 +86,7 @@ test("reports failure reasons after error completions, never for cancellations, 
       activeTimers += 1;
       return activeTimers as never;
     },
-    writeLine: (line) => { lines.push(line.replace(/\u001b\[[0-9;]*m/gu, "")); },
+    writeLine: (line) => { lines.push(...line.replace(/\u001b\[[0-9;]*m/gu, "").split("\n")); },
   });
 
   const failed = Response.json({}, { status: 400 });

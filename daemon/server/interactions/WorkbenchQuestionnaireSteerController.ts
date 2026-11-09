@@ -3,6 +3,7 @@
  * - joinUserInputs: join messages into one input, adjacent text separated by a blank line.
  * - default WorkbenchQuestionnaireSteerController: own virtual steers: report when a held questionnaire's turn is not live, hold messages sent meanwhile, hand them to the answer's continuation, and release them undelivered once no questionnaire waits.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
 import {
   WorkbenchItemIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema,
@@ -54,7 +55,7 @@ export default class WorkbenchQuestionnaireSteerController {
     readSteers(threadId: string): Promise<readonly WorkbenchSteerHistoryEntry[]>;
     record: DaemonTranscriptRegistration["record"];
     now(): number;
-    warn(message: string): void;
+    log: ProcessLogPort;
   }) {}
 
   /**
@@ -103,7 +104,7 @@ export default class WorkbenchQuestionnaireSteerController {
         await this.resolve(steers, "dismissed");
       } catch (error) {
         // The continuation already carries them; release at the next turn start retires copies left pending.
-        this.ports.warn(`Delivered virtual steers for ${threadId.slice(0, 120)} could not be retired: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`);
+        this.ports.log({ source: "THREAD", subject: `${threadId} delivered virtual steer retirement`, status: "failed", error });
       }
       return result;
     });

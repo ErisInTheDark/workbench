@@ -5,12 +5,12 @@
  * - expensiveCommandSlots: hardware-derived concurrent expensive-command limit.
  * - default WorkbenchCommandCapacity: machine-wide FIFO admission for expensive agent commands, gated on memory pressure.
  */
-import { dim } from "workbench-shared/process/terminal-style";
+import type { ProcessLogPort, ProcessLogStatus } from "workbench-shared/process/process-log";
 
 export interface WorkbenchCommandCapacityOptions {
   slots: number;
   readMemory(): { free: number; total: number };
-  log(message: string): void;
+  log: ProcessLogPort;
   /** Below this free-memory share, no additional expensive command starts while another runs. */
   minimumFreeShare?: number;
   now?: () => number;
@@ -128,13 +128,13 @@ export default class WorkbenchCommandCapacity {
       };
       const skip = () => {
         leave();
-        this.options.log(` CMD expensive command started now, skipping the queue ${dim(`(${label(command)})`)}`);
+        this.report(command, "skipped", "started now, outside the queue");
         ticket?.admitted(this.now());
         resolve(false);
       };
       signal.addEventListener("abort", abort, { once: true });
       ticket?.skip?.addEventListener("abort", skip, { once: true });
-      this.options.log(` CMD expensive command queued ${dim(`(${this.waiting.length} ahead, ${this.running} running: ${label(command)})`)}`);
+      this.report(command, "waiting", `${this.waiting.length} ahead, ${this.running} running`);
       ticket?.queued(waiter.queuedAt);
       this.waiting.push(waiter);
       if (ticket?.skip?.aborted) skip();
@@ -148,7 +148,7 @@ export default class WorkbenchCommandCapacity {
     while (this.waiting.length && this.canStart()) {
       const next = this.waiting.shift()!;
       this.running += 1;
-      this.options.log(` CMD expensive command started after ${Math.round((this.now() - next.queuedAt) / 1_000)}s in queue ${dim(`(${label(next.command)})`)}`);
+      this.report(next.command, "admitted", "from the queue", this.now() - next.queuedAt);
       next.admit();
     }
     const head = this.waiting[0];
@@ -157,12 +157,16 @@ export default class WorkbenchCommandCapacity {
     if (!memory) return;
     if (!head.reportedPressure) {
       head.reportedPressure = true;
-      this.options.log(` CMD expensive command waiting for memory ${dim(`(${(memory.free / GIGABYTE).toFixed(1)}/${Math.round(memory.total / GIGABYTE)}GB free: ${label(head.command)})`)}`);
+      this.report(head.command, "waiting", `for memory: ${(memory.free / GIGABYTE).toFixed(1)}/${Math.round(memory.total / GIGABYTE)}GB free`);
     }
     this.cancelRecheck = (this.options.schedule ?? defaultSchedule)(() => {
       this.cancelRecheck = null;
       this.pump();
     }, PRESSURE_RECHECK_MS);
+  }
+
+  private report(command: string, status: ProcessLogStatus, detail: string, elapsedMs?: number) {
+    this.options.log({ source: "EXEC", subject: `expensive ${label(command)}`, status, detail, ...elapsedMs === undefined ? {} : { elapsedMs } });
   }
 
   private stopRecheck() {

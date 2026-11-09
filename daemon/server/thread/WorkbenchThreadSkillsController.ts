@@ -5,6 +5,7 @@
  *   active bodies (first send of user activations, compaction re-send), deactivation notices, and changes to the skill list its
  *   prefix froze (refrozen at the next build after compaction).
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { WorkbenchContextAdmission } from "workbench-shared/workbench/provider/provider-context";
 import {
@@ -40,7 +41,7 @@ export interface WorkbenchThreadSkillsOptions {
   listSkills(target: WorkbenchAgentContextTarget): Promise<readonly WorkbenchSkillCatalogEntry[]>;
   noteSkills(target: WorkbenchAgentContextTarget, skills: readonly WorkbenchSkillCatalogEntry[]): Promise<void>;
   refreezeSkills(target: WorkbenchAgentContextTarget): Promise<void>;
-  warn(message: string): void;
+  log: ProcessLogPort;
   now?(): number;
 }
 
@@ -110,8 +111,7 @@ export default class WorkbenchThreadSkillsController {
         if (await this.options.publish(target, contribution.text) === "admitted") await contribution.admitted?.();
       }
     }).catch((error: unknown) => {
-      this.options.warn(`Skill notice delivery failed; it stays pending: ${
-        error instanceof Error ? error.message.slice(0, 300) : "unknown failure"}`);
+      this.options.log({ source: "SKILL", subject: "notice delivery", status: "failed", detail: "stays pending", error });
     }).finally(() => {
       if (this.#flushes.get(target.threadId) === flushed) this.#flushes.delete(target.threadId);
     });

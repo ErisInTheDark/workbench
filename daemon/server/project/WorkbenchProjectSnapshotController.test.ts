@@ -106,7 +106,7 @@ function createHarness({
   const controller = new WorkbenchProjectSnapshotController({
     observeProject,
     cacheTtlMs: 100,
-    logError: (message) => { errors.push(message); },
+    log: (entry) => { errors.push(`${entry.subject} ${String(entry.error ?? entry.detail ?? "")}`); },
     maxProjectSnapshots,
     now: () => now,
     operations: {

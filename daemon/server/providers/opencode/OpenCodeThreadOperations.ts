@@ -5,6 +5,7 @@
  * - default OpenCodeThreadOperations: own OpenCode thread admission, session relocation and interruption, and canonical history.
  */
 import { pathToFileURL } from "node:url";
+import { logProcess } from "workbench-shared/process/process-log";
 import { randomUUID } from "node:crypto";
 import { describeErrorCauseChain } from "workbench-shared/process/error-cause-chain";
 import type { SessionInboxInfo, SessionInfo, SessionMessageInfo, SessionMessageUser } from "@opencode/client";
@@ -231,8 +232,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     try {
       await this.options.collectInputContext(threadId, trigger, text => { texts.push(text); }, this.options.signal);
     } catch (error) {
-      console.warn("[opencode] input-time agent context was not collected",
-        error instanceof Error ? error.message.slice(0, 300) : "unknown failure");
+      logProcess({ source: "OPENCODE", subject: "input-time agent context collection", status: "failed", error });
     }
     return texts;
   }
@@ -306,9 +306,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
           try {
             await this.options.identities.releaseReplacementBinding({ threadId: identity.threadId, native });
           } catch (releaseError) {
-            console.warn(`[opencode] unused rollover binding release failed: ${
-              releaseError instanceof Error ? releaseError.message.slice(0, 300) : "unknown failure"
-            }`);
+            logProcess({ source: "OPENCODE", subject: "unused rollover binding release", status: "failed", error: releaseError });
           }
         }
         throw error;
@@ -388,14 +386,12 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
         const sessionId = this.deferredCreatedSessions.values().next().value!;
         this.deferredCreatedSessions.delete(sessionId);
         if (!this.sessions.has(sessionId)) {
-          console.error("[opencode] early session could not be correlated to a captured creation.");
+          logProcess({ source: "OPENCODE", subject: `early session ${sessionId}`, status: "skipped", detail: "no captured creation to correlate with" });
           continue;
         }
         try { await this.syncNative(sessionId); }
         catch (error) {
-          console.error(`[opencode] deferred session admission failed: ${
-            error instanceof Error ? error.message.slice(0, 500) : "unknown failure"
-          }`);
+          logProcess({ source: "OPENCODE", subject: `deferred session ${sessionId} admission`, status: "failed", error });
         }
       }
       this.pendingCreations.delete(operation);
@@ -659,7 +655,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
       const warning = `Turn accepted, but model/profile recency could not be saved: ${
         error instanceof Error ? error.message.slice(0, 300) : "unknown failure"
       }`;
-      console.warn("[opencode]", warning);
+      logProcess({ source: "OPENCODE", subject: "turn start", status: "warning", detail: warning });
       return { kind: "started", turn, warning };
     }
   }
@@ -881,8 +877,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
         durableWorking.set(binding.nativeThreadId, turnId);
       } catch (error) {
         if (signal.aborted) throw error;
-        console.warn(`[opencode] working thread ${record.identity.threadId} has no native session to reconcile: ${
-          describeErrorCauseChain(error, 500)}`);
+        logProcess({ source: "OPENCODE", subject: `working thread ${record.identity.threadId.slice(0, 8)} reconciliation`, status: "unavailable", detail: "no native session", error });
       }
     }
     const candidates = new Set([
@@ -901,7 +896,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
         if (observation) observations.push(observation);
       } catch (error) {
         if (signal.aborted) throw error;
-        console.warn(`[opencode] activity reconciliation failed for session ${sessionID}: ${describeErrorCauseChain(error, 500)}`);
+        logProcess({ source: "OPENCODE", subject: `session ${sessionID} activity reconciliation`, status: "failed", error });
       }
     }
     return observations;
@@ -1137,9 +1132,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
         displayLabel: null,
       });
     }).catch(error => {
-      console.error(`[opencode] prompt failure reconciliation failed: ${
-        error instanceof Error ? error.message.slice(0, 500) : "unknown failure"
-      }`);
+      logProcess({ source: "OPENCODE", subject: "prompt failure reconciliation", status: "failed", error });
     }).finally(() => {
       this.pendingPrompts.delete(tracked);
     });
@@ -1282,9 +1275,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
         observedAt: Date.now(),
       });
     } catch (error) {
-      console.warn(`[opencode] interrupted turn transcript settlement failed: ${
-        error instanceof Error ? error.message.slice(0, 500) : "unknown failure"
-      }`);
+      logProcess({ source: "OPENCODE", subject: "interrupted turn transcript settlement", status: "failed", error });
     }
     await this.retireStoppedInbox(client, nativeThreadId, synced.threadId, turnId);
     const [active, inbox] = await Promise.all([

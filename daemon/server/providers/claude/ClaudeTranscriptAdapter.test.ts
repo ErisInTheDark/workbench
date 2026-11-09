@@ -342,12 +342,13 @@ test("Claude's compacting status starts a compaction and its boundary completes 
 });
 
 test("Claude's success status is not a second completion, and a failed result fails the compaction", async (t) => {
-  const warnings = t.mock.method(console, "warn", () => undefined);
+  const warnings = t.mock.method(console, "error", () => undefined);
   const { adapter, records } = fixture();
   await adapter.recordCompactionMessage(threadId, turnId, compactionStatus({ compact_result: "success" }));
   await adapter.recordCompactionMessage(threadId, turnId, compactionStatus({ status: "requesting" }));
   assert.deepEqual(compactionReports(records), []);
   await adapter.recordCompactionMessage(threadId, turnId, compactionStatus({ compact_result: "failed", compact_error: "too large" }));
   assert.deepEqual(compactionReports(records), [["failed", null, null]]);
-  assert.deepEqual(warnings.mock.calls.map(call => call.arguments), [["[claude] context compaction failed", "too large"]]);
+  assert.equal(warnings.mock.callCount(), 1);
+  assert.match(String(warnings.mock.calls[0]!.arguments[0]).replace(/\u001b\[[0-9;]*m/gu, ""), /context compaction failed\n.* too large$/u);
 });

@@ -57,8 +57,9 @@ import {
   describeWebSocketEvent, formatWebSocketSendFailure, webSocketMethodLabel as methodLabel,
 } from "./transport/websocket-log-format";
 import {
-  dimWebSocketDetail, formatWebSocketBytes as formatBytes, threadEventSubject as providerEventSubject,
+  formatWebSocketBytes as formatBytes, threadEventSubject as providerEventSubject,
 } from "workbench-shared/process/websocket-traffic-format";
+import { formatLogDuration, formatProcessLog, type ProcessLogEntry } from "workbench-shared/process/process-log";
 import { transcriptSnapshotForProtocol } from "./database/transcript/transcript-wire-compatibility";
 import WorkbenchWorkspaceObservationController, { type DaemonObservationChange } from "./transport/WorkbenchWorkspaceObservationController";
 import {
@@ -84,10 +85,6 @@ const DEFAULT_PENDING_THRESHOLD_MS = 2_000;
 /** Owner: socket spy. A local app answers from memory in milliseconds; past this the CLI reports it unanswered. */
 const SPY_ANSWER_DEADLINE_MS = 2_000;
 const PENDING_WARNING_INTERVAL_MS = 2_000;
-const ANSI_GREEN = "\u001b[32m";
-const ANSI_RED = "\u001b[31m";
-const ANSI_YELLOW = "\u001b[33m";
-const ANSI_RESET = "\u001b[0m";
 
 type RequestId = number | string | null;
 type Timer = ReturnType<typeof setTimeout>;
@@ -160,7 +157,7 @@ interface PendingRequest extends WorkbenchWebSocketPendingRequestState {
 }
 
 export interface WorkbenchWebSocketRequestControllerOptions {
-  workspace?: Omit<ConstructorParameters<typeof WorkbenchWorkspaceObservationController<BridgeClient>>[0], "publish" | "warn" | "reload">;
+  workspace?: Omit<ConstructorParameters<typeof WorkbenchWorkspaceObservationController<BridgeClient>>[0], "publish" | "log" | "reload">;
   voice?: DaemonRuntimeObjects["voice"];
   repo?: Pick<DaemonRuntimeObjects["repo"], "readAvailability">;
   reportDelivery: (delivery: WorkbenchWebSocketDelivery) => void;
@@ -189,20 +186,6 @@ function asRecord(value: unknown) {
   return value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
     : null;
-}
-
-function formatDuration(value: number) {
-  const duration = Math.max(0, value);
-  return duration < 1_000 ? `${Math.round(duration)}ms` : `${(duration / 1_000).toFixed(1)}s`;
-}
-
-function completionToken(outcome: CompletionOutcome) {
-  const color = outcome === "ok" ? ANSI_GREEN : ANSI_RED;
-  return `${color}${outcome}${ANSI_RESET}`;
-}
-
-function pendingToken() {
-  return `${ANSI_YELLOW}pending${ANSI_RESET}`;
 }
 
 function readResponseId(message: unknown): RequestId | undefined {
@@ -327,7 +310,7 @@ export default class WorkbenchWebSocketRequestController {
       ...this.workspaceOwners,
       reload: { read: () => this.reload.getReloadDirtSnapshot(), subscribe: listener => this.reload.subscribeReloadDirt(listener) },
       publish: (client, params, change) => this.publishWorkspace(client, params, change),
-      warn: message => this.writeLine(`[workspace] ${message}`),
+      log: entry => this.log(entry),
     });
     this.workspace = workspace;
     const interests = this.workspaceInterests;
@@ -383,7 +366,7 @@ export default class WorkbenchWebSocketRequestController {
           method: WORKBENCH_STATS_IMPORT_UPDATED_METHOD,
           params: progress,
         }).catch((error: unknown) => {
-          this.writeLine(`[stats-import] ${error instanceof Error ? error.message : String(error)}`);
+          this.log({ source: "STATS", subject: "import progress publication", status: "failed", error });
         });
       }
     });
@@ -423,7 +406,7 @@ export default class WorkbenchWebSocketRequestController {
     if (method === WEBSOCKET_SPY_RESULT_METHOD) {
       const answer = WebSocketSpyResultNotificationSchema.safeParse(message);
       if (answer.success) this.spyQueries.get(answer.data.params.requestId)?.(answer.data.params.result);
-      else this.writeLine("[socket-spy] rejected an app spy result that did not match its contract");
+      else this.log({ source: "WS", subject: "app spy result", status: "invalid", detail: "does not match its contract" });
       return;
     }
     // Relay presence and results belong to the process-wide relay, which outlives this routing generation.
@@ -438,7 +421,7 @@ export default class WorkbenchWebSocketRequestController {
     if (method === WORKBENCH_RPC_CANCEL_METHOD) {
       const cancel = WorkbenchRpcCancelSchema.safeParse(message);
       if (cancel.success) this.inflight.get(connectionId)?.cancel(cancel.data);
-      else this.writeLine("[socket] rejected a request cancellation that did not match its contract");
+      else this.log({ source: "WS", subject: "request cancellation", status: "invalid", detail: "does not match its contract" });
       return;
     }
 
@@ -493,7 +476,7 @@ export default class WorkbenchWebSocketRequestController {
           const message = invalid ? "Workspace observation request is invalid."
             : (error instanceof Error ? error.message : "Workspace observation failed.")
               .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 512);
-          if (!invalid) this.writeLine(`[workspace] ${message}`);
+          if (!invalid) this.log({ source: "WS", subject: "workspace observation", status: "failed", error });
           await this.sendJsonToClient(client, { id: requestId, error: { code: invalid ? -32602 : -32000, message } });
         }
         return;
@@ -690,7 +673,7 @@ export default class WorkbenchWebSocketRequestController {
     const jsonMs = serializedAt - serializeStartedAt;
     const outBytes = Buffer.byteLength(serialized);
     if (options.warnAboveBytes !== undefined && outBytes > options.warnAboveBytes) {
-      this.writeLine(`[workspace] oversized push ${formatBytes(outBytes)}: ${options.eventDetail ?? eventMethod ?? "message"}`);
+      this.log({ source: "WS", subject: `push ${options.eventDetail ?? eventMethod ?? "message"}`, status: "oversized", detail: formatBytes(outBytes) });
     }
     if (client.readyState !== client.OPEN) {
       if (streamEvent) this.stream.abandonDelivery(streamEvent);
@@ -826,7 +809,7 @@ export default class WorkbenchWebSocketRequestController {
     for (const requests of this.pending.values()) for (const request of requests.values()) this.scheduleWarning(request);
     for (const subscription of this.transcriptSubscriptions.values()) {
       void this.subscribeTranscript(subscription).catch((error: unknown) => {
-        this.writeLine(`[transcript] restore subscription failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`);
+        this.log({ source: "TRANSCRIPT", subject: `thread ${subscription.threadId.slice(0, 8)} subscription restore`, status: "failed", error });
       });
     }
     await this.start();
@@ -867,7 +850,7 @@ export default class WorkbenchWebSocketRequestController {
       return this.transcript.prefetch(request.params);
     }
     if (request.kind === "reportConformance") {
-      this.writeLine(`[workbench-transcript-conformance] ${JSON.stringify(request.params)}`);
+      this.log({ source: "TRANSCRIPT", subject: "client conformance", status: "warning", detail: JSON.stringify(request.params) });
       return { reported: true };
     }
     const { subscriptionId } = request.params;
@@ -934,7 +917,9 @@ export default class WorkbenchWebSocketRequestController {
             void this.sendJsonToClient(subscription.client, {
               method: workbenchTranscriptNotifications.streamed.method,
               params: { subscriptionId: subscription.subscriptionId, update },
-            }, { eventSubject: transcriptSubject(subscription.threadId) }).catch(error => this.writeLine(`[transcript] stream publication failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`));
+            }, { eventSubject: transcriptSubject(subscription.threadId) }).catch(error => this.log({
+              source: "TRANSCRIPT", subject: `thread ${subscription.threadId.slice(0, 8)} stream publication`, status: "failed", error,
+            }));
           },
         } : {}),
       });
@@ -970,7 +955,7 @@ export default class WorkbenchWebSocketRequestController {
         method: WORKBENCH_RELOAD_DIRT_UPDATED_METHOD,
         params: envelope,
       }).catch((error: unknown) => {
-        this.writeLine(`[daemon-reload-dirt] ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+        this.log({ source: "RELOAD", subject: "reload dirt publication", status: "failed", error });
       });
     }
   }
@@ -1015,7 +1000,7 @@ export default class WorkbenchWebSocketRequestController {
       request.timer = null;
       if (this.detached || this.pending.get(request.client)?.get(request.id) !== request) return;
       const now = this.now();
-      this.writeLine(` WS ${request.method} ${pendingToken()} after ${formatDuration(now - request.startedAt)}`);
+      this.log({ source: "WS", subject: request.method, status: "pending", elapsedMs: now - request.startedAt });
       request.nextWarningAt = now + PENDING_WARNING_INTERVAL_MS;
       this.scheduleWarning(request);
     }, Math.max(0, request.nextWarningAt - this.now()));
@@ -1036,9 +1021,16 @@ export default class WorkbenchWebSocketRequestController {
     if (requests?.get(request.id) === request) requests.delete(request.id);
     if (requests?.size === 0) this.pending.delete(request.client);
     const totalMs = this.now() - request.startedAt;
-    const detail = dimWebSocketDetail(`(process: ${formatDuration(processMs)}, json: ${formatDuration(jsonMs)}, send: ${formatDuration(sendMs)}, in: ${formatBytes(request.inBytes)}, out: ${formatBytes(outBytes)})`);
-    this.writeLine(` WS ${request.method} ${completionToken(outcome)} in ${formatDuration(totalMs)} ${detail}`);
-    if (errorMessage) this.writeLine(` WS ${request.method} ${ANSI_RED}${errorMessage}${ANSI_RESET}`);
+    this.log({
+      source: "WS", subject: request.method, status: outcome, elapsedMs: totalMs,
+      detail: `process: ${formatLogDuration(processMs)}, json: ${formatLogDuration(jsonMs)}, send: ${formatLogDuration(sendMs)}, `
+        + `in: ${formatBytes(request.inBytes)}, out: ${formatBytes(outBytes)}`,
+      ...errorMessage ? { error: errorMessage } : {},
+    });
+  }
+
+  private log(entry: ProcessLogEntry) {
+    this.writeLine(formatProcessLog(entry));
   }
 
   private assertActive() {

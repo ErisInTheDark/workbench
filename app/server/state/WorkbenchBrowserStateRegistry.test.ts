@@ -14,7 +14,7 @@ import { appStateSchema } from "workbench-shared/state/workbench-app-state-schem
 import { projectWorkbenchClientStateRows } from "workbench-shared/state/workbench-client-state-projection";
 import type { WorkbenchClientStateRecord } from "workbench-shared/state/workbench-client-state";
 import { DaemonIdSchema, LogicalProjectIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
-import { DATABASE_LOG_PREFIX } from "workbench-shared/database/database-log-format";
+import { processLogPrefix } from "workbench-shared/process/process-log";
 import { preserveWorkbenchDatabaseBackup } from "workbench-shared/database/workbench-database-migration";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 
@@ -379,7 +379,7 @@ async function fixture(context: TestContext) {
 
 test("opening an existing browser database backs it up before upgrading", async (context) => {
   const { directory, registry } = await fixture(context);
-  captureTestOutput(context, process.stdout, text => text.startsWith(DATABASE_LOG_PREFIX));
+  captureTestOutput(context, process.stdout, text => text.startsWith(processLogPrefix("DB")));
   const browserDirectory = path.join(directory, "browser-state");
   await fs.mkdir(browserDirectory);
   const databasePath = path.join(browserDirectory, `${BROWSER_A}.sqlite3`);
@@ -405,7 +405,7 @@ test("opening an existing browser database backs it up before upgrading", async 
 
 test("late browser rollback reports progress with the opening browser identity", async context => {
   const { directory, shared } = await fixture(context);
-  captureTestOutput(context, process.stdout, text => text.startsWith(DATABASE_LOG_PREFIX)
+  captureTestOutput(context, process.stdout, text => text.startsWith(processLogPrefix("DB"))
     || text.startsWith("[database] restored schema "));
   const browserDirectory = path.join(directory, "browser-state");
   await fs.mkdir(browserDirectory);

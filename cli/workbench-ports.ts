@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { WorkbenchServiceSnapshot } from "../shared/http/workbench-service.ts";
 import WorkbenchServiceClient from "../shared/process/WorkbenchServiceClient.ts";
+import { plainProcessLog } from "../shared/process/process-log.ts";
 import { readServiceEndpoint } from "../shared/process/workbench-service-endpoint.ts";
 import resolveWorkbenchDataRoot from "../shared/workbench-data-root.ts";
 
@@ -61,7 +62,7 @@ export async function readWorkbenchPorts(
     endpointPath,
     read: async () => endpoint,
     observe: () => () => {},
-    warn,
+    log: entry => warn(plainProcessLog(entry)),
   });
   try {
     await client.start();

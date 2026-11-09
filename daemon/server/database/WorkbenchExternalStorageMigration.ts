@@ -19,6 +19,7 @@ import WorkbenchTranscriptAssetStore, { type TranscriptAssetWrite } from "./tran
 import { encodeTranscriptPathSegment } from "../providers/codex/codex-transcript-normalizers.ts";
 import WorkbenchLegacyDiffArtifactStore from "./git/WorkbenchLegacyDiffArtifactStore.ts";
 import { normalizeThreadId } from "workbench-shared/workbench/git/git-arc-storage";
+import { logProcess } from "workbench-shared/process/process-log";
 
 const capabilitiesSchema = z.object({ browseRawCommandsEnabled: z.boolean().optional().default(false) });
 const sessionSchema = z.object({
@@ -172,7 +173,10 @@ export default class WorkbenchExternalStorageMigration {
       }
     })();
     if (orphanedGapCount) {
-      console.warn(`[database] retained ${orphanedGapCount} orphaned capture-gap markers in the legacy rollback input; no current thread owners exist.`);
+      logProcess({
+        source: "DB", subject: "external storage conversion", status: "warning",
+        detail: `kept ${orphanedGapCount} orphaned capture-gap markers in the legacy rollback input; no current thread owns them`,
+      });
     }
   }
 

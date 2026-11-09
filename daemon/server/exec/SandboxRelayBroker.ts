@@ -9,7 +9,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
 import { verifyNativeSidecarArtifact } from "workbench-shared/native/native-sidecar-artifact";
 import type { NativeArtifactStager } from "workbench-shared/process/NativeArtifactStage";
-import { logError } from "../process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 import { readListeningLoopbackPorts } from "./proc-net-listeners";
 import {
   RELAY_ENV_KEY, RELAY_MESSAGE_BYTES, RELAY_SIDECAR_ARTIFACT, RelayMessageSchema, encodeBrokerMessage, type BrokerMessage,
@@ -136,7 +136,7 @@ export default class SandboxRelayBroker {
   private disposed = false;
 
   constructor(private readonly options: SandboxRelayBrokerOptions) {
-    this.reportError = options.reportError ?? (message => logError("sandbox-relay", message));
+    this.reportError = options.reportError ?? (message => logProcess({ source: "EXEC", subject: "sandbox relay", status: "failed", error: message }));
   }
 
   /** Wraps one sandboxed command in the relay, or returns null so it runs unrelayed. */

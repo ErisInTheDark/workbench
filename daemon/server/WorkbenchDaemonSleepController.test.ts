@@ -1,5 +1,6 @@
 /* No production exports. Protect idle assessment, commit fencing and reload disposal. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 import WorkbenchDaemonSleepController from "./WorkbenchDaemonSleepController";
 import type { DaemonSleepMessage } from "workbench-shared/http/workbench-daemon-lifecycle";
@@ -12,7 +13,7 @@ function fixture() {
   const owner = new WorkbenchDaemonSleepController({
     demanded: () => state.demand, connected: () => state.connected, idle: () => state.idle,
     send: async message => { sent.push(message); }, commit: async id => { commits.push(id); },
-    warn: message => { throw new Error(message); },
+    log: entry => { throw new Error(entry.subject); },
     schedule: next => { check = next; return () => { if (check === next) check = null; }; },
   });
   return { owner, state, sent, commits, tick() {
@@ -88,7 +89,7 @@ test("an idle-reader failure releases the host fence and disables sleep instead 
     idle: () => { if (broken) throw new Error("owner unavailable"); return true; },
     send: async message => { sent.push(message); },
     commit: async () => assert.fail("Failed idleness cannot commit shutdown."),
-    warn: message => { warnings.push(message); },
+    log: entry => { warnings.push(plainProcessLog(entry)); },
     schedule: callback => { check = callback; return () => {}; },
   });
   owner.refresh(); check();

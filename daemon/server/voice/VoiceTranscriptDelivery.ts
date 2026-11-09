@@ -2,6 +2,7 @@
  * Exports:
  * - default VoiceTranscriptDelivery: ordered, coalesced transcript admission and final-input drain.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import type { TranscriptDelta } from "workbench-shared/workbench/voice/voice-contract";
 import type { SingleFileInput } from "workbench-shared/workbench/provider/provider-single-file";
 
@@ -14,7 +15,7 @@ export default class VoiceTranscriptDelivery {
   private closed = false;
   constructor(
     private readonly send: (input: SingleFileInput) => Promise<void>,
-    private readonly onError: (error: Error) => void = error => console.warn("[voice-delivery]", error.message.slice(0, 500)),
+    private readonly onError: (error: Error) => void = error => logProcess({ source: "VOICE", subject: "transcript delivery", status: "failed", error }),
   ) {}
   accept(delta: TranscriptDelta) {
     if (this.closed || this.failure || delta.revision <= this.revision) return;

@@ -2,6 +2,7 @@
  * No production exports. Protect that each daemon run is born inside its own container and that disposal empties it.
  */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "../../shared/process/process-log.ts";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import test from "node:test";
@@ -30,7 +31,7 @@ test("linux runs the daemon in a scope bound to the host unit and empties it aft
   const commands: string[][] = [];
   let treeKills = 0;
   const container = new DaemonProcessContainer({
-    root: "/checkout", environment: {}, platform: "linux", warn: message => assert.fail(message),
+    root: "/checkout", environment: {}, platform: "linux", log: entry => assert.fail(entry.subject),
     hostUnit: () => "workbench-host.service",
     killTree: async () => { treeKills++; },
     run: async (command, args) => {
@@ -60,7 +61,7 @@ test("windows acknowledges the daemon only after its job holder owns it, and dis
   let daemonEnvironment: NodeJS.ProcessEnv | undefined;
   let holderArgs: string[] = [];
   const container = new DaemonProcessContainer({
-    root: "C:/checkout", environment: {}, platform: "win32", warn: message => assert.fail(message),
+    root: "C:/checkout", environment: {}, platform: "win32", log: entry => assert.fail(entry.subject),
     killTree: async () => assert.fail("The job, not a tree walk, ends an owned daemon."),
     holderExecutable: async () => "holder.exe",
     spawn: ((command: string, args: string[], options: SpawnOptions) => {
@@ -93,7 +94,7 @@ test("windows holder failure ends the unacknowledged daemon and reports why", as
     kill: () => { killed = true; daemon.emit("exit", 1, null); return true; },
   });
   const container = new DaemonProcessContainer({
-    root: "C:/checkout", environment: {}, platform: "win32", warn: message => warnings.push(message),
+    root: "C:/checkout", environment: {}, platform: "win32", log: entry => warnings.push(plainProcessLog(entry)),
     killTree: async () => undefined,
     holderExecutable: async () => "holder.exe",
     spawn: ((command: string) => command === "holder.exe" ? holder : daemon) as never,

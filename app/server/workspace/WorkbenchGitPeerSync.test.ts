@@ -75,7 +75,7 @@ function harness(transferRelay?: ConstructorParameters<typeof WorkbenchGitPeerSy
       integrate: async () => ({ kind: "current" }),
       inspect: async () => ({ head: sha("a"), incoming: sha("b"), ahead: 1, behind: 1 }),
     },
-    warn: () => undefined,
+    log: () => undefined,
   });
   const emit = (key: GitPeerLocation, position: GitBranchPosition) => {
     positions.set(`${key.daemonId}/${key.projectId}`, position);
@@ -108,7 +108,7 @@ async function checkouts(t: test.TestContext) {
     const controller = new WorkbenchGitPeerController({
       resolveRoot: async () => root,
       transitions: { run: async <T>(_root: string, operation: () => Promise<T>) => operation() },
-      warn: message => assert.fail(message),
+      log: entry => assert.fail(entry.subject),
     });
     const http = createServer((request, response) => {
       const routed = new URL(request.url!, "http://localhost");

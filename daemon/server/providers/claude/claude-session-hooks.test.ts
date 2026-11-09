@@ -171,7 +171,7 @@ test("a pending proposal's file is denied without the unclaimed transcript marke
 });
 
 test("claim check failures and unreadable paths deny rather than letting the edit through", async context => {
-  context.mock.method(console, "warn", () => undefined);
+  context.mock.method(console, "error", () => undefined);
   const failed = await run(async () => { throw new Error("git unavailable"); }, { file_path: "c.ts" });
   assert.equal(decision(failed.result), "deny");
   assert.deepEqual(failed.denied, [], "a broken check is not a claim denial");
@@ -181,7 +181,7 @@ test("claim check failures and unreadable paths deny rather than letting the edi
 });
 
 test("native Read follows the mode's read denial, and a failed mode check denies", async context => {
-  context.mock.method(console, "warn", () => undefined);
+  context.mock.method(console, "error", () => undefined);
   const read = async (readModeToolDenial: (token: string) => Promise<string | null>) => {
     const asked: string[] = [];
     const hooks = createClaudeSessionHooks({

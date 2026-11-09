@@ -4,12 +4,13 @@
  * - default HttpReverseProxy: forward HTTP and upgrades once, owning cancellation and disposal.
  */
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import type { ProcessLogPort } from "../process/process-log.ts";
 import type { Duplex } from "node:stream";
 
 export interface HttpReverseProxyOptions {
   activityChanged?(): void;
   target(signal: AbortSignal): Promise<string>;
-  warn(message: string): void;
+  log: ProcessLogPort;
 }
 
 export default class HttpReverseProxy {
@@ -157,6 +158,6 @@ export default class HttpReverseProxy {
   }
 
   private report(error: unknown) {
-    this.options.warn(`Daemon forwarding failed: ${error instanceof Error ? error.message.replace(/[\r\n]/gu, " ").slice(0, 512) : "unknown failure"}`);
+    this.options.log({ source: "HTTP", subject: "daemon forwarding", status: "failed", error });
   }
 }

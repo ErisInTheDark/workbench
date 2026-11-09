@@ -4,6 +4,7 @@
  *   network prompts recorded in the caller's history, grant-backed calls that prompt once on refusal, family calls that never do,
  *   and ending settled threads' network access.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { DaemonId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { NetworkAccessDecision } from "workbench-shared/workbench/network/network-access";
 import type { RemoteCall } from "workbench-shared/workbench/network/network-remote-calls";
@@ -32,7 +33,7 @@ export default class WorkbenchCoreNetworkFeature {
     /** Built after this feature, read at call time. */
     questionnaires: () => Pick<WorkbenchQuestionnaireController, "request">;
     history: WorkbenchThreadFactsFeature["networkHistory"];
-    warn(message: string): void;
+    log: ProcessLogPort;
   }) {
     this.historyStore = ports.history;
     this.#settlement = new WorkbenchNetworkSettlementController({
@@ -41,7 +42,7 @@ export default class WorkbenchCoreNetworkFeature {
       release: async (caller, daemonId) => {
         await this.family(caller, daemonId, { kind: "release" }, AbortSignal.timeout(SETTLEMENT_RELEASE_TIMEOUT_MS));
       },
-      warn: ports.warn,
+      log: ports.log,
     });
     const access = this.access = new WorkbenchNetworkAccessController({
       relay: this.relay,

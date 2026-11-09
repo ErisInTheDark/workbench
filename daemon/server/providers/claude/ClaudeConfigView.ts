@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { logProcess } from "workbench-shared/process/process-log";
 
 export interface ClaudeConfigViewSource {
   env: NodeJS.ProcessEnv;
@@ -19,8 +20,8 @@ export interface ClaudeConfigViewSource {
 const GLOBAL_CONFIG_FILES = [".claude.json", ".config.json"];
 const UNCOPIED_FILES = new Set([".credentials.json", ...GLOBAL_CONFIG_FILES]);
 
-function warn(message: string, error: unknown) {
-  console.warn(`[claude] ${message}: ${(error instanceof Error ? error.message : String(error)).slice(0, 300)}`);
+function warn(subject: string, error: unknown) {
+  logProcess({ source: "CLAUDE", subject, status: "warning", error });
 }
 
 async function exists(target: string) {
@@ -155,10 +156,12 @@ export default class ClaudeConfigView {
 
   async dispose() {
     try {
-      if (await this.regainedEmail()) console.warn("[claude] config view regained the account email; Claude prompts may contain it");
+      if (await this.regainedEmail()) {
+        logProcess({ source: "CLAUDE", subject: "config view", status: "warning", detail: "regained the account email; Claude prompts may contain it" });
+      }
     } catch {
       // Parse errors can quote the config, so the cause stays out of logs.
-      console.warn("[claude] config view email check failed");
+      logProcess({ source: "CLAUDE", subject: "config view email check", status: "failed" });
     }
     try {
       if (await exists(this.root)) await removeOwned(this.root);

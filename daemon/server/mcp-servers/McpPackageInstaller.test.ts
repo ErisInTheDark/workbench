@@ -24,7 +24,7 @@ async function harness(context: TestContext, packages: Record<string, { bin?: un
   let gate: Promise<void> | null = null;
   const installer = new McpPackageInstaller({
     root: temporary.path,
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
     runNpm: async args => {
       const spec = args.at(-1)!;
       installs.push(spec);

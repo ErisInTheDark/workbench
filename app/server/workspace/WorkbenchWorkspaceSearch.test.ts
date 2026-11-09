@@ -1,5 +1,6 @@
 /* No exports. Protect shared partial search, per-daemon search lanes, filters, source recovery and cancelled-query fences. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
 import { DaemonIdSchema, LogicalProjectIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
@@ -54,7 +55,7 @@ function fixture(canProject: () => boolean = () => true) {
       const changed = () => listener(presentation.revision);
       listeners.add(changed); return () => { listeners.delete(changed); };
     } },
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(plainProcessLog(entry)),
     canProject,
   });
   const notifications = new Set<() => void>();

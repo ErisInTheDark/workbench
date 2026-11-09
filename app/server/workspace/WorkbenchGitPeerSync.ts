@@ -6,6 +6,7 @@
  * - WorkbenchGitPeersFact: observed peer rows and freshness.
  */
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type {
   GitBranchPosition, GitPeerAddress, GitPeerFetchOutcome, GitPeerFetchQuestion, GitPeerStatus,
   GitPeerTransfer, WorkspaceGitPeers, GitPeerTransferResult,
@@ -68,7 +69,7 @@ export default class WorkbenchGitPeerSync {
     };
     workspace: Pick<WorkbenchWorkspaceController, "getSnapshot" | "subscribe">;
     relay: Pick<WorkbenchGitPeerRelay, "fetch" | "inspect" | "integrate">;
-    warn(message: string): void;
+    log: ProcessLogPort;
   }) {}
 
   private get relay() { return this.options.relay; }
@@ -270,7 +271,7 @@ export default class WorkbenchGitPeerSync {
     entry.fact = fact;
     for (const listener of [...entry.listeners]) {
       try { listener(); }
-      catch (error) { this.options.warn(`Peer sync observer failed: ${bounded(error)}`); }
+      catch (error) { this.options.log({ source: "GIT", subject: "peer sync observer", status: "failed", error }); }
     }
   }
 
@@ -309,7 +310,7 @@ export default class WorkbenchGitPeerSync {
     void this.relay.fetch({ daemonId: peer.daemonId, projectId: peer.projectId }, entry.location, branch).catch(error => {
       const unsupported = error instanceof GitPeerUnsupportedError;
       attempt.failure = { unsupported, message: bounded(error) };
-      if (!unsupported) this.options.warn(`Peer fetch from ${peer.hostname} failed: ${attempt.failure.message}`);
+      if (!unsupported) this.options.log({ source: "GIT", subject: `peer fetch from ${peer.hostname}`, status: "failed", error: attempt.failure.message });
       if (entry.attempts.get(key) === attempt) this.project(entry);
     });
   }

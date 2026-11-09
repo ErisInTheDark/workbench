@@ -17,7 +17,7 @@ test("native executor enforces workspace writes and reuses Windows private deskt
   const fixture = await IsolatedWorkbench.create(path.resolve(process.cwd(), ".."), t.signal);
   const executor = new CodexExecServer({
     cwd: fixture.project,
-    resolveExecutable: await stageCodexRuntime({ dataRoot: fixture.dataRootPath, warn: assert.fail }),
+    resolveExecutable: await stageCodexRuntime({ dataRoot: fixture.dataRootPath, log: entry => assert.fail(entry.subject) }),
     env: { ...process.env, CODEX_HOME: path.join(fixture.root, "codex") },
   });
   try {
@@ -138,7 +138,7 @@ test("Linux managed-network commands reach host loopback services over raw TCP t
   });
   const executor = new CodexExecServer({
     cwd: fixture.project, relayBroker, reportError: message => errors.push(message),
-    resolveExecutable: await stageCodexRuntime({ dataRoot: fixture.dataRootPath, warn: assert.fail }),
+    resolveExecutable: await stageCodexRuntime({ dataRoot: fixture.dataRootPath, log: entry => assert.fail(entry.subject) }),
     env: { ...process.env, CODEX_HOME: path.join(fixture.root, "codex") },
   });
   try {

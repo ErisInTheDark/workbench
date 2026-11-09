@@ -88,10 +88,18 @@ function referenceForRoot(snapshot: WorkbenchTranscriptSnapshot, publicItemId: s
 
 beforeEach(context => {
   assert.ok("mock" in context);
-  captureTestOutput(context, process.stdout, text =>
-    text.startsWith("[daemon] WS codex:thread/start phase (")
-    || /^\[codex-transcript\] capture recovery (?:started|completed) thread=/u.test(text));
+  captureTestOutput(context, process.stderr, text => plain(text).startsWith(" WS codex:thread/start pending")
+    || /^ CODEX thread \S+ capture recovery recovered/u.test(plain(text)));
 });
+
+const plain = (text: string) => text.replace(/\u001b\[[0-9;]*m/gu, "");
+/** A Codex bridge failure line about `subject` whose error ends with `reason`. */
+const codexFailure = (subject: string, reason: string) => (text: string) => {
+  const line = plain(text);
+  return line.startsWith(" CODEX ") && line.includes(`${subject} failed\n`) && line.trimEnd().endsWith(reason);
+};
+const toolContextFailure = (...reasons: string[]) => (text: string) => reasons.some(reason => codexFailure("tool context", reason)(text)
+  || codexFailure("tool context injection", reason)(text) || codexFailure("tool context settlement", reason)(text));
 
 before(async () => {
   const template = new Database(":memory:");
@@ -152,7 +160,7 @@ async function rejectWorkbenchRequest(request: JsonRpcRequest) {
 }
 
 test("codex approvals are transport only: adapt to the Workbench owner and carry its decisions upstream", async context => {
-  const diagnostics = captureTestOutput(context, process.stderr, text => text.startsWith("[codex-approval] Approval could not be shown; declining:"));
+  const diagnostics = captureTestOutput(context, process.stderr, text => plain(text).startsWith(" CODEX approval display failed (declining it)"));
   context.after(() => assert.equal(diagnostics.length, 1));
   const sent: JsonRpcRequest[] = [];
   const notifications: JsonRpcNotification[] = [];
@@ -242,7 +250,7 @@ test("codex approvals are transport only: adapt to the Workbench owner and carry
 
 for (const outcome of ["reload", "failed", "resolved-before-delivery"] as const) {
   test(`saved-command feedback settles ${outcome} without granting permission or retaining abandoned work`, async context => {
-    const diagnostics = captureTestOutput(context, process.stderr, text => text === "[codex-tool-context] injection rejected\n");
+    const diagnostics = captureTestOutput(context, process.stderr, codexFailure("tool context injection", "injection rejected"));
     const sent: JsonRpcRequest[] = [];
     let reads = 0;
     const options: ConstructorParameters<typeof CodexStdioBridge>[0] = {
@@ -671,9 +679,8 @@ test("database replacement preserves ordered live events and usage without repla
 
 for (const settlement of ["accepted", "failed", "resolved", "cancelled", "reload", "restart", "ended-before-delivery"] as const) {
   test(`automatic patch recovery settles ${settlement} through the pending response owner`, async (context) => {
-    const diagnostics = captureTestOutput(context, process.stderr, text =>
-      text === "[codex-tool-context] injection rejected\n"
-      || text === "[codex-tool-context] Codex app-server restarted before the upstream response arrived.\n");
+    const diagnostics = captureTestOutput(context, process.stderr, toolContextFailure(
+      "injection rejected", "Codex app-server restarted before the upstream response arrived."));
     context.after(() => assert.equal(diagnostics.length, settlement === "failed" || settlement === "restart" ? 1 : 0));
     const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-file-approval-");
     const root = temporary.path;
@@ -791,10 +798,10 @@ for (const settlement of ["accepted", "failed", "resolved", "cancelled", "reload
 
 for (const origin of ["active", "idle", "changed", "failed"] as const) {
   test(`passive screenshot context handles ${origin} origin without user input or a new turn`, async (context) => {
-    const diagnostics = captureTestOutput(context, process.stderr, text =>
-      text === "[codex-tool-context] Passive context requires an active originating turn; no turn was started.\n"
-      || text === "[codex-tool-context] The originating turn is no longer active; passive context was not sent.\n"
-      || text === "[codex-tool-context] rejected\n");
+    const diagnostics = captureTestOutput(context, process.stderr, toolContextFailure(
+      "Passive context requires an active originating turn; no turn was started.",
+      "The originating turn is no longer active; passive context was not sent.",
+      "rejected"));
     context.after(() => assert.equal(diagnostics.length, origin === "active" ? 0 : 1));
     const sql = await recordingFixture();
     const temporary = await WorkbenchTemporaryDirectory.create("workbench-passive-context-");
@@ -876,8 +883,7 @@ for (const origin of ["active", "idle", "changed", "failed"] as const) {
 }
 
 test("stopping before passive-context preparation dispatches no provider work", async (context) => {
-  const diagnostics = captureTestOutput(context, process.stderr, text =>
-    text === "[codex-tool-context] Codex bridge stopped before the upstream response arrived.\n");
+  const diagnostics = captureTestOutput(context, process.stderr, toolContextFailure("Codex bridge stopped before the upstream response arrived."));
   context.after(() => assert.equal(diagnostics.length, 1));
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-stop-context-");
   const root = temporary.path;
@@ -952,7 +958,7 @@ async function flushTurns(count = 5) {
 test("one thread's held transcript capture does not hold back another thread's live text", async (context) => {
   // This bridge has no identity owner, so the released thread/started capture reports its admission gap.
   const failures = captureTestOutput(context, process.stderr, text =>
-    text.startsWith("[codex-transcript] capture failed upstream-notification:thread/started:"));
+    plain(text).startsWith(" CODEX capture upstream-notification:thread/started failed"));
   const held = deferred<void>();
   const live: string[] = [];
   const project = (cwd: string) => ({
@@ -2435,7 +2441,7 @@ test("opening a metadata-only Codex thread recovers latest and older content int
     readRecoveryGaps: async () => [],
     lease: (_harness, work) => work(),
     recover: (input, signal) => bridge.reconcileSqliteTranscriptWindow(input, signal),
-    warn: assert.fail,
+    log: entry => assert.fail(entry.subject),
   });
   try {
     const before = await sql.ports.sqliteReader.catalog("thread");
@@ -2510,7 +2516,7 @@ for (const cold of [false, true]) {
     const sql = await recordingFixture("C:/repo", true);
     const temporary = await WorkbenchTemporaryDirectory.create("workbench-stored-recovery-");
   const storageRoot = temporary.path;
-    captureTestOutput(context, process.stderr, text => text.includes("[codex-transcript] capture failed"));
+    captureTestOutput(context, process.stderr, text => /^ CODEX capture \S+ failed\n/u.test(plain(text)));
     const native = { harness: "codex", nativeLocation: "C:/repo", nativeThreadId: NativeThreadIdSchema.parse("thread") };
     const threadId = sql.ports.identities.threads.workbenchIdForNative(native);
     const turnId = sql.ports.identities.threads.workbenchTurnIdForNative({ ...native, nativeTurnId: NativeTurnIdSchema.parse("turn") });
@@ -2691,7 +2697,7 @@ test("SQLite recording cannot bypass canonical admission when the identity owner
 
 test("ordinary page reads restore context without activity and isolate context read failures", async (context) => {
   const diagnostics = captureTestOutput(context, process.stderr, text =>
-    text === "[codex-context-usage] Unable to restore context usage; thread content remains available.\n");
+    plain(text) === " CODEX context usage restore failed (thread content remains available)\n");
   context.after(() => assert.equal(diagnostics.length, 1));
   const sql = await recordingFixture();
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-context-page-");
@@ -2881,7 +2887,7 @@ test("attachment frames are added only to native start and steer packets", async
 
 test("SQLite transcript failure does not block steer or questionnaire side effects", async (context) => {
   const diagnostics = captureTestOutput(context, process.stderr, text =>
-    text.startsWith("[codex-transcript] capture failed client-request:") && text.includes("cause=SQLite transcript failed"));
+    plain(text).startsWith(" CODEX capture client-request failed") && plain(text).includes("cause: SQLite transcript failed"));
   context.after(() => assert.equal(diagnostics.length, 1));
   const fixtureIdentities = await recordingIdentities({ existingTurn: true });
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-transcript-failed-");
@@ -3156,7 +3162,7 @@ test("repeated provider misses report one SQLite capture failure with a bounded 
   const fixtureIdentities = await recordingIdentities({ existingTurn: true });
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-transcript-report-");
   const root = temporary.path;
-  const records = captureTestOutput(t, process.stderr, text => text.startsWith("[codex-transcript] capture failed"));
+  const records = captureTestOutput(t, process.stderr, text => /^ CODEX capture \S+ failed\n/u.test(plain(text)));
   const bridge = new CodexStdioBridge({
     identities: fixtureIdentities,
     appServer: { send() {} } as unknown as CodexAppServer,
@@ -3188,7 +3194,7 @@ test("repeated provider misses report one SQLite capture failure with a bounded 
       params: { item, threadId: "thread", turnId: "turn" },
     });
     await bridge.waitForIdle();
-    const failures = records.filter(line => line.startsWith("[codex-transcript] capture failed"));
+    const failures = records.map(plain).filter(line => /^ CODEX capture \S+ failed\n/u.test(line));
     assert.equal(failures.length, 1);
     const cause = failures[0]!;
     assert.ok(cause.includes("constraint failed"));
@@ -5115,7 +5121,7 @@ test("exact transcript windows await ordered provider recording and Thread Recal
 
 test("durable transcript and recall materialisation propagate SQLite failure and can retry after recovery", async (context) => {
   const diagnostics = captureTestOutput(context, process.stderr, text =>
-    text.startsWith("[codex-transcript] capture failed provider-turn-window:") && text.includes("cause=SQL page recording failure"));
+    plain(text).startsWith(" CODEX capture provider-turn-window") && plain(text).includes("cause: SQL page recording failure"));
   context.after(() => assert.equal(diagnostics.length, 1));
   const sql = await recordingFixture();
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-materialisation-failure-");

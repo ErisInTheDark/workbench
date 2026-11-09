@@ -3,6 +3,7 @@
  * publishes (but never offers) until the thread's next input boundary.
  */
 import assert from "node:assert/strict";
+import { formatProcessLog, type ProcessLogEntry } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 import WorkbenchAgentContextController, { type WorkbenchAgentContextSource } from "./WorkbenchAgentContextController";
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
@@ -24,7 +25,7 @@ test("push and collection share admission while acknowledging only delivered con
   const context = new WorkbenchAgentContextController({
     sources,
     inject: async (_target, text) => { events.push(text); return "admitted"; },
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
   });
   assert.equal(await context.publish(target, "pushed"), "admitted");
   await context.collect(target, "start", new AbortController().signal);
@@ -46,7 +47,7 @@ test("collector failures and rejected admission preserve unacknowledged events w
       delivered.push(text);
       return "admitted";
     },
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(formatProcessLog(entry)),
   });
   await context.collect(target, "answer", new AbortController().signal);
   assert.deepEqual(delivered, ["okay"]);
@@ -67,7 +68,7 @@ test("unsupported delivery does not acknowledge and cancelled collection sends n
       },
     }],
     inject: async () => { delivered++; return "unsupported"; },
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
   });
   await context.collect(target, "steer", new AbortController().signal);
   assert.equal(delivered, 1);
@@ -83,7 +84,7 @@ test("collection can use the admission owner's direct transport without recursiv
   const context = new WorkbenchAgentContextController({
     sources: [{ id: "current", collect: async () => [{ text: "fresh" }] }],
     inject: async () => assert.fail("recursive provider admission"),
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
   });
   await context.collect(target, "start", new AbortController().signal, async (_target, text) => {
     delivered.push(text);
@@ -105,7 +106,7 @@ test("cancellation while a source is collecting prevents its late contribution f
       },
     }],
     inject: async () => assert.fail("cancelled context admitted"),
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
   });
   const collecting = context.collect(target, "start", abort.signal);
   const rejected = assert.rejects(collecting, /retired/u);
@@ -125,7 +126,7 @@ test("a publish the provider cannot place yet arrives first at that thread's nex
       delivered.push(text);
       return "admitted";
     },
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
   });
   const other = { ...target, threadId: WorkbenchThreadIdSchema.parse("other") };
   assert.equal(await context.publish(target, "notice"), "unsupported");
@@ -142,7 +143,7 @@ test("a publish the provider cannot place yet arrives first at that thread's nex
 test("an offer the provider cannot place is left to its producer, never held for the next input", async () => {
   const delivered: string[] = [];
   const context = new WorkbenchAgentContextController({
-    sources: [], inject: async () => "unsupported", warn: message => assert.fail(message),
+    sources: [], inject: async () => "unsupported", log: entry => assert.fail(entry.subject),
   });
   assert.equal(await context.offer(target, "pending in its producer"), "unsupported");
   await context.collect(target, "start", new AbortController().signal, async (_target, text) => {
@@ -153,7 +154,7 @@ test("an offer the provider cannot place is left to its producer, never held for
 });
 
 test("held notices survive a generation handoff and stay held while still undeliverable", async () => {
-  const unsupported = { inject: async () => "unsupported" as const, warn: (message: string) => assert.fail(message) };
+  const unsupported = { inject: async () => "unsupported" as const, log: (entry: ProcessLogEntry) => assert.fail(entry.subject) };
   const retiring = new WorkbenchAgentContextController({ sources: [], ...unsupported });
   await retiring.publish(target, "notice");
   const replacement = new WorkbenchAgentContextController({ sources: [], ...unsupported, held: retiring.captureHeld() });
@@ -177,7 +178,7 @@ test("acknowledgement failure does not resend admitted context or block the next
       ],
     }],
     inject: async (_target, text) => { delivered.push(text); return "admitted"; },
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(formatProcessLog(entry)),
   });
   await context.collect(target, "answer", new AbortController().signal);
   assert.deepEqual(delivered, ["first", "second"]);

@@ -10,6 +10,7 @@
  *   compaction's admission, hold agent messages for the user instead of compacting or dropping their held questionnaire, and wake waits
  *   after accepted steers.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import type WorkbenchProvider from "./WorkbenchProvider";
 import type { WorkbenchProviderOperation } from "./WorkbenchProvider";
 import providerRegistrations, { type WorkbenchProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
@@ -150,7 +151,7 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
       return result;
     } catch {
       const warning = "Your message was accepted, but Workbench could not update its thread state. Do not resend it.";
-      console.warn(`[thread-state] ${warning}`);
+      logProcess({ source: "THREAD", subject: "thread state", status: "warning", detail: warning });
       return {
         ...result,
         warning: [result.warning?.slice(0, 500), warning].filter(Boolean).join(" "),
@@ -293,7 +294,7 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
       });
     } catch (error) {
       // The provider already runs the turn; its own lifecycle observations still reach thread state.
-      console.warn(`[thread-state] hidden turn admission was not published: ${(error instanceof Error ? error.message : String(error)).slice(0, 300)}`);
+      logProcess({ source: "THREAD", subject: "hidden turn admission publication", status: "failed", error });
     }
     return "started";
   }

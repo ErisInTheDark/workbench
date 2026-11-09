@@ -1,5 +1,6 @@
 /* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, questionnaire hold before compaction, undelivered steer resend/dismiss, user shell stops and agent-message redelivery. */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 import WorkbenchThreadActionController, { type WorkbenchThreadActionOwners } from "./WorkbenchThreadActionController";
 import { WorkbenchThreadCreationNotDispatchedError } from "workbench-shared/workbench/provider/provider-thread";
@@ -98,7 +99,7 @@ function fixture(providerWarning?: string) {
           : { result: { accepted: true, revision: 1 } };
       },
     },
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(formatProcessLog(entry)),
   };
   return {
     provider, owners,

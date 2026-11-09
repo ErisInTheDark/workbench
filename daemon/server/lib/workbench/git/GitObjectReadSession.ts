@@ -8,6 +8,7 @@
  * detached runs queue-owned work in a fresh scope independent of the request that started it.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { Readable, Writable } from "node:stream";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { gitProcesses } from "./GitProcessHost";
@@ -183,7 +184,7 @@ export default class GitObjectReadSession {
     try {
       this.child = start(root);
     } catch (error) {
-      console.warn("[git-object-reader] spawn failed");
+      logProcess({ source: "GIT", subject: `object reader for ${root}`, status: "failed", detail: "spawn", error });
       throw error;
     }
     this.closed = new Promise<void>((resolve) => {
@@ -256,7 +257,7 @@ export default class GitObjectReadSession {
 
   private fail(stage: string, error: Error, kill = true) {
     if (this.state.kind === "failed" || this.state.kind === "closed") return;
-    console.warn(`[git-object-reader] ${stage} failed`);
+    logProcess({ source: "GIT", subject: "object reader", status: "failed", detail: stage, error });
     this.state = { kind: "failed", error };
     for (const request of this.pending.splice(0)) request.reject(error);
     this.header = Buffer.alloc(0);

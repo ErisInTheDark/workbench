@@ -3,6 +3,7 @@
  * entries are revoked so unreachable ones retry later, and overlapping settlement events release once.
  */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema, type DaemonId } from "workbench-shared/workbench/identity";
 import type { NetworkHistoryEntry } from "workbench-shared/workbench/network/network-access";
@@ -26,7 +27,7 @@ function fixture(history: NetworkHistoryEntry[], release: (daemonId: DaemonId) =
       revoke: async (_threadId, entryId) => { calls.revoked.push(entryId); },
     },
     release: async (_caller, daemonId) => { calls.released.push(daemonId); await release(daemonId); },
-    warn: message => { calls.warnings.push(message); },
+    log: entry => { calls.warnings.push(formatProcessLog(entry)); },
   });
   return { controller, calls };
 }

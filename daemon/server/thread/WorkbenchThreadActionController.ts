@@ -4,6 +4,7 @@
  * - default WorkbenchThreadActionController: own WB actions, full thread stop, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, questionnaire hold, virtual-steer routing, compaction-queue adoption, agent messages held for the user, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { ThreadPayload, WorkbenchHarness, WorkbenchPendingUserInputRequest, WorkbenchSkillSummary } from "workbench-shared/types";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { createWorkbenchTextInput, WorkbenchUserInputSchema } from "workbench-shared/workbench/provider/provider-input";
@@ -80,7 +81,7 @@ export interface WorkbenchThreadActionOwners {
   subagents: Pick<import("../subagents/WorkbenchSubagentFeature").default, "takeBack">;
   /** Skills the thread's messages can activate; claimed activations are checked against them. */
   readSkills(threadId: string): Promise<readonly WorkbenchSkillSummary[]>;
-  warn(message: string): void;
+  log: ProcessLogPort;
 }
 
 /** Submits slower than this log which phase waited, since the request line alone cannot name it. */
@@ -322,7 +323,10 @@ export default class WorkbenchThreadActionController {
     } finally {
       const total = Math.round(performance.now() - started);
       if (total >= SLOW_SUBMIT_MS) {
-        this.owners.warn(`Slow message submit thread=${input.threadId.slice(0, 40)} ${total}ms: ${phases.join(", ") || "no phase finished"}`);
+        this.owners.log({
+          source: "THREAD", subject: `${input.threadId} message submit`, status: "slow", elapsedMs: total,
+          detail: phases.join(", ") || "no phase finished",
+        });
       }
     }
   }

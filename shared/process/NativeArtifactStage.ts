@@ -6,6 +6,7 @@
  * - NativeArtifactStage (default): copy a committed native artifact into the data root and run that copy.
  */
 import { createHash, randomUUID } from "node:crypto";
+import { logProcess, type ProcessLogPort } from "./process-log.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
 import resolveWorkbenchDataRoot from "../workbench-data-root.ts";
@@ -13,7 +14,7 @@ import { validateNativeImage, type NativeImageValidationOptions } from "./Native
 
 export interface NativeArtifactStageOptions extends NativeImageValidationOptions {
   runtimeRoot?: string;
-  warn?: (message: string) => void;
+  log?: ProcessLogPort;
 }
 
 export interface NativeArtifactStageRequest {
@@ -48,13 +49,13 @@ export default class NativeArtifactStage implements NativeArtifactStager {
   private readonly runtimeRoot: string;
   private readonly platform: NodeJS.Platform;
   private readonly arch: string;
-  private readonly warn: (message: string) => void;
+  private readonly log: ProcessLogPort;
 
   constructor(options: NativeArtifactStageOptions = {}) {
     this.runtimeRoot = options.runtimeRoot ?? resolveWorkbenchDataRoot();
     this.platform = options.platform ?? process.platform;
     this.arch = options.arch ?? process.arch;
-    this.warn = options.warn ?? console.warn;
+    this.log = options.log ?? logProcess;
   }
 
   /** Materialize one committed artifact into the data root and return its runnable path. */
@@ -150,7 +151,7 @@ export default class NativeArtifactStage implements NativeArtifactStager {
       catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (code !== "EBUSY" && code !== "EPERM") throw error;
-        this.warn(`Retained running native image: ${path.join(directory, entry)}`);
+        this.log({ source: "HOST", subject: `native image ${path.join(directory, entry)}`, status: "kept", detail: "still running" });
       }
     }
   }

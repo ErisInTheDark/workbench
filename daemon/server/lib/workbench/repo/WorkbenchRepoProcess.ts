@@ -7,6 +7,7 @@ import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child
 import { randomUUID } from "node:crypto";
 import { verifyNativeSidecarArtifact, type NativeSidecarArtifact } from "workbench-shared/native/native-sidecar-artifact";
 import type { NativeArtifactStager } from "workbench-shared/process/NativeArtifactStage";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import {
   VirtualRepoPipeResponseSchema, VirtualRepoProbeSchema, type VirtualRepoAvailability,
 } from "workbench-shared/workbench/repo/virtual-repo-contract";
@@ -30,21 +31,21 @@ export default class WorkbenchRepoProcess {
   private output = "";
   private readonly pending = new Map<string, Pending>();
 
-  private constructor(private readonly warn: (message: string) => void) {}
+  private constructor(private readonly log: ProcessLogPort) {}
 
   static platform(): VirtualRepoAvailability["platform"] {
     return process.platform === "win32" ? "windows" : process.platform === "linux" ? "linux" : "other";
   }
 
   /** Reports the first missing prerequisite. Check failures never claim something is missing. */
-  static async probe(root: string, warn: (message: string) => void, stage?: NativeArtifactStager): Promise<VirtualRepoAvailability> {
+  static async probe(root: string, log: ProcessLogPort, stage?: NativeArtifactStager): Promise<VirtualRepoAvailability> {
     const platform = WorkbenchRepoProcess.platform();
     if (platform === "other" || process.arch !== "x64") return { platform, status: "unsupported" };
     let executable: string;
     try {
       executable = await verifyNativeSidecarArtifact(root, REPO_SIDECAR_ARTIFACT, stage);
     } catch (error) {
-      warn(error instanceof Error ? error.message : "The repository sidecar could not be verified.");
+      log({ source: "GIT", subject: "virtual repository sidecar verification", status: "failed", error });
       return { platform, status: "nativeMissing" };
     }
     const output = await new Promise<string | null>(resolve => {
@@ -54,15 +55,15 @@ export default class WorkbenchRepoProcess {
     });
     const parsed = output === null ? null : VirtualRepoProbeSchema.safeParse(safeJson(output));
     if (!parsed?.success) {
-      warn("The repository sidecar probe failed.");
+      log({ source: "GIT", subject: "virtual repository sidecar probe", status: "failed" });
       return { platform, status: "checkFailed" };
     }
     return { platform, ...parsed.data };
   }
 
-  static async start(root: string, cacheDirectory: string, warn: (message: string) => void, stage?: NativeArtifactStager) {
+  static async start(root: string, cacheDirectory: string, log: ProcessLogPort, stage?: NativeArtifactStager) {
     const executable = await verifyNativeSidecarArtifact(root, REPO_SIDECAR_ARTIFACT, stage);
-    const owner = new WorkbenchRepoProcess(warn);
+    const owner = new WorkbenchRepoProcess(log);
     const child = spawn(executable, ["serve", "--cache-dir", cacheDirectory], { cwd: root, windowsHide: true, stdio: "pipe" });
     owner.child = child;
     owner.exited = new Promise(resolve => {
@@ -79,7 +80,7 @@ export default class WorkbenchRepoProcess {
     child.stdout.on("data", (chunk: string) => owner.receive(chunk));
     child.stderr.on("data", (chunk: Buffer) => {
       // Git diagnostics may name private remotes; report size only.
-      warn(`Repository process emitted a diagnostic (${chunk.length} bytes); raw content was withheld.`);
+      log({ source: "GIT", subject: "virtual repository process stderr", status: "warning", detail: `${chunk.length} bytes withheld` });
     });
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);
@@ -153,7 +154,7 @@ export default class WorkbenchRepoProcess {
   private fail(error: Error) {
     if (this.failure) return;
     this.failure = error;
-    this.warn(error.message);
+    this.log({ source: "GIT", subject: "virtual repository process", status: "failed", error: error.message });
     this.rejectPending(error);
     this.child?.kill();
   }

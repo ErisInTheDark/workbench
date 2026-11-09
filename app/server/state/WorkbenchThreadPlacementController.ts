@@ -8,6 +8,7 @@ import {
   ThreadReferenceSchema, WorkbenchThreadIdSchema, type DaemonId, type ProjectId, type WorkbenchThreadId,
 } from "workbench-shared/workbench/identity";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { isWorkbenchThreadSnoozeAvailable } from "workbench-shared/workbench/thread/thread-state";
 import ThreadPlacement from "workbench-shared/workbench/thread/thread-placement";
 import { ThreadSnooze } from "workbench-shared/workbench/thread/thread-snooze";
@@ -38,7 +39,7 @@ export default class WorkbenchThreadPlacementController {
     sources: Pick<WorkbenchDaemonSources, "all" | "subscribe">;
     presentation: Pick<WorkbenchPresentationController, "read" | "mutate" | "subscribe">;
     threads: Pick<WorkbenchWorkspaceThreads, "withThread">;
-    warn(message: string): void;
+    log: ProcessLogPort;
     canProject?(): boolean;
   }) {}
 
@@ -151,7 +152,7 @@ export default class WorkbenchThreadPlacementController {
         if (this.publishPinnedRows(rows) || changed) for (const listener of [...this.listeners]) listener();
       }
     } catch (error) {
-      this.options.warn(`Thread placement evaluation failed: ${error instanceof Error ? error.message.slice(0, 500) : "Unexpected failure."}`);
+      this.options.log({ source: "APP", subject: "thread placement evaluation", status: "failed", error });
     } finally { this.evaluating = false; }
   }
 

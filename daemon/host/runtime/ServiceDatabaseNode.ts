@@ -32,7 +32,7 @@ export default ReloadableNode.define<ServiceProcessContext, ServiceRuntimeObject
       getSourceState: build.getSourceState, onChange: context.publish,
       dependencySources: [{ kind: "loaded", scope: "host:process", importers: DAEMON_DEPENDENCY_IMPORTERS }],
     }, state?.dirt ?? null);
-    const reload = new WorkbenchServiceReloadController({ dirt, execute: context.reload, restart: context.restart, warn: context.warn }, state?.reload);
+    const reload = new WorkbenchServiceReloadController({ dirt, execute: context.reload, restart: context.restart, log: context.log }, state?.reload);
     if (state) state.releaseCandidate = () => database.close();
     let detached = false;
     const detach = async (): Promise<Handoff> => {

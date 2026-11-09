@@ -16,6 +16,7 @@ import {
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import type { DaemonId, ProjectId } from "workbench-shared/workbench/identity";
 import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchProjectThreadSidebars, WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
 import type { LocatedThreadSummary } from "workbench-shared/workbench/thread/thread-summary";
 import { ThreadNetworkAccess } from "workbench-shared/workbench/network/network-access";
@@ -161,7 +162,7 @@ export default class WorkbenchWorkspaceRequestController {
     publishVoice(event: VoiceSessionEvent): void;
     publishThreadEvent(notification: WorkbenchClientNotification, harness: WorkbenchHarness, daemonId: DaemonId): void;
     publishTranscript(event: WorkbenchDaemonTranscriptEvent): void;
-    warn(message: string): void;
+    log: ProcessLogPort;
     /** Runs deferred batch projections once per event-loop turn; defaults to `setImmediate`. */
     schedule?: (run: () => void) => void;
   }) {}
@@ -305,7 +306,10 @@ export default class WorkbenchWorkspaceRequestController {
     if (this.closed) throw new Error("Workspace connection is closed.");
     const request = WorkspaceTranscriptRequestSchema.parse(input);
     if (request.kind === "report") {
-      this.options.warn(`Browser transcript conformance: ${request.params.issues.length} invalid fields, ${request.params.repairedPaths.length} repairs.`);
+      this.options.log({
+        source: "CLIENT", subject: "transcript conformance", status: "repaired",
+        detail: `${request.params.issues.length} invalid fields, ${request.params.repairedPaths.length} repairs`,
+      });
       return { reported: true };
     }
     if (request.kind === "unsubscribe") {
@@ -379,7 +383,7 @@ export default class WorkbenchWorkspaceRequestController {
       void this.demandTranscript(id, subscription, subscription.requestedCredit).catch(error => {
         if (this.transcripts.get(id) !== subscription) return;
         const message = this.failure(error);
-        this.options.warn(`Transcript item delivery failed: ${message}`);
+        this.options.log({ source: "TRANSCRIPT", subject: "item delivery", status: "failed", error });
         this.options.publishTranscript({ kind: "transcriptState", data: {
           subscriptionId: id, phase: "failed", failure: message,
         } });
@@ -426,7 +430,7 @@ export default class WorkbenchWorkspaceRequestController {
             this.receiveDeliveredTranscript(id, subscription, event);
           } catch (error) {
             const message = this.failure(error);
-            this.options.warn(`Transcript item delivery failed: ${message}`);
+            this.options.log({ source: "TRANSCRIPT", subject: "item delivery", status: "failed", error });
             this.options.publishTranscript({ kind: "transcriptState", data: {
               subscriptionId: id, phase: "failed", failure: message,
             } });
@@ -437,7 +441,7 @@ export default class WorkbenchWorkspaceRequestController {
         subscription.read = null;
         subscription.source = null;
         const message = this.failure(error);
-        this.options.warn(`Transcript subscription failed: ${message}`);
+        this.options.log({ source: "TRANSCRIPT", subject: "subscription", status: "failed", error });
         this.options.publishTranscript({ kind: "transcriptState", data: {
           subscriptionId: id, phase: "failed", failure: message,
         } });
@@ -591,7 +595,7 @@ export default class WorkbenchWorkspaceRequestController {
                 } catch (error) {
                   if (!this.active(interest)) return;
                   const message = this.failure(error);
-                  this.options.warn(`App state observation failed: ${message}`);
+                  this.options.log({ source: "APP", subject: "state observation", status: "failed", error });
                   this.update(interest, { kind: "appState", phase: "failed", failure: message,
                     data: interest.value.kind === "appState" ? interest.value.data : null });
                 }
@@ -718,7 +722,7 @@ export default class WorkbenchWorkspaceRequestController {
     for (const interest of this.interests.values()) this.retire(interest);
     for (const [sessionId, session] of this.voice) {
       void session.source.daemon.voice.cancel(session.upstreamId).catch(error => {
-        if (!WorkbenchRpcRequestInterruptedError.is(error)) this.options.warn(`Voice cleanup failed: ${this.failure(error)}`);
+        if (!WorkbenchRpcRequestInterruptedError.is(error)) this.options.log({ source: "VOICE", subject: `session ${sessionId} cleanup`, status: "failed", error });
       }).finally(() => this.releaseVoice(sessionId));
     }
     this.pendingRefresh.clear();
@@ -1176,7 +1180,7 @@ export default class WorkbenchWorkspaceRequestController {
       });
     } catch (error) {
       mergeFailure = this.failure(error);
-      this.options.warn(`Stats merge failed: ${mergeFailure}`);
+      this.options.log({ source: "STATS", subject: "merge", status: "failed", error });
     }
     const failed = facts.find(({ fact }) => fact.failure);
     const failure = mergeFailure ?? (failed ? `${hostname(failed.daemonId)}: ${failed.fact.failure}`.slice(0, 512) : null);

@@ -16,6 +16,7 @@
 import type http from "node:http";
 
 import { getRequestListener } from "@hono/node-server";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {
@@ -145,7 +146,7 @@ function scheduleWorkbenchMcpProgress(pulse: () => Promise<void>, signal: AbortS
 }
 
 function keepWorkbenchMcpCallAlive(
-  sendProgress: (() => Promise<void>) | undefined, signal: AbortSignal, logError: (name: string, message: string) => void,
+  sendProgress: (() => Promise<void>) | undefined, signal: AbortSignal, log: ProcessLogPort,
   schedule: WorkbenchMcpProgressScheduler = scheduleWorkbenchMcpProgress,
 ) {
   if (!sendProgress) return null;
@@ -153,7 +154,7 @@ function keepWorkbenchMcpCallAlive(
     try {
       await sendProgress();
     } catch (error) {
-      logError("workbench-mcp-progress", sanitizeWorkbenchMcpError(error) || "Workbench MCP progress failed.");
+      log({ source: "MCP", subject: "progress", status: "failed", error: sanitizeWorkbenchMcpError(error) || "unknown failure" });
     }
   }, signal);
 }
@@ -191,7 +192,7 @@ async function readJsonBody(request: http.IncomingMessage) {
 }
 
 interface WorkbenchMcpIngressOptions {
-  logError: (name: string, message: string) => void;
+  log: ProcessLogPort;
   registry: WorkbenchAgentMcpRequestRegistry;
   /** Test-injected keepalive scheduler; production pulses every 60s. */
   scheduleProgress?: WorkbenchMcpProgressScheduler;
@@ -204,7 +205,7 @@ export function serveWorkbenchMcpHttpRequest(request: http.IncomingMessage, resp
 }
 
 async function completeRequest(request: http.IncomingMessage, response: http.ServerResponse, options: WorkbenchMcpIngressOptions) {
-  const { logError, registry, scope } = options;
+  const { log, registry, scope } = options;
   const requestAbort = new AbortController();
   const abortDisconnectedRequest = () => {
     if (!requestAbort.signal.aborted) requestAbort.abort(new Error("Workbench MCP caller disconnected."));
@@ -243,7 +244,7 @@ async function completeRequest(request: http.IncomingMessage, response: http.Ser
       const stopProgress = keepWorkbenchMcpCallAlive(progressToken === undefined ? undefined : async () => await extra.sendNotification({
         method: "notifications/progress",
         params: { progressToken, progress: ++progress },
-      }), signal, logError, options.scheduleProgress);
+      }), signal, log, options.scheduleProgress);
       try {
         return await callTool(options, {
           arguments: message.params.arguments,
@@ -271,7 +272,7 @@ async function completeRequest(request: http.IncomingMessage, response: http.Ser
     await handleRequest(request, response);
   } catch (error) {
     const message = sanitizeWorkbenchMcpError(error) || "Workbench MCP request failed.";
-    logError("workbench-mcp", message);
+    log({ source: "MCP", subject: `request ${request.method ?? ""} ${request.url ?? ""}`.trim(), status: "failed", error: message });
     sendWorkbenchMcpJsonRpcError(response, 500, message);
   } finally {
     if (response.writableEnded || response.destroyed) close();
@@ -279,7 +280,7 @@ async function completeRequest(request: http.IncomingMessage, response: http.Ser
 }
 
 async function callTool(options: WorkbenchMcpIngressOptions, call: WorkbenchMcpToolCall): Promise<CallToolResult> {
-  const { logError, registry, scope } = options;
+  const { log, registry, scope } = options;
   let step = await (await registry.awaitToolGeneration(call.signal)).call(scope, call);
   // The turn wait holds no generation; whichever is current when it ends takes the call from there.
   while (step.kind === "batchTurn") {
@@ -319,7 +320,7 @@ async function callTool(options: WorkbenchMcpIngressOptions, call: WorkbenchMcpT
   }
   if (yielded) {
     const { running, shellId } = yielded;
-    void finishYieldedShell(registry, scope, detached, running, shellId, logError);
+    void finishYieldedShell(registry, scope, detached, running, shellId, log);
     return await (await registry.awaitToolGeneration()).yielded(scope, detached, shellId, registry.readBackgroundShellTail(shellId));
   }
   // The generation that prepared this call may be long gone; whichever is current records and formats the outcome.
@@ -355,13 +356,13 @@ async function untilYield(running: Promise<WorkbenchMcpCallOutcome>, yieldSignal
 /** The yielded command's row gets its real result, and `shell_wait` can collect it. */
 async function finishYieldedShell(
   registry: WorkbenchAgentMcpRequestRegistry, scope: WorkbenchMcpScope, detached: WorkbenchMcpDetachedCall,
-  running: Promise<WorkbenchMcpCallOutcome>, shellId: string, logError: (name: string, message: string) => void,
+  running: Promise<WorkbenchMcpCallOutcome>, shellId: string, log: ProcessLogPort,
 ) {
   const outcome = await running;
   try {
     registry.finishBackgroundShell(shellId, await (await registry.awaitToolGeneration()).finish(scope, detached, outcome, shellId));
   } catch (error) {
-    logError("workbench-mcp", sanitizeWorkbenchMcpError(error) || "Yielded shell result was not recorded.");
+    log({ source: "MCP", subject: `yielded shell ${shellId} result`, status: "lost", error: sanitizeWorkbenchMcpError(error) || "unknown failure" });
     registry.finishBackgroundShell(shellId, { content: [{ type: "text", text: "Yielded shell result was not recorded." }], isError: true });
   }
 }

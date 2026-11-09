@@ -1,5 +1,6 @@
 /* No production exports. Protect Linux certificate trust mechanism detection and safe fallback. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "../process/process-log.ts";
 import test from "node:test";
 import detectHostCertificatePlatform from "./host-certificate-platform";
 
@@ -51,7 +52,7 @@ test("Linux certificate trust treats missing metadata as ordinary and reports un
     platform: "linux",
     readOsRelease: () => { throw missing; },
     pathExists: () => false,
-    warn: message => missingWarnings.push(message),
+    log: entry => missingWarnings.push(plainProcessLog(entry)),
   }), "linux");
   assert.deepEqual(missingWarnings, []);
 
@@ -60,7 +61,7 @@ test("Linux certificate trust treats missing metadata as ordinary and reports un
     platform: "linux",
     readOsRelease: () => { throw Object.assign(new Error("unreadable"), { code: "EIO" }); },
     pathExists: () => true,
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(plainProcessLog(entry)),
   }), "linux");
   assert.equal(warnings.length, 1);
 });

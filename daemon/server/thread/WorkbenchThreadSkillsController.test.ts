@@ -60,7 +60,7 @@ async function fixture(context: TestContext) {
     refreezeSkills: async () => {
       if (skillList.pinned) skillList.pinned = { ...skillList.pinned, known: skillList.pinned.frozen, refreeze: true };
     },
-    warn: message => { throw new Error(`unexpected warning: ${message}`); },
+    log: entry => { throw new Error(`unexpected log: ${entry.subject}`); },
     now: () => 1,
   });
   return {

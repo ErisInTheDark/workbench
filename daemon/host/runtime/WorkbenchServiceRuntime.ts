@@ -18,7 +18,11 @@ export default class WorkbenchServiceRuntime {
   private readonly busy: WorkbenchBusyLease;
 
   constructor(private readonly context: ServiceProcessContext) {
-    this.busy = new WorkbenchBusyLease({ dataRoot: context.dataRoot, holder: "host", warn: context.warn });
+    // The lease is plain JavaScript shared with the installer, so it reports one bounded failure message.
+    this.busy = new WorkbenchBusyLease({
+      dataRoot: context.dataRoot, holder: "host",
+      warn: message => context.log({ source: "HOST", subject: "busy lease", status: "failed", error: message }),
+    });
     const require = createRequire(import.meta.url);
     this.host = new ReloadableNodeHost(context, createReloadableNodeModuleLoader(
       require, "./service-root-node.ts", {
@@ -28,7 +32,7 @@ export default class WorkbenchServiceRuntime {
     ), {
       requiredRegistrations: ["database", "network", "http", "dirt", "reload"],
       topologyScope: "host:database",
-      logError: context.warn,
+      log: context.log,
       onSwap: context.publish,
       processScopes: [{
         descriptor: {

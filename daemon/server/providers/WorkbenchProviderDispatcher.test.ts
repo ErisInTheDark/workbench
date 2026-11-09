@@ -213,7 +213,7 @@ test("user and agent messages on every provider share compact-before-start admis
         readRuntime: async () => ({ latestTurn: { id: "previous" }, status: active ? "active" : "idle", turnLive: active }),
         publish: () => {},
         now: () => 30 * 60_000,
-        warn: () => {},
+        log: () => {},
       });
       const dispatcher = new WorkbenchProviderDispatcher(
         async (_registration, operation) => operation(provider),
@@ -259,7 +259,7 @@ test("user bypass skips Workbench compaction and is stripped before provider sub
     readRuntime: async () => ({ latestTurn: { id: "previous" }, status: "idle", turnLive: false }),
     publish: () => {},
     now: () => 30 * 60_000,
-    warn: () => {},
+    log: () => {},
   });
   const dispatcher = new WorkbenchProviderDispatcher(
     async (_registration, operation) => operation(provider),
@@ -298,7 +298,7 @@ test("a compaction queue's delivery admits inside the admission its compaction h
     readRuntime: async () => ({ latestTurn: { id: "previous" }, status: "idle", turnLive: false }),
     publish: () => {},
     now: () => 30 * 60_000,
-    warn: () => {},
+    log: () => {},
   });
   const dispatcher = new WorkbenchProviderDispatcher(
     async (_registration, operation) => operation(provider),
@@ -504,7 +504,7 @@ function selectionStore() {
       readSkills: async () => [],
       recordSkillActivations: async () => {},
       now: () => 1,
-      warn: message => assert.fail(message),
+      log: entry => assert.fail(entry.subject),
     }),
   };
 }

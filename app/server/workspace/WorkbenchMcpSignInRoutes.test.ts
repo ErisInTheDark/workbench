@@ -24,7 +24,7 @@ async function fixture(context: TestContext, sources: Record<string, {
         return source ? { available: source.available, daemon: { mcpServers: { finishSignIn: source.finish } } } : null;
       },
     },
-    warn: () => undefined,
+    log: () => undefined,
   });
   routes.subscribe(event => events.push(event));
   const server = new HttpServer({

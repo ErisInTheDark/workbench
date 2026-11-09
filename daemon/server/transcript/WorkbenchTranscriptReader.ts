@@ -5,6 +5,7 @@
  * - default WorkbenchTranscriptReader: own canonical pages, latest-turn facts, history projection, single stored items and stored
  *   recovery facts.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { WorkbenchApprovalOutcomeEntry } from "workbench-shared/workbench/provider/provider-approval";
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
@@ -91,7 +92,7 @@ export default class WorkbenchTranscriptReader {
     try {
       usage = await this.options.readContextUsage(snapshot.thread.id);
     } catch {
-      console.warn("[canonical-transcript] Unable to restore context usage; thread content remains available.");
+      logProcess({ source: "TRANSCRIPT", subject: "context usage restore", status: "failed", detail: "thread content remains available" });
     }
     return {
       ...entries, nextCursor, ...(input.recoveryAware ? { recovery } : {}),

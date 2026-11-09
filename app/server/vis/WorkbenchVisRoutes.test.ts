@@ -21,7 +21,7 @@ async function fixture(context: TestContext, proven: (headers: http.IncomingHttp
     network: {
       ingress: headers => proven(headers) ? { deviceNodeId: "device", manageApp: true, manageNetwork: false, trustHost: false } : null,
     },
-    warn: () => undefined,
+    log: () => undefined,
     fetcher: async input => {
       fetched.push(String(input));
       return new Response("<p>page</p>", { headers: { "content-type": "text/html", "content-security-policy": "default-src 'self'" } });

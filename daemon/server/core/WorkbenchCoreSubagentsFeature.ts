@@ -3,6 +3,7 @@
  * - default WorkbenchCoreSubagentsFeature: build subagent relationships and settle/handover, promotion, approval forwarding, agent messages and their waits, and subagent turn queues.
  */
 import { ThreadReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
 import type { DaemonDatabaseRegistration, DaemonRuntimeObjects } from "../daemon-runtime-objects";
 import type WorkbenchApprovalController from "../interactions/WorkbenchApprovalController";
@@ -181,7 +182,7 @@ export default class WorkbenchCoreSubagentsFeature {
       },
       subscribeLifecycle: listener => threadState.controller.subscribe(listener),
       sendNotice: input => this.messages.sendNotice(input),
-      warn: message => { console.warn("[subagent-queue]", message.slice(0, 500)); },
+      log: logProcess,
     }, ports.subagentQueueHandoff);
   }
 }

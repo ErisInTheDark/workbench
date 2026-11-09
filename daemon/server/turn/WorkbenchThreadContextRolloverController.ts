@@ -2,6 +2,7 @@
  * Exports:
  * - default WorkbenchThreadContextRolloverController: own active-turn context rollover and held-message release.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import type { WorkbenchTranscriptContextCompactionObservation } from "../database/transcript/workbench-transcript-types";
 import type WorkbenchThreadAdmissionController from "../thread/WorkbenchThreadAdmissionController";
@@ -44,7 +45,7 @@ export default class WorkbenchThreadContextRolloverController {
       record(observation: WorkbenchTranscriptContextCompactionObservation): Promise<void>;
       replace(input: { summary: string; threadId: WorkbenchThreadId; turnId: WorkbenchTurnId }): Promise<void>;
       now(): number;
-      warn(message: string): void;
+      log: ProcessLogPort;
     },
   ) {}
 
@@ -73,8 +74,7 @@ export default class WorkbenchThreadContextRolloverController {
       await directive.request;
     } catch (error) {
       if (this.directives.get(input.threadId) === directive) this.directives.delete(input.threadId);
-      const message = error instanceof Error ? error.message : String(error);
-      this.ports.warn(`Context rollover directive admission failed: ${message.slice(0, 300)}`);
+      this.ports.log({ source: "THREAD", subject: `${input.threadId} context rollover directive`, status: "failed", error });
     }
   }
 
@@ -156,8 +156,7 @@ export default class WorkbenchThreadContextRolloverController {
     try {
       await this.record(active, "failed");
     } catch (recordError) {
-      const message = recordError instanceof Error ? recordError.message : String(recordError);
-      this.ports.warn(`Context rollover failure could not be recorded: ${message.slice(0, 300)}`);
+      this.ports.log({ source: "THREAD", subject: `${active.threadId} context rollover failure record`, status: "failed", error: recordError });
     } finally {
       active.hold.fail(error);
     }

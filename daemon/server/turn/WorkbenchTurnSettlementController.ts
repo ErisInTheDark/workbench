@@ -3,6 +3,7 @@
  * - WorkbenchTurnSettlementOwners: provider liveness, canonical transcript, lifecycle publication, thread-lifecycle and abandoned-hold listing ports.
  * - default WorkbenchTurnSettlementController: settle turns whose provider runtime is gone, on stop, when a newer turn starts, and once per cold daemon start, where it also repairs working lifecycles whose turn already ended and retires held steers and compactions a previous daemon left on settled turns.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { ThreadReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
@@ -23,11 +24,8 @@ export interface WorkbenchTurnSettlementOwners {
   listThreadLifecycles(): Promise<Array<{ threadId: string; lifecycle: WorkbenchThreadLifecycle }>>;
   /** Threads with pending held steers or running compactions, created before `before`, on settled turns. */
   readAbandonedHoldThreadIds(before: number): Promise<string[]>;
-  warn(message: string): void;
+  log: ProcessLogPort;
 }
-
-const bounded = (error: unknown) => (error instanceof Error ? error.message : String(error))
-  .replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").slice(0, 300);
 
 export default class WorkbenchTurnSettlementController {
   private sweeping: Promise<void> | null = null;
@@ -115,10 +113,11 @@ export default class WorkbenchTurnSettlementController {
     try {
       threadIds = await this.owners.readAbandonedHoldThreadIds(before);
     } catch (error) {
-      this.owners.warn(`Abandoned hold sweep could not list threads: ${bounded(error)}`);
+      this.owners.log({ source: "THREAD", subject: "abandoned hold sweep", status: "failed", detail: "thread list", error });
       return;
     }
     if (!threadIds.length) return;
+    const started = performance.now();
     let failed = 0;
     for (const threadId of threadIds) {
       if (this.retired) return;
@@ -128,10 +127,13 @@ export default class WorkbenchTurnSettlementController {
         }], { source: "workbench" });
       } catch (error) {
         failed += 1;
-        this.owners.warn(`Abandoned hold sweep failed for thread ${threadId.slice(0, 8)}: ${bounded(error)}`);
+        this.owners.log({ source: "THREAD", subject: `${threadId} abandoned hold retirement`, status: "failed", error });
       }
     }
-    this.owners.warn(`Abandoned hold sweep finished: ${threadIds.length - failed} thread(s) retired, ${failed} failed.`);
+    this.owners.log({
+      source: "THREAD", subject: "abandoned hold sweep", status: failed ? "degraded" : "ok", elapsedMs: performance.now() - started,
+      detail: `${threadIds.length - failed} thread(s) retired, ${failed} failed`,
+    });
   }
 
   private async sweepOrphanedTurns() {
@@ -141,17 +143,20 @@ export default class WorkbenchTurnSettlementController {
       threads = (await this.owners.listThreadLifecycles())
         .filter(({ lifecycle }) => isWorkbenchThreadStatusProviderOwned(lifecycle));
     } catch (error) {
-      this.owners.warn(`Orphaned turn sweep could not list working threads: ${bounded(error)}`);
+      this.owners.log({ source: "THREAD", subject: "orphaned turn sweep", status: "failed", detail: "working thread list", error });
       return;
     }
     if (!threads.length) return;
     // A stalled provider check can keep the summary from ever printing, so the start is logged on its own.
-    this.owners.warn(`Orphaned turn sweep checking ${threads.length} working thread(s).`);
+    this.owners.log({ source: "THREAD", subject: "orphaned turn sweep", status: "started", detail: `${threads.length} working thread(s)` });
+    const started = performance.now();
     // Threads are independent: one provider's stalled liveness check must not hold the others back.
     const outcomes = await Promise.all(threads.map(({ threadId, lifecycle }) => this.sweepThread(threadId, lifecycle)));
     const count = (outcome: SweepOutcome) => outcomes.filter(candidate => candidate === outcome).length;
-    this.owners.warn(`Orphaned turn sweep finished: ${count("settled")} settled, ${count("republished")} ended turn(s) republished, `
-      + `${count("live")} still running, ${count("failed")} failed.`);
+    this.owners.log({
+      source: "THREAD", subject: "orphaned turn sweep", status: count("failed") ? "degraded" : "ok", elapsedMs: performance.now() - started,
+      detail: `${count("settled")} settled, ${count("republished")} republished, ${count("live")} still running, ${count("failed")} failed`,
+    });
   }
 
   private async sweepThread(threadId: string, lifecycle: WorkbenchThreadLifecycle): Promise<SweepOutcome> {
@@ -162,7 +167,7 @@ export default class WorkbenchTurnSettlementController {
       await this.settleSuperseded(threadId, turn.id);
       if (turn.status === "inProgress") {
         if (!await this.settleIfOrphaned(threadId, turn.id)) return this.retired ? "skipped" : "live";
-        this.owners.warn(`Settled orphaned turn ${turn.id.slice(0, 8)} of thread ${threadId.slice(0, 8)} as interrupted.`);
+        this.owners.log({ source: "THREAD", subject: `${threadId} turn ${turn.id}`, status: "interrupted", detail: "orphaned turn settled" });
         return "settled";
       }
       // A question outlives its ended turn; only a working lifecycle can be stale about a turn that already ended.
@@ -173,7 +178,7 @@ export default class WorkbenchTurnSettlementController {
       await this.publishCompleted(target, turn.id, turn.status);
       return "republished";
     } catch (error) {
-      this.owners.warn(`Orphaned turn sweep failed for thread ${threadId.slice(0, 8)}: ${bounded(error)}`);
+      this.owners.log({ source: "THREAD", subject: `${threadId} orphaned turn check`, status: "failed", error });
       return "failed";
     }
   }

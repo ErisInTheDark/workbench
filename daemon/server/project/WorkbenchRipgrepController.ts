@@ -11,13 +11,13 @@ import { formatRipgrepTypeList } from "workbench-shared/workbench/ripgrep/ripgre
 import { WorkbenchRipgrepExecutionRequestSchema } from "../lib/workbench/commands/ripgrep-command-definition";
 import { prefetchRipgrepRoots, type RipgrepHydrate } from "../lib/workbench/ripgrep/ripgrep-candidates";
 import type { RipgrepSearchInput, RipgrepSearchResult } from "../lib/workbench/ripgrep/ripgrep-search";
-import { logError } from "../process-helpers";
+import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 
 interface WorkbenchRipgrepControllerOptions {
   workerUrl?: URL;
   /** Bulk-fetches lazily loaded roots, such as virtual repository mounts, before they are walked. */
   hydrate?: RipgrepHydrate;
-  logError?(message: string): void;
+  log?: ProcessLogPort;
   /** Observes worker startup; lets tests cancel while the worker is live. */
   onWorkerOnline?(): void;
 }
@@ -32,11 +32,11 @@ function errorMessage(error: unknown) {
 
 export default class WorkbenchRipgrepController {
   private readonly workerUrl: URL;
-  private readonly logError: (message: string) => void;
+  private readonly log: ProcessLogPort;
 
   constructor(private readonly options: WorkbenchRipgrepControllerOptions = {}) {
     this.workerUrl = options.workerUrl ?? new URL("../lib/workbench/ripgrep/ripgrep-worker-bootstrap.mjs", import.meta.url);
-    this.logError = options.logError ?? (message => logError("wb-rg", message));
+    this.log = options.log ?? logProcess;
   }
 
   async execute(input: object, signal: AbortSignal): Promise<Response> {
@@ -59,7 +59,7 @@ export default class WorkbenchRipgrepController {
     } catch (error) {
       if (signal.aborted) throw signal.reason;
       const message = errorMessage(error);
-      this.logError(`search failed: ${message}`);
+      this.log({ source: "PROJECT", subject: "wb rg search", status: "failed", error });
       return rejected(`wb rg could not search: ${message}`);
     }
   }
@@ -73,7 +73,7 @@ export default class WorkbenchRipgrepController {
         if (settled) return;
         settled = true;
         signal.removeEventListener("abort", onAbort);
-        worker.terminate().catch((error: unknown) => this.logError(`worker termination failed: ${errorMessage(error)}`));
+        worker.terminate().catch((error: unknown) => this.log({ source: "PROJECT", subject: "wb rg worker termination", status: "failed", error }));
         finish();
       };
       const onAbort = () => settle(() => reject(signal.reason));

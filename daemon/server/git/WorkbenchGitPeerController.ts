@@ -4,6 +4,7 @@
  *   received bundles, inspected ancestry and expected-tip integration of a peer's branch.
  */
 import type http from "node:http";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import {
@@ -56,7 +57,7 @@ function parse<Schema extends z.ZodType>(
   value: unknown,
   defaults: z.input<Schema>,
   context: string,
-  warn: (message: string) => void,
+  log: ProcessLogPort,
 ): z.output<Schema> {
   const conformed = conformToZodSchema(schema, value, defaults);
   if (conformed.fallbackPaths.length) throw new RequestError(400, "Peer request is invalid.");
@@ -66,7 +67,7 @@ function parse<Schema extends z.ZodType>(
       .map(path => path.map(part => String(part).replace(/[\u0000-\u001f\u007f-\u009f]/gu, "")).join(".") || "<root>")
       .join(", ")
       .slice(0, 500);
-    warn(`Conformed ${context} peer request: repairedPaths=${paths}`);
+    log({ source: "GIT", subject: `peer ${context} request`, status: "repaired", detail: `paths ${paths}` });
   }
   return conformed.data;
 }
@@ -85,7 +86,7 @@ export default class WorkbenchGitPeerController {
   constructor(private readonly options: {
     resolveRoot(projectId: string): Promise<string | null>;
     transitions: Pick<ReturnType<typeof createWorktreeGitTransitions>, "run">;
-    warn(message: string): void;
+    log: ProcessLogPort;
   }) {}
 
   async handleHttpRequest(request: http.IncomingMessage, response: http.ServerResponse) {
@@ -97,14 +98,14 @@ export default class WorkbenchGitPeerController {
       switch (url.pathname) {
         case GIT_PEER_ROUTES.haves: {
           const body = parse(GitPeerHavesRequestSchema, await readJson(request),
-            INVALID_HAVES_REQUEST, "haves", this.options.warn);
+            INVALID_HAVES_REQUEST, "haves", this.options.log);
           const transport = await this.transport(body.projectId);
           sendJson(response, 200, { haves: (await transport.haves(body.peer, body.branch)).slice(0, 8) });
           return;
         }
         case GIT_PEER_ROUTES.bundle: {
           const body = parse(GitPeerBundleRequestSchema, await readJson(request),
-            INVALID_BUNDLE_REQUEST, "bundle", this.options.warn);
+            INVALID_BUNDLE_REQUEST, "bundle", this.options.log);
           const transport = await this.transport(body.projectId);
           const { tip, bundle, done } = await transport.bundle(body.branch, body.haves, cancellation.signal);
           if (!bundle) {
@@ -115,14 +116,14 @@ export default class WorkbenchGitPeerController {
           try {
             await Promise.all([pipeline(bundle, response), done]);
           } catch (error) {
-            if (!cancellation.signal.aborted) this.options.warn(`Peer bundle failed: ${bounded(error)}`);
+            if (!cancellation.signal.aborted) this.options.log({ source: "GIT", subject: "peer bundle", status: "failed", error });
             response.destroy();
           }
           return;
         }
         case GIT_PEER_ROUTES.receive: {
           const query = parse(GitPeerReceiveQuerySchema, Object.fromEntries(url.searchParams),
-            INVALID_RECEIVE_QUERY, "receive", this.options.warn);
+            INVALID_RECEIVE_QUERY, "receive", this.options.log);
           const transport = await this.transport(query.projectId);
           const peer: GitPeerAddress = { daemonId: query.peerDaemonId, projectId: query.peerProjectId };
           const tip = await transport.receive(peer, query.branch, query.tip,
@@ -133,13 +134,13 @@ export default class WorkbenchGitPeerController {
         case GIT_PEER_ROUTES.integrate: {
           const body = parse(GitPeerIntegrateRequestSchema, await readJson(request),
             { ...INVALID_HAVES_REQUEST, expectedHead: INVALID_TIP, incoming: INVALID_TIP, mode: "fastForward" },
-            "integrate", this.options.warn);
+            "integrate", this.options.log);
           sendJson(response, 200, await this.integrate(body.projectId, body.peer, body.branch, body));
           return;
         }
         case GIT_PEER_ROUTES.inspect: {
           const body = parse(GitPeerHavesRequestSchema, await readJson(request),
-            INVALID_HAVES_REQUEST, "inspect integration", this.options.warn);
+            INVALID_HAVES_REQUEST, "inspect integration", this.options.log);
           const repository = await this.repository(body.projectId);
           sendJson(response, 200, await this.options.transitions.run(repository.root,
             () => this.inspect(repository, body.peer, body.branch)));
@@ -151,7 +152,7 @@ export default class WorkbenchGitPeerController {
     } catch (error) {
       if (cancellation.signal.aborted) return;
       const status = error instanceof RequestError ? error.status : error instanceof GitPeerMissingBranchError ? 409 : 500;
-      if (status === 500) this.options.warn(`Peer request failed: ${bounded(error)}`);
+      if (status === 500) this.options.log({ source: "GIT", subject: `peer ${url.pathname}`, status: "failed", error });
       if (response.headersSent) response.destroy();
       else sendJson(response, status, { error: bounded(error) });
     } finally {

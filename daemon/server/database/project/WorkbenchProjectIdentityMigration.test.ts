@@ -6,7 +6,7 @@ import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDire
 import path from "node:path";
 import { captureTestOutput } from "../../../../test/capture-test-output.mts";
 import Database from "better-sqlite3";
-import { DATABASE_LOG_PREFIX } from "workbench-shared/database/database-log-format";
+import { processLogPrefix } from "workbench-shared/process/process-log";
 import { ProjectIdentityKeySchema } from "workbench-shared/workbench/identity";
 import { installWorkbenchDatabaseSchema } from "../workbench-database-schema";
 import WorkbenchSearchRepository from "../search/WorkbenchSearchRepository";
@@ -147,7 +147,7 @@ test("state added while the backup is retained prevents destructive split consol
   context.mock.method(console, "warn", () => undefined);
   const temporary = await WorkbenchTemporaryDirectory.create("project-conversion-drift-");
   const directory = temporary.path;
-  captureTestOutput(context, process.stdout, text => text.startsWith(DATABASE_LOG_PREFIX));
+  captureTestOutput(context, process.stdout, text => text.startsWith(processLogPrefix("DB")));
   const { database, discovery } = fixture(path.join(directory, "workbench.sqlite3"));
   try {
     await new WorkbenchProjectIdentityMigration(database).run(discovery, () => {

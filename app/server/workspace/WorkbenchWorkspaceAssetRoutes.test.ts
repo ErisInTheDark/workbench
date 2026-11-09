@@ -1,5 +1,6 @@
 /* No exports. Protect verified asset routing, cache semantics and independent cancellation. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import { createServer } from "node:http";
 import test, { type TestContext } from "node:test";
 import type WorkbenchDaemonSources from "./WorkbenchDaemonSources";
@@ -23,7 +24,7 @@ async function fixture(context: TestContext, fetcher: typeof fetch) {
   };
   const owner = new WorkbenchWorkspaceAssetRoutes({
     sources: { get: (id: string) => id === daemonId ? source : null } as unknown as WorkbenchDaemonSources,
-    fetcher, warn: message => { warnings.push(message); },
+    fetcher, log: entry => { warnings.push(plainProcessLog(entry)); },
   });
   const server = createServer((request, response) => {
     void owner.handle(request, response, new URL(request.url!, "http://local")).then(

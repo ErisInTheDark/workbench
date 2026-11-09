@@ -31,7 +31,7 @@ function harness(seeds: ReadonlyMap<string, ThreadSummaryFacts> | Promise<Readon
     readProject: async () => snapshot,
     subscribeProjects: listener => { notify = listener; return () => {}; },
     seedFacts: async () => await seeds,
-    warn: message => { throw new Error(message); },
+    log: entry => { throw new Error(entry.subject); },
   });
   index.subscribe(threadId => changed.push(threadId));
   return {
@@ -119,7 +119,7 @@ function batchFixture(context: TestContext) {
     },
     subscribeProjects: () => () => {},
     seedFacts: async () => new Map(),
-    warn: message => { throw new Error(message); },
+    log: entry => { throw new Error(entry.subject); },
   });
   context.after(() => index.dispose());
   return { index, ids, firstProject, secondProject, reads, peeks, entered, held, snapshot,

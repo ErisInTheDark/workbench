@@ -4,6 +4,7 @@
  *   tool prompt cost, the wb feedback project) and account limit tracking.
  */
 import path from "node:path";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
 import type { DaemonProcessContext } from "../daemon-process-context";
@@ -33,7 +34,7 @@ export default class WorkbenchCoreStatsFeature {
     projectCatalog: WorkbenchProjectCatalogController;
     gitArc: WorkbenchGitArcFeature;
     run: ReloadableNodeBuild<DaemonRuntimeObjects>["run"];
-    warn(message: string): void;
+    log: ProcessLogPort;
   }) {
     const { projectCatalog, gitArc, providers, run } = ports;
     const stats = this.stats = new WorkbenchStatsController({
@@ -72,9 +73,7 @@ export default class WorkbenchCoreStatsFeature {
       },
       database: ports.database,
       harnesses: ports.harnesses,
-      log: (message) => {
-        console.warn("[stats]", message.slice(0, 500));
-      },
+      log: ports.log,
       // wb feedback belongs to the project whose root is this daemon's own Workbench checkout.
       resolveWorkbenchProjectId: async () => {
         const key = (value: string) => {
@@ -98,7 +97,7 @@ export default class WorkbenchCoreStatsFeature {
         return key ? providers.get(key).account?.limits.read() ?? null : null;
       },
       record: (harness, limits) => stats.observeAccountLimits(harness, limits),
-      warn: ports.warn,
+      log: ports.log,
     });
   }
 }

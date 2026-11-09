@@ -1,5 +1,6 @@
 /* No production exports. Protect optional-mode isolation, durable intent, pairing approval and disposal. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 import type { WorkbenchNetworkCommand, WorkbenchNetworkConfiguration, WorkbenchNetworkResult, WorkbenchNetworkRuntime } from "workbench-shared/http/workbench-network";
 import WorkbenchNetworkController from "./WorkbenchNetworkController.ts";
@@ -25,7 +26,7 @@ function fixture(privateIssue?: () => string | null) {
   let networkOverride: WorkbenchServiceSnapshot["network"] | null = null;
   let serviceChanged = () => {};
   const host = new ServiceNetworkController({
-    root: ".", stateDirectory: ".", warn: () => {},
+    root: ".", stateDirectory: ".", log: () => {},
     repository: { read: () => structuredClone(configuration), write: next => { configuration = structuredClone(next); } },
     target: () => ({
       ...target, appOrigin: registration?.appOrigin ?? null, ingressToken: registration?.ingressToken,
@@ -63,7 +64,7 @@ function fixture(privateIssue?: () => string | null) {
     source: "setting" as const,
   });
   const owner = new WorkbenchNetworkController({
-    endpointPath: "unused", ensure: async () => {}, wakeLocal: false, warn: () => {}, privateIssue,
+    endpointPath: "unused", ensure: async () => {}, wakeLocal: false, log: () => {}, privateIssue,
     readTarget: () => targetAvailable ? target : null,
     appPort: {
       read: currentPort,
@@ -662,7 +663,7 @@ test("a host lost after readiness is relaunched with backoff, and closing the ap
   const sleeps: number[] = [];
   let reconnected!: () => void;
   const owner = new WorkbenchNetworkController({
-    endpointPath: "unused", wakeLocal: false, warn: () => {}, readTarget: () => null,
+    endpointPath: "unused", wakeLocal: false, log: () => {}, readTarget: () => null,
     ensure: async () => {
       ensures++;
       if (failingEnsures > 0) { failingEnsures--; throw new Error("Workbench host stopped before readiness."); }
@@ -733,7 +734,7 @@ test("install stop suppresses host relaunch before shutdown and waits for acknow
     const warnings: string[] = [];
     const owner = new WorkbenchNetworkController({
       endpointPath: "unused", wakeLocal: false, readTarget: () => null,
-      warn: message => { warnings.push(message); },
+      log: entry => { warnings.push(plainProcessLog(entry)); },
       ensure: async () => { ensures++; },
       createClient: () => ({
         start: async () => { phase = "ready"; emit(); },
@@ -783,7 +784,7 @@ test("host reload admission is not mistaken for successful completion", async co
   let reloadError: string | null = null;
   const owner = new WorkbenchNetworkController({
     endpointPath: "unused", wakeLocal: false, readTarget: () => null,
-    ensure: async () => {}, warn: message => assert.fail(message),
+    ensure: async () => {}, log: entry => assert.fail(entry.subject),
     createClient: () => ({
       start: async () => { ready = true; for (const listener of [...listeners]) listener(); },
       reconnect: async () => {},

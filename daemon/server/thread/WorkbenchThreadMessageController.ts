@@ -5,6 +5,7 @@
  *   notices, sender lookup, message waits and their undelivered mail, parent questionnaire settlement, holding messages for users whose
  *   sidebar thread is due to compact or awaits a questionnaire answer, and reload drain.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import type {
   WorkbenchHarness,
   WorkbenchSubagentRelationship,
@@ -396,7 +397,7 @@ export default class WorkbenchThreadMessageController {
         try {
           await this.options.recordQuestionnaire(settled.historyEntry);
         } catch {
-          console.warn("[thread-message] Message and questionnaire answer accepted, but transcript recording failed.");
+          logProcess({ source: "THREAD", subject: "questionnaire answer transcript record", status: "failed", detail: "the message and answer were accepted" });
         }
       }
     } else if (nativeQuestion) {

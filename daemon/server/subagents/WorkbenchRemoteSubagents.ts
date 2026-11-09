@@ -9,6 +9,7 @@
  *   the parent's owns the relationship.
  */
 import { randomUUID } from "node:crypto";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type {
   WorkbenchComposerProfile, WorkbenchHarness, WorkbenchPendingUserInputRequest, WorkbenchSubagentRelationship,
 } from "workbench-shared/types";
@@ -94,7 +95,7 @@ export default class WorkbenchRemoteSubagents {
       decide(input: { threadId: WorkbenchThreadId; requestKey: string; decision: WorkbenchApprovalDecision }): Promise<unknown>;
     };
     workbenchOrigin: string | null;
-    warn(message: string): void;
+    log: ProcessLogPort;
   }) {
     // Each lifecycle change of a child whose parent lives elsewhere wakes that parent's waits on its daemon.
     const reported = new Map<WorkbenchThreadId, string>();
@@ -104,7 +105,7 @@ export default class WorkbenchRemoteSubagents {
       if (reported.get(entry.identity.threadId) === key) return;
       reported.set(entry.identity.threadId, key);
       void ports.network.family({ threadId: entry.identity.threadId, title: entry.title }, entry.parentDaemonId, { kind: "childChanged" },
-        AbortSignal.timeout(60_000)).catch(error => ports.warn(`Remote parent was not told about a child change: ${String(error).slice(0, 300)}`));
+        AbortSignal.timeout(60_000)).catch(error => ports.log({ source: "SUBAGENT", subject: "remote parent child-change notice", status: "failed", error }));
     }));
   }
 
@@ -255,7 +256,7 @@ export default class WorkbenchRemoteSubagents {
     const siblings = await this.roster(caller);
     for (const child of children.filter(record => record.location && record.location.settledAt === null)) {
       await this.ports.network.family(caller, child.location!.daemonId, { kind: "siblingRoster", threadId: child.threadId, siblings }, signal)
-        .catch(error => this.ports.warn(`Sibling roster push to ${child.location!.hostname} failed: ${String(error).slice(0, 300)}`));
+        .catch(error => this.ports.log({ source: "SUBAGENT", subject: `sibling roster push to ${child.location!.hostname}`, status: "failed", error }));
     }
   }
 

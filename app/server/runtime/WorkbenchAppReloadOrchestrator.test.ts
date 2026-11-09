@@ -2,6 +2,7 @@
  * No exports. Protect reload ordering, admission exclusivity and update failure/repair boundaries.
  */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 import WorkbenchAppReloadOrchestrator, { type WorkbenchAppReloadOrchestratorPorts } from "./WorkbenchAppReloadOrchestrator";
 import type { WorkbenchReloadDirtSnapshot } from "workbench-shared/reload/workbench-reload";
@@ -33,7 +34,7 @@ function harness(overrides: Partial<WorkbenchAppReloadOrchestratorPorts> = {}) {
       cancel: () => {},
       start: async () => { events.push(`client:${scopes.join(",")}`); },
     }),
-    warn: message => { events.push(`warning:${message}`); },
+    log: entry => { events.push(`warning:${plainProcessLog(entry)}`); },
     ...overrides,
   };
   return { owner: new WorkbenchAppReloadOrchestrator(ports), events, ports, busy };
@@ -171,7 +172,9 @@ test("runtime preparation failure prevents reload after a successful pull", asyn
     prepareInstallationRuntime: async () => { events.push("runtime"); throw new Error("runtime unavailable"); },
   });
   await owner.admitPull(undefined, true).start();
-  assert.deepEqual(events, ["runtime", "warning:Reload or update failed: runtime unavailable"]);
+  assert.equal(events[0], "runtime");
+  assert.match(events[1] ?? "", /^warning: RELOAD reload or update failed\n.*runtime unavailable/u);
+  assert.equal(events.length, 2);
   assert.equal(owner.read().phase, "failed");
   assert.equal(owner.read().error, "runtime unavailable");
 });

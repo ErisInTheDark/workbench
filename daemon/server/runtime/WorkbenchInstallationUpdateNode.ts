@@ -3,6 +3,7 @@
  * - default WorkbenchInstallationUpdateNode: reload running-checkout update observation, scheduling and leased pull requests.
  */
 import path from "node:path";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../daemon-runtime-objects";
 import { projectRoot } from "../lib/project-root";
@@ -30,10 +31,10 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       observe: async changed => {
         const id = await projectId();
         if (!id) throw new Error("The running checkout is not catalogued.");
-        return snapshots.observe(id, changed, error => console.warn(`[installation-update] Project observation failed: ${error}`));
+        return snapshots.observe(id, changed, error => logProcess({ source: "UPDATE", subject: `project ${id} observation`, status: "failed", error }));
       },
       predict: (incomingPaths, target, signal) => dirt.predict(incomingPaths, target, signal),
-      warn: warning => console.warn(`[installation-update] ${warning}`),
+      log: logProcess,
     });
     const unregister = get("daemonRequests").registerInstallationUpdate({
       pull: request => run("installationUpdate", async update => {

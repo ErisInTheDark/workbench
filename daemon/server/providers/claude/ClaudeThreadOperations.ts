@@ -5,6 +5,7 @@
  * - ClaudeThreadOperationsOptions: bind host-owned Claude sessions to Workbench identity, state, lifecycle publication, and managed MCP.
  * - default ClaudeThreadOperations: own Claude admission, thread interruption, reload handoff (re-admitting adopted turn identities), context and native sessions, including relocating them.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import {
     deleteSession, getSessionInfo, listSessions, query, renameSession,
     type Query,
@@ -118,7 +119,7 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
       record: (threadId, usage, observedAt) => this.options.transcript.recordTurnUsage(threadId, usage.turnId, {
         model: usage.model, mixedModels: usage.mixedModels, cumulative: usage.cumulative, observedAt,
       }),
-      warn: message => { console.warn(message.slice(0, 500)); },
+      diagnostics: logProcess,
     });
   }
 
@@ -137,7 +138,7 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     return turns.flatMap(turn => {
       const snapshot = turn.snapshot();
       const transcript = snapshot && this.options.transcript.captureTurn(snapshot.turnId);
-      if (snapshot && !transcript) console.error("[claude] paused turn has no transcript scope", snapshot.turnId);
+      if (snapshot && !transcript) logProcess({ source: "CLAUDE", subject: `paused turn ${snapshot.turnId.slice(0, 8)}`, status: "lost", detail: "no transcript scope" });
       return snapshot && transcript ? [{ turn: snapshot, transcript }] : [];
     });
   }
@@ -156,7 +157,7 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     for (const { turn: snapshot, transcript } of handoffs) {
       this.options.transcript.restoreTurn(transcript);
       const session = this.options.sessions.get(snapshot.scope);
-      if (!session) console.error("[claude] live turn lost its process across reload", snapshot.turnId);
+      if (!session) logProcess({ source: "CLAUDE", subject: `live turn ${snapshot.turnId.slice(0, 8)}`, status: "lost", detail: "its process did not survive the reload" });
       const live = ClaudeLiveTurn.restore(snapshot, {
         session: session ?? ENDED_CLAUDE_SESSION,
         ...this.collaborators(snapshot.threadId, snapshot.turnId, snapshot.scope),
@@ -178,10 +179,9 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
   private async readmitTurn(threadId: WorkbenchThreadId, turnId: WorkbenchTurnId) {
     try {
       if (await this.options.identities.resolveTurn({ threadId, turnId })) return;
-      console.error("[claude] adopted turn identity could not be re-admitted", turnId, "not stored");
+      logProcess({ source: "CLAUDE", subject: `adopted turn ${turnId.slice(0, 8)} identity re-admission`, status: "failed", detail: "not stored" });
     } catch (error) {
-      console.error("[claude] adopted turn identity could not be re-admitted", turnId,
-        error instanceof Error ? error.message.slice(0, 300) : "unknown failure");
+      logProcess({ source: "CLAUDE", subject: `adopted turn ${turnId.slice(0, 8)} identity re-admission`, status: "failed", error });
     }
   }
 
@@ -212,8 +212,7 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
       () => { this.pending.delete(task); },
       error => {
         this.pending.delete(task);
-        console.error("[claude] transcript settlement failed",
-          error instanceof Error ? error.message.slice(0, 500) : "unknown failure");
+        logProcess({ source: "CLAUDE", subject: "transcript settlement", status: "failed", error });
       },
     );
   }
@@ -229,8 +228,7 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
   private refreshUsage(threadId: WorkbenchThreadId) {
     void this.usageHydrator.hydrate(threadId).catch((error: unknown) => {
       if (this.options.signal.aborted) return;
-      console.warn("[claude] session usage hydration failed",
-        error instanceof Error ? error.message.slice(0, 300) : "unknown failure");
+      logProcess({ source: "CLAUDE", subject: "session usage hydration", status: "failed", error });
     });
   }
 
@@ -365,7 +363,12 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
       return await this.submitTimed(input, mark);
     } finally {
       const total = Math.round(performance.now() - started);
-      if (total >= SLOW_SUBMIT_MS) console.warn(`[claude] Slow submit thread=${input.threadId.slice(0, 40)} ${total}ms: ${phases.join(", ") || "no phase finished"}`);
+      if (total >= SLOW_SUBMIT_MS) {
+        logProcess({
+          source: "CLAUDE", subject: `thread ${input.threadId.slice(0, 8)} submit`, status: "slow", elapsedMs: total,
+          detail: phases.join(", ") || "no phase finished",
+        });
+      }
     }
   }
 
@@ -511,7 +514,7 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
       const warning = `Turn accepted, but model/profile recency could not be saved: ${
         error instanceof Error ? error.message.slice(0, 300) : "unknown failure"
       }`;
-      console.warn("[claude]", warning);
+      logProcess({ source: "CLAUDE", subject: "turn start", status: "warning", detail: warning });
       warnings.push(warning);
     }
     return { kind: "started" as const, turn, ...(warnings.length ? { warning: warnings.join(" ") } : {}) };
@@ -541,8 +544,7 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
       }, title);
     } catch (error) {
       const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
-      console.error("[claude] title transcript failed",
-        cause instanceof Error ? cause.message.slice(0, 500) : "unknown failure");
+      logProcess({ source: "CLAUDE", subject: "title transcript", status: "failed", error: cause });
       throw error;
     }
     await this.options.identities.observe({
@@ -720,8 +722,7 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     try {
       await this.options.collectInputContext(threadId, trigger, this.options.signal);
     } catch (error) {
-      console.warn("[claude] input-time agent context was not collected",
-        error instanceof Error ? error.message.slice(0, 300) : "unknown failure");
+      logProcess({ source: "CLAUDE", subject: "input-time agent context collection", status: "failed", error });
     }
   }
 }

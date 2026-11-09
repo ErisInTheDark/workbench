@@ -16,7 +16,7 @@ function fixture(overrides: Partial<WorkbenchDaemonControlIngressOptions> = {}, 
   const ingress = new WorkbenchDaemonControlIngress({
     dispatch: async () => { throw new Error("feature graph is gated"); },
     getReloadController: () => { throw new Error("reload owner must not be read for health"); },
-    logError: (message) => errors.push(message),
+    log: (entry) => { if (entry.status === "failed") errors.push(entry.subject ?? ""); },
     ...overrides,
   });
   const handle = (method: string, params: object = {}) => ingress.handle(client, "client", Buffer.from(JSON.stringify({ id: 7, method, params })));

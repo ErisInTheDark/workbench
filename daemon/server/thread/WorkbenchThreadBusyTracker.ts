@@ -3,13 +3,14 @@
  * - WorkbenchThreadBusyTrackerPorts: working-thread seed, lifecycle changes and the busy reason this tracker owns.
  * - default WorkbenchThreadBusyTracker: hold one busy reason while any thread is working (including long waits) or compacting.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 
 export interface WorkbenchThreadBusyTrackerPorts {
   readWorkingThreadIds(): Promise<readonly string[]>;
   /** Every published thread lifecycle change, as whether that thread is now working. */
   subscribe(listener: (threadId: string, working: boolean) => void): () => void;
   hold(reason: string | null): void;
-  warn(message: string): void;
+  log: ProcessLogPort;
 }
 
 const count = (size: number, noun: string, verb: string) => `${size} ${noun}${size === 1 ? "" : "s"} ${verb}`;
@@ -44,7 +45,7 @@ export default class WorkbenchThreadBusyTracker {
       if (this.disposed) return;
       for (const threadId of seeded) if (!this.observedDuringSeed?.has(threadId)) this.working.add(threadId);
     } catch (error) {
-      this.ports.warn(`Working threads could not be read for the busy lease: ${error instanceof Error ? error.message.slice(0, 300) : "unknown failure"}`);
+      this.ports.log({ source: "THREAD", subject: "busy lease working threads", status: "failed", error });
     } finally {
       this.observedDuringSeed = null;
     }

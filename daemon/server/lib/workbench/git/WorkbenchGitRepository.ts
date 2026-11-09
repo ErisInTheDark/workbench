@@ -33,7 +33,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
-import { dim, yellow } from "workbench-shared/process/terminal-style";
+import { logProcess } from "workbench-shared/process/process-log";
 import WorkbenchTemporaryDirectory from "../WorkbenchTemporaryDirectory";
 import GitCommitRefLocator from "./GitCommitRefLocator";
 import GitIndexLock from "./GitIndexLock";
@@ -734,8 +734,9 @@ export default class WorkbenchGitRepository {
       await this.run(["read-tree", "--reset", base], env, signal);
     } catch (error) {
       if (signal?.aborted) throw error;
-      console.warn(`[git] stat-seeded snapshot unavailable for ${path.basename(this.root)}; hashing the full worktree: ${
-        (error instanceof Error ? error.message : String(error)).slice(0, 200)}`);
+      logProcess({
+        source: "GIT", subject: `${path.basename(this.root)} stat-seeded snapshot`, status: "unavailable", detail: "hashing the full worktree", error,
+      });
       await fs.rm(indexPath, { force: true });
       await this.run(["read-tree", base], env, signal);
     }
@@ -768,8 +769,9 @@ export default class WorkbenchGitRepository {
       if (cached) return cached;
     } catch (error) {
       if (signal?.aborted) throw error;
-      console.warn(` GIT snapshot stat cache ${yellow("unusable")} ${dim(`(${path.basename(this.root)}; snapshotting from the real index: ${
-        (error instanceof Error ? error.message : String(error)).slice(0, 200)})`)}`);
+      logProcess({
+        source: "GIT", subject: `${path.basename(this.root)} snapshot stat cache`, status: "unavailable", detail: "snapshotting from the real index", error,
+      });
       await cache.forget();
     }
     return await this.withTemporaryIndex(async (indexPath) => {

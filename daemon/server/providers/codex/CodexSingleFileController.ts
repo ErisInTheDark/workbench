@@ -5,6 +5,7 @@
  * - default CodexSingleFileController: single-turn editing, idle waits, recovery and drain.
  */
 import { z } from "zod";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { ClientRequest } from "workbench-shared/codex/generated/app-server/ClientRequest";
 import type { RequestId } from "workbench-shared/codex/generated/app-server/RequestId";
 import type { DynamicToolCallResponse } from "workbench-shared/codex/generated/app-server/v2/DynamicToolCallResponse";
@@ -144,7 +145,7 @@ export default class CodexSingleFileController implements WorkbenchProviderSingl
         inputSchema: { type: "object", properties: {}, additionalProperties: false },
       }];
       await document.append("tools", JSON.stringify(dynamicTools, null, 2));
-      console.info("[voice-transformer] session", document.directory);
+      logProcess({ source: "VOICE", subject: "transformer session", status: "started", detail: document.directory });
       const response = z.object({
         thread: z.object({ id: z.string() }), reasoningEffort: z.literal("none"),
         approvalPolicy: z.literal("never"), activePermissionProfile: z.object({ id: z.literal(profile) }),
@@ -209,7 +210,7 @@ export default class CodexSingleFileController implements WorkbenchProviderSingl
     await session.pumping?.catch(() => undefined); // Pump owns reporting.
     if (session.turnId) {
       try { await this.transport.request({ method: "turn/interrupt", params: { threadId: session.threadId, turnId: session.turnId } }); }
-      catch (error) { console.warn("[voice-transformer] interrupt failed", error instanceof Error ? error.message.slice(0, 300) : "protocol failure"); }
+      catch (error) { logProcess({ source: "VOICE", subject: "transformer interrupt", status: "failed", error }); }
     }
     await session.reads;
     try { await session.document.append("cancelled", "Voice editing cancelled."); }
@@ -363,7 +364,7 @@ export default class CodexSingleFileController implements WorkbenchProviderSingl
         if (session.terminal || this.session !== session) return;
         const issue = this.validationIssue(session, text);
         if (issue) {
-          console.warn("[voice-transformer] draft requires repair", issue.replace(/\s+/g, " ").slice(0, 300));
+          logProcess({ source: "VOICE", subject: "transformer draft", status: "invalid", detail: `needs repair: ${issue}` });
         } else if (text !== session.text) {
           session.text = text;
           session.start.onEvent({ type: "document", sessionId: session.start.sessionId, revision: ++session.revision, text });
@@ -420,7 +421,7 @@ export default class CodexSingleFileController implements WorkbenchProviderSingl
   }
   private rejectTool(session: Session, id: RequestId, text: string) {
     void session.document.append("tool-response", text).catch(error => {
-      console.warn("[voice-transformer] unable to retain tool response");
+      logProcess({ source: "VOICE", subject: "transformer tool response retention", status: "failed", error });
       this.fail(error instanceof Error ? error : new Error("Unable to retain tool response."));
     });
     this.transport.respond(id, { success: false, contentItems: [{ type: "inputText", text }] });
@@ -431,9 +432,9 @@ export default class CodexSingleFileController implements WorkbenchProviderSingl
     session.terminal = true;
     this.cancelWait(session);
     session.reads = session.reads.then(() => session.document.append("error", error.message.slice(0, 512)))
-      .catch(() => { console.warn("[voice-transformer] unable to retain session failure"); });
+      .catch(retention => { logProcess({ source: "VOICE", subject: "transformer failure retention", status: "failed", error: retention }); });
     session.complete(error);
-    console.warn("[voice-transformer]", error.message.replace(/\s+/g, " ").slice(0, 300));
+    logProcess({ source: "VOICE", subject: "transformer session", status: "failed", error });
     session.start.onEvent({ type: "error", sessionId: session.start.sessionId, message: error.message.slice(0, 512) });
   }
   private async cleanup(session: Session) {

@@ -618,15 +618,16 @@ test("transcript diagnostics log only decoded bounded evidence and acknowledge i
   assert.deepEqual(sent.filter((message) => typeof message === "object" && message !== null && "id" in message), [
     { id: 1, result: { reported: true } },
   ]);
-  const evidence = lines.filter(line => line.startsWith("[workbench-transcript-conformance] "));
+  const evidence = lines.map(line => line.replace(/\u001b\[[0-9;]*m/gu, ""))
+    .flatMap(line => /^ TRANSCRIPT client conformance warning \((.*)\)$/u.exec(line)?.[1] ?? []);
   assert.equal(evidence.length, 1);
-  assert.deepEqual(JSON.parse(evidence[0]!.slice("[workbench-transcript-conformance] ".length)), conformance);
+  assert.deepEqual(JSON.parse(evidence[0]!), conformance);
   assert.ok(lines.every(line => !line.includes("private content")));
 
   await controller.handleMessage(client, "connection-1", frame("workbench/transcript/conformance/report", 3, {
     params: { ...conformance, method: "thread\nsecret" },
   }), false);
-  assert.equal(lines.filter(line => line.startsWith("[workbench-transcript-conformance] ")).length, 1);
+  assert.equal(lines.filter(line => line.includes(" TRANSCRIPT client conformance ")).length, 1);
   assert.ok(sent.some((message) => typeof message === "object" && message !== null && "error" in message));
   controller.dispose();
 });

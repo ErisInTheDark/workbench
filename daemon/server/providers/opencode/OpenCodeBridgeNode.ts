@@ -11,7 +11,7 @@ import OpenCodeTranscriptAdapter from "./OpenCodeTranscriptAdapter";
 import OpenCodeManagedSessionController from "./OpenCodeManagedSessionController";
 import type { DaemonProcessContext } from "../../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../../daemon-runtime-objects";
-import { logError } from "../../process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 import { OpenCodePatchObservationSchema } from "./opencode-workbench-rpc";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ClientError } from "@opencode/client";
@@ -113,12 +113,12 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       onEvent: async event => {
         if (String(event.type) === "rpc.workbench.patchPreview") {
           const parsed = OpenCodePatchObservationSchema.safeParse("data" in event ? event.data : undefined);
-          if (!parsed.success) logError("opencode", "Invalid companion file-preview observation.");
+          if (!parsed.success) logProcess({ source: "OPENCODE", subject: "companion file-preview observation", status: "invalid" });
           else events.acceptPatchPreview(parsed.data);
         } else await events.accept(event);
       },
       waitBeforeRetry: signal => delay(1000, undefined, { signal }),
-      warn: message => logError("opencode", message),
+      log: logProcess,
     });
     return {
       hasPendingWork: () => stream.hasPendingWork() || threads.hasPendingWork(),

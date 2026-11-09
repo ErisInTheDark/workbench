@@ -6,6 +6,7 @@
  */
 import { createGitignoreMatcher, type GitignoreMatcher } from "../source-pattern-matcher.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { ProcessLogPort } from "../process/process-log.ts";
 import type { ReloadDirtSourceState } from "./ReloadDirtController.ts";
 import type {
   WorkbenchReloadScope as DaemonReloadScope,
@@ -47,7 +48,7 @@ export interface ReloadableNodeModuleLoader<TContext, TFeatures extends object, 
 export interface ReloadableNodeHostOptions {
   sourceExclusions?: readonly string[];
   createRuntimeDrainDeadline?: (timeoutMs: number) => ReloadableNodeTransitionDeadline;
-  logError?: (message: string) => void;
+  log?: ProcessLogPort;
   now?: () => number;
   onSwap?: (nodeIds: readonly string[]) => Promise<void> | void;
   processScopes?: readonly {
@@ -157,7 +158,7 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
   private featureOwners = new Map<keyof TFeatures, string>();
   private hardShutdownStarted = false;
   private hardShutdownPromise: Promise<void> | null = null;
-  private readonly logError: NonNullable<ReloadableNodeHostOptions["logError"]>;
+  private readonly log: ProcessLogPort;
   private readonly now: NonNullable<ReloadableNodeHostOptions["now"]>;
   private readonly onSwap: NonNullable<ReloadableNodeHostOptions["onSwap"]>;
   private readonly processScopes: NonNullable<ReloadableNodeHostOptions["processScopes"]>;
@@ -191,7 +192,7 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
     this.sourceExclusions = ["**/node_modules/**", "**/*.test.*", ...(options.sourceExclusions ?? [])];
     this.excludedSources = createGitignoreMatcher(this.sourceExclusions.join("\n"));
     this.createDeadline = options.createRuntimeDrainDeadline ?? createRuntimeDrainDeadline;
-    this.logError = options.logError ?? (() => undefined);
+    this.log = options.log ?? (() => undefined);
     this.now = options.now ?? Date.now;
     this.onSwap = options.onSwap ?? (() => undefined);
     this.processScopes = options.processScopes ?? [];
@@ -404,14 +405,14 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
     void deadline.expired.then(() => {
       if (finished) return;
       reported = true;
-      this.logError(`Feature graph startup is still waiting on ${label}${phase ? ` (${phase})` : ""} after ${formatDuration(this.now() - startedAt)}.`);
+      this.log({ source: "RELOAD", subject: `startup ${label}`, status: "waiting", elapsedMs: this.now() - startedAt, detail: phase });
     });
     try {
       return await operation((detail) => { phase = boundedLabel(detail); });
     } finally {
       finished = true;
       deadline.cancel();
-      if (reported) this.logError(`Feature graph startup finished ${label} after ${formatDuration(this.now() - startedAt)}.`);
+      if (reported) this.log({ source: "RELOAD", subject: `startup ${label}`, status: "ok", elapsedMs: this.now() - startedAt });
     }
   }
 
@@ -430,7 +431,7 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
           ...this.nodes.values(),
           ...Array.from(this.retirements).flatMap((retirement) => retirement.nodes),
         ], "Pending reload work"),
-        this.logError,
+        this.log,
       );
       try {
         const fresh = await transition.step("load graph", () => {
@@ -480,7 +481,7 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
     for (const retirement of this.retirements) for (const node of retirement.nodes) mark(node.definition);
     this.retention.retireUnusedGenerations(used);
     const report = this.retention.completeReload(this.retiredOperationLabels());
-    if (report) this.logError(report);
+    if (report) this.log({ source: "RELOAD", subject: "retired generations", status: "warning", detail: report });
   }
 
   /** Work still running on retired nodes: the usual reason a retired generation stays reachable. */
@@ -630,7 +631,9 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
             // Anything still leasing the batch was left behind by roots that never awaited it.
             const detached = this.describeOperations(previous, formatMilliseconds);
             if (!batch.draining || !detached.length) return;
-            this.logError(`Reload drain retired work its admitting operations left running: ${detached.join(", ")}`.slice(0, 2_000));
+            this.log({
+              source: "RELOAD", subject: "drain", status: "retired", detail: `work its admitting operations left running: ${detached.join(", ")}`,
+            });
             expire();
           }, expire);
         } finally {
@@ -748,7 +751,7 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
   }
 
   private reportLifecycleFailure(scope: string, phase: string, error: unknown) {
-    this.logError(`${scope}: ${phase} failed: ${error instanceof Error ? error.message.replace(/\s+/gu, " ").slice(0, 500) : "non-Error rejection"}`);
+    this.log({ source: "RELOAD", subject: `${scope} ${phase}`, status: "failed", error });
   }
 
   private createNodes(
@@ -1164,7 +1167,12 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
     const stalled = this.createDeadline(this.runtimeDrainTimeoutMs);
     let settled = false;
     void stalled.expired.then(() => {
-      if (!settled) this.logError(this.describeNodes(nodes, `Retired node cleanup is still pending after ${this.runtimeDrainTimeoutMs}ms`).slice(0, 2_000));
+      if (!settled) {
+        this.log({
+          source: "RELOAD", subject: "retired node cleanup", status: "pending", elapsedMs: this.runtimeDrainTimeoutMs,
+          detail: this.describeNodes(nodes, "still running"),
+        });
+      }
     });
     void retirement.promise.finally(() => {
       settled = true;

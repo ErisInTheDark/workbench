@@ -10,6 +10,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import NativeArtifactStage from "../../shared/process/NativeArtifactStage.ts";
+import type { ProcessLogPort } from "../../shared/process/process-log.ts";
 import { DaemonOwnedMessageSchema } from "../../shared/http/workbench-daemon-lifecycle.ts";
 
 export interface DaemonProcessContainerOptions {
@@ -17,7 +18,7 @@ export interface DaemonProcessContainerOptions {
   environment: NodeJS.ProcessEnv;
   /** Retires a process tree by its root pid; used where no container exists. */
   killTree(pid: number | undefined): Promise<void>;
-  warn(message: string): void;
+  log: ProcessLogPort;
   platform?: NodeJS.Platform;
   spawn?: typeof spawn;
   /** Runs one short platform command, rejecting with its stderr. */
@@ -68,7 +69,10 @@ export default class DaemonProcessContainer {
     if (this.platform === "linux") {
       const hostUnit = (this.options.hostUnit ?? readHostUnit)();
       if (!hostUnit) {
-        this.options.warn("The host is not running in a systemd unit; daemon descendants in other process groups cannot be contained.");
+        this.options.log({
+          source: "HOST", subject: "daemon process container", status: "degraded",
+          detail: "no systemd unit; daemon descendants in other process groups cannot be contained",
+        });
         this.child = start(command, [...args], spawnOptions);
         return this.child;
       }
@@ -89,7 +93,7 @@ export default class DaemonProcessContainer {
     });
     this.child = child;
     this.holding = this.hold(child).catch(error => {
-      this.options.warn(`Daemon process container failed: ${error instanceof Error ? error.message.slice(0, 500) : String(error)}`);
+      this.options.log({ source: "HOST", subject: "daemon process container", status: "failed", error });
       // Unacknowledged, the daemon has spawned nothing yet; ending it alone is complete.
       child.kill();
     });
@@ -126,7 +130,7 @@ export default class DaemonProcessContainer {
 
   private async hold(child: ChildProcess) {
     const executable = await (this.options.holderExecutable ?? (() => new NativeArtifactStage({
-      runtimeRoot: this.options.environment.WORKBENCH_DATA_ROOT, warn: this.options.warn,
+      runtimeRoot: this.options.environment.WORKBENCH_DATA_ROOT, log: this.options.log,
     }).stage({
       label: "host",
       executable: path.join(this.options.root, "daemon", "host", "bin", `windows-${process.arch}`, "workbench-daemon-host.exe"),
@@ -137,7 +141,7 @@ export default class DaemonProcessContainer {
     });
     this.holder = holder;
     // A holder that later fails closes its job, which ends the daemon and surfaces as a daemon exit.
-    holder.on("error", error => this.options.warn(`Daemon job holder failed: ${error.message.slice(0, 500)}`));
+    holder.on("error", error => this.options.log({ source: "HOST", subject: "daemon job holder", status: "failed", error }));
     await new Promise<void>((resolve, reject) => {
       let output = "";
       let errors = "";

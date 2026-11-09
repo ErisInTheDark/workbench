@@ -1,5 +1,6 @@
 /* No production exports. Protect stale-process rejection and invalidation/disposal of endpoint verification. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 import WorkbenchLocalDaemon from "./WorkbenchLocalDaemon.ts";
 import type { WorkbenchDaemonEndpoint } from "workbench-shared/http/workbench-daemon-endpoint";
@@ -10,7 +11,7 @@ const endpoint: WorkbenchDaemonEndpoint = {
 
 test("an unresponsive published endpoint cannot block app startup and closes through its observer", async context => {
   const owner = new WorkbenchLocalDaemon({
-    endpointPath: "unused", read: async () => endpoint, observe: () => () => {}, warn: assert.fail,
+    endpointPath: "unused", read: async () => endpoint, observe: () => () => {}, log: entry => assert.fail(entry.subject),
     fetcher: async (_input, options) => new Promise<Response>((_resolve, reject) => {
       const signal = options!.signal!;
       if (signal.aborted) reject(signal.reason);
@@ -29,7 +30,7 @@ test("a failed watcher cannot report a healthy observed endpoint until its owner
   const owner = new WorkbenchLocalDaemon({
     endpointPath: "unused", read: async () => endpoint,
     observe: (_changed, failed) => { failObservation = failed; return () => {}; },
-    fetcher: async () => Response.json(endpoint), warn: message => warnings.push(message),
+    fetcher: async () => Response.json(endpoint), log: entry => warnings.push(plainProcessLog(entry)),
   });
   await owner.start();
   await owner.refresh();
@@ -47,7 +48,7 @@ test("a recycled port cannot impersonate the published daemon process", async ()
   let current: WorkbenchDaemonEndpoint | null = endpoint;
   const owner = new WorkbenchLocalDaemon({
     endpointPath: "unused", read: async () => current, observe: () => () => {},
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(plainProcessLog(entry)),
     fetcher: async () => Response.json({ ...endpoint, instanceId: "8a87278e-9726-433b-aad8-a0a0372cf066" }),
   });
   await owner.start();
@@ -67,7 +68,7 @@ test("a replacement invalidates the old verification and disposal cancels the cu
   let activeSignal: AbortSignal | null = null;
   let blocked = true;
   const owner = new WorkbenchLocalDaemon({
-    endpointPath: "unused", read: async () => current, observe: () => () => {}, warn: assert.fail,
+    endpointPath: "unused", read: async () => current, observe: () => () => {}, log: entry => assert.fail(entry.subject),
     fetcher: async (_input, options) => {
       if (!blocked) return Response.json(current);
       const signal = options!.signal!;

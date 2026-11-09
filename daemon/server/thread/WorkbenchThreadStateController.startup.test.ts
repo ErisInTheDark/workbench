@@ -3,6 +3,7 @@
  * when providers report what is already stored.
  */
 import assert from "node:assert/strict";
+import type { ProcessLogEntry, ProcessLogPort } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 import Database from "better-sqlite3";
 import WorkbenchThreadStateController from "./WorkbenchThreadStateController";
@@ -26,7 +27,7 @@ function record(value: object) {
 
 type ReconcileProject = ConstructorParameters<typeof WorkbenchThreadStateController>[0]["reconcileProject"];
 
-function controller(database: ReturnType<typeof createThreadStateTestDatabase>, log?: (message: string) => void,
+function controller(database: ReturnType<typeof createThreadStateTestDatabase>, log?: ProcessLogPort,
   reconcileProject: ReconcileProject = async () => []) {
   return new WorkbenchThreadStateController({
     ...(log ? { log } : {}),
@@ -112,11 +113,11 @@ test("reopening an already canonical project never rewrites it, with or without 
     const first = controller(database);
     await first.readProject(fixtureIdentityValues.ProjectId.project);
     await first.dispose();
-    const messages: string[] = [];
-    const reopened = controller(createThreadStateTestDatabase(sqlite), message => messages.push(message));
+    const messages: ProcessLogEntry[] = [];
+    const reopened = controller(createThreadStateTestDatabase(sqlite), entry => messages.push(entry));
     try {
       await reopened.readProject(fixtureIdentityValues.ProjectId.project);
-      assert.deepEqual(messages.filter(message => message.startsWith("Rewriting stored thread state")), [], `layout=${layout}`);
+      assert.deepEqual(messages.filter(entry => entry.subject?.endsWith("stored state")), [], `layout=${layout}`);
     } finally {
       await reopened.dispose();
     }

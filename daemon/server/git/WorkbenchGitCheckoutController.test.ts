@@ -64,7 +64,7 @@ async function fixture(t: test.TestContext, claims: Array<Pick<GitArcRegistryEnt
   const { git, write, commit } = await checkout(root);
   await git("init", "-b", "main");
   await configure(git);
-  const positions = new WorkbenchBranchPositionController({ resolveRoot: async () => root, warn: () => undefined });
+  const positions = new WorkbenchBranchPositionController({ resolveRoot: async () => root, log: () => undefined });
   t.after(() => positions.dispose());
   const controller = new WorkbenchGitCheckoutController({
     resolveRoot: async () => root,

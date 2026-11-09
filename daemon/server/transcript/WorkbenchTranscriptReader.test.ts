@@ -285,7 +285,7 @@ test("canonical pages retain delivered steer state and stored context usage", as
   }]);
   let usageFailure = false;
   const warnings: object[][] = [];
-  t.mock.method(console, "warn", (...args: object[]) => { warnings.push(args); });
+  t.mock.method(console, "error", (...args: object[]) => { warnings.push(args); });
   const reader = new WorkbenchTranscriptReader({
     readSnapshot: async request => repository.read(request),
     readContext: async id => repository.readContext(id),

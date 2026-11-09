@@ -3,6 +3,7 @@
  * - WorkbenchThreadGoalsOptions: persistence, agent-context delivery and runtime publication ports.
  * - default WorkbenchThreadGoalController: own the user-set thread goal, its silent change notices and its re-send after compaction.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { WorkbenchContextAdmission } from "workbench-shared/workbench/provider/provider-context";
 import {
@@ -26,7 +27,7 @@ export interface WorkbenchThreadGoalsOptions {
   publish(target: WorkbenchAgentContextTarget, text: string): Promise<WorkbenchContextAdmission | "failed">;
   /** The thread's goal changed; observers show the new value. */
   changed(threadId: WorkbenchThreadId, goal: WorkbenchThreadGoal | null): void;
-  warn(message: string): void;
+  log: ProcessLogPort;
   now?(): number;
 }
 
@@ -81,8 +82,7 @@ export default class WorkbenchThreadGoalController {
         if (await this.options.publish(target, contribution.text) === "admitted") await contribution.admitted?.();
       }
     }).catch((error: unknown) => {
-      this.options.warn(`Goal notice delivery failed; it stays pending: ${
-        error instanceof Error ? error.message.slice(0, 300) : "unknown failure"}`);
+      this.options.log({ source: "THREAD", subject: "goal notice delivery", status: "failed", detail: "stays pending", error });
     }).finally(() => {
       if (this.#flushes.get(target.threadId) === flushed) this.#flushes.delete(target.threadId);
     });

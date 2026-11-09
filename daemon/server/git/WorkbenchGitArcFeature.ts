@@ -9,6 +9,7 @@
  */
 import type http from "node:http";
 import path from "node:path";
+import { logProcess } from "workbench-shared/process/process-log";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import type { WorkbenchApprovalDecision, WorkbenchApprovalSubject } from "workbench-shared/workbench/provider/provider-approval";
 import { isDaemonWorkspacePath } from "../lib/daemon-workspace-paths";
@@ -145,6 +146,15 @@ function acceptanceKey(owner: { harness: string; threadId: string }) {
 
 function sanitizeError(error: unknown) {
   return (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 500);
+}
+
+/** A Git arc mutation succeeded, but the passive context telling an affected thread about it did not land. */
+function reportPassiveContext(subject: string, threadId: string, outcome: "unsupported" | "failed" | string) {
+  logProcess({
+    source: "GIT", subject: `${subject} context for ${threadId.slice(0, 8)}`,
+    status: outcome === "unsupported" ? "unavailable" : "failed",
+    ...outcome === "unsupported" || outcome === "failed" ? {} : { error: outcome },
+  });
 }
 
 function findIgnoredPathsError(error: unknown) {
@@ -712,10 +722,10 @@ export default class WorkbenchGitArcFeature {
                 const admission = await this.options.publishAgentContext?.({
                   harness, threadId: owner.threadId,
                 }, UNSTASH_CONFLICT_CONTEXT) ?? "unsupported";
-                if (admission === "unsupported") console.warn("Git arc unstash restored conflicts, but passive agent context is unsupported.");
+                if (admission === "unsupported") reportPassiveContext("unstash conflict", owner.threadId, admission);
               }
             } catch (error) {
-              console.error(`Git arc unstash restored work, but conflict context admission failed: ${sanitizeError(error)}`);
+              reportPassiveContext("unstash conflict", owner.threadId, sanitizeError(error));
             }
           }
           if (response.ok && adoptionSource) {
@@ -724,10 +734,9 @@ export default class WorkbenchGitArcFeature {
               if (!sourceHarness) throw new Error("The adopted source provider is unavailable for passive context.");
               const admission = await this.options.publishAgentContext?.({ harness: sourceHarness, threadId: adoptionSource.threadId },
                 `Git arc claims and saved stash ownership transferred to coordinating thread ${owner.threadId}. Read arc status before further edits; transferred work is no longer yours.`) ?? "unsupported";
-              if (admission === "unsupported") console.warn("Git arc adoption succeeded, but passive source context is unsupported.");
-              if (admission === "failed") console.error("Git arc adoption succeeded, but passive source context admission failed.");
+              if (admission !== "admitted") reportPassiveContext("adoption source", adoptionSource.threadId, admission);
             } catch (error) {
-              console.error(`Git arc adoption succeeded, but source context admission failed: ${sanitizeError(error)}`);
+              reportPassiveContext("adoption source", adoptionSource.threadId, sanitizeError(error));
             }
           }
           if (response.ok && transferDestination) {
@@ -736,10 +745,9 @@ export default class WorkbenchGitArcFeature {
               if (!harness) throw new Error("The receiving subagent provider is unavailable for passive context.");
               const admission = await this.options.publishAgentContext?.({ harness, threadId: transferDestination.threadId },
                 describeChildTransfer(owner.threadId, effectiveRequest.action === "arcTransferClaims" ? effectiveRequest.fromPlan : undefined)) ?? "unsupported";
-              if (admission === "unsupported") console.warn("Git arc release transferred claims, but passive child context is unsupported.");
-              if (admission === "failed") console.error("Git arc release transferred claims, but passive child context admission failed.");
+              if (admission !== "admitted") reportPassiveContext("transfer recipient", transferDestination.threadId, admission);
             } catch (error) {
-              console.error(`Git arc release transferred claims, but child context admission failed: ${sanitizeError(error)}`);
+              reportPassiveContext("transfer recipient", transferDestination.threadId, sanitizeError(error));
             }
           }
           return response;
@@ -1223,7 +1231,7 @@ export default class WorkbenchGitArcFeature {
     try {
       await this.options.refreshThreadGitArcState(projectId, harness, threadId);
     } catch (error) {
-      console.error(`Git arc state refresh failed after a mutation attempt: ${sanitizeError(error)}`);
+      logProcess({ source: "GIT", subject: `thread ${threadId.slice(0, 8)} arc state refresh`, status: "failed", error: sanitizeError(error) });
     }
   }
 
@@ -1240,7 +1248,7 @@ export default class WorkbenchGitArcFeature {
         await this.options.refreshThreadGitArcState(projectId, harness, threadId);
       }
     } catch (error) {
-      console.error(`Git arc acceptance progress publication failed: ${sanitizeError(error)}`);
+      logProcess({ source: "GIT", subject: `thread ${threadId.slice(0, 8)} acceptance publication`, status: "failed", error: sanitizeError(error) });
     }
   }
 
@@ -1255,7 +1263,7 @@ export default class WorkbenchGitArcFeature {
       const updatedAt = state ? Date.parse(state.updatedAt) : Number.NaN;
       this.emitClaimSnapshot(project, harness, threadId, state, Number.isFinite(updatedAt) ? updatedAt : Date.now());
     } catch (error) {
-      console.error(`Git claim observation failed after a mutation: ${sanitizeError(error)}`);
+      logProcess({ source: "GIT", subject: `thread ${threadId.slice(0, 8)} claim observation`, status: "failed", error: sanitizeError(error) });
     }
   }
 

@@ -14,6 +14,7 @@ import { performance } from "node:perf_hooks";
 import { createRequire } from "node:module";
 
 import WorkbenchProcessLogger from "../../shared/process/WorkbenchProcessLogger.ts";
+import { formatProcessLog } from "../../shared/process/process-log.ts";
 import { WorkbenchDaemonReadySchema, type WorkbenchDaemonEndpoint } from "../../shared/http/workbench-daemon-endpoint.ts";
 // The heavy daemon remains CommonJS; resolve its existing process owner at that boundary.
 const { killProcessTreeAsync } = createRequire(import.meta.url)("../server/process-helpers.ts") as typeof import("../server/process-helpers.ts");
@@ -219,7 +220,7 @@ export default class WorkbenchDaemonHost {
     this.spawnDaemon = options.spawnDaemon ?? ((daemonDirectoryPath, environment) => {
       const container = new DaemonProcessContainer({
         root: this.projectRootPath, environment, killTree: killProcessTreeAsync,
-        warn: message => (this.activeLog ?? this.directLogger).error("host", message),
+        log: entry => (this.activeLog ?? this.directLogger).error("host", formatProcessLog(entry)),
       });
       const child = container.spawn(process.execPath, ["--env-file-if-exists=.env.local", "--import", "tsx", "server/index.ts"], {
         cwd: daemonDirectoryPath,

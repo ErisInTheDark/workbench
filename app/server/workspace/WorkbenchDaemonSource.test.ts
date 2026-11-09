@@ -1,5 +1,6 @@
 /* No production exports. Protect independent source progress, shared demand and stale-generation fencing. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { DaemonIdSchema, ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
@@ -49,7 +50,7 @@ function fixture(transcriptReservoir?: WorkbenchTranscriptReservoir) {
     endpoint: "ws://127.0.0.1:12345", published: true, access: true, failure: null,
   };
   const source = new WorkbenchDaemonSource(descriptor, {
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(plainProcessLog(entry)),
     linger: expire => {
       const entry = { expire, cancelled: false };
       lingering.push(entry);
@@ -523,7 +524,7 @@ test("daemon deltas apply onto the exact first value, may arrive before it, and 
   const reobserved = await socket.request("workspace/observe", offset);
   assert.equal(reobserved.params.subscriptionId, request.params.subscriptionId);
   assert.equal(title(), "again", "A diverged copy keeps its last good facts until the fresh value lands");
-  assert.match(f.warnings.join("\n"), /projectThreads observation resync/u);
+  assert.match(f.warnings.join("\n"), /projectThreads observation stale \(resync:/u);
 });
 
 test("a summary batch retargets in place, sharers asking for its current ids keep it, and a daemon without retargeting gets a fresh subscription", async context => {

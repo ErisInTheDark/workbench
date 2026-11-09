@@ -6,6 +6,7 @@
  * - default WorkbenchApprovalController: own every live approval across providers, auto-allow patches inside approved claims, apply the thread's approval mode, wait in-process for Workbench-hosted ones (a reload's replay of the same invocation re-attaches instead of asking again), and expose shown requests a parent agent may decide for its child; transports only adapt native requests and decisions.
  */
 import { randomUUID } from "node:crypto";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type {
   WorkbenchApprovalMode, WorkbenchApprovalReviewContext, WorkbenchHarness, WorkbenchPendingUserInputRequest, WorkbenchUserInputRequest,
   WorkbenchUserInputResponse,
@@ -38,7 +39,7 @@ export interface WorkbenchApprovalControllerOptions {
   collectAnswerContext(harness: WorkbenchHarness, threadId: WorkbenchThreadId, signal: AbortSignal): Promise<void>;
   commandApprovals: Pick<WorkbenchCommandApprovalController, "match" | "save">;
   deliver(harness: WorkbenchHarness, input: { threadId: WorkbenchThreadId; requestKey: string; decision: WorkbenchApprovalDecision }): Promise<boolean>;
-  logError(message: string): void;
+  log: ProcessLogPort;
   observeLifecycle(harness: WorkbenchHarness, threadId: WorkbenchThreadId, event: LifecycleEvent): Promise<void>;
   /** The thread's shown approval changed (shown or resolved); observers reread `list()`. */
   pendingChanged(threadId: WorkbenchThreadId): void;
@@ -246,7 +247,7 @@ export default class WorkbenchApprovalController {
         }
       } catch (error) {
         if (!isCurrent()) return { kind: "closed" };
-        this.options.logError(`Saved command approvals failed: ${sanitize(error)}`);
+        this.options.log({ source: "APPROVAL", subject: "saved command approvals", status: "failed", error });
         entry.remember = null;
         summary = "Saved command approvals are unavailable. Review this request manually.";
       }
@@ -340,7 +341,7 @@ export default class WorkbenchApprovalController {
         await this.options.collectAnswerContext(entry.harness, entry.threadId, this.lifetime.signal);
       } catch (error) {
         // The decision already owns settlement; context failure must not ask the user to decide twice.
-        this.options.logError(`Approval context preparation failed; the decision will still be delivered: ${sanitize(error)}`);
+        this.options.log({ source: "APPROVAL", subject: "context preparation", status: "failed", detail: "decision still delivered", error });
       }
     } catch (error) {
       // Nothing reached the transport yet, so the question stays answerable.
@@ -393,14 +394,14 @@ export default class WorkbenchApprovalController {
       try {
         if (await this.options.coveredByClaims(entry.threadId, subject.paths)) return { kind: "allow" };
       } catch (error) {
-        this.options.logError(`Claim coverage was unavailable; applying the approval mode: ${sanitize(error)}`);
+        this.options.log({ source: "APPROVAL", subject: "claim coverage", status: "unavailable", detail: "applying the approval mode", error });
       }
     }
     let mode: WorkbenchApprovalMode;
     try {
       mode = await this.options.resolveApprovalMode(entry.threadId);
     } catch (error) {
-      this.options.logError(`Approval mode was unavailable; asking instead: ${sanitize(error)}`);
+      this.options.log({ source: "APPROVAL", subject: "approval mode", status: "unavailable", detail: "asking instead", error });
       return { kind: "ask" };
     }
     if (mode === "skip") return { kind: "allow" };
@@ -411,7 +412,7 @@ export default class WorkbenchApprovalController {
         kind: "ask", review: { outcome: "manual", assessment: verdict.assessment, rationale: verdict.rationale },
       };
     } catch (error) {
-      this.options.logError(`Auto-review failed: ${sanitize(error)}`);
+      this.options.log({ source: "APPROVAL", subject: "auto-review", status: "failed", error });
       return { kind: "ask", review: { outcome: "failed", error: sanitize(error) } };
     }
   }
@@ -445,7 +446,7 @@ export default class WorkbenchApprovalController {
         threadId: entry.threadId, turnId: entry.turnId, itemId: entry.itemId, outcome, resolvedAt: Date.now(),
       });
     } catch (error) {
-      this.options.logError(`Approval outcome was not recorded: ${sanitize(error)}`);
+      this.options.log({ source: "APPROVAL", subject: "outcome record", status: "failed", error });
     }
   }
 
@@ -461,7 +462,7 @@ export default class WorkbenchApprovalController {
     try {
       await this.options.observeLifecycle(entry.harness, entry.threadId, event);
     } catch (error) {
-      this.options.logError(`Approval thread state was not updated: ${sanitize(error)}`);
+      this.options.log({ source: "APPROVAL", subject: "thread state update", status: "failed", error });
     }
   }
 }

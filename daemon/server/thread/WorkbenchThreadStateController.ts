@@ -11,6 +11,7 @@
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import WorkbenchThreadTransitionCoordinator from "../turn/WorkbenchThreadTransitionCoordinator";
 
 /** Thread-state queue keys live beside Git transition keys in the shared lock manager. */
@@ -175,7 +176,7 @@ export interface WorkbenchThreadStateControllerOptions {
   /** A parent's unsettled children in other folders or on other daemons, which their own daemons project. */
   /** A parent's unsettled children that live in another folder or daemon. */
   readRemoteSubagents?: (projectId: ProjectId, parentThreadId: WorkbenchThreadId) => Promise<{ daemonId: DaemonId; threadId: WorkbenchThreadId; name: string }[]>;
-  log?: (message: string) => void;
+  log?: ProcessLogPort;
   publishAgentContext?: (harness: WorkbenchHarnessId, threadId: WorkbenchThreadId, text: string) => Promise<void>;
   now?: () => number;
   pruneExpiredGitState?: (
@@ -441,7 +442,7 @@ export default class WorkbenchThreadStateController {
           });
         }
       },
-      onError: error => this.options.log?.(`Thread archival failed: ${sanitizeError(error)}`),
+      onError: error => this.options.log?.({ source: "THREAD", subject: "archival", status: "failed", error }),
     });
   }
 
@@ -473,7 +474,12 @@ export default class WorkbenchThreadStateController {
     const parsed = WorkbenchThreadStateRequestSchema.safeParse(input);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
-      if (issue) this.options.log?.(`request invalid method=${sanitizeLogValue((input as { method?: unknown }).method)} ${describeInvalidRequest(input, issue)}`);
+      if (issue) {
+        this.options.log?.({
+          source: "THREAD", subject: `state ${sanitizeLogValue((input as { method?: unknown }).method)}`, status: "invalid",
+          detail: describeInvalidRequest(input, issue),
+        });
+      }
       return { error: { code: "invalidThreadStateMutation", message: issue?.message ?? "Invalid thread-state request." } };
     }
     const request = this.canonicalRequest(parsed.data);
@@ -581,7 +587,7 @@ export default class WorkbenchThreadStateController {
       if (cleanedKeys.length) await this.persist(projectId, state, cleanedKeys);
       return null;
     } catch (error) {
-      this.options.log?.(`Git retention failed project=${sanitizeLogValue(projectId)} error=${sanitizeError(error)}`);
+      this.options.log?.({ source: "THREAD", subject: `project ${projectId} git retention`, status: "failed", error });
       return `git-retention: ${sanitizeError(error)}`;
     }
   }
@@ -761,7 +767,7 @@ export default class WorkbenchThreadStateController {
         return { ...outcome, profilePersistenceError: null };
       } catch (error) {
         const profilePersistenceError = `Turn accepted, but its profile could not be saved: ${sanitizeError(error)}`;
-        this.options.log?.(profilePersistenceError);
+        this.options.log?.({ source: "THREAD", subject: "turn profile save", status: "failed", detail: "turn still accepted", error });
         state.error = profilePersistenceError;
         this.publish(slot.projectId, state);
         return { ...outcome, profilePersistenceError };
@@ -931,7 +937,10 @@ export default class WorkbenchThreadStateController {
     try {
       await this.options.publishAgentContext?.(after.identity.harness, after.identity.threadId, WORKBENCH_THREAD_WORKING_STATUS_MESSAGE);
     } catch {
-      this.options.log?.("Working status was saved, but agent context admission failed.");
+      // Context failures can quote private context, so the line names the step only.
+      this.options.log?.({
+        source: "THREAD", subject: `${after.identity.threadId} working-status context`, status: "failed", detail: "status still saved",
+      });
     }
   }
 
@@ -1589,7 +1598,7 @@ export default class WorkbenchThreadStateController {
         // Observations still watching this project re-read the corrected history; nothing is sent otherwise.
         if (this.active) this.publish(projectId, state);
       } catch (error) {
-        this.options.log?.(`Git commit time backfill failed project=${sanitizeLogValue(projectId)} thread=${sanitizeLogValue(threadId)} error=${sanitizeError(error)}`);
+        this.options.log?.({ source: "THREAD", subject: `${threadId} commit time backfill`, status: "failed", detail: `project ${projectId}`, error });
       }
     });
   }
@@ -1610,7 +1619,11 @@ export default class WorkbenchThreadStateController {
       // A full project rewrite holds the database writer, so it should only follow a real repair; name what forced it.
       const difference = stored === null ? "missing" : firstDeepDifference(stored, decoded);
       if (difference !== null) {
-        if (stored !== null) this.options.log?.(`Rewriting stored thread state project=${sanitizeLogValue(projectId)} at=${sanitizeLogValue(difference)}`);
+        if (stored !== null) {
+          this.options.log?.({
+            source: "THREAD", subject: `project ${projectId} stored state`, status: "repaired", detail: `first difference at ${sanitizeLogValue(difference)}`,
+          });
+        }
         await this.options.threadStateStore.writeProject(projectId, decoded, records.map((record) => ({
           identity: record.identity, titles: record.titleHistory,
         })));
@@ -1765,7 +1778,9 @@ export default class WorkbenchThreadStateController {
       .slice(0, 20)
       .map((repairPath) => repairPath.length ? repairPath.map(sanitizeLogValue).join(".") : "root")
       .join(",");
-    this.options.log?.(`Conformed stored thread state: project=${sanitizeLogValue(projectId)} entry=${sanitizeLogValue(entryId)} repairedPaths=${paths || "none"}`);
+    this.options.log?.({
+      source: "THREAD", subject: `project ${projectId} entry ${sanitizeLogValue(entryId)}`, status: "repaired", detail: `paths ${paths || "none"}`,
+    });
   }
   private snapshot(projectId: ProjectId, state: ProjectState): WorkbenchThreadSidebarSnapshot {
     const order = this.naturalOrder(state);
@@ -1786,7 +1801,7 @@ export default class WorkbenchThreadStateController {
     state.revision += 1;
     for (const listener of this.projectSubscribers) {
       try { listener(projectId); }
-      catch (error) { this.options.log?.(`Thread project observer failed: ${sanitizeError(error)}`); }
+      catch (error) { this.options.log?.({ source: "THREAD", subject: `project ${projectId} observer`, status: "failed", error }); }
     }
     const projected = changedEntry ? projectWorkbenchThreadStateEntry(changedEntry) : null;
     if (projected) for (const listener of this.subscribers) listener(projectId, projected);
@@ -1838,7 +1853,7 @@ export default class WorkbenchThreadStateController {
       } catch (error) {
         if (generation !== state.generation || abort.signal.aborted) return;
         const message = sanitizeError(error);
-        this.options.log?.(`reconciliation failed project=${sanitizeLogValue(projectId)} error=${message}`);
+        this.options.log?.({ source: "THREAD", subject: `project ${projectId} reconciliation`, status: "failed", error });
         state.error = message;
         state.freshness = "partial";
         this.publish(projectId, state);
@@ -2166,8 +2181,10 @@ export default class WorkbenchThreadStateController {
     if (changed.length < BULK_REWRITE_THREADS) return;
     const first = changed.find(key => previous.has(key));
     const at = first ? firstDeepDifference(previous.get(first), state.entries.get(first)) : "new threads";
-    this.options.log?.(`Bulk thread rewrite of ${changed.length} threads project=${sanitizeLogValue(projectId)} source=${source}`
-      + ` first=${sanitizeLogValue(first ?? "none")} at=${sanitizeLogValue(at ?? "none")}`);
+    this.options.log?.({
+      source: "THREAD", subject: `project ${projectId} bulk rewrite`, status: "warning",
+      detail: `${changed.length} threads; ${source}; first ${sanitizeLogValue(first ?? "none")} at ${sanitizeLogValue(at ?? "none")}`,
+    });
   }
 
   private changedEntryKeys(previous: ReadonlyMap<string, WorkbenchThreadStateEntry>, state: ProjectState) {

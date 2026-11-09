@@ -24,7 +24,7 @@ import {
   type AgentEndpointProjectResolution,
   type AgentEndpointProjectResolverOptions,
 } from "../lib/workbench/project/agent-endpoint-project";
-import { logError as defaultLogError } from "../process-helpers";
+import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import type WorkbenchServerSettings from "../lib/workbench/settings/WorkbenchServerSettings";
 import type { ProjectDiscoverySettingsResult } from "workbench-shared/workbench/project/project-discovery-settings";
 
@@ -64,7 +64,7 @@ export interface WorkbenchProjectCatalogControllerOptions {
   discoverIcon?: typeof discoverWorkbenchProjectIcon;
   cacheTtlMs?: number;
   createWatcher?: (rootPath: string, listener: (eventType: string, filename: string | Buffer | null) => void, recursive: boolean) => ProjectWatcher;
-  logError?: (message: string) => void;
+  log?: ProcessLogPort;
   now?: () => number;
   /** Checkouts catalogued even outside every configured discovery root, such as the daemon's own Workbench checkout. */
   pinnedProjectRoots?: readonly string[];
@@ -219,7 +219,7 @@ export default class WorkbenchProjectCatalogController {
   private disposed = false;
   private disposal: Promise<void> | null = null;
   private hardStale = false;
-  private readonly logError: NonNullable<WorkbenchProjectCatalogControllerOptions["logError"]>;
+  private readonly log: ProcessLogPort;
   private readonly now: () => number;
   private refreshInFlight: Promise<ProjectCatalogSnapshot> | null = null;
   private configuredRoots: string[] | null = null;
@@ -239,7 +239,7 @@ export default class WorkbenchProjectCatalogController {
     discoverIcon = discoverWorkbenchProjectIcon,
     cacheTtlMs = DEFAULT_CACHE_TTL_MS,
     createWatcher = defaultCreateWatcher,
-    logError = (message) => defaultLogError("project-catalog", message),
+    log = logProcess,
     now = Date.now,
     pinnedProjectRoots = [],
     projectsRootPath,
@@ -257,7 +257,7 @@ export default class WorkbenchProjectCatalogController {
     this.discoverIcon = discoverIcon;
     this.cacheTtlMs = cacheTtlMs;
     this.createWatcher = createWatcher;
-    this.logError = logError;
+    this.log = log;
     this.now = now;
     if (!settings) this.configuredRoots = projectsRootPath ? [projectsRootPath] : [];
     this.resolveProjectByIdFromCatalog = resolveProjectByIdFromCatalog;
@@ -265,6 +265,10 @@ export default class WorkbenchProjectCatalogController {
     if (typeof initialProjects === "function") this.loadInitialProjects = initialProjects;
     else if (initialProjects) this.installPreparedProjects(initialProjects);
     if (this.configuredRoots) this.replaceWatchers(this.configuredRoots);
+  }
+
+  private reportFailure(subject: string, error: unknown) {
+    this.log({ source: "PROJECT", subject, status: "failed", error: sanitizeRefreshError(error) });
   }
 
   dispose(): Promise<void> {
@@ -328,7 +332,7 @@ export default class WorkbenchProjectCatalogController {
         this.catalog = { ...this.catalog, records, data, payload, serialized: JSON.stringify(payload) };
         this.publishFacts();
       } catch (error) {
-        if (!isOwnedCancellation(error, this.cancellation.signal)) this.logError(`project icon refresh failed: ${sanitizeRefreshError(error)}`);
+        if (!isOwnedCancellation(error, this.cancellation.signal)) this.reportFailure("icon refresh", error);
       }
     })();
     this.iconWork.set(projectId, work);
@@ -400,7 +404,7 @@ export default class WorkbenchProjectCatalogController {
         sendIconError(response, 404, "Project icon not found.");
         return;
       }
-      this.logError(`project icon request failed: ${sanitizeRefreshError(error)}`);
+      this.reportFailure("icon request", error);
       sendIconError(response, 500, "Unable to read the project icon.");
     }
   }
@@ -650,7 +654,7 @@ export default class WorkbenchProjectCatalogController {
       await this.refreshInFlight?.catch(error => {
         if (!isOwnedCancellation(error, retiredScan?.signal ?? this.cancellation.signal)
           && !(error instanceof Error && error.message === "Project discovery was replaced.")) {
-          this.logError(`retired project scan failed: ${sanitizeRefreshError(error)}`);
+          this.reportFailure("retired project scan", error);
         }
       });
       await this.settings.replaceProjectDiscoveryRoots(canonical);
@@ -716,7 +720,7 @@ export default class WorkbenchProjectCatalogController {
     if (this.disposed || !merges.length) return;
     for (const listener of this.mergeListeners) {
       try { listener(merges); }
-      catch (error) { this.logError(`project merge observer failed: ${sanitizeRefreshError(error)}`); }
+      catch (error) { this.reportFailure("merge observer", error); }
     }
   }
 
@@ -850,7 +854,7 @@ export default class WorkbenchProjectCatalogController {
         && !isOwnedCancellation(error, scan.signal)) {
         this.refreshFailure = sanitizeRefreshError(error);
         this.catalogExpiresAt = this.now() + this.cacheTtlMs;
-        this.logError(`project catalogue refresh failed: ${this.refreshFailure}`);
+        this.log({ source: "PROJECT", subject: "catalogue refresh", status: "failed", error: this.refreshFailure });
         this.publishFacts();
       }
       settled();
@@ -879,7 +883,7 @@ export default class WorkbenchProjectCatalogController {
     const settled = () => { if (this.iconSweep === sweep) this.iconSweep = null; };
     void sweep.then(settled, error => {
       settled();
-      if (!isOwnedCancellation(error, this.cancellation.signal)) this.logError(`project icon sweep failed: ${sanitizeRefreshError(error)}`);
+      if (!isOwnedCancellation(error, this.cancellation.signal)) this.reportFailure("icon sweep", error);
     });
   }
 
@@ -893,7 +897,7 @@ export default class WorkbenchProjectCatalogController {
     this.factRevision++;
     for (const listener of this.listeners) {
       try { listener(); }
-      catch (error) { this.logError(`project catalogue observer failed: ${sanitizeRefreshError(error)}`); }
+      catch (error) { this.reportFailure("catalogue observer", error); }
     }
   }
 
@@ -937,12 +941,12 @@ export default class WorkbenchProjectCatalogController {
           if (shouldInvalidateProjects(eventType, filename)) this.invalidate();
         }, false);
         watcher.on("error", () => {
-          this.logError("project discovery watcher failed");
+          this.log({ source: "PROJECT", subject: "discovery watcher", status: "failed" });
           this.invalidate();
         });
         this.projectWatchers.push(watcher);
       } catch (error) {
-        this.logError(`project discovery watcher unavailable: ${sanitizeRefreshError(error)}`);
+        this.log({ source: "PROJECT", subject: "discovery watcher", status: "unavailable", error: sanitizeRefreshError(error) });
         this.invalidate();
       }
     }

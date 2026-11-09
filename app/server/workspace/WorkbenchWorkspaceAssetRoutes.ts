@@ -3,6 +3,7 @@
  * - default WorkbenchWorkspaceAssetRoutes: stream recognised daemon assets through the authenticated app origin.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { DaemonIdSchema } from "workbench-shared/workbench/identity";
 import DaemonResponseStreams from "./DaemonResponseStreams";
 import type WorkbenchDaemonSources from "./WorkbenchDaemonSources";
@@ -12,10 +13,10 @@ export default class WorkbenchWorkspaceAssetRoutes {
 
   constructor(private readonly options: {
     sources: WorkbenchDaemonSources;
-    warn(message: string): void;
+    log: ProcessLogPort;
     fetcher?: typeof fetch;
   }) {
-    this.streams = new DaemonResponseStreams({ warn: options.warn, fetcher: options.fetcher });
+    this.streams = new DaemonResponseStreams({ log: options.log, fetcher: options.fetcher });
   }
 
   async handle(request: IncomingMessage, response: ServerResponse, url: URL) {

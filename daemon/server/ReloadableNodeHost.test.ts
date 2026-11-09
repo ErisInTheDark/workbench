@@ -3,6 +3,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 
 import ReloadableNode, { defineReloadableNodeGraph, type ReloadableNodeGraph, type ReloadableNodeHandoff } from "./runtime/ReloadableNode";
 import ReloadableNodeHost from "./ReloadableNodeHost";
@@ -915,7 +916,7 @@ test("failed retirement is reported without poisoning the committed graph or a l
   });
   const host = new ReloadableNodeHost(null, loader(
     defineReloadableNodeGraph([live]), defineReloadableNodeGraph([replacement]),
-  ), { logError: (message) => { logs.push(message); } });
+  ), { log: (entry) => { logs.push(formatProcessLog(entry)); } });
   await host.start();
   await host.reload(["server:a"]);
   assert.equal(await host.run("a", (value) => value), "new");

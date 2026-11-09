@@ -9,6 +9,7 @@ import {
   type WorkbenchThreadLaunchState,
 } from "workbench-shared/workbench/thread/thread-launch";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { ThreadPayload, WorkbenchSkillSummary } from "workbench-shared/types";
 import { assertWorkbenchSkillActivations } from "workbench-shared/workbench/thread/thread-skill-mentions";
 import type WorkbenchDatabaseController from "../database/WorkbenchDatabaseController";
@@ -30,7 +31,7 @@ export default class WorkbenchThreadLaunchController {
     actions: Pick<WorkbenchThreadActionController, "handle" | "createForLaunch">;
     threadState: Pick<WorkbenchThreadStateFeature, "admitLaunchedThread">;
     addressedFeedback: Pick<WorkbenchThreadAddressedFeedbackController, "record">;
-    warn(message: string): void;
+    log: ProcessLogPort;
   }) {}
 
   async launch(value: WorkbenchThreadLaunchRequest): Promise<WorkbenchThreadLaunchState> {
@@ -85,8 +86,7 @@ export default class WorkbenchThreadLaunchController {
     try {
       await this.owners.addressedFeedback.record(threadId, request.addressedFeedback);
     } catch (error) {
-      this.owners.warn(`Addressed feedback was not recorded for the launched thread: ${
-        error instanceof Error ? error.message.slice(0, 300) : "unknown failure"}`);
+      this.owners.log({ source: "THREAD", subject: `${threadId} addressed feedback record`, status: "failed", error });
     }
   }
 
@@ -98,8 +98,7 @@ export default class WorkbenchThreadLaunchController {
         launchId: request.launchId, ...(preview?.type === "text" ? { firstMessagePreview: preview.text } : {}),
       });
     } catch (error) {
-      this.owners.warn(`The launched thread was not listed under its launch: ${
-        error instanceof Error ? error.message.slice(0, 300) : "unknown failure"}`);
+      this.owners.log({ source: "THREAD", subject: `${thread.id} launch listing`, status: "failed", error });
     }
   }
 
@@ -160,11 +159,12 @@ export default class WorkbenchThreadLaunchController {
         threadId: "threadId" in state ? state.threadId : createdThreadId, reason };
       try {
         const retained = await this.owners.database.advanceThreadLaunch(request.launchId, state.phase, unknown);
-        this.owners.warn(`Thread launch outcome is unknown; do not resend. ${reason}`);
+        this.owners.log({ source: "THREAD", subject: `launch ${request.launchId}`, status: "unknown", detail: "do not resend", error });
         return retained;
       } catch (settlementError) {
-        this.owners.warn(`Thread launch outcome and its durable settlement are unknown; do not resend. ${reason}`);
-        throw new AggregateError([error, settlementError], "Thread launch outcome could not be persisted.");
+        const failure = new AggregateError([error, settlementError], "Thread launch outcome could not be persisted.");
+        this.owners.log({ source: "THREAD", subject: `launch ${request.launchId}`, status: "unknown", detail: "do not resend; settlement unsaved", error: failure });
+        throw failure;
       }
     }
   }

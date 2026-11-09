@@ -29,7 +29,7 @@ test("browser descriptor uses the private daemon listener, not the discovery por
     }),
     preview: () => ({ port: 8080, retainedPort: null }),
     keepPublication: () => true,
-    warn: () => {},
+    log: () => {},
     inspect: async () => "test",
     createProcess: options => ({
       request: async () => { options.status(ownerRuntime); return { kind: "ok" }; },

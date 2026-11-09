@@ -5,6 +5,7 @@
 import type {
   WorkingTreeFileRequest, WorkingTreeMutation, WorkingTreeRead, WorkingTreeRepository, WorkingTreeSummary,
 } from "workbench-shared/workbench/git/working-tree-contracts";
+import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import GitArcRegistry, { getGitArcLiveClaimPaths, type GitArcRegistryEntry } from "../lib/workbench/git/GitArcRegistry";
 import type { GitArcThreadIdentityResolver } from "../lib/workbench/git/git-arc-thread-identity";
@@ -25,7 +26,8 @@ interface Options {
   transitions: Pick<ReturnType<typeof createWorktreeGitTransitions>, "read" | "run">;
   openRepository?(cwd: string): Promise<RepositoryPort | null>;
   listClaims?(git: WorkbenchGitRepository): Promise<GitArcRegistryEntry[]>;
-  warn?(message: string): void;
+  /** Lines never carry Git stderr, which can quote source lines. */
+  log?: ProcessLogPort;
   now?(): number;
 }
 
@@ -38,7 +40,11 @@ export default class WorkbenchWorkingTreeController {
   private readonly operations = new Set<Promise<object>>();
   private readonly inspections = new Map<string, { snapshot: WorkingTreeRepository; expires: number }>();
   private readonly inspecting = new Map<string, Promise<WorkingTreeRepository>>();
-  constructor(private readonly options: Options) {}
+  private readonly log: ProcessLogPort;
+
+  constructor(private readonly options: Options) {
+    this.log = options.log ?? logProcess;
+  }
 
   async dispose() {
     this.disposed = true;
@@ -57,7 +63,7 @@ export default class WorkbenchWorkingTreeController {
     try { return await pending; }
     catch (error) {
       // Git stderr may contain source lines. Do not include it in diagnostics.
-      (this.options.warn ?? console.warn)("Working-tree operation failed; failure returned to its caller.");
+      this.log({ source: "GIT", subject: "working-tree operation", status: "failed", detail: "returned to its caller" });
       throw error;
     } finally { this.operations.delete(pending); }
   }
@@ -72,7 +78,7 @@ export default class WorkbenchWorkingTreeController {
           : await WorkbenchGitRepository.tryOpen(root.rootPath).then(git => git ? new WorkbenchWorkingTreeRepository(git) : null);
         if (repository && !roots.some(root => root.repository.git.root === repository.git.root)) roots.push({ id: root.id, name: root.name, repository });
       } catch {
-        (this.options.warn ?? console.warn)("Working-tree repository discovery failed for one selected-project root.");
+        this.log({ source: "GIT", subject: `working-tree discovery root ${root.id}`, status: "failed" });
         errors.push({ rootId: root.id, message: "Unable to open this repository. Check Git access." });
       }
     }
@@ -150,7 +156,7 @@ export default class WorkbenchWorkingTreeController {
           ));
           result.repositories.push({ ...snapshot, rootId: root.id, label: root.name });
         } catch {
-          (this.options.warn ?? console.warn)("Working-tree scan failed for one selected-project root.");
+          this.log({ source: "GIT", subject: `working-tree scan root ${root.id}`, status: "failed" });
           result.errors.push({ rootId: root.id, message: "Unable to inspect this repository. Retry after checking Git access." });
         }
       }
@@ -186,7 +192,7 @@ export default class WorkbenchWorkingTreeController {
           });
           result.repositories.push({ rootId: root.id, label: root.name, dirty: unclaimed > 0, unclaimed });
         } catch {
-          (this.options.warn ?? console.warn)("Working-tree summary failed for one selected-project root.");
+          this.log({ source: "GIT", subject: `working-tree summary root ${root.id}`, status: "failed" });
           result.errors.push({ rootId: root.id, message: "Unable to inspect this repository. Retry after checking Git access." });
         }
       }
@@ -252,7 +258,9 @@ export default class WorkbenchWorkingTreeController {
           };
           await verifyClaims();
           const result = await repository.mutate(snapshot, request, verifyClaims);
-          if (result.status === "incomplete") (this.options.warn ?? console.warn)("Working-tree mutation incomplete; durable stash or worktree state requires inspection.");
+          if (result.status === "incomplete") {
+            this.log({ source: "GIT", subject: "working-tree mutation", status: "degraded", detail: "incomplete; stash or worktree state needs inspection" });
+          }
           return result;
         } finally {
           this.inspections.delete(repository.git.root);

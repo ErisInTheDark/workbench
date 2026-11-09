@@ -16,6 +16,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { lstat } from "node:fs/promises";
+import { logProcess } from "workbench-shared/process/process-log";
 import path from "node:path";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
@@ -939,7 +940,7 @@ export default class WorkbenchWorkspaceGitArcController {
         })));
         for (const snapshot of snapshots) this.observeClaimSnapshot(snapshot);
       } catch (error) {
-        console.error(`Git claim observation failed after a workspace mutation: ${error instanceof Error ? error.message : String(error)}`);
+        logProcess({ source: "GIT", subject: `thread ${observation.threadId.slice(0, 8)} workspace claim observation`, status: "failed", error });
       }
     }
   }

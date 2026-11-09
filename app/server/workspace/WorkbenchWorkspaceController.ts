@@ -3,6 +3,7 @@
  * - default WorkbenchWorkspaceController: own shared catalogue, placement demand, registration and cross-daemon project projections.
  */
 import type { DaemonId, ProjectId } from "workbench-shared/workbench/identity";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchProjectOption } from "workbench-shared/types";
 import type { WorkbenchProjectLocationsPayload } from "workbench-shared/workbench/project/project-location";
 import type { WorkbenchProjectThreadSummaries } from "workbench-shared/workbench/thread/thread-state";
@@ -48,7 +49,7 @@ export default class WorkbenchWorkspaceController {
     presentation: WorkbenchPresentationController;
     /** Pinned summaries come from the app's own watch on pinned threads. */
     placements?: Pick<WorkbenchThreadPlacementController, "readPinnedRows" | "subscribe">;
-    warn(message: string): void;
+    log: ProcessLogPort;
     canProject?(): boolean;
   }) {
     this.search = new WorkbenchWorkspaceSearch(options);
@@ -229,7 +230,7 @@ export default class WorkbenchWorkspaceController {
             interest.registrationFailure = null;
           } catch (error) {
             interest.registrationFailure = error instanceof Error ? error.message.slice(0, 512) : "Project registration failed.";
-            this.options.warn(`Workspace project registration failed: ${interest.registrationFailure}`);
+            this.options.log({ source: "WS", subject: "workspace project registration", status: "failed", error: interest.registrationFailure });
           }
         }
       }
@@ -314,7 +315,7 @@ export default class WorkbenchWorkspaceController {
     for (const listener of [...this.listeners]) {
       try { listener(); }
       catch (error) {
-        this.options.warn(`Workspace subscriber failed: ${error instanceof Error ? error.message.slice(0, 512) : "Unexpected failure."}`);
+        this.options.log({ source: "WS", subject: "workspace subscriber", status: "failed", error });
       }
     }
   }

@@ -76,7 +76,7 @@ async function fixture(context: TestContext, daemons: Array<ReturnType<typeof da
         location: { daemonId: owner.id as DaemonId, projectId: owner.projectId }, logicalProjectId: null,
       });
     } },
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
   });
   controller.start();
   context.after(async () => { controller.dispose(); presentation.close(); await repository.close(); await temporary.dispose(); });

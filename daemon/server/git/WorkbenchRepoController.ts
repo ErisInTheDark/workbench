@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import {
   VirtualRepoWarmRequestSchema, VirtualRepoWarmResultSchema, type VirtualRepoAvailability,
@@ -28,7 +29,7 @@ export interface WorkbenchRepoControllerOptions {
   probe: () => Promise<VirtualRepoAvailability>;
   startSidecar: () => Promise<WorkbenchRepoSidecar>;
   bumpToolRevision: () => void;
-  warn: (message: string) => void;
+  log: ProcessLogPort;
   now?: () => number;
   /** The callback's promise settles when that expiry pass finishes. */
   setTimer?: (callback: () => Promise<void>, delayMs: number) => { cancel(): void };
@@ -105,7 +106,7 @@ export default class WorkbenchRepoController {
 
   /** Settles when reconciliation finishes; failures are reported, never thrown, so callers may leave it running. */
   start(): Promise<void> {
-    this.reconciling = this.reconcile().catch(error => this.options.warn(`Virtual repository startup failed: ${message(error, "unknown error")}`));
+    this.reconciling = this.reconcile().catch(error => this.options.log({ source: "GIT", subject: "virtual repository startup", status: "failed", error }));
     return this.reconciling;
   }
 
@@ -122,7 +123,7 @@ export default class WorkbenchRepoController {
       return (await fs.readdir(path.join(this.options.cacheDirectory, "git"))).length > 0;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        this.options.warn(`Repository cache could not be inspected: ${message(error, "unknown error")}`);
+        this.options.log({ source: "GIT", subject: "virtual repository cache inspection", status: "failed", error });
       }
       return false;
     }
@@ -145,7 +146,7 @@ export default class WorkbenchRepoController {
     } catch (error) {
       if (abort.signal.aborted) throw abort.signal.reason;
       // A failed warm may mean the driver or git disappeared; refresh so the catalogue follows.
-      void this.refreshAvailability().catch(failure => this.options.warn(`Repository availability check failed: ${message(failure, "unknown error")}`));
+      void this.refreshAvailability().catch(failure => this.options.log({ source: "GIT", subject: "virtual repository availability", status: "failed", error: failure }));
       return text(400, `Repository warm failed: ${message(error, "unknown error")}`);
     } finally {
       signal.removeEventListener("abort", forward);
@@ -197,7 +198,7 @@ export default class WorkbenchRepoController {
           await sidecar.request("remount", { key: lease.key, commit: lease.commit });
         } catch (error) {
           // The agent re-warms when a path is missing; keep the lease so its cache survives.
-          this.options.warn(`Leased repository ${identity.slice(0, 120)} could not be remounted: ${message(error, "unknown error")}`);
+          this.options.log({ source: "GIT", subject: `virtual repository ${identity} remount`, status: "failed", detail: "lease kept", error });
         }
       }
       await this.persist();
@@ -216,7 +217,7 @@ export default class WorkbenchRepoController {
     const sidecar = this.sidecar;
     this.sidecar = null;
     this.ready = null;
-    if (sidecar) void sidecar.close().catch(error => this.options.warn(`Repository process close failed: ${message(error, "unknown error")}`));
+    if (sidecar) void sidecar.close().catch(error => this.options.log({ source: "GIT", subject: "virtual repository process close", status: "failed", error }));
   }
 
   private dropExpired() {
@@ -253,11 +254,11 @@ export default class WorkbenchRepoController {
             await sidecar.request("evict", { key: lease.key });
           }
         } catch (error) {
-          this.options.warn(`Expired repository cleanup failed: ${message(error, "unknown error")}`);
+          this.options.log({ source: "GIT", subject: "expired virtual repository cleanup", status: "failed", error });
         }
       }
       // Without a running sidecar, the next start sweeps unleased cache instead.
-      await this.persist().catch(error => this.options.warn(`Repository leases could not be saved: ${message(error, "unknown error")}`));
+      await this.persist().catch(error => this.options.log({ source: "GIT", subject: "virtual repository leases save", status: "failed", error }));
     }
     this.schedule();
   }
@@ -269,7 +270,7 @@ export default class WorkbenchRepoController {
         raw = JSON.parse(await fs.readFile(this.leaseFile(), "utf8"));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-          this.options.warn("Repository leases were unreadable and have been reset.");
+          this.options.log({ source: "GIT", subject: "virtual repository leases", status: "repaired", detail: "unreadable, reset", error });
         }
       }
       const conformed = conformToZodSchema(LeaseFileSchema, raw, { version: 1, leases: [] });

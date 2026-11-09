@@ -12,6 +12,7 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
+import { logProcess } from "workbench-shared/process/process-log";
 import resolveWorkbenchDataRoot from "workbench-shared/workbench-data-root";
 
 import { comparablePath as comparable } from "../lib/comparable-path";
@@ -59,7 +60,7 @@ export async function withMachineGitArcRoots(
       await fs.stat(root);
       await ensureMachineGitWorktree(root, base);
     } catch (error) {
-      console.warn(`[git arc] machine root ${root} is unavailable: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`);
+      logProcess({ source: "GIT", subject: `machine root ${root}`, status: "unavailable", error });
       continue;
     }
     const id = rootId(root);

@@ -3,6 +3,7 @@
  * - CodexQuestionnairePort: native questionnaire view consumed by the Codex bridge.
  * - default CodexQuestionnaireAdapter: translate Codex references around the shared WB waiter without owning its lifecycle.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchPendingUserInputRequest, WorkbenchUserInputResponse } from "workbench-shared/types";
 import { ThreadReferenceSchema, TurnReferenceSchema, type NativeThreadId, type NativeTurnId } from "workbench-shared/workbench/identity";
 import type WorkbenchQuestionnaireController from "../../interactions/WorkbenchQuestionnaireController";
@@ -31,7 +32,7 @@ export default class CodexQuestionnaireAdapter implements CodexQuestionnairePort
     for (const pending of this.questionnaires.list().data) {
       const thread = await this.threads.resolve({ threadId: ThreadReferenceSchema.parse(pending.threadId) });
       if (!thread) {
-        console.warn("[codex-questionnaire] Pending questionnaire has no admitted Workbench thread.");
+        logProcess({ source: "CODEX", subject: "pending questionnaire", status: "skipped", detail: "no admitted Workbench thread" });
         continue;
       }
       const binding = thread?.bindings.find(binding => binding.harness === "codex");

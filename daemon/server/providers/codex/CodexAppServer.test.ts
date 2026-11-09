@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
+import { formatProcessLog, processLogTone } from "workbench-shared/process/process-log";
 import test from "node:test";
 import type { ChildProcess } from "node:child_process";
 
@@ -65,8 +66,8 @@ test("intentional replacement ignores stale child output and exit", async () => 
   const terminated: ChildProcess[] = [];
   const server = new CodexAppServer({
     createChild: () => children.shift() ?? second,
-    log: (name, message) => lifecycleLogs.push(`[${name}] ${message}`),
-    logError: (name, message) => lifecycleErrors.push(`[${name}] ${message}`),
+    log: (entry) => (processLogTone(entry.status) === "bad" && entry.status !== "exited" ? lifecycleErrors : lifecycleLogs)
+      .push(formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "")),
     onFatalExit: (reason) => fatalReasons.push(reason),
     onMessage: (message) => messages.push(message),
     projectRoot: "C:/workspace", resolveExecutable: () => "codex",
@@ -89,7 +90,7 @@ test("intentional replacement ignores stale child output and exit", async () => 
   second.emit("exit", 1, null);
   assert.deepEqual(fatalReasons, ["Codex app-server exited."]);
   assert.deepEqual(lifecycleErrors, []);
-  assert.equal(lifecycleLogs.filter((message) => message.includes("launched app-server child")).length, 2);
+  assert.equal(lifecycleLogs.filter((message) => message.includes("awaiting protocol initialization")).length, 2);
   assert.equal(lifecycleLogs.filter((message) => message.includes("exited")).length, 2);
   assert.equal(lifecycleLogs.some((message) => /\b(?:started|ready)\b/iu.test(message)), false);
 });
@@ -101,7 +102,6 @@ for (const [code, retry] of [["ENOENT", false], ["EACCES", true]] as const) {
     const server = new CodexAppServer({
       createChild: () => child,
       log: () => undefined,
-      logError: () => undefined,
       onFatalExit: (reason, options) => fatal.push({ reason, retry: options.retry }),
       onMessage: () => undefined,
       projectRoot: "C:/workspace", resolveExecutable: () => "codex",
@@ -121,7 +121,6 @@ test("asynchronous stop detaches ownership before process-tree termination settl
   const server = new CodexAppServer({
     createChild: () => children.shift() ?? second,
     log: () => undefined,
-    logError: () => undefined,
     onFatalExit: () => undefined,
     onMessage: () => undefined,
     projectRoot: "C:/workspace", resolveExecutable: () => "codex",
@@ -155,8 +154,7 @@ test("failed retirement fences replacement until an explicit stop retry succeeds
   const errors: string[] = [];
   const server = new CodexAppServer({
     createChild: () => children.shift()!,
-    log: () => undefined,
-    logError: (_name, message) => errors.push(message),
+    log: (entry) => { if (entry.status === "failed") errors.push(entry.subject ?? ""); },
     onFatalExit: () => undefined,
     onMessage: () => undefined,
     projectRoot: "C:/workspace", resolveExecutable: () => "codex",
@@ -196,7 +194,7 @@ test("a new process owner cannot spawn until its retained predecessor retires", 
   let spawned = 0;
   const options = {
     createChild: () => fakeChild(++spawned),
-    log() {}, logError() {}, onFatalExit() {}, onMessage() {},
+    log() {}, onFatalExit() {}, onMessage() {},
     projectRoot: "C:/workspace", resolveExecutable: () => "codex",
     terminateChildAsync: async () => {},
   };
@@ -228,7 +226,6 @@ test("unexpected leader exit still retires its group before allowing replacement
   const server = new CodexAppServer({
     createChild: () => children.shift()!,
     log: () => undefined,
-    logError: () => undefined,
     onFatalExit: () => undefined,
     onMessage: () => undefined,
     projectRoot: "C:/workspace", resolveExecutable: () => "codex",

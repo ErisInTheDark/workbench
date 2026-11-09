@@ -9,6 +9,7 @@ import WorkbenchProcessLease from "../../shared/process/WorkbenchProcessLease.ts
 import { readServiceEndpoint, verifyServiceEndpoint } from "../../shared/process/workbench-service-endpoint.ts";
 import type { WorkbenchServiceEndpoint } from "../../shared/http/workbench-service.ts";
 import resolveWorkbenchDataRoot from "../../shared/workbench-data-root.ts";
+import type { ProcessLogPort } from "../../shared/process/process-log.ts";
 import WorkbenchServiceStartup from "./WorkbenchServiceStartup.ts";
 
 type LauncherStartup = Pick<WorkbenchServiceStartup, "start" | "status"> & Partial<Pick<WorkbenchServiceStartup, "recentOutput">>;
@@ -21,9 +22,8 @@ export interface WorkbenchServiceLauncherOptions {
   verify?: (endpoint: WorkbenchServiceEndpoint, signal: AbortSignal) => Promise<void>;
   acquire?: () => Promise<Pick<WorkbenchProcessLease, "dispose"> | null>;
   waitForChange?: (signal: AbortSignal) => Promise<void>;
-  warn: (message: string) => void;
-  /** Startup progress, so a slow or stuck launch shows its last reached step; failures still use `warn` or rejection. */
-  log?: (message: string) => void;
+  /** Startup progress and problems, so a slow or stuck launch shows its last reached step. */
+  log: ProcessLogPort;
 }
 
 export default class WorkbenchServiceLauncher {
@@ -66,14 +66,16 @@ export default class WorkbenchServiceLauncher {
       } catch (error) {
         signal.throwIfAborted();
         const message = error instanceof Error ? error.message.slice(0, 512) : "Service publication could not be verified.";
-        if (message !== lastVerificationFailure) this.options.warn(message);
+        if (message !== lastVerificationFailure) {
+          this.options.log({ source: "HOST", subject: `publication ${endpoint.origin}`, status: "unavailable", detail: message });
+        }
         lastVerificationFailure = message;
         return null;
       }
     };
-    const log = (message: string) => this.options.log?.(message);
-    const ready = (endpoint: WorkbenchServiceEndpoint, phrase: string) => {
-      log(`host ${phrase} at ${endpoint.origin}`);
+    const log = (status: "ready" | "waiting" | "pending", detail: string) => this.options.log({ source: "HOST", subject: "startup", status, detail });
+    const ready = (endpoint: WorkbenchServiceEndpoint, how: string) => {
+      log("ready", `${how} at ${endpoint.origin}`);
       return endpoint;
     };
     const existing = await readReady();
@@ -87,32 +89,31 @@ export default class WorkbenchServiceLauncher {
           path.join(path.dirname(this.endpointPath), "startup-lease.sqlite3"),
         ));
         const appeared = await readReady();
-        if (appeared) return ready(appeared, "ready");
+        if (appeared) return ready(appeared, "started by another process");
         if (!lease) {
-          if (!waitingForLease) log("another Workbench process holds the host startup lease; waiting for its publication");
+          if (!waitingForLease) log("waiting", "another Workbench process holds the startup lease");
           waitingForLease = true;
           await this.waitForChange(signal);
         }
       }
-      log(`no ready host publication at ${this.endpointPath}; starting the Workbench host`);
+      log("pending", `no ready publication at ${this.endpointPath}; starting the host`);
       let previousGeneration: string;
       try { previousGeneration = await this.startup.start(); }
       catch (error) {
         await this.reportRecentOutput();
         throw error;
       }
-      log("host start requested");
       let observed: string | null = null;
       for (;;) {
         signal.throwIfAborted();
         const endpoint = await readReady();
-        if (endpoint) return ready(endpoint, "ready");
+        if (endpoint) return ready(endpoint, "started");
         const status = await this.startup.status();
         // Each change is logged, so a supervisor restart loop appears as one line per run.
         const key = `${status.generation}\n${status.phase}\n${status.result}`;
         if (key !== observed) {
           observed = key;
-          log(`host ${status.phase} (run ${status.generation}, result ${status.result}); waiting for publication at ${this.endpointPath}`);
+          log("waiting", `host ${status.phase}, run ${status.generation}, result ${status.result}; publication ${this.endpointPath}`);
         }
         if (status.phase === "stopped" && status.generation !== previousGeneration) {
           await this.reportRecentOutput();
@@ -131,15 +132,13 @@ export default class WorkbenchServiceLauncher {
     let output: string | null;
     try { output = await this.startup.recentOutput?.() ?? null; }
     catch (error) {
-      this.options.warn(`recent host output unavailable: ${error instanceof Error ? error.message.slice(0, 512) : String(error)}`);
+      this.options.log({ source: "HOST", subject: "recent output", status: "unavailable", error });
       return;
     }
     // Relaunch backoff repeats the same failure; repeat its context only when it changes.
-    if (output === this.reportedOutput) return;
+    if (output === this.reportedOutput || !output?.trim()) return;
     this.reportedOutput = output;
-    for (const line of output?.split("\n") ?? []) {
-      if (line.trim()) this.options.warn(`host output: ${line.slice(0, 512)}`);
-    }
+    this.options.log({ source: "HOST", subject: "recent output", status: "warning", detail: "before the failed start", trace: output });
   }
 
   private waitForChange(signal: AbortSignal) {
@@ -175,7 +174,7 @@ export default class WorkbenchServiceLauncher {
     catch (error) {
       // Closing is not the owner of startup readiness: the `ensure` caller already saw and
       // reported this failure. A dying host must never block the app's own clean exit.
-      if (error !== cancellation) this.options.warn(error instanceof Error ? error.message : String(error));
+      if (error !== cancellation) this.options.log({ source: "HOST", subject: "startup", status: "failed", error });
     }
   }
 }

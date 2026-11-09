@@ -1,5 +1,6 @@
 /* No production exports. Tests protect which turns core continues or refreshes, the in-lane supersession check, and failure reporting. */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 import { ProjectIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchProviderObservation } from "workbench-shared/workbench/provider/provider-observation";
@@ -49,7 +50,7 @@ function fixture(options: {
       return "started";
     }),
     reportFailed: async (_projectId, harness, failed) => { failures.push(`${harness}:${failed}`); },
-    log: message => { logs.push(message); },
+    log: entry => { logs.push(formatProcessLog(entry)); },
   });
   return { owner, coordinator, events, failures, logs, idle: () => coordinator.waitForIdle() };
 }

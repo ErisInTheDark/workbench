@@ -19,7 +19,7 @@ import WorkbenchBrowseTranscriptRecorder from "../lib/workbench/browse/Workbench
 import type { WorkbenchBrowseResultCallbacks } from "./WorkbenchBrowseResultController";
 import WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
-import { logError } from "../process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 
 class BrowseExecution implements DaemonBrowseExecution {
   private controller: WorkbenchBrowseController | null = null;
@@ -139,7 +139,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       notify: (harness, notification) => context.broadcastProviderNotification(harness, notification),
     });
     const callbacks: WorkbenchBrowseResultCallbacks = {
-      logError: message => logError("browse-results", message),
+      log: logProcess,
       listHarnesses: () => installedProviderKeys,
       readThread: async (harness, threadId) => ({
         thread: await provider(harness).threads.readLatest(await identity.publicThreadId(threadId)),
@@ -161,7 +161,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           controlSession: async (request) => await execution.controlSession(request),
           listSessions: async (request) => await execution.listSessions(request),
         });
-        void execution.initialize().catch((error: unknown) => callbacks.logError(`Browse initialisation failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`));
+        void execution.initialize().catch((error: unknown) => logProcess({ source: "BROWSE", subject: "initialisation", status: "failed", error }));
       },
       beginRuntimeDrain: () => { execution.beginDrain(); },
       expireRuntimeDrain: () => execution.expire(),

@@ -386,7 +386,7 @@ test("a failed lightweight acceptance publication never falsifies landed Git res
 
   assert.equal(response.ok, true, await response.text());
   assert.equal(reported.mock.callCount(), 1);
-  assert.match(String(reported.mock.calls[0]?.arguments[0]), /acceptance progress.*progress exploded/u);
+  assert.match(String(reported.mock.calls[0]?.arguments[0]), /acceptance publication [\s\S]*progress exploded/u);
 });
 
 test("startup claim reconciliation seeds current scopes at observation time", async () => {
@@ -1308,7 +1308,7 @@ test("successful Git responses survive a failed thread claim refresh", async (co
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { proposalId: "proposal-one" });
   assert.equal(reported.mock.callCount(), 1);
-  assert.match(String(reported.mock.calls[0]?.arguments[0]), /mutation attempt.*projection exploded/u);
+  assert.match(String(reported.mock.calls[0]?.arguments[0]), /arc state refresh [\s\S]*projection exploded/u);
 });
 
 test("failed Git mutations still refresh durable arc projection once", async () => {

@@ -1,8 +1,11 @@
 /*
  * Exports:
  * - logTimestampColor/logDomainColors: ANSI colours of log timestamps and fixed domains, for views matching log styling.
- * - default WorkbenchProcessLogger: frame timestamped process and scoped browser lines while preserving producer styling.
+ * - default WorkbenchProcessLogger: frame timestamped process and scoped browser lines while preserving producer styling;
+ *   `log` writes one structured process-log entry.
  */
+import { formatProcessLog, processLogTone, type ProcessLogEntry } from "./process-log.ts";
+
 const ANSI_CYAN = "\u001b[36m";
 const ANSI_GRAY = "\u001b[90m";
 const ANSI_GREEN = "\u001b[32m";
@@ -56,6 +59,13 @@ export default class WorkbenchProcessLogger {
 
   error(domain: WorkbenchProcessLogDomain, message: string) {
     this.writeError(this.format(domain, message));
+  }
+
+  /** One structured entry, on the error stream when its status reads as a warning or failure, as `logProcess` does. */
+  log(domain: WorkbenchProcessLogDomain, entry: ProcessLogEntry) {
+    const tone = processLogTone(entry.status);
+    if (tone === "bad" || tone === "notice") this.error(domain, formatProcessLog(entry));
+    else this.line(domain, formatProcessLog(entry));
   }
 
   withMessageFormatter(formatMessage: (message: string) => string) {

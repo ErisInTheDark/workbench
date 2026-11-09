@@ -5,6 +5,7 @@
  *   variant-group expansions reused across rebuilds.
  */
 import { createHash, randomUUID } from "node:crypto";
+import { logProcess } from "workbench-shared/process/process-log";
 import { type ChildProcess, spawn } from "node:child_process";
 import { cp, glob, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -114,7 +115,7 @@ export default class WorkbenchFrontendCompiler {
     this.spawnTailwind = options.spawnTailwind ?? ((args, spawnOptions) => spawn(process.execPath, args, spawnOptions));
     this.readReactDevelopmentMode = options.readReactDevelopmentMode ?? (() => false);
     this.logger = options.logger ?? new WorkbenchProcessLogger();
-    this.onDiagnostic = options.onDiagnostic ?? ((message) => console.error(message));
+    this.onDiagnostic = options.onDiagnostic ?? ((message) => logProcess({ source: "APP", subject: "frontend compiler", status: "warning", detail: message }));
   }
 
   async buildOnce() {
@@ -369,17 +370,14 @@ export default class WorkbenchFrontendCompiler {
             this.javascriptOutput = { generation: candidateGeneration, files: result.outputFiles };
             await this.publishOutput();
           }
-          const duration = Math.max(0, performance.now() - startedAt);
-          const durationText = duration < 1
-            ? `${Math.round(duration * 1_000)}µs`
-            : `${Math.round(duration)}ms`;
-          const warnings = result.warnings.length
-            ? ` with ${result.warnings.length} ${result.warnings.length === 1 ? "warning" : "warnings"}`
-            : "";
-          const message = result.errors.length
-            ? `build failed with ${result.errors.length} ${result.errors.length === 1 ? "error" : "errors"} in ${durationText}`
-            : `build finished${warnings} in ${durationText}`;
-          this.logger.line("app", `esbuild ${message}`);
+          const counts = [
+            ...result.errors.length ? [`${result.errors.length} error${result.errors.length === 1 ? "" : "s"}`] : [],
+            ...result.warnings.length ? [`${result.warnings.length} warning${result.warnings.length === 1 ? "" : "s"}`] : [],
+          ];
+          this.logger.log("app", {
+            source: "APP", subject: "esbuild build", status: result.errors.length ? "failed" : "ok",
+            elapsedMs: performance.now() - startedAt, ...counts.length ? { detail: counts.join(", ") } : {},
+          });
         });
       },
     };

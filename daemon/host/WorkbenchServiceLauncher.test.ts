@@ -6,6 +6,9 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import WorkbenchServiceLauncher from "./WorkbenchServiceLauncher.ts";
 import type { WorkbenchServiceEndpoint } from "../../shared/http/workbench-service.ts";
+import { formatProcessLog, type ProcessLogEntry } from "../../shared/process/process-log.ts";
+
+const text = (entry: ProcessLogEntry) => formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "");
 
 test("concurrent app requests share startup and wait for verified readiness", async context => {
   let start!: () => void;
@@ -30,7 +33,7 @@ test("concurrent app requests share startup and wait for verified readiness", as
       },
       status: async () => ({ generation: "after", phase: "running", result: "0" }),
     },
-    warn: () => {},
+    log: () => {},
   });
   context.after(async () => { release(); await launcher.close(); });
   const first = launcher.ensure();
@@ -53,7 +56,7 @@ test("an OS-observed failed run rejects instead of waiting forever for publicati
       start: async () => "before",
       status: async () => ({ generation: "after", phase: "stopped", result: "native failure" }),
     },
-    warn: () => {},
+    log: () => {},
   });
   context.after(() => launcher.close());
   await assert.rejects(launcher.ensure(), /native failure/);
@@ -74,13 +77,12 @@ test("a host that restarts before publication logs each observed run", async con
     acquire: async () => ({ dispose: async () => {} }),
     waitForChange: async () => {},
     startup: { start: async () => "before", status: async () => runs[Math.min(polls++, runs.length - 1)]! },
-    warn: () => {},
-    log: message => lines.push(message),
+    log: entry => lines.push(text(entry)),
   });
   context.after(() => launcher.close());
   await assert.rejects(launcher.ensure(), /stopped before readiness: exit-code/u);
-  const observed = lines.filter(line => line.includes("(run "));
-  assert.deepEqual(observed.map(line => line.match(/\(run (\w+)/u)?.[1]), ["a", "b", "c"]);
+  const observed = lines.filter(line => line.includes(", run "));
+  assert.deepEqual(observed.map(line => line.match(/, run (\w+)/u)?.[1]), ["a", "b", "c"]);
 });
 
 for (const failure of ["start", "stopped"] as const) {
@@ -95,7 +97,7 @@ for (const failure of ["start", "stopped"] as const) {
         status: async () => ({ generation: "after", phase: "stopped", result: "exit-code" }),
         recentOutput: async () => "WorkingDirectory= path is not absolute\nUnit configuration has fatal error",
       },
-      warn: message => warnings.push(message),
+      log: entry => warnings.push(text(entry)),
     });
     context.after(() => launcher.close());
     await assert.rejects(launcher.ensure(), failure === "start" ? /bad unit file setting/u : /stopped before readiness/u);
@@ -115,11 +117,11 @@ test("unavailable platform output is reported without replacing the startup fail
       status: async () => ({ generation: "after", phase: "stopped", result: "exit-code" }),
       recentOutput: async () => { throw new Error("journalctl missing"); },
     },
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(text(entry)),
   });
   context.after(() => launcher.close());
   await assert.rejects(launcher.ensure(), /bad unit file setting/u);
-  assert.match(warnings.join("\n"), /recent host output unavailable: journalctl missing/u);
+  assert.match(warnings.join("\n"), /recent output unavailable\n.*journalctl missing/u);
 });
 
 test("closing during a failing readiness probe warns instead of failing shutdown", async context => {
@@ -135,7 +137,7 @@ test("closing during a failing readiness probe warns instead of failing shutdown
       start: async () => "before",
       status: () => new Promise((_resolve, reject) => { releaseStatus = reject; statusStarted(); }),
     },
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(text(entry)),
   });
   context.after(() => launcher.close());
   const ensure = launcher.ensure();

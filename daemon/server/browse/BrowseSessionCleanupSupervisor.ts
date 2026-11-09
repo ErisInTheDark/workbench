@@ -3,7 +3,7 @@
  * - BrowseSessionCleanupSupervisorOptions: injected thread-activity reader and cleanup timing knobs.
  * - default BrowseSessionCleanupSupervisor: long-lived daemon owner for stale Browse session cleanup.
  */
-import { logError } from "../process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 
 export interface BrowseSessionCleanupSupervisorOptions {
   cleanupStaleInactiveSessions: (options: {
@@ -68,14 +68,11 @@ export default class BrowseSessionCleanupSupervisor {
       return;
     }
 
-    this.timer = setInterval(() => {
-      void this.pollOnce().catch((error) => {
-        logError("browse-cleanup", error instanceof Error ? error.message : String(error));
-      });
-    }, this.intervalMs);
-    this.timer.unref?.();
-    void this.pollOnce().catch((error) => {
-      logError("browse-cleanup", error instanceof Error ? error.message : String(error));
+    const poll = () => void this.pollOnce().catch((error) => {
+      logProcess({ source: "BROWSE", subject: "session cleanup", status: "failed", error });
     });
+    this.timer = setInterval(poll, this.intervalMs);
+    this.timer.unref?.();
+    poll();
   }
 }

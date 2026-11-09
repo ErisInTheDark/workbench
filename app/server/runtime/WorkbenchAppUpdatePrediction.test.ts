@@ -14,7 +14,7 @@ function controlled() {
   const calls: Array<{ paths: readonly string[]; resolve(scopes: WorkbenchReloadDirtScope[]): void; signal: AbortSignal }> = [];
   const prediction = new WorkbenchAppUpdatePrediction({
     predict: (paths, _target, signal) => new Promise(resolve => { calls.push({ paths, resolve, signal }); }),
-    warn: () => {},
+    log: () => {},
   });
   return { calls, prediction };
 }

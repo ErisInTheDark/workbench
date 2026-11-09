@@ -9,6 +9,7 @@ import path from "node:path";
 import type { WorkbenchDaemonEndpoint } from "workbench-shared/http/workbench-daemon-endpoint";
 import { readDaemonEndpoint } from "workbench-shared/process/workbench-daemon-endpoint";
 import verifyWorkbenchDaemonEndpoint from "workbench-shared/process/verify-workbench-daemon-endpoint";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 
 export type WorkbenchLocalDaemonSnapshot = {
   endpoint: WorkbenchDaemonEndpoint | null;
@@ -26,7 +27,7 @@ export default class WorkbenchLocalDaemon {
 
   constructor(private readonly options: {
     endpointPath: string;
-    warn: (message: string) => void;
+    log: ProcessLogPort;
     read?: () => Promise<WorkbenchDaemonEndpoint | null>;
     fetcher?: typeof fetch;
     observe?: (changed: () => void, failed: () => void) => () => void;
@@ -107,7 +108,9 @@ export default class WorkbenchLocalDaemon {
 
   private publish(snapshot: WorkbenchLocalDaemonSnapshot) {
     if (this.phase === "closed") return;
-    if (snapshot.failure && snapshot.failure !== this.snapshot.failure) this.options.warn(snapshot.failure);
+    if (snapshot.failure && snapshot.failure !== this.snapshot.failure) {
+      this.options.log({ source: "DAEMON", subject: "local daemon endpoint", status: "unavailable", error: snapshot.failure });
+    }
     const previous = this.snapshot;
     if (previous.failure === snapshot.failure
       && previous.endpoint?.instanceId === snapshot.endpoint?.instanceId

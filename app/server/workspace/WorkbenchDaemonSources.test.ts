@@ -1,5 +1,6 @@
 /* No production exports. Protect app-host grants, source retention across restarts and conflicting publication fencing. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 import { DaemonIdSchema } from "workbench-shared/workbench/identity";
 import type WorkbenchNetworkController from "../network/WorkbenchNetworkController";
@@ -32,7 +33,7 @@ test("the app host's grant admits a sleeping peer without waking it, authoritati
     network: { daemonSources: () => facts, canAccessPeer: () => allowed, memberPeer: () => null,
       subscribe: listener => { changed = listener; return () => {}; } },
     knownDaemons: memory(),
-    warn: message => assert.fail(message),
+    log: entry => assert.fail(entry.subject),
   });
   context.after(() => sources.dispose());
   sources.start();
@@ -71,7 +72,7 @@ test("conflicting verified endpoints for one daemon fence routing instead of cho
       canAccessPeer: () => true, memberPeer: () => null, subscribe: () => () => {},
     },
     knownDaemons: memory(),
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(plainProcessLog(entry)),
   });
   context.after(() => sources.dispose());
   sources.start();
@@ -85,7 +86,7 @@ test("a verified daemon stays in reach after a restart while it is offline, unti
   const first = new WorkbenchDaemonSources({
     network: { daemonSources: () => ({ ...offline, discovery: { refreshing: false, peers: [peer] } }),
       canAccessPeer: () => true, memberPeer: () => null, subscribe: () => () => {} },
-    knownDaemons: known, warn: message => assert.fail(message),
+    knownDaemons: known, log: entry => assert.fail(entry.subject),
   });
   first.start();
   first.dispose();
@@ -96,7 +97,7 @@ test("a verified daemon stays in reach after a restart while it is offline, unti
   const restarted = new WorkbenchDaemonSources({
     network: { daemonSources: () => offline, canAccessPeer: () => allowed, memberPeer: () => null,
       subscribe: listener => { changed = listener; return () => {}; } },
-    knownDaemons: known, warn: message => assert.fail(message),
+    knownDaemons: known, log: entry => assert.fail(entry.subject),
   });
   context.after(() => restarted.dispose());
   restarted.start();
@@ -119,7 +120,7 @@ test("a networked daemon nobody verified is recognised through an accessible mem
   const sources = new WorkbenchDaemonSources({
     network: { daemonSources: () => offline, canAccessPeer: peerId => peerId === "peer-node" && allowed,
       memberPeer: label => label === "peer" ? "peer-node" : null, subscribe: () => () => {} },
-    knownDaemons: known, warn: message => assert.fail(message),
+    knownDaemons: known, log: entry => assert.fail(entry.subject),
   });
   context.after(() => sources.dispose());
   sources.start();

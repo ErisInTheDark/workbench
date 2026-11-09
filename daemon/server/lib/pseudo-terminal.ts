@@ -3,6 +3,8 @@
  * - PseudoTerminalProcess: a child running in a pseudo-terminal: its output, input, exit and termination.
  * - default spawnPseudoTerminal: run an executable in a pseudo-terminal for programs that only prompt when they see a TTY.
  */
+import { logProcess } from "workbench-shared/process/process-log";
+
 export interface PseudoTerminalProcess {
   onOutput(listener: (text: string) => void): void;
   write(text: string): void;
@@ -31,7 +33,7 @@ export default async function spawnPseudoTerminal(file: string, args: string[], 
       // ConPTY keeps its pipes and output worker open after the child exits until the terminal is killed.
       if (process.platform === "win32") {
         try { child.kill(); }
-        catch (error) { console.warn(`[pseudo-terminal] ConPTY release failed: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`); }
+        catch (error) { logProcess({ source: "EXEC", subject: `pseudo-terminal ${file} ConPTY release`, status: "failed", error }); }
       }
       resolve(exitCode);
     });

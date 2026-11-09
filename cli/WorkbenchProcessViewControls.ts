@@ -12,6 +12,7 @@ import WorkbenchServiceStartup from "../daemon/host/WorkbenchServiceStartup.ts";
 import setWorkbenchConnect from "../daemon/host/set-workbench-connect.ts";
 import type { WorkbenchServiceResponse } from "../shared/http/workbench-service.ts";
 import WorkbenchServiceClient from "../shared/process/WorkbenchServiceClient.ts";
+import { plainProcessLog, type ProcessLogPort } from "../shared/process/process-log.ts";
 import { openUrl } from "../shared/process/spawn-detached.ts";
 import WorkbenchAppControlClient from "./WorkbenchAppControlClient.ts";
 import type { WorkbenchAppControlRuntime } from "../shared/http/workbench-app-control.ts";
@@ -79,7 +80,7 @@ export interface WorkbenchProcessViewControlsOptions {
   dataRoot: string;
   repositoryRoot: string;
   warn(message: string): void;
-  createHostClient?: (options: { endpointPath: string; warn(message: string): void }) => ProcessViewHostClient;
+  createHostClient?: (options: { endpointPath: string; log: ProcessLogPort }) => ProcessViewHostClient;
   createAppClient?: (options: { endpointPath: string; warn(message: string): void }) => ProcessViewAppClient;
   startApp?: () => Promise<void>;
   openUrl?: (url: string) => Promise<void>;
@@ -91,7 +92,7 @@ export default async function createWorkbenchProcessViewControls(
 ): Promise<ProcessViewControls> {
   const host = (options.createHostClient ?? (configuration => new WorkbenchServiceClient(configuration)))({
     endpointPath: path.join(options.dataRoot, "service", "runtime.json"),
-    warn: options.warn,
+    log: entry => options.warn(plainProcessLog(entry)),
   });
   const app = (options.createAppClient ?? (configuration => new WorkbenchAppControlClient(configuration)))({
     endpointPath: path.join(options.dataRoot, "app", "runtime.json"),

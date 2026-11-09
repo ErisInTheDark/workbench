@@ -7,6 +7,7 @@
  *   HTTP tree read, and disposal.
  */
 import { watch, type FSWatcher } from "node:fs";
+import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import type http from "node:http";
 
 import {
@@ -96,7 +97,7 @@ type ProjectOperations = {
 export interface WorkbenchProjectSnapshotControllerOptions {
   observeProject?: (projectId: string) => void;
   cacheTtlMs?: number;
-  logError?: (message: string) => void;
+  log?: ProcessLogPort;
   maxProjectSnapshots?: number;
   now?: () => number;
   operations?: ProjectOperations;
@@ -124,7 +125,7 @@ function sendError(response: http.ServerResponse, error: unknown, fallback: stri
 export default class WorkbenchProjectSnapshotController {
   private readonly cacheTtlMs: number;
   private disposed = false;
-  private readonly logError: (message: string) => void;
+  private readonly log: ProcessLogPort;
   private readonly maxProjectSnapshots: number;
   private readonly now: () => number;
   private readonly operations: ProjectOperations;
@@ -137,7 +138,7 @@ export default class WorkbenchProjectSnapshotController {
 
   constructor({
     cacheTtlMs = DEFAULT_CACHE_TTL_MS,
-    logError = (message) => console.error(message),
+    log = logProcess,
     maxProjectSnapshots = DEFAULT_MAX_PROJECT_SNAPSHOTS,
     now = Date.now,
     operations = {
@@ -153,7 +154,7 @@ export default class WorkbenchProjectSnapshotController {
     this.watchTree = watchTree;
     this.treeResyncMs = treeResyncMs;
     this.cacheTtlMs = cacheTtlMs;
-    this.logError = logError;
+    this.log = log;
     this.maxProjectSnapshots = Math.max(1, Math.trunc(maxProjectSnapshots));
     this.now = now;
     this.operations = operations;
@@ -371,7 +372,7 @@ export default class WorkbenchProjectSnapshotController {
         .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 512);
       if (state.failure !== failure) {
         state.failure = failure;
-        this.logError(`Project snapshot refresh failed for ${key}: ${failure}`);
+        this.log({ source: "PROJECT", subject: `snapshot ${key} refresh`, status: "failed", error: failure });
         for (const observer of state.observers) {
           try { observer.failed?.(failure); }
           catch (observerError) { this.reportObserverFailure(observerError); }
@@ -441,8 +442,7 @@ export default class WorkbenchProjectSnapshotController {
   }
 
   private reportObserverFailure(error: unknown) {
-    this.logError(`Project snapshot observer failed: ${(error instanceof Error
-      ? error.message : "Unknown observer failure").replace(/[\u0000-\u001f]/gu, "").slice(0, 512)}`);
+    this.log({ source: "PROJECT", subject: "snapshot observer", status: "failed", error });
   }
 
   private assertActive() {

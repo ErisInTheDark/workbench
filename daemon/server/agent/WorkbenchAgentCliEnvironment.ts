@@ -5,6 +5,7 @@
  * - default WorkbenchAgentCliEnvironment: stage the verified launcher, put it first on agent PATH and retire earlier shell shims.
  */
 import fs from "node:fs/promises";
+import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import path from "node:path";
 
 import { verifyNativeSidecarArtifact, type NativeSidecarArtifact } from "workbench-shared/native/native-sidecar-artifact";
@@ -23,25 +24,25 @@ export interface WorkbenchAgentCliEnvironmentOptions {
   legacyShimDirectoryPath: string;
   /** Owns the running copy, so rebuilding the committed launcher waits for the next install. */
   stage: NativeArtifactStager;
-  warn?: (message: string) => void;
+  log?: ProcessLogPort;
 }
 
 export default class WorkbenchAgentCliEnvironment {
   private readonly checkoutRoot: string;
   private readonly legacyShimDirectoryPath: string;
   private readonly stage: NativeArtifactStager;
-  private readonly warn: (message: string) => void;
+  private readonly log: ProcessLogPort;
 
-  constructor({ checkoutRoot, legacyShimDirectoryPath, stage, warn = console.warn }: WorkbenchAgentCliEnvironmentOptions) {
+  constructor({ checkoutRoot, legacyShimDirectoryPath, stage, log = logProcess }: WorkbenchAgentCliEnvironmentOptions) {
     this.checkoutRoot = path.resolve(checkoutRoot);
     this.legacyShimDirectoryPath = path.resolve(legacyShimDirectoryPath);
     this.stage = stage;
-    this.warn = warn;
+    this.log = log;
   }
 
   async install(env: NodeJS.ProcessEnv = process.env) {
     const launcherPath = await verifyNativeSidecarArtifact(this.checkoutRoot, WORKBENCH_LAUNCHER_ARTIFACT, this.stage, {
-      onSourceDrift: message => this.warn(`${message} Agents keep the last published launcher until then.`),
+      onSourceDrift: message => this.log({ source: "CLI", subject: "wb launcher", status: "stale", detail: `${message} Agents keep the last published launcher until then.` }),
     });
     await Promise.all(LEGACY_SHIM_NAMES.map(name => this.retireLegacyShim(path.join(this.legacyShimDirectoryPath, name))));
 
@@ -69,7 +70,7 @@ export default class WorkbenchAgentCliEnvironment {
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "EBUSY" && code !== "EPERM") throw error;
-      this.warn(`Retained a running legacy wb shim until its command finishes: ${filePath}`);
+      this.log({ source: "CLI", subject: `legacy wb shim ${filePath}`, status: "kept", detail: "still running; removed after its command finishes" });
     }
   }
 }

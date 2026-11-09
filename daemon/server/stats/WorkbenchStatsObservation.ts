@@ -7,6 +7,7 @@
 import {
   WORKBENCH_STATS_SECTIONS, type WorkbenchStatsReadRequest, type WorkbenchStatsResponse, type WorkbenchStatsSection,
 } from "workbench-shared/workbench/stats/workbench-stats-contract";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkspaceSourcePhase } from "workbench-shared/workbench/workspace/workspace-observation";
 import type { WorkbenchClaimRenameRead } from "./WorkbenchClaimRenameController.ts";
 
@@ -57,7 +58,7 @@ export default class WorkbenchStatsObservation {
     private readonly owner: {
       read(request: WorkbenchStatsReadRequest, history: WorkbenchClaimRenameRead, signal: AbortSignal): Promise<WorkbenchStatsResponse>;
       readRenames(request: WorkbenchStatsReadRequest): Promise<WorkbenchClaimRenameRead>;
-      warn(message: string): void;
+      log: ProcessLogPort;
     },
     private readonly publish: (state: WorkbenchStatsObservationState) => void,
   ) {}
@@ -112,7 +113,7 @@ export default class WorkbenchStatsObservation {
         // Release aborts queued reads; their rejection is expected and has no reader left to tell.
         if (this.#released) return;
         const failure = failureMessage(error);
-        this.owner.warn(`Statistics observation failed: ${failure}`);
+        this.owner.log({ source: "STATS", subject: "observation", status: "failed", error });
         const data = this.#state.data;
         this.#update({ phase: data ? "stale" : "failed", failure, refinement: data ? "stale" : "failed", data });
       }

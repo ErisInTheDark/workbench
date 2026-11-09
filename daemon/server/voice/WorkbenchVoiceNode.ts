@@ -2,6 +2,7 @@
  * - default WorkbenchVoiceNode: reloadable private voice runtime and configuration.
  */
 import path from "node:path";
+import { logProcess } from "workbench-shared/process/process-log";
 import NativeArtifactStage from "workbench-shared/process/NativeArtifactStage";
 import ReloadableNode from "../runtime/ReloadableNode";
 import type { DaemonProcessContext } from "../daemon-process-context";
@@ -44,7 +45,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         const filtered = filterWorkbenchInstructionContent(prompt.baseInstructions, {
           role: "voice-to-text", harness: selection.harness, model: selection.model,
           shell: process.platform === "win32" ? "pwsh" : "bash", facts: { workspace: new Set() },
-          field: "voice AGENTS.md", onWarning: warning => console.warn(formatWorkbenchInstructionFilterWarning(warning)),
+          field: "voice AGENTS.md", onWarning: warning => logProcess({ source: "VOICE", subject: "instructions", status: "warning", detail: formatWorkbenchInstructionFilterWarning(warning) }),
         });
         if (!filtered) throw new Error("Voice instructions are empty.");
         return filtered;

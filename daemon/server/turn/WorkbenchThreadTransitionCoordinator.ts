@@ -7,6 +7,7 @@
  * - default WorkbenchThreadTransitionCoordinator: deadlock-free, async-context-aware shared reads and exclusive writes by stable keys across reload generations.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 
 type LeaseKind = "read" | "write";
 
@@ -93,19 +94,19 @@ function conflicts(left: LeaseKind, right: LeaseKind) {
 export default class WorkbenchThreadTransitionCoordinator {
   private readonly states: Map<string, KeyState>;
   private readonly context: AsyncLocalStorage<LeaseScope>;
-  private readonly warn: (message: string) => void;
+  private readonly log: ProcessLogPort;
   private readonly schedule: (callback: () => void, delayMs: number) => () => void;
   private readonly now: () => number;
 
   constructor(options: {
     initialState?: TransitionLeaseHandoff;
-    warn?: (message: string) => void;
+    log?: ProcessLogPort;
     schedule?: (callback: () => void, delayMs: number) => () => void;
     now?: () => number;
   } = {}) {
     this.states = options.initialState?.states ?? new Map();
     this.context = options.initialState?.context ?? new AsyncLocalStorage();
-    this.warn = options.warn ?? (message => console.warn(`[transition-leases] ${message.slice(0, 4000)}`));
+    this.log = options.log ?? logProcess;
     this.schedule = options.schedule ?? ((callback, delayMs) => {
       const timer = setTimeout(callback, delayMs);
       timer.unref();
@@ -308,6 +309,10 @@ export default class WorkbenchThreadTransitionCoordinator {
     const state = this.states.get(waiter.key);
     if (!state?.queue.includes(waiter)) return;
     const holders = [...state.holders].map(holder => `held ${holder.kind} for ${Math.round((this.now() - holder.since) / 1000)}s at:\n${holder.site}`);
-    this.warn(`A ${waiter.kind} lease on ${describeKey(waiter.key)} has waited ${Math.round((this.now() - waiter.since) / 1000)}s.\nwaiting at:\n${waiter.site}\n${holders.join("\n") || "no holders"}`);
+    this.log({
+      source: "LEASE", subject: `${waiter.kind} ${describeKey(waiter.key)}`, status: "waiting", elapsedMs: this.now() - waiter.since,
+      detail: state.holders.size ? `${state.holders.size} holder(s)` : "no holders",
+      trace: `waiting at:\n${waiter.site}\n${holders.join("\n")}`,
+    });
   }
 }

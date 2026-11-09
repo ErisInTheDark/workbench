@@ -4,6 +4,7 @@
  * - default detectHostCertificatePlatform: refine Linux into one safe certificate trust mechanism.
  */
 import { existsSync, readFileSync } from "node:fs";
+import type { ProcessLogPort } from "../process/process-log.ts";
 
 const UPDATE_CA_CERTIFICATES = [
   "/usr/local/sbin/update-ca-certificates",
@@ -24,7 +25,7 @@ export interface HostCertificatePlatformOptions {
   pathExists?: (path: string) => boolean;
   platform?: NodeJS.Platform;
   readOsRelease?: () => string;
-  warn?: (message: string) => void;
+  log?: ProcessLogPort;
 }
 
 function errorCode(error: unknown) {
@@ -54,7 +55,7 @@ export default function detectHostCertificatePlatform(options: HostCertificatePl
     ids = osReleaseIds((options.readOsRelease ?? (() => readFileSync("/etc/os-release", "utf8")))());
   } catch (error) {
     if (errorCode(error) !== "ENOENT") {
-      options.warn?.("Linux certificate trust detection failed; using manual installation guidance.");
+      options.log?.({ source: "HOST", subject: "linux certificate trust detection", status: "failed", detail: "using manual installation guidance" });
       return "linux";
     }
   }

@@ -3,6 +3,7 @@
  * partial refresh, failures, tool prompt cost, and disposal.
  */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 
 import type {
@@ -214,7 +215,7 @@ test("the tools section lists every catalogued tool with its prompt cost, and st
       recordStatsClaimSnapshot: async () => undefined, recordStatsRateLimits: async () => undefined,
     },
     harnesses,
-    log: (message) => logs.push(message),
+    log: entry => logs.push(formatProcessLog(entry)),
     toolCatalogue: {
       read: async () => {
         if (catalogueFails) throw new Error("mcp reloading");

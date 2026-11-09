@@ -3,6 +3,7 @@
  * - default WorkbenchAppControl: publish private app control, report the launch URL and admit Quit, reload and update operations.
  */
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import type { WorkbenchServiceEndpoint } from "../../shared/http/workbench-service.ts";
@@ -44,7 +45,7 @@ export default class WorkbenchAppControl {
     pull?(reload: boolean): OperationAdmission | null;
     /** The chosen browser address; null while networking is still resolving it. */
     readLaunchUrl?(): string | null;
-    warn(message: string): void;
+    log: ProcessLogPort;
   }) {}
 
   publish(origin: string) {
@@ -120,7 +121,7 @@ export default class WorkbenchAppControl {
               }
             }
           } catch (error) {
-            this.options.warn(`App runtime events failed: ${error instanceof Error ? error.message.slice(0, 500) : "Unexpected failure."}`);
+            this.options.log({ source: "APP", subject: "runtime events", status: "failed", error });
             close();
           } finally { reading = false; }
         })();
@@ -149,15 +150,14 @@ export default class WorkbenchAppControl {
         let acknowledged = false;
         response.once("finish", () => {
           acknowledged = true;
-          void admission.start().catch(error => this.options.warn(
-            `App control admission failed: ${error instanceof Error ? error.message.slice(0, 500) : "Unexpected failure."}`));
+          void admission.start().catch(error => this.options.log({ source: "APP", subject: "control admission", status: "failed", error }));
         });
         response.once("close", () => { if (!acknowledged && !response.writableFinished) admission.cancel(); });
         send({ admitted: true }, 202);
       })().catch(error => {
         const message = (error instanceof Error ? error.message : "App control failed.")
           .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 500);
-        this.options.warn(`App control failed: ${message}`);
+        this.options.log({ source: "APP", subject: "control", status: "failed", error });
         if (!response.headersSent && !response.destroyed) send({ error: message }, 409);
       });
     } else if (url === `/_workbench-control/quit/${this.instanceId}` && request.method === "POST") {
@@ -168,7 +168,7 @@ export default class WorkbenchAppControl {
           try { this.options.quit(); }
           catch (error) {
             this.quitRequested = false;
-            this.options.warn(`App Quit failed: ${error instanceof Error ? error.message : String(error)}`);
+            this.options.log({ source: "APP", subject: "quit", status: "failed", error });
           }
         });
       }

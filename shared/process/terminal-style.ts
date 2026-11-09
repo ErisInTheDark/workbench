@@ -1,8 +1,11 @@
 /*
  * Exports:
  * - dim/bold/green/yellow/red: ANSI styling for process log lines (status words coloured, secondary detail dim).
+ * - stripTerminalStyle: the same text without that styling.
  */
 const RESET = "\u001b[0m";
+
+export function stripTerminalStyle(value: string) { return value.replace(/\u001b\[[0-9;]*m/gu, ""); }
 
 export function dim(value: string) { return `\u001b[2m${value}${RESET}`; }
 export function bold(value: string) { return `\u001b[1m${value}${RESET}`; }

@@ -1,5 +1,6 @@
 /* No production exports. Protect saved-draft ownership, launch fencing, profile resolution and uncertain outcomes. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import test, { type TestContext } from "node:test";
 import fs from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "../../../shared/WorkbenchTemporaryDirectory";
@@ -80,7 +81,7 @@ async function fixture(
   const createOwner = () => {
     const owner = new WorkbenchWorkspaceDrafts({
       presentation, sources: { get: id => { assert.equal(id, daemonId); return source; } },
-      origin: () => "https://app.example", warn: message => warnings.push(message), canAdmit,
+      origin: () => "https://app.example", log: entry => warnings.push(plainProcessLog(entry)), canAdmit,
     });
     owners.push(owner);
     return owner;

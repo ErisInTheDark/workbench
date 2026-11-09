@@ -6,6 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
+import { formatProcessLog, type ProcessLogEntry } from "workbench-shared/process/process-log";
 import WorkbenchThreadStateControllerOwner, { type WorkbenchThreadStateControllerOptions } from "./WorkbenchThreadStateController";
 import WorkbenchTurnRecoveryController from "../WorkbenchTurnRecoveryController";
 import type { WorkbenchComposerProfile, WorkbenchComposerProfileTargetSelection } from "workbench-shared/types";
@@ -21,6 +22,8 @@ import { projectWorkbenchThreadStateEntry } from "./workbench-thread-state-recor
 import { DaemonIdSchema, ProjectIdSchema, WorkbenchTurnIdSchema, WorkbenchThreadIdSchema, type ProjectId, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
+
+const plainLog = (entry: ProcessLogEntry) => formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "");
 
 function normalizeProviderSidebarEntry(harness: Parameters<typeof normalizeSidebarEntry>[0], value: unknown) {
   return normalizeSidebarEntry(harness, value, {
@@ -1076,7 +1079,7 @@ test("status notices follow committed input transitions, not repeats or notifica
       statesAtPublication.push(entry?.entryKind === "thread" ? entry.lifecycle.kind : null);
       throw new Error("notification rejected");
     },
-    log: message => { warnings.push(message); },
+    log: entry => { warnings.push(plainLog(entry)); },
   });
   try {
     const entry = pinnedRecord("thread", "Task");
@@ -1895,7 +1898,7 @@ test("stored state repairs invalid leaves without erasing thread or draft siblin
   const logs: string[] = [];
   const controller = new WorkbenchThreadStateController({
     getProjectCatalog: projectCatalog,
-    log: (message) => logs.push(message),
+    log: entry => logs.push(plainLog(entry)),
     reconcileProject: async (_projectId, _signal, acceptProviderSnapshot) => {
       reconciliations += 1;
       await acceptProviderSnapshot("codex", [{
@@ -1940,7 +1943,7 @@ test("stored state repairs invalid leaves without erasing thread or draft siblin
   const reconciled = await controller.getSnapshot(fixtureProjectIds["project"]);
   const reconciledThread = reconciled.entries.find((entry) => entry.entryKind === "thread");
   assert.equal(reconciledThread?.entryKind === "thread" ? reconciledThread.lifecycle.kind : null, "working");
-  assert.equal(logs.some((message) => message.includes("repairedPaths=gitArc")), true);
+  assert.equal(logs.some((message) => message.includes("paths gitArc")), true);
   assert.equal(logs.some((message) => message.includes("projectId")), true);
   await controller.dispose();
   await temporary.dispose();
@@ -2633,7 +2636,7 @@ test("request telemetry reports bounded validation evidence without logging requ
   let now = 10;
   const controller = new WorkbenchThreadStateController({
     getProjectCatalog: projectCatalog,
-    log: (message) => logs.push(message),
+    log: entry => logs.push(plainLog(entry)),
     now: () => now++,
     reconcileProject: async (_projectId, _signal, acceptProviderSnapshot) => {
       await acceptProviderSnapshot("codex", [], { complete: true });
@@ -2644,7 +2647,7 @@ test("request telemetry reports bounded validation evidence without logging requ
   const response = await controller.handleRequest("observer", { method: "not-a-real-method", secret: "never-log-me" });
   assert.equal("error" in response, true);
   assert.equal(logs.length, 1);
-  assert.match(logs[0] ?? "", /request invalid method=not-a-real-method issueCode=invalid_union issuePath=method/u);
+  assert.match(logs[0] ?? "", /state not-a-real-method invalid \(issueCode=invalid_union issuePath=method/u);
   assert.doesNotMatch(logs[0] ?? "", /request (?:started|completed)/u);
   assert.equal(logs.join("\n").includes("never-log-me"), false);
   await controller.dispose();
@@ -2656,7 +2659,7 @@ test("invalid title intent telemetry identifies strict-contract drift without lo
   const logs: string[] = [];
   const controller = new WorkbenchThreadStateController({
     getProjectCatalog: projectCatalog,
-    log: (message) => logs.push(message),
+    log: entry => logs.push(plainLog(entry)),
     reconcileProject: async () => [],
     storageRoot: root,
   });
@@ -2669,7 +2672,7 @@ test("invalid title intent telemetry identifies strict-contract drift without lo
     turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("secret-turn-id"),
   });
   assert.equal("error" in response, true);
-  const diagnostic = logs.find((message) => message.includes("request invalid")) ?? "";
+  const diagnostic = logs.find((message) => message.includes(" invalid (")) ?? "";
   assert.match(diagnostic, /issueCode=unrecognized_keys issuePath=root/u);
   assert.match(diagnostic, /issueMessage=Unrecognized key/u);
   assert.match(diagnostic, /keys=correlationHandle,identity,method,projectId,title,turnId/u);
@@ -3798,7 +3801,7 @@ test("usage failure retains accepted success and still saves the applied profile
   const controller = new WorkbenchThreadStateController({
     storageRoot: "profile-usage-failure", threadStateStore: persistence,
     getProjectCatalog: projectCatalog,
-    reconcileProject: async () => [], log: message => logs.push(message),
+    reconcileProject: async () => [], log: entry => logs.push(plainLog(entry)),
     readComposerProfiles: async () => ({ profiles: [{ ...original.settings, model: "new", id: "named", name: "Named", scope: { kind: "global" }, createdAt: 1, updatedAt: 1 }] }),
     recordComposerProfileUsage: async () => { usages++; throw new Error("Usage unavailable"); },
   });
@@ -3829,7 +3832,7 @@ test("profile persistence failure after native acceptance retains success and ex
   const controller = new WorkbenchThreadStateController({
     storageRoot: "profile-failed-commit", threadStateStore: persistence,
     getProjectCatalog: projectCatalog,
-    reconcileProject: async () => [], log: (message) => logs.push(message),
+    reconcileProject: async () => [], log: entry => logs.push(plainLog(entry)),
   });
   context.after(() => controller.dispose());
   const slot = { kind: "thread" as const, projectId: fixtureProjectIds["project"], harness: "codex" as const, threadId: fixtureThreadIds["existing"] };

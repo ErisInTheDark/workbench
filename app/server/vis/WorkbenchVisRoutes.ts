@@ -4,6 +4,7 @@
  *   page and file from the daemon that owns its session, only through daemons this app reaches.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { parseVisFramePath } from "workbench-shared/workbench/vis/vis-url";
 import { admitsAppConnection } from "../network/app-ingress.ts";
 import type WorkbenchNetworkController from "../network/WorkbenchNetworkController.ts";
@@ -16,10 +17,10 @@ export default class WorkbenchVisRoutes {
   constructor(private readonly options: {
     sources: Pick<WorkbenchDaemonSources, "get">;
     network: Pick<WorkbenchNetworkController, "ingress"> | undefined;
-    warn(message: string): void;
+    log: ProcessLogPort;
     fetcher?: typeof fetch;
   }) {
-    this.streams = new DaemonResponseStreams({ warn: options.warn, fetcher: options.fetcher });
+    this.streams = new DaemonResponseStreams({ log: options.log, fetcher: options.fetcher });
   }
 
   async handle(request: IncomingMessage, response: ServerResponse) {

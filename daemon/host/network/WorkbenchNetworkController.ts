@@ -3,6 +3,7 @@
  * - default WorkbenchNetworkController: own independent network configuration, native identity and journals.
  */
 import { randomUUID } from "node:crypto";
+import type { ProcessLogPort } from "../../../shared/process/process-log.ts";
 import {
   WorkbenchNetworkConfigurationSchema, workbenchNetworkMode,
   type WorkbenchNetworkAction, type WorkbenchNetworkConfiguration, type WorkbenchNetworkMember,
@@ -46,11 +47,11 @@ export default class WorkbenchNetworkController {
     target(): Omit<WorkbenchNetworkSidecarConfiguration, "configuration" | "preparing">;
     preview(): { port: number | null; retainedPort: number | null };
     keepPublication(): boolean;
-    warn(message: string): void;
+    log: ProcessLogPort;
     inspect?: () => Promise<string>;
     createProcess?: (options: ConstructorParameters<typeof WorkbenchNetworkProcess>[0]) => Pick<WorkbenchNetworkProcess, "request" | "close" | "cancelPending">;
   }) {
-    this.hostPlatform = detectHostCertificatePlatform({ warn: options.warn });
+    this.hostPlatform = detectHostCertificatePlatform({ log: options.log });
   }
 
   async start() {
@@ -189,7 +190,9 @@ export default class WorkbenchNetworkController {
         if (this.closed) return;
         for (const key of ["hostServe", "privateAccess"] as const) {
           const next = runtime[key];
-          if (next.phase === "failed" && next.message && next.message !== this.runtime[key].message) this.options.warn(next.message);
+          if (next.phase === "failed" && next.message && next.message !== this.runtime[key].message) {
+            this.options.log({ source: "HOST", subject: `network ${key}`, status: "failed", error: next.message });
+          }
         }
         this.runtime = runtime;
         this.publish();
@@ -197,7 +200,7 @@ export default class WorkbenchNetworkController {
       persistMember: (previous, member) => this.persistMember(previous, member),
       persistNetwork: (revision, next) => this.persistNetwork(revision, next),
       warn: message => this.report(new Error(message)),
-      diagnostic: message => this.options.warn(message),
+      log: this.options.log,
       discovery: snapshot => { this.discovery = snapshot; this.publish(); },
       failed: message => {
         if (this.closed) return;
@@ -363,7 +366,7 @@ export default class WorkbenchNetworkController {
   private publish() { if (!this.closed) for (const listener of this.listeners) listener(); }
   private report(error: unknown) {
     const message = error instanceof Error ? error.message.slice(0, 512) : "Network operation failed.";
-    if (message !== this.failure) this.options.warn(message);
+    if (message !== this.failure) this.options.log({ source: "HOST", subject: "network operation", status: "failed", error });
     this.failure = message;
     this.publish();
   }

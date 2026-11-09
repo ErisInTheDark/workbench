@@ -4,6 +4,7 @@
  *   fetch demand they imply, and keyed deltas.
  * - DaemonObservationChange: first-value or revision-relative delta publication.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import {
   DaemonWorkspaceObserveSchema, DaemonWorkspaceRetargetSchema, RETARGETABLE_QUERY_KINDS, WorkspaceReleaseSchema,
@@ -130,7 +131,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
       subscribe(listener: (threadId: string, change: Partial<ThreadRuntime> | null) => void): () => void;
     };
     publish(client: Client, observation: DaemonWorkspaceObservation, change: DaemonObservationChange): void;
-    warn(message: string): void;
+    log: ProcessLogPort;
     cooperate?: () => Promise<void>;
   }) {
     this.updateDemand = owners.installationUpdate?.trackProjectDemand(projectId =>
@@ -353,7 +354,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
             failure: data ? null : "This vis snapshot is no longer stored.", data });
         }, error => {
           const message = failure(error);
-          this.owners.warn(`Vis snapshot read failed: ${message}`);
+          this.owners.log({ source: "WS", subject: `observe visSnapshot ${query.sessionId}`, status: "failed", error });
           this.update(observation, { kind: "visSnapshot", phase: "failed", failure: message, data: null });
         });
         break;
@@ -559,7 +560,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
         settled();
       }, error => {
         const message = failure(error);
-        this.owners.warn(`Thread summary read failed: ${message}`);
+        this.owners.log({ source: "WS", subject: `observe threadSummaries ${threadId}`, status: "failed", error });
         settled();
         if (!this.active(observation) || observation.value.kind !== "threadSummaries") return;
         this.update(observation, { ...observation.value, phase: "stale", failure: message });
@@ -750,7 +751,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
         } catch (error) {
           if (!this.active(observation)) return;
           observation.dirty.delete(projectId);
-          this.failProject(observation, projectId, failure(error));
+          this.failProject(observation, projectId, error);
         }
       }
     })();
@@ -760,7 +761,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
       if (this.active(observation) && observation.dirty.size) this.drive(observation);
     }, error => {
       observation.work = null;
-      if (this.active(observation)) this.owners.warn(`Workspace observation scheduling failed: ${failure(error)}`);
+      if (this.active(observation)) this.owners.log({ source: "WS", subject: `observe ${observation.value.kind} scheduling`, status: "failed", error });
     });
   }
 
@@ -818,8 +819,9 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
     }
   }
 
-  private failProject(observation: Observation<Client>, projectId: ProjectId, message: string) {
-    this.owners.warn(`Workspace project observation failed: ${message}`);
+  private failProject(observation: Observation<Client>, projectId: ProjectId, error: unknown) {
+    const message = failure(error);
+    this.owners.log({ source: "WS", subject: `observe ${observation.value.kind} project ${projectId}`, status: "failed", error });
     const value = observation.value;
     if (value.kind === "summaries") {
       this.update(observation, {
@@ -873,7 +875,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
     if (!this.owners.runtime) return new Map();
     try { return await this.owners.runtime.readMany(entries); }
     catch (error) {
-      this.owners.warn(`Workspace thread runtime read failed: ${failure(error)}`);
+      this.owners.log({ source: "WS", subject: "observe thread runtime", status: "failed", error });
       return new Map();
     }
   }
@@ -895,7 +897,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
     };
     if (change) { apply(change); return; }
     void runtime.readTokenUsage(threadId).then(tokenUsage => apply({ tokenUsage }),
-      error => this.owners.warn(`Workspace thread token usage read failed: ${failure(error)}`));
+      error => this.owners.log({ source: "WS", subject: "observe thread token usage", status: "failed", error }));
   }
 
   private readThread(observation: Observation<Client>) {
@@ -921,7 +923,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
         } catch (error) {
           if (!this.active(observation)) return;
           const message = failure(error);
-          this.owners.warn(`Workspace thread observation failed: ${message}`);
+          this.owners.log({ source: "WS", subject: "observe thread", status: "failed", error });
           const value = observation.value.kind === "thread" ? observation.value : null;
           this.update(observation, { kind: "thread", phase: value?.data ? "stale" : "failed", failure: message,
             data: value?.data ?? null, runtime: value?.runtime ?? {} });
@@ -934,7 +936,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
       if (this.active(observation) && observation.dirty.has(query.projectId)) this.readThread(observation);
     }, error => {
       observation.work = null;
-      if (this.active(observation)) this.owners.warn(`Workspace thread scheduling failed: ${failure(error)}`);
+      if (this.active(observation)) this.owners.log({ source: "WS", subject: "observe thread scheduling", status: "failed", error });
     });
   }
 
@@ -967,7 +969,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
         } catch (error) {
           if (!this.active(observation)) return;
           const message = failure(error);
-          this.owners.warn(`Workspace working-tree summary failed: ${message}`);
+          this.owners.log({ source: "WS", subject: `observe workingTreeSummary ${query.projectId}`, status: "failed", error });
           const summary = observation.value.kind === "workingTreeSummary" ? observation.value.summary : null;
           this.update(observation, { kind: "workingTreeSummary", phase: summary ? "stale" : "failed", failure: message, summary });
         }
@@ -979,7 +981,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
       if (this.active(observation) && observation.dirty.has(query.projectId)) this.readSummary(observation);
     }, error => {
       observation.work = null;
-      if (this.active(observation)) this.owners.warn(`Workspace working-tree summary scheduling failed: ${failure(error)}`);
+      if (this.active(observation)) this.owners.log({ source: "WS", subject: "observe workingTreeSummary scheduling", status: "failed", error });
     });
   }
 
@@ -1005,7 +1007,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
       } catch (error) {
         if (!this.active(observation)) return;
         const message = failure(error);
-        this.owners.warn(`Workspace identity observation failed: ${message}`);
+        this.owners.log({ source: "WS", subject: "observe threadOwner", status: "failed", error });
         this.update(observation, { kind: "threadIdentity", phase: "failed", failure: message, identity: null });
       }
     })();
@@ -1014,7 +1016,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
       if (observation.identityRead === work) observation.identityRead = null;
     }, error => {
       observation.identityRead = null;
-      if (this.active(observation)) this.owners.warn(`Workspace identity publication failed: ${failure(error)}`);
+      if (this.active(observation)) this.owners.log({ source: "WS", subject: "observe threadOwner publication", status: "failed", error });
     });
   }
 
@@ -1029,7 +1031,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
     observation.value = { ...next, revision: previous.revision + 1 };
     if (observation.opening) return;
     try { this.owners.publish(observation.client, observation.value, { baseRevision: previous.revision, delta }); }
-    catch (error) { this.owners.warn(`Workspace observation delivery failed: ${failure(error)}`); }
+    catch (error) { this.owners.log({ source: "WS", subject: "observation delivery", status: "failed", error }); }
   }
 
   private active(observation: Observation<Client>) {

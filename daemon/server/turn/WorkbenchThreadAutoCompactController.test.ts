@@ -78,7 +78,7 @@ function fixture() {
     },
     knownPrefixStale: () => prefix.known,
     now: () => now,
-    warn: () => {},
+    log: () => {},
   });
   const provider = { threads: {
     read: async () => ({ status: status() }) as ThreadPayload,
@@ -277,7 +277,7 @@ test("observing many threads decides from supplied facts with one settings read 
     schedule: () => ({}),
     cancel: () => {},
     now: () => 30 * 60_000,
-    warn: () => {},
+    log: () => {},
   });
   const settled = { latestTurn: { id: "turn" }, status: "idle", turnLive: false };
   const decisions = await owner.observeMany([
@@ -459,7 +459,7 @@ function queueFixture(due = true) {
     readRuntime: async () => ({ latestTurn: null, status: "idle", turnLive: false }),
     publish: () => {},
     now: () => 30 * 60_000,
-    warn: () => {},
+    log: () => {},
   });
   const provider = { threads: {
     read: async () => ({ status: "idle" }) as ThreadPayload,
@@ -521,7 +521,7 @@ test("a queued message cut off by a generation swap is delivered by the replacem
       readRuntime: async () => ({ latestTurn: null, status: "idle", turnLive: false }),
       publish: () => {},
       now: () => 30 * 60_000,
-      warn: () => {},
+      log: () => {},
     });
     const deliver: QueuedMessageDelivery = async (message, options) => {
       assert.ok(options.admission && admission.admits(queueThreadId, options.admission), "queued delivery holds its admission");

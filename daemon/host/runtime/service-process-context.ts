@@ -7,6 +7,7 @@ import type { Duplex } from "node:stream";
 import type WorkbenchServiceSessions from "../WorkbenchServiceSessions.ts";
 import type { WorkbenchDaemonIdentity } from "../../../shared/http/workbench-daemon-discovery.ts";
 import type { WorkbenchReloadScope } from "../../../shared/reload/workbench-reload.ts";
+import type { ProcessLogPort } from "../../../shared/process/process-log.ts";
 
 export interface ServiceProcessContext {
   root: string;
@@ -19,7 +20,7 @@ export interface ServiceProcessContext {
   daemonTarget(signal: AbortSignal, remote: boolean): Promise<string>;
   proxyActivityChanged?(): void;
   publish(): void;
-  warn(message: string): void;
+  log: ProcessLogPort;
   reload(scopes: readonly WorkbenchReloadScope[]): Promise<void>;
   restart(): void;
   control(request: IncomingMessage, socket: Duplex, head: Buffer): void;

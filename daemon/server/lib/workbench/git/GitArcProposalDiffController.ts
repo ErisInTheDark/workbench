@@ -8,6 +8,7 @@
  */
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { logProcess } from "workbench-shared/process/process-log";
 
 import type { GitCheckpointFileChange } from "workbench-shared/workbench/git/checkpoint-contracts";
 
@@ -64,7 +65,7 @@ function boundedWarning(action: string, error: unknown) {
   const cause = (error instanceof Error ? error.message : String(error))
     .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?")
     .slice(0, 500);
-  return `[git-arc-proposal-diff] SQLite ${action} failed: ${cause}`;
+  return `SQLite ${action} failed: ${cause}`;
 }
 
 export default class GitArcProposalDiffController {
@@ -80,7 +81,7 @@ export default class GitArcProposalDiffController {
   constructor({
     maxConcurrentBuilds = DEFAULT_MAX_CONCURRENT_BUILDS,
     maxStoredBytes = DEFAULT_MAX_STORED_BYTES,
-    onWarning = message => console.warn(message),
+    onWarning = message => logProcess({ source: "GIT", subject: "proposal diff store", status: "warning", detail: message }),
     store = null,
   }: {
     maxConcurrentBuilds?: number;

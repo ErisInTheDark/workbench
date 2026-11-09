@@ -1,5 +1,6 @@
 /* Exports: none; tests protect peer HTTP conformance and rejection of unpinned mutations. */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import { createServer } from "node:http";
 import test from "node:test";
 
@@ -17,7 +18,7 @@ test("peer HTTP inputs repair additive drift and isolated haves without inventin
     transitions: {
       run: async <TValue>(_root: string, operation: () => Promise<TValue>) => await operation(),
     },
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(formatProcessLog(entry)),
   });
   const server = createServer((request, response) => void controller.handleHttpRequest(request, response));
   context.after(async () => {

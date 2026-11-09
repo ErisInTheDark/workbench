@@ -5,6 +5,7 @@
  * - WorkbenchTurnAutoResume: what one auto resume sends, and its outcome callbacks.
  * - default WorkbenchTurnContinuationController: start hidden Workbench turns for every provider, waking agents whose turn ended unfinished, refreshing live turns on request and carrying out auto resumes; a stop cancels them.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { ProjectId, WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import type { WorkbenchProviderObservation } from "workbench-shared/workbench/provider/provider-observation";
@@ -30,7 +31,7 @@ export interface WorkbenchTurnContinuationOptions {
   interrupt(harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<void>;
   admitHiddenTurn(harness: WorkbenchHarness, turn: WorkbenchProviderHiddenTurn): Promise<"started" | "superseded" | "held">;
   reportFailed(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<unknown>;
-  log(message: string): void;
+  log: ProcessLogPort;
 }
 
 export interface WorkbenchTurnAutoResume {
@@ -45,10 +46,6 @@ export interface WorkbenchTurnAutoResume {
 }
 
 type ProviderTurnFacts = Pick<WorkbenchProviderThreads, "latestTurn" | "isTurnLive">;
-
-function message(error: unknown) {
-  return (error instanceof Error ? error.message : String(error)).slice(0, 300);
-}
 
 interface HiddenTurnTask {
   abort(): void;
@@ -92,7 +89,7 @@ export default class WorkbenchTurnContinuationController {
       }, { id: `unfinished:${target.turnId}`, input: createWorkbenchUnfinishedTurnInput() });
     } catch (error) {
       // Draining for reload: the thread stays in needs attention, where manual recovery remains available.
-      this.options.log(`Unfinished-turn continuation was not scheduled for ${harness}:${target.threadId}: ${message(error)}`);
+      this.options.log({ source: "THREAD", subject: `${target.threadId} unfinished-turn continuation`, status: "skipped", detail: harness, error });
     }
   }
 
@@ -167,7 +164,7 @@ export default class WorkbenchTurnContinuationController {
           if (admitted === "held") await turn.onHeld?.();
         } catch (error) {
           if (signal.aborted) return;
-          this.options.log(`${label} failed for ${harness}:${target.threadId}: ${message(error)}`);
+          this.options.log({ source: "THREAD", subject: `${target.threadId} ${label}`, status: "failed", detail: harness, error });
           if (turn.onFailed) { turn.onFailed(); return; }
           const current = await this.options.readLifecycle(harness, target.threadId);
           if (current) await this.options.reportFailed(current.projectId, harness, target.threadId);

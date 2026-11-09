@@ -1,13 +1,13 @@
 /*
  * Exports:
  * - ProcessSpec/RunningProcess: small process manager contracts for daemon child processes.
- * - log/logError: tagged stdout and stderr logging for daemon modules.
  * - pipeChildStream/getSpawnDescriptor/createSpawnOptions/killProcessTree/killProcessTreeAsync: platform-safe process helpers for spawned child processes.
  * - ProcessTreeRetirementOptions: platform and termination-command ports for owned process retirement.
  * - lowerAgentProcessPriority: run a spawned agent process and its later descendants below the daemon's CPU priority.
  */
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions, type SpawnOptionsWithoutStdio } from "node:child_process";
 import os from "node:os";
+import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import LinuxProcessGroupRetirement from "./LinuxProcessGroupRetirement";
 
 const ASYNC_PROCESS_TREE_KILL_TIMEOUT_MS = 5_000;
@@ -24,14 +24,6 @@ export type RunningProcess = {
   restartTimer: ReturnType<typeof setTimeout> | null;
 };
 
-export function log(name: string, message: string) {
-  process.stdout.write(`[${name}] ${message}\n`);
-}
-
-export function logError(name: string, message: string) {
-  process.stderr.write(`[${name}] ${message}\n`);
-}
-
 export function pipeChildStream(
   name: string,
   stream: NodeJS.ReadableStream | null | undefined,
@@ -46,7 +38,7 @@ export function pipeChildStream(
   });
 
   stream.on("error", (error) => {
-    logError(name, error instanceof Error ? error.message : String(error));
+    logProcess({ source: "EXEC", subject: `${name} output stream`, status: "failed", detail: error instanceof Error ? error.message : String(error) });
   });
 }
 
@@ -145,7 +137,7 @@ export function killProcessTree(pid: number | undefined) {
  */
 export function lowerAgentProcessPriority(
   child: Pick<ChildProcess, "pid">,
-  warn: (message: string) => void = message => logError("process", message),
+  log: ProcessLogPort = logProcess,
   setPriority: (pid: number, priority: number) => void = os.setPriority,
 ) {
   if (!child.pid) return;
@@ -154,7 +146,7 @@ export function lowerAgentProcessPriority(
     // An agent that already exited has no tree left to deprioritise.
     // Node reports this as ERR_SYSTEM_ERROR with the libuv code in `info`.
     if (error instanceof Error && "info" in error && (error.info as { code?: string } | undefined)?.code === "ESRCH") return;
-    warn(`Could not lower agent process priority (pid ${child.pid}): ${error instanceof Error ? error.message.slice(0, 200) : "unknown failure"}`);
+    log({ source: "EXEC", subject: `pid ${child.pid} agent priority`, status: "failed", error });
   }
 }
 

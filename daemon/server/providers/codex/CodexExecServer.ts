@@ -21,7 +21,8 @@ import { readExecRootMarker, withExecRootMarker } from "../../exec/exec-root-mar
 import type SandboxRelayBroker from "../../exec/SandboxRelayBroker";
 import type { SandboxRelayAdmission } from "../../exec/SandboxRelayBroker";
 import { withWorkbenchShellPartialOutput } from "../../exec/workbench-shell-partial-output";
-import { createSpawnOptions, killProcessTreeAsync, logError, lowerAgentProcessPriority } from "../../process-helpers";
+import { createSpawnOptions, killProcessTreeAsync, lowerAgentProcessPriority } from "../../process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 
 const FRAME_BYTES = 4 * 1024 * 1024;
 const METHOD_NOT_FOUND = -32601;
@@ -128,7 +129,7 @@ export default class CodexExecServer {
   private readonly reportError: (message: string) => void;
 
   constructor(private readonly options: CodexExecServerOptions) {
-    this.reportError = options.reportError ?? (message => logError("codex-exec", message));
+    this.reportError = options.reportError ?? (message => logProcess({ source: "CODEX", subject: "exec server", status: "failed", error: message }));
   }
 
   /** Listens for command root processes and settlements; returns a stop function. */

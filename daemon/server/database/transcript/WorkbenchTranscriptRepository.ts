@@ -4,6 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
+import { logProcess } from "workbench-shared/process/process-log";
 import {
   ItemReferenceSchema, NativeThreadIdSchema, NativeTurnIdSchema, ThreadReferenceSchema, TurnReferenceSchema,
   WorkbenchItemIdSchema,
@@ -1033,7 +1034,10 @@ export default class WorkbenchTranscriptRepository {
       });
       const desiredItemIds = reconciledItems.map(({ item }) => item.id);
       if (repeatedSourceCount) {
-        console.warn(`[workbench-transcript] combined repeated provider observations thread=${JSON.stringify(scope.threadId.slice(0, 100))} turn=${JSON.stringify(turnId.slice(0, 100))} sources=${repeatedSourceCount}`);
+        logProcess({
+          source: "TRANSCRIPT", subject: `thread ${scope.threadId.slice(0, 8)} turn ${turnId.slice(0, 8)}`, status: "warning",
+          detail: `merged ${repeatedSourceCount} repeated provider observations`,
+        });
       }
       const desiredItemIdSet = new Set(desiredItemIds);
       for (const entry of reconciledItems) {

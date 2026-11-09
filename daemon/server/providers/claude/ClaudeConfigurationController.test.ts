@@ -1,5 +1,6 @@
 /* No production exports. Tests protect native Claude model discovery, context window bounds, plan usage and account mapping, and query disposal. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 import type { ModelInfo, Query } from "@anthropic-ai/claude-agent-sdk";
 import ClaudeConfigurationController, { claudeAccountLimits } from "./ClaudeConfigurationController";
@@ -24,7 +25,7 @@ function fixture(rows: ModelInfo[] | Error, window: WindowProbe = (_model, stand
       return { rawMaxTokens: tokens };
     },
     close: () => { if (!options?.model) closed++; },
-  }) as unknown as Query, () => "fake-claude", message => { warnings.push(message); });
+  }) as unknown as Query, () => "fake-claude", entry => { warnings.push(plainProcessLog(entry)); });
   return { owner, closed: () => closed, probes, warnings };
 }
 

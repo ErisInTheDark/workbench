@@ -9,6 +9,7 @@
 import type { ThreadPayload, WorkbenchComposerProfileStorePayload, WorkbenchComposerProfileTargetSelection, WorkbenchHarness, WorkbenchProjectsPayload, WorkbenchSubagentRelationship, WorkbenchThreadCreationProfile } from "workbench-shared/types";
 import { getWorkbenchLifecycleTurnId, normalizeWorkbenchTimestampMs, resolveWorkbenchThreadTitle, WorkbenchGitArcLifecycleStateSchema, type WorkbenchDurableQuestionnaire, type WorkbenchGitArcLifecycleState, type WorkbenchThreadLifecycle, type WorkbenchThreadSettlementHold } from "workbench-shared/workbench/thread/thread-state";
 import { currentThreadTitleName } from "workbench-shared/workbench/thread/thread-title-history";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { HarnessKind, JsonRpcRequest, JsonRpcResponse } from "../bridge-types";
 import { normalizeThreadTitle } from "../lib/thread-bootstrap";
 import type { GitArcLifecycleState as RepoGitArcLifecycleState, GitArcPlanState as RepoGitArcPlanState } from "../lib/workbench/git/WorkbenchGitCheckpointController";
@@ -82,7 +83,7 @@ export interface WorkbenchThreadStateFeatureContext {
   compactThread?(input: { cwd: string; summary: string; threadId: WorkbenchThreadId; turnId: WorkbenchTurnId }): Promise<void>;
   /** Schedule interrupting the live turn and resuming it with current instructions; rejects only when not scheduled. */
   refreshThread?(harness: WorkbenchHarness, target: { threadId: WorkbenchThreadId; turnId: WorkbenchTurnId }): void;
-  log?: (message: string) => void;
+  log?: ProcessLogPort;
   /** Deletes expired settled threads' vis sessions and snapshots. */
   pruneThreadVis?(threadIds: readonly WorkbenchThreadId[]): Promise<void>;
   resolveProjectById(projectId: string): Promise<ProjectRecord>;
@@ -289,7 +290,9 @@ export default class WorkbenchThreadStateFeature {
         isCurrent,
       );
     } catch (error) {
-      this.context.log?.("Questionnaire interruption failed; the saved question was retained.");
+      this.context.log?.({
+        source: "THREAD", subject: `${threadId} questionnaire interruption`, status: "failed", detail: "question kept", error,
+      });
       throw error;
     }
   }

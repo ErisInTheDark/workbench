@@ -9,6 +9,7 @@ import {
 } from "workbench-shared/workbench/search/workbench-search";
 import type { WorkspaceObservation } from "workbench-shared/workbench/workspace/workspace-observation";
 import type { ProjectId } from "workbench-shared/workbench/identity";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import type WorkbenchDaemonSource from "./WorkbenchDaemonSource";
@@ -50,7 +51,7 @@ export default class WorkbenchWorkspaceSearch {
   constructor(private readonly options: {
     sources: Pick<WorkbenchDaemonSources, "subscribe"> & { all(): Source[]; readonly attached: Source | null };
     presentation: Pick<WorkbenchPresentationController, "read" | "subscribe">;
-    warn(message: string): void;
+    log: ProcessLogPort;
     canProject?(): boolean;
   }) {
     this.stop = [
@@ -161,14 +162,14 @@ export default class WorkbenchWorkspaceSearch {
         const conformed = conformToZodSchema(WorkbenchSearchResponseSchema, value);
         if (!conformed.success) throw new Error("The daemon returned invalid search results.");
         if (conformed.discardedPaths.length) {
-          this.options.warn(`Workspace search dropped ${conformed.discardedPaths.length} malformed daemon results.`);
+          this.options.log({ source: "WS", subject: "workspace search", status: "repaired", detail: `dropped ${conformed.discardedPaths.length} malformed daemon results` });
         }
         current.response = conformed.data;
       }).catch(error => {
         if (!this.active(interest, key, current, cancellation)) return;
         current.failure = (error instanceof Error ? error.message : "Source search failed.")
           .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 512);
-        this.options.warn(`Workspace search failed: ${current.failure}`);
+        this.options.log({ source: "WS", subject: "workspace search", status: "failed", error: current.failure });
       }).finally(() => {
         if (!this.active(interest, key, current, cancellation)) return;
         current.cancellation = null;
@@ -230,7 +231,7 @@ export default class WorkbenchWorkspaceSearch {
     for (const listener of interest.listeners.values()) {
       try { listener(); }
       catch (error) {
-        this.options.warn(`Search subscriber failed: ${error instanceof Error ? error.message.slice(0, 512) : "Unexpected failure."}`);
+        this.options.log({ source: "WS", subject: "search subscriber", status: "failed", error });
       }
     }
   }

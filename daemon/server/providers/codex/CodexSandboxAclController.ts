@@ -14,7 +14,7 @@ import path from "node:path";
 import { z } from "zod";
 
 import { resolveCodexHome } from "../../lib/codex/codex-home";
-import { log, logError } from "../../process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 
 export type CodexSandboxAclCommandRunner = (command: string[], root: string, signal: AbortSignal) => Promise<{ code: number; stdout: string }>;
 
@@ -220,12 +220,15 @@ export default class CodexSandboxAclController {
         const broken = await this.brokenChains(root, paths.filter((candidate) => this.contains(root, candidate)), linked);
         if (!broken.length) continue;
         const result = await this.repair(root, broken, sandbox, linked);
-        log("codex-sandbox-acl", `Repaired ${result.fixed} of ${result.broken} patch target ACL(s) under ${root.root}${result.failed ? `; ${result.failed} still unwritable` : ""}.`);
+        logProcess({
+          source: "CODEX", subject: `patch target ACLs under ${root.root}`, status: result.failed ? "degraded" : "recovered",
+          detail: `${result.fixed} of ${result.broken} repaired${result.failed ? `, ${result.failed} still unwritable` : ""}`,
+        });
         this.scheduleWalk(root, sandbox);
       }
     } catch (error) {
       signal.throwIfAborted();
-      if (!this.lifetime.signal.aborted) logError("codex-sandbox-acl", `Patch target ACL repair failed: ${sanitize(error)}`);
+      if (!this.lifetime.signal.aborted) logProcess({ source: "CODEX", subject: "patch target ACL repair", status: "failed", error: sanitize(error) });
     }
   }
 
@@ -235,7 +238,7 @@ export default class CodexSandboxAclController {
     this.track(this.roots([cwd], this.lifetime.signal).then((roots) => {
       for (const root of roots) this.scheduleScan(root, sandbox);
     }, (error) => {
-      if (!this.lifetime.signal.aborted) logError("codex-sandbox-acl", `Sandbox root lookup failed: ${sanitize(error)}`);
+      if (!this.lifetime.signal.aborted) logProcess({ source: "CODEX", subject: `sandbox root lookup for ${cwd}`, status: "failed", error: sanitize(error) });
     }));
   }
 
@@ -360,11 +363,14 @@ export default class CodexSandboxAclController {
         // Children without inherited ACEs opted out of inheritance; no repair can change them.
         const broken = children.filter((aces) => aces.some((ace) => ace.inherited) && !inheritsAll(aces, root.sids)).length;
         if (broken) {
-          log("codex-sandbox-acl", `${broken} of ${children.length} children of ${root.root} lack inherited sandbox ACEs.`);
+          logProcess({
+            source: "CODEX", subject: `sandbox ACEs under ${root.root}`, status: "degraded",
+            detail: `${broken} of ${children.length} children lack inherited ACEs; repairing`,
+          });
           this.scheduleWalk(root, sandbox);
         } else this.scanned.add(key);
       } catch (error) {
-        if (!this.lifetime.signal.aborted) logError("codex-sandbox-acl", `Sandbox root ACL scan failed: ${sanitize(error)}`);
+        if (!this.lifetime.signal.aborted) logProcess({ source: "CODEX", subject: `sandbox ACL scan of ${root.root}`, status: "failed", error: sanitize(error) });
       } finally {
         this.scans.delete(key);
       }
@@ -377,17 +383,18 @@ export default class CodexSandboxAclController {
     if (this.healthy.has(key) || this.walks.has(key)) return;
     const walk = (async () => {
       const startedAt = Date.now();
-      log("codex-sandbox-acl", `Repairing sandbox ACEs below ${root.root}${sandbox ? "" : " without a sandbox identity"}.`);
+      const subject = `sandbox ACE repair below ${root.root}`;
+      const identity = sandbox ? "" : "; without a sandbox identity";
       try {
         const result = await this.repair(root, [], sandbox, this.lifetime.signal);
-        if (result.failed) {
-          logError("codex-sandbox-acl", `Sandbox ACE repair below ${root.root} left ${result.failed} object(s) unwritable after ${Date.now() - startedAt}ms.`);
-          return;
-        }
-        log("codex-sandbox-acl", `Repaired ${result.fixed} object(s) below ${root.root} in ${Date.now() - startedAt}ms.`);
+        logProcess({
+          source: "CODEX", subject, status: result.failed ? "degraded" : "ok", elapsedMs: Date.now() - startedAt,
+          detail: `${result.fixed} repaired${result.failed ? `, ${result.failed} still unwritable` : ""}${identity}`,
+        });
+        if (result.failed) return;
         this.healthy.add(key);
       } catch (error) {
-        if (!this.lifetime.signal.aborted) logError("codex-sandbox-acl", `Sandbox ACE repair below ${root.root} failed: ${sanitize(error)}`);
+        if (!this.lifetime.signal.aborted) logProcess({ source: "CODEX", subject, status: "failed", detail: identity.slice(2) || null, error: sanitize(error) });
       } finally {
         this.walks.delete(key);
       }

@@ -48,7 +48,7 @@ test("retained directory claims protect rename sources and reject mutations afte
       };
     },
     transitions: { read: async (_root, operation) => operation(), run: async (_root, operation) => operation() },
-    warn: () => {},
+    log: () => {},
   });
   await assert.rejects(controller.mutate({
     projectId: "project", rootId: "root", mode: "commit", expectedHead: snapshot.head, targetCommit: null,
@@ -135,7 +135,7 @@ test("content reuses the scan snapshot while mutations always read fresh and inv
       mutate: async () => { throw new Error("publication failed"); },
     }),
     transitions: { read: async (_root, operation) => operation(), run: async (_root, operation) => operation() },
-    warn: () => {},
+    log: () => {},
   });
   const request = { projectId: "project", rootId: "root", path: "a", identity: "version" };
   await controller.read("project");
@@ -186,7 +186,7 @@ test("cached openings bypass in-flight scans, expire, and are invalidated across
       mutate: async () => { throw new Error("publication failed"); },
     }),
     transitions: { read: async (_root, operation) => operation(), run: async (_root, operation) => operation() },
-    warn: () => {},
+    log: () => {},
   });
   assert.notEqual((await controller.read("project", true)).cacheHit, true);
   assert.equal((await controller.read("project", true)).cacheHit, true);

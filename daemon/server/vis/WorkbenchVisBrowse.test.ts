@@ -1,5 +1,6 @@
 /* No production exports. Protect the vis browser's page (the served render framed in the card's sandbox; previews standalone with no network), waiting for the page to settle before a check, snapshot text, screenshot image references, surfaced Browse failures, and cleanup on end. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import { access, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
@@ -24,7 +25,7 @@ async function fixture(context: TestContext, reply: (request: WorkbenchBrowseAge
       stop: async request => { stops.push(request.session); },
     },
     visOrigin: () => visOrigin,
-    log: message => logs.push(message),
+    log: entry => logs.push(plainProcessLog(entry)),
   });
   const target = { sessionId: SESSION, threadId: "thread", cwd: temporary.path, path: "mock.tsx", revision: 7 };
   return { browse, requests, stops, logs, target };
@@ -145,7 +146,7 @@ test("a failed Browse step surfaces its error; a failed eager open only warns", 
   await assert.rejects(f.browse.inspect(f.target, "screenshot"), /ERR_FILE_NOT_FOUND/u);
   await f.browse.open(f.target);
   assert.equal(f.logs.length, 1);
-  assert.match(f.logs[0]!, /could not open: net::ERR_FILE_NOT_FOUND/u);
+  assert.match(f.logs[0]!, /open failed\n.*net::ERR_FILE_NOT_FOUND/u);
 });
 
 test("checks fail plainly while the daemon's vis listener is down", async context => {

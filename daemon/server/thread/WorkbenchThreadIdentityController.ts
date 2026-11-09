@@ -4,6 +4,7 @@
  *   under merge relocations, report and settle sessions that must move, and reread threads whose stored ownership changed.
  */
 import NativeLocationRelocations from "../database/thread-identity/native-location-relocations";
+import { logProcess } from "workbench-shared/process/process-log";
 import {
   NativeThreadKeySchema, NativeThreadReferenceKeySchema, NativeTurnKeySchema, ProjectIdSchema, ThreadReferenceSchema,
   type NativeThreadId, type NativeThreadKey, type NativeThreadReferenceKey, type NativeTurnId,
@@ -327,8 +328,7 @@ export default class WorkbenchThreadIdentityController {
       for (const listener of this.listeners) {
         try { listener(committed.threadId); }
         catch (error) {
-          console.error("Thread identity observer failed:", (error instanceof Error
-            ? error.message : "Unknown observer failure").replace(/[\u0000-\u001f]/gu, "").slice(0, 512));
+          logProcess({ source: "THREAD", subject: "identity observer", status: "failed", error });
         }
       }
     }

@@ -30,7 +30,7 @@ function setup(options: { questionnaire?: boolean; live?: boolean } = {}) {
       return undefined as never;
     },
     now: () => now++,
-    warn: () => {},
+    log: () => {},
   });
   const message = (id: string, value: string) => ({ clientMessageId: id, intent: "continue" as const, input: [text(value)] });
   return { controller, steers, state, message };

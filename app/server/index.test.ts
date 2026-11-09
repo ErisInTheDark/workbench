@@ -34,6 +34,8 @@ const KERNEL = new Set([
   "shared/process/WorkbenchProcessLease.ts",
   "shared/process/WorkbenchProcessLogger.ts",
   "shared/process/error-cause-chain.ts",
+  "shared/process/process-log.ts",
+  "shared/process/terminal-style.ts",
   "shared/process/workbench-service-endpoint.ts",
   "shared/reload/ReloadRetentionTracker.ts",
   "shared/reload/ReloadableNodeHost.ts",

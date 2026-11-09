@@ -12,6 +12,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import HttpServer from "../../shared/http/HttpServer.ts";
 import WorkbenchProcessLease from "../../shared/process/WorkbenchProcessLease.ts";
 import WorkbenchLocalDaemon from "../../shared/process/WorkbenchLocalDaemon.ts";
+import type { ProcessLogPort } from "../../shared/process/process-log.ts";
 import resolveWorkbenchDataRoot from "../../shared/workbench-data-root.ts";
 import { publishServiceEndpoint, removeServiceEndpoint } from "../../shared/process/workbench-service-endpoint.ts";
 import {
@@ -30,7 +31,7 @@ export interface WorkbenchServiceOptions {
   root: string;
   dataRoot?: string;
   session: string;
-  warn(message: string): void;
+  log: ProcessLogPort;
   restart(fatal?: boolean): void;
   stop?(): void;
   emergencyStop?(): void;
@@ -78,14 +79,14 @@ export default class WorkbenchService {
       lifetime: this.abort.signal,
       environment: { ...process.env, WORKBENCH_DATA_ROOT: this.dataRoot, WORKBENCH_SERVICE_MANAGED: "1" },
       onFailure: error => {
-        options.warn(`Daemon supervision failed: ${error.message.slice(0, 512)}`);
+        options.log({ source: "HOST", subject: "daemon supervision", status: "failed", error });
         this.publish();
       },
       requestRestart: fatal => options.restart(fatal),
     });
     this.daemon.subscribe(() => this.publish());
     this.standalone = new WorkbenchLocalDaemon({
-      endpointPath: path.join(this.dataRoot, "daemon", "runtime.json"), warn: options.warn,
+      endpointPath: path.join(this.dataRoot, "daemon", "runtime.json"), log: options.log,
     });
     this.standalone.subscribe(() => this.publish());
     this.runtime = new WorkbenchServiceRuntime({
@@ -98,7 +99,7 @@ export default class WorkbenchService {
       proxyActivityChanged: () => this.daemon.demandChanged(),
       identity: () => this.identity(),
       daemonTarget: (signal, remote) => this.daemonTarget(signal, remote),
-      publish: () => this.publish(), warn: options.warn,
+      publish: () => this.publish(), log: options.log,
       reload: scopes => this.runtime.reload(scopes), restart: () => options.restart(),
       control: (request, socket, head) => this.control(request, socket, head),
     });
@@ -261,7 +262,11 @@ export default class WorkbenchService {
     socket.on("message", bytes => {
       let request: WorkbenchServiceRequest;
       try { request = WorkbenchServiceRequestSchema.parse(JSON.parse(bytes.toString())); }
-      catch { this.options.warn("Service control received an invalid request."); socket.close(1008, "Invalid control request."); return; }
+      catch {
+        this.options.log({ source: "HOST", subject: "service control request", status: "invalid" });
+        socket.close(1008, "Invalid control request.");
+        return;
+      }
       if (requests.has(request.id)) { socket.close(1008, "Duplicate request."); return; }
       if (request.method === "service/request/cancel") {
         requests.get(request.requestId)?.abort(new Error("Service request cancelled."));
@@ -374,6 +379,6 @@ export default class WorkbenchService {
   }
 
   private report(error: unknown) {
-    this.options.warn(error instanceof Error ? error.message.replace(/[\r\n]/gu, " ").slice(0, 512) : "Service operation failed.");
+    this.options.log({ source: "HOST", subject: "service operation", status: "failed", error });
   }
 }

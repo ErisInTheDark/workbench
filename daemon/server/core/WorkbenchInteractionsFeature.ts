@@ -5,6 +5,7 @@
  *   approval prompt.
  */
 import path from "node:path";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { ProjectIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import type WorkbenchGitArcFeature from "../git/WorkbenchGitArcFeature";
@@ -58,7 +59,7 @@ export default class WorkbenchInteractionsFeature {
     transcriptReader: Pick<WorkbenchTranscriptReader, "history">;
     publishRuntime(threadId: string, change: Partial<ThreadRuntime>): void;
     gitArc: Pick<WorkbenchGitArcFeature, "checkActiveClaimPaths">;
-    warn(message: string): void;
+    log: ProcessLogPort;
   }) {
     const { identities, lookup, projectCatalog, threadState, agentContext, transcript } = ports;
     this.questionnaires = new WorkbenchQuestionnaireController({
@@ -70,9 +71,7 @@ export default class WorkbenchInteractionsFeature {
         const resolved = await projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, { endpointName: "Questionnaire", ownerThreadId: threadId });
         return ProjectIdSchema.parse(resolved.project.id);
       }),
-      logError: (message) => {
-        console.error("[questionnaire]", message.slice(0, 500));
-      },
+      log: ports.log,
     });
     const approvalReview = this.approvalReview = new WorkbenchApprovalReviewController({
       database: ports.database,
@@ -88,7 +87,7 @@ export default class WorkbenchInteractionsFeature {
       },
       commandApprovals: ports.commandApprovals,
       deliver: async (harness, input) => await lookup.provider(harness).interactions?.deliverApproval?.(input) ?? false,
-      logError: message => { console.error("[approval]", message.slice(0, 500)); },
+      log: ports.log,
       observeLifecycle: async (harness, threadId, event) => {
         await threadState.controller.observeLifecycle(harness, threadId, event);
       },
@@ -137,7 +136,7 @@ export default class WorkbenchInteractionsFeature {
       readSteers: async threadId => (await ports.transcriptReader.history(threadId)).steerEntries,
       record: transcript.record.bind(transcript),
       now: Date.now,
-      warn: ports.warn,
+      log: ports.log,
     });
     this.questionnaireResponses = new WorkbenchQuestionnaireResponseController({
       approvals,

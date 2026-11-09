@@ -6,12 +6,13 @@
 import type http from "node:http";
 import HttpServer from "workbench-shared/http/HttpServer";
 import { isLoopbackConnection } from "workbench-shared/http/loopback-connection";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 
 export default class WorkbenchVisListener {
   readonly #server: HttpServer;
   #origin: string | null = null;
 
-  constructor(handle: (request: http.IncomingMessage, response: http.ServerResponse) => Promise<void>, log: (message: string) => void) {
+  constructor(handle: (request: http.IncomingMessage, response: http.ServerResponse) => Promise<void>, log: ProcessLogPort) {
     this.#server = new HttpServer({
       hostname: "127.0.0.1",
       handleRequest: async (request, response) => {
@@ -21,7 +22,7 @@ export default class WorkbenchVisListener {
         }
         await handle(request, response);
       },
-      onError: error => log(`Vis listener failed: ${error.message.slice(0, 500)}`),
+      onError: error => log({ source: "VIS", subject: "listener", status: "failed", error }),
     });
   }
 

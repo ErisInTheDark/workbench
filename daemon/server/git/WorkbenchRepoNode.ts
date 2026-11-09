@@ -4,6 +4,7 @@
  */
 import path from "node:path";
 import NativeArtifactStage from "workbench-shared/process/NativeArtifactStage";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../daemon-runtime-objects";
 import ReloadableNode from "../runtime/ReloadableNode";
@@ -20,14 +21,13 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     const toolRevision = build.get("toolRevision");
     const root = path.resolve(context.daemonPackageRoot, "..");
     const cacheDirectory = path.join(context.dataRootPath, ".cache", "repos");
-    const warn = (message: string) => console.warn(`[repo] ${message}`);
-    const stage = new NativeArtifactStage({ runtimeRoot: context.dataRootPath, warn });
+    const stage = new NativeArtifactStage({ runtimeRoot: context.dataRootPath, log: logProcess });
     const repo = new WorkbenchRepoController({
       cacheDirectory,
-      probe: async () => await WorkbenchRepoProcess.probe(root, warn, stage),
-      startSidecar: async () => await WorkbenchRepoProcess.start(root, cacheDirectory, warn, stage),
+      probe: async () => await WorkbenchRepoProcess.probe(root, logProcess, stage),
+      startSidecar: async () => await WorkbenchRepoProcess.start(root, cacheDirectory, logProcess, stage),
       bumpToolRevision: () => toolRevision.bump(),
-      warn,
+      log: logProcess,
     });
     return {
       // Mount paths are exclusive: the old sidecar must unmount before a replacement mounts.

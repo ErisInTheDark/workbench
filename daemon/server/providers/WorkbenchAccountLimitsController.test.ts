@@ -19,7 +19,7 @@ function fixture() {
   const owner = new WorkbenchAccountLimitsController({
     read: () => { reads++; return next(); },
     record: (_harness, value) => recorded.push(value.rateLimits?.primary?.usedPercent ?? -1),
-    warn: () => {},
+    log: () => {},
     now: () => now,
     schedule: (run, delayMs) => {
       const timer = { due: now + delayMs, run };

@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { formatDatabaseLog } from "workbench-shared/database/database-log-format";
+import { logProcess } from "workbench-shared/process/process-log";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { preserveWorkbenchDatabaseBackup } from "workbench-shared/database/workbench-database-migration";
@@ -108,7 +108,7 @@ export default class WorkbenchProjectIdentityMigration {
     }
     const startedAt = performance.now();
     const label = path.basename(this.database.name);
-    if (!this.database.memory) console.info(formatDatabaseLog("project conversion", "pending", label));
+    if (!this.database.memory) logProcess({ source: "DB", subject: "project conversion", status: "pending", detail: label });
     const counts = this.database.transaction(() => {
       this.database.pragma("defer_foreign_keys = ON");
       // Backup/checkpoint admission yields. Re-read ownership under the write
@@ -145,8 +145,10 @@ export default class WorkbenchProjectIdentityMigration {
         consolidated: merges.length, repaired: repairs.length,
       };
     }).immediate();
-    if (!this.database.memory) console.info(formatDatabaseLog("project conversion", "ok",
-      `${label}, ${counts.converted} converted, ${counts.consolidated} consolidated, ${counts.repaired} repaired`, performance.now() - startedAt));
+    if (!this.database.memory) logProcess({
+      source: "DB", subject: "project conversion", status: "ok", elapsedMs: performance.now() - startedAt,
+      detail: `${label}, ${counts.converted} converted, ${counts.consolidated} consolidated, ${counts.repaired} repaired`,
+    });
   }
 
   /** Moves every owning reference, search document and the project row itself to a new id. */
@@ -167,7 +169,10 @@ export default class WorkbenchProjectIdentityMigration {
       if (!converted.length) continue;
       const fixedExists = projects.some(project => project.id === fixedId);
       if (converted.length > 1 || (fixedExists && this.hasIndependentState(fixedId))) {
-        console.warn("[projects] fixed project repair found independent owners; retained both projects");
+        logProcess({
+          source: "PROJECT", subject: `fixed id ${fixedId} repair`, status: "skipped",
+          detail: `independent owners: ${[...converted.map(project => project.id), ...fixedExists ? [fixedId] : []].join(", ")}; kept both`,
+        });
         continue;
       }
       repairs.push({ source: converted[0]!.id, fixedId, fixedExists });
@@ -208,21 +213,25 @@ export default class WorkbenchProjectIdentityMigration {
       const candidate = discovery.data.find(item => item.kind === "git" && item.roots.length === 1
         && nativeLocationKey(item.rootPath) === location);
       if (!candidate) continue;
+      const skip = (reason: string) => logProcess({
+        source: "PROJECT", subject: `split ${candidate.rootPath} recovery`, status: "skipped",
+        detail: `${reason}: ${group.map(project => project.id).join(", ")}; kept separate`,
+      });
       const owners = group.filter(project => this.hasIndependentState(project.id));
       if (owners.length !== 1) {
-        console.warn("[projects] split project recovery requires one independent owner; retained both projects");
+        skip(`${owners.length} independent owners`);
         continue;
       }
       const destination = owners[0]!;
       if (projects.some(project => project.identity_key === candidate.identityKey && !group.includes(project))
         || group.some(project => project.identity_key !== candidate.identityKey
           && discovery.observedKeys.some(key => key === project.identity_key))) {
-        console.warn("[projects] split project identity is still owned or observed elsewhere; retained separate projects");
+        skip("identity owned or observed elsewhere");
         continue;
       }
       if (group.some((source, index) => this.roots(source.id)[0]!.root_id !== this.roots(destination.id)[0]!.root_id
         || group.slice(index + 1).some(other => this.receiptsConflict(source.id, other.id)))) {
-        console.warn("[projects] split project recovery found conflicting claim ownership; retained separate projects");
+        skip("conflicting claim ownership");
         continue;
       }
       for (const source of group) {

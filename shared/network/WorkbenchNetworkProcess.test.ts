@@ -1,5 +1,6 @@
 /* No production exports. Protect artifact integrity, pipe response validation and pending-work disposal. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "../process/process-log.ts";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -122,7 +123,7 @@ test("stderr diagnostics are sanitised without turning a successful operation in
   const warnings: string[] = [];
   const owner = new WorkbenchNetworkProcess({
     root, stateDirectory: path.join(root, "private"), status: () => assert.fail("Unexpected status"),
-    warn: message => warnings.push(message), diagnostic: message => diagnostics.push(message), failed: assert.fail,
+    warn: message => warnings.push(message), log: entry => diagnostics.push(plainProcessLog(entry)), failed: assert.fail,
     spawnChild: (_executable, _args, options) => spawn(process.execPath, ["-e",
       "process.stdin.on('data',data=>{const r=JSON.parse(data);process.stderr.write('PRIVATE');process.stdout.write(JSON.stringify({id:r.id,result:{kind:'ok'}})+'\\n');});",
     ], { ...options, stdio: "pipe" }),

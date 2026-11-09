@@ -5,6 +5,7 @@
  * - default OpenCodeServiceController: own reload-safe companion service startup, suspension until rollback, replacement of
  *   an unreachable service, and model warming.
  */
+import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import type { OpenCodeClient } from "@opencode/client";
 import type { Endpoint, EnsureOptions, StopOptions } from "@opencode/client/service";
 import { mkdir } from "node:fs/promises";
@@ -27,7 +28,7 @@ export interface OpenCodeServiceControllerOptions {
   /** Workbench-installed OpenCode executable and version; throws when it isn't installed. */
   resolveRuntime: (dataRoot: string) => { executable: string; version: string };
   pluginSource?: string;
-  warn?: (message: string) => void;
+  log?: ProcessLogPort;
 }
 
 function serviceEnvironment(
@@ -101,7 +102,7 @@ async function waitForCompanion(
   client: WorkbenchOpenCodeClient,
   pluginSource: string,
   signal: AbortSignal,
-  warn: (message: string) => void,
+  log: ProcessLogPort,
 ) {
   const read = async () => {
     signal.throwIfAborted();
@@ -117,8 +118,7 @@ async function waitForCompanion(
       typeof plugin === "string" ? plugin === pluginSource : plugin.package === pluginSource,
     ),
   )).catch(error => {
-    const message = error instanceof Error ? error.message : "unknown failure";
-    warn(`OpenCode companion configuration could not be inspected: ${message.slice(0, 200)}`);
+    log({ source: "OPENCODE", subject: "companion configuration inspection", status: "failed", error: (error instanceof Error ? error.message : "unknown failure").slice(0, 200) });
     return null;
   });
   if (configured === false) throw companionFailure([], false);
@@ -268,14 +268,14 @@ export default class OpenCodeServiceController {
         client,
         pluginSource,
         lifetime.signal,
-        this.options.warn ?? (message => console.warn(message)),
+        this.options.log ?? logProcess,
       );
       if (this.disposed) throw new Error("OpenCode service client was disposed during acquisition.");
       this.client = client;
       void this.startModelCatalogRead(client, "", lifetime.signal).catch(error => {
         if (this.disposed || this.lifetime !== lifetime) return;
         const name = error instanceof Error ? error.name : "unknown failure";
-        (this.options.warn ?? console.warn)(`OpenCode model catalogue warmup failed (${name.slice(0, 80)}).`);
+        (this.options.log ?? logProcess)({ source: "OPENCODE", subject: "model catalogue warmup", status: "failed", detail: name.slice(0, 80) });
       });
       return client;
     } catch (error) {

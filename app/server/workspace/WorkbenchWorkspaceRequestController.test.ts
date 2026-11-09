@@ -1,5 +1,6 @@
 /* No production exports. Protect independent app queries, coalescing, daemon stats relay and caller disposal. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import test, { type TestContext } from "node:test";
 import fs from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "../../../shared/WorkbenchTemporaryDirectory";
@@ -363,11 +364,11 @@ async function fixture(
   const sources = new WorkbenchDaemonSources({ network: {
     daemonSources: () => ({ current: false, attached: null, localOrigin: null, discovery: { refreshing: true, peers: [] } }),
     canAccessPeer: () => null, memberPeer: () => null, subscribe: () => () => {},
-  }, knownDaemons: { read: () => [], remember: () => {} }, warn: () => {} });
+  }, knownDaemons: { read: () => [], remember: () => {} }, log: () => {} });
   const warnings: string[] = [];
-  const workspace = new WorkbenchWorkspaceController({ sources, presentation, warn: message => warnings.push(message) });
-  const threads = new WorkbenchWorkspaceThreads({ sources, presentation, warn: message => warnings.push(message) });
-  const placements = new WorkbenchThreadPlacementController({ sources, presentation, threads, warn: message => warnings.push(message) });
+  const workspace = new WorkbenchWorkspaceController({ sources, presentation, log: entry => warnings.push(plainProcessLog(entry)) });
+  const threads = new WorkbenchWorkspaceThreads({ sources, presentation, log: entry => warnings.push(plainProcessLog(entry)) });
+  const placements = new WorkbenchThreadPlacementController({ sources, presentation, threads, log: entry => warnings.push(plainProcessLog(entry)) });
   const changes = new Set<() => void>();
   const updates: WorkspaceObservation[] = [];
   const deltas: WorkspaceObservationDelta[] = [];
@@ -405,7 +406,7 @@ async function fixture(
       transcriptEvents.push(event);
       for (const listener of [...transcriptListeners]) listener();
     },
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(plainProcessLog(entry)),
     schedule,
   });
   context.after(async () => {

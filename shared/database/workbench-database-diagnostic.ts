@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 
-import { formatDatabaseLog } from "./database-log-format.ts";
+import { formatProcessLog } from "../process/process-log.ts";
 
 export const WorkbenchDatabaseDiagnosticEventSchema = z.object({
   source: z.literal("database"),
@@ -25,14 +25,11 @@ export const WorkbenchDatabaseDiagnosticEventSchema = z.object({
 
 export type WorkbenchDatabaseDiagnosticEvent = z.infer<typeof WorkbenchDatabaseDiagnosticEventSchema>;
 
+const PHASE_STATUS = { pending: "pending", progress: "copying", completed: "ok", warning: "warning" } as const;
+
 export function formatWorkbenchDatabaseDiagnostic(event: WorkbenchDatabaseDiagnosticEvent) {
-  if (event.phase === "warning") {
-    return ` DB ${event.operation} warning (${event.detail})`;
-  }
-  return formatDatabaseLog(
-    event.operation,
-    event.phase === "completed" ? "ok" : event.phase === "progress" ? "copying" : "pending",
-    event.detail,
-    event.elapsedMs ?? undefined,
-  );
+  return formatProcessLog({
+    source: "DB", subject: event.operation, status: PHASE_STATUS[event.phase], detail: event.detail,
+    ...event.elapsedMs === null || event.phase === "warning" ? {} : { elapsedMs: event.elapsedMs },
+  });
 }

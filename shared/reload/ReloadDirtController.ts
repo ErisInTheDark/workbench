@@ -10,6 +10,7 @@
 import { type watch } from "node:fs";
 
 import { hasDependencyDrift, readDependencyFingerprint } from "../pnpm-dependency-state.mjs";
+import { logProcess } from "../process/process-log.ts";
 import type {
   WorkbenchReloadScope,
   WorkbenchReloadScopeDescriptor,
@@ -131,7 +132,7 @@ export default class ReloadDirtController {
 
   async start() {
     const diagnostic = (stage: string) => {
-      if (process.env.WORKBENCH_STARTUP_DIAGNOSTICS === "1") console.info(`[startup] reload sources: ${stage}`);
+      if (process.env.WORKBENCH_STARTUP_DIAGNOSTICS === "1") logProcess({ source: "RELOAD", subject: "reload sources", status: "pending", detail: stage });
     };
     if (!this.state) {
       const sourceState = this.options.getSourceState();

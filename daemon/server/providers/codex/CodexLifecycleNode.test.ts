@@ -13,10 +13,9 @@ import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../../dae
 for (const failFirst of [false, true]) {
   test(`supervision survives ${failFirst ? "failed and retried" : "successful"} child replacement`, async context => {
     context.mock.timers.enable({ apis: ["setTimeout"] });
-    captureTestOutput(context, process.stdout, text => text.startsWith("[codex-recovery] Recovered Codex after:"));
-    if (failFirst) {
-      captureTestOutput(context, process.stderr, text => text.startsWith("[codex-recovery] Codex recovery attempt 1 failed: native launch failed;"));
-    }
+    const plain = (text: string) => text.replace(/\u001b\[[0-9;]*m/gu, "");
+    captureTestOutput(context, process.stderr, text => plain(text).startsWith(" CODEX recovery recovered")
+      || (failFirst && /^ CODEX recovery attempt 1 failed \(retrying in \d+ms\)\n.*native launch failed/u.test(plain(text))));
     let generation = 0;
     let attempts = 0;
     let shuttingDown = false;

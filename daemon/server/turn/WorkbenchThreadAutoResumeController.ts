@@ -6,6 +6,7 @@
  *   word or its account's cap, wait for quota, spread resumes out, re-gate a provider when one fails on the limit again, and apply the
  *   expired-cache setting. The thread's lifecycle is the durable arm, so this only holds timing, rebuilt each generation.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
@@ -80,7 +81,7 @@ export default class WorkbenchThreadAutoResumeController {
     schedule?(callback: () => void, delayMs: number): unknown;
     cancel?(timer: unknown): void;
     now(): number;
-    warn(message: string): void;
+    log: ProcessLogPort;
   }) {
     this.schedule = ports.schedule ?? ((callback, delayMs) => {
       const timer = setTimeout(callback, delayMs);
@@ -185,7 +186,7 @@ export default class WorkbenchThreadAutoResumeController {
     let failed = false;
     void this.pass().catch(error => {
       failed = true;
-      this.ports.warn(`Auto resume pass failed: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`);
+      this.ports.log({ source: "THREAD", subject: "auto resume pass", status: "failed", error });
     }).finally(() => {
       this.passing = false;
       if (this.passAgain) { this.passAgain = false; this.kick(); } else this.scheduleNext(failed ? RESUME_SPACING_MS : 0);
@@ -255,6 +256,6 @@ export default class WorkbenchThreadAutoResumeController {
   }
 
   private warn(threadId: string, error: unknown) {
-    this.ports.warn(`Auto resume failed for ${threadId.slice(0, 120)}: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`);
+    this.ports.log({ source: "THREAD", subject: `${threadId} auto resume`, status: "failed", error });
   }
 }

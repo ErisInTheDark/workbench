@@ -2,6 +2,7 @@
  * No production exports. Tests protect the single live approval owner: approval modes, claim-covered patches, presentation, saved rules, decisions, outcomes and cleanup.
  */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 import type { WorkbenchApprovalMode, WorkbenchHarness } from "workbench-shared/types";
 import type { ApprovalReviewVerdict } from "workbench-shared/workbench/approval-review/approval-review-settings";
@@ -58,7 +59,7 @@ function harness(options: {
       delivered.push(input.decision);
       return options.deliverable ?? true;
     },
-    logError: message => { errors.push(message); },
+    log: entry => { errors.push(formatProcessLog(entry)); },
     observeLifecycle: async (_harness, _thread, event) => {
       if (event.kind === "inputResolved") await options.resolvingLifecycle;
       events.push(event.kind);

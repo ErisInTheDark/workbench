@@ -9,6 +9,7 @@
  *   whether its next prefix would differ.
  */
 import path from "node:path";
+import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import { z } from "zod";
 import type {
   StoredThreadInstructionOverlays, ThreadInstructionOverlayCommand,
@@ -32,7 +33,7 @@ export interface WorkbenchThreadInstructionPinsPorts {
   /** The hash a build from this input would deliver now. */
   rebuildPrefixHash(context: WorkbenchInstructionPrefixContext): Promise<string>;
   now?: () => number;
-  warn?: (message: string) => void;
+  log?: ProcessLogPort;
 }
 
 export interface PinnedInstructions {
@@ -90,7 +91,7 @@ export default class WorkbenchThreadInstructionPins {
         });
       }
     } catch (error) {
-      this.#warn(`Instruction pin failed for ${threadId}`, error);
+      this.#fail(threadId, "instruction pin", error);
     }
   }
 
@@ -114,7 +115,7 @@ export default class WorkbenchThreadInstructionPins {
       if (!stored.success || !frozen) return null;
       return { frozen, known: stored.data.knownSkills ?? frozen, refreeze: stored.data.refreezeSkills ?? false };
     } catch (error) {
-      this.#warn(`Pinned skills unreadable for ${threadId}`, error);
+      this.#fail(threadId, "pinned skills read", error);
       return null;
     }
   }
@@ -147,7 +148,7 @@ export default class WorkbenchThreadInstructionPins {
       stale = (toolHash !== undefined && await this.ports.readToolFingerprint(context) !== toolHash)
         || await this.ports.rebuildPrefixHash(context) !== hash;
     } catch (error) {
-      this.#warn(`Prefix staleness check failed for ${threadId}`, error);
+      this.#fail(threadId, "prefix staleness check", error);
       return false;
     }
     if (stale) this.#stale.add(threadId);
@@ -158,13 +159,12 @@ export default class WorkbenchThreadInstructionPins {
     try {
       return await this.ports.readToolFingerprint(context);
     } catch (error) {
-      this.#warn(`Tool fingerprint failed for ${threadId}`, error);
+      this.#fail(threadId, "tool fingerprint", error);
       return undefined;
     }
   }
 
-  #warn(what: string, error: unknown) {
-    const message = `[thread-instructions] ${what}: ${error instanceof Error ? error.message : String(error)}`;
-    (this.ports.warn ?? console.warn)(message.slice(0, 500));
+  #fail(threadId: string, step: string, error: unknown) {
+    (this.ports.log ?? logProcess)({ source: "THREAD", subject: `${threadId} ${step}`, status: "failed", error });
   }
 }

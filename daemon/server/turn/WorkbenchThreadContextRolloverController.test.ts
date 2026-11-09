@@ -1,5 +1,6 @@
 /* Exports: none. Protect active-turn directive idempotence and held-steer replacement ordering. */
 import assert from "node:assert/strict";
+import type { ProcessLogEntry } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 
 import { WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
@@ -21,7 +22,7 @@ function fixture() {
     record: async observation => { observations.push(observation.phase); },
     replace: async input => { await replace(input.summary); },
     now: () => 10,
-    warn: () => {},
+    log: () => {},
   });
   return {
     admission,
@@ -46,7 +47,7 @@ test("threshold evidence requests one active-turn directive", async () => {
 
 test("directive admission failure warns and remains retryable", async () => {
   const admission = new WorkbenchThreadAdmissionController();
-  const warnings: string[] = [];
+  const warnings: ProcessLogEntry[] = [];
   let attempts = 0;
   const owner = new WorkbenchThreadContextRolloverController(admission, {
     readSelectedCap: async () => 100_000,
@@ -57,16 +58,16 @@ test("directive admission failure warns and remains retryable", async () => {
     record: async () => {},
     replace: async () => {},
     now: () => 10,
-    warn: message => { warnings.push(message); },
+    log: entry => { warnings.push(entry); },
   });
 
   await owner.observeUsage({ contextTokens: 100_000, threadId, turnId });
   await owner.observeUsage({ contextTokens: 100_000, threadId, turnId });
 
   assert.equal(attempts, 2);
-  assert.deepEqual(warnings, [
-    "Context rollover directive admission failed: instruction unavailable",
-    "Context rollover directive admission failed: instruction unavailable",
+  assert.deepEqual(warnings.map(({ status, error }) => [status, error instanceof Error ? error.message : error]), [
+    ["failed", "instruction unavailable"],
+    ["failed", "instruction unavailable"],
   ]);
   await owner.dispose();
   await admission.dispose();

@@ -5,6 +5,7 @@
 import path from "node:path";
 
 import NativeArtifactStage from "workbench-shared/process/NativeArtifactStage";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../daemon-runtime-objects";
 import ReloadableNode from "../runtime/ReloadableNode";
@@ -14,21 +15,21 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   access: "agent",
   children: [],
   create: (context) => {
-    const warn = (message: string) => console.warn(`[cli] ${message}`);
     const environment = new WorkbenchAgentCliEnvironment({
       checkoutRoot: path.resolve(context.daemonPackageRoot, ".."),
       legacyShimDirectoryPath: path.join(context.daemonPackageRoot, "node_modules", ".bin"),
-      stage: new NativeArtifactStage({ runtimeRoot: context.dataRootPath, warn }),
-      warn,
+      stage: new NativeArtifactStage({ runtimeRoot: context.dataRootPath, log: logProcess }),
+      log: logProcess,
     });
     return {
       dispose: () => undefined,
       registrations: {},
       start: async () => {
         const startedAt = performance.now();
-        if (process.env.WORKBENCH_STARTUP_DIAGNOSTICS === "1") console.info("[startup] daemon CLI setup");
         await environment.install();
-        if (process.env.WORKBENCH_STARTUP_DIAGNOSTICS === "1") console.info(`[startup] daemon CLI ready in ${Math.round(performance.now() - startedAt)}ms`);
+        if (process.env.WORKBENCH_STARTUP_DIAGNOSTICS === "1") {
+          logProcess({ source: "CLI", subject: "agent launcher", status: "ready", elapsedMs: performance.now() - startedAt });
+        }
       },
     };
   },

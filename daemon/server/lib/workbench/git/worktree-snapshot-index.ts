@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { dim, yellow } from "workbench-shared/process/terminal-style";
+import { logProcess } from "workbench-shared/process/process-log";
 
 const SNAPSHOT_INDEX_NAME = "workbench-snapshot-index";
 /** Windows refuses to replace a file another snapshot is still copying; that snapshot's older cache stays valid. */
@@ -55,8 +55,7 @@ export default class WorktreeSnapshotIndex {
       await fs.rm(staged, { force: true });
       const code = errorCode(error);
       if (typeof code !== "string" || !SHARING_VIOLATIONS.has(code)) {
-        console.warn(` GIT snapshot stat cache ${yellow("not stored")} ${
-          dim(`(${this.path}: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)})`)}`);
+        logProcess({ source: "GIT", subject: `snapshot stat cache ${this.path} store`, status: "failed", error });
       }
     }
   }

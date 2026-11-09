@@ -2,6 +2,7 @@
  * Exports: none. Tests protect subagent queue turn order, pauses, freezes, handoffs and reload retention.
  */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 
 import type { WorkbenchSubagentRelationship } from "workbench-shared/types";
@@ -44,7 +45,7 @@ function createHarness(handoff?: WorkbenchSubagentQueueHandoff) {
     readLifecycle: async (_projectId, threadId) => lifecycles.get(threadId) ?? working,
     subscribeLifecycle: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     sendNotice: async ({ threadId, message }) => { notices.push({ threadId, message }); },
-    warn: message => { warnings.push(message); },
+    log: entry => { warnings.push(formatProcessLog(entry)); },
     now: () => 1_000,
   }, handoff);
   const emit = (threadId: WorkbenchThreadId, lifecycle: WorkbenchThreadLifecycle) => {

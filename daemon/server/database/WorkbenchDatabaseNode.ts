@@ -6,6 +6,7 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ThreadReferenceSchema, TurnReferenceSchema } from "workbench-shared/workbench/identity";
+import { logProcess } from "workbench-shared/process/process-log";
 
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../daemon-runtime-objects";
@@ -128,19 +129,22 @@ export default ReloadableNode.define<
         await mkdir(dirname(databasePath), { recursive: true });
         signal?.throwIfAborted();
         const databaseStartedAt = performance.now();
+        const startupDiagnostics = process.env.WORKBENCH_STARTUP_DIAGNOSTICS === "1";
         const readinessPulse = setInterval(() => {
-          console.info(`[startup] daemon database is still opening after ${Math.round((performance.now() - databaseStartedAt) / 1_000)}s`);
+          logProcess({ source: "DB", subject: "database open", status: "pending", elapsedMs: performance.now() - databaseStartedAt });
         }, 30_000);
         readinessPulse.unref();
-        if (process.env.WORKBENCH_STARTUP_DIAGNOSTICS === "1") console.info("[startup] daemon database opening and verifying retained state");
+        if (startupDiagnostics) logProcess({ source: "DB", subject: "database open", status: "pending", detail: "verifying retained state" });
         try { await transcript.start(); }
         finally { clearInterval(readinessPulse); }
-        if (process.env.WORKBENCH_STARTUP_DIAGNOSTICS === "1") console.info(`[startup] daemon database and transcript ready in ${Math.round(performance.now() - databaseStartedAt)}ms`);
+        if (startupDiagnostics) {
+          logProcess({ source: "DB", subject: "database open", status: "ok", elapsedMs: performance.now() - databaseStartedAt, detail: "transcript ready" });
+        }
         signal?.throwIfAborted();
         const identitiesStartedAt = performance.now();
         await threadIdentity.start();
         signal?.throwIfAborted();
-        if (process.env.WORKBENCH_STARTUP_DIAGNOSTICS === "1") console.info(`[startup] daemon thread identities ready in ${Math.round(performance.now() - identitiesStartedAt)}ms`);
+        if (startupDiagnostics) logProcess({ source: "DB", subject: "thread identities", status: "ready", elapsedMs: performance.now() - identitiesStartedAt });
       },
       detachForReload: () => shutdown(),
       dispose: shutdown,

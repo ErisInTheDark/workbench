@@ -3,6 +3,7 @@
  * - WorkbenchVoiceOptions: owned recognition, configuration and provider boundaries.
  * - default WorkbenchVoiceController: connection-bound audio, transformer and final drain.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import type { VoiceModelSelection } from "workbench-shared/workbench/voice/voice-session-contract";
 import type { VoiceEvent, VoiceRequest } from "workbench-shared/workbench/voice/voice-contract";
 import type { VoiceAudio, VoiceSessionEvent, VoiceStart } from "workbench-shared/workbench/voice/voice-session-contract";
@@ -136,9 +137,9 @@ export default class WorkbenchVoiceController {
   fail(error: Error) {
     const session = this.session;
     if (!session || session.state === "cancelled") return;
-    console.warn("[voice]", error.message.replace(/\s+/g, " ").slice(0, 300));
+    logProcess({ source: "VOICE", subject: `session ${session.id}`, status: "failed", error });
     session.emit({ type: "error", sessionId: session.id, message: error.message.slice(0, 512) });
-    void this.cancelSession(session).catch(() => console.warn("[voice] failed to dispose session after failure"));
+    void this.cancelSession(session).catch(cleanup => logProcess({ source: "VOICE", subject: `failed session ${session.id} disposal`, status: "failed", error: cleanup }));
   }
   async dispose() {
     this.disposed = true;

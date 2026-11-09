@@ -1,5 +1,6 @@
 /* No production exports. Protect cold identity, private control, app detachment and durable service reopening. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "../../shared/process/process-log.ts";
 import { execFile, spawn } from "node:child_process";
 import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -21,7 +22,7 @@ test("foreground owner loss during host startup releases a late singleton lease"
   const dataRoot = path.join(root, "data");
   const service = new WorkbenchService({
     root, dataRoot, session: "cancelled-start",
-    warn: message => assert.fail(message), restart: () => assert.fail("Cancelled startup cannot restart."),
+    log: entry => assert.fail(entry.subject), restart: () => assert.fail("Cancelled startup cannot restart."),
   });
   context.after(async () => { await service.close(); await temporary.dispose(); });
   const starting = service.start();
@@ -71,7 +72,7 @@ test("cold service reads and app detach preserve durable identity without waking
         return daemon;
       },
       root, dataRoot, session: "cold-fixture",
-      warn: message => warnings.push(message),
+      log: entry => warnings.push(plainProcessLog(entry)),
       restart: () => assert.fail("Cold reads must not request a restart."),
       stop: () => stopped(),
       emergencyStop: () => { emergencyStops++; },
@@ -92,7 +93,7 @@ test("cold service reads and app detach preserve durable identity without waking
   assert.equal(forged.status, 403);
   const client = new WorkbenchServiceClient({
     endpointPath: path.join(dataRoot, "service", "runtime.json"),
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(plainProcessLog(entry)),
   });
   clients.push(client);
   await client.start();

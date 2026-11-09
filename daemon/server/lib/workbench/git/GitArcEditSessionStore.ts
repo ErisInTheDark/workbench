@@ -5,6 +5,7 @@
  * - default GitArcEditSessionStore: read, prepare, publish and delete the thread's `edit-session` ref.
  */
 import { z } from "zod";
+import { logProcess } from "workbench-shared/process/process-log";
 
 import { GitArcEditFileSchema, GitArcEditOperationSchema } from "workbench-shared/workbench/git/git-arc-edit-contracts";
 import { normalizeThreadId } from "workbench-shared/workbench/git/git-arc-storage";
@@ -73,7 +74,10 @@ export default class GitArcEditSessionStore {
     }
     const { data, repairedPaths } = conformToZodSchema(GitArcEditSessionMetadataSchema, stored, METADATA_DEFAULTS);
     if (repairedPaths.length) {
-      console.warn(`[git-arc-edit] repaired stored edit session fields: ${repairedPaths.slice(0, 10).map(entry => entry.join(".") || "(root)").join(", ")}`);
+      logProcess({
+        source: "GIT", subject: `arc edit session ${commit.slice(0, 8)}`, status: "recovered",
+        detail: `repaired stored fields: ${repairedPaths.slice(0, 10).map(entry => entry.join(".") || "(root)").join(", ")}`,
+      });
     }
     return { base: baseIdentity.tree, commit, metadata: data, moved: movedIdentity.tree, session: commit.slice(0, 8), target: head.tree };
   }

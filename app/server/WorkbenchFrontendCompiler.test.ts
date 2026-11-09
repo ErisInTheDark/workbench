@@ -174,7 +174,7 @@ test("source events publish fresh CSS with JS and preserve the last pair across 
     color: false,
     writeError: () => undefined,
     writeOutput: value => {
-      if (value.includes("esbuild build finished")) built.resolve();
+      if (value.includes("APP esbuild build ok")) built.resolve();
     },
   });
   let failed = Promise.withResolvers<string>();

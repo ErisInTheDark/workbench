@@ -7,6 +7,7 @@
  * - WorkbenchBranchPositionFact: one observation's freshness, failure and position.
  */
 import path from "node:path";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { GitBranchPosition, GitPeerAddress, GitPeerCommitsRequest } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { GitHistoryRequest } from "workbench-shared/workbench/git/git-history-contracts";
 import type { WorkspaceSourcePhase } from "workbench-shared/workbench/workspace/workspace-observation";
@@ -65,7 +66,7 @@ export default class WorkbenchBranchPositionController {
     resolveRoot(projectId: string): Promise<string | null>;
     /** Checkouts another owner already fetches in the background. */
     backgroundFetchedElsewhere?: readonly string[];
-    warn(message: string): void;
+    log: ProcessLogPort;
     watch?: typeof watchGitRefs;
   }) {}
 
@@ -161,7 +162,7 @@ export default class WorkbenchBranchPositionController {
     try { await this.fetchRepository(target.root, target.key); }
     catch (error) {
       // Warn once per failure streak; the ttl backs off until a fetch succeeds.
-      if (clock.failures === 1 && !this.closed) this.options.warn(`Background upstream fetch failed: ${message(error)}`);
+      if (clock.failures === 1 && !this.closed) this.options.log({ source: "GIT", subject: `background upstream fetch ${target.root}`, status: "failed", error });
     }
   }
 
@@ -227,10 +228,10 @@ export default class WorkbenchBranchPositionController {
           .trim().split(/\r?\n/u).map(directory => path.resolve(repository.root, directory));
         const stop = await (this.options.watch ?? watchGitRefs)({ gitDir: gitDir!, commonDir: commonDir! }, ["heads", "remotes"],
           () => { for (const reader of created.readers) this.read(created, reader); },
-          error => this.options.warn(`Branch position watcher failed: ${message(error)}`));
+          error => this.options.log({ source: "GIT", subject: `branch position watcher ${projectId}`, status: "failed", error }));
         if (this.checkouts.get(projectId) === created) created.stopWatch = stop;
         else stop();
-      }).catch(error => this.options.warn(`Branch position watcher unavailable: ${message(error)}`));
+      }).catch(error => this.options.log({ source: "GIT", subject: `branch position watcher ${projectId}`, status: "unavailable", error }));
     }
     const owner = checkout;
     type Fact = { phase: WorkspaceSourcePhase; failure: string | null; data: Value | null };
@@ -245,13 +246,13 @@ export default class WorkbenchBranchPositionController {
           : { phase: "unavailable", failure: "This folder is not a Git checkout.", data: null };
       } catch (error) {
         const failure = message(error);
-        this.options.warn(`Branch history failed: ${failure}`);
+        this.options.log({ source: "GIT", subject: "branch history", status: "failed", error });
         next = { phase: fact.data ? "stale" : "failed", failure, data: fact.data };
       }
       if (!owner.readers.has(reader)) return;
       fact = next;
       try { listener(); }
-      catch (error) { this.options.warn(`Branch history observer failed: ${message(error)}`); }
+      catch (error) { this.options.log({ source: "GIT", subject: "branch history observer", status: "failed", error }); }
     } };
     checkout.readers.add(reader);
     this.read(owner, reader);

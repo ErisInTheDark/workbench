@@ -30,7 +30,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
     });
     const presentationDatabase = new WorkbenchPresentationRepository({
       databasePath: path.join(path.dirname(database.databasePath), "presentation-state.sqlite3"),
-      onDiagnostic: message => context.processLogger.error("app", message),
+      onDiagnostic: message => context.processLogger.log("app", { source: "DB", subject: "presentation state", status: "warning", detail: message }),
     });
     const handoffState = build.handoffState as AppDatabaseReloadState | undefined;
     let detached = false;

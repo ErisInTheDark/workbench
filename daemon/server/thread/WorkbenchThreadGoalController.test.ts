@@ -37,7 +37,7 @@ async function fixture(context: TestContext) {
       return admission;
     },
     changed: (_threadId, goal) => { changes.push(goal); },
-    warn: message => { throw new Error(`unexpected warning: ${message}`); },
+    log: entry => { throw new Error(`unexpected log: ${entry.subject}`); },
     now: () => 1,
   });
   const collectNextInput = async () => {

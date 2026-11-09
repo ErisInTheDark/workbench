@@ -75,7 +75,7 @@ test("selected skill returns only filtered body with relative imports", async ()
 
 test("missing skill and escaping import fail rather than returning partial instructions", async t => {
   const warnings: string[] = [];
-  t.mock.method(console, "warn", (message: string) => { warnings.push(message); });
+  t.mock.method(console, "error", (message: string) => { warnings.push(message); });
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-skill-fail-");
   try {
     const relativePath = ".agents/skills/spark/SKILL.md";

@@ -8,6 +8,7 @@ import WorkbenchServiceLauncher from "./WorkbenchServiceLauncher.ts";
 import setWorkbenchConnect from "./set-workbench-connect.ts";
 import WorkbenchServiceClient from "../../shared/process/WorkbenchServiceClient.ts";
 import resolveWorkbenchDataRoot from "../../shared/workbench-data-root.ts";
+import { formatProcessLog, type ProcessLogEntry } from "../../shared/process/process-log.ts";
 
 async function main() {
   if (process.env.WORKBENCH_THREAD_ID?.trim() || process.env.CODEX_THREAD_ID?.trim()) {
@@ -21,9 +22,10 @@ async function main() {
   try { await recordHostEnvironment(); }
   catch (error) { warn(`Workbench host PATH was not recorded: ${error instanceof Error ? error.message : String(error)}`); }
   const startup = new WorkbenchServiceStartup({ root });
-  const launcher = new WorkbenchServiceLauncher({ root, startup, warn, log: warn });
+  const log = (entry: ProcessLogEntry) => warn(formatProcessLog(entry));
+  const launcher = new WorkbenchServiceLauncher({ root, startup, log });
   const client = new WorkbenchServiceClient({
-    endpointPath: path.join(resolveWorkbenchDataRoot(), "service", "runtime.json"), warn,
+    endpointPath: path.join(resolveWorkbenchDataRoot(), "service", "runtime.json"), log,
   });
   const abort = new AbortController();
   const cancel = () => abort.abort(new Error("Service command cancelled."));

@@ -1,6 +1,7 @@
 /* No production exports. Protect machine-wide expensive-command admission: bounded slots, FIFO order, memory pressure, queued cancellation, queue tickets and skips. */
 import assert from "node:assert/strict";
 import test from "node:test";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import WorkbenchCommandCapacity, { expensiveCommandSlots, type WorkbenchCommandQueueTicket } from "./WorkbenchCommandCapacity";
 
 const GB = 1_073_741_824;
@@ -20,7 +21,7 @@ function fixture(slots: number) {
   const lines: string[] = [];
   const rechecks: Array<() => void> = [];
   const capacity = new WorkbenchCommandCapacity({
-    slots, readMemory: () => memory, log: line => lines.push(line.replace(/\u001b\[[0-9;]*m/gu, "")), now: () => clock.now,
+    slots, readMemory: () => memory, log: entry => lines.push(formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "")), now: () => clock.now,
     // Like a real timer: firing or cancelling removes it.
     schedule: recheck => {
       const remove = () => { const index = rechecks.indexOf(fire); if (index >= 0) rechecks.splice(index, 1); };
@@ -71,7 +72,7 @@ test("expensive commands beyond the slot count wait, then start in arrival order
   assert.deepEqual(f.started, ["a", "b", "c", "d"]);
   f.finish.get("d")!();
   await runs[3];
-  assert.match(f.lines.join("\n"), /queued \(1 ahead, 2 running: d\)/u);
+  assert.match(f.lines.join("\n"), /expensive d waiting \(1 ahead, 2 running\)/u);
 });
 
 test("memory pressure holds back a second command but never the only one, and a recheck admits it once memory recovers", async () => {
@@ -81,7 +82,7 @@ test("memory pressure holds back a second command but never the only one, and a 
   const second = f.run("second");
   await Promise.resolve();
   assert.deepEqual(f.started, ["first"], "one expensive command always runs, even under pressure");
-  assert.match(f.lines.join("\n"), /waiting for memory \(2\.0\/28GB free: second\)/u);
+  assert.match(f.lines.join("\n"), /expensive second waiting \(for memory: 2\.0\/28GB free\)/u);
   assert.equal(f.rechecks.length, 1);
   f.rechecks[0]!();
   await Promise.resolve();

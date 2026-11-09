@@ -2,6 +2,7 @@
  * Exports:
  * - default CodexThreadPageReadController: own page imports and detached refreshes, exact-key single-flight, and reload draining.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import type { CodexThreadPageResponse } from "workbench-shared/codex/thread-context";
 
 
@@ -46,7 +47,7 @@ export default class CodexThreadPageReadController {
       return read(signal);
     }).catch((error: unknown) => {
       if (signal.aborted && error !== signal.reason) {
-        console.warn(`[codex] retired thread-page read failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`);
+        logProcess({ source: "CODEX", subject: "retired thread-page read", status: "failed", error });
       }
       throw error;
     });

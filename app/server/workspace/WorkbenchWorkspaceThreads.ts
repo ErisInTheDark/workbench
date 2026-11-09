@@ -3,6 +3,7 @@
  * - default WorkbenchWorkspaceThreads: resolve demanded thread ownership from independently arriving daemon facts, re-resolving only the lookups a change touches and keeping released lookups briefly for back-to-back commands.
  */
 import { ThreadReferenceSchema, type DaemonId } from "workbench-shared/workbench/identity";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkspaceThreadOwner } from "workbench-shared/workbench/workspace/workspace-observation";
 import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
@@ -42,7 +43,7 @@ export default class WorkbenchWorkspaceThreads {
   constructor(private readonly options: {
     sources: WorkbenchDaemonSources;
     presentation: WorkbenchPresentationController;
-    warn(message: string): void;
+    log: ProcessLogPort;
     canProject?(): boolean;
     schedule?: (run: () => void, delayMs: number) => () => void;
   }) {}
@@ -175,7 +176,7 @@ export default class WorkbenchWorkspaceThreads {
     for (const listener of [...interest.listeners.values()]) {
       try { listener(); }
       catch (error) {
-        this.options.warn(`Thread owner subscriber failed: ${error instanceof Error ? error.message.slice(0, 512) : "Unexpected failure."}`);
+        this.options.log({ source: "WS", subject: "thread owner subscriber", status: "failed", error });
       }
     }
   }

@@ -4,6 +4,7 @@
  * - default WorkbenchAccountLimitsController: own one shared, demand-driven limits read per provider: on first demand, at most
  *   every 15s while that provider is active, and every 5 minutes otherwise; `current` answers one caller from that same read.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
@@ -33,7 +34,7 @@ interface Options {
   /** Null when the provider does not report limits. */
   read(harness: WorkbenchHarness): Promise<WorkbenchAccountLimits> | null;
   record(harness: WorkbenchHarness, limits: WorkbenchAccountLimits): void;
-  warn(message: string): void;
+  log: ProcessLogPort;
   now?(): number;
   schedule?(run: () => void, delayMs: number): () => void;
 }
@@ -145,7 +146,7 @@ export default class WorkbenchAccountLimitsController {
       if (this.disposed) return;
       const failure = (error instanceof Error ? error.message : "Account limits read failed.")
         .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 500);
-      this.options.warn(`Account limits read failed for ${harness}: ${failure}`);
+      this.options.log({ source: "PROVIDER", subject: `${harness} account limits read`, status: "failed", error });
       this.publish(state, { phase: state.fact.limits ? "stale" : "failed", failure, limits: state.fact.limits });
     }).finally(() => {
       if (this.disposed) return;

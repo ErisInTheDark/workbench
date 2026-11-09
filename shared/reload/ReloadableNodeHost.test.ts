@@ -10,6 +10,9 @@ import ReloadableNode, { defineReloadableNodeGraph } from "./ReloadableNode";
 import ReloadableNodeHost, { type ReloadableNodeHostOptions } from "./ReloadableNodeHost";
 import type { ReloadDirtSourceState } from "./ReloadDirtController";
 import type { ReloadableNodeHandoff, ReloadableNodeLease } from "./ReloadableNode";
+import { formatProcessLog, type ProcessLogEntry } from "../process/process-log";
+
+const plainLog = (entry: ProcessLogEntry) => formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "");
 
 interface RecoveryOwner {
   generation: number;
@@ -603,7 +606,7 @@ test("a stalled startup step names its node and phase once, then reports when it
   })]);
   const host = new ReloadableNodeHost({}, { load: graph, reload: graph }, {
     topologyScope: "server:topology",
-    logError: message => errors.push(message),
+    log: entry => errors.push(plainLog(entry)),
     // Only the first startup step (start) stalls; activation finishes before its report delay.
     createRuntimeDrainDeadline: () => ({ cancel() {}, expired: deadlines++ === 0 ? stall.promise : new Promise<void>(() => {}) }),
   });
@@ -613,11 +616,11 @@ test("a stalled startup step names its node and phase once, then reports when it
     stall.resolve();
     await new Promise<void>(resolve => { setImmediate(resolve); });
     assert.equal(errors.length, 1);
-    assert.match(errors[0]!, /still waiting on server:value: start \(opening the store\)/u);
+    assert.match(errors[0]!, /startup server:value: start waiting after .* \(opening the store\)/u);
     released.resolve();
     await starting;
     assert.equal(errors.length, 2);
-    assert.match(errors[1]!, /finished server:value: start/u);
+    assert.match(errors[1]!, /startup server:value: start ok in/u);
   } finally {
     released.resolve();
     await starting;
@@ -640,7 +643,7 @@ test("retired node cleanup that outlives the grace deadline is named", async () 
   })]);
   const host = new ReloadableNodeHost({}, { load: graph, reload: graph }, {
     topologyScope: "server:topology",
-    logError: message => errors.push(message),
+    log: entry => errors.push(plainLog(entry)),
     createRuntimeDrainDeadline: () => {
       const expired = deferred();
       deadlines.push(expired.resolve);
@@ -653,7 +656,7 @@ test("retired node cleanup that outlives the grace deadline is named", async () 
     await host.reload(["server:value"]);
     for (const expire of deadlines) expire();
     await new Promise(resolve => setImmediate(resolve));
-    assert.match(errors.join("\n"), /Retired node cleanup is still pending.*server:value: retirement/u);
+    assert.match(errors.join("\n"), /retired node cleanup pending after .*server:value: retirement/u);
   } finally {
     release.resolve();
     await host.dispose();
@@ -670,7 +673,7 @@ test("the retention warning names operations still running on retired nodes", as
   })]);
   const host = new ReloadableNodeHost({}, { load: graph, reload: graph }, {
     topologyScope: "server:topology",
-    logError: message => errors.push(message),
+    log: entry => errors.push(plainLog(entry)),
     retentionLastMajorCollectionAt: () => lastMajorCollectionAt,
     // Drain expires at once, so the held operation keeps running on a retired node.
     createRuntimeDrainDeadline: () => ({ cancel() {}, expired: Promise.resolve() }),

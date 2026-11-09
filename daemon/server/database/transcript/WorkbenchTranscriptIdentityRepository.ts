@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 
 import type Database from "better-sqlite3";
 import { z } from "zod";
+import { logProcess } from "workbench-shared/process/process-log";
 import {
   WorkbenchItemIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema,
   type WorkbenchItemId, type WorkbenchThreadId, type WorkbenchTurnId,
@@ -213,8 +214,9 @@ export default class WorkbenchTranscriptIdentityRepository {
     const owners = new Set(candidates);
     const selectedItemId = owners.values().next().value ?? null;
     if (owners.size > 1) {
-      console.warn("[workbench-transcript] conflicting aliases retained while selecting an existing identity", {
-        threadId: threadId.slice(0, 100), selectedItemId, candidates: owners.size,
+      logProcess({
+        source: "TRANSCRIPT", subject: `thread ${threadId.slice(0, 8)} item identity`, status: "warning",
+        detail: `${owners.size} conflicting alias owners kept; selected ${selectedItemId}`,
       });
     }
     return selectedItemId;

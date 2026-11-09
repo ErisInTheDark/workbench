@@ -7,6 +7,7 @@ import type {
   WorkbenchAccountIdentity, WorkbenchAccountLimits, WorkbenchRateLimitSnapshot, WorkbenchRateLimitWindow,
 } from "workbench-shared/workbench/provider/provider-account";
 import type { WorkbenchProviderObservation } from "workbench-shared/workbench/provider/provider-observation";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -58,7 +59,7 @@ export interface WorkbenchStatsControllerOptions {
     listUsageHydrationHarnesses: import("./WorkbenchStatsImportController").WorkbenchStatsImportControllerOptions["harnesses"]["listUsageHydrationHarnesses"];
   };
   providers: Pick<WorkbenchProviderDispatcher, "get">;
-  log?(message: string): void;
+  log?: ProcessLogPort;
   /** The project that owns wb feedback; null means the catalogue lost the Workbench checkout. */
   resolveWorkbenchProjectId?(): Promise<string | null>;
   /** Always-on prompt cost per wb tool; absent leaves the tools section with calls only. */
@@ -202,7 +203,7 @@ export default class WorkbenchStatsController {
     const observation = new WorkbenchStatsObservation(request, {
       read: (scope, history, signal) => this.readSection(scope, history, signal),
       readRenames: (scope) => this.readRenames(scope.projectIds, scope.range),
-      warn: (message) => this.options.log?.(message),
+      log: entry => this.options.log?.(entry),
     }, publish);
     this.observations.add(observation);
     observation.start();
@@ -223,7 +224,7 @@ export default class WorkbenchStatsController {
       case "feedback": {
         const workbenchProjectId = this.options.resolveWorkbenchProjectId ? await this.options.resolveWorkbenchProjectId() : null;
         if (this.options.resolveWorkbenchProjectId && !workbenchProjectId) {
-          this.options.log?.("The Workbench checkout is missing from the project catalogue, so wb agent feedback is hidden.");
+          this.options.log?.({ source: "STATS", subject: "feedback", status: "unavailable", detail: "Workbench checkout missing from the project catalogue" });
         }
         return await this.readStored({ ...request, section: "feedback" }, [], workbenchProjectId, signal);
       }
@@ -262,7 +263,7 @@ export default class WorkbenchStatsController {
       } catch (error) {
         const message = (error instanceof Error ? error.message : String(error)).replaceAll(/[\r\n]+/gu, " ").slice(0, 500);
         // Every activity tick re-reads tools; one warning per distinct failure is enough.
-        if (message !== this.toolCatalogueFailure) this.options.log?.(`Tool prompt cost is unavailable: ${message}`);
+        if (message !== this.toolCatalogueFailure) this.options.log?.({ source: "STATS", subject: "tool prompt cost", status: "unavailable", error });
         this.toolCatalogueFailure = message;
       }
     }
@@ -356,7 +357,7 @@ export default class WorkbenchStatsController {
       history = { renames: [], failures: [{ projectId: "", rootId: "", message: "Committed rename history discovery is unavailable." }] };
     }
     for (const failure of history.failures) {
-      this.options.log?.(`Workbench claim rename failure: ${failure.message.replace(/[\r\n]/gu, " ").slice(0, 500)}`);
+      this.options.log?.({ source: "STATS", subject: "claim rename history", status: "failed", detail: failure.projectId || undefined, error: failure.message });
     }
     return history;
   }
@@ -390,7 +391,7 @@ export default class WorkbenchStatsController {
   private reportFailure(harness: string | null, message: string, source: "capture" | "refresh") {
     const bounded = message.replaceAll(/[\r\n]+/gu, " ").slice(0, 500);
     this.failures = [...this.failures, { harness, message: bounded, source }].slice(-20);
-    this.options.log?.(`Workbench stats ${source} failure${harness ? ` for ${harness}` : ""}: ${bounded}`);
+    this.options.log?.({ source: "STATS", subject: harness ? `${source} ${harness}` : source, status: "failed", error: bounded });
     this.invalidate("status");
   }
 }

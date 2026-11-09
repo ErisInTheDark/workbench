@@ -5,6 +5,7 @@
  * - default WorkbenchQuestionnaireResponseController: route one answer to its live approval, live delivery, or managed continuation (carrying virtual steers), recording skills it activates;
  *   a continuation bounced for due compaction leaves the questionnaire pending.
  */
+import { logProcess } from "workbench-shared/process/process-log";
 import type {
   WorkbenchQuestionnaireRespondRequest,
   WorkbenchQuestionnaireRespondResult,
@@ -242,8 +243,7 @@ export default class WorkbenchQuestionnaireResponseController {
     try {
       await this.options.recordSkillActivations?.(threadId, paths);
     } catch (error) {
-      console.warn("[questionnaire] activated skills were not recorded",
-        error instanceof Error ? error.message.slice(0, 300) : "unknown failure");
+      logProcess({ source: "THREAD", subject: `thread ${threadId.slice(0, 8)} questionnaire skill activations record`, status: "failed", error });
     }
   }
 

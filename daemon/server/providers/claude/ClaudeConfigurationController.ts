@@ -4,6 +4,7 @@
  * - default ClaudeConfigurationController: read Claude Code model choices, context window bounds and defaults, and plan usage through idle control queries.
  */
 import { type query, type AccountInfo, type ModelInfo, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import providerAccountFingerprint from "../provider-account-fingerprint";
 import type { WorkbenchModelContextCapability } from "workbench-shared/types";
 import type { WorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
@@ -99,7 +100,7 @@ export default class ClaudeConfigurationController {
   constructor(
     private readonly createQuery: typeof query,
     private readonly resolveExecutable: () => string,
-    private readonly warn: (message: string) => void = message => console.warn("[claude]", message),
+    private readonly log: ProcessLogPort = logProcess,
   ) {}
 
   dispose() {
@@ -138,8 +139,7 @@ export default class ClaudeConfigurationController {
       return (await this.capability(model)).defaultTokens;
     } catch (error) {
       if (this.disposed) throw error;
-      this.warn(`Default context window of ${model} is unavailable; Claude launches without a window: ${
-        error instanceof Error ? error.message.slice(0, 300) : "unknown failure"}`);
+      this.log({ source: "CLAUDE", subject: `${model} default context window`, status: "unavailable", detail: "launching without a window", error });
       return null;
     }
   }
@@ -154,8 +154,7 @@ export default class ClaudeConfigurationController {
           found.push(await this.capability(model));
         } catch (error) {
           if (this.disposed) throw error;
-          this.warn(`Context window of ${model} is unavailable; it keeps Claude's native window: ${
-            error instanceof Error ? error.message.slice(0, 300) : "unknown failure"}`);
+          this.log({ source: "CLAUDE", subject: `${model} context window`, status: "unavailable", detail: "keeping Claude's native window", error });
         }
       }
     };

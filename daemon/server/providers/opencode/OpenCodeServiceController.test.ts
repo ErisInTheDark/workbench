@@ -1,5 +1,6 @@
 /* No production exports. Tests protect dedicated service ownership, companion readiness, and model warming. */
 import assert from "node:assert/strict";
+import { plainProcessLog } from "workbench-shared/process/process-log";
 import path from "node:path";
 import test from "node:test";
 import type { EnsureOptions } from "@opencode/client/service";
@@ -316,7 +317,7 @@ test("a failed background model warmup warns without losing the live service or 
       },
     } as never),
     stopService: async () => undefined,
-    warn: message => warning.resolve(message),
+    log: entry => warning.resolve(plainProcessLog(entry)),
   });
   try {
     await controller.acquire();
@@ -500,11 +501,12 @@ test("warns when companion configuration inspection fails but plugin readiness r
       },
     } as never),
     stopService: async () => undefined,
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(plainProcessLog(entry)),
   });
 
   await controller.acquire();
-  assert.deepEqual(warnings, ["OpenCode companion configuration could not be inspected: config unavailable"]);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /companion configuration inspection failed\n.*config unavailable/u);
   await controller.dispose();
 });
 

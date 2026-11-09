@@ -3,6 +3,7 @@
  * - default WorkbenchNetworkProcess: verify and stage bundled artifacts and own one cancellable sidecar pipe lifecycle.
  */
 import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from "node:child_process";
+import { logProcess, type ProcessLogPort } from "../process/process-log.ts";
 import { randomUUID } from "node:crypto";
 import type { WorkbenchDaemonDiscovery } from "../http/workbench-daemon-discovery.ts";
 import { nativeSidecarSourceHash, verifyNativeSidecarArtifact, type NativeSidecarArtifact } from "../native/native-sidecar-artifact.ts";
@@ -36,7 +37,7 @@ export default class WorkbenchNetworkProcess {
     root: string;
     stage?: NativeArtifactStager;
     warn: (message: string) => void;
-    diagnostic?: (message: string) => void;
+    log?: ProcessLogPort;
     failed?: (message: string) => void;
     persistMember?: (previous: WorkbenchNetworkMember | null, member: WorkbenchNetworkMember) => void;
     persistNetwork?: (previousRevision: number | null, configuration: WorkbenchNetworkConfiguration) => void;
@@ -120,7 +121,7 @@ export default class WorkbenchNetworkProcess {
     child.stdout.on("data", (chunk: string) => this.receive(chunk));
     child.stderr.on("data", (chunk: Buffer) => {
       // Dependency diagnostics are unstructured and may contain login secrets.
-      (this.options.diagnostic ?? this.options.warn)(`Network process emitted a diagnostic (${chunk.length} bytes); raw content was withheld.`);
+      (this.options.log ?? logProcess)({ source: "HOST", subject: "network process stderr", status: "warning", detail: `${chunk.length} bytes withheld` });
     });
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);

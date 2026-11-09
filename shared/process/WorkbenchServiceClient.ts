@@ -15,6 +15,7 @@ import {
   type WorkbenchServiceResponse, type WorkbenchServiceSnapshot,
 } from "../http/workbench-service.ts";
 import { readServiceEndpoint, verifyServiceEndpoint } from "./workbench-service-endpoint.ts";
+import type { ProcessLogPort } from "./process-log.ts";
 
 export interface ServiceControlSocket extends EventTarget {
   readonly readyState: number;
@@ -23,7 +24,7 @@ export interface ServiceControlSocket extends EventTarget {
 }
 export interface WorkbenchServiceClientOptions {
   endpointPath: string;
-  warn(message: string): void;
+  log: ProcessLogPort;
   read?: () => Promise<WorkbenchServiceEndpoint | null>;
   verify?: (endpoint: WorkbenchServiceEndpoint, signal: AbortSignal) => Promise<void>;
   createSocket?: (endpoint: WorkbenchServiceEndpoint) => ServiceControlSocket;
@@ -249,7 +250,7 @@ export default class WorkbenchServiceClient {
     if (this.phase === "closed") return;
     this.phase = "failed";
     this.failure = (error instanceof Error ? error.message : String(error)).replace(/[\r\n]/gu, " ").slice(0, 512);
-    this.options.warn(this.failure);
+    this.options.log({ source: "HOST", subject: "service connection", status: "failed", error: this.failure });
     this.publish();
     // One pending retry at a time; a restarted service may publish its endpoint before the old socket reports closing.
     this.cancelRetry?.();

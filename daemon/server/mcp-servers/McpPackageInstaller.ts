@@ -8,6 +8,7 @@
  *   restore of a missing install at its pinned version, and removal.
  */
 import { existsSync, readFileSync } from "node:fs";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { commitStagedDirectory, runBundledNpm } from "../lib/managed-npm-install";
@@ -16,7 +17,7 @@ import type { McpServerLaunch } from "./McpServerConnection";
 export interface McpPackageInstallerOptions {
   /** Directory holding one install directory per server id. */
   root: string;
-  warn: (message: string) => void;
+  log: ProcessLogPort;
   /** Runs npm with the given arguments; rejects with npm's failure. */
   runNpm?: (args: string[], signal: AbortSignal) => Promise<void>;
 }
@@ -129,7 +130,7 @@ export default class McpPackageInstaller {
     await this.#flights.get(serverId)?.catch(() => undefined);
     this.#failures.delete(serverId);
     await rm(this.#directory(serverId), { recursive: true, force: true, maxRetries: 3 }).catch((error: unknown) => {
-      this.options.warn(`Could not remove MCP package install ${this.#directory(serverId)}: ${bounded(error)}`);
+      this.options.log({ source: "MCP", subject: `package install ${this.#directory(serverId)} removal`, status: "failed", error });
     });
   }
 
@@ -191,7 +192,7 @@ export default class McpPackageInstaller {
       return installed;
     } catch (error) {
       await rm(staging, { recursive: true, force: true, maxRetries: 3 }).catch((cleanup: unknown) => {
-        this.options.warn(`Could not remove MCP package staging ${staging}: ${bounded(cleanup)}`);
+        this.options.log({ source: "MCP", subject: `package staging ${staging} removal`, status: "failed", error: cleanup });
       });
       throw error;
     }

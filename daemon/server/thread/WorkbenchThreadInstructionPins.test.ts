@@ -28,7 +28,7 @@ function fixture() {
       if (world.failRebuild) throw new Error("library unreadable");
       return world.hash;
     },
-    warn: () => undefined,
+    log: () => undefined,
   });
   const pins = create();
   const pinPrefix = (target = pins) => target.pin("t", { base: [], prefix: { hash: world.hash, context: { harness: "codex", model: null } } });

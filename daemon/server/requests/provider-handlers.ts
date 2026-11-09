@@ -4,6 +4,7 @@
  *   networking, Windows sandbox setup, provider runtime installs, installation updates and installation records.
  */
 import type { z } from "zod";
+import { logProcess } from "workbench-shared/process/process-log";
 import {
   ProviderAccountRequestSchema, ProviderSignInAttemptRequestSchema, ProviderSignInCodeRequestSchema,
   ProviderSignInStartRequestSchema, ProviderSignOutRequestSchema,
@@ -57,7 +58,7 @@ export const providerRequestHandlers = defineDaemonRequestHandlers({
         .filter(entry => entry.harness === key)
         .map(entry => [entry.modelId, entry.lastUsedAt]));
     } catch {
-      console.warn("Unable to read model usage while listing models.");
+      logProcess({ source: "PROVIDER", subject: "model usage read", status: "failed", detail: "while listing models" });
     }
     return { data: models.map(model => ({
       ...model,

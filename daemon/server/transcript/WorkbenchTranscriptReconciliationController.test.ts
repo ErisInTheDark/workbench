@@ -42,7 +42,7 @@ test("empty history bootstraps once, pauses on close, and resumes older pages on
       });
       return { turnIds: [id], exhausted: !latest };
     },
-    warn: assert.fail,
+    log: entry => assert.fail(entry.subject),
   });
   try {
     await Promise.all([owner.recoverObservedThread("thread"), owner.recoverObservedThread("thread")]);
@@ -67,7 +67,7 @@ test(`empty-history recovery stops on ${outcome} provider results`, async () => 
       if (outcome === "failed") throw new Error("provider unavailable");
       return { turnIds: outcome === "stalled" ? ["not-admitted"] : [], exhausted: outcome === "empty" };
     },
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(`${entry.subject} ${entry.status}: ${String(entry.error ?? entry.detail ?? "")}`),
   });
   try {
     await owner.recoverObservedThread("thread");
@@ -110,7 +110,7 @@ test("opening coalesces expired-turn recovery, newest first, stopping after the 
       expired.delete(input.target.turnId);
       return { turnIds: [input.target.turnId], exhausted: false };
     },
-    warn: assert.fail,
+    log: entry => assert.fail(entry.subject),
   });
   try {
     const first = owner.recoverObservedThread("thread");
@@ -152,7 +152,7 @@ test("observed recovery leaves failed turns retryable without blocking other exp
       expired.delete(input.target.turnId);
       return { turnIds: [input.target.turnId], exhausted: false };
     },
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(`${entry.subject} ${entry.status}: ${String(entry.error ?? entry.detail ?? "")}`),
   });
   try {
     await owner.recoverObservedThread("thread");
@@ -192,7 +192,7 @@ test("leaving while observed recovery waits behind another thread prevents its p
       await release.promise;
       return { turnIds: [turn.id], exhausted: false };
     },
-    warn: assert.fail,
+    log: entry => assert.fail(entry.subject),
   });
   try {
     const blocking = owner.reconcile({ threadId: "other", target: { mode: "latest" }, refresh: false });
@@ -217,7 +217,7 @@ test("duplicate demands share one window while independent windows wait without 
       await first.promise;
       return { turnIds: ["turn"], exhausted: false };
     },
-    warn: assert.fail,
+    log: entry => assert.fail(entry.subject),
   });
   const latest = { threadId: "thread", target: { mode: "latest" as const }, refresh: false };
   const a = owner.reconcile(latest);
@@ -245,7 +245,7 @@ test("refresh arriving during native recovery gets a successor with a fresh gap 
       if (snapshots.length === 1) { entered.resolve(); await release.promise; }
       return { turnIds: ["turn"], exhausted: false };
     },
-    warn: assert.fail,
+    log: entry => assert.fail(entry.subject),
   });
   const input = { threadId: "thread", target: { mode: "latest" as const }, refresh: false };
   const first = owner.reconcile(input);
@@ -268,7 +268,7 @@ test("failed windows retain useful bounded diagnostics and do not strand queued 
       if (input.threadId === "failed") throw new Error("retained boundary omitted\nBearer private-credential " + "x".repeat(2_000));
       return { turnIds: ["saved"], exhausted: true };
     },
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(`${entry.subject} ${entry.status}: ${String(entry.error ?? entry.detail ?? "")}`),
   });
   const input = { threadId: "failed", target: { mode: "latest" as const }, refresh: false };
   const failure = assert.rejects(owner.reconcile(input), /boundary omitted/);
@@ -307,7 +307,7 @@ test(`retirement drains ${observed ? "observed restoration" : "manual recovery"}
       signal.throwIfAborted();
       return { turnIds: [], exhausted: false };
     },
-    warn: assert.fail,
+    log: entry => assert.fail(entry.subject),
   });
   const input = { threadId: "active", target: { mode: "latest" as const }, refresh: false };
   const active = observed ? owner.recoverObservedThread(input.threadId) : assert.rejects(owner.reconcile(input), /retired/);
@@ -331,7 +331,7 @@ test("a window reports changed only when a transcript commit for its own thread 
       for (const listener of listeners) listener(commit);
       return { turnIds: ["turn"], exhausted: false };
     },
-    warn: assert.fail,
+    log: entry => assert.fail(entry.subject),
   });
   const latest = { threadId: "thread", target: { mode: "latest" as const }, refresh: false };
   try {
@@ -366,7 +366,7 @@ test("opening a thread re-reads each open-gap anchor once, and a failing re-read
       if (input.target.turnId === "failing") throw new Error("rollout unavailable");
       return { turnIds: [input.target.turnId], exhausted: false };
     },
-    warn: message => warnings.push(message),
+    log: entry => warnings.push(`${entry.subject} ${entry.status}: ${String(entry.error ?? entry.detail ?? "")}`),
   });
   try {
     await owner.healCaptureGaps("thread");
@@ -375,7 +375,7 @@ test("opening a thread re-reads each open-gap anchor once, and a failing re-read
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(recovered.sort(), ["anchored", "failing"], "each anchored turn is re-read once per lifetime");
     assert.equal(warnings.length, 1);
-    assert.match(warnings[0]!, /exact failed: rollout unavailable/);
+    assert.match(warnings[0]!, /exact reconcile failed: rollout unavailable/);
   } finally { await owner.dispose(); }
 });
 
@@ -396,7 +396,7 @@ test("an explicit demand never rides along with a routine window for the same tu
       await release.promise;
       return { turnIds: ["turn"], exhausted: false };
     },
-    warn: assert.fail,
+    log: entry => assert.fail(entry.subject),
   });
   try {
     const exact = { threadId: "thread", target: { mode: "exact" as const, turnId: "turn" }, refresh: false };
@@ -422,7 +422,7 @@ test(`an admitted caller's ${window} window finishes while earlier unadmitted wo
     ...identityPorts(), readRecoveryGaps: async () => [],
     lease: (_harness, work) => enter(work),
     recover: input => enter(async () => ({ turnIds: [input.threadId], exhausted: false })),
-    warn: assert.fail,
+    log: entry => assert.fail(entry.subject),
   });
   const latest = { threadId: "caller", target: { mode: "latest" as const }, refresh: false };
   try {
@@ -450,7 +450,7 @@ test("previous recovery follows the preceding turn's native provenance across pr
   const owner = new WorkbenchTranscriptReconciliationController({
     ...identityPorts(turns), readRecoveryGaps: async () => [],
     recover: async input => { recovered.push(input); return { turnIds: [], exhausted: false }; },
-    warn: assert.fail,
+    log: entry => assert.fail(entry.subject),
   });
   try {
     await owner.reconcile({ threadId: "thread", target: { mode: "previous", beforeTurnId: "turn-1" }, refresh: false });

@@ -4,6 +4,7 @@
  */
 import type ReloadDirtController from "../../../shared/reload/ReloadDirtController.ts";
 import type { WorkbenchReloadScope } from "../../../shared/reload/workbench-reload.ts";
+import type { ProcessLogPort } from "../../../shared/process/process-log.ts";
 
 export default class WorkbenchServiceReloadController {
   private closed = false;
@@ -12,7 +13,7 @@ export default class WorkbenchServiceReloadController {
     dirt: ReloadDirtController;
     execute(scopes: readonly WorkbenchReloadScope[]): Promise<void>;
     restart(): void;
-    warn(message: string): void;
+    log: ProcessLogPort;
   }, private readonly state = { pending: false }) {}
 
   transfer() { return this.state; }
@@ -38,7 +39,7 @@ export default class WorkbenchServiceReloadController {
           if (selected[0] === "host:process") { this.options.restart(); return; }
           this.options.dirt.beginReload(selected);
           void this.options.execute(selected).catch(error => {
-            this.options.warn(error instanceof Error ? error.message.slice(0, 512) : "Host reload failed.");
+            this.options.log({ source: "RELOAD", subject: `host ${selected.join(", ")}`, status: "failed", error });
           }).finally(() => { this.state.pending = false; });
         });
       },

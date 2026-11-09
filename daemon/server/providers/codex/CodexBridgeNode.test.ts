@@ -169,7 +169,7 @@ test("managed steering collects steer context through the bridge's direct admiss
         },
       }],
       inject: async () => assert.fail("collection must use the bridge's direct admission transport"),
-      warn: message => assert.fail(message),
+      log: entry => assert.fail(entry.subject),
     }),
     codexAppServer: {
       appServer: { send(request: JsonRpcRequest) {
@@ -266,7 +266,7 @@ for (const scenario of [
       toolRevision: { revision: "catalogue" },
       codexLifecycle: new CodexLifecycleController({
         isShuttingDown: () => false,
-        log() {}, logError() {},
+        log() {},
         recover: async () => { throw new Error("Unexpected process recovery"); },
       }),
       transcript: { pendingRecoveryThreadIds: Promise.resolve(["thread"]) },

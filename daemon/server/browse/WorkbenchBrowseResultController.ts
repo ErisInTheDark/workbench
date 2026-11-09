@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 
 import type { ThreadPayload } from "workbench-shared/types";
 import { getCurrentInProgressTurn } from "workbench-shared/workbench/thread/thread-runtime-state";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchBrowseResultEntry, WorkbenchHarness } from "workbench-shared/types";
 import type { WorkbenchBrowseResultEvent, WorkbenchBrowseResultOrigin, WorkbenchBrowseResultSink, WorkbenchBrowseScreenshotDelivery } from "../lib/workbench/browse/browse-result-events";
 
@@ -14,7 +15,7 @@ const IDLE_TAIL = Promise.resolve();
 type ThreadReadResponse = { thread: Pick<ThreadPayload, "turns"> };
 
 export interface WorkbenchBrowseResultCallbacks {
-  logError: (message: string) => void;
+  log: ProcessLogPort;
   listHarnesses: () => readonly WorkbenchHarness[];
   readThread: (harness: WorkbenchHarness, threadId: string) => Promise<ThreadReadResponse>;
   recordResult: (entry: WorkbenchBrowseResultEntry, harness: WorkbenchHarness) => Promise<void>;
@@ -52,7 +53,7 @@ export default class WorkbenchBrowseResultController implements WorkbenchBrowseR
       return await this.readActiveThread(threadId, signal);
     } catch (error) {
       signal.throwIfAborted();
-      this.callbacks.logError((error instanceof Error ? error.message : String(error)).slice(0, 500));
+      this.callbacks.log({ source: "BROWSE", subject: `${threadId} result origin`, status: "failed", error });
       return null;
     }
   }
@@ -68,7 +69,7 @@ export default class WorkbenchBrowseResultController implements WorkbenchBrowseR
       try { await write; }
       finally { this.writes.delete(write); }
     }).catch((error) => {
-      if (error !== signal.reason) this.callbacks.logError((error instanceof Error ? error.message : String(error)).slice(0, 500));
+      if (error !== signal.reason) this.callbacks.log({ source: "BROWSE", subject: `${event.threadId} result record`, status: "failed", error });
     }).finally(() => {
       if (this.tails.get(event.threadId) === current) this.tails.delete(event.threadId);
     });

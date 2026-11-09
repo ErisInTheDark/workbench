@@ -30,7 +30,7 @@ async function fixture() {
     verify: async () => {},
     createSocket: () => { create(); return socket; },
     observe: () => () => {},
-    warn: () => {},
+    log: () => {},
   });
   const ready = client.start();
   await created;
@@ -64,7 +64,7 @@ test("a lost host connection reconnects by itself with backoff, and closing stop
     verify: async () => {},
     createSocket: () => { const socket = new Socket(); sockets.push(socket); queueMicrotask(() => socket.message({ kind: "snapshot", snapshot })); return socket; },
     observe: () => () => {},
-    warn: () => {},
+    log: () => {},
     schedule: (run, delayMs) => { const retry = { run, delayMs, cancelled: false }; retries.push(retry); return () => { retry.cancelled = true; }; },
   });
   context.after(() => client.close());

@@ -8,6 +8,7 @@
  * - default WorkbenchAgentContextController: publish events, hold undeliverable ones for the next input boundary, offer producer-pending
  *   context without holding it, and collect context without starting work.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { WorkbenchProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 import type { WorkbenchContextAdmission, WorkbenchContextTrigger } from "workbench-shared/workbench/provider/provider-context";
@@ -35,7 +36,7 @@ export interface WorkbenchAgentContextOptions {
   sources: readonly WorkbenchAgentContextSource[];
   /** Conversation-level admission; "unsupported" means the provider cannot place it before the thread's next input. */
   inject(target: WorkbenchAgentContextTarget, text: string, signal: AbortSignal): Promise<WorkbenchContextAdmission>;
-  warn(message: string): void;
+  log: ProcessLogPort;
   held?: WorkbenchAgentContextHeld;
 }
 
@@ -81,8 +82,11 @@ export default class WorkbenchAgentContextController {
       try {
         contributions = await source.collect(target, trigger, signal);
       } catch {
+        // Context failures can quote private context, so lines name the step only.
         signal.throwIfAborted();
-        this.options.warn(`Agent context collection failed (${label}); this source was not acknowledged.`);
+        this.options.log({
+          source: "THREAD", subject: `${target.threadId} agent context ${label} collection`, status: "failed", detail: "source not acknowledged",
+        });
         continue;
       }
       signal.throwIfAborted();
@@ -94,7 +98,9 @@ export default class WorkbenchAgentContextController {
           await contribution.admitted?.();
         } catch {
           // Admission already succeeded. Never resend an event because its producer failed to acknowledge it.
-          this.options.warn(`Agent context was admitted, but its producer acknowledgement failed (${label}).`);
+          this.options.log({
+            source: "THREAD", subject: `${target.threadId} agent context ${label} acknowledgement`, status: "failed", detail: "context still admitted",
+          });
         }
         signal.throwIfAborted();
       }
@@ -113,7 +119,9 @@ export default class WorkbenchAgentContextController {
       return await inject(target, text, signal);
     } catch {
       signal.throwIfAborted();
-      this.options.warn("Agent context admission failed; input acceptance was not undone.");
+      this.options.log({
+        source: "THREAD", subject: `${target.threadId} agent context admission`, status: "failed", detail: "input acceptance kept",
+      });
       return "failed";
     }
   }

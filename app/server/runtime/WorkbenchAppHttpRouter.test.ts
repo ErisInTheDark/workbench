@@ -81,7 +81,7 @@ test("admits bounded browser logs under the client domain", async (context) => {
     method: "POST",
   });
   assert.equal(response.status, 202);
-  assert.match(errors[0] ?? "", / client \[warn\] hello/u);
+  assert.match(errors[0] ?? "", / client {2}CLIENT browser warning \(hello\)/u);
   assert.equal((await fetch(`${url}/api/workbench-client-log`, {
     body: JSON.stringify({ entries: [{ level: "info", message: "nope" }] }),
     method: "POST",

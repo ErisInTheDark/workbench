@@ -2,6 +2,7 @@
  * No exports. Protect staged claim publication, single-stage sections, coalesced and section-scoped invalidation, history reuse, and release of one stats observation.
  */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 
 import type { WorkbenchStatsResponse, WorkbenchStatsSection } from "workbench-shared/workbench/stats/workbench-stats-contract";
@@ -55,7 +56,7 @@ function harness(section: WorkbenchStatsSection = "claims") {
       walks.push(walked.open);
       return await walked.promise;
     },
-    warn: (message) => warnings.push(message),
+    log: entry => warnings.push(formatProcessLog(entry)),
   }, (state) => states.push(state));
   return { observation, reads, walks, states, warnings };
 }

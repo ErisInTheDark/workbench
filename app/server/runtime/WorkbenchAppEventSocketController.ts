@@ -176,7 +176,7 @@ export default class WorkbenchAppEventSocketController {
   handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
     const url = new URL(request.url ?? "/", "http://workbench.local");
     if (this.closed || this.suspended || url.pathname !== WORKBENCH_APP_NETWORK_SOCKET_PATH || !this.options.routes.admitSocket(request)) {
-      this.options.logger.error("app", "WS network upgrade rejected: route, origin or network grant unavailable.");
+      this.options.logger.log("app", { source: "WS", subject: "network upgrade", status: "rejected", detail: "route, origin or network grant unavailable" });
       socket.destroy();
       return;
     }
@@ -202,7 +202,7 @@ export default class WorkbenchAppEventSocketController {
       const kind = "kind" in frame ? frame.kind : "rpc";
       if (connection.readyState !== WebSocket.OPEN) return;
       if (!this.options.routes.admitSocket(request)) {
-        this.options.logger.error("app", "WS network grant revoked; closing connection.");
+        this.options.logger.log("app", { source: "WS", subject: `network ${connectionName}`, status: "closed", detail: "network grant revoked" });
         connection.close(1008, "Network grant revoked");
         return;
       }
@@ -210,25 +210,24 @@ export default class WorkbenchAppEventSocketController {
       try { payload = JSON.stringify(frame); }
       catch (error) {
         const message = error instanceof Error ? boundedSocketError(error) : "Unknown serialization failure.";
-        this.options.logger.error("app", `WS app ${kind} could not serialize: ${message}`);
+        this.options.logger.log("app", { source: "WS", subject: `app ${kind} serialization`, status: "failed", error: message });
         connection.close(1011, "Invalid app response");
         return;
       }
       const payloadBytes = Buffer.byteLength(payload);
       if (payloadBytes > MAX_OUTBOUND_FRAME_BYTES
         || connection.bufferedAmount + payloadBytes > MAX_BUFFERED_BYTES) {
-        this.options.logger.error("app", `WS app ${kind} delivery exceeded its byte budget; closing connection.`);
+        this.options.logger.log("app", { source: "WS", subject: `app ${kind} delivery`, status: "oversized", detail: "exceeded its byte budget; connection closed" });
         connection.close(1013, "Delivery backlog");
         return;
       }
       connection.send(payload, error => {
-        if (error) this.options.logger.error("app",
-          `WS network ${kind} send failed: ${boundedSocketError(error)}`);
+        if (error) this.options.logger.log("app", { source: "WS", subject: `network ${kind}`, status: "send-error", error: boundedSocketError(error) });
       });
       const label = "kind" in frame ? describeFrame(frame) : `rpc ${method}`;
       this.options.traffic?.record({ direction: "out", connection: connectionName, label: `app:${label}`, payload, bytes: payloadBytes });
       if (kind === "workspaceDelta" && payloadBytes > WORKSPACE_PUSH_WARNING_BYTES) {
-        this.options.logger.error("app", `WS oversized workspace push ${formatWebSocketBytes(payloadBytes)}: ${label}`);
+        this.options.logger.log("app", { source: "WS", subject: `push ${label}`, status: "oversized", detail: formatWebSocketBytes(payloadBytes) });
       }
       if (!("kind" in frame) && frame.id !== null && this.recordExchangeBytes(exchanges.get(frame.id), "replyBytes", payloadBytes)) {
         exchanges.delete(frame.id);
@@ -278,7 +277,7 @@ export default class WorkbenchAppEventSocketController {
         publishVoice: event => send({ kind: "voice", event }),
         publishThreadEvent: (notification, harness, daemonId) => send({ kind: "threadEvent", notification, harness, daemonId }),
         publishTranscript: event => send(event),
-        warn: message => this.options.logger.error("app", message),
+        log: entry => this.options.logger.log("app", entry),
       }) : null;
     const sendImport = (status: ReturnType<WorkbenchPresentationImportController["snapshot"]>) =>
       send({ kind: "presentation-import", status });
@@ -286,7 +285,7 @@ export default class WorkbenchAppEventSocketController {
     const unsubscribeMcpSignIn = this.options.mcpSignIn?.subscribe(event => send({ kind: "mcp-sign-in", ...event }));
     const unsubscribeAdmission = this.options.network.subscribe(() => {
       if (!this.options.routes.admitSocket(request)) {
-        this.options.logger.error("app", "WS network grant revoked; closing connection.");
+        this.options.logger.log("app", { source: "WS", subject: `network ${connectionName}`, status: "closed", detail: "network grant revoked" });
         connection.close(1008, "Network grant revoked");
       }
     });
@@ -298,13 +297,14 @@ export default class WorkbenchAppEventSocketController {
       unsubscribeAdmission();
       workspace?.dispose();
       this.connections.delete(connection);
-      this.options.logger.line("app", `WS network disconnected (${this.connections.size} active)`);
+      this.options.logger.log("app", { source: "WS", subject: `network ${connectionName}`, status: "disconnected", detail: `${this.connections.size} active` });
     };
     this.connections.set(connection, release);
-    this.options.logger.line("app", `WS network connected (${this.connections.size} active)`);
+    this.options.logger.log("app", { source: "WS", subject: `network ${connectionName}`, status: "connected", detail: `${this.connections.size} active` });
     connection.once("close", release);
-    connection.on("error", error => this.options.logger.error("app",
-      `WS network connection failed: ${boundedSocketError(error)}`));
+    connection.on("error", error => this.options.logger.log("app", {
+      source: "WS", subject: `network ${connectionName}`, status: "error", error: boundedSocketError(error),
+    }));
     connection.on("message", bytes => {
       if (this.suspended || released) return;
       let value: unknown;
@@ -354,8 +354,7 @@ export default class WorkbenchAppEventSocketController {
           // Do not retain this in pendingRequests: HTTP quiescence is part of the
           // reload being admitted, so awaiting its execution here would deadlock.
           setImmediate(() => {
-            void admission.start().catch(error => this.options.logger.error("app",
-              `Reload admission failed: ${error instanceof Error ? boundedSocketError(error) : "Unexpected failure."}`));
+            void admission.start().catch(error => this.options.logger.log("app", { source: "RELOAD", subject: "admission", status: "failed", error }));
           });
           return { admitted: true };
         }
@@ -445,7 +444,7 @@ export default class WorkbenchAppEventSocketController {
       }).then(result => send({ id: input.id, result }, input.method), error => {
         const message = error instanceof Error ? boundedSocketError(error) : "Unknown app request failure.";
         // The browser asked for this; it is not a failure worth logging.
-        if (!cancelled) this.options.logger.error("app", `WS app RPC ${input.method} failed: ${message}`);
+        if (!cancelled) this.options.logger.log("app", { source: "WS", subject: `app RPC ${input.method}`, status: "failed", error: message });
         send({ id: input.id, error: { ...readAppRpcFailure(error), message } }, input.method);
       });
       this.pendingRequests.add(operation);
@@ -530,7 +529,7 @@ export default class WorkbenchAppEventSocketController {
     if (this.trafficTimer !== null) clearTimeout(this.trafficTimer);
     this.trafficTimer = null;
     this.flushTraffic();
-    this.options.logger.line("app", `WS network routes reloading; retiring ${this.connections.size} connections`);
+    this.options.logger.log("app", { source: "WS", subject: "network routes", status: "retired", detail: `reloading; ${this.connections.size} connections closed` });
     this.retireConnections();
     this.server.close();
   }

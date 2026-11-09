@@ -14,7 +14,7 @@ import CodexThreadOperations from "./CodexThreadOperations";
 import CodexConfigurationController from "./CodexConfigurationController";
 import CodexWindowsSandbox from "./CodexWindowsSandbox";
 import CodexHealthMonitor from "./CodexHealthMonitor";
-import { log, logError } from "../../process-helpers";
+import { logProcess } from "workbench-shared/process/process-log";
 import WorkbenchCodexMcpGenerationController from "./WorkbenchCodexMcpGenerationController";
 import CodexStoredTranscriptAdapter from "./CodexStoredTranscriptAdapter";
 import type { CodexStdioBridgeReloadState } from "./CodexStdioBridge";
@@ -26,7 +26,6 @@ import OpenCodeProvider from "../opencode/OpenCodeProvider";
 import ClaudeProviderNode from "../claude/ClaudeProviderNode";
 import { applyServerCodexApprovalPolicy, applyServerCodexPermissions } from "./codex-sandbox-policy";
 import { NativeThreadIdSchema, ThreadReferenceSchema } from "workbench-shared/workbench/identity";
-import { describeErrorCauseChain } from "workbench-shared/process/error-cause-chain";
 import { WorkbenchThreadCreationProfileSchema } from "workbench-shared/workbench/thread/thread-profile";
 import type { ThreadReadResponse } from "workbench-shared/codex/generated/app-server/v2/ThreadReadResponse";
 import { readWorkbenchPromptContext } from "../workbench-prompt-context";
@@ -93,7 +92,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       while (persistence.size) await Promise.allSettled([...persistence]);
     };
     const reportRecoveryFailure = (threadId: string | null, error: unknown) => {
-      logError("codex-transcript", `capture recovery failed${threadId ? ` for ${threadId}` : ""}: ${describeErrorCauseChain(error, 500)}`);
+      logProcess({ source: "CODEX", subject: `${threadId ? `thread ${threadId.slice(0, 8)} ` : ""}capture recovery`, status: "failed", error });
     };
     const startRecovery = () => {
       if (recovery) return;
@@ -204,8 +203,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         // Workbench core decides unfinished-turn continuation from the observed lifecycle.
         void persist(async () => {
           await build.get("providerObservations").observe("codex", facts);
-        }).catch(error => logError("thread-state",
-          `failed to observe Codex notification: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`));
+        }).catch(error => logProcess({ source: "CODEX", subject: "notification observation", status: "failed", error }));
       },
       identities: { threads: build.get("threadIdentity"), items: build.get("transcriptIdentity") },
       transcriptAssets: build.get("database"),
@@ -282,7 +280,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     });
     const nativeConfiguration = new CodexConfigurationController({
       request: (method, params, options) => threadOperations.requestNative(method, params, options),
-      warn: message => console.warn(message),
+      log: logProcess,
     });
     const windowsSandbox = new CodexWindowsSandbox({ request: (method, params) => threadOperations.requestNative(method, params) });
     const unregisterWindowsSandbox = build.get("daemonRequests").registerWindowsSandbox(windowsSandbox);
@@ -291,8 +289,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       intervalMs: 60_000,
       isProbeAllowed: () => build.lease.isCurrent() && parent.isAvailable() && !parent.isTransitioning() && !context.isHardReloadPending(),
       isShuttingDown: () => context.isShuttingDown() || !build.lease.isCurrent(),
-      log: message => log("codex-health", message),
-      logError: message => logError("codex-health", message),
+      log: logProcess,
       probe: signal => persist(async () => {
         await lifecycle.initialize(bridge);
         signal.throwIfAborted();

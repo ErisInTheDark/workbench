@@ -5,6 +5,7 @@
  *   thread-owned work holds settlement.
  */
 import path from "node:path";
+import { logProcess } from "workbench-shared/process/process-log";
 import { randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { z } from "zod";
@@ -112,7 +113,7 @@ export default class WorkbenchThreadFactsFeature {
       readSkills: threadId => this.readThreadSkills(threadId),
       recordSkillActivations: (threadId, paths) => skills.recordActivations(threadId, paths, "user"),
       now: Date.now,
-      warn: message => console.warn(`[instruction-selection] ${message.slice(0, 500)}`),
+      log: logProcess,
     });
     const target = async (threadId: string) => {
       const identity = await lookup.identity(threadId);
@@ -154,7 +155,7 @@ export default class WorkbenchThreadFactsFeature {
       },
       noteSkills: (thread, entries) => ports.instructionPins.noteSkills(thread.threadId, entries),
       refreezeSkills: thread => ports.instructionPins.refreezeSkills(thread.threadId),
-      warn: message => { console.warn("[thread-skills]", message.slice(0, 500)); },
+      log: logProcess,
     });
     const goals = this.goals = new WorkbenchThreadGoalController({
       store: command => database.executeThreadGoals(command),
@@ -164,7 +165,7 @@ export default class WorkbenchThreadFactsFeature {
       },
       publish: (thread, text) => agentContext.offer(thread, text),
       changed: (threadId, goal) => ports.publishRuntime(threadId, { goal }),
-      warn: message => { console.warn("[thread-goal]", message.slice(0, 500)); },
+      log: logProcess,
     });
     const resolveCanonicalThread = async (threadId: string) => (await lookup.identity(threadId))?.threadId ?? null;
     this.todos = new WorkbenchThreadTodoController({
@@ -266,10 +267,9 @@ export default class WorkbenchThreadFactsFeature {
         ? database.writeTranscriptComponent({ threadId, itemId: target.itemId, markup: target.markup }, tree)
         : database.writeTranscriptCallComponent({ threadId, itemId: target.itemId, skillPath: target.skillPath, component: target.component }, tree),
     });
-    const visLog = (message: string) => console.warn(`[vis] ${message.slice(0, 500)}`);
     const visPages = new WorkbenchVisHttpController({ serve: (sessionId, variant) => this.vis.serve(sessionId, variant) });
-    this.#visListener = new WorkbenchVisListener((request, response) => visPages.handleHttpRequest(request, response), visLog);
-    void this.#visListener.start().catch(error => visLog(`Vis listener could not start: ${error instanceof Error ? error.message : String(error)}`));
+    this.#visListener = new WorkbenchVisListener((request, response) => visPages.handleHttpRequest(request, response), logProcess);
+    void this.#visListener.start().catch(error => logProcess({ source: "VIS", subject: "listener start", status: "failed", error }));
     this.vis = new WorkbenchVisController({
       store: command => database.executeThreadVis(command),
       componentPreview: (threadId, markup, signal) => this.components.previewMarkup(threadId, markup, signal),
@@ -303,9 +303,9 @@ export default class WorkbenchThreadFactsFeature {
           },
         },
         visOrigin: () => this.#visListener.origin(),
-        log: visLog,
+        log: logProcess,
       }),
-      log: visLog,
+      log: logProcess,
     });
     this.addressedFeedback = new WorkbenchThreadAddressedFeedbackController({
       store: command => database.executeThreadAddressedFeedback(command),
@@ -339,7 +339,7 @@ export default class WorkbenchThreadFactsFeature {
         if (!lease.isCurrent()) throw new Error("Agent context generation has retired.");
         return await providers().get(thread.harness).context?.inject({ threadId: thread.threadId, text }, signal) ?? "unsupported";
       },
-      warn: message => { console.warn("[agent-context]", message); },
+      log: logProcess,
       held: ports.heldAgentContext,
     });
     this.#stops.push(ports.transcript.subscribeContextCompaction(async completion => {
@@ -380,6 +380,6 @@ export default class WorkbenchThreadFactsFeature {
   disposeVis() {
     this.vis.dispose();
     this.#visBrowseLifetime.abort(new Error("Vis browser calls are reloading."));
-    void this.#visListener.close().catch(error => console.warn(`[vis] Vis listener could not close: ${error instanceof Error ? error.message.slice(0, 500) : String(error)}`));
+    void this.#visListener.close().catch(error => logProcess({ source: "VIS", subject: "listener close", status: "failed", error }));
   }
 }

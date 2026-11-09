@@ -83,6 +83,7 @@ test("discovery retains a historical local checkout owner when Git identity chan
 
 test("historical checkout admission does not guess between owners or contradict retained locations", context => {
   context.mock.method(console, "warn", () => undefined);
+  context.mock.method(console, "error", () => undefined);
   for (const conflict of ["ambiguous", "location"] as const) {
     const { database, repository } = setup();
     try {

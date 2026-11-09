@@ -8,6 +8,7 @@
  *   compaction queue: in-admission delivery, generation handoff and stranded-hold retirement.
  */
 import { randomUUID } from "node:crypto";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
 import type WorkbenchThreadAdmissionController from "../thread/WorkbenchThreadAdmissionController";
 import { WorkbenchAdmissionDrainingError, type WorkbenchThreadAdmissionTicket } from "../thread/WorkbenchThreadAdmissionController";
@@ -114,7 +115,7 @@ export default class WorkbenchThreadCompactionController {
       setCompacting?(threadId: string, compacting: boolean): void;
       now(): number;
       itemId?(): string;
-      warn?(message: string): void;
+      log?: ProcessLogPort;
       /** Give queued messages to the current generation's admission; rejects when none can take them. */
       handoff?(threadId: string, handoff: CompactionQueueHandoff): Promise<void>;
       /** Threads holding pending compaction-queue holds attempted before `before`. */
@@ -178,7 +179,7 @@ export default class WorkbenchThreadCompactionController {
     try {
       threadIds = await this.ports.readStrandedThreadIds?.(before) ?? [];
     } catch (error) {
-      this.ports.warn?.(`Stranded compaction hold sweep could not list threads: ${errorText(error)}`);
+      this.ports.log?.({ source: "THREAD", subject: "stranded compaction hold sweep", status: "failed", detail: "thread list", error });
       return;
     }
     for (const threadId of threadIds) {
@@ -194,7 +195,7 @@ export default class WorkbenchThreadCompactionController {
         threadId: WorkbenchThreadIdSchema.parse(threadId), before, endedAt: before,
       }], { source: "workbench" });
     } catch (error) {
-      this.warn(threadId, `could not retire stranded holds: ${errorText(error)}`);
+      this.fail(threadId, "stranded hold retirement", error);
     }
   }
 
@@ -305,7 +306,11 @@ export default class WorkbenchThreadCompactionController {
   private async settle(threadId: string, queue: CompactionQueue, outcome: CompactionOutcome, ticket: WorkbenchThreadAdmissionTicket) {
     await Promise.all(queue.slots.map(slot => slot.recording));
     const lost = queue.slots.filter(slot => !slot.held).length;
-    if (lost) this.warn(threadId, `${lost} queued message(s) could not be held; their senders were refused`);
+    if (lost) {
+      this.ports.log?.({
+        source: "THREAD", subject: `${threadId} compaction queue`, status: "refused", detail: `${lost} queued message(s) could not be held`,
+      });
+    }
     const held = queue.slots.flatMap(slot => slot.held ? [{ message: slot.message, entry: slot.held }] : []);
     if (!held.length) return;
     const entries = held.map(({ entry }) => entry);
@@ -339,7 +344,7 @@ export default class WorkbenchThreadCompactionController {
     const adopted = this.ports.handoff?.(threadId, handoff)
       ?? Promise.reject(new Error("No current admission can adopt this compaction queue."));
     void adopted.catch(async (error: unknown) => {
-      this.warn(threadId, `could not hand its queue to the current generation: ${errorText(error)}`);
+      this.fail(threadId, "queue handoff to current generation", error);
       await this.resolveHeld(threadId, entries, "interrupted", null);
     });
   }
@@ -359,11 +364,11 @@ export default class WorkbenchThreadCompactionController {
       })), { source: "workbench" });
     } catch (recordError) {
       // The queue is released after settlement, so the thread's next admission retires holds this left pending.
-      this.warn(threadId, `could not record ${status}: ${errorText(recordError)}`);
+      this.fail(threadId, `queue ${status} record`, recordError);
     }
   }
 
-  private warn(threadId: string, message: string) {
-    this.ports.warn?.(`Compaction queue for ${threadId.slice(0, 120)} ${message.slice(0, 400)}`);
+  private fail(threadId: string, step: string, error: unknown) {
+    this.ports.log?.({ source: "THREAD", subject: `${threadId} compaction ${step}`, status: "failed", error });
   }
 }

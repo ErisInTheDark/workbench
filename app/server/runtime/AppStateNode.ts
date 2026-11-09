@@ -21,7 +21,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
   create: (context, build) => {
     const logger = context.processLogger.withMessageFormatter(formatWorkbenchAppLogMessage);
     const state = new WorkbenchBrowserStateRegistry(build.get("database"), {
-      onDiagnostic: (message) => logger.error("app", message),
+      onDiagnostic: (message) => logger.log("app", { source: "APP", subject: "browser state", status: "warning", detail: message }),
       onDatabaseDiagnostic: (browserStateId, level, message) => {
         const domain = `browser:${browserStateId.slice(0, 8)}` as const;
         if (level === "warn") logger.error(domain, message.trimStart());
@@ -32,7 +32,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
     // App-state keyed to a logical project the presentation no longer has is unreachable; keep the stores in step.
     const forgetRemovedProjects = () => {
       void state.forgetLogicalProjects(new Set(presentation.readProjectIds())).catch((error: unknown) => {
-        logger.error("app", `Removed project state cleanup failed: ${error instanceof Error ? error.message.slice(0, 500) : "unknown error"}`);
+        logger.log("app", { source: "APP", subject: "removed project state cleanup", status: "failed", error });
       });
     };
     let unsubscribe: (() => void) | null = null;

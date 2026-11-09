@@ -10,6 +10,7 @@
 import type CodexExecServer from "../providers/codex/CodexExecServer";
 import type WorkbenchExecRootStore from "../database/exec/WorkbenchExecRootStore";
 import type { ExecRootRecord } from "../database/exec/WorkbenchExecRootStore";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 
 export interface WorkbenchExecReaperOptions {
   executor: Pick<CodexExecServer, "generation" | "onRoot">;
@@ -20,11 +21,7 @@ export interface WorkbenchExecReaperOptions {
   root: string;
   platform?: NodeJS.Platform;
   powerShellExecutable?(): Promise<string>;
-  log(message: string): void;
-}
-
-function message(error: unknown) {
-  return (error instanceof Error ? error.message : String(error)).slice(0, 400);
+  log: ProcessLogPort;
 }
 
 /** Stops each still-running root whose start time matches, leaves first, and prints `reaped <pid>` per root. */
@@ -54,7 +51,9 @@ export default class WorkbenchExecReaper {
       const write = event.kind === "root"
         ? store.record({ processId: event.processId, generation: executor.generation, pid: event.pid, startedAt: event.startedAt })
         : store.forget(event.processId);
-      void write.catch(error => this.options.log(`Command root ${event.kind === "root" ? "record" : "removal"} failed: ${message(error)}`));
+      void write.catch(error => this.options.log({
+        source: "EXEC", subject: `command root ${event.processId} ${event.kind === "root" ? "record" : "removal"}`, status: "failed", error,
+      }));
     });
     const stale = await store.takeStale(executor.generation);
     if (!stale.length || (this.options.platform ?? process.platform) !== "win32") return;
@@ -63,8 +62,12 @@ export default class WorkbenchExecReaper {
       [powerShellExecutable, "-NoProfile", "-NonInteractive", "-Command", buildExecReapScript(stale)], this.options.root, this.lifetime.signal,
     );
     const reaped = result.stdout.split(/\r?\n/u).filter(line => line.startsWith("reaped ")).length;
-    if (result.code !== 0) this.options.log(`Reaping ${stale.length} leftover command(s) exited with ${result.code}.`);
-    if (reaped) this.options.log(`Stopped ${reaped} command(s) left running by an earlier executor.`);
+    if (result.code !== 0 || reaped) {
+      this.options.log({
+        source: "EXEC", subject: "leftover command reaping", status: result.code === 0 ? "ok" : "failed",
+        detail: `${reaped} of ${stale.length} stopped${result.code === 0 ? "" : `; reaper exited ${result.code}`}`,
+      });
+    }
   }
 
   dispose() {

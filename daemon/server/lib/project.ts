@@ -13,6 +13,7 @@
  * - parseWorkspaceQualifiedPath/formatWorkspaceQualifiedPath/resolveProjectFilePath: resolve root-qualified paths.
  */
 import fs from "node:fs/promises";
+import { logProcess } from "workbench-shared/process/process-log";
 import os from "node:os";
 import path from "node:path";
 import type { ProjectId } from "workbench-shared/workbench/identity";
@@ -403,7 +404,7 @@ function getWorkspaceFolderName(folder: Record<string, unknown>, resolvedRoot: s
 
 async function createWorkspaceProjectOption(workspacePath: string, discoveryFolder: string, aliasPrefix: string): Promise<WorkbenchProjectOption | null> {
   const incomplete = () => {
-    console.warn("[projects] workspace identity unavailable because a declared member is invalid or missing");
+    logProcess({ source: "PROJECT", subject: `workspace ${workspacePath} identity`, status: "unavailable", detail: "a declared member is invalid or missing" });
     return null;
   };
   const content = await readTextFile(workspacePath);
@@ -488,7 +489,7 @@ async function walkProjects(currentDir: string, discoveryFolder: string, aliasPr
     entries = await fs.readdir(currentDir, { withFileTypes: true });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code?.slice(0, 40) ?? "unavailable";
-    console.warn(`[projects] directory discovery incomplete (${code})`);
+    logProcess({ source: "PROJECT", subject: `discovery of ${currentDir}`, status: "degraded", detail: `incomplete: ${code}` });
     return false;
   }
   let complete = true;
@@ -577,7 +578,7 @@ async function discoverProjectOptions(discoveryFolders: readonly string[], signa
   for (const [index, pinnedRoot] of pinnedRoots.entries()) {
     signal?.throwIfAborted();
     if (!await resolveGitDirectory(pinnedRoot)) {
-      console.warn(`[projects] pinned project root is not a Git checkout: ${pinnedRoot.slice(0, 500)}`);
+      logProcess({ source: "PROJECT", subject: `pinned root ${pinnedRoot}`, status: "skipped", detail: "not a Git checkout" });
       continue;
     }
     discoveredProjects.push(await createProjectOption(pinnedRoot, pinnedRoot, `pinned-${index + 1}`));
@@ -598,7 +599,7 @@ async function discoverProjectOptions(discoveryFolders: readonly string[], signa
       } catch (error) {
         signal?.throwIfAborted();
         complete = false;
-        console.warn(`[projects] registered worktrees unavailable for ${rootPath} (${error instanceof Error ? error.name : "error"})`);
+        logProcess({ source: "PROJECT", subject: `registered worktrees of ${rootPath}`, status: "unavailable", error });
       }
     }
   }
@@ -651,7 +652,7 @@ export async function discoverProjectIdentities(
         signal?.throwIfAborted();
         complete = false;
         const code = error && typeof error === "object" && "code" in error ? String(error.code).slice(0, 40) : "invalid metadata";
-        console.warn(`[projects] identity unavailable for ${rootPath} (${code})`);
+        logProcess({ source: "PROJECT", subject: `${rootPath} identity`, status: "unavailable", detail: code });
       }
     }
   }));

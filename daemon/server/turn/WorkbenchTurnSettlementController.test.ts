@@ -1,5 +1,6 @@
 /* No production exports. Tests protect orphaned-turn settlement on stop, on a new turn, and on a cold daemon start, including stale-lifecycle repair, abandoned-hold retirement and stalled providers. */
 import assert from "node:assert/strict";
+import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 import { NativeThreadIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
@@ -48,7 +49,7 @@ function fixture({
       ...[...threadLifecycles].map(([threadId, lifecycle]) => ({ threadId, lifecycle })),
     ],
     readAbandonedHoldThreadIds: async () => abandoned,
-    warn: message => { warnings.push(message); },
+    log: entry => { warnings.push(formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "")); },
   };
   return { controller: new WorkbenchTurnSettlementController(owners), owners, recorded, lifecycles, warnings, settlements };
 }
@@ -84,9 +85,9 @@ test("the cold sweep settles only dead working turns, once, and reports per-thre
   await first;
   assert.deepEqual(f.settlements, ["zombie:zombie-turn"]);
   assert.equal(f.warnings.filter(line => /broken.*history unavailable/u.test(line)).length, 1);
-  assert.equal(f.warnings.filter(line => /Settled orphaned turn/u.test(line)).length, 1);
-  assert.equal(f.warnings.filter(line => /checking 3 working thread\(s\)/u.test(line)).length, 1);
-  assert.equal(f.warnings.filter(line => /finished: 1 settled, 0 ended turn\(s\) republished, 1 still running, 1 failed/u.test(line)).length, 1);
+  assert.equal(f.warnings.filter(line => /orphaned turn settled/u.test(line)).length, 1);
+  assert.equal(f.warnings.filter(line => /orphaned turn sweep started \(3 working thread\(s\)\)/u.test(line)).length, 1);
+  assert.equal(f.warnings.filter(line => /1 settled, 0 republished, 1 still running, 1 failed/u.test(line)).length, 1);
 });
 
 test("the cold sweep publishes a working thread's already-ended turn with its stored status, without settling it again", async () => {
@@ -155,7 +156,7 @@ test("the cold sweep retires abandoned holds on any thread, past one thread's fa
     return undefined as never;
   };
   void f.controller.startColdSweep();
-  for (let turn = 0; turn < 20 && !f.warnings.some(line => /Abandoned hold sweep finished/u.test(line)); turn++) {
+  for (let turn = 0; turn < 20 && !f.warnings.some(line => /abandoned hold sweep (ok|degraded)/u.test(line)); turn++) {
     await new Promise(resolve => setImmediate(resolve));
   }
   const retired = f.recorded as Array<{ kind: string; threadId: string; before: number }>;

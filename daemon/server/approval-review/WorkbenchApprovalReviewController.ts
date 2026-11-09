@@ -5,6 +5,7 @@
  * - default WorkbenchApprovalReviewController: own the selected auto-approve reviewer, its sealed secrets, availability and dispatch.
  */
 import os from "node:os";
+import { logProcess, type ProcessLogEntry, type ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchApprovalSubject } from "workbench-shared/workbench/provider/provider-approval";
 import {
   APPROVAL_REVIEWERS, ApprovalReviewerIdSchema, type ApprovalReviewerId,
@@ -37,7 +38,7 @@ export interface WorkbenchApprovalReviewOptions {
   fetch?: typeof fetch;
   user?: () => string;
   /** Receives availability check failures, which the snapshot reports only as short reasons. */
-  warn?: (message: string) => void;
+  log?: ProcessLogPort;
 }
 
 // Secrets are sealed with the project-store cipher, bound to this device, OS user and this settings scope.
@@ -114,7 +115,7 @@ export default class WorkbenchApprovalReviewController {
       try {
         return await reviewer.availability();
       } catch (error) {
-        this.warn(`Codex account check failed: ${sanitize(error)}`);
+        this.log({ source: "APPROVAL", subject: "reviewer codex account check", status: "failed", error: sanitize(error) });
         return { ready: false, detail: "Couldn't read your Codex account" };
       }
     }
@@ -122,7 +123,7 @@ export default class WorkbenchApprovalReviewController {
     try {
       apiKey = await this.apiKey(id, secrets);
     } catch (error) {
-      this.warn(`OpenCode credentials are unreadable: ${sanitize(error)}`);
+      this.log({ source: "APPROVAL", subject: "reviewer opencode credentials", status: "unavailable", error: sanitize(error) });
       return { ready: false, detail: "OpenCode login is unreadable" };
     }
     if (!apiKey) {
@@ -135,7 +136,7 @@ export default class WorkbenchApprovalReviewController {
         ? { ready: true, detail: null }
         : { ready: false, detail: "Not offered right now" };
     } catch (error) {
-      this.warn(`${definition.label} model list failed: ${sanitize(error)}`);
+      this.log({ source: "APPROVAL", subject: `reviewer ${definition.label} model list`, status: "failed", error: sanitize(error) });
       return { ready: false, detail: "Couldn't reach OpenCode Zen" };
     }
   }
@@ -193,8 +194,8 @@ export default class WorkbenchApprovalReviewController {
     return await reviewWithSystemOne({ label: definition.label, url: definition.url, model, apiKey, state }, signal, this.options.fetch);
   }
 
-  private warn(message: string) {
-    (this.options.warn ?? (text => console.warn(`[approval-review] ${text}`)))(message);
+  private log(entry: ProcessLogEntry) {
+    (this.options.log ?? logProcess)(entry);
   }
 
   private async readSelected(): Promise<ApprovalReviewerId | null> {

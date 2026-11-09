@@ -5,6 +5,7 @@
  *   publish which reservations are in flight, and resolve any reservation no launch is running for (complete, release, or discard).
  */
 import { randomUUID } from "node:crypto";
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness, WorkbenchSendThreadMessageOptions } from "workbench-shared/types";
 import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { areWorkbenchAgentPathsEqual } from "workbench-shared/workbench/agent-paths";
@@ -39,7 +40,7 @@ export default class WorkbenchWorkspaceDrafts {
       subscribe?(listener: () => void): () => void;
     };
     origin(): string | null;
-    warn(message: string): void;
+    log: ProcessLogPort;
     canAdmit?(): boolean;
   }) {}
 
@@ -70,7 +71,7 @@ export default class WorkbenchWorkspaceDrafts {
       () => this.settle(draftId, operation),
       error => {
         this.settle(draftId, operation);
-        this.options.warn(`Draft launch failed: ${error instanceof Error ? error.message.slice(0, 512) : "Unexpected failure."}`);
+        this.options.log({ source: "THREAD", subject: "draft launch", status: "failed", error });
       },
     );
     return operation;
@@ -108,8 +109,7 @@ export default class WorkbenchWorkspaceDrafts {
       if (!source?.available) continue;
       const release = source.retain();
       const operation = this.resolveOrphan(draft.id, draft.launchId, source.daemon)
-        .catch(error => this.options.warn(`Orphaned draft launch was not reconciled: ${
-          error instanceof Error ? error.message.slice(0, 512) : "Unexpected failure."}`))
+        .catch(error => this.options.log({ source: "THREAD", subject: "orphaned draft launch reconciliation", status: "failed", error }))
         .finally(() => { release(); this.reconciling.delete(draft.id); });
       this.reconciling.set(draft.id, operation);
     }

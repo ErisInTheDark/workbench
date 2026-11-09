@@ -20,8 +20,9 @@ type Identity = "daemon" | "sandbox";
 type FakeObject = { owner: Identity; lines: string[] };
 
 function expectRepairLogs(context: TestContext) {
-  captureTestOutput(context, process.stdout, (text) => text.startsWith("[codex-sandbox-acl] "));
-  captureTestOutput(context, process.stderr, (text) => text.startsWith("[codex-sandbox-acl] "));
+  const acl = (text: string) => / CODEX (?:patch target ACLs|sandbox ACE|sandbox ACL|sandbox root)/u.test(text.replace(/\u001b\[[0-9;]*m/gu, ""));
+  captureTestOutput(context, process.stdout, acl);
+  captureTestOutput(context, process.stderr, acl);
 }
 
 /**
