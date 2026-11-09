@@ -39,6 +39,8 @@ export interface GitProcessRunOptions {
   input?: string | Uint8Array;
   maxBuffer?: number;
   signal?: AbortSignal;
+  /** Non-zero exits the caller treats as answers (like `show-ref --exists` absent); they still reject, but slow runs log them as slow. */
+  answerExitCodes?: readonly number[];
 }
 
 export interface GitProcessResult {
@@ -212,9 +214,11 @@ export default class GitProcessHost {
     const command = maskUrlCredentials(`git ${options.args.join(" ")}`).slice(0, 300);
     const elapsedMs = performance.now() - queuedAt;
     if (this.#reportSlowRun && elapsedMs >= SLOW_RUN_MS) {
+      const answered = event.kind === "result" && !event.overflow && event.code !== null
+        && (event.code === 0 || (options.answerExitCodes?.includes(event.code) ?? false));
       this.#reportSlowRun({
         source: "GIT", subject: command.slice(0, 160), elapsedMs,
-        status: options.signal?.aborted ? "aborted" : event.kind === "result" && event.code === 0 && !event.overflow ? "slow" : "failed",
+        status: options.signal?.aborted ? "aborted" : answered ? "slow" : "failed",
         detail: `queued ${formatLogDuration(startedAt - queuedAt)}; ${path.basename(options.cwd)}`,
       });
     }

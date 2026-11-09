@@ -328,7 +328,6 @@ function createWorkbenchCoreFeature(
     },
     onError: error => logProcess({ source: "MCP", subject: "download cleanup", status: "failed", error }),
   });
-  mcpDownloads.start();
   const mcpPackages = new McpPackageInstaller({
     root: path.join(context.dataRootPath, "daemon", "mcp-servers", "packages"),
     log: logProcess,
@@ -638,12 +637,15 @@ function createWorkbenchCoreFeature(
         reportPhase("validate retained project catalog");
         await projectCatalog.start();
         ready("project catalogue");
+        mcpDownloads.start();
         ready("core");
         return;
       }
       reportPhase("prepared project catalog");
       await projectCatalog.start();
       ready("project catalogue");
+      // Settlement lookups resolve threads through the catalog, so cleanup waits for it.
+      mcpDownloads.start();
       reportPhase("composer profile startup");
       await profileStore.start();
       reportPhase("stats startup");

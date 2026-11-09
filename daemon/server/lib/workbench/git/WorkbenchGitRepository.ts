@@ -66,6 +66,8 @@ export const GIT_STATE_GENERATION_REF = "refs/worktree/workbench/state-generatio
 const realIndexPaths = new Map<string, Promise<string>>();
 /** A directory's repository root only changes if the repository is removed, which `open` re-checks on every hit. */
 const repositoryRoots = new Map<string, string>();
+/** Concurrent opens of one directory (every project at startup) share a single `rev-parse`. */
+const resolvingRoots = new Map<string, Promise<string>>();
 // Windows command lines cap near 32k characters; larger pathspec sets are batched or listed unscoped and filtered.
 const PATHSPEC_ARGUMENT_BUDGET = 16_000;
 /** Base64 of more bytes than this would not fit the JSON string a held read answers with anyway. */
@@ -313,12 +315,21 @@ export default class WorkbenchGitRepository {
     const key = path.resolve(cwd);
     const cached = repositoryRoots.get(key);
     if (cached && await gitDirectoryExists(cached)) return new WorkbenchGitRepository(cached);
-    const repoRoot = (await WorkbenchGitRepository.runAt(cwd, ["rev-parse", "--show-toplevel"])).trim();
+    let resolving = resolvingRoots.get(key);
+    if (!resolving) {
+      resolving = WorkbenchGitRepository.resolveRoot(key).finally(() => resolvingRoots.delete(key));
+      resolvingRoots.set(key, resolving);
+    }
+    return new WorkbenchGitRepository(await resolving);
+  }
+
+  private static async resolveRoot(key: string) {
+    const repoRoot = (await WorkbenchGitRepository.runAt(key, ["rev-parse", "--show-toplevel"])).trim();
     if (!repoRoot) throw new Error("Unable to find Git repository root.");
     const root = path.resolve(repoRoot);
     // Only roots themselves are cached: a subdirectory could later become a nested repository of its own.
     if (comparablePath(root) === comparablePath(key)) repositoryRoots.set(key, root);
-    return new WorkbenchGitRepository(root);
+    return root;
   }
 
   private static async runAt(
@@ -359,6 +370,7 @@ export default class WorkbenchGitRepository {
     try {
       const { stdout } = await gitProcesses.run({
         args, cwd: this.root, env: processEnvironment(this.root, env), input, ...(signal ? { signal } : {}),
+        answerExitCodes: acceptedExitCodes,
       });
       return { exitCode: 0, stdout: stdout.toString("utf8") };
     } catch (error) {
