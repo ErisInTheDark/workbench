@@ -72,12 +72,12 @@ func startHostServe(ctx context.Context, setup context.Context, port, retainedPo
 	watcher, err := client.WatchIPNBus(ctx, ipn.NotifyInitialState)
 	if err != nil {
 		cancel()
-		return nil, hostPublication{}, errors.New("host Tailscale is unavailable; install and connect Tailscale before enabling a static port")
+		return nil, hostPublication{}, hostTailscaleUnavailable("host Tailscale is unavailable; Workbench publishes once it is installed and connected")
 	}
 	initial, err := watcher.Next()
 	if err != nil || initial.SessionID == "" {
 		cancel()
-		return nil, hostPublication{}, errors.Join(errors.New("host Tailscale did not provide a foreground session"), watcher.Close())
+		return nil, hostPublication{}, errors.Join(hostTailscaleUnavailable("host Tailscale did not provide a foreground session; Workbench retries automatically"), watcher.Close())
 	}
 	owner := &hostServe{client: client, watcher: watcher, cancel: cancel, session: initial.SessionID, done: make(chan struct{})}
 	publication, err := owner.update(ctx, port, retainedPort, targets)
@@ -86,28 +86,30 @@ func startHostServe(ctx context.Context, setup context.Context, port, retainedPo
 		return nil, publication, errors.Join(err, watcher.Close())
 	}
 	go func() {
-		defer close(owner.done)
-		defer cancel()
-		for {
-			notification, err := watcher.Next()
-			if err != nil {
-				if ctx.Err() == nil {
-					onFailure(errors.New("host Tailscale foreground session ended; retry the static port in settings"))
-				}
-				return
-			}
-			if notification.ErrMessage != nil {
-				onFailure(errors.New("host Tailscale reported a foreground session failure; check its status"))
-				return
-			}
-			if notification.NetMap != nil && len(peersChanged) > 0 { peersChanged[0]() }
-			if notification.State != nil && *notification.State != ipn.Running {
-				onFailure(errors.New("host Tailscale is no longer connected; connect it and retry networking"))
-				return
-			}
-		}
+		failure := owner.watch(ctx, peersChanged)
+		cancel()
+		// Done closes first so recovery triggered by the failure always replaces this ended session.
+		close(owner.done)
+		if failure != nil { onFailure(failure) }
 	}()
 	return owner, publication, nil
+}
+
+func (owner *hostServe) watch(ctx context.Context, peersChanged []func()) error {
+	for {
+		notification, err := owner.watcher.Next()
+		if err != nil {
+			if ctx.Err() != nil { return nil }
+			return hostTailscaleUnavailable("host Tailscale foreground session ended; Workbench republishes when it reconnects")
+		}
+		if notification.ErrMessage != nil {
+			return hostTailscaleUnavailable("host Tailscale reported a foreground session failure; Workbench retries automatically")
+		}
+		if notification.NetMap != nil && len(peersChanged) > 0 { peersChanged[0]() }
+		if notification.State != nil && *notification.State != ipn.Running {
+			return hostTailscaleUnavailable("host Tailscale is no longer connected; Workbench republishes when it reconnects")
+		}
+	}
 }
 
 func (owner *hostServe) update(ctx context.Context, port, retainedPort uint16, targets hostTargets) (hostPublication, error) {

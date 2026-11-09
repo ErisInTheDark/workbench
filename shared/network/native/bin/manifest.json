@@ -3,13 +3,13 @@
   "artifacts": {
     "windows-x64": {
       "file": "windows-x64/workbench-network.exe",
-      "sha256": "4d24c1d0735a37f852bbe70d815fd5ffd0a8f6202fa270e86b594f7f9d781416",
-      "sourceHash": "fc9c4b5361bbc59f7aa3f1e36e7cc4a6c4e2dd6d3c70d86f1c7853eaac88c270"
+      "sha256": "416c8bf8553b99fafbe74d47f81d3644bc5922943a1100d0dfac3feb3a1d01fc",
+      "sourceHash": "2f16493bc0be44280be27401f52d5cb68d7635d76add66160fe330aad3843324"
     },
     "linux-x64": {
       "file": "linux-x64/workbench-network",
-      "sha256": "8e0b4f3f7e017f68c4ccfd9fca36537caa7456fd5bac5d21141ab9e5e4b6ba6a",
-      "sourceHash": "fc9c4b5361bbc59f7aa3f1e36e7cc4a6c4e2dd6d3c70d86f1c7853eaac88c270"
+      "sha256": "e390626bc9635d693dd48904b206fe17fe2e7d7beb5ef2af74710af1bb61da83",
+      "sourceHash": "2f16493bc0be44280be27401f52d5cb68d7635d76add66160fe330aad3843324"
     }
   }
 }

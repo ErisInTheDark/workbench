@@ -52,6 +52,7 @@ type networkProcess struct {
 	private   *privateNetwork
 	authority *networkAuthority
 	host      *hostServe
+	recovery  *hostRecovery
 	persistenceMu sync.Mutex
 	persistence map[string]*memberPersistence
 	networkPersistence map[string]*networkPersistence
@@ -77,6 +78,7 @@ func main() {
 		},
 	}
 	owner.access.ownsConnection = owner.ownsConnection
+	owner.recovery = newHostRecovery(owner.recoverHost)
 	protocolError := serveProtocol(ctx, os.Stdin, writer, owner.dispatch)
 	closeError := owner.close()
 	if err := errors.Join(protocolError, closeError); err != nil {
@@ -416,6 +418,7 @@ func (owner *networkProcess) configureHost(ctx context.Context, configuration si
 		}
 	}
 	if !settings.Enabled && !configuration.PublishDaemon {
+		owner.recovery.stop()
 		var err error
 		if owner.host != nil {
 			err = owner.host.close()
@@ -487,7 +490,9 @@ func (owner *networkProcess) configureHost(ctx context.Context, configuration si
 	address := "http://" + net.JoinHostPort(ip, strconv.Itoa(int(settings.Port)))
 	daemonAddress := "http://" + net.JoinHostPort(ip, strconv.Itoa(int(daemonTailnetPort)))
 	owner.mu.Lock()
-	if owner.runtime.HostServe.Phase != "failed" {
+	// A failure reported while publishing (the session ending) keeps its pending recovery.
+	published := owner.runtime.HostServe.Phase != "failed"
+	if published {
 		owner.runtime.HostServe = modeStatus{Phase: "ready", URL: &address}
 		if targets.app == "" { owner.runtime.HostServe = modeStatus{Phase: "off"} }
 		// The app still serves without vis pages, so their failure is a note on a ready app, not a failure of it.
@@ -506,12 +511,24 @@ func (owner *networkProcess) configureHost(ctx context.Context, configuration si
 		}
 	}
 	owner.mu.Unlock()
+	if published { owner.recovery.stop() }
+}
+
+func (owner *networkProcess) recoverHost(ctx context.Context) {
+	owner.actions.Lock()
+	defer owner.actions.Unlock()
+	if ctx.Err() != nil { return }
+	owner.mu.Lock()
+	configuration := owner.config
+	owner.mu.Unlock()
+	owner.configureHost(ctx, configuration)
+	owner.emit()
 }
 
 func hostIdentityFromStatus(status *ipnstate.Status) (hostIdentity, error) {
 	if status == nil || status.BackendState != "Running" || status.Self == nil ||
 		status.Self.ID == "" || len(status.TailscaleIPs) == 0 {
-		return hostIdentity{}, errors.New("host Tailscale is not connected; connect it and retry networking")
+		return hostIdentity{}, hostTailscaleUnavailable("host Tailscale is not connected; Workbench publishes once it connects")
 	}
 	ip := status.TailscaleIPs[0].String()
 	for _, address := range status.TailscaleIPs {
@@ -526,7 +543,7 @@ func hostIdentityFromStatus(status *ipnstate.Status) (hostIdentity, error) {
 func (owner *networkProcess) refreshHostIdentity(ctx context.Context) (hostIdentity, error) {
 	status, err := (&local.Client{}).Status(ctx)
 	if err != nil {
-		return hostIdentity{}, errors.New("host Tailscale is unavailable; install and connect Tailscale before enabling networking")
+		return hostIdentity{}, hostTailscaleUnavailable("host Tailscale is unavailable; Workbench publishes once it is installed and connected")
 	}
 	identity, err := hostIdentityFromStatus(status)
 	if err != nil { return hostIdentity{}, err }
@@ -546,6 +563,11 @@ func (owner *networkProcess) hostFailure(err error) {
 	owner.runtime.DaemonServe = modeStatus{Phase: "failed", Message: &message}
 	owner.mu.Unlock()
 	owner.emit()
+	if isHostTailscaleUnavailable(err) {
+		owner.recovery.start(owner.ctx)
+	} else {
+		owner.recovery.stop()
+	}
 }
 
 func (owner *networkProcess) close() error {

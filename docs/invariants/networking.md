@@ -3,7 +3,7 @@
 - Browser workspace state and commands use one app WebSocket; app owns cross-daemon routing and independent daemon connections.
 - App admission grants its reachable daemon workspace. Authenticate each hop and apply the connecting machine's existing grants.
 - Authenticate remote app and daemon ingress through Tailscale; discard caller-supplied identity headers, enforce the network owner's grants on every published transport, and close owned connections on revocation.
-- Keep one network identity and policy receiver per installation. App disposal must not stop daemon publication, DNS or policy reception.
+- Keep one network identity and policy receiver per installation. App disposal must not stop daemon publication, DNS or policy reception; host publication recovers by itself when host Tailscale (re)connects.
 - Keep the CA private key with the authority; a persistent leaf key identifies an installation while Tailscale node IDs are replaceable transport identities. Rebind only after key proof with the prior app node offline, migrating every directory reference atomically. DNS serving is independent of ownership, and ownership transfer preserves root trust through durable prepare, relinquish, and activate phases without automatic root replacement.
 - Browser HTTPS proof fetches each app's trust probe, never the browsed hostname, so certificate exceptions cannot pass for root trust.
 - Persist network configuration, membership, grants, and handover or rename intent before acknowledging native changes; if persistence fails, keep the previous safe state and expose the failure.
