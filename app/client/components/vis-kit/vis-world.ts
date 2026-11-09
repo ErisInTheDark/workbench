@@ -136,7 +136,7 @@ export default class VisWorld {
         identity: { harness: "codex", threadId }, lifecycle: LIFECYCLES[thread.status ?? "completed"],
         metadata: { archived: false, pinned: Boolean(thread.pinned), snoozed: false },
         ...(thread.claimedPaths?.length ? { gitArc: {
-          phase: "active", checkpointCommit: sha(`${thread.id}/checkpoint`), claimedPaths: thread.claimedPaths, proposals: [],
+          phase: "active", checkpointCommit: sha(`${thread.id}/checkpoint`), claimCount: thread.claimedPaths.length, proposals: [],
         } } : {}),
       });
       return { folder, row, key: getProjectQualifiedThreadDisplayKey(folder.logicalProjectId, getThreadDisplayThreadKey("codex", threadId)) };

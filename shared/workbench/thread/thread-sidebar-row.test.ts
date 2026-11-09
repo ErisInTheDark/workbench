@@ -1,9 +1,10 @@
-/* No production exports. Tests protect sidebar rows staying list-rendering only: per-thread detail never rides a row, and subagents fold into their parent's claims instead of listing. */
+/* No production exports. Tests protect sidebar rows staying list-rendering only: per-thread detail and claim paths never ride a row, older daemons' path rows still count, and subagents fold into their parent's claims instead of listing. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkbenchThreadIdSchema } from "../identity.ts";
 import { projectSidebarRow, projectSidebarRowSnapshot, WorkbenchThreadSidebarRowSchema } from "./thread-sidebar-row.ts";
 import type { WorkbenchThreadSidebarEntry } from "./thread-state.ts";
+import { getWorkbenchGitArcClaimCounts, getWorkbenchGitArcPlanScopeCount } from "./thread-git-arc-counts.ts";
 
 const id = (suffix: number) => WorkbenchThreadIdSchema.parse(`00000000-0000-4000-8000-${String(suffix).padStart(12, "0")}`);
 const parentId = id(1);
@@ -47,8 +48,8 @@ test("subagents never list as sidebar rows; their parent carries only its direct
   } as never);
   assert.deepEqual(snapshot.entries.map(entry => entry.entryKind), ["thread"]);
   const parent = snapshot.entries[0]!;
-  assert.deepEqual(parent.entryKind === "thread" ? parent.subagentClaims?.map(({ name, claimedPaths }) => [name, claimedPaths]) : null,
-    [["Zed", ["src/b.ts"]]]);
+  assert.deepEqual(parent.entryKind === "thread" ? parent.subagentClaims?.map(({ name, claimCount }) => [name, claimCount]) : null,
+    [["Zed", 1]]);
   assert.equal(projectSidebarRowSnapshot(snapshot), snapshot, "folded snapshots re-project by identity, keeping their claims");
 });
 
@@ -66,8 +67,36 @@ test("re-projecting unchanged full entries keeps every row's identity, so keyed 
   assert.notEqual(changed.entries[1], first.entries[1]);
 });
 
-test("a full thread entry projects to a row without per-thread detail that the strict row schema accepts", () => {
-  const row = projectSidebarRow(thread());
+test("rows from older daemons still carrying paths parse and count the same as count rows", () => {
+  const commit = "a".repeat(40);
+  const base = projectSidebarRow(thread());
+  const legacy = WorkbenchThreadSidebarRowSchema.parse({
+    ...base, gitArc: { phase: "active", checkpointCommit: commit, proposals: [], claimedPaths: ["a.ts", "b.ts"], stashedPaths: ["s.ts"] },
+    gitArcPlan: { checkpointCommit: commit, scopePaths: ["c.ts"] },
+  });
+  const current = WorkbenchThreadSidebarRowSchema.parse({
+    ...base, gitArc: { phase: "active", checkpointCommit: commit, proposals: [], claimCount: 2, stashCount: 1 },
+    gitArcPlan: { checkpointCommit: commit, scopeCount: 1 },
+  });
+  const counts = (row: typeof legacy) => row.entryKind === "thread"
+    ? [getWorkbenchGitArcClaimCounts(row.gitArc), getWorkbenchGitArcPlanScopeCount(row.gitArcPlan)] : null;
+  assert.deepEqual(counts(legacy), counts(current));
+  assert.deepEqual(counts(current), [{ claimed: 2, stashed: 1 }, 1]);
+});
+
+test("a full thread entry projects to a row without per-thread detail or claim paths that the strict row schema accepts", () => {
+  const commit = "a".repeat(40);
+  const row = projectSidebarRow({
+    ...thread(),
+    gitArc: {
+      checkpointCommit: commit, claimedPaths: ["src/a.ts", "src/b.ts"], stashedPaths: ["src/s.ts"], intentDescription: "",
+      intentName: "busy", phase: "active", proposals: [], updatedAt: "2026-11-09T00:00:00.000Z",
+    },
+    gitArcPlan: { checkpointCommit: commit, intentDescription: "", intentName: "next", scopePaths: ["src/c.ts"], updatedAt: "2026-11-09T00:00:00.000Z" },
+  } as WorkbenchThreadSidebarEntry);
   assert.deepEqual(["gitCommitHistory", "previousTitles", "profile"].filter(field => field in row), []);
+  assert.ok(!JSON.stringify(row).includes("src/"), "claim, stash and plan paths ride the claims read, never a row");
+  assert.ok(row.entryKind === "thread");
+  assert.deepEqual([row.gitArc?.claimCount, row.gitArc?.stashCount, row.gitArcPlan?.scopeCount], [2, 1, 1]);
   assert.equal(WorkbenchThreadSidebarRowSchema.safeParse(row).success, true);
 });

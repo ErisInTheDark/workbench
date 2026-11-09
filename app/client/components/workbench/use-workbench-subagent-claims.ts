@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WorkbenchSubagentClaims: one direct child's active claim paths with its name, colour identity, and title.
+ * - WorkbenchSubagentClaims: one direct child's active claim count with its name, colour identity, and title.
  * - useWorkbenchSubagentClaims: subscribe to a parent's direct-child claims from its listing member; the result keeps its
  *   identity until the claims change.
  */
@@ -11,10 +11,11 @@ import { useCallback, useContext, useMemo, useRef, useSyncExternalStore } from "
 import type { WorkbenchThreadListing } from "workbench-shared/types";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import type { ThreadAgentIdentitySubject } from "../../workbench/thread/thread-subagents";
+import { getWorkbenchSubagentClaimCount } from "workbench-shared/workbench/thread/thread-git-arc-counts";
 import WorkbenchClientContext from "./workbench-client-context";
 
 export interface WorkbenchSubagentClaims extends ThreadAgentIdentitySubject {
-  claimedPaths: readonly string[];
+  claimCount: number;
   threadId: string;
   title: string;
 }
@@ -41,6 +42,7 @@ function selectClaims(members: WorkbenchThreadListing["members"], parentThreadId
   if (!parentThreadId) return NO_CLAIMS;
   const member = Object.values(members).find(candidate => candidate.ref.kind === "thread"
     && candidate.ref.identity.threadId === parentThreadId && candidate.subagentClaims);
-  return member?.subagentClaims?.length ? [...member.subagentClaims]
+  return member?.subagentClaims?.length ? member.subagentClaims
+    .map(({ claimedPaths: _paths, ...claim }) => ({ ...claim, claimCount: getWorkbenchSubagentClaimCount({ ...claim, claimedPaths: _paths }) }))
     .sort((left, right) => left.name.localeCompare(right.name) || left.threadId.localeCompare(right.threadId)) : NO_CLAIMS;
 }

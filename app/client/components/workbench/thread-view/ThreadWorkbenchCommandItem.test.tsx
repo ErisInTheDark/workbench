@@ -12,7 +12,8 @@ import type { WorkbenchThreadSidebarStore } from "workbench-shared/types";
 import { createGitArcFailureFromError, createGitArcOperationRejected, describeGitArcFailure, formatGitArcFailureReceipt, type GitArcFailure } from "workbench-shared/workbench/git/git-arc-failures";
 import { GitArcRejectionError, gitArcRejectionIssue } from "workbench-shared/workbench/git/git-arc-rejections";
 import { getWorkbenchMcpCommandRoute } from "../../../workbench/thread/thread-command-matchers";
-import type { WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
+import { projectWorkbenchThreadClaimIntersections, type WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
+import ThreadStore, { EMPTY_THREAD_STORE_STATE, type ThreadStoreActions } from "../../../workbench/thread/ThreadStore";
 import WorkbenchClientProvider from "../WorkbenchClientProvider";
 import type { WorkbenchClientController } from "../workbench-client-context";
 import ProjectFactsStore from "../../../workbench/project/ProjectFactsStore";
@@ -307,7 +308,16 @@ function createClient(
       voice: { settings: { subscribe: () => () => {}, enabled: false } } as unknown as NonNullable<WorkbenchClientController["mounted"]>["voice"],
       projectFileIndexStore: {} as NonNullable<WorkbenchClientController["mounted"]>["projectFileIndexStore"],
       projectFacts: new ProjectFactsStore({ observe: () => pendingFacts }, () => {}),
-      getThreadStore: () => { throw new Error("Unexpected thread view during command rendering."); },
+      // Intersection cards lease the thread observation, which the daemon fills from the project's full entries.
+      getThreadStore: (projectId, target) => new ThreadStore(projectId, target, publish => {
+        const entries = (sourceStore!.getLocationSnapshot!(ownerLocation)?.entries ?? []) as WorkbenchThreadSidebarEntry[];
+        const threadId = target.kind === "draft" ? "" : target.threadId;
+        const entry = entries.find(candidate => candidate.entryKind !== "draft" && candidate.identity.threadId === threadId);
+        publish({ summary: { ...EMPTY_THREAD_STORE_STATE.summary, status: entry ? "ready" : "loading",
+          entry: entry && entry.entryKind !== "draft" ? entry : null,
+          claimIntersections: entry && entry.entryKind !== "draft" ? projectWorkbenchThreadClaimIntersections(entries, entry.identity) : null } });
+        return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {} };
+      }),
       threadOwnerFor: () => ({
         ...ownerLocation, hostname: "local", rootPath: "/project", displayPath: "project",
       }),

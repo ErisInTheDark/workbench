@@ -23,6 +23,7 @@ import type {
   WorkbenchThreadRouteTarget as WorkbenchThreadTarget, WorkbenchThreadTarget as ListedTarget,
 } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
+import { getWorkbenchGitArcClaimCounts } from "workbench-shared/workbench/thread/thread-git-arc-counts";
 import {
   isWorkbenchThreadRowDragPayload,
   WORKBENCH_THREAD_ORDER_DROP_TARGET_ID,
@@ -188,7 +189,7 @@ export default function WorkbenchThreadListRow({
   const targetIdentity = entry.entryKind === "thread" ? entry.identity : null;
   const targetReady = entry.entryKind === "thread"
     && entry.lifecycle.kind === "completed"
-    && !(entry.gitArc?.claimedPaths.length);
+    && !getWorkbenchGitArcClaimCounts(entry.gitArc).claimed;
   const folderDropEnabled = Boolean(
     isWorkbenchThreadRowDragPayload(activeDragPayload)
     && targetIdentity

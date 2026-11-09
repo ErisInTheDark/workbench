@@ -28,7 +28,8 @@ import type { WorkbenchThreadTodo } from "workbench-shared/workbench/thread/thre
 import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbench/thread/thread-addressed-feedback";
 import type { NetworkHistoryEntry } from "workbench-shared/workbench/network/network-access";
 import type {
-  WorkbenchBackgroundShell, WorkbenchShellOutputEntry, WorkbenchShellQueueEntry, WorkbenchThreadSidebarEntry, WorkbenchThreadRouteTarget,
+  WorkbenchBackgroundShell, WorkbenchObservedClaimIntersections, WorkbenchShellOutputEntry, WorkbenchShellQueueEntry,
+  WorkbenchThreadSidebarEntry, WorkbenchThreadRouteTarget,
 } from "workbench-shared/workbench/thread/thread-state";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import type { DraftId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
@@ -92,6 +93,10 @@ export interface ThreadSummarySlice {
   gitArcClaimChanges: ThreadGitArcClaimObservation | null;
   /** Child heads by thread id, for subagent tab labels and linked items. */
   relatedHeads: Record<string, ThreadHead>;
+  /** Direct children's live claim paths by thread id; sidebar rows only count them. */
+  subagentClaimPaths: Record<string, readonly string[]>;
+  /** The root thread's intersections with other threads' claims and plans; null for subagents and older daemons. */
+  claimIntersections: WorkbenchObservedClaimIntersections | null;
   /** Drafts only: the local draft document the app launches a thread from on first send. */
   draftDocument: ThreadPayload | null;
 }
@@ -203,7 +208,7 @@ export interface ThreadStoreSource {
 export const EMPTY_THREAD_STORE_STATE: ThreadStoreState = {
   summary: {
     status: "loading", error: null, head: null, entry: null, subagents: [], rateLimits: null,
-    gitArcProposals: {}, gitArcClaimChanges: null, relatedHeads: {}, draftDocument: null,
+    gitArcProposals: {}, gitArcClaimChanges: null, relatedHeads: {}, subagentClaimPaths: {}, claimIntersections: null, draftDocument: null,
   },
   turns: { transcript: { status: "idle" }, turns: NO_TURNS, canLoadOlder: false, liveTurnId: null },
   questionnaire: { pending: null },

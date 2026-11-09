@@ -4,7 +4,7 @@
  * - isPinnedDraftSummaryEntry: identify pinned draft summaries, which carry no full draft.
  * - isLaunchingDraftEntry: identify draft rows standing in for their launching thread.
  * - describeThreadWait: identify explicit compaction or ordinary waiting presentation.
- * - describeThreadEntry: derive a thread entry's group, lifecycle status, icon, tone, claims, and activity time.
+ * - describeThreadEntry: derive a thread entry's group, lifecycle status, icon, tone, claim counts, and activity time.
  */
 import type { ComponentType } from "react";
 import {
@@ -12,6 +12,7 @@ import {
   type WorkbenchPinnedThreadSummaryEntry,
 } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
+import { getWorkbenchGitArcClaimCounts, getWorkbenchGitArcPlanScopeCount } from "workbench-shared/workbench/thread/thread-git-arc-counts";
 import type { ThreadSummaryFacts } from "workbench-shared/workbench/thread/thread-summary";
 import { formatRateLimitResetTime } from "../../workbench/rate-limit-display";
 import {
@@ -59,9 +60,8 @@ export function describeThreadEntry(entry: ThreadListEntry, { attentionLabel = "
   const lifecycle = entry.entryKind === "draft" ? null : entry.lifecycle;
   const gitArc = entry.entryKind === "draft" ? null : entry.gitArc ?? null;
   const hasActiveGitArc = gitArc?.phase === "active";
-  const claimedPaths = gitArc?.claimedPaths ?? [];
-  const stashedPaths = gitArc?.stashedPaths ?? [];
-  const stashed = !claimedPaths.length && stashedPaths.length > 0;
+  const { claimed: claimCount, stashed: stashCount } = getWorkbenchGitArcClaimCounts(gitArc);
+  const stashed = !claimCount && stashCount > 0;
   const hasProposedCommit = Boolean(gitArc?.proposals.some(({ status }) => status === "proposed"));
   const wait = describeThreadWait(entry, facts);
   const resumeAt = lifecycle?.kind === "needsAttention" && lifecycle.reason === "providerFailed" ? lifecycle.resumeAt : undefined;
@@ -90,7 +90,7 @@ export function describeThreadEntry(entry: ThreadListEntry, { attentionLabel = "
               : "Completed";
   const hasAttentionDetails = entry.entryKind !== "draft" && Boolean(
     attentionLabel.trim() || hasProposedCommit
-    || ("gitArcPlan" in entry && entry.gitArcPlan?.scopePaths.length)
+    || ("gitArcPlan" in entry && getWorkbenchGitArcPlanScopeCount(entry.gitArcPlan))
     || ("pendingQuestionnaire" in entry && entry.pendingQuestionnaire)
     || ("canCompleteQuestionnaire" in entry && entry.canCompleteQuestionnaire)
     || (lifecycle?.kind === "needsAttention" && lifecycle.reason === "pendingInput")
@@ -108,13 +108,13 @@ export function describeThreadEntry(entry: ThreadListEntry, { attentionLabel = "
         : "completed";
   return {
     activityAt: entry.activityAt,
-    claimedPaths,
+    claimCount,
     group,
     Icon,
     lifecycle,
     showProposedCommit,
+    stashCount,
     stashed,
-    stashedPaths,
     status,
     statusClassName: entry.entryKind === "draft" && !launching ? "text-fg/muted" : getWorkbenchThreadStatusClassName(statusTone),
     statusTone,

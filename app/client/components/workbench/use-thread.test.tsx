@@ -8,11 +8,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import type { WorkbenchThreadSidebarStore } from "workbench-shared/types";
-import type { WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
+import { projectWorkbenchThreadClaimIntersections, type WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
 import WorkbenchClientProvider from "./WorkbenchClientProvider";
 import type { WorkbenchClientController } from "./workbench-client-context";
 import { useThread } from "./use-thread";
-import ThreadStore, { type ThreadStoreActions } from "../../workbench/thread/ThreadStore";
+import ThreadStore, { EMPTY_THREAD_STORE_STATE, type ThreadStoreActions } from "../../workbench/thread/ThreadStore";
 import WorkbenchProjectNavigation from "../../workbench/navigation/workbench-project-navigation";
 import ProjectFactsStore from "../../workbench/project/ProjectFactsStore";
 import WorkbenchThreadClient from "../../workbench/WorkbenchThreadClient";
@@ -106,7 +106,7 @@ function ThreadStateProbe({ projectId }: { projectId: string }) {
   return (
     <output>
       {selected
-        ? `${selected.lifecycle.kind}:${selected.gitArc?.phase}:${selected.gitArcPlan?.scopePaths.join(",")}`
+        ? `${selected.lifecycle.kind}:${selected.gitArc?.phase}:${selected.gitArcPlan?.scopePaths?.join(",")}`
         : "missing"}
     </output>
   );
@@ -154,6 +154,12 @@ test("arc selectors read the owner's source, not a selected sidebar with the sam
   const ownerClient = {
     ...client,
     mounted: { ...client.mounted, threadSidebar: store,
+      // The thread observation names intersecting threads; the hook resolves them through the owner's source rows.
+      getThreadStore: (projectId, target) => new ThreadStore(projectId, target, publish => {
+        publish({ summary: { ...EMPTY_THREAD_STORE_STATE.summary, status: "ready", entry,
+          claimIntersections: projectWorkbenchThreadClaimIntersections(source.entries, entry.identity) } });
+        return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {} };
+      }),
       threadOwnerFor: () => ({ ...location, hostname: "local", rootPath: "/repo", displayPath: "repo" }) },
   } satisfies WorkbenchClientController;
   let result!: {

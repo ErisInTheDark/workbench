@@ -6,9 +6,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import type { WorkbenchThreadSidebarStore } from "workbench-shared/types";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
-import type {
-  WorkbenchThreadLifecycle, WorkbenchThreadSidebarEntry,
+import {
+  projectWorkbenchThreadClaimIntersections, type WorkbenchThreadLifecycle, type WorkbenchThreadSidebarEntry,
 } from "workbench-shared/workbench/thread/thread-state";
+import ThreadStore, { EMPTY_THREAD_STORE_STATE, type ThreadStoreActions } from "../../../workbench/thread/ThreadStore";
 import WorkbenchClientContext from "../workbench-client-context";
 import type { WorkbenchClientController } from "../workbench-client-context";
 import ThreadStatusArea, { getThreadStatusAttention } from "./ThreadStatusArea";
@@ -121,9 +122,16 @@ function renderPlanStatus(active: boolean, liveVerb: string | null = null) {
     getSnapshot: () => null,
     subscribe: () => () => undefined,
   } satisfies WorkbenchThreadSidebarStore;
+  // The thread observation computes intersections where every thread's claim paths live.
+  const store = new ThreadStore(projectId, { kind: "provider", harness: "codex", threadId: planOwner.identity.threadId }, publish => {
+    publish({ summary: { ...EMPTY_THREAD_STORE_STATE.summary, status: "ready", entry: planOwner,
+      claimIntersections: projectWorkbenchThreadClaimIntersections(snapshot.entries, planOwner.identity) } });
+    return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {} };
+  });
   const client = {
     controls: null,
     mounted: {
+      getThreadStore: () => store,
       threadOwnerFor: () => ({
         ...ownerLocation,
         displayPath: "project",

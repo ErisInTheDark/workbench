@@ -8,6 +8,7 @@ import type { MouseEvent } from "react";
 import type { ThreadPayload, WorkbenchHarness, WorkbenchSubagentSummary } from "workbench-shared/types";
 import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
 import { ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
+import { getWorkbenchGitArcClaimCounts } from "workbench-shared/workbench/thread/thread-git-arc-counts";
 import {
   getWorkbenchThreadSettlementHold, gitArcPreventsThreadSettlement, type WorkbenchThreadLifecycle,
 } from "workbench-shared/workbench/thread/thread-state";
@@ -100,8 +101,7 @@ function SubagentTabLink({
   const settleable = (tab.subagent?.lifecycle?.kind === "completed" || tab.subagent?.lifecycle?.kind === "stopped")
     && !gitArcPreventsThreadSettlement(summary?.row.gitArc) && !getWorkbenchThreadSettlementHold(summary?.facts);
   const hasComposerDraft = useWorkbenchComposerDraftPresence(projectId, tab.id);
-  const claimedCount = summary?.row.gitArc?.claimedPaths.length ?? 0;
-  const stashedCount = summary?.row.gitArc?.stashedPaths?.length ?? 0;
+  const { claimed: claimedCount, stashed: stashedCount } = getWorkbenchGitArcClaimCounts(summary?.row.gitArc);
   const accentChromaPercent = selected ? 90 : 55;
   return (
     <ContextMenuCapability

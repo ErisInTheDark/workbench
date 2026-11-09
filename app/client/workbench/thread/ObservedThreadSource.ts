@@ -259,14 +259,21 @@ export default function createObservedThreadSource(
     gitArc.sync(entry, head?.cwd || null);
     gitArcClaims.sync(entry, views && head?.cwd ? head.cwd : null);
     const subagents: WorkbenchSubagentSummary[] = ports.observations.getSubagents(observationKey);
-    const relatedHeads = Object.fromEntries((state.observation?.entries ?? []).flatMap(candidate =>
+    const family = state.observation?.entries ?? [];
+    const relatedHeads = Object.fromEntries(family.flatMap(candidate =>
       candidate.entryKind === "subagent" ? [[candidate.identity.threadId, headOf(candidate, runtime[candidate.identity.threadId], candidate.cwd)]] : []));
+    const subagentClaimPaths = Object.fromEntries(family.flatMap(candidate =>
+      candidate.entryKind === "subagent" && candidate.parentThreadId === threadId && candidate.gitArc?.claimedPaths.length
+        ? [[candidate.identity.threadId, candidate.gitArc.claimedPaths]] : []));
+    // The observation computes intersections for its root only.
+    const claimIntersections = entry?.entryKind === "thread" ? state.observation?.claimIntersections ?? null : null;
     const pendingQuestionnaire = pendingOf(entry, runtime[threadId]);
     publish({
       summary: {
         status: failure ? "failed" : entry ? "ready" : "loading", error: failure, head, entry,
         subagents, rateLimits: entry ? ports.readRateLimits(entry.identity.harness) : null,
-        gitArcProposals: gitArc.proposals, gitArcClaimChanges: gitArcClaims.claimChanges, relatedHeads, draftDocument: null,
+        gitArcProposals: gitArc.proposals, gitArcClaimChanges: gitArcClaims.claimChanges, relatedHeads,
+        subagentClaimPaths, claimIntersections, draftDocument: null,
       },
       turns: createThreadTurnsSlice(transcriptState, Boolean(current?.hasPreviousTurns), hasLiveTurn(entry, runtime[threadId])),
       questionnaire: { pending: pendingQuestionnaire },
@@ -479,7 +486,8 @@ export default function createObservedThreadSource(
           observation?.release();
           observation = null;
           publish({ summary: { status: "loading", error: null, head: null, entry: null, subagents: [], rateLimits: null,
-            gitArcProposals: {}, gitArcClaimChanges: null, relatedHeads: {}, draftDocument: null } });
+            gitArcProposals: {}, gitArcClaimChanges: null, relatedHeads: {}, subagentClaimPaths: {}, claimIntersections: null,
+            draftDocument: null } });
         } else sync();
       };
     },

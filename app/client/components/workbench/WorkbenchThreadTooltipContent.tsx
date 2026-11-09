@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - ThreadTooltipSection: one flush tooltip section under a hairline; `bleed` spans the tooltip surface's padding for edge-to-edge notices.
- * - default ThreadTooltipContent: render thread title (optionally after an agent name) with its title history beneath, status, then caller sections and active claim paths grouped per coloured, titled subagent, without exposing stashed paths.
+ * - default ThreadTooltipContent: render thread title (optionally after an agent name) with its title history beneath, status, then caller sections and active claim paths (leased from the thread observation) grouped per coloured, titled subagent, without exposing stashed paths.
  */
 "use client";
 
@@ -11,7 +11,9 @@ import type { WorkbenchHarness } from "workbench-shared/types";
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import ClaimedPathsPanel from "./ClaimedPathsPanel";
 import ThreadAgentName from "./thread-view/ThreadAgentName";
+import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchSubagentClaims } from "./use-workbench-subagent-claims";
+import { useThread } from "./use-thread";
 import { SnoozedThreadIcon, type IconProps } from "./workbench-icons";
 import WorkbenchRelativeTime from "./WorkbenchRelativeTime";
 import WorkbenchThreadTitleHistory from "./WorkbenchThreadTitleHistory";
@@ -24,10 +26,50 @@ export function ThreadTooltipSection({ bleed = false, className = "", ...section
   return <section {...section} className={`min-w-0 border-t border-fg/10 pt-2 ${bleed ? "-mx-3" : ""} ${className}`} />;
 }
 
+/** Rows only count claims; the open tooltip leases the thread, whose observation carries the paths. */
+function ClaimedFiles({ projectId, subagentClaims, target, withOwn }: {
+  projectId: ProjectId;
+  subagentClaims: readonly WorkbenchSubagentClaims[];
+  target: WorkbenchThreadRouteTarget;
+  withOwn: boolean;
+}) {
+  const thread = useThread(projectId, target);
+  if (!thread.entry) {
+    return (
+      <ThreadTooltipSection aria-label="Claimed files">
+        <p className="m-0 text-[0.76rem] text-fg/muted">{thread.status === "failed" ? "Claimed files are unavailable." : "Loading claimed files…"}</p>
+      </ThreadTooltipSection>
+    );
+  }
+  const ownClaims = withOwn ? thread.entry.gitArc?.claimedPaths ?? [] : [];
+  const children = subagentClaims.flatMap(child => {
+    const paths = thread.subagentClaimPaths[child.threadId];
+    return paths?.length ? [{ child, paths }] : [];
+  });
+  if (!ownClaims.length && !children.length) return null;
+  return (
+    <ThreadTooltipSection aria-label="Claimed files" className="flex flex-col gap-2">
+      {ownClaims.length ? (
+        <ClaimedPathsPanel label={children.length ? "Main agent" : undefined} paths={ownClaims} projectId={projectId} />
+      ) : null}
+      {children.map(({ child, paths }) => (
+        <ClaimedPathsPanel
+          key={child.threadId}
+          label={<ThreadAgentName subagent={child} thread={null} />}
+          paths={paths}
+          projectId={projectId}
+          title={child.title}
+        />
+      ))}
+    </ThreadTooltipSection>
+  );
+}
+
 export default function ThreadTooltipContent({
   activityAt,
   agentName,
-  claimedPaths,
+  claimCount,
+  claimsTarget,
   extraDetails,
   Icon,
   projectId,
@@ -42,7 +84,10 @@ export default function ThreadTooltipContent({
   activityAt: number;
   /** Shown before the title, e.g. a coloured subagent name. */
   agentName?: ReactNode;
-  claimedPaths: readonly string[];
+  /** The row's live claim count; stashed-only arcs show none. */
+  claimCount: number;
+  /** The thread whose observation lists the claimed paths; absent shows no paths. */
+  claimsTarget?: WorkbenchThreadRouteTarget | null;
   /** Caller sections between the status line and claims, as a questionnaire card and `ThreadTooltipSection`s. */
   extraDetails?: ReactNode;
   Icon: ComponentType<IconProps>;
@@ -56,7 +101,7 @@ export default function ThreadTooltipContent({
   title: string;
   identity?: { harness: WorkbenchHarness; threadId: WorkbenchThreadId };
 }) {
-  const ownClaims = stashed ? [] : claimedPaths;
+  const withOwn = !stashed && claimCount > 0;
   return (
     <div data-thread-project-file-link-boundary="true" className="flex max-h-full min-w-0 max-w-[min(28rem,calc(100vw-2rem))] flex-col gap-2">
       <div className="flex min-w-0 flex-col gap-0.5">
@@ -74,21 +119,8 @@ export default function ThreadTooltipContent({
         <WorkbenchRelativeTime className="shrink-0" timestampMs={activityAt} />
       </div>
       {extraDetails}
-      {ownClaims.length || subagentClaims.length ? (
-        <ThreadTooltipSection aria-label="Claimed files" className="flex flex-col gap-2">
-          {ownClaims.length ? (
-            <ClaimedPathsPanel label={subagentClaims.length ? "Main agent" : undefined} paths={ownClaims} projectId={projectId} />
-          ) : null}
-          {subagentClaims.map((child) => (
-            <ClaimedPathsPanel
-              key={child.threadId}
-              label={<ThreadAgentName subagent={child} thread={null} />}
-              paths={child.claimedPaths}
-              projectId={projectId}
-              title={child.title}
-            />
-          ))}
-        </ThreadTooltipSection>
+      {claimsTarget && (withOwn || subagentClaims.length) ? (
+        <ClaimedFiles projectId={projectId} subagentClaims={subagentClaims} target={claimsTarget} withOwn={withOwn} />
       ) : null}
     </div>
   );

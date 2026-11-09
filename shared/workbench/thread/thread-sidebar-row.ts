@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchSidebarGitArcSchema/WorkbenchSidebarGitArc: re-exported lean Git work for sidebar rows.
- * - WorkbenchSidebarGitArcPlanSchema/WorkbenchSidebarGitArcPlan: inactive-plan scope a sidebar row needs for collisions.
+ * - WorkbenchSidebarGitArcPlanSchema/WorkbenchSidebarGitArcPlan: an inactive plan's checkpoint and scope size (paths from older daemons).
  * - WorkbenchSidebarSubagentClaimsSchema/WorkbenchSidebarSubagentClaims: a parent's direct subagents holding active claims.
  * - WorkbenchThreadSidebarRowVersionSchema: the row version older browsers still request; rows no longer differ by it.
  * - WorkbenchThreadSidebarRowSchema/WorkbenchThreadSidebarRow: lean list-rendering row; per-thread detail rides the thread observation.
@@ -15,23 +15,25 @@
  */
 import { z } from "zod";
 import {
-  settleWorkbenchQuestionnaireWait, WorkbenchSidebarGitArcSchema, WorkbenchThreadSidebarEntryVariants, type WorkbenchSidebarGitArc,
-  type WorkbenchThreadSidebarEntry,
-  WorkbenchThreadSidebarSnapshotSchema, type WorkbenchThreadSidebarSnapshot,
+  projectWorkbenchSidebarGitArc, settleWorkbenchQuestionnaireWait, WorkbenchSidebarGitArcSchema, WorkbenchThreadSidebarEntryVariants,
+  type WorkbenchThreadSidebarEntry, WorkbenchThreadSidebarSnapshotSchema, type WorkbenchThreadSidebarSnapshot,
 } from "./thread-state";
+import { getWorkbenchGitArcClaimCounts, getWorkbenchGitArcPlanScopeCount } from "./thread-git-arc-counts";
 import { getThreadDisplayDraftKey, getThreadDisplayThreadKey } from "./thread-display-layout";
 import { areDeeplyEqual } from "../deep-equality";
 import { WorkbenchThreadIdSchema } from "../identity";
 
 export { WorkbenchSidebarGitArcSchema, type WorkbenchSidebarGitArc } from "./thread-state";
 const commit = z.string().regex(/^[a-f0-9]{40,64}$/u);
-const paths = z.array(z.string().min(1));
-export const WorkbenchSidebarGitArcPlanSchema = z.object({ checkpointCommit: commit, scopePaths: paths }).strict();
+const count = z.number().int().nonnegative().optional();
+/** Older daemons send paths instead of counts; rows accept both and read them through the thread-git-arc-counts accessors. */
+const paths = z.array(z.string().min(1)).optional();
+export const WorkbenchSidebarGitArcPlanSchema = z.object({ checkpointCommit: commit, scopeCount: count, scopePaths: paths }).strict();
 export type WorkbenchSidebarGitArcPlan = z.infer<typeof WorkbenchSidebarGitArcPlanSchema>;
 /** Subagents live in their parent's thread tabs, never as sidebar rows, so the parent row carries what its badge needs. */
 export const WorkbenchSidebarSubagentClaimsSchema = z.array(z.object({
   threadId: WorkbenchThreadIdSchema, parentThreadId: WorkbenchThreadIdSchema, name: z.string(), title: z.string(),
-  directSubagentIndex: z.number().int().nonnegative(), claimedPaths: paths,
+  directSubagentIndex: z.number().int().nonnegative(), claimCount: count, claimedPaths: paths,
 }).strict());
 export type WorkbenchSidebarSubagentClaims = z.infer<typeof WorkbenchSidebarSubagentClaimsSchema>;
 
@@ -71,14 +73,6 @@ export function sidebarRowKey(row: RowSource) {
   return row.entryKind === "draft"
     ? getThreadDisplayDraftKey(row.draft.draftId)
     : getThreadDisplayThreadKey(row.identity.harness, row.identity.threadId);
-}
-
-function leanArc(arc: NonNullable<Exclude<RowSource, { entryKind: "draft" }>["gitArc"]>): WorkbenchSidebarGitArc {
-  const base = { checkpointCommit: arc.checkpointCommit, ...(arc.stashedPaths?.length ? { stashedPaths: arc.stashedPaths } : {}), proposals: arc.proposals.map(({ proposalId, rootId, status }) => (
-    rootId ? { proposalId, rootId, status } : { proposalId, status })) };
-  if (arc.phase === "active") return { ...base, phase: "active", claimedPaths: arc.claimedPaths as [string, ...string[]] };
-  if (arc.phase === "stashed") return { ...base, phase: "stashed", claimedPaths: [], stashedPaths: arc.stashedPaths as [string, ...string[]] };
-  return { ...base, phase: "resolved", claimedPaths: [] };
 }
 
 // Null and absent mean the same for these; storage reads yield null while in-memory rewrites omit them,
@@ -123,8 +117,8 @@ function leanRow(entry: Exclude<RowSource, { entryKind: "draft" }>): WorkbenchTh
     ...rest,
     activityAt: coarseActivity(rest.activityAt),
     ...(pendingQuestionnaire ? { pendingQuestionnaire } : {}),
-    ...(gitArc ? { gitArc: leanArc(gitArc) } : {}),
-    ...(gitArcPlan ? { gitArcPlan: { checkpointCommit: gitArcPlan.checkpointCommit, scopePaths: gitArcPlan.scopePaths } } : {}),
+    ...(gitArc ? { gitArc: projectWorkbenchSidebarGitArc(gitArc) } : {}),
+    ...(gitArcPlan ? { gitArcPlan: { checkpointCommit: gitArcPlan.checkpointCommit, scopeCount: getWorkbenchGitArcPlanScopeCount(gitArcPlan) } } : {}),
   } as WorkbenchThreadSidebarRow;
 }
 
@@ -137,7 +131,7 @@ function subagentClaimsByParent(entries: readonly RowSource[]) {
     const parent = claims.get(entry.parentThreadId) ?? [];
     parent.push({
       threadId: entry.identity.threadId, parentThreadId: entry.parentThreadId, name: entry.name, title: entry.title,
-      directSubagentIndex: entry.directSubagentIndex, claimedPaths: entry.gitArc.claimedPaths,
+      directSubagentIndex: entry.directSubagentIndex, claimCount: getWorkbenchGitArcClaimCounts(entry.gitArc).claimed,
     });
     claims.set(entry.parentThreadId, parent);
   }

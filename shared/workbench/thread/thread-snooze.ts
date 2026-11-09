@@ -11,6 +11,7 @@ import {
   type WorkbenchThreadSidebarEntry, type WorkbenchThreadWaitTarget,
 } from "./thread-state.ts";
 import type { WorkbenchThreadSidebarRow } from "./thread-sidebar-row.ts";
+import { getWorkbenchGitArcClaimCounts } from "./thread-git-arc-counts.ts";
 
 export const ThreadSnoozeBasisSchema = z.object({
   lifecycleKind: z.enum(["working", "needsAttention", "completed", "stopped"]),
@@ -47,11 +48,11 @@ function isWakeDue(snooze: ThreadSnooze, row: Row) {
   if (row.lifecycle.kind !== basis.lifecycleKind) return true;
   const turnId = getWorkbenchLifecycleTurnId(row.lifecycle);
   if (turnId !== null && turnId !== basis.turnId) return true;
-  return !snooze.targets.length && row.lifecycle.kind !== "working" && Boolean(row.gitArc?.claimedPaths.length);
+  return !snooze.targets.length && row.lifecycle.kind !== "working" && getWorkbenchGitArcClaimCounts(row.gitArc).claimed > 0;
 }
 
 function isTargetReady(row: Row) {
-  return row.entryKind === "thread" && row.lifecycle.kind === "completed" && !row.gitArc?.claimedPaths.length;
+  return row.entryKind === "thread" && row.lifecycle.kind === "completed" && !getWorkbenchGitArcClaimCounts(row.gitArc).claimed;
 }
 
 /** The key of the durable questionnaire this thread waits on; live approvals have none. */

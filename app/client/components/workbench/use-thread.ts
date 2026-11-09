@@ -5,17 +5,18 @@
  *   batched summary for any thread display; `sidebarEntry` reads its project sidebar row; `titleHistory` reads previous
  *   titles through the summary-resolved family with rename/dismiss intent; `fileIndex` reads the owning
  *   folder's file suggestions; `models` reads the owner's account model cache; `attention` reads its questionnaire label; `subagent` reads a thread's subagent
- *   relationship; `ownerLease` holds a thread's owner lookup while mounted; `claimIntersections/collisions/arc` select
- *   narrow Git arc facts from the owner's source sidebar.
+ *   relationship; `ownerLease` holds a thread's owner lookup while mounted; `claimIntersections` reads the thread
+ *   observation's intersections as owner sidebar rows; `collisions/arc` select narrow Git arc facts from the owner's source sidebar.
  */
 "use client";
 
-import { useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { WorkbenchHarness, WorkbenchModelOption, WorkbenchThreadSidebarStore } from "workbench-shared/types";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
-import type { DaemonId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import { WorkbenchThreadIdSchema, type DaemonId, type ProjectId, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import {
-  createWorkbenchThreadClaimIntersectionSelector, type WorkbenchHarnessId, type WorkbenchThreadRouteTarget,
+  EMPTY_WORKBENCH_THREAD_CLAIM_INTERSECTIONS, type WorkbenchHarnessId, type WorkbenchObservedClaimIntersections,
+  type WorkbenchThreadClaimIntersections, type WorkbenchThreadRouteTarget,
 } from "workbench-shared/workbench/thread/thread-state";
 import type {
   WorkbenchThreadSidebarRow, WorkbenchThreadSidebarRowSnapshot,
@@ -235,15 +236,34 @@ function ownerSourceSnapshot(
   return daemonId && projectId ? store?.getLocationSnapshot?.({ daemonId, projectId }) ?? null : null;
 }
 
+/** The thread observation names intersecting threads by identity; the owner's sidebar rows supply what each reference renders. */
+function resolveIntersections(
+  observed: WorkbenchObservedClaimIntersections["plan"], snapshot: WorkbenchThreadSidebarRowSnapshot | null,
+): WorkbenchThreadClaimIntersections {
+  if (!observed) return EMPTY_WORKBENCH_THREAD_CLAIM_INTERSECTIONS;
+  const rows = new Map<string, ThreadSidebarThreadEntry>(snapshot?.entries.flatMap(entry => entry.entryKind === "thread"
+    ? [[`${entry.identity.harness}:${entry.identity.threadId}`, entry] as const] : []) ?? []);
+  const resolve = (matches: typeof observed.active) => matches.flatMap(({ harness, threadId, paths }) => {
+    const entry = rows.get(`${harness}:${threadId}`);
+    return entry ? [{ entry, paths }] : [];
+  });
+  return { activeEntries: resolve(observed.active), hasScope: true, plannedEntries: resolve(observed.planned) };
+}
+
+/** Leases the thread's observation, which computes its intersections where every thread's claim paths live. */
 useThread.claimIntersections = function useThreadClaimIntersections(
   threadId: string, harness: WorkbenchHarnessId, scope: "plan" | "stashed",
 ) {
   const { store, daemonId, projectId, logicalProjectId } = useOwnerSource(threadId);
-  const selector = useMemo(() => createWorkbenchThreadClaimIntersectionSelector({ harness, threadId }, scope),
-    [harness, scope, threadId]);
-  const getSnapshot = useCallback(() => selector(ownerSourceSnapshot(store, daemonId, projectId)),
-    [daemonId, projectId, selector, store]);
-  const intersections = useSyncExternalStore(store?.subscribe ?? EMPTY_SUBSCRIBE, getSnapshot, getSnapshot);
+  const target = useMemo<WorkbenchThreadRouteTarget | null>(() => projectId
+    ? { kind: "provider", harness, threadId: WorkbenchThreadIdSchema.parse(threadId) } : null, [harness, projectId, threadId]);
+  const observed = useThread(projectId ?? "", target).claimIntersections?.[scope] ?? null;
+  const getSnapshot = useCallback(() => ownerSourceSnapshot(store, daemonId, projectId), [daemonId, projectId, store]);
+  const snapshot = useSyncExternalStore(store?.subscribe ?? EMPTY_SUBSCRIBE, getSnapshot, getSnapshot);
+  const resolved = useMemo(() => resolveIntersections(observed, snapshot), [observed, snapshot]);
+  const kept = useRef(resolved);
+  if (!areDeeplyEqual(kept.current, resolved)) kept.current = resolved;
+  const intersections = kept.current;
   return useMemo(() => ({ intersections, logicalProjectId, ownerProjectId: projectId }),
     [intersections, logicalProjectId, projectId]);
 };

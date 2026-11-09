@@ -44,10 +44,12 @@
  * - WorkbenchPinnedThreadSummaryEntrySchema/getWorkbenchProjectThreadSummaryStatus/createWorkbenchPinnedThreadSummaryEntry: one row's summary status, and the app's pinned summary row for it.
  * - WorkbenchThreadPrioritySchema/WorkbenchThreadPriority: exact pinned, main, and snoozed placement intent; all three are app-owned.
  * - WorkbenchThreadStateSnapshotSchema/WorkbenchThreadStateRequestSchema/WorkbenchThreadStateMutationResultSchema/WorkbenchThreadTitleMutationResultSchema: current thread-family snapshots and daemon-owned mutations.
+ * - projectWorkbenchSidebarGitArc: strip a full arc to the lean arc sidebar rows and pinned summaries carry.
  * - gitArcPreventsThreadSettlement/isWorkbenchThreadSettlementAvailable: identify Git blockers and terminal settlement.
  * - WorkbenchThreadSettlementHold/getWorkbenchThreadSettlementHold: thread-owned settlement blockers (required todos, unhandled addressed feedback) and reading them from summary facts.
  * - getThreadSidebarGroup/groupWorkbenchThreadSidebarEntries/hasUnarchivedSidebarWork: classify project placement and ordered thread sections.
- * - WorkbenchThreadClaimIntersections/getWorkbenchThreadClaimIntersections/createWorkbenchThreadClaimIntersectionSelector: derive and identity-stabilize sibling intersections for plan or stashed claims.
+ * - WorkbenchThreadClaimIntersections/EMPTY_WORKBENCH_THREAD_CLAIM_INTERSECTIONS/getWorkbenchThreadClaimIntersections: sibling intersections for plan or stashed claims, derived from full entries.
+ * - WorkbenchObservedClaimIntersectionsSchema/WorkbenchObservedClaimIntersections/projectWorkbenchThreadClaimIntersections: a thread observation's intersections by identity.
  * - normalizeWorkbenchTimestampMs: normalize provider second/millisecond timestamps at the sidebar boundary.
  * - resolveWorkbenchThreadTitle: choose a meaningful provider name, first-message preview, or neutral fallback.
  * - isWorkbenchThreadStatusProviderOwned/reduceWorkbenchThreadLifecycle: thread-owned status and provider-event fencing.
@@ -68,7 +70,6 @@ import { ProviderKeySchema as WorkbenchHarnessSchema } from "../provider/provide
 import { DaemonIdSchema, DraftIdSchema, ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema, type ProjectId, type WorkbenchTurnId } from "../identity.ts";
 import { NetworkHistoryEntrySchema, WorkbenchUserInputNetworkAccessContextSchema } from "../network/network-access.ts";
 
-import { areDeeplyEqual } from "../deep-equality.ts";
 import GitArcPathSet from "../git/GitArcPathSet.ts";
 import { GitArcChangeTotalsSchema } from "../git/git-arc-change-totals.ts";
 import { WorkbenchComposerProfileSelectionSchema, WorkbenchComposerSettingsSchema } from "./composer-profile-selection.ts";
@@ -76,6 +77,7 @@ import { ThreadDisplayLayoutSchema } from "./thread-display-layout.ts";
 import { WorkbenchThreadTitleHistoryEntrySchema } from "./thread-title-history.ts";
 import type { WorkbenchThreadSidebarRow } from "./thread-sidebar-row.ts";
 import { WorkbenchThreadDisplayOrderSchema } from "./thread-display-order.ts";
+import { getWorkbenchGitArcClaimCounts, type WorkbenchGitArcClaimFacts } from "./thread-git-arc-counts.ts";
 
 export { ProviderKeySchema as WorkbenchHarnessSchema } from "../provider/provider-key.ts";
 export { WorkbenchReloadDirtSnapshotSchema } from "../../reload/workbench-reload.ts";
@@ -442,8 +444,9 @@ export const WorkbenchGitArcLifecycleStateSchema = z.discriminatedUnion("phase",
 ]);
 export type WorkbenchGitArcLifecycleState = z.infer<typeof WorkbenchGitArcLifecycleStateSchema>;
 
-export function gitArcPreventsThreadSettlement<Arc extends Pick<WorkbenchGitArcLifecycleState, "phase" | "claimedPaths"> & { stashedPaths?: readonly string[] }>(gitArc: Arc | null | undefined) {
-  return Boolean(gitArc?.claimedPaths.length || gitArc?.stashedPaths?.length || gitArc?.phase === "stashed");
+export function gitArcPreventsThreadSettlement<Arc extends WorkbenchGitArcClaimFacts & { phase: string }>(gitArc: Arc | null | undefined) {
+  const { claimed, stashed } = getWorkbenchGitArcClaimCounts(gitArc);
+  return Boolean(claimed || stashed || gitArc?.phase === "stashed");
 }
 
 export const WorkbenchGitArcPlanStateSchema = z.object({
@@ -766,19 +769,27 @@ const PinnedDraftSummaryEntrySchema = SidebarCommonSchema.extend({
   status: z.literal("draft"),
 }).strict();
 const sidebarArcCommit = z.string().regex(/^[a-f0-9]{40,64}$/u);
-const sidebarArcPaths = z.array(z.string().min(1));
+const sidebarArcCount = z.number().int().nonnegative().optional();
+/** Older daemons send paths instead of counts; rows accept both and read them through getWorkbenchGitArcClaimCounts. */
+const sidebarArcPaths = z.array(z.string().min(1)).optional();
 const sidebarArcProposals = z.array(z.object({
   proposalId: z.string().min(1), rootId: z.string().min(1).optional(), status: z.enum(["committed", "proposed"]),
 }).strict());
-export const WorkbenchSidebarGitArcSchema = z.discriminatedUnion("phase", [
-  z.object({ phase: z.literal("active"), checkpointCommit: sidebarArcCommit, proposals: sidebarArcProposals,
-    claimedPaths: sidebarArcPaths.min(1), stashedPaths: sidebarArcPaths.default([]).optional() }).strict(),
-  z.object({ phase: z.literal("stashed"), checkpointCommit: sidebarArcCommit, proposals: sidebarArcProposals,
-    claimedPaths: sidebarArcPaths.length(0), stashedPaths: sidebarArcPaths.min(1) }).strict(),
-  z.object({ phase: z.literal("resolved"), checkpointCommit: sidebarArcCommit, proposals: sidebarArcProposals,
-    claimedPaths: sidebarArcPaths.length(0), stashedPaths: sidebarArcPaths.default([]).optional() }).strict(),
-]);
+export const WorkbenchSidebarGitArcSchema = z.object({
+  phase: z.enum(["active", "stashed", "resolved"]), checkpointCommit: sidebarArcCommit, proposals: sidebarArcProposals,
+  claimCount: sidebarArcCount, claimedPaths: sidebarArcPaths, stashCount: sidebarArcCount, stashedPaths: sidebarArcPaths,
+}).strict();
 export type WorkbenchSidebarGitArc = z.infer<typeof WorkbenchSidebarGitArcSchema>;
+
+/** Rows carry counts, never paths: a busy arc's paths would dominate every sidebar push. Already-lean arcs are returned as-is. */
+export function projectWorkbenchSidebarGitArc(arc: WorkbenchGitArcLifecycleState | WorkbenchSidebarGitArc): WorkbenchSidebarGitArc {
+  if (!("intentName" in arc)) return arc;
+  const { claimed, stashed } = getWorkbenchGitArcClaimCounts(arc);
+  return {
+    phase: arc.phase, checkpointCommit: arc.checkpointCommit, claimCount: claimed, ...(stashed ? { stashCount: stashed } : {}),
+    proposals: arc.proposals.map(({ proposalId, rootId, status }) => (rootId ? { proposalId, rootId, status } : { proposalId, status })),
+  };
+}
 /** Built by the app from a pinned thread's lean row, so it carries the row's lean Git work. */
 const PinnedTopLevelSummaryEntrySchema = SidebarCommonSchema.extend({
   canCompleteQuestionnaire: z.boolean().default(false),
@@ -822,7 +833,17 @@ export const WorkbenchHomeThreadDisplayOrderSnapshotSchema = z.object({
 }).strict();
 export type WorkbenchHomeThreadDisplayOrderSnapshot = z.infer<typeof WorkbenchHomeThreadDisplayOrderSnapshotSchema>;
 
+const observedClaimMatches = z.array(z.object({
+  harness: z.string().min(1), threadId: WorkbenchThreadIdSchema, paths: z.array(z.string().min(1)),
+}).strict());
+const observedClaimScope = z.object({ active: observedClaimMatches, planned: observedClaimMatches }).strict().nullable();
+/** Null scopes mean the thread has no plan, or no stash. */
+export const WorkbenchObservedClaimIntersectionsSchema = z.object({ plan: observedClaimScope, stashed: observedClaimScope }).strict();
+export type WorkbenchObservedClaimIntersections = z.infer<typeof WorkbenchObservedClaimIntersectionsSchema>;
+
 export const WorkbenchThreadObservationSnapshotSchema = z.object({
+  /** The root's intersections with other top-level threads' claims and plans; older daemons omit it. */
+  claimIntersections: WorkbenchObservedClaimIntersectionsSchema.optional(),
   entries: z.array(WorkbenchThreadSidebarEntrySchema),
   error: z.string().max(500).nullable(),
   freshness: z.enum(["loading", "fresh", "partial"]),
@@ -983,29 +1004,32 @@ export function groupWorkbenchThreadSidebarEntries<Entry extends SidebarRow>(ent
   };
 }
 
-export interface WorkbenchThreadClaimIntersections {
-  activeEntries: Array<{ entry: TopLevelSidebarRow; paths: string[] }>;
+export interface WorkbenchThreadClaimIntersections<Entry = Extract<WorkbenchThreadSidebarRow, { entryKind: "thread" }>> {
+  activeEntries: Array<{ entry: Entry; paths: string[] }>;
   hasScope: boolean;
-  plannedEntries: Array<{ entry: TopLevelSidebarRow; paths: string[] }>;
+  plannedEntries: Array<{ entry: Entry; paths: string[] }>;
 }
 
-const EMPTY_WORKBENCH_THREAD_CLAIM_INTERSECTIONS: WorkbenchThreadClaimIntersections = {
+export const EMPTY_WORKBENCH_THREAD_CLAIM_INTERSECTIONS: WorkbenchThreadClaimIntersections<never> = {
   activeEntries: [],
   hasScope: false,
   plannedEntries: [],
 };
 
-function orderWorkbenchTopLevelThreadEntries(entries: readonly TopLevelSidebarRow[]) {
+type TopLevelSidebarEntry = Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }>;
+
+function orderWorkbenchTopLevelThreadEntries<Entry extends SidebarRow>(entries: readonly Entry[]) {
   const grouped = groupWorkbenchThreadSidebarEntries(entries);
   return [...grouped.pinnedEntries, ...grouped.mainEntries, ...grouped.snoozedEntries, ...grouped.settledEntries];
 }
 
+/** Needs full entries, so it runs on the daemon: rows carry only claim counts. */
 export function getWorkbenchThreadClaimIntersections(
-  entries: readonly SidebarRow[],
+  entries: readonly WorkbenchThreadSidebarEntry[],
   identity: { harness: WorkbenchHarnessId; threadId: string },
   scope: "plan" | "stashed",
-): WorkbenchThreadClaimIntersections {
-  const owner = entries.find((entry): entry is TopLevelSidebarRow => (
+): WorkbenchThreadClaimIntersections<TopLevelSidebarEntry> {
+  const owner = entries.find((entry): entry is TopLevelSidebarEntry => (
     entry.entryKind === "thread"
     && entry.identity.harness === identity.harness
     && entry.identity.threadId === identity.threadId
@@ -1015,11 +1039,11 @@ export function getWorkbenchThreadClaimIntersections(
     : owner?.gitArcPlan?.scopePaths ?? [];
   if (!scopePaths.length) return EMPTY_WORKBENCH_THREAD_CLAIM_INTERSECTIONS;
   const scopeIndex = new GitArcPathSet(scopePaths);
-  const candidates = entries.filter((entry): entry is TopLevelSidebarRow => (
+  const candidates = entries.filter((entry): entry is TopLevelSidebarEntry => (
     entry.entryKind === "thread"
     && (entry.identity.harness !== identity.harness || entry.identity.threadId !== identity.threadId)
   ));
-  const intersect = (selectPaths: (entry: TopLevelSidebarRow) => readonly string[]) => (
+  const intersect = (selectPaths: (entry: TopLevelSidebarEntry) => readonly string[]) => (
     orderWorkbenchTopLevelThreadEntries(candidates).flatMap((entry) => {
       const paths = [...new Set(selectPaths(entry).flatMap((candidatePath) => (
         scopeIndex.overlapping(candidatePath)
@@ -1035,14 +1059,17 @@ export function getWorkbenchThreadClaimIntersections(
   };
 }
 
-export function createWorkbenchThreadClaimIntersectionSelector(identity: { harness: WorkbenchHarnessId; threadId: string }, scope: "plan" | "stashed") {
-  let selected = EMPTY_WORKBENCH_THREAD_CLAIM_INTERSECTIONS;
-  return <Snapshot extends { entries: readonly SidebarRow[] }>(snapshot: Snapshot | null) => {
-    const next = snapshot ? getWorkbenchThreadClaimIntersections(snapshot.entries, identity, scope) : EMPTY_WORKBENCH_THREAD_CLAIM_INTERSECTIONS;
-    if (areDeeplyEqual(selected, next)) return selected;
-    selected = next;
-    return selected;
+/** A thread's plan and stash intersections by identity, for its thread observation; other threads' paths never reach rows. */
+export function projectWorkbenchThreadClaimIntersections(
+  entries: readonly WorkbenchThreadSidebarEntry[],
+  identity: { harness: WorkbenchHarnessId; threadId: string },
+): WorkbenchObservedClaimIntersections {
+  const scoped = (scope: "plan" | "stashed") => {
+    const found = getWorkbenchThreadClaimIntersections(entries, identity, scope);
+    const ids = ({ entry, paths }: (typeof found.activeEntries)[number]) => ({ harness: entry.identity.harness, threadId: entry.identity.threadId, paths });
+    return found.hasScope ? { active: found.activeEntries.map(ids), planned: found.plannedEntries.map(ids) } : null;
   };
+  return { plan: scoped("plan"), stashed: scoped("stashed") };
 }
 
 export type WorkbenchLifecycleEvent =
@@ -1092,7 +1119,7 @@ export function isWorkbenchThreadSnoozeAvailable(entry: SidebarRow | WorkbenchPi
   if (entry.entryKind === "draft") return true;
   if (entry.lifecycle.settled) return false;
   if (entry.lifecycle.kind === "working") return true;
-  if (entry.gitArc?.claimedPaths.length) return false;
+  if (getWorkbenchGitArcClaimCounts(entry.gitArc).claimed) return false;
   if (entry.lifecycle.kind !== "needsAttention" || entry.lifecycle.reason !== "pendingInput") return true;
   return "canCompleteQuestionnaire" in entry
     ? entry.canCompleteQuestionnaire
@@ -1264,7 +1291,7 @@ export function createWorkbenchPinnedThreadSummaryEntry(
     activityAt: entry.activityAt,
     canCompleteQuestionnaire: Boolean(entry.pendingQuestionnaire) && isWorkbenchSidebarThreadCompletionAvailable(entry),
     entryKind: "thread",
-    ...(entry.gitArc !== undefined ? { gitArc: entry.gitArc } : {}),
+    ...(entry.gitArc !== undefined ? { gitArc: entry.gitArc && projectWorkbenchSidebarGitArc(entry.gitArc) } : {}),
     ...(entry.hasAcceptedCommits ? { hasAcceptedCommits: true as const } : {}),
     identity: entry.identity,
     lifecycle: entry.lifecycle,

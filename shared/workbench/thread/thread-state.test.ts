@@ -4,9 +4,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getWorkbenchAutoResumeCause, getWorkbenchThreadGitCommitHistory, isWorkbenchSidebarThreadCompletionAvailable, withWorkbenchThreadLifecycle, WorkbenchPinnedThreadSummaryEntrySchema, WorkbenchThreadObservationSnapshotSchema, WorkbenchThreadSidebarEntrySchema } from "./thread-state.ts";
-import { countDraftPromptTokens, createDraftTitle, createWorkbenchPinnedThreadSummaryEntry, createWorkbenchProjectThreadSummary, createWorkbenchThreadClaimIntersectionSelector, getThreadSidebarGroup, getWorkbenchThreadClaimIntersections, gitArcPreventsThreadSettlement, groupWorkbenchThreadSidebarEntries, hasUnarchivedSidebarWork, isWorkbenchThreadSettlementAvailable, isWorkbenchThreadStatusProviderOwned, normalizeWorkbenchTimestampMs, reduceWorkbenchThreadLifecycle, resolveWorkbenchThreadTitle, WorkbenchDurableQuestionnaireSchema, WorkbenchGitArcLifecycleStateSchema, WorkbenchGitArcPlanStateSchema, WorkbenchThreadDraftSchema, WorkbenchThreadLifecycleSchema, WorkbenchThreadStateMutationResultSchema, WorkbenchThreadStateRequestSchema, type WorkbenchThreadSidebarEntry } from "./thread-state.ts";
+import { countDraftPromptTokens, createDraftTitle, createWorkbenchPinnedThreadSummaryEntry, createWorkbenchProjectThreadSummary, projectWorkbenchThreadClaimIntersections, getThreadSidebarGroup, getWorkbenchThreadClaimIntersections, gitArcPreventsThreadSettlement, groupWorkbenchThreadSidebarEntries, hasUnarchivedSidebarWork, isWorkbenchThreadSettlementAvailable, isWorkbenchThreadStatusProviderOwned, normalizeWorkbenchTimestampMs, reduceWorkbenchThreadLifecycle, resolveWorkbenchThreadTitle, WorkbenchDurableQuestionnaireSchema, WorkbenchGitArcLifecycleStateSchema, WorkbenchGitArcPlanStateSchema, WorkbenchThreadDraftSchema, WorkbenchThreadLifecycleSchema, WorkbenchThreadStateMutationResultSchema, WorkbenchThreadStateRequestSchema, type WorkbenchThreadSidebarEntry } from "./thread-state.ts";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
-import { projectSidebarRow } from "./thread-sidebar-row";
 
 const fixtureIdentityValues = {
   DraftId: {
@@ -474,14 +473,6 @@ test("plan intersections classify active and planned siblings while stabilizing 
   ], owner.identity, "plan");
   assert.deepEqual(duplicateMatches.activeEntries.map(({ paths }) => paths), [["src/feature/card.tsx"]]);
   assert.equal(getWorkbenchThreadClaimIntersections(entries, { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("missing") }, "plan").hasScope, false);
-
-  const select = createWorkbenchThreadClaimIntersectionSelector(owner.identity, "plan");
-  const snapshot = { entries, error: null, freshness: "fresh" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), revision: 1 };
-  const first = select(snapshot);
-  assert.equal(select({ ...snapshot, error: "unrelated", revision: 2 }), first);
-  const changed = select({ ...snapshot, entries: entries.map((entry) => entry === working ? { ...working, title: "working changed" } : entry), revision: 3 });
-  assert.notEqual(changed, first);
-  assert.equal(changed.activeEntries[0]?.entry.title, "working changed");
 });
 
 test("stashed claim intersections use retained paths rather than a pending plan", () => {
@@ -524,8 +515,33 @@ test("stashed claim intersections use retained paths rather than a pending plan"
     }),
   };
   assert.deepEqual(getWorkbenchThreadClaimIntersections(
-    [mixed, ...entries.slice(1)].map(projectSidebarRow), owner.identity, "stashed",
+    [mixed, ...entries.slice(1)], owner.identity, "stashed",
   ).activeEntries.map(({ entry }) => entry.title), ["blocking"]);
+});
+
+test("a thread observation names intersecting threads by identity with their overlapping paths", () => {
+  const arc = (paths: string[]) => ({
+    checkpointCommit: "c".repeat(40), claimedPaths: paths, intentDescription: "", intentName: "active",
+    phase: "active" as const, proposals: [], updatedAt: "2026-08-20",
+  });
+  const thread = (threadId: string, paths: string[], scopePaths: string[] = []): Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }> => ({
+    activityAt: 10, entryKind: "thread", gitArc: paths.length ? arc(paths) : null,
+    gitArcPlan: scopePaths.length ? { checkpointCommit: "d".repeat(40), intentDescription: "", intentName: "plan", scopePaths, updatedAt: "2026-08-20" } : null,
+    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId) },
+    lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
+    metadata: { archived: false, pinned: false, snoozed: false }, title: threadId,
+  });
+  const owner = thread("owner", ["src/own.ts"], ["src/feature"]);
+  const { metadata: _metadata, ...common } = thread("child", ["src/child.ts"]);
+  const child: WorkbenchThreadSidebarEntry = {
+    ...common, entryKind: "subagent", createdAt: 1, updatedAt: 1, cwd: "C:/repo", directSubagentIndex: 0, name: "child",
+    parentThreadId: owner.identity.threadId, pinned: false, profileId: "worker", profileName: "Worker",
+    projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
+  };
+  const intersections = projectWorkbenchThreadClaimIntersections([owner, child, thread("blocking", ["src/feature/card.tsx"])], owner.identity);
+  assert.deepEqual(intersections.plan, { active: [{ harness: "codex", threadId: "blocking", paths: ["src/feature/card.tsx"] }], planned: [] });
+  assert.equal(intersections.stashed, null, "a thread without a stash has no stash scope");
+  assert.deepEqual(projectWorkbenchThreadClaimIntersections([owner], { harness: "codex", threadId: "missing" }), { plan: null, stashed: null });
 });
 
 test("lifecycle parsing preserves canonical attention variants and normalizes legacy reasons", () => {

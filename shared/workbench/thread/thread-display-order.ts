@@ -13,6 +13,7 @@
 
 // Ordering reads only list-rendering fields, so full entries and lean sidebar rows order identically.
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "./thread-sidebar-row.ts";
+import { getWorkbenchGitArcClaimCounts } from "./thread-git-arc-counts.ts";
 import type { FolderId } from "../identity.ts";
 import {
   createThreadDisplayFolder,
@@ -105,7 +106,7 @@ function threadPrioritySort(entry: WorkbenchThreadSidebarEntry) {
 }
 
 function threadClaimSort(entry: WorkbenchThreadSidebarEntry) {
-  return entry.entryKind !== "draft" && Boolean(entry.gitArc?.claimedPaths.length)
+  return entry.entryKind !== "draft" && getWorkbenchGitArcClaimCounts(entry.gitArc).claimed > 0
     ? ThreadClaimSort.HoldingClaims
     : ThreadClaimSort.NoClaims;
 }

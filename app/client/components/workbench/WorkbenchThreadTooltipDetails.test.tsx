@@ -24,7 +24,7 @@ import WorkbenchContextMenuProvider from "./WorkbenchContextMenuProvider";
 import WorkbenchThreadTooltipDetails from "./WorkbenchThreadTooltipDetails";
 import { ObservedThreadGitArcIntersectionCard } from "./thread-view/ThreadGitArcIntersectionCard";
 import WorkbenchThreadReferenceList from "./WorkbenchThreadReferenceList";
-import { getWorkbenchThreadClaimIntersections } from "workbench-shared/workbench/thread/thread-state";
+import { getWorkbenchThreadClaimIntersections, projectWorkbenchThreadClaimIntersections } from "workbench-shared/workbench/thread/thread-state";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 
 const pendingFacts = { getSnapshot: () => ({ phase: "pending" as const, failure: null, value: null }), release: () => {} };
@@ -133,6 +133,10 @@ async function renderDetails(
           ...EMPTY_THREAD_STORE_STATE.summary,
           status: observed.status === "failed" ? "failed" : entry ? "ready" : "loading", error: observed.error,
           entry: entry && entry.entryKind !== "draft" ? entry : null,
+          // The daemon computes intersections over the project's entries; the fixture sidebar stands in for them.
+          claimIntersections: projectWorkbenchThreadClaimIntersections(
+            sourceEntries(options.sidebarStore ?? planStore, options.ownerLocation ?? defaultOwnerLocation),
+            { harness: "codex", threadId: "thread" }),
           // The thread's own head carries its cwd; a thread whose head has not loaded has none.
           head: cwd || options.todos ? { ...threadHead, cwd: cwd ?? "", todos: options.todos ?? [] } : null,
         },
@@ -163,6 +167,26 @@ async function renderDetails(
   return html;
 }
 
+function sourceEntries(store: WorkbenchThreadSidebarStore, location: ProjectLocationReference): WorkbenchThreadSidebarEntry[] {
+  return [...(store.getLocationSnapshot?.(location) ?? store.getProjectSnapshot(location.projectId))?.entries ?? []] as WorkbenchThreadSidebarEntry[];
+}
+
+/** A thread store standing in for an open thread observation: its root entry and the daemon-computed intersections. */
+function observedStore(
+  sourceStore: WorkbenchThreadSidebarStore, location: ProjectLocationReference,
+  target: Parameters<NonNullable<WorkbenchClientController["mounted"]>["getThreadStore"]>[1],
+) {
+  return new ThreadStore(location.projectId, target, publish => {
+    const entries = sourceEntries(sourceStore, location);
+    const threadId = target.kind === "draft" ? "" : target.threadId;
+    const entry = entries.find(candidate => candidate.entryKind !== "draft" && candidate.identity.threadId === threadId);
+    publish({ summary: { ...EMPTY_THREAD_STORE_STATE.summary, status: entry ? "ready" : "loading",
+      entry: entry && entry.entryKind !== "draft" ? entry : null,
+      claimIntersections: entry && entry.entryKind !== "draft" ? projectWorkbenchThreadClaimIntersections(entries, entry.identity) : null } });
+    return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {} };
+  });
+}
+
 function createClient(store: WorkbenchThreadSidebarStore | null, ownerLocation?: ProjectLocationReference): WorkbenchClientController {
   const sourceStore: WorkbenchThreadSidebarStore = store ?? planStore;
   const source = ownerLocation ?? defaultOwnerLocation;
@@ -179,7 +203,7 @@ function createClient(store: WorkbenchThreadSidebarStore | null, ownerLocation?:
         subscribe: () => () => undefined,
       } as unknown as NonNullable<WorkbenchClientController["mounted"]>["projectFileIndexStore"],
       projectFacts: new ProjectFactsStore({ observe: () => pendingFacts }, () => {}),
-      getThreadStore: () => { throw new Error("Unexpected thread view during static rendering."); },
+      getThreadStore: (_projectId, target) => observedStore(sourceStore, source, target),
       threadOwnerFor: () => ({
         ...source, hostname: "local", rootPath: "/project", displayPath: "project",
       }),

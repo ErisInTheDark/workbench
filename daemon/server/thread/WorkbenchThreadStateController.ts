@@ -62,6 +62,7 @@ import {
   resolveWorkbenchThreadTitle,
   workbenchThreadGitCommitKey,
   getWorkbenchThreadGitCommitHistory,
+  projectWorkbenchThreadClaimIntersections,
   type WorkbenchLifecycleEvent,
   type WorkbenchComposerProfileSelectionState,
   type WorkbenchDurableQuestionnaire,
@@ -1697,6 +1698,7 @@ export default class WorkbenchThreadStateController {
       ? (await this.options.readRemoteSubagents(request.projectId, root.identity.threadId)).map(({ daemonId, threadId }) => ({ daemonId, threadId }))
       : [];
     return {
+      ...(root ? { claimIntersections: projectWorkbenchThreadClaimIntersections(this.naturallyOrderedEntries(state), root.identity) } : {}),
       entries,
       ...(remoteSubagents.length ? { remoteSubagents } : {}),
       error: context ? null : state.error?.slice(0, 500) ?? null,

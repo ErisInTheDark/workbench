@@ -7,6 +7,7 @@
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
+import { getWorkbenchGitArcClaimCounts } from "workbench-shared/workbench/thread/thread-git-arc-counts";
 import type { WorkspaceFileLinkRoot } from "../../workbench/markdown/markdown-links";
 import { useMemo, useState } from "react";
 
@@ -67,8 +68,9 @@ export default function WorkbenchThreadTooltipDetails({
   const planIntersections = useThread.claimIntersections(threadId, harness, "plan");
   const stashedIntersections = useThread.claimIntersections(threadId, harness, "stashed");
   const entry = thread.entry ?? ownerArcEntry ?? sidebarEntry;
-  const hasStash = Boolean((ownerArcEntry?.gitArc ?? entry?.gitArc)?.stashedPaths?.length);
-  const hasLiveClaims = Boolean((ownerArcEntry?.gitArc ?? entry?.gitArc)?.claimedPaths.length);
+  const { claimed, stashed } = getWorkbenchGitArcClaimCounts(ownerArcEntry?.gitArc ?? entry?.gitArc);
+  const hasStash = stashed > 0;
+  const hasLiveClaims = claimed > 0;
   const pendingRequest = questionnaire.getRequest();
   const gitArc = entry?.gitArc ?? null;
   // Lean sidebar and pinned rows carry a narrower arc; acceptance and layers come from the leased store's lifecycle.

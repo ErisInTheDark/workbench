@@ -24,7 +24,10 @@ function LoadedThreadTooltip({ agentName, harness, projectId, threadId, title }:
     <ThreadTooltipContent
       activityAt={shown.activityAt}
       agentName={agentName}
-      claimedPaths={shown.claimedPaths}
+      claimCount={shown.claimCount}
+      claimsTarget={entry.entryKind === "subagent"
+        ? { kind: "subagent", harness, parentThreadId: entry.parentThreadId, threadId }
+        : { kind: "provider", harness, threadId }}
       Icon={shown.Icon}
       identity={{ harness, threadId }}
       projectId={projectId}

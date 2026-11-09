@@ -11,7 +11,7 @@ import type { ComponentType, DragEventHandler, KeyboardEvent as ReactKeyboardEve
 import type { WorkbenchLogicalProject, WorkbenchProjectOption } from "workbench-shared/types";
 import type { ProjectId } from "workbench-shared/workbench/identity";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
-import type { WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
+import type { WorkbenchThreadRouteTarget, WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
 import ContextMenuCapability from "./ContextMenuCapability";
 import ThreadTooltipContent from "./WorkbenchThreadTooltipContent";
 import WorkbenchProjectLabel from "./WorkbenchProjectLabel";
@@ -84,6 +84,14 @@ const THREAD_ACTIONS: Record<ThreadAction, { Icon: ThreadStatusIcon; label: stri
   snooze: { Icon: SnoozedThreadIcon, label: "Snooze" },
   wake: { Icon: UnsnoozeThreadIcon, label: "Wake" },
 };
+
+/** The thread observation that lists a row's claimed paths; subagents observe through their parent. */
+function claimsTargetFor(entry: ThreadListEntry): WorkbenchThreadRouteTarget | null {
+  if (entry.entryKind === "draft") return null;
+  return entry.entryKind === "subagent"
+    ? { kind: "subagent", harness: entry.identity.harness, parentThreadId: entry.parentThreadId, threadId: entry.identity.threadId }
+    : { kind: "provider", harness: entry.identity.harness, threadId: entry.identity.threadId };
+}
 
 function targetForEntry(entry: ThreadListEntry): WorkbenchThreadTarget {
   return entry.entryKind === "draft"
@@ -175,17 +183,17 @@ export default function WorkbenchThreadListItem({
   const requiredTodoCount = facts?.requiredTodoCount ?? 0;
   const heldAgentMessageCount = facts?.heldAgentMessageCount ?? 0;
   const {
-    activityAt, claimedPaths, group, Icon, lifecycle, showProposedCommit,
-    stashed, stashedPaths, status, statusClassName, statusTone, tooltipStatus, waiting,
+    activityAt, claimCount, group, Icon, lifecycle, showProposedCommit,
+    stashCount, stashed, status, statusClassName, statusTone, tooltipStatus, waiting,
   } = describeThreadEntry(entry, { attentionLabel, facts, hasTooltipDetails: Boolean(tooltipDetails) });
   // Row text is pointer-transparent under the link overlay; the row tooltip's own time carries the full form.
   const rowTime = <WorkbenchRelativeTime timestampMs={activityAt} tooltip={false} />;
   const subagentClaims = useWorkbenchSubagentClaims(entry.entryKind === "thread" ? entry.identity.threadId : null);
-  const activeClaimCount = claimedPaths.length + subagentClaims.reduce((total, child) => total + child.claimedPaths.length, 0);
+  const activeClaimCount = claimCount + subagentClaims.reduce((total, child) => total + child.claimCount, 0);
   const proposalCount = entry.entryKind === "draft"
     ? 0
     : entry.gitArc?.proposals.filter(({ status: proposalStatus }) => proposalStatus === "proposed").length ?? 0;
-  const stashedClaimCount = stashedPaths.length;
+  const stashedClaimCount = stashCount;
   // Once the work is done, the feedback still holding settlement is what the row should explain.
   const feedbackCount = entry.entryKind === "thread" && (lifecycle?.kind === "completed" || lifecycle?.kind === "stopped")
     ? facts?.addressedFeedbackCount ?? 0
@@ -283,7 +291,7 @@ export default function WorkbenchThreadListItem({
       {presentation === "row" ? <ContextMenuCapability menu={contextMenu}>
         <Tooltip
           content={showTooltip
-            ? <ThreadTooltipContent activityAt={activityAt} claimedPaths={claimedPaths} extraDetails={tooltipDetails} Icon={Icon} projectId={projectId} snoozed={group === "snoozed"} status={tooltipStatus} statusClassName={statusClassName} stashed={stashed} subagentClaims={subagentClaims} title={entry.title} identity={entry.entryKind === "draft" ? undefined : entry.identity} />
+            ? <ThreadTooltipContent activityAt={activityAt} claimCount={claimCount} claimsTarget={claimsTargetFor(entry)} extraDetails={tooltipDetails} Icon={Icon} projectId={projectId} snoozed={group === "snoozed"} status={tooltipStatus} statusClassName={statusClassName} stashed={stashed} subagentClaims={subagentClaims} title={entry.title} identity={entry.entryKind === "draft" ? undefined : entry.identity} />
             // Without the rich tooltip, the row still offers the full time its pointer-transparent timestamp cannot.
             : <span className="whitespace-nowrap">Last activity: {formatLongTimestamp(activityAt)}</span>}
           enabled={!isDragActive && (showTooltip || trailing === undefined)}

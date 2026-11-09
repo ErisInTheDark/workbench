@@ -21,6 +21,7 @@ import {
   type WorkbenchProjectThreadSummaries,
   type WorkbenchThreadSidebarEntry,
 } from "workbench-shared/workbench/thread/thread-state";
+import ThreadStore, { EMPTY_THREAD_STORE_STATE, type ThreadStoreActions } from "../../workbench/thread/ThreadStore";
 import WorkbenchClientStateProvider from "./WorkbenchClientStateProvider";
 import { WorkbenchClientStateContext } from "./workbench-client-state-context";
 import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
@@ -470,21 +471,33 @@ test("stashed arcs show the archive icon count and retained paths instead of liv
   assert.match(mixedHtml, /data-role="thread-file-stash"[\s\S]*?<span>2<\/span>/u);
 });
 
-test("thread tooltip hides stashed paths but keeps active claim links", () => {
+test("thread tooltip hides stashed paths but keeps active claim links leased from the thread observation", () => {
+  const projectId = fixtureIdentitySchemas.ProjectIdSchema.parse("project");
+  const observed = createThreadEntry({ claimedPaths: ["src/one.ts"], stashedPaths: ["src/saved.ts"], threadId: "thread", title: "Thread" });
+  const target = { kind: "provider" as const, harness: "codex" as const, threadId: observed.identity.threadId };
+  const store = new ThreadStore(projectId, target, publish => {
+    publish({ summary: { ...EMPTY_THREAD_STORE_STATE.summary, status: "ready", entry: observed } });
+    return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {} };
+  });
   const props = {
     activityAt: Date.UTC(2026, 7, 20),
-    claimedPaths: ["src/one.ts"],
+    claimCount: 1,
+    claimsTarget: target,
     Icon: () => null,
-    projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
+    projectId,
     snoozed: false,
     status: "Completed",
     statusClassName: "",
     title: "Thread",
   };
-  const stashed = renderToStaticMarkup(createElement(ThreadTooltipContent, { ...props, stashed: true }));
-  assert.doesNotMatch(stashed, /data-project-file-relative-path=/u);
-  const active = renderToStaticMarkup(createElement(ThreadTooltipContent, { ...props, stashed: false }));
+  const render = (stashed: boolean) => renderToStaticMarkup(createElement(WorkbenchClientProvider, {
+    client: { controls: null, mounted: { threadSidebar: null, threadOwnerFor: () => null, getThreadStore: () => store } as never },
+    children: createElement(ThreadTooltipContent, { ...props, stashed }),
+  }));
+  assert.doesNotMatch(render(true), /data-project-file-relative-path=/u);
+  const active = render(false);
   assert.match(active, /data-project-file-relative-path="src\/one.ts"/u);
+  assert.doesNotMatch(active, /src\/saved.ts/u);
 });
 
 test("thread rows show non-empty composer drafts alongside Git work", async () => {
