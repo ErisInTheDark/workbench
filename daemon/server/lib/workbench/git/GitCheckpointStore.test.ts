@@ -196,6 +196,32 @@ test("committed proposal history reads every surviving thread proposal in accept
   );
 });
 
+test("committed histories of many threads come from one ref listing and one commit read, each keeping its own exclusions", async () => {
+  const first = proposalNamespace("codex", "first");
+  const second = proposalNamespace("codex", "second");
+  const [kept, excluded, other] = ["1", "2", "3"].map(digit => digit.repeat(40)) as [string, string, string];
+  const committed = (proposalId: string, sha: string) => commitIdentity(proposalMessage(proposalMetadata(proposalId, "committed", sha)));
+  const repository = new FakeProposalRepository([
+    { ref: `${first}/kept`, value: kept },
+    { ref: `${first}/excluded`, value: excluded },
+    { ref: `${second}/other`, value: other },
+  ], new Map([
+    [kept, committed("kept", "a".repeat(40))],
+    [excluded, committed("excluded", "b".repeat(40))],
+    [other, committed("other", "c".repeat(40))],
+  ]));
+  const store = new GitCheckpointStore(repository as unknown as WorkbenchGitRepository);
+
+  const histories = await store.readCommittedProposalHistories([
+    { harness: "codex", threadId: "first", exclude: new Set(["excluded"]) },
+    { harness: "codex", threadId: "second" },
+  ]);
+
+  assert.deepEqual(histories.map(history => history.map(({ proposalId }) => proposalId)), [["kept"], ["other"]]);
+  assert.equal(repository.namespaceReads.length, 1);
+  assert.deepEqual(repository.commitReads, [[kept, other]], "excluded proposals are never read");
+});
+
 test("checkpoint, proposal, and outcome writes use only the canonical WB namespace", async () => {
   const repository = {
     root: "C:/repo",

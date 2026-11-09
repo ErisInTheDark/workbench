@@ -256,28 +256,51 @@ export default class GitCheckpointStore {
 
   /** Every committed proposal the thread holds, oldest first; `exclude` ids are skipped before any object read. */
   async readCommittedProposalHistory(harness: GitArcHarness, threadId: string, exclude: ReadonlySet<string> = new Set()) {
-    const namespaces = await this.proposalNamespaces(harness, threadId);
-    const refs = (await this.repository.listRefsWithValues(...namespaces))
-      .filter(({ ref }) => !exclude.has(ref.slice(ref.lastIndexOf("/") + 1)));
-    const commits = await this.repository.readCommits(refs.map(({ value }) => value));
-    const byId = new Map<string, { acceptedAt: number; summary: GitArcProposalSummary }>();
-    for (const { ref, value } of refs) {
-      const identity = commits.commits.get(value);
-      if (!identity) continue;
-      const metadata = parseMarkedMetadata<ProposalMetadata>(identity.message, PROPOSAL_METADATA_MARKER);
-      const proposalId = ref.slice(ref.lastIndexOf("/") + 1);
-      if (!metadata || metadata.proposalId !== proposalId || normalizeProposalMetadata(metadata).status !== "committed") continue;
-      if (!byId.has(proposalId)) {
+    return (await this.readCommittedProposalHistories([{ harness, threadId, exclude }]))[0]!;
+  }
+
+  /**
+   * readCommittedProposalHistory for many threads from one ref listing and one batched commit read, so a repository's
+   * lifecycle projection costs one Git process however many threads it holds.
+   */
+  async readCommittedProposalHistories(requests: ReadonlyArray<{ exclude?: ReadonlySet<string>; harness: GitArcHarness; threadId: string }>) {
+    if (!requests.length) return [];
+    const resolved = await Promise.all(requests.map(async request => ({
+      exclude: request.exclude ?? new Set<string>(),
+      namespaces: await this.proposalNamespaces(request.harness, request.threadId),
+    })));
+    // Proposal refs sit directly under their namespace, so a ref's parent names the requests it answers.
+    const requestsByNamespace = new Map<string, number[]>();
+    resolved.forEach(({ namespaces }, index) => {
+      for (const namespace of namespaces) requestsByNamespace.set(namespace, [...requestsByNamespace.get(namespace) ?? [], index]);
+    });
+    const listed = await this.repository.listRefsWithValues(...requestsByNamespace.keys());
+    const refsByRequest = resolved.map(() => [] as Array<{ proposalId: string; ref: string; value: string }>);
+    for (const { ref, value } of listed) {
+      const slash = ref.lastIndexOf("/");
+      const proposalId = ref.slice(slash + 1);
+      for (const index of requestsByNamespace.get(ref.slice(0, slash)) ?? []) {
+        if (!resolved[index]!.exclude.has(proposalId)) refsByRequest[index]!.push({ proposalId, ref, value });
+      }
+    }
+    const commits = await this.repository.readCommits([...new Set(refsByRequest.flat().map(({ value }) => value))]);
+    return refsByRequest.map(refs => {
+      const byId = new Map<string, { acceptedAt: number; summary: GitArcProposalSummary }>();
+      for (const { proposalId, value } of refs) {
+        const identity = commits.commits.get(value);
+        if (!identity || byId.has(proposalId)) continue;
+        const metadata = parseMarkedMetadata<ProposalMetadata>(identity.message, PROPOSAL_METADATA_MARKER);
+        if (!metadata || metadata.proposalId !== proposalId || normalizeProposalMetadata(metadata).status !== "committed") continue;
         byId.set(proposalId, {
           acceptedAt: Number(identity.committerDate.split(" ", 1)[0]) || 0,
           summary: proposalSummary(metadata, identity.committerDate),
         });
       }
-    }
-    return [...byId.values()]
-      .sort((left, right) => left.acceptedAt - right.acceptedAt
-        || left.summary.proposalId.localeCompare(right.summary.proposalId))
-      .map(({ summary }) => summary);
+      return [...byId.values()]
+        .sort((left, right) => left.acceptedAt - right.acceptedAt
+          || left.summary.proposalId.localeCompare(right.summary.proposalId))
+        .map(({ summary }) => summary);
+    });
   }
 
   async readProposalSummaryGroups(requests: GitArcProposalSummaryRequest[]) {

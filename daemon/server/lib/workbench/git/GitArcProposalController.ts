@@ -179,13 +179,21 @@ function projectLifecycleState(
     ...(stackLayers.length ? { stackLayers } : {}),
     threadId: entry.threadId,
     updatedAt: entry.updatedAt,
-    ...(saved ? { stashedPaths: saved.paths } : {}),
+    ...(saved ? { stashedPaths: canonicalPathOrder(saved.paths) } : {}),
   };
   if (lifecycle.phase === "stashed") {
-    return { ...common, claimedPaths: [], phase: "stashed", stashedPaths: lifecycle.claimedPaths };
+    return { ...common, claimedPaths: [], phase: "stashed", stashedPaths: canonicalPathOrder(lifecycle.claimedPaths) };
   }
   if (lifecycle.phase === "resolved") return { ...common, claimedPaths: [], phase: "resolved" };
-  return { ...common, claimedPaths: lifecycle.claimedPaths, phase: "active" };
+  return { ...common, claimedPaths: canonicalPathOrder(lifecycle.claimedPaths), phase: "active" };
+}
+
+/**
+ * Stored claim lists keep whichever order their last writer sorted them in, and writers disagree (locale versus code
+ * unit order), so one projected order keeps observation diffs to the paths that actually changed.
+ */
+function canonicalPathOrder(paths: readonly string[]) {
+  return [...paths].sort();
 }
 
 /** Proposals a lifecycle publishes: its sealed and own ids, less accepted ones already in permanent history. */
@@ -788,9 +796,9 @@ export default class GitArcProposalController {
         threadId: entry.threadId,
       })),
     );
-    const committed = await Promise.all(projected.map(async ({ entry }) => (
-      await store.readCommittedProposalHistory(normalizeHarness(entry.harness), entry.threadId, durable.get(entry.threadId))
-    )));
+    const committed = await store.readCommittedProposalHistories(projected.map(({ entry }) => ({
+      exclude: durable.get(entry.threadId), harness: normalizeHarness(entry.harness), threadId: entry.threadId,
+    })));
     return projected.map(({ entry, lifecycle, saved }, index) => (
       projectLifecycleState(
         entry,
