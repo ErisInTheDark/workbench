@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - WORKBENCH_TRANSCRIPT_COMMANDS: deferred stored-history discovery, search and reading; each action's CLI options and tool schema come from one field table.
+ * - parseCommandTimestamp: read a CLI time flag as epoch milliseconds.
  */
 import {
   HISTORY_QUERY_ACTIONS,
@@ -49,7 +50,8 @@ interface FieldReader {
   read(flags: WorkbenchAgentCommandFlags): FlagValue;
 }
 
-function timestamp(value: string | null) {
+/** A `--since`/`--until` flag: a UTC date, a timezone-qualified ISO timestamp or epoch milliseconds. */
+export function parseCommandTimestamp(value: string | null) {
   if (value === null) return undefined;
   if (/^\d+$/u.test(value)) return Number(value);
   if (!/^\d{4}-\d{2}-\d{2}(?:T.*(?:Z|[+-]\d{2}:\d{2}))?$/u.test(value)) throw new Error("Dates must be UTC dates, timezone-qualified ISO timestamps or epoch milliseconds.");
@@ -68,7 +70,7 @@ function booleanValue(flags: WorkbenchAgentCommandFlags, name: string) {
 const text = (flag: string, read = (flags: WorkbenchAgentCommandFlags): FlagValue => flags.optional(flag) ?? undefined): FieldReader =>
   ({ flag, kind: "value", read });
 const integer = (flag: string) => text(flag, flags => flags.optionalNonNegativeInteger(flag) ?? undefined);
-const time = (flag: string) => text(flag, flags => timestamp(flags.optional(flag)));
+const time = (flag: string) => text(flag, flags => parseCommandTimestamp(flags.optional(flag)));
 const toggle = (flag: string) => text(flag, flags => booleanValue(flags, flag));
 const repeated = (flag: string): FieldReader => ({ flag, kind: "repeated", read: flags => flags.repeated(flag) });
 const presence = (flag: string): FieldReader => ({ flag, kind: "boolean", read: flags => flags.has(flag) });

@@ -1,13 +1,15 @@
 /*
  * Exports:
  * - transcriptRequests: database requests that settle and read canonical transcripts, their assets, context usage, undelivered user
- *   steers, held and delivered agent messages, history queries, approval outcomes and workflow ledgers. Settlement and transcript reads name their thread
+ *   steers, held and delivered agent messages, history queries, shell command audits, approval outcomes and workflow ledgers. Settlement and transcript reads name their thread
  *   in slow-request reports.
  */
 import type { WorkbenchTranscriptItemCursor } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
 import type { WorkbenchApprovalOutcomeEntry } from "workbench-shared/workbench/provider/provider-approval";
 import { HistoryQueryError, type HistoryPage, type HistoryQuery } from "../history/history-query-contract.ts";
 import WorkbenchHistoryQueryRepository from "../history/WorkbenchHistoryQueryRepository.ts";
+import WorkbenchCommandAuditRepository, { type CommandAuditSelection } from "../history/WorkbenchCommandAuditRepository.ts";
+import type { RemoteCommandAuditQuery } from "workbench-shared/workbench/network/network-remote-calls";
 import WorkbenchApprovalOutcomeRepository from "../transcript/WorkbenchApprovalOutcomeRepository.ts";
 import WorkbenchWorkflowLedgerRepository from "../transcript/WorkbenchWorkflowLedgerRepository.ts";
 import WorkbenchTranscriptAssetStore, {
@@ -107,6 +109,11 @@ export const transcriptRequests = {
   readHistory: defineDatabaseRequest({
     read: "query",
     run: ({ database }, request: HistoryQuery) => historyAnswer(() => new WorkbenchHistoryQueryRepository(database).read(request)),
+  }),
+  readCommandAudit: defineDatabaseRequest({
+    read: "query",
+    run: ({ database }, selection: CommandAuditSelection, query: RemoteCommandAuditQuery) =>
+      new WorkbenchCommandAuditRepository(database).read(selection, query),
   }),
   searchHistory: defineDatabaseRequest({
     run: ({ database, history }, request: HistoryQuery) => historyAnswer(() => new WorkbenchHistoryQueryRepository(database, history).read(request)),

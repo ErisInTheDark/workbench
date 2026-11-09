@@ -144,6 +144,10 @@ export function createThreadStateTestDatabase(sqlite = new Database(":memory:"))
     writeSubagentRoster: async (threadId, siblings) => { relationships.writeRoster(threadId, siblings); },
     readSubagentRoster: async threadId => relationships.readRoster(threadId),
     readRemoteSubagentParents: async (daemonId, threadId) => relationships.parentsOfRemoteChild(daemonId, threadId),
+    writeSubagentShellPolicy: async (parent, rules) => { relationships.writeShellPolicy(parent, rules); },
+    readSubagentShellPolicy: async parent => relationships.readShellPolicy(parent),
+    writePushedSubagentShellRules: async (threadId, rules) => { relationships.writePushedShellRules(threadId, rules); },
+    readSubagentShellLimitRules: async threadId => relationships.readShellLimitRules(threadId),
   };
   const persistence = new WorkbenchThreadStateStore(database);
   return {

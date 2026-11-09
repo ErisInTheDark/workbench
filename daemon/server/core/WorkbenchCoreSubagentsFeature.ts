@@ -1,8 +1,10 @@
 /*
  * Exports:
- * - default WorkbenchCoreSubagentsFeature: build subagent relationships and settle/handover, promotion, approval forwarding, agent messages and their waits, and subagent turn queues.
+ * - default WorkbenchCoreSubagentsFeature: build subagent relationships and settle/handover, promotion, approval forwarding, agent messages and their waits, subagent turn queues, and the shell policy stops children owe their parents.
  */
-import { ThreadReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
+import { ThreadReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import { getProcessWorkbenchAgentMcpRequestRegistry } from "../agent/workbench-agent-mcp-request-registry";
+import { renderSubagentShellPolicyStops } from "../lib/workbench/subagent/subagent-shell-policy";
 import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
 import type { DaemonDatabaseRegistration, DaemonRuntimeObjects } from "../daemon-runtime-objects";
@@ -50,6 +52,8 @@ export default class WorkbenchCoreSubagentsFeature {
     subagentQueueHandoff?: WorkbenchSubagentQueueHandoff;
   }) {
     const { identities, lookup, projectCatalog, threadState, facts } = ports;
+    const shells = getProcessWorkbenchAgentMcpRequestRegistry();
+    const takeShellPolicyNote = (threadId: WorkbenchThreadId) => renderSubagentShellPolicyStops(shells.takeShellPolicyStops(threadId));
     const subagents = this.subagents = new WorkbenchSubagentFeature({
       network: ports.network.subagents,
       workbenchOrigin: ports.workbenchOrigin,
@@ -64,6 +68,8 @@ export default class WorkbenchCoreSubagentsFeature {
       identities,
       // Queues are built last in this feature; a note asked for before then has nothing to report.
       queueReleaseNote: threadId => (this.queues as WorkbenchSubagentQueueController | undefined)?.takeReleaseNote(threadId) ?? null,
+      takeShellPolicyNote,
+      auditCommands: (threadIds, query) => ports.database.readCommandAudit({ threadIds }, query),
       settlementHold: threadId => facts.settlementHold(threadId),
       // Handover adopts through the ordinary Git arc ingress so it keeps every ownership gate and rejection.
       adoptChildGitWork: async ({ cwd, harness, name, parentThreadId, transferStash }) => {
@@ -164,6 +170,7 @@ export default class WorkbenchCoreSubagentsFeature {
         getEntry: async (projectId, harness, threadId) => await threadState.controller.getThreadEntry(projectId, harness, threadId),
         resolvePendingQuestionnaire: (input, deliver) => threadState.controller.resolvePendingQuestionnaire(input, deliver),
       },
+      takeShellPolicyNote,
     }, ports.messageWaitHandoff);
     // Its lifecycle listener registers here, after thread state and before any subagent wait subscribes at request time.
     this.queues = new WorkbenchSubagentQueueController({

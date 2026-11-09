@@ -5,12 +5,13 @@
  * - WorkbenchAgentMcpShellQueueEntry: one live shell's expensive-queue timing and the transcript references naming it.
  * - WorkbenchAgentMcpShellOutputEntry: one live shell's newest output and the transcript references naming it.
  * - WorkbenchAgentMcpYieldedShell: one transcript reference naming a still-running yielded shell, with its command.
+ * - WorkbenchAgentMcpShellLimit/WorkbenchAgentMcpShellPolicyStop: a parent's policy cap on one subagent shell, and a command it stopped.
  * - WorkbenchAgentBatchTurn: how a serial call's turn in its provider tool batch ended.
  * - WorkbenchAgentMcpUndeliveredMessage: one message admitted for a thread that its agent has not received; a sender marks an agent message.
  * - WorkbenchAgentMcpRequestRegistry: own MCP request cancellation, steer interruption of waits and shell yield windows (including those
  *   attaching while a message is undelivered), user stops of shells and stoppable calls, shell queue skips, agent stops of yielded shells, yielded shells running on until collected or their turn ends, provider tool batches
  *   and serial call turns, wait, shell-queue and windowed live shell output and yield observation, reload-safe command re-entry, the current MCP
- *   tool generation, and the exec node's shell runner.
+ *   tool generation, the exec node's shell runner, and shell policy caps with the stops a subagent's parent has yet to hear about.
  * - getProcessWorkbenchAgentMcpRequestRegistry: access reload-stable process state through current module methods.
  * - isWorkbenchAgentMcpSteerInterruption: identify expected steer cancellation across module generations.
  * - isWorkbenchAgentMcpCallStop: identify a deliberate stop of one shell command or stoppable call, by its user, its agent or its turn ending, across module generations.
@@ -72,6 +73,8 @@ interface WorkbenchAgentMcpRequestEntry {
   steerInterruptible?: boolean;
   /** Set once its call yielded: the shell runs on, keyed by `shellId`, until it ends or its turn does. */
   background?: { shellId: string; discard: boolean };
+  /** The parent's shell policy rule capping how long this subagent's command may run. */
+  shellLimit?: WorkbenchAgentMcpShellLimit;
   /** A `yield_ms` shell's call before it yields; a steer aborts it so the call answers now while the command runs on. */
   yieldWindow?: AbortController;
   /** The provider's call id ordering this call in its tool batch. */
@@ -129,6 +132,8 @@ interface WorkbenchAgentMcpRequestRegistryState {
   /** Finished yielded shells awaiting `shell_wait`, by shell id; their running entries live under the background scope. */
   backgroundResults: Map<string, { threadId: WorkbenchThreadId | null; result: CallToolResult; command?: string }>;
   backgroundWaiters: Set<() => void>;
+  /** Commands each subagent's shell policy stopped that its parent has not been told about yet. */
+  shellPolicyStops: Map<WorkbenchThreadId, WorkbenchAgentMcpShellPolicyStop[]>;
 }
 
 /** `skipped`: an earlier call in the batch failed, other than a file edit before a file edit. `interrupted`: a steer arrived first. */
@@ -185,8 +190,8 @@ interface WorkbenchAgentBatchTurnWaiter {
 interface WorkbenchAgentMcpRequestRegistrationOptions {
   owner: WorkbenchAgentMcpRuntimeOwner;
   policy?: WorkbenchAgentMcpRuntimeDrainPolicy;
-  /** The shell's transcript item: its thread when known, and every reference that names the item. */
-  shellItem?: { threadId?: WorkbenchThreadId; references: readonly string[]; command?: string };
+  /** The shell's transcript item: its thread when known, every reference that names the item, and any policy cap on its run. */
+  shellItem?: { threadId?: WorkbenchThreadId; references: readonly string[]; command?: string; limit?: WorkbenchAgentMcpShellLimit };
   steerInterruptible?: boolean;
   toolName: string;
   /** The provider's call id ordering this call in its tool batch. */
@@ -223,6 +228,22 @@ export interface WorkbenchAgentMcpYieldedShell {
   /** Null for shells that yielded before their command was kept. */
   command: string | null;
 }
+
+export interface WorkbenchAgentMcpShellLimit {
+  limitMs: number;
+  label: string;
+  /** What the stopped command's agent reads. */
+  reason: string;
+}
+
+export interface WorkbenchAgentMcpShellPolicyStop {
+  command: string;
+  limitMs: number;
+  label: string;
+}
+
+/** A thread keeps at most this many untold policy stops; older ones give way. */
+const MAX_SHELL_POLICY_STOPS = 20;
 
 interface WorkbenchAgentMcpLegacyThreadWaitState {
   threadId: string;
@@ -283,6 +304,7 @@ function createState(): WorkbenchAgentMcpRequestRegistryState {
     requestsByClient: new Map(),
     backgroundResults: new Map(),
     backgroundWaiters: new Set(),
+    shellPolicyStops: new Map(),
   };
 }
 
@@ -312,6 +334,7 @@ function disposeState(state: WorkbenchAgentMcpRequestRegistryState, reason: stri
   for (const waiter of [...state.batchTurnWaiters]) waiter.wake();
   state.backgroundResults.clear();
   for (const wake of [...state.backgroundWaiters]) wake();
+  state.shellPolicyStops.clear();
   state.ownerStates = new WeakMap();
 }
 
@@ -337,6 +360,7 @@ function getProcessState() {
   state.heldSteers ??= new Map();
   state.backgroundResults ??= new Map();
   state.backgroundWaiters ??= new Set();
+  state.shellPolicyStops ??= new Map();
   if (!state.exitHookInstalled) {
     state.exitHookInstalled = true;
     process.once("exit", () => disposeState(state, "Workbench daemon is shutting down."));
@@ -380,6 +404,7 @@ export class WorkbenchAgentMcpRequestRegistry {
       ...(options.shellItem?.references.length
         ? { shellItemReferences: [...options.shellItem.references], stopReferences: [...options.shellItem.references] } : {}),
       ...(options.shellItem?.command ? { shellCommand: options.shellItem.command } : {}),
+      ...(options.shellItem?.limit ? { shellLimit: options.shellItem.limit } : {}),
       ...(options.shellItem?.threadId ? { workbenchThreadId: WorkbenchThreadIdSchema.parse(options.shellItem.threadId) } : {}),
       ...(options.yields && options.shellItem ? { yieldWindow: new AbortController() } : {}),
       ...(options.toolUseKey ? { toolUseKey: options.toolUseKey } : {}),
@@ -546,6 +571,24 @@ export class WorkbenchAgentMcpRequestRegistry {
     return true;
   }
 
+  /** A policy limit ran out: remember the stop for the parent and give the runner the error its command ends with. */
+  private recordShellPolicyStop(entry: WorkbenchAgentMcpRequestEntry) {
+    const limit = entry.shellLimit!;
+    if (entry.workbenchThreadId) {
+      const stops = this.state.shellPolicyStops.get(entry.workbenchThreadId) ?? [];
+      stops.push({ command: entry.shellCommand ?? "", limitMs: limit.limitMs, label: limit.label });
+      this.state.shellPolicyStops.set(entry.workbenchThreadId, stops.slice(-MAX_SHELL_POLICY_STOPS));
+    }
+    return createCallStop(limit.reason);
+  }
+
+  /** The policy stops of `threadId` not yet reported to its parent; reading them reports them. */
+  takeShellPolicyStops(threadId: WorkbenchThreadId): WorkbenchAgentMcpShellPolicyStop[] {
+    const stops = this.state.shellPolicyStops.get(threadId) ?? [];
+    this.state.shellPolicyStops.delete(threadId);
+    return stops;
+  }
+
   /**
    * Records a shell's expensive-queue wait, while which the shell is a long wait that steers interrupt, and keeps the
    * newest output it prints for its running row.
@@ -571,6 +614,7 @@ export class WorkbenchAgentMcpRequestRegistry {
         changed();
       },
       skip: skip.signal,
+      ...(entry.shellLimit ? { limit: { ms: entry.shellLimit.limitMs, reached: () => this.recordShellPolicyStop(entry) } } : {}),
       output: (stream, chunk) => {
         entry.shellOutput ??= { decoders: { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") }, tail: "" };
         const text = entry.shellOutput.decoders[stream].write(chunk);

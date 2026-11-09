@@ -1,8 +1,9 @@
 /*
  * Exports:
- * - WorkbenchSubagentFeatureContext: current-generation project, relationship, settle handover, promotion, approval and thread-state ports.
+ * - WorkbenchSubagentFeatureContext: current-generation project, relationship, settle handover, promotion, approval, shell policy
+ *   stop, command audit and thread-state ports.
  * - default WorkbenchSubagentFeature: own the reloadable subagent controller, its cross-folder and cross-daemon children, the
- *   durable relationship-store wrapper, and the user taking a promoted child back.
+ *   durable relationship-store wrapper, the children a shell audit reads, and the user taking a promoted child back.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness, WorkbenchSubagentRelationship } from "workbench-shared/types";
@@ -18,6 +19,7 @@ import type { WorkbenchSubagentPersistence } from "../database/thread-state/work
 import type { ProjectId, ThreadReference, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { NetworkHistoryEntry, NetworkTarget } from "workbench-shared/workbench/network/network-access";
 import WorkbenchRemoteSubagents, { type RemoteSubagentNetwork } from "./WorkbenchRemoteSubagents";
+import type { RemoteCommandAuditQuery, RemoteCommandAuditResult } from "workbench-shared/workbench/network/network-remote-calls";
 
 export interface WorkbenchSubagentFeatureContext {
   identities: WorkbenchThreadIdentityController;
@@ -28,6 +30,9 @@ export interface WorkbenchSubagentFeatureContext {
   persistence: WorkbenchSubagentPersistence;
   stopThread: WorkbenchSubagentControllerOptions["stopThread"];
   queueReleaseNote: NonNullable<WorkbenchSubagentControllerOptions["queueReleaseNote"]>;
+  takeShellPolicyNote: NonNullable<WorkbenchSubagentControllerOptions["takeShellPolicyNote"]>;
+  /** This daemon's recorded commands of some threads, for shell audits relayed from their parents. */
+  auditCommands(threadIds: readonly WorkbenchThreadId[], query: RemoteCommandAuditQuery): Promise<RemoteCommandAuditResult>;
   settlementHold: NonNullable<WorkbenchSubagentControllerOptions["settlementHold"]>;
   adoptChildGitWork: NonNullable<WorkbenchSubagentControllerOptions["adoptChildGitWork"]>;
   moveTodos: NonNullable<WorkbenchSubagentControllerOptions["moveTodos"]>;
@@ -77,6 +82,8 @@ export default class WorkbenchSubagentFeature {
         return identity && harness ? { projectId: identity.projectId, harness: harness as WorkbenchHarness } : null;
       },
       installChild: context.onRelationshipCommitted,
+      takeShellPolicyNote: context.takeShellPolicyNote,
+      auditCommands: context.auditCommands,
       threadState: context.threadState,
       stopThread: context.stopThread,
       promoteThread: context.promoteThread,
@@ -102,6 +109,7 @@ export default class WorkbenchSubagentFeature {
       subagentStore: this.store,
       stopThread: context.stopThread,
       queueReleaseNote: context.queueReleaseNote,
+      takeShellPolicyNote: context.takeShellPolicyNote,
       settlementHold: context.settlementHold,
       adoptChildGitWork: context.adoptChildGitWork,
       moveTodos: context.moveTodos,
@@ -123,6 +131,8 @@ export default class WorkbenchSubagentFeature {
   listRelationships(projectId: ProjectId) { return this.store.list({ projectId }); }
   takeBack(input: Parameters<WorkbenchSubagentController["takeBack"]>[0]) { return this.controller.takeBack(input); }
   readRoster(threadId: WorkbenchThreadId) { return this.store.readRoster(threadId); }
+  auditChildren(input: Parameters<WorkbenchSubagentController["auditChildren"]>[0]) { return this.controller.auditChildren(input); }
+  readRemoteAudit(...input: Parameters<WorkbenchSubagentController["readRemoteAudit"]>) { return this.controller.readRemoteAudit(...input); }
   getOwned(parentThreadId: WorkbenchThreadId, projectId: ProjectId, threadId: WorkbenchThreadId) {
     return this.store.getOwned(parentThreadId, projectId, threadId);
   }

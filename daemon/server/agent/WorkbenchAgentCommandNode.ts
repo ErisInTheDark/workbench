@@ -33,6 +33,7 @@ import WorkbenchThreadStateCommandController from "./WorkbenchThreadStateCommand
 import { projectWorkbenchTranscriptItems } from "workbench-shared/workbench/database/transcript/workbench-transcript-item-projection";
 import WorkbenchFileRemovalController from "../project/WorkbenchFileRemovalController";
 import WorkbenchTranscriptCommandController from "../transcript/WorkbenchTranscriptCommandController";
+import WorkbenchShellAuditController from "../transcript/WorkbenchShellAuditController";
 import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { ThreadReferenceSchema, TurnReferenceSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
@@ -285,6 +286,16 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         if (stored) await projectCatalog.resolveAgentEndpointProjectFromCwd(stored.project_root, { endpointName: "Transcripts" });
       },
     });
+    const shellAudit = new WorkbenchShellAuditController({
+      resolveCaller: async (threadId, cwd) => {
+        const { identity, resolution } = await nativeTarget(threadId, cwd);
+        return { threadId: identity.threadId, projectId: resolution.project.id };
+      },
+      readLocal: (selection, query) => database.readCommandAudit(selection, query),
+      children: (parent, names) => subagents.auditChildren({ callerThreadId: parent.threadId, cwd: parent.cwd, names }),
+      readRemote: (parent, daemonId, threadIds, query, signal) =>
+        subagents.readRemoteAudit({ callerThreadId: parent.threadId, cwd: parent.cwd }, daemonId, threadIds, query, signal),
+    });
     const threadRecall = new WorkbenchThreadRecallController({
       materializeTurn,
       queryHistory: async (query) => await database.queryHistory(query),
@@ -402,6 +413,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         return plainText(formatRemoteSummaries(request.threadIds, summaries));
       },
       executeTokenCount: async (body, signal) => await tokens.execute(body, signal),
+      executeShellAudit: async (body, signal) => await shellAudit.execute(body, signal),
       executeTranscriptQuery: async (body, signal) => {
         const request = body as { threads?: unknown; callerThreadId?: unknown; cwd?: unknown; action?: unknown };
         const threads = Array.isArray(request.threads) ? request.threads.filter((id): id is string => typeof id === "string") : [];
@@ -650,6 +662,8 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       childStop: threadIds => subagents.remote.stopChildren(threadIds),
       childSettle: threadId => subagents.remote.settleChild(threadId),
       writeRoster: (threadId, siblings) => subagents.remote.writeRoster(threadId, siblings),
+      childShellPolicy: (threadId, rules) => subagents.remote.writeShellPolicy(threadId, rules),
+      childCommandAudit: (threadIds, query) => subagents.remote.auditChildren(threadIds, query),
       childPromote: (caller, threadId) => subagents.remote.promoteForRemoteParent(caller, threadId),
       promotedFrom: (threadId, caller) => subagents.remote.promotedFrom(caller, threadId),
       childTakeBack: (caller, call) => subagents.remote.adoptForParent(caller, call),

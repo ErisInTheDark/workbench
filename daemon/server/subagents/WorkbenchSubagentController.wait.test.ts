@@ -20,6 +20,7 @@ import WorkbenchMessageWaitController from "../agent/WorkbenchMessageWaitControl
 const callerThreadId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("parent-thread");
 const inactiveThreadId = "inactive-child";
 const questionnaireThreadId = "questionnaire-child";
+const noShellPolicy = { readShellPolicy: async () => [], writeShellPolicy: async () => {} };
 
 for (const order of ["child-first", "parent-first", "during-read", "cancel", "reload", "provider-only"] as const) {
   test(`parent wait observes its selected child's message dependency (${order})`, async context => {
@@ -55,6 +56,7 @@ for (const order of ["child-first", "parent-first", "during-read", "cancel", "re
         list: async () => ({ subagents: [record], nextCursor: null }),
         remove: async () => {}, replace: async () => {},
         reserve: async input => ({ ...input, directSubagentIndex: 0 }),
+        ...noShellPolicy,
       },
       messageWaits: {
         isWaitingFor: (caller, sender) => messages.isWaitingFor(caller, sender),
@@ -162,6 +164,7 @@ test("caller abort ends a wait still resolving its children", async context => {
       list: async () => ({ subagents: [], nextCursor: null }),
       remove: async () => {}, replace: async () => {},
       reserve: async input => ({ ...input, directSubagentIndex: 0 }),
+      ...noShellPolicy,
     },
   });
   context.after(() => controller.beginRuntimeDrain());

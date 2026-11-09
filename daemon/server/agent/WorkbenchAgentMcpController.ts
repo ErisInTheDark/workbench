@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WorkbenchAgentMcpControllerOptions: inject trusted identity resolution, caller audience, cancellation, wait deadlines, hosted-shell approval, and command execution ports.
+ * - WorkbenchAgentMcpControllerOptions: inject trusted identity resolution, caller audience, cancellation, wait deadlines, hosted-shell approval, subagent shell policy caps, and command execution ports.
  * - default WorkbenchAgentMcpController: one MCP generation's short steps (list, call, finish) for typed wb tools, served through the thin ingress, including any Workbench tool found and run at its current schema on server `wb` of `mcp_tools`/`mcp_call`, with its result kept on request, per-caller audience gates, wait timeouts with non-error timed-out results, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled except where a code-mode script reads them whole, plus the served tool specs for prompt-cost accounting and their per-audience content fingerprint for prefix staleness.
  */
 import { createHash } from "node:crypto";
@@ -63,6 +63,7 @@ import {
   isWorkbenchAgentMcpSteerInterruption,
   isWorkbenchAgentMcpCallStop,
   type WorkbenchAgentMcpRequestRegistry,
+  type WorkbenchAgentMcpShellLimit,
 } from "./workbench-agent-mcp-request-registry";
 import {
   linkWorkbenchMcpCallSignal,
@@ -121,6 +122,8 @@ export interface WorkbenchAgentMcpControllerOptions {
   isSubagentCaller?: (caller: WorkbenchProviderCaller) => Promise<boolean>;
   /** Why the caller's current workflow mode denies a tool, or null. */
   readModeToolDenial?: (threadId: string, toolName: string, input?: unknown) => Promise<string | null>;
+  /** The parent's shell policy cap on a subagent's command, or null for every other thread and command. */
+  readShellLimit?: (threadId: WorkbenchThreadId, command: string) => Promise<WorkbenchAgentMcpShellLimit | null>;
   /** Saves a Workbench tool's result for the thread, for `mcp_call` with `keep` on server `wb`. */
   keepToolResult?: (threadId: string, input: { keep: string; keepOnly?: boolean | undefined }, result: CallToolResult) => Promise<CallToolResult>;
   /** Saves the full text of an oversized tool result to a file the thread owns. */
@@ -275,6 +278,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
   private readonly isWorkbenchRootCaller: NonNullable<WorkbenchAgentMcpControllerOptions["isWorkbenchRootCaller"]>;
   private readonly readLocalCapabilities: NonNullable<WorkbenchAgentMcpControllerOptions["readLocalCapabilities"]>;
   private readonly readModeToolDenial: NonNullable<WorkbenchAgentMcpControllerOptions["readModeToolDenial"]>;
+  private readonly readShellLimit: NonNullable<WorkbenchAgentMcpControllerOptions["readShellLimit"]>;
   private readonly keepToolResult: NonNullable<WorkbenchAgentMcpControllerOptions["keepToolResult"]>;
   private readonly spillToolOutput: NonNullable<WorkbenchAgentMcpControllerOptions["spillToolOutput"]>;
   private readonly createWaitDeadline: NonNullable<WorkbenchAgentMcpControllerOptions["createWaitDeadline"]>;
@@ -294,11 +298,13 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     isWorkbenchRootCaller = () => false,
     readLocalCapabilities = async () => DEFAULT_WORKBENCH_LOCAL_CAPABILITY_SETTINGS,
     readModeToolDenial = async () => null,
+    readShellLimit = async () => null,
     keepToolResult = async () => { throw new Error("Kept results are not available here."); },
     spillToolOutput = async () => { throw new Error("Saved output is not available here."); },
     createWaitDeadline = createWorkbenchMcpWaitDeadline,
   }: WorkbenchAgentMcpControllerOptions) {
     this.readModeToolDenial = readModeToolDenial;
+    this.readShellLimit = readShellLimit;
     this.keepToolResult = keepToolResult;
     this.spillToolOutput = spillToolOutput;
     this.createWaitDeadline = createWaitDeadline;
@@ -820,6 +826,12 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     // The recorded call already names its Workbench thread; unrecorded shells have no thread to restrict.
     const denial = started.reference ? await this.readModeToolDenial(started.reference.threadId, WORKBENCH_SHELL_MCP_TOOL_NAME) : null;
     if (denial) return await finishFailure(new Error(denial), call.signal);
+    let limit: WorkbenchAgentMcpShellLimit | null;
+    try {
+      limit = started.reference ? await this.readShellLimit(started.reference.threadId, input.command) : null;
+    } catch (error) {
+      return await finishFailure(error, call.signal);
+    }
     let registration: ReturnType<WorkbenchAgentMcpRequestRegistry["register"]>;
     const shellItemReferences = this.itemReferences(started.reference, call.meta);
     // Only an ingress that backgrounds shells may let the command stop following its call.
@@ -831,6 +843,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
         shellItem: {
           references: shellItemReferences, command: input.command,
           ...(started.reference ? { threadId: started.reference.threadId } : {}),
+          ...(limit ? { limit } : {}),
         },
       });
     } catch (error) {
@@ -918,8 +931,9 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       content: [{ type: "text", text: printed ? `${text}\nOutput:\n${getWorkbenchShellAggregatedOutput(printed)}` : text }],
       isError: true,
     });
-    // Expected, not a failure: a stop by the user, the agent or the turn ending already names what happened.
+    // Expected, not a failure: a stop by the user, the agent, the turn ending or a shell policy already names what happened.
     if (signal.aborted && isWorkbenchAgentMcpCallStop(signal.reason)) return failed((signal.reason as Error).message);
+    if (isWorkbenchAgentMcpCallStop(error)) return failed((error as Error).message);
     // Only a queued shell is steer-interruptible, so the command never ran; an error keeps it a readable failed command.
     if (signal.aborted && isWorkbenchAgentMcpSteerInterruption(signal.reason)) return failed(QUEUED_SHELL_STEER_INTERRUPTION_TEXT);
     const message = sanitizeError(error) || "Workbench shell tool call failed.";

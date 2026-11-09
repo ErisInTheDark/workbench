@@ -5,7 +5,7 @@
  * - WorkbenchThreadRecordQuery: project, provider-working, history or explicit-record selection.
  * - WorkbenchThreadStateProjectDocument: assembled consumer document, never a stored JSON blob.
  * - WorkbenchThreadStatePersistence: typed worker boundary; all thread and turn references are canonical.
- * - WorkbenchSubagentRelationshipRead/WorkbenchSubagentPersistence: scoped membership reads and atomic parent allocation.
+ * - WorkbenchSubagentRelationshipRead/WorkbenchSubagentPersistence: scoped membership reads, atomic parent allocation and shell policies.
  */
 import type {
   WorkbenchComposerProfileSelectionState, WorkbenchThreadDraft,
@@ -18,6 +18,7 @@ import type { WorkbenchSubagentReservation } from "../../subagents/workbench-sub
 import type { ProjectDocument } from "./workbench-thread-state-document-source";
 import type { DaemonId, DraftId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { SiblingRosterEntry } from "workbench-shared/workbench/network/network-remote-calls";
+import type { SubagentShellLimitRule, SubagentShellRule } from "../../lib/workbench/subagent/subagent-shell-policy";
 
 export type WorkbenchThreadStateProjectDocument = ProjectDocument & { version: 4 };
 
@@ -36,6 +37,10 @@ export interface WorkbenchSubagentPersistence {
   writeSubagentRoster(threadId: WorkbenchThreadId, siblings: readonly SiblingRosterEntry[]): Promise<void>;
   readSubagentRoster(threadId: WorkbenchThreadId): Promise<SiblingRosterEntry[]>;
   readRemoteSubagentParents(daemonId: DaemonId, threadId: WorkbenchThreadId): Promise<WorkbenchThreadId[]>;
+  writeSubagentShellPolicy(parentThreadId: WorkbenchThreadId, rules: readonly SubagentShellRule[]): Promise<void>;
+  readSubagentShellPolicy(parentThreadId: WorkbenchThreadId): Promise<SubagentShellRule[]>;
+  writePushedSubagentShellRules(threadId: WorkbenchThreadId, rules: readonly SubagentShellLimitRule[]): Promise<void>;
+  readSubagentShellLimitRules(threadId: WorkbenchThreadId): Promise<SubagentShellLimitRule[]>;
 }
 
 export interface WorkbenchStoredThreadDraft {

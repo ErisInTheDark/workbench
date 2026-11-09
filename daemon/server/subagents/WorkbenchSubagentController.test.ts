@@ -11,6 +11,7 @@ import WorkbenchRemoteSubagents from "./WorkbenchRemoteSubagents";
 import WorkbenchSubagentController from "./WorkbenchSubagentController";
 
 const projectId = identitySchemas.ProjectIdSchema.parse("project");
+const noShellPolicy = { readShellPolicy: async () => [], writeShellPolicy: async () => {} };
 
 test("subagent disposal drains admitted requests and rejects new admission", async () => {
   let entered!: () => void;
@@ -41,6 +42,7 @@ test("subagent disposal drains admitted requests and rejects new admission", asy
       remove: async () => {},
       replace: async () => {},
       reserve: async record => ({ ...record, directSubagentIndex: 0 }),
+      ...noShellPolicy,
     },
   });
   try {
@@ -88,6 +90,7 @@ test("promotion ends the relationship only for children whose thread actually be
       list: async () => ({ nextCursor: null, subagents: children }),
       remove: async (_parent, threadId) => { removed.push(threadId); },
       replace: async () => {}, reserve: async record => ({ ...record, directSubagentIndex: 0 }),
+      ...noShellPolicy,
     },
     promoteThread: async threadId => { if (threadId === "settled") throw new Error("only an unsettled subagent can be promoted."); },
   });
@@ -138,6 +141,7 @@ test("taking back a promoted child relinks it under its parent and tells the par
       remove: async () => {},
       replace: async (_parent, _reservation, record) => { replaced.push(record); },
       reserve: async record => ({ ...record, directSubagentIndex: 3 }),
+      ...noShellPolicy,
     },
     threadState: {
       getEntry: async (_project: string, _harness: string, threadId: string) => entries[threadId] ?? null,
@@ -226,6 +230,8 @@ function crossTakeBackFixture(options: { childProjectId: string | null; family?:
     publicThreadId: async threadId => identitySchemas.WorkbenchThreadIdSchema.parse(threadId),
     resolveThread: async threadId => located(threadId),
     installChild: async record => { installed.push(record); },
+    takeShellPolicyNote: () => null,
+    auditCommands: async () => ({ rows: [], buckets: [], expiredTurns: 0 }),
     threadState,
     networkHistory: { read: async () => [] },
     stopThread: async () => {},
@@ -342,6 +348,7 @@ test("Git adoption names resolve only an unsettled unlocked direct child", async
       }),
       remove: async () => {}, replace: async () => {},
       reserve: async record => ({ ...record, directSubagentIndex: 0 }),
+      ...noShellPolicy,
     },
     threadState: {
       getEntry: async () => ({ entryKind: "subagent", pinned, lifecycle: { settled } }) as never,

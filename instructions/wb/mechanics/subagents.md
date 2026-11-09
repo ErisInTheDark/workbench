@@ -20,6 +20,10 @@ A subagent's directory is its creating call's cwd, or `workdir` when given; targ
 <docs tools="subagent_stop">
 - <tool id="subagent_stop" /> stops selected direct children.
 </docs>
+<docs tools="subagent_create">
+<!-- A hung child command looks exactly like a busy child, and steers never interrupt a plain shell, so coordinators lost lanes for many minutes until the user noticed. A parent-set cap stops runaway commands without anyone watching; the audit supplies real run times to set and tune it from. -->
+- Running many children: before fanning out, cap their commands with deferred `subagent_shell_policy`; give known long runs (test suites, builds) their own pattern rules. Tune from deferred `shell_audit` with scope `subagents`.
+</docs>
 <docs tools="subagent_settle">
 - <tool id="subagent_settle" /> settles completed or stopped direct children and releases their names. `handover: true` first adopts each child's claims and stash and moves its todos to you; children it cannot fully hand over stay unsettled and untouched.
 </docs>

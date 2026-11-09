@@ -6,7 +6,8 @@
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { NetworkGrant, type NetworkNeed, type NetworkGrant as Grant } from "workbench-shared/workbench/network/network-grants";
 import type {
-  RemoteCall, RemoteCaller, RemoteCallOutcome, RemoteChildApproval, RemoteChildRow, RemoteTakenBackChild, SiblingRosterEntry,
+  RemoteCall, RemoteCaller, RemoteCallOutcome, RemoteChildApproval, RemoteChildRow, RemoteCommandAuditQuery, RemoteCommandAuditResult,
+  RemoteTakenBackChild, SiblingRosterEntry,
 } from "workbench-shared/workbench/network/network-remote-calls";
 
 /** A local thread's subagent facts, as authorization reads them. */
@@ -36,6 +37,8 @@ export interface RemoteCallPorts {
   childStop(threadIds: readonly WorkbenchThreadId[]): Promise<void>;
   childSettle(threadId: WorkbenchThreadId): Promise<string>;
   writeRoster(threadId: WorkbenchThreadId, siblings: readonly SiblingRosterEntry[]): Promise<void>;
+  childShellPolicy(threadId: WorkbenchThreadId, rules: Extract<RemoteCall, { kind: "childShellPolicy" }>["rules"]): Promise<void>;
+  childCommandAudit(threadIds: readonly WorkbenchThreadId[], query: RemoteCommandAuditQuery): Promise<RemoteCommandAuditResult>;
   childPromote(caller: RemoteCaller, threadId: WorkbenchThreadId): Promise<void>;
   /** Whether `threadId`'s unrevoked network history holds `caller`; promotion records a former parent on another daemon there. */
   promotedFrom(threadId: WorkbenchThreadId, caller: RemoteCaller): Promise<boolean>;
@@ -156,6 +159,17 @@ export const remoteCallRegistry: { [Kind in RemoteCall["kind"]]: RemoteCallEntry
       await ports.writeRoster(call.threadId, call.siblings);
       return text("Recorded.");
     },
+  },
+  childShellPolicy: {
+    authorize: (ports, caller, call) => ownChildren(ports, caller, [call.threadId]),
+    execute: async (ports, _caller, call) => {
+      await ports.childShellPolicy(call.threadId, call.rules);
+      return text("Recorded.");
+    },
+  },
+  childCommandAudit: {
+    authorize: (ports, caller, call) => ownChildren(ports, caller, call.threadIds),
+    execute: async (ports, _caller, call) => data(await ports.childCommandAudit(call.threadIds, call.query)),
   },
   childPromote: {
     authorize: (ports, caller, call) => ownChildren(ports, caller, [call.threadId]),

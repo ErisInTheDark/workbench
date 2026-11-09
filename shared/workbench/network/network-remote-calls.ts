@@ -7,6 +7,9 @@
  * - RemoteChildRowSchema/RemoteChildRow: a remote child's lifecycle as its own daemon reports it to the parent.
  * - RemoteTakenBackChildSchema/RemoteTakenBackChild: a taken-back child's folder, harness and profile, for the parent's record.
  * - RemoteChildApprovalSchema/RemoteChildApproval: one shown outside-sandbox request of a remote child.
+ * - RemoteShellLimitRuleSchema: one parent shell policy rule resolved for a remote child, in match order.
+ * - RemoteCommandAuditQuerySchema/RemoteCommandAuditQuery: one source's slice of a shell audit: a longest-first page or trend buckets.
+ * - RemoteCommandAuditResultSchema/RemoteCommandAuditResult: that slice's rows or mergeable bucket sums, with expired-turn coverage.
  */
 import { z } from "zod";
 import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "../identity";
@@ -32,6 +35,41 @@ export const SiblingRosterEntrySchema = z.object({
 }).strict();
 export type SiblingRosterEntry = z.infer<typeof SiblingRosterEntrySchema>;
 
+export const RemoteShellLimitRuleSchema = z.object({
+  pattern: z.string().min(1).max(500).nullable(),
+  limitMs: z.number().int().positive(),
+  label: z.string().min(1).max(800),
+}).strict();
+
+const auditWindow = {
+  pattern: z.string().min(1).max(500).nullable(),
+  since: z.number().int().nonnegative().nullable(),
+  until: z.number().int().nonnegative(),
+};
+export const RemoteCommandAuditQuerySchema = z.discriminatedUnion("view", [
+  z.object({ view: z.literal("longest"), ...auditWindow, offset: z.number().int().nonnegative(), limit: z.number().int().min(1).max(50) }).strict(),
+  z.object({
+    view: z.literal("trend"), ...auditWindow, bucketMs: z.number().int().positive(),
+    /** Added to timestamps before bucketing, so days start at the asking daemon's local midnight. */
+    zoneOffsetMs: z.number().int(),
+  }).strict(),
+]);
+export type RemoteCommandAuditQuery = z.infer<typeof RemoteCommandAuditQuerySchema>;
+
+export const RemoteCommandAuditResultSchema = z.object({
+  rows: z.array(z.object({
+    threadId: WorkbenchThreadIdSchema, title: z.string().max(300), command: z.string().max(4000), durationMs: z.number().int().nonnegative(),
+    createdAt: z.number().int().nonnegative(), state: z.string().max(40),
+  })).max(50),
+  buckets: z.array(z.object({
+    start: z.number().int(), count: z.number().int().positive(), sumMs: z.number().int().nonnegative(),
+    minMs: z.number().int().nonnegative(), maxMs: z.number().int().nonnegative(),
+  })).max(5000),
+  /** Turns of the selected threads whose stored items retention removed, so their commands are missing. */
+  expiredTurns: z.number().int().nonnegative(),
+});
+export type RemoteCommandAuditResult = z.infer<typeof RemoteCommandAuditResultSchema>;
+
 export const RemoteCallSchema = z.discriminatedUnion("kind", [
   /** `wb thread recall [search]` against one granted thread; `query` is the recall URL's search string. */
   z.object({ kind: z.literal("recall"), threadId: WorkbenchThreadIdSchema, search: z.boolean(), query: z.string(), body: z.string().nullable() }).strict(),
@@ -50,6 +88,10 @@ export const RemoteCallSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("childStop"), threadIds: z.array(WorkbenchThreadIdSchema).min(1) }).strict(),
   z.object({ kind: z.literal("childSettle"), threadId: WorkbenchThreadIdSchema }).strict(),
   z.object({ kind: z.literal("siblingRoster"), threadId: WorkbenchThreadIdSchema, siblings: z.array(SiblingRosterEntrySchema) }).strict(),
+  /** The parent's shell policy resolved for one child, in match order; replaces what the child's daemon held. */
+  z.object({ kind: z.literal("childShellPolicy"), threadId: WorkbenchThreadIdSchema, rules: z.array(RemoteShellLimitRuleSchema).max(50) }).strict(),
+  /** One page of the children's recorded shell commands, answered from the child's daemon's own transcripts. */
+  z.object({ kind: z.literal("childCommandAudit"), threadIds: z.array(WorkbenchThreadIdSchema).min(1), query: RemoteCommandAuditQuerySchema }).strict(),
   /** The child becomes a top-level thread on its own daemon and leaves its parent; only the user takes it back. */
   z.object({ kind: z.literal("childPromote"), threadId: WorkbenchThreadIdSchema }).strict(),
   /** The user takes a promoted thread back: it becomes its former parent's subagent again. */

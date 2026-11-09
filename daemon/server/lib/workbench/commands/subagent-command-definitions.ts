@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WORKBENCH_SUBAGENT_COMMANDS: typed subagent lifecycle, wait, and queue command definitions shared by CLI and MCP.
+ * - WORKBENCH_SUBAGENT_COMMANDS: typed subagent lifecycle, wait, shell policy and queue command definitions shared by CLI and MCP.
  */
 import { z } from "zod";
 
@@ -9,6 +9,7 @@ import {
   WorkbenchSubagentQueueInputSchema,
 } from "../subagent/subagent-queue-contract";
 import { WORKBENCH_TOOL_REFERENCE_INPUT_DESCRIPTION } from "../instructions/tool-reference-markup";
+import { SUBAGENT_SHELL_POLICY_MAX_RULES, SubagentShellRuleInputSchema } from "../subagent/subagent-shell-policy";
 import { WorkbenchAgentCommandFlags, WorkbenchCommandArgumentError } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
 
@@ -256,6 +257,35 @@ const approval = defineWorkbenchAgentCommand({
   },
 });
 
+const shellPolicy = defineWorkbenchAgentCommand({
+  description: "Show, replace or clear (rules: []) the shell policy capping how long your children's commands run; your own commands are never capped. The most specific matching rule caps each command: profile and pattern, then pattern, then profile, then the rule with neither. A child's own timeout_ms can only shorten its cap. Applies to current and future children.",
+  helpGroups: ["subagent"],
+  mcpDeferred: true,
+  words: ["subagent", "shell", "policy"],
+  usage: "wb subagent shell policy [--rules-json <json-array>]",
+  inputSchema: z.object({
+    rules: z.array(SubagentShellRuleInputSchema).max(SUBAGENT_SHELL_POLICY_MAX_RULES).optional().describe("Replaces the whole policy; omit to show it."),
+  }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { values: ["--rules-json"] });
+    const rules = flags.optional("--rules-json");
+    if (rules === null) return {};
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rules);
+    } catch {
+      throw new WorkbenchCommandArgumentError("unexpectedArgument", "--rules-json", "--rules-json must be a JSON array of rules.");
+    }
+    return { rules: z.array(SubagentShellRuleInputSchema).parse(parsed) };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return postWorkbenchAgentCommand("/api/subagents", {
+      action: "shellPolicy", callerThreadId: requireCallerThreadId(callerThreadId), cwd,
+      ...(input.rules ? { rules: input.rules } : {}),
+    });
+  },
+});
+
 /** Split the leading `<queue>` operand from the flag grammar. */
 function splitQueueOperand(args: string[]) {
   const [queue, ...rest] = args;
@@ -308,4 +338,4 @@ const dequeue = defineWorkbenchAgentCommand({
   },
 });
 
-export const WORKBENCH_SUBAGENT_COMMANDS = [list, profiles, create, wait, stop, settle, promote, approval, queue, dequeue] as const;
+export const WORKBENCH_SUBAGENT_COMMANDS = [list, profiles, create, wait, stop, settle, promote, approval, shellPolicy, queue, dequeue] as const;

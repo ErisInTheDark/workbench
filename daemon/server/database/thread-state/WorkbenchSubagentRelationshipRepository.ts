@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchSubagentRelationshipRepository: transactionally own parent allocation and child membership, including children
- *   on other daemons, and remote-parented children's sibling rosters.
+ *   on other daemons, remote-parented children's sibling rosters, and parents' shell policies with the rules each child is capped by.
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -10,6 +10,9 @@ import type { WorkbenchSubagentRelationship } from "workbench-shared/types";
 import type { DaemonId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { SiblingRosterEntry } from "workbench-shared/workbench/network/network-remote-calls";
 import type { WorkbenchStoredSubagent, WorkbenchSubagentReservation } from "../../subagents/workbench-subagent-record";
+import {
+  resolveSubagentShellRules, type SubagentShellLimitRule, type SubagentShellRule,
+} from "../../lib/workbench/subagent/subagent-shell-policy";
 import type { WorkbenchSubagentRelationshipRead } from "./workbench-thread-state-persistence";
 
 type RelationshipRow = {
@@ -44,6 +47,11 @@ const SELECT_RELATIONSHIPS = `
 `;
 
 type RosterRow = { sibling_daemon_id: DaemonId; sibling_thread_id: WorkbenchThreadId; name: string };
+type ShellRuleRow = { profile_id: string | null; pattern: string | null; limit_ms: number };
+
+function readShellRule(row: ShellRuleRow): SubagentShellRule {
+  return { profileId: row.profile_id, pattern: row.pattern, limitMs: row.limit_ms };
+}
 
 export default class WorkbenchSubagentRelationshipRepository {
   constructor(private readonly database: Database.Database) {}
@@ -192,6 +200,52 @@ export default class WorkbenchSubagentRelationshipRepository {
     return (this.database.prepare(`SELECT sibling_daemon_id, sibling_thread_id, name FROM workbench_remote_subagent_siblings
       WHERE thread_id = ? ORDER BY name_key`).all(threadId) as RosterRow[])
       .map(row => ({ daemonId: row.sibling_daemon_id, threadId: row.sibling_thread_id, name: row.name }));
+  }
+
+  /** Replaces a parent's whole shell policy; a parent with no children yet gets its parent row now. */
+  writeShellPolicy(parentThreadId: WorkbenchThreadId, rules: readonly SubagentShellRule[]) {
+    this.database.transaction(() => {
+      this.database.prepare(`
+        INSERT INTO workbench_subagent_parents(parent_thread_id, next_direct_subagent_index)
+        VALUES (?, 0) ON CONFLICT(parent_thread_id) DO NOTHING
+      `).run(parentThreadId);
+      this.database.prepare("DELETE FROM workbench_subagent_shell_rules WHERE parent_thread_id = ?").run(parentThreadId);
+      const insert = this.database.prepare(`INSERT INTO workbench_subagent_shell_rules
+        (parent_thread_id, position, profile_id, pattern, limit_ms) VALUES (?, ?, ?, ?, ?)`);
+      rules.forEach((rule, position) => insert.run(parentThreadId, position, rule.profileId, rule.pattern, rule.limitMs));
+    })();
+  }
+
+  readShellPolicy(parentThreadId: WorkbenchThreadId): SubagentShellRule[] {
+    return (this.database.prepare(`SELECT profile_id, pattern, limit_ms FROM workbench_subagent_shell_rules
+      WHERE parent_thread_id = ? ORDER BY position`).all(parentThreadId) as ShellRuleRow[]).map(readShellRule);
+  }
+
+  /** Replaces the rules a remote parent resolved for one of this daemon's children. */
+  writePushedShellRules(threadId: WorkbenchThreadId, rules: readonly SubagentShellLimitRule[]) {
+    this.database.transaction(() => {
+      if (!this.database.prepare("SELECT 1 FROM workbench_remote_subagent_thread_states WHERE thread_id = ?").get(threadId)) {
+        throw new Error("That thread is not a subagent of a remote parent.");
+      }
+      this.database.prepare("DELETE FROM workbench_remote_subagent_shell_rules WHERE thread_id = ?").run(threadId);
+      const insert = this.database.prepare(`INSERT INTO workbench_remote_subagent_shell_rules
+        (thread_id, position, pattern, limit_ms, label) VALUES (?, ?, ?, ?, ?)`);
+      rules.forEach((rule, position) => insert.run(threadId, position, rule.pattern, rule.limitMs, rule.label));
+    })();
+  }
+
+  /** The rules capping a subagent's commands in match order: its local parent's for its profile, or what its remote parent pushed. */
+  readShellLimitRules(threadId: WorkbenchThreadId): SubagentShellLimitRule[] {
+    const local = this.database.prepare(`
+      SELECT relationship.parent_thread_id, metadata.profile_id FROM workbench_active_subagent_relationships active
+      JOIN workbench_subagent_relationships relationship ON relationship.id = active.relationship_id
+      JOIN workbench_subagent_relationship_metadata metadata ON metadata.relationship_id = relationship.id
+      WHERE active.thread_id = ?
+    `).get(threadId) as { parent_thread_id: WorkbenchThreadId; profile_id: string } | undefined;
+    if (local) return resolveSubagentShellRules(this.readShellPolicy(local.parent_thread_id), local.profile_id);
+    return (this.database.prepare(`SELECT pattern, limit_ms, label FROM workbench_remote_subagent_shell_rules
+      WHERE thread_id = ? ORDER BY position`).all(threadId) as Array<{ pattern: string | null; limit_ms: number; label: string }>)
+      .map(row => ({ pattern: row.pattern, limitMs: row.limit_ms, label: row.label }));
   }
 
   remove(parentThreadId: WorkbenchThreadId, identifier: string) {

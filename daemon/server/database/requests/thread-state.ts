@@ -1,12 +1,13 @@
 /*
  * Exports:
  * - threadStateRequests: database requests for relational thread state (project documents, records, drafts, profiles, layouts,
- *   archive facts, Git commits) and subagent relationships; each runs in its own transaction.
+ *   archive facts, Git commits), subagent relationships and parents' shell policies; each runs in its own transaction.
  */
 import type { WorkbenchSubagentRelationship } from "workbench-shared/types";
 import type { SiblingRosterEntry } from "workbench-shared/workbench/network/network-remote-calls";
 import type { DaemonId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { WorkbenchSubagentReservation } from "../../subagents/workbench-subagent-record.ts";
+import type { SubagentShellLimitRule, SubagentShellRule } from "../../lib/workbench/subagent/subagent-shell-policy.ts";
 import type { WorkbenchStoredThreadTitleHistory } from "../../thread/WorkbenchThreadStateStore.ts";
 import WorkbenchSubagentRelationshipRepository from "../thread-state/WorkbenchSubagentRelationshipRepository.ts";
 import type { WorkbenchThreadGitCommitTime } from "../thread-state/WorkbenchThreadStateGitRepository.ts";
@@ -142,5 +143,23 @@ export const threadStateRequests = {
   readSubagentRoster: defineDatabaseRequest({
     read: "core",
     run: (context, threadId: WorkbenchThreadId) => subagents(context, repository => repository.readRoster(threadId)),
+  }),
+  writeSubagentShellPolicy: defineDatabaseRequest({
+    run: (context, parentThreadId: WorkbenchThreadId, rules: readonly SubagentShellRule[]) => {
+      subagents(context, repository => repository.writeShellPolicy(parentThreadId, rules));
+    },
+  }),
+  readSubagentShellPolicy: defineDatabaseRequest({
+    read: "core",
+    run: (context, parentThreadId: WorkbenchThreadId) => subagents(context, repository => repository.readShellPolicy(parentThreadId)),
+  }),
+  writePushedSubagentShellRules: defineDatabaseRequest({
+    run: (context, threadId: WorkbenchThreadId, rules: readonly SubagentShellLimitRule[]) => {
+      subagents(context, repository => repository.writePushedShellRules(threadId, rules));
+    },
+  }),
+  readSubagentShellLimitRules: defineDatabaseRequest({
+    read: "core",
+    run: (context, threadId: WorkbenchThreadId) => subagents(context, repository => repository.readShellLimitRules(threadId)),
   }),
 };

@@ -65,6 +65,36 @@ test("a stop ends the run with its own reason, while the caller still hears each
   assert.deepEqual(heard, ["stdout:compiling\n", "stderr:warning\n"]);
 });
 
+test("a run limit starts once the command starts, after any slot wait, and stops it with the limit's own error", async () => {
+  const armed: number[] = [];
+  let fire = () => {};
+  let cancelled = 0;
+  const stopped = new Error("Stopped by your parent's shell policy after 2m.");
+  const runner = new WorkbenchShellRunner({
+    executor: {
+      execute: async (_request, signal) => {
+        assert.deepEqual(armed, [120_000], "the limit was armed only now, as the command starts");
+        fire();
+        throw signal.reason;
+      },
+    },
+    capacity: {
+      run: async (_label, _signal, task, ticket) => {
+        ticket?.queued(1);
+        assert.deepEqual(armed, [], "waiting for a slot never counts against the limit");
+        ticket?.admitted(2);
+        return await task();
+      },
+    },
+    setLimitTimer: (onFire, ms) => { armed.push(ms); fire = onFire; return () => { cancelled += 1; }; },
+  });
+  const failure = await runner.run(sandboxedRun("cargo build", true), new AbortController().signal, {
+    queued: () => {}, admitted: () => {}, limit: { ms: 120_000, reached: () => stopped },
+  }).then(() => null, (error: unknown) => error);
+  assert.strictEqual(failure, stopped);
+  assert.equal(cancelled, 1);
+});
+
 test("an expensive run that waited reports its queue time, passing the wait on to the caller's ticket", async () => {
   const heard: string[] = [];
   const skip = new AbortController().signal;

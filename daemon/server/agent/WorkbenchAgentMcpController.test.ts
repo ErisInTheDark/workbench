@@ -42,6 +42,7 @@ const EXPECTED_PARENT_ONLY_TOOLS = [
   "subagent_wait",
   "subagent_promote",
   "subagent_approval",
+  "subagent_shell_policy",
 ] as const;
 
 /** A prepared shell whose run is opaque to the MCP layer; the injected `executeShell` supplies its result. */
@@ -1186,8 +1187,9 @@ test("child catalogues omit every parent-only tool while retaining child coordin
   try {
     const parentTools = new Set((await parent.listTools()).tools.map(({ name }) => name));
     const childTools = new Set((await child.listTools()).tools.map(({ name }) => name));
+    const deferred = new Set(listWorkbenchAgentCommands([], "agent").filter(definition => definition.mcpDeferred).map(getWorkbenchAgentCommandToolName));
     for (const tool of EXPECTED_PARENT_ONLY_TOOLS) {
-      assert.equal(parentTools.has(tool), true, `${tool} should remain available to parents`);
+      assert.equal(parentTools.has(tool), !deferred.has(tool), `${tool} should remain listed for parents unless deferred`);
       assert.equal(childTools.has(tool), false, `${tool} should be absent for children`);
     }
     for (const tool of ["git_arc_claims", "message_agent", "message_wait", "subagent_dequeue", "subagent_queue"]) {
@@ -1223,6 +1225,7 @@ test("stale parent-only tools cannot dispatch for a canonical child caller", asy
       subagent_wait: { threadIds: ["child"] },
       subagent_promote: { threadIds: ["child"] },
       subagent_approval: { threadId: "child", decision: "deny" },
+      subagent_shell_policy: {},
     };
     for (const name of EXPECTED_PARENT_ONLY_TOOLS) {
       const result = await client.callTool({

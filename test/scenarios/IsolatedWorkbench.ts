@@ -706,7 +706,7 @@ stream_max_retries = 0
       if (failure >= 0) {
         throw new Error(`Isolated app failed to start\n${output.slice(failure).split(/\r?\n/u).slice(0, 12).join("\n")}`);
       }
-      const match = output.match(/listening at (http:\/\/[^\s]+)/u);
+      const match = output.match(/listening at (http:\/\/[^\s)]+)/u);
       if (!match) return false;
       this.appAddress = match[1];
       return true;

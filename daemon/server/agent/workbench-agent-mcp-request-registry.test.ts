@@ -1,4 +1,4 @@
-/* No production exports. Tests protect isolated identity, generation-scoped drain policy, diagnostics, user stops of shells and stoppable calls, queue skips, shell queue steers, yielded shells, steer races, and reload-stable cancellation. */
+/* No production exports. Tests protect isolated identity, generation-scoped drain policy, diagnostics, user stops of shells and stoppable calls, shell policy stops, queue skips, shell queue steers, yielded shells, steer races, and reload-stable cancellation. */
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -73,6 +73,29 @@ test("user shell stops abort only the shell its thread's item names, once, with 
     assert.equal(isWorkbenchAgentMcpCallStop(new Error("The user stopped this command after 1m 5s.")), false);
   } finally {
     for (const registration of [recorded, native, unrecorded, ordinary]) registration.unregister();
+  }
+});
+
+test("a policy-capped shell's limit stops it as a call stop and is reported to its parent once", () => {
+  const registry = new WorkbenchAgentMcpRequestRegistry();
+  const owner = {};
+  const threadId = WorkbenchThreadIdSchema.parse("child");
+  const limit = { limitMs: 120_000, label: "default", reason: "Stopped by your parent's shell policy after 2m (rule: default)." };
+  const capped = registry.register("client-1", 1, {
+    owner, toolName: "shell", shellItem: { threadId, references: ["item-1"], command: "Get-ChildItem -Recurse", limit },
+  });
+  const uncapped = registry.register("client-1", 2, { owner, toolName: "shell", shellItem: { threadId, references: ["item-2"] } });
+  try {
+    assert.equal(uncapped.shellQueue?.limit, undefined);
+    assert.equal(capped.shellQueue?.limit?.ms, 120_000);
+    const stop = capped.shellQueue!.limit!.reached();
+    assert.ok(isWorkbenchAgentMcpCallStop(stop));
+    assert.equal(stop.message, limit.reason);
+    assert.deepEqual(registry.takeShellPolicyStops(threadId), [{ command: "Get-ChildItem -Recurse", limitMs: 120_000, label: "default" }]);
+    assert.deepEqual(registry.takeShellPolicyStops(threadId), [], "a reported stop is never reported again");
+  } finally {
+    capped.unregister();
+    uncapped.unregister();
   }
 });
 

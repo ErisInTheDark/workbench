@@ -116,6 +116,49 @@ test("failed reservation and activation roll back allocation and leave the reser
   }
 });
 
+test("a child's commands are capped by its own parent's policy for its profile, or by what its remote parent pushed", () => {
+  const { database, repository, reservation, parentThreadId, childThreadId, otherParentThreadId } = fixture();
+  try {
+    repository.writeShellPolicy(otherParentThreadId, [{ profileId: null, pattern: null, limitMs: 5 }]);
+    const { reservationId, ...reserved } = repository.reserve(reservation);
+    repository.activate(parentThreadId, reservationId, { ...reserved, threadId: childThreadId });
+    assert.deepEqual(repository.readShellLimitRules(childThreadId), []);
+    const rules = [
+      { profileId: null, pattern: null, limitMs: 120_000 },
+      { profileId: "other", pattern: null, limitMs: 1_000 },
+      { profileId: null, pattern: "pnpm test", limitMs: 900_000 },
+    ];
+    repository.writeShellPolicy(parentThreadId, rules);
+    assert.deepEqual(repository.readShellPolicy(parentThreadId), rules);
+    assert.deepEqual(repository.readShellLimitRules(childThreadId).map(rule => rule.limitMs), [900_000, 120_000]);
+    repository.writeShellPolicy(parentThreadId, []);
+    assert.deepEqual(repository.readShellLimitRules(childThreadId), []);
+
+    const remoteChildThreadId = new WorkbenchThreadIdentityRepository(database).observe({
+      native: { harness: "codex", nativeLocation: "C:/project", nativeThreadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse("remote-child") },
+      projectId: reservation.projectId, projectRoot: "C:/project", title: "remote-child", createdAt: 1, updatedAt: 1, activityAt: 1,
+    }).threadId;
+    const pushed = [{ pattern: "rg", limitMs: 60_000, label: "pattern /rg/" }, { pattern: null, limitMs: 120_000, label: "default" }];
+    assert.throws(() => repository.writePushedShellRules(remoteChildThreadId, pushed), /not a subagent of a remote parent/);
+    const states = new WorkbenchThreadStateRelationalRepository(database);
+    states.writeRecords([{
+      ...reserved, entryKind: "subagent",
+      parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(randomUUID()),
+      parentDaemonId: fixtureIdentitySchemas.DaemonIdSchema.parse(randomUUID()), parentHostname: "far",
+      identity: { harness: "codex", threadId: remoteChildThreadId }, activityAt: 1, pinned: false,
+      lifecycle: { kind: "working", reason: "acceptedIntent", settled: false, agent: { agentStatus: "working" } },
+      profile: null, providerObserved: true, settledAt: null, gitHistoryCleanedAt: null, mcpGeneration: null,
+    }]);
+    repository.writePushedShellRules(remoteChildThreadId, pushed);
+    assert.deepEqual(repository.readShellLimitRules(remoteChildThreadId), pushed);
+    database.prepare("DELETE FROM workbench_remote_subagent_thread_states WHERE thread_id = ?").run(remoteChildThreadId);
+    assert.deepEqual(repository.readShellLimitRules(remoteChildThreadId), []);
+    assert.deepEqual(database.pragma("foreign_key_check"), []);
+  } finally {
+    database.close();
+  }
+});
+
 test("import preserves empty parent counters and rolls back inconsistent relationship batches", () => {
   const { database, repository, reservation, parentThreadId, otherParentThreadId } = fixture();
   try {

@@ -4,9 +4,9 @@
  * - RemoteSubagentCaller: the local parent thread behind one cross-folder subagent command.
  * - adoptablePromotedThread: a promoted thread's title and profile, if it may become a subagent again.
  * - default WorkbenchRemoteSubagents: own subagents whose parent and child live in different folders or daemons: the parent side
- *   creates, reads, stops, settles, promotes, takes back, decides approvals and pushes sibling rosters through relayed calls; the
- *   child side executes those calls and tells the parent's daemon when a child changes. The child's daemon owns its lifecycle;
- *   the parent's owns the relationship.
+ *   creates, reads, stops, settles, promotes, takes back, decides approvals, audits commands and pushes sibling rosters and shell
+ *   policies through relayed calls; the child side executes those calls and tells the parent's daemon when a child changes. The
+ *   child's daemon owns its lifecycle and enforces pushed shell policy; the parent's owns the relationship and the policy.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -18,9 +18,12 @@ import {
 } from "workbench-shared/workbench/identity";
 import type { NetworkHistoryEntry, NetworkTarget } from "workbench-shared/workbench/network/network-access";
 import {
-  RemoteChildApprovalSchema, RemoteChildRowSchema, RemoteTakenBackChildSchema, type RemoteCall, type RemoteCaller,
-  type RemoteChildApproval, type RemoteChildRow, type RemoteTakenBackChild, type SiblingRosterEntry,
+  RemoteChildApprovalSchema, RemoteChildRowSchema, RemoteCommandAuditResultSchema, RemoteTakenBackChildSchema, type RemoteCall, type RemoteCaller,
+  type RemoteChildApproval, type RemoteChildRow, type RemoteCommandAuditQuery, type RemoteCommandAuditResult, type RemoteTakenBackChild,
+  type SiblingRosterEntry,
 } from "workbench-shared/workbench/network/network-remote-calls";
+import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
+import { resolveSubagentShellRules, type SubagentShellLimitRule } from "../lib/workbench/subagent/subagent-shell-policy";
 import type { WorkbenchApprovalDecision } from "workbench-shared/workbench/provider/provider-approval";
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
 import type { WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
@@ -70,10 +73,16 @@ export async function adoptablePromotedThread(entry: WorkbenchThreadSidebarEntry
 export default class WorkbenchRemoteSubagents {
   readonly #changes = new Set<(parentThreadIds: readonly WorkbenchThreadId[]) => void>();
   readonly #stops: Array<() => void> = [];
+  readonly #endedTurnNotes = new Map<WorkbenchThreadId, { turnKey: string; note: string | null }>();
 
   constructor(private readonly ports: {
     network: RemoteSubagentNetwork;
-    store: Pick<WorkbenchSubagentStore, "list" | "reserve" | "replace" | "remove" | "setRemoteSettled" | "writeRoster" | "parentsOfRemoteChild">;
+    store: Pick<WorkbenchSubagentStore,
+      "list" | "reserve" | "replace" | "remove" | "setRemoteSettled" | "writeRoster" | "parentsOfRemoteChild" | "readShellPolicy" | "writePushedShellRules">;
+    /** Commands a child's shell policy stopped since its parent last heard, as the note its parent reads; reading reports them. */
+    takeShellPolicyNote(threadId: WorkbenchThreadId): string | null;
+    /** This daemon's recorded commands of `threadIds`, for a parent's shell audit. */
+    auditCommands(threadIds: readonly WorkbenchThreadId[], query: RemoteCommandAuditQuery): Promise<RemoteCommandAuditResult>;
     provider(harness: WorkbenchHarness): Pick<WorkbenchProvider, "threads" | "interactions">;
     profiles(): Promise<{ profiles: WorkbenchComposerProfile[] }>;
     resolveProject(projectId: ProjectId): Promise<{ id: ProjectId; rootPath: string; daemonProject: boolean }>;
@@ -162,7 +171,38 @@ export default class WorkbenchRemoteSubagents {
       throw new Error(`${error instanceof Error ? error.message : String(error)}${childId ? ` (subagent thread ${childId} on ${target.hostname})` : ""}`);
     }
     await this.pushRosters(caller, signal);
+    await this.pushShellPolicy(caller, signal, childId);
     return { threadId: childId };
+  }
+
+  /**
+   * Pushes the caller's shell policy, resolved per child, to its unsettled children on other folders and daemons; returns
+   * the children whose daemons did not take it, which keep their older rules.
+   */
+  async pushShellPolicy(caller: RemoteSubagentCaller, signal: AbortSignal, only?: WorkbenchThreadId) {
+    const rules = await this.ports.store.readShellPolicy(caller.threadId);
+    const children = (await this.ports.store.list({ parentThreadId: caller.threadId, projectId: caller.projectId })).subagents
+      .filter(record => record.location && record.location.settledAt === null && (!only || record.threadId === only));
+    const missed: Array<{ name: string; hostname: string }> = [];
+    for (const child of children) {
+      const resolved: SubagentShellLimitRule[] = resolveSubagentShellRules(rules, child.profileId);
+      try {
+        await this.ports.network.family(caller, child.location!.daemonId, { kind: "childShellPolicy", threadId: child.threadId, rules: resolved }, signal);
+      } catch (error) {
+        this.ports.log({ source: "SUBAGENT", subject: `shell policy push to ${child.location!.hostname}`, status: "failed", error });
+        missed.push({ name: child.name, hostname: child.location!.hostname });
+      }
+    }
+    return missed;
+  }
+
+  /** One slice of a shell audit over children whose transcripts live on `daemonId`. */
+  async audit(caller: RemoteSubagentCaller, daemonId: DaemonId, threadIds: readonly WorkbenchThreadId[], query: RemoteCommandAuditQuery,
+    signal: AbortSignal): Promise<RemoteCommandAuditResult> {
+    const outcome = await this.ports.network.family(caller, daemonId, { kind: "childCommandAudit", threadIds: [...threadIds], query }, signal);
+    const result = conformToZodSchema(RemoteCommandAuditResultSchema, outcome.data);
+    if (!result.success) throw new Error("its daemon answered in a shape this daemon does not read.");
+    return result.data;
   }
 
   /** Lifecycle rows of remote children, grouped per daemon; settlements they report free the children's names. */
@@ -332,11 +372,31 @@ export default class WorkbenchRemoteSubagents {
           .find(item => item.threadId === threadId) ?? null
         : null;
       const thread = working ? null : await this.ports.provider(resolved.harness).threads.readLatest(threadId);
+      const note = thread ? this.endedTurnNote(threadId, `${entry.lifecycle.kind}:${entry.activityAt}`) : null;
+      if (working) this.#endedTurnNotes.delete(threadId);
+      const rendered = !thread ? null : pending ? renderSubagentQuestionnaireOutput(thread, pending.request) : renderSubagentTurnOutput(thread, entry.lifecycle);
       return {
         threadId, lifecycle: entry.lifecycle, activityAt: entry.activityAt, pinned: entry.pinned, needsInteraction: Boolean(pending),
-        output: !thread ? null : pending ? renderSubagentQuestionnaireOutput(thread, pending.request) : renderSubagentTurnOutput(thread, entry.lifecycle),
+        output: rendered === null ? null : [rendered, note].filter(Boolean).join("\n\n"),
       };
     }));
+  }
+
+  /** Lists and waits both read an ended turn; the stops taken for it stay with it so whichever reads first cannot lose them. */
+  private endedTurnNote(threadId: WorkbenchThreadId, turnKey: string) {
+    const held = this.#endedTurnNotes.get(threadId);
+    if (held?.turnKey === turnKey) return held.note;
+    const note = this.ports.takeShellPolicyNote(threadId);
+    this.#endedTurnNotes.set(threadId, { turnKey, note });
+    return note;
+  }
+
+  writeShellPolicy(threadId: WorkbenchThreadId, rules: readonly SubagentShellLimitRule[]) {
+    return this.ports.store.writePushedShellRules(threadId, rules);
+  }
+
+  auditChildren(threadIds: readonly WorkbenchThreadId[], query: RemoteCommandAuditQuery) {
+    return this.ports.auditCommands(threadIds, query);
   }
 
   async stopChildren(threadIds: readonly WorkbenchThreadId[]) {

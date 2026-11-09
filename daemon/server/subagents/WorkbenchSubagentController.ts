@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchSubagentControllerOptions: provider operations, durable store, message-wait observations, settle handover ports and validated project dependencies.
- * - default WorkbenchSubagentController: own durable parent-child metadata, authorization, cross-harness lifecycle, per-child settlement with optional handover and the lanes left working after it, promotion into top-level threads and the user taking a promoted child back, forwarding or denying children's approvals, and waits that end on caller abort or runtime drain; children in other folders or on other daemons go through WorkbenchRemoteSubagents.
+ * - default WorkbenchSubagentController: own durable parent-child metadata, authorization, cross-harness lifecycle, per-child settlement with optional handover and the lanes left working after it, promotion into top-level threads and the user taking a promoted child back, forwarding or denying children's approvals, parents' shell policies and the children a shell audit reads, and waits that end on caller abort or runtime drain, reporting shell policy stops; children in other folders or on other daemons go through WorkbenchRemoteSubagents.
  */
 import { randomUUID } from "node:crypto";
 
@@ -32,7 +32,7 @@ import type { JsonRpcRequest, JsonRpcResponse } from "../bridge-types";
 import type WorkbenchComposerProfileStore from "../store/WorkbenchComposerProfileStore";
 import WorkbenchSubagentStore from "./WorkbenchSubagentStore";
 import type WorkbenchThreadIdentityController from "../thread/WorkbenchThreadIdentityController";
-import { ThreadReferenceSchema, type ProjectId, type ThreadReference, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import { ThreadReferenceSchema, type DaemonId, type ProjectId, type ThreadReference, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { copyComposerSettings } from "workbench-shared/workbench/thread/thread-profile";
 import type WorkbenchMessageWaitController from "../agent/WorkbenchMessageWaitController";
 import type { RemoteChildRow } from "workbench-shared/workbench/network/network-remote-calls";
@@ -42,6 +42,12 @@ import { adoptablePromotedThread, type RemoteSubagentNetwork } from "./Workbench
 import type { WorkbenchApprovalDecision, WorkbenchApprovalSubject } from "workbench-shared/workbench/provider/provider-approval";
 import { resolveSubagentApproval, type SubagentApprovalChoice } from "./subagent-approvals";
 import { formatPromotedSubagent, formatUnpromotedSubagent } from "workbench-shared/workbench/subagent/subagent-promotion";
+import type { RemoteCommandAuditQuery } from "workbench-shared/workbench/network/network-remote-calls";
+import {
+  renderSubagentShellPolicy, SUBAGENT_SHELL_POLICY_MAX_RULES, SubagentShellRuleInputSchema,
+} from "../lib/workbench/subagent/subagent-shell-policy";
+import type { ShellAuditChildren } from "../transcript/WorkbenchShellAuditController";
+import { z } from "zod";
 
 interface PendingQuestionnaireList {
   data: Array<Omit<WorkbenchPendingUserInputRequest, "harness">>;
@@ -63,7 +69,7 @@ const SETTLEMENT_HOLD_REASONS: Record<WorkbenchThreadSettlementHold, string> = {
 };
 type WorkbenchSubagentControllerStore = Pick<
   WorkbenchSubagentStore,
-  "getOwnedMany" | "list" | "remove" | "replace" | "reserve"
+  "getOwnedMany" | "list" | "remove" | "replace" | "reserve" | "readShellPolicy" | "writeShellPolicy"
 >;
 
 export interface WorkbenchSubagentControllerOptions {
@@ -80,6 +86,8 @@ export interface WorkbenchSubagentControllerOptions {
   stopThread(threadId: WorkbenchThreadId): Promise<void>;
   /** Consume queue lines (paused holds, dropped places) owed to the parent about a child whose turn ended. */
   queueReleaseNote?(threadId: WorkbenchThreadId): string | null;
+  /** Consume the commands a child's shell policy stopped that its parent has not heard about, as one note. */
+  takeShellPolicyNote?(threadId: WorkbenchThreadId): string | null;
   /** Thread-owned work a child still holds; names why its settlement was not accepted. */
   settlementHold?(threadId: WorkbenchThreadId): Promise<WorkbenchThreadSettlementHold | null>;
   /** Settle handover: move an owned child's complete Git claims, and its saved stash when asked, to the parent; throws the Git rejection. */
@@ -165,6 +173,7 @@ export default class WorkbenchSubagentController {
   private readonly subagentStore: WorkbenchSubagentControllerStore;
   private readonly stopThread: WorkbenchSubagentControllerOptions["stopThread"];
   private readonly queueReleaseNote: WorkbenchSubagentControllerOptions["queueReleaseNote"];
+  private readonly takeShellPolicyNote: WorkbenchSubagentControllerOptions["takeShellPolicyNote"];
   private readonly settlementHold: WorkbenchSubagentControllerOptions["settlementHold"];
   private readonly adoptChildGitWork: WorkbenchSubagentControllerOptions["adoptChildGitWork"];
   private readonly moveTodos: WorkbenchSubagentControllerOptions["moveTodos"];
@@ -191,6 +200,7 @@ export default class WorkbenchSubagentController {
     subagentStore,
     stopThread,
     queueReleaseNote,
+    takeShellPolicyNote,
     settlementHold,
     adoptChildGitWork,
     moveTodos,
@@ -215,6 +225,7 @@ export default class WorkbenchSubagentController {
     this.subagentStore = subagentStore;
     this.stopThread = stopThread;
     this.queueReleaseNote = queueReleaseNote;
+    this.takeShellPolicyNote = takeShellPolicyNote;
     this.settlementHold = settlementHold;
     this.adoptChildGitWork = adoptChildGitWork;
     this.moveTodos = moveTodos;
@@ -251,11 +262,13 @@ export default class WorkbenchSubagentController {
         const signal = callerSignal ? AbortSignal.any([callerSignal, this.lifetime.signal]) : this.lifetime.signal;
         return { id, result: await untilAborted(this.canonicalParams(params).then(canonical => this.wait(canonical, signal)), signal) };
       }
-      if (message.method === "workbench/subagent/approval" || message.method === "workbench/subagent/promote") {
+      if (message.method === "workbench/subagent/approval" || message.method === "workbench/subagent/promote"
+        || message.method === "workbench/subagent/shell-policy") {
         const signal = callerSignal ? AbortSignal.any([callerSignal, this.lifetime.signal]) : this.lifetime.signal;
         await this.canonicalParams(params);
-        return { id, result: message.method === "workbench/subagent/approval"
-          ? await this.approval(params, signal, invocation) : await this.promote(params, signal) };
+        return { id, result: message.method === "workbench/subagent/approval" ? await this.approval(params, signal, invocation)
+          : message.method === "workbench/subagent/promote" ? await this.promote(params, signal)
+          : await this.shellPolicy(params, signal) };
       }
       await this.canonicalParams(params);
       switch (message.method) {
@@ -660,7 +673,9 @@ export default class WorkbenchSubagentController {
         multiplexed: records.length > 1,
         name: ready.record.name,
         outcome: pending ? "needs-interaction" : "finished",
-        output: pending ? renderSubagentQuestionnaireOutput(thread, pending.request) : this.withQueueNote(ready.record.threadId, renderSubagentTurnOutput(thread, ready.entry.lifecycle)),
+        output: pending
+          ? this.withShellPolicyNote(ready.record.threadId, renderSubagentQuestionnaireOutput(thread, pending.request))
+          : this.withNotes(ready.record.threadId, renderSubagentTurnOutput(thread, ready.entry.lifecycle)),
         threadId: await this.publicThreadId(ready.record.threadId, ready.record.projectId),
       }) };
     }
@@ -705,7 +720,7 @@ export default class WorkbenchSubagentController {
           multiplexed: records.length > 1,
           name: finishedState.record.name,
           outcome: "finished",
-          output: this.withQueueNote(finishedState.record.threadId, renderSubagentTurnOutput(thread, null)),
+          output: this.withNotes(finishedState.record.threadId, renderSubagentTurnOutput(thread, null)),
           threadId: await this.publicThreadId(finishedState.record.threadId, finishedState.record.projectId),
         }) };
       }
@@ -753,7 +768,9 @@ export default class WorkbenchSubagentController {
           ? await this.pendingQuestionnaire(record) : null;
         return { output: renderSubagentWaitResultOutput({
           multiplexed: records.length > 1, name: record.name, outcome: pending ? "needs-interaction" : "finished",
-          output: pending ? renderSubagentQuestionnaireOutput(thread, pending.request) : this.withQueueNote(record.threadId, renderSubagentTurnOutput(thread, entry.lifecycle)),
+          output: pending
+            ? this.withShellPolicyNote(record.threadId, renderSubagentQuestionnaireOutput(thread, pending.request))
+            : this.withNotes(record.threadId, renderSubagentTurnOutput(thread, entry.lifecycle)),
           threadId,
         }) };
       }
@@ -784,9 +801,53 @@ export default class WorkbenchSubagentController {
       title: thread?.name?.trim() || thread?.agentNickname?.trim() || "agent" };
   }
 
-  private withQueueNote(threadId: WorkbenchThreadId, output: string) {
-    const note = this.queueReleaseNote?.(threadId);
-    return note ? `${output}\n\nQueue: ${note}` : output;
+  /** A child's output with the shell policy stops its parent has not heard about. */
+  private withShellPolicyNote(threadId: WorkbenchThreadId, output: string) {
+    return [output, this.takeShellPolicyNote?.(threadId) ?? null].filter(Boolean).join("\n\n");
+  }
+
+  /** A finished child's output with what its parent is owed about it: queue releases and shell policy stops. */
+  private withNotes(threadId: WorkbenchThreadId, output: string) {
+    const queue = this.queueReleaseNote?.(threadId);
+    return this.withShellPolicyNote(threadId, queue ? `${output}\n\nQueue: ${queue}` : output);
+  }
+
+  /** Show or replace the caller's shell policy over its children, pushing it to children in other folders and daemons. */
+  private async shellPolicy(params: Record<string, unknown>, signal: AbortSignal) {
+    const caller = await this.resolveCaller(params);
+    if (params.rules === undefined) return { output: renderSubagentShellPolicy(await this.subagentStore.readShellPolicy(caller.callerThreadId)) };
+    const rules = z.array(SubagentShellRuleInputSchema).max(SUBAGENT_SHELL_POLICY_MAX_RULES).parse(params.rules)
+      .map(rule => ({ profileId: rule.profileId ?? null, pattern: rule.pattern ?? null, limitMs: rule.timeoutMs }));
+    await this.subagentStore.writeShellPolicy(caller.callerThreadId, rules);
+    const missed = this.remote ? await this.remote.pushShellPolicy(await this.remoteCaller(params), signal) : [];
+    return { output: [
+      renderSubagentShellPolicy(rules),
+      ...missed.map(child => `Not yet applied to ${child.name}: ${child.hostname} did not accept it; it keeps its earlier rules.`),
+    ].join("\n") };
+  }
+
+  /** The caller's children for a shell audit, grouped by the daemon whose database holds their transcripts. */
+  async auditChildren(params: { callerThreadId: WorkbenchThreadId; cwd: string; names?: readonly string[] | undefined }): Promise<ShellAuditChildren> {
+    const caller = await this.resolveCaller(params);
+    const all = (await this.subagentStore.list({ parentThreadId: caller.callerThreadId, projectId: caller.project.id })).subagents;
+    const wanted = params.names?.map(name => name.toLocaleLowerCase());
+    const unknown = wanted?.filter(name => !all.some(record => record.name.toLocaleLowerCase() === name)) ?? [];
+    if (unknown.length) throw new Error(`No subagent of yours is named ${unknown.join(", ")}.`);
+    const selected = wanted ? all.filter(record => wanted.includes(record.name.toLocaleLowerCase())) : all;
+    const self = this.network?.self()?.daemonId ?? null;
+    const local = selected.filter(record => !record.location || record.location.daemonId === self);
+    const remote = [...Map.groupBy(selected.filter(record => record.location && record.location.daemonId !== self), record => record.location!.daemonId)]
+      .map(([daemonId, group]) => ({
+        daemonId, hostname: group[0]!.location!.hostname,
+        children: group.map(record => ({ threadId: record.threadId, name: record.name })),
+      }));
+    return { local: local.map(record => ({ threadId: record.threadId, name: record.name })), remote };
+  }
+
+  /** One slice of a shell audit over the caller's children on another daemon. */
+  async readRemoteAudit(params: { callerThreadId: WorkbenchThreadId; cwd: string }, daemonId: DaemonId, threadIds: readonly WorkbenchThreadId[],
+    query: RemoteCommandAuditQuery, signal: AbortSignal) {
+    return await this.requireRemote().audit(await this.remoteCaller(params), daemonId, threadIds, query, signal);
   }
 
   /** One way: each child becomes a user-owned top-level thread and leaves this parent, freeing its name. */

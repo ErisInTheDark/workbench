@@ -1,7 +1,8 @@
 /*
  * Exports:
- * - WorkbenchThreadMessageControllerOptions: provider, identity, project, relationship and thread-state ports.
- * - default WorkbenchThreadMessageController: own message admission (including messages to and from threads on other daemons), Workbench
+ * - WorkbenchThreadMessageControllerOptions: provider, identity, project, relationship, thread-state and shell policy stop ports.
+ * - default WorkbenchThreadMessageController: own message admission (including messages to and from threads on other daemons and the
+ *   shell policy stops a child's message to its parent carries), Workbench
  *   notices, sender lookup, message waits and their undelivered mail, parent questionnaire settlement, holding messages for users whose
  *   sidebar thread is due to compact or awaits a questionnaire answer, and reload drain.
  */
@@ -60,6 +61,8 @@ export interface WorkbenchThreadMessageControllerOptions {
     getEntry(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<WorkbenchThreadSidebarEntry | null>;
     resolvePendingQuestionnaire: WorkbenchQuestionnaireResponseStatePort["resolvePendingQuestionnaire"];
   };
+  /** Consume the commands a subagent's shell policy stopped that its parent has not heard about, as one note. */
+  takeShellPolicyNote?(threadId: WorkbenchThreadId): string | null;
   /** Messages to threads on other daemons; absent where no relay exists. */
   network?: {
     self(): DaemonId | null;
@@ -272,7 +275,14 @@ export default class WorkbenchThreadMessageController {
     const callerRelationship = relationships.find(record => record.threadId === caller.threadId) ?? null;
     const directParent = callerRelationship?.parentThreadId === target.threadId ? callerRelationship : null;
     const senderName = directChild ? PARENT_AGENT_NAME : directParent?.name ?? callerName;
-    return await this.admit(target, { senderName, senderThreadId: caller.threadId }, directChild, request);
+    return await this.admit(target, { senderName, senderThreadId: caller.threadId }, directChild,
+      directParent ? this.withShellPolicyNote(caller.threadId, request) : request);
+  }
+
+  /** A child's message to its parent carries the shell policy stops its parent has not heard about. */
+  private withShellPolicyNote<Message extends { message: string }>(childThreadId: WorkbenchThreadId, request: Message): Message {
+    const note = this.options.takeShellPolicyNote?.(childThreadId);
+    return note ? { ...request, message: `${request.message}\n\n${note}` } : request;
   }
 
   /**
@@ -294,7 +304,11 @@ export default class WorkbenchThreadMessageController {
       return true;
     };
     if (request.parent) {
-      return callerRelationship?.parent ? await family(callerRelationship.parent.daemonId, callerRelationship.parentThreadId, callerRelationship.name) : false;
+      if (!callerRelationship?.parent) return false;
+      const noted = this.withShellPolicyNote(caller.threadId, message);
+      await network.messageFamily({ threadId: caller.threadId, title: caller.name }, callerRelationship.parent.daemonId,
+        { ...noted, threadId: callerRelationship.parentThreadId, senderName: callerRelationship.name });
+      return true;
     }
     if (request.name) {
       const name = request.name.toLocaleLowerCase();

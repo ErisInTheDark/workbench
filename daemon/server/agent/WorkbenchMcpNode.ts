@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchMcpNode: own the wb MCP server, its caller-audience, local-capability and hosted-shell approval ports, and HTTP router (including served vis pages) after core and topology parents are active.
+ * - default WorkbenchMcpNode: own the wb MCP server, its caller-audience, local-capability, hosted-shell approval and subagent shell policy ports, and HTTP router (including served vis pages) after core and topology parents are active.
  */
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../daemon-runtime-objects";
@@ -15,6 +15,7 @@ import { installedProviderKeys } from "workbench-shared/workbench/provider/provi
 import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import { isSamePath } from "workbench-shared/same-path";
 import WorkbenchServerSettings from "../lib/workbench/settings/WorkbenchServerSettings";
+import { matchSubagentShellRule, renderSubagentShellPolicyStopReason } from "../lib/workbench/subagent/subagent-shell-policy";
 
 const REQUIRED_REGISTRATIONS = [
   "agentCommand",
@@ -81,6 +82,10 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       isWorkbenchRootCaller: caller => isSamePath(caller.cwd, context.legacyMigrationProjectRoot),
       readLocalCapabilities: () => settings.readLocalCapabilities(),
       readModeToolDenial: async (threadId, toolName, input) => await build.get("threadWorkflow").readToolDenial(threadId, toolName, input),
+      readShellLimit: async (threadId, command) => {
+        const rule = matchSubagentShellRule(await build.get("database").readSubagentShellLimitRules(threadId), command);
+        return rule ? { limitMs: rule.limitMs, label: rule.label, reason: renderSubagentShellPolicyStopReason(rule) } : null;
+      },
       keepToolResult: async (threadId, input, result) => await build.get("mcpServers").keepWorkbenchToolResult(threadId, input, result),
       spillToolOutput: async (threadId, text) => await build.get("mcpServers").spillToolOutput(threadId, text),
       getReloadScopeCatalog: context.getReloadScopeCatalog,

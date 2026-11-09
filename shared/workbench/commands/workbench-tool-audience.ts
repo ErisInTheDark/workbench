@@ -24,6 +24,7 @@ export const WORKBENCH_PARENT_ONLY_TOOLS: readonly string[] = [
   "subagent_wait",
   "subagent_promote",
   "subagent_approval",
+  "subagent_shell_policy",
 ];
 const parentOnly = new Set(WORKBENCH_PARENT_ONLY_TOOLS);
 

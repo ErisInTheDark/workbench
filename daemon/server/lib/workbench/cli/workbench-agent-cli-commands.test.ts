@@ -354,6 +354,7 @@ test("CLI help and dispatch enforce every command audience", async () => {
     ["subagent_wait", ["--id", "child"]],
     ["subagent_promote", ["--id", "child"]],
     ["subagent_approval", ["--id", "child", "--deny"]],
+    ["subagent_shell_policy", []],
   ]);
   assert.deepEqual([...WORKBENCH_PARENT_ONLY_TOOLS].sort(), [...argumentsByTool.keys()].sort());
   for (const tool of WORKBENCH_PARENT_ONLY_TOOLS) {

@@ -108,6 +108,7 @@ function fixture({
   waitHandoff?: WorkbenchMessageWaitHandoff;
 } = {}) {
   const calls: Array<{ method: string; params: object }> = [];
+  const policyNotes = new Map<string, string>();
   const threads = new Map([
     ["reviewer", thread("reviewer", "C:/repo", false, "review cancellation")],
     ["target", thread("target", targetCwd)],
@@ -215,8 +216,13 @@ function fixture({
         ? questionnaireState.resolvePendingQuestionnaire.bind(questionnaireState)
         : (async () => null) satisfies WorkbenchQuestionnaireResponseStatePort["resolvePendingQuestionnaire"],
     },
+    takeShellPolicyNote: threadId => {
+      const note = policyNotes.get(threadId) ?? null;
+      policyNotes.delete(threadId);
+      return note;
+    },
   }, waitHandoff);
-  return { calls, controller };
+  return { calls, controller, policyNotes };
 }
 
 async function questionnaireFixture(childHarness: WorkbenchHarness, options: {
@@ -453,6 +459,20 @@ test("relationship shortcuts preserve child and parent attribution", async () =>
     message: "Review ready.", senderName: "luna", senderThreadId: "child", userVisibleSimpleVersion: "Summary.",
   });
   await parent.controller.dispose();
+});
+
+test("only a child's message to its parent carries the shell policy stops its parent has not heard about, once", async () => {
+  const { controller, calls, policyNotes } = fixture();
+  const delivered = () => (calls.filter(call => call.method === "messageAgent").at(-1)?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0]).message.message;
+  policyNotes.set("child", "Shell policy stopped 1 command.");
+  policyNotes.set("reviewer", "a parent has no policy stops to report");
+  await controller.send({ callerThreadId: "reviewer", cwd: "C:/repo", userVisibleSimpleVersion: "Go.", message: "Continue.", name: "luna" });
+  assert.equal(delivered(), "Continue.");
+  await controller.send({ callerThreadId: "child", cwd: "C:/repo", userVisibleSimpleVersion: "Done.", message: "Review ready.", parent: true });
+  assert.equal(delivered(), "Review ready.\n\nShell policy stopped 1 command.");
+  await controller.send({ callerThreadId: "child", cwd: "C:/repo", userVisibleSimpleVersion: "Done.", message: "Again.", parent: true });
+  assert.equal(delivered(), "Again.");
+  await controller.dispose();
 });
 
 test("messages to a user's sidebar thread hold instead of compacting it, and report the hold; subagents keep compacting", async () => {

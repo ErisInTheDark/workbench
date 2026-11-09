@@ -41,6 +41,10 @@ function fixture() {
     writeSubagentRoster: async (threadId, siblings) => { repository.writeRoster(threadId, siblings); },
     readSubagentRoster: async threadId => repository.readRoster(threadId),
     readRemoteSubagentParents: async (daemonId, threadId) => repository.parentsOfRemoteChild(daemonId, threadId),
+    writeSubagentShellPolicy: async (parent, rules) => { repository.writeShellPolicy(parent, rules); },
+    readSubagentShellPolicy: async parent => repository.readShellPolicy(parent),
+    writePushedSubagentShellRules: async (threadId, rules) => { repository.writePushedShellRules(threadId, rules); },
+    readSubagentShellLimitRules: async threadId => repository.readShellLimitRules(threadId),
   };
   const metadata = (parentThreadId: fixtureIdentitySchemas.WorkbenchThreadId, name: string, createdAt = 1) => ({
     parentThreadId, reservationId: randomUUID(), projectId: fixtureIdentityValues.ProjectId.project, harness: "codex" as const,

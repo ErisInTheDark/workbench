@@ -44,6 +44,7 @@ interface WorkbenchAgentDirectPort {
   executeNetworkRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeTokenCount?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeTranscriptQuery?: (body: object, signal: AbortSignal) => Promise<Response>;
+  executeShellAudit?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeSocketSpy?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeMcpSpy?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeHeapSnapshot?: (body: object, signal: AbortSignal) => Promise<Response>;
@@ -102,6 +103,7 @@ const SUBAGENT_ACTION_METHODS = {
 const SUBAGENT_TEXT_ACTION_METHODS = {
   approval: "workbench/subagent/approval",
   promote: "workbench/subagent/promote",
+  shellPolicy: "workbench/subagent/shell-policy",
   wait: "workbench/subagent/wait",
 } as const;
 
@@ -455,6 +457,10 @@ export default class WorkbenchAgentCommandController {
     if (request.path === "/internal/transcript" && request.body) {
       if (!this.direct.executeTranscriptQuery) throw new Error("Transcript queries are not configured.");
       return await this.direct.executeTranscriptQuery(request.body, signal);
+    }
+    if (request.path === "/internal/shell-audit" && request.body) {
+      if (!this.direct.executeShellAudit) throw new Error("Shell audits are not configured.");
+      return await this.direct.executeShellAudit(request.body, signal);
     }
     if (request.path === "/internal/debug/socket" && request.body) {
       if (!this.direct.executeSocketSpy) throw new Error("Socket spy is not configured.");

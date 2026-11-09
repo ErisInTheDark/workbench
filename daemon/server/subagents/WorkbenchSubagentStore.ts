@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchSubagentStore: own durable reservations, exhaustive scoped relationship reads, remote children's reported
- *   settlement and remote-parented children's sibling rosters.
+ *   settlement, remote-parented children's sibling rosters, and parents' shell policies with the rules pushed to remote children.
  */
 import { z } from "zod";
 import type { DaemonId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
@@ -14,6 +14,7 @@ import {
   type WorkbenchSubagentReservation,
 } from "./workbench-subagent-record";
 import type { WorkbenchSubagentPersistence } from "../database/thread-state/workbench-thread-state-persistence";
+import type { SubagentShellLimitRule, SubagentShellRule } from "../lib/workbench/subagent/subagent-shell-policy";
 
 export default class WorkbenchSubagentStore {
   constructor(private readonly persistence: WorkbenchSubagentPersistence) {}
@@ -66,6 +67,18 @@ export default class WorkbenchSubagentStore {
   /** Local parents of a child that lives on `daemonId`. */
   parentsOfRemoteChild(daemonId: DaemonId, threadId: WorkbenchThreadId) {
     return this.persistence.readRemoteSubagentParents(daemonId, threadId);
+  }
+
+  writeShellPolicy(parentThreadId: WorkbenchThreadId, rules: readonly SubagentShellRule[]) {
+    return this.persistence.writeSubagentShellPolicy(parentThreadId, rules);
+  }
+
+  readShellPolicy(parentThreadId: WorkbenchThreadId) {
+    return this.persistence.readSubagentShellPolicy(parentThreadId);
+  }
+
+  writePushedShellRules(threadId: WorkbenchThreadId, rules: readonly SubagentShellLimitRule[]) {
+    return this.persistence.writePushedSubagentShellRules(threadId, rules);
   }
 }
 
