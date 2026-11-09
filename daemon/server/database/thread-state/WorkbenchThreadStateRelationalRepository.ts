@@ -172,13 +172,18 @@ export default class WorkbenchThreadStateRelationalRepository {
 
   readProject(projectId: ProjectId): WorkbenchThreadStateProjectDocument {
     projectId = this.projects.requireStoredReference(projectId);
-    return this.database.transaction(() => ({
-      version: 4 as const,
-      records: this.readRecords({ selection: "project", projectId }),
-      drafts: this.readDrafts(projectId).map(({ draft, pinned, snoozed }) => ({ ...draft, pinned, snoozed })),
-      newThreadProfile: this.readProjectProfile(projectId),
-      displayOrder: this.layouts.read({ kind: "project", projectId })?.displayOrder ?? {},
-    }))();
+    return this.database.transaction(() => {
+      const committed = this.git.readCommittedThreadIds(projectId);
+      return {
+        version: 4 as const,
+        records: this.readRecords({ selection: "project", projectId }).map(record => (
+          record.entryKind === "thread" && committed.has(record.identity.threadId) ? { ...record, hasAcceptedCommits: true as const } : record
+        )),
+        drafts: this.readDrafts(projectId).map(({ draft, pinned, snoozed }) => ({ ...draft, pinned, snoozed })),
+        newThreadProfile: this.readProjectProfile(projectId),
+        displayOrder: this.layouts.read({ kind: "project", projectId })?.displayOrder ?? {},
+      };
+    })();
   }
 
   /** Permanent accepted commits of the selected threads only; project reads never carry them. */

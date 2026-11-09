@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchThreadStateGitRepository: own permanent accepted commits (promoted from live arcs, replaced by their
- *   accepted amends, read per thread on demand in full or as refs, timed, looked up by sha) and the replaceable Git observation cache.
+ *   accepted amends, read per thread on demand in full or as refs, timed, looked up by sha, existence read per project) and the
+ *   replaceable Git observation cache.
  * - WorkbenchThreadGitObservations: independently absent, null or populated arc and plan cache.
  * - WorkbenchThreadGitCommitTime: one Git-learned time for a permanent commit stored without one.
  */
@@ -163,6 +164,14 @@ export default class WorkbenchThreadStateGitRepository {
       }
     }
     return result;
+  }
+
+  /** Threads of one stored project with any permanent accepted commit, answered by index without reading commits. */
+  readCommittedThreadIds(storedProjectId: string): ReadonlySet<string> {
+    return new Set((this.database.prepare(`
+      SELECT thread.id FROM workbench_threads thread
+      WHERE thread.project_id = ? AND EXISTS (SELECT 1 FROM workbench_thread_git_commits commits WHERE commits.thread_id = thread.id)
+    `).all(storedProjectId) as Array<{ id: string }>).map(({ id }) => id));
   }
 
   /** Fills only commits still stored without a time. */

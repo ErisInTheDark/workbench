@@ -1898,6 +1898,10 @@ export default class WorkbenchThreadStateController {
           ),
         };
       }
+      // Providers never know accepted history; only the project read and live arcs supply it.
+      if (entry.entryKind === "thread" && existing?.entryKind === "thread" && existing.hasAcceptedCommits) {
+        entry = { ...entry, hasAcceptedCommits: true };
+      }
       if (areDeeplyEqual(state.entries.get(key), entry)) return;
       state.entries.set(key, entry);
       changed = true;

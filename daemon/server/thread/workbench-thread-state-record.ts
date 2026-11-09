@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchThreadStateRecord/WorkbenchThreadStateEntry: internal thread shapes; snooze is app-owned, so records are never snoozed.
  * - StoredWorkbenchThreadStateRecordConformance: repaired record or validation failure.
- * - parseWorkbenchThreadStateEntry/safeParseWorkbenchThreadStateEntry: validate persisted and mutated entries.
+ * - parseWorkbenchThreadStateEntry/safeParseWorkbenchThreadStateEntry: validate persisted and mutated entries; top-level entries latch live accepted commits.
  * - conformStoredWorkbenchThreadStateRecord: repair a stored record while preserving valid facts.
  * - projectWorkbenchThreadStateEntry: derive the public sidebar projection, reused per unchanged entry.
  */
@@ -160,7 +160,12 @@ export function safeParseWorkbenchThreadStateEntry(value: unknown):
   if (parsed.data.entryKind === "draft") return { data: parsed.data, success: true };
   if (parsed.data.entryKind === "thread") {
     const { previousTitles: _previousTitles, waitingFor: _waitingFor, waitingOnThreads: _waitingOnThreads, ...persistent } = parsed.data;
-    return { data: { ...unplaced(persistent), ...internalFields(value) }, success: true };
+    // A live acceptance outlives its arc only in memory until the next project read finds it in permanent history.
+    const accepted = persistent.gitArc?.proposals.some(({ status }) => status === "committed");
+    return {
+      data: { ...unplaced(persistent), ...(accepted ? { hasAcceptedCommits: true as const } : {}), ...internalFields(value) },
+      success: true,
+    };
   }
   const { previousTitles: _previousTitles, waitingFor: _waitingFor, ...persistent } = parsed.data;
   return { data: { ...persistent, ...internalFields(value) }, success: true };

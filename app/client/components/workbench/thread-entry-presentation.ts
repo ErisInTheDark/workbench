@@ -79,7 +79,15 @@ export function describeThreadEntry(entry: ThreadListEntry, { attentionLabel = "
       ? "Working"
     : entry.entryKind === "draft"
       ? "Draft"
-      : lifecycle?.kind === "needsAttention" ? attentionLabel.trim() || "Needs attention" : lifecycle?.kind === "working" ? "Working" : lifecycle?.kind === "stopped" ? "Stopped" : "Completed";
+      : lifecycle?.kind === "needsAttention"
+        ? attentionLabel.trim() || "Needs attention"
+        : lifecycle?.kind === "working"
+          ? "Working"
+          : lifecycle?.kind === "stopped"
+            ? "Stopped"
+            : entry.entryKind === "thread"
+              ? entry.hasAcceptedCommits ? "Committed" : "Done"
+              : "Completed";
   const hasAttentionDetails = entry.entryKind !== "draft" && Boolean(
     attentionLabel.trim() || hasProposedCommit
     || ("gitArcPlan" in entry && entry.gitArcPlan?.scopePaths.length)

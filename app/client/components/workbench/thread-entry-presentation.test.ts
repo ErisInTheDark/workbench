@@ -1,4 +1,4 @@
-/* No exports. Protect ordinary waiting and explicit compaction status presentation. */
+/* No exports. Protect ordinary waiting, explicit compaction and completed commit status presentation. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkbenchThreadSidebarRowSchema } from "workbench-shared/workbench/thread/thread-sidebar-row";
@@ -41,4 +41,18 @@ test("ordinary waits retain their existing label regardless of lifecycle shape",
     },
   });
   assert.equal(describeThreadEntry(active).status, "Waiting");
+});
+
+test("completed threads read as committed only with accepted commits, without outranking other statuses", () => {
+  const completed = { ...base, lifecycle: { kind: "completed", reason: "providerInactive", settled: false } } as const;
+  assert.equal(describeThreadEntry(WorkbenchThreadSidebarRowSchema.parse(completed)).status, "Done");
+  assert.equal(describeThreadEntry(WorkbenchThreadSidebarRowSchema.parse({ ...completed, hasAcceptedCommits: true })).status, "Committed");
+  assert.equal(describeThreadEntry(WorkbenchThreadSidebarRowSchema.parse({
+    ...completed,
+    gitArc: { checkpointCommit: "a".repeat(40), claimedPaths: [], phase: "resolved", proposals: [{ proposalId: "next", status: "proposed" }] },
+    hasAcceptedCommits: true,
+  })).status, "Proposed commit");
+  assert.equal(describeThreadEntry(WorkbenchThreadSidebarRowSchema.parse({
+    ...base, hasAcceptedCommits: true, lifecycle: { kind: "stopped", reason: "userMarkedStopped", settled: false },
+  })).status, "Stopped");
 });

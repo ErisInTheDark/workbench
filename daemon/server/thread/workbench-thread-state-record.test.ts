@@ -34,6 +34,19 @@ test("internal MCP freshness and Git retention timing never leak into the sideba
   assert.deepEqual(projectWorkbenchThreadStateEntry(record), { ...entry, previousTitles: [], waitingOnThreads: [] });
 });
 
+test("a live accepted commit latches onto the entry and survives its arc being replaced", () => {
+  const arc = {
+    checkpointCommit: "a".repeat(40), claimedPaths: [], intentDescription: "", intentName: "work", phase: "resolved" as const,
+    updatedAt: "2026-11-09T00:00:00.000Z",
+  };
+  const proposed = parseWorkbenchThreadStateEntry({ ...entry, gitArc: { ...arc, proposals: [{ proposalId: "p", status: "proposed" }] } });
+  assert.equal("hasAcceptedCommits" in proposed, false);
+  const committed = parseWorkbenchThreadStateEntry({ ...proposed, gitArc: { ...arc, proposals: [{ proposalId: "p", status: "committed" }] } });
+  const cleaned = parseWorkbenchThreadStateEntry({ ...committed, gitArc: null });
+  const projected = projectWorkbenchThreadStateEntry(cleaned);
+  assert.equal(projected?.entryKind === "thread" && projected.hasAcceptedCommits, true);
+});
+
 test("provider omission preserves saved top-level visibility", () => {
   for (const metadata of [
     { archived: false, pinned: false, snoozed: false },

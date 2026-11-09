@@ -1724,6 +1724,45 @@ test("a subagent observation includes its root without granting authority throug
   await temporary.dispose();
 });
 
+test("accepted commits stay on a thread after its arc clears and providers re-report it", async () => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-thread-accepted-commits-");
+  const plain: WorkbenchThreadSidebarEntry = {
+    activityAt: 1,
+    entryKind: "thread",
+    identity: { harness: "codex", threadId: fixtureThreadIds["old"] },
+    lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
+    metadata: { archived: false, pinned: false, snoozed: false },
+    title: "Committed work",
+  };
+  const committed: WorkbenchThreadSidebarEntry = {
+    ...plain,
+    gitArc: {
+      checkpointCommit: "a".repeat(40), claimedPaths: [], intentDescription: "", intentName: "work", phase: "resolved",
+      proposals: [{ proposalId: "accepted", status: "committed" }], updatedAt: "2026-11-09T00:00:00.000Z",
+    },
+  };
+  const controller = new WorkbenchThreadStateController({
+    getProjectCatalog: projectCatalog,
+    reconcileProject: async (_projectId, _signal, acceptProviderSnapshot, acceptGitArcSnapshot) => {
+      await acceptProviderSnapshot("codex", [committed], { complete: true });
+      await acceptGitArcSnapshot({ arcs: [], plans: [] });
+      await acceptProviderSnapshot("codex", [plain], { complete: true });
+      return [];
+    },
+    storageRoot: temporary.path,
+  });
+  try {
+    await controller.readProject(fixtureProjectIds["project"]);
+    await waitFor(async () => (await controller.getSnapshot(fixtureProjectIds["project"])).freshness === "fresh", "Reconciliation did not finish.");
+    const entry = (await controller.getSnapshot(fixtureProjectIds["project"])).entries.find(candidate => candidate.entryKind === "thread");
+    assert.equal(entry?.entryKind === "thread" ? entry.gitArc : undefined, null);
+    assert.equal(entry?.entryKind === "thread" && entry.hasAcceptedCommits, true);
+  } finally {
+    await controller.dispose();
+    await temporary.dispose();
+  }
+});
+
 test("provider omission retains saved threads through partial, complete, and reopened snapshots", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-thread-progressive-");
   const root = temporary.path;

@@ -657,6 +657,8 @@ const TopLevelEntrySchema = SidebarCommonSchema.extend({
   gitArc: WorkbenchGitArcLifecycleStateSchema.nullable().optional(),
   gitArcPlan: WorkbenchGitArcPlanStateSchema.nullable().optional(),
   gitCommitHistory: WorkbenchThreadGitCommitHistorySchema.optional(),
+  /** Derived from accepted history on read and latched from live committed proposals; never stored. */
+  hasAcceptedCommits: z.literal(true).optional(),
   identity: ThreadIdentitySchema,
   /** The app draft launch that created this thread, while the daemon remembers it; that draft lists in its place until accepted. */
   launchId: CanonicalUuidSchema.optional(),
@@ -782,6 +784,7 @@ const PinnedTopLevelSummaryEntrySchema = SidebarCommonSchema.extend({
   canCompleteQuestionnaire: z.boolean().default(false),
   entryKind: z.literal("thread"),
   gitArc: WorkbenchSidebarGitArcSchema.nullable().optional(),
+  hasAcceptedCommits: z.literal(true).optional(),
   identity: ThreadIdentitySchema,
   lifecycle: WorkbenchThreadLifecycleSchema,
   metadata: PinnedMetadataSchema,
@@ -1262,6 +1265,7 @@ export function createWorkbenchPinnedThreadSummaryEntry(
     canCompleteQuestionnaire: Boolean(entry.pendingQuestionnaire) && isWorkbenchSidebarThreadCompletionAvailable(entry),
     entryKind: "thread",
     ...(entry.gitArc !== undefined ? { gitArc: entry.gitArc } : {}),
+    ...(entry.hasAcceptedCommits ? { hasAcceptedCommits: true as const } : {}),
     identity: entry.identity,
     lifecycle: entry.lifecycle,
     metadata: { archived: false, pinned: true, snoozed: false },

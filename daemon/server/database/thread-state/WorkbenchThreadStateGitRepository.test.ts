@@ -191,6 +191,10 @@ test("accepted commit history survives arc replacement, amends in place, and nev
     assert.equal((database.prepare(`
       SELECT COUNT(*) AS count FROM workbench_thread_git_commits WHERE thread_id = ?
     `).get(threadId) as { count: number }).count, 1);
+
+    // The project's committed threads are exactly those with permanent history, whatever their live arcs hold.
+    const { project_id: projectId } = database.prepare("SELECT project_id FROM workbench_threads WHERE id = ?").get(threadId) as { project_id: string };
+    assert.deepEqual([...repository.readCommittedThreadIds(projectId)], [threadId]);
   } finally {
     database.close();
   }

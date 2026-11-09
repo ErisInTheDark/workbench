@@ -442,7 +442,7 @@ test("thread rows render counts only for active file claims", () => {
     threadId: "claimed",
     title: "Claimed work",
   })]);
-  assert.match(claimedHtml, /aria-label="Claimed work, Completed, 3 claimed files,/u);
+  assert.match(claimedHtml, /aria-label="Claimed work, Done, 3 claimed files,/u);
   assert.match(claimedHtml, /data-role="thread-file-claim"[\s\S]*?<span>3<\/span>/u);
 
   const unclaimedHtml = renderThreads([createThreadEntry({ threadId: "planned", title: "Planned work" })]);
@@ -455,7 +455,7 @@ test("stashed arcs show the archive icon count and retained paths instead of liv
     threadId: "stashed",
     title: "Stashed work",
   })]);
-  assert.match(html, /aria-label="Stashed work, Completed, 2 stashed files,/u);
+  assert.match(html, /aria-label="Stashed work, Done, 2 stashed files,/u);
   assert.match(html, /data-role="thread-file-stash"[\s\S]*?<span>2<\/span>/u);
   assert.doesNotMatch(html, /data-role="thread-file-claim"/u);
 
@@ -465,7 +465,7 @@ test("stashed arcs show the archive icon count and retained paths instead of liv
     threadId: "mixed",
     title: "Mixed work",
   })]);
-  assert.match(mixedHtml, /aria-label="Mixed work, Completed, 3 claimed files, 2 stashed files,/u);
+  assert.match(mixedHtml, /aria-label="Mixed work, Done, 3 claimed files, 2 stashed files,/u);
   assert.match(mixedHtml, /data-role="thread-file-claim"[\s\S]*?<span>3<\/span>/u);
   assert.match(mixedHtml, /data-role="thread-file-stash"[\s\S]*?<span>2<\/span>/u);
 });
@@ -623,7 +623,7 @@ test("thread rows project resolved Git arcs without treating them as live file c
   } } as never]);
   assert.doesNotMatch(html, /claimed files/u);
   assert.doesNotMatch(html, /data-role="thread-git-proposal"|1 proposal/u);
-  assert.match(html, /Completed/u);
+  assert.match(html, /Done/u);
 });
 
 test("compact sidebar rows hide metadata only while a real action is available", () => {
