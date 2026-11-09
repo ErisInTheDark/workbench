@@ -1,11 +1,11 @@
 /*
  * Exports:
  * - typecheckWithArcOverlay: type-check one TypeScript project through the TypeScript API, layering an arc tree's
- *   held paths over the disk; output matches the compiler's plain diagnostic format.
+ *   held paths over the disk; output matches the compiler's pretty format, code frames and related locations included.
  */
 import path from "node:path";
 import { createFileSystemLayer } from "typescript/fs";
-import { API, DiagnosticCategory, formatDiagnostics } from "typescript/sync";
+import { API, DiagnosticCategory, formatDiagnosticsWithColorAndContext } from "typescript/sync";
 import type WorkbenchArcTree from "../../package/WorkbenchArcTree.mjs";
 
 export function typecheckWithArcOverlay(root: string, configPath: string, overlay: WorkbenchArcTree) {
@@ -35,7 +35,7 @@ export function typecheckWithArcOverlay(root: string, configPath: string, overla
     };
     return {
       code: diagnostics.some(({ category }) => category === DiagnosticCategory.Error) ? 1 : 0,
-      output: diagnostics.length ? formatDiagnostics(diagnostics, host) : "",
+      output: diagnostics.length ? formatDiagnosticsWithColorAndContext(diagnostics, host) : "",
     };
   } finally {
     api.close();

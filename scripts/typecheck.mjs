@@ -2,6 +2,7 @@
  * Exports:
  * - typecheckProjects: maps each public filter flag to the TypeScript project configs it checks.
  * - selectTypecheckConfigs: resolves filter flags to unique configs; no flags selects every project.
+ * - boundTypecheckOutput: keep every diagnostic's header, chain ends, code frame and related locations, trimming inferred-type essays.
  * - summarizeTypecheckDiagnostics: retains bounded unique compiler diagnostics across project runs.
  * - runProjectTypechecks: runs selected compiler projects, through an arc tree overlay when one holds paths, and
  *   preserves failure after the complete sequence.
@@ -37,25 +38,70 @@ export function selectTypecheckConfigs(args) {
   return [...new Set(names.flatMap((name) => typecheckProjects[name]))];
 }
 
+const ANSI = /\x1b\[[0-9;]*m/gu;
+/** Long enough for a message with a short type; a schema-inferred type is cut in the middle so both of its ends survive. */
+const LINE_HEAD = 200;
+const LINE_TAIL = 100;
+/** TS elaborates a mismatch outside-in; the first line names it and the last lines name the field that actually differs. */
+const CHAIN_TAIL = 3;
+const HEADER = /^\S.*(?::\d+:\d+ - |\(\d+,\d+\): )(?:error|warning) TS\d+:/u;
+const RELATED = /^\s+\S.*:\d+:\d+ - /u;
+
+function boundLine(line) {
+  const visible = line.replace(ANSI, "");
+  if (visible.length <= LINE_HEAD + LINE_TAIL) return line;
+  return `${visible.slice(0, LINE_HEAD)} … (${visible.length - LINE_HEAD - LINE_TAIL} chars) … ${visible.slice(-LINE_TAIL)}`;
+}
+
+/**
+ * Schema-inferred types make one diagnostic hundreds of KB. Each diagnostic keeps its located header, the first and
+ * last lines of its message chain, its code frame and its related locations; only middle elaborations and the middles
+ * of over-long lines go, and the output says how much went.
+ */
+export function boundTypecheckOutput(output) {
+  const bounded = [];
+  let chain = null;
+  const flushChain = () => {
+    if (!chain) return;
+    const hidden = chain.length - 1 - CHAIN_TAIL;
+    const kept = hidden > 0 ? [chain[0], `  … ${hidden} more elaboration line${hidden === 1 ? "" : "s"}`, ...chain.slice(-CHAIN_TAIL)] : chain;
+    bounded.push(...kept.map(boundLine));
+    chain = null;
+  };
+  for (const line of output.split(/\r?\n/u)) {
+    const visible = line.replace(ANSI, "");
+    if (HEADER.test(visible)) {
+      flushChain();
+      bounded.push(boundLine(line));
+      chain = [];
+    } else if (chain && /^\s+\S/u.test(visible) && !RELATED.test(visible)) {
+      chain.push(line);
+    } else {
+      flushChain();
+      bounded.push(boundLine(line));
+    }
+  }
+  flushChain();
+  return bounded.join("\n");
+}
+
 function runCompiler(configPath) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [tscPath, "--noEmit", "--project", configPath], {
+    const child = spawn(process.execPath, [tscPath, "--noEmit", "--pretty", "--project", configPath], {
       cwd: projectRoot,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
-    const forward = (stream, destination) => stream?.on("data", (chunk) => {
-      const text = chunk.toString();
-      output += text;
-      destination.write(text);
-    });
-    forward(child.stdout, process.stdout);
-    forward(child.stderr, process.stderr);
+    let errors = "";
+    child.stdout?.on("data", (chunk) => { output += chunk.toString(); });
+    child.stderr?.on("data", (chunk) => { errors += chunk.toString(); });
     let settled = false;
     const finish = (code) => {
       if (settled) return;
       settled = true;
-      resolve({ code, output });
+      if (output) process.stdout.write(`${boundTypecheckOutput(output).trimEnd()}\n`);
+      if (errors) process.stderr.write(errors);
+      resolve({ code, output: boundTypecheckOutput(output) });
     };
     child.once("error", (error) => {
       console.error(`Unable to start local TypeScript for ${configPath}: ${error.message}`);
@@ -84,8 +130,9 @@ async function runOverlayCompiler(configPath, overlay) {
   try {
     const { typecheckWithArcOverlay } = await import("../test/arc-overlay/arc-overlay-typecheck.ts");
     const result = typecheckWithArcOverlay(projectRoot, configPath, overlay);
-    process.stdout.write(result.output);
-    return result;
+    const output = boundTypecheckOutput(result.output);
+    if (output.trim()) process.stdout.write(`${output.trimEnd()}\n`);
+    return { ...result, output };
   } catch (error) {
     console.error(`arc overlay typecheck failed (${error instanceof Error ? error.message : String(error)}); checking ${configPath} with plain tsc, including other threads' live edits.`);
     return await runCompiler(configPath);
