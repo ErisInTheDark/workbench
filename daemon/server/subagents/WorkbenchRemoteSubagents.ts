@@ -23,6 +23,7 @@ import {
   type SiblingRosterEntry,
 } from "workbench-shared/workbench/network/network-remote-calls";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
+import type { z } from "zod";
 import { resolveSubagentShellRules, type SubagentShellLimitRule } from "../lib/workbench/subagent/subagent-shell-policy";
 import type { WorkbenchApprovalDecision } from "workbench-shared/workbench/provider/provider-approval";
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
@@ -59,6 +60,13 @@ const PARENT_AGENT_NAME = "parent agent";
 const subagentContext = (name: string, workbenchOrigin: string | null): WorkbenchMessageContext => ({
   subagentName: name, workbenchOrigin, workflowIds: ["default"],
 });
+
+/** Another daemon's answer, whatever version it runs: fields this daemon does not know drop, as does any entry it cannot read. */
+function conformRemote<Schema extends z.ZodType>(schema: Schema, data: unknown, what: string): z.output<Schema> {
+  const result = conformToZodSchema(schema, data);
+  if (!result.success) throw new Error(`Its daemon sent ${what} in a shape this daemon cannot read.`);
+  return result.data;
+}
 
 /** A promoted thread that may become a subagent again: still top-level, unsettled and unarchived, keeping its own profile. */
 export async function adoptablePromotedThread(entry: WorkbenchThreadSidebarEntry | null, name: string,
@@ -200,9 +208,7 @@ export default class WorkbenchRemoteSubagents {
   async audit(caller: RemoteSubagentCaller, daemonId: DaemonId, threadIds: readonly WorkbenchThreadId[], query: RemoteCommandAuditQuery,
     signal: AbortSignal): Promise<RemoteCommandAuditResult> {
     const outcome = await this.ports.network.family(caller, daemonId, { kind: "childCommandAudit", threadIds: [...threadIds], query }, signal);
-    const result = conformToZodSchema(RemoteCommandAuditResultSchema, outcome.data);
-    if (!result.success) throw new Error("its daemon answered in a shape this daemon does not read.");
-    return result.data;
+    return conformRemote(RemoteCommandAuditResultSchema, outcome.data, "its commands");
   }
 
   /** Lifecycle rows of remote children, grouped per daemon; settlements they report free the children's names. */
@@ -210,7 +216,7 @@ export default class WorkbenchRemoteSubagents {
     const rows = new Map<WorkbenchThreadId, RemoteChildRow>();
     for (const [daemonId, group] of Map.groupBy(records.filter(record => record.location), record => record.location!.daemonId)) {
       const outcome = await this.ports.network.family(caller, daemonId, { kind: "childRead", threadIds: group.map(record => record.threadId) }, signal);
-      for (const row of RemoteChildRowSchema.array().parse(outcome.data)) {
+      for (const row of conformRemote(RemoteChildRowSchema.array(), outcome.data, "child rows")) {
         rows.set(row.threadId, row);
         const record = group.find(item => item.threadId === row.threadId)!;
         const settledAt = row.lifecycle.settled ? record.location!.settledAt ?? Date.now() : null;
@@ -263,7 +269,7 @@ export default class WorkbenchRemoteSubagents {
       };
       const child = local
         ? await this.adoptForParent({ daemonId: self.daemonId, hostname: self.hostname, threadId: caller.threadId }, call)
-        : RemoteTakenBackChildSchema.parse((await this.ports.network.family(caller, host.daemonId, call, signal)).data);
+        : conformRemote(RemoteTakenBackChildSchema, (await this.ports.network.family(caller, host.daemonId, call, signal)).data, "the taken-back thread");
       const { reservationId: _reservation, ...metadata } = reservation;
       await this.ports.store.replace(caller.threadId, reservationId, {
         ...metadata, threadId: input.threadId, harness: child.harness, cwd: child.cwd, title: child.title,
@@ -280,7 +286,7 @@ export default class WorkbenchRemoteSubagents {
 
   async approvals(caller: RemoteSubagentCaller, record: WorkbenchSubagentRelationship, signal: AbortSignal) {
     const outcome = await this.ports.network.family(caller, record.location!.daemonId, { kind: "childApprovals", threadId: record.threadId }, signal);
-    return RemoteChildApprovalSchema.array().parse(outcome.data);
+    return conformRemote(RemoteChildApprovalSchema.array(), outcome.data, "approvals");
   }
 
   async decideApproval(caller: RemoteSubagentCaller, record: WorkbenchSubagentRelationship, requestKey: string,

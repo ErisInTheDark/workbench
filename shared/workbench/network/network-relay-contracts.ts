@@ -5,6 +5,7 @@
  * - RelayPresenceSchema/RelayPresence: which daemons an app reaches, and whether its connection is only standby.
  * - RelayResolveTargetSchema/RelayResolveTarget, RelayResolvedSchema/RelayResolved: an agent's target names and what an app resolved them to.
  * - RelayRemoteSummarySchema/RelayRemoteSummary: a reachable thread's summary located on its daemon.
+ * - RelayedCallSchema/RelayedCall: a relayed call as apps forward it, opaque but for its kind.
  * - RelayRequestSchema/RelayRequest: what a daemon asks one app to do; RelayExecuteParamsSchema: what the app forwards to the target.
  * - RelayOutcomeSchema/RelayOutcome, RelayRequestNotificationSchema, RelayResultNotificationSchema: notification envelopes.
  * - relayResultSchemas: the answered result schema of each request kind.
@@ -14,7 +15,7 @@ import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "../ide
 import { GitPeerFetchOutcomeSchema, GitPeerFetchQuestionSchema } from "../git/git-peer-contracts";
 import { LocatedThreadSummarySchema } from "../thread/thread-summary";
 import { NetworkTargetSchema } from "./network-access";
-import { RemoteCallOutcomeSchema, RemoteCallSchema, RemoteCallerSchema } from "./network-remote-calls";
+import { RemoteCallOutcomeSchema, RemoteCallerSchema } from "./network-remote-calls";
 
 export const RELAY_PRESENCE_METHOD = "workbench/relay/presence";
 export const RELAY_REQUEST_METHOD = "workbench/relay/request";
@@ -51,13 +52,17 @@ export const RelayRemoteSummarySchema = LocatedThreadSummarySchema.extend({
 }).strict();
 export type RelayRemoteSummary = z.infer<typeof RelayRemoteSummarySchema>;
 
+/** An app forwards a call untouched; only the target daemon reads and authorizes it, so apps never need to know new kinds. */
+export const RelayedCallSchema = z.object({ kind: z.string().min(1).max(64) }).catchall(z.json());
+export type RelayedCall = z.infer<typeof RelayedCallSchema>;
+
 export const RelayRequestSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("resolve"), targets: z.array(RelayResolveTargetSchema).min(1).max(32) }).strict(),
   z.object({ kind: z.literal("summary"), threadIds: z.array(z.string().trim().min(1).max(256)).min(1).max(64) }).strict(),
   /** The caller's daemon and hostname are stamped by the app from the asking connection, never read from here. */
   z.object({
     kind: z.literal("execute"), targetDaemonId: DaemonIdSchema,
-    caller: z.object({ threadId: WorkbenchThreadIdSchema, title: z.string().max(512) }).strict(), call: RemoteCallSchema,
+    caller: z.object({ threadId: WorkbenchThreadIdSchema, title: z.string().max(512) }).strict(), call: RelayedCallSchema,
   }).strict(),
   z.object({ kind: z.literal("gitPeerFetch"), question: GitPeerFetchQuestionSchema }).strict(),
 ]);
@@ -70,7 +75,7 @@ export const relayResultSchemas = {
   gitPeerFetch: GitPeerFetchOutcomeSchema,
 } as const;
 
-export const RelayExecuteParamsSchema = z.object({ caller: RemoteCallerSchema, call: RemoteCallSchema }).strict();
+export const RelayExecuteParamsSchema = z.object({ caller: RemoteCallerSchema, call: RelayedCallSchema }).strict();
 export type RelayExecuteParams = z.infer<typeof RelayExecuteParamsSchema>;
 
 /**

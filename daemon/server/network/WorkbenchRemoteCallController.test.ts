@@ -72,6 +72,16 @@ test("a grant held by another thread of the same daemon does not transfer", asyn
   assert.deepEqual(executed, []);
 });
 
+test("a call kind this daemon does not know fails by name, and a known call's extra fields from a newer caller are ignored", async () => {
+  const { controller, executed } = harness({ threads: { child: { threadId: id("caller"), daemonId: remote } } });
+  const future = await controller.execute({ caller, call: { kind: "callFromTheFuture", threadIds: ["child"] } }, new AbortController().signal);
+  assert.equal(future.kind, "failed");
+  assert.match(future.kind === "failed" ? future.failure : "", /callFromTheFuture/);
+  const stop = await controller.execute({ caller, call: { kind: "childStop", threadIds: [id("child")], gentle: true } }, new AbortController().signal);
+  assert.equal(stop.kind, "ok");
+  assert.deepEqual(executed, ["stop"]);
+});
+
 test("only a child's recorded parent may stop it", async () => {
   const { controller, executed } = harness({ threads: { child: { threadId: id("caller"), daemonId: remote } } });
   assert.equal((await run(controller, { kind: "childStop", threadIds: [id("child")] }, { ...caller, threadId: id("stranger") })).kind, "denied");
