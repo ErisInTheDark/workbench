@@ -845,6 +845,8 @@ export const WorkbenchThreadObservationSnapshotSchema = z.object({
   /** The root's intersections with other top-level threads' claims and plans; older daemons omit it. */
   claimIntersections: WorkbenchObservedClaimIntersectionsSchema.optional(),
   entries: z.array(WorkbenchThreadSidebarEntrySchema),
+  /** Settled subagents left out by the query's `settledSince`; absent when none were. */
+  olderSettledSubagents: z.number().int().positive().optional(),
   error: z.string().max(500).nullable(),
   freshness: z.enum(["loading", "fresh", "partial"]),
   projectId: z.string().min(1).brand<"ProjectId">(),

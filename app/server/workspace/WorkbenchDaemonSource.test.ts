@@ -567,6 +567,26 @@ test("a summary batch retargets in place, sharers asking for its current ids kee
     && message.params.subscriptionId === opened.params.subscriptionId), "the old subscription is released");
 });
 
+test("a daemon rejecting thread views opens the family with every subagent instead of failing it", async context => {
+  const f = fixture();
+  context.after(() => f.source.dispose());
+  const projectId = ProjectIdSchema.parse("project");
+  const threadId = ThreadReferenceSchema.parse("00000001-0000-4000-8000-000000000000");
+  const handle = f.source.observe({ kind: "thread", projectId, threadId, settledSince: 1_000 }, () => {});
+  const socket = await f.created;
+  const opening = f.source.socket.connect(); socket.open(); await opening;
+  const viewed = await socket.request("workspace/observe");
+  assert.deepEqual(viewed.params.query, { kind: "thread", projectId, threadId, settledSince: 1_000 });
+  const offset = socket.sent.length;
+  socket.notify({ id: viewed.id, error: { code: -32602, message: "Invalid params" } });
+  const plain = await socket.request("workspace/observe", offset);
+  assert.deepEqual(plain.params.query, { kind: "thread", projectId, threadId });
+  socket.notify({ id: plain.id, error: { code: -32602, message: "Invalid params" } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(socket.sent.filter(message => message.method === "workspace/observe").length, 2, "the plain query is not retried again");
+  assert.notEqual(handle.getSnapshot().failure, null);
+});
+
 test("a released observation stays warm for a returning observer and releases upstream once when its grace expires", async context => {
   const f = fixture();
   context.after(() => f.source.dispose());

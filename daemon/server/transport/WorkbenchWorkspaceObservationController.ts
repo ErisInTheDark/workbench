@@ -408,11 +408,12 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
         ? { kind: "threadSummaries", threadIds: applyThreadSummariesPatch(current.threadIds, request.patch) } : null;
     const kind = query?.kind;
     if (!query || current.kind !== kind || !RETARGETABLE_QUERY_KINDS.has(kind)) {
-      throw new Error("Only thread summary batches and project selections or rows can be retargeted.");
+      throw new Error("Only thread summary batches, thread views and project selections or rows can be retargeted.");
     }
     observation.request = { subscriptionId: request.subscriptionId, generation: request.generation, query };
     if (kind === "projectSelection") this.updateDemand?.refresh();
     else if (kind === "threadSummaries") this.readSummaries(observation);
+    else if (kind === "thread") this.readThread(observation);
     // Rows already held for projects that stay selected are kept, so the change ships as a delta.
     else this.selectProjects(observation);
     return { revision: observation.value.revision };
@@ -914,6 +915,8 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
           const data = await this.owners.threads.readWorkspaceThread({
             projectId: query.projectId, subscriptionId: observation.request.subscriptionId,
             target: { kind: "provider", threadId: identity.threadId },
+            ...(query.settledSince !== undefined ? { settledSince: query.settledSince } : {}),
+            ...(query.focusThreadId ? { focusThreadId: query.focusThreadId } : {}),
           });
           if (!this.active(observation)) return;
           const runtime = await this.familyRuntime(observation, data.entries);

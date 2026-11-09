@@ -11,7 +11,7 @@ import WorkbenchThreadStateControllerOwner, { type WorkbenchThreadStateControlle
 import WorkbenchTurnRecoveryController from "../WorkbenchTurnRecoveryController";
 import type { WorkbenchComposerProfile, WorkbenchComposerProfileTargetSelection } from "workbench-shared/types";
 import { projectWorkbenchThreadDisplaySection } from "workbench-shared/workbench/thread/thread-display-order";
-import { WorkbenchThreadStateMutationResultSchema, WorkbenchThreadTitleMutationResultSchema, type WorkbenchGitArcLifecycleState, type WorkbenchThreadGitCommit, type WorkbenchThreadSidebarEntry, type WorkbenchThreadSidebarSnapshot } from "workbench-shared/workbench/thread/thread-state";
+import { WorkbenchThreadStateMutationResultSchema, WorkbenchThreadTitleMutationResultSchema, type WorkbenchGitArcLifecycleState, type WorkbenchThreadGitCommit, type WorkbenchThreadObservationSnapshot, type WorkbenchThreadSidebarEntry, type WorkbenchThreadSidebarSnapshot } from "workbench-shared/workbench/thread/thread-state";
 import WorkbenchDatabaseController from "../database/WorkbenchDatabaseController";
 import WorkbenchThreadStateStore, { type WorkbenchStoredThreadTitleHistory, type WorkbenchThreadStatePersistence } from "./WorkbenchThreadStateStore";
 import { normalizeProviderSidebarEntry as normalizeSidebarEntry } from "./WorkbenchThreadStateFeature";
@@ -1680,6 +1680,11 @@ test("a subagent observation includes its root without granting authority throug
     title: "Child",
     updatedAt: 2,
   };
+  const settledSubagent: typeof directSubagent = {
+    ...directSubagent, activityAt: 1, directSubagentIndex: 1, name: "Settled",
+    identity: { harness: "opencode", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("settled-child") },
+    lifecycle: { kind: "completed", reason: "providerInactive", settled: true }, title: "Settled",
+  };
   const controller = new WorkbenchThreadStateController({
     getProjectCatalog: () => ({
       data: [projectOption("viewed", path.join(root, "viewed")), projectOption("owner", path.join(root, "owner"))],
@@ -1689,21 +1694,29 @@ test("a subagent observation includes its root without granting authority throug
     reconcileProject: async (projectId, _signal, acceptProviderSnapshot) => {
       if (projectId === "owner") {
         await acceptProviderSnapshot("codex", [pinnedRoot], { complete: true });
-        await acceptProviderSnapshot("opencode", [directSubagent], { complete: true });
+        await acceptProviderSnapshot("opencode", [directSubagent, settledSubagent], { complete: true });
       }
       return [];
     },
     storageRoot: root,
   });
   await controller.readProject(fixtureProjectIds["owner"]);
-  await waitFor(async () => (await controller.getSnapshot(fixtureProjectIds["owner"])).entries.length === 2, "Pinned owner did not load.");
-  const observed = await controller.readWorkspaceThread({
+  await waitFor(async () => (await controller.getSnapshot(fixtureProjectIds["owner"])).entries.length === 3, "Pinned owner did not load.");
+  const ids = (snapshot: WorkbenchThreadObservationSnapshot) => snapshot.entries.map(entry =>
+    entry.entryKind === "draft" ? entry.draft.draftId : entry.identity.threadId);
+  const read = (focus: "child-thread" | "settled-child", settledSince?: number) => controller.readWorkspaceThread({
     projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("owner"),
     subscriptionId: "8a1f2219-334a-48ce-a016-bd3c595402ee",
-    target: { harness: "opencode", kind: "subagent", parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("root-thread"), threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child-thread") },
+    target: { harness: "opencode", kind: "subagent", parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("root-thread"), threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(focus) },
+    ...(settledSince === undefined ? {} : { settledSince }),
   });
-  assert.deepEqual(observed.entries.map(entry =>
-    entry.entryKind === "draft" ? entry.draft.draftId : entry.identity.threadId), ["root-thread", "child-thread"]);
+  const observed = await read("child-thread");
+  assert.deepEqual(ids(observed), ["root-thread", "child-thread", "settled-child"], "without a cutoff every settled child lists, as older browsers expect");
+  const hidden = await read("child-thread", 2);
+  assert.deepEqual(ids(hidden), ["root-thread", "child-thread"]);
+  assert.equal(hidden.olderSettledSubagents, 1, "the tab strip learns that older settled children remain");
+  assert.deepEqual(ids(await read("settled-child", 2)), ["root-thread", "child-thread", "settled-child"],
+    "an opened settled tab stays listed however long ago it settled");
 
   const renamed = await controller.handleRequest("viewer", {
     identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("root-thread") },

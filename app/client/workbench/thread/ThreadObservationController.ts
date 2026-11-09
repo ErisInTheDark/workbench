@@ -1,9 +1,10 @@
 /*
  * Exports:
  * - ThreadObservationState: explicit availability of one observed thread family.
- * - ThreadObservationTransport: workspace-owned acquisition and release boundary.
+ * - ThreadObservationView: which settled subagents a family observation lists, and its focused subagent.
+ * - ThreadObservationTransport: workspace-owned acquisition, view retarget and release boundary.
  * - getThreadObservationKey: stable project/root-family key.
- * - default ThreadObservationController: share consumer-owned observations and fence retired replies.
+ * - default ThreadObservationController: share consumer-owned observations, own their settled-subagent views and fence retired replies.
  */
 import { WorkbenchThreadObservationResultSchema, WorkbenchThreadObservationSnapshotSchema, type WorkbenchThreadRouteTarget, type WorkbenchThreadObservationSnapshot } from "workbench-shared/workbench/thread/thread-state";
 import reportClientSchemaError from "workbench-shared/workbench/report-client-schema-error";
@@ -19,8 +20,16 @@ export interface ThreadObservationState {
   error: string | null;
 }
 
+/** Which settled subagents a family observation lists: those active since `settledSince`, and always the focused one. */
+export interface ThreadObservationView {
+  settledSince: number;
+  focusThreadId?: string;
+}
+
 export interface ThreadObservationTransport {
-  observe: (request: { projectId: string; target: WorkbenchObservedThreadTarget; subscriptionId: string }) => Promise<unknown>;
+  observe: (request: { projectId: string; target: WorkbenchObservedThreadTarget; subscriptionId: string }, view: ThreadObservationView) => Promise<unknown>;
+  /** Changes an open observation's view in place, so its current family stays shown until the new one lands. */
+  retarget: (subscriptionId: string, view: ThreadObservationView) => void;
   release: (subscriptionId: string) => Promise<void>;
 }
 
@@ -36,6 +45,7 @@ interface Observation {
   consumers: Set<() => void>;
   subscriptionId: string | null;
   state: ThreadObservationState;
+  view: ThreadObservationView;
 }
 
 export default class ThreadObservationController {
@@ -43,7 +53,21 @@ export default class ThreadObservationController {
   private readonly listeners = new Set<() => void>();
   private disposed = false;
 
-  constructor(private readonly transport: ThreadObservationTransport) {}
+  constructor(private readonly transport: ThreadObservationTransport, private readonly now: () => number = Date.now) {}
+
+  getView(key: string): ThreadObservationView | null {
+    return this.observations.get(key)?.view ?? null;
+  }
+
+  /** Widens or narrows which settled subagents the family lists, or which subagent is focused. */
+  setView(key: string, patch: Partial<ThreadObservationView>) {
+    const observation = this.observations.get(key);
+    if (!observation) return;
+    const view = { ...observation.view, ...patch };
+    if (view.settledSince === observation.view.settledSince && view.focusThreadId === observation.view.focusThreadId) return;
+    observation.view = view;
+    if (observation.subscriptionId) this.transport.retarget(observation.subscriptionId, view);
+  }
 
   acquire(projectId: string, target: WorkbenchObservedThreadTarget, listener: () => void = () => {}) {
     if (this.disposed) throw new Error("Thread observations are disposed.");
@@ -57,10 +81,16 @@ export default class ThreadObservationController {
         consumers: new Set([consumer]),
         subscriptionId: null,
         state: { status: "loading", observation: null, error: null },
+        // Settled subagents stay out until a tab strip reveals them; an opened subagent tab is always listed.
+        view: { settledSince: this.now(), ...(target.kind === "subagent" ? { focusThreadId: target.threadId } : {}) },
       };
       this.observations.set(key, observation);
       void this.open(observation);
-    } else observation.consumers.add(consumer);
+    } else {
+      observation.consumers.add(consumer);
+      // The latest opened subagent tab is the one the family must keep listing.
+      if (target.kind === "subagent") this.setView(key, { focusThreadId: target.threadId });
+    }
     const record = observation;
     return { key, release: () => {
       if (!record.consumers.delete(consumer) || record.consumers.size || this.observations.get(key) !== record) return;
@@ -139,7 +169,7 @@ export default class ThreadObservationController {
     try {
       const response = await this.transport.observe({
         projectId: observation.projectId, target: observation.target, subscriptionId,
-      });
+      }, observation.view);
       if (!this.isCurrent(observation, subscriptionId)) return;
       const parsed = WorkbenchThreadObservationResultSchema.safeParse(response);
       if (!parsed.success) {

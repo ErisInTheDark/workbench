@@ -273,7 +273,7 @@ export default function createObservedThreadSource(
         status: failure ? "failed" : entry ? "ready" : "loading", error: failure, head, entry,
         subagents, rateLimits: entry ? ports.readRateLimits(entry.identity.harness) : null,
         gitArcProposals: gitArc.proposals, gitArcClaimChanges: gitArcClaims.claimChanges, relatedHeads,
-        subagentClaimPaths, claimIntersections, draftDocument: null,
+        subagentClaimPaths, claimIntersections, olderSettledSubagents: state.observation?.olderSettledSubagents ?? 0, draftDocument: null,
       },
       turns: createThreadTurnsSlice(transcriptState, Boolean(current?.hasPreviousTurns), hasLiveTurn(entry, runtime[threadId])),
       questionnaire: { pending: pendingQuestionnaire },
@@ -372,6 +372,9 @@ export default function createObservedThreadSource(
       async startShellNow(itemId) {
         try { await ports.daemon.threads.shell.start({ threadId, itemId }); }
         catch (error) { throw new Error(`The command could not be started: ${sanitize(error instanceof Error ? error.message : String(error)).slice(0, 300)}`); }
+      },
+      showSettledSubagentsSince(since) {
+        ports.observations.setView(observationKey, { settledSince: since });
       },
       async takeBackPromotedSubagent(itemId, childThreadId) {
         const turnId = projection()?.turns.find(turn => turn.items.some(item => item.id === itemId))?.id;
@@ -487,7 +490,7 @@ export default function createObservedThreadSource(
           observation = null;
           publish({ summary: { status: "loading", error: null, head: null, entry: null, subagents: [], rateLimits: null,
             gitArcProposals: {}, gitArcClaimChanges: null, relatedHeads: {}, subagentClaimPaths: {}, claimIntersections: null,
-            draftDocument: null } });
+            olderSettledSubagents: 0, draftDocument: null } });
         } else sync();
       };
     },

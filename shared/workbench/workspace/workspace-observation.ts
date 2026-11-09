@@ -93,6 +93,8 @@ export type WorkspaceTranscriptState = z.infer<typeof WorkspaceTranscriptStateSc
 const revision = z.number().int().nonnegative();
 /** Archived rows are paged newest-first; the caller grows `limit` to see more. */
 const archivedLimit = z.number().int().min(1).max(500);
+/** Settled subagents active before this time (epoch ms) stay out of a thread observation; absent lists every one, as older browsers expect. */
+const settledSince = z.number().int().nonnegative();
 const envelope = {
   subscriptionId: z.uuid(),
   generation: revision,
@@ -122,7 +124,10 @@ export const DaemonWorkspaceQuerySchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("stashList"), projectId: ProjectIdSchema }).strict(),
   z.object({ kind: z.literal("accountLimits"), provider: ProviderKeySchema }).strict(),
   z.object({ kind: z.literal("threadIdentity"), threadId: ThreadReferenceSchema }).strict(),
-  z.object({ kind: z.literal("thread"), projectId: ProjectIdSchema, threadId: ThreadReferenceSchema }).strict(),
+  z.object({
+    kind: z.literal("thread"), projectId: ProjectIdSchema, threadId: ThreadReferenceSchema,
+    settledSince: settledSince.optional(), focusThreadId: ThreadReferenceSchema.optional(),
+  }).strict(),
   z.object({ kind: z.literal("stats"), request: WorkbenchStatsReadRequestSchema }).strict(),
   z.object({ kind: z.literal("archivedThreads"), projectIds: z.array(ProjectIdSchema), limit: archivedLimit }).strict(),
   z.object({ kind: z.literal("threadVis"), threadId: ThreadReferenceSchema }).strict(),
@@ -174,7 +179,7 @@ export function applyThreadSummariesPatch(threadIds: readonly string[], patch: T
 }
 /** Batch kinds a sole observer retargets in place on the daemon and app alike, so the change ships as a delta. */
 export const RETARGETABLE_QUERY_KINDS: ReadonlySet<string> = new Set([
-  "threadSummaries", "projectSelection", "projectThreads", "archivedThreads",
+  "threadSummaries", "projectSelection", "projectThreads", "archivedThreads", "thread",
 ] satisfies Array<DaemonWorkspaceQuery["kind"]>);
 
 /**
@@ -292,7 +297,11 @@ export const WorkspaceQuerySchema = z.discriminatedUnion("kind", [
   /** `daemonId` null observes the app's attached daemon. */
   z.object({ kind: z.literal("accountLimits"), provider: ProviderKeySchema, daemonId: DaemonIdSchema.nullable() }).strict(),
   z.object({ kind: z.literal("threadOwner"), threadId: ThreadReferenceSchema }).strict(),
-  z.object({ kind: z.literal("thread"), threadId: ThreadReferenceSchema }).strict(),
+  z.object({
+    kind: z.literal("thread"), threadId: ThreadReferenceSchema, settledSince: settledSince.optional(),
+    /** The open subagent tab; it stays listed however long ago it settled. */
+    focusThreadId: ThreadReferenceSchema.optional(),
+  }).strict(),
   z.object({ kind: z.literal("presentation") }).strict(),
   z.object({
     kind: z.literal("appState"), browserStateId: z.uuid().nullable(),

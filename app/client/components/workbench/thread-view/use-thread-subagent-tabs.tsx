@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default useThreadSubagentTabs: a thread's subagent tab strip: stable tab order, settled-tab reveal, labels (placing children
+ * - default useThreadSubagentTabs: a thread's subagent tab strip: stable tab order, settled tabs revealed tier by tier (and
+ *   listed by the family observation only that far back), labels (placing children
  *   in other folders by folder address, with their host only off this thread's daemon), and pin/settle/link actions.
  */
 "use client";
@@ -22,6 +23,10 @@ import {
   reconcileSubagentTabOrder,
 } from "../../../workbench/thread/thread-subagents";
 import ThreadSubagentTabMemory, { ThreadSubagentTabMemoryContext } from "../../../workbench/thread/ThreadSubagentTabMemory";
+import {
+  groupSettledSubagentTiers, nextSettledSubagentTier, settledSubagentsSince,
+} from "../../../workbench/thread/thread-subagent-settled-tiers";
+import { useThread } from "../use-thread";
 import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
 import { useProjects } from "../use-projects";
 import { useWorkbenchClientController } from "../workbench-client-context";
@@ -59,12 +64,27 @@ export default function useThreadSubagentTabs ({
   const shellMemory = useContext(ThreadSubagentTabMemoryContext);
   const [localMemory] = useState(() => new ThreadSubagentTabMemory());
   const memory = shellMemory ?? localMemory;
-  const [settledReveal, setSettledReveal] = useState(() => ({
-    threadId: thread.id, visible: memory.read(thread.id).settledVisible,
+  const [settledState, setSettledState] = useState(() => ({
+    threadId: thread.id, reveal: memory.read(thread.id).settledReveal,
   }));
-  const areSettledVisible = settledReveal.threadId === thread.id
-    ? settledReveal.visible : memory.read(thread.id).settledVisible;
-  const hasSettledSubagents = useMemo(() => subagents.some((subagent) => subagent.lifecycle?.settled), [subagents]);
+  const settledReveal = settledState.threadId === thread.id ? settledState.reveal : memory.read(thread.id).settledReveal;
+  // The family observation lists settled subagents only as far back as the strip reveals them.
+  const rootTarget = useMemo<WorkbenchThreadRouteTarget>(() => ({
+    harness: thread.harness, kind: "provider", threadId: ThreadReferenceSchema.parse(thread.id),
+  }), [thread.harness, thread.id]);
+  const root = useThread(projectId, rootTarget);
+  const showSettledSince = root.actions.showSettledSubagentsSince;
+  useEffect(() => {
+    if (settledReveal) showSettledSince(settledSubagentsSince(settledReveal));
+  }, [settledReveal, showSettledSince]);
+  const settledSubagents = useMemo(() => subagents.filter((subagent) => subagent.lifecycle?.settled), [subagents]);
+  const settledSections = useMemo(
+    () => groupSettledSubagentTiers(settledSubagents, settledReveal ?? { tier: 0, revealedAt: 0 }),
+    [settledReveal, settledSubagents],
+  );
+  const revealedCount = settledSections.reduce((total, section) => total + section.subagents.length, 0);
+  const nextSettledTier = nextSettledSubagentTier(settledReveal?.tier ?? 0, root.olderSettledSubagents, settledSubagents.length - revealedCount);
+  const hasSettledSubagents = settledSections.length > 0 || nextSettledTier !== null;
   const order = useMemo(
     () => reconcileSubagentTabOrder(memory.read(thread.id).order, subagents),
     [memory, subagents, thread.id],
@@ -73,14 +93,10 @@ export default function useThreadSubagentTabs ({
     memory.write(thread.id, { order });
   }, [memory, order, thread.id]);
   const visibleThreadIds = useMemo(() => {
-    const revealedThreadIds = new Set<string>(
-      areSettledVisible
-        ? subagents.filter((subagent) => subagent.lifecycle?.settled).map((subagent) => subagent.threadId)
-        : [],
-    );
+    const revealedThreadIds = new Set<string>(settledSections.flatMap(section => section.subagents.map(subagent => subagent.threadId)));
     if (activeThreadId !== thread.id) revealedThreadIds.add(activeThreadId);
     return getSubagentThreadIds(getSubagentTabLayout(subagents, { order: order.order, revealedThreadIds }).visible);
-  }, [activeThreadId, areSettledVisible, order, subagents, thread.id]);
+  }, [activeThreadId, order, settledSections, subagents, thread.id]);
 
   const client = useWorkbenchClientController();
   const projects = useProjects();
@@ -122,11 +138,16 @@ export default function useThreadSubagentTabs ({
     });
   }, [client, projects, relatedThreadsById, subagents, thread.id, visibleThreadIds]);
 
-  const toggleSettledVisible = useCallback(() => {
-    const visible = !areSettledVisible;
-    memory.write(thread.id, { settledVisible: visible });
-    setSettledReveal({ threadId: thread.id, visible });
-  }, [areSettledVisible, memory, thread.id]);
+  /** Shows tiers up to `tier`, measured from now; 0 hides every settled tab again. */
+  const revealSettledTier = useCallback((tier: number) => {
+    const reveal = { tier, revealedAt: Date.now() };
+    memory.write(thread.id, { settledReveal: reveal });
+    setSettledState({ threadId: thread.id, reveal });
+  }, [memory, thread.id]);
+  const settledTabSections = useMemo(() => settledSections.map(section => ({
+    label: section.label, tier: section.tier,
+    tabIds: new Set(section.subagents.map(subagent => subagent.threadId)),
+  })), [settledSections]);
 
   const getTabHref = useCallback((threadId: string) => {
     const target: WorkbenchThreadRouteTarget = threadId === thread.id
@@ -168,12 +189,12 @@ export default function useThreadSubagentTabs ({
       getThreadHref={getTabHref}
       hasSettledSubagents={hasSettledSubagents}
       isMessageBoardOpen={isMessageBoardOpen}
-      isSettledSubagentsVisible={areSettledVisible}
-      isRevealingMore={false}
       mainThreadHarness={thread.harness}
       mainThreadId={thread.id}
+      nextSettledTier={nextSettledTier}
       onOpenMessageBoard={onOpenMessageBoard}
-      onToggleSettledSubagents={toggleSettledVisible}
+      onRevealSettledTier={revealSettledTier}
+      settledSections={settledTabSections}
       onSelectThread={onSelectThread}
       onTogglePin={togglePin}
       onToggleSettlement={toggleSettlement}

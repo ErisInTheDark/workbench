@@ -4,7 +4,7 @@
  * - WorkbenchDaemonObservationFact: received data with connection-aware freshness.
  * - WorkbenchDaemonTranscriptEvent: source-owned transcript baseline, stream and freshness delivery.
  * - default WorkbenchDaemonSource: own one daemon connection, shared read interests kept warm briefly after release
- *   and retargeted by summary-id patch, operation retention, relay standby and presence, socket spy answers and the daemon's
+ *   and retargeted by summary-id patch, thread views dropped for daemons that reject them, operation retention, relay standby and presence, socket spy answers and the daemon's
  *   agent relay requests.
  */
 import { randomUUID } from "node:crypto";
@@ -127,6 +127,8 @@ export default class WorkbenchDaemonSource {
   private releaseTranscriptReservoir: (() => void) | null = null;
   /** The socket generation whose daemon rejected a summary-id patch; it gets whole queries instead. */
   private patchlessGeneration: number | null = null;
+  /** The socket generation whose daemon rejected a thread view; its thread queries list every subagent instead. */
+  private viewlessGeneration: number | null = null;
   private disposed = false;
 
   constructor(
@@ -335,7 +337,7 @@ export default class WorkbenchDaemonSource {
    */
   private sendRetarget(interest: Interest, generation: number, patch: ThreadSummariesPatch | null) {
     const params = patch ? { subscriptionId: interest.subscriptionId, generation, patch }
-      : { subscriptionId: interest.subscriptionId, generation, query: interest.query };
+      : { subscriptionId: interest.subscriptionId, generation, query: this.wireQuery(interest.query, generation) };
     void this.request(WORKSPACE_RETARGET_METHOD, params, {}, { signal: interest.cancellation.signal }).catch(error => {
       if (error instanceof WorkbenchRpcRequestInterruptedError || this.interests.get(interest.subscriptionId) !== interest
         || generation !== this.socket.getSnapshot().generation) return;
@@ -672,11 +674,22 @@ export default class WorkbenchDaemonSource {
     this.openInterest(interest);
   }
 
+  /** The query as this connection's daemon accepts it: a daemon that rejected thread views gets the plain thread query. */
+  private wireQuery(query: DaemonWorkspaceQuery, generation: number): DaemonWorkspaceQuery {
+    if (query.kind !== "thread" || this.viewlessGeneration !== generation) return query;
+    return { kind: "thread", projectId: query.projectId, threadId: query.threadId };
+  }
+
+  /**
+   * A daemon rejecting a thread view (one older than settled-subagent views) is asked once more without it, and this
+   * connection stops sending views, so the family opens with every subagent as that daemon always listed it.
+   */
   private openInterest(interest: Interest) {
     const generation = this.socket.getSnapshot().generation;
     interest.failure = null;
+    const query = this.wireQuery(interest.query, generation);
     void this.request<DaemonWorkspaceObservation>(WORKSPACE_OBSERVE_METHOD, {
-      subscriptionId: interest.subscriptionId, generation, query: interest.query,
+      subscriptionId: interest.subscriptionId, generation, query,
     }, {}, { signal: interest.cancellation.signal }).then(value => {
       if (this.disposed || this.interests.get(interest.subscriptionId) !== interest
         || generation !== this.socket.getSnapshot().generation) return;
@@ -693,6 +706,12 @@ export default class WorkbenchDaemonSource {
         || generation !== this.socket.getSnapshot().generation) return;
       if (error instanceof WorkbenchRpcRequestInterruptedError) {
         this.publishInterest(interest);
+        return;
+      }
+      if (error instanceof WorkbenchDaemonRequestError && query.kind === "thread"
+        && (query.settledSince !== undefined || query.focusThreadId !== undefined)) {
+        this.viewlessGeneration = generation;
+        this.openInterest(interest);
         return;
       }
       interest.failure = bounded(error);

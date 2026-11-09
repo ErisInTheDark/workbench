@@ -237,6 +237,7 @@ test("title-history previews cannot poison parent and sibling navigation, even b
         return { observation: { ...request, entries: root === parentId ? family : [],
           error: null, freshness: "fresh", revision: 1, version: 2, updateKind: "threadObservation" } };
       },
+      retargetThread: () => {},
       releaseThread: async () => {},
     } as unknown as WorkbenchWorkspaceClient;
     const renderer = WorkbenchThreadClient({ workspace });

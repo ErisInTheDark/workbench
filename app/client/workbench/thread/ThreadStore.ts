@@ -97,6 +97,8 @@ export interface ThreadSummarySlice {
   subagentClaimPaths: Record<string, readonly string[]>;
   /** The root thread's intersections with other threads' claims and plans; null for subagents and older daemons. */
   claimIntersections: WorkbenchObservedClaimIntersections | null;
+  /** Settled subagents the family observation left out because they were last active before its view's cutoff. */
+  olderSettledSubagents: number;
   /** Drafts only: the local draft document the app launches a thread from on first send. */
   draftDocument: ThreadPayload | null;
 }
@@ -162,6 +164,8 @@ export interface ThreadStoreActions {
   startShellNow(itemId: string): Promise<void>;
   /** Make a sidebar thread this thread's promote item promoted its subagent again. */
   takeBackPromotedSubagent(itemId: string, childThreadId: string): Promise<void>;
+  /** Lists the family's settled subagents active since `since` (epoch ms); 0 lists every one. */
+  showSettledSubagentsSince(since: number): void;
   submitQuestionnaire(response: WorkbenchUserInputResponse, options?: WorkbenchSubmitUserInputRequestOptions): Promise<void>;
   snooze(requestKey?: string): Promise<void>;
   changeAgent(value: string | null): void;
@@ -208,7 +212,7 @@ export interface ThreadStoreSource {
 export const EMPTY_THREAD_STORE_STATE: ThreadStoreState = {
   summary: {
     status: "loading", error: null, head: null, entry: null, subagents: [], rateLimits: null,
-    gitArcProposals: {}, gitArcClaimChanges: null, relatedHeads: {}, subagentClaimPaths: {}, claimIntersections: null, draftDocument: null,
+    gitArcProposals: {}, gitArcClaimChanges: null, relatedHeads: {}, subagentClaimPaths: {}, claimIntersections: null, olderSettledSubagents: 0, draftDocument: null,
   },
   turns: { transcript: { status: "idle" }, turns: NO_TURNS, canLoadOlder: false, liveTurnId: null },
   questionnaire: { pending: null },

@@ -3,7 +3,7 @@
  * - SubagentTabPlacement: the folder owner label a tab shows for a child running in another folder.
  * - default ThreadAgentTabs: render stably ordered agent tabs with a message board tab, Lock controls, status icons, folder labels, thread tooltips, claim badges, and settled-history disclosure.
  */
-import type { MouseEvent } from "react";
+import { Fragment, type MouseEvent } from "react";
 
 import type { ThreadPayload, WorkbenchHarness, WorkbenchSubagentSummary } from "workbench-shared/types";
 import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
@@ -168,28 +168,31 @@ export default function ThreadAgentTabs ({
   hasSettledSubagents,
   getThreadHref,
   isMessageBoardOpen,
-  isSettledSubagentsVisible,
-  isRevealingMore,
   mainThreadHarness,
   mainThreadId,
+  nextSettledTier,
   onOpenMessageBoard,
-  onToggleSettledSubagents,
+  onRevealSettledTier,
   onSelectThread,
   onTogglePin,
   onToggleSettlement,
   projectId,
+  settledSections,
   tabs,
 }: {
   activeThreadId: string;
   getThreadHref: (threadId: string) => string | undefined;
   hasSettledSubagents: boolean;
   isMessageBoardOpen: boolean;
-  isSettledSubagentsVisible: boolean;
-  isRevealingMore: boolean;
   mainThreadHarness: ThreadPayload["harness"];
   mainThreadId: string;
+  /** The tier the `…` reveals next; null once nothing older remains. */
+  nextSettledTier: { label: string; tier: number } | null;
   onOpenMessageBoard: () => void;
-  onToggleSettledSubagents: () => void;
+  /** Shows settled tiers up to `tier`; a section's label hides it and every older one. */
+  onRevealSettledTier: (tier: number) => void;
+  /** Revealed settled tiers, newest first, with the tabs each holds. */
+  settledSections: ReadonlyArray<{ label: string; tier: number; tabIds: ReadonlySet<string> }>;
   onSelectThread: (threadId: string) => void;
   onTogglePin: (threadId: string) => void;
   onToggleSettlement: (threadId: string, settled: boolean) => void;
@@ -239,22 +242,36 @@ export default function ThreadAgentTabs ({
         <MessagesCircleIcon size={16} />
       </Tab>
       {unsettledTabs.map(renderTab)}
-      {hasSettledSubagents ? (
+      {settledSections.map(section => (
+        <Fragment key={section.tier}>
+          <Tab
+            aria-expanded
+            aria-label={`Hide settled subagents from ${section.label.toLowerCase()} and older`}
+            as="button"
+            className="text-[0.78em] text-fg/muted"
+            onClick={() => onRevealSettledTier(section.tier - 1)}
+            title={`Hide settled subagents from ${section.label.toLowerCase()} and older`}
+            variant="inline"
+          >
+            {section.label}
+          </Tab>
+          {settledTabs.filter(tab => section.tabIds.has(tab.id)).map(renderTab)}
+        </Fragment>
+      ))}
+      {/* An opened settled tab outside the revealed tiers stays reachable. */}
+      {settledTabs.filter(tab => !settledSections.some(section => section.tabIds.has(tab.id))).map(renderTab)}
+      {nextSettledTier ? (
         <Tab
-          aria-busy={isRevealingMore}
-          aria-expanded={isSettledSubagentsVisible}
-          aria-label={`${isSettledSubagentsVisible ? "Hide" : "Show"} settled subagents`}
+          aria-expanded={false}
+          aria-label={`Show settled subagents from ${nextSettledTier.label.toLowerCase()}`}
           as="button"
-          className="disabled:cursor-wait disabled:opacity-60"
-          disabled={isRevealingMore}
-          onClick={onToggleSettledSubagents}
-          title={`${isSettledSubagentsVisible ? "Hide" : "Show"} settled subagents`}
+          onClick={() => onRevealSettledTier(nextSettledTier.tier)}
+          title={`Show settled subagents from ${nextSettledTier.label.toLowerCase()}`}
           variant="inline"
         >
           <span aria-hidden="true" className="block relative -mt-2 py-1">&hellip;</span>
         </Tab>
       ) : null}
-      {settledTabs.map(renderTab)}
     </Tabs>
   );
 }

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkbenchThreadObservationSnapshot } from "workbench-shared/workbench/thread/thread-state";
 import { WorkbenchDaemonRequestError } from "workbench-shared/workbench/daemon/WorkbenchDaemonClient";
-import ThreadObservationController from "./ThreadObservationController";
+import ThreadObservationController, { type ThreadObservationView } from "./ThreadObservationController";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 
 const fixtureIdentityValues = {
@@ -17,19 +17,22 @@ const fixtureIdentityValues = {
 const target = { kind: "provider" as const, harness: "codex" as const, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") };
 
 function fixture(releaseRequest: () => Promise<unknown> = async () => ({ accepted: true })) {
-  const opens: Array<{ projectId: string; subscriptionId: string; target: typeof target; version: 2; resolve: (value: object) => Promise<void>; reject: (error: Error) => Promise<void> }> = [];
+  const opens: Array<{ projectId: string; subscriptionId: string; target: typeof target; view: ThreadObservationView; version: 2; resolve: (value: object) => Promise<void>; reject: (error: Error) => Promise<void> }> = [];
   const releases: string[] = [];
+  const retargets: Array<{ subscriptionId: string; view: ThreadObservationView }> = [];
   const owner = new ThreadObservationController({
     release: async subscriptionId => {
       releases.push(subscriptionId);
       await releaseRequest();
     },
-    observe: params => {
+    retarget: (subscriptionId, view) => { retargets.push({ subscriptionId, view }); },
+    observe: (params, view) => {
       let resolve!: (value: object) => void;
       let reject!: (error: Error) => void;
       const response = new Promise<object>((accept, fail) => { resolve = accept; reject = fail; });
       opens.push({
         ...params as typeof opens[number],
+        view,
         version: 2,
         resolve: value => { resolve(value); return response.then(() => {}); },
         reject: error => { reject(error); return response.then(() => {}, () => {}); },
@@ -49,8 +52,20 @@ function fixture(releaseRequest: () => Promise<unknown> = async () => ({ accepte
       revision, version: open.version, updateKind: "threadObservation", freshness: "fresh", error: null,
     };
   }
-  return { owner, opens, releases, snapshot };
+  return { owner, opens, releases, retargets, snapshot };
 }
+
+test("a family opens without settled subagents and widens its view in place, always keeping an opened subagent tab", () => {
+  const { owner, opens, retargets } = fixture();
+  const child = { ...target, kind: "subagent" as const, parentThreadId: target.threadId, threadId: fixtureIdentityValues.WorkbenchThreadId["child"] };
+  const { key } = owner.acquire("project", child);
+  assert.equal(opens[0]!.view.focusThreadId, "child", "the opened subagent tab stays listed however long ago it settled");
+  assert.ok(opens[0]!.view.settledSince > 0, "settled subagents start hidden");
+  owner.setView(key, { settledSince: 1_000 });
+  owner.setView(key, { settledSince: 1_000 });
+  assert.deepEqual(retargets.map(({ view }) => view), [{ settledSince: 1_000, focusThreadId: "child" }], "an unchanged view never retargets");
+  assert.equal(opens.length, 1, "a reveal retargets the open observation instead of reopening it");
+});
 
 test("root and child consumers share a subscription until the final lease releases", async () => {
   const { owner, opens, releases, snapshot } = fixture();

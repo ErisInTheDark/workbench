@@ -1686,13 +1686,24 @@ export default class WorkbenchThreadStateController {
     };
   }
 
-  async readWorkspaceThread(request: Pick<WorkbenchThreadObservationSnapshot, "projectId" | "subscriptionId" | "target">): Promise<WorkbenchThreadObservationSnapshot> {
+  /**
+   * `settledSince` leaves out settled subagents last active before it, except the focused one (an open subagent tab);
+   * the snapshot counts the ones it left out.
+   */
+  async readWorkspaceThread(
+    request: Pick<WorkbenchThreadObservationSnapshot, "projectId" | "subscriptionId" | "target"> & { settledSince?: number; focusThreadId?: string },
+  ): Promise<WorkbenchThreadObservationSnapshot> {
     request = { ...request, projectId: this.canonicalProjectId(request.projectId) };
     const state = await this.getProject(request.projectId);
     const context = this.selectThreadContext(request.projectId, request.target.kind === "subagent"
       ? { kind: "provider", threadId: request.target.parentThreadId }
       : request.target, state, false);
-    const entries = context ? await this.withGitCommits(request.projectId, state, context.entries) : [];
+    const targetId = request.target.kind === "subagent" ? request.target.threadId : request.focusThreadId ?? null;
+    const since = request.settledSince;
+    const family = context?.entries.filter(entry => since === undefined || entry.entryKind !== "subagent" || !entry.lifecycle.settled
+      || entry.activityAt >= since || entry.identity.threadId === targetId) ?? [];
+    const olderSettledSubagents = (context?.entries.length ?? 0) - family.length;
+    const entries = context ? await this.withGitCommits(request.projectId, state, family) : [];
     const root = entries.find(entry => entry.entryKind === "thread");
     const remoteSubagents = root && this.options.readRemoteSubagents
       ? (await this.options.readRemoteSubagents(request.projectId, root.identity.threadId)).map(({ daemonId, threadId }) => ({ daemonId, threadId }))
@@ -1700,6 +1711,7 @@ export default class WorkbenchThreadStateController {
     return {
       ...(root ? { claimIntersections: projectWorkbenchThreadClaimIntersections(this.naturallyOrderedEntries(state), root.identity) } : {}),
       entries,
+      ...(olderSettledSubagents ? { olderSettledSubagents } : {}),
       ...(remoteSubagents.length ? { remoteSubagents } : {}),
       error: context ? null : state.error?.slice(0, 500) ?? null,
       freshness: context ? "fresh" : state.freshness,

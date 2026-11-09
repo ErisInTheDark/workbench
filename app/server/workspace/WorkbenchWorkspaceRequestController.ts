@@ -990,7 +990,9 @@ export default class WorkbenchWorkspaceRequestController {
           this.update(interest, { kind: "threadOwner", phase, failure, data: owner });
           return;
         }
-        const key = owner.phase === "current" ? `${owner.location.daemonId}/${owner.location.projectId}/${owner.identity.threadId}` : null;
+        const { settledSince, focusThreadId } = query;
+        const key = owner.phase === "current"
+          ? `${owner.location.daemonId}/${owner.location.projectId}/${owner.identity.threadId}/${settledSince ?? ""}/${focusThreadId ?? ""}` : null;
         if (interest.thread?.key !== key) {
           const previous = interest.thread;
           interest.thread = null;
@@ -1000,7 +1002,8 @@ export default class WorkbenchWorkspaceRequestController {
             if (source) {
               this.observeProvider(source);
               interest.thread = { key, observation: source.observe({
-              kind: "thread", projectId: owner.location.projectId, threadId: ThreadReferenceSchema.parse(owner.identity.threadId),
+                kind: "thread", projectId: owner.location.projectId, threadId: ThreadReferenceSchema.parse(owner.identity.threadId),
+                ...(settledSince !== undefined ? { settledSince } : {}), ...(focusThreadId ? { focusThreadId } : {}),
               }, () => this.refresh(interest)) };
             }
           }

@@ -824,7 +824,11 @@ test("a resolved existing thread starts its observation while catalogue metadata
   } });
   const opening = client.controls.applyRoute(route);
   const read = await socket.request("workspace/observe", 0, request => request.params.query.kind === "thread");
-  assert.deepEqual(read.params.query, { kind: "thread", threadId });
+  const query = read.params.query;
+  assert.ok(query.kind === "thread");
+  const { settledSince, ...rest } = query;
+  assert.deepEqual(rest, { kind: "thread", threadId });
+  assert.equal(typeof settledSince, "number", "settled subagents stay out until the tab strip reveals them");
   await client.controls.applyRoute(createHomeRoute());
   await socket.observation(read, { kind: "thread", phase: "failed", failure: "source read unavailable",
     data: null, runtime: {}, owner: { phase: "unavailable", failure: "source read unavailable" } });

@@ -79,6 +79,14 @@ interface Interest {
   cancelLinger: (() => void) | null;
 }
 const MAX_EARLY_DELTAS = 32;
+
+function threadViewQuery(threadId: string, view?: { settledSince: number; focusThreadId?: string }): Extract<WorkspaceQuery, { kind: "thread" }> {
+  return {
+    kind: "thread", threadId: ThreadReferenceSchema.parse(threadId),
+    ...(view ? { settledSince: view.settledSince } : {}),
+    ...(view?.focusThreadId ? { focusThreadId: ThreadReferenceSchema.parse(view.focusThreadId) } : {}),
+  };
+}
 /** How long a released query stays subscribed, so re-keyed views and quick returns re-attach to the held value. */
 const RELEASED_QUERY_GRACE_MS = 5_000;
 
@@ -93,7 +101,7 @@ export default class WorkbenchWorkspaceClient {
   private disposed = false;
   private readonly cancellation = new AbortController();
   private readonly notificationListeners = new Set<(notification: Notification) => void>();
-  private readonly threadObservations = new Map<string, { release(): void }>();
+  private readonly threadObservations = new Map<string, WorkspaceQueryHandle<"thread"> & { threadId: string }>();
   private readonly facades = new Map<string, WorkbenchDaemonClient>();
   /** The connection generation whose app rejected a summary-id patch; it gets whole queries instead. */
   private patchlessGeneration: number | null = null;
@@ -145,10 +153,17 @@ export default class WorkbenchWorkspaceClient {
     this.threadObservations.delete(subscriptionId);
   }
 
+  /** Lists only the settled subagents the view admits, once the observation is open. */
+  retargetThread(subscriptionId: string, view: { settledSince: number; focusThreadId?: string }) {
+    const observation = this.threadObservations.get(subscriptionId);
+    if (!observation) return;
+    observation.retarget(threadViewQuery(observation.threadId, view));
+  }
+
   async observeThread(request: {
     projectId: string; subscriptionId: string;
     target: Exclude<WorkbenchThreadRouteTarget, { kind: "new" | "draft" }>;
-  }) {
+  }, view?: { settledSince: number; focusThreadId?: string }) {
     this.threadObservations.get(request.subscriptionId)?.release();
     const threadId = request.target.kind === "subagent" ? request.target.parentThreadId : request.target.threadId;
     // Translate replacement query generations into the renderer's retained revision space.
@@ -165,7 +180,7 @@ export default class WorkbenchWorkspaceClient {
       const value = projected();
       if (value) this.notify({ method: "workbench/thread-state/updated", params: value });
     };
-    const observation = this.observe({ kind: "thread", threadId: ThreadReferenceSchema.parse(threadId) }, changed);
+    const observation = Object.assign(this.observe(threadViewQuery(threadId, view), changed), { threadId });
     this.threadObservations.set(request.subscriptionId, observation);
     try {
       const value = await this.waitFor(observation);

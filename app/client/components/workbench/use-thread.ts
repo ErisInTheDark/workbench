@@ -44,7 +44,7 @@ function unavailable(): never { throw new Error("The thread is not ready."); }
 const unavailableActions: ThreadStoreActions = {
   submitDraft: unavailable,
   send: unavailable, stop: unavailable, compact: unavailable, resendSteer: unavailable, dismissSteer: unavailable,
-  stopCall: unavailable, startShellNow: unavailable, takeBackPromotedSubagent: unavailable, submitQuestionnaire: unavailable, snooze: unavailable, changeAgent: unavailable,
+  stopCall: unavailable, startShellNow: unavailable, takeBackPromotedSubagent: unavailable, showSettledSubagentsSince: () => {}, submitQuestionnaire: unavailable, snooze: unavailable, changeAgent: unavailable,
   changeModel: unavailable, changeReasoningEffort: unavailable, changeServiceTier: unavailable, changeSettings: unavailable,
   loadOlder: unavailable, observeGitArcProposal: () => () => {},
   observeGitArcClaimChanges: () => () => {}, refreshGitArcClaimChanges: () => {}, holdGitArcClaimChanges: () => () => {},

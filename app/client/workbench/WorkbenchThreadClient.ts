@@ -131,7 +131,8 @@ function WorkbenchThreadClient(
 
   const daemon = new WorkbenchDaemonClient({ request: requestWorkbench });
   const threadObservations = new ThreadObservationController({
-    observe: request => workspace.observeThread(request),
+    observe: (request, view) => workspace.observeThread(request, view),
+    retarget: (subscriptionId, view) => workspace.retargetThread(subscriptionId, view),
     release: subscriptionId => workspace.releaseThread(subscriptionId),
   });
   lifecycle.addUnsubscribe(workspace.onWorkbenchNotification(notification => {
