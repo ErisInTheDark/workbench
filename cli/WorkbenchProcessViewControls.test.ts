@@ -55,6 +55,7 @@ function fixture() {
     createHostClient: () => host,
     createAppClient: () => app,
     startApp: async () => { calls.push("start-app"); },
+    ensureHost: async () => { calls.push("ensure-host"); },
     openUrl: async url => { calls.push(`open ${url}`); },
     setStartupEnabled: async enabled => { calls.push(`startup ${enabled}`); },
   });
@@ -112,9 +113,10 @@ test("kill daemon restarts with the live host identity", async () => {
   ]);
 });
 
-test("kill host and force stop share the live identity", async () => {
+test("kill host and force stop share the live identity, need no app and never restart the host", async () => {
   const f = fixture();
   const controls = await f.controls;
+  f.appState.ready = false;
   await controls.killHost();
   await controls.forceStopHost();
   assert.deepEqual(f.requests.slice(1), [
@@ -122,6 +124,16 @@ test("kill host and force stop share the live identity", async () => {
     { method: "service/process/read" },
     { method: "service/emergency/stop", instanceId: "host-1" },
   ]);
+  assert.ok(!f.calls.includes("ensure-host"));
+});
+
+test("start host launches only a host that is not running", async () => {
+  const f = fixture();
+  const controls = await f.controls;
+  await assert.rejects(controls.startHost(), /already running/u);
+  f.hostState.phase = "failed";
+  await controls.startHost();
+  assert.deepEqual(f.calls.filter(call => call === "ensure-host"), ["ensure-host"]);
 });
 
 test("host controls reject while the host is unavailable", async () => {

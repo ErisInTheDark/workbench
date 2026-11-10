@@ -194,6 +194,11 @@ export default class WorkbenchNetworkController {
             this.options.log({ source: "HOST", subject: `network ${key}`, status: "failed", error: next.message });
           }
         }
+        for (const key of ["hostServe", "daemonServe", "privateAccess"] as const) {
+          if (this.runtime[key]?.phase === "failed" && runtime[key]?.phase === "ready") {
+            this.options.log({ source: "HOST", subject: `network ${key}`, status: "recovered", detail: runtime[key].url });
+          }
+        }
         this.runtime = runtime;
         this.publish();
       },

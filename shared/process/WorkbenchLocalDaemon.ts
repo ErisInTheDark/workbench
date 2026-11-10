@@ -8,7 +8,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { WorkbenchDaemonEndpoint } from "workbench-shared/http/workbench-daemon-endpoint";
 import { readDaemonEndpoint } from "workbench-shared/process/workbench-daemon-endpoint";
-import verifyWorkbenchDaemonEndpoint from "workbench-shared/process/verify-workbench-daemon-endpoint";
+import verifyWorkbenchDaemonEndpoint, { WorkbenchDaemonEndpointAbsent } from "workbench-shared/process/verify-workbench-daemon-endpoint";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 
 export type WorkbenchLocalDaemonSnapshot = {
@@ -96,9 +96,11 @@ export default class WorkbenchLocalDaemon {
           await verifyWorkbenchDaemonEndpoint(endpoint, this.options.fetcher ?? fetch, request.signal);
         }
         if (this.active() && !this.invalidated) this.publish({ endpoint, failure: null });
-      } catch {
+      } catch (error) {
         if (!request.signal.aborted && this.active()) {
-          this.publish({ endpoint: null, failure: "Published local daemon endpoint could not be verified." });
+          this.publish(error instanceof WorkbenchDaemonEndpointAbsent
+            ? { endpoint: null, failure: null }
+            : { endpoint: null, failure: "Published local daemon endpoint could not be verified." });
         }
       } finally {
         if (this.request === request) this.request = null;

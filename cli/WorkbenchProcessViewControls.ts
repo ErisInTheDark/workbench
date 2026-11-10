@@ -4,10 +4,11 @@
  * - ProcessViewHostIntent: host requests the view may send.
  * - ProcessViewHostClient/ProcessViewAppClient: minimal seams each owner must satisfy.
  * - WorkbenchProcessViewControlsOptions: data, launch and test seams.
- * - default createWorkbenchProcessViewControls: compose host service, app control, connect, desktop start and browser-open owners.
+ * - default createWorkbenchProcessViewControls: compose host service and launcher, app control, connect, desktop start and browser-open owners.
  */
 import path from "node:path";
 import WorkbenchDesktopLauncher from "../app/server/WorkbenchDesktopLauncher.ts";
+import WorkbenchServiceLauncher from "../daemon/host/WorkbenchServiceLauncher.ts";
 import WorkbenchServiceStartup from "../daemon/host/WorkbenchServiceStartup.ts";
 import setWorkbenchConnect from "../daemon/host/set-workbench-connect.ts";
 import type { WorkbenchServiceResponse } from "../shared/http/workbench-service.ts";
@@ -62,7 +63,9 @@ export interface ProcessViewControls {
   snapshot(): ProcessViewControlsSnapshot;
   subscribe(listener: () => void): () => void;
   killDaemon(signal?: AbortSignal): Promise<void>;
+  /** Stops the host; nothing here restarts it, though a running app relaunches it. */
   killHost(): Promise<void>;
+  startHost(signal?: AbortSignal): Promise<void>;
   forceStopHost(): Promise<void>;
   killApp(): Promise<void>;
   startApp(): Promise<void>;
@@ -83,6 +86,8 @@ export interface WorkbenchProcessViewControlsOptions {
   createHostClient?: (options: { endpointPath: string; log: ProcessLogPort }) => ProcessViewHostClient;
   createAppClient?: (options: { endpointPath: string; warn(message: string): void }) => ProcessViewAppClient;
   startApp?: () => Promise<void>;
+  /** Start the host and wait for its verified endpoint. */
+  ensureHost?: (signal?: AbortSignal) => Promise<unknown>;
   openUrl?: (url: string) => Promise<void>;
   setStartupEnabled?: (enabled: boolean) => Promise<void>;
 }
@@ -100,6 +105,11 @@ export default async function createWorkbenchProcessViewControls(
   });
   const startApp = options.startApp
     ?? (() => new WorkbenchDesktopLauncher({ repositoryRootPath: options.repositoryRoot }).start());
+  const launcher = options.ensureHost ? null : new WorkbenchServiceLauncher({
+    root: options.repositoryRoot, endpointPath: path.join(options.dataRoot, "service", "runtime.json"),
+    log: entry => options.warn(plainProcessLog(entry)),
+  });
+  const ensureHost = options.ensureHost ?? ((signal?: AbortSignal) => launcher!.ensure(signal));
   const listeners = new Set<() => void>();
   const notify = () => { for (const listener of listeners) listener(); };
   const unsubscribeHost = host.subscribe(notify);
@@ -146,6 +156,10 @@ export default async function createWorkbenchProcessViewControls(
     async killHost() {
       await host.request({ method: "service/stop", instanceId: await requireHost() });
     },
+    async startHost(signal) {
+      if (host.getSnapshot().phase === "ready") throw new Error("The Workbench host is already running.");
+      await ensureHost(signal);
+    },
     async forceStopHost() {
       await host.request({ method: "service/emergency/stop", instanceId: await requireHost() });
     },
@@ -185,7 +199,7 @@ export default async function createWorkbenchProcessViewControls(
       unsubscribeHost();
       unsubscribeApp();
       listeners.clear();
-      const results = await Promise.allSettled([host.close(), app.close()]);
+      const results = await Promise.allSettled([host.close(), app.close(), launcher?.close()]);
       const failures = results.filter(result => result.status === "rejected").map(result => result.reason);
       if (failures.length) throw new AggregateError(failures, "Process view controls cleanup failed.");
     },

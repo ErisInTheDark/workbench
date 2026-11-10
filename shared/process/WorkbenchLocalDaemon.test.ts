@@ -24,6 +24,22 @@ test("an unresponsive published endpoint cannot block app startup and closes thr
   await owner.close();
 });
 
+test("a stale endpoint left by a dead daemon reads as no daemon, not a failure", async () => {
+  const warnings: string[] = [];
+  const owner = new WorkbenchLocalDaemon({
+    endpointPath: "unused", read: async () => endpoint, observe: () => () => {},
+    log: entry => warnings.push(plainProcessLog(entry)),
+    fetcher: async () => {
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
+    },
+  });
+  await owner.start();
+  await owner.refresh();
+  assert.deepEqual(owner.getSnapshot(), { endpoint: null, failure: null });
+  assert.deepEqual(warnings, []);
+  await owner.close();
+});
+
 test("a failed watcher cannot report a healthy observed endpoint until its owner is replaced", async () => {
   let failObservation!: () => void;
   const warnings: string[] = [];

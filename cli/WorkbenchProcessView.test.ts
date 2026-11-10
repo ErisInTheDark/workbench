@@ -28,7 +28,7 @@ function deferred() {
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
-const LIFECYCLE_CALLS = ["daemon", "host", "force", "app", "start", "open", "reload", "pull"];
+const LIFECYCLE_CALLS = ["daemon", "host", "start-host", "force", "app", "start", "open", "reload", "pull"];
 
 const runtime = (overrides: Partial<WorkbenchAppControlRuntime> = {}): WorkbenchAppControlRuntime => ({
   dirty: true, destructive: false, update: null, operation: IDLE_RELOAD_OPERATION, ...overrides,
@@ -75,6 +75,7 @@ function fixture(options: {
     subscribe: () => () => {},
     killDaemon: async () => { calls.push("daemon"); },
     killHost: async () => { calls.push("host"); if (options.failHost) throw new Error("host stop failed"); },
+    startHost: async () => { calls.push("start-host"); },
     forceStopHost: async () => { calls.push("force"); },
     killApp: async () => { calls.push("app"); },
     startApp: async () => { calls.push("start"); },
@@ -176,10 +177,24 @@ test("unavailable lifecycle keys warn instead of acting", async () => {
   const f = fixture({ snapshot: { host: false, daemon: false, wake: null, app: false, runtime: null } });
   const running = f.view.run();
   await f.attached.promise;
-  for (const key of ["d", "h", "a", "o"]) f.input.write(key);
+  for (const key of ["d", "a", "o"]) f.input.write(key);
   await flush();
   assert.ok(!f.calls.some(call => LIFECYCLE_CALLS.includes(call)));
   assert.match(f.notices.join("\n"), /unavailable/u);
+  f.view.detach();
+  await running;
+});
+
+test("h stops a host without the app and starts a stopped host", async () => {
+  const f = fixture({ snapshot: { host: true, daemon: false, wake: true, app: false, runtime: null } });
+  const running = f.view.run();
+  await f.attached.promise;
+  f.input.write("h");
+  await flush();
+  f.snapshot.host = false;
+  f.input.write("h");
+  await flush();
+  assert.deepEqual(f.calls.filter(call => call === "host" || call === "start-host"), ["host", "start-host"]);
   f.view.detach();
   await running;
 });

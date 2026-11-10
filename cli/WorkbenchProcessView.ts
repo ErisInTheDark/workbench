@@ -155,7 +155,7 @@ function renderLegend(
     holdEntry("u", snapshot, repair, held, now),
     ...repair.state === "idle" ? [] : [holdEntry("x", snapshot, repair, held, now)],
     entry("d", "kill daemon", snapshot.host && snapshot.daemon, logDomainColors.daemon),
-    entry("h", forceArmed ? "FORCE HALT" : "kill host", forceArmed || (snapshot.host && snapshot.app), logDomainColors.host),
+    entry("h", forceArmed ? "FORCE HALT" : snapshot.host ? "kill host" : "start host", true, logDomainColors.host),
     entry("a", "kill app", snapshot.app, logDomainColors.app),
     entry("s", "start app", !snapshot.app, logDomainColors.app),
     entry("o", "open app", snapshot.app, logDomainColors.app),
@@ -394,10 +394,11 @@ export default class WorkbenchProcessView {
         if (this.forceArmed) {
           this.forceArmed = false;
           await controls.forceStopHost();
-        } else {
-          if (!snapshot.host) { this.notice("Kill host is unavailable: not connected to the host yet; it reconnects on its own."); return; }
-          if (!snapshot.app) { this.notice("Kill host is unavailable: the app must be running to restart it."); return; }
+        } else if (snapshot.host) {
           await controls.killHost();
+        } else {
+          this.notice("Starting the host.");
+          await controls.startHost(this.lifetime.signal);
         }
       } else if (kind === "app") {
         if (!snapshot.app) { this.notice("Kill app is unavailable: the app is not running."); return; }

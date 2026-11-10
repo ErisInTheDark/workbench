@@ -1,5 +1,6 @@
 /*
  * Exports:
+ * - WorkbenchDaemonEndpointAbsent: nothing listens at a publication's origin, so its daemon is not running.
  * - default verifyWorkbenchDaemonEndpoint: verify that a daemon publication still names its live process instance.
  */
 import {
@@ -8,16 +9,26 @@ import {
 } from "../http/workbench-daemon-endpoint.ts";
 import { conformToZodSchema } from "../workbench/zod-schema-conformer.ts";
 
+export class WorkbenchDaemonEndpointAbsent extends Error {}
+
+// Node's fetch reports a refused connection as a TypeError whose cause carries the socket error code.
+function refused(error: unknown) {
+  const cause = error instanceof TypeError ? error.cause : null;
+  return cause instanceof Error && (cause as NodeJS.ErrnoException).code === "ECONNREFUSED";
+}
+
 export default async function verifyWorkbenchDaemonEndpoint(
   endpoint: WorkbenchDaemonEndpoint,
   fetcher: typeof fetch = fetch,
   signal?: AbortSignal,
 ) {
-  const response = await fetcher(`${endpoint.origin}/healthz`, {
-    cache: "no-store",
-    redirect: "error",
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await fetcher(`${endpoint.origin}/healthz`, { cache: "no-store", redirect: "error", signal });
+  } catch (error) {
+    if (refused(error)) throw new WorkbenchDaemonEndpointAbsent("No daemon is listening at its published endpoint.", { cause: error });
+    throw error;
+  }
   if (!response.ok || !response.body) {
     await response.body?.cancel();
     throw new Error("Daemon health endpoint is unavailable.");
