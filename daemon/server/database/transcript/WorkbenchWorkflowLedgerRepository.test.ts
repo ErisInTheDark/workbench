@@ -1,7 +1,7 @@
 /*
  * No production exports. Tests the workflow ledger keeps Workbench filings, only successful switches, user-visible agent messages,
  * successful messages to the parent, successful settles, completed compactions and own unfiltered recalls, in transcript order across turns, anchored by
- * a mode entered before its window.
+ * the latest successful mode and process document list set before its window.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -34,6 +34,15 @@ function settleTurn(database: Database.Database, threadId: string, turnIndex: nu
     kind: "item", lifecycle: "completed", observedAt: turnIndex + 1, item,
     threadId: WorkbenchThreadIdSchema.parse(threadId), turnId: WorkbenchTurnIdSchema.parse(turnId),
   })));
+}
+
+const WINDOW = 4;
+
+/** Enough user-visible messages to fill a WINDOW-row ledger, pushing earlier calls out of it. */
+function filler(): FixtureItem[] {
+  return Array.from({ length: WINDOW }, (_, index) => ({
+    type: "agentMessage", id: `m${index}`, text: "Working.", phase: "commentary", memoryCitation: null, delivery: null, questions: null,
+  }));
 }
 
 function call(id: string, tool: string, args: object, options: { failed?: boolean; server?: string } = {}): FixtureItem {
@@ -134,12 +143,10 @@ test("a mode entered before the ledger window still governs the thread, without 
       call("plan", "proof_of_work", { proofs: { "plan.result": "done" } }),
       call("implement", "thread_state", { mode: "Implement" }),
     ]);
-    settleTurn(database, "thread", 1, Array.from({ length: 1000 }, (_, index): FixtureItem => ({
-      type: "agentMessage", id: `m${index}`, text: "Working.", phase: "commentary", memoryCitation: null, delivery: null, questions: null,
-    })));
+    settleTurn(database, "thread", 1, filler());
 
-    const ledger = new WorkbenchWorkflowLedgerRepository(database).read("thread");
-    assert.deepEqual([ledger.length, ledger[0], ledger.some(entry => entry.kind === "proof")], [1001, { kind: "mode", mode: "Implement" }, false]);
+    const ledger = new WorkbenchWorkflowLedgerRepository(database, WINDOW).read("thread");
+    assert.deepEqual([ledger.length, ledger[0], ledger.some(entry => entry.kind === "proof")], [WINDOW + 1, { kind: "mode", mode: "Implement" }, false]);
   } finally { database.close(); }
 });
 
@@ -182,11 +189,53 @@ test("a mode entered through mcp_call before the ledger window still governs the
       call("implement", "mcp_call", { server: "wb", tool: "thread_state", arguments: { mode: "Implement" } }),
       call("user-server", "mcp_call", { server: "docs", tool: "thread_state", arguments: { mode: "Review" } }),
     ]);
-    settleTurn(database, "thread", 1, Array.from({ length: 1000 }, (_, index): FixtureItem => ({
-      type: "agentMessage", id: `m${index}`, text: "Working.", phase: "commentary", memoryCitation: null, delivery: null, questions: null,
-    })));
+    settleTurn(database, "thread", 1, filler());
 
-    assert.deepEqual(new WorkbenchWorkflowLedgerRepository(database).read("thread")[0], { kind: "mode", mode: "Implement" });
+    assert.deepEqual(new WorkbenchWorkflowLedgerRepository(database, WINDOW).read("thread")[0], { kind: "mode", mode: "Implement" });
+  } finally { database.close(); }
+});
+
+test("process documents listed before the ledger window stay listed, directly or through mcp_call; refused listings never anchor", () => {
+  const database = new Database(":memory:");
+  try {
+    database.pragma("foreign_keys = ON");
+    installWorkbenchDatabaseSchema(database);
+    seedThread(database, "direct");
+    seedThread(database, "wrapped");
+    settleTurn(database, "direct", 0, [
+      call("old", "thread_state", { processDocuments: ["old.md"] }),
+      call("listed", "thread_state", { mode: "Implement", processDocuments: ["notes.md", "status.md"], proofs: { "plan.result": "done" } }),
+      call("refused", "thread_state", { processDocuments: ["tracked.md"] }, { failed: true }),
+    ]);
+    settleTurn(database, "direct", 1, filler());
+    settleTurn(database, "wrapped", 0, [call("listed", "mcp_call", { server: "wb", tool: "thread_state", arguments: { processDocuments: ["notes.md"] } })]);
+    settleTurn(database, "wrapped", 1, filler());
+
+    const repository = new WorkbenchWorkflowLedgerRepository(database, WINDOW);
+    assert.deepEqual(repository.read("direct").filter(entry => entry.kind !== "message"), [
+      { kind: "mode", mode: "Implement" }, { kind: "processDocuments", paths: ["notes.md", "status.md"] },
+    ]);
+    assert.deepEqual(repository.read("wrapped").filter(entry => entry.kind !== "message"), [
+      { kind: "processDocuments", paths: ["notes.md"] },
+    ]);
+  } finally { database.close(); }
+});
+
+test("a list cleared before the ledger window stays cleared, and legacy alwaysEditable listings anchor too", () => {
+  const database = new Database(":memory:");
+  try {
+    database.pragma("foreign_keys = ON");
+    installWorkbenchDatabaseSchema(database);
+    seedThread(database, "cleared");
+    seedThread(database, "legacy");
+    settleTurn(database, "cleared", 0, [call("listed", "thread_state", { processDocuments: ["notes.md"] }), call("clear", "thread_state", { processDocuments: [] })]);
+    settleTurn(database, "cleared", 1, filler());
+    settleTurn(database, "legacy", 0, [call("listed", "thread_state", { alwaysEditable: ["notes.md"] })]);
+    settleTurn(database, "legacy", 1, filler());
+
+    const documents = (threadId: string) => new WorkbenchWorkflowLedgerRepository(database, WINDOW).read(threadId).filter(entry => entry.kind === "processDocuments");
+    assert.deepEqual(documents("cleared"), [{ kind: "processDocuments", paths: [] }]);
+    assert.deepEqual(documents("legacy"), [{ kind: "processDocuments", paths: ["notes.md"] }]);
   } finally { database.close(); }
 });
 

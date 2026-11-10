@@ -1,6 +1,7 @@
 /*
  * No production exports. Tests thread_state ordering: a refused, undeclared, unpaired, unannounced or unrecovered mode or status applies nothing else, a refused title
- * stops the status, an accepted call retitles before setting status, and process documents are admitted first and backed up on a mode switch.
+ * stops the status, an accepted call retitles before setting status, and process documents are admitted first, name any the new list drops, and are
+ * backed up on a mode switch.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -133,6 +134,21 @@ test("a mode switch backs up the list this call leaves in place; other calls nev
   const empty = fixture(announced);
   await empty.call({ mode: "Implement" });
   assert.deepEqual(empty.applied, []);
+});
+
+test("a list that drops prior documents names each one it removed; refused or keeping lists name none", async () => {
+  const listed = ["keep.md", "dropped.md", "gone\\notes.md"];
+  const replaced = await fixture(announced, { listed }).call({ processDocuments: ["keep.md", "new.md", "gone/notes.md"] });
+  const removed = replaced.body.split("\n").filter(line => /removed/iu.test(line));
+  assert.equal(removed.length, 1);
+  assert.match(removed[0]!, /dropped\.md/u);
+  assert.doesNotMatch(removed[0]!, /keep\.md|notes\.md/u);
+  const cleared = await fixture(announced, { listed }).call({ processDocuments: [] });
+  assert.match(cleared.body, /removed.*keep\.md.*dropped\.md/iu);
+  const refused = await fixture(announced, { listed, admitFails: true }).call({ processDocuments: ["new.md"] });
+  assert.doesNotMatch(refused.body, /removed/iu);
+  const kept = await fixture(announced, { listed }).call({ processDocuments: [...listed, "more.md"] });
+  assert.doesNotMatch(kept.body, /removed/iu);
 });
 
 test("an unchanged backup stays quiet and a failed one is reported without holding up the mode", async () => {
