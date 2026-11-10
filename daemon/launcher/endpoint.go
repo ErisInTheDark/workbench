@@ -1,4 +1,5 @@
-// No exports. Local daemon discovery so wb follows daemon restarts without trusting an inherited origin.
+// No exports. Local daemon discovery so wb follows daemon restarts without trusting an inherited origin;
+// commands other than the apply-patch hook fall back to the host, whose proxy wakes a sleeping daemon.
 // Mirrors package/workbench-data-root.mjs, shared/http/workbench-daemon-endpoint.ts,
 // shared/process/workbench-daemon-endpoint.ts and shared/process/verify-workbench-daemon-endpoint.ts.
 package main
@@ -53,6 +54,66 @@ func resolveOrigin() (string, error) {
 	return endpoint.Origin, nil
 }
 
+// The host's publication (service/runtime.json); its local proxy wakes a sleeping daemon on demand.
+type hostEndpoint struct {
+	Version    int    `json:"version"`
+	InstanceID string `json:"instanceId"`
+	PID        int64  `json:"pid"`
+	Origin     string `json:"origin"`
+	Token      string `json:"token"`
+}
+
+type commandOrigin struct {
+	origin  string
+	viaHost bool
+}
+
+// The apply-patch hook never wakes the daemon; other commands reach a sleeping daemon through its host.
+func commandTarget(hook bool) (commandOrigin, error) {
+	origin, err := resolveOrigin()
+	if err == nil {
+		return commandOrigin{origin: origin}, nil
+	}
+	if hook {
+		return commandOrigin{}, err
+	}
+	host, hostErr := resolveHostOrigin()
+	if hostErr != nil {
+		return commandOrigin{}, fmt.Errorf("%v The Workbench host is unavailable too (%v)", err, hostErr)
+	}
+	return commandOrigin{origin: host, viaHost: true}, nil
+}
+
+func resolveHostOrigin() (string, error) {
+	root, err := dataRoot()
+	if err != nil {
+		return "", err
+	}
+	data, err := readPublication(filepath.Join(root, "service", "runtime.json"))
+	if err != nil {
+		return "", err
+	}
+	if data == nil {
+		return "", errors.New("The Workbench host has not published an endpoint.")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var host hostEndpoint
+	if err := decoder.Decode(&host); err != nil || host.Version != 1 || !uuidPattern.MatchString(host.InstanceID) ||
+		host.PID < 1 || !isLoopbackOrigin(host.Origin) || len(host.Token) != 64 {
+		return "", errors.New("Workbench host endpoint is invalid.")
+	}
+	request, err := http.NewRequest(http.MethodGet, host.Origin+"/healthz", nil)
+	if err != nil {
+		return "", err
+	}
+	request.Header.Set("Authorization", "Bearer "+host.Token)
+	if err := verifyHealth(request, daemonEndpoint{Version: host.Version, InstanceID: host.InstanceID, PID: host.PID, Origin: host.Origin}); err != nil {
+		return "", err
+	}
+	return host.Origin, nil
+}
+
 func dataRoot() (string, error) {
 	if override := strings.TrimSpace(os.Getenv("WORKBENCH_DATA_ROOT")); override != "" {
 		return filepath.Abs(override)
@@ -75,21 +136,30 @@ func dataRoot() (string, error) {
 	return filepath.Join(base, "inthedark", "wb"), nil
 }
 
-func readEndpoint(file string) (*daemonEndpoint, error) {
+// Returns nil data when nothing is published.
+func readPublication(file string) ([]byte, error) {
 	handle, err := os.Open(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, errors.New("Local daemon endpoint could not be opened.")
+		return nil, fmt.Errorf("Endpoint %s could not be opened.", filepath.Base(filepath.Dir(file)))
 	}
 	defer handle.Close()
 	data, err := io.ReadAll(io.LimitReader(handle, maxPublicationBytes+1))
 	if err != nil {
-		return nil, errors.New("Local daemon endpoint could not be opened.")
+		return nil, fmt.Errorf("Endpoint %s could not be opened.", filepath.Base(filepath.Dir(file)))
 	}
 	if len(data) > maxPublicationBytes {
-		return nil, errors.New("Local daemon endpoint exceeds its size limit.")
+		return nil, fmt.Errorf("Endpoint %s exceeds its size limit.", filepath.Base(filepath.Dir(file)))
+	}
+	return data, nil
+}
+
+func readEndpoint(file string) (*daemonEndpoint, error) {
+	data, err := readPublication(file)
+	if err != nil || data == nil {
+		return nil, err
 	}
 	endpoint, err := parseEndpoint(data)
 	if err != nil {
@@ -98,34 +168,42 @@ func readEndpoint(file string) (*daemonEndpoint, error) {
 	return &endpoint, nil
 }
 
-// A publication is only trusted while the daemon's health response still names the same process instance.
 func verifyEndpoint(published daemonEndpoint) error {
+	request, err := http.NewRequest(http.MethodGet, published.Origin+"/healthz", nil)
+	if err != nil {
+		return err
+	}
+	return verifyHealth(request, published)
+}
+
+// A publication is only trusted while its health response still names the same process instance.
+func verifyHealth(request *http.Request, published daemonEndpoint) error {
 	client := &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirected") },
 		Timeout:       healthTimeout,
 		Transport:     &http.Transport{},
 	}
-	response, err := client.Get(published.Origin + "/healthz")
+	response, err := client.Do(request)
 	if err != nil {
 		return err
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return errors.New("Daemon health endpoint is unavailable.")
+		return errors.New("Health endpoint is unavailable.")
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxPublicationBytes+1))
 	if err != nil {
 		return err
 	}
 	if len(data) > maxPublicationBytes {
-		return errors.New("Daemon health response exceeds its size limit.")
+		return errors.New("Health response exceeds its size limit.")
 	}
 	actual, err := parseEndpoint(data)
 	if err != nil {
-		return errors.New("Daemon health response is invalid.")
+		return errors.New("Health response is invalid.")
 	}
 	if actual != published {
-		return errors.New("Daemon health identity does not match its publication.")
+		return errors.New("Health identity does not match its publication.")
 	}
 	return nil
 }

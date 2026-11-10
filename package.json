@@ -9,6 +9,7 @@
     "test:native": "node scripts/test-native.mjs",
     "build:network": "node scripts/build-network.mjs",
     "test:network": "node scripts/test-network.mjs",
+    "test:launcher": "node scripts/test-launcher.mjs",
     "build:repo": "node scripts/build-repo.mjs",
     "test:repo": "node scripts/test-repo.mjs",
     "build:relay": "node scripts/build-relay.mjs",

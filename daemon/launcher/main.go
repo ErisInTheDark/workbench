@@ -1,5 +1,5 @@
 // No exports. `wb` for agent shells on Windows and Linux: forwards argv exactly to the local daemon's agent-command
-// route and runs checkout-local `ports` through node. A native image receives argv from every shell
+// route (through the host when the daemon sleeps) and runs checkout-local `ports` through node. A native image receives argv from every shell
 // without re-parsing, so quotes, newlines, shell metacharacters and bare `--` arrive intact.
 // Request fields mirror daemon/server/WorkbenchAgentCommandController.ts; daemon discovery lives in endpoint.go.
 package main
@@ -53,12 +53,12 @@ func run(args []string) int {
 	if hook && len(args) == 0 {
 		args = []string{"__hook", "apply-patch-claim"}
 	}
-	origin, err := resolveOrigin()
+	target, err := commandTarget(hook)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Workbench daemon is unavailable: %v\n", err)
 		return unavailable(hook)
 	}
-	return dispatch(origin, cwd, args, hook)
+	return dispatch(target, cwd, args, hook)
 }
 
 // The apply-patch claim hook must never block a provider edit when Workbench is unreachable.
@@ -143,12 +143,16 @@ func runChild(executable string, args []string, env []string) int {
 	return 0
 }
 
-func dispatch(origin string, cwd string, args []string, hook bool) int {
+func dispatch(target commandOrigin, cwd string, args []string, hook bool) int {
+	origin := target.origin
 	form := url.Values{}
 	form.Set("cwd", wireDirectory(cwd))
 	form.Set("callerThreadId", firstNonEmpty(os.Getenv("WORKBENCH_THREAD_ID"), os.Getenv("CODEX_THREAD_ID")))
 	form.Set("callerHarness", firstNonEmpty(os.Getenv("WORKBENCH_HARNESS"), "codex"))
-	form.Set("workbenchOrigin", origin)
+	// Through the host the daemon's own origin is unknown here; the daemon fills it in.
+	if !target.viaHost {
+		form.Set("workbenchOrigin", origin)
+	}
 	form.Set("dangerouslyAccessEnvVars", os.Getenv("DANGEROUSLY_ACCESS_ENV_VARS"))
 	form.Set("managedScript", os.Getenv("THIS_IS_A_MANAGED_SCRIPT"))
 	for _, argument := range args {
@@ -185,16 +189,20 @@ func dispatch(origin string, cwd string, args []string, hook bool) int {
 	}
 	defer response.Body.Close()
 	succeeded := response.StatusCode >= 200 && response.StatusCode < 300
-	target := os.Stdout
+	output := os.Stdout
 	if !succeeded {
-		target = os.Stderr
+		output = os.Stderr
 	}
-	if _, err := io.Copy(target, response.Body); err != nil {
+	if _, err := io.Copy(output, response.Body); err != nil {
 		fmt.Fprintf(os.Stderr, "Workbench daemon response failed: %v\n", err)
 		return failure(hook)
 	}
 	if succeeded {
 		return 0
+	}
+	// The host proxy answers 502 when it could not wake the daemon (including an intentionally stopped one).
+	if target.viaHost && response.StatusCode == http.StatusBadGateway {
+		return unavailable(hook)
 	}
 	return failure(hook)
 }
