@@ -281,6 +281,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     const transcriptCommands = new WorkbenchTranscriptCommandController({
       materializeTurn: async (threadId, turnId, signal) => await materializeTurn(threadId, turnId, signal),
       read: async (query) => await database.queryHistory(query),
+      readTimeline: (threadId, window) => database.readThreadTimeline(threadId, window),
       resolveProjectId: async (cwd) => (await projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, { endpointName: "Transcripts" })).project.id,
       requireThreadProject: async (threadId) => {
         const stored = (await transcript.read({ threadId, turnIds: [], turnLimit: 1 }))?.thread;
@@ -683,6 +684,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       writeRoster: (threadId, siblings) => subagents.remote.writeRoster(threadId, siblings),
       childShellPolicy: (threadId, rules) => subagents.remote.writeShellPolicy(threadId, rules),
       childCommandAudit: (threadIds, query) => subagents.remote.auditChildren(threadIds, query),
+      childActivity: threadIds => subagents.remote.activitiesOf(threadIds),
       childPromote: (caller, threadId) => subagents.remote.promoteForRemoteParent(caller, threadId),
       promotedFrom: (threadId, caller) => subagents.remote.promotedFrom(caller, threadId),
       childTakeBack: (caller, call) => subagents.remote.adoptForParent(caller, call),

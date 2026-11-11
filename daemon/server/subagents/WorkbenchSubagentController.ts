@@ -1,13 +1,15 @@
 /*
  * Exports:
  * - WorkbenchSubagentControllerOptions: provider operations, durable store, message-wait observations, settle handover ports and validated project dependencies.
- * - default WorkbenchSubagentController: own durable parent-child metadata, authorization, cross-harness lifecycle, per-child settlement with optional handover and the lanes left working after it, promotion into top-level threads and the user taking a promoted child back, forwarding or denying children's approvals, parents' shell policies and the children a shell audit reads, and waits that end on caller abort or runtime drain, reporting shell policy stops; children in other folders or on other daemons go through WorkbenchRemoteSubagents.
+ * - default WorkbenchSubagentController: own durable parent-child metadata, authorization, cross-harness lifecycle, per-child settlement with optional handover and the lanes left working after it, promotion into top-level threads and the user taking a promoted child back, forwarding or denying children's approvals, parents' shell policies and the children a shell audit reads, the live facts an unsettled list shows, and waits that end on caller abort or runtime drain, reporting shell policy stops; children in other folders or on other daemons go through WorkbenchRemoteSubagents.
  */
 import { randomUUID } from "node:crypto";
 
 import type {
   WorkbenchHarness,
   WorkbenchPendingUserInputRequest,
+  WorkbenchSubagentActivity,
+  WorkbenchSubagentActivityFacts,
   WorkbenchSubagentRelationship,
   WorkbenchSubagentSummary,
 } from "workbench-shared/types";
@@ -90,6 +92,11 @@ export interface WorkbenchSubagentControllerOptions {
   takeShellPolicyNote?(threadId: WorkbenchThreadId): string | null;
   /** Thread-owned work a child still holds; names why its settlement was not accepted. */
   settlementHold?(threadId: WorkbenchThreadId): Promise<WorkbenchThreadSettlementHold | null>;
+  /**
+   * A child's live facts from this daemon's stored transcript and workflow state. Only the list route asks, because the
+   * wait routes poll child reads far more often than a user reads the list.
+   */
+  readChildActivity?(threadId: WorkbenchThreadId): Promise<WorkbenchSubagentActivityFacts>;
   /** Settle handover: move an owned child's complete Git claims, and its saved stash when asked, to the parent; throws the Git rejection. */
   adoptChildGitWork?(input: {
     cwd: string; harness: WorkbenchHarness; name: string; parentThreadId: WorkbenchThreadId; transferStash?: true;
@@ -175,6 +182,7 @@ export default class WorkbenchSubagentController {
   private readonly queueReleaseNote: WorkbenchSubagentControllerOptions["queueReleaseNote"];
   private readonly takeShellPolicyNote: WorkbenchSubagentControllerOptions["takeShellPolicyNote"];
   private readonly settlementHold: WorkbenchSubagentControllerOptions["settlementHold"];
+  private readonly readChildActivity: WorkbenchSubagentControllerOptions["readChildActivity"];
   private readonly adoptChildGitWork: WorkbenchSubagentControllerOptions["adoptChildGitWork"];
   private readonly moveTodos: WorkbenchSubagentControllerOptions["moveTodos"];
   private readonly threadState: WorkbenchSubagentControllerOptions["threadState"];
@@ -202,6 +210,7 @@ export default class WorkbenchSubagentController {
     queueReleaseNote,
     takeShellPolicyNote,
     settlementHold,
+    readChildActivity,
     adoptChildGitWork,
     moveTodos,
     threadState,
@@ -227,6 +236,7 @@ export default class WorkbenchSubagentController {
     this.queueReleaseNote = queueReleaseNote;
     this.takeShellPolicyNote = takeShellPolicyNote;
     this.settlementHold = settlementHold;
+    this.readChildActivity = readChildActivity;
     this.adoptChildGitWork = adoptChildGitWork;
     this.moveTodos = moveTodos;
     this.threadState = threadState;
@@ -356,27 +366,47 @@ export default class WorkbenchSubagentController {
     return { callerThreadId: caller.threadId, cwd, harness: caller.harness, project: resolvedProject.project };
   }
 
-  /** Every direct child of the caller, settled or not, joined with its lifecycle here or on its own daemon. */
-  private async summaries(params: Record<string, unknown>, signal: AbortSignal): Promise<WorkbenchSubagentSummary[]> {
+  /**
+   * Every direct child of the caller, settled or not, joined with its lifecycle here or on its own daemon. `joinActivity`
+   * adds the live facts only an unsettled list shows, and only for the children that list displays.
+   */
+  private async summaries(params: Record<string, unknown>, signal: AbortSignal, joinActivity = false): Promise<WorkbenchSubagentSummary[]> {
     const cwd = requiredString(params, "cwd");
     const parentThreadId = this.readThreadId(params, typeof params.parentThreadId === "string" ? "parentThreadId" : "callerThreadId");
     const project = await this.resolveProjectFromCwd(cwd, { endpointName: "Workbench subagent list", ownerThreadId: parentThreadId });
     const relationships = (await this.subagentStore.list({ parentThreadId, projectId: project.project.id })).subagents;
-    const remoteRows = this.remote && relationships.some(record => record.location)
-      ? await this.remote.read(await this.remoteCaller(params), relationships, signal) : new Map<WorkbenchThreadId, RemoteChildRow>();
-    return await Promise.all(relationships.map(async (relationship) => {
+    const wantsRemote = Boolean(this.remote) && relationships.some(record => record.location);
+    const caller = wantsRemote ? await this.remoteCaller(params) : null;
+    const remoteRows = wantsRemote
+      ? await this.remote!.read(caller!, relationships, signal) : new Map<WorkbenchThreadId, RemoteChildRow>();
+    const rows = await Promise.all(relationships.map(async (relationship): Promise<WorkbenchSubagentSummary> => {
       const row = remoteRows.get(relationship.threadId);
-      if (row) return { ...relationship, activityStatus: row.lifecycle.kind === "working" ? "active" as const : "inactive" as const, lastActivityAt: row.activityAt, lifecycle: row.lifecycle, pinned: row.pinned };
+      if (row) return {
+        ...relationship, activityStatus: row.lifecycle.kind === "working" ? "active" as const : "inactive" as const,
+        lastActivityAt: row.activityAt, lifecycle: row.lifecycle, pinned: row.pinned,
+      };
       const entry = await this.threadState?.getEntry(project.project.id, relationship.harness, relationship.threadId);
       return entry?.entryKind === "subagent"
         ? { ...relationship, activityStatus: entry.lifecycle.kind === "working" ? "active" as const : "inactive" as const, lastActivityAt: entry.activityAt, lifecycle: entry.lifecycle, pinned: entry.pinned }
         : { ...relationship, activityStatus: "unknown" as const, lastActivityAt: relationship.updatedAt, pinned: false };
     }));
+    if (!joinActivity) return rows;
+    const live = rows.filter(row => !row.lifecycle?.settled);
+    const reported = caller
+      ? await this.remote!.activity(caller, live, signal) : new Map<WorkbenchThreadId, WorkbenchSubagentActivity>();
+    await Promise.all(live.map(async (row) => {
+      if (row.location || !this.readChildActivity) return;
+      reported.set(row.threadId, { kind: "reported", ...await this.readChildActivity(row.threadId) });
+    }));
+    return rows.map((row) => {
+      const activity = reported.get(row.threadId);
+      return activity ? { ...row, activity } : row;
+    });
   }
 
   private async list(params: Record<string, unknown>) {
-    const joined = await this.summaries(params, this.lifetime.signal);
     const wantsSettled = params.settled === true;
+    const joined = await this.summaries(params, this.lifetime.signal, !wantsSettled);
     const filtered = joined.filter((relationship) => Boolean(relationship.lifecycle?.settled) === wantsSettled).sort((left, right) => {
       const rank = (record: WorkbenchSubagentSummary) => record.lifecycle?.kind === "needsAttention" ? 0 : record.lifecycle?.kind === "completed" || record.lifecycle?.kind === "stopped" ? 1 : 2;
       return rank(left) - rank(right) || Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)) || right.lastActivityAt - left.lastActivityAt || left.threadId.localeCompare(right.threadId);

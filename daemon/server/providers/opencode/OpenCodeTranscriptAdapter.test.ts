@@ -471,6 +471,7 @@ test("child capture retains complete MCP evidence with Workbench provenance and 
   const reference = await adapter.startToolTranscript({
     threadId: WorkbenchThreadIdSchema.parse("thread"), turnId: WorkbenchTurnIdSchema.parse("original"),
     sourceId: "child", parentId: "execute", tool: "rg", arguments: { args: ["needle"] }, startedAt: 1,
+    modelResponse: "assistant-message",
   });
   const result = { content: [{ type: "text", text: "full output" }, { type: "image", data: "base64", mimeType: "image/png" }],
     structuredContent: { rows: [1, 2] }, _meta: { extra: "retained" }, isError: true };
@@ -484,6 +485,7 @@ test("child capture retains complete MCP evidence with Workbench provenance and 
   assert.equal(completed.item.status, "failed");
   assert.equal(completed.item.error, null, "returned MCP errors must not replace the full output in existing renderers");
   assert.deepEqual(completed.item.result, { content: result.content, structuredContent: result.structuredContent, _meta: result._meta });
+  assert.equal(completed.modelResponse, "assistant-message", "a wb call keeps the assistant message that issued it");
 });
 
 test("preserves OpenCode tool content and structured failures", () => {
@@ -493,6 +495,62 @@ test("preserves OpenCode tool content and structured failures", () => {
   assert.deepEqual(openCodeToolContentItems(undefined, {
     message: "The operation timed out.",
   }), [{ type: "inputText", text: "The operation timed out." }]);
+});
+
+test("each OpenCode assistant message is one model response, so its tool calls share its id", async () => {
+  let recorded: readonly WorkbenchTranscriptObservation[] = [];
+  const adapter = new OpenCodeTranscriptAdapter({
+    threads: {
+      observe: async () => ({ threadId: WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-000000000001") } as never),
+      observeTurns: async inputs => inputs.map((input, index) => ({
+        threadId: input.threadId,
+        turnId: WorkbenchTurnIdSchema.parse(`00000000-0000-4000-8000-00000000000${index + 2}`),
+        turnIndex: index,
+        native: {
+          harness: input.harnessId, nativeLocation: input.nativeLocation,
+          nativeThreadId: NativeThreadIdSchema.parse(input.nativeThreadId),
+          nativeTurnId: NativeTurnIdSchema.parse(input.nativeTurnId),
+        },
+      })),
+    },
+    items: {
+      admit: async inputs => inputs.map((input, index) => ({
+        ...input,
+        sources: input.sources.map(source => ({ ...source, component: source.component ?? { kind: "item" as const, index: 0 } })),
+        itemId: input.itemId ?? WorkbenchItemIdSchema.parse(`00000000-0000-4000-8000-0000000001${String(index).padStart(2, "0")}`),
+      })),
+      itemIdForSource: () => { throw new Error("not used"); },
+    },
+    transcript: { record: async observations => { recorded = observations; return { changedThreadIds: [] }; } },
+  });
+  const tool = (id: string) => ({
+    type: "tool", id, name: "execute",
+    state: { status: "completed", input: {}, content: [{ type: "text", text: "ok" }] },
+    time: { created: 2, ran: 2, completed: 3 },
+  } as never);
+  await adapter.record({
+    id: "session", projectID: "project", title: "Thread", cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 1, updated: 4 }, location: { directory: "C:/repo" },
+  }, [
+    { id: "user-1", type: "user", text: "hello", time: { created: 1 } },
+    {
+      id: "assistant-1", type: "assistant", agent: "agent", model: { id: "m", providerID: "p" },
+      content: [tool("tool-1"), tool("tool-2")], time: { created: 2, completed: 3 },
+    },
+    {
+      id: "assistant-2", type: "assistant", agent: "agent", model: { id: "m", providerID: "p" },
+      content: [tool("tool-3")], time: { created: 4, completed: 5 },
+    },
+  ], { id: "00000000-0000-4000-8000-000000000010", rootPath: "C:/repo" });
+
+  const keys = recorded.flatMap(entry => entry.kind === "item" && entry.item.type === "dynamicToolCall"
+    ? [[entry.item.id, entry.modelResponse]] : []);
+  assert.deepEqual(keys, [
+    ["00000000-0000-4000-8000-000000000101", "assistant-1"],
+    ["00000000-0000-4000-8000-000000000102", "assistant-1"],
+    ["00000000-0000-4000-8000-000000000103", "assistant-2"],
+  ], "one assistant message is one model response; a later message is a different one");
 });
 
 test("keeps a delivered steer in its active WB turn and starts the next root separately", async () => {

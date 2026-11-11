@@ -801,11 +801,12 @@ export default class WorkbenchTranscriptRepository {
       ...(observation.timeline?.aliases ?? []),
       ...aliases,
     ])).filter((alias) => alias !== itemId);
-    if (!existingTimeline && !observation.timeline && mergedAliases.length === 0) {
+    if (!existingTimeline && !observation.timeline && !observation.modelResponse && mergedAliases.length === 0) {
       return undefined;
     }
     return {
       ...(mergedAliases.length ? { aliases: mergedAliases } : {}),
+      modelResponse: existingTimeline?.model_response ?? observation.modelResponse ?? observation.timeline?.modelResponse,
       completedAt: latestTimestamp(
         existingTimeline?.completed_at ?? null,
         observation.timeline?.completedAt ?? (
@@ -858,14 +859,18 @@ export default class WorkbenchTranscriptRepository {
     observation: Extract<WorkbenchTranscriptAtomicObservation, { kind: "item" }>,
     canonicalIndex?: CanonicalSettlementIndex,
   ): WorkbenchThreadItemTimelineEntry | undefined {
-    if (observation.timeline) return observation.timeline;
-    if (observation.item.type !== "commandExecution"
-      && observation.item.type !== "mcpToolCall"
-      && observation.item.type !== "dynamicToolCall") return undefined;
+    if (observation.timeline) return {
+      ...observation.timeline,
+      modelResponse: observation.modelResponse ?? observation.timeline.modelResponse,
+    };
     const timeline = canonicalIndex
       ? canonicalIndex.timelinesByItemId.get(existing.id) ?? null
       : this.#one(selectRows(itemTables.threadItemTimelines, { where: { item_id: existing.id } }));
-    if (observation.lifecycle !== "streaming" && !timeline) return undefined;
+    if (!observation.modelResponse && !timeline?.model_response
+      && observation.item.type !== "commandExecution"
+      && observation.item.type !== "mcpToolCall"
+      && observation.item.type !== "dynamicToolCall") return undefined;
+    if (observation.lifecycle !== "streaming" && !timeline && !observation.modelResponse) return undefined;
     const aliases = timeline
       ? canonicalIndex
         ? canonicalIndex.timelineAliasesByItemId.get(existing.id) ?? []
@@ -874,6 +879,7 @@ export default class WorkbenchTranscriptRepository {
       : [];
     return {
       ...(aliases.length ? { aliases } : {}),
+      modelResponse: timeline?.model_response ?? observation.modelResponse,
       completedAt: observation.lifecycle === "streaming"
         ? timeline?.completed_at ?? null
         : latestTimestamp(timeline?.completed_at ?? null, observation.observedAt),
@@ -915,6 +921,7 @@ export default class WorkbenchTranscriptRepository {
           lastSeenAt: timeline?.last_seen_at ?? source.updated_at,
           startedAt: timeline?.started_at ?? null,
           completedAt: timeline?.completed_at ?? null,
+          modelResponse: timeline?.model_response ?? undefined,
           aliases: [...(index.timelineAliasesByItemId.get(source.id) ?? []), fromItemId],
         }, false, index);
         this.#deleteCanonicalItem(index, source);
@@ -2222,12 +2229,14 @@ export default class WorkbenchTranscriptRepository {
         lastSeenAt: latestTimestamp(existing.last_seen_at, timeline.lastSeenAt),
         startedAt: earliestTimestamp(existing.started_at, timeline.startedAt),
       };
+    const modelResponse = existing?.model_response ?? timeline.modelResponse ?? null;
     this.#run(insertRow(itemTables.threadItemTimelines, {
       item_id: itemId,
       first_seen_at: merged.firstSeenAt,
       last_seen_at: merged.lastSeenAt,
       started_at: merged.startedAt,
       completed_at: merged.completedAt,
+      model_response: modelResponse,
     }));
     canonicalIndex?.timelinesByItemId.set(itemId, {
       item_id: itemId,
@@ -2235,6 +2244,7 @@ export default class WorkbenchTranscriptRepository {
       last_seen_at: merged.lastSeenAt,
       started_at: merged.startedAt,
       completed_at: merged.completedAt,
+      model_response: modelResponse,
     });
     const aliases = replace
       ? timeline.aliases ?? []

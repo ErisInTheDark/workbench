@@ -734,6 +734,66 @@ test("source ids stay thread-scoped while repeated same-thread items keep their 
   }
 });
 
+test("recorded response identity survives completion, recovery and hydration", () => {
+  const { database, repository } = createRepository();
+  const call = (
+    id: string,
+    observedAt: number,
+    lifecycle: "streaming" | "completed",
+    modelResponse?: string,
+  ): WorkbenchTranscriptAtomicObservation => ({
+    kind: "item",
+    threadId: fixtureIdentityValues.WorkbenchThreadId.thread,
+    turnId: fixtureIdentityValues.WorkbenchTurnId.turn,
+    lifecycle,
+    observedAt,
+    ...(modelResponse ? { modelResponse } : {}),
+    item: {
+      type: "commandExecution", id, command: "inspect", commandActions: [], cwd: "C:/project",
+      aggregatedOutput: null, durationMs: null, exitCode: null, pluginId: null,
+      processId: null, scriptPath: null, source: "agent",
+      status: lifecycle === "streaming" ? "inProgress" : "completed",
+    },
+  });
+  try {
+    repository.settle([threadObservation(), turnObservation("turn", 0)]);
+    repository.settle([call("live", 10, "streaming", "response-one")]);
+    repository.settle([call("live", 20, "completed")]);
+    repository.settle([call("completed-only", 25, "completed", "response-two")]);
+    repository.settle([call("unknown", 26, "completed")]);
+    repository.settle([{
+      kind: "providerTurnScope",
+      threadId: fixtureIdentityValues.WorkbenchThreadId.thread,
+      completeTurnIds: [fixtureIdentityValues.WorkbenchTurnId.turn],
+      observations: [
+        turnObservation("turn", 0),
+        call("live", 30, "completed", "conflicting-response"),
+        call("completed-only", 30, "completed"),
+      ],
+    }], "replay");
+    const snapshot = repository.read({ threadId: "thread", turnLimit: 1 });
+    assert.ok(snapshot);
+    const roots = rootsWithReferences(snapshot);
+    const response = (reference: string) => {
+      const root = roots.find(row => row.reference === reference)!;
+      const timeline = snapshot.rows.threadItemTimelines.find(row => row.item_id === root.id);
+      return timeline?.model_response ?? null;
+    };
+    assert.equal(response("live"), "response-one");
+    assert.equal(response("completed-only"), "response-two");
+    assert.equal(response("unknown"), null);
+    const projection = projectWorkbenchTranscript(snapshot);
+    assert.equal(projection.success, true);
+    if (!projection.success) return;
+    const timeline = projection.data.turnHistory.flatMap(turn => turn.itemTimeline ?? []);
+    const liveId = roots.find(row => row.reference === "live")!.public_id;
+    const projected = timeline.find(entry => entry.itemId === liveId);
+    assert.equal(projected?.modelResponse, "response-one");
+  } finally {
+    database.close();
+  }
+});
+
 test("atomic lifecycle facts merge without erasing richer item or turn timing", () => {
   const { database, repository } = createRepository();
   const message = (sourceId: string, observedAt: number, timeline?: Extract<
@@ -852,18 +912,21 @@ test("atomic lifecycle facts merge without erasing richer item or turn timing", 
         .sort((left, right) => left.sourceId!.localeCompare(right.sourceId!)),
       [{
         completed_at: 35,
+        model_response: null,
         first_seen_at: 30,
         last_seen_at: 35,
         sourceId: "derived",
         started_at: 30,
       }, {
         completed_at: 20,
+        model_response: null,
         first_seen_at: 10,
         last_seen_at: 20,
         sourceId: "first",
         started_at: 10,
       }, {
         completed_at: 12,
+        model_response: null,
         first_seen_at: 12,
         last_seen_at: 12,
         sourceId: "second",
@@ -2696,6 +2759,7 @@ test("an old content stamp never deletes stored turns when importing an independ
     assert.ok(messageItemId);
     assert.deepEqual(snapshot.rows.threadItemTimelines, [{
       item_id: messageItemId,
+      model_response: null,
       first_seen_at: 10,
       last_seen_at: 20,
       started_at: 11,

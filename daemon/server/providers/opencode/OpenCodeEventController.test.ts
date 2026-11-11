@@ -203,6 +203,27 @@ test("invalidates cached model catalogues on provider catalogue events", async (
   assert.deepEqual(notifications, ["models/updated", "models/updated"]);
 });
 
+test("live tool events carry the assistant message that issued them as the model response", async () => {
+  const items: Parameters<OpenCodeTranscriptAdapter["recordItem"]>[0][] = [];
+  const owner = new OpenCodeEventController({
+    observe: async () => undefined,
+    threads: { ...executionLifecycle, currentTurn: () => ({ threadId, turnId }), syncNative: async () => ({ threadId, turn: turn() }) },
+    transcript: { appendText: () => undefined, recordTurnState: async () => undefined,
+      recordItem: async input => { items.push(input); return `canonical-${input.source.reference}` as never; } },
+  });
+  await owner.accept(event({ type: "session.tool.input.started", created: 1,
+    data: { sessionID: "session", assistantMessageID: "assistant-1", id: "call", name: "execute" } }));
+  await owner.accept(event({ type: "session.tool.success", created: 2,
+    data: { sessionID: "session", assistantMessageID: "assistant-1", id: "call", content: [{ type: "text", text: "ok" }], executed: true } }));
+  await owner.accept(event({ type: "session.tool.input.started", created: 3,
+    data: { sessionID: "session", assistantMessageID: "assistant-2", id: "next", name: "execute" } }));
+  assert.deepEqual(items.map(input => [input.source.reference, input.modelResponse]), [
+    ["call", "assistant-1"],
+    ["call", "assistant-1"],
+    ["next", "assistant-2"],
+  ]);
+});
+
 test("direct wb tool events stay hidden and own no settlement", async () => {
   for (const name of ["wbex_compaction_start", "wbex_git_arc_status", "wb_thread_state"]) {
     await assertDirectWorkbenchToolHidden(name);

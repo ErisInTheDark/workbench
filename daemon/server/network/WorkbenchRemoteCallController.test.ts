@@ -39,6 +39,7 @@ function harness(options: {
       .some(former => former.daemonId === who.daemonId && former.threadId === who.threadId),
     childTakeBack: async () => { executed.push("take back"); return { projectId: "folder", cwd: "/p", harness: "codex" }; },
     childApprovals: () => { executed.push("approvals"); return []; },
+    childActivity: async () => { executed.push("activity"); return []; },
     childApprovalDecide: async () => { executed.push("decide"); },
     subagentCreate: async () => { executed.push("create"); return { threadId: id("child"), cwd: "/p", harness: "codex" }; },
     release: async () => { executed.push("release"); return 0; },
@@ -123,6 +124,16 @@ test("a remote child may message its local parent, and a local child's remote si
   assert.equal((await run(toParent.controller, message("parent"))).kind, "ok");
   const toSibling = harness({ threads: { sibling: { threadId: id("parent"), daemonId: null } }, remoteChildOf: [id("parent")] });
   assert.equal((await run(toSibling.controller, message("sibling"))).kind, "ok");
+});
+
+test("only a child's recorded parent may read its live activity", async () => {
+  const childRead: RemoteCall = { kind: "childActivity", threadIds: [id("child")] };
+  const strangers = harness({ threads: { child: { threadId: id("caller"), daemonId: remote } }, grants: [grant({ targetThreadId: id("child") })] });
+  assert.equal((await run(strangers.controller, childRead, { ...caller, threadId: id("stranger") })).kind, "denied");
+  assert.deepEqual(strangers.executed, []);
+  const parent = harness({ threads: { child: { threadId: id("caller"), daemonId: remote } } });
+  assert.equal((await run(parent.controller, childRead)).kind, "ok");
+  assert.deepEqual(parent.executed, ["activity"]);
 });
 
 test("creating subagents needs a folder grant for that exact folder", async () => {

@@ -3488,6 +3488,7 @@ test("live transcript recording and reload use only SQL and preserve image asset
         first_seen_at: 1_000,
         item_id: messageItemId,
         last_seen_at: 2_000,
+        model_response: "codex:1",
         started_at: 1_000,
       },
     );
@@ -5429,6 +5430,142 @@ test("caller cancellation clears a pending internal app-server response", async 
   } finally {
     await bridge.disposeImmediately();
     await temporary.dispose();
+  }
+});
+
+test("codex stamps live calls with their model response, survives reload, and resets each turn", async () => {
+  const sql = await recordingFixture();
+  const createBridge = (initialState?: ConstructorParameters<typeof CodexStdioBridge>[0]["initialState"]) => new CodexStdioBridge({
+    ...sql.ports,
+    appServer: { send() { throw new Error("This test sends only notifications."); } } as unknown as CodexAppServer,
+    initialState, handleWorkbenchRequest: rejectWorkbenchRequest, onNotification() {},
+  });
+  const message = (id: string): ThreadItem => ({
+    type: "agentMessage", id, text: id, phase: null, memoryCitation: null, delivery: null, questions: null,
+  });
+  const tokens = { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0, cacheWriteInputTokens: 0, reasoningOutputTokens: 0, totalTokens: 2 };
+  const usage = (threadId: string, turnId: string) => ({
+    method: "thread/tokenUsage/updated" as const,
+    params: { threadId, turnId, tokenUsage: { last: tokens, total: tokens, modelContextWindow: null } },
+  });
+  const keys = () => {
+    const snapshot = sql.project().snapshot;
+    const referenceByItemId = new Map(snapshot.rows.itemSourceAliases
+      .filter(source => source.component_kind === "item" && source.component_index === 0)
+      .map(source => [source.item_identity_id, source.reference] as const));
+    return new Map(snapshot.rows.threadItemTimelines.map(row => {
+      const root = snapshot.rows.threadItems.find(item => item.id === row.item_id)!;
+      return [referenceByItemId.get(root.public_id) ?? root.public_id, row.model_response];
+    }));
+  };
+  let bridge = createBridge();
+  try {
+    await bridge.handleUpstreamMessage({ method: "thread/started", params: { thread: { ...bridgeThread(), turns: [] } } });
+    await bridge.handleUpstreamMessage({ method: "turn/started", params: { threadId: "thread", turn: bridgeThread().turns[0] } });
+    await bridge.handleUpstreamMessage({ method: "item/started", params: { threadId: "thread", turnId: "turn", item: message("a") } });
+    await bridge.handleUpstreamMessage(usage("thread", "turn"));
+    await bridge.handleUpstreamMessage({ method: "item/started", params: { threadId: "thread", turnId: "turn", item: message("b") } });
+    const state = await bridge.detachForReload();
+    assert.deepEqual(Object.fromEntries([...keys()].filter(([id]) => id === "a" || id === "b")), {
+      a: "codex:1", b: "codex:2",
+    }, "each live model response stamps its own calls");
+
+    bridge = createBridge(state);
+    await bridge.handleUpstreamMessage({ method: "item/started", params: { threadId: "thread", turnId: "turn", item: message("c") } });
+    await bridge.handleUpstreamMessage({ method: "turn/completed", params: {
+      threadId: "thread", turn: { ...bridgeThread().turns[0], status: "completed", items: [message("late")] },
+    } });
+    await bridge.handleUpstreamMessage({ method: "turn/started", params: {
+      threadId: "thread", turn: { ...bridgeThread().turns[0], id: "turn-2", items: [] },
+    } });
+    await bridge.handleUpstreamMessage({ method: "item/started", params: { threadId: "thread", turnId: "turn-2", item: message("d") } });
+    await bridge.detachForReload();
+
+    const recorded = Object.fromEntries(keys());
+    assert.equal(recorded.c, "codex:2", "a reload keeps counting the same live turn");
+    assert.equal(recorded.d, "codex:1", "a new turn starts counting again");
+    assert.equal(recorded.late ?? null, null, "a call first seen in a completion snapshot stays explicitly unrecorded");
+  } finally {
+    await bridge.disposeImmediately();
+    sql.ports.identities.items.dispose();
+    sql.ports.identities.threads.dispose();
+    sql.database.close();
+  }
+});
+
+test("codex retires the response counter of a turn superseded before it completed", async () => {
+  const sql = await recordingFixture();
+  const createBridge = (initialState?: ConstructorParameters<typeof CodexStdioBridge>[0]["initialState"]) => new CodexStdioBridge({
+    ...sql.ports,
+    appServer: { send() { throw new Error("This test sends only notifications."); } } as unknown as CodexAppServer,
+    initialState, handleWorkbenchRequest: rejectWorkbenchRequest, onNotification() {},
+  });
+  const message = (id: string): ThreadItem => ({
+    type: "agentMessage", id, text: id, phase: null, memoryCitation: null, delivery: null, questions: null,
+  });
+  const keys = () => {
+    const snapshot = sql.project().snapshot;
+    const referenceByItemId = new Map(snapshot.rows.itemSourceAliases
+      .filter(source => source.component_kind === "item" && source.component_index === 0)
+      .map(source => [source.item_identity_id, source.reference] as const));
+    return new Map(snapshot.rows.threadItemTimelines.map(row => {
+      const root = snapshot.rows.threadItems.find(item => item.id === row.item_id)!;
+      return [referenceByItemId.get(root.public_id) ?? root.public_id, row.model_response];
+    }));
+  };
+  let bridge = createBridge();
+  try {
+    await bridge.handleUpstreamMessage({ method: "thread/started", params: { thread: { ...bridgeThread(), turns: [] } } });
+    await bridge.handleUpstreamMessage({ method: "turn/started", params: { threadId: "thread", turn: bridgeThread().turns[0] } });
+    await bridge.handleUpstreamMessage({ method: "item/started", params: { threadId: "thread", turnId: "turn", item: message("a") } });
+    // A new turn becomes live while the first never completed; upstream will not report the first's tokens again.
+    await bridge.handleUpstreamMessage({ method: "turn/started", params: {
+      threadId: "thread", turn: { ...bridgeThread().turns[0], id: "turn-2", items: [] },
+    } });
+    await bridge.handleUpstreamMessage({ method: "item/started", params: { threadId: "thread", turnId: "turn", item: message("orphan") } });
+    await bridge.handleUpstreamMessage({ method: "item/started", params: { threadId: "thread", turnId: "turn-2", item: message("fresh") } });
+    await bridge.detachForReload();
+
+    const recorded = Object.fromEntries(keys());
+    assert.equal(recorded.a, "codex:1", "the live turn names its response");
+    assert.equal(recorded.orphan ?? null, null, "a superseded turn keeps no live counter to claim an exact response");
+    assert.equal(recorded.fresh, "codex:1", "the new live turn counts from its own first response");
+  } finally {
+    await bridge.disposeImmediately();
+    sql.ports.identities.items.dispose();
+    sql.ports.identities.threads.dispose();
+    sql.database.close();
+  }
+});
+
+test("codex restarts lose the live response counter instead of carrying it into a new app-server", async () => {
+  const sql = await recordingFixture();
+  const message: ThreadItem = {
+    type: "agentMessage", id: "restarted", text: "text", phase: null, memoryCitation: null, delivery: null, questions: null,
+  };
+  const createBridge = (initialState?: ConstructorParameters<typeof CodexStdioBridge>[0]["initialState"]) => new CodexStdioBridge({
+    ...sql.ports,
+    appServer: { send() { throw new Error("This test sends only notifications."); } } as unknown as CodexAppServer,
+    initialState, handleWorkbenchRequest: rejectWorkbenchRequest, onNotification() {},
+  });
+  let bridge = createBridge();
+  try {
+    await bridge.handleUpstreamMessage({ method: "thread/started", params: { thread: { ...bridgeThread(), turns: [] } } });
+    await bridge.handleUpstreamMessage({ method: "turn/started", params: { threadId: "thread", turn: bridgeThread().turns[0] } });
+    const state = await bridge.detachForReload({ restartingAppServer: true });
+    bridge = createBridge(state);
+    await bridge.handleUpstreamMessage({ method: "item/started", params: { threadId: "thread", turnId: "turn", item: message } });
+    await bridge.detachForReload();
+    const recorded = sql.database.prepare(`
+      SELECT timeline.model_response AS modelResponse
+      FROM thread_item_timelines timeline JOIN thread_items item ON item.id = timeline.item_id
+    `).all() as Array<{ modelResponse: string | null }>;
+    assert.deepEqual(recorded.map(row => row.modelResponse), [null], "a restarted app-server cannot prove which response an item belonged to");
+  } finally {
+    await bridge.disposeImmediately();
+    sql.ports.identities.items.dispose();
+    sql.ports.identities.threads.dispose();
+    sql.database.close();
   }
 });
 

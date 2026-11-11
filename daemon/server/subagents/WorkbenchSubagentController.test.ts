@@ -232,6 +232,7 @@ function crossTakeBackFixture(options: { childProjectId: string | null; family?:
     installChild: async record => { installed.push(record); },
     takeShellPolicyNote: () => null,
     auditCommands: async () => ({ rows: [], buckets: [], expiredTurns: 0 }),
+    readChildActivity: async () => ({ compactions: 0, lastEditAt: null, mode: null, runningCommand: null, runningSince: null }),
     threadState,
     networkHistory: { read: async () => [] },
     stopThread: async () => {},
@@ -365,5 +366,70 @@ test("Git adoption names resolve only an unsettled unlocked direct child", async
     settled = false;
     pinned = true;
     await assert.rejects(select(), /locked/i);
+  } finally { await controller.dispose(); }
+});
+
+test("the list asks only for unsettled children's live facts, and settle lanes never ask", async () => {
+  const parentThreadId = identitySchemas.WorkbenchThreadIdSchema.parse("parent");
+  const child = (name: string): WorkbenchSubagentRelationship => ({
+    createdAt: 1, updatedAt: 1, cwd: "C:/repo", directSubagentIndex: 0, harness: "codex", name, parentThreadId,
+    profileId: "profile", profileName: "profile", projectId, threadId: identitySchemas.WorkbenchThreadIdSchema.parse(name), title: "Inspect code",
+  });
+  const activityReads: string[] = [];
+  const controller = new WorkbenchSubagentController({
+    provider: () => { throw new Error("No provider turn is needed."); },
+    stopThread: async () => { throw new Error("No thread stop is needed."); },
+    onRelationshipCommitted: async () => {},
+    identities: {
+      knownThread: (threadId: string) => ({ threadId }) as never,
+      resolve: async ({ threadId }: { threadId: string }) => ({
+        threadId, projectId, projectRoot: "C:/repo",
+        bindings: [{ harness: "codex" }],
+      }) as never,
+    },
+    publicThreadId: async threadId => identitySchemas.WorkbenchThreadIdSchema.parse(threadId),
+    profileStore: { read: async () => ({ profiles: [] }), mutate: async () => { throw new Error("Unexpected profile mutation."); } },
+    resolveProjectFromCwd: async () => ({ cwd: "C:/repo", project: { id: projectId }, root: {} }) as never,
+    subagentStore: {
+      getOwnedMany: async () => [child("mira")],
+      list: async () => ({ nextCursor: null, subagents: [child("mira"), child("done")] }),
+      remove: async () => {}, replace: async () => {},
+      reserve: async (record: WorkbenchSubagentRelationship) => ({ ...record, directSubagentIndex: 0 }),
+      ...noShellPolicy,
+    } as never,
+    threadState: {
+      getEntry: async (_projectId: string, _harness: string, threadId: string) => ({
+        entryKind: "subagent", pinned: false, activityAt: 5,
+        lifecycle: { kind: "completed", reason: "agentCompleted", settled: threadId === "done" },
+      }) as never,
+      mutate: async () => ({ accepted: true }),
+      subscribe: () => () => {},
+    } as never,
+    readChildActivity: async threadId => {
+      activityReads.push(threadId);
+      return { compactions: 1, lastEditAt: 4, mode: "Implement", runningCommand: "pnpm test", runningSince: 2 };
+    },
+  });
+  const ask = (id: number, params: Record<string, unknown>) => controller.handleRequest({
+    id, method: "workbench/subagent/list", params: { callerThreadId: "parent", cwd: "C:/repo", ...params },
+  });
+  try {
+    const listed = await ask(1, {});
+    assert.equal(listed.error, undefined, listed.error?.message);
+    const rows = (listed.result as { subagents: Array<{ activity?: unknown }> }).subagents;
+    assert.deepEqual(rows.map(row => row.activity), [{
+      kind: "reported", compactions: 1, lastEditAt: 4, mode: "Implement", runningCommand: "pnpm test", runningSince: 2,
+    }]);
+    assert.deepEqual(activityReads, ["mira"]);
+
+    const settled = await ask(2, { settled: true });
+    assert.equal(settled.error, undefined);
+    assert.deepEqual(activityReads, ["mira"]);
+
+    const settledNow = await controller.handleRequest({
+      id: 3, method: "workbench/subagent/settle", params: { callerThreadId: "parent", cwd: "C:/repo", threadIds: ["mira"] },
+    });
+    assert.equal(settledNow.error, undefined);
+    assert.deepEqual(activityReads, ["mira"]);
   } finally { await controller.dispose(); }
 });

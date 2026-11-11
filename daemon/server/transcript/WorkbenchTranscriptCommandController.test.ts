@@ -15,6 +15,7 @@ const noMaterialize = async () => {};
 const access = {
   requireThreadProject: async () => {},
   resolveProjectId: async (cwd: string) => `project-of:${cwd}`,
+  readTimeline: async () => null,
 };
 
 function scopeHarness() {

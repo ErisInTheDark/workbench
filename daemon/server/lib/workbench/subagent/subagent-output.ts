@@ -5,12 +5,15 @@
  * - renderSubagentWaitResultOutput: identify which child triggered a multiplexed wait while preserving singular output.
  * - SubagentSettleHandover/SubagentLanes/SubagentSettleReceipt: what a settle moved to the parent, every child's outcome, and the lanes left.
  * - countSubagentLanes: per profile, how many unsettled children work now, and which are not working.
- * - renderSubagentListOutput/renderSubagentSettleOutput: render relationship lists and per-child settlement receipts with their lanes.
+ * - renderSubagentListOutput/renderSubagentSettleOutput: render relationship lists, unsettled rows' live activity, and per-child settlement receipts with their lanes.
  */
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import { isWorkbenchApprovalRequest } from "workbench-shared/workbench/thread/thread-user-input-requests";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
-import type { WorkbenchSubagentSummary, WorkbenchUserInputRequest, WorkbenchUserInputResponse } from "workbench-shared/types";
+import { formatDuration } from "workbench-shared/workbench/format-duration";
+import type {
+  WorkbenchSubagentActivity, WorkbenchSubagentSummary, WorkbenchUserInputRequest, WorkbenchUserInputResponse,
+} from "workbench-shared/types";
 
 export function createEmptySubagentQuestionnaireResponse(request: WorkbenchUserInputRequest): WorkbenchUserInputResponse {
   return { answers: Object.fromEntries(request.questions.map((question) => [question.id, { answers: [] }])) };
@@ -94,7 +97,31 @@ export function renderSubagentWaitResultOutput({
   return [`Subagent ${name} (${threadId}) ${status}.`, output].filter(Boolean).join("\n\n");
 }
 
-export function renderSubagentListOutput(subagents: readonly WorkbenchSubagentSummary[], settled: boolean, nextCursor: string | null) {
+function renderActivity(activity: WorkbenchSubagentActivity | undefined, now: number) {
+  if (!activity) return [];
+  if (activity.kind === "unavailable") return [`Activity: unavailable from ${activity.hostname}`];
+  return [
+    `Mode: ${activity.mode ?? "none"}`,
+    activity.runningCommand === null || activity.runningSince === null
+      ? "Running: no shell command"
+      : `Running: shell "${clipCommand(activity.runningCommand)}" for ${formatDuration(now - activity.runningSince)}`,
+    `Last edit: ${activity.lastEditAt === null ? "none" : `${formatDuration(now - activity.lastEditAt)} ago`}`,
+    `Compactions: ${activity.compactions}`,
+  ];
+}
+
+const COMMAND_CHARS = 160;
+function clipCommand(command: string) {
+  const line = command.replace(/\s+/gu, " ").trim();
+  return line.length > COMMAND_CHARS ? `${line.slice(0, COMMAND_CHARS)}...` : line;
+}
+
+export function renderSubagentListOutput(
+  subagents: readonly WorkbenchSubagentSummary[],
+  settled: boolean,
+  nextCursor: string | null,
+  now = Date.now(),
+) {
   if (!subagents.length) return settled ? "No settled subagents." : "No unsettled subagents.";
   const rows = subagents.map((subagent) => {
     const status = subagent.lifecycle?.kind ?? (subagent.activityStatus === "active" ? "working" : "completed");
@@ -104,7 +131,9 @@ export function renderSubagentListOutput(subagents: readonly WorkbenchSubagentSu
       `Status: ${status}`,
       `Title: ${subagent.title}`,
       `Last activity: ${new Date(subagent.lastActivityAt).toLocaleString()}`,
-      ...(settled ? [`Thread ID: ${subagent.threadId}`, "Resume: use --id"] : [`Control: ${control}`]),
+      ...(settled
+        ? [`Thread ID: ${subagent.threadId}`, "Resume: use --id"]
+        : [`Thread ID: ${subagent.threadId}`, `Control: ${control}`, ...renderActivity(subagent.activity, now)]),
     ].join("\n");
   });
   const hints = [] as string[];

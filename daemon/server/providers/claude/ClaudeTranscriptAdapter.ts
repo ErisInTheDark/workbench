@@ -57,9 +57,9 @@ interface TurnStream {
   streamedMessageIds: Set<string>;
 }
 
-type NativeToolCall = { turnId: WorkbenchTurnId; itemId: string; tool: string; arguments: ProviderToolMetadata };
+type NativeToolCall = { turnId: WorkbenchTurnId; itemId: string; tool: string; arguments: ProviderToolMetadata; modelResponse?: string };
 /** A wb tool_use whose input is still streaming; on stop it reserves the call's place. */
-interface StreamedWorkbenchCall { id: string; name: string; partialJson: string }
+interface StreamedWorkbenchCall { id: string; name: string; partialJson: string; modelResponse: string | null }
 /**
  * A wb call's place in the transcript, by tool_use id. `reserved`: the model's block holds its place; `claimed`: its
  * request reached Workbench (or its result settled it), which now owns its body. `written` orders a start after a
@@ -68,6 +68,7 @@ interface StreamedWorkbenchCall { id: string; name: string; partialJson: string 
 type WorkbenchCallItem = Extract<ThreadItem, { type: "mcpToolCall" }>;
 type WorkbenchCallState = {
   threadId: WorkbenchThreadId; turnId: WorkbenchTurnId; item: WorkbenchCallItem; phase: "reserved" | "claimed"; written: Promise<unknown>;
+  modelResponse?: string;
 };
 
 const WORKBENCH_TOOL_PREFIX = "mcp__wb__";
@@ -274,7 +275,7 @@ export default class ClaudeTranscriptAdapter {
   async recordItem(
     threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, reference: string, item: ThreadItem,
     observedAt = Date.now(), source: "provider" | "workbench" = "provider",
-    lifecycle?: WorkbenchTranscriptItemLifecycle,
+    lifecycle?: WorkbenchTranscriptItemLifecycle, modelResponse?: string,
   ) {
     const resolvedLifecycle = lifecycle ?? (
       (item.type === "dynamicToolCall" || item.type === "mcpToolCall") && item.status === "inProgress"
@@ -287,6 +288,7 @@ export default class ClaudeTranscriptAdapter {
     const itemId = identity!.itemId;
     await this.owners.transcript.record([{
       kind: "item", threadId, turnId, publicItemId: itemId,
+      ...(modelResponse ? { modelResponse } : {}),
       item: { ...item, id: itemId }, lifecycle: resolvedLifecycle, observedAt,
     }], { source });
     return itemId;
@@ -308,7 +310,7 @@ export default class ClaudeTranscriptAdapter {
       const block = event.content_block;
       // Commentary is served by wb MCP, yet it is the agent's message, not a recorded wb call.
       if (block.type === "tool_use" && block.name !== CLAUDE_COMMENTARY_TOOL_NAME && block.name.startsWith(WORKBENCH_TOOL_PREFIX)) {
-        stream.tools.set(event.index, { id: block.id, name: block.name, partialJson: "" });
+        stream.tools.set(event.index, { id: block.id, name: block.name, partialJson: "", modelResponse: stream.messageId });
         return;
       }
       const opened = block.type === "text" ? { kind: "text" as const, text: block.text, reference: `assistant:${stream.messageId}:${event.index}` }
@@ -348,7 +350,7 @@ export default class ClaudeTranscriptAdapter {
       if (tool) {
         stream.tools.delete(event.index);
         // Complete input, and stream order: the call takes its place before any block the model wrote after it.
-        await this.reserveWorkbenchCall(threadId, turnId, tool.id, tool.name, parseToolInput(tool.partialJson));
+        await this.reserveWorkbenchCall(threadId, turnId, tool.id, tool.name, parseToolInput(tool.partialJson), tool.modelResponse ?? undefined);
         return;
       }
       const block = stream.open.get(event.index);
@@ -360,6 +362,7 @@ export default class ClaudeTranscriptAdapter {
 
   async recordAssistant(threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, message: SDKAssistantMessage) {
     if (message.parent_tool_use_id) return;
+    const modelResponse = message.message.id;
     const streamed = this.streams.get(turnId)?.streamedMessageIds.has(message.message.id) ?? false;
     for (const [index, block] of message.message.content.entries()) {
       if (block.type === "text" && !streamed) {
@@ -371,15 +374,15 @@ export default class ClaudeTranscriptAdapter {
         const text = record(block.input)?.text;
         if (typeof text === "string") await this.recordItem(threadId, turnId, `tool:${block.id}`, blockItem("commentary", text));
       } else if (block.type === "tool_use" && block.name.startsWith(WORKBENCH_TOOL_PREFIX)) {
-        await this.reserveWorkbenchCall(threadId, turnId, block.id, block.name, ProviderToolMetadataSchema.parse(block.input));
+        await this.reserveWorkbenchCall(threadId, turnId, block.id, block.name, ProviderToolMetadataSchema.parse(block.input), modelResponse);
       } else if (block.type === "tool_use") {
         const itemId = await this.recordItem(threadId, turnId, `tool:${block.id}`, {
           type: "dynamicToolCall", id: block.id, namespace: "claude", tool: block.name,
           arguments: ProviderToolMetadataSchema.parse(block.input), status: "inProgress",
           contentItems: null, success: null, durationMs: null,
-        });
+        }, Date.now(), "provider", "streaming", modelResponse);
         this.nativeTools.set(block.id, {
-          turnId, itemId, tool: block.name,
+          turnId, itemId, tool: block.name, modelResponse,
           arguments: ProviderToolMetadataSchema.parse(block.input),
         });
       }
@@ -388,12 +391,21 @@ export default class ClaudeTranscriptAdapter {
 
   /** Hold a wb call's place where the model wrote it; its request, once it lands, records over this in place. */
   private async reserveWorkbenchCall(
-    threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, toolUseId: string, name: string, args: ProviderToolMetadata,
+    threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, toolUseId: string, name: string,
+    args: ProviderToolMetadata, modelResponse?: string,
   ) {
-    if (this.workbenchCalls.has(toolUseId)) return;
+    const claimed = this.workbenchCalls.get(toolUseId);
+    if (claimed) {
+      // The request landed first; the model's block still proves which response wrote it.
+      if (!modelResponse || claimed.modelResponse) return;
+      claimed.modelResponse = modelResponse;
+      await claimed.written;
+      await this.recordItem(claimed.threadId, claimed.turnId, `tool:${toolUseId}`, claimed.item, Date.now(), "provider", undefined, modelResponse);
+      return;
+    }
     const item = workbenchCallItem(`tool:${toolUseId}`, name.slice(WORKBENCH_TOOL_PREFIX.length), args);
-    const written = this.recordItem(threadId, turnId, `tool:${toolUseId}`, item);
-    this.workbenchCalls.set(toolUseId, { threadId, turnId, item, phase: "reserved", written });
+    const written = this.recordItem(threadId, turnId, `tool:${toolUseId}`, item, Date.now(), "provider", undefined, modelResponse);
+    this.workbenchCalls.set(toolUseId, { threadId, turnId, item, phase: "reserved", written, ...(modelResponse ? { modelResponse } : {}) });
     await written;
   }
 
@@ -403,9 +415,11 @@ export default class ClaudeTranscriptAdapter {
     if (call?.phase !== "reserved") return;
     call.phase = "claimed";
     await call.written;
-    await this.recordItem(call.threadId, call.turnId, `tool:${toolUseId}`, {
-      ...call.item, status, result: { content: text ? [{ type: "text", text }] : [], structuredContent: null, _meta: null },
-    });
+    const item = {
+      ...call.item, status, result: { content: text ? [{ type: "text" as const, text }] : [], structuredContent: null, _meta: null },
+    };
+    call.item = item;
+    await this.recordItem(call.threadId, call.turnId, `tool:${toolUseId}`, item, Date.now(), "provider", undefined, call.modelResponse);
   }
 
   /** Mark a native file call Workbench denied for missing claims; its errored result carries the marker. */
@@ -434,7 +448,7 @@ export default class ClaudeTranscriptAdapter {
         contentItems: text ? [{ type: "inputText", text }] : null,
         success: !block.is_error, durationMs: null,
         ...(Object.keys(metadata).length ? { metadata: { ...metadata } } : {}),
-      });
+      }, Date.now(), "provider", undefined, pending.modelResponse);
       this.nativeTools.delete(block.tool_use_id);
     }
   }
@@ -540,13 +554,18 @@ export default class ClaudeTranscriptAdapter {
     const sourceId = toolUseId ? `tool:${toolUseId}` : `mcp:${crypto.randomUUID()}`;
     const item = workbenchCallItem(sourceId, input.tool, input.arguments);
     const reserved = toolUseId ? this.workbenchCalls.get(toolUseId) : undefined;
+    const modelResponse = reserved?.modelResponse;
     const written = (async () => {
       await reserved?.written.catch(() => undefined);
-      return this.recordItem(input.threadId, input.turnId, sourceId, item, startedAt, "workbench");
+      return this.recordItem(input.threadId, input.turnId, sourceId, item, startedAt, "workbench", undefined, modelResponse);
     })();
-    if (toolUseId) this.workbenchCalls.set(toolUseId, { threadId: input.threadId, turnId: input.turnId, item, phase: "claimed", written });
+    if (toolUseId) {
+      this.workbenchCalls.set(toolUseId, {
+        threadId: input.threadId, turnId: input.turnId, item, phase: "claimed", written, ...(modelResponse ? { modelResponse } : {}),
+      });
+    }
     const itemId = await written;
-    return { ...reference, itemId, sourceId, parentId: sourceId, startedAt };
+    return { ...reference, itemId, sourceId, parentId: sourceId, startedAt, ...(modelResponse ? { modelResponse } : {}) };
   }
 
   /**
@@ -555,8 +574,8 @@ export default class ClaudeTranscriptAdapter {
    * pasted images or claim-denial markers, so those are not recovered.
    */
   async recoverTurn(turn: Extract<WorkbenchTranscriptAtomicObservation, { kind: "turn" }>, records: readonly ClaudeSessionLogRecord[], recovery: { gapIds: readonly string[]; explicit?: true }) {
-    const entries = new Map<string, { item: ThreadItem; observedAt: number }>();
-    const tools = new Map<string, { reference: string; mcp: boolean }>();
+    const entries = new Map<string, { item: ThreadItem; observedAt: number; modelResponse?: string }>();
+    const tools = new Map<string, { reference: string; mcp: boolean; modelResponse?: string }>();
     let prompted = false;
     for (const { line, uuid, occurredAt } of records) {
       const message = record(line.message);
@@ -615,11 +634,12 @@ export default class ClaudeTranscriptAdapter {
           }
           const mcp = block.name.startsWith(WORKBENCH_TOOL_PREFIX);
           const args = ProviderToolMetadataSchema.parse(block.input ?? {});
-          tools.set(block.id, { reference, mcp });
+          const modelResponse = typeof message?.id === "string" ? message.id : undefined;
+          tools.set(block.id, { reference, mcp, ...(modelResponse ? { modelResponse } : {}) });
           entries.set(reference, { observedAt: occurredAt, item: mcp ? workbenchCallItem(reference, block.name.slice(WORKBENCH_TOOL_PREFIX.length), args) : {
             type: "dynamicToolCall", id: block.id, namespace: "claude", tool: block.name,
             arguments: args, status: "inProgress", contentItems: null, success: null, durationMs: null,
-          } });
+          }, ...(modelResponse ? { modelResponse } : {}) });
         }
       }
     }
@@ -634,10 +654,11 @@ export default class ClaudeTranscriptAdapter {
       threadId: turn.threadId, sources: [{ turnId: turn.turnId, kind: "stable" as const, reference }],
     }))) : [];
     const items = references.map((reference, index) => {
-      const { item, observedAt } = entries.get(reference)!;
+      const { item, observedAt, modelResponse } = entries.get(reference)!;
       const itemId = identities[index]!.itemId;
       return {
         kind: "item" as const, threadId: turn.threadId, turnId: turn.turnId, publicItemId: itemId,
+        ...(modelResponse ? { modelResponse } : {}),
         item: { ...item, id: itemId }, lifecycle: "completed" as const, observedAt,
       };
     });
@@ -647,12 +668,17 @@ export default class ClaudeTranscriptAdapter {
   }
 
   async finishToolTranscript(reference: WorkbenchToolTranscriptReference, result: ProviderToolResult) {
-    await this.recordItem(reference.threadId, reference.turnId, reference.sourceId, {
+    // A request can land before the model's block names the response, so the call's own record may still learn it.
+    const tracked = reference.sourceId.startsWith("tool:") ? this.workbenchCalls.get(reference.sourceId.slice(5)) : undefined;
+    const modelResponse = tracked?.modelResponse ?? reference.modelResponse;
+    const item: WorkbenchCallItem = {
       type: "mcpToolCall", id: reference.itemId, server: "wb", tool: reference.tool,
       arguments: reference.arguments, status: result.isError ? "failed" : "completed",
       toolCallGroupId: reference.parentId, appContext: null, pluginId: null, readOnlyHint: null,
       result: { content: result.content, structuredContent: result.structuredContent ?? null, _meta: result._meta ?? null },
       error: null, durationMs: Math.max(0, Date.now() - reference.startedAt),
-    }, Date.now(), "workbench");
+    };
+    if (tracked) tracked.item = item;
+    await this.recordItem(reference.threadId, reference.turnId, reference.sourceId, item, Date.now(), "workbench", undefined, modelResponse);
   }
 }

@@ -283,6 +283,17 @@ test("threads on two daemons network only through the app relay and the target's
     const beaJourney = await follow("Bea (B, via A's app)", a, projectB.id, bea);
     const listed = await poll(() => toolResults(tJourney, "subagent_list"), results => results.length > 0, signal, fakes);
     assert.ok(listed[0]!.includes("Bea") && listed[0]!.includes("completed"), `T's subagent list must show Bea's lifecycle from B: ${listed[0]!.slice(0, 600)}`);
+    const orchestrationTurn = (await tJourney.durable()).turns.find(turn => turn.id === orchestration);
+    assert.ok(orchestrationTurn);
+    const calls = orchestrationTurn.items.filter(item => item.type === "mcpToolCall"
+      && ["subagent_profiles", "subagent_create", "subagent_wait", "subagent_list"].includes(item.tool));
+    assert.ok(calls.length >= 3, "The scripted turn must exercise several separate model responses");
+    const responses = calls.map(call => {
+      const response = orchestrationTurn.itemTimeline.find(entry => entry.itemId === call.id)?.modelResponse;
+      assert.ok(response, "Live tool calls must retain their recorded model response through SQLite and app hydration");
+      return response;
+    });
+    assert.equal(new Set(responses).size, calls.length, "Separate scripted model responses must not collapse into one roundtrip");
 
     mark("a local sibling on A is on Bea's roster, so Bea reaches it by name without any grant");
     const ada = await createdSubagent(tJourney, 1, signal, fakes);

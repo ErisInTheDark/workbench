@@ -200,6 +200,7 @@ export function createCodexTranscriptProviderItemObservation({
   completedAtMs,
   item,
   lifecycle,
+  modelResponse,
   observedAt,
   startedAtMs,
   threadId,
@@ -208,6 +209,8 @@ export function createCodexTranscriptProviderItemObservation({
   completedAtMs?: number | null;
   item: ThreadItem | NativeThreadItem;
   lifecycle: WorkbenchTranscriptItemLifecycle;
+  /** Exact model response that produced this item; absent when the provider could not name it. */
+  modelResponse?: string;
   observedAt: number;
   startedAtMs?: number | null;
   threadId: string;
@@ -218,6 +221,7 @@ export function createCodexTranscriptProviderItemObservation({
     item: withWorkbenchThreadItemIdentity(toWorkbenchCodexItem(item), getCodexItemIdentityKind(item)),
     kind: "item",
     lifecycle,
+    ...(modelResponse ? { modelResponse } : {}),
     observedAt,
     ...(hasTimeline ? {
       timeline: {
@@ -237,12 +241,15 @@ export function createCodexTranscriptProviderItemObservation({
 export function createCodexTranscriptProviderItemLifecycleObservation({
   item,
   method,
+  modelResponse,
   observedAt,
   threadId,
   turnId,
 }: {
   item: ThreadItem | NativeThreadItem;
   method: "item/started" | "item/completed";
+  /** Exact model response that produced this item; absent when the provider could not name it. */
+  modelResponse?: string;
   observedAt: number;
   threadId: string;
   turnId: string;
@@ -261,6 +268,7 @@ export function createCodexTranscriptProviderItemLifecycleObservation({
     completedAtMs: method === "item/completed" ? observedAt : undefined,
     item,
     lifecycle: method === "item/started" ? "streaming" : "completed",
+    ...(modelResponse ? { modelResponse } : {}),
     observedAt,
     startedAtMs: method === "item/started" ? observedAt : undefined,
     threadId,

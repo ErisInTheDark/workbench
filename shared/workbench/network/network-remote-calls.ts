@@ -5,6 +5,7 @@
  * - RemoteCallSchema/RemoteCall: every call a daemon executes for another daemon's thread; anything else is refused.
  * - RemoteCallOutcomeSchema/RemoteCallOutcome: a call's text or data, a denial naming the grant it needs, or a failure.
  * - RemoteChildRowSchema/RemoteChildRow: a remote child's lifecycle as its own daemon reports it to the parent.
+ * - RemoteChildActivitySchema/RemoteChildActivity: a remote child's live activity, derived by its own daemon.
  * - RemoteTakenBackChildSchema/RemoteTakenBackChild: a taken-back child's folder, harness and profile, for the parent's record.
  * - RemoteChildApprovalSchema/RemoteChildApproval: one shown outside-sandbox request of a remote child.
  * - RemoteShellLimitRuleSchema: one parent shell policy rule resolved for a remote child, in match order.
@@ -92,6 +93,8 @@ export const RemoteCallSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("childShellPolicy"), threadId: WorkbenchThreadIdSchema, rules: z.array(RemoteShellLimitRuleSchema).max(50) }).strict(),
   /** One page of the children's recorded shell commands, answered from the child's daemon's own transcripts. */
   z.object({ kind: z.literal("childCommandAudit"), threadIds: z.array(WorkbenchThreadIdSchema).min(1), query: RemoteCommandAuditQuerySchema }).strict(),
+  /** The children's live activity, answered from their own daemon's stored transcript and workflow facts; only `list` asks. */
+  z.object({ kind: z.literal("childActivity"), threadIds: z.array(WorkbenchThreadIdSchema).min(1) }).strict(),
   /** The child becomes a top-level thread on its own daemon and leaves its parent; only the user takes it back. */
   z.object({ kind: z.literal("childPromote"), threadId: WorkbenchThreadIdSchema }).strict(),
   /** The user takes a promoted thread back: it becomes its former parent's subagent again. */
@@ -138,6 +141,17 @@ export type RemoteTakenBackChild = z.infer<typeof RemoteTakenBackChildSchema>;
 
 export const RemoteChildApprovalSchema =z.object({ requestKey: text, subject: WorkbenchApprovalSubjectSchema }).strict();
 export type RemoteChildApproval = z.infer<typeof RemoteChildApprovalSchema>;
+
+/** A remote child's live activity, as its own daemon derives it from stored facts. */
+export const RemoteChildActivitySchema = z.object({
+  threadId: WorkbenchThreadIdSchema,
+  mode: z.string().max(4000).nullable(),
+  runningCommand: z.string().max(200_000).nullable(),
+  runningSince: z.number().int().nonnegative().nullable(),
+  lastEditAt: z.number().int().nonnegative().nullable(),
+  compactions: z.number().int().nonnegative(),
+}).strict();
+export type RemoteChildActivity = z.infer<typeof RemoteChildActivitySchema>;
 
 export const RemoteCallOutcomeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("ok"), text: z.string().nullable(), data: z.json().nullable() }).strict(),

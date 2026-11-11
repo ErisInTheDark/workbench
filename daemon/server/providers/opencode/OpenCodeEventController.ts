@@ -56,6 +56,8 @@ interface ToolState {
   active?: ActiveTurn;
   itemId?: string;
   metadata?: JsonValue;
+  /** The assistant message that issued this call; one message is one model response. */
+  assistantMessageID?: string;
 }
 type DynamicToolItem = Extract<ThreadItem, { type: "dynamicToolCall" }>;
 
@@ -305,7 +307,10 @@ export default class OpenCodeEventController {
       }
       case "session.tool.input.started": {
         const active = await this.active(sessionID);
-        this.setTool(sessionID, event.data.id, { active, input: "", name: event.data.name, startedAt: event.created });
+        this.setTool(sessionID, event.data.id, {
+          active, input: "", name: event.data.name, startedAt: event.created,
+          assistantMessageID: event.data.assistantMessageID,
+        });
         if (openCodeToolKind(event.data.name) !== "tool") return;
         await this.recordTool(sessionID, event.data.id, "inProgress", event.created);
         return;
@@ -317,6 +322,7 @@ export default class OpenCodeEventController {
           input: parseToolInput(event.data.text),
           name: previous?.name ?? "unknown",
           startedAt: previous?.startedAt ?? event.created,
+          assistantMessageID: previous?.assistantMessageID ?? event.data.assistantMessageID,
         });
         await this.recordInput(sessionID, event.data.id, event.created);
         return;
@@ -328,6 +334,7 @@ export default class OpenCodeEventController {
           input: event.data.input,
           name: previous?.name ?? "unknown",
           startedAt: previous?.startedAt ?? event.created,
+          assistantMessageID: previous?.assistantMessageID ?? event.data.assistantMessageID,
         });
         await this.recordInput(sessionID, event.data.id, event.created);
         return;
@@ -353,6 +360,7 @@ export default class OpenCodeEventController {
           this.deleteTool(sessionID, event.data.id);
           return;
         }
+        const assistantMessageID = previous?.assistantMessageID ?? event.data.assistantMessageID;
         await this.options.transcript.recordItem({
           ...active,
           source: openCodeItemSource(event.data.id),
@@ -368,6 +376,7 @@ export default class OpenCodeEventController {
           },
           lifecycle: "completed",
           observedAt: event.created,
+          ...(assistantMessageID ? { modelResponse: assistantMessageID } : {}),
         });
         this.previews.get(sessionID)?.calls.delete(event.data.id);
         this.deleteTool(sessionID, event.data.id);
@@ -477,6 +486,7 @@ export default class OpenCodeEventController {
       item: this.toolItem(id, this.getTool(sessionID, id), status),
       lifecycle: "streaming",
       observedAt,
+      ...(state?.assistantMessageID ? { modelResponse: state.assistantMessageID } : {}),
     });
     if (state) {
       state.active = active;

@@ -6,7 +6,7 @@
  *   durable relationship-store wrapper, the children a shell audit reads, and the user taking a promoted child back.
  */
 import { logProcess } from "workbench-shared/process/process-log";
-import type { WorkbenchHarness, WorkbenchSubagentRelationship } from "workbench-shared/types";
+import type { WorkbenchHarness, WorkbenchSubagentActivityFacts, WorkbenchSubagentRelationship } from "workbench-shared/types";
 import type { WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
 import type { AgentEndpointProjectResolver } from "../lib/workbench/project/agent-endpoint-project";
 import type { JsonRpcRequest, JsonRpcResponse } from "../bridge-types";
@@ -33,6 +33,8 @@ export interface WorkbenchSubagentFeatureContext {
   takeShellPolicyNote: NonNullable<WorkbenchSubagentControllerOptions["takeShellPolicyNote"]>;
   /** This daemon's recorded commands of some threads, for shell audits relayed from their parents. */
   auditCommands(threadIds: readonly WorkbenchThreadId[], query: RemoteCommandAuditQuery): Promise<RemoteCommandAuditResult>;
+  /** One thread's live facts from this daemon's stored transcript and workflow state, for its parent's list. */
+  readChildActivity(threadId: WorkbenchThreadId): Promise<WorkbenchSubagentActivityFacts>;
   settlementHold: NonNullable<WorkbenchSubagentControllerOptions["settlementHold"]>;
   adoptChildGitWork: NonNullable<WorkbenchSubagentControllerOptions["adoptChildGitWork"]>;
   moveTodos: NonNullable<WorkbenchSubagentControllerOptions["moveTodos"]>;
@@ -84,6 +86,7 @@ export default class WorkbenchSubagentFeature {
       installChild: context.onRelationshipCommitted,
       takeShellPolicyNote: context.takeShellPolicyNote,
       auditCommands: context.auditCommands,
+      readChildActivity: context.readChildActivity,
       threadState: context.threadState,
       stopThread: context.stopThread,
       promoteThread: context.promoteThread,
@@ -111,6 +114,7 @@ export default class WorkbenchSubagentFeature {
       queueReleaseNote: context.queueReleaseNote,
       takeShellPolicyNote: context.takeShellPolicyNote,
       settlementHold: context.settlementHold,
+      readChildActivity: context.readChildActivity,
       adoptChildGitWork: context.adoptChildGitWork,
       moveTodos: context.moveTodos,
       threadState: context.threadState,
@@ -132,6 +136,8 @@ export default class WorkbenchSubagentFeature {
   takeBack(input: Parameters<WorkbenchSubagentController["takeBack"]>[0]) { return this.controller.takeBack(input); }
   readRoster(threadId: WorkbenchThreadId) { return this.store.readRoster(threadId); }
   auditChildren(input: Parameters<WorkbenchSubagentController["auditChildren"]>[0]) { return this.controller.auditChildren(input); }
+  /** The live facts of some children on this daemon, as their parent's list asks for them. */
+  activitiesOf(threadIds: readonly WorkbenchThreadId[]) { return this.remote.activitiesOf(threadIds); }
   readRemoteAudit(...input: Parameters<WorkbenchSubagentController["readRemoteAudit"]>) { return this.controller.readRemoteAudit(...input); }
   getOwned(parentThreadId: WorkbenchThreadId, projectId: ProjectId, threadId: WorkbenchThreadId) {
     return this.store.getOwned(parentThreadId, projectId, threadId);

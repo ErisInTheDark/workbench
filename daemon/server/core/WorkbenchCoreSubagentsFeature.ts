@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchCoreSubagentsFeature: build subagent relationships and settle/handover, promotion, approval forwarding, agent messages and their waits, subagent turn queues, and the shell policy stops children owe their parents.
+ * - default WorkbenchCoreSubagentsFeature: build subagent relationships and settle/handover, promotion, approval forwarding, agent messages and their waits, subagent turn queues, the live facts an unsettled list shows, and the shell policy stops children owe their parents.
  */
 import { ThreadReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { getProcessWorkbenchAgentMcpRequestRegistry } from "../agent/workbench-agent-mcp-request-registry";
@@ -22,6 +22,7 @@ import type WorkbenchThreadStateFeature from "../thread/WorkbenchThreadStateFeat
 import type WorkbenchCoreThreadLookup from "./WorkbenchCoreThreadLookup";
 import type WorkbenchCoreNetworkFeature from "./WorkbenchCoreNetworkFeature";
 import type WorkbenchThreadFactsFeature from "./WorkbenchThreadFactsFeature";
+import type WorkbenchThreadWorkflowReader from "../thread/WorkbenchThreadWorkflowReader";
 import type { WorkbenchCoreTranscript } from "./WorkbenchTurnRuntimeFeature";
 
 /** A family message is one quick admission on the target; no prompt can extend it. */
@@ -40,6 +41,8 @@ export default class WorkbenchCoreSubagentsFeature {
     projectCatalog: WorkbenchProjectCatalogController;
     profileStore: WorkbenchComposerProfileStore;
     threadState: WorkbenchThreadStateFeature;
+    /** One thread's workflow mode and process documents, joined into the live facts its parent's list shows. */
+    threadWorkflow: Pick<WorkbenchThreadWorkflowReader, "read">;
     facts: Pick<WorkbenchThreadFactsFeature, "settlementHold" | "todos" | "networkHistory" | "instructionSelection">;
     gitArc: Pick<WorkbenchGitArcFeature, "executeRequest">;
     /** Built after this feature, read at call time. */
@@ -70,6 +73,10 @@ export default class WorkbenchCoreSubagentsFeature {
       queueReleaseNote: threadId => (this.queues as WorkbenchSubagentQueueController | undefined)?.takeReleaseNote(threadId) ?? null,
       takeShellPolicyNote,
       auditCommands: (threadIds, query) => ports.database.readCommandAudit({ threadIds }, query),
+      readChildActivity: async threadId => ({
+        ...await ports.database.readThreadActivity(threadId),
+        mode: (await ports.threadWorkflow.read(threadId)).mode,
+      }),
       settlementHold: threadId => facts.settlementHold(threadId),
       // Handover adopts through the ordinary Git arc ingress so it keeps every ownership gate and rejection.
       adoptChildGitWork: async ({ cwd, harness, name, parentThreadId, transferStash }) => {

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WorkbenchThreadItemTimelineEntry: Workbench-owned item timing metadata carried with hydrated thread turns.
+ * - WorkbenchThreadItemTimelineEntry: item timing and recorded model-response identity carried with hydrated turns.
  * - normalizeWorkbenchThreadItemTimeline: validate and normalize raw item timeline metadata from hydrated payloads.
  * - findWorkbenchThreadItemTimelineEntry: resolve one item's timeline entry by canonical id or alias.
  * - upsertWorkbenchThreadItemTimelineEntry: merge one live lifecycle observation into the owned item timeline.
@@ -18,6 +18,7 @@ export interface WorkbenchThreadItemTimelineEntry {
   firstSeenAt: number | null;
   itemId: string;
   lastSeenAt: number | null;
+  modelResponse?: string;
   startedAt: number | null;
 }
 
@@ -46,6 +47,7 @@ function normalizeWorkbenchThreadItemTimelineEntry(value: unknown): WorkbenchThr
   const aliases = normalizeStringArray(record.aliases);
   return {
     ...(aliases.length ? { aliases } : {}),
+    ...(typeof record.modelResponse === "string" && record.modelResponse.trim() ? { modelResponse: record.modelResponse } : {}),
     completedAt: asNullableTimestamp(record.completedAt),
     firstSeenAt: asNullableTimestamp(record.firstSeenAt),
     itemId: record.itemId,
@@ -125,6 +127,7 @@ export function upsertWorkbenchThreadItemTimelineEntry(
   ])).filter((alias) => alias !== incomingEntry.itemId);
   const mergedEntry: WorkbenchThreadItemTimelineEntry = {
     ...(aliases.length ? { aliases } : {}),
+    ...((existingEntry.modelResponse ?? incomingEntry.modelResponse) ? { modelResponse: existingEntry.modelResponse ?? incomingEntry.modelResponse } : {}),
     completedAt: incomingEntry.completedAt ?? existingEntry.completedAt,
     firstSeenAt: getEarliestTimestamp(existingEntry.firstSeenAt, incomingEntry.firstSeenAt),
     itemId: incomingEntry.itemId,

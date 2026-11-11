@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - SUBAGENT_SHELL_POLICY_MAX_RULES: most rules one parent's policy holds.
+ * - SUBAGENT_SHELL_POLICY_STOP_MARKER: stable policy-stop text shared by execution and audit.
  * - SubagentShellRuleInputSchema/SubagentShellRuleInput: one rule as a parent writes it; its pattern must compile.
  * - SubagentShellRule: one stored rule of a parent's policy, in the parent's order.
  * - SubagentShellLimitRule: one rule resolved for one child, in match order, with the label its stops report.
@@ -15,6 +16,7 @@ import { z } from "zod";
 import { formatDuration } from "workbench-shared/workbench/format-duration";
 
 export const SUBAGENT_SHELL_POLICY_MAX_RULES = 50;
+export const SUBAGENT_SHELL_POLICY_STOP_MARKER = "Stopped by your parent's shell policy";
 const MAX_LIMIT_MS = 24 * 60 * 60_000;
 const NOTE_COMMAND_CHARS = 200;
 
@@ -78,7 +80,7 @@ export function matchSubagentShellRule(rules: readonly SubagentShellLimitRule[],
 }
 
 export function renderSubagentShellPolicyStopReason(rule: Pick<SubagentShellLimitRule, "label" | "limitMs">) {
-  return `Stopped by your parent's shell policy after ${formatDuration(rule.limitMs)} (rule: ${rule.label}).`;
+  return `${SUBAGENT_SHELL_POLICY_STOP_MARKER} after ${formatDuration(rule.limitMs)} (rule: ${rule.label}).`;
 }
 
 export interface SubagentShellPolicyStop {

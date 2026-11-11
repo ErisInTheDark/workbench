@@ -137,6 +137,7 @@ test("late child completion stays in its starting turn after a newer turn is adm
   await owner.finishToolTranscript(reference, { content: [{ type: "text", text: "late" }] });
   assert.equal(finished, reference);
   assert.equal(reference.turnId, turnId);
+  assert.equal(reference.modelResponse, "assistant", "the child call keeps its issuing assistant message");
 });
 
 const threadId = WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-000000000001");

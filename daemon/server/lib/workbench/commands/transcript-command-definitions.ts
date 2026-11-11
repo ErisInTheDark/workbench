@@ -23,6 +23,7 @@ const DESCRIPTIONS: Record<Action, string> = {
   read: "Read canonical item data chronologically with trimmed text, newest page or --before/--after/--around an item id.",
   show: "Expand complete item data through bounded pages. Follow the returned continuation.",
   stats: "Count stored threads, turns, materialised turns and item kinds.",
+  timeline: "Explain one thread's recorded work: phases, model roundtrips, tool time, tokens, cost, compactions and waste. Bounded to its newest items.",
 };
 
 const common = ["threads", "project", "allProjects", "harness", "since", "until", "archived", "settled", "json"] as const;
@@ -38,6 +39,7 @@ const ACTION_FIELDS: Record<Action, readonly HistoryCommandField[]> = {
   read: [...common, ...itemFilters, ...recovery, "before", "after", "around", "context", "limit"],
   show: [...common, "turn", "item", ...recovery, "cursor"],
   stats: [...common, ...itemFilters],
+  timeline: ["threads", "since", "until", "json", "summary"],
 };
 
 type FlagValue = string | number | boolean | string[] | undefined;
@@ -87,6 +89,7 @@ const FIELD_READERS: Record<Exclude<HistoryCommandField, "view">, FieldReader> =
   query: joinedQuery, opaque: presence("--opaque"), item: text("--item"),
   before: text("--before"), after: text("--after"), around: text("--around"), context: integer("--context"),
   limit: integer("--limit"), cursor: text("--cursor"), json: presence("--json"), provider: presence("--provider"),
+  summary: presence("--summary"),
 };
 
 /** Only the action's own fields, still checked against every query rule so mistakes fail before a request is sent. */
@@ -118,6 +121,7 @@ const USAGE: Record<Action, string> = {
   read: " --thread <wb-id> [--before|--after|--around <item-id>]",
   show: " --thread <wb-id> --item <item-id>",
   stats: "",
+  timeline: " --thread <wb-id> [--summary]",
 };
 
 export const WORKBENCH_TRANSCRIPT_COMMANDS = HISTORY_QUERY_ACTIONS.map(action => {

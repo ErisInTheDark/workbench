@@ -154,6 +154,8 @@ interface OpenCodeMessageItem {
   kind: "item";
   item: ThreadItem;
   preferredItemId: string | null;
+  /** The assistant message that issued a tool call; one message is one model response. */
+  modelResponse?: string;
   source: OpenCodeTranscriptSource;
 }
 
@@ -283,6 +285,7 @@ function messageItems(message: SessionMessageInfo): OpenCodeTranslatedItem[] {
       kind: "item",
       source: openCodeItemSource(part.id),
       preferredItemId: null,
+      modelResponse: assistant.id,
       item: {
         type: "dynamicToolCall", id: part.id, namespace: "opencode", tool: part.name,
         arguments: state.input, status: failed ? "failed"
@@ -316,6 +319,7 @@ export default class OpenCodeTranscriptAdapter {
     lifecycle: WorkbenchTranscriptItemLifecycle;
     observedAt: number;
     provenance?: "provider" | "workbench";
+    modelResponse?: string;
   }) {
     const [identity] = await this.owners.items.admit([{
       threadId: input.threadId,
@@ -327,6 +331,7 @@ export default class OpenCodeTranscriptAdapter {
       threadId: input.threadId,
       turnId: input.turnId,
       publicItemId: itemId,
+      ...(input.modelResponse ? { modelResponse: input.modelResponse } : {}),
       item: { ...input.item, id: itemId },
       lifecycle: input.lifecycle,
       observedAt: input.observedAt,
@@ -385,6 +390,7 @@ export default class OpenCodeTranscriptAdapter {
     await this.recordItem({
       threadId: reference.threadId, turnId: reference.turnId, source: openCodeItemSource(reference.sourceId),
       provenance: "workbench", lifecycle: "completed", observedAt,
+      ...(reference.modelResponse ? { modelResponse: reference.modelResponse } : {}),
       item: {
         type: "mcpToolCall", id: reference.itemId, server: "wb", tool: reference.tool,
         arguments: reference.arguments, status: result.isError ? "failed" : "completed", toolCallGroupId: reference.parentId,
@@ -679,6 +685,7 @@ export default class OpenCodeTranscriptAdapter {
           threadId: identity.threadId,
           turnId: turn.turnId,
           publicItemId,
+          ...(entry.modelResponse ? { modelResponse: entry.modelResponse } : {}),
           item: { ...item, id: publicItemId },
           lifecycle,
           observedAt: completedAt ?? message.time.created,

@@ -102,6 +102,8 @@
  * - WorkbenchComposerProfileChanges: editable named-profile fields.
  * - WorkbenchComposerProfileStorePayload: composer profile store payload.
  * - WorkbenchSubagentRelationship: subagent relationship contract.
+ * - WorkbenchSubagentActivityFacts: a child's stored live facts, read only for an unsettled list.
+ * - WorkbenchSubagentActivity: a child's live facts, or why its own daemon could not report them.
  * - WorkbenchSubagentSummary: subagent summary alias.
  * - WorkbenchSubagentPage: paginated subagent response.
  * - WorkbenchComposerProfileSlot: composer profile slot identity.
@@ -961,9 +963,26 @@ export interface WorkbenchSubagentRelationship {
   updatedAt: number;
 }
 
+/** What a subagent thread is doing now, derived from its stored transcript and workflow mode. */
+export interface WorkbenchSubagentActivityFacts {
+  compactions: number;
+  lastEditAt: number | null;
+  mode: string | null;
+  runningCommand: string | null;
+  /** When `runningCommand` started, epoch ms. */
+  runningSince: number | null;
+}
+
+/** A child's live facts, or why its own daemon could not report them. */
+export type WorkbenchSubagentActivity =
+  | ({ kind: "reported" } & WorkbenchSubagentActivityFacts)
+  | { kind: "unavailable"; hostname: string };
+
 export interface WorkbenchSubagentSummary extends WorkbenchSubagentRelationship {
   activityStatus: "active" | "inactive" | "unknown";
   lastActivityAt: number;
+  /** List-only live facts; absent elsewhere, including every wait read. */
+  activity?: WorkbenchSubagentActivity;
   lifecycle?: import("./workbench/thread/thread-state.ts").WorkbenchThreadLifecycle;
   pinned?: boolean;
 }

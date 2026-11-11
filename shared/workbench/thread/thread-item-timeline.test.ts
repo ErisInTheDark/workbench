@@ -6,6 +6,8 @@ import { test } from "node:test";
 import {
   findWorkbenchThreadItemTimelineEntry,
   getThreadItemTimelineDurationMs,
+  normalizeWorkbenchThreadItemTimeline,
+  upsertWorkbenchThreadItemTimelineEntry,
   type WorkbenchThreadItemTimelineEntry,
 } from "./thread-item-timeline.ts";
 
@@ -46,4 +48,15 @@ test("repeated item lookups do not rescan a long unchanged timeline", () => {
     assert.equal(findWorkbenchThreadItemTimelineEntry("item-99", timeline), entries[99]);
   }
   assert.ok(reads < 500, `unchanged timeline needed ${reads} item reads`);
+});
+
+test("response evidence survives timeline normalisation and alias merges", () => {
+  const recorded = { ...entry("first", 10, 20, ["alias"]), modelResponse: "response-one" };
+  const initial = normalizeWorkbenchThreadItemTimeline([recorded]);
+  const merged = upsertWorkbenchThreadItemTimelineEntry(initial, {
+    ...entry("alias", 15, 30), modelResponse: "conflicting-response",
+  });
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0]?.modelResponse, "response-one");
+  assert.equal(getThreadItemTimelineDurationMs(["first"], merged), 20);
 });

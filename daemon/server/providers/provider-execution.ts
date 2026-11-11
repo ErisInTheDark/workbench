@@ -39,6 +39,8 @@ export interface WorkbenchToolTranscriptReference {
   tool: string;
   arguments: JsonValue;
   startedAt: number;
+  /** Exact provider model response that issued this call, when the provider names one. */
+  modelResponse?: string;
 }
 
 export interface WorkbenchToolTranscript {

@@ -160,6 +160,7 @@ export type WorkbenchTranscriptAtomicObservation<ThreadId extends string = Workb
     lifecycle: WorkbenchTranscriptItemLifecycle;
     observedAt: number;
     itemPosition?: number;
+    modelResponse?: string;
     timeline?: WorkbenchThreadItemTimelineEntry;
   }
   | {

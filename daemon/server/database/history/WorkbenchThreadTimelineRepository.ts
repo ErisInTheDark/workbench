@@ -1,0 +1,473 @@
+/*
+ * Exports:
+ * - ThreadTimelineWindow: the time bounds one timeline read honours.
+ * - ThreadActivity: what a thread is doing now, for the live subagent list.
+ * - default WorkbenchThreadTimelineRepository: one bounded classified read of a thread's recent work, and its live activity facts.
+ */
+import type Database from "better-sqlite3";
+import { z } from "zod";
+import { readWorkbenchDeferredCall } from "workbench-shared/workbench/mcp/mcp-server-settings";
+import type { WorkbenchHarness } from "workbench-shared/types";
+import { THREAD_STATE_TOOL } from "workbench-shared/workbench/thread/workflow-modes";
+import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
+import { cumulativeUsage, type WorkbenchCumulativeTokenUsage } from "workbench-shared/workbench/stats/workbench-stats-usage";
+import { WORKBENCH_TOOL_SERVERS } from "../stats/WorkbenchToolStatsRepository.ts";
+import { SUBAGENT_SHELL_POLICY_STOP_MARKER } from "../../lib/workbench/subagent/subagent-shell-policy.ts";
+import type {
+  ThreadTimelineCall,
+  ThreadTimelineEvent,
+  ThreadTimelineFacts,
+  ThreadTimelineTurn,
+} from "../../transcript/thread-timeline.ts";
+import {
+  sqlList, toolFileActivity, toolFileActivityPaths, toolFileActivityRule, toolFileActivitySourceSql,
+  type ToolFileActivityRule,
+} from "./tool-file-activity.ts";
+
+export interface ThreadTimelineWindow {
+  since: number | null;
+  until: number | null;
+}
+
+export interface ThreadActivity {
+  /** Compactions stored for the thread. */
+  compactions: number;
+  /** Epoch ms of the newest applied edit; null when the thread never edited. */
+  lastEditAt: number | null;
+  /** Command the thread's live shell is running; null when none is. */
+  runningCommand: string | null;
+  /** Epoch ms that command started; null when none runs. */
+  runningSince: number | null;
+}
+
+/** Newest items this read analyses, so a long thread still explains its end. */
+const ITEM_BOUND = 4_000;
+const LEGACY_MODE_TOOL = "mode_set";
+const toolArgumentsSchema = z.record(z.string(), z.json());
+
+interface ItemRow {
+  arguments_json: string | null;
+  callable_kind: string | null;
+  command: string | null;
+  completed_at: number | null;
+  created_at: number;
+  duration_ms: number | null;
+  error_text: string | null;
+  file_change_state: string | null;
+  first_seen_at: number | null;
+  id: number;
+  input_kind: string | null;
+  interaction_state: string | null;
+  resolved_at: number | null;
+  last_seen_at: number | null;
+  model_response: string | null;
+  namespace: string | null;
+  output_name: string | null;
+  output_namespace: string | null;
+  process_state: string | null;
+  server_name: string | null;
+  started_at: number | null;
+  state: string | null;
+  success: number | null;
+  tool_name: string | null;
+  tool_duration_ms: number | null;
+  thread_id: string;
+  turn_id: string;
+  turn_index: number;
+  turn_state: string;
+  type: string;
+}
+
+interface UsageRow {
+  admitted_at: number;
+  cumulative_cache_write_input_tokens: number | null;
+  cumulative_cached_input_tokens: number | null;
+  cumulative_input_tokens: number | null;
+  cumulative_output_tokens: number | null;
+  cumulative_reasoning_output_tokens: number | null;
+  cumulative_total_tokens: number | null;
+  ended_at: number;
+  harness_id: string;
+  model: string | null;
+  turn_id: string;
+  turn_index: number;
+}
+
+const itemQuery = `
+  SELECT i.id, i.type, i.created_at, i.thread_id, tr.id AS turn_id, tr.turn_index, tr.state AS turn_state,
+    tl.started_at, tl.completed_at, tl.first_seen_at, tl.last_seen_at, tl.model_response,
+    um.input_kind, it.state AS interaction_state, it.resolved_at, fc.state AS file_change_state,
+    o.namespace AS output_namespace, o.name AS output_name,
+    p.command, p.state process_state, p.duration_ms, p.error_text,
+    COALESCE(c.tool_name, ts.tool_name) AS tool_name, c.namespace, c.server_name, c.callable_kind, c.arguments_json,
+    COALESCE(c.state, p.state, ts.state) AS state, c.success,
+    ts.duration_ms AS tool_duration_ms
+  FROM thread_turns tr
+  JOIN thread_items i ON i.turn_id = tr.id
+  LEFT JOIN thread_item_timelines tl ON tl.item_id = i.id
+  LEFT JOIN thread_item_user_messages um ON um.item_id = i.id
+  LEFT JOIN thread_item_interactions it ON it.item_id = i.id
+  LEFT JOIN thread_item_file_changes fc ON fc.item_id = i.id
+  LEFT JOIN thread_item_tool_outputs o ON o.item_id = i.id
+  LEFT JOIN thread_operation_process_sources p ON p.item_id = i.id
+  LEFT JOIN thread_operation_tool_sources ts ON ts.item_id = i.id
+  LEFT JOIN thread_operation_callable_tool_sources c ON c.item_id = i.id
+  WHERE tr.thread_id = @threadId
+    AND (@since IS NULL OR i.created_at >= @since)
+    AND (@until IS NULL OR i.created_at <= @until)
+  ORDER BY tr.turn_index DESC, i.item_position DESC, i.id DESC
+  LIMIT ${ITEM_BOUND + 1}`;
+
+/** One SQL condition over item alias `i` for work that really changed a file, shared by the window and activity reads. */
+function editedInSql() {
+  const callable = toolFileActivity.filter(rule => rule.kind === "edit").map(rule =>
+    `EXISTS (SELECT 1 FROM thread_operation_callable_tool_sources c WHERE c.item_id = i.id
+      AND ${toolFileActivitySourceSql(rule.source)} AND c.tool_name IN (${sqlList(rule.tools)})
+      AND c.state = 'completed' AND (c.success IS NULL OR c.success <> 0)
+      AND json_type(c.arguments_json, '${rule.argument}') IS NOT NULL)`);
+  return [
+    `EXISTS (SELECT 1 FROM thread_item_file_changes f WHERE f.item_id = i.id AND f.state = 'completed')`,
+    ...callable,
+  ].join(" OR ");
+}
+
+/** Stored arguments as JSON data; a value the schema rejects is no evidence rather than a failure. */
+function parseArguments(value: string | null): unknown {
+  if (!value) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value) as unknown;
+  } catch {
+    return null;
+  }
+  const conformed = conformToZodSchema(toolArgumentsSchema, parsed);
+  return conformed.success ? conformed.data : null;
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+/** The mode one Workbench call switched to, or null when it was refused, failed or switched nothing. */
+function appliedMode(row: ItemRow) {
+  if (row.state !== "completed" || row.error_text !== null) return null;
+  if (row.callable_kind !== "mcp" || row.server_name === null || !WORKBENCH_TOOL_SERVERS.includes(row.server_name)) return null;
+  const args = parseArguments(row.arguments_json);
+  const deferred = row.tool_name === LEGACY_MODE_TOOL || row.tool_name === THREAD_STATE_TOOL
+    ? null
+    : readWorkbenchDeferredCall(row.tool_name ?? "", args);
+  const tool = deferred?.tool ?? row.tool_name;
+  // A refused thread_state call still lands with status failed, and a stale `mode` argument must not rename a phase.
+  const mode = recordOf(deferred?.arguments ?? args)?.mode;
+  if ((tool !== THREAD_STATE_TOOL && tool !== LEGACY_MODE_TOOL) || typeof mode !== "string") return null;
+  return mode.trim() || null;
+}
+
+/** Whether a stored call really changed files: a denied or failed edit never counts as work applied. */
+function edited(row: ItemRow, rule: ToolFileActivityRule | null) {
+  return rule?.kind === "edit" && row.state === "completed" && (row.success === null || row.success > 0);
+}
+
+/** A call's measured length, from whichever source recorded it. */
+function measuredDuration(row: ItemRow) {
+  return row.duration_ms ?? row.tool_duration_ms ?? null;
+}
+
+/** A call's start; a completed-only observation derives it from the measured duration it also recorded. */
+function callStart(row: ItemRow) {
+  if (row.started_at !== null) return row.started_at;
+  const duration = measuredDuration(row);
+  if (row.completed_at !== null) return duration === null ? row.completed_at : Math.max(0, row.completed_at - duration);
+  const seen = row.first_seen_at ?? row.last_seen_at ?? row.created_at;
+  return duration === null ? seen : Math.max(row.created_at, seen - duration);
+}
+
+function callEnd(row: ItemRow, startedAt: number, now: number) {
+  if (row.completed_at !== null) return Math.max(startedAt, row.completed_at);
+  // A live turn's running call is work up to this read; a settled turn's stale row never grows to now.
+  if (row.state === "inProgress" && (row.turn_state === "admitted" || row.turn_state === "inProgress")) {
+    return Math.max(startedAt, now);
+  }
+  if (row.last_seen_at !== null) return Math.max(startedAt, row.last_seen_at);
+  return startedAt + Math.max(0, measuredDuration(row) ?? 0);
+}
+
+export default class WorkbenchThreadTimelineRepository {
+  constructor(private readonly database: Database.Database) {}
+
+  /** Newest bounded slice of one thread, classified into calls, inputs, mode switches and compactions. */
+  read(threadId: string, window: ThreadTimelineWindow): ThreadTimelineFacts | null {
+    const thread = this.database.prepare(`
+      SELECT th.title, (SELECT ht.harness_id FROM thread_turns ht WHERE ht.thread_id = th.id
+        ORDER BY ht.turn_index LIMIT 1) AS harness_id
+      FROM workbench_threads th WHERE th.id = @threadId`).get({ threadId }) as
+      { harness_id: string | null; title: string } | undefined;
+    if (!thread) return null;
+    const now = Date.now();
+    const rows = this.database.prepare(itemQuery).all({
+      since: window.since, threadId, until: window.until,
+    }) as ItemRow[];
+    const items = rows.slice(0, ITEM_BOUND).reverse();
+    const actions = this.#commandActions(items);
+    const edits = this.#editPaths(items);
+    const turns = this.#turns(items);
+    return {
+      baselineUsage: this.#baselineUsage(threadId, items),
+      compactions: items.filter(row => row.type === "contextCompaction").length,
+      context: this.#context(threadId),
+      events: this.#events(items, actions, edits, now),
+      expiredTurns: (this.database.prepare(
+        "SELECT COUNT(*) AS count FROM thread_turn_payload_retention r JOIN thread_turns t ON t.id = r.turn_id WHERE t.thread_id = ?",
+      ).get(threadId) as { count: number }).count,
+      harness: thread.harness_id as WorkbenchHarness | null,
+      threadId,
+      title: thread.title,
+      truncated: rows.length > ITEM_BOUND,
+      turns,
+    };
+  }
+
+  /**
+   * What one thread is doing now. A running command must belong to a live turn, so a command a settled turn
+   * left in progress never reads as current work.
+   */
+  readActivity(threadId: string): ThreadActivity {
+    const empty: ThreadActivity = { compactions: 0, lastEditAt: null, runningCommand: null, runningSince: null };
+    if (!this.database.prepare("SELECT 1 FROM workbench_threads WHERE id = ?").get(threadId)) return empty;
+    const compactions = (this.database.prepare(
+      "SELECT COUNT(*) AS count FROM thread_items WHERE thread_id = ? AND type = 'contextCompaction'",
+    ).get(threadId) as { count: number }).count;
+    const running = this.database.prepare(`
+      SELECT p.command, COALESCE(tl.started_at, tl.first_seen_at, i.created_at) AS since
+      FROM thread_items i
+      JOIN thread_turns tr ON tr.id = i.turn_id
+      JOIN thread_operation_process_sources p ON p.item_id = i.id
+      LEFT JOIN thread_item_timelines tl ON tl.item_id = i.id
+      WHERE i.thread_id = @threadId AND p.state = 'inProgress' AND tr.state IN ('admitted', 'inProgress')
+      ORDER BY tr.turn_index DESC, i.item_position DESC LIMIT 1`).get({ threadId }) as
+      { command: string; since: number } | undefined;
+    // Edits are matched in SQL so a long run of reads can never push the newest edit out of a scanned page.
+    const edit = this.database.prepare(`
+      SELECT MAX(COALESCE(tl.completed_at, tl.last_seen_at, i.created_at)) AS at
+      FROM thread_items i
+      LEFT JOIN thread_item_timelines tl ON tl.item_id = i.id
+      WHERE i.thread_id = @threadId AND (i.type = 'fileChange' OR i.type = 'operation') AND (${editedInSql()})`)
+      .get({ threadId }) as { at: number | null };
+    return {
+      compactions,
+      lastEditAt: edit.at,
+      runningCommand: running?.command ?? null,
+      runningSince: running?.since ?? null,
+    };
+  }
+
+  /** Command read actions per process item, so a read-only shell counts as a read rather than a shell. */
+  #commandActions(items: readonly ItemRow[]) {
+    const ids = items.filter(row => row.type === "operation" && row.command !== null).map(row => row.id);
+    const actions = new Map<number, Array<{ kind: string; path: string }>>();
+    if (!ids.length) return actions;
+    const rows = this.database.prepare(`
+      SELECT item_id, action_kind, path FROM thread_process_command_actions
+      WHERE item_id IN (SELECT value FROM json_each(@ids)) ORDER BY item_id, action_index`).all({
+      ids: JSON.stringify(ids),
+    }) as Array<{ action_kind: string; item_id: number; path: string | null }>;
+    for (const row of rows) {
+      const entry = actions.get(row.item_id) ?? [];
+      entry.push({ kind: row.action_kind, path: row.path ?? "" });
+      actions.set(row.item_id, entry);
+    }
+    return actions;
+  }
+
+  /** Paths each file-change item changed. */
+  #editPaths(items: readonly ItemRow[]) {
+    const ids = items.filter(row => row.type === "fileChange").map(row => row.id);
+    const paths = new Map<number, string[]>();
+    if (!ids.length) return paths;
+    const rows = this.database.prepare(`
+      SELECT item_id, path FROM thread_file_changes
+      WHERE item_id IN (SELECT value FROM json_each(@ids)) ORDER BY item_id, change_index`).all({
+      ids: JSON.stringify(ids),
+    }) as Array<{ item_id: number; path: string }>;
+    for (const row of rows) {
+      const entry = paths.get(row.item_id) ?? [];
+      entry.push(row.path);
+      paths.set(row.item_id, entry);
+    }
+    return paths;
+  }
+
+  #events(
+    items: readonly ItemRow[],
+    actions: ReadonlyMap<number, Array<{ kind: string; path: string }>>,
+    edits: ReadonlyMap<number, string[]>,
+    now: number,
+  ): ThreadTimelineEvent[] {
+    const events: ThreadTimelineEvent[] = [];
+    let applied: string | null = null;
+    for (const row of items) {
+      const base = {
+        at: callStart(row), modelResponse: row.model_response, position: row.id,
+        turnId: row.turn_id, turnIndex: row.turn_index,
+      };
+      switch (row.type) {
+        case "contextCompaction":
+          events.push({ ...base, kind: "compaction", label: "compaction" });
+          continue;
+        case "userMessage":
+          events.push({ ...base, kind: "input", label: row.input_kind === "steer" ? "steer" : "user message" });
+          continue;
+        case "functionCallOutput":
+          if (row.output_namespace === "workbench" && row.output_name === "agent_message") {
+            events.push({ ...base, kind: "input", label: "parent message" });
+          }
+          continue;
+        case "questionnaire":
+        case "approval":
+          if (row.interaction_state === "answered") {
+            events.push({
+              ...base, at: row.resolved_at ?? base.at, kind: "input",
+              label: row.type === "approval" ? "approval answer" : "questionnaire answer",
+            });
+          }
+          continue;
+        case "assistantMessage":
+        case "reasoning":
+        case "plan":
+          events.push({ ...base, kind: "output", endsAt: callEnd(row, base.at, now) });
+          continue;
+        case "fileChange": {
+          const startedAt = base.at;
+          const applied = row.file_change_state === "completed";
+          events.push({
+            ...base, at: startedAt, kind: "call",
+            call: {
+              activity: applied ? "edit" : "tool", command: null, endedAt: callEnd(row, startedAt, now), ok: applied,
+              paths: edits.get(row.id) ?? [], range: null, startedAt, stoppedByPolicy: false, tool: "patch",
+            },
+          });
+          continue;
+        }
+        case "operation": {
+          const mode = appliedMode(row);
+          // Re-selecting the current mode is not a switch, so it must not invent a phase.
+          if (mode && mode !== applied) {
+            applied = mode;
+            events.push({ ...base, kind: "mode", label: `mode ${mode}` });
+          }
+          const call = this.#call(row, actions.get(row.id) ?? [], now);
+          if (call) events.push({ ...base, at: call.startedAt, call, kind: "call" });
+          continue;
+        }
+        default:
+          continue;
+      }
+    }
+    return events;
+  }
+
+  #call(row: ItemRow, actions: readonly { kind: string; path: string }[], now: number): ThreadTimelineCall | null {
+    const startedAt = callStart(row);
+    const endedAt = callEnd(row, startedAt, now);
+    if (row.process_state !== null) {
+      const reads = actions.length && actions.every(action => action.kind === "read" && action.path) ? actions : [];
+      return {
+        activity: reads.length ? "read" : "shell",
+        command: row.command?.trim() || null,
+        endedAt,
+        ok: row.process_state === "completed",
+        paths: reads.map(action => action.path),
+        range: null,
+        startedAt,
+        stoppedByPolicy: (row.error_text ?? "").startsWith(SUBAGENT_SHELL_POLICY_STOP_MARKER),
+        tool: reads.length ? "read" : "shell",
+      };
+    }
+    if (row.tool_name === null) return null;
+    const rule = toolFileActivityRule({
+      callableKind: row.callable_kind, namespace: row.namespace, serverName: row.server_name, toolName: row.tool_name,
+    });
+    const files = rule ? toolFileActivityPaths(rule, parseArguments(row.arguments_json)) : { paths: [], range: null };
+    const applied = edited(row, rule);
+    return {
+      // A refused or failed edit is not a change; it stays a plain tool call so no waste rule reads it as work.
+      activity: rule?.kind === "edit" ? (applied ? "edit" : "tool") : rule?.kind ?? "tool",
+      command: null,
+      endedAt,
+      ok: row.state === "completed",
+      paths: files.paths,
+      range: rule?.kind === "read" ? files.range : null,
+      startedAt,
+      stoppedByPolicy: false,
+      tool: row.tool_name,
+    };
+  }
+
+  /** Latest reported context measurement, as used over its window. */
+  #context(threadId: string) {
+    const row = this.database.prepare(
+      "SELECT last_total_tokens, model_context_window FROM thread_context_usage WHERE thread_id = ?",
+    ).get(threadId) as { last_total_tokens: number | null; model_context_window: number | null } | undefined;
+    return row?.last_total_tokens && row.model_context_window
+      ? { used: row.last_total_tokens, window: row.model_context_window }
+      : null;
+  }
+
+  /**
+   * Usage of the last turn before this window, so the first visible turn prices only its own tokens.
+   * The bounded read never wants the whole thread's usage against a short window.
+   */
+  #baselineUsage(threadId: string, items: readonly ItemRow[]): WorkbenchCumulativeTokenUsage | null {
+    const first = items[0];
+    if (!first) return null;
+    const row = this.database.prepare(`
+      SELECT u.cumulative_input_tokens, u.cumulative_cached_input_tokens, u.cumulative_cache_write_input_tokens,
+        u.cumulative_output_tokens, u.cumulative_reasoning_output_tokens, u.cumulative_total_tokens
+      FROM thread_turns tr JOIN thread_turn_usage u ON u.turn_id = tr.id
+      WHERE tr.thread_id = @threadId AND tr.turn_index < @turnIndex AND u.cumulative_total_tokens IS NOT NULL
+      ORDER BY tr.turn_index DESC LIMIT 1`).get({ threadId, turnIndex: first.turn_index }) as
+      Omit<UsageRow, "admitted_at" | "ended_at" | "harness_id" | "model" | "turn_id" | "turn_index"> | undefined;
+    if (!row || row.cumulative_total_tokens === null) return null;
+    return cumulativeUsage({
+      cumulative_cache_write_input_tokens: row.cumulative_cache_write_input_tokens ?? 0,
+      cumulative_cached_input_tokens: row.cumulative_cached_input_tokens ?? 0,
+      cumulative_input_tokens: row.cumulative_input_tokens ?? 0,
+      cumulative_output_tokens: row.cumulative_output_tokens ?? 0,
+      cumulative_reasoning_output_tokens: row.cumulative_reasoning_output_tokens ?? 0,
+      cumulative_total_tokens: row.cumulative_total_tokens,
+    });
+  }
+
+  /** Usage for the turns this window actually shows, with their real end, so cost lands where each turn ended. */
+  #turns(items: readonly ItemRow[]): ThreadTimelineTurn[] {
+    if (!items.length) return [];
+    const firstIndex = items[0]!.turn_index;
+    const lastIndex = items.at(-1)!.turn_index;
+    const threadId = items[0]!.thread_id;
+    const rows = this.database.prepare(`
+      SELECT tr.id turn_id, tr.turn_index, tr.harness_id, tr.created_at admitted_at,
+        COALESCE(tr.ended_at, tr.started_at, tr.created_at) ended_at, u.model,
+        u.cumulative_input_tokens, u.cumulative_cached_input_tokens, u.cumulative_cache_write_input_tokens,
+        u.cumulative_output_tokens, u.cumulative_reasoning_output_tokens, u.cumulative_total_tokens
+      FROM thread_turns tr
+      LEFT JOIN thread_turn_usage u ON u.turn_id = tr.id
+      WHERE tr.thread_id = @threadId AND tr.turn_index BETWEEN @firstIndex AND @lastIndex
+      ORDER BY tr.turn_index`).all({ firstIndex, lastIndex, threadId }) as UsageRow[];
+    return rows.map(row => ({
+      admittedAt: row.admitted_at,
+      endedAt: row.ended_at,
+      model: row.model,
+      provider: row.harness_id as WorkbenchHarness,
+      turnId: row.turn_id,
+      turnIndex: row.turn_index,
+      usage: row.cumulative_total_tokens === null ? null : {
+        cacheWriteInputTokens: row.cumulative_cache_write_input_tokens ?? 0,
+        cachedInputTokens: row.cumulative_cached_input_tokens ?? 0,
+        inputTokens: row.cumulative_input_tokens ?? 0,
+        outputTokens: row.cumulative_output_tokens ?? 0,
+        reasoningOutputTokens: row.cumulative_reasoning_output_tokens ?? 0,
+        totalTokens: row.cumulative_total_tokens,
+      },
+    }));
+  }
+}

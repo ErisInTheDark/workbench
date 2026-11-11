@@ -263,6 +263,8 @@ export type CodexStdioBridgeReloadState = {
   pendingApprovals?: Map<string, PendingCodexApproval>;
   requestIdAllocator: RequestIdAllocator;
   transcriptActiveTurns?: Map<string, string>;
+  /** Per live turn: the ordinal of the model response currently being produced. */
+  transcriptModelResponses?: Map<string, number>;
   transcriptSteers?: Map<string, WorkbenchSteerHistoryEntry>;
   transcriptThreadContexts?: Map<string, CodexTranscriptThreadContext>;
   upstreamInitialized: boolean;
@@ -668,6 +670,7 @@ export default class CodexStdioBridge {
   private transcriptLastLogAt: number | null = null;
   private transcriptSqliteFailureReported = false;
   private readonly transcriptActiveTurns: Map<string, string>;
+  private readonly transcriptModelResponses: Map<string, number>;
   private readonly transcriptThreadContexts: Map<string, CodexTranscriptThreadContext>;
   private readonly transcriptSteers: Map<string, WorkbenchSteerHistoryEntry>;
   private readonly unmaterializedThreadIds: Set<string>;
@@ -749,6 +752,7 @@ export default class CodexStdioBridge {
     }
     this.requestIdAllocator = initialState?.requestIdAllocator ?? { next: 1 };
     this.transcriptActiveTurns = new Map(initialState?.transcriptActiveTurns);
+    this.transcriptModelResponses = new Map(initialState?.transcriptModelResponses);
     this.transcriptThreadContexts = structuredClone(initialState?.transcriptThreadContexts ?? new Map());
     if (restartingAppServer) {
       for (const context of this.transcriptThreadContexts.values()) delete context.usageContext;
@@ -788,6 +792,7 @@ export default class CodexStdioBridge {
       for (const requestKey of this.pendingApprovals.keys()) this.approvals.close(requestKey);
       this.pendingApprovals.clear();
       this.transcriptActiveTurns.clear();
+      this.transcriptModelResponses.clear();
       this.unmaterializedThreadIds.clear();
       this.upstreamInitialized = false;
     }
@@ -875,6 +880,7 @@ export default class CodexStdioBridge {
       pendingApprovals: new Map(this.pendingApprovals),
       requestIdAllocator: this.requestIdAllocator,
       transcriptActiveTurns: options.restartingAppServer ? new Map() : new Map(this.transcriptActiveTurns),
+      transcriptModelResponses: options.restartingAppServer ? new Map() : new Map(this.transcriptModelResponses),
       transcriptSteers: structuredClone(this.transcriptSteers),
       transcriptThreadContexts: structuredClone(this.transcriptThreadContexts),
       unmaterializedThreadIds: options.restartingAppServer ? new Set() : new Set(this.unmaterializedThreadIds),
@@ -887,6 +893,7 @@ export default class CodexStdioBridge {
     for (const requestKey of this.pendingApprovals.keys()) this.approvals.close(requestKey);
     this.pendingApprovals.clear();
     this.transcriptActiveTurns.clear();
+    this.transcriptModelResponses.clear();
     this.unmaterializedThreadIds.clear();
     for (const pending of this.pendingResponses.values()) {
       if (pending.toolContext) {
@@ -1999,7 +2006,10 @@ export default class CodexStdioBridge {
   private async handleUpstreamNonResponseMessage(message: unknown, replayingEarlyStart = false) {
     const signal = this.generation.signal;
     if (isJsonRpcServerRequest(message)) {
-      const observation = createCodexTranscriptProviderDynamicToolObservation(message, Date.now());
+      const created = createCodexTranscriptProviderDynamicToolObservation(message, Date.now());
+      const requestModelResponse = this.readTranscriptModelResponse(asString(asRecord(message.params)?.turnId));
+      const observation = created && requestModelResponse
+        ? { ...created, modelResponse: requestModelResponse } : created;
       if (observation && this.identities) await this.persistTranscript(() => admitNativeTranscriptObservations(this.identities!, [observation]), signal);
       signal.throwIfAborted();
       if (this.identities) {
@@ -2078,6 +2088,14 @@ export default class CodexStdioBridge {
         if (threadId) this.unmaterializedThreadIds.delete(threadId);
         if (threadId && turnId) this.rememberTranscriptActiveTurn(threadId, turnId);
       }
+      // Upstream completes a response, then reports its tokens; the next items belong to the next response.
+      if (message.method === "thread/tokenUsage/updated") {
+        const completedTurnId = asString(asRecord(message.params)?.turnId);
+        if (completedTurnId) this.noteTranscriptResponseCompleted(completedTurnId);
+      }
+      const liveItemModelResponse = message.method === "item/started" || message.method === "item/completed"
+        ? this.readTranscriptModelResponse(asString(asRecord(message.params)?.turnId))
+        : undefined;
       if (message.method === "item/started" || message.method === "item/completed") {
         this.fileChanges.recordTurnCursor(message.params);
         const params = asRecord(message.params);
@@ -2099,7 +2117,10 @@ export default class CodexStdioBridge {
       if (message.method === "turn/completed") {
         const turnId = asString(asRecord(message.params)?.turnId)
           ?? asString(asRecord(asRecord(message.params)?.turn)?.id);
-        if (turnId) this.transcriptActiveTurns.delete(turnId);
+        if (turnId) {
+          this.transcriptActiveTurns.delete(turnId);
+          this.transcriptModelResponses.delete(turnId);
+        }
         const threadId = asString(asRecord(message.params)?.threadId);
         for (const [key, pending] of this.pendingApprovals) {
           // Shown approvals end through serverRequest/resolved; automatic refusals end with their turn.
@@ -2197,7 +2218,9 @@ export default class CodexStdioBridge {
         const normalisedMessage = threadId
           ? (await this.persistTranscript(() => externalizeCodexTranscriptInlineImages(message, { assets: this.transcriptAssets, threadId }))).value
           : message;
-        const providerObservations = await this.createSqliteProviderNotificationObservations(normalisedMessage, settingsTurnId);
+        const providerObservations = await this.createSqliteProviderNotificationObservations(
+          normalisedMessage, settingsTurnId, liveItemModelResponse,
+        );
         if (syntheticFileChangeNotification) {
           providerObservations.push(
             ...await this.createSqliteProviderNotificationObservations(syntheticFileChangeNotification),
@@ -3328,9 +3351,28 @@ export default class CodexStdioBridge {
 
   private rememberTranscriptActiveTurn(threadId: string, turnId: string) {
     for (const [knownTurnId, knownThreadId] of this.transcriptActiveTurns) {
-      if (knownThreadId === threadId) this.transcriptActiveTurns.delete(knownTurnId);
+      if (knownThreadId !== threadId) continue;
+      this.transcriptActiveTurns.delete(knownTurnId);
+      this.transcriptModelResponses.delete(knownTurnId);
     }
     this.transcriptActiveTurns.set(turnId, threadId);
+    this.transcriptModelResponses.set(turnId, 1);
+  }
+
+  /**
+   * Upstream drains a response's in-flight items before emitting its token count, so every item seen before the
+   * count belongs to that response. Snapshots and completions never pass through here and stay unrecorded.
+   */
+  private noteTranscriptResponseCompleted(turnId: string) {
+    const responses = this.transcriptModelResponses.get(turnId);
+    if (responses) this.transcriptModelResponses.set(turnId, responses + 1);
+  }
+
+  /** Read the stamp now: a later usage notification advances the counter while this item is still queued. */
+  private readTranscriptModelResponse(turnId: string | null | undefined) {
+    if (!turnId) return undefined;
+    const responses = this.transcriptModelResponses.get(turnId);
+    return responses ? `codex:${responses}` : undefined;
   }
 
   private readTranscriptActiveTurnId(threadId: string) {
@@ -3447,6 +3489,7 @@ export default class CodexStdioBridge {
   private async createSqliteProviderNotificationObservations(
     notification: JsonRpcNotification,
     settingsTurnId?: string,
+    liveItemModelResponse?: string,
   ): Promise<NativeTranscriptObservation[]> {
     if (!this.sqliteTranscriptEnabled) return [];
     if (notification.method === "thread/settings/updated") {
@@ -3502,6 +3545,7 @@ export default class CodexStdioBridge {
         : readNotificationNumberParam(notification, "completedAtMs");
       return [createCodexTranscriptProviderItemLifecycleObservation({
         item, method: notification.method, observedAt: providerObservedAt ?? Date.now(), threadId, turnId,
+        ...(liveItemModelResponse ? { modelResponse: liveItemModelResponse } : {}),
       })];
     }
     const sourceTurn = asRecord(params?.turn) as CodexTurnSource | null;

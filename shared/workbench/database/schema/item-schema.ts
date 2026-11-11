@@ -9,7 +9,7 @@
  * - threadItemContextCompactions/threadItemContextCompactionExecutions/threadItemContextCompactionHandoffs/threadItemUnknown: compaction, native
  *   execution evidence, the handoff a Workbench compaction delivers to its fresh session, and opaque item storage.
  * - threadItemToolOutputs/threadToolOutputParts: tool-output storage.
- * - threadItemTimelines/threadItemTimelineAliases: item timing storage.
+ * - threadItemTimelines/threadItemTimelineAliases: item timing and model-response evidence.
  * - itemTables/ItemSchemaRows: current item inventory and row types.
  * - itemSchemaHistory: item schema release history.
  */
@@ -708,7 +708,20 @@ const threadItemTimelinesV1 = defineTable("thread_item_timelines", {
   started_at: integer(),
   completed_at: integer(),
 });
-const threadItemTimelinesHistory = initialHistory(threadItemTimelinesV1);
+const threadItemTimelinesV2 = evolveTable(threadItemTimelinesV1, {
+  add: { model_response: text() },
+});
+const threadItemTimelinesHistory = defineTableHistory({
+  current: threadItemTimelinesV2,
+  versions: [
+    tableVersion({ schemaVersion: databaseReleases.initialTranscript.version, table: threadItemTimelinesV1, migration: createTable(threadItemTimelinesV1) }),
+    tableVersion({
+      schemaVersion: databaseReleases.modelResponses.version,
+      table: threadItemTimelinesV2,
+      migration: addColumns({ from: threadItemTimelinesV1, to: threadItemTimelinesV2, columns: ["model_response"] }),
+    }),
+  ],
+});
 export const threadItemTimelines = threadItemTimelinesHistory.current;
 
 const threadItemTimelineAliasesV1 = defineTable("thread_item_timeline_aliases", {

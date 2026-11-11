@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchTranscriptCommandController: answer `wb transcript` with one history query in the items view per
- *   request, reading what Thread Recall reaches for named threads and the caller's own project otherwise.
+ *   request, or one bounded timeline analysis of a named thread, reading what Thread Recall reaches for named threads
+ *   and the caller's own project otherwise.
  */
 import { z } from "zod";
 import { logProcess } from "workbench-shared/process/process-log";
@@ -11,11 +12,15 @@ import {
   type HistoryPage,
   type HistoryQuery,
 } from "../database/history/history-query-contract";
+import type { ThreadTimelineFacts } from "./thread-timeline";
+import { analyseThreadTimeline, renderThreadTimeline } from "./thread-timeline";
 import { renderTranscriptPage, transcriptPageOutput } from "./transcript-command-markdown";
 
 interface Options {
   materializeTurn(threadId: string, turnId: string, signal: AbortSignal): Promise<void>;
   read(query: HistoryQuery): Promise<HistoryPage>;
+  /** One bounded timeline read of a named thread; null when the thread is unknown. */
+  readTimeline(threadId: string, window: { since: number | null; until: number | null }): Promise<ThreadTimelineFacts | null>;
   /** The caller's project; fails when its folder belongs to none. */
   resolveProjectId(cwd: string): Promise<string>;
   /** Fails for a thread Thread Recall would refuse. */
@@ -47,6 +52,18 @@ export default class WorkbenchTranscriptCommandController {
       signal.throwIfAborted();
       const scoped = await this.#scoped(query, cwd, callerThreadId, allProjects);
       signal.throwIfAborted();
+      if (query.action === "timeline") {
+        const facts = await this.options.readTimeline(query.threads[0]!, { since: query.since, until: query.until });
+        signal.throwIfAborted();
+        if (!facts) throw new HistoryQueryError(`Unknown Workbench thread: ${query.threads[0]}`);
+        const analysis = analyseThreadTimeline(facts);
+        const headers = { "Cache-Control": "no-store" };
+        return query.json
+          ? Response.json(analysis, { headers })
+          : new Response(renderThreadTimeline(analysis, { summary: query.summary }), {
+            headers: { ...headers, "Content-Type": "text/markdown; charset=utf-8" },
+          });
+      }
       if (provider) {
         await this.options.materializeTurn(query.threads[0]!, query.turn!, signal);
         signal.throwIfAborted();

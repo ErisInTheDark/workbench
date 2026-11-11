@@ -23,7 +23,7 @@ export const HISTORY_ITEM_KINDS = [
 export type HistoryItemKind = typeof HISTORY_ITEM_KINDS[number];
 export const HISTORY_NARRATIVE_KINDS = WORKBENCH_THREAD_RECALL_KINDS satisfies readonly HistoryItemKind[];
 export type HistoryNarrativeKind = WorkbenchThreadRecallKind;
-export const HISTORY_QUERY_ACTIONS = ["projects", "threads", "turns", "search", "read", "show", "stats"] as const;
+export const HISTORY_QUERY_ACTIONS = ["projects", "threads", "turns", "search", "read", "show", "stats", "timeline"] as const;
 
 const queryFields = {
   view: z.enum(["items", "narrative"]).default("items"),
@@ -50,6 +50,8 @@ const queryFields = {
   limit: z.number().int().min(1).max(50).default(20),
   cursor: z.string().min(1).max(16000).nullable().default(null),
   json: z.boolean().default(false),
+  /** Timeline only: totals, phases and waste without one row per step. */
+  summary: z.boolean().default(false),
 };
 
 export const HistoryQuerySchema = z.object({
@@ -59,7 +61,8 @@ export const HistoryQuerySchema = z.object({
   hiddenChecklists: z.array(ProofOfWorkChecklistSchema).default([]),
 }).strict().superRefine((query, context) => {
   const fail = (message: string) => context.addIssue({ code: "custom", message });
-  if (["read", "show", "turns"].includes(query.action) && query.threads.length !== 1) fail("Pass exactly one --thread <wb-thread-id>.");
+  if (["read", "show", "turns", "timeline"].includes(query.action) && query.threads.length !== 1) fail("Pass exactly one --thread <wb-thread-id>.");
+  if (query.action !== "timeline" && query.summary) fail("--summary is only valid for timeline.");
   if (query.action === "show" && !query.item) fail("--item is required.");
   if (query.action === "search" && !query.query) fail("--query is required.");
   if (query.since !== null && query.until !== null && query.since > query.until) fail("--since must not follow --until.");

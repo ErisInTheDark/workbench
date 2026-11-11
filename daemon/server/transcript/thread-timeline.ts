@@ -1,0 +1,503 @@
+/*
+ * Exports:
+ * - ThreadTimelineActivity: how one call spent its time, classified without provider shapes.
+ * - ThreadTimelineCall: one recorded call as the analysis sees it.
+ * - ThreadTimelineEvent: one ordered call, input, mode, compaction or output fact.
+ * - ThreadTimelineTurn: one turn's admission, end and cumulative usage.
+ * - ThreadTimelineFacts: one bounded repository read, ready for analysis.
+ * - ThreadTimelineStep: calls one recorded model response issued.
+ * - ThreadTimelineTotals: measured work and usage totals with explicit missing-evidence counts.
+ * - ThreadTimelinePhase: work between two conversation boundaries, with its own wall time.
+ * - ThreadTimelineWaste: one waste finding.
+ * - ThreadTimelineAnalysis: steps, phases, totals and waste.
+ * - analyseThreadTimeline: group calls into recorded steps and derive phases, totals and waste.
+ * - renderThreadTimeline: a bounded text report of one analysis.
+ */
+import { formatDuration } from "workbench-shared/workbench/format-duration";
+import type { WorkbenchHarness } from "workbench-shared/types";
+import { usageDelta, type WorkbenchCumulativeTokenUsage } from "workbench-shared/workbench/stats/workbench-stats-usage";
+import { estimateApiTokenCost } from "../stats/api-pricing.ts";
+
+export type ThreadTimelineActivity = "read" | "edit" | "shell" | "tool";
+
+export interface ThreadTimelineCall {
+  /** What the call spent its time on; edits count as edits, not reads. */
+  activity: ThreadTimelineActivity;
+  command: string | null;
+  endedAt: number;
+  ok: boolean;
+  /** Paths the call read or changed; empty when it names none. */
+  paths: readonly string[];
+  /** The read range the call named, such as `40-80`; null for an unbounded read. */
+  range: string | null;
+  startedAt: number;
+  /** Its parent's shell policy stopped it. */
+  stoppedByPolicy: boolean;
+  tool: string;
+}
+
+export interface ThreadTimelineEvent {
+  at: number;
+  /** `output` is model text or reasoning, which bounds the window without splitting a phase. */
+  kind: "call" | "input" | "mode" | "compaction" | "output";
+  label?: string;
+  modelResponse: string | null;
+  /** When the item stopped, for events that carry no call. */
+  endsAt?: number;
+  position: number;
+  call?: ThreadTimelineCall;
+  turnId: string;
+  turnIndex: number;
+}
+
+export interface ThreadTimelineTurn {
+  admittedAt: number;
+  endedAt: number;
+  model: string | null;
+  provider: WorkbenchHarness;
+  turnId: string;
+  turnIndex: number;
+  /** Cumulative thread usage as the turn ended; null when the turn reported none. */
+  usage: WorkbenchCumulativeTokenUsage | null;
+}
+
+export interface ThreadTimelineFacts {
+  /** Cumulative usage of the last turn before the window, so the first window turn prices only its own work. */
+  baselineUsage: WorkbenchCumulativeTokenUsage | null;
+  compactions: number;
+  /** Latest reported context measurement; null when the provider never reported one. */
+  context: { used: number; window: number } | null;
+  events: readonly ThreadTimelineEvent[];
+  /** Turns whose stored payload expired, so their items are absent rather than empty. */
+  expiredTurns: number;
+  harness: WorkbenchHarness | null;
+  threadId: string;
+  title: string;
+  /** Older items exist beyond this bounded window. */
+  truncated: boolean;
+  turns: readonly ThreadTimelineTurn[];
+}
+
+export interface ThreadTimelineStep {
+  calls: ThreadTimelineCall[];
+  endedAt: number;
+  modelResponse: string | null;
+  /** Gap since all earlier-starting steps ended; null for the earliest step. */
+  thinkMs: number | null;
+  startedAt: number;
+  /** First call start to last call end, so a sequential batch reads as one tool span. */
+  toolsMs: number;
+  turnId: string;
+}
+
+export interface ThreadTimelineTotals {
+  calls: number;
+  costUsd: number | null;
+  edits: number;
+  steps: number;
+  thinkMs: number;
+  tokens: { input: number; output: number };
+  toolsMs: number;
+  /** Turns whose tokens had no recorded model, so no price could be attached. */
+  unpricedTurns: number;
+  unrecorded: number;
+  /** Turns that reported no usage at all. */
+  unreportedTurns: number;
+}
+
+export interface ThreadTimelinePhase {
+  beginsWith: string;
+  calls: number;
+  costUsd: number | null;
+  edits: number;
+  steps: number;
+  thinkMs: number;
+  tokens: { input: number; output: number };
+  toolsMs: number;
+  startedAt: number;
+  wallMs: number;
+}
+
+export type ThreadTimelineWaste =
+  | { afterCompaction: number; count: number; kind: "reread"; path: string; range: string | null }
+  | { endedAt: number; kind: "burst"; startedAt: number; steps: number }
+  | { command: string; count: number; kind: "rerun"; totalMs: number }
+  | { commands: string[]; count: number; kind: "policy" }
+  | { durationMs: number; kind: "tail"; steps: number };
+
+export interface ThreadTimelineAnalysis {
+  compactions: number;
+  context: { used: number; window: number } | null;
+  expiredTurns: number;
+  harness: WorkbenchHarness | null;
+  phases: ThreadTimelinePhase[];
+  steps: ThreadTimelineStep[];
+  threadId: string;
+  title: string;
+  totals: ThreadTimelineTotals;
+  truncated: boolean;
+  wallMs: number;
+  waste: ThreadTimelineWaste[];
+}
+
+const MINIMUM_RERUN_MS = 20_000;
+const MINIMUM_TAIL_MS = 5 * 60_000;
+const BURST_STEPS = 4;
+
+const emptyTokens = () => ({ input: 0, output: 0 });
+
+/** Union of spans, so overlapping work is measured once. */
+function measured(spans: readonly (readonly [number, number])[]) {
+  const merged: Array<[number, number]> = [];
+  for (const [start, end] of [...spans].sort((left, right) => left[0] - right[0] || left[1] - right[1])) {
+    const last = merged.at(-1);
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  return merged.reduce((total, [start, end]) => total + Math.max(0, end - start), 0);
+}
+
+function normaliseCommand(command: string) {
+  return command.replace(/\s+/gu, " ").trim();
+}
+
+function priceTurn(turn: ThreadTimelineTurn, usage: WorkbenchCumulativeTokenUsage) {
+  const cached = Math.min(usage.inputTokens, usage.cachedInputTokens);
+  const written = Math.min(Math.max(0, usage.inputTokens - cached), usage.cacheWriteInputTokens);
+  const estimate = estimateApiTokenCost({
+    cacheWriteInputTokens: written, cachedInputTokens: cached, inputTokens: usage.inputTokens, model: turn.model,
+    occurredAt: turn.endedAt, outputTokens: usage.outputTokens, provider: turn.provider, serviceTier: null,
+  });
+  return { estimate, input: usage.inputTokens, output: usage.outputTokens };
+}
+
+/**
+ * Calls grouped by the (turn, model response) that issued them, in the order each group's first call appears.
+ * A call with no recorded response cannot prove it shares one, so it is always its own step.
+ */
+function groupSteps(events: readonly ThreadTimelineEvent[]): ThreadTimelineStep[] {
+  const groups = new Map<string, { response: string | null; turnId: string; calls: ThreadTimelineCall[] }>();
+  let unrecorded = 0;
+  for (const event of events) {
+    const call = event.call;
+    if (event.kind !== "call" || !call) continue;
+    const key = event.modelResponse === null
+      ? `\0unrecorded:${unrecorded++}`
+      : `${event.turnId}\0${event.modelResponse}`;
+    const group = groups.get(key) ?? { response: event.modelResponse, turnId: event.turnId, calls: [] };
+    group.calls.push(call);
+    groups.set(key, group);
+  }
+  const steps: ThreadTimelineStep[] = [...groups.values()].map(group => {
+    const startedAt = Math.min(...group.calls.map(call => call.startedAt));
+    const endedAt = Math.max(...group.calls.map(call => call.endedAt));
+    return {
+      calls: group.calls, endedAt, modelResponse: group.response,
+      startedAt, thinkMs: null, toolsMs: Math.max(0, endedAt - startedAt), turnId: group.turnId,
+    };
+  });
+  // Late admission can differ from execution order; measure gaps without reordering canonical steps.
+  let previousEnd: number | null = null;
+  for (const step of [...steps].sort((left, right) => left.startedAt - right.startedAt)) {
+    step.thinkMs = previousEnd === null ? null : Math.max(0, step.startedAt - previousEnd);
+    previousEnd = Math.max(previousEnd ?? step.endedAt, step.endedAt);
+  }
+  return steps;
+}
+
+function countEdits(calls: readonly ThreadTimelineCall[]) {
+  return calls.filter(call => call.activity === "edit").length;
+}
+
+export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelineAnalysis {
+  const steps = groupSteps(facts.events);
+  const calls = facts.events.flatMap(event => event.call ? [event.call] : []);
+  const wallStart = facts.events.length
+    ? facts.events.reduce((earliest, event) => Math.min(earliest, event.call?.startedAt ?? event.at), Number.POSITIVE_INFINITY)
+    : facts.turns[0]?.endedAt ?? 0;
+  const wallEnd = facts.events.reduce(
+    (latest, event) => Math.max(latest, event.call?.endedAt ?? event.endsAt ?? event.at), wallStart,
+  );
+  const wallMs = Number.isFinite(wallStart) ? Math.max(0, wallEnd - wallStart) : 0;
+
+  // One phase per boundary, in order: a boundary that starts no work still shows its own empty phase.
+  const starts: Array<{ label: string; startedAt: number }> = [{ label: "start", startedAt: wallStart }];
+  const boundaries = facts.events
+    .filter(event => event.kind === "mode")
+    .map(event => ({ at: event.at, label: event.label ?? event.kind, position: event.position }))
+    .concat(facts.turns.map(turn => ({ at: turn.admittedAt, label: "turn start", position: -1 })))
+    .filter(boundary => boundary.at >= wallStart && boundary.at <= wallEnd)
+    .sort((left, right) => left.at - right.at || left.position - right.position);
+  for (const boundary of boundaries) {
+    const last = starts.at(-1)!;
+    if (boundary.at < last.startedAt) continue;
+    if (boundary.at === last.startedAt && starts.length === 1) {
+      // Opening the window is itself work starting, so its first boundary names the phase.
+      last.label = boundary.label;
+      continue;
+    }
+    if (boundary.at === last.startedAt) continue;
+    starts.push({ label: boundary.label, startedAt: boundary.at });
+  }
+  const phases: ThreadTimelinePhase[] = starts.map((start, index) => ({
+    beginsWith: start.label,
+    calls: 0,
+    costUsd: 0,
+    edits: 0,
+    steps: 0,
+    thinkMs: 0,
+    tokens: emptyTokens(),
+    toolsMs: 0,
+    startedAt: start.startedAt,
+    wallMs: Math.max(0, (starts[index + 1]?.startedAt ?? wallEnd) - start.startedAt),
+  }));
+  const phaseAt = (at: number) => {
+    let index = 0;
+    for (let candidate = 0; candidate < phases.length; candidate += 1) {
+      if (phases[candidate]!.startedAt > at) break;
+      index = candidate;
+    }
+    return phases[index]!;
+  };
+  /** Splits one real interval across the phases it passes through, so no time is counted twice or hidden. */
+  const allocate = (start: number, end: number, add: (phase: ThreadTimelinePhase, from: number, to: number) => void) => {
+    for (let index = 0; index < phases.length; index += 1) {
+      const phase = phases[index]!;
+      const from = Math.max(start, phase.startedAt);
+      const to = Math.min(end, phases[index + 1]?.startedAt ?? wallEnd);
+      if (to > from) add(phase, from, to);
+    }
+  };
+  const toolSpans = new Map<ThreadTimelinePhase, Array<[number, number]>>();
+  for (const step of steps) {
+    phaseAt(step.startedAt).steps += 1;
+    const thinkStart = step.thinkMs === null ? step.startedAt : Math.max(wallStart, step.startedAt - step.thinkMs);
+    allocate(thinkStart, step.startedAt, (owner, from, to) => { owner.thinkMs += to - from; });
+    // A whole batch span, so a response's own gaps count as tool time; the union keeps overlaps single.
+    allocate(step.startedAt, step.endedAt, (owner, from, to) => {
+      const spans = toolSpans.get(owner) ?? [];
+      spans.push([from, to]);
+      toolSpans.set(owner, spans);
+    });
+  }
+  for (const call of calls) {
+    const phase = phaseAt(call.startedAt);
+    phase.calls += 1;
+    if (call.activity === "edit") phase.edits += 1;
+  }
+  for (const [phase, spans] of toolSpans) phase.toolsMs = measured(spans);
+  const toolsMs = measured(steps.map(step => [step.startedAt, step.endedAt] as const));
+  const thinkMs = steps.reduce((total, step) => total + (step.thinkMs ?? 0), 0);
+
+  // Cost: per-turn deltas attributed where the turn ended. The window's first turn prices against the
+  // last snapshot before the window, so older work never leaks into a bounded read.
+  const tokens = emptyTokens();
+  let costUsd: number | null = null;
+  let unpricedTurns = 0;
+  let unreportedTurns = 0;
+  let previous: WorkbenchCumulativeTokenUsage | undefined = facts.baselineUsage ?? undefined;
+  for (const turn of facts.turns) {
+    if (!turn.usage) { unreportedTurns += 1; continue; }
+    const delta = usageDelta(turn.usage, previous);
+    previous = turn.usage;
+    const priced = priceTurn(turn, delta);
+    const phase = phaseAt(turn.endedAt);
+    tokens.input += priced.input;
+    tokens.output += priced.output;
+    phase.tokens.input += priced.input;
+    phase.tokens.output += priced.output;
+    if (!priced.estimate) {
+      unpricedTurns += 1;
+      phase.costUsd = null;
+      continue;
+    }
+    costUsd = (costUsd ?? 0) + priced.estimate.totalUsd;
+    if (phase.costUsd !== null) phase.costUsd += priced.estimate.totalUsd;
+  }
+
+  return {
+    compactions: facts.compactions,
+    context: facts.context,
+    expiredTurns: facts.expiredTurns,
+    harness: facts.harness,
+    phases: phases.filter(phase => phase.wallMs > 0 || phase.steps > 0 || phase.calls > 0 || phase.tokens.input > 0),
+    steps,
+    threadId: facts.threadId,
+    title: facts.title,
+    totals: {
+      calls: calls.length, costUsd, edits: countEdits(calls),
+      steps: steps.length, thinkMs, tokens, toolsMs, unpricedTurns,
+      unrecorded: steps.filter(step => step.modelResponse === null).length,
+      unreportedTurns,
+    },
+    truncated: facts.truncated,
+    wallMs,
+    waste: readWaste(facts.events, steps),
+  };
+}
+
+function readWaste(events: readonly ThreadTimelineEvent[], steps: readonly ThreadTimelineStep[]): ThreadTimelineWaste[] {
+  const waste: ThreadTimelineWaste[] = [];
+  const calls = events.flatMap(event => event.call ? [event.call] : []);
+
+  // Rereads: the same path and range again with no edit to that path between. Each path keeps its own
+  // history, so an edit elsewhere cannot hide a reread here, and a compaction marks the next one.
+  const readings = new Map<string, { compactionIndex: number; count: number }>();
+  const findings = new Map<string, { afterCompaction: number; count: number }>();
+  let compactionIndex = 0;
+  for (const event of events) {
+    if (event.kind === "compaction") { compactionIndex += 1; continue; }
+    const call = event.call;
+    if (!call) continue;
+    if (call.activity === "edit") {
+      for (const path of call.paths) {
+        for (const key of [...readings.keys()]) if (key.startsWith(`${path}\0`)) readings.delete(key);
+      }
+      continue;
+    }
+    if (call.activity !== "read") continue;
+    for (const path of call.paths) {
+      const key = `${path}\0${call.range ?? ""}`;
+      const previous = readings.get(key);
+      const count = (previous?.count ?? 0) + 1;
+      readings.set(key, { compactionIndex, count });
+      if (count < 2) continue;
+      const entry = findings.get(key) ?? { afterCompaction: 0, count: 0 };
+      entry.count = count;
+      if (previous && previous.compactionIndex !== compactionIndex) entry.afterCompaction += 1;
+      findings.set(key, entry);
+    }
+  }
+  for (const [key, entry] of findings) {
+    const [path, range] = key.split("\0") as [string, string];
+    waste.push({ afterCompaction: entry.afterCompaction, count: entry.count, kind: "reread", path, range: range || null });
+  }
+
+  // Bursts: consecutive recorded steps that each made exactly one read. An unrecorded step is never a burst member.
+  let run: ThreadTimelineStep[] = [];
+  const flushRun = () => {
+    if (run.length >= BURST_STEPS) {
+      waste.push({ endedAt: run.at(-1)!.endedAt, kind: "burst", startedAt: run[0]!.startedAt, steps: run.length });
+    }
+    run = [];
+  };
+  for (const step of steps) {
+    const singleRead = step.modelResponse !== null
+      && step.calls.length === 1 && step.calls[0]!.activity === "read";
+    if (singleRead) run.push(step);
+    else flushRun();
+  }
+  flushRun();
+
+  // Reruns: the same normalised command at least the threshold, with no edit anywhere between. An edit
+  // closes the current run, so later commands start fresh while earlier pairs still count.
+  const reruns = new Map<string, { count: number; totalMs: number }>();
+  const report = () => {
+    for (const [command, entry] of [...reruns].sort((left, right) => right[1].totalMs - left[1].totalMs)) {
+      if (entry.count > 1) waste.push({ command, count: entry.count, kind: "rerun", totalMs: entry.totalMs });
+    }
+    reruns.clear();
+  };
+  for (const event of events) {
+    const call = event.call;
+    if (!call) continue;
+    if (call.activity === "edit") { report(); continue; }
+    if (call.activity !== "shell" || !call.command) continue;
+    const durationMs = call.endedAt - call.startedAt;
+    if (durationMs < MINIMUM_RERUN_MS) continue;
+    const command = normaliseCommand(call.command);
+    const entry = reruns.get(command) ?? { count: 0, totalMs: 0 };
+    entry.count += 1;
+    entry.totalMs += durationMs;
+    reruns.set(command, entry);
+  }
+  report();
+
+  // Policy stops are recorded by execution, so the analysis never re-derives them from failure text.
+  const stopped = calls.filter(call => call.stoppedByPolicy && call.command);
+  if (stopped.length) waste.push({ commands: stopped.map(call => call.command!), count: stopped.length, kind: "policy" });
+
+  // Tail: work after the last edit, up to the last stored end, including final model output.
+  const lastEdit = events.reduce((latest, event) => event.call?.activity === "edit" ? event.call.endedAt : latest, Number.NEGATIVE_INFINITY);
+  if (Number.isFinite(lastEdit)) {
+    const lastAt = events.reduce((latest, event) => Math.max(latest, event.call?.endedAt ?? event.endsAt ?? event.at), lastEdit);
+    const durationMs = lastAt - lastEdit;
+    if (durationMs > MINIMUM_TAIL_MS) {
+      waste.push({ durationMs, kind: "tail", steps: steps.filter(step => step.startedAt > lastEdit).length });
+    }
+  }
+  return waste;
+}
+
+function compact(value: number) {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1_000) return `${Math.round(value / 1_000)}k`;
+  return String(value);
+}
+
+function clock(at: number) {
+  return new Date(at).toISOString().slice(11, 19);
+}
+
+function cost(value: number | null) {
+  return value === null ? "unpriced" : `~$${value.toFixed(2)}`;
+}
+
+export function renderThreadTimeline(analysis: ThreadTimelineAnalysis, options: { summary: boolean }) {
+  const { totals } = analysis;
+  const lines = [
+    `${analysis.title} | ${analysis.threadId.slice(0, 8)} | ${analysis.harness ?? "provider unrecorded"} | ${formatDuration(analysis.wallMs)} wall | `
+      + `${totals.steps} steps / ${totals.calls} calls (${totals.unrecorded} unrecorded) | ${analysis.compactions} compactions | `
+      + `${compact(totals.tokens.input)} in / ${compact(totals.tokens.output)} out | ${cost(totals.costUsd)}`
+      + (analysis.context ? ` | context now ${compact(analysis.context.used)}/${compact(analysis.context.window)}` : " | context not reported"),
+    ...analysis.truncated ? ["older items are outside this window"] : [],
+    ...analysis.expiredTurns ? [`${analysis.expiredTurns} turns expired; their item history is unavailable`] : [],
+    ...totals.unpricedTurns ? [`${totals.unpricedTurns} turns reported no model, so their tokens are unpriced`] : [],
+    ...totals.unreportedTurns ? [`${totals.unreportedTurns} turns reported no usage at all`] : [],
+  ];
+  if (analysis.phases.length) {
+    lines.push("phases", "  start(UTC)  wall  think  tools  steps calls edits  tokens  cost  begins with");
+    for (const phase of analysis.phases) {
+      lines.push("  " + [
+        clock(phase.startedAt), formatDuration(phase.wallMs), formatDuration(phase.thinkMs), formatDuration(phase.toolsMs),
+        phase.steps, phase.calls, phase.edits, compact(phase.tokens.input), cost(phase.costUsd), phase.beginsWith,
+      ].join("  "));
+    }
+  }
+  if (analysis.waste.length) {
+    lines.push("waste");
+    for (const flag of analysis.waste) {
+      switch (flag.kind) {
+        case "reread":
+          lines.push(`  reread  ${flag.path}${flag.range ? ` ${flag.range}` : ""} x${flag.count}`
+            + (flag.afterCompaction ? ` (${flag.afterCompaction} after compaction)` : "") + " (same range re-read with no edit between)");
+          break;
+        case "burst":
+          lines.push(`  burst   ${flag.steps} one-read steps in a row, ${clock(flag.startedAt)}-${clock(flag.endedAt)} (one batched step would do)`);
+          break;
+        case "rerun":
+          lines.push(`  rerun   ${flag.command} x${flag.count}, ${formatDuration(flag.totalMs)} total, no edit between`);
+          break;
+        case "policy":
+          lines.push(`  policy  ${flag.count} commands stopped by shell policy`);
+          break;
+        case "tail":
+          lines.push(`  tail    ${formatDuration(flag.durationMs)} after the last edit, ${flag.steps} steps`);
+          break;
+      }
+    }
+  }
+  if (!options.summary) {
+    for (const step of analysis.steps) {
+      lines.push(
+        `  ${clock(step.startedAt)}  think ${step.thinkMs === null ? "-" : formatDuration(step.thinkMs)}  tools ${formatDuration(step.toolsMs)}`
+          + (step.modelResponse === null ? "  response unrecorded" : ""),
+      );
+      for (const call of step.calls) {
+        lines.push(`    ${call.tool.padEnd(6).slice(0, 6)} ${formatDuration(call.endedAt - call.startedAt).padStart(7)}`
+          + (call.paths.length ? `  ${call.paths.join(", ")}` : call.command ? `  ${call.command}` : ""));
+      }
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}

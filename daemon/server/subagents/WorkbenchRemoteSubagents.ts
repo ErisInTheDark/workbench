@@ -11,16 +11,17 @@
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type {
-  WorkbenchComposerProfile, WorkbenchHarness, WorkbenchPendingUserInputRequest, WorkbenchSubagentRelationship,
+  WorkbenchComposerProfile, WorkbenchHarness, WorkbenchPendingUserInputRequest, WorkbenchSubagentActivity,
+  WorkbenchSubagentActivityFacts, WorkbenchSubagentRelationship,
 } from "workbench-shared/types";
 import {
   ThreadReferenceSchema, WorkbenchThreadIdSchema, type DaemonId, type ProjectId, type ThreadReference, type WorkbenchThreadId,
 } from "workbench-shared/workbench/identity";
 import type { NetworkHistoryEntry, NetworkTarget } from "workbench-shared/workbench/network/network-access";
 import {
-  RemoteChildApprovalSchema, RemoteChildRowSchema, RemoteCommandAuditResultSchema, RemoteTakenBackChildSchema, type RemoteCall, type RemoteCaller,
-  type RemoteChildApproval, type RemoteChildRow, type RemoteCommandAuditQuery, type RemoteCommandAuditResult, type RemoteTakenBackChild,
-  type SiblingRosterEntry,
+  RemoteChildActivitySchema, RemoteChildApprovalSchema, RemoteChildRowSchema, RemoteCommandAuditResultSchema, RemoteTakenBackChildSchema, type RemoteCall,
+  type RemoteCaller, type RemoteChildActivity, type RemoteChildApproval, type RemoteChildRow, type RemoteCommandAuditQuery,
+  type RemoteCommandAuditResult, type RemoteTakenBackChild, type SiblingRosterEntry,
 } from "workbench-shared/workbench/network/network-remote-calls";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import type { z } from "zod";
@@ -91,6 +92,8 @@ export default class WorkbenchRemoteSubagents {
     takeShellPolicyNote(threadId: WorkbenchThreadId): string | null;
     /** This daemon's recorded commands of `threadIds`, for a parent's shell audit. */
     auditCommands(threadIds: readonly WorkbenchThreadId[], query: RemoteCommandAuditQuery): Promise<RemoteCommandAuditResult>;
+    /** One child thread's live facts, for its parent's list. */
+    readChildActivity(threadId: WorkbenchThreadId): Promise<WorkbenchSubagentActivityFacts>;
     provider(harness: WorkbenchHarness): Pick<WorkbenchProvider, "threads" | "interactions">;
     profiles(): Promise<{ profiles: WorkbenchComposerProfile[] }>;
     resolveProject(projectId: ProjectId): Promise<{ id: ProjectId; rootPath: string; daemonProject: boolean }>;
@@ -209,6 +212,34 @@ export default class WorkbenchRemoteSubagents {
     signal: AbortSignal): Promise<RemoteCommandAuditResult> {
     const outcome = await this.ports.network.family(caller, daemonId, { kind: "childCommandAudit", threadIds: [...threadIds], query }, signal);
     return conformRemote(RemoteCommandAuditResultSchema, outcome.data, "its commands");
+  }
+
+  /**
+   * Live activity of the caller's remote children, one daemon at a time. A daemon that cannot answer (older installation,
+   * unreachable) leaves its children marked unavailable by host; abort and runtime drain still propagate.
+   */
+  async activity(caller: RemoteSubagentCaller, records: readonly WorkbenchSubagentRelationship[], signal: AbortSignal) {
+    const activity = new Map<WorkbenchThreadId, WorkbenchSubagentActivity>();
+    for (const [daemonId, group] of Map.groupBy(records.filter(record => record.location), record => record.location!.daemonId)) {
+      const { hostname } = group[0]!.location!;
+      try {
+        const outcome = await this.ports.network.family(caller, daemonId, { kind: "childActivity", threadIds: group.map(record => record.threadId) }, signal);
+        for (const row of conformRemote(RemoteChildActivitySchema.array(), outcome.data, "child activity")) {
+          if (!group.some(record => record.threadId === row.threadId)) continue;
+          activity.set(row.threadId, {
+            kind: "reported", compactions: row.compactions, lastEditAt: row.lastEditAt, mode: row.mode,
+            runningCommand: row.runningCommand, runningSince: row.runningSince,
+          });
+        }
+      } catch (error) {
+        signal.throwIfAborted();
+        this.ports.log({ source: "SUBAGENT", subject: `child activity from ${hostname}`, status: "failed", error });
+      }
+      for (const record of group) {
+        if (!activity.has(record.threadId)) activity.set(record.threadId, { kind: "unavailable", hostname });
+      }
+    }
+    return activity;
   }
 
   /** Lifecycle rows of remote children, grouped per daemon; settlements they report free the children's names. */
@@ -403,6 +434,11 @@ export default class WorkbenchRemoteSubagents {
 
   auditChildren(threadIds: readonly WorkbenchThreadId[], query: RemoteCommandAuditQuery) {
     return this.ports.auditCommands(threadIds, query);
+  }
+
+  /** These children's live facts, for their parent's list; a thread with no stored activity still answers with empty facts. */
+  async activitiesOf(threadIds: readonly WorkbenchThreadId[]): Promise<RemoteChildActivity[]> {
+    return await Promise.all(threadIds.map(async threadId => ({ threadId, ...await this.ports.readChildActivity(threadId) })));
   }
 
   async stopChildren(threadIds: readonly WorkbenchThreadId[]) {

@@ -1,7 +1,7 @@
 /*
  * WorkbenchProjectedTranscriptTurn/WorkbenchTranscriptProjection: canonical transcript values reconstructed from relational rows.
  * WorkbenchTranscriptProjectionResult: hydration-bounded projection or relational-integrity failure.
- * projectWorkbenchTranscript: reconstruct turns, Browse facts, questionnaire and steer history, timing and display segments.
+ * projectWorkbenchTranscript: reconstruct turns, Browse facts, questionnaire and steer history, timing, response evidence and display segments.
  * projectWorkbenchTranscriptTurnRow: one turn row as an item-less Turn, for callers that need only turn facts.
  * projectWorkbenchTranscriptItems: project canonical item rows.
  * WorkbenchProjectedInteractionItem/WorkbenchProjectedGenericItem/WorkbenchProjectedTranscriptItem: projected item variants.
@@ -210,6 +210,7 @@ export function projectWorkbenchTranscript(
           const aliases = aliasesByItemId.get(item.id) ?? [];
           return [{
             ...(aliases.length ? { aliases } : {}),
+            ...(timeline.model_response ? { modelResponse: timeline.model_response } : {}),
             completedAt: timeline.completed_at,
             firstSeenAt: timeline.first_seen_at,
             itemId: item.id,

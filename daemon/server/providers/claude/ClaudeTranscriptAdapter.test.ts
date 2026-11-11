@@ -15,7 +15,7 @@ import { CLAUDE_COMMENTARY_TOOL_NAME } from "./claude-commentary-tool";
 const threadId = WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-000000000001");
 const turnId = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000002");
 
-type Recorded = { kind: string; publicItemId?: string; lifecycle?: string; item?: {
+type Recorded = { kind: string; publicItemId?: string; lifecycle?: string; modelResponse?: string; item?: {
   type: string; text?: string; content?: string[]; status?: string; metadata?: unknown; phase?: string | null;
 } };
 
@@ -62,10 +62,40 @@ test("a delivered screenshot records as the marked image steer with its bytes st
 });
 
 const stream = (event: object) => ({ type: "stream_event", parent_tool_use_id: null, event }) as never;
-const assistant = (content: object[]) => ({
-  type: "assistant", parent_tool_use_id: null, uuid: "assistant-uuid",
-  message: { id: "msg_1", content, usage: { input_tokens: 1, output_tokens: 1 } },
+const assistant = (content: object[], id = "msg_1") => ({
+  type: "assistant", parent_tool_use_id: null, uuid: `uuid-${id}`,
+  message: { id, content, usage: { input_tokens: 1, output_tokens: 1 } },
 }) as never;
+
+test("calls from one model response share its id and the next response's calls differ", async () => {
+  const { adapter, items } = fixture();
+  await workbenchCallStream(adapter, "start");
+  await adapter.recordAssistant(threadId, turnId, assistant([
+    { type: "tool_use", id: "first", name: "Bash", input: { command: "pwd" } },
+  ]));
+  await adapter.recordStreamEvent(threadId, turnId, stream({ type: "message_start", message: { id: "msg_2" } }));
+  await adapter.recordAssistant(threadId, turnId, assistant([
+    { type: "tool_use", id: "second", name: "Bash", input: { command: "ls" } },
+  ], "msg_2"));
+  const key = (reference: string) => items()
+    .filter(record => record.publicItemId === reference && record.lifecycle !== "completed")
+    .at(-1)?.modelResponse;
+  assert.equal(key("item:tool:start"), "msg_1", "a reserved wb call keeps the response that wrote it");
+  assert.equal(key("item:tool:first"), "msg_1");
+  assert.equal(key("item:tool:second"), "msg_2");
+});
+
+test("a call whose request landed before its stream reservation still learns its response", async () => {
+  const { adapter, items } = fixture();
+  const call = await adapter.startToolTranscript({
+    threadId, turnId, tool: "git_plan_start", arguments: { inherit: true }, toolUseId: "start",
+  });
+  await workbenchCallStream(adapter, "start");
+  await adapter.finishToolTranscript(call, { content: [{ type: "text", text: "ok" }] });
+  const records = items().filter(record => record.publicItemId === "item:tool:start");
+  assert.equal(records.at(-1)?.modelResponse, "msg_1", "the call learns the response its own block proves");
+  assert.equal(records.at(-1)?.item?.status, "completed");
+});
 
 test("streamed text shows each delta once and settles into one durable body without an echo", async () => {
   const { adapter, items, live } = fixture();

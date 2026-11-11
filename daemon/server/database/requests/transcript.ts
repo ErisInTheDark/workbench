@@ -1,14 +1,15 @@
 /*
  * Exports:
  * - transcriptRequests: database requests that settle and read canonical transcripts, their assets, context usage, undelivered user
- *   steers, held and delivered agent messages, pending compaction handoffs and their delivery, history queries, history index change delivery, shell command audits, approval outcomes and
- *   workflow ledgers. Settlement and transcript reads name their thread
+ *   steers, held and delivered agent messages, pending compaction handoffs and their delivery, history queries, history index change delivery, shell command audits, approval outcomes,
+ *   workflow ledgers, built thread timelines and their live activity facts. Settlement and transcript reads name their thread
  *   in slow-request reports.
  */
 import type { WorkbenchTranscriptItemCursor } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
 import type { WorkbenchApprovalOutcomeEntry } from "workbench-shared/workbench/provider/provider-approval";
 import { HistoryQueryError, type HistoryPage, type HistoryQuery } from "../history/history-query-contract.ts";
 import WorkbenchHistoryQueryRepository from "../history/WorkbenchHistoryQueryRepository.ts";
+import WorkbenchThreadTimelineRepository, { type ThreadTimelineWindow } from "../history/WorkbenchThreadTimelineRepository.ts";
 import WorkbenchCommandAuditRepository, { type CommandAuditSelection } from "../history/WorkbenchCommandAuditRepository.ts";
 import type { RemoteCommandAuditQuery } from "workbench-shared/workbench/network/network-remote-calls";
 import WorkbenchApprovalOutcomeRepository from "../transcript/WorkbenchApprovalOutcomeRepository.ts";
@@ -102,6 +103,17 @@ export const transcriptRequests = {
   readTranscriptAbandonedHoldThreadIds: defineDatabaseRequest({
     read: "query",
     run: ({ transcripts }, before: number, scope?: "compactionQueue") => transcripts.readAbandonedHoldThreadIds(before, scope),
+  }),
+  readThreadTimeline: defineDatabaseRequest({
+    read: "query",
+    run: ({ database }, threadId: string, window: ThreadTimelineWindow) =>
+      new WorkbenchThreadTimelineRepository(database).read(threadId, window),
+    describe: (threadId, window) => `thread ${threadId.slice(0, 8)} timeline, ${window.since === null ? "all time" : "from a start time"}`,
+  }),
+  readThreadActivity: defineDatabaseRequest({
+    read: "query",
+    run: ({ database }, threadId: string) => new WorkbenchThreadTimelineRepository(database).readActivity(threadId),
+    describe: threadId => `thread ${threadId.slice(0, 8)} activity`,
   }),
   readTranscriptHasUndeliveredUserSteer: defineDatabaseRequest({
     read: "transcript",

@@ -891,6 +891,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     return this.options.transcript.startToolTranscript({
       ...active, sourceId: context.childID, parentId: context.parentID,
       tool: input.tool, arguments: input.arguments, startedAt: Date.now(),
+      ...(context.assistantMessageID ? { modelResponse: context.assistantMessageID } : {}),
     });
   }
 

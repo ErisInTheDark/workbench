@@ -12,7 +12,12 @@ import {
   type WorkbenchStatsReadRequest,
   type WorkbenchStatsResponse,
 } from "workbench-shared/workbench/stats/workbench-stats-contract";
-import { WORKBENCH_STATS_USAGE_DATA_VERSION, type WorkbenchCumulativeTokenUsage } from "workbench-shared/workbench/stats/workbench-stats-usage";
+import {
+  WORKBENCH_STATS_USAGE_DATA_VERSION,
+  cumulativeUsage,
+  usageDelta,
+  type WorkbenchCumulativeTokenUsage,
+} from "workbench-shared/workbench/stats/workbench-stats-usage";
 import type { StatsCacheEfficiency } from "workbench-shared/workbench/stats/workbench-stats-cache-contract";
 import { estimateApiTokenCost } from "../../stats/api-pricing.ts";
 
@@ -62,29 +67,6 @@ function cacheTotals(inputTokens: number, cachedInputTokens: number) {
   return { inputTokens, cachedInputTokens, cacheHitPercent: inputTokens ? cachedInputTokens / inputTokens * 100 : null };
 }
 
-function cumulativeUsage(row: TokenRow): WorkbenchCumulativeTokenUsage {
-  return {
-    cacheWriteInputTokens: row.cumulative_cache_write_input_tokens,
-    cachedInputTokens: row.cumulative_cached_input_tokens,
-    inputTokens: row.cumulative_input_tokens,
-    outputTokens: row.cumulative_output_tokens,
-    reasoningOutputTokens: row.cumulative_reasoning_output_tokens,
-    totalTokens: row.cumulative_total_tokens,
-  };
-}
-
-function usageDelta(current: WorkbenchCumulativeTokenUsage, previous: WorkbenchCumulativeTokenUsage | undefined) {
-  if (!previous || current.totalTokens < previous.totalTokens) return current;
-  const delta = (key: keyof WorkbenchCumulativeTokenUsage) => current.totalTokens === previous.totalTokens
-    ? 0 : Math.max(0, current[key] - previous[key]);
-  return {
-    cacheWriteInputTokens: delta("cacheWriteInputTokens"), cachedInputTokens: delta("cachedInputTokens"),
-    inputTokens: delta("inputTokens"), outputTokens: delta("outputTokens"),
-    reasoningOutputTokens: delta("reasoningOutputTokens"), totalTokens: delta("totalTokens"),
-  };
-}
-
-/** Recorded models are exact; thread and project evidence infer one; earlier provider-default guesses are ignored. */
 function resolvedModel(row: TokenRow) {
   if (row.model) return { model: row.model, source: row.model_is_mixed ? "inferred" as const : "exact" as const, basis: row.model_is_mixed ? "thread" as const : "exact" as const };
   if (row.attribution_model && (row.attribution_source === "thread" || row.attribution_source === "project")) {
