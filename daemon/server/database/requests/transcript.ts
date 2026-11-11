@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - transcriptRequests: database requests that settle and read canonical transcripts, their assets, context usage, undelivered user
- *   steers, held and delivered agent messages, history queries, shell command audits, approval outcomes and workflow ledgers. Settlement and transcript reads name their thread
+ *   steers, held and delivered agent messages, pending compaction handoffs and their delivery, history queries, history index change delivery, shell command audits, approval outcomes and
+ *   workflow ledgers. Settlement and transcript reads name their thread
  *   in slow-request reports.
  */
 import type { WorkbenchTranscriptItemCursor } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
@@ -80,6 +81,15 @@ export const transcriptRequests = {
     read: "transcript",
     run: ({ transcripts }, threadId: string) => transcripts.readContext(threadId),
   }),
+  readPendingCompactionHandoff: defineDatabaseRequest({
+    read: "transcript",
+    run: ({ transcripts }, threadId: string) => transcripts.readPendingCompactionHandoff(threadId),
+  }),
+  markCompactionHandoffDelivered: defineDatabaseRequest({
+    run: ({ transcripts }, threadId: string, itemId: string, deliveredAt: number) => {
+      transcripts.markCompactionHandoffDelivered(threadId, itemId, deliveredAt);
+    },
+  }),
   readThreadContextUsage: defineDatabaseRequest({
     read: "transcript",
     run: ({ transcripts }, threadId: string) => transcripts.readContextUsage(threadId),
@@ -105,10 +115,18 @@ export const transcriptRequests = {
     read: "transcript",
     run: ({ transcripts }, threadId: string) => transcripts.readDeliveredAgentMessages(threadId),
   }),
-  /** Query errors are an expected answer, so they cross the worker boundary as a value. Search needs the writer's index. */
+  /** Query errors are an expected answer, so they cross the worker boundary as a value. Search needs the search worker's index. */
   readHistory: defineDatabaseRequest({
     read: "query",
     run: ({ database }, request: HistoryQuery) => historyAnswer(() => new WorkbenchHistoryQueryRepository(database).read(request)),
+  }),
+  drainHistoryChanges: defineDatabaseRequest({
+    run: ({ historyChanges }) => historyChanges.drain(),
+  }),
+  applyHistoryChanges: defineDatabaseRequest({
+    worker: "search",
+    run: ({ history }, keys: readonly number[]) => { history.apply(keys); },
+    describe: keys => `${keys.length} changed documents`,
   }),
   readCommandAudit: defineDatabaseRequest({
     read: "query",
@@ -116,6 +134,7 @@ export const transcriptRequests = {
       new WorkbenchCommandAuditRepository(database).read(selection, query),
   }),
   searchHistory: defineDatabaseRequest({
+    worker: "search",
     run: ({ database, history }, request: HistoryQuery) => historyAnswer(() => new WorkbenchHistoryQueryRepository(database, history).read(request)),
   }),
   writeTranscriptAsset: defineDatabaseRequest({

@@ -5,7 +5,6 @@
  */
 import type { TurnStatus } from "workbench-shared/workbench/thread/workbench-thread-turn";
 
-// Kept apart from claude-compaction-recall: session hooks import that file, and the destructive session node owns them.
 export const CLAUDE_INTERRUPTION_NOTICE = [
   "Your previous turn was interrupted. Claude Code labels calls cut off by an interruption",
   "\"The user doesn't want to proceed with this tool use ... STOP what you are doing and wait\".",

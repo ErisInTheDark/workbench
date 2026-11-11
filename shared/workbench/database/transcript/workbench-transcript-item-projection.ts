@@ -575,7 +575,11 @@ function projectItem(
       return interactionItem(itemId, root.type, indexes);
     case "contextCompaction": {
       const owner = one(indexes.contextCompactions.get(itemId) ?? [], "threadItemContextCompactions", itemId);
-      return { id: itemId, type: "contextCompaction", status: owner.state };
+      const handoff = indexes.contextCompactionHandoffs.get(itemId)?.[0];
+      return {
+        id: itemId, type: "contextCompaction", status: owner.state,
+        ...handoff ? { handoff: { narrativeFrom: handoff.narrative_from, text: handoff.handoff_text } } : {},
+      };
     }
     case "unknown": {
       const item = one(indexes.unknownItems.get(itemId) ?? [], "threadItemUnknown", itemId);
@@ -603,6 +607,7 @@ function createIndexes(rows: Rows, sourceIdsByItemId: ReadonlyMap<number, string
     collaborationSources: byItem(rows.threadOperationCollaborationToolSources, sourceIdsByItemId),
     collaborationStates: byItem(rows.threadCollaborationAgentStates, sourceIdsByItemId),
     contextCompactions: byItem(rows.threadItemContextCompactions, sourceIdsByItemId),
+    contextCompactionHandoffs: byItem(rows.threadItemContextCompactionHandoffs ?? [], sourceIdsByItemId),
     dynamicContent: byItem(rows.threadCallableDynamicContent, sourceIdsByItemId),
     fileChangeItems: byItem(rows.threadItemFileChanges, sourceIdsByItemId),
     fileChanges: byItem(rows.threadFileChanges, sourceIdsByItemId),

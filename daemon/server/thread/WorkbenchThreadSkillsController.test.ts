@@ -1,7 +1,7 @@
 /*
- * No production exports. Tests protect next-input first delivery of user activations, immediate and next-input delivery of
- * compaction re-sends and deactivation notices, incremental skill list notices (and their refreeze after compaction), and
- * acknowledgement only after admission.
+ * No production exports. Tests protect next-input first delivery of user activations, compaction re-sends at the fresh session's first
+ * input, immediate and next-input delivery of deactivation notices, incremental skill list notices (and their refreeze after compaction),
+ * and acknowledgement only after admission.
  */
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -84,20 +84,25 @@ test("a user activation owes its body until the agent's next input admits it; an
   assert.deepEqual(await controller.contextSource.collect(target, "steer", new AbortController().signal), []);
 });
 
-test("a live thread receives active skills again after each compaction, with the previously-activated note", async context => {
-  const { controller, threadId, published, broadcasts } = await fixture(context);
+test("each compaction re-sends active skills at the fresh session's first input, with the previously-activated note", async context => {
+  const { controller, target, threadId, published, broadcasts } = await fixture(context);
   await controller.recordActivations(threadId, ["skills/react/SKILL.md", "skills/missing/SKILL.md"], "agent");
   await controller.recordActivations(threadId, ["skills/review/SKILL.md"], "agent");
   assert.deepEqual((await controller.read(threadId)).map(skill => [skill.name, skill.source]), [["react", "agent"], ["review", "agent"]]);
   assert.equal(broadcasts.length, 2);
+  const collect = () => controller.contextSource.collect(target, "start", new AbortController().signal);
 
   await controller.observeCompaction(threadId);
-  assert.equal(published.length, 1);
-  const body = WORKBENCH_ACTIVATED_SKILLS_TAG_WRAPPER.read(published[0]!)?.body ?? "";
+  assert.equal(published.length, 0, "nothing reaches the retiring session");
+  const [resend, ...rest] = await collect();
+  assert.deepEqual(rest, []);
+  const body = WORKBENCH_ACTIVATED_SKILLS_TAG_WRAPPER.read(resend!.text)?.body ?? "";
   assert.match(body, /previously activated/u);
   assert.match(body, /name="react"[\s\S]*name="review"/u);
+  await resend!.admitted?.();
+  assert.deepEqual(await collect(), []);
   await controller.observeCompaction(threadId);
-  assert.equal(published.length, 2, "every compaction re-sends; acknowledgement cleared the first one");
+  assert.equal((await collect()).length, 1, "every compaction re-sends; acknowledgement cleared the first one");
 });
 
 test("skill list changes reach the agent once, as lines for inactive skills and new bodies for active ones", async context => {
@@ -127,7 +132,7 @@ test("skill list changes reach the agent once, as lines for inactive skills and 
   assert.equal(skillList.pinned.known.find(skill => skill.name === "review")?.digest, "3");
 });
 
-test("after compaction the agent is told the list again, without duplicating the active bodies being re-sent", async context => {
+test("compaction refreezes the list for the fresh session's build and tells the retiring session nothing", async context => {
   const { controller, threadId, published, skillList } = await fixture(context);
   const entry = (name: string, digest = "1") => ({ name, trigger: `Use for ${name}.`, digest });
   skillList.pinned = { frozen: [entry("react")], known: [entry("react", "2"), entry("new-thing")], refreeze: false };
@@ -135,23 +140,8 @@ test("after compaction the agent is told the list again, without duplicating the
   await controller.recordActivations(threadId, ["skills/react/SKILL.md"], "agent");
 
   await controller.observeCompaction(threadId);
-  assert.equal(skillList.pinned.refreeze, true, "the next build lists current skills");
-  const changed = published.map(text => WORKBENCH_SKILLS_CHANGED_TAG_WRAPPER.read(text)?.body).filter(Boolean);
-  assert.equal(changed.length, 1, "a live agent that is not rebuilt is told what its frozen list lacks");
-  assert.match(changed[0]!, /name="new-thing"/u);
-  assert.doesNotMatch(changed[0]!, /name="react"/u);
-  assert.ok(published.some(text => /previously activated[\s\S]*name="react"/u.test(text)));
-});
-
-test("a compaction mid-turn tells a live agent what its frozen list lacks right away, even with no active skills", async context => {
-  const { controller, threadId, published, skillList } = await fixture(context);
-  const entry = (name: string) => ({ name, trigger: `Use for ${name}.`, digest: "1" });
-  skillList.pinned = { frozen: [entry("react")], known: [entry("react"), entry("new-thing")], refreeze: false };
-  skillList.live = [entry("react"), entry("new-thing")];
-
-  await controller.observeCompaction(threadId);
-  assert.equal(published.length, 1);
-  assert.match(WORKBENCH_SKILLS_CHANGED_TAG_WRAPPER.read(published[0]!)?.body ?? "", /name="new-thing"/u);
+  assert.equal(skillList.pinned.refreeze, true, "the fresh session's first build lists current skills");
+  assert.deepEqual(published, []);
 });
 
 test("an idle thread keeps a deactivation notice pending until its next input admits it", async context => {

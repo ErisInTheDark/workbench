@@ -12,7 +12,7 @@ import { preserveWorkbenchDatabaseBackup } from "workbench-shared/database/workb
 import type { ProjectSchemaRows } from "workbench-shared/workbench/database/schema/project-schema";
 import type { UsageSchemaRows } from "workbench-shared/workbench/database/schema/usage-schema";
 import { nativeLocationKey } from "../thread-identity/native-location-key.ts";
-import WorkbenchSearchRepository from "../search/WorkbenchSearchRepository.ts";
+import WorkbenchSearchDocumentRepository from "../search/WorkbenchSearchDocumentRepository.ts";
 import type { WorkbenchProjectDiscovery } from "./workbench-project-persistence.ts";
 import WorkbenchProjectRepository, { FIXED_PROJECT_IDS } from "./WorkbenchProjectRepository.ts";
 
@@ -119,7 +119,7 @@ export default class WorkbenchProjectIdentityMigration {
       const repairs = this.findFixedRepairs(current);
       for (const merge of merges) this.mergeShadow(merge.source, merge.destination);
       for (const merge of merges) this.database.prepare("UPDATE workbench_projects SET identity_key = ? WHERE id = ?").run(merge.identityKey, merge.destination);
-      const search = new WorkbenchSearchRepository(this.database);
+      const search = new WorkbenchSearchDocumentRepository(this.database);
       for (const repair of repairs) {
         // The converted row owns the real state; a recreated fixed row is an empty catalogue shell.
         if (repair.fixedExists) this.mergeShadow(repair.fixedId, repair.source);
@@ -152,7 +152,7 @@ export default class WorkbenchProjectIdentityMigration {
   }
 
   /** Moves every owning reference, search document and the project row itself to a new id. */
-  private rekey(search: WorkbenchSearchRepository, from: string, to: string) {
+  private rekey(search: WorkbenchSearchDocumentRepository, from: string, to: string) {
     search.rekeyProject(from, to);
     for (const reference of this.projectReferences()) {
       if (reference.table === "workbench_search_documents") continue;

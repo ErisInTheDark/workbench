@@ -128,7 +128,7 @@ test("context settings configure thread admission without leaking unsupported co
     const configured = adapter.withThreadConfiguration({ method, params: { config: { unrelated: true } } }, configuration);
     const config = (configured.params as { config: Record<string, number | boolean> }).config;
     assert.equal(config.model_context_window, 600_000);
-    assert.equal(config.model_auto_compact_token_limit, 540_000);
+    assert.ok(Number(config.model_auto_compact_token_limit) > 600_000, "Codex never compacts on its own");
     assert.equal(config.unrelated, true);
   }
   const turn = adapter.withThreadConfiguration({ method: "turn/start", params: { input: [] } }, configuration);

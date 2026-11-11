@@ -3,7 +3,8 @@
  * - WorkbenchThreadInstructionRequest: what a provider knows about one launch; the builder supplies roots, origin and tools.
  * - WorkbenchThreadInstructionBuilderPorts: project roots, tool catalogue, capabilities, local origin and the thread's pins.
  * - default WorkbenchThreadInstructionBuilder: own building a managed thread's instructions (with its frozen skill list) and activated
- *   skill bodies, pinning what each build delivers, rendering agent message tool markup for a recipient, and rebuilding a stored prefix's hash.
+ *   skill bodies, pinning what each build delivers, rendering agent message tool markup for a recipient, rendering one Library instruction file
+ *   for a thread, and rebuilding a stored prefix's hash.
  */
 import type { WorkbenchLocalCapabilitySettings, WorkbenchProjectRoot } from "workbench-shared/types";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -13,6 +14,7 @@ import {
   renderWorkbenchToolReferences, selectWorkbenchInstructionTools, type WorkbenchInstructionTool,
 } from "../lib/workbench/instructions/instruction-tool-reference";
 import { readWorkbenchInstructionCapabilities } from "../lib/workbench/instructions/workbench-instruction-mechanics";
+import { createManagedThreadFilter } from "../lib/workbench/instructions/workbench-managed-thread-instructions";
 import type WorkbenchThreadInstructionPins from "./WorkbenchThreadInstructionPins";
 
 export interface WorkbenchThreadInstructionRequest {
@@ -67,6 +69,18 @@ export default class WorkbenchThreadInstructionBuilder {
     );
     if (request.threadId) await this.ports.pins.pin(request.threadId, { skills: built.skillLayers });
     return built.catalog;
+  }
+
+  /**
+   * A Workbench Library instruction file as this thread's agent reads it: comments, selectors and tool markup resolved for its harness.
+   * Runtime slots stay as `{name}` for the caller to fill, so filled-in content is never filtered.
+   */
+  async instruction(request: WorkbenchThreadInstructionRequest, relativePath: string) {
+    const [template, filter] = await Promise.all([
+      workbenchPromptFiles.readWorkbenchLibraryInstruction(relativePath),
+      this.#context(request).then(context => createManagedThreadFilter(context, () => this.ports.readLocalCapabilities())),
+    ]);
+    return (filter(template, `instruction:${relativePath}`) ?? "").trim();
   }
 
   /** Agent message text with its tool markup rendered as calls this recipient can make. */

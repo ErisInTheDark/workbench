@@ -42,6 +42,30 @@ test("passive Workbench context steers a running prompt's conversation and never
   await owner.settle();
 });
 
+test("a new prompt uses current native folder metadata even when the preceding turn is still cached", async () => {
+  let directory = "C:/repo";
+  const recorded: string[] = [];
+  const owner = operations({
+    session: {
+      get: async () => ({ ...session, location: { directory } }),
+      prompt: async () => ({}),
+    },
+  }, {
+    record: async (current: { location: { directory: string } }) => {
+      recorded.push(current.location.directory);
+      return { threadId, latestTurnId: turnId };
+    },
+  });
+  const input = [{ type: "text" as const, text: "continue", text_elements: [] }];
+  await owner.submit({ threadId, clientMessageId: "first", intent: "newTurn", input });
+  await owner.settle();
+  owner.markExecutionSettled(nativeThreadId);
+  directory = "C:/moved";
+  await owner.submit({ threadId, clientMessageId: "second", intent: "newTurn", input });
+  await owner.settle();
+  assert.deepEqual(recorded, ["C:/repo", "C:/moved"]);
+});
+
 test("accepted questionnaires persist once in their accepted turn and recording failures propagate", async () => {
   const fixture = createThreadStateTestDatabase();
   fixture.admitThread(testProjectIds.project, threadId, "opencode", nativeThreadId, "C:/repo");
@@ -119,10 +143,6 @@ const threadId = WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-00000000
 const turnId = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000002");
 const nativeThreadId = NativeThreadIdSchema.parse("native-session");
 const nativeTurnId = NativeTurnIdSchema.parse("msg_queued-turn");
-const compactionScope = {
-  itemId: WorkbenchItemIdSchema.parse("00000000-0000-4000-8000-000000000003"),
-  turnId,
-};
 const session = {
   id: nativeThreadId,
   projectID: "native-project",
@@ -133,104 +153,31 @@ const session = {
   location: { directory: "C:/repo" },
 };
 
-test("completion-aware compaction waits for native completion and execution settlement", async () => {
-  const requested = Promise.withResolvers<void>();
-  const owner = operations({ session: { compact: async () => { requested.resolve(); return {}; } } }, {});
-  let finished = false;
-  const work = owner.compact(threadId, { scope: compactionScope }).then(() => { finished = true; });
-  await requested.promise;
-  owner.observeCompaction(nativeThreadId, "started", "compact");
-  owner.observeCompaction(nativeThreadId, "completed");
-  await Promise.resolve();
-  assert.equal(finished, false);
-  owner.markExecutionSettled(nativeThreadId);
-  await work;
-  assert.equal(finished, true);
-});
-
-test("failed, interrupted and retired compaction cannot release a waiting admission", async () => {
-  for (const outcome of ["failed", "interrupted", "retired"] as const) {
-    const requested = Promise.withResolvers<void>();
-    const signal = new AbortController();
-    const owner = operations({ session: { compact: async () => { requested.resolve(); return {}; } } }, {}, {}, { signal: signal.signal });
-    const work = owner.compact(threadId, { scope: compactionScope });
-    const rejected = assert.rejects(work, /failed|interrupted|retired/);
-    await requested.promise;
-    owner.observeCompaction(nativeThreadId, "started", "compact");
-    if (outcome === "failed") owner.observeCompaction(nativeThreadId, "failed");
-    else if (outcome === "interrupted") owner.markExecutionSettled(nativeThreadId, "interrupted");
-    else signal.abort(new Error("retired"));
-    await rejected;
-  }
-});
-
-test("auto-compaction waits for the event connection and rejects when that connection ends", async () => {
-  const readiness = Promise.withResolvers<AbortSignal>();
-  const waiting = Promise.withResolvers<void>();
-  const requested = Promise.withResolvers<void>();
-  const connection = new AbortController();
-  let requests = 0;
-  const owner = operations({ session: { compact: async () => { requests++; requested.resolve(); } } }, {}, {}, {
-    waitForCompactionConnection: async () => { waiting.resolve(); return readiness.promise; },
-  });
-  const work = owner.compact(threadId, { scope: compactionScope });
-  const rejected = assert.rejects(work, /connection ended/);
-  await Promise.race([waiting.promise, requested.promise]);
-  assert.equal(requests, 0);
-  readiness.resolve(connection.signal);
-  await requested.promise;
-  connection.abort(new Error("connection ended"));
-  await rejected;
-  await owner.settle();
-});
-
-test("context rollover rejects a stale retiring turn before creating a replacement session", async () => {
-  let creates = 0;
+test("a fresh session is created in the current folder with the profile's model and supersedes an unused one", async () => {
+  const created: object[] = [];
+  const bindings: string[] = [];
   const owner = operations({
-    session: {
-      create: async () => {
-        creates += 1;
-        return { ...session, id: "replacement-session" };
-      },
-    },
+    session: { create: async (input: object) => { created.push(input); return { ...session, id: "fresh-session" }; } },
   }, {}, {
-    controller: {
-      getCanonicalThreadEntry: async () => ({
-        entryKind: "thread",
-        profile: null,
+    controller: { getCanonicalThreadEntry: async () => ({
+      entryKind: "thread", profile: { settings: { model: "openai/gpt", reasoningEffort: "high" } },
+    }) },
+  });
+  Object.assign(Reflect.get(owner, "options") as { identities: object }, {
+    identities: {
+      ...(Reflect.get(owner, "options") as { identities: object }).identities,
+      resolve: async () => ({
+        threadId, projectId: ProjectIdSchema.parse("00000000-0000-4000-8000-000000000003"), projectRoot: "C:/repo",
+        bindings: [{ harness: "opencode", nativeLocation: "C:/repo", nativeThreadId: "unused-fresh", pending: true, turnIndex: null }],
       }),
+      releaseReplacementBinding: async ({ native }: { native: { nativeThreadId: string } }) => { bindings.push(`release ${native.nativeThreadId}`); },
+      reserveReplacementBinding: async ({ native }: { native: { nativeThreadId: string } }) => { bindings.push(`reserve ${native.nativeThreadId}`); },
     },
   });
-
-  await assert.rejects(
-    owner.contextRollover.replace({ summary: "complete handoff", threadId, turnId }),
-    /active retiring turn/u,
-  );
-  assert.equal(creates, 0);
-});
-
-test("context rollover rejects stale usage before writing its directive", async () => {
-  const entries: object[] = [];
-  const owner = operations({
-    session: {
-      instructions: {
-        entry: {
-          put: async (input: object) => { entries.push(input); },
-        },
-      },
-    },
-  }, {});
-
-  await assert.rejects(
-    owner.contextRollover.requestDirective({
-      instruction: "compact now",
-      key: "rollover",
-      threadId,
-      turnId,
-    }),
-    /active turn/u,
-  );
-  assert.deepEqual(entries, []);
+  await owner.replaceSession(threadId);
+  assert.deepEqual(bindings, ["release unused-fresh", "reserve fresh-session"]);
+  assert.deepEqual((created[0] as { location: object }).location, { directory: "C:/repo" });
+  assert.deepEqual((created[0] as { model: object }).model, { providerID: "openai", id: "gpt", variant: "high" });
 });
 
 function operations(
@@ -250,14 +197,12 @@ function operations(
     signal?: AbortSignal;
     refresh?: OpenCodeManagedSessionController["refresh"];
     workingRecords?: OpenCodeThreadOperationsOptions["readWorkingRecords"];
-    waitForCompactionConnection?: (signal: AbortSignal) => Promise<AbortSignal>;
     collect?: OpenCodeThreadOperationsOptions["collectInputContext"];
   } = {},
 ) {
   const owner: OpenCodeThreadOperations = new OpenCodeThreadOperations({
     reconciliation: { reconcile: (input, signal) => owner.reconcile({ ...input, gapIds: [] }, signal ?? new AbortController().signal) },
     readProviderCursor: async () => undefined,
-    waitForCompactionConnection: lifecycle.waitForCompactionConnection ?? (async signal => signal),
     acquire: async () => {
       const value = client as { session?: Record<string, unknown> };
       return {
@@ -334,11 +279,6 @@ function operations(
       latestTurn: lifecycle.latestTurn ?? (async () => null),
     } as never,
     signal: lifecycle.signal ?? new AbortController().signal,
-    rollover: {
-      isActiveTool: () => false,
-      toolFailed: async () => undefined,
-      toolStarted: async () => undefined,
-    },
     readWorkingRecords: lifecycle.workingRecords ?? (async () => []),
     collectInputContext: lifecycle.collect ?? (async () => undefined),
   });
@@ -511,7 +451,6 @@ test("fails a public read when no OpenCode binding exists", async () => {
     readWorkingRecords: async () => [],
     readProviderCursor: async () => undefined,
     acquire: async () => ({}) as never,
-    waitForCompactionConnection: async signal => signal,
     observe: async () => undefined,
     identities: { resolve: async () => null } as never,
     projects: {} as never,
@@ -534,11 +473,6 @@ test("fails a public read when no OpenCode binding exists", async () => {
     } as never,
     transcript: {} as never,
     reader: {} as never,
-    rollover: {
-      isActiveTool: () => false,
-      toolFailed: async () => undefined,
-      toolStarted: async () => undefined,
-    },
     signal: new AbortController().signal,
     collectInputContext: async () => undefined,
   });
@@ -777,10 +711,10 @@ test("a steer keeps the running turn's model and effort", async () => {
   assert.deepEqual(calls, [{ method: "prompt" }]);
 });
 
-test("a rollover's replacement session keeps the profile's effort", async () => {
+test("a compaction's fresh session keeps the profile's effort", async () => {
   const { calls, owner, submit } = profiledOperations({ sessionModel: { providerID: "go", id: "flash", variant: "low" }, effort: "low" });
   await submit("newTurn");
-  await owner.contextRollover.replace({ summary: "handoff", threadId, turnId }).catch(() => undefined);
+  await owner.replaceSession(threadId).catch(() => undefined);
   assert.deepEqual(calls.find(call => call.method === "create")?.model, { providerID: "go", id: "flash", variant: "low" });
 });
 

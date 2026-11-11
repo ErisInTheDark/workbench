@@ -879,12 +879,14 @@ export default class WorkbenchThreadStateController {
         && !areDeeplyEqual(existing.pendingQuestionnaire, questionnaireMutation.questionnaire);
       const reducedLifecycle = reduceWorkbenchThreadLifecycle(existing.lifecycle, validatedEvent, existing.entryKind);
       const keepsQuestionnaire = existing.pendingQuestionnaire && !shouldClearQuestionnaire && questionnaireMutation?.kind !== "set";
-      // A turn ending never ends a held questionnaire's wait: the recovery gate reads only the lifecycle, so it must
-      // not look resumable. A subagent's question ends only when its parent's message settles it, so a turn admitted
-      // around that question changes nothing. The entry schema owns every other questionnaire shape.
+      // Acceptance may arrive after the same turn publishes its question. Only a different sidebar turn
+      // replaces that wait; a subagent's question ends only when its parent's message settles it.
       const lifecycle = keepsQuestionnaire && (
         (reducedLifecycle.kind === "needsAttention" && reducedLifecycle.reason !== "pendingInput")
-        || (existing.entryKind === "subagent" && validatedEvent.kind === "acceptedIntent")
+        || (validatedEvent.kind === "acceptedIntent" && (
+          existing.entryKind === "subagent"
+          || existing.pendingQuestionnaire?.turnId === validatedEvent.turnId
+        ))
       ) ? existing.lifecycle : reducedLifecycle;
       if (
         event.kind !== "acceptedIntent"

@@ -1,6 +1,7 @@
 /*
- * No production exports. This worker owns the SQLite connection, schema installation, pre-cache project recovery, domain repositories,
- * readiness proof, registered request dispatch, and close boundary.
+ * No production exports. This worker owns one SQLite connection in one role (writer, pool reader, or search worker owning the history
+ * index), schema installation, pre-cache project recovery, domain repositories, readiness proof, registered request dispatch, and close
+ * boundary.
  */
 import { parentPort } from "node:worker_threads";
 import path from "node:path";
@@ -9,6 +10,7 @@ import Database from "better-sqlite3";
 
 import {
   isWorkbenchDatabaseReadRequest,
+  isWorkbenchDatabaseSearchRequest,
   type WorkbenchDatabaseInventory,
   type WorkbenchDatabaseRequest,
   type WorkbenchDatabaseResponse,
@@ -25,7 +27,9 @@ import WorkbenchThreadIdentityRepository from "./thread-identity/WorkbenchThread
 import WorkbenchTranscriptIdentityRepository from "./transcript/WorkbenchTranscriptIdentityRepository.ts";
 import WorkbenchThreadStateRelationalRepository from "./thread-state/WorkbenchThreadStateRelationalRepository.ts";
 import WorkbenchThreadStateIntegrity from "./thread-state/WorkbenchThreadStateIntegrity.ts";
+import WorkbenchHistoryChangeLog from "./history/WorkbenchHistoryChangeLog.ts";
 import WorkbenchHistoryIndex from "./history/WorkbenchHistoryIndex.ts";
+import WorkbenchSearchDocumentRepository from "./search/WorkbenchSearchDocumentRepository.ts";
 import WorkbenchSearchRepository from "./search/WorkbenchSearchRepository.ts";
 import WorkbenchStatsRepository from "./stats/WorkbenchStatsRepository.ts";
 import WorkbenchStatsImportRepository from "./stats/WorkbenchStatsImportRepository.ts";
@@ -45,14 +49,18 @@ import {
 
 if (!parentPort) throw new Error("Workbench database worker requires a parent port");
 
+type WorkerRole = "writer" | "reader" | "search";
+
 let database: Database.Database | null = null;
-let readOnly = false;
+let role: WorkerRole = "writer";
 let projectRepository: WorkbenchProjectRepository | null = null;
 let threadLaunchRepository: WorkbenchThreadLaunchRepository | null = null;
 let transcriptRepository: WorkbenchTranscriptRepository | null = null;
 let threadIdentityRepository: WorkbenchThreadIdentityRepository | null = null;
 let transcriptIdentityRepository: WorkbenchTranscriptIdentityRepository | null = null;
 let threadStateRepository: WorkbenchThreadStateRelationalRepository | null = null;
+let historyChanges: WorkbenchHistoryChangeLog | null = null;
+let searchDocumentRepository: WorkbenchSearchDocumentRepository | null = null;
 let historyIndex: WorkbenchHistoryIndex | null = null;
 let searchRepository: WorkbenchSearchRepository | null = null;
 let statsRepository: WorkbenchStatsRepository | null = null;
@@ -63,27 +71,31 @@ let transcriptRetentionRepository: WorkbenchTranscriptRetentionRepository | null
 let migrationAcknowledgement: { id: number; acknowledge(): void } | null = null;
 let suspendedDatabase: { path: string; version: number } | null = null;
 
-function initializeRepositories(reader = false) {
+function initializeRepositories(nextRole: WorkerRole) {
   if (!database) throw new Error("Workbench database is not initialized");
-  if (!reader) proveReadWrite();
+  role = nextRole;
+  const writer = role === "writer";
+  if (writer) proveReadWrite();
   projectRepository = new WorkbenchProjectRepository(database);
   threadLaunchRepository = new WorkbenchThreadLaunchRepository(database);
-  if (!reader) threadLaunchRepository.recoverInterrupted();
+  if (writer) threadLaunchRepository.recoverInterrupted();
   threadIdentityRepository = new WorkbenchThreadIdentityRepository(database);
   transcriptIdentityRepository = new WorkbenchTranscriptIdentityRepository(database);
   transcriptRepository = new WorkbenchTranscriptRepository(database, threadIdentityRepository);
   threadStateRepository = new WorkbenchThreadStateRelationalRepository(database, threadIdentityRepository);
-  historyIndex = reader ? null : new WorkbenchHistoryIndex(database);
-  searchRepository = historyIndex ? new WorkbenchSearchRepository(database, { history: historyIndex }) : null;
+  historyChanges = writer ? new WorkbenchHistoryChangeLog(database) : null;
+  searchDocumentRepository = writer ? new WorkbenchSearchDocumentRepository(database) : null;
+  historyIndex = role === "search" ? new WorkbenchHistoryIndex(database) : null;
+  searchRepository = historyIndex ? new WorkbenchSearchRepository(database, historyIndex) : null;
   if (historyIndex) indexHistory(historyIndex);
   statsRepository = new WorkbenchStatsRepository(database);
   statsImportRepository = new WorkbenchStatsImportRepository(database);
   statsAttributionRepository = new WorkbenchStatsAttributionRepository(database);
   gitArcProposalDiffRepository = new GitArcProposalDiffRepository(database);
-  transcriptRetentionRepository = reader ? null : new WorkbenchTranscriptRetentionRepository(database);
+  transcriptRetentionRepository = writer ? new WorkbenchTranscriptRetentionRepository(database) : null;
 }
 
-/** Backfill the history index between requests; a search arriving first finishes it inline. */
+/** Backfill the search worker's history index between its requests; searches report progress rather than waiting for it. */
 function indexHistory(index: WorkbenchHistoryIndex) {
   setImmediate(() => {
     if (historyIndex !== index) return;
@@ -137,6 +149,8 @@ const context: WorkbenchDatabaseWorkerContext = {
   get transcriptIdentities() { return required(transcriptIdentityRepository, "transcript identity repository"); },
   get transcripts() { return required(transcriptRepository, "transcript repository"); },
   get threadState() { return required(threadStateRepository, "thread state"); },
+  get historyChanges() { return required(historyChanges, "history change log"); },
+  get searchDocuments() { return required(searchDocumentRepository, "search document repository"); },
   get history() { return required(historyIndex, "history index"); },
   get search() { return required(searchRepository, "search repository"); },
   get stats() { return required(statsRepository, "stats repository"); },
@@ -166,6 +180,8 @@ function closeDatabase() {
   transcriptIdentityRepository = null;
   transcriptRepository = null;
   threadStateRepository = null;
+  historyChanges = null;
+  searchDocumentRepository = null;
   historyIndex = null;
   searchRepository = null;
   statsRepository = null;
@@ -224,20 +240,21 @@ function handleInitializedRequest(request: Extract<WorkbenchDatabaseRequest, { t
 }
 
 parentPort.on("message", async (request: WorkbenchDatabaseRequest) => {
-  if (request.type === "initializeReader") {
+  if (request.type === "initializeReader" || request.type === "initializeSearch") {
     try {
       if (database) throw new Error("Workbench database is already initialized");
+      // Read-only covers the database file only; the search worker's history index lives in TEMP tables.
       database = new Database(request.databasePath, { readonly: true, fileMustExist: true });
-      readOnly = true;
-      initializeRepositories(true);
+      initializeRepositories(request.type === "initializeReader" ? "reader" : "search");
       post({ id: request.id, type: "ready", inventory: inventory() });
     } catch (error) {
-      postFatalFailure(request, error, "Workbench database reader initialization failed.");
+      postFatalFailure(request, error, `Workbench database ${request.type === "initializeReader" ? "reader" : "search worker"} initialization failed.`);
     }
     return;
   }
-  if (readOnly && request.type !== "close" && !isWorkbenchDatabaseReadRequest(request)) {
-    post({ id: request.id, type: "requestFailure", message: "Database reader is read-only." });
+  if (role !== "writer" && request.type !== "close"
+    && !(role === "reader" ? isWorkbenchDatabaseReadRequest(request) : isWorkbenchDatabaseSearchRequest(request))) {
+    post({ id: request.id, type: "requestFailure", message: role === "reader" ? "Database reader is read-only." : "Database search worker only serves searches." });
     return;
   }
   if (request.type === "suspend" || request.type === "resume") {
@@ -256,7 +273,7 @@ parentPort.on("message", async (request: WorkbenchDatabaseRequest) => {
         database.pragma("foreign_keys = ON");
         database.pragma("journal_mode = WAL");
         if (inventory().schemaVersion !== suspended.version) throw new Error("Database rollback did not restore the old worker's schema.");
-        initializeRepositories();
+        initializeRepositories("writer");
         suspendedDatabase = null;
         post({ id: request.id, type: "ready", inventory: inventory() });
       }
@@ -337,7 +354,7 @@ parentPort.on("message", async (request: WorkbenchDatabaseRequest) => {
         const repository = new WorkbenchProjectRepository(connection);
         projects = repository.reconcile(discovery);
       }
-      initializeRepositories();
+      initializeRepositories("writer");
       post({ id: request.id, type: "ready", inventory: inventory(), projects });
     } catch (error) {
       postFatalFailure(request, error, "Workbench database initialization failed.");
@@ -348,7 +365,7 @@ parentPort.on("message", async (request: WorkbenchDatabaseRequest) => {
     handleInitializedRequest(request);
   } catch (error) {
     if (request.type === "close") postFatalFailure(request, error, "Workbench database close failed.");
-    else if (readOnly) post({ id: request.id, type: "requestFailure", message: boundedError(error) });
+    else if (role !== "writer") post({ id: request.id, type: "requestFailure", message: boundedError(error) });
     else postRequestFailure(request, error);
   }
 });

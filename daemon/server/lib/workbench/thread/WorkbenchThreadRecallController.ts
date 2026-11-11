@@ -2,7 +2,8 @@
  * Exports:
  * - WorkbenchThreadRecallControllerRequest/WorkbenchThreadRecallControllerOptions: platform-neutral Thread Recall request and history ports.
  * - default WorkbenchThreadRecallController: read or search one thread's narrative through the history engine, recovering
- *   missing turns of the read window and any named expired turn from the provider once per request, and render bounded Markdown.
+ *   missing turns of the read window and any named expired turn from the provider once per request, and render bounded Markdown;
+ *   and read a compaction handoff's narrative back to a named record or the latest brief.
  */
 import { z } from "zod";
 import { WORKBENCH_THREAD_RECALL_KINDS, type WorkbenchThreadRecallKind } from "workbench-shared/types";
@@ -12,8 +13,11 @@ import {
   readHistoryAnchor,
   type HistoryPage,
   type HistoryQuery,
+  type HistoryRecord,
 } from "../../../database/history/history-query-contract.ts";
-import { renderThreadRecallHistory, renderThreadRecallSearch, threadRecallTurnCommand, type ThreadRecallWalk } from "./thread-context-recall-markdown.ts";
+import {
+  renderThreadRecallHistory, renderThreadRecallNarrative, renderThreadRecallSearch, threadRecallTurnCommand, type ThreadRecallWalk,
+} from "./thread-context-recall-markdown.ts";
 
 /** Recovery reads providers turn by turn; a page recovers at most this many, newest first, and reports the rest. */
 const MAX_RECOVERED_TURNS = 2;
@@ -80,6 +84,14 @@ function expiredWarning(query: HistoryQuery, expired: readonly string[], relayed
   if (relayed) return `${shown} Only their own daemon can recover them.`;
   if (query.turn) return shown;
   return `${shown} Naming a turn recovers it: \`${threadRecallTurnCommand(query.threads[0]!, expired[0]!)}\``;
+}
+
+/** Where the latest brief's narrative starts: its plan record, after the proofs of work filed just before it; -1 without a brief. */
+function briefStart(records: readonly HistoryRecord[]) {
+  let index = records.findLastIndex(record => record.kind === "plan");
+  if (index < 0) return -1;
+  while (index > 0 && records[index - 1]!.kind === "proof-of-work") index -= 1;
+  return index;
 }
 
 export default class WorkbenchThreadRecallController {
@@ -162,6 +174,34 @@ export default class WorkbenchThreadRecallController {
       ...(parsed.data.cursor ? { cursor: parsed.data.cursor } : {}),
     });
     return { kinds, limit, query, text: parsed.data.query };
+  }
+
+  /**
+   * Newest narrative pages back to the record `from` names, or by default back to the latest brief and the proofs of work filed just
+   * before it, reading at most `maxPages` pages; without either start it is simply the newest pages. Never recovers turns.
+   */
+  async narrative(threadId: string, start: { from: string | null; maxPages: number }, signal: AbortSignal) {
+    const { hiddenChecklists, storedId } = await this.#prepare(threadId, signal);
+    const query = HistoryQuerySchema.parse({ action: "read", view: "narrative", threads: [storedId], kinds: [], turn: null });
+    const from = start.from?.replace(/^ref:/u, "").trim() || null;
+    let records: HistoryRecord[] = [];
+    let older = false;
+    for (let page = 0; page < start.maxPages; page += 1) {
+      const before = records[0]?.ref;
+      const read = await this.options.queryHistory({ ...query, hiddenChecklists, ...(before ? { before } : {}) });
+      signal.throwIfAborted();
+      records = [...read.records, ...records];
+      older = read.older && read.records.length > 0;
+      const cut = from ? records.findIndex(record => record.ref === from) : briefStart(records);
+      // A brief whose proofs reach this page's edge may have more on the page before it.
+      if (cut > 0 || (cut === 0 && (from !== null || !older))) {
+        records = records.slice(cut);
+        older = older || cut > 0;
+        break;
+      }
+      if (!older) break;
+    }
+    return renderThreadRecallNarrative({ records, threadId: storedId, older });
   }
 
   async execute(request: WorkbenchThreadRecallControllerRequest, signal: AbortSignal) {

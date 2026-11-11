@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - OpenCodeEventControllerOptions: provider-local event, transcript, and lifecycle ports.
- * - default OpenCodeEventController: translate OpenCode events (commentary-tool input as exact commentary; synthetic hint deliveries as no user intent) into direct live facts, compaction reports, and one terminal canonical settlement; apply per-session activity baselines.
+ * - default OpenCodeEventController: translate OpenCode events (commentary-tool input as exact commentary; synthetic hint deliveries as no user intent) into direct live facts and one terminal canonical settlement; apply per-session activity baselines.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type { OpenCodeEvent, SessionInfo, SessionToolFailed, SessionToolSuccess } from "@opencode/client";
@@ -20,7 +20,6 @@ import { openCodeToolKind } from "./open-code-tool-kind";
 import type OpenCodeThreadOperations from "./OpenCodeThreadOperations";
 import type { OpenCodeNativeActivity } from "./OpenCodeThreadOperations";
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
-import type WorkbenchThreadContextRolloverController from "../../turn/WorkbenchThreadContextRolloverController";
 
 type ActiveTurn = { threadId: WorkbenchThreadId; turnId: WorkbenchTurnId };
 
@@ -28,11 +27,10 @@ export interface OpenCodeEventControllerOptions {
   broadcast?(notification: WorkbenchTranscriptNotification): void;
   invalidateModelCatalogs?(): void;
   observe(facts: WorkbenchProviderObservation): Promise<WorkbenchThreadLifecycle | null | void>;
-  rollover?: Pick<WorkbenchThreadContextRolloverController, "observeUsage">;
   threads: {
     consumeRequestedInterrupt?(nativeThreadId: string): boolean;
     currentTurn(nativeThreadId: string): ActiveTurn | null;
-    markExecutionSettled(nativeThreadId: string, status?: "completed" | "interrupted" | "failed"): void;
+    markExecutionSettled(nativeThreadId: string): void;
     markExecutionStarted(nativeThreadId: string): void;
     recordUsage(nativeThreadId: string, tokens: SessionInfo["tokens"], observedAt: number): ReturnType<OpenCodeThreadOperations["recordUsage"]>;
     syncNative(nativeThreadId: string): Promise<{
@@ -46,8 +44,8 @@ export interface OpenCodeEventControllerOptions {
     reconcileActivity?(
       signal: AbortSignal, wasTouched: (sessionID: string) => boolean, sessionID?: string,
     ): ReturnType<OpenCodeThreadOperations["reconcileActivity"]>;
-  } & Pick<OpenCodeThreadOperations, "acceptExecutionEvent" | "observeCompaction">;
-  transcript: Pick<OpenCodeTranscriptAdapter, "appendText" | "recordCompaction" | "recordItem" | "recordTurnState">
+  } & Pick<OpenCodeThreadOperations, "acceptExecutionEvent">;
+  transcript: Pick<OpenCodeTranscriptAdapter, "appendText" | "recordItem" | "recordTurnState">
     & Partial<Pick<OpenCodeTranscriptAdapter, "previewToolPatch">>;
 }
 
@@ -188,11 +186,6 @@ export default class OpenCodeEventController {
           this.options.broadcast?.({
             method: "thread/tokenUsage/updated",
             params: notification,
-          });
-          await this.options.rollover?.observeUsage({
-            contextTokens,
-            threadId: usage.threadId,
-            turnId: usage.turnId,
           });
         }
         return;
@@ -380,33 +373,6 @@ export default class OpenCodeEventController {
         this.deleteTool(sessionID, event.data.id);
         return;
       }
-      case "session.compaction.started": {
-        const reference = event.data.inputID ?? event.id;
-        const scope = this.options.threads.observeCompaction(sessionID, "started", reference);
-        const active = scope ?? await this.active(sessionID);
-        await this.options.transcript.recordCompaction({
-          ...active, phase: "started", observedAt: event.created,
-          reference: event.data.inputID ?? null,
-        });
-        // The report aliases the native reference before sync imports OpenCode's compaction-message echo.
-        await this.options.threads.syncNative(sessionID);
-        return;
-      }
-      case "session.compaction.ended":
-      case "session.compaction.failed": {
-        // Settle before syncing, or the synced echo settles first without the measured end.
-        const active = await this.active(sessionID);
-        await this.options.transcript.recordCompaction({
-          ...active, phase: event.type === "session.compaction.ended" ? "completed" : "failed",
-          observedAt: event.created,
-          reference: event.type === "session.compaction.failed" ? event.data.inputID ?? null : null,
-        });
-        await this.options.threads.syncNative(sessionID);
-        if (event.type === "session.compaction.ended") this.options.threads.observeCompaction(sessionID, "completed");
-        else this.options.threads.observeCompaction(sessionID, "failed", undefined,
-          `${event.data.error.type}${event.data.error.status ? ` ${event.data.error.status}` : ""}: ${event.data.error.message}`);
-        return;
-      }
       case "session.execution.succeeded":
       case "session.execution.failed":
       case "session.execution.interrupted": {
@@ -422,14 +388,14 @@ export default class OpenCodeEventController {
         if (startingTurn && this.options.threads.currentTurn(sessionID)?.turnId !== startingTurn.turnId) return;
         if (identity.latestTurnId && identity.latestTurnId !== this.options.threads.currentTurn(sessionID)?.turnId) return;
         if (identity.maintenance) {
-          this.options.threads.markExecutionSettled(sessionID, status);
+          this.options.threads.markExecutionSettled(sessionID);
           return;
         }
         const turn = identity.turn;
         if (!turn) return;
         if (startingTurn && (turn.id !== startingTurn.turnId
           || this.options.threads.currentTurn(sessionID)?.turnId !== startingTurn.turnId)) return;
-        this.options.threads.markExecutionSettled(sessionID, status);
+        this.options.threads.markExecutionSettled(sessionID);
         if (status !== "completed" || turn.status === "inProgress") {
           await this.options.transcript.recordTurnState({
             threadId: identity.threadId,

@@ -7,11 +7,12 @@
  * - retainSearchNarrative: copy expiring user/agent message text of searchable threads into the durable retained narrative before transcript retention deletes it.
  * - purgeArchivedSearchNarrative: delete retained text of archived threads.
  * - default WorkbenchHistoryIndex: connection-scoped FTS5 table `history_index` over every item's searchable text and retained narrative,
- *   backfilled in small background chunks (never inline) and refreshed from trigger-marked changes before each read.
+ *   plus the indexed terms; backfilled in small background chunks (never inline) and kept fresh by applying change-log keys.
  */
 import type Database from "better-sqlite3";
 import type { SearchClause } from "../search/workbench-search-ranking.ts";
-import { HISTORY_FIELD_TABLES, historyFieldsSql } from "./history-fields.ts";
+import { historyFieldsSql } from "./history-fields.ts";
+import type WorkbenchHistoryChangeLog from "./WorkbenchHistoryChangeLog.ts";
 
 export interface NarrativeThreadMatch {
   /** Best (most negative) bm25 rank among the thread's matching narrative. */
@@ -24,17 +25,7 @@ export const SEARCHABLE_THREADS = `
   LEFT JOIN workbench_top_level_thread_states AS top_state ON top_state.thread_id = threads.id
   WHERE COALESCE(top_state.archived, threads.archived) = 0`;
 
-const MARK = "INSERT INTO history_index_dirty (message_key) VALUES ($1) ON CONFLICT DO NOTHING;";
-const MARKING_TRIGGERS: Record<string, string> = Object.fromEntries([
-  ...HISTORY_FIELD_TABLES.flatMap(table => [
-    [`history_${table}_insert`, `AFTER INSERT ON main.${table} BEGIN #NEW.item_id# END`],
-    [`history_${table}_update`, `AFTER UPDATE ON main.${table} BEGIN #OLD.item_id# #NEW.item_id# END`],
-    [`history_${table}_delete`, `AFTER DELETE ON main.${table} BEGIN #OLD.item_id# END`],
-  ]),
-  ["history_retained_insert", "AFTER INSERT ON main.workbench_search_narratives BEGIN #-NEW.id# END"],
-  ["history_retained_delete", "AFTER DELETE ON main.workbench_search_narratives BEGIN #-OLD.id# END"],
-]);
-/** Tool text makes items heavy; small spans keep each background step to a short writer pause. */
+/** Tool text makes items heavy; small spans keep each background step short enough for searches to interleave. */
 const BACKFILL_SPAN = 1_000;
 const MAX_CONTAINING_TERMS = 24;
 
@@ -65,10 +56,10 @@ export function historyClauseExpression(clause: SearchClause) {
   return `${quoted} OR ${quoted}*${parts}`;
 }
 
-/** One item's searchable text, split into narrative, detail and opt-in opaque columns. */
-function documentsSql(candidate: string) {
+/** Stages each candidate item's searchable text, split into narrative, detail and opt-in opaque columns. */
+function stageItemsSql(candidate: string) {
   return `WITH candidate AS (${candidate}), fields AS (${historyFieldsSql(true)})
-    INSERT INTO history_index (rowid, narrative, detail, opaque)
+    INSERT INTO history_index_batch (key, narrative, detail, opaque)
     SELECT item_id, group_concat(CASE WHEN narrative = 1 THEN text END, char(10)),
       group_concat(CASE WHEN narrative = 0 AND opaque = 0 THEN text END, char(10)),
       group_concat(CASE WHEN opaque = 1 THEN text END, char(10))
@@ -105,32 +96,44 @@ export function purgeArchivedSearchNarrative(database: Database.Database) {
   `).run().changes;
 }
 
+const TOKENIZE = "tokenize = 'unicode61 remove_diacritics 2'";
+
 /**
- * Lives and dies with its writer connection: the TEMP schema never reaches the database file, backups or migrations.
- * Triggers generated from the field registry only mark changed items, so bulk transcript writes stay cheap; reads
- * reindex each marked item once. Items older than the triggers arrive by backfill. Document keys are thread item
- * ids for live items and negated `workbench_search_narratives` ids for retained narrative.
+ * Lives and dies with its connection: the TEMP schema never reaches the database file, backups or migrations. Changed
+ * documents arrive as change-log keys (see WorkbenchHistoryChangeLog) and are reindexed once each; items older than the
+ * log arrive by backfill. Document keys are thread item ids for live items and negated `workbench_search_narratives` ids
+ * for retained narrative.
+ *
+ * fts5vocab can only list terms by reading every doclist, so `history_index_terms` serves term lookups instead: backfill fills
+ * it with one full vocabulary pass once it ends, and each applied change passes through a scratch index whose small vocabulary
+ * is added. Until backfill ends, lookups see only changed documents' terms. Deleting a document never decrements its terms: a
+ * stale term only widens a search to a term without hits.
  */
 export default class WorkbenchHistoryIndex {
   private readonly backfill: Record<"live" | "retained", { cursor: number; end: number }>;
   private readonly statements;
 
-  constructor(private readonly database: Database.Database) {
+  constructor(
+    private readonly database: Database.Database,
+    /** A change log on this same connection, drained before each read; without one, its owner calls `apply`. */
+    private readonly changes: WorkbenchHistoryChangeLog | null = null,
+  ) {
     // A newer index on the same connection replaces any earlier one and re-backfills it.
     database.exec(`
+      DROP TABLE IF EXISTS temp.history_index_scratch_vocabulary;
+      DROP TABLE IF EXISTS temp.history_index_scratch;
       DROP TABLE IF EXISTS temp.history_index_vocabulary;
       DROP TABLE IF EXISTS temp.history_index;
-      DROP TABLE IF EXISTS temp.history_index_dirty;
-      ${Object.keys(MARKING_TRIGGERS).map(name => `DROP TRIGGER IF EXISTS temp.${name};`).join("\n")}
-      CREATE VIRTUAL TABLE temp.history_index USING fts5(
-        narrative, detail, opaque, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2'
-      );
+      DROP TABLE IF EXISTS temp.history_index_batch;
+      DROP TABLE IF EXISTS temp.history_index_terms;
+      CREATE VIRTUAL TABLE temp.history_index USING fts5(narrative, detail, opaque, content = '', contentless_delete = 1, ${TOKENIZE});
       CREATE VIRTUAL TABLE temp.history_index_vocabulary USING fts5vocab(temp, history_index, col);
-      CREATE TEMP TABLE history_index_dirty (message_key INTEGER PRIMARY KEY);
-      ${Object.entries(MARKING_TRIGGERS).map(([name, body]) => `CREATE TEMP TRIGGER ${name} ${body.replaceAll(
-        // Not OR IGNORE: an outer upsert's DO UPDATE overrides a trigger's OR policy with ABORT, failing settlement.
-        /#([^#]+)#/gu, MARK,
-      )};`).join("\n")}
+      CREATE VIRTUAL TABLE temp.history_index_scratch USING fts5(narrative, detail, opaque, content = '', ${TOKENIZE});
+      CREATE VIRTUAL TABLE temp.history_index_scratch_vocabulary USING fts5vocab(temp, history_index_scratch, col);
+      CREATE TEMP TABLE history_index_batch (key INTEGER PRIMARY KEY, narrative TEXT, detail TEXT, opaque TEXT);
+      CREATE TEMP TABLE history_index_terms (
+        term TEXT NOT NULL, col TEXT NOT NULL, docs INTEGER NOT NULL, PRIMARY KEY (term, col)
+      ) WITHOUT ROWID;
     `);
     const maximum = (table: string) => (database.prepare(`SELECT COALESCE(MAX(id), 0) AS id FROM ${table}`).get() as { id: number }).id;
     this.backfill = {
@@ -139,19 +142,30 @@ export default class WorkbenchHistoryIndex {
     };
     this.statements = {
       clearRange: database.prepare("DELETE FROM history_index WHERE rowid BETWEEN ? AND ?"),
-      fillLiveRange: database.prepare(documentsSql("SELECT id FROM thread_items WHERE id BETWEEN ? AND ?")),
-      fillRetainedRange: database.prepare(`
-        INSERT INTO history_index (rowid, narrative) SELECT -id, text FROM workbench_search_narratives WHERE id BETWEEN ? AND ?
+      stageLiveRange: database.prepare(stageItemsSql("SELECT id FROM thread_items WHERE id BETWEEN ? AND ?")),
+      stageRetainedRange: database.prepare(`
+        INSERT INTO history_index_batch (key, narrative) SELECT -id, text FROM workbench_search_narratives WHERE id BETWEEN ? AND ?
       `),
-      hasDirty: database.prepare("SELECT 1 FROM history_index_dirty LIMIT 1"),
-      refreshDirty: [
-        "DELETE FROM history_index WHERE rowid IN (SELECT message_key FROM history_index_dirty)",
-        documentsSql("SELECT message_key AS id FROM history_index_dirty WHERE message_key > 0"),
-        `INSERT INTO history_index (rowid, narrative)
-          SELECT -id, text FROM workbench_search_narratives
-          WHERE id IN (SELECT -message_key FROM history_index_dirty WHERE message_key < 0)`,
-        "DELETE FROM history_index_dirty",
+      clearKeys: database.prepare("DELETE FROM history_index WHERE rowid IN (SELECT value FROM json_each(?))"),
+      stageLiveKeys: database.prepare(stageItemsSql("SELECT value AS id FROM json_each(?) WHERE value > 0")),
+      stageRetainedKeys: database.prepare(`
+        INSERT INTO history_index_batch (key, narrative) SELECT -id, text FROM workbench_search_narratives
+        WHERE id IN (SELECT -value FROM json_each(?) WHERE value < 0)
+      `),
+      indexBatch: database.prepare(
+        "INSERT INTO history_index (rowid, narrative, detail, opaque) SELECT key, narrative, detail, opaque FROM history_index_batch",
+      ),
+      termsOfBatch: [
+        "INSERT INTO history_index_scratch (rowid, narrative, detail, opaque) SELECT key, narrative, detail, opaque FROM history_index_batch",
+        `INSERT INTO history_index_terms (term, col, docs) SELECT term, col, doc FROM history_index_scratch_vocabulary WHERE true
+          ON CONFLICT (term, col) DO UPDATE SET docs = docs + excluded.docs`,
+        "INSERT INTO history_index_scratch (history_index_scratch) VALUES ('delete-all')",
       ].map(statement => database.prepare(statement)),
+      clearBatch: database.prepare("DELETE FROM history_index_batch"),
+      allTerms: database.prepare(`
+        INSERT INTO history_index_terms (term, col, docs) SELECT term, col, doc FROM history_index_vocabulary WHERE true
+        ON CONFLICT (term, col) DO UPDATE SET docs = excluded.docs
+      `),
       // bm25 is only callable directly over the FTS scan, so ranks materialise before joining threads.
       matchThreads: database.prepare(`
         WITH hits AS MATERIALIZED (
@@ -169,13 +183,13 @@ export default class WorkbenchHistoryIndex {
       `),
       // Tool text makes the vocabulary huge; only spellings within correction distance can matter.
       vocabulary: database.prepare(`
-        SELECT term, SUM(doc) AS frequency FROM history_index_vocabulary
+        SELECT term, SUM(docs) AS frequency FROM history_index_terms
         WHERE term >= @from AND term < @to AND length(term) BETWEEN @shortest AND @longest AND (@narrative = 0 OR col = 'narrative')
         GROUP BY term
       `),
       containing: database.prepare(`
-        SELECT term FROM history_index_vocabulary WHERE instr(term, @fragment) > 0 AND (@narrative = 0 OR col = 'narrative')
-        GROUP BY term ORDER BY SUM(doc) DESC LIMIT @limit
+        SELECT term FROM history_index_terms WHERE instr(term, @fragment) > 0 AND (@narrative = 0 OR col = 'narrative')
+        GROUP BY term ORDER BY SUM(docs) DESC LIMIT @limit
       `),
       liveMessage: database.prepare(`
         SELECT items.type AS type, COALESCE(assistant.text, (${userText("items.id")}), '') AS text
@@ -187,7 +201,7 @@ export default class WorkbenchHistoryIndex {
     };
   }
 
-  /** Index the next chunk of history older than the triggers; false once all of it is indexed. */
+  /** Index the next chunk of history that existed when the index was built; false once all of it is indexed. */
   backfillStep() {
     const { live, retained } = this.backfill;
     const source = live.cursor <= live.end ? live : retained.cursor <= retained.end ? retained : null;
@@ -197,13 +211,16 @@ export default class WorkbenchHistoryIndex {
     this.database.transaction(() => {
       if (source === live) {
         this.statements.clearRange.run(from, to);
-        this.statements.fillLiveRange.run(from, to);
+        this.statements.stageLiveRange.run(from, to);
       } else {
         this.statements.clearRange.run(-to, -from);
-        this.statements.fillRetainedRange.run(from, to);
+        this.statements.stageRetainedRange.run(from, to);
       }
+      this.statements.indexBatch.run();
+      this.statements.clearBatch.run();
+      source.cursor = to + 1;
+      if (live.cursor > live.end && retained.cursor > retained.end) this.statements.allTerms.run();
     })();
-    source.cursor = to + 1;
     return live.cursor <= live.end || retained.cursor <= retained.end;
   }
 
@@ -241,18 +258,29 @@ export default class WorkbenchHistoryIndex {
     return row ? { role: row.type === "userMessage" ? "user" as const : "assistant" as const, text: row.text } : null;
   }
 
-  /** Share of pre-trigger history indexed so far, 0..1; searches report it rather than finishing backfill inline. */
+  /** Share of the history that existed at build time indexed so far, 0..1; searches report it rather than finishing backfill inline. */
   progress() {
     const { live, retained } = this.backfill;
     const total = live.end + retained.end;
     return total ? Math.min(1, (live.cursor - 1 + retained.cursor - 1) / total) : 1;
   }
 
-  /** Reindex marked documents so the next match sees every committed write. Backfill stays in the background. */
-  refresh() {
-    if (!this.statements.hasDirty.get()) return;
+  /** Reindex changed documents, each from its current committed text; a key whose document is gone only leaves the index. */
+  apply(keys: readonly number[]) {
+    if (!keys.length) return;
+    const json = JSON.stringify(keys);
     this.database.transaction(() => {
-      for (const statement of this.statements.refreshDirty) statement.run();
+      this.statements.clearKeys.run(json);
+      this.statements.stageLiveKeys.run(json);
+      this.statements.stageRetainedKeys.run(json);
+      this.statements.indexBatch.run();
+      for (const statement of this.statements.termsOfBatch) statement.run();
+      this.statements.clearBatch.run();
     })();
+  }
+
+  /** Apply the linked change log, if any, so the next match sees every committed write. Backfill stays in the background. */
+  refresh() {
+    if (this.changes) this.apply(this.changes.drain());
   }
 }

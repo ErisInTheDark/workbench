@@ -87,6 +87,7 @@ import type {
   WorkbenchTranscriptSettlementMode,
   WorkbenchTranscriptContextCompactionObservation,
   WorkbenchTranscriptCompactionCompletion,
+  WorkbenchTranscriptTurnSettlement,
   WorkbenchTranscriptContextSnapshot,
   WorkbenchTranscriptObservation,
   WorkbenchTranscriptReadRequest,
@@ -128,6 +129,7 @@ interface SettlementChanges {
   compactionCompletions: WorkbenchTranscriptCompactionCompletion[];
   /** Turns whose held steers changed; live views receive those turns' held-steer rows. */
   heldSteerTurnIds: Set<string>;
+  settledTurns: WorkbenchTranscriptTurnSettlement[];
 }
 
 type TranscriptSettlementMode = "live" | "canonicalImport" | "providerRecovery";
@@ -170,6 +172,26 @@ export default class WorkbenchTranscriptRepository {
 
   readContextUsages(threadIds: readonly string[]) {
     return this.#contextUsage.readMany(threadIds);
+  }
+
+  /** The thread's newest compaction handoff its fresh native session has not received; older ones were superseded. */
+  readPendingCompactionHandoff(threadId: string): { itemId: string; text: string } | null {
+    const row = this.#database.prepare(`
+      SELECT item.public_id AS itemId, handoff.handoff_text AS text, handoff.delivered_at AS deliveredAt, compaction.state
+      FROM thread_item_context_compaction_handoffs handoff
+      JOIN thread_items item ON item.id = handoff.item_id
+      JOIN thread_item_context_compactions compaction ON compaction.item_id = item.id
+      WHERE item.thread_id = ?
+      ORDER BY item.id DESC LIMIT 1
+    `).get(threadId) as { itemId: string; text: string; deliveredAt: number | null; state: string } | undefined;
+    return row?.state === "completed" && row.deliveredAt === null ? { itemId: row.itemId, text: row.text } : null;
+  }
+
+  markCompactionHandoffDelivered(threadId: string, itemId: string, deliveredAt: number) {
+    this.#database.prepare(`
+      UPDATE thread_item_context_compaction_handoffs SET delivered_at = ?
+      WHERE delivered_at IS NULL AND item_id = (SELECT id FROM thread_items WHERE thread_id = ? AND public_id = ?)
+    `).run(deliveredAt, threadId, itemId);
   }
 
   /** Each listed thread's newest turn row in one read, legacy rows under their Workbench turn identity; threads without turns are absent. */
@@ -337,7 +359,7 @@ export default class WorkbenchTranscriptRepository {
     const changedThreadIds = new Set<string>();
     const affected: SettlementChanges = {
       itemIds: new Set(), completedItemIds: new Set(), turnIds: new Set(), removedItems: new Map(), itemActivityAt: new Map(),
-      compactionCompletions: [], heldSteerTurnIds: new Set(),
+      compactionCompletions: [], heldSteerTurnIds: new Set(), settledTurns: [],
     };
     try {
       this.#settlementChanges = affected;
@@ -395,6 +417,7 @@ export default class WorkbenchTranscriptRepository {
         return {
           changedThreadIds: [...changedThreadIds],
           compactionCompletions: affected.compactionCompletions,
+          settledTurns: affected.settledTurns,
           changes,
         };
       })();
@@ -1349,6 +1372,11 @@ export default class WorkbenchTranscriptRepository {
         && existing.state !== "admitted"
         && existing.state !== "inProgress"
         && (observation.state === "admitted" || observation.state === "inProgress");
+      const state = preservesTerminalState ? existing.state : observation.state;
+      if ((existing?.state === "inProgress" || existing?.state === "admitted")
+        && (state === "completed" || state === "interrupted" || state === "failed")) {
+        this.#settlementChanges?.settledTurns.push({ threadId: observation.threadId, turnId: observation.turnId, state });
+      }
       this.#run(upsertRow(coreTables.threadTurns, {
         id: observation.turnId,
         thread_id: observation.threadId,
@@ -1357,7 +1385,7 @@ export default class WorkbenchTranscriptRepository {
         native_location: observation.nativeLocation,
         native_thread_id: observation.nativeThreadId,
         native_turn_id: observation.nativeTurnId,
-        state: preservesTerminalState ? existing.state : observation.state,
+        state,
         created_at: observation.createdAt,
         started_at: mode !== "live" ? observation.startedAt : observation.startedAt ?? existing?.started_at ?? null,
         ended_at: mode !== "live" ? observation.endedAt : observation.endedAt ?? existing?.ended_at ?? null,
@@ -1376,11 +1404,8 @@ export default class WorkbenchTranscriptRepository {
       }
       if (mode === "live") this.#materializeTurn(observation.threadId, observation.turnId);
       const settles = observation.state === "completed" || observation.state === "interrupted" || observation.state === "failed";
+      // A compaction outlives its turn: its owner settles it after the turn ends, from what the agent recorded.
       if (mode === "live" && settles && (existing?.state === "inProgress" || existing?.state === "admitted")) {
-        this.#interruptContextCompactions(
-          this.#openContextCompactions(observation.threadId).filter(item => item.turn_id === observation.turnId),
-          observation.endedAt ?? Date.now(),
-        );
         this.#interruptHeldSteers(observation.turnId, observation.endedAt ?? Date.now());
       }
       return observation.threadId;
@@ -1694,7 +1719,12 @@ export default class WorkbenchTranscriptRepository {
     const open = reference !== null ? null
       : (phase === "started" ? openItems.filter(item => item.turn_id === turnId) : openItems).at(-1) ?? null;
     const existing = referenced ? this.#findItem(threadId, referenced.itemId) : open;
-    if (existing && this.#isSettledContextCompaction(existing.id)) return null;
+    const failedReplacement = existing && observation.itemId && phase === "failed" && settlementMode === "live"
+      && this.#contextCompactionState(existing.id) === "completed"
+      ? this.#one(selectRows(itemTables.threadItemContextCompactionHandoffs, { where: { item_id: existing.id } }))
+      : null;
+    if (existing && this.#isSettledContextCompaction(existing.id)
+      && !(failedReplacement && failedReplacement.delivered_at === null)) return null;
     const durationMs = observation.durationMs ?? null;
     if (!existing && !referenced && phase !== "started" && reference === null && durationMs === null) return null;
     if (phase === "started") {
@@ -1705,7 +1735,9 @@ export default class WorkbenchTranscriptRepository {
     const startedAt = phase === "started" ? observedAt
       : !existing && durationMs !== null ? Math.max(0, observedAt - durationMs) : null;
     const itemId = this.#writeItem({
-      createTransform: (id) => transformContextCompaction(id, phase === "started" ? "inProgress" : phase),
+      createTransform: (id) => transformContextCompaction(
+        id, phase === "started" ? "inProgress" : phase, phase === "completed" ? observation.handoff : undefined,
+      ),
       observedAt,
       ...(publicItemId ? { publicItemId } : {}),
       replaceTimeline: false,
@@ -2384,6 +2416,7 @@ export default class WorkbenchTranscriptRepository {
       threadFileChangeHunks: itemRows(itemTables.threadFileChangeHunks),
       threadFileChangeCandidates: itemRows(itemTables.threadFileChangeCandidates),
       threadItemContextCompactions: itemRows(itemTables.threadItemContextCompactions),
+      threadItemContextCompactionHandoffs: itemRows(itemTables.threadItemContextCompactionHandoffs),
       threadItemUnknown: itemRows(itemTables.threadItemUnknown),
       threadItemToolOutputs: itemRows(itemTables.threadItemToolOutputs),
       threadToolOutputParts: itemRows(itemTables.threadToolOutputParts),

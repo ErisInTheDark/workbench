@@ -3,7 +3,7 @@
  * - default ThreadRenderableBlockView: one renderable block through its renderer: activity runs (their steps through the
  *   command, file, reasoning and web-search renderers), cards with history (retried arc starts, proposals with their
  *   lead-in steps, todo changes after a listing, through the same renderers), skill-presented call cards, stitched cards,
- *   messages, coordination and single items. Memoised per block and timeline.
+ *   messages, coordination, compactions opening onto their handoff work, and single items. Memoised per block and timeline.
  */
 "use client";
 
@@ -32,7 +32,9 @@ import ThreadToolOutputItem from "../ThreadToolOutputItem";
 import ThreadWebSearchItem, { ThreadWebSearchSequence } from "../ThreadWebSearchItem";
 import { getCommandItemDisplay } from "../thread-activity-chips";
 import { getCurrentBrowseStep, getLiftedBrowseSteps } from "../thread-browse-steps";
-import { getRenderableBlockItems, hasSameBlockTimeline, type ThreadRenderableBlock } from "../thread-render-blocks";
+import {
+  getRenderableBlockItems, getRenderableBlockKey, hasSameBlockTimeline, type ContextCompactionItem, type ThreadRenderableBlock,
+} from "../thread-render-blocks";
 import { ThreadCardGroup } from "../ThreadCard";
 import { ThreadAgentCommentarySequence, ThreadAgentMessageItem, ThreadIncomingAgentMessageRuns } from "./ThreadAgentMessageItems";
 import ThreadCommandSequence, { ThreadMcpItem } from "./ThreadCommandSequence";
@@ -45,6 +47,7 @@ type Timeline = readonly WorkbenchThreadItemTimelineEntry[] | undefined;
 type ActivityRunBlock = Extract<ThreadRenderableBlock, { kind: "activityRun" }>;
 type ItemBlock = Extract<ThreadRenderableBlock, { kind: "item" }>;
 type CardHistoryBlock = Extract<ThreadRenderableBlock, { kind: "cardHistory" }>;
+type ContextCompactionBlock = Extract<ThreadRenderableBlock, { kind: "contextCompaction" }>;
 
 interface BlockViewProps {
   animateEntries: boolean;
@@ -138,6 +141,40 @@ function ThreadCardHistoryBlock({ block, ...props }: Omit<BlockViewProps, "block
   );
 }
 
+function compactionTiming(item: ContextCompactionItem, itemTimeline: Timeline, turnStatus: string) {
+  const timelineEntry = findWorkbenchThreadItemTimelineEntry(item.id, itemTimeline);
+  return {
+    completedAt: timelineEntry?.completedAt,
+    // Workbench owns compaction status; only status-less items from older daemons fall back to turn activity.
+    isActive: item.status
+      ? item.status === "inProgress"
+      : turnStatus === "inProgress" && (!timelineEntry || timelineEntry.completedAt === null),
+    startedAt: timelineEntry?.startedAt ?? timelineEntry?.firstSeenAt,
+  };
+}
+
+/** The compaction line, opening onto the agent's handoff work drawn through the same block renderers. */
+function ThreadContextCompactionBlock({ block, ...props }: Omit<BlockViewProps, "block" | "isMostRecentBlock" | "primaryUserBlock"> & {
+  block: ContextCompactionBlock;
+}) {
+  const turn = useTranscript.turn();
+  return (
+    <ThreadContextCompactionItem
+      {...compactionTiming(block.item, props.itemTimeline, turn.status)}
+      item={block.item}
+      work={block.work.length ? block.work.map((child, index) => (
+        <ThreadRenderableBlockViewComponent
+          {...props}
+          block={child}
+          isMostRecentBlock={index === block.work.length - 1}
+          key={getRenderableBlockKey(child)}
+          primaryUserBlock={null}
+        />
+      )) : null}
+    />
+  );
+}
+
 function ThreadItemBlock({ block, finalAgentMessageId, isMostRecent, itemTimeline, primaryUserBlock }: {
   block: ItemBlock;
   finalAgentMessageId: string | null;
@@ -185,21 +222,8 @@ function ThreadItemBlock({ block, finalAgentMessageId, isMostRecent, itemTimelin
       );
     case "plan":
       return null;
-    case "contextCompaction": {
-      const timelineEntry = findWorkbenchThreadItemTimelineEntry(item.id, itemTimeline);
-      // Workbench owns compaction status; only status-less items from older daemons fall back to turn activity.
-      const isActive = item.status
-        ? item.status === "inProgress"
-        : turn.status === "inProgress" && (!timelineEntry || timelineEntry.completedAt === null);
-      return (
-        <ThreadContextCompactionItem
-          completedAt={timelineEntry?.completedAt}
-          isActive={isActive}
-          item={item}
-          startedAt={timelineEntry?.startedAt ?? timelineEntry?.firstSeenAt}
-        />
-      );
-    }
+    case "contextCompaction":
+      return <ThreadContextCompactionItem {...compactionTiming(item, itemTimeline, turn.status)} item={item} />;
     case "mcpToolCall":
       return <ThreadMcpItem item={item} itemTimeline={itemTimeline} />;
     case "dynamicToolCall":
@@ -312,6 +336,15 @@ function ThreadRenderableBlockViewComponent ({
       return <ThreadReasoningSequence block={block} isMostRecent={isMostRecentBlock} />;
     case "webSearchSequence":
       return <ThreadWebSearchSequence items={block.items} />;
+    case "contextCompaction":
+      return (
+        <ThreadContextCompactionBlock
+          animateEntries={animateEntries}
+          block={block}
+          finalAgentMessageId={finalAgentMessageId}
+          itemTimeline={itemTimeline}
+        />
+      );
     case "item":
       return (
         <ThreadItemBlock

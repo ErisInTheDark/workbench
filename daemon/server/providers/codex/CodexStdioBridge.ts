@@ -102,7 +102,6 @@ import type CodexAppServer from "./CodexAppServer";
 import type { WorkbenchCodexInstructionPort } from "./WorkbenchCodexInstructionAdapter";
 import type { CodexQuestionnairePort } from "./CodexQuestionnaireAdapter";
 import CodexThreadPageReadController from "./CodexThreadPageReadController";
-import ProviderCompactionCompletionController from "../../turn/ProviderCompactionCompletionController";
 import CodexThreadWindowLoader, { type CodexThreadWindowStore } from "./CodexThreadWindowLoader";
 import {
   WorkbenchThreadCreationNotDispatchedError, type WorkbenchProviderTranscriptReconcile,
@@ -134,6 +133,8 @@ type CreationLocation = {
   id: import("workbench-shared/workbench/identity").ProjectId;
   rootPath: string;
   launchId?: string;
+  /** A fresh session for this existing Workbench thread, never a thread of its own. */
+  replacementFor?: import("workbench-shared/workbench/identity").WorkbenchThreadId;
 };
 
 type PendingResponse = {
@@ -330,7 +331,6 @@ const UNCONFIGURED_WORKBENCH_APPROVALS: CodexApprovalPort = {
 const WORKBENCH_REQUEST_SOURCE_FIELD = "workbenchRequestSource";
 const WORKBENCH_THREAD_HYDRATION_FIELD = "workbenchThreadHydration";
 const WORKBENCH_THREAD_CONTEXT_ENTRIES_FIELD = "workbenchThreadContextEntries";
-const WORKBENCH_COMPACTION_SCOPE_FIELD = "workbenchCompactionScope";
 type WorkbenchRequestSource = "autoRefresh" | "internal" | "sqliteRecovery" | "user";
 
 function isJsonRpcResponse(message: unknown): message is JsonRpcResponse {
@@ -430,8 +430,8 @@ function createUpstreamRequest(message: JsonRpcRequest, upstreamRequestId: numbe
   delete upstreamMessage[WORKBENCH_PROMPT_CONTEXT_FIELD];
   delete upstreamMessage[WORKBENCH_REQUEST_SOURCE_FIELD];
   delete upstreamMessage[WORKBENCH_THREAD_HYDRATION_FIELD];
-  delete upstreamMessage[WORKBENCH_COMPACTION_SCOPE_FIELD];
   delete upstreamMessage.workbenchCreationLocation;
+  delete upstreamMessage.workbenchReplacementFor;
   return upstreamMessage;
 }
 
@@ -626,7 +626,6 @@ function toFileChangeApprovalDecision(choice: ApprovalDecisionChoice): FileChang
 }
 
 export default class CodexStdioBridge {
-  private readonly compactionCompletion = new ProviderCompactionCompletionController();
   private readonly appServer: CodexAppServer;
   private readonly waitForAppServer: CodexStdioBridgeOptions["waitForAppServer"];
   private readonly fileChanges: CodexFileChangeController;
@@ -1016,31 +1015,12 @@ export default class CodexStdioBridge {
     );
   }
 
-  async handleServerRequest(message: JsonRpcRequest, options: { signal?: AbortSignal; timeoutMs?: number; healthProbe?: boolean; waitForCompletion?: boolean } = {}): Promise<JsonRpcResponse> {
+  async handleServerRequest(message: JsonRpcRequest, options: { signal?: AbortSignal; timeoutMs?: number; healthProbe?: boolean } = {}): Promise<JsonRpcResponse> {
     const controller = options.timeoutMs === undefined && !options.signal ? null : new AbortController();
     const abortFromCaller = () => controller?.abort(options.signal?.reason);
     if (options.signal?.aborted) abortFromCaller();
     else options.signal?.addEventListener("abort", abortFromCaller, { once: true });
     const run = async () => {
-      if (message.method === "thread/compact/start" && options.waitForCompletion) {
-        const threadId = asString(asRecord(message.params)?.threadId)?.trim();
-        if (!threadId) throw new Error("Compaction requires a thread id.");
-        const rawScope = asRecord(message[WORKBENCH_COMPACTION_SCOPE_FIELD]);
-        const scope = {
-          itemId: WorkbenchItemIdSchema.parse(rawScope?.itemId),
-          threadId: WorkbenchThreadIdSchema.parse(rawScope?.threadId),
-          turnId: WorkbenchTurnIdSchema.parse(rawScope?.turnId),
-        };
-        const signal = controller
-          ? AbortSignal.any([this.generation.signal, controller.signal]) : this.generation.signal;
-        let response!: JsonRpcResponse;
-        // Waiting outside the global command queue keeps Stop and other threads usable.
-        await this.compactionCompletion.run(threadId, scope, signal, async () => {
-          response = await this.enqueueCommand(() => this.compactThread(message, { signal }));
-          if (response.error) throw new Error(response.error.message);
-        });
-        return response;
-      }
       if (options.healthProbe) {
         if (message.method !== "account/read") throw new Error("Only account health may bypass the Codex command queue.");
         const dispatch = await this.dispatchRequest(message, { signal: controller?.signal });
@@ -1351,7 +1331,7 @@ export default class CodexStdioBridge {
       this.assertAcceptingWork();
       switch (method) {
         case "thread/compact/start":
-          return await this.compactThread(message);
+          return { id: requestId, error: { code: -32601, message: "Workbench owns context compaction; compact from Workbench." } };
         case "questionnaire/list":
           return {
             id: requestId,
@@ -1704,12 +1684,14 @@ export default class CodexStdioBridge {
       : message[WORKBENCH_REQUEST_SOURCE_FIELD] === "sqliteRecovery" ? "sqliteRecovery" : "internal";
     const method = typeof message.method === "string" ? message.method : null;
     const rawCreationLocation = asRecord(message.workbenchCreationLocation);
+    const replacementFor = typeof message.workbenchReplacementFor === "string" ? message.workbenchReplacementFor : null;
     const creationLocation = method === "thread/start" && rawCreationLocation
       ? {
         id: ProjectIdSchema.parse(rawCreationLocation.id),
         rootPath: typeof rawCreationLocation.rootPath === "string" ? rawCreationLocation.rootPath : "",
         ...(rawCreationLocation.launchId
           ? { launchId: WorkbenchThreadLaunchReadSchema.shape.launchId.parse(rawCreationLocation.launchId) } : {}),
+        ...(replacementFor ? { replacementFor: WorkbenchThreadIdSchema.parse(replacementFor) } : {}),
       } : undefined;
     if (creationLocation && !creationLocation.rootPath) throw new Error("Captured creation location has no root.");
     if (method === "turn/start" || method === "turn/steer") {
@@ -1921,6 +1903,15 @@ export default class CodexStdioBridge {
     const shouldCaptureTranscript = shouldCapturePollingTranscript(pending.method, pending.requestSource);
     if (this.identities && !hydratedMessage.error) {
       const thread = asRecord(hydratedMessage.result)?.thread as Thread | undefined;
+      const replacementFor = pending.method === "thread/start" ? pending.creationLocation?.replacementFor : undefined;
+      // Reserved before admission, so admission finds the existing Workbench thread as this native thread's owner.
+      if (thread?.id && replacementFor) {
+        await this.identities.threads.reserveReplacementBinding({
+          threadId: replacementFor,
+          native: { harness: "codex", nativeLocation: thread.cwd, nativeThreadId: NativeThreadIdSchema.parse(thread.id) },
+          reservedAt: Date.now(),
+        });
+      }
       if (thread?.id && (Array.isArray(thread.turns) || pending.creationLocation)) {
         await this.resolveTranscriptThreadContext(thread, true, signal, pending.creationLocation);
       }
@@ -2071,70 +2062,6 @@ export default class CodexStdioBridge {
         if (thread?.id) await this.resolveTranscriptThreadContext(thread, true, signal);
       }
       signal.throwIfAborted();
-      const compactionParams = asRecord(message.params);
-      const compactionThread = asString(compactionParams?.threadId);
-      const compactionTurn = asRecord(compactionParams?.turn);
-      const compactionTurnId = asString(compactionParams?.turnId) ?? asString(compactionTurn?.id);
-      let compaction = compactionThread && compactionTurnId
-        ? message.method === "turn/started"
-          ? this.compactionCompletion.started(compactionThread, compactionTurnId)
-          : this.compactionCompletion.scope(compactionThread, compactionTurnId)
-        : null;
-      if (!compaction && compactionThread && compactionTurnId && this.readSqliteCompactionExecution) {
-        const nativeLocation = this.transcriptThreadContexts.get(compactionThread)?.nativeLocation;
-        if (nativeLocation) {
-          compaction = await this.readSqliteCompactionExecution({
-            nativeLocation,
-            nativeThreadId: compactionThread,
-            nativeTurnId: compactionTurnId,
-          });
-        }
-      }
-      if (compaction && compactionThread && compactionTurnId) {
-        if (message.method === "turn/started") {
-          const nativeLocation = this.transcriptThreadContexts.get(compactionThread)?.nativeLocation;
-          if (nativeLocation) {
-            await this.persistTranscript(() => this.recordWorkbenchTranscript([{
-              kind: "contextCompaction",
-              itemId: compaction.itemId,
-              threadId: compaction.threadId,
-              turnId: compaction.turnId,
-              phase: "started",
-              observedAt: Date.now(),
-              reference: null,
-              execution: {
-                harnessId: "codex",
-                nativeLocation,
-                nativeThreadId: NativeThreadIdSchema.parse(compactionThread),
-                nativeTurnId: NativeTurnIdSchema.parse(compactionTurnId),
-              },
-            }], { source: "provider" }), signal);
-          }
-        } else if (message.method === "item/completed"
-          && asRecord(compactionParams?.item)?.type === "contextCompaction") {
-          await this.persistTranscript(() => this.recordWorkbenchTranscript([{
-            kind: "contextCompaction",
-            itemId: compaction.itemId,
-            threadId: compaction.threadId,
-            turnId: compaction.turnId,
-            phase: "completed",
-            observedAt: Date.now(),
-            reference: null,
-          }], { source: "provider" }), signal);
-          this.compactionCompletion.completed(compactionThread, compactionTurnId);
-        } else if (message.method === "turn/completed") {
-          if (compactionTurn?.status === "completed") {
-            this.compactionCompletion.settled(compactionThread, compactionTurnId);
-          } else {
-            this.compactionCompletion.failed(
-              compactionThread,
-              new Error("Native compaction was interrupted or failed."),
-              compactionTurnId,
-            );
-          }
-        }
-        return;
-      }
       let syntheticFileChangeNotification: Extract<ServerNotification, { method: "item/completed" }> | null = null;
       let failedPatch: { threadId: string; turnId: string; item: WorkbenchFileChangeItem } | null = null;
       // Analysis starts once this notification's own capture is queued, so it reads the recorded failure.
@@ -2224,13 +2151,6 @@ export default class CodexStdioBridge {
         await this.persistTranscript(() => admitNativeTranscriptObservations(this.identities!, observations), signal);
       }
       signal.throwIfAborted();
-      if (compactionThread && message.method === "error" && compactionParams?.willRetry !== true) {
-        this.compactionCompletion.failed(
-          compactionThread,
-          new Error("Native compaction failed."),
-          compactionTurnId ?? undefined,
-        );
-      }
       this.publishNativeNotification(message);
       if (syntheticFileChangeNotification) this.publishNativeNotification(syntheticFileChangeNotification);
       const textField = TRANSCRIPT_TEXT_NOTIFICATIONS[message.method!];
@@ -3104,42 +3024,6 @@ export default class CodexStdioBridge {
     });
   }
 
-  private async compactThread(message: JsonRpcRequest, options: { signal?: AbortSignal } = {}): Promise<JsonRpcResponse> {
-    const signal = options.signal ? AbortSignal.any([this.generation.signal, options.signal]) : this.generation.signal;
-    const requestId = message.id ?? null;
-    const threadId = asString(asRecord(message.params)?.threadId)?.trim();
-    if (!threadId) return { id: requestId, error: { code: -32602, message: "Compaction requires a thread id." } };
-    this.assertAcceptingWork();
-    const read = await this.dispatchManagedProviderRequest({
-      method: "thread/read", params: { threadId, includeTurns: false },
-    }, signal);
-    signal.throwIfAborted();
-    if (read.error) return { id: requestId, error: read.error };
-    const thread = asRecord(read.result)?.thread as ThreadReadResponse["thread"] | undefined;
-    if (!thread || thread.id !== threadId) return { id: requestId, error: { code: -32000, message: "Unable to read the thread for compaction." } };
-    if (isThreadStatusActive(thread.status)) return {
-      id: requestId, error: { code: -32000, message: "Wait for the active turn to finish before compacting." },
-    };
-    if (thread.status.type === "notLoaded") {
-      let resumeRequest = this.instructions.createThreadResume(
-        { threadId, excludeTurns: true },
-        { kind: "cwd", cwd: thread.cwd },
-      );
-      if (this.prepareThreadConfiguration) {
-        ({ resumeRequest } = await this.prepareThreadConfiguration(thread, { resumeRequest }, signal));
-        signal.throwIfAborted();
-      }
-      const resumed = await this.dispatchManagedProviderRequest(resumeRequest, signal);
-      signal.throwIfAborted();
-      if (resumed.error) return { id: requestId, error: resumed.error };
-      const resumedThread = asRecord(resumed.result)?.thread as ThreadReadResponse["thread"] | undefined;
-      if (resumedThread && isThreadStatusActive(resumedThread.status)) return {
-        id: requestId, error: { code: -32000, message: "The thread became active before compaction. Wait for that turn to finish." },
-      };
-    }
-    return await this.dispatchManagedProviderRequest(message, signal);
-  }
-
   /**
    * Makes `cwd` the thread's working directory for later turns. Resume stays bridge-owned: a thread that is not loaded loads
    * at `cwd` with that folder's instructions, so its first turn there never starts from the folder it left.
@@ -3435,7 +3319,7 @@ export default class CodexStdioBridge {
   }
 
   hasPendingWork() {
-    return this.compactionCompletion.hasPendingWork() || this.commandQueue !== null || this.transcriptActiveTurns.size > 0
+    return this.commandQueue !== null || this.transcriptActiveTurns.size > 0
       || this.pendingResponses.size > 0 || this.retiringResponses.size > 0
       || this.pendingUserInputRequests.size > 0 || this.pendingApprovals.size > 0 || this.transcriptTasks.size > 0
       || this.backgroundTasks.size > 0

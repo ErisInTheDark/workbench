@@ -121,6 +121,14 @@ export interface DaemonTranscriptRegistration {
   subscribeTurnStarted(
     listener: (event: import("./database/transcript/WorkbenchTranscriptController").WorkbenchTranscriptTurnEvent) => Promise<void> | void,
   ): () => void;
+  /** Optional: transcript generations from before compaction handoffs lack it. */
+  subscribeTurnSettled?(
+    listener: (event: import("./database/transcript/workbench-transcript-types").WorkbenchTranscriptTurnSettlement) => Promise<void> | void,
+  ): () => void;
+  /** Optional: transcript generations from before compaction handoffs lack it. */
+  subscribeContextUsage?(
+    listener: (event: import("./database/transcript/WorkbenchTranscriptController").WorkbenchTranscriptContextUsage) => Promise<void> | void,
+  ): () => void;
   /** Optional: transcript generations from before agent-message delivery publication lack it. */
   subscribeAgentMessageDelivery?(
     listener: (event: import("./database/transcript/WorkbenchTranscriptController").WorkbenchTranscriptAgentMessageDelivery) => Promise<void> | void,
@@ -200,7 +208,7 @@ export interface DaemonRuntimeObjects {
   daemonRequests: WorkbenchDaemonRequestController;
   installationUpdate: WorkbenchInstallationUpdateController;
   threadActions: WorkbenchThreadActionController;
-  threadContextRollover: import("./turn/WorkbenchThreadContextRolloverController").default;
+  threadHandoffs: import("./turn/WorkbenchThreadHandoffController").default;
   gitArc: WorkbenchGitArcFeature;
   gitPeer: import("./git/WorkbenchGitPeerController").default;
   branchPositions: import("./git/WorkbenchBranchPositionController").default;

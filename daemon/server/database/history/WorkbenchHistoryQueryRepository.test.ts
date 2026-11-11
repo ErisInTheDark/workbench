@@ -9,7 +9,8 @@ import Database from "better-sqlite3";
 import { createWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
 import { installWorkbenchDatabaseSchema } from "../workbench-database-schema";
 import WorkbenchHistoryQueryRepository from "./WorkbenchHistoryQueryRepository";
-import WorkbenchHistoryIndex from "./WorkbenchHistoryIndex";
+import type WorkbenchHistoryIndex from "./WorkbenchHistoryIndex";
+import { createLinkedHistoryIndex } from "../search/search.test.fixtures";
 import { HistoryQuerySchema, type HistoryQuery } from "./history-query-contract";
 
 function itemPublicId(id: number) {
@@ -48,7 +49,7 @@ function fixture() {
   add(2, "wb-two", "second 100%_literal");
   add(3, "wb-one", "third needle");
   let index: WorkbenchHistoryIndex | null = null;
-  const owned = () => index ??= new WorkbenchHistoryIndex(db);
+  const owned = () => index ??= createLinkedHistoryIndex(db);
   return {
     db,
     add,

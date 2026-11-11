@@ -1,10 +1,11 @@
 /*
  * Exports:
- * - default WorkbenchSearchRepository: own SQLite search projections, identity rekeying, and ranked workspace search over names and the history index's thread narrative.
+ * - default WorkbenchSearchRepository: ranked workspace search over document names and the history index's thread narrative.
  */
 import type Database from "better-sqlite3";
 import WorkbenchProjectRepository from "../project/WorkbenchProjectRepository.ts";
-import WorkbenchHistoryIndex, {
+import type WorkbenchHistoryIndex from "../history/WorkbenchHistoryIndex.ts";
+import {
   SEARCHABLE_THREADS,
   historyAnyOf,
   historyClauseExpression,
@@ -23,7 +24,6 @@ import {
 } from "./workbench-search-ranking.ts";
 
 import {
-  WORKBENCH_SEARCH_ACTIONS,
   WORKBENCH_SEARCH_RESULT_LIMIT,
   arrangeWorkbenchSearchResults,
   type WorkbenchSearchCorrection,
@@ -33,7 +33,6 @@ import {
   type WorkbenchSearchResult,
   type WorkbenchSearchActionId,
 } from "workbench-shared/workbench/search/workbench-search";
-import { WORKBENCH_SETTING_DEFINITIONS } from "workbench-shared/workbench/settings/workbench-setting-definitions";
 
 interface SearchDocumentRow {
   detail: string;
@@ -83,62 +82,12 @@ function documentNames(row: SearchDocumentRow): SearchName[] {
 }
 
 export default class WorkbenchSearchRepository {
-  private historyIndex: WorkbenchHistoryIndex | null;
-
+  /** Reads documents written by WorkbenchSearchDocumentRepository and narrative from the history index on this connection. */
   constructor(
     private readonly database: Database.Database,
-    /** The worker shares its writer's history index; standalone repositories build their own on first use. */
-    private readonly options: { history?: WorkbenchHistoryIndex; now?(): number } = {},
-  ) {
-    this.historyIndex = options.history ?? null;
-    this.seedStaticDocuments();
-  }
-
-  rekeyProject(previousId: string, projectId: string) {
-    this.database.prepare(`
-      UPDATE workbench_search_documents SET
-        document_key = CASE kind WHEN 'project' THEN 'project:' || ? WHEN 'file' THEN 'file:' || ? || ':' || target ELSE document_key END,
-        target = CASE kind WHEN 'project' THEN ? ELSE target END,
-        detail = CASE kind WHEN 'file' THEN ? ELSE detail END,
-        search_text = CASE kind WHEN 'project' THEN title || ' ' || ? || ' ' || detail ELSE search_text END,
-        project_id = ?
-      WHERE project_id = ?
-    `).run(projectId, projectId, projectId, projectId, projectId, projectId, previousId);
-  }
-
-  replaceProjects(projects: readonly { id: string; name: string; rootPath: string }[]) {
-    const replace = this.database.transaction(() => {
-      this.database.prepare("DELETE FROM workbench_search_documents WHERE kind = 'project'").run();
-      const insert = this.database.prepare(`
-        INSERT INTO workbench_search_documents
-          (document_key, kind, project_id, title, detail, target, search_text, updated_at)
-        VALUES (?, 'project', ?, ?, ?, ?, ?, ?)
-      `);
-      const now = Date.now();
-      for (const project of projects) {
-        const id = new WorkbenchProjectRepository(this.database).admitStoredReference(project.id);
-        insert.run(`project:${id}`, id, project.name, project.rootPath, id, `${project.name} ${id} ${project.rootPath}`, now);
-      }
-    });
-    replace();
-  }
-
-  replaceProjectFiles(projectId: string, paths: readonly string[]) {
-    const replace = this.database.transaction(() => {
-      projectId = new WorkbenchProjectRepository(this.database).admitStoredReference(projectId);
-      this.database.prepare("DELETE FROM workbench_search_documents WHERE kind = 'file' AND project_id = ?").run(projectId);
-      const insert = this.database.prepare(`
-        INSERT INTO workbench_search_documents
-          (document_key, kind, project_id, title, detail, target, search_text, updated_at)
-        VALUES (?, 'file', ?, ?, ?, ?, ?, ?)
-      `);
-      const now = Date.now();
-      for (const path of paths) {
-        insert.run(`file:${projectId}:${path}`, projectId, path, projectId, path, path, now);
-      }
-    });
-    replace();
-  }
+    private readonly narrative: WorkbenchHistoryIndex,
+    private readonly options: { now?(): number } = {},
+  ) {}
 
   search(request: WorkbenchSearchRequest): WorkbenchSearchResponse {
     const projectId = request.projectId === null ? null
@@ -255,10 +204,6 @@ export default class WorkbenchSearchRepository {
     return { clauses, corrections, needles, together };
   }
 
-  private get narrative() {
-    return this.historyIndex ??= new WorkbenchHistoryIndex(this.database);
-  }
-
   private toThreadCandidate(row: ThreadTitleRow, projectId: string | null): Candidate {
     const age = Math.max(0, (this.options.now?.() ?? Date.now()) - row.activity_at);
     return {
@@ -300,33 +245,6 @@ export default class WorkbenchSearchRepository {
       ${SEARCHABLE_THREADS}
       ORDER BY threads.activity_at DESC
     `).all() as ThreadTitleRow[];
-  }
-
-  private seedStaticDocuments() {
-    const insert = this.database.prepare(`
-      INSERT INTO workbench_search_documents
-        (document_key, kind, project_id, title, detail, target, search_text, updated_at)
-      VALUES (?, ?, NULL, ?, ?, ?, ?, 0)
-      ON CONFLICT(document_key) DO UPDATE SET
-        title = excluded.title, detail = excluded.detail, target = excluded.target,
-        search_text = excluded.search_text
-    `);
-    const seed = this.database.transaction(() => {
-      for (const action of WORKBENCH_SEARCH_ACTIONS) {
-        insert.run(`action:${action.id}`, "action", action.title, action.shortcut, action.id, `${action.title} ${action.shortcut}`);
-      }
-      for (const definition of Object.values(WORKBENCH_SETTING_DEFINITIONS)) {
-        insert.run(
-          `setting:${definition.key}`,
-          "projectSetting",
-          definition.label,
-          definition.description,
-          definition.key,
-          `${definition.label} ${definition.description}`,
-        );
-      }
-    });
-    seed();
   }
 
   private toDocumentResult(row: SearchDocumentRow, projectId: string | null): WorkbenchSearchResult | null {

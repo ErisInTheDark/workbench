@@ -17,6 +17,7 @@
  * - ContextCompactionStatus: Workbench-owned context compaction lifecycle.
  */
 import type { ToolPatchPreviewFile } from "./tool-patch-preview.ts";
+import type { ContextCompactionHandoff } from "./thread-compaction-handoff.ts";
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key in string]?: JsonValue };
 export type ImageDetail = "auto" | "low" | "high" | "original";
@@ -170,6 +171,8 @@ export type ThreadItem =
     type: "contextCompaction"; id: string;
     /** Workbench-owned lifecycle; projection always sets it, provider input omits it. */
     status?: ContextCompactionStatus;
+    /** What the fresh native session received; only completed Workbench-owned compactions have one. */
+    handoff?: ContextCompactionHandoff;
   };
 
 export type ContextCompactionStatus = "inProgress" | "completed" | "failed";

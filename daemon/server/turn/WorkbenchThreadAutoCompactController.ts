@@ -96,7 +96,7 @@ export type QueuedMessageDelivery = (
   options: { skipAutoCompact?: boolean; admission?: WorkbenchThreadAdmissionTicket },
 ) => Promise<WorkbenchThreadMessageResult>;
 
-type AdmissionProvider = { threads: Pick<WorkbenchProvider["threads"], "read" | "latestTurn" | "isTurnLive" | "compact"> };
+type AdmissionProvider = { threads: Pick<WorkbenchProvider["threads"], "read" | "latestTurn" | "isTurnLive"> };
 
 export default class WorkbenchThreadAutoCompactController {
   private readonly lifetime = new AbortController();

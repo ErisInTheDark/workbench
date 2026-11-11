@@ -14,7 +14,7 @@ import ThreadTranscriptProjectionController, { type ThreadTranscriptProjectionSt
 import type { ThreadPayload, WorkbenchSteerHistoryEntry } from "../../shared/types";
 import type { Turn } from "../../shared/workbench/thread/workbench-thread-turn";
 import type { WorkbenchComposerProfile, WorkbenchComposerProfileTargetSelection } from "../../shared/types";
-import { WORKBENCH_THREAD_WORKING_STATUS_MESSAGE } from "../../shared/workbench/thread/thread-recovery-message";
+import { isWorkbenchThreadRecoveryInput, WORKBENCH_THREAD_WORKING_STATUS_MESSAGE } from "../../shared/workbench/thread/thread-recovery-message";
 import { projectWorkbenchTranscript, type WorkbenchTranscriptProjection } from "../../shared/workbench/transcript/workbench-transcript-projection";
 import IsolatedWorkbench, {
   CLAUDE_NATIVE_INSTRUCTION_SENTINEL, WORKBENCH_INSTRUCTION_SENTINEL,
@@ -930,32 +930,60 @@ test("selected providers complete the shared thread boundary journey in one clon
     fakeModel?.releaseSystemPrompt();
     step("waiting for second cold reopen");
     await coordinator.reopen(1);
-    step("compacting");
+    step("compacting between turns");
     await runtime.projectThreads(project.id);
     await subscribe();
     const beforeCompact = await durable();
-    const priorCompactions = new Set(beforeCompact.turns.flatMap(turn => turn.items)
+    const knownCompactions = new Set(beforeCompact.turns.flatMap(turn => turn.items)
       .filter(item => item.type === "contextCompaction").map(item => item.id));
-    if (fakeModel) fakeModel.enqueue([{ text: `Summary ${prefixProof}` }]);
+    const visibleUserMessages = (value: typeof beforeCompact) => value.turns.flatMap(turn => turn.items)
+      .filter(item => item.type === "userMessage" && !isWorkbenchThreadRecoveryInput(item.content));
+    /** The next compaction the thread records, once it completes with its handoff. */
+    const waitCompaction = async () => {
+      let found: Extract<ProjectedItems[number], { type: "contextCompaction" }> | undefined;
+      await waitForFact(durable, value => {
+        found = value.turns.flatMap(turn => turn.items).find((item): item is NonNullable<typeof found> =>
+          item.type === "contextCompaction" && !knownCompactions.has(item.id));
+        assert.notEqual(found?.status, "failed", "Compaction must not fail");
+        return found?.status === "completed" && value.turns.every(turn => turn.status !== "inProgress");
+      });
+      assert.ok(found?.handoff, "A completed compaction must carry the handoff its fresh session receives");
+      knownCompactions.add(found.id);
+      // Completion is recorded first; messages wait in the compaction queue until the thread is on its fresh session.
+      await runtime.waitForFact(async () => (await runtime.threadSummary(threadId!, scenarioSignal))?.summary.facts.compacting ?? false,
+        compacting => !compacting, scenarioSignal);
+      return found;
+    };
+    const manualNote = `manual-handoff-${randomUUID()}`;
+    if (fakeModel) fakeModel.enqueue(journey.fake.compaction(manualNote));
     console.log(`[${provider} live] requesting compaction`);
     await runtime.daemon.threads.compact({ threadId });
-    await waitForFact(durable, value => {
-      assert.ok(value.turns.slice(0, -1).every(turn => turn.status !== "inProgress"),
-        "Compaction must not reopen an older stopped turn");
-      return value.turns.flatMap(turn => turn.items).some(item =>
-        item.type === "contextCompaction" && !priorCompactions.has(item.id))
-        && value.turns.every(turn => turn.status !== "inProgress");
-    });
-    assert.deepEqual(
-      (await durable()).turns.flatMap(turn => turn.items).filter(item => item.type === "userMessage"),
-      beforeCompact.turns.flatMap(turn => turn.items).filter(item => item.type === "userMessage"),
-      "Compaction must not invent a user message",
-    );
-
+    const manual = await waitCompaction();
+    if (fakeModel) assert.ok(manual.handoff?.text.includes(manualNote), "The agent's note must reach the handoff");
+    assert.deepEqual(visibleUserMessages(await durable()), visibleUserMessages(beforeCompact),
+      "Compaction must not show a user message");
     console.log(`[${provider} live] compaction recorded at ${new Date().toISOString()}`);
-    // A leftover scripted response would answer the final turn's first request instead of its own script.
-    assert.equal(fakeModel?.queuedActions ?? 0, 0, "Compaction must consume exactly its scripted summary");
+    // A leftover scripted response would answer the next turn's first request instead of its own script.
+    assert.equal(fakeModel?.queuedActions ?? 0, 0, "Compaction must consume exactly its scripted work");
+
+    step("compacting inside a live turn");
+    // The compaction turn ends in the transcript before its provider lets go of it.
+    await owner.waitProviderIdle();
+    const liveNote = `live-handoff-${randomUUID()}`;
+    if (fakeModel) {
+      // The fresh session's first input carries the handoff.
+      fakeModel.expectNextConversationText(manualNote);
+      fakeModel.enqueue(journey.fake.liveCompaction(liveNote));
+    }
+    const liveCompactionTurn = await submit(journey.liveCompaction(liveNote));
+    await waitTurn(liveCompactionTurn);
+    const live = await waitCompaction();
+    if (fakeModel) assert.ok(live.handoff?.text.includes(liveNote), "The live compaction's note must reach its handoff");
+    assert.equal(fakeModel?.queuedActions ?? 0, 0, "The live compaction must consume exactly its scripted work");
+    await owner.waitProviderIdle();
+
     const finalProof = passphrase();
+    fakeModel?.expectNextConversationText(liveNote);
     if (fakeModel) fakeModel.enqueue(journey.fake.final(prefixProof, finalProof, title, completionProof));
     const finalTurn = await submit(journey.final(prefixProof, finalProof, completionProof));
     console.log(`[${provider} live] final turn admitted at ${new Date().toISOString()}`);
@@ -1036,8 +1064,9 @@ test("selected providers complete the shared thread boundary journey in one clon
 
     await runtime.daemon.threads.deleteProvider({ threadId });
     nativeSessionDeleted = true;
-    assert.ok(nativeThreadId);
-    await providerRegistry[provider].verifyNativeDeletion?.(nativeThreadId);
+    const currentNativeThreadId = reopened.turns.at(-1)?.native_thread_id;
+    assert.ok(currentNativeThreadId);
+    await providerRegistry[provider].verifyNativeDeletion?.(currentNativeThreadId);
     const retained = await runtime.transcripts.read({ threadId, turnLimit: 20 });
     assert.ok(retained, "Deleting provider state must retain isolated WB transcript history");
     await providerRegistry[provider].verifyLegacyFiles?.();

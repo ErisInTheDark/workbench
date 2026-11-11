@@ -13,6 +13,7 @@ import { WORKBENCH_LIVE_SCENARIO_COMMANDS } from "./live-scenario-command-defini
 import { WORKBENCH_MCP_COMMANDS } from "./mcp-command-definitions";
 import { WORKBENCH_MESSAGE_COMMANDS } from "./message-command-definitions";
 import { WORKBENCH_THREAD_STATE_COMMANDS } from "./thread-state-command-definition";
+import { WORKBENCH_COMPACTION_COMMANDS } from "./compaction-command-definitions";
 import { WORKBENCH_NETWORK_COMMANDS } from "./network-command-definitions";
 import type { DaemonReloadScopeDescriptor } from "workbench-shared/workbench/daemon-reload";
 import { WORKBENCH_QUESTIONNAIRE_COMMANDS } from "./questionnaire-command-definition";
@@ -48,6 +49,7 @@ const WORKBENCH_AGENT_COMMANDS: readonly WorkbenchAgentCommandDefinition[] = Obj
   ...WORKBENCH_SKILL_COMMANDS,
   ...WORKBENCH_QUESTIONNAIRE_COMMANDS,
   ...WORKBENCH_THREAD_STATE_COMMANDS,
+  ...WORKBENCH_COMPACTION_COMMANDS,
   ...WORKBENCH_MESSAGE_COMMANDS,
   ...WORKBENCH_NETWORK_COMMANDS,
   ...WORKBENCH_SUBAGENT_COMMANDS,

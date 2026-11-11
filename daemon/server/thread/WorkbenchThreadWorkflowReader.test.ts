@@ -114,17 +114,17 @@ test("an undeclared current mode applies the first declared mode", async () => {
   assert.notEqual(await reader([{ kind: "mode", mode: "Decision" }]).readToolDenial("t", "shell"), null);
 });
 
-test("an unrecovered compaction denies every edit and worktree tool until a recall and its checklist follow it", async () => {
+test("an unrecovered compaction denies every edit and worktree tool until its checklist follows it", async () => {
   const open: WorkflowMode = { ...review, name: "Open", deny: [] };
   const checklist = { id: "compaction", hidden: false, items: [{ id: "compaction.narrative", label: "Narrative" }] };
   const compacted = (...after: WorkflowLedgerEntry[]) => reader(
     [{ kind: "processDocuments", paths: ["docs/plan.md"] }, { kind: "mode", mode: "Open" }, { kind: "compaction" }, ...after], [open], [checklist],
   );
   assert.notEqual(await compacted().readEditDenial("t", [notes], []), null, "process documents are locked too");
-  assert.notEqual(await compacted({ kind: "recall" }).readToolDenial("t", "git_arc_restore"), null, "the checklist is still owed");
-  assert.notEqual(await compacted({ kind: "recall" }).readToolDenial("t", "git_arc_restore", { ref: "process-documents" }), null, "so is a backup restore");
+  assert.notEqual(await compacted().readToolDenial("t", "git_arc_restore"), null, "the checklist is owed");
+  assert.notEqual(await compacted().readToolDenial("t", "git_arc_restore", { ref: "process-documents" }), null, "so is a backup restore");
   assert.equal(await compacted().readToolDenial("t", "shell"), null, "inspection stays open");
-  const recovered = compacted({ kind: "recall" }, { kind: "proof", proof: { proofs: { "compaction.narrative": "request, plan" } } });
+  const recovered = compacted({ kind: "proof", proof: { proofs: { "compaction.narrative": "request, plan" } } });
   assert.equal(await recovered.readEditDenial("t", [claimed], [claimed]), null);
   assert.equal(await recovered.readToolDenial("t", "git_arc_restore"), null);
 });

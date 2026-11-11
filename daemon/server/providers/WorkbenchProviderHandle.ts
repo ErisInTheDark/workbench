@@ -6,10 +6,11 @@
  * - WorkbenchProviderNativeLocations: pending native session moves after project merges, and their settlement.
  * - WorkbenchProviderHandleOptions: post-admission hooks, agent-message tracking, rendering and holds, instruction selection, native relocation and shared message admission policy.
  * - default WorkbenchProviderHandle: forward operations through the current definition lease, move a merged thread's native session
- *   before its next turn or compaction, supply thread instruction selections, admit compaction-queue deliveries inside their
- *   compaction's admission, hold agent messages for the user instead of compacting or dropping their held questionnaire, and wake waits
- *   after accepted steers.
+ *   before its next turn, supply thread instruction selections, admit compaction-queue deliveries and the hidden compaction turn inside
+ *   their compaction's admission, hold agent messages for the user instead of compacting or dropping their held questionnaire, and wake
+ *   waits after accepted steers.
  */
+import { randomUUID } from "node:crypto";
 import { logProcess } from "workbench-shared/process/process-log";
 import type WorkbenchProvider from "./WorkbenchProvider";
 import type { WorkbenchProviderOperation } from "./WorkbenchProvider";
@@ -193,16 +194,6 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
   };
 
   readonly threads: WorkbenchProvider["threads"] = {
-    contextRollover: {
-      requestDirective: input => this.run(providerRegistrations[this.key], provider => {
-        if (!provider.threads.contextRollover) throw new Error(`Provider ${this.key} does not support context rollover.`);
-        return provider.threads.contextRollover.requestDirective(input);
-      }, `${this.key}: threads.contextRollover.requestDirective`),
-      replace: input => this.run(providerRegistrations[this.key], provider => {
-        if (!provider.threads.contextRollover) throw new Error(`Provider ${this.key} does not support context rollover.`);
-        return provider.threads.contextRollover.replace(input);
-      }, `${this.key}: threads.contextRollover.replace`),
-    },
     reconcile: (input, signal) => this.run(providerRegistrations[this.key], provider => {
       if (!provider.threads.reconcile) throw new Error("Provider reconciliation is unavailable until its bridge is reloaded.");
       return provider.threads.reconcile(input, signal);
@@ -245,10 +236,7 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
       return admitted;
     },
     rename: (threadId, title) => this.run(providerRegistrations[this.key], provider => provider.threads.rename(threadId, title), `${this.key}: threads.rename`),
-    compact: (threadId, options) => this.run(providerRegistrations[this.key], async provider => {
-      await this.relocatePending(threadId, provider);
-      return await provider.threads.compact(threadId, options);
-    }, `${this.key}: threads.compact`),
+    replaceSession: threadId => this.run(providerRegistrations[this.key], provider => provider.threads.replaceSession(threadId), `${this.key}: threads.replaceSession`),
     relocate: (threadId, location) => this.run(providerRegistrations[this.key], provider => provider.threads.relocate(threadId, location), `${this.key}: threads.relocate`),
     delete: threadId => this.run(providerRegistrations[this.key], provider => {
       if (!provider.threads.delete) throw new Error(`Provider ${this.key} does not support deleting its threads.`);
@@ -272,6 +260,20 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
       ), providerInput.input), options)
     ), `${this.key}: threads.submit`));
     return await this.publishAcceptedUserMessage(input, result);
+  }
+
+  /**
+   * Start the agent's hidden compaction turn inside the admission its compaction holds, on the thread's current native session.
+   * It is never published as an admission, so thread lifecycle stays where it was.
+   */
+  async startCompactionTurn(threadId: string, input: WorkbenchUserInput[], admission: WorkbenchThreadAdmissionTicket) {
+    const result = await this.run(providerRegistrations[this.key], provider => this.admitMessage(threadId, provider, () => (
+      this.withSelection(threadId, undefined, context => provider.threads.submit({
+        threadId, clientMessageId: randomUUID(), input, intent: "newTurn", ...(context ? { context } : {}),
+      }))
+    ), { admission }), `${this.key}: threads.startCompactionTurn`);
+    if (result.kind !== "started") throw new Error("The compaction turn was admitted as a steer.");
+    return result.turn.id;
   }
 
   /** Start a Workbench-owned hidden turn with the thread's selection, unless newer work superseded it in the lane. */

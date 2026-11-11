@@ -11,13 +11,17 @@ const text = (value: string, elements: Array<{ start: number; end: number }> = [
   type: "text", text: value, text_elements: elements.map(byteRange => ({ byteRange, placeholder: null })),
 });
 
-function setup(options: { questionnaire?: boolean; live?: boolean } = {}) {
+function setup(options: {
+  questionnaire?: boolean;
+  live?: boolean;
+  latestTurn?: () => Promise<{ id: string; live: boolean } | null>;
+} = {}) {
   const state = { questionnaire: options.questionnaire ?? true, live: options.live ?? false };
   const steers: WorkbenchSteerHistoryEntry[] = [];
   let now = 100;
   const controller = new WorkbenchQuestionnaireSteerController({
     hasPendingQuestionnaire: async () => state.questionnaire,
-    latestTurn: async () => ({ id: state.live ? "live" : "turn", live: state.live }),
+    latestTurn: options.latestTurn ?? (async () => ({ id: state.live ? "live" : "turn", live: state.live })),
     readSteers: async () => steers.map(entry => ({ ...entry })),
     record: async observations => {
       for (const observation of observations) {
@@ -35,6 +39,14 @@ function setup(options: { questionnaire?: boolean; live?: boolean } = {}) {
   const message = (id: string, value: string) => ({ clientMessageId: id, intent: "continue" as const, input: [text(value)] });
   return { controller, steers, state, message };
 }
+
+test("empty virtual-steer cleanup and delivery do not require readable provider history", async () => {
+  const f = setup({ questionnaire: false, latestTurn: async () => assert.fail("a new provider session has no turn yet") });
+  await f.controller.release("thread");
+  const delivered = await f.controller.deliverWith("thread", async steers => steers);
+  assert.deepEqual(delivered, []);
+  assert.deepEqual(f.steers, []);
+});
 
 test("messages become virtual steers only while a held questionnaire's turn is not live", async () => {
   const held = setup();

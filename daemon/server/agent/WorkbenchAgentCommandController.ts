@@ -54,6 +54,7 @@ interface WorkbenchAgentDirectPort {
   executeFeedbackSubmit?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeTodoRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeThreadStateRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
+  executeCompactionRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   /** Why the caller's current workflow mode denies a tool, or null. */
   readModeToolDenial?: (threadId: string, toolName: string, input?: unknown) => Promise<string | null>;
   executeMcpRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
@@ -401,7 +402,7 @@ export default class WorkbenchAgentCommandController {
       return await this.direct.executeSubagentQueueRequest(request.body, signal);
     }
     if ((request.path === "/api/thread-status" || request.path === "/api/thread-title"
-      || request.path === "/api/thread-resume" || request.path === "/api/thread-compact") && request.body) {
+      || request.path === "/api/thread-resume") && request.body) {
       return await this.dispatchManagedThreadRequest(request.path, request.body, signal);
     }
     if (request.path === "/api/git-checkpoint" && request.body && this.direct.executeGitArcRequest) {
@@ -427,6 +428,10 @@ export default class WorkbenchAgentCommandController {
     if (request.path === "/internal/thread-state" && request.body) {
       if (!this.direct.executeThreadStateRequest) throw new Error("Thread state is not configured.");
       return await this.direct.executeThreadStateRequest(request.body, signal);
+    }
+    if (request.path === "/internal/compaction" && request.body) {
+      if (!this.direct.executeCompactionRequest) throw new Error("Compaction is not configured.");
+      return await this.direct.executeCompactionRequest(request.body, signal);
     }
     if (request.path === "/api/toc" && request.body) {
       return await this.markdownToc.execute(request.body, signal);
@@ -544,8 +549,6 @@ export default class WorkbenchAgentCommandController {
         ? "workbench/thread/status"
         : pathname === "/api/thread-resume"
           ? "workbench/thread/resume"
-          : pathname === "/api/thread-compact"
-            ? "workbench/thread/compact"
           : "workbench/thread/title",
       params: body,
     });

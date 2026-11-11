@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WORKBENCH_THREAD_COMMANDS: thread refresh, compaction, recall and summary definitions shared by CLI and MCP.
+ * - WORKBENCH_THREAD_COMMANDS: thread refresh, recall and summary definitions shared by CLI and MCP.
  */
 import { z } from "zod";
 
@@ -38,27 +38,6 @@ const refresh = defineWorkbenchAgentCommand({
   parseCliArgs(args) { new WorkbenchAgentCommandFlags(args, {}); return {}; },
   buildRequest(_input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/thread-resume", { callerThreadId: requireCallerThreadId(callerThreadId), cwd }, "thread-refresh");
-  },
-});
-
-const compact = defineWorkbenchAgentCommand({
-  description: "Hand off the active OpenCode turn into a fresh native context.",
-  audience: { harnesses: ["opencode"] },
-  helpGroups: ["thread"],
-  hideMcpTranscript: true,
-  words: ["thread", "compact"],
-  usage: "wb thread compact --summary <text>",
-  inputSchema: z.object({
-    summary: requiredText.describe("Complete post-context-compaction handoff for the replacement context."),
-  }).strict(),
-  parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(args, { values: ["--summary"] });
-    return { summary: flags.required("--summary") };
-  },
-  buildRequest({ summary }, { callerThreadId, cwd }) {
-    return postWorkbenchAgentCommand("/api/thread-compact", {
-      callerThreadId: requireCallerThreadId(callerThreadId), cwd, summary,
-    });
   },
 });
 
@@ -162,4 +141,4 @@ const summary = defineWorkbenchAgentCommand({
   },
 });
 
-export const WORKBENCH_THREAD_COMMANDS = [refresh, compact, recallSearch, recall, summary] as const;
+export const WORKBENCH_THREAD_COMMANDS = [refresh, recallSearch, recall, summary] as const;

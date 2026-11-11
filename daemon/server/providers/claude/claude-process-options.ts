@@ -12,7 +12,7 @@ export function claudeEnvironment(
     MAX_MCP_OUTPUT_TOKENS: "50000",
     ...process.env,
     ...view,
-    // Claude Code's window cap; it outranks the model's native window and drives auto-compaction.
+    // Claude Code's window cap; it outranks the model's native window in its usage reports. Workbench compacts, never the CLI.
     ...(contextWindowTokens !== null ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(contextWindowTokens) } : {}),
     CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",

@@ -219,17 +219,24 @@ test("latest content reads stay bounded and metadata polls remain item-free", as
   assert.deepEqual(requests[1].workbenchThreadHydration, { mode: "latest" });
 });
 
-test("materialisation retains canonical identity for reconciliation while compaction never starts a turn", async () => {
+test("materialisation retains canonical identity for reconciliation and dispatches nothing itself", async () => {
   const requests: JsonRpcRequest[] = [];
   const fixture = await threadFixture(async request => { requests.push(request); return {}; });
   await fixture.operations.materialize(fixture.threadId, [fixture.turnId]);
-  await fixture.operations.compact(fixture.threadId, {
-    scope: { itemId: WorkbenchItemIdSchema.parse("compaction-item"), turnId: fixture.turnId },
-  });
-  assert.deepEqual(requests.map(({ method, params }) => ({ method, params })), [
-    { method: "thread/compact/start", params: { threadId: "native-thread" } },
-  ]);
+  assert.deepEqual(requests, []);
   assert.deepEqual(fixture.demands, [{ threadId: fixture.threadId, target: { mode: "exact", turnId: fixture.turnId }, refresh: false }]);
+});
+
+test("a fresh session is an ordinary native thread start in the current folder, naming the thread it replaces", async () => {
+  const requests: JsonRpcRequest[] = [];
+  const fixture = await threadFixture(async request => { requests.push(request); return {}; });
+  await fixture.operations.replaceSession(fixture.threadId);
+  assert.equal(requests.length, 1);
+  const [start] = requests;
+  assert.equal(start!.method, "thread/start");
+  assert.equal(start!.workbenchReplacementFor, fixture.threadId);
+  assert.ok(start!.workbenchCreationLocation, "the creation path buffers its early start until the binding is reserved");
+  assert.equal((start!.params as { ephemeral: boolean }).ephemeral, false);
 });
 
 test("cancelled materialisation does not dispatch provider history work", async () => {

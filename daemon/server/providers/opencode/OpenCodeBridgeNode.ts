@@ -65,7 +65,6 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     });
     const threads = new OpenCodeThreadOperations({
       acquire,
-      waitForCompactionConnection: signal => stream.waitForConnection(signal),
       observe: async facts => {
         await build.get("providerObservations").observe("opencode", facts);
       },
@@ -80,7 +79,6 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       readWorkingRecords,
       readProviderCursor: (threadId, turnId) => build.get("database").readTranscriptProviderCursor!(threadId, turnId),
       signal: lifetime.signal,
-      rollover: build.get("threadContextRollover"),
       collectInputContext: async (threadId, trigger, deliver, signal) => {
         await build.get("agentContext").collect({ harness: "opencode", threadId }, trigger, signal, async (_target, text) => {
           deliver(text);
@@ -92,7 +90,6 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       broadcast: notification => context.broadcastProviderNotification("opencode", notification),
       invalidateModelCatalogs: () => service.invalidateModelCatalogs(),
       observe: facts => build.get("providerObservations").observe("opencode", facts),
-      rollover: build.get("threadContextRollover"),
       threads,
       transcript,
     });
@@ -147,7 +144,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   requires: [
     "openCodeService", "projectCatalog", "questionnaires", "threadIdentity", "transcriptIdentity",
     "threadState", "transcript", "transcriptReader", "providerObservations", "transcriptReconciliation", "database",
-    "threadContextRollover", "threadInstructions", "agentContext",
+    "threadInstructions", "agentContext",
   ],
   safeAll: true,
   scope: "server:opencode",

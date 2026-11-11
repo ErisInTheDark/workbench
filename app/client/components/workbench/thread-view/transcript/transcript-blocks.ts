@@ -3,7 +3,8 @@
  * - TranscriptEntry: one rendered turn entry: a renderable block, or a generic item that renders alone.
  * - buildTranscriptEntries: the one pipeline from turn items to entries: unwanted rejected tool calls dropped, an ended turn's running calls ended, live yielded
  *   shells naming waits whose shell row is out of view, renderable
- *   blocks folded into activity runs, then the steps leading into cards folded into them and same-family cards stitched.
+ *   blocks folded into activity runs, then the steps leading into cards folded into them and same-family cards stitched; a Workbench
+ *   compaction takes the turn's later items, built the same way, as its handoff work.
  * - withInteractionTimeline: a turn's item timeline with relational questionnaire and approval resolution times.
  * - useStableRenderableBlocks: keep unchanged blocks' identities across renders so memoised block views skip them.
  * - getMostRecentDeliveredIndex: the newest entry actually in the turn, skipping trailing undelivered steers and held messages.
@@ -32,8 +33,8 @@ import { getBrowseScreenshotUrls } from "../thread-browse-steps";
 import { foldCardBlocks } from "../thread-card-folds";
 import type { ThreadReasoningStepReference } from "../thread-reasoning-display";
 import {
-  buildRenderableBlocks, getRenderableBlockItems, getRenderableBlockKey, getUserMessageDeliveryState, reuseRenderableBlocks,
-  type ThreadRenderableBlock,
+  buildRenderableBlocks, foldsCompactionWork, getRenderableBlockItems, getRenderableBlockKey, getUserMessageDeliveryState,
+  reuseRenderableBlocks, type ThreadRenderableBlock,
 } from "../thread-render-blocks";
 
 export type TranscriptEntry =
@@ -71,9 +72,7 @@ export function withInteractionTimeline(
   ), itemTimeline ?? []);
 }
 
-export function buildTranscriptEntries(items: readonly WorkbenchProjectedTranscriptItem[], {
-  browseResultEntries, codeDetails, hiddenProofOfWorkFamilies, hiddenReasoningStep, project, shownRejections, turnLive, yieldedShells,
-}: {
+export function buildTranscriptEntries(items: readonly WorkbenchProjectedTranscriptItem[], options: {
   browseResultEntries: readonly WorkbenchBrowseResultEntry[];
   codeDetails: boolean;
   hiddenProofOfWorkFamilies: ReadonlySet<string>;
@@ -86,6 +85,9 @@ export function buildTranscriptEntries(items: readonly WorkbenchProjectedTranscr
   /** Commands of running yielded shells, for waits whose shell row is out of view. */
   yieldedShells?: ThreadYieldedShells;
 }): TranscriptEntry[] {
+  const {
+    browseResultEntries, codeDetails, hiddenProofOfWorkFamilies, hiddenReasoningStep, project, shownRejections, turnLive, yieldedShells,
+  } = options;
   const matchers = project?.matcherContext;
   const browseScreenshotUrls = getBrowseScreenshotUrls(items.flatMap(item => item.type === "commandExecution" ? [item] : []), browseResultEntries);
   const entries: TranscriptEntry[] = [];
@@ -101,10 +103,24 @@ export function buildTranscriptEntries(items: readonly WorkbenchProjectedTranscr
     )).map(block => ({ block, kind: "block" as const })));
     pending = [];
   };
-  for (const item of items) {
+  for (const [index, item] of items.entries()) {
     if (item.type === "generic") {
       flush();
       entries.push({ item, kind: "generic" });
+    } else if (item.type === "contextCompaction" && foldsCompactionWork(item)) {
+      flush();
+      // Steers held while it compacts belong to the fresh session, so they stay out of its work.
+      const rest = items.slice(index + 1);
+      const held = rest.filter(next => next.type === "userMessage" && getUserMessageDeliveryState(next) !== null);
+      const work = buildTranscriptEntries(rest.filter(next => !held.includes(next)), options)
+        .map((entry): ThreadRenderableBlock => entry.kind === "block" ? entry.block : { kind: "item", item: entry.item });
+      // Workbench owns compaction status, so an ended turn never ends it.
+      entries.push({
+        block: { item, items: [item, ...work.flatMap(getRenderableBlockItems)], kind: "contextCompaction", work },
+        kind: "block",
+      });
+      entries.push(...buildTranscriptEntries(held, options));
+      return entries;
     } else {
       const threadItem = isProjectedInteractionItem(item) ? adaptProjectedInteractionItem(item) : item;
       const rejection = getRejectedToolCallKind(threadItem);

@@ -6,6 +6,7 @@
  *   with the modes and checklists the rendered text declares.
  * - listWorkbenchPromptSkills: the skill catalog entries a build from this context would list now.
  * - buildWorkbenchActivatedSkillCatalog: resolve fresh bodies for validated slash-activated skills, with each body's declarations.
+ * - readWorkbenchLibraryInstruction: one Library instruction file as currently edited, runtime slots left unfilled.
  * - buildWorkbenchThreadUtilityDeveloperInstructions: resolve workflow-free typed Workbench instructions.
  * - filterWorkbenchInstructionContent/listWorkbenchInstructionMechanics: re-export final selector filtering and mechanic availability.
  * - default WorkbenchPromptFiles: prompt-file assembly owner namespace.
@@ -314,6 +315,12 @@ export async function buildWorkbenchPromptInstructions(context: WorkbenchPromptC
     overlayLayers: voice ? [] : [baseInstructions, ...instructionPacks.map(pack => pack.content), projectContent ?? ""]
       .map(readWorkbenchInstructionLayer),
   };
+}
+
+/** One Workbench Library instruction file as currently edited, imports expanded; runtime slots are left for the caller. */
+export async function readWorkbenchLibraryInstruction(relativePath: string) {
+  await ensureWorkbenchPromptFiles();
+  return createLibraryInstructionFileGeneration().render(relativePath);
 }
 
 export async function buildWorkbenchActivatedSkillCatalog(

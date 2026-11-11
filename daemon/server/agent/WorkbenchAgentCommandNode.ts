@@ -6,6 +6,7 @@
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../daemon-runtime-objects";
 import { WorkbenchRequestUserInputCommandSchema } from "../lib/workbench/commands/questionnaire-command-definition";
+import { WorkbenchCompactionRequestSchema } from "../lib/workbench/commands/compaction-command-definitions";
 import { WorkbenchStoreCommandRequestSchema } from "../lib/workbench/commands/store-command-definitions";
 import { WorkbenchTodoRequestSchema } from "../lib/workbench/commands/todo-command-definitions";
 import { WorkbenchMcpRequestSchema, workbenchMcpFailure } from "../lib/workbench/commands/mcp-command-definitions";
@@ -460,6 +461,24 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       executeToolStats: async (body, signal) => await toolStats.execute(body, signal),
       executeFeedbackSubmit: async (body, signal) => await feedback.submit(body, signal),
       executeThreadStateRequest: async (body, signal) => await threadStateCommand.execute(body, signal),
+      executeCompactionRequest: async (body, signal) => {
+        const parsed = WorkbenchCompactionRequestSchema.safeParse(body);
+        if (!parsed.success) return plainText(`Invalid compaction arguments.\n${parsed.error.issues.slice(0, 5).map(issue => issue.message).join("\n")}\n`, 400);
+        const { cwd, harness, threadId, compaction } = parsed.data;
+        try {
+          const { identity } = await nativeTarget(threadId, cwd, harness);
+          signal.throwIfAborted();
+          const handoffs = build.get("threadHandoffs");
+          const text = compaction.action === "start" ? await handoffs.start(identity.threadId)
+            : compaction.action === "include" ? await handoffs.include(identity.threadId, compaction.results)
+              : compaction.action === "note" ? handoffs.note(identity.threadId, compaction.text)
+                : await handoffs.finish(identity.threadId, compaction.narrativeFrom ?? null);
+          return plainText(`${text}\n`);
+        } catch (error) {
+          if (signal.aborted) throw error;
+          return plainText(`${error instanceof Error ? error.message : "Compaction failed."}\n`, 400);
+        }
+      },
       readModeToolDenial: async (threadId, toolName, input) => await threadWorkflow.readToolDenial(threadId, toolName, input),
       executeTodoRequest: async (body, signal) => {
         const parsed = WorkbenchTodoRequestSchema.safeParse(body);
@@ -700,7 +719,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload shared wb CLI and MCP command execution without replacing core state.",
   lifecycle: "atomic",
   provides: ["agentCommand"],
-  requires: ["daemonRequests", "database", "gitArc", "harnesses", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "threadGit", "threadSkills", "threadState", "threadTodos", "threadWorkflow", "transcript", "threadIdentity", "vis"],
+  requires: ["daemonRequests", "database", "gitArc", "harnesses", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "threadGit", "threadHandoffs", "threadSkills", "threadState", "threadTodos", "threadWorkflow", "transcript", "threadIdentity", "vis"],
   safeAll: true,
   scope: "server:commands",
 });

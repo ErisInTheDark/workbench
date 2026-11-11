@@ -50,6 +50,8 @@ function serviceEnvironment(
   config.plugins = [...configured.filter(entry => entry !== pluginSource), pluginSource];
   // Workbench spills oversized wb output itself, keeping both ends; OpenCode's whole-line cut is only a crash guard.
   config.tool_output ??= { max_bytes: 200 * 1024, max_lines: 20_000 };
+  // Workbench owns compaction: it hands the thread to a fresh session before the window fills.
+  config.compaction = { ...(config.compaction && typeof config.compaction === "object" ? config.compaction : {}), auto: false };
   return {
     ...(environment.OPENCODE_CONFIG_DIR ? { OPENCODE_CONFIG_DIR: environment.OPENCODE_CONFIG_DIR } : {}),
     ...(environment.OPENCODE_DB ? { OPENCODE_DB: environment.OPENCODE_DB } : {}),

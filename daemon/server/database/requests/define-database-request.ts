@@ -1,15 +1,17 @@
 /*
  * Exports:
  * - WorkbenchDatabaseWorkerContext: what a registered request's worker body reads: the connection, long-lived repositories, inventory and diagnostics.
- * - WorkbenchDatabaseRequestDefinition/defineDatabaseRequest: one database request: its worker body, read class, thread-state ordering,
- *   local short-circuit and slow-call description.
+ * - WorkbenchDatabaseRequestDefinition/defineDatabaseRequest: one database request: its worker body, read class or search worker,
+ *   thread-state ordering, local short-circuit and slow-call description.
  */
 import type Database from "better-sqlite3";
 import type { WorkbenchDatabaseDiagnosticEvent } from "workbench-shared/database/workbench-database-diagnostic";
 import type GitArcProposalDiffRepository from "../git/GitArcProposalDiffRepository.ts";
+import type WorkbenchHistoryChangeLog from "../history/WorkbenchHistoryChangeLog.ts";
 import type WorkbenchHistoryIndex from "../history/WorkbenchHistoryIndex.ts";
 import type WorkbenchProjectRepository from "../project/WorkbenchProjectRepository.ts";
 import type WorkbenchTranscriptRetentionRepository from "../retention/WorkbenchTranscriptRetentionRepository.ts";
+import type WorkbenchSearchDocumentRepository from "../search/WorkbenchSearchDocumentRepository.ts";
 import type WorkbenchSearchRepository from "../search/WorkbenchSearchRepository.ts";
 import type WorkbenchStatsAttributionRepository from "../stats/WorkbenchStatsAttributionRepository.ts";
 import type WorkbenchStatsImportRepository from "../stats/WorkbenchStatsImportRepository.ts";
@@ -30,7 +32,13 @@ export interface WorkbenchDatabaseWorkerContext {
   readonly transcriptIdentities: WorkbenchTranscriptIdentityRepository;
   readonly transcripts: WorkbenchTranscriptRepository;
   readonly threadState: WorkbenchThreadStateRelationalRepository;
+  /** Writer only: marks of changed searchable text, drained into the search worker's index. */
+  readonly historyChanges: WorkbenchHistoryChangeLog;
+  /** Writer only. */
+  readonly searchDocuments: WorkbenchSearchDocumentRepository;
+  /** Search worker only. */
   readonly history: WorkbenchHistoryIndex;
+  /** Search worker only. */
   readonly search: WorkbenchSearchRepository;
   readonly stats: WorkbenchStatsRepository;
   readonly statsImports: WorkbenchStatsImportRepository;
@@ -44,6 +52,11 @@ export interface WorkbenchDatabaseWorkerContext {
 export interface WorkbenchDatabaseRequestDefinition<Args extends unknown[], Result> {
   /** Pure reads run on the reader pool in this priority class; anything else runs on the writer. */
   readonly read?: WorkbenchDatabaseReadClass;
+  /**
+   * Runs on the search worker that owns the history index, after the writer's change log is applied to it, so searches see
+   * every write committed before them and never queue writes. Exclusive with `read`.
+   */
+  readonly worker?: "search";
   /** Thread-state reads wait for the latest thread-state write; thread-state writes become that latest write. */
   readonly ordering?: "threadStateRead" | "threadStateWrite";
   /** Answers on the caller's side without a worker round trip, such as for an empty batch; undefined asks the worker. */

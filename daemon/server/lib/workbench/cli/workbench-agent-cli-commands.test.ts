@@ -378,21 +378,13 @@ test("CLI help and dispatch enforce every command audience", async () => {
     assert.equal(direct.kind, "request", `${tool} should remain directly available to children`);
   }
 
-  const wrongProvider = [
-    await parseWorkbenchAgentCliCommand(["rm", "claimed.txt"], { callerHarness: "codex", callerThreadId: "thread", cwd: "C:/workspace" }),
-    await parseWorkbenchAgentCliCommand(["thread", "compact", "--summary", "handoff"], { callerHarness: "claude", callerThreadId: "thread", cwd: "C:/workspace" }),
-  ];
-  for (const parsed of wrongProvider) {
-    assert.equal(parsed.kind, "error");
-    if (parsed.kind === "error") assert.match(parsed.error, /is not available to (codex|claude) agents/u);
-  }
+  const wrongProvider = await parseWorkbenchAgentCliCommand(["rm", "claimed.txt"], { callerHarness: "codex", callerThreadId: "thread", cwd: "C:/workspace" });
+  assert.equal(wrongProvider.kind, "error");
+  if (wrongProvider.kind === "error") assert.match(wrongProvider.error, /is not available to codex agents/u);
   const offRoot = await parseWorkbenchAgentCliCommand(["tokens", "instructions"], {
     callerThreadId: "thread", cwd: "C:/other", projectRoot: "C:/workbench",
   });
   assert.match(offRoot.kind === "error" ? offRoot.error : "", /Workbench repository root/u);
-  assert.equal((await parseWorkbenchAgentCliCommand(
-    ["thread", "compact", "--summary", "handoff"], { callerHarness: "opencode", callerThreadId: "thread", cwd: "C:/workspace" },
-  )).kind, "request");
 });
 
 test("capability-gated commands are hidden and refused with a settings hint until enabled", async () => {

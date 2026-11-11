@@ -119,33 +119,24 @@ test("only a workflow declaring modes awaits its first one", () => {
   assert.equal(awaitsFirstMode([], []), false);
 });
 
-test("only successful unfiltered recalls of the thread's own history join the ledger", () => {
-  const recalled = (args: object, failed = false) => readWorkflowLedgerEntries({ threadId: "own", tool: "thread_recall", args, failed });
-  assert.deepEqual([recalled({}), recalled({ threadId: "own", before: "ref" })], [[{ kind: "recall" }], [{ kind: "recall" }]]);
-  assert.deepEqual([recalled({ threadId: "other" }), recalled({ kinds: ["plan"] }), recalled({ turn: "one-turn" }), recalled({}, true)], [[], [], [], []]);
-});
-
-test("compaction recovery needs a recall and answered checklist after the latest compaction", () => {
+test("compaction recovery owes the checklist answered after the latest compaction", () => {
   const compaction: ProofOfWorkChecklist = { id: "compaction", hidden: false, items: [{ id: "compaction.narrative", label: "Narrative" }] };
   const compacted: WorkflowLedgerEntry = { kind: "compaction" };
-  const recall: WorkflowLedgerEntry = { kind: "recall" };
   const narrated = proof({ proofs: { "compaction.narrative": "request, plan" } });
   const needs = (ledger: WorkflowLedgerEntry[], catalogue = [compaction]) => compactionRecoveryNeeds(ledger, catalogue);
-  assert.equal(needs([recall, narrated]), null, "never compacted");
-  assert.deepEqual(needs([recall, narrated, compacted]), { recall: true, proofs: ["compaction.narrative"] }, "earlier recovery does not count");
-  assert.deepEqual(needs([compacted, recall]), { recall: false, proofs: ["compaction.narrative"] });
-  assert.deepEqual(needs([compacted, narrated]), { recall: true, proofs: [] });
-  assert.deepEqual(needs([compacted, recall, proof({ notApplicable: ["compaction.narrative"] })])?.proofs, ["compaction.narrative"]);
-  assert.equal(needs([compacted, narrated, recall]), null);
-  assert.equal(needs([compacted, recall], []), null, "without a declared checklist the recall alone recovers");
-  assert.deepEqual(needs([compacted, recall, narrated, compacted, recall])?.proofs, ["compaction.narrative"], "each compaction needs its own");
+  assert.equal(needs([narrated]), null, "never compacted");
+  assert.deepEqual(needs([narrated, compacted]), ["compaction.narrative"], "earlier answers do not count");
+  assert.deepEqual(needs([compacted, proof({ notApplicable: ["compaction.narrative"] })]), ["compaction.narrative"]);
+  assert.equal(needs([compacted, narrated]), null);
+  assert.equal(needs([compacted], []), null, "without a declared checklist nothing is owed");
+  assert.deepEqual(needs([compacted, narrated, compacted]), ["compaction.narrative"], "each compaction needs its own");
 
   const gated = (ledger: WorkflowLedgerEntry[], target: string) => evaluateThreadStateTransition(
     ledger, [defined("Inspect"), ...modes], [plan, review, compaction], { mode: target },
   ).needsRecovery;
-  assert.deepEqual(gated([mode("Inspect"), compacted, complete], "Brief"), { recall: true, proofs: ["compaction.narrative"] });
+  assert.deepEqual(gated([mode("Inspect"), compacted, complete], "Brief"), ["compaction.narrative"]);
   assert.equal(gated([mode("Brief"), compacted], "Inspect"), null, "modes without checklists stay enterable");
-  assert.equal(gated([mode("Inspect"), compacted, recall, complete, narrated], "Brief"), null);
+  assert.equal(gated([mode("Inspect"), compacted, complete, narrated], "Brief"), null);
 });
 
 test("only successful settles, or stops asked to settle, join the ledger as settles", () => {

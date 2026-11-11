@@ -110,7 +110,7 @@ function holdsPhrases(text: string, phrases: readonly string[]) {
 export default class WorkbenchHistoryQueryRepository {
   constructor(
     private readonly database: Database.Database,
-    /** Only the writer owns the index; search needs it, every other action runs on readers too. */
+    /** Only the search worker owns the index; search needs it, every other action runs on readers too. */
     private readonly index: WorkbenchHistoryIndex | null = null,
   ) {
     // SQLite's built-in lower() only folds ASCII. Keep literal matching Unicode-aware.
@@ -119,7 +119,7 @@ export default class WorkbenchHistoryQueryRepository {
   }
 
   read(query: HistoryQuery): HistoryPage {
-    // The index refreshes outside the read transaction: reindexing writes to its TEMP tables.
+    // A linked change log applies outside the read transaction: reindexing writes to its TEMP tables.
     if (query.action === "search") this.requireIndex().refresh();
     return this.database.transaction(() => this.readTransaction(query))();
   }

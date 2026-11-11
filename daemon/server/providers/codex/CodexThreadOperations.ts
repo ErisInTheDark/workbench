@@ -16,7 +16,7 @@ import type {
   ThreadPayload, WorkbenchPendingUserInputRequest,
 } from "workbench-shared/types";
 import type {
-  WorkbenchProviderCompactionScope, WorkbenchProviderThreadCreate, WorkbenchProviderThreadList,
+  WorkbenchProviderThreadCreate, WorkbenchProviderThreadList,
   WorkbenchProviderThreads, WorkbenchProviderTranscriptReconcile,
 } from "workbench-shared/workbench/provider/provider-thread";
 import type { WorkbenchThreadMessage, WorkbenchThreadMessageResult } from "workbench-shared/workbench/thread/thread-actions";
@@ -175,7 +175,7 @@ export default class CodexThreadOperations implements WorkbenchProviderThreads {
     }));
   }
 
-  private async dispatch(request: JsonRpcRequest, options?: { waitForCompletion?: boolean; signal?: AbortSignal }): Promise<JsonRpcResponse> {
+  private async dispatch(request: JsonRpcRequest, options?: { signal?: AbortSignal }): Promise<JsonRpcResponse> {
     await this.initialize();
     return this.owners.bridge.handleServerRequest(request, options);
   }
@@ -208,7 +208,7 @@ export default class CodexThreadOperations implements WorkbenchProviderThreads {
     };
   }
 
-  private async mapped(request: JsonRpcRequest, options?: { waitForCompletion?: boolean; signal?: AbortSignal }) {
+  private async mapped(request: JsonRpcRequest, options?: { signal?: AbortSignal }) {
     try {
       return await this.mappedResponse(request, options);
     } catch (error) {
@@ -223,7 +223,7 @@ export default class CodexThreadOperations implements WorkbenchProviderThreads {
     }
   }
 
-  private async mappedResponse(request: JsonRpcRequest, options?: { waitForCompletion?: boolean; signal?: AbortSignal }) {
+  private async mappedResponse(request: JsonRpcRequest, options?: { signal?: AbortSignal }) {
     const { request: native } = await mapWorkbenchProviderRequest(this.owners.identities.threads, "codex", request);
     const response = await this.dispatch(native, options);
     this.result(response);
@@ -424,14 +424,24 @@ export default class CodexThreadOperations implements WorkbenchProviderThreads {
     await this.mapped({ id: 0, method: "thread/name/set", params: { threadId, name: title } });
   }
 
-  async compact(threadId: string, options: { scope: WorkbenchProviderCompactionScope; signal?: AbortSignal }) {
-    const nativeThreadId = await this.nativeThreadId(threadId);
-    await this.owners.bridge.handleServerRequest({
+  /**
+   * An ordinary native `thread/start` in the current session's folder, configured from this thread's applied profile; the bridge
+   * reserves it as this thread's replacement before admitting it, so it never becomes a Workbench thread of its own.
+   */
+  async replaceSession(threadId: string) {
+    const identity = await this.owners.identities.threads.resolve({ threadId: ThreadReferenceSchema.parse(threadId), harness: "codex" });
+    const current = identity?.bindings[0];
+    if (!identity || !current) throw new Error("Codex thread has no native session identity.");
+    // An unused fresh session from an earlier compaction is superseded by this one.
+    if (current.pending) await this.owners.identities.threads.releaseReplacementBinding({ threadId: identity.threadId, native: current });
+    this.result(await this.owners.bridge.handleServerRequest({
       id: 0,
-      method: "thread/compact/start",
-      params: { threadId: nativeThreadId },
-      workbenchCompactionScope: { ...options.scope, threadId },
-    }, { waitForCompletion: true, signal: options.signal });
+      method: "thread/start",
+      params: { cwd: current.nativeLocation, ephemeral: false },
+      workbenchCreationLocation: { id: identity.projectId, rootPath: identity.projectRoot },
+      workbenchReplacementFor: identity.threadId,
+      workbenchPromptContext: { cwd: current.nativeLocation, harness: "codex", threadId: identity.threadId },
+    }));
   }
 
   /** The bridge owns resume, so it loads the thread at `location` when needed and makes that folder its working directory. */

@@ -7,6 +7,7 @@ import type WorkbenchProvider from "./WorkbenchProvider";
 import type { WorkbenchProviderOperation } from "./WorkbenchProvider";
 import type { WorkbenchProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 import type { WorkbenchThreadMessage } from "workbench-shared/workbench/thread/thread-actions";
+import type { WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
 import type { WorkbenchThreadAdmissionTicket } from "../thread/WorkbenchThreadAdmissionController";
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import WorkbenchProviderHandle from "./WorkbenchProviderHandle";
@@ -53,5 +54,9 @@ export default class WorkbenchProviderDispatcher {
 
   submitWithinAdmission(key: WorkbenchProviderKey, input: WorkbenchThreadMessage, admission: WorkbenchThreadAdmissionTicket) {
     return this.handle(key).submitWithinAdmission(input, admission);
+  }
+
+  startCompactionTurn(key: WorkbenchProviderKey, threadId: string, input: WorkbenchUserInput[], admission: WorkbenchThreadAdmissionTicket) {
+    return this.handle(key).startCompactionTurn(threadId, input, admission);
   }
 }

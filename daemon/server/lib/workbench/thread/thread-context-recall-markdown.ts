@@ -4,6 +4,7 @@
  * - threadRecallTurnCommand: the exact command reading one turn.
  * - renderThreadRecallHistory: fit one chronological narrative window into the response budget, splitting an oversized
  *   record at newline-preferred offsets, with exact older/newer continuation commands and adjacent-turn links.
+ * - renderThreadRecallNarrative: render whole narrative records, unbudgeted, with the command reading older narrative.
  * - renderThreadRecallSearch: render ranked search hits with match evidence and one exact `--around` command per hit.
  */
 import {
@@ -154,6 +155,19 @@ export function renderThreadRecallHistory({ kinds, page, threadId, turn, walk, w
       : [{ ...only, end: cut(only.record.text, only.start, only.end, end => fits([{ ...only, end }])) }];
   }
   return render(chunks);
+}
+
+/** Whole records in order, with the command reading what precedes them when older narrative exists. */
+export function renderThreadRecallNarrative({ records, threadId, older }: {
+  records: readonly HistoryRecord[];
+  threadId: string;
+  older: boolean;
+}) {
+  const first = records[0];
+  return join([
+    ...(first && older ? [`Older: \`${historyCommand(threadId, null, { anchor: { flag: "before", ref: first.ref } })}\``] : []),
+    ...records.map(record => recordTag(record, record.text)),
+  ]);
 }
 
 function searchCommand(threadId: string, query: string, kinds: readonly WorkbenchThreadRecallKind[] | null, limit: number, cursor: string) {

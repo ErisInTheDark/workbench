@@ -14,8 +14,8 @@ type WorkerHeap = { used: number; total: number };
 
 export interface WorkbenchMemoryReporterOptions {
   readProcess?: () => Pick<NodeJS.MemoryUsage, "rss" | "heapUsed" | "heapTotal" | "external" | "arrayBuffers">;
-  /** The writer is null when it is not running; readers lists the open read pool, in pool order. */
-  readWorkerHeaps(): Promise<{ writer: WorkerHeap | null; readers: readonly WorkerHeap[] }>;
+  /** The writer and search worker are null when not running; readers lists the open read pool, in pool order. */
+  readWorkerHeaps(): Promise<{ writer: WorkerHeap | null; readers: readonly WorkerHeap[]; search: WorkerHeap | null }>;
   /** Machine memory, so an incident shows whether RAM ran out rather than leaving it to inference from rss. */
   readSystem?: () => { free: number; total: number };
   log(message: string): void;
@@ -123,7 +123,8 @@ export default class WorkbenchMemoryReporter {
         ` MEM heap ${Math.round(memory.heapUsed / 1_048_576)}/${megabytes(memory.heapTotal)}, rss ${megabytes(memory.rss)}, `
         + `system free ${gigabytes(system.free)}/${Math.round(system.total / 1_073_741_824)}GB `
         + dim(`(external ${megabytes(memory.external)}, array buffers ${megabytes(memory.arrayBuffers)}, `
-          + `db workers: writer ${heap(workers.writer)}, readers ${workers.readers.length ? workers.readers.map(reader => heap(reader)).join(" ") : "off"}${loopMax})`),
+          + `db workers: writer ${heap(workers.writer)}, readers ${workers.readers.length ? workers.readers.map(reader => heap(reader)).join(" ") : "off"}, `
+          + `search ${heap(workers.search)}${loopMax})`),
       );
     } catch (error) {
       if (!this.disposed) this.options.warn(formatProcessLog({ source: "MEM", subject: "sample", status: "failed", error }));

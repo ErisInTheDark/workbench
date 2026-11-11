@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - transcriptSnapshotTables/WorkbenchTranscriptSnapshotRows: transcript table selection and row types.
+ * - emptyTranscriptSnapshotRows: empty canonical table collections for a transcript snapshot.
  * - WorkbenchTranscriptSnapshot/conformWorkbenchTranscriptSnapshot: relational transcript wire shape and conformance.
  * - WorkbenchTranscriptOperation/workbenchTranscriptOperations: typed request and response operation registry.
  * - WorkbenchTranscriptConformanceReport: bounded structural mismatch evidence.
@@ -52,6 +53,7 @@ export const transcriptSnapshotTables = Object.freeze({
   threadFileChangeHunks: itemTables.threadFileChangeHunks,
   threadFileChangeCandidates: itemTables.threadFileChangeCandidates,
   threadItemContextCompactions: itemTables.threadItemContextCompactions,
+  threadItemContextCompactionHandoffs: itemTables.threadItemContextCompactionHandoffs,
   threadItemUnknown: itemTables.threadItemUnknown,
   threadItemToolOutputs: itemTables.threadItemToolOutputs,
   threadToolOutputParts: itemTables.threadToolOutputParts,

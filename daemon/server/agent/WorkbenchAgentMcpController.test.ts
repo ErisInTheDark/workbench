@@ -180,65 +180,6 @@ test("results of tools nested in provider code mode reach the script whole, whil
   }
 });
 
-test("OpenCode context handoff executes without admitting MCP arguments or results", async () => {
-  const order: string[] = [];
-  const captured: Array<{ arguments: unknown; result?: ProviderToolResult }> = [];
-  const reference = {
-    threadId: WorkbenchThreadIdSchema.parse("thread"),
-    turnId: "turn",
-    itemId: "item",
-    sourceId: "child",
-    parentId: "parent",
-    tool: "thread_compact",
-    arguments: {},
-    startedAt: 1,
-  } as WorkbenchToolTranscriptReference;
-  const tools: WorkbenchProviderTools = {
-    caller: async () => ({ harness: "opencode", threadId: WorkbenchThreadIdSchema.parse("thread"), cwd: "C:/workspace" }),
-    describe: async () => ({ shellDescription: "test" }),
-    patchClaims: async () => "",
-    transcript: {
-      start: async input => {
-        order.push("start");
-        captured.push({ arguments: input.arguments });
-        return reference;
-      },
-      finish: async (_reference, result) => {
-        order.push("finish");
-        captured[0]!.result = result;
-      },
-    },
-  };
-  const controller = new WorkbenchAgentMcpController({
-    tools: () => tools,
-    daemonOrigin: "http://127.0.0.1:4500",
-    requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
-    executeCommand: async request => {
-      order.push("execute");
-      assert.equal(request.path, "/api/thread-compact");
-      assert.deepEqual(request.body, {
-        callerThreadId: "thread", cwd: "C:/workspace", summary: "complete handoff",
-      });
-      return Response.json({ accepted: true });
-    },
-  });
-  const server = await startController(controller);
-  server.url.searchParams.set("provider", "opencode");
-  const client = await connectClient(server.url);
-  try {
-    const result = await client.callTool({ name: "thread_compact", arguments: { summary: "complete handoff" } });
-    assert.equal(result.isError, false, responseText(result));
-    assert.deepEqual(order, ["start", "execute", "finish"]);
-    assert.deepEqual(captured, [{
-      arguments: {},
-      result: { content: [], isError: false },
-    }]);
-  } finally {
-    await client.close();
-    await server.close();
-  }
-});
-
 for (const hosts of [true, false]) {
   test(`the user-message tool is ${hosts ? "acknowledged without a transcript item or command" : "absent"} when the provider ${hosts ? "hosts" : "does not host"} it`, async () => {
     const recorded: string[] = [];

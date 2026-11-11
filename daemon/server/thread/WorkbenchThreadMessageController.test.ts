@@ -140,7 +140,7 @@ function fixture({
         if (compactionDue && input.holdForUser) return { kind: "held" };
         return { kind: threads.get(input.threadId)?.status === "active" ? "steered" : "started", turnId: `delivered-${input.threadId}` };
       },
-      rename: unused, list: unused, submit: unused, compact: unused, interrupt: unused, isTurnLive: unused, materialize: unused,
+      rename: unused, list: unused, submit: unused, replaceSession: unused, interrupt: unused, isTurnLive: unused, materialize: unused,
     },
     interactions: {
       pending: async () => {

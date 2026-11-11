@@ -2352,6 +2352,7 @@ async function recordingIdentities(options: { database?: InstanceType<typeof Dat
     resolveThreadIdentity: async input => repository.resolve(input),
     resolveNativeThreadIdentity: async input => repository.resolveNative(input),
     resolveTurnIdentity: async input => repository.resolveTurn(input),
+    reserveReplacementBinding: async input => repository.reserveReplacementBinding(input),
   });
   const items = new WorkbenchTranscriptIdentityController({
     admitTranscriptItemIdentities: async inputs => itemRepository.admitMany(inputs),
@@ -3823,237 +3824,54 @@ test("fresh first turn prepares its stored profile across reload and failed admi
   }
 });
 
-test("manual Codex compaction does not admit or publish a conversation turn from native execution events", async () => {
-  const sql = await recordingFixture();
-  const original = bridgeThread([{
-    type: "userMessage", id: "prior-input", clientId: null,
-    content: [{ type: "text", text: "prior input", text_elements: [] }],
-  }]);
-  const priorTurn = { ...original.turns[0]!, status: "completed" as const, completedAt: 2, durationMs: 1 };
-  const thread = { ...original, status: { type: "idle" as const }, turns: [priorTurn] };
-  const published: JsonRpcNotification[] = [];
-  const acknowledged = Promise.withResolvers<void>();
+test("a native client's compaction request is refused because Workbench owns compaction", async () => {
+  const sent: string[] = [];
+  const bridge = new CodexStdioBridge({
+    appServer: { send(request: JsonRpcRequest) { sent.push(request.method!); } } as unknown as CodexAppServer,
+    handleWorkbenchRequest: rejectWorkbenchRequest,
+    onNotification() {}, resolveProjectFromCwd: async () => null,
+  });
+  try {
+    const response = await bridge.handleServerRequest({ id: 1, method: "thread/compact/start", params: { threadId: "thread" } });
+    assert.match(response.error?.message ?? "", /Workbench owns context compaction/u);
+    assert.deepEqual(sent, []);
+  } finally {
+    await bridge.disposeImmediately();
+  }
+});
+
+test("a replacement thread start is admitted under the existing Workbench thread, never as a thread of its own", async () => {
+  // A thread being compacted has run turns, so its own binding is admitted.
+  const sql = await recordingFixture("C:/repo", true);
+  const existing = { ...bridgeThread(), status: { type: "idle" as const }, turns: [] };
+  const fresh = { ...existing, id: "fresh-native" };
   let bridge!: InstanceType<typeof CodexStdioBridge>;
   bridge = new CodexStdioBridge({
     ...sql.ports,
     appServer: { send(request: JsonRpcRequest) {
-      const result = request.method === "thread/read" ? { thread: { ...thread, turns: [] } }
-        : request.method === "thread/turns/list" ? {
-          data: thread.turns.map(turn => (request.params as { itemsView: string }).itemsView === "full"
-            ? turn : { ...turn, items: [], itemsView: "notLoaded" }),
-          nextCursor: null,
-        } : {};
-      queueMicrotask(() => {
-        void bridge.handleUpstreamMessage({ id: request.id, result });
-        if (request.method === "thread/compact/start") acknowledged.resolve();
-      });
+      const result = request.method === "thread/start" ? { thread: fresh }
+        : request.method === "thread/read" ? { thread: existing } : { data: [], nextCursor: null };
+      queueMicrotask(() => void bridge.handleUpstreamMessage({ id: request.id, result }));
     } } as unknown as CodexAppServer,
     handleWorkbenchRequest: rejectWorkbenchRequest,
-    onNotification(notification) { published.push(notification); },
+    onNotification() {},
   });
   try {
-    await bridge.reconcileSqliteTranscriptWindow({
-      threadId: "thread", target: { mode: "latest" }, gapIds: [],
-    }, new AbortController().signal);
-    const before = sql.project();
-    const priorIds = before.snapshot.turns.map(turn => turn.id);
-    const priorItems = before.projection.turns.flatMap(turn => turn.items.map(item => item.id));
-    published.length = 0;
-    const work = bridge.handleServerRequest({
-      id: 1, method: "thread/compact/start", params: { threadId: "thread" },
-      workbenchCompactionScope: {
-        itemId: "00000000-0000-4000-8000-000000000099",
-        threadId: before.snapshot.thread.id,
-        turnId: priorIds[0],
-      },
-    }, { waitForCompletion: true });
-    await acknowledged.promise;
-    const execution = {
-      ...priorTurn, id: "native-compaction-execution", items: [], status: "inProgress" as const,
-      startedAt: 3, completedAt: null, durationMs: null,
-    };
-    await bridge.handleUpstreamMessage({
-      method: "turn/started", params: { threadId: "thread", turn: execution },
+    const owner = sql.ports.identities.threads.findNativeThread({ harness: "codex", nativeLocation: "C:/repo", nativeThreadId: NativeThreadIdSchema.parse("thread") });
+    assert.ok(owner);
+    const response = await bridge.handleServerRequest({
+      id: 2, method: "thread/start", params: { cwd: "C:/repo", ephemeral: false },
+      workbenchCreationLocation: { id: owner.projectId, rootPath: owner.projectRoot },
+      workbenchReplacementFor: owner.threadId,
     });
-    await bridge.handleUpstreamMessage({
-      method: "item/started", params: {
-        threadId: "thread", turnId: execution.id, item: { id: "native-compaction", type: "contextCompaction" },
-      },
-    });
-    await bridge.waitForIdle();
-    const during = sql.project();
-    assert.deepEqual(during.projection.turns.flatMap(turn => turn.items.map(item => item.id)).slice(0, priorItems.length), priorItems);
-    assert.deepEqual({
-      turnIds: during.snapshot.turns.map(turn => turn.id),
-      publishedConversationTurn: published.some(notification => notification.method === "turn/started"),
-    }, { turnIds: priorIds, publishedConversationTurn: false });
-    await bridge.handleUpstreamMessage({
-      method: "item/completed", params: {
-        threadId: "thread", turnId: execution.id, item: { id: "native-compaction", type: "contextCompaction" },
-      },
-    });
-    await bridge.handleUpstreamMessage({
-      method: "turn/completed", params: { threadId: "thread", turn: { ...execution, status: "completed" } },
-    });
-    assert.equal((await work).error, undefined);
+    assert.equal(response.error, undefined);
+    const replacement = sql.ports.identities.threads.findNativeThread({ harness: "codex", nativeLocation: "C:/repo", nativeThreadId: NativeThreadIdSchema.parse("fresh-native") });
+    assert.equal(replacement?.threadId, owner.threadId, "the fresh native thread belongs to the existing Workbench thread");
   } finally {
     await bridge.disposeImmediately();
     sql.ports.identities.items.dispose();
     sql.ports.identities.threads.dispose();
     sql.database.close();
-  }
-});
-
-for (const outcome of ["completed", "interrupted"] as const) {
-  test(`completion-aware compaction waits beyond acknowledgement without blocking other commands: ${outcome}`, async () => {
-    const acknowledged = Promise.withResolvers<void>();
-    let bridge!: InstanceType<typeof CodexStdioBridge>;
-    const appServer = { send(message: JsonRpcRequest) {
-      queueMicrotask(() => {
-        void bridge.handleUpstreamMessage({ id: message.id ?? null, result: message.method === "thread/read"
-          ? { thread: { ...bridgeThread(), status: { type: "idle" }, turns: [] } } : {} });
-        if (message.method === "thread/compact/start") acknowledged.resolve();
-      });
-    } } as unknown as CodexAppServer;
-    bridge = new CodexStdioBridge({
-      appServer, handleWorkbenchRequest: rejectWorkbenchRequest,
-      onNotification() {}, resolveProjectFromCwd: async () => null,
-    });
-    let finished = false;
-    const work = bridge.handleServerRequest({
-      id: 1,
-      method: "thread/compact/start",
-      params: { threadId: "thread" },
-      workbenchCompactionScope: {
-        itemId: "workbench-compaction-item", threadId: "workbench-thread", turnId: "workbench-turn",
-      },
-    }, { waitForCompletion: true });
-    const observed = work.then(() => { finished = true; }, error => { finished = true; throw error; });
-    const result = outcome === "interrupted" ? assert.rejects(observed, /interrupted or failed/) : observed;
-    try {
-      await acknowledged.promise;
-      await bridge.handleServerRequest({ id: 2, method: "account/read", params: {} });
-      assert.equal(finished, false, "acknowledgement is not completion");
-      const nativeTurn = { ...bridgeThread().turns[0]!, id: "compact-turn", status: "inProgress" };
-      await bridge.handleUpstreamMessage({ method: "turn/started", params: { threadId: "thread", turn: nativeTurn } });
-      await bridge.handleUpstreamMessage({ method: "item/completed", params: {
-        threadId: "thread", turnId: "old-turn", item: { id: "old", type: "contextCompaction" },
-      } });
-      assert.equal(finished, false);
-      if (outcome === "completed") {
-        await bridge.handleUpstreamMessage({ method: "item/completed", params: {
-          threadId: "thread", turnId: "compact-turn", item: { id: "compact", type: "contextCompaction" },
-        } });
-        assert.equal(finished, false, "execution must settle before admission");
-      }
-      await bridge.handleUpstreamMessage({ method: "turn/completed", params: {
-        threadId: "thread", turn: { ...nativeTurn, status: outcome },
-      } });
-      await result;
-    } finally {
-      await bridge.disposeImmediately();
-    }
-  });
-}
-
-for (const status of ["notLoaded", "idle", "active", "resumeFailure"] as const) {
-  test(`compaction prepares only a cold thread without admitting a turn: ${status}`, async () => {
-    const temporary = await WorkbenchTemporaryDirectory.create("workbench-compact-");
-    const root = temporary.path;
-    const requests: JsonRpcRequest[] = [];
-    const configured: string[][] = [];
-    let bridge!: InstanceType<typeof CodexStdioBridge>;
-    const appServer = {
-      send(message: JsonRpcRequest) {
-        requests.push(message);
-        queueMicrotask(() => {
-          const result = message.method === "thread/read"
-            ? { thread: { ...bridgeThread(), status: { type: status === "resumeFailure" ? "notLoaded" : status }, turns: [] } }
-            : message.method === "thread/resume"
-              ? { thread: { ...bridgeThread(), status: { type: "idle" }, turns: [] } }
-              : {};
-          void bridge.handleUpstreamMessage(status === "resumeFailure" && message.method === "thread/resume"
-            ? { id: message.id ?? null, error: { code: -32000, message: "resume failed" } }
-            : { id: message.id ?? null, result });
-        });
-      },
-    } as unknown as CodexAppServer;
-    bridge = new CodexStdioBridge({
-      appServer,
-      handleWorkbenchRequest: rejectWorkbenchRequest,
-      instructions: {
-        augment: async request => request,
-        createThreadResume: params => ({ method: "thread/resume", params }),
-      },
-      prepareThreadConfiguration: async (_thread, pending) => {
-        configured.push(Object.values(pending).map(request => request.method!));
-        return { ...pending, resumeRequest: {
-          ...pending.resumeRequest,
-          params: { ...pending.resumeRequest.params as object, baseInstructions: "managed prefix", model: "saved-model" },
-        } };
-      },
-      onNotification() {}, resolveProjectFromCwd: async () => null,
-    });
-    try {
-      const request = { id: 71, method: "thread/compact/start", params: { threadId: "thread" } };
-      const response = await bridge.handleServerRequest(request);
-      const methods = requests.map(request => request.method);
-      assert.deepEqual(methods, status === "notLoaded"
-        ? ["thread/read", "thread/resume", "thread/compact/start"]
-        : status === "idle" ? ["thread/read", "thread/compact/start"]
-          : status === "active" ? ["thread/read"] : ["thread/read", "thread/resume"]);
-      assert.equal(Boolean(response.error), status === "active" || status === "resumeFailure");
-      if (status === "notLoaded" || status === "resumeFailure") {
-        assert.deepEqual(configured, [["thread/resume"]]);
-        const resume = requests.find(request => request.method === "thread/resume")!;
-        assert.deepEqual(resume.params, { threadId: "thread", excludeTurns: true, baseInstructions: "managed prefix", model: "saved-model" });
-      } else assert.deepEqual(configured, []);
-      assert.ok(requests.every(request => (request.params as { threadId: string }).threadId === "thread"));
-      assert.equal((requests[0]!.params as { includeTurns: boolean }).includeTurns, false);
-    } finally {
-      await bridge.disposeImmediately();
-      await temporary.dispose();
-    }
-  });
-}
-
-test("retired compaction preparation cannot resume or compact through a replacement generation", async () => {
-  const temporary = await WorkbenchTemporaryDirectory.create("workbench-compact-cancel-");
-  const root = temporary.path;
-  let markPrepared!: () => void;
-  const prepared = new Promise<void>(resolve => { markPrepared = resolve; });
-  let finishPreparation!: () => void;
-  const preparation = new Promise<void>(resolve => { finishPreparation = resolve; });
-  const requests: JsonRpcRequest[] = [];
-  let bridge!: InstanceType<typeof CodexStdioBridge>;
-  bridge = new CodexStdioBridge({
-    appServer: { send(request: JsonRpcRequest) {
-      requests.push(request);
-      queueMicrotask(() => { void bridge.handleUpstreamMessage({
-        id: request.id ?? null, result: { thread: { ...bridgeThread(), status: { type: "notLoaded" }, turns: [] } },
-      }); });
-    } } as unknown as CodexAppServer,
-    handleWorkbenchRequest: rejectWorkbenchRequest,
-    instructions: { augment: async request => request, createThreadResume: params => ({ method: "thread/resume", params }) },
-    prepareThreadConfiguration: async (_thread, requests) => {
-      markPrepared();
-      await preparation;
-      return requests;
-    },
-    onNotification() {}, resolveProjectFromCwd: async () => null,
-  });
-  try {
-    const compact = bridge.handleServerRequest({ id: 1, method: "thread/compact/start", params: { threadId: "thread" } });
-    const cancelled = assert.rejects(compact);
-    await prepared;
-    bridge.expireForReload();
-    finishPreparation();
-    await cancelled;
-    assert.deepEqual(requests.map(request => request.method), ["thread/read"]);
-  } finally {
-    finishPreparation();
-    await bridge.disposeImmediately();
-    await temporary.dispose();
   }
 });
 

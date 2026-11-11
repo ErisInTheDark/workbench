@@ -7,6 +7,7 @@
  * WORKBENCH_DATABASE_READ_CLASSES/WorkbenchDatabaseReadClass: pure-read priority classes, most urgent first (live transcript, interactive state, history query, stats aggregates).
  * isBackgroundDatabaseReadClass: classes that must leave a reader free for interactive work.
  * getWorkbenchDatabaseReadClass/isWorkbenchDatabaseReadRequest: classify pure reads for the reader pool.
+ * isWorkbenchDatabaseSearchRequest: calls that run on the search worker owning the history index.
  * getWorkbenchDatabaseRequestOrdering: whether a request waits for, or becomes, the latest thread-state write.
  * getWorkbenchDatabaseCallDescription: a call's lazily built input description for slow-call warnings.
  * WorkbenchDatabaseInventory: installed schema inventory returned after readiness.
@@ -40,6 +41,7 @@ export type WorkbenchDatabaseRequestPayload =
   | { type: "call"; name: WorkbenchDatabaseRequestName; args: readonly unknown[] }
   | { type: "initialize"; databasePath: string; acknowledgeMigration?: boolean; projects?: WorkbenchProjectPreparation }
   | { type: "initializeReader"; databasePath: string }
+  | { type: "initializeSearch"; databasePath: string }
   | { type: "acknowledgeMigration" }
   | { type: "suspend" }
   | { type: "resume"; restoreBackupPath?: string }
@@ -61,6 +63,10 @@ export function getWorkbenchDatabaseReadClass(request: WorkbenchDatabaseRequestP
 
 export function isWorkbenchDatabaseReadRequest(request: WorkbenchDatabaseRequestPayload): boolean {
   return getWorkbenchDatabaseReadClass(request) !== null;
+}
+
+export function isWorkbenchDatabaseSearchRequest(request: WorkbenchDatabaseRequestPayload): boolean {
+  return request.type === "call" && getWorkbenchDatabaseRequest(request.name)?.worker === "search";
 }
 
 export function getWorkbenchDatabaseRequestOrdering(request: WorkbenchDatabaseRequestPayload) {

@@ -97,7 +97,11 @@ export const WORKBENCH_COMMAND_PRESENTATION_NAMES = [
   "task_completed",
   "task_blocked",
   "thread_refresh",
-  "thread_compact",
+  // Compaction is deferred; its calls run through `mcp_call` on server wb.
+  "compaction_start",
+  "compaction_include",
+  "compaction_note",
+  "compaction_finish",
   "thread_recall_search",
   "thread_recall_expand",
   "thread_recall",
@@ -965,8 +969,18 @@ export function getWorkbenchCommandRoute(
       return specialized("workbench-cli.task-status", { kind: "threadStatus", status: "blocked" }, "Marking task blocked");
     case "thread_refresh":
       return simple("workbench-cli.thread-refresh", actionTarget("Refreshing ", "thread"), actionTarget("Refreshed ", "thread"));
-    case "thread_compact":
-      return hidden("workbench-cli.thread-compact");
+    case "compaction_start":
+      return simple("workbench-cli.compaction", actionTarget("Starting ", "compaction"), actionTarget("Started ", "compaction"));
+    case "compaction_include": {
+      const count = readStringArray(args.results).length;
+      const target = count === 1 ? "1 tool result" : `${count} tool results`;
+      return simple("workbench-cli.compaction", [...actionTarget("Including ", target), ...actionTarget(" in ", "handoff")],
+        [...actionTarget("Included ", target), ...actionTarget(" in ", "handoff")]);
+    }
+    case "compaction_note":
+      return simple("workbench-cli.compaction", actionTarget("Writing ", "handoff notes"), actionTarget("Wrote ", "handoff notes"));
+    case "compaction_finish":
+      return simple("workbench-cli.compaction", actionTarget("Finishing ", "compaction"), actionTarget("Finished ", "compaction"));
     case "thread_recall_search":
       return specialized("thread-context.read", {
         kind: "threadRecall",

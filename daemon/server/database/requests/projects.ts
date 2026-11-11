@@ -61,13 +61,13 @@ export const projectRequests = {
     run: ({ database }, command: ProjectStoreCommand) => new WorkbenchProjectStoreRepository(database).execute(command),
   }),
   replaceSearchProjects: defineDatabaseRequest({
-    run: ({ search }, projects: readonly { id: string; name: string; rootPath: string }[]) => { search.replaceProjects(projects); },
+    run: ({ searchDocuments }, projects: readonly { id: string; name: string; rootPath: string }[]) => { searchDocuments.replaceProjects(projects); },
   }),
   replaceSearchProjectFiles: defineDatabaseRequest({
-    run: ({ search }, projectId: string, paths: readonly string[]) => { search.replaceProjectFiles(projectId, paths); },
+    run: ({ searchDocuments }, projectId: string, paths: readonly string[]) => { searchDocuments.replaceProjectFiles(projectId, paths); },
   }),
-  // The search repository lives only on the writer.
   search: defineDatabaseRequest({
+    worker: "search",
     run: ({ search }, request: WorkbenchSearchRequest) => search.search(request),
   }),
 };

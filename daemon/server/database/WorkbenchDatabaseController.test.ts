@@ -102,7 +102,7 @@ async function checkStoredQueries(controller: WorkbenchDatabaseController) {
   const page = await controller.queryHistory(HistoryQuerySchema.parse({ action: "stats" }));
   assert.equal(page.coverage.threads, 0);
   await assert.rejects(controller.queryHistory(HistoryQuerySchema.parse({ action: "read", threads: ["missing-wb-id"] })), /Unknown Workbench thread/u);
-  // Search must reach the writer, the only connection holding the history index.
+  // Search must reach the search worker, the only connection holding the history index.
   assert.equal((await controller.queryHistory(HistoryQuerySchema.parse({ action: "search", query: "anything" }))).search?.complete, 0);
 }
 
@@ -1114,6 +1114,9 @@ async function checkWorkspaceSearch(controller: WorkbenchDatabaseController) {
     assert.equal((await controller.search({ projectId: fixtureIdentityValues.ProjectId.project, query: "finalsecret" })).results[0]?.title, "Active search thread");
     assert.equal((await controller.search({ projectId: fixtureIdentityValues.ProjectId.project, query: "\"lowestvalue\"" })).results[0]?.kind, "file");
     assert.deepEqual((await controller.search({ projectId: fixtureIdentityValues.ProjectId.project, query: "other-only" })).results, []);
+    // The search worker indexed nothing of this; only the writer's drained changes can bring it there.
+    const history = await controller.queryHistory(HistoryQuerySchema.parse({ action: "search", query: "narwhal" }));
+    assert.deepEqual(history.rows.map(row => row.threadId), ["active-thread"]);
 }
 
 async function checkInvalidThreadState(controller: WorkbenchDatabaseController) {

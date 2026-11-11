@@ -1,4 +1,4 @@
-/* No exports. Protect shared compaction admission, scope, failure settlement, in-admission queue delivery, generation handoff and stranded holds. */
+/* No exports. Protect shared compaction admission (hidden-turn and live), failure settlement, in-admission queue delivery, generation handoff and stranded holds. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import WorkbenchThreadAdmissionController, { WorkbenchAdmissionDrainingError } from "../thread/WorkbenchThreadAdmissionController";
@@ -8,7 +8,6 @@ import WorkbenchThreadCompactionController, {
 
 const threadId = "00000000-0000-4000-8000-000000000001";
 const turnId = "00000000-0000-4000-8000-000000000002";
-const itemId = "00000000-0000-4000-8000-000000000003";
 
 function fixture() {
   const admission = new WorkbenchThreadAdmissionController();
@@ -19,11 +18,13 @@ function fixture() {
   let stranded: string[] = [];
   const activity: boolean[] = [];
   const resolution = Promise.withResolvers<void>();
+  // A queue retires older holds as soon as it opens.
+  const queueOpened = Promise.withResolvers<void>();
   const handoffs: CompactionQueueHandoff[] = [];
   let compact = async () => {};
   let handoff = async (_handoff: CompactionQueueHandoff) => {};
   const owner = new WorkbenchThreadCompactionController(admission, {
-    itemId: () => itemId,
+    compactInTurn: async () => compact(),
     now: () => observations.length + 1,
     record: async entries => {
       for (const entry of entries) {
@@ -32,6 +33,7 @@ function fixture() {
         if (entry.kind === "abandonedHolds") {
           retirements.push(entry.scope ?? "all");
           retired.push({ threadId: entry.threadId, before: entry.before });
+          queueOpened.resolve();
         }
       }
       if (entries.some(entry => entry.kind === "steer" && entry.entry.status !== "pending")) resolution.resolve();
@@ -41,15 +43,13 @@ function fixture() {
     handoff: async (_threadId, next) => { handoffs.push(next); await handoff(next); },
     readStrandedThreadIds: async () => stranded,
   });
-  const provider = { threads: {
-    latestTurn: async () => ({ id: turnId }),
-    compact: async () => compact(),
-  } } as never;
+  const provider = { threads: { latestTurn: async () => ({ id: turnId }) } } as never;
   return {
     activity, admission, handoffs, observations, owner, provider, retired, retirements, steers,
     stranded: (threadIds: string[]) => { stranded = threadIds; },
     /** Resolves once the queue records its held messages' final state. */
     resolved: resolution.promise,
+    queueOpened: queueOpened.promise,
     compact: (next: () => Promise<void>) => { compact = next; },
     handoff: (next: (handoff: CompactionQueueHandoff) => Promise<void>) => { handoff = next; },
   };
@@ -130,12 +130,11 @@ test("failed delivery after compaction leaves queued messages undelivered with t
   assert.equal(f.steers[1]!.error, "provider unavailable");
 });
 
-test("admits the canonical marker before provider execution and fences queued messages", async () => {
+test("the hidden compaction turn runs inside the compaction's admission, fencing other input and showing it compacting", async () => {
   const f = fixture();
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   f.compact(async () => {
-    assert.deepEqual(f.observations.map(entry => entry.phase), ["started"]);
     entered.resolve();
     await release.promise;
   });
@@ -166,8 +165,25 @@ test("settles provider failure and rejects overlapping compaction", async () => 
   await assert.rejects(f.owner.compact(threadId, f.provider), /already compacting/u);
   release.resolve();
   await assert.rejects(operation, /native failure/u);
-  assert.deepEqual(f.observations.map(entry => entry.phase), ["started", "failed"]);
   assert.deepEqual(f.activity, [true, false]);
+});
+
+test("messages sent during a live compaction wait as held steers and reach the fresh session after it, or stay undelivered if it fails", async () => {
+  for (const outcome of ["completed", "failed"] as const) {
+    const f = fixture();
+    const done = Promise.withResolvers<void>();
+    const delivered: QueuedThreadMessage[] = [];
+    const operation = f.owner.compactLive(threadId, f.provider, done.promise);
+    await f.queueOpened;
+    assert.equal(await f.owner.enqueue(threadId, message("steer", "wait for me"), async merged => { delivered.push(merged); }), true);
+    assert.deepEqual(f.steers.map(steer => steer.status), ["pending"]);
+    if (outcome === "completed") done.resolve(); else done.reject(new Error("live compaction failed"));
+    if (outcome === "completed") await operation; else await assert.rejects(operation, /live compaction failed/u);
+    await f.resolved;
+    assert.equal(delivered.length, outcome === "completed" ? 1 : 0);
+    assert.equal(f.steers.at(-1)!.status, outcome === "completed" ? "dismissed" : "failed");
+    assert.deepEqual(f.activity, [true, false]);
+  }
 });
 
 test("queued messages are admitted inside the compaction's own admission, ahead of input sent after it", async () => {

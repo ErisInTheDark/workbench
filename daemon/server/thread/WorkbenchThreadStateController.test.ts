@@ -3278,6 +3278,12 @@ test("a steered admission keeps the live turn's questionnaire while a started tu
     assert.deepEqual(steered?.lifecycle, waiting?.lifecycle);
     assert.deepEqual(steered?.pendingQuestionnaire, questionnaire);
 
+    await controller.acceptAdmission(project, "codex", fixtureThreadIds["top"], { kind: "started", turnId });
+    const accepted = await read("top");
+    assert.deepEqual(accepted?.lifecycle, waiting?.lifecycle,
+      "late admission of the question's own turn must not dismiss it");
+    assert.deepEqual(accepted?.pendingQuestionnaire, questionnaire);
+
     await controller.acceptAdmission(project, "codex", fixtureThreadIds["top"], {
       kind: "started", turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("next-turn"),
     });

@@ -11,3 +11,4 @@
 - Validate old or external data at its boundary.
 - Convert accepted data into the current domain type before storage or core use.
 - Workspace search reads only SQLite relational rows, SQLite-backed project/file projections and a connection-scoped FTS index over them; non-archived threads (by top-level placement) contribute titles and all user/assistant narrative, including text retained after transcript expiry, archived threads are excluded, actions and setting definitions come from shared registries seeded into SQLite, and provider transcript JSON is never searched.
+- History and workspace search run on their own database worker and never queue writes; each search first applies the writes committed before it.

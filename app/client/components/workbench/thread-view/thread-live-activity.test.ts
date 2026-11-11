@@ -82,14 +82,12 @@ test("reasoning outranks running calls, even behind a pending steer", () => {
   assert.equal(verb([reasoning, command("a", "cat a.txt")]), "Reading");
 });
 
-test("an execute wrapper never speaks over its running wb child or a retired rollover", () => {
+test("an execute wrapper never speaks over its running wb child", () => {
   const wrapper: ThreadItem = {
     id: "wrapper", type: "dynamicToolCall", namespace: "opencode", tool: "execute", toolCallGroupId: "group",
     arguments: { code: "opaque" }, status: "inProgress", contentItems: null, durationMs: null, success: null,
   };
   assert.equal(verb([mcp("child", "wb", "thread_recall", {}, { toolCallGroupId: "group" }), wrapper]), "Recalling");
-  const rollover = mcp("child", "wb", "thread_compact", {}, { toolCallGroupId: "group", status: "completed" });
-  assert.equal(verb([rollover, wrapper]), "Thinking");
 });
 
 test("connecting and compaction keep their own status", () => {

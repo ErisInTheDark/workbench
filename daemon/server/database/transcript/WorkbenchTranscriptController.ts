@@ -2,8 +2,10 @@
  * Exports:
  * - WorkbenchTranscriptItemActivity: one committed admission of new thread items.
  * - WorkbenchTranscriptTurnEvent: one thread turn named by a committed observation.
+ * - WorkbenchTranscriptContextUsage: one committed model step's context size.
  * - WorkbenchTranscriptAgentMessageDelivery: one agent message that reached its recipient's model.
- * - default WorkbenchTranscriptController: own readiness, recording, recovery, reads, subscriptions, item-activity, settled-thread, turn-start, held-steer, agent-message delivery and live compaction publication, and disposal.
+ * - default WorkbenchTranscriptController: own readiness, recording, recovery, reads, subscriptions, item-activity, settled-thread, turn-start,
+ *   turn-end, context-usage, held-steer, agent-message delivery and live compaction publication, and disposal.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
@@ -37,6 +39,7 @@ import type {
   WorkbenchTranscriptReadRequest,
   WorkbenchTranscriptRecordingContext,
   WorkbenchTranscriptSettlement,
+  WorkbenchTranscriptTurnSettlement,
 } from "./workbench-transcript-types.ts";
 
 const PREFETCH_DATABASE_RANGE_ITEMS = 256;
@@ -168,6 +171,13 @@ export interface WorkbenchTranscriptTurnEvent {
   turnId: WorkbenchTurnId;
 }
 
+/** One model step's context size, and the window the provider measured it against when it reports one. */
+export interface WorkbenchTranscriptContextUsage {
+  threadId: WorkbenchThreadId;
+  contextTokens: number;
+  modelContextWindow: number | null;
+}
+
 const reportCompactionFailure = reportListenerFailure("compaction");
 const reportTurnStartFailure = reportListenerFailure("turn start");
 const reportHeldSteerFailure = reportListenerFailure("held steer");
@@ -259,6 +269,8 @@ export default class WorkbenchTranscriptController {
     completion: WorkbenchTranscriptCompactionCompletion,
   ) => Promise<void> | void>();
   readonly #turnStartListeners = new Set<(event: WorkbenchTranscriptTurnEvent) => Promise<void> | void>();
+  readonly #turnSettledListeners = new Set<(event: WorkbenchTranscriptTurnSettlement) => Promise<void> | void>();
+  readonly #contextUsageListeners = new Set<(event: WorkbenchTranscriptContextUsage) => Promise<void> | void>();
   readonly #heldSteerListeners = new Set<(event: WorkbenchTranscriptTurnEvent) => Promise<void> | void>();
   readonly #agentMessageDeliveryListeners = new Set<(event: WorkbenchTranscriptAgentMessageDelivery) => Promise<void> | void>();
   readonly #settledListeners = new Set<(threadIds: readonly string[]) => void>();
@@ -392,6 +404,7 @@ export default class WorkbenchTranscriptController {
     // Compatibility imports replay history; their turns, steers and deliveries are not live news.
     if (context.source !== "compatibility") {
       this.#publishTurnEvents(observations);
+      this.#publishTurnEndings(settlement);
       this.#publishAgentMessageDeliveries(observations);
     }
     return settlement;
@@ -474,6 +487,18 @@ export default class WorkbenchTranscriptController {
     return () => { this.#turnStartListeners.delete(listener); };
   }
 
+  /** Observe live turn endings after their commit; recovery replays never fire. */
+  subscribeTurnSettled(listener: (event: WorkbenchTranscriptTurnSettlement) => Promise<void> | void) {
+    this.#turnSettledListeners.add(listener);
+    return () => { this.#turnSettledListeners.delete(listener); };
+  }
+
+  /** Observe each live model step's context size after its commit; recovery replays never fire. */
+  subscribeContextUsage(listener: (event: WorkbenchTranscriptContextUsage) => Promise<void> | void) {
+    this.#contextUsageListeners.add(listener);
+    return () => { this.#contextUsageListeners.delete(listener); };
+  }
+
   /** Observe live held-steer changes after their commit; recovery replays never fire. */
   subscribeHeldSteers(listener: (event: WorkbenchTranscriptTurnEvent) => Promise<void> | void) {
     this.#heldSteerListeners.add(listener);
@@ -534,11 +559,25 @@ export default class WorkbenchTranscriptController {
     }
   }
 
+  /** Endings come from the commit, not the observations: providers often report a turn's end inside a scope or window. */
+  #publishTurnEndings(settlement: WorkbenchTranscriptSettlement) {
+    if (this.#disposed) return;
+    for (const ended of settlement.settledTurns ?? []) {
+      notifyListeners(this.#turnSettledListeners, ended, reportListenerFailure("workbench-transcript-turn-settled"));
+    }
+  }
+
   #publishTurnEvents(observations: readonly WorkbenchTranscriptObservation[]) {
     if (this.#disposed) return;
     for (const observation of observations) {
       if (observation.kind === "turn" && (observation.state === "inProgress" || observation.state === "admitted")) {
         notifyListeners(this.#turnStartListeners, { threadId: observation.threadId, turnId: observation.turnId }, reportTurnStartFailure);
+      } else if (observation.kind === "threadContextUsage" && observation.snapshot.tokenUsage) {
+        notifyListeners(this.#contextUsageListeners, {
+          threadId: observation.threadId,
+          contextTokens: observation.snapshot.tokenUsage.last.inputTokens,
+          modelContextWindow: observation.snapshot.tokenUsage.modelContextWindow ?? null,
+        }, reportListenerFailure("workbench-transcript-context-usage"));
       } else if (observation.kind === "steer" && observation.entry.turnId) {
         notifyListeners(this.#heldSteerListeners, {
           threadId: observation.entry.threadId, turnId: observation.entry.turnId,

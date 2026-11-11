@@ -367,9 +367,9 @@ test("only the thread's live turn renders live; a provider's leftover inProgress
   // A status-less compaction (older daemons) is active exactly while its turn is live.
   const compaction = { id: "compaction", type: "contextCompaction" } as ThreadItem;
   const orphaned = renderItems([compaction], null, 1, { status: "inProgress", liveTurnId: null });
-  assert.doesNotMatch(orphaned, /Context compacting/u, "an idle thread's leftover inProgress turn renders settled");
+  assert.doesNotMatch(orphaned, /Compacting context/u, "an idle thread's leftover inProgress turn renders settled");
   const live = renderItems([compaction], null, 1, { status: "completed", liveTurnId: "turn" });
-  assert.match(live, /Context compacting/u, "the working thread's turn renders live whatever its provider status");
+  assert.match(live, /Compacting context/u, "the working thread's turn renders live whatever its provider status");
 });
 
 test("SQLite normal projection removes only the newest live reasoning section", () => {

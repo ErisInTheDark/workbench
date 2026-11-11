@@ -13,14 +13,15 @@ import WorkbenchThreadCompactionController, {
   type CompactionQueueHandoff, type QueuedThreadMessage,
 } from "./WorkbenchThreadCompactionController";
 
+/** Compaction stands in as the fake provider's `compactNow`, so tests see when it runs relative to admissions. */
 const compaction = {
   compactInsideAdmission: async <T>(
-    threadId: string,
-    provider: { threads: { compact: WorkbenchProvider["threads"]["compact"] } },
+    _threadId: string,
+    provider: { threads: object },
     _ticket: unknown,
     options: { signal?: AbortSignal; then?: () => Promise<T> } = {},
   ) => {
-    await provider.threads.compact(threadId, { scope: { itemId: "item", turnId: "turn" } as never, signal: options.signal });
+    await (provider.threads as { compactNow(): Promise<void> }).compactNow();
     return await options.then?.();
   },
   enqueue: async () => false,
@@ -84,7 +85,7 @@ function fixture() {
     read: async () => ({ status: status() }) as ThreadPayload,
     latestTurn: async () => latest,
     isTurnLive: async () => active || nativeActive,
-    compact: async () => compact(),
+    compactNow: async () => compact(),
   } };
   return {
     owner, admission, provider, calls, publications, scheduled, prefix,
@@ -450,6 +451,7 @@ function queueFixture(due = true) {
   const delivered = Promise.withResolvers<QueuedThreadMessage>();
   const direct: QueuedThreadMessage[] = [];
   const compaction = new WorkbenchThreadCompactionController(admission, {
+    compactInTurn: async () => { entered.resolve(); await release.promise; },
     record: async () => ({ changedThreadIds: [], compactionCompletions: [] }),
     now: () => 1,
   });
@@ -465,7 +467,6 @@ function queueFixture(due = true) {
     read: async () => ({ status: "idle" }) as ThreadPayload,
     latestTurn: async () => ({ id: "00000000-0000-4000-8000-000000000012" }) as Turn,
     isTurnLive: async () => false,
-    compact: async () => { entered.resolve(); await release.promise; },
   } };
   const deliver: QueuedMessageDelivery = async (message, options) => {
     if (options.admission) delivered.resolve(message);
@@ -500,12 +501,12 @@ test("a queued message cut off by a generation swap is delivered by the replacem
     read: async () => ({ status: "idle" }) as ThreadPayload,
     latestTurn: async () => ({ id: "00000000-0000-4000-8000-000000000012" }) as Turn,
     isTurnLive: async () => false,
-    compact: async () => { entered.resolve(); await release.promise; },
   } };
   const delivered = Promise.withResolvers<{ generation: string; message: QueuedThreadMessage }>();
   const generation = (name: string, handoff?: (threadId: string, handoff: CompactionQueueHandoff) => Promise<void>) => {
     const admission = new WorkbenchThreadAdmissionController();
     const compaction = new WorkbenchThreadCompactionController(admission, {
+      compactInTurn: async () => { entered.resolve(); await release.promise; },
       record: async entries => {
         for (const entry of entries) {
           if (entry.kind === "steer" && entry.entry.status !== "pending") settled.resolve(entry.entry.status);

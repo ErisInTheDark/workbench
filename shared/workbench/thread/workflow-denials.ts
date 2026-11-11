@@ -7,7 +7,7 @@
  * - isWorkflowDenialText: whether tool output carries any of these refusals, including inside a wrapper's own failure text.
  */
 import {
-  COORDINATION_CHECKLIST, describeCompactionRecovery, PRE_MODE_TOOLS, SUBAGENT_WAIT_TOOL, THREAD_STATE_TOOL, type CompactionRecovery,
+  COORDINATION_CHECKLIST, describeCompactionRecovery, PRE_MODE_TOOLS, SUBAGENT_WAIT_TOOL, THREAD_STATE_TOOL,
 } from "./workflow-modes.ts";
 
 export const PRE_MODE_DENIAL = `No mode entered yet; only ${[...PRE_MODE_TOOLS].join(", ")} run. Enter a mode with ${THREAD_STATE_TOOL} first.`;
@@ -20,8 +20,8 @@ export function describeModeEditDenial(mode: string, what: "file edits" | "edits
   return `${mode} mode denies ${what}: ${paths.join(", ")}. Switch modes with ${THREAD_STATE_TOOL}, or list process documents in processDocuments.`;
 }
 
-export function describeCompactionEditDenial(recovery: CompactionRecovery) {
-  return `Context was compacted; edits need ${describeCompactionRecovery(recovery)} first.`;
+export function describeCompactionEditDenial(owed: readonly string[]) {
+  return `Context was compacted; edits need ${describeCompactionRecovery(owed)} first.`;
 }
 
 export function describeCoordinationWaitDenial(ids: readonly string[]) {

@@ -28,7 +28,7 @@ import { applyServerCodexApprovalPolicy, applyServerCodexPermissions } from "./c
 import { NativeThreadIdSchema, ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import { WorkbenchThreadCreationProfileSchema } from "workbench-shared/workbench/thread/thread-profile";
 import type { ThreadReadResponse } from "workbench-shared/codex/generated/app-server/v2/ThreadReadResponse";
-import { readWorkbenchPromptContext } from "../workbench-prompt-context";
+import { readWorkbenchPromptContext, WORKBENCH_PROMPT_CONTEXT_FIELD } from "../workbench-prompt-context";
 
 function record(value: unknown) {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -211,7 +211,22 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       onInitialized: build.mode === "initial" ? startRecovery : undefined,
       instructions: codexInstructions,
       createThread: async (request, create, signal) => {
-        const { workbenchCreationProfile, workbenchCreationLocation, ...nativeRequest } = request;
+        const { workbenchCreationProfile, workbenchCreationLocation, workbenchReplacementFor, ...nativeRequest } = request;
+        if (typeof workbenchReplacementFor === "string") {
+          // A fresh session for an existing thread runs on that thread's applied profile; it gets no profile of its own.
+          // Creation runs inside the bridge's command queue, so the profile comes from canonical state, never a provider read.
+          const cwd = record(request.params)?.cwd;
+          if (typeof cwd !== "string") throw new Error("A fresh session requires the current session's cwd.");
+          const configured = await configureProfileRequests(
+            { resumeRequest: nativeRequest }, await threadState.readKnownThreadProfile("codex", workbenchReplacementFor, cwd), null, signal,
+          );
+          const context = readWorkbenchPromptContext(configured.resumeRequest);
+          return create({
+            ...configured.resumeRequest,
+            [WORKBENCH_PROMPT_CONTEXT_FIELD]: { ...context, threadId: workbenchReplacementFor },
+            workbenchCreationLocation, workbenchReplacementFor,
+          });
+        }
         if (workbenchCreationProfile === undefined) return create(nativeRequest);
         const source = WorkbenchThreadCreationProfileSchema.parse(workbenchCreationProfile);
         const cwd = record(request.params)?.cwd;

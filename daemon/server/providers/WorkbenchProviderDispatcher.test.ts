@@ -23,14 +23,15 @@ import { getWorkbenchAgentCommandToolName } from "../lib/workbench/commands/work
 import WorkbenchThreadInstructionSelectionController from "../thread/WorkbenchThreadInstructionSelectionController";
 import type { WorkbenchInstructionSelection, WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
 
+/** Compaction stands in as the fake provider's `compactNow`, so tests see when it runs relative to admissions. */
 const compaction = {
   compactInsideAdmission: async <T>(
-    threadId: string,
-    provider: { threads: { compact: WorkbenchProvider["threads"]["compact"] } },
+    _threadId: string,
+    provider: { threads: object },
     _ticket: unknown,
     options: { signal?: AbortSignal; then?: () => Promise<T> } = {},
   ) => {
-    await provider.threads.compact(threadId, { scope: { itemId: "item", turnId: "turn" } as never, signal: options.signal });
+    await (provider.threads as { compactNow(): Promise<void> }).compactNow();
     return await options.then?.();
   },
   enqueue: async () => false,
@@ -192,7 +193,7 @@ test("user and agent messages on every provider share compact-before-start admis
         read: async () => ({ status: active ? "active" : "idle" }),
         latestTurn: async () => ({ id: "previous", status: "completed" }),
         isTurnLive: async () => active,
-        compact: async () => { calls.push("compact"); compacting.resolve(); await completed.promise; },
+        compactNow: async () => { calls.push("compact"); compacting.resolve(); await completed.promise; },
         submit: async () => {
           calls.push("user");
           const wasActive = active;
@@ -246,7 +247,7 @@ test("user bypass skips Workbench compaction and is stripped before provider sub
     read: async () => ({ status: "idle" }),
     latestTurn: async () => ({ id: "previous", status: "completed" }),
     isTurnLive: async () => false,
-    compact: async () => assert.fail("Bypassed admission must not compact."),
+    compactNow: async () => assert.fail("Bypassed admission must not compact."),
     submit: async (input: object) => {
       received.push(input);
       return { kind: "steered", turnId: "turn" };
@@ -288,7 +289,7 @@ test("a compaction queue's delivery admits inside the admission its compaction h
     read: async () => ({ status: "idle" }),
     latestTurn: async () => ({ id: "previous", status: "completed" }),
     isTurnLive: async () => false,
-    compact: async () => assert.fail("Queued delivery must not compact again."),
+    compactNow: async () => assert.fail("Queued delivery must not compact again."),
     submit: async (input: object) => { received.push(input); return { kind: "started", turn: { id: "turn" } }; },
   } } as unknown as WorkbenchProvider;
   const admission = new WorkbenchThreadAdmissionController();
@@ -382,7 +383,6 @@ test("a merged thread's native session moves before its next turn, once, and nev
         events.push(`submit ${input.threadId}`);
         return { kind: "started" as const, turn: { id: "turn" } as never };
       },
-      compact: async (threadId: string) => { events.push(`compact ${threadId}`); },
     },
   } as unknown as WorkbenchProvider;
   const handle = new WorkbenchProviderHandle("codex", async (_registration, operation) => operation(provider), {
@@ -399,10 +399,6 @@ test("a merged thread's native session moves before its next turn, once, and nev
   assert.deepEqual(events, [
     "relocate merged C:/git/new", "settle merged C:\\git\\new", "submit merged", "submit merged", "submit other",
   ]);
-  pending.set("compacted", "C:/git/new");
-  events.length = 0;
-  await handle.threads.compact("compacted", { scope: {} as never });
-  assert.deepEqual(events, ["relocate compacted C:/git/new", "settle compacted C:\\git\\new", "compact compacted"]);
 });
 
 test("the shared provider handle publishes each provider-chosen message admission once", async () => {
@@ -680,13 +676,13 @@ function fixture() {
               context,
               singleFile,
               tools,
-              threads: { reconcile: unused, readLatest: unused, messageAgent: unused, history: { materialize: unused }, admitTurn: unused, latestTurn: unused, create: unused, list: unused, read: unused, submit: unused, rename: unused, compact: unused, relocate: unused, interrupt: unused, isTurnLive: unused, materialize: unused },
+              threads: { reconcile: unused, readLatest: unused, messageAgent: unused, history: { materialize: unused }, admitTurn: unused, latestTurn: unused, create: unused, list: unused, read: unused, submit: unused, rename: unused, replaceSession: unused, relocate: unused, interrupt: unused, isTurnLive: unused, materialize: unused },
               configuration: { models: { read: unused }, guidance: { contains: unused }, modelContext: {
                 read: currentRead ?? (async () => [{ model: String(current), defaultTokens: 1000, maximumTokens: 2000 }]),
               } },
             },
             openCodeProvider: {
-              threads: { reconcile: unused, readLatest: unused, messageAgent: unused, history: { materialize: unused }, admitTurn: unused, latestTurn: unused, create: unused, list: unused, read: unused, submit: unused, rename: unused, compact: unused, relocate: unused, interrupt: unused, isTurnLive: unused, materialize: unused },
+              threads: { reconcile: unused, readLatest: unused, messageAgent: unused, history: { materialize: unused }, admitTurn: unused, latestTurn: unused, create: unused, list: unused, read: unused, submit: unused, rename: unused, replaceSession: unused, relocate: unused, interrupt: unused, isTurnLive: unused, materialize: unused },
               configuration: { models: { read: unused }, guidance: { contains: unused }, modelContext: {
                 read: async () => [{ model: "opencode", defaultTokens: 1000, maximumTokens: 2000 }],
               } },

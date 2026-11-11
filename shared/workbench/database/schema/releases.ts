@@ -120,6 +120,7 @@ const databaseReleases = Object.freeze({
   threadAutoResume: release(110, "dbe9ec9532ed391844376ff1cc5bf631aadaea85eda5f5121b1be28168a40000"),
   threadAutoResumeExpiredCache: release(111, "198a264ac06859a5b3915b46ece46cc9d71639e7baaa2dae860ec457556917bc"),
   subagentShellPolicy: release(112, "40df69d410c9330310101ee8aa8b22373034f00db82a46415885a42041292f8d"),
+  compactionHandoffs: release(113, "7b78f1bbea38cdcfb39aa25524f8ce78605f0b794f9e9e1477e6816472267dc2"),
 });
 
 export default databaseReleases;

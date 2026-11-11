@@ -1,11 +1,16 @@
 /*
  * Exports:
  * - WorkbenchCoreTranscript: the transcript registration surface core owners use.
- * - default WorkbenchTurnRuntimeFeature: build turn admission, liveness, compaction, auto-compaction, context rollover, transcript reading and
+ * - WorkbenchHandoffParts: what compaction handoffs are built from, supplied by later-built owners.
+ * - default WorkbenchTurnRuntimeFeature: build turn admission, liveness, compaction, auto-compaction, agent-driven handoff compaction, transcript reading and
  *   reconciliation, unfinished-turn continuation, auto resume and orphaned-turn settlement, and own runtime fact fan-out (including live shell queues, output and yields)
  *   plus the `threadRuntime` registration.
  */
-import { ProjectIdSchema, ThreadReferenceSchema, TurnReferenceSchema, WorkbenchThreadIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import { randomUUID } from "node:crypto";
+import {
+  ProjectIdSchema, ThreadReferenceSchema, TurnReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId,
+} from "workbench-shared/workbench/identity";
+import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import providerRegistrations, { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { WorkbenchHarnessSchema, type ThreadRuntime, type WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
@@ -22,7 +27,7 @@ import { joinUserInputs } from "../interactions/WorkbenchQuestionnaireSteerContr
 import WorkbenchThreadAutoCompactController from "../turn/WorkbenchThreadAutoCompactController";
 import WorkbenchThreadAutoResumeController from "../turn/WorkbenchThreadAutoResumeController";
 import WorkbenchThreadCompactionController from "../turn/WorkbenchThreadCompactionController";
-import WorkbenchThreadContextRolloverController from "../turn/WorkbenchThreadContextRolloverController";
+import WorkbenchThreadHandoffController, { type WorkbenchThreadHandoffPorts } from "../turn/WorkbenchThreadHandoffController";
 import WorkbenchThreadTurnLiveness from "../turn/WorkbenchThreadTurnLiveness";
 import WorkbenchTranscriptReader, { threadPayloadStatus } from "../transcript/WorkbenchTranscriptReader";
 import WorkbenchTranscriptReconciliationController from "../transcript/WorkbenchTranscriptReconciliationController";
@@ -33,8 +38,11 @@ import type WorkbenchCoreThreadLookup from "./WorkbenchCoreThreadLookup";
 
 export type WorkbenchCoreTranscript = Pick<DaemonTranscriptRegistration,
   | "read" | "readMaterializedTurnIds" | "readAbandonedHoldThreadIds" | "readContextUsage" | "readRecoveryGaps" | "isThreadObserved"
-  | "record" | "subscribeItemActivity" | "subscribeContextCompaction" | "subscribeTurnStarted" | "subscribeHeldSteers"
-  | "subscribeAgentMessageDelivery" | "subscribeSettled" | "acceptApprovalOutcome">;
+  | "record" | "subscribeItemActivity" | "subscribeContextCompaction" | "subscribeTurnStarted" | "subscribeTurnSettled"
+  | "subscribeContextUsage" | "subscribeHeldSteers" | "subscribeAgentMessageDelivery" | "subscribeSettled" | "acceptApprovalOutcome">;
+
+/** What a compaction handoff is built from, owned outside turn runtime and read at call time. */
+export type WorkbenchHandoffParts = Pick<WorkbenchThreadHandoffPorts, "instruction" | "narrative" | "threadState" | "readResult" | "offer">;
 
 type RuntimeListener = (threadId: string, change: Partial<ThreadRuntime> | null) => void;
 
@@ -49,7 +57,7 @@ export default class WorkbenchTurnRuntimeFeature {
   readonly turnLiveness: WorkbenchThreadTurnLiveness;
   readonly compaction: WorkbenchThreadCompactionController;
   readonly autoCompact: WorkbenchThreadAutoCompactController;
-  readonly contextRollover: WorkbenchThreadContextRolloverController;
+  readonly handoffs: WorkbenchThreadHandoffController;
   readonly transcriptReader: WorkbenchTranscriptReader;
   readonly transcriptReconciliation: WorkbenchTranscriptReconciliationController;
   readonly continuations: WorkbenchTurnContinuationController;
@@ -58,6 +66,7 @@ export default class WorkbenchTurnRuntimeFeature {
   readonly threadRuntime: DaemonRuntimeObjects["threadRuntime"];
   /** Threads whose runtime facts (token usage, auto-compaction) changed; thread observations reread them. */
   readonly #listeners = new Set<RuntimeListener>();
+  readonly #stops: Array<() => void> = [];
   readonly #shells: Pick<WorkbenchAgentMcpRequestRegistry,
     "readShellQueue" | "subscribeShellQueue" | "readShellOutput" | "readYieldedShells" | "subscribeShellOutput">;
 
@@ -70,6 +79,7 @@ export default class WorkbenchTurnRuntimeFeature {
     settings: WorkbenchServerSettings;
     projectCatalog: WorkbenchProjectCatalogController;
     run: ReloadableNodeBuild<DaemonRuntimeObjects>["run"];
+    lease: ReloadableNodeBuild<DaemonRuntimeObjects>["lease"];
     /** Built after this feature, read at call time. */
     providers: () => WorkbenchProviderDispatcher;
     /** Built after this feature, read at call time. */
@@ -82,6 +92,8 @@ export default class WorkbenchTurnRuntimeFeature {
       "readShellQueue" | "subscribeShellQueue" | "readShellOutput" | "readYieldedShells" | "subscribeShellOutput">;
     /** Whether a thread's next prefix would differ from what it was last given. */
     prefixes: Pick<WorkbenchThreadInstructionPins, "prefixStale" | "knownPrefixStale">;
+    /** Built after this feature, read at call time. */
+    handoffParts: () => WorkbenchHandoffParts;
     log: ProcessLogPort;
   }) {
     this.#shells = ports.shells;
@@ -94,6 +106,7 @@ export default class WorkbenchTurnRuntimeFeature {
       log,
     });
     const compaction = this.compaction = new WorkbenchThreadCompactionController(admission, {
+      compactInTurn: (threadId, ticket) => this.handoffs.compactInTurn(threadId, ticket),
       record: transcript.record.bind(transcript),
       setCompacting: (threadId, compacting) => ports.setSummaryFacts(threadId, { compacting }),
       now: Date.now,
@@ -129,24 +142,57 @@ export default class WorkbenchTurnRuntimeFeature {
       now: Date.now,
       log,
     });
-    this.contextRollover = new WorkbenchThreadContextRolloverController(admission, {
-      readSelectedCap: async threadId => (await lookup.entry(threadId))?.profile?.settings.contextWindowTokens ?? null,
-      requestDirective: async (threadId, turnId, instruction, key) => {
-        const rollover = providers().get("opencode").threads.contextRollover;
-        if (!rollover) throw new Error("OpenCode context rollover is unavailable.");
-        await rollover.requestDirective({ instruction, key, threadId, turnId });
+    const providerKey = async (threadId: string) => {
+      const harness = (await lookup.identity(threadId))?.bindings[0]?.harness;
+      if (!harness) throw new Error("The thread has no provider.");
+      return installedProvider(harness);
+    };
+    const threadsOf = async (threadId: string) => providers().get(await providerKey(threadId)).threads;
+    this.handoffs = new WorkbenchThreadHandoffController({
+      isCurrent: () => ports.lease.isCurrent(),
+      latestTurn: async threadId => {
+        const threads = await threadsOf(threadId);
+        const turn = await threads.latestTurn(threadId);
+        return turn ? { id: WorkbenchTurnIdSchema.parse(turn.id), live: await threads.isTurnLive(threadId, turn.id) } : null;
       },
-      record: async observation => {
-        await transcript.record([observation], { source: "provider" });
+      interrupt: async threadId => { await (await threadsOf(threadId)).interrupt(threadId); },
+      replaceSession: async threadId => { await (await threadsOf(threadId)).replaceSession(threadId); },
+      startCompactionTurn: async (threadId, input, ticket) => WorkbenchTurnIdSchema.parse(
+        await providers().startCompactionTurn(await providerKey(threadId), threadId, input, ticket),
+      ),
+      continueTurn: async (threadId, input, after) => {
+        await providers().admitHiddenTurn(await providerKey(threadId), {
+          threadId, clientMessageId: randomUUID(), input,
+          isCurrent: async threads => {
+            const latest = await threads.latestTurn(threadId);
+            return latest?.id === after && !await threads.isTurnLive(threadId, latest.id);
+          },
+        });
       },
-      replace: async input => {
-        const rollover = providers().get("opencode").threads.contextRollover;
-        if (!rollover) throw new Error("OpenCode context rollover is unavailable.");
-        await rollover.replace(input);
+      compact: async threadId => { await compaction.compact(threadId, { threads: await threadsOf(threadId) }); },
+      queueBehind: async (threadId, done) => { await compaction.compactLive(threadId, { threads: await threadsOf(threadId) }, done); },
+      offer: async (threadId, text) => { await ports.handoffParts().offer(threadId, text); },
+      record: async observation => { await transcript.record([observation], { source: "workbench" }); },
+      instruction: (threadId, path) => ports.handoffParts().instruction(threadId, path),
+      narrative: (threadId, start) => ports.handoffParts().narrative(threadId, start),
+      threadState: threadId => ports.handoffParts().threadState(threadId),
+      readResult: (threadId, itemId) => ports.handoffParts().readResult(threadId, itemId),
+      readWindow: async threadId => {
+        const entry = await lookup.entry(threadId);
+        const settings = entry?.profile?.settings;
+        if (!entry || !settings?.model) return null;
+        const models = await providers().get(installedProvider(entry.identity.harness)).configuration.models.read();
+        const fullTokens = models.find(model => matchesWorkbenchModelOption(model, settings.model!))?.maxContextWindowTokens ?? null;
+        return fullTokens ? { fullTokens, selectedTokens: settings.contextWindowTokens ?? null } : null;
       },
       now: Date.now,
       log,
     });
+    const handoffs = this.handoffs;
+    this.#stops.push(
+      transcript.subscribeContextUsage?.(event => handoffs.observeUsage(event)) ?? (() => {}),
+      transcript.subscribeTurnSettled?.(event => handoffs.observeTurnSettled(event)) ?? (() => {}),
+    );
     const transcriptReader = this.transcriptReader = new WorkbenchTranscriptReader({
       readProviderCursor: (threadId, turnId) => database.readTranscriptProviderCursor!(threadId, turnId),
       readSnapshot: request => transcript.read(request),
@@ -306,6 +352,11 @@ export default class WorkbenchTurnRuntimeFeature {
         return () => { this.#listeners.delete(listener); stopSettled(); };
       },
     };
+  }
+
+  /** Stop feeding context usage and turn endings to compaction. */
+  stopObserving() {
+    for (const stop of this.#stops.splice(0)) stop();
   }
 
   /** Tell thread observations that one thread's runtime facts changed. */

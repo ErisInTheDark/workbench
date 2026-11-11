@@ -6,7 +6,8 @@
  * - threadItemAssistantMessages: assistant-message storage.
  * - threadItemReasoning/threadReasoningSections: reasoning storage.
  * - threadItemFileChanges/threadFileChanges/threadFileChangeHunks/threadFileChangeCandidates: file-change storage.
- * - threadItemContextCompactions/threadItemContextCompactionExecutions/threadItemUnknown: compaction, native execution evidence and opaque item storage.
+ * - threadItemContextCompactions/threadItemContextCompactionExecutions/threadItemContextCompactionHandoffs/threadItemUnknown: compaction, native
+ *   execution evidence, the handoff a Workbench compaction delivers to its fresh session, and opaque item storage.
  * - threadItemToolOutputs/threadToolOutputParts: tool-output storage.
  * - threadItemTimelines/threadItemTimelineAliases: item timing storage.
  * - itemTables/ItemSchemaRows: current item inventory and row types.
@@ -634,6 +635,18 @@ const threadItemContextCompactionExecutionsHistory = initialHistory(
 );
 export const threadItemContextCompactionExecutions = threadItemContextCompactionExecutionsHistory.current;
 
+const threadItemContextCompactionHandoffsV1 = defineTable("thread_item_context_compaction_handoffs", {
+  item_id: integer().primaryKey().references("thread_item_context_compactions", "item_id", { onDelete: "CASCADE" }),
+  narrative_from: text(),
+  handoff_text: text().notNull(),
+  delivered_at: integer().nonNegative(),
+});
+const threadItemContextCompactionHandoffsHistory = initialHistory(
+  threadItemContextCompactionHandoffsV1,
+  databaseReleases.compactionHandoffs.version,
+);
+export const threadItemContextCompactionHandoffs = threadItemContextCompactionHandoffsHistory.current;
+
 const threadItemUnknownV1 = defineTable("thread_item_unknown", {
   item_id: integer().primaryKey(),
   item_type: enumText("unknown").notNull().default("unknown"),
@@ -722,6 +735,7 @@ export const itemTables = Object.freeze({
   threadFileChangeCandidates,
   threadItemContextCompactions,
   threadItemContextCompactionExecutions,
+  threadItemContextCompactionHandoffs,
   threadItemUnknown,
   threadItemToolOutputs,
   threadToolOutputParts,
@@ -752,6 +766,7 @@ export const itemSchemaHistory = defineSubsystemHistory([
   threadFileChangeCandidatesHistory,
   threadItemContextCompactionsHistory,
   threadItemContextCompactionExecutionsHistory,
+  threadItemContextCompactionHandoffsHistory,
   threadItemUnknownHistory,
   threadItemToolOutputsHistory,
   threadToolOutputPartsHistory,

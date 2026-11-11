@@ -6,10 +6,7 @@
  * - default ClaudeThreadOperations: own Claude admission, thread interruption, reload handoff (re-admitting adopted turn identities), context and native sessions, including relocating them.
  */
 import { logProcess } from "workbench-shared/process/process-log";
-import {
-    deleteSession, getSessionInfo, listSessions, query, renameSession,
-    type Query,
-} from "@anthropic-ai/claude-agent-sdk";
+import { deleteSession, getSessionInfo, listSessions, renameSession } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
 import { isSamePath } from "workbench-shared/same-path";
 import { createWorkbenchMcpEndpointUrl } from "workbench-shared/workbench/mcp/workbench-mcp-endpoint";
@@ -26,10 +23,8 @@ import type {
 } from "workbench-shared/workbench/provider/provider-observation";
 import type { WorkbenchProviderThreads } from "workbench-shared/workbench/provider/provider-thread";
 import { createWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
-import { awaitsClaudeCompactionRecall, CLAUDE_COMPACTION_RECALL_CONTEXT } from "./claude-compaction-recall";
 import { CLAUDE_INTERRUPTION_NOTICE, followsClaudeInterruption } from "./claude-interruption-notice";
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
-import type { WorkbenchProviderCompactionScope } from "workbench-shared/workbench/provider/provider-thread";
 import type WorkbenchProjectCatalogController from "../../project/WorkbenchProjectCatalogController";
 import type WorkbenchQuestionnaireController from "../../interactions/WorkbenchQuestionnaireController";
 import type WorkbenchThreadIdentityController from "../../thread/WorkbenchThreadIdentityController";
@@ -44,7 +39,7 @@ import { createAgentScreenshotSteerText } from "workbench-shared/workbench/threa
 import ClaudeConfigView from "./ClaudeConfigView";
 import ClaudeLiveTurn, { type ClaudeLiveTurnSnapshot } from "./ClaudeLiveTurn";
 import type ClaudeSessionHost from "./ClaudeSessionHost";
-import { ENDED_CLAUDE_SESSION, spawnTrackedClaude } from "./ClaudeSessionHost";
+import { ENDED_CLAUDE_SESSION } from "./ClaudeSessionHost";
 import type ClaudeTranscriptAdapter from "./ClaudeTranscriptAdapter";
 import type { ClaudeTranscriptTurnState } from "./ClaudeTranscriptAdapter";
 import ClaudeUsageHydrator from "./ClaudeUsageHydrator";
@@ -68,8 +63,6 @@ export interface ClaudeThreadOperationsOptions {
   workbenchRoot: string;
   /** Harness-owned live processes; they outlive this bridge generation. */
   sessions: ClaudeSessionHost;
-  /** Request-scoped compaction query factory; live turns launch through `sessions`. */
-  createQuery?: typeof query;
   /** Workbench-installed Claude Code executable; throws when it isn't installed. */
   resolveExecutable: () => string;
   identities: WorkbenchThreadIdentityController;
@@ -412,7 +405,8 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
       mark("steer-refused");
     }
     const thread = await this.read(identity.threadId);
-    const nativeHistoryExists = Boolean(thread.turns.at(-1));
+    // A fresh session a compaction reserved has no native history yet; its first launch creates it.
+    const nativeHistoryExists = !binding.pending && Boolean(thread.turns.at(-1));
     if (nativeHistoryExists && !await getSessionInfo(binding.nativeThreadId, { dir: binding.nativeLocation })) {
       throw new Error("Claude native session history is unavailable for continuation.");
     }
@@ -424,12 +418,8 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     const instructions = await this.options.buildInstructions(instructionInput);
     if (!instructions.trim()) throw new Error("Claude managed instructions are unavailable.");
     mark("instructions");
-    // Workbench compacts in its own `/compact` query, whose SessionStart hook output never reaches this turn.
-    const promptPrefix = [
-      ...(followsClaudeInterruption(thread) ? [CLAUDE_INTERRUPTION_NOTICE] : []),
-      ...(awaitsClaudeCompactionRecall(thread) ? [CLAUDE_COMPACTION_RECALL_CONTEXT] : []),
-    ].join("\n\n");
-    const sdkContent = promptPrefix ? prefixClaudePrompt(promptPrefix, content) : content;
+    const sdkContent = nativeHistoryExists && followsClaudeInterruption(thread)
+      ? prefixClaudePrompt(CLAUDE_INTERRUPTION_NOTICE, content) : content;
     const { model } = instructionInput;
     const executable = this.options.resolveExecutable();
     const usage = (await this.options.transcript.readContextUsage(identity.threadId))?.tokenUsage ?? null;
@@ -462,6 +452,8 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
           ...(model ? { model } : {}),
           env: claudeEnvironment(fakeEndpoint, viewEnv, contextWindow),
           settingSources: [],
+          // Workbench owns compaction: it hands the thread to a fresh session before the window fills.
+          settings: { autoCompactEnabled: false, idleCompaction: false },
           skills: [],
           systemPrompt: { type: "custom", prompt: instructions, snapshot: false },
           tools: ["Read", "Edit", "Write"],
@@ -555,62 +547,19 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     });
   }
 
-  async compact(threadId: string, options: { scope: WorkbenchProviderCompactionScope; signal?: AbortSignal }) {
-    const signal = options.signal ? AbortSignal.any([options.signal, this.options.signal]) : this.options.signal;
-    signal.throwIfAborted();
+  /** A new Claude session id in the same folder; the CLI creates its log at the first launch, with that launch's instructions. */
+  async replaceSession(threadId: string) {
     const identity = await this.identity(threadId);
-    if (this.live.has(identity.threadId)) throw new Error("Claude cannot compact during an active turn.");
+    if (this.live.has(identity.threadId)) throw new Error("Claude cannot change sessions during an active turn.");
     const binding = identity.bindings.find(value => value.harness === "claude");
-    const turn = await this.latestTurn(identity.threadId);
-    if (!binding || !turn) throw new Error("Claude compaction requires an existing native turn.");
-    const entry = await this.options.state.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId);
-    const settings = entry && entry.entryKind !== "draft" ? entry.profile?.settings : null;
-    const instructions = await this.options.buildInstructions(this.instructionInputFor(identity, binding, settings, {}, entry?.entryKind === "subagent" ? entry.name : null));
-    if (!instructions.trim()) throw new Error("Claude managed instructions are unavailable for compaction.");
-    const contextWindow = await this.launchContextWindow(settings);
-    const fakeEndpoint = process.env.WORKBENCH_CLAUDE_FAKE_ENDPOINT;
-    const { viewsRoot } = this.options.sessions;
-    const view = viewsRoot ? await ClaudeConfigView.create(viewsRoot) : null;
-    let processExit: Promise<void> | null = null;
-    let sdkQuery: Query | null = null;
-    let compacted = false;
-    const cancel = () => sdkQuery?.close();
-    try {
-      signal.throwIfAborted();
-      signal.addEventListener("abort", cancel, { once: true });
-      sdkQuery = (this.options.createQuery ?? query)({
-        prompt: "/compact",
-        options: {
-          cwd: binding.nativeLocation, resume: binding.nativeThreadId,
-          pathToClaudeCodeExecutable: this.options.resolveExecutable(),
-          env: claudeEnvironment(fakeEndpoint, view?.env, contextWindow),
-          settingSources: [],
-          skills: [],
-          systemPrompt: { type: "custom", prompt: instructions, snapshot: false },
-          tools: [],
-          spawnClaudeCodeProcess: options => spawnTrackedClaude(options, exit => { processExit = exit; }),
-        },
-      });
-      if (signal.aborted) cancel();
-      signal.throwIfAborted();
-      const turnId = WorkbenchTurnIdSchema.parse(turn.id);
-      for await (const message of sdkQuery) {
-        signal.throwIfAborted();
-        if (message.type === "system" && (message.subtype === "compact_boundary" || message.subtype === "status")) {
-          await this.options.transcript.recordCompactionMessage(identity.threadId, turnId, message, options.scope);
-          if (message.subtype === "compact_boundary") compacted = true;
-        }
-      }
-      signal.throwIfAborted();
-      if (!compacted) {
-        throw new Error("Claude compaction ended without a native compact boundary.");
-      }
-    } finally {
-      signal.removeEventListener("abort", cancel);
-      sdkQuery?.close();
-      if (processExit) await processExit;
-      await view?.dispose();
-    }
+    if (!binding) throw new Error("Claude thread has no native session identity.");
+    // An unused fresh session from an earlier compaction is superseded by this one.
+    if (binding.pending) await this.options.identities.releaseReplacementBinding({ threadId: identity.threadId, native: binding });
+    await this.options.identities.reserveReplacementBinding({
+      threadId: identity.threadId,
+      native: { harness: "claude", nativeLocation: binding.nativeLocation, nativeThreadId: NativeThreadIdSchema.parse(randomUUID()) },
+      reservedAt: Date.now(),
+    });
   }
 
   /** A session that never ran a turn has no log yet; its first turn starts at `location` anyway. */

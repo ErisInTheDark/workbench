@@ -8,15 +8,14 @@
  * - WorkflowModeSchema/WorkflowMode: one instruction-declared mode: its icon, colour, proofs due on entry, resets, entry sources, message precondition, status pairing and denials.
  * - WorkflowLedgerSource/WorkflowLedgerEntry/readWorkflowLedgerEntries: what one recorded Workbench call contributed to a thread's workflow;
  *   user-visible agent messages join the ledger as user message entries, successful messages to the parent as parent ones,
- *   completed compactions as compaction entries, unfiltered recalls of the thread's own history as recall entries, and
- *   successful settles (or stops that settle) as settle entries.
+ *   completed compactions as compaction entries, and successful settles (or stops that settle) as settle entries.
  * - PRE_MODE_TOOLS: the only tools a thread runs before it first enters a declared mode.
  * - COMPACTION_CHECKLIST: the checklist family a compaction needs resolved before edits or checklist-gated modes.
  * - COORDINATION_CHECKLIST/SUBAGENT_SETTLE_TOOLS/SUBAGENT_WAIT_TOOL: the checklist a settle needs answered before the next subagent wait,
  *   and the tools that settle and wait.
  * - coordinationWaitNeeds: the coordination items still owed since the latest settle.
  * - awaitsFirstMode: whether a workflow declaring modes has never entered one.
- * - CompactionRecovery/compactionRecoveryNeeds/describeCompactionRecovery: what the latest compaction still needs, and its readable form.
+ * - compactionRecoveryNeeds/describeCompactionRecovery: the compaction checklist items the latest compaction still owes, and their readable form.
  * - readThreadStateCall/readModeEntered/readFiledProofs: a transcript call's thread_state arguments, entered mode, and filed proofs.
  * - currentWorkflowMode/currentProcessDocuments: a ledger's latest entered mode and process documents.
  * - effectiveWorkflowMode: the declared mode whose rules apply, falling back to the first declared one.
@@ -105,12 +104,10 @@ export type WorkflowLedgerEntry =
   | { readonly kind: "processDocuments"; readonly paths: readonly string[] }
   | { readonly kind: "message"; readonly audience: MessageAudience }
   | { readonly kind: "compaction" }
-  | { readonly kind: "recall" }
   | { readonly kind: "settle" };
 
 const ParentMessageSchema = z.object({ parent: z.literal(true) }).passthrough();
 const StopSettleSchema = z.object({ settle: z.literal(true) }).passthrough();
-const RecallSchema = z.object({ threadId: z.string().optional(), kinds: z.array(z.string()).optional(), turn: z.string().optional() }).passthrough();
 
 function proofOf(state: ThreadState): ProofOfWork | null {
   const parsed = ProofOfWorkSchema.safeParse({
@@ -146,11 +143,6 @@ export function readWorkflowLedgerEntries({ threadId, tool, args, failed }: Work
   if (tool === MESSAGE_AGENT_TOOL) return ParentMessageSchema.safeParse(args).success ? [{ kind: "message", audience: "parent" }] : [];
   if (tool === SETTLE_TOOL) return [{ kind: "settle" }];
   if (tool === STOP_TOOL) return StopSettleSchema.safeParse(args).success ? [{ kind: "settle" }] : [];
-  if (tool === RECALL_TOOL) {
-    const parsed = RecallSchema.safeParse(args);
-    if (!parsed.success || parsed.data.kinds?.length || parsed.data.turn) return [];
-    return !parsed.data.threadId || parsed.data.threadId === threadId ? [{ kind: "recall" }] : [];
-  }
   if (tool === LEGACY_MODE_TOOL) {
     const parsed = z.object({ mode: z.string().trim().min(1) }).strict().safeParse(args);
     return parsed.success ? [{ kind: "mode", mode: parsed.data.mode }] : [];
@@ -224,13 +216,6 @@ export function awaitsFirstMode(ledger: readonly WorkflowLedgerEntry[], modes: r
   return modes.length > 0 && currentWorkflowMode(ledger) === null;
 }
 
-export interface CompactionRecovery {
-  /** No unfiltered recall of the thread's own history followed the compaction. */
-  readonly recall: boolean;
-  /** Declared compaction checklist items not answered since the compaction. */
-  readonly proofs: readonly string[];
-}
-
 /**
  * The entries after the latest `boundary` entry, and which items of `checklist` they leave unanswered; null without such an
  * entry. Not-applicable never resolves an item, and an undeclared checklist owes none.
@@ -248,14 +233,12 @@ function sinceLatest(
   return { after, unanswered };
 }
 
-/** Null when the thread never compacted or has recovered since its latest compaction. */
+/** The compaction checklist items owed since the latest compaction; null when the thread never compacted or has answered them all. */
 export function compactionRecoveryNeeds(
   ledger: readonly WorkflowLedgerEntry[], catalogue: readonly ProofOfWorkChecklist[],
-): CompactionRecovery | null {
-  const since = sinceLatest(ledger, "compaction", catalogue, COMPACTION_CHECKLIST);
-  if (!since) return null;
-  const recall = !since.after.some(entry => entry.kind === "recall");
-  return recall || since.unanswered.length ? { recall, proofs: since.unanswered } : null;
+): readonly string[] | null {
+  const unanswered = sinceLatest(ledger, "compaction", catalogue, COMPACTION_CHECKLIST)?.unanswered ?? [];
+  return unanswered.length ? unanswered : null;
 }
 
 /** The coordination checklist items a wait still needs answered since the latest settle; empty when it may wait. */
@@ -263,11 +246,8 @@ export function coordinationWaitNeeds(ledger: readonly WorkflowLedgerEntry[], ca
   return sinceLatest(ledger, "settle", catalogue, COORDINATION_CHECKLIST)?.unanswered ?? [];
 }
 
-export function describeCompactionRecovery({ recall, proofs }: CompactionRecovery) {
-  return [
-    recall ? `an unfiltered ${RECALL_TOOL} of this thread` : "",
-    proofs.length ? `the ${COMPACTION_CHECKLIST} checklist (${proofs.join(", ")})` : "",
-  ].filter(Boolean).join(" and ");
+export function describeCompactionRecovery(proofs: readonly string[]) {
+  return `the ${COMPACTION_CHECKLIST} checklist (${proofs.join(", ")})`;
 }
 
 export function currentProcessDocuments(ledger: readonly WorkflowLedgerEntry[]): readonly string[] {

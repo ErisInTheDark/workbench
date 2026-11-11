@@ -9,7 +9,7 @@ import Database from "better-sqlite3";
 import { processLogPrefix } from "workbench-shared/process/process-log";
 import { ProjectIdentityKeySchema } from "workbench-shared/workbench/identity";
 import { installWorkbenchDatabaseSchema } from "../workbench-database-schema";
-import WorkbenchSearchRepository from "../search/WorkbenchSearchRepository";
+import WorkbenchSearchDocumentRepository from "../search/WorkbenchSearchDocumentRepository";
 import WorkbenchProjectIdentityMigration from "./WorkbenchProjectIdentityMigration";
 import WorkbenchProjectRepository from "./WorkbenchProjectRepository";
 import type { WorkbenchProjectDiscovery } from "./workbench-project-persistence";
@@ -55,7 +55,7 @@ function fixture(databasePath = ":memory:") {
 test("empty split recovery retains thread ownership, unions facts and keeps completed receipts across repetition", async () => {
   const { database, discovery, receipt } = fixture();
   try {
-    const search = new WorkbenchSearchRepository(database);
+    const search = new WorkbenchSearchDocumentRepository(database);
     search.replaceProjectFiles(oldKey, ["src/retained.ts"]);
     receipt(oldKey, "shared", "failed");
     receipt(newKey, "shared", "completed");
@@ -247,7 +247,7 @@ function historicalFixture(databasePath = ":memory:") {
       (thread_id, harness_id, native_location, native_thread_id, discovered_at, last_seen_at)
       VALUES (?, 'codex', 'C:/repo', ?, 1, 2)`).run(id, `native-${id}`);
   }
-  new WorkbenchSearchRepository(database).replaceProjects([{ id: newKey, name: "repo", rootPath: "C:/repo" }]);
+  new WorkbenchSearchDocumentRepository(database).replaceProjects([{ id: newKey, name: "repo", rootPath: "C:/repo" }]);
   return fixtureState;
 }
 

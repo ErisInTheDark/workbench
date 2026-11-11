@@ -61,11 +61,11 @@ export default class WorkbenchThreadGoalController {
     await this.#flush(target);
   }
 
+  /** Compaction moves the thread to a fresh session; its first input carries the goal again. */
   async observeCompaction(threadId: string) {
     const target = await this.options.target(threadId);
     if (!target) return;
-    const state = await this.options.store({ kind: "markCompacted", threadId: target.threadId });
-    if (state.pending) await this.#flush(target);
+    await this.options.store({ kind: "markCompacted", threadId: target.threadId });
   }
 
   async #requireTarget(threadId: string) {

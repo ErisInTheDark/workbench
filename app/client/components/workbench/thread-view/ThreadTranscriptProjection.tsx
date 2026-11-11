@@ -16,6 +16,9 @@ import type { WorkbenchTranscriptProjection } from "workbench-shared/workbench/t
 import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
 import type { ThreadTextPresentationSource } from "../../../workbench/thread/ThreadTextPresentationController";
 import { isWorkbenchQuestionnaireResponseInput } from "workbench-shared/workbench/thread/thread-recovery-message";
+import {
+  isWorkbenchCompactionContinueInput, isWorkbenchCompactionRequestInput,
+} from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import SkillMcpMemoryMatchers from "../../../workbench/skills/SkillMcpMemoryMatchers";
 import { readSkillMcpItemCall } from "../../../workbench/thread/command-matchers/skill-mcp";
 import ContextualProjectProvider from "../ContextualProjectProvider";
@@ -121,8 +124,11 @@ export default function ThreadTranscriptProjection({
         const turn = turnsById.get(segment.turnId);
         if (!turn) return null;
         const browseResultEntries = browseResultEntriesByTurnId.get(segment.turnId) ?? EMPTY_BROWSE_RESULT_ENTRIES;
-        const hideTopBorder = segment.isFirstForTurn && segment.items.some((item) => (
-          item.type === "userMessage" && isWorkbenchQuestionnaireResponseInput(item.content)
+        // Answers, compaction work and the turn continuing after a compaction all carry on the turn before them.
+        const hideTopBorder = segment.isFirstForTurn && segment.items.some((item) => item.type === "userMessage" && (
+          isWorkbenchQuestionnaireResponseInput(item.content)
+          || isWorkbenchCompactionRequestInput(item.content)
+          || isWorkbenchCompactionContinueInput(item.content)
         ));
         return (
           <Fragment key={segment.id}>

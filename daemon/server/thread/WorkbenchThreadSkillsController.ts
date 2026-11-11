@@ -2,8 +2,8 @@
  * Exports:
  * - WorkbenchThreadSkillsOptions: persistence, skill resolution, skill list pins, agent-context delivery and publication ports.
  * - default WorkbenchThreadSkillsController: own thread active skills and what the agent is told about skills at its input boundaries:
- *   active bodies (first send of user activations, compaction re-send), deactivation notices, and changes to the skill list its
- *   prefix froze (refrozen at the next build after compaction).
+ *   active bodies (first send of user activations, re-send at the fresh session's first input after compaction), deactivation notices,
+ *   and changes to the skill list its prefix froze (refrozen at the next build after compaction).
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
@@ -85,15 +85,14 @@ export default class WorkbenchThreadSkillsController {
   }
 
   /**
-   * Compaction drops earlier skill notices, so the next build lists current skills and active bodies are re-sent. Native compaction can
-   * land mid-turn, where no build follows, so a live agent is told at once.
+   * Compaction moves the thread to a fresh session, so its first build lists current skills and its first input carries the active
+   * bodies again; nothing goes to the retiring session.
    */
   async observeCompaction(threadId: string) {
     const target = await this.options.target(threadId);
     if (!target) return;
     await this.options.refreezeSkills(target);
     await this.options.store({ kind: "markCompacted", threadId: target.threadId });
-    await this.#flush(target);
   }
 
   async #requireTarget(threadId: string) {

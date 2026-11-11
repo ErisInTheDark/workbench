@@ -10,6 +10,7 @@ import type { WorkflowLedgerEntry, WorkflowMode } from "workbench-shared/workben
 import WorkbenchThreadStateCommandController from "./WorkbenchThreadStateCommandController";
 
 const review: ProofOfWorkChecklist = { id: "review", hidden: false, items: [{ id: "review.coverage", label: "Coverage" }] };
+const compaction: ProofOfWorkChecklist = { id: "compaction", hidden: false, items: [{ id: "compaction.narrative", label: "Narrative" }] };
 const reviewMode: WorkflowMode = {
   name: "Review", icon: "flag", color: null, proofs: ["review"], resetOn: ["Brief"], from: [], after: null, status: "completed", deny: [],
 };
@@ -22,7 +23,7 @@ function fixture(ledger: WorkflowLedgerEntry[] = [], {
   const controller = new WorkbenchThreadStateCommandController({
     resolveCaller: async ({ threadId }) => ({ threadId }),
     readWorkflow: async () => ({
-      overlays: { checklists: [review], modes: [reviewMode, implementMode] }, ledger, mode: "Implement", definition: null, processDocuments: listed, projectRoot: null,
+      overlays: { checklists: [review, compaction], modes: [reviewMode, implementMode] }, ledger, mode: "Implement", definition: null, processDocuments: listed, projectRoot: null,
     }),
     admitProcessDocuments: async (_caller, paths) => {
       if (admitFails) throw new Error("Tracked files cannot be process documents.");
@@ -65,14 +66,16 @@ test("entering the paired mode needs completion in the same call, and completion
   assert.deepEqual(applied, ["status:blocked"]);
 });
 
-test("after a compaction a checklist-gated mode is refused until a recall follows it, applying nothing else", async () => {
+test("after a compaction a checklist-gated mode is refused until the compaction checklist follows it, applying nothing else", async () => {
   const entering = { proofs: { "review.coverage": "ok" }, mode: "Review", status: "completed" };
   const compacted = fixture([{ kind: "mode", mode: "Implement" }, { kind: "compaction" }]);
   const refused = await compacted.call(entering);
   assert.equal(refused.status, 400);
-  assert.match(refused.body, /thread_recall/u);
+  assert.match(refused.body, /compaction\.narrative/u);
   assert.deepEqual(compacted.applied, []);
-  const recovered = fixture([{ kind: "mode", mode: "Implement" }, { kind: "compaction" }, { kind: "recall" }]);
+  const recovered = fixture([
+    { kind: "mode", mode: "Implement" }, { kind: "compaction" }, { kind: "proof", proof: { proofs: { "compaction.narrative": "request" } } },
+  ]);
   assert.equal((await recovered.call(entering)).status, 200);
 });
 

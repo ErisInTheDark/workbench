@@ -1,6 +1,6 @@
 /*
  * No production exports. Tests the workflow ledger keeps Workbench filings, only successful switches, user-visible agent messages,
- * successful messages to the parent, successful settles, completed compactions and own unfiltered recalls, in transcript order across turns, anchored by
+ * successful messages to the parent, successful settles and completed compactions, in transcript order across turns, anchored by
  * the latest successful mode and process document list set before its window.
  */
 import assert from "node:assert/strict";
@@ -109,7 +109,7 @@ test("user-visible agent messages join the ledger in order; blank text and the b
   } finally { database.close(); }
 });
 
-test("completed compactions and unfiltered recalls of the thread's own history join the ledger in order", () => {
+test("completed compactions join the ledger in order; failed ones do not", () => {
   const database = new Database(":memory:");
   const compaction = (id: string): FixtureItem => ({ type: "contextCompaction", id, status: "completed" });
   try {
@@ -119,16 +119,10 @@ test("completed compactions and unfiltered recalls of the thread's own history j
     settleTurn(database, "thread", 0, [call("inspect", "thread_state", { mode: "Inspect" }), compaction("failed")]);
     database.prepare(`UPDATE thread_item_context_compactions SET state = 'failed', error_text = 'Compaction failed.'
       WHERE item_id IN (SELECT id FROM thread_items WHERE turn_id = 'thread-0')`).run();
-    settleTurn(database, "thread", 1, [
-      compaction("compacted"),
-      call("filtered", "thread_recall", { kinds: ["plan"] }),
-      call("foreign", "thread_recall", { threadId: "other" }),
-      call("broken", "thread_recall", {}, { failed: true }),
-      call("recall", "thread_recall", { before: "ref" }),
-    ]);
+    settleTurn(database, "thread", 1, [compaction("compacted")]);
 
     assert.deepEqual(new WorkbenchWorkflowLedgerRepository(database).read("thread"), [
-      { kind: "mode", mode: "Inspect" }, { kind: "compaction" }, { kind: "recall" },
+      { kind: "mode", mode: "Inspect" }, { kind: "compaction" },
     ]);
   } finally { database.close(); }
 });
@@ -161,7 +155,6 @@ test("workflow calls run through mcp_call on server wb count in the ledger; othe
     settleTurn(database, "thread", 0, [
       wrapped("brief", "thread_state", { mode: "Brief", processDocuments: ["notes.md"], proofs: { "plan.result": "done" } }),
       wrapped("refused", "thread_state", { mode: "Implement", proofs: { "plan.verify": "ok" } }, { failed: true }),
-      wrapped("recall", "thread_recall", {}),
       wrapped("parent", "message_agent", { parent: true, message: "plan", userVisibleSimpleVersion: "plan" }),
       wrapped("user-server", "thread_state", { mode: "Review" }, { target: "docs" }),
       wrapped("unrelated", "rg", { args: ["x"] }),
@@ -172,7 +165,6 @@ test("workflow calls run through mcp_call on server wb count in the ledger; othe
       { kind: "processDocuments", paths: ["notes.md"] },
       { kind: "mode", mode: "Brief" },
       { kind: "proof", proof: { proofs: { "plan.verify": "ok" } } },
-      { kind: "recall" },
       { kind: "message", audience: "parent" },
     ]);
   } finally { database.close(); }

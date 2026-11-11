@@ -80,7 +80,8 @@ export interface WorkbenchThreadStateFeatureContext {
   settlementHold?(threadId: WorkbenchThreadId): Promise<WorkbenchThreadSettlementHold | null>;
   providers: Pick<WorkbenchProviderDispatcher, "get">;
   listSubagents(projectId: ProjectId): Promise<SubagentRelationshipList>;
-  compactThread?(input: { cwd: string; summary: string; threadId: WorkbenchThreadId; turnId: WorkbenchTurnId }): Promise<void>;
+  /** Hidden compaction turns, whose provider facts never move thread lifecycle. */
+  isCompactionTurn?(threadId: WorkbenchThreadId, turnId: WorkbenchTurnId): boolean;
   /** Schedule interrupting the live turn and resuming it with current instructions; rejects only when not scheduled. */
   refreshThread?(harness: WorkbenchHarness, target: { threadId: WorkbenchThreadId; turnId: WorkbenchTurnId }): void;
   log?: ProcessLogPort;
@@ -233,10 +234,12 @@ export default class WorkbenchThreadStateFeature {
       threadStateStore: new WorkbenchThreadStateStore(context.database),
     });
     this.unsubscribeItemActivity = context.itemActivity?.subscribeItemActivity(async (activity) => {
+      const threadId = WorkbenchThreadIdSchema.parse(activity.threadId);
       await this.controller.observeItemActivity(
-        ProjectIdSchema.parse(activity.projectId), WorkbenchThreadIdSchema.parse(activity.threadId), activity.activityAt,
+        ProjectIdSchema.parse(activity.projectId), threadId, activity.activityAt,
         // An older transcript generation may still publish activity without live turns.
-        (activity.liveTurnIds ?? []).map(turnId => WorkbenchTurnIdSchema.parse(turnId)),
+        (activity.liveTurnIds ?? []).map(turnId => WorkbenchTurnIdSchema.parse(turnId))
+          .filter(turnId => !context.isCompactionTurn?.(threadId, turnId)),
       );
     }) ?? (() => undefined);
   }
@@ -244,6 +247,8 @@ export default class WorkbenchThreadStateFeature {
   async observeProviderNotification(harness: HarnessKind, facts: WorkbenchProviderObservation) {
     const { projectId, lifecycle: mapped, displayLabel, turnStarted } = facts;
     let observation: WorkbenchProviderLifecycleObservation | null = null;
+    const eventTurnId = mapped && "turnId" in mapped.event ? mapped.event.turnId : undefined;
+    if (mapped && eventTurnId && this.context.isCompactionTurn?.(mapped.threadId, eventTurnId)) return null;
     if (mapped) {
       const lifecycle = projectId
         ? await this.controller.observeLifecycleInProject(projectId, harness, mapped.threadId, mapped.event)
@@ -326,20 +331,10 @@ export default class WorkbenchThreadStateFeature {
         } };
       }
       const resolved = await this.resolveManagedThread(params);
-      const needsTurn = request.method === "workbench/thread/resume" || request.method === "workbench/thread/compact";
-      const turnId = needsTurn ? await this.resolveManagedTurn(resolved) : null;
+      const turnId = request.method === "workbench/thread/resume" ? await this.resolveManagedTurn(resolved) : null;
       const providerEntry = normalizeProviderSidebarEntry(resolved.harness, resolved.thread, this.context.identities.threads);
       if (!providerEntry || providerEntry.entryKind === "draft") throw new Error("The managed provider thread could not be normalized.");
       await this.controller.ensureProviderEntry(resolved.projectId, providerEntry);
-      if (request.method === "workbench/thread/compact") {
-        if (resolved.harness !== "opencode") throw new Error("Context rollover is available only for OpenCode threads.");
-        if (!turnId) throw new Error("The managed thread has no current turn to compact.");
-        const summary = typeof params.summary === "string" ? params.summary.trim() : "";
-        if (!summary) throw new Error("A non-empty context-compaction summary is required.");
-        if (!this.context.compactThread) throw new Error("Context rollover is not available until the core reload completes.");
-        await this.context.compactThread({ cwd: resolved.cwd, summary, threadId: resolved.thread.id, turnId });
-        return { id, result: { accepted: true, threadId: resolved.thread.id, turnId } };
-      }
       if (request.method === "workbench/thread/title") {
         // The explicit title is workbench state; provider rows only supply a display label.
         const canonical = await this.controller.getCanonicalThreadEntry(resolved.projectId, resolved.thread.id);
@@ -427,7 +422,22 @@ export default class WorkbenchThreadStateFeature {
   }
 
   async readProviderProfile(harness: WorkbenchHarness, thread: ThreadPayload) {
-    const target = await this.providerProfileTarget(harness, thread);
+    return await this.readProfile(harness, await this.providerProfileTarget(harness, thread));
+  }
+
+  /**
+   * A known thread's applied profile from its canonical identity alone, for a fresh native session at `cwd`; reads no provider
+   * thread, so a provider can call it while creating that session.
+   */
+  async readKnownThreadProfile(harness: WorkbenchHarness, threadId: string, cwd: string) {
+    const canonical = this.context.identities.threads.knownThread(ThreadReferenceSchema.parse(threadId));
+    return await this.readProfile(harness, {
+      cwd, projectId: canonical.projectId,
+      slot: { kind: "thread" as const, harness, projectId: canonical.projectId, threadId: canonical.threadId },
+    });
+  }
+
+  private async readProfile(harness: WorkbenchHarness, target: Awaited<ReturnType<WorkbenchThreadStateFeature["providerProfileTarget"]>>) {
     const selection = await this.controller.readComposerProfileSnapshot(target.slot);
     if (!selection) throw new Error("The thread has no available daemon composer profile.");
     const entry = await this.controller.getThreadEntry(target.projectId, harness, target.slot.threadId);

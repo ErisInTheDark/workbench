@@ -26,7 +26,7 @@ import {
   isWorkbenchUnfinishedTurnInput,
 } from "./thread-recovery-message.ts";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
-import { createWorkbenchContextRolloverInput } from "./thread-context-rollover.ts";
+import { createCompactionContinueInput, createCompactionRequestInput } from "./thread-compaction-handoff.ts";
 
 const fixtureIdentityValues = {
   WorkbenchTurnId: {
@@ -81,7 +81,8 @@ test("manual recovery follows inactive Workbench lifecycle without competing wit
 test("recovery control inputs reject extra content outside their reserved envelope", () => {
   assert.equal(isWorkbenchThreadRecoveryInput(createWorkbenchThreadRecoveryInput()), true);
   assert.equal(isWorkbenchThreadRecoveryInput(createWorkbenchUnfinishedTurnInput()), true);
-  assert.equal(isWorkbenchThreadRecoveryInput(createWorkbenchContextRolloverInput("summary")), true);
+  assert.equal(isWorkbenchThreadRecoveryInput(createCompactionRequestInput("compact")), true);
+  assert.equal(isWorkbenchThreadRecoveryInput(createCompactionContinueInput("continue")), true);
   assert.equal(isWorkbenchUnfinishedTurnInput(createWorkbenchUnfinishedTurnInput()), true);
   assert.equal(isWorkbenchHiddenSystemSteerInput(createWorkbenchUnfinishedTurnInput()), true);
   assert.equal(isWorkbenchThreadRecoveryInput([{ text: `${WORKBENCH_THREAD_RECOVERY_MESSAGE} extra`, text_elements: [], type: "text" }]), false);

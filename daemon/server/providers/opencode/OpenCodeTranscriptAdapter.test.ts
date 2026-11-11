@@ -372,7 +372,7 @@ test("native reasoning streams through SQLite identity and live projection befor
   const active = { threadId: admitted.threadId, turnId: admitted.latestTurnId! };
   const events = new OpenCodeEventController({
     observe: async () => undefined,
-    threads: { observeCompaction: () => null, currentTurn: () => active,
+    threads: { currentTurn: () => active,
       acceptExecutionEvent: () => true,
       syncNative: async () => admitted, markExecutionSettled: () => undefined, markExecutionStarted: () => undefined,
       recordUsage: async () => null },

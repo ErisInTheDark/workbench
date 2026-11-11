@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchThreadFactsFeature: build the thread-owned facts (activatable skills, components, instruction selection, goals, todos,
- *   addressed feedback, network history, vis sessions and agent context), fan their changes out to runtime observers and thread summaries, and answer which
+ *   addressed feedback, network history, vis sessions and agent context, which opens a fresh session with its pending compaction handoff),
+ *   fan their changes out to runtime observers and thread summaries, and answer which
  *   thread-owned work holds settlement.
  */
 import path from "node:path";
@@ -34,7 +35,9 @@ import type McpDownloadStore from "../mcp-servers/McpDownloadStore";
 import { fetchPublicHttps, readBoundedBody } from "../lib/public-https-fetch";
 import { requireWorkbenchPowerShellExecutable } from "../runtime/windows-powershell-runtime";
 import { getProcessWorkbenchAgentMcpRequestRegistry } from "../agent/workbench-agent-mcp-request-registry";
-import WorkbenchAgentContextController, { type WorkbenchAgentContextHeld } from "../agent/WorkbenchAgentContextController";
+import WorkbenchAgentContextController, {
+  type WorkbenchAgentContextHeld, type WorkbenchAgentContextSource,
+} from "../agent/WorkbenchAgentContextController";
 import WorkbenchAgentSkillCatalogController from "../agent/WorkbenchAgentSkillCatalogController";
 import type WorkbenchHarnessController from "../providers/WorkbenchHarnessController";
 import type WorkbenchProjectCatalogController from "../project/WorkbenchProjectCatalogController";
@@ -333,8 +336,19 @@ export default class WorkbenchThreadFactsFeature {
         kind: "revoke", threadId, entryId, revokedAt: Date.now(),
       })),
     };
+    // A compaction's handoff opens the fresh session it moved the thread to, right after the skills and goal it re-sends.
+    const compactionHandoff: WorkbenchAgentContextSource = {
+      id: "compaction-handoff",
+      collect: async thread => {
+        const pending = await database.readPendingCompactionHandoff(thread.threadId);
+        return pending ? [{
+          text: pending.text,
+          admitted: async () => { await database.markCompactionHandoffDelivered(thread.threadId, pending.itemId, Date.now()); },
+        }] : [];
+      },
+    };
     const agentContext: WorkbenchAgentContextController = this.agentContext = new WorkbenchAgentContextController({
-      sources: [skills.contextSource, goals.contextSource],
+      sources: [skills.contextSource, goals.contextSource, compactionHandoff],
       inject: async (thread, text, signal) => {
         if (!lease.isCurrent()) throw new Error("Agent context generation has retired.");
         return await providers().get(thread.harness).context?.inject({ threadId: thread.threadId, text }, signal) ?? "unsupported";

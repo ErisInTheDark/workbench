@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - openCodeModelOption: expose native model metadata and selectable Workbench rollover context.
+ * - openCodeModelOption: expose native model metadata and the selectable context window Workbench compacts against.
  * - openCodeAccountLimits: map credential-free Go and Command Code quota into separate named, model-selected snapshots.
  * - default OpenCodeProvider: bind graph-owned OpenCode capabilities, including integration sign-in, to the daemon provider contract.
  */
@@ -159,8 +159,6 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     const modelCatalog = get("openCodeModelCatalog");
     const threads = get("openCodeThreadOperations");
     const tools = new OpenCodeToolsController({
-      contextRollover: threads.contextRolloverTool,
-      currentTurn: nativeThreadId => threads.currentTurn(nativeThreadId),
       transcript: {
         start: (input, context, caller) => threads.startToolTranscript(input, context, caller),
         finish: (reference, result) => threads.finishToolTranscript(reference, result),

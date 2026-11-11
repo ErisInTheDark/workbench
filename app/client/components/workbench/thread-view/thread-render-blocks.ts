@@ -4,12 +4,14 @@
  *   including the card histories and stitched cards that thread-card-folds builds.
  * - IncomingAgentMessageItem: an attributed cross-agent message item.
  * - AgentCommentaryItem: a non-final agent message grouped into a commentary sequence block.
+ * - ContextCompactionItem/foldsCompactionWork: a compaction item, and whether the turn's items after it are its handoff work.
  * - buildRenderableBlocks: group visible provider items (hiding agent-only patch recovery context and calls a batch never started, drawing each shell wait as the command it collects, even with that shell's row out of view, and placing calls active skills present as steps, cards or nothing), preserve wait folds, then give qualifying subagent coordination one outer render block.
  * - SubagentWaitItem: a settled subagent wait as a CLI command or wb MCP call.
  * - IncomingAgentMessageRun/groupIncomingAgentMessageRuns: bundle every same-sender, same-state incoming message in a group into one bubble.
  * - getUserMessageDeliveryState: classify held (pending or undelivered) user-message input.
  * - isHiddenCommandExecution/hasReasoningSteps: shared visibility decisions.
  * - CommandSequenceRenderSegment/buildCommandSequenceRenderSegments: final command presentation groups.
+ * - isRunStepSegment: identify command segments that participate in activity runs.
  * - getRenderableBlockItems/getRenderableBlockKey: identify grouped render rows.
  * - reuseRenderableBlocks/hasSameBlockTimeline: retain unchanged rows across transcript item arrivals.
  */
@@ -102,6 +104,7 @@ export interface IncomingAgentMessageRun {
   messages: [WorkbenchAgentMessage, ...WorkbenchAgentMessage[]];
 }
 export type AgentCommentaryItem = Extract<ThreadItem, { type: "agentMessage" }>;
+export type ContextCompactionItem = Extract<ThreadItem, { type: "contextCompaction" }>;
 type FileOperationBlockItem = Extract<ThreadItem, { type: "fileChange" | "dynamicToolCall" | "mcpToolCall" }>;
 /**
  * One group inside an activity run: a reasoning step, consecutive plain commands, consecutive file changes, web searches,
@@ -156,6 +159,8 @@ export type ThreadRenderableBlock =
   | { kind: "reasoningSequence"; items: Extract<ThreadItem, { type: "reasoning" }>[] }
   | { kind: "userMessageSequence"; items: UserMessageItem[]; state: WorkbenchInputState["status"] }
   | { kind: "webSearchSequence"; items: Extract<ThreadItem, { type: "webSearch" }>[] }
+  /** A Workbench compaction and the agent's work producing its handoff, which opens from the compaction line. */
+  | { item: ContextCompactionItem; items: ThreadItem[]; kind: "contextCompaction"; work: ThreadRenderableBlock[] }
   | { kind: "item"; hasCapturedChildren?: boolean; item: Exclude<ThreadItem, { type: "commandExecution" | "fileChange" | "reasoning" }> };
 
 export interface HiddenThreadItemIds {
@@ -167,6 +172,14 @@ export interface HiddenThreadItemIds {
   proofOfWorkFamilies?: ReadonlySet<string> | null;
   reasoningStep?: ThreadReasoningStepReference | null;
   webSearchItemIds?: ReadonlySet<string> | null;
+}
+
+/**
+ * Workbench compactions run as agent work after their item, in the same turn, until the turn stops for the fresh session.
+ * Older native compactions carry no handoff and the turn's later work is ordinary, as is a failed compaction's.
+ */
+export function foldsCompactionWork(item: ContextCompactionItem) {
+  return item.status === "inProgress" || (item.status === "completed" && item.handoff !== undefined);
 }
 
 export function getRenderableBlockItems(block: ThreadRenderableBlock): readonly ThreadItem[] {
@@ -530,9 +543,6 @@ export function buildRenderableBlocks(
   const blocks: ThreadRenderableBlock[] = [];
   const capturedGroups = new Set(items.flatMap(item =>
     item.type === "mcpToolCall" && item.server === "wb" && item.toolCallGroupId ? [item.toolCallGroupId] : []));
-  const rolloverGroups = new Set(items.flatMap(item =>
-    item.type === "mcpToolCall" && item.server === "wb" && item.tool === "thread_compact" && item.toolCallGroupId
-      ? [item.toolCallGroupId] : []));
   // A `shell_wait` names the yielded shell it collects by that shell's item id; live yielded shells name commands out of view.
   const shellCalls = new Map(items.flatMap(item =>
     item.type === "mcpToolCall" && item.tool === "shell" ? [[item.id, item] as const] : []));
@@ -670,9 +680,7 @@ export function buildRenderableBlocks(
       pending.items.push(visible);
       continue;
     }
-    if (item.type === "dynamicToolCall" && (hidden.dynamicToolCallIds?.has(item.id)
-      || item.namespace === "opencode" && item.tool === "execute"
-      && item.toolCallGroupId && rolloverGroups.has(item.toolCallGroupId))) {
+    if (item.type === "dynamicToolCall" && hidden.dynamicToolCallIds?.has(item.id)) {
       flush();
       continue;
     }

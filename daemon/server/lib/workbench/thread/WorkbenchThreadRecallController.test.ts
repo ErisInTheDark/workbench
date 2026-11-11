@@ -8,7 +8,7 @@ import { WORKBENCH_THREAD_RECALL_MAX_RESPONSE_CHARACTERS } from "workbench-share
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import type { JsonValue } from "workbench-shared/workbench/thread/workbench-thread-items";
-import WorkbenchHistoryIndex from "../../../database/history/WorkbenchHistoryIndex.ts";
+import { createLinkedHistoryIndex } from "../../../database/search/search.test.fixtures.ts";
 import WorkbenchHistoryQueryRepository from "../../../database/history/WorkbenchHistoryQueryRepository.ts";
 import WorkbenchThreadIdentityRepository from "../../../database/thread-identity/WorkbenchThreadIdentityRepository.ts";
 import WorkbenchTranscriptRepository from "../../../database/transcript/WorkbenchTranscriptRepository.ts";
@@ -18,12 +18,73 @@ import type {
 } from "../../../database/transcript/workbench-transcript-types.ts";
 import { installWorkbenchDatabaseSchema } from "../../../database/workbench-database-schema.ts";
 import WorkbenchThreadRecallController from "./WorkbenchThreadRecallController";
+import type { HistoryPage, HistoryQuery, HistoryRecord } from "../../../database/history/history-query-contract";
 
 type ThreadObservation = Extract<WorkbenchTranscriptAtomicObservation, { kind: "thread" }>;
 type TurnObservation = Extract<WorkbenchTranscriptAtomicObservation, { kind: "turn" }>;
 type ItemObservation = Extract<WorkbenchTranscriptAtomicObservation, { kind: "item" }>;
 
 const threadId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-one");
+
+function narrativeRecord(ref: string, kind: HistoryRecord["kind"] = "commentary"): HistoryRecord {
+  return { ref, itemId: ref, kind, threadId, turnId: "turn", text: `content-${ref}`, retained: false };
+}
+
+function narrativeHarness(pages: Array<{ records: HistoryRecord[]; older: boolean }>) {
+  const queries: HistoryQuery[] = [];
+  const controller = new WorkbenchThreadRecallController({
+    readThread: async () => ({ id: threadId, projectRoot: "C:/workspace" }),
+    resolveProjectFromCwd: async () => {},
+    readHiddenChecklists: async () => [],
+    materializeTurn: async () => assert.fail("building a handoff must not recover provider history"),
+    queryHistory: async query => {
+      queries.push(query);
+      const next = pages[queries.length - 1];
+      assert.ok(next, "the narrative must stop at its requested boundary");
+      return {
+        rows: [], coverage: { threads: 1, turns: 1, materializedTurns: 1, expiredTurns: 0, items: 0 },
+        nextCursor: null, newer: false, gaps: [], expired: [], turnNeighbours: null, search: null, ...next,
+      } satisfies HistoryPage;
+    },
+  });
+  return { queries, read: (from: string | null, maxPages: number) => controller.narrative(threadId, { from, maxPages }, new AbortController().signal) };
+}
+
+test("handoff narrative includes the latest brief's preceding proofs across a page boundary, not the superseded brief", async () => {
+  const f = narrativeHarness([
+    { records: [narrativeRecord("current-plan", "plan"), narrativeRecord("newer")], older: true },
+    { records: [narrativeRecord("old-plan", "plan"), narrativeRecord("plan-proof", "proof-of-work"), narrativeRecord("quality-proof", "proof-of-work")], older: true },
+  ]);
+  const text = await f.read(null, 5);
+  assert.ok(!text.includes("content-old-plan"));
+  const ordered = ["plan-proof", "quality-proof", "current-plan", "newer"].map(ref => text.indexOf(`content-${ref}`));
+  assert.ok(ordered.every((offset, index) => offset >= 0 && (!index || offset > ordered[index - 1]!)));
+  assert.equal(f.queries[1]?.before, "current-plan");
+});
+
+test("an explicit narrative start takes precedence over the latest brief and excludes earlier records", async () => {
+  const f = narrativeHarness([
+    { records: [narrativeRecord("current-plan", "plan"), narrativeRecord("newer")], older: true },
+    { records: [narrativeRecord("too-old"), narrativeRecord("chosen"), narrativeRecord("discussion")], older: true },
+  ]);
+  const text = await f.read("ref:chosen", 10);
+  assert.ok(text.includes("content-chosen") && text.includes("content-discussion") && text.includes("content-current-plan"));
+  assert.ok(!text.includes("content-too-old"));
+});
+
+test("a capped narrative retains the newest pages and a continuation cursor, even when its requested start was not reached", async () => {
+  for (const from of [null, "ref:unreached"]) {
+    const f = narrativeHarness([
+      { records: [narrativeRecord("newest")], older: true },
+      { records: [narrativeRecord("oldest-kept")], older: true },
+    ]);
+    const text = await f.read(from, 2);
+    assert.equal(f.queries.length, 2);
+    assert.ok(text.includes("content-newest") && text.includes("content-oldest-kept"));
+    assert.ok(text.indexOf("content-oldest-kept") < text.indexOf("content-newest"));
+    assert.ok(text.includes("--before") && text.includes("oldest-kept"), "the next agent must be able to continue the truncated walk");
+  }
+});
 
 function thread(id = threadId): ThreadObservation {
   return {
@@ -79,7 +140,7 @@ function createHarness({
   database.pragma("foreign_keys = ON");
   installWorkbenchDatabaseSchema(database);
   const repository = new WorkbenchTranscriptRepository(database);
-  const index = new WorkbenchHistoryIndex(database);
+  const index = createLinkedHistoryIndex(database);
   const latestWindow = window([thread(), turn("turn-old", 0), turn("turn-new", 1), ...latestItems ?? [item("turn-new", "agent-new", latestText, "agent")]], ["turn-new"]);
   if (seeded) repository.settle([latestWindow]);
   const materializations: Array<string | null> = [];

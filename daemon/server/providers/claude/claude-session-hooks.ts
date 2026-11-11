@@ -3,8 +3,7 @@
  * - ClaudeFileClaimCheck: shared claim policy bound to one Claude thread.
  * - ClaudeToolBatchPort: the thread's provider tool batch, reached through the attached bridge.
  * - claudeToolBatchCalls/claudeToolResults: the ordered call ids one Claude message issues with its native file edits, and the call outcomes one reports.
- * - createClaudeSessionHooks: inject compact recovery context after Claude Code's own compaction, hint after plain assistant text,
- *   refuse a questionnaire whose introducing text went unseen, deny native Read where the thread's mode denies `read`,
+ * - createClaudeSessionHooks: hint after plain assistant text, refuse a questionnaire whose introducing text went unseen, deny native Read where the thread's mode denies `read`,
  *   skip native edits after an earlier failed non-edit call in their batch, deny native edits whose path no active claim covers or a pending
  *   proposal holds, and end finished batches.
  */
@@ -15,7 +14,6 @@ import { BATCH_TURN_INTERRUPTION_TEXT, SKIPPED_AFTER_FAILURE_TEXT } from "workbe
 import type { WorkbenchAgentBatchTurn } from "../../agent/workbench-agent-mcp-request-registry";
 import { describePendingProposalDenial, type WorkbenchFileClaimCheckResult } from "../../lib/workbench/file-claim-check";
 import type ClaudeCommentaryNudge from "./ClaudeCommentaryNudge";
-import { CLAUDE_COMPACTION_RECALL_CONTEXT } from "./claude-compaction-recall";
 
 export type ClaudeFileClaimCheck = (paths: string[]) => Promise<WorkbenchFileClaimCheckResult>;
 
@@ -58,7 +56,7 @@ export function createClaudeSessionHooks(options: {
   onDenied(toolUseId: string): void;
   nudge: ClaudeCommentaryNudge;
   batch: ClaudeToolBatchPort;
-}): Record<"PreToolUse" | "SessionStart" | "PostToolBatch" | "Stop", HookCallbackMatcher[]> {
+}): Record<"PreToolUse" | "PostToolBatch" | "Stop", HookCallbackMatcher[]> {
   const { batch, nudge } = options;
   return {
     PostToolBatch: [{
@@ -74,18 +72,6 @@ export function createClaudeSessionHooks(options: {
         if (input.hook_event_name !== "Stop") return {};
         const hint = nudge.beforeStop(input.last_assistant_message);
         return hint ? { hookSpecificOutput: { hookEventName: "Stop", additionalContext: hint } } : {};
-      }],
-    }],
-    SessionStart: [{
-      matcher: "compact",
-      hooks: [async input => {
-        if (input.hook_event_name !== "SessionStart" || input.source !== "compact") return {};
-        return {
-          hookSpecificOutput: {
-            hookEventName: "SessionStart",
-            additionalContext: CLAUDE_COMPACTION_RECALL_CONTEXT,
-          },
-        };
       }],
     }],
     PreToolUse: [{

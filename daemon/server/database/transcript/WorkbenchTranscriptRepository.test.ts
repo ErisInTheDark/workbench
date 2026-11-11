@@ -2851,7 +2851,7 @@ function compaction(
   phase: "started" | "completed" | "failed",
   observedAt: number,
   options: { turnId?: string; reference?: string | null; durationMs?: number; itemId?: WorkbenchItemId } = {},
-): WorkbenchTranscriptObservation {
+): Extract<WorkbenchTranscriptObservation, { kind: "contextCompaction" }> {
   return {
     kind: "contextCompaction", phase, observedAt,
     threadId: fixtureIdentityValues.WorkbenchThreadId["thread"],
@@ -3120,6 +3120,30 @@ test("a settled compaction ignores later reports and native echoes", () => {
   }
 });
 
+for (const delivered of [false, true]) {
+  test(`a replacement failure ${delivered ? "cannot undo a delivered handoff" : "retires an undelivered handoff"}`, () => {
+    const { database, repository } = createRepository();
+    const itemId = fixtureIdentitySchemas.WorkbenchItemIdSchema.parse("00000000-0000-4000-8000-000000000099");
+    try {
+      repository.settle([
+        threadObservation(), liveTurn("live", 0),
+        compaction("started", 100, { itemId }),
+        { ...compaction("completed", 150, { itemId }), handoff: { narrativeFrom: null, text: "handoff" } },
+      ]);
+      assert.deepEqual(repository.readPendingCompactionHandoff("thread"), { itemId, text: "handoff" });
+      if (delivered) repository.markCompactionHandoffDelivered("thread", itemId, 160);
+      repository.settle([compaction("failed", 170, { itemId })]);
+      assert.equal(readCompactions(repository)[0]?.status, delivered ? "completed" : "failed");
+      assert.equal(repository.readPendingCompactionHandoff("thread"), null);
+      repository.settle([compaction("completed", 180, { itemId })]);
+      assert.equal(readCompactions(repository)[0]?.status, delivered ? "completed" : "failed",
+        "late completion reports cannot revive a failed session swap");
+    } finally {
+      database.close();
+    }
+  });
+}
+
 test("an unreferenced start adopts the running echo instead of duplicating it", () => {
   const { database, repository } = createRepository();
   try {
@@ -3132,19 +3156,33 @@ test("an unreferenced start adopts the running echo instead of duplicating it", 
   }
 });
 
-test("a turn settling with its compaction still open interrupts it, but re-recording a settled turn does not", () => {
+test("a turn's end is reported once, whether it arrives alone or inside a provider scope", () => {
   const { database, repository } = createRepository();
   try {
-    repository.settle([threadObservation(), turnObservation("first", 0), compaction("started", 100, { turnId: "first" })]);
-    repository.settle([turnObservation("first", 0)]);
-    assert.deepEqual(readCompactions(repository).map(({ status }) => status), ["inProgress"]);
-    repository.settle([liveTurn("live", 1), compaction("started", 200, { reference: "second" })]);
-    repository.settle([{ ...turnObservation("live", 1), state: "interrupted", endedAt: 240 }]);
-    assert.deepEqual(readCompactions(repository), [
-      // A newer compaction starting proves the older one is no longer running.
-      { turnId: "first", status: "failed", startedAt: 100, completedAt: 200 },
-      { turnId: "live", status: "failed", startedAt: 200, completedAt: 240 },
-    ]);
+    repository.settle([threadObservation(), liveTurn("scoped", 0), liveTurn("alone", 1)]);
+    const ended = (turnId: string) => [{ threadId: "thread", turnId, state: "completed" }];
+    assert.deepEqual(repository.settle([providerTurnScope([turnObservation("scoped", 0)], ["scoped"])]).settledTurns, ended("scoped"));
+    assert.deepEqual(repository.settle([providerTurnScope([turnObservation("scoped", 0)], ["scoped"])]).settledTurns, [],
+      "re-reading an ended turn is not a new ending");
+    assert.deepEqual(repository.settle([turnObservation("alone", 1)]).settledTurns, ended("alone"));
+  } finally {
+    database.close();
+  }
+});
+
+test("a compaction outlives its turn for its owner to settle, until a newer compaction starts", () => {
+  const { database, repository } = createRepository();
+  try {
+    repository.settle([threadObservation(), liveTurn("live", 0), compaction("started", 100, { turnId: "live" })]);
+    repository.settle([{ ...turnObservation("live", 0), state: "completed", endedAt: 140 }]);
+    assert.deepEqual(readCompactions(repository).map(({ status }) => status), ["inProgress"],
+      "the agent's turn ending is how a compaction finishes, so the turn must not cut it off");
+    repository.settle([compaction("completed", 150, { turnId: "live" })]);
+    assert.deepEqual(readCompactions(repository).map(({ status }) => status), ["completed"]);
+    repository.settle([liveTurn("next", 1), compaction("started", 200, { reference: "second" })]);
+    repository.settle([liveTurn("last", 2), compaction("started", 300, { reference: "third" })]);
+    assert.deepEqual(readCompactions(repository).map(({ status }) => status), ["completed", "failed", "inProgress"],
+      "a newer compaction starting proves the older one is no longer running");
   } finally {
     database.close();
   }

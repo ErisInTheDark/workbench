@@ -2,9 +2,10 @@
  * WorkbenchDatabaseControllerOptions: construction inputs for the database lifecycle owner.
  * WorkbenchDatabaseRequestFailure: one rolled-back request that leaves the database lifecycle ready.
  * WorkbenchDatabaseFailure: stable controller failure carrying one bounded cause.
- * WorkbenchDatabaseController: owns the writer worker, the priority reader pool, their heap readings, the complete database lifecycle,
- *   step-sliced retention that stops waiting once aborted, slow writer-call and read reports, the running writer call, and one method
- *   per registered request (./workbench-database-requests).
+ * WorkbenchDatabaseController: owns the writer worker, the priority reader pool, the search worker and the delivery of the writer's
+ *   history changes to it before each search call, their heap readings, the complete database lifecycle, step-sliced retention that
+ *   stops waiting once aborted, slow writer-call and read reports, the running writer call, and one method per registered request
+ *   (./workbench-database-requests).
  */
 import { Worker } from "node:worker_threads";
 import type {
@@ -28,7 +29,7 @@ import type {
     WorkbenchDatabaseWorkerMessage,
 } from "./workbench-database-protocol";
 import {
-  getWorkbenchDatabaseCallDescription, getWorkbenchDatabaseReadClass, getWorkbenchDatabaseRequestOrdering,
+  getWorkbenchDatabaseCallDescription, getWorkbenchDatabaseReadClass, getWorkbenchDatabaseRequestOrdering, isWorkbenchDatabaseSearchRequest,
 } from "./workbench-database-protocol";
 import {
   workbenchDatabaseRequests,
@@ -100,9 +101,15 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
   #preparation: AbortController | null = null;
   #initialProjects: WorkbenchProjectStartup | null = null;
   readonly #databasePath: string;
+  readonly #workerUrl: URL;
   readonly #worker: Worker;
   /** Pure reads run here by priority; until the pool is ready they fall back to the writer. */
   readonly #readers: WorkbenchDatabaseReadPool;
+  /** Owns the history index and runs every search; spawned beside the writer, replaced after each close. */
+  #search: Worker | null;
+  #searchReady = false;
+  /** Drains the writer's history changes into the search worker; each search call waits for the latest one. */
+  #searchFreshness: Promise<void> = Promise.resolve();
   readonly #pending = new Map<number, PendingRequest>();
   /** Writer calls in flight, in posting order; a slow one names the work queued ahead of it. */
   readonly #writerQueue = new Map<number, { ahead: string; describe: (() => string) | null; name: string; postedAt: number }>();
@@ -129,10 +136,12 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
     this.#onDiagnostic = onDiagnostic;
     this.#prepareProjects = prepareProjects;
     this.#databasePath = databasePath;
+    this.#workerUrl = workerUrl;
     for (const name of Object.keys(workbenchDatabaseRequests) as WorkbenchDatabaseRequestName[]) {
       Object.defineProperty(this, name, { configurable: true, writable: true, value: (...args: readonly unknown[]) => this.#call(name, args) });
     }
     this.#worker = new Worker(workerUrl);
+    this.#search = this.#spawnSearch();
     this.#readers = new WorkbenchDatabaseReadPool({
       create: () => new Worker(workerUrl),
       settle: response => this.#settle(response),
@@ -180,7 +189,7 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
       });
       if (response.type !== "ready") throw new WorkbenchDatabaseFailure(`Unexpected database startup response: ${response.type}`);
       this.#initialProjects = response.projects ?? null;
-      await this.#openReaders();
+      await Promise.all([this.#openReaders(), this.#openSearch()]);
       this.#state = "ready";
       return response.inventory;
     })().catch((error: unknown) => {
@@ -204,7 +213,7 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
     // The node can retire an unused gate. Individual callers still receive its rejection.
     void admission.catch(() => {});
     this.#state = "suspended";
-    const closed = this.#closeReaders().then(() => this.#request({ type: "suspend" })).then((response) => {
+    const closed = Promise.all([this.#closeReaders(), this.#closeSearch()]).then(() => this.#request({ type: "suspend" })).then((response) => {
       if (response.type !== "suspended") throw new WorkbenchDatabaseFailure(`Unexpected database suspension response: ${response.type}`);
     }).catch((error: unknown) => {
       this.#fail(error);
@@ -231,7 +240,7 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
     this.#state = "starting";
     this.#startPromise = this.#request({ type: "resume", restoreBackupPath }).then((response) => {
       if (response.type !== "ready") throw new WorkbenchDatabaseFailure(`Unexpected database resume response: ${response.type}`);
-      return this.#openReaders().then(() => response);
+      return Promise.all([this.#openReaders(), this.#openSearch()]).then(() => response);
     }).then((response) => {
       this.#state = "ready";
       this.#failure = null;
@@ -260,7 +269,7 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
     this.#pending.clear();
     this.#suspension?.release();
     this.#suspension = null;
-    await this.#readers.terminate();
+    await Promise.all([this.#readers.terminate(), this.#terminateSearch()]);
     await (this.#termination ??= this.#worker.terminate());
     try { await this.#startPromise; }
     catch (failure) { if (failure !== error && failure !== this.#failure) throw failure; }
@@ -270,7 +279,7 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
     return await this.readRows(statement) as Row[];
   }
 
-  /** Search reads the writer's history index; every other history action runs on the reader pool. */
+  /** Search reads the search worker's history index; every other history action runs on the reader pool. */
   async queryHistory(request: HistoryQuery) {
     const result = request.action === "search" ? await this.searchHistory(request) : await this.readHistory(request);
     if (result.ok === false) throw new HistoryQueryError(result.error);
@@ -370,17 +379,17 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
     }
     if (this.#state === "starting" && this.#startPromise === null) {
       this.#state = "closed";
-      await this.#readers.terminate();
+      await Promise.all([this.#readers.terminate(), this.#terminateSearch()]);
       await (this.#termination ??= this.#worker.terminate());
       return;
     }
     if (this.#state === "failed") {
-      await this.#closeReaders();
+      await Promise.all([this.#closeReaders(), this.#terminateSearch()]);
       await (this.#termination ??= this.#worker.terminate());
       this.#state = "closed";
       return;
     }
-    await this.#closeReaders();
+    await Promise.all([this.#closeReaders(), this.#closeSearch()]);
     const response = await this.#request({ type: "close" });
     if (response.type !== "closed") throw new WorkbenchDatabaseFailure(`Unexpected database close response: ${response.type}`);
     this.#state = "closed";
@@ -396,11 +405,65 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
       const { used_heap_size: used, total_heap_size: total } = await worker.getHeapStatistics();
       return { used, total };
     };
-    const [writer, readers] = await Promise.all([
+    const [writer, readers, search] = await Promise.all([
       read(this.#state === "closed" || this.#state === "failed" ? null : this.#worker),
       this.#readers.heaps(),
+      read(this.#searchReady ? this.#search : null),
     ]);
-    return { writer, readers };
+    return { writer, readers, search };
+  }
+
+  #spawnSearch() {
+    const worker = new Worker(this.#workerUrl);
+    worker.on("message", (message: WorkbenchDatabaseWorkerMessage) => this.#receive(message));
+    worker.on("error", (error) => this.#fail(error));
+    worker.on("exit", (code) => {
+      // Closing and termination detach the worker first; any other exit loses the index every search needs.
+      if (this.#search === worker && this.#state !== "closed" && this.#state !== "failed") {
+        this.#fail(new Error(`Workbench database search worker exited unexpectedly with code ${code}`));
+      }
+    });
+    return worker;
+  }
+
+  async #openSearch() {
+    if (this.#searchReady) return;
+    const worker = this.#search ??= this.#spawnSearch();
+    const response = await this.#request({ type: "initializeSearch", databasePath: this.#databasePath }, worker);
+    if (response.type !== "ready") throw new WorkbenchDatabaseFailure(`Unexpected database search worker startup response: ${response.type}`);
+    this.#searchReady = true;
+  }
+
+  /** Calls already posted finish first: the worker answers in order and closes on the close request. */
+  async #closeSearch() {
+    const worker = this.#search;
+    if (!worker || !this.#searchReady) return await this.#terminateSearch();
+    this.#search = null;
+    this.#searchReady = false;
+    const response = await this.#request({ type: "close" }, worker);
+    if (response.type !== "closed") throw new WorkbenchDatabaseFailure(`Unexpected database search worker close response: ${response.type}`);
+  }
+
+  async #terminateSearch() {
+    const worker = this.#search;
+    this.#search = null;
+    this.#searchReady = false;
+    await worker?.terminate();
+  }
+
+  /**
+   * The writer's change log marks every committed change to searchable text; moving those marks into the search worker before a
+   * search call lets the search see every write committed before it. Chained, so marks reach the worker in drain order.
+   */
+  #freshenSearch() {
+    const fresh = this.#searchFreshness.catch(() => {}).then(async () => {
+      const drained = await this.#request({ type: "call", name: "drainHistoryChanges", args: [] });
+      if (drained.type !== "result") throw new WorkbenchDatabaseFailure(`Unexpected drainHistoryChanges response: ${drained.type}`);
+      const keys = drained.result as WorkbenchDatabaseRequestResult<"drainHistoryChanges">;
+      if (keys.length) await this.#request({ type: "call", name: "applyHistoryChanges", args: [keys] });
+    });
+    this.#searchFreshness = fresh;
+    return fresh;
   }
 
   async #openReaders() {
@@ -425,7 +488,9 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
     const local = definition.local?.(...args);
     if (local) return local.value as WorkbenchDatabaseRequestResult<Name>;
     await this.start();
-    const response = await this.#request({ type: "call", name, args }, undefined, signal);
+    const request = { type: "call", name, args } as const;
+    if (isWorkbenchDatabaseSearchRequest(request)) await this.#freshenSearch();
+    const response = await this.#request(request, undefined, signal);
     if (response.type !== "result") throw new WorkbenchDatabaseFailure(`Unexpected ${name} response: ${response.type}`);
     return response.result as WorkbenchDatabaseRequestResult<Name>;
   }
@@ -434,7 +499,7 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
   async #request(request: WorkbenchDatabaseRequestPayload, target?: WorkbenchDatabaseReader, signal?: AbortSignal): Promise<WorkbenchDatabaseResponse> {
     const precedingThreadStateWrite = this.#threadStateWrite;
     if (this.#suspension && request.type !== "suspend" && request.type !== "resume"
-      && request.type !== "close" && request.type !== "initializeReader") {
+      && request.type !== "close" && request.type !== "initializeReader" && request.type !== "initializeSearch") {
       await this.#suspension.admission;
     }
     const ordering = getWorkbenchDatabaseRequestOrdering(request);
@@ -442,12 +507,21 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
     if (this.#state === "failed") return Promise.reject(this.#failure);
     if (this.#state === "closed") return Promise.reject(new WorkbenchDatabaseFailure("Workbench database is closed"));
     const readClass = getWorkbenchDatabaseReadClass(request);
+    const searchWorker = !target && request.type === "call" && isWorkbenchDatabaseSearchRequest(request) ? this.#search : undefined;
+    if (searchWorker === null || (searchWorker && !this.#searchReady)) {
+      return Promise.reject(new WorkbenchDatabaseFailure("Workbench database search worker is not running."));
+    }
     const id = this.#nextRequestId++;
     const response = new Promise<WorkbenchDatabaseResponse>((resolve, reject) => {
       this.#pending.set(id, { resolve, reject });
       const message = { ...request, id } satisfies WorkbenchDatabaseRequest;
       if (target) target.postMessage(message);
-      else if (readClass && this.#readers.ready) {
+      else if (searchWorker && request.type === "call") {
+        this.#reads.set(id, {
+          describe: getWorkbenchDatabaseCallDescription(request), name: request.name, postedAt: performance.now(), readClass: "search",
+        });
+        searchWorker.postMessage(message);
+      } else if (readClass && this.#readers.ready) {
         if (request.type === "call") this.#reads.set(id, {
           describe: getWorkbenchDatabaseCallDescription(request), name: request.name, postedAt: performance.now(), readClass,
         });
@@ -580,6 +654,7 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
     this.#suspension?.release();
     this.#suspension = null;
     void this.#readers.terminate();
+    void this.#terminateSearch();
     for (const pending of this.#pending.values()) pending.reject(this.#failure);
     this.#pending.clear();
     this.#writerQueue.clear();

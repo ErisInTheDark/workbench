@@ -150,7 +150,8 @@ export function getThreadItemRenderSignature(item: ThreadItem) {
       case "exitedReviewMode":
         return `${item.id}:${item.type}:${item.review}`;
       case "contextCompaction":
-        return `${item.id}:${item.type}:${item.status ?? ""}`;
+        // A handoff is written once, with the completion, and never changes.
+        return `${item.id}:${item.type}:${item.status ?? ""}:${item.handoff ? "handoff" : ""}`;
     }
     console.warn("Unrecognised transcript item uses a generic render signature.");
     return `${identity}:${stableStringify(item)}`;

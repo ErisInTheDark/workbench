@@ -81,11 +81,8 @@ function newestRunningCallVerb(items: readonly ThreadItem[], context: ThreadLive
   const runningIds = new Set(running.map(({ item }) => item.id));
   const childGroups = new Set(items.flatMap(item => item.type === "mcpToolCall" && item.server === "wb"
     && item.toolCallGroupId && runningIds.has(item.id) ? [item.toolCallGroupId] : []));
-  const rolloverGroups = new Set(items.flatMap(item => item.type === "mcpToolCall" && item.server === "wb"
-    && item.tool === "thread_compact" && item.toolCallGroupId ? [item.toolCallGroupId] : []));
   return running.findLast(({ item }) => !(item.type === "dynamicToolCall" && item.namespace === "opencode"
-    && item.tool === "execute" && item.toolCallGroupId
-    && (childGroups.has(item.toolCallGroupId) || rolloverGroups.has(item.toolCallGroupId))))?.verb ?? null;
+    && item.tool === "execute" && item.toolCallGroupId && childGroups.has(item.toolCallGroupId)))?.verb ?? null;
 }
 
 /** Whether the live turn is stopped on the user accepting a Git arc proposal, as CLI or MCP wait. */

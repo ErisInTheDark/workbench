@@ -4,9 +4,12 @@
  * - PROVIDER_SEARCH_PROOF/PROVIDER_SEARCH_PROOF_FILE: isolated project fixture read through WB search.
  * - PROVIDER_SHELL_PROOF_FILE: isolated project file written through the provider shell boundary.
  * - SCENARIO_COMPLETION: thread_state arguments that complete a default-workflow task.
+ * - SCENARIO_IMPLEMENT: thread_state steps entering implementation for scripted file edits.
  * - fakeCodexTool: script a Workbench tool through Codex code mode.
  * - fakeOpenCodeTool: script a Workbench tool through OpenCode's execute tool.
- * - createProviderBoundaryJourney: build one ordered behavioural journey for every real provider.
+ * - fakeOpenCodeDirectTool: script a non-code-mode tool through OpenCode's wbex namespace.
+ * - createProviderBoundaryJourney: build one ordered behavioural journey for every real provider, including agent-driven compaction
+ *   between turns and inside a live turn.
  */
 import { WORKBENCH_TURN_END_MARKER } from "../../shared/workbench/thread/thread-recovery-message";
 import { CLAUDE_COMMENTARY_HINT } from "../../daemon/server/providers/claude/ClaudeCommentaryNudge";
@@ -83,6 +86,13 @@ export function createProviderBoundaryJourney(
   holdCommand: (proof: string) => string,
   shellProofFile = PROVIDER_SHELL_PROOF_FILE,
 ) {
+  const compactedCompletion = {
+    ...SCENARIO_COMPLETION,
+    proofs: {
+      "compaction.narrative": "The fresh session received the scripted handoff and continues this fixed provider journey.",
+      "compaction.process_documents": "This isolated scenario has no registered process documents.",
+    },
+  };
   const question = (id: string) => ({
     questions: [{
       header: "scenario", id, question: `Scenario ${id}?`,
@@ -102,6 +112,8 @@ export function createProviderBoundaryJourney(
       : provider === "opencode"
         ? nameSuffix === "thread_state" ? fakeOpenCodeDirectTool(nameSuffix, args, text) : fakeOpenCodeTool(nameSuffix, args, text)
         : { ...(text === undefined ? {} : { text }), tool: { nameSuffix, arguments: args } };
+  const endTurn = (proof: string): FakeThreadAction => provider === "claude" ? { text: WORKBENCH_TURN_END_MARKER, bare: true }
+    : { text: provider === "codex" ? proof : "" };
   return {
     ask,
     fake: {
@@ -114,6 +126,20 @@ export function createProviderBoundaryJourney(
         call("request_user_input", question("dismiss-preserved"), `${heldProof} ${prefixProof}`),
       ],
       stop: (proof: string): FakeThreadAction[] => [call("shell", { command: holdCommand(proof) })],
+      /** Start compacting, leave one handoff note, then end the turn, which completes the compaction with what was recorded. */
+      compaction: (noteProof: string): FakeThreadAction[] => [
+        call("mcp_call", { server: "wb", tool: "compaction_start", arguments: {} }),
+        call("mcp_call", { server: "wb", tool: "compaction_note", arguments: { text: noteProof } }),
+        endTurn(noteProof),
+      ],
+      /** The same inside a user's turn, which also completes its task so Workbench does not wake the agent to finish it. */
+      liveCompaction: (noteProof: string): FakeThreadAction[] => [
+        call("mcp_call", { server: "wb", tool: "compaction_start", arguments: {} }),
+        call("mcp_call", { server: "wb", tool: "compaction_note", arguments: { text: noteProof } }),
+        call("thread_state", compactedCompletion),
+        call("thread_state", { mode: "Inspect" }),
+        endTurn(noteProof),
+      ],
       final: (prefixProof: string, finalProof: string, title: string, completionProof: string): FakeThreadAction[] => [
         ...(provider === "codex" ? [] : [call("shell", {
           command: `node -e "require('fs').writeFileSync('${shellProofFile}-approved','${finalProof}')"`,
@@ -126,7 +152,7 @@ export function createProviderBoundaryJourney(
           ...(provider === "claude" ? { requiredPromptText: [CLAUDE_COMMENTARY_HINT] } : {}),
         },
         call("shell", { command: `node -e "require('fs').writeFileSync('${shellProofFile}','${finalProof}')"` }),
-        call("thread_state", SCENARIO_COMPLETION, provider !== "codex" ? `${finalProof} ${prefixProof} ${title}` : undefined),
+        call("thread_state", compactedCompletion, provider !== "codex" ? `${finalProof} ${prefixProof} ${title}` : undefined),
         // Review denies shell; leaving it keeps the completed status for the turn's end.
         call("thread_state", { mode: "Inspect" }),
         call("shell", { command: holdCommand(completionProof) }),
@@ -155,6 +181,14 @@ export function createProviderBoundaryJourney(
       `2. ${ask("dismiss-preserved")}`,
       "3. Wait. Do not complete the task or make other calls.",
     ].join("\n"),
+    liveCompaction: (noteProof: string) => [
+      "Authorised compaction scenario. Follow exactly, in order.",
+      "1. Run the deferred Workbench tool compaction_start through mcp_call on server wb with no arguments.",
+      `2. Run the deferred Workbench tool compaction_note through mcp_call on server wb with exactly ${JSON.stringify({ text: noteProof })}.`,
+      `3. Call ${tools.taskComplete} with exactly ${JSON.stringify(compactedCompletion)}. This completion is authorised.`,
+      `4. Call ${tools.taskComplete} with exactly ${JSON.stringify({ mode: "Inspect" })}.`,
+      "5. End your turn with an empty final response. Make no other calls.",
+    ].join("\n"),
     stop: (proof: string) => [
       "Authorised interruption scenario. Follow exactly.",
       `1. ${hold(proof)}`,
@@ -176,7 +210,7 @@ export function createProviderBoundaryJourney(
         shellProofFile
       }','${finalProof}')"\`.`,
       `4. Quote "${finalProof}", "${prefixProof}", and the task title together in commentary.`,
-      `5. Call ${tools.taskComplete} with exactly ${JSON.stringify(SCENARIO_COMPLETION)}. This completion is authorised.`,
+      `5. Call ${tools.taskComplete} with exactly ${JSON.stringify(compactedCompletion)}. This completion is authorised.`,
       `6. Call ${tools.taskComplete} with exactly ${JSON.stringify({ mode: "Inspect" })}.`,
       `7. ${hold(completionProof)}`,
       "8. End with an empty final response.",

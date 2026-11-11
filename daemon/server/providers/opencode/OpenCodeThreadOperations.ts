@@ -29,7 +29,6 @@ import type WorkbenchProjectCatalogController from "../../project/WorkbenchProje
 import type WorkbenchQuestionnaireController from "../../interactions/WorkbenchQuestionnaireController";
 import type WorkbenchThreadStateFeature from "../../thread/WorkbenchThreadStateFeature";
 import type OpenCodeManagedSessionController from "./OpenCodeManagedSessionController";
-import ProviderCompactionCompletionController from "../../turn/ProviderCompactionCompletionController";
 import type { WorkbenchOpenCodeClient } from "./OpenCodeServiceController";
 import OpenCodeTranscriptAdapter, {
   openCodeTokenBreakdown,
@@ -41,12 +40,10 @@ import type { OpenCodeToolContext } from "./opencode-workbench-rpc";
 import OpenCodeThreadWindowLoader from "./OpenCodeThreadWindowLoader";
 import { nativeLocationKey } from "../../database/thread-identity/native-location-key";
 import type WorkbenchTranscriptReconciliationController from "../../transcript/WorkbenchTranscriptReconciliationController";
-import type WorkbenchThreadContextRolloverController from "../../turn/WorkbenchThreadContextRolloverController";
 import { getWorkbenchLifecycleTurnId } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadStateRecord } from "../../thread/workbench-thread-state-record";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import type { ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-context-usage";
-import { createWorkbenchContextRolloverInput } from "workbench-shared/workbench/thread/thread-context-rollover";
 
 type OpenCodeSteerEntry = Omit<WorkbenchSteerHistoryEntry, "threadId" | "turnId"> & {
   threadId: WorkbenchThreadId;
@@ -68,7 +65,6 @@ function steerInput(inputs: readonly WorkbenchUserInput[]): WorkbenchSteerHistor
 
 export interface OpenCodeThreadOperationsOptions {
   acquire: () => Promise<WorkbenchOpenCodeClient>;
-  waitForCompactionConnection(signal: AbortSignal): Promise<AbortSignal>;
   observe: (facts: WorkbenchProviderObservation) => Promise<void>;
   identities: WorkbenchThreadIdentityController;
   projects: Pick<WorkbenchProjectCatalogController, "resolveAgentEndpointProjectFromCwd" | "resolveProjectById">;
@@ -84,7 +80,6 @@ export interface OpenCodeThreadOperationsOptions {
   reconciliation: Pick<WorkbenchTranscriptReconciliationController, "reconcile">;
   readWorkingRecords(): Promise<Array<Pick<WorkbenchThreadStateRecord, "identity" | "lifecycle">>>;
   readProviderCursor(threadId: string, turnId: string): Promise<string | null | undefined>;
-  rollover: Pick<WorkbenchThreadContextRolloverController, "isActiveTool" | "toolFailed" | "toolStarted">;
   /** Workbench context due at this input boundary; each delivered text precedes the prompt. */
   collectInputContext(
     threadId: WorkbenchThreadId, trigger: WorkbenchContextTrigger, deliver: (text: string) => void, signal: AbortSignal,
@@ -175,9 +170,8 @@ function openCodeFailure(operation: string, error: unknown) {
 }
 
 export default class OpenCodeThreadOperations implements WorkbenchProviderThreads {
-  private readonly compactionCompletion = new ProviderCompactionCompletionController();
   hasPendingWork() {
-    return this.compactionCompletion.hasPendingWork() || this.pendingCreations.size > 0 || this.pendingPrompts.size > 0 || this.pendingSteerSessions.size > 0
+    return this.pendingCreations.size > 0 || this.pendingPrompts.size > 0 || this.pendingSteerSessions.size > 0
       || [...this.executions.values()].some(execution => execution.active || execution.admission !== null);
   }
   private readonly executions = new Map<string, SessionExecution>();
@@ -189,17 +183,6 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
   private readonly pendingSteers = new Map<string, Map<string, WorkbenchSteerHistoryEntry>>();
   private readonly pendingSteerSessions = new Map<string, Set<string>>();
   private readonly requestedInterruptions = new Set<string>();
-  private readonly replacementStarts = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
-  readonly contextRolloverTool = {
-    isActiveTool: (input: Parameters<WorkbenchThreadContextRolloverController["isActiveTool"]>[0]) =>
-      this.options.rollover.isActiveTool(input),
-    toolFailed: (
-      input: Parameters<WorkbenchThreadContextRolloverController["toolFailed"]>[0],
-      error: unknown,
-    ) => this.options.rollover.toolFailed(input, error),
-    toolStarted: (input: Parameters<WorkbenchThreadContextRolloverController["toolStarted"]>[0]) =>
-      this.options.rollover.toolStarted(input),
-  };
 
   readonly history = {
     materialize: async (threadId: string, turnId: string | null, signal: AbortSignal) => {
@@ -236,85 +219,6 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     }
     return texts;
   }
-
-  readonly contextRollover = {
-    requestDirective: async (input: { instruction: string; key: string; threadId: string; turnId: string }) => {
-      const { binding } = await this.native(input.threadId);
-      const execution = this.execution(binding.nativeThreadId);
-      const turnId = WorkbenchTurnIdSchema.parse(input.turnId);
-      if (!execution.active
-        || execution.kind !== "prompt"
-        || execution.turn?.threadId !== WorkbenchThreadIdSchema.parse(input.threadId)
-        || execution.turn.turnId !== turnId) {
-        throw new Error("OpenCode context rollover directive has no matching active turn.");
-      }
-      const client = await this.options.acquire();
-      await client.session.instructions.entry.put({
-        sessionID: binding.nativeThreadId,
-        key: input.key,
-        value: input.instruction,
-      });
-    },
-    replace: async (input: { summary: string; threadId: string; turnId: string }) => {
-      const { binding: retiring, identity } = await this.native(input.threadId);
-      const retiringExecution = this.execution(retiring.nativeThreadId);
-      const retiringTurnId = WorkbenchTurnIdSchema.parse(input.turnId);
-      if (!retiringExecution.active
-        || retiringExecution.kind !== "prompt"
-        || retiringExecution.turn?.threadId !== identity.threadId
-        || retiringExecution.turn.turnId !== retiringTurnId) {
-        throw new Error("OpenCode context rollover has no matching active retiring turn.");
-      }
-      const client = await this.options.acquire();
-      const oldSession = this.sessions.get(retiring.nativeThreadId)
-        ?? await client.session.get({ sessionID: retiring.nativeThreadId }, { signal: this.options.signal });
-      const entry = await this.options.state.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId);
-      if (!entry || entry.entryKind === "draft") throw new Error("OpenCode rollover thread state is unavailable.");
-      const settings = entry.profile?.settings;
-      const session = await client.session.create({
-        location: { directory: oldSession.location.directory },
-        ...(settings?.model ? { model: modelRef(settings.model, settings.reasoningEffort) } : {}),
-        ...this.options.managed.creation(),
-      });
-      this.sessions.set(session.id, session);
-      const native = {
-        harness: "opencode",
-        nativeLocation: session.location.directory,
-        nativeThreadId: NativeThreadIdSchema.parse(session.id),
-      };
-      await this.options.identities.reserveReplacementBinding({
-        threadId: identity.threadId,
-        native,
-        reservedAt: Date.now(),
-      });
-      const started = Promise.withResolvers<void>();
-      this.replacementStarts.set(session.id, started);
-      let admitted = false;
-      try {
-        await this.interruptSession(identity.threadId, retiring.nativeThreadId);
-        const result = await this.submit({
-          threadId: identity.threadId,
-          clientMessageId: randomUUID(),
-          input: createWorkbenchContextRolloverInput(input.summary),
-          intent: "newTurn",
-        });
-        if (result.kind !== "started") throw new Error("OpenCode rollover summary was admitted as a steer.");
-        admitted = true;
-        await started.promise;
-      } catch (error) {
-        if (!admitted) {
-          try {
-            await this.options.identities.releaseReplacementBinding({ threadId: identity.threadId, native });
-          } catch (releaseError) {
-            logProcess({ source: "OPENCODE", subject: "unused rollover binding release", status: "failed", error: releaseError });
-          }
-        }
-        throw error;
-      } finally {
-        if (this.replacementStarts.get(session.id) === started) this.replacementStarts.delete(session.id);
-      }
-    },
-  };
 
   readonly interactions: WorkbenchProviderInteractions = {
     pending: async () => [],
@@ -508,15 +412,14 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
   ): Promise<WorkbenchThreadMessageResult> {
     const client = await this.options.acquire();
     const entry = await this.options.state.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId);
-    let session = this.sessions.get(binding.nativeThreadId);
-    if (!session || !execution.turn) {
-      const [freshSession, inbox, stored] = await Promise.all([
-        client.session.get({ sessionID: binding.nativeThreadId }, { signal: this.options.signal }),
+    const recoverExecution = !this.sessions.has(binding.nativeThreadId) || !execution.turn;
+    let session = await client.session.get({ sessionID: binding.nativeThreadId }, { signal: this.options.signal });
+    this.sessions.set(binding.nativeThreadId, session);
+    if (recoverExecution) {
+      const [inbox, stored] = await Promise.all([
         client.session.inbox.list({ sessionID: binding.nativeThreadId }, { signal: this.options.signal }),
         this.options.reader.readPage({ threadId: identity.threadId, cursor: null }),
       ]);
-      session = freshSession;
-      this.sessions.set(binding.nativeThreadId, session);
       const latest = stored?.thread.turns.at(-1);
       if (latest) {
         execution.turn = {
@@ -677,29 +580,28 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     await this.sync(threadId);
   }
 
-  async compact(threadId: string, options: Parameters<WorkbenchProviderThreads["compact"]>[1]) {
-    const { binding } = await this.native(threadId);
+  /** A new OpenCode session in the same folder, created with current managed instructions, waits as the thread's next binding. */
+  async replaceSession(threadId: string) {
+    const { binding: current, identity } = await this.native(threadId);
     const client = await this.options.acquire();
-    const callerSignal = options.signal ? AbortSignal.any([options.signal, this.options.signal]) : this.options.signal;
-    const connectionSignal = await this.options.waitForCompactionConnection(callerSignal);
-    const signal = AbortSignal.any([callerSignal, connectionSignal]);
-    signal.throwIfAborted();
-    const active = await client.session.active({ signal });
-    if (active[binding.nativeThreadId]) throw new Error("OpenCode cannot auto-compact during an active execution.");
-    await this.compactionCompletion.run(binding.nativeThreadId, {
-      ...options.scope,
-      threadId: WorkbenchThreadIdSchema.parse(threadId),
-    }, signal, async () => {
-      await client.session.compact({ sessionID: binding.nativeThreadId }, { signal });
+    const previous = this.sessions.get(current.nativeThreadId)
+      ?? await client.session.get({ sessionID: current.nativeThreadId }, { signal: this.options.signal });
+    const entry = await this.options.state.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId);
+    if (!entry || entry.entryKind === "draft") throw new Error("OpenCode thread state is unavailable for a fresh session.");
+    const settings = entry.profile?.settings;
+    const session = await client.session.create({
+      location: { directory: previous.location.directory },
+      ...(settings?.model ? { model: modelRef(settings.model, settings.reasoningEffort) } : {}),
+      ...this.options.managed.creation(),
     });
-  }
-
-  /** `failure` is OpenCode's own reason for a failed compaction, so the caller sees why instead of a bare failure. */
-  observeCompaction(sessionID: string, phase: "started" | "completed" | "failed", reference?: string, failure?: string) {
-    if (phase === "started") return this.compactionCompletion.started(sessionID, reference ?? sessionID);
-    if (phase === "completed") this.compactionCompletion.completed(sessionID);
-    else this.compactionCompletion.failed(sessionID, new Error(failure ? `OpenCode compaction failed: ${failure.slice(0, 500)}` : "OpenCode compaction failed."));
-    return null;
+    this.sessions.set(session.id, session);
+    // An unused fresh session from an earlier compaction is superseded by this one.
+    if (current.pending) await this.options.identities.releaseReplacementBinding({ threadId: identity.threadId, native: current });
+    await this.options.identities.reserveReplacementBinding({
+      threadId: identity.threadId,
+      native: { harness: "opencode", nativeLocation: session.location.directory, nativeThreadId: NativeThreadIdSchema.parse(session.id) },
+      reservedAt: Date.now(),
+    });
   }
 
   /**
@@ -1005,16 +907,13 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
       execution.usageContextWindow = undefined;
     }
     execution.active = true;
-    this.replacementStarts.get(nativeThreadId)?.resolve();
   }
 
-  markExecutionSettled(nativeThreadId: string, status: "completed" | "interrupted" | "failed" = "completed") {
+  markExecutionSettled(nativeThreadId: string) {
     const execution = this.execution(nativeThreadId);
     execution.active = false;
     execution.settlements++;
     for (const waiter of this.settlementWaiters.get(nativeThreadId) ?? []) waiter();
-    if (status === "completed") this.compactionCompletion.settled(nativeThreadId);
-    else this.compactionCompletion.failed(nativeThreadId, new Error("OpenCode compaction was interrupted or failed."));
   }
 
   async recordUsage(
@@ -1159,7 +1058,6 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
         session.location.directory, { endpointName: "OpenCode provider history" },
       );
     const latest = options.window?.latest !== false;
-    const activeCompactionItemId = latest ? this.compactionCompletion.currentScope(session.id)?.itemId : undefined;
     const canCommit = (latestTurnId: WorkbenchTurnId | null) => options.canCommit?.(latestTurnId) !== false
       && execution.turn === startingTurn && execution.intentVersion === startingIntent
       && !(latest && execution.active && execution.turn && latestTurnId !== execution.turn.turnId);
@@ -1167,7 +1065,6 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
       id: resolution.project.id,
       rootPath: resolution.project.rootPath,
     }, {
-      ...(activeCompactionItemId ? { activeCompactionItemId } : {}),
       keepLatestTurnOpen: latest && this.pendingSteerSessions.has(session.id),
       settleUsage: latest && Boolean(options.window),
       ...options,

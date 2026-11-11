@@ -1,10 +1,15 @@
 /*
  * Exports:
  * - WorkbenchPromptContext/WorkbenchPromptInstructions/WorkbenchActivatedSkillCatalog/WorkbenchSkillLayer: stable prompt assembly contracts.
- * - ensure/build Workbench prompt functions: delegate each source-consuming call through the current assembly generation, refreshed after source edits.
+ * - ensureWorkbenchPromptFiles: install prompt files through the current assembly generation.
+ * - buildWorkbenchPromptInstructions: assemble fresh prompt instructions.
+ * - buildWorkbenchThreadUtilityDeveloperInstructions: assemble utility-thread developer instructions.
  * - listWorkbenchPromptSkills: the skill catalog entries a build would list now.
  * - buildWorkbenchActivatedSkillCatalog: load fresh bodies for validated slash-activated skills, with each body's declared layer.
+ * - readWorkbenchLibraryInstruction: one Library instruction file as currently edited, runtime slots left unfilled.
  * - buildWorkbenchManagedThreadInstructions/buildWorkbenchManagedThreadActivatedSkills: shared managed-thread instruction and activated-skill assembly with one filtering pipeline.
+ * - ManagedThreadInstructionContext/WorkbenchInstructionPrefix/WorkbenchInstructionPrefixContext/WorkbenchInstructionPrefixContextSchema: managed prefix inputs, shape and validation.
+ * - WorkbenchManagedThreadActivatedSkills/WorkbenchManagedThreadInstructions: managed assembly results.
  * - filterWorkbenchInstructionContent/listWorkbenchInstructionMechanics: final selector filtering and capability-backed availability helpers.
  * - default WorkbenchPromptFiles: stable public prompt API.
  */
@@ -47,6 +52,10 @@ export async function buildWorkbenchActivatedSkillCatalog(
   context: WorkbenchPromptContext = {},
 ): Promise<WorkbenchActivatedSkillCatalog> {
   return await (await loadWorkbenchPromptAssembly()).buildWorkbenchActivatedSkillCatalog(context);
+}
+
+export async function readWorkbenchLibraryInstruction(relativePath: string) {
+  return await (await loadWorkbenchPromptAssembly()).readWorkbenchLibraryInstruction(relativePath);
 }
 
 export async function buildWorkbenchThreadUtilityDeveloperInstructions(

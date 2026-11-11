@@ -31,7 +31,7 @@ function fixture(providerWarning?: string) {
       history: { materialize: unused },
       create: unused, list: unused, read: unused,
       submit: async input => { messages.push(input); return { kind: "steered", turnId: "wb-turn", ...(providerWarning ? { warning: providerWarning } : {}) }; },
-      rename: unused, compact: unused, relocate: unused,
+      rename: unused, replaceSession: unused, relocate: unused,
       interrupt: async threadId => {
         stopOrder.push("interrupt");
         if (interruptFailure) throw new Error("interruption failed");
@@ -251,10 +251,27 @@ test("provider deletion rejects unsupported and ambiguous targets before any des
   await assert.rejects(f.controller.handle("thread/provider/delete", { threadId: "wb-thread" }), /does not support/);
   const identity = await f.owners.identities.resolve({ threadId: WorkbenchThreadIdSchema.parse("wb-thread") });
   assert.ok(identity);
-  f.owners.identities.resolve = async () => ({ ...identity, bindings: [...identity.bindings, ...identity.bindings] });
+  f.owners.identities.resolve = async () => ({ ...identity, bindings: [
+    ...identity.bindings, { ...identity.bindings[0]!, harness: "claude" },
+  ] });
   f.provider.threads.delete = async () => assert.fail("Ambiguous deletion must not reach the provider");
   await assert.rejects(f.controller.handle("thread/provider/delete", { threadId: "wb-thread" }), /unambiguous/);
   assert.deepEqual(f.mutations, []);
+});
+
+test("provider deletion delegates to the current provider after compaction adds historical bindings", async () => {
+  const f = fixture();
+  const identity = await f.owners.identities.resolve({ threadId: WorkbenchThreadIdSchema.parse("wb-thread") });
+  assert.ok(identity);
+  f.owners.identities.resolve = async () => ({ ...identity, bindings: [
+    ...identity.bindings,
+    { ...identity.bindings[0]!, nativeThreadId: NativeThreadIdSchema.parse("older-native-thread") },
+  ] });
+  const deleted: string[] = [];
+  f.provider.threads.delete = async threadId => { deleted.push(threadId); };
+  await f.controller.handle("thread/provider/delete", { threadId: "wb-thread" });
+  assert.deepEqual(deleted, ["wb-thread"]);
+  assert.deepEqual(f.mutations, [], "deletion must not mutate Workbench state or history");
 });
 
 test("message admission ignores browser steer classification", async () => {

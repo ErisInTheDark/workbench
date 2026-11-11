@@ -4,8 +4,8 @@
  * - CompactionQueueDelivery: admit one merged queued message inside the admission its compaction holds.
  * - CompactionQueueHandoff: queued messages a retiring generation hands to the current one.
  * - heldSteerInput: convert message input to held-steer history input with explicit placeholders.
- * - default WorkbenchThreadCompactionController: own canonical compaction admission, execution, failure settlement and the
- *   compaction queue: in-admission delivery, generation handoff and stranded-hold retirement.
+ * - default WorkbenchThreadCompactionController: own canonical compaction admission (the agent's hidden compaction turn runs inside it),
+ *   failure settlement and the compaction queue: in-admission delivery, generation handoff and stranded-hold retirement.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -17,11 +17,11 @@ import type { WorkbenchThreadMessage } from "workbench-shared/workbench/thread/t
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
 import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import {
-  WorkbenchItemIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchTurnId,
+  WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId, type WorkbenchTurnId,
 } from "workbench-shared/workbench/identity";
 
 type CompactionProvider = {
-  threads: Pick<WorkbenchProvider["threads"], "compact" | "latestTurn">;
+  threads: Pick<WorkbenchProvider["threads"], "latestTurn">;
 };
 
 export type QueuedThreadMessage = Pick<Extract<WorkbenchThreadMessage, { intent: "continue" | "newTurn" }>,
@@ -57,8 +57,10 @@ interface CompactionQueue {
 type CompactionOutcome = "completed" | "failed" | "aborted";
 
 interface QueueRun<T> {
-  /** Run native compaction first; false only for a handed-off queue whose compaction already finished. */
+  /** Run compaction first; false only for a handed-off queue whose compaction already finished. */
   native: boolean;
+  /** The agent compacts inside its live turn instead of a hidden one; settles when that compaction ends. */
+  live?: Promise<void>;
   signal?: AbortSignal;
   /** The admission that triggered compaction; it runs after compaction and before the queue, in send order. */
   then?: () => Promise<T>;
@@ -111,10 +113,11 @@ export default class WorkbenchThreadCompactionController {
   constructor(
     private readonly admission: Pick<WorkbenchThreadAdmissionController, "run">,
     private readonly ports: {
+      /** Run the agent's hidden compaction turn inside this admission; resolves once the thread moved to a fresh session. */
+      compactInTurn(threadId: WorkbenchThreadId, admission: WorkbenchThreadAdmissionTicket): Promise<void>;
       record: DaemonTranscriptRegistration["record"];
       setCompacting?(threadId: string, compacting: boolean): void;
       now(): number;
-      itemId?(): string;
       log?: ProcessLogPort;
       /** Give queued messages to the current generation's admission; rejects when none can take them. */
       handoff?(threadId: string, handoff: CompactionQueueHandoff): Promise<void>;
@@ -132,6 +135,17 @@ export default class WorkbenchThreadCompactionController {
     return this.exclusive(threadId, () => this.admission.run(
       threadId,
       ticket => this.runQueue(threadId, provider, ticket, { native: true, signal }),
+    ));
+  }
+
+  /**
+   * Queue messages behind a compaction the agent runs inside its live turn, from now until `done` settles, then deliver them to
+   * the fresh session; messages wait as held steers like any compaction's.
+   */
+  compactLive(threadId: string, provider: CompactionProvider, done: Promise<void>) {
+    return this.exclusive(threadId, () => this.admission.run(
+      threadId,
+      ticket => this.runQueue(threadId, provider, ticket, { native: true, live: done }),
     ));
   }
 
@@ -263,7 +277,9 @@ export default class WorkbenchThreadCompactionController {
       signal?.throwIfAborted();
       if (!turn) throw new Error("Compaction requires an existing turn.");
       turnId.resolve(WorkbenchTurnIdSchema.parse(turn.id));
-      if (native) await this.compactNative(threadId, provider, WorkbenchTurnIdSchema.parse(turn.id), signal);
+      if (options.live) await options.live;
+      else if (native) await this.ports.compactInTurn(WorkbenchThreadIdSchema.parse(threadId), ticket);
+      signal?.throwIfAborted();
       outcome = "completed";
     } catch (error) {
       turnId.reject(error);
@@ -284,22 +300,6 @@ export default class WorkbenchThreadCompactionController {
     }
     if (failure) throw failure;
     return result;
-  }
-
-  private async compactNative(threadId: string, provider: CompactionProvider, turnId: WorkbenchTurnId, signal?: AbortSignal) {
-    const scope = { itemId: WorkbenchItemIdSchema.parse(this.ports.itemId?.() ?? randomUUID()), turnId };
-    const canonicalThreadId = WorkbenchThreadIdSchema.parse(threadId);
-    const marker = (phase: "started" | "failed") => this.ports.record([{
-      kind: "contextCompaction", itemId: scope.itemId, threadId: canonicalThreadId, turnId,
-      phase, observedAt: this.ports.now(), reference: null,
-    }], { source: "workbench" });
-    await marker("started");
-    try {
-      await provider.threads.compact(threadId, { scope, signal });
-    } catch (error) {
-      await marker("failed");
-      throw error;
-    }
   }
 
   /** Completed compaction delivers the queue in its own admission; failure leaves it undelivered; retirement hands it off. */

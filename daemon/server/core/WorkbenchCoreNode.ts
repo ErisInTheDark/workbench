@@ -74,6 +74,7 @@ import WorkbenchThreadInstructionPins from "../thread/WorkbenchThreadInstruction
 import WorkbenchThreadInstructionBuilder from "../thread/WorkbenchThreadInstructionBuilder";
 import { hasWorkbenchToolReferences } from "../lib/workbench/instructions/tool-reference-markup";
 import WorkbenchTurnRuntimeFeature, { type WorkbenchCoreTranscript } from "./WorkbenchTurnRuntimeFeature";
+import createWorkbenchHandoffParts from "./workbench-handoff-parts";
 
 const startupDiagnostics = process.env.WORKBENCH_STARTUP_DIAGNOSTICS === "1";
 
@@ -151,18 +152,19 @@ function createWorkbenchCoreFeature(
     pins: threadInstructionPins,
   });
   const turns = new WorkbenchTurnRuntimeFeature({
-    database, transcript, turnRecovery, identities: threadIdentity, lookup, settings, projectCatalog, run,
+    database, transcript, turnRecovery, identities: threadIdentity, lookup, settings, projectCatalog, run, lease,
     providers: () => providers,
     accountLimits: () => accountLimits,
     setSummaryFacts,
     readPendingApproval: threadId => interactions.readPendingApproval(threadId),
     shells: getProcessWorkbenchAgentMcpRequestRegistry(),
     prefixes: threadInstructionPins,
+    handoffParts: () => handoffParts,
     log: logProcess,
   });
   let stopShellObservation: (() => void) | null = null;
   const undeliveredMessagesOwner = {};
-  const { admission, autoCompact, autoResume, compaction, contextRollover: threadContextRollover, continuations, turnLiveness, turnSettlement } = turns;
+  const { admission, autoCompact, autoResume, compaction, handoffs: threadHandoffs, continuations, turnLiveness, turnSettlement } = turns;
   const { transcriptReader, transcriptReconciliation } = turns;
   const facts = new WorkbenchThreadFactsFeature({
     context, database, transcript, lookup, projectCatalog, settings, run, lease,
@@ -183,6 +185,7 @@ function createWorkbenchCoreFeature(
     readLedger: async threadId => await database.readWorkflowLedger(threadId),
     readPins: async threadId => await threadInstructionPins.read(threadId),
   });
+  const handoffParts = createWorkbenchHandoffParts({ database, transcript, lookup, threadWorkflow, threadInstructions, agentContext });
   const providers = new WorkbenchProviderDispatcher(run, {
     nativeLocations: {
       pending: threadId => threadIdentity.pendingRelocation(ThreadReferenceSchema.parse(threadId)),
@@ -254,7 +257,7 @@ function createWorkbenchCoreFeature(
     getProjectCatalog: () => projectCatalog.getCurrentSnapshot(),
     gitArcs: gitArc,
     settlementHold: threadId => facts.settlementHold(threadId),
-    compactThread: input => threadContextRollover.acceptSummary(input),
+    isCompactionTurn: (threadId, turnId) => threadHandoffs.isCompactionTurn(threadId, turnId),
     refreshThread: (harness, target) => continuations.refresh(harness, target),
     listSubagents: (projectId) => collaboration.subagents.listRelationships(projectId),
     log: logProcess,
@@ -477,7 +480,7 @@ function createWorkbenchCoreFeature(
     voiceSettings,
     browseSessionCleanup, daemonRequests, gitArc, gitPeer, branchPositions, harnesses, mcpServers, messages, modules, network, projectCatalog, projectSnapshot, projectStore, questionnaires, stats, subagents, subagentQueues: queues, threadGit, threadState: threadStateFeature, threadActions, threadSkills: facts.skills, threadTodos: facts.todos, threadWorkflow, threadInstructions, transcriptReader, transcriptReconciliation,
     vis,
-    threadContextRollover,
+    threadHandoffs,
     workingTree,
     accountLimits,
     threadRuntime: turns.threadRuntime,
@@ -494,6 +497,8 @@ function createWorkbenchCoreFeature(
         // Yielded shells and connected thread MCP servers belong to their turn.
         if (observed.lifecycle?.event?.kind === "turnCompleted") {
           const threadId = observed.lifecycle.threadId;
+          // Some providers' transcripts already read the turn ended before its end is recorded; their own end report is final.
+          void threadHandoffs.observeTurnSettled({ threadId, turnId: observed.lifecycle.event.turnId, state: observed.lifecycle.event.status });
           getProcessWorkbenchAgentMcpRequestRegistry().stopBackgroundShells(threadId);
           void mcpServers.endTurn(threadId).catch((error: unknown) =>
             logProcess({ source: "MCP", subject: "finished turn thread servers release", status: "failed", error }));
@@ -507,7 +512,7 @@ function createWorkbenchCoreFeature(
   };
   return new WorkbenchCoreFeature({
     hasPendingWork: () => admission.hasPendingWork() || compaction.hasPendingWork()
-      || autoCompact.hasPendingWork() || autoResume.hasPendingWork() || threadContextRollover.hasPendingWork()
+      || autoCompact.hasPendingWork() || autoResume.hasPendingWork() || threadHandoffs.hasPendingWork()
       || launches.hasPendingWork() || stats.hasPendingWork() || transcriptReconciliation.hasPendingWork(),
     captureReloadState: (): WorkbenchCoreReloadState => ({
       projectStartup: projectCatalog.captureReloadState(),
@@ -570,6 +575,7 @@ function createWorkbenchCoreFeature(
       stopShellObservation = null;
       getProcessWorkbenchAgentMcpRequestRegistry().releaseUndeliveredMessages(undeliveredMessagesOwner);
       facts.stopObserving();
+      turns.stopObserving();
       network.stopObserving();
       unsubscribeAutoCompactSettled();
       unsubscribeTurnStarted();
@@ -581,7 +587,7 @@ function createWorkbenchCoreFeature(
       facts.disposeVis();
       continuations.dispose();
       autoResume.dispose();
-      await threadContextRollover.dispose();
+      await threadHandoffs.dispose();
       await autoCompact.dispose();
       await admission.dispose();
       reportPhase("orphaned turn sweep disposal");

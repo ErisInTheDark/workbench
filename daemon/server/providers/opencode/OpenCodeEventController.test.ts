@@ -1,25 +1,22 @@
 /*
- * No production exports. Tests protect direct live text recording, compaction report ordering, and one terminal canonical settlement.
+ * No production exports. Tests protect direct live text recording, maintenance executions owning no user turn, and one terminal canonical settlement.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { OpenCodeEvent } from "@opencode/client";
-import {
-  ProjectIdSchema, WorkbenchItemIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema,
-} from "workbench-shared/workbench/identity";
+import { ProjectIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchTranscriptNotification } from "workbench-shared/workbench/provider/provider-observation";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import OpenCodeEventController from "./OpenCodeEventController";
 import type OpenCodeTranscriptAdapter from "./OpenCodeTranscriptAdapter";
 import { OPENCODE_COMMENTARY_TOOL_NAME } from "./opencode-workbench-rpc";
 import { readTranscriptText } from "workbench-shared/workbench/transcript/thread-transcript-stream";
-import { WORKBENCH_THREAD_COMPACT_NATIVE_TOOL_NAME } from "workbench-shared/workbench/thread/thread-context-rollover";
 
-test("compaction execution settles without accepting a user turn or continuing its task", async () => {
+test("a maintenance execution settles without accepting a user turn or continuing its task", async () => {
   let active = false;
   const owner = new OpenCodeEventController({
-    observe: async () => { assert.fail("Compaction cannot change the task lifecycle"); },
-    broadcast: () => { assert.fail("Compaction cannot announce a user turn"); },
+    observe: async () => { assert.fail("Maintenance cannot change the task lifecycle"); },
+    broadcast: () => { assert.fail("Maintenance cannot announce a user turn"); },
     threads: {
       ...executionLifecycle,
       currentTurn: () => ({ threadId, turnId }),
@@ -30,7 +27,7 @@ test("compaction execution settles without accepting a user turn or continuing i
     transcript: {
       appendText: () => undefined,
       recordItem: async () => "item" as never,
-      recordCompaction: async () => undefined, recordTurnState: async () => { assert.fail("Compaction cannot reopen a settled user turn"); },
+      recordTurnState: async () => { assert.fail("Maintenance cannot reopen a settled user turn"); },
     },
   });
   for (const type of ["session.inbox.delivered", "session.execution.started", "session.execution.succeeded"]) {
@@ -45,7 +42,7 @@ test("reasoning deltas target the visible canonical section before completion", 
     observe: async () => undefined,
     threads: { ...executionLifecycle, currentTurn: () => ({ threadId, turnId }),
       syncNative: async () => ({ threadId, turn: turn() }) },
-    transcript: { recordItem: async () => "item" as never, recordCompaction: async () => undefined, recordTurnState: async () => undefined,
+    transcript: { recordItem: async () => "item" as never, recordTurnState: async () => undefined,
       appendText: input => { deltas.push(input); } },
   });
   await owner.accept(event({ type: "session.reasoning.started", created: 1,
@@ -67,7 +64,7 @@ test("previews join exact native calls in either order and cannot survive reques
     threads: { ...executionLifecycle, currentTurn: () => ({ threadId, turnId }),
       syncNative: async () => ({ threadId, turn: turn() }) },
     transcript: {
-      appendText: () => undefined, recordCompaction: async () => undefined, recordTurnState: async () => undefined,
+      appendText: () => undefined, recordTurnState: async () => undefined,
       recordItem: async input => { items.push(input); return `canonical-${input.source.reference}` as never; },
       previewToolPatch: input => { previews.push(input); },
     },
@@ -101,7 +98,7 @@ test("native error metadata marks success events failed while retaining complete
     observe: async () => undefined,
     threads: { ...executionLifecycle, currentTurn: () => ({ threadId, turnId: current }),
       syncNative: async () => ({ threadId, turn: { ...turn(), id: current } }) },
-    transcript: { appendText: () => undefined, recordCompaction: async () => undefined, recordTurnState: async () => undefined,
+    transcript: { appendText: () => undefined, recordTurnState: async () => undefined,
       recordItem: async input => { items.push(input); return "canonical" as never; } },
   });
   await owner.accept(event({ type: "session.tool.input.started", created: 1, data: { sessionID: "session", id: "call", name: "execute" } }));
@@ -122,7 +119,7 @@ test("commentary tool input records exact commentary on one item and never a too
   const owner = new OpenCodeEventController({
     observe: async () => undefined,
     threads: { ...executionLifecycle, currentTurn: () => ({ threadId, turnId }), syncNative: async () => ({ threadId, turn: turn() }) },
-    transcript: { appendText: () => undefined, recordCompaction: async () => undefined, recordTurnState: async () => undefined,
+    transcript: { appendText: () => undefined, recordTurnState: async () => undefined,
       recordItem: async input => { items.push(input); return "canonical" as never; } },
   });
   const data = { sessionID: "session", id: "message" };
@@ -146,7 +143,7 @@ test("write settlement replaces its live preview on the same canonical item for 
       observe: async () => undefined,
       threads: { ...executionLifecycle, currentTurn: () => ({ threadId, turnId }),
         syncNative: async () => ({ threadId, turn: turn() }) },
-      transcript: { appendText: () => undefined, recordCompaction: async () => undefined, recordTurnState: async () => undefined,
+      transcript: { appendText: () => undefined, recordTurnState: async () => undefined,
         recordItem: async input => { items.push(input); return "canonical-write" as never; },
         previewToolPatch: input => { previews.push(input); } },
     });
@@ -176,7 +173,6 @@ test("write settlement replaces its live preview on the same canonical item for 
 });
 
 const executionLifecycle = {
-  observeCompaction: () => null,
   acceptExecutionEvent: () => true,
   markExecutionSettled: (_sessionID: string) => undefined,
   markExecutionStarted: (_sessionID: string) => undefined,
@@ -198,7 +194,7 @@ test("invalidates cached model catalogues on provider catalogue events", async (
     transcript: {
       appendText: () => undefined,
       recordItem: async () => "item" as never,
-      recordCompaction: async () => undefined, recordTurnState: async () => undefined,
+      recordTurnState: async () => undefined,
     },
   });
   await controller.accept({ type: "model.updated" } as never);
@@ -207,8 +203,8 @@ test("invalidates cached model catalogues on provider catalogue events", async (
   assert.deepEqual(notifications, ["models/updated", "models/updated"]);
 });
 
-test("direct wb tool events, including context rollover, stay hidden and do not own replacement settlement", async () => {
-  for (const name of [WORKBENCH_THREAD_COMPACT_NATIVE_TOOL_NAME, "wbex_git_arc_status", "wb_thread_compact"]) {
+test("direct wb tool events stay hidden and own no settlement", async () => {
+  for (const name of ["wbex_compaction_start", "wbex_git_arc_status", "wb_thread_state"]) {
     await assertDirectWorkbenchToolHidden(name);
   }
 });
@@ -217,9 +213,6 @@ async function assertDirectWorkbenchToolHidden(name: string) {
   const lifecycle: string[] = [];
   const owner = new OpenCodeEventController({
     observe: async () => undefined,
-    rollover: {
-      observeUsage: async () => undefined,
-    },
     threads: {
       ...executionLifecycle,
       currentTurn: () => ({ threadId, turnId }),
@@ -227,7 +220,6 @@ async function assertDirectWorkbenchToolHidden(name: string) {
     },
     transcript: {
       appendText: () => undefined,
-      recordCompaction: async () => undefined,
       recordTurnState: async () => undefined,
       recordItem: async () => assert.fail(`${name} must not record a dynamic tool item`),
     },
@@ -279,7 +271,7 @@ test("persists and publishes live cumulative usage for the active OpenCode turn"
     transcript: {
       appendText: () => undefined,
       recordItem: async () => "item" as never,
-      recordCompaction: async () => undefined, recordTurnState: async () => undefined,
+      recordTurnState: async () => undefined,
     },
   });
   await controller.accept(event({
@@ -316,49 +308,6 @@ function turn(status: Turn["status"] = "inProgress", id: string = turnId): Turn 
   };
 }
 
-function compactionHarness() {
-  const steps: string[] = [];
-  const reports: Parameters<OpenCodeTranscriptAdapter["recordCompaction"]>[0][] = [];
-  const itemId = WorkbenchItemIdSchema.parse("00000000-0000-4000-8000-000000000099");
-  const owner = new OpenCodeEventController({
-    observe: async () => { assert.fail("Compaction reports cannot change the task lifecycle"); },
-    threads: {
-      ...executionLifecycle,
-      currentTurn: () => ({ threadId, turnId }),
-      observeCompaction: (_sessionID: string, phase: "started" | "completed" | "failed") => phase === "started"
-        ? { itemId, threadId, turnId } : null,
-      syncNative: async () => { steps.push("sync"); return { threadId, latestTurnId: turnId, turn: turn() }; },
-    },
-    transcript: {
-      appendText: () => undefined,
-      recordItem: async () => "item" as never,
-      recordTurnState: async () => undefined,
-      recordCompaction: async report => { steps.push(`report:${report.phase}`); reports.push(report); },
-    },
-  });
-  return { itemId, owner, reports, steps };
-}
-
-test("an OpenCode compaction start adopts its synced message and its end settles before the echo", async () => {
-  const { itemId, owner, reports, steps } = compactionHarness();
-  await owner.accept(event({ type: "session.compaction.started", created: 10,
-    data: { sessionID: "session", reason: "manual", inputID: "compaction-input" } }));
-  await owner.accept(event({ type: "session.compaction.ended", created: 40,
-    data: { sessionID: "session", reason: "manual", text: "summary" } }));
-  assert.deepEqual(steps, ["report:started", "sync", "report:completed", "sync"]);
-  assert.deepEqual(reports, [
-    { itemId, threadId, turnId, phase: "started", observedAt: 10, reference: "compaction-input" },
-    { threadId, turnId, phase: "completed", observedAt: 40, reference: null },
-  ]);
-});
-
-test("an OpenCode compaction failure fails the compaction it names", async () => {
-  const { owner, reports, steps } = compactionHarness();
-  await owner.accept(event({ type: "session.compaction.failed", created: 20,
-    data: { sessionID: "session", reason: "auto", error: { type: "compaction.failed", message: "too long" } } }));
-  assert.deepEqual(steps, ["report:failed", "sync"]);
-  assert.deepEqual(reports, [{ threadId, turnId, phase: "failed", observedAt: 20, reference: null }]);
-});
 
 test("terminal notification waits for canonical settlement when native history still reports an active turn", async () => {
   const calls: string[] = [];
@@ -371,7 +320,7 @@ test("terminal notification waits for canonical settlement when native history s
     transcript: {
       appendText: () => undefined,
       recordItem: async () => "item" as never,
-      recordCompaction: async () => undefined, recordTurnState: async input => { calls.push(`record:${input.state}`); },
+      recordTurnState: async input => { calls.push(`record:${input.state}`); },
     },
     observe: async () => { calls.push("observe"); },
     broadcast: notification => { calls.push(notification.method); },
@@ -402,7 +351,7 @@ test("connection reconciliation restores active work and settles missed terminal
     } as never,
     transcript: {
       appendText: () => undefined, recordItem: async () => "item" as never,
-      recordCompaction: async () => undefined, recordTurnState: async input => { calls.push(`record:${input.state}`); },
+      recordTurnState: async input => { calls.push(`record:${input.state}`); },
     },
     observe: async facts => {
       calls.push(facts.lifecycle?.event.kind ?? "none");
@@ -443,8 +392,7 @@ test("connection reconciliation isolates one session's failure and scopes single
       markExecutionSettled: (sessionID: string) => { calls.push(`settled:${sessionID}`); },
     } as never,
     transcript: {
-      appendText: () => undefined, recordItem: async () => "item" as never, recordCompaction: async () => undefined,
-      recordTurnState: async () => {
+      appendText: () => undefined, recordItem: async () => "item" as never, recordTurnState: async () => {
         if (!poisoned) return;
         poisoned = false;
         throw new Error("settlement failed");
@@ -480,7 +428,7 @@ test("terminal reconciliation uses one snapshot and never settles a newer user t
     },
     observe: async () => { settled.push("observed"); },
     transcript: { appendText: () => undefined, recordItem: async () => "item" as never,
-      recordCompaction: async () => undefined, recordTurnState: async () => { settled.push("recorded"); } },
+      recordTurnState: async () => { settled.push("recorded"); } },
   });
   const completion = controller.accept(event({ type: "session.execution.succeeded",
     id: "end", created: 3, data: { sessionID: "session" } }));
@@ -511,7 +459,7 @@ test("streams text directly with canonical reads only at execution boundaries", 
       },
     },
     transcript: {
-      recordCompaction: async () => undefined, recordTurnState: async input => { turnStates.push(input.state); },
+      recordTurnState: async input => { turnStates.push(input.state); },
       recordItem: async input => {
         recorded.push({
           source: input.source,
@@ -584,7 +532,7 @@ test("keeps reused tool ids isolated by native session", async () => {
       syncNative: async () => ({ threadId, turn: null }),
     },
     transcript: {
-      recordCompaction: async () => undefined, recordTurnState: async () => undefined,
+      recordTurnState: async () => undefined,
       recordItem: async input => {
         if (input.item.type === "dynamicToolCall") {
           recorded.push({
@@ -645,7 +593,7 @@ test("materialises an admitted steer only when OpenCode delivers its inbox item"
       },
     },
     transcript: {
-      recordCompaction: async () => undefined, recordTurnState: async () => undefined,
+      recordTurnState: async () => undefined,
       recordItem: async () => "00000000-0000-4000-8000-000000000003" as never,
       appendText: () => undefined,
     },
@@ -676,7 +624,7 @@ test("does not complete a WB turn while its next OpenCode steer is pending", asy
       syncNative: async () => ({ threadId, hasPendingSteers: true, turn: turn() }),
     },
     transcript: {
-      recordCompaction: async () => undefined, recordTurnState: async () => undefined,
+      recordTurnState: async () => undefined,
       recordItem: async () => "00000000-0000-4000-8000-000000000003" as never,
       appendText: () => undefined,
     },
@@ -704,7 +652,7 @@ test("broadcasts one settled turn and idle status when an execution ends", async
       syncNative: async () => ({ threadId, latestTurnId: turnId, turn: turn("completed") }),
     },
     transcript: { appendText: () => undefined, recordItem: async () => "item" as never,
-      recordCompaction: async () => undefined, recordTurnState: async () => undefined },
+      recordTurnState: async () => undefined },
   });
 
   await controller.accept(event({
@@ -729,7 +677,7 @@ test("broadcasts an inbox-delivered turn as the app's active turn", async () => 
       syncNative: async () => ({ threadId, turn: turn() }),
     },
     transcript: { appendText: () => undefined, recordItem: async () => "item" as never,
-      recordCompaction: async () => undefined, recordTurnState: async () => undefined },
+      recordTurnState: async () => undefined },
   });
 
   await controller.accept(event({
@@ -751,7 +699,7 @@ test("a delivered synthetic hint is not user intent, so it keeps the agent's tas
     threads: { ...executionLifecycle, currentTurn: () => ({ threadId, turnId }),
       syncNative: async () => ({ threadId, turn: turn() }) },
     transcript: { appendText: () => undefined, recordItem: async () => "item" as never,
-      recordCompaction: async () => undefined, recordTurnState: async () => undefined },
+      recordTurnState: async () => undefined },
   });
   const enqueued = (inboxID: string, type: "user" | "synthetic") => event({
     type: "session.inbox.enqueued", created: 1,
@@ -780,7 +728,7 @@ test("maps OpenCode cancellation failure to interrupted after a WB stop", async 
       syncNative: async () => ({ threadId, hasPendingSteers: false, turn: turn() }),
     },
     transcript: {
-      recordCompaction: async () => undefined, recordTurnState: async input => { states.push(input.state); },
+      recordTurnState: async input => { states.push(input.state); },
       recordItem: async () => "00000000-0000-4000-8000-000000000003" as never,
       appendText: () => undefined,
     },
@@ -811,7 +759,7 @@ test("settles an OpenCode execution failure with the provider error message", as
       syncNative: async () => ({ threadId, hasPendingSteers: false, turn: turn() }),
     },
     transcript: {
-      recordCompaction: async () => undefined, recordTurnState: async () => undefined,
+      recordTurnState: async () => undefined,
       recordItem: async () => "00000000-0000-4000-8000-000000000003" as never,
       appendText: () => undefined,
     },
@@ -840,7 +788,7 @@ test("a 429 execution failure reports a usage limit, resuming after any retry de
         syncNative: async () => ({ threadId, hasPendingSteers: false, turn: turn() }),
       },
       transcript: {
-        recordCompaction: async () => undefined, recordTurnState: async () => undefined,
+        recordTurnState: async () => undefined,
         recordItem: async () => "00000000-0000-4000-8000-000000000003" as never,
         appendText: () => undefined,
       },

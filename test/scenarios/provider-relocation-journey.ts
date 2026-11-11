@@ -133,8 +133,8 @@ export async function runProviderRelocation(input: {
     const latest = readDatabase(workbenchDatabase, database => database.prepare(`
       SELECT native_location, native_thread_id FROM thread_turns WHERE thread_id = ? ORDER BY turn_index DESC LIMIT 1
     `).get(threadId) as { native_location: string; native_thread_id: string });
-    assert.equal(nativeLocationKey(latest.native_location), nativeLocationKey(newRoot),
-      "The provider must report the continued turn at the clone");
+    assert.ok(nativeLocationKey(latest.native_location) === nativeLocationKey(newRoot),
+      `The provider must report the continued turn at the clone: got ${JSON.stringify(latest.native_location)}, expected ${JSON.stringify(newRoot)}`);
     if (provider === "codex") {
       const thread = await runtime.daemon.threads.page({ threadId, cursor: null });
       assert.equal(nativeLocationKey(thread.thread.cwd), nativeLocationKey(newRoot), "Codex must report the clone as its cwd");

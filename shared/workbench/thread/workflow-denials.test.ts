@@ -13,7 +13,7 @@ test("every workflow denial is recognised bare and wrapped", () => {
     PRE_MODE_DENIAL,
     describeModeToolDenial("Review", "rg"),
     describeModeEditDenial("Inspect", "edits to Git-visible files", ["src/a.ts"]),
-    describeCompactionEditDenial({ recall: true, proofs: ["compaction.narrative"] }),
+    describeCompactionEditDenial(["compaction.narrative"]),
     describeCoordinationWaitDenial(["coordination.lanes", "coordination.refill"]),
   ];
   for (const denial of denials) {

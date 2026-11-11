@@ -3,11 +3,14 @@
  * - createSearchTestDatabase: in-memory current-schema database with foreign keys on.
  * - seedSearchThread: settle one thread (default or given project) with a user message and an agent message through the transcript owner.
  * - placeSearchThread: give a seeded thread top-level placement (archived or not) and optional settlement.
+ * - createLinkedHistoryIndex: a history index fed by a change log on the same connection, as if writer and search worker shared it.
  */
 import Database from "better-sqlite3";
 
 import { installWorkbenchDatabaseSchema } from "../workbench-database-schema.ts";
 import WorkbenchTranscriptRepository from "../transcript/WorkbenchTranscriptRepository.ts";
+import WorkbenchHistoryChangeLog from "../history/WorkbenchHistoryChangeLog.ts";
+import WorkbenchHistoryIndex from "../history/WorkbenchHistoryIndex.ts";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 
@@ -16,6 +19,10 @@ export function createSearchTestDatabase() {
   database.pragma("foreign_keys = ON");
   installWorkbenchDatabaseSchema(database);
   return database;
+}
+
+export function createLinkedHistoryIndex(database: Database.Database) {
+  return new WorkbenchHistoryIndex(database, new WorkbenchHistoryChangeLog(database));
 }
 
 export function seedSearchThread(database: Database.Database, input: {

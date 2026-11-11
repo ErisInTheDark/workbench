@@ -127,7 +127,7 @@ function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
       latestTurn: unused, admitTurn: unused,
       history: { materialize: unused },
       create: unused, list: unused, read: unused, rename: unused,
-      compact: unused, relocate: unused, interrupt: unused, isTurnLive: unused, materialize: unused,
+      replaceSession: unused, relocate: unused, interrupt: unused, isTurnLive: unused, materialize: unused,
       submit: async input => {
         observe("submit", input);
         if (options.autoCompactDue && input.expectAutoCompact === false) throw new AutoCompactDueError();
@@ -237,7 +237,7 @@ test("admitted native turns settle questionnaire history under SQLite canonical 
           latestTurn: unused, admitTurn: unused,
           history: { materialize: unused },
           create: unused, list: unused, read: unused, rename: unused,
-          compact: unused, relocate: unused, interrupt: unused, isTurnLive: unused, materialize: unused,
+          replaceSession: unused, relocate: unused, interrupt: unused, isTurnLive: unused, materialize: unused,
           submit: async () => ({ kind: "steered", turnId: turn.turnId }),
         },
         interactions: {

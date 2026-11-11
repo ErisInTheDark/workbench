@@ -123,11 +123,12 @@ export default class WorkbenchQuestionnaireSteerController {
    * messages held for the user belong to other owners.
    */
   private async virtualSteers(threadId: string) {
-    const turn = await this.ports.latestTurn(threadId);
-    return (await this.ports.readSteers(threadId))
+    const pending = (await this.ports.readSteers(threadId))
       .filter(entry => entry.status === "pending" && entry.itemId
-        && !entry.entryKey.startsWith(COMPACTION_ENTRY_PREFIX) && !entry.entryKey.startsWith(AGENT_HOLD_ENTRY_PREFIX)
-        && !(turn?.live && entry.turnId === turn.id))
+        && !entry.entryKey.startsWith(COMPACTION_ENTRY_PREFIX) && !entry.entryKey.startsWith(AGENT_HOLD_ENTRY_PREFIX));
+    if (!pending.length) return [];
+    const turn = await this.ports.latestTurn(threadId);
+    return pending.filter(entry => !(turn?.live && entry.turnId === turn.id))
       .sort(sendOrder);
   }
 

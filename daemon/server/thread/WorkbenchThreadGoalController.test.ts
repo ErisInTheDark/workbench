@@ -61,7 +61,7 @@ test("setting and clearing a goal tells the agent silently at once and publishes
   assert.equal(published.length, 2, "a cleared goal is never re-sent");
 });
 
-test("unsupported injection waits for the agent's next input, then compaction re-sends the goal once", async context => {
+test("unsupported injection waits for the agent's next input, and compaction re-sends the goal once at the fresh session's first input", async context => {
   const { controller, threadId, published, collectNextInput, setAdmission } = await fixture(context);
   setAdmission("unsupported");
   await controller.set(threadId, "goal");
@@ -72,6 +72,8 @@ test("unsupported injection waits for the agent's next input, then compaction re
   assert.equal(published.length, 1, "an admitted notice is acknowledged");
   setAdmission("admitted");
   await controller.observeCompaction(threadId);
+  assert.equal(published.length, 1, "nothing reaches the retiring session");
+  await collectNextInput();
   assert.match(published[1]!, /^<wb:goal>[\s\S]*goal/u);
   await collectNextInput();
   assert.equal(published.length, 2);

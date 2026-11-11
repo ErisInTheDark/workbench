@@ -3,13 +3,11 @@
  * - WORKBENCH_THREAD_HISTORY_PENDING/WorkbenchThreadHistoryPendingError: provider history is not materialised yet.
  * - WorkbenchThreadCreationNotDispatchedError: creation definitely failed before any creation request reached the provider.
  * - WorkbenchProviderThreadCreate: resolved creation context supplied by the daemon.
- * - WorkbenchProviderCompactionScope: canonical item and turn owned by one compaction execution.
  * - WorkbenchProviderThreadList: bounded provider discovery request.
  * - WorkbenchAgentMessageAdmission: whether an agent message started a turn or steered the live one.
  * - WorkbenchAgentMessageResult: an agent message's admission, or its hold for the user's next turn.
  * - WorkbenchAgentMessageInput: one attributed agent message and its hold-for-user admission policy.
  * - WorkbenchProviderThreads: WB-valued thread operations implemented at the provider edge.
- * - WorkbenchProviderThreadContextRollover: optional fresh-native-context operations.
  * - WorkbenchProviderTranscriptReconcile: demanded window and pre-fetch capture-gap identities.
  */
 import type {
@@ -22,18 +20,7 @@ import type {
 import type { WorkbenchMessageContext } from "./provider-input.ts";
 import type { Turn } from "../thread/workbench-thread-turn.ts";
 import type { WorkbenchAgentMessage } from "../thread/thread-agent-message.ts";
-import type { ProjectId, WorkbenchItemId, WorkbenchTurnId } from "../identity.ts";
-
-export interface WorkbenchProviderThreadContextRollover {
-  requestDirective(input: { instruction: string; key: string; threadId: string; turnId: string }): Promise<void>;
-  /** Resolve only after the replacement summary turn has natively started. */
-  replace(input: { summary: string; threadId: string; turnId: string }): Promise<void>;
-}
-
-export interface WorkbenchProviderCompactionScope {
-  itemId: WorkbenchItemId;
-  turnId: WorkbenchTurnId;
-}
+import type { ProjectId } from "../identity.ts";
 
 export const WORKBENCH_THREAD_HISTORY_PENDING = -32010;
 export class WorkbenchThreadHistoryPendingError extends Error {}
@@ -77,7 +64,6 @@ export interface WorkbenchAgentMessageInput {
   holdForUser?: boolean;
 }
 export interface WorkbenchProviderThreads {
-  readonly contextRollover?: WorkbenchProviderThreadContextRollover;
   reconcile(input: WorkbenchProviderTranscriptReconcile, signal: AbortSignal): Promise<WorkbenchThreadReconcileResult>;
   history: {
     materialize(threadId: string, turnId: string | null, signal: AbortSignal): Promise<void>;
@@ -92,7 +78,11 @@ export interface WorkbenchProviderThreads {
   /** Deliver an attributed agent message; report whether its Workbench turn started or was steered. */
   messageAgent(input: WorkbenchAgentMessageInput): Promise<WorkbenchAgentMessageResult>;
   rename(threadId: string, title: string): Promise<void>;
-  compact(threadId: string, options: { scope: WorkbenchProviderCompactionScope; signal?: AbortSignal }): Promise<void>;
+  /**
+   * Give the thread a fresh native session, with no history and instructions built at its first launch, as its pending replacement
+   * binding; no turn runs. The thread's next admitted input starts there. Idle threads only.
+   */
+  replaceSession(threadId: string): Promise<void>;
   /**
    * Move the backing native session so later turns run in `location`; idempotent. Workbench identity and history stay.
    * Resolves to the location as the provider now spells it, which its later reports repeat.

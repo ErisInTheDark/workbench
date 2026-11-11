@@ -9,7 +9,6 @@ import path from "node:path";
 import { isSamePath } from "workbench-shared/same-path";
 import buildWorkbenchOwnedPromptFields from "./codex-owned-prompt";
 import type { WorkbenchComposerSettings, WorkbenchProjectRoot } from "workbench-shared/types";
-import { contextCompactionThreshold } from "workbench-shared/workbench/thread/thread-context-rollover";
 
 import type { WorkbenchPromptInstructions } from "../../lib/workbench/instructions/WorkbenchPromptFiles";
 import type { JsonRpcRequest } from "../../bridge-types";
@@ -127,10 +126,9 @@ export default class WorkbenchCodexInstructionAdapter implements WorkbenchCodexI
         // Workbench spills oversized wb output itself, so Codex's own cut is only a crash guard.
         tool_output_token_limit: 50_000,
         ...asRecord(params.config), model: settings.model, model_reasoning_effort: settings.reasoningEffort,
-        ...(settings.contextWindowTokens != null ? {
-          model_context_window: settings.contextWindowTokens,
-          model_auto_compact_token_limit: contextCompactionThreshold(settings.contextWindowTokens),
-        } : {}),
+        ...(settings.contextWindowTokens != null ? { model_context_window: settings.contextWindowTokens } : {}),
+        // Workbench owns compaction: it hands the thread to a fresh session before the window fills.
+        model_auto_compact_token_limit: Number.MAX_SAFE_INTEGER,
       },
     });
     return {

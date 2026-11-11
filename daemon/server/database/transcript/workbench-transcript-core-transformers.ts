@@ -1,9 +1,10 @@
 /*
  * Exports:
  * - transformCoreTranscriptItem: convert core transcript items to relational mutations.
- * - transformContextCompaction: write one context compaction's Workbench-owned state.
+ * - transformContextCompaction: write one context compaction's Workbench-owned state, with the handoff a completion delivers.
  */
 import type { ContextCompactionStatus, ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
+import type { ContextCompactionHandoff } from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import type { WorkbenchFileChangeItem } from "workbench-shared/workbench/thread/workbench-file-change";
 import { itemTables } from "../workbench-database-schema.ts";
 import {
@@ -25,6 +26,7 @@ function itemLifecycleState(lifecycle: WorkbenchTranscriptItemTransformContext["
 export function transformContextCompaction(
   itemId: number,
   outcome: ContextCompactionStatus | "interrupted",
+  handoff?: ContextCompactionHandoff,
 ): WorkbenchTranscriptItemTransform {
   return {
     itemType: "contextCompaction",
@@ -39,6 +41,9 @@ export function transformContextCompaction(
         conflictColumns: ["item_id"],
         updateColumns: ["state", "error_text"],
       }),
+      ...handoff ? [insertRow(itemTables.threadItemContextCompactionHandoffs, {
+        item_id: itemId, narrative_from: handoff.narrativeFrom, handoff_text: handoff.text, delivered_at: null,
+      })] : [],
     ],
   };
 }

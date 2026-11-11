@@ -7,19 +7,25 @@ import { test } from "node:test";
 
 import WorkbenchTranscriptRepository from "../transcript/WorkbenchTranscriptRepository";
 import type { WorkbenchTranscriptObservation } from "../transcript/workbench-transcript-types";
-import WorkbenchHistoryIndex from "../history/WorkbenchHistoryIndex";
+import WorkbenchSearchDocumentRepository from "./WorkbenchSearchDocumentRepository";
 import WorkbenchSearchRepository from "./WorkbenchSearchRepository";
-import { createSearchTestDatabase, placeSearchThread, seedSearchThread } from "./search.test.fixtures";
+import { createLinkedHistoryIndex, createSearchTestDatabase, placeSearchThread, seedSearchThread } from "./search.test.fixtures";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { WORKBENCH_SEARCH_KIND_LIMITS, type WorkbenchSearchRequest } from "workbench-shared/workbench/search/workbench-search";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import type Database from "better-sqlite3";
 
-/** The worker backfills in the background; tests finish it first so seeded history is searchable. */
+/** The search worker backfills in the background; tests finish it first so seeded history is searchable. */
 function backfilledSearch(database: Database.Database, options: { now?(): number } = {}) {
-  const history = new WorkbenchHistoryIndex(database);
+  const documents = new WorkbenchSearchDocumentRepository(database);
+  const history = createLinkedHistoryIndex(database);
   while (history.backfillStep());
-  return new WorkbenchSearchRepository(database, { ...options, history });
+  const repository = new WorkbenchSearchRepository(database, history, options);
+  return {
+    search: (request: WorkbenchSearchRequest) => repository.search(request),
+    replaceProjects: (projects: Parameters<WorkbenchSearchDocumentRepository["replaceProjects"]>[0]) => documents.replaceProjects(projects),
+    replaceProjectFiles: (projectId: string, paths: readonly string[]) => documents.replaceProjectFiles(projectId, paths),
+  };
 }
 
 test("search ranks covered, recent narrative with match-centred excerpts and never shows archived threads", () => {

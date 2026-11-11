@@ -9,7 +9,10 @@
  * - WorkbenchTranscriptObservation: ordered transcript input, metadata-only catalogs and restricted usage windows.
  * - NativeTranscriptAtomicObservation/NativeTranscriptObservation: provider-addressed facts before canonical mapping.
  * - WorkbenchTranscriptRecordingContext: fact ownership and provider-recovery boundary for one settlement.
- * - WorkbenchTranscriptSettlement: semantic commit result used to refresh subscriptions.
+ * - WorkbenchTranscriptSettlementMode: live capture, replay or explicit recovery policy.
+ * - WorkbenchTranscriptTurnSettlement: one turn that ended.
+ * - WorkbenchTranscriptCompactionCompletion: a completed compaction and its reset context usage.
+ * - WorkbenchTranscriptSettlement: semantic commit result used to refresh subscriptions, including the turns it ended.
  * - WorkbenchTranscriptReadRequest: bounded relational read request.
  * - WorkbenchTranscriptSnapshot: hydrated transcript result.
  * - WorkbenchTranscriptContextSnapshot: interaction bodies with full item-order metadata.
@@ -22,6 +25,7 @@
  * - AGENT_HOLD_ENTRY_PREFIX: held-steer key prefix of agent messages a sidebar thread holds for its user's next running turn.
  */
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
+import type { ContextCompactionHandoff } from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import type {
   WorkbenchBrowseResultEntry,
   WorkbenchQuestionnaireHistoryEntry,
@@ -230,6 +234,8 @@ export interface WorkbenchTranscriptContextCompactionObservation<ThreadId extend
   reference: string | null;
   /** Provider-measured duration; dates the start when Workbench never saw one. */
   durationMs?: number | null;
+  /** A completion's handoff for the thread's fresh native session; pending until delivered. */
+  handoff?: ContextCompactionHandoff;
   /** Native maintenance execution evidence; it never becomes a canonical conversation turn. */
   execution?: {
     harnessId: string;
@@ -304,10 +310,19 @@ export interface WorkbenchTranscriptCompactionCompletion {
   usage: ThreadContextUsageSnapshot | null;
 }
 
+/** One turn that ended. */
+export interface WorkbenchTranscriptTurnSettlement {
+  threadId: WorkbenchThreadId;
+  turnId: WorkbenchTurnId;
+  state: "completed" | "interrupted" | "failed";
+}
+
 export interface WorkbenchTranscriptSettlement {
   changedThreadIds: string[];
   /** Present on real repository settlements; optional for compatibility with older reload generations and test ports. */
   compactionCompletions?: WorkbenchTranscriptCompactionCompletion[];
+  /** Turns this commit moved from running to ended, however their observation arrived (alone, in a provider scope or a window). */
+  settledTurns?: WorkbenchTranscriptTurnSettlement[];
   changes?: {
     snapshot: WorkbenchTranscriptSnapshot;
     removedItemIds: string[];

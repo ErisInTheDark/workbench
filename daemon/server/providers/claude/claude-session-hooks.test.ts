@@ -1,10 +1,9 @@
-/* No production exports. Tests protect compact recall directive injection, commentary hint delivery, refusing questionnaires with unseen context, the Claude Edit/Write claim gate, mode-denied native reads, and tool batch failure skipping. */
+/* No production exports. Tests protect commentary hint delivery, refusing questionnaires with unseen context, the Claude Edit/Write claim gate, mode-denied native reads, and tool batch failure skipping. */
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import ClaudeCommentaryNudge, { CLAUDE_COMMENTARY_HINT, CLAUDE_QUESTIONNAIRE_CONTEXT_HINT } from "./ClaudeCommentaryNudge";
-import { CLAUDE_COMPACTION_RECALL_CONTEXT } from "./claude-compaction-recall";
 import type { WorkbenchAgentBatchTurn } from "../../agent/workbench-agent-mcp-request-registry";
 import {
   claudeToolBatchCalls, claudeToolResults, createClaudeSessionHooks, type ClaudeFileClaimCheck, type ClaudeToolBatchPort,
@@ -85,29 +84,6 @@ test("a questionnaire is refused only while the text introducing it went unseen"
   assert.equal(reason(refused), CLAUDE_QUESTIONNAIRE_CONTEXT_HINT);
   assert.equal(decision(await ask()), undefined, "asking again after resending goes through");
   assert.equal(nudge.afterToolBatch(), null, "the refusal already said why, so the batch adds no second hint");
-});
-
-test("only native compaction injects the recall directive", async () => {
-  const hooks = createClaudeSessionHooks({
-    cwd, onDenied: () => undefined, nudge: new ClaudeCommentaryNudge(), batch: recordingBatch().batch,
-    check: async () => ({ allowed: true, pendingProposals: [], uncoveredPaths: [] }), readModeToolDenial: async () => null,
-  });
-  const hook = hooks.SessionStart[0]!.hooks[0]!;
-
-  const result = await hook({
-    hook_event_name: "SessionStart", source: "compact",
-    session_id: "session", transcript_path: "", cwd,
-  } as never, undefined, { signal: new AbortController().signal });
-  const output = result as { hookSpecificOutput?: { hookEventName?: string; additionalContext?: string } };
-  assert.equal(output.hookSpecificOutput?.hookEventName, "SessionStart");
-  assert.equal(output.hookSpecificOutput?.additionalContext, CLAUDE_COMPACTION_RECALL_CONTEXT);
-
-  for (const source of ["startup", "resume", "clear", "fork"] as const) {
-    assert.deepEqual(await hook({
-      hook_event_name: "SessionStart", source,
-      session_id: "session", transcript_path: "", cwd,
-    } as never, undefined, { signal: new AbortController().signal }), {});
-  }
 });
 
 test("a claimed path passes without a decision, resolved against the thread cwd", async () => {

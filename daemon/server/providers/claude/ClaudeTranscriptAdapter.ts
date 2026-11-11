@@ -3,12 +3,12 @@
  * - claudeTokenBreakdown: convert one Claude usage record into Workbench token accounting.
  * - ClaudeTranscriptTurnState: plain in-flight transcript state of one live turn, handed across bridge reloads.
  * - default ClaudeTranscriptAdapter: admit Claude session, turn, streamed item, live exact commentary-tool message, wb call
- *   (placed where the model wrote it, its request recording over that place), native tool (with effective Edit/Write diffs and claim denials), steer, screenshot steer, context and billing usage to canonical history, recover a settled turn from its session log, expose which turns this daemon still owns, and report compaction start and end to Workbench.
+ *   (placed where the model wrote it, its request recording over that place), native tool (with effective Edit/Write diffs and claim denials), steer, screenshot steer, context and billing usage to canonical history, recover a settled turn from its session log, and expose which turns this daemon still owns.
  */
 import path from "node:path";
 import { logProcess } from "workbench-shared/process/process-log";
 import type {
-  SDKAssistantMessage, SDKCompactBoundaryMessage, SDKPartialAssistantMessage, SDKStatusMessage, SDKUserMessage,
+  SDKAssistantMessage, SDKPartialAssistantMessage, SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import {
   NativeThreadIdSchema, NativeTurnIdSchema, ProjectIdSchema, WorkbenchItemIdSchema,
@@ -19,7 +19,6 @@ import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thr
 import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
 import type { WorkbenchQuestionnaireHistoryEntryState } from "workbench-shared/workbench/thread/thread-state";
 import type { ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-context-usage";
-import type { WorkbenchProviderCompactionScope } from "workbench-shared/workbench/provider/provider-thread";
 import { WORKBENCH_STATS_USAGE_DATA_VERSION } from "workbench-shared/workbench/stats/workbench-stats-usage";
 import { createAgentScreenshotSteerText } from "workbench-shared/workbench/thread/thread-steer-markers";
 import { randomUUID } from "node:crypto";
@@ -438,36 +437,6 @@ export default class ClaudeTranscriptAdapter {
       });
       this.nativeTools.delete(block.tool_use_id);
     }
-  }
-
-  /** Report Claude's compaction signals; Workbench owns the item. Claude names neither start nor end, so both are unreferenced. */
-  async recordCompactionMessage(
-    threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, message: SDKStatusMessage | SDKCompactBoundaryMessage,
-    scope?: WorkbenchProviderCompactionScope,
-  ) {
-    const boundary = message.subtype === "compact_boundary" ? message : null;
-    const status = message.subtype === "status" ? message : null;
-    // A successful status follows or precedes the boundary, which alone reports the completion.
-    const phase = boundary ? "completed"
-      : status?.status === "compacting" ? "started"
-        : status?.compact_result === "failed" ? "failed" : null;
-    if (!phase) return;
-    if (phase === "failed") {
-      logProcess({ source: "CLAUDE", subject: `thread ${threadId.slice(0, 8)} context compaction`, status: "failed", error: status?.compact_error ?? "no reason given" });
-    }
-    await this.reportCompaction(threadId, scope?.turnId ?? turnId, phase,
-      boundary?.compact_metadata.duration_ms ?? null, scope?.itemId);
-  }
-
-  /** Unreferenced: an end settles the thread's open compaction, or records nothing without a measured duration. */
-  async reportCompaction(
-    threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, phase: "started" | "completed" | "failed", durationMs: number | null = null,
-    itemId?: WorkbenchProviderCompactionScope["itemId"],
-  ) {
-    await this.owners.transcript.record([{
-      kind: "contextCompaction", threadId, turnId, phase, observedAt: Date.now(), reference: null, durationMs,
-      ...(itemId ? { itemId } : {}),
-    }], { source: "provider" });
   }
 
   readContextUsage(threadId: WorkbenchThreadId) {
