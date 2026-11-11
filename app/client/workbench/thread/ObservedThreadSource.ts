@@ -6,7 +6,7 @@
 import type { WorkbenchHarness, WorkbenchPendingUserInputRequest, WorkbenchSubagentSummary } from "workbench-shared/types";
 import type WorkbenchDaemonClient from "workbench-shared/workbench/daemon/WorkbenchDaemonClient";
 import { createWorkbenchTextInput, type WorkbenchMessageContext, type WorkbenchUserInput as UserInput } from "workbench-shared/workbench/provider/provider-input";
-import type { WorkbenchRateLimitSnapshot } from "workbench-shared/workbench/provider/provider-account";
+import type { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
 import type { GitCheckpointProposal } from "workbench-shared/workbench/git/checkpoint-contracts";
 import {
   isWorkbenchThreadStatusProviderOwned, type ThreadRuntime, type WorkbenchThreadRouteTarget, type WorkbenchThreadSidebarEntry,
@@ -48,7 +48,7 @@ export interface ObservedThreadSourcePorts {
   presentText: (harness: WorkbenchHarness, update: TranscriptTextUpdate, canonicalText: string) => void;
   /** Absent `workflowIds` keeps the thread's recorded workflows. */
   messageContext: (options: { workflowIds?: readonly string[]; instructionInjections?: Record<string, string>; activatedSkillPaths?: readonly string[] }) => WorkbenchMessageContext;
-  readRateLimits: (harness: WorkbenchHarness) => WorkbenchRateLimitSnapshot | null;
+  readRateLimits: (harness: WorkbenchHarness) => WorkbenchAccountLimits | null;
   /** Demand the provider's account limits while a view shows them (idempotent). */
   watchRateLimits: (harness: WorkbenchHarness) => void;
   subscribeRateLimits: (listener: () => void) => () => void;

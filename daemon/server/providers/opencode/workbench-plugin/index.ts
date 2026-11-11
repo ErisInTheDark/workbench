@@ -1,30 +1,25 @@
 /*
  * Exports:
- * - readOpenCodeGoQuota: resolve and normalise Go quota without exposing its credential.
- * - OpenCodeGoCredential: the token, org header and private account identity a Go quota read uses.
- * - resolveOpenCodeGoCredential: select the credential of the integration OpenCode binds Go models to (Go key or Console login).
  * - OpenCodeWorkbenchPluginOptions: injectable companion boundaries for focused tests.
  * - createOpenCodeWorkbenchPlugin: create the process-local OpenCode companion.
  * - MANAGED_NATIVE_TOOLS: the only native tools managed Workbench sessions keep; all others are hidden and denied.
  * - default plugin: preserve ordinary OpenCode sessions while adapting managed Workbench sessions.
  */
-import { z } from "zod";
 import type { Plugin } from "@opencode/plugin/promise/plugin";
-import type { ConnectionInfo } from "@opencode/client";
 import OpenCodeCompanionToolsController, { type CompanionToolClient } from "./OpenCodeCompanionToolsController";
 import OpenCodePatchStreamController from "./OpenCodePatchStreamController";
 import OpenCodeFileEvidenceController from "./OpenCodeFileEvidenceController";
 import OpenCodeStreamCutController from "./OpenCodeStreamCutController";
 import { OPENCODE_COMMENTARY_HINT, registerOpenCodeCommentaryTool } from "./open-code-commentary-tool";
 import { registerOpenCodeEndTurnTool } from "./open-code-end-turn-tool";
-import providerAccountFingerprint from "../../provider-account-fingerprint";
+import CommandCodeQuotaController from "./quota/CommandCodeQuotaController";
+import { readOpenCodeGoQuota, resolveOpenCodeGoCredential } from "./quota/opencode-go-quota";
+import { resolveOpenCodeProviderCredential } from "./quota/provider-credential";
 import {
   isOpenCodeWorkbenchToolName,
   OPENCODE_COMMENTARY_TOOL_NAME,
   isOpenCodeTaskStatusCall,
   openCodeWorkbenchRpc,
-  OpenCodeGoQuotaSchema,
-  type OpenCodeGoQuotaResult,
 } from "../opencode-workbench-rpc";
 
 const WORKBENCH_PLUGIN_ID = "workbench";
@@ -47,157 +42,6 @@ export interface OpenCodeWorkbenchPluginOptions {
   isManagedSession?: (sessionID: string) => Promise<boolean>;
   resolveDaemonOrigin?: () => Promise<string>;
   fetch?: typeof fetch;
-}
-
-const goQuotaResponseSchema = z.object({
-  usage: z.object({
-    rolling: z.object({ status: z.string(), percent: z.number(), resetsAt: z.iso.datetime() }),
-    weekly: z.object({ status: z.string(), percent: z.number(), resetsAt: z.iso.datetime() }),
-    monthly: z.object({ status: z.string(), percent: z.number(), resetsAt: z.iso.datetime() }),
-  }),
-});
-
-const goErrorSchema = z.object({ error: z.object({ code: z.string() }) });
-
-/** What a Go quota read sends, plus a private account identity that survives token refreshes. */
-export interface OpenCodeGoCredential {
-  token: string;
-  orgID: string | null;
-  identity: string;
-  label: string | null;
-}
-
-type ResolvedCredential = { type: string; key?: string; access?: string; metadata?: Record<string, unknown> };
-
-/**
- * Go models authenticate through whichever integration OpenCode binds the `opencode-go` provider to: its own key, or the
- * OpenCode Console login once one is connected. Quota reads use the same credential and org header.
- */
-export async function resolveOpenCodeGoCredential(context: {
-  provider: { get(input: { providerID: string }): Promise<{ data: { integrationID?: string } }> };
-  integration: {
-    connection: {
-      active(integrationID: string): Promise<ConnectionInfo | undefined>;
-      resolve(connection: ConnectionInfo): Promise<ResolvedCredential | undefined>;
-    };
-    get(input: { integrationID: string }): Promise<{ data: { connections: ConnectionInfo[] } }>;
-  };
-}): Promise<OpenCodeGoCredential | undefined> {
-  const integrationID = (await context.provider.get({ providerID: "opencode-go" })).data.integrationID ?? "opencode-go";
-  const { integration } = context;
-  let connection = await integration.connection.active(integrationID);
-  if (!connection) {
-    const credentials = (await integration.get({ integrationID })).data.connections
-      .filter(candidate => candidate.type === "credential");
-    connection = credentials.length === 1 ? credentials[0] : undefined;
-  }
-  const credential = connection ? await integration.connection.resolve(connection) : undefined;
-  const token = credential?.type === "key" ? credential.key : credential?.type === "oauth" ? credential.access : undefined;
-  if (!credential || !token) return undefined;
-  const text = (key: string) => {
-    const value = credential.metadata?.[key];
-    return typeof value === "string" ? value : null;
-  };
-  const orgID = text("orgID");
-  const accountID = credential.type === "oauth" ? text("accountID") : null;
-  return {
-    token, orgID,
-    identity: accountID ? `${accountID}\0${orgID ?? ""}` : token,
-    label: credential.type === "oauth" ? text("email") : null,
-  };
-}
-
-export async function readOpenCodeGoQuota(options: {
-  fetch?: typeof fetch;
-  now?: () => number;
-  resolveCredential(): Promise<OpenCodeGoCredential | undefined>;
-  signal?: AbortSignal;
-}): Promise<OpenCodeGoQuotaResult> {
-  const observedAt = (options.now ?? Date.now)();
-  let credential: OpenCodeGoCredential | undefined;
-  try {
-    credential = await options.resolveCredential();
-  } catch {
-    return {
-      ok: false,
-      error: { kind: "credential", message: "OpenCode Go credential resolution failed." },
-    };
-  }
-  if (!credential) {
-    return {
-      ok: false,
-      error: { kind: "credential", message: "OpenCode Go has no available credential." },
-    };
-  }
-  let response: Response;
-  try {
-    response = await (options.fetch ?? fetch)("https://opencode.ai/zen/go/v1/usage", {
-      headers: {
-        authorization: `Bearer ${credential.token}`,
-        ...credential.orgID ? { "x-org-id": credential.orgID } : {},
-      },
-      signal: options.signal,
-    });
-  } catch {
-    return {
-      ok: false,
-      error: { kind: "request", message: "OpenCode Go usage request failed." },
-    };
-  }
-  if (response.status === 401) {
-    const expired = goErrorSchema.safeParse(await response.json().catch(() => null)).data?.error.code === "api_key_expired";
-    return {
-      ok: false,
-      error: {
-        kind: "response",
-        message: expired
-          ? "OpenCode Go's API key has expired; sign in to OpenCode Console or replace the key."
-          : "OpenCode Go rejected its active credential.",
-      },
-    };
-  }
-  if (response.status === 403) {
-    return {
-      ok: false,
-      error: { kind: "response", message: "OpenCode Go quota is unavailable for the active account." },
-    };
-  }
-  if (!response.ok) {
-    return {
-      ok: false,
-      error: { kind: "response", message: `OpenCode Go usage request failed (${response.status}).` },
-    };
-  }
-  let parsed: z.infer<typeof goQuotaResponseSchema>;
-  try {
-    parsed = goQuotaResponseSchema.parse(await response.json());
-  } catch {
-    return {
-      ok: false,
-      error: { kind: "response", message: "OpenCode Go returned invalid quota data." },
-    };
-  }
-  const window = (value: typeof parsed.usage.rolling) => ({
-    percent: value.percent,
-    resetsAt: Date.parse(value.resetsAt),
-    status: value.status,
-  });
-  const quota = OpenCodeGoQuotaSchema.safeParse({
-    accountFingerprint: providerAccountFingerprint("opencode", credential.identity),
-    accountLabel: credential.label,
-    observedAt,
-    windows: {
-      rolling: window(parsed.usage.rolling),
-      weekly: window(parsed.usage.weekly),
-      monthly: window(parsed.usage.monthly),
-    },
-  });
-  return quota.success
-    ? { ok: true, quota: quota.data }
-    : {
-        ok: false,
-        error: { kind: "response", message: "OpenCode Go returned invalid quota data." },
-      };
 }
 
 function isManagedMetadata(metadata: Record<string, unknown> | undefined) {
@@ -231,13 +75,17 @@ export function createOpenCodeWorkbenchPlugin(
         catch (cleanup) { throw new AggregateError([error, cleanup], "Workbench catalogue loading and cleanup failed."); }
         throw error;
       });
+      const commandCode = new CommandCodeQuotaController({
+        resolveCredential: () => resolveOpenCodeProviderCredential(context, "commandcode"),
+      });
       const rpc = await context.rpc.register(openCodeWorkbenchRpc, {
         goQuota: async (_input, { signal }) => readOpenCodeGoQuota({
           signal,
           resolveCredential: () => resolveOpenCodeGoCredential(context),
         }),
+        commandCodeQuota: async (_input, { signal }) => commandCode.read(signal),
       }).catch(async error => {
-        const closed = await Promise.allSettled([tools.dispose()]);
+        const closed = await Promise.allSettled([tools.dispose(), commandCode.dispose()]);
         throw new AggregateError([error, ...closed.flatMap(result => result.status === "rejected" ? [result.reason] : [])],
           "Workbench companion RPC registration failed.");
       });
@@ -347,7 +195,7 @@ export function createOpenCodeWorkbenchPlugin(
       const dispose = async () => {
         sessionLifetime.abort();
         cuts.dispose();
-        await Promise.all([sessionEvents, patches.dispose(), files.dispose()]);
+        await Promise.all([sessionEvents, patches.dispose(), files.dispose(), commandCode.dispose()]);
         const closed = await Promise.allSettled([
           ...registrations.flatMap(result => result.status === "fulfilled" ? [result.value.dispose()] : []),
         ]);

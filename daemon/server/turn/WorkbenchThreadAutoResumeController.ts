@@ -3,8 +3,9 @@
  * - AutoResumeThread: the saved facts one auto resume decision reads.
  * - countEndedAlike: how many of a thread's latest turns in a row ended this way.
  * - default WorkbenchThreadAutoResumeController: own when threads auto resume: attribute failed turns to usage limits by the provider's
- *   word or its account's cap, wait for quota, spread resumes out, re-gate a provider when one fails on the limit again, and apply the
- *   expired-cache setting. The thread's lifecycle is the durable arm, so this only holds timing, rebuilt each generation.
+ *   word or the cap of the quota the thread's model spends, wait for that quota, spread resumes out, re-gate that quota's threads when
+ *   one fails on the limit again, and apply the expired-cache setting. The thread's lifecycle is the durable arm, so this only holds
+ *   timing, rebuilt each generation.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -25,9 +26,16 @@ export interface AutoResumeThread {
 
 type Cause = "usageLimit" | "interrupted";
 
+/** The quota a thread's turns spend: its provider, narrowed by the model's provider where one provider fronts several. */
+interface QuotaSource {
+  model: string | null;
+  key: string;
+}
+
 interface Tracked {
   harness: WorkbenchHarness;
   threadId: WorkbenchThreadId;
+  source: QuotaSource;
   dueAt: number;
 }
 
@@ -50,8 +58,8 @@ export function countEndedAlike(statuses: readonly string[], status: "failed" | 
 
 export default class WorkbenchThreadAutoResumeController {
   private readonly tracked = new Map<WorkbenchThreadId, Tracked>();
-  /** No resume on this provider before this time: one failed on the limit, so its peers would too. */
-  private readonly gates = new Map<WorkbenchHarness, number>();
+  /** No resume on this quota source before this time: one failed on the limit, so its peers would too. */
+  private readonly gates = new Map<string, number>();
   private readonly lastResumeAt = new Map<WorkbenchHarness, number>();
   private readonly schedule: (callback: () => void, delayMs: number) => unknown;
   private readonly cancel: (timer: unknown) => void;
@@ -66,6 +74,8 @@ export default class WorkbenchThreadAutoResumeController {
     readThread(threadId: WorkbenchThreadId): Promise<AutoResumeThread | null>;
     /** Null when the provider cannot say right now. */
     readLimits(harness: WorkbenchHarness): Promise<WorkbenchAccountLimits | null>;
+    /** The model the thread's applied settings run, which a resume keeps; null when unknown. */
+    readModel(thread: AutoResumeThread): Promise<string | null>;
     /** Every turn's status, oldest first. */
     readTurnStatuses(threadId: WorkbenchThreadId): Promise<readonly string[]>;
     /** Saves when this failed turn resumes, or null to leave it a plain thread error. */
@@ -101,7 +111,9 @@ export default class WorkbenchThreadAutoResumeController {
       if (this.retired) return;
       const cause = getWorkbenchAutoResumeCause(thread.lifecycle);
       if (!cause || this.tracked.has(thread.threadId)) continue;
-      this.track(thread, cause === "interrupted" ? now + INTERRUPTED_GRACE_MS : (this.resumeAt(thread) ?? now) + RESET_GRACE_MS);
+      const source = await this.source(thread);
+      if (this.retired || this.tracked.has(thread.threadId)) continue;
+      this.track(thread, source, cause === "interrupted" ? now + INTERRUPTED_GRACE_MS : (this.resumeAt(thread) ?? now) + RESET_GRACE_MS);
     }
     this.kick();
   }
@@ -116,7 +128,7 @@ export default class WorkbenchThreadAutoResumeController {
 
   /** A different account may have quota: whatever waits on this provider looks again now. */
   accountChanged(harness: WorkbenchHarness) {
-    this.gates.delete(harness);
+    for (const key of [...this.gates.keys()]) if (key.startsWith(`${harness}\0`)) this.gates.delete(key);
     const now = this.ports.now();
     for (const tracked of this.tracked.values()) if (tracked.harness === harness) tracked.dueAt = now;
     this.kick();
@@ -133,8 +145,20 @@ export default class WorkbenchThreadAutoResumeController {
     return "resumeAt" in lifecycle ? lifecycle.resumeAt ?? null : null;
   }
 
-  private track(thread: AutoResumeThread, dueAt: number) {
-    this.tracked.set(thread.threadId, { harness: thread.harness, threadId: thread.threadId, dueAt });
+  private track(thread: AutoResumeThread, source: QuotaSource, dueAt: number) {
+    this.tracked.set(thread.threadId, { harness: thread.harness, threadId: thread.threadId, source, dueAt });
+  }
+
+  private async source(thread: AutoResumeThread): Promise<QuotaSource> {
+    const model = await this.ports.readModel(thread).catch(() => null);
+    return { model, key: `${thread.harness}\0${WorkbenchAccountLimits.modelProvider(model) ?? ""}` };
+  }
+
+  /** The cap of the quota this source spends, if its provider can say. */
+  private async usageCap(harness: WorkbenchHarness, source: QuotaSource) {
+    const limits = await this.ports.readLimits(harness);
+    const selected = limits && WorkbenchAccountLimits.select(limits, { model: source.model });
+    return selected ? WorkbenchAccountLimits.usageCap(selected) : null;
   }
 
   private async arm(
@@ -145,26 +169,26 @@ export default class WorkbenchThreadAutoResumeController {
     const thread = await this.ports.readThread(threadId);
     // A held question keeps its lifecycle through a turn's end, so that thread never reads as armed or failed here.
     if (!thread || getWorkbenchLifecycleTurnId(thread.lifecycle) !== turnId) return;
+    const source = await this.source(thread);
     if (status === "interrupted") {
       if (getWorkbenchAutoResumeCause(thread.lifecycle) !== "interrupted") return;
-      this.track(thread, this.ports.now() + INTERRUPTED_GRACE_MS);
+      this.track(thread, source, this.ports.now() + INTERRUPTED_GRACE_MS);
       this.kick();
       return;
     }
     if (thread.lifecycle.kind !== "needsAttention" || thread.lifecycle.reason !== "providerFailed") return;
     const attempts = await this.attempts(threadId, "failed");
     if (attempts >= GIVE_UP_AFTER.usageLimit) return;
-    const limits = signal?.resumeAt ? null : await this.ports.readLimits(thread.harness);
-    const cap = limits && WorkbenchAccountLimits.usageCap(limits);
+    const cap = signal?.resumeAt ? null : await this.usageCap(thread.harness, source);
     if (!signal && !cap) return;
     const now = this.ports.now();
     const resumeAt = signal?.resumeAt ?? cap?.resumeAt ?? now + Math.min(RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1), RETRY_MAX_MS);
-    this.gate(thread.harness, resumeAt);
+    this.gate(source, resumeAt);
     // Waiting for its user after the reset, this thread must never promise a time it will not keep.
     if (settings.expiredCache === "wait" && await this.ports.cacheExpiredBy(threadId, resumeAt + RESET_GRACE_MS)) return;
     await this.ports.setResumeAt(thread, turnId, resumeAt);
     if (this.retired) return;
-    this.track(thread, resumeAt + RESET_GRACE_MS);
+    this.track(thread, source, resumeAt + RESET_GRACE_MS);
     this.kick();
   }
 
@@ -172,8 +196,8 @@ export default class WorkbenchThreadAutoResumeController {
     return countEndedAlike(await this.ports.readTurnStatuses(threadId), status);
   }
 
-  private gate(harness: WorkbenchHarness, resumeAt: number) {
-    this.gates.set(harness, Math.max(this.gates.get(harness) ?? 0, resumeAt));
+  private gate(source: QuotaSource, resumeAt: number) {
+    this.gates.set(source.key, Math.max(this.gates.get(source.key) ?? 0, resumeAt));
   }
 
   /** Run a pass now, or straight after the running one; one timer and one pass ever run. */
@@ -194,7 +218,7 @@ export default class WorkbenchThreadAutoResumeController {
   }
 
   private earliest(tracked: Tracked) {
-    return Math.max(tracked.dueAt, (this.gates.get(tracked.harness) ?? -Infinity) + RESET_GRACE_MS, (this.lastResumeAt.get(tracked.harness) ?? -Infinity) + RESUME_SPACING_MS);
+    return Math.max(tracked.dueAt, (this.gates.get(tracked.source.key) ?? -Infinity) + RESET_GRACE_MS, (this.lastResumeAt.get(tracked.harness) ?? -Infinity) + RESUME_SPACING_MS);
   }
 
   private scheduleNext(minimumDelayMs: number) {
@@ -213,7 +237,7 @@ export default class WorkbenchThreadAutoResumeController {
       if (!thread || !cause || !turnId) { this.tracked.delete(tracked.threadId); continue; }
       // A peer failed on the limit after this was scheduled, so this thread's saved time was too early.
       const resumeAt = this.resumeAt(thread);
-      const gate = this.gates.get(tracked.harness);
+      const gate = this.gates.get(tracked.source.key);
       if (cause === "usageLimit" && gate !== undefined && resumeAt !== null && resumeAt < gate) {
         await this.ports.setResumeAt(thread, turnId, gate);
       }
@@ -237,7 +261,7 @@ export default class WorkbenchThreadAutoResumeController {
         onFailed: () => {
           // A compaction or admission failure: the lifecycle still arms this thread, so only the timing moves.
           if (this.retired) return;
-          this.track(thread, this.ports.now() + RETRY_BASE_MS);
+          this.track(thread, tracked.source, this.ports.now() + RETRY_BASE_MS);
           this.kick();
         },
       });
@@ -246,12 +270,11 @@ export default class WorkbenchThreadAutoResumeController {
 
   /** Quota is the last word before spending a turn: still capped with a later reset means keep waiting. */
   private async moveToLaterReset(thread: AutoResumeThread, turnId: WorkbenchTurnId, tracked: Tracked) {
-    const limits = await this.ports.readLimits(thread.harness);
-    const reset = limits && WorkbenchAccountLimits.usageCap(limits)?.resumeAt;
+    const reset = (await this.usageCap(thread.harness, tracked.source))?.resumeAt;
     if (!reset || reset <= this.ports.now()) return false;
     await this.ports.setResumeAt(thread, turnId, reset);
     tracked.dueAt = reset + RESET_GRACE_MS;
-    this.gate(thread.harness, reset);
+    this.gate(tracked.source, reset);
     return true;
   }
 

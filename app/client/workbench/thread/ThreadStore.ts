@@ -19,7 +19,7 @@ import type {
 } from "workbench-shared/types";
 import type { WorkbenchUserInput as UserInput } from "workbench-shared/workbench/provider/provider-input";
 import type { ThreadAutoCompactCause } from "workbench-shared/workbench/settings/thread-auto-compact";
-import type { WorkbenchRateLimitSnapshot } from "workbench-shared/workbench/provider/provider-account";
+import type { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
 import type { WorkbenchApprovalOutcomeEntry } from "workbench-shared/workbench/provider/provider-approval";
 import type { ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-context-usage";
 import type { WorkbenchThreadGoal } from "workbench-shared/workbench/thread/thread-goal";
@@ -86,7 +86,8 @@ export interface ThreadSummarySlice {
   head: ThreadHead | null;
   entry: ThreadEntry | null;
   subagents: WorkbenchSubagentSummary[];
-  rateLimits: WorkbenchRateLimitSnapshot | null;
+  /** The provider's limits with every named source; views select the source their model spends. */
+  rateLimits: WorkbenchAccountLimits | null;
   /** Demanded proposal reads, by `getThreadGitArcProposalObservationKey`. */
   gitArcProposals: Record<string, ThreadGitArcProposalObservation>;
   /** The demanded active claim's change state; null while nothing demands it or no stopped active claim exists. */

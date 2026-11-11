@@ -7,9 +7,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { WorkbenchHarness, WorkbenchModelOption } from "workbench-shared/types";
-import type {
+import {
   WorkbenchAccountLimits,
-  WorkbenchRateLimitSnapshot,
+  type WorkbenchRateLimitSnapshot,
 } from "workbench-shared/workbench/provider/provider-account";
 import WorkbenchAccountClient, { type WorkbenchAccountClientOptions } from "./WorkbenchAccountClient.ts";
 
@@ -161,14 +161,14 @@ test("watched providers hold one daemon observation each, keep the last limits t
 
   codex.fact = { failure: null, limits: rateLimits("pushed") };
   codex.changed();
-  assert.equal(client.getRateLimits("codex")?.limitName, "pushed");
+  assert.equal(client.getRateLimits("codex")?.rateLimits.limitName, "pushed");
   assert.equal(client.getRateLimits("opencode"), null, "providers are independent");
   assert.equal(publishes, 1);
 
   codex.fact = { failure: "temporarily unavailable", limits: rateLimits("pushed") };
   codex.changed();
   codex.changed();
-  assert.equal(client.getRateLimits("codex")?.limitName, "pushed");
+  assert.equal(client.getRateLimits("codex")?.rateLimits.limitName, "pushed");
   assert.deepEqual(errors, ["Unable to refresh codex account limits: temporarily unavailable"], "a failure reports once");
 
   client.reset();
@@ -182,4 +182,44 @@ test("watched providers hold one daemon observation each, keep the last limits t
   assert.equal(observations.length, 3);
   client.dispose();
   assert.ok(observations[2]!.released);
+});
+
+test("every named source is kept, and only a same-account, same-window read is held back as regressive", () => {
+  let fact: { failure: string | null; limits: WorkbenchAccountLimits | null } = { failure: null, limits: null };
+  let changed = () => {};
+  const client = new WorkbenchAccountClient({
+    listModels: async () => [],
+    now: () => 0,
+    observeRateLimits: (_harness, listener) => {
+      changed = listener;
+      return { getSnapshot: () => fact, release: () => {} };
+    },
+  });
+  const account = (letter: string) => ({ fingerprint: letter.repeat(32), label: null });
+  const snapshot = (limitId: string, usedPercent: number): WorkbenchRateLimitSnapshot => ({
+    credits: null, individualLimit: null, limitId, limitName: null, planType: null, rateLimitReachedType: null,
+    secondary: null, spendControlReached: null, primary: { usedPercent, windowDurationMins: 300, resetsAt: 1_000 },
+  });
+  const read = (go: number, commandCode: number, commandCodeAccount = "b"): WorkbenchAccountLimits => ({
+    preferredLimitId: "opencode-go", rateLimits: snapshot("opencode-go", go),
+    rateLimitsByLimitId: { "opencode-go": snapshot("opencode-go", go), commandcode: snapshot("commandcode", commandCode) },
+    identity: account("a"), identitiesByLimitId: { "opencode-go": account("a"), commandcode: account(commandCodeAccount) },
+    limitIdByModelProvider: { "opencode-go": "opencode-go", commandcode: "commandcode" },
+  });
+  const used = (model: string) => {
+    const limits = client.getRateLimits("opencode");
+    return limits && WorkbenchAccountLimits.select(limits, { model })?.rateLimits.primary?.usedPercent;
+  };
+  client.watchRateLimits("opencode");
+  fact = { failure: null, limits: read(50, 50) };
+  changed();
+  assert.equal(used("commandcode/model"), 50, "both sources are kept, not collapsed to the preferred one");
+  fact = { failure: null, limits: read(60, 10) };
+  changed();
+  assert.equal(used("opencode-go/model"), 60);
+  assert.equal(used("commandcode/model"), 50, "a same-account read showing more remaining is held back");
+  fact = { failure: null, limits: read(60, 10, "c") };
+  changed();
+  assert.equal(used("commandcode/model"), 10, "another account's quota is accepted even when higher");
+  client.dispose();
 });

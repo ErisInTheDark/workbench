@@ -1,5 +1,6 @@
 /*
- * No production exports. Regression wards for what counts as an account's usage cap and when it lifts.
+ * No production exports. Regression wards for what counts as an account's usage cap and when it lifts, and for which
+ * snapshot a model spends.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -12,6 +13,44 @@ function snapshot(windows: Partial<Pick<WorkbenchRateLimitSnapshot, "primary" | 
   };
 }
 const window = (usedPercent: number, resetsAt: number | null): WorkbenchRateLimitWindow => ({ usedPercent, windowDurationMins: 300, resetsAt });
+
+const go ={ fingerprint: "a".repeat(16), label: null };
+const commandCode = { fingerprint: "b".repeat(16), label: null };
+function sourced(limitId: string) {
+  return { ...snapshot({ primary: window(10, 20) }), limitId };
+}
+const openCodeLimits: WorkbenchAccountLimits = {
+  preferredLimitId: "opencode-go",
+  rateLimits: sourced("opencode-go"),
+  rateLimitsByLimitId: { "opencode-go": sourced("opencode-go"), commandcode: sourced("commandcode") },
+  identity: go,
+  identitiesByLimitId: { "opencode-go": go, commandcode: commandCode },
+  limitIdByModelProvider: { "opencode-go": "opencode-go", commandcode: "commandcode" },
+};
+
+test("a model spends the quota of its own provider, with that source's account", () => {
+  const selected = WorkbenchAccountLimits.select(openCodeLimits, { model: "commandcode/vendor/model-with/slashes" });
+  assert.equal(selected?.limitId, "commandcode");
+  assert.equal(selected?.identity, commandCode);
+  assert.equal(WorkbenchAccountLimits.select(openCodeLimits, { model: "opencode-go/kimi" })?.identity, go);
+});
+
+test("models of providers without reported quota, or with a disconnected source, show none", () => {
+  assert.equal(WorkbenchAccountLimits.select(openCodeLimits, { model: "anthropic/claude" }), null);
+  assert.equal(WorkbenchAccountLimits.select(openCodeLimits, { model: "" }), null);
+  const goOnly = { ...openCodeLimits, rateLimitsByLimitId: { "opencode-go": sourced("opencode-go") } };
+  assert.equal(WorkbenchAccountLimits.select(goOnly, { model: "commandcode/model" }), null);
+});
+
+test("model-independent limits keep the preferred snapshot, whatever the model", () => {
+  const limits: WorkbenchAccountLimits = {
+    preferredLimitId: "other", rateLimits: sourced("codex"),
+    rateLimitsByLimitId: { codex: sourced("codex"), other: sourced("other") }, identity: go,
+  };
+  assert.equal(WorkbenchAccountLimits.select(limits, { model: "gpt" })?.limitId, "other");
+  assert.equal(WorkbenchAccountLimits.select({ ...limits, preferredLimitId: "missing" })?.limitId, "codex");
+  assert.equal(WorkbenchAccountLimits.select({ ...limits, preferredLimitId: null })?.rateLimits, limits.rateLimits);
+});
 
 test("below every window is no cap", () => {
   assert.equal(WorkbenchAccountLimits.usageCap({ rateLimits: snapshot({ primary: window(99, 10), secondary: window(10, 20) }) }), null);

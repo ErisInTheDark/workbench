@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchStatsControllerOptions: database, harness, rename, tool catalogue, and warning ports.
- * - default WorkbenchStatsController: own imports, capture, agent feedback, streamed per-section stats observations (rename-aware claims, tool prompt cost, import status), one-shot tool reads for the CLI, per-account limit history, refresh, failures, and disposal.
+ * - default WorkbenchStatsController: own imports, capture, agent feedback, streamed per-section stats observations (rename-aware claims, tool prompt cost, import status), one-shot tool reads for the CLI, limit history under each source's own account, refresh, failures, and disposal.
  */
 import type {
   WorkbenchAccountIdentity, WorkbenchAccountLimits, WorkbenchRateLimitSnapshot, WorkbenchRateLimitWindow,
@@ -174,8 +174,17 @@ export default class WorkbenchStatsController {
     const account = limits.identity ?? null;
     this.accounts.set(harness, account);
     this.switchingAccounts.delete(harness);
-    const snapshots = responseRateSnapshots(limits);
-    if (snapshots.length) this.recordRateLimits({ account, harness, observedAt: Date.now(), snapshots });
+    // Snapshots read from separate sources belong to separate accounts.
+    const byAccount = new Map<string, { account: WorkbenchAccountIdentity | null; snapshots: ReturnType<typeof responseRateSnapshots> }>();
+    for (const snapshot of responseRateSnapshots(limits)) {
+      const owner = limits.identitiesByLimitId?.[snapshot.limitId] ?? account;
+      const key = owner?.fingerprint ?? "";
+      const group = byAccount.get(key) ?? { account: owner, snapshots: [] };
+      group.snapshots.push(snapshot);
+      byAccount.set(key, group);
+    }
+    const observedAt = Date.now();
+    for (const group of byAccount.values()) this.recordRateLimits({ ...group, harness, observedAt });
   }
 
   private async refreshHarnessLimits(harness: (typeof installedProviderKeys)[number]) {

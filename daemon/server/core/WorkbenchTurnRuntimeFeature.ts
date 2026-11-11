@@ -212,6 +212,14 @@ export default class WorkbenchTurnRuntimeFeature {
         return entry ? autoResumeThread(entry) : null;
       },
       readLimits: harness => ports.accountLimits().current(harness),
+      readModel: async thread => {
+        const identity = await lookup.identity(thread.threadId);
+        if (!identity) return null;
+        const applied = await lookup.requireThreadState().controller.readComposerProfileSnapshot({
+          kind: "thread", harness: thread.harness, projectId: identity.projectId, threadId: thread.threadId,
+        });
+        return applied?.settings.model.trim() || null;
+      },
       cacheExpiredBy: (threadId, at) => autoCompact.cacheExpiredBy(threadId, at),
       readTurnStatuses: async threadId => (await transcriptReader.readPage({ threadId, cursor: null })).thread.turnHistory.flatMap(turn => turn.status ?? []),
       setResumeAt: async (thread, turnId, resumeAt) => {

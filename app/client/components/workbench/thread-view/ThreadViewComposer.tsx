@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadViewComposer: the shown thread's composer: profile slot and selection, send/stop/compact/model actions, approval mode, rate limits and context status; a compact-first hold scrolls the compact control into view.
+ * - default ThreadViewComposer: the shown thread's composer: profile slot and selection, send/stop/compact/model actions, approval mode, the previewed model's rate limits and context status; a compact-first hold scrolls the compact control into view.
  */
 "use client";
 
@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 
 import type { WorkbenchComposerInputDraft, WorkbenchSendThreadMessageOptions } from "workbench-shared/types";
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
+import { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
 import type { WorkbenchUserInput as UserInput } from "workbench-shared/workbench/provider/provider-input";
 import { isThreadStatusActive } from "workbench-shared/workbench/thread/thread-runtime-state";
 import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
@@ -92,7 +93,6 @@ export default function ThreadViewComposer ({
     setIsCompactSendHolding(holding);
     if (holding) revealEnd();
   }, [revealEnd]);
-  const rateLimits = active.rateLimits;
   const holdableQuestionnaire = activeSidebarEntry?.entryKind === "thread" && Boolean(activeSidebarEntry.pendingQuestionnaire);
   const { projection } = readActiveTranscript(activeThread, turns.transcript);
   const loadedTurns = activeThread?.isDraft || projection ? turns.turns : EMPTY_TURNS;
@@ -110,6 +110,10 @@ export default function ThreadViewComposer ({
   const resolvedActiveThread = activeThread && activeProfileSlot
     ? composerProfileController.resolveThread(activeProfileSlot, activeThread)
     : activeThread;
+  // The next turn's quota: the source its previewed model spends, read for that model's provider only.
+  const rateLimits = active.rateLimits && resolvedActiveThread?.harness === activeThread?.harness
+    ? WorkbenchAccountLimits.select(active.rateLimits, { model: resolvedActiveThread?.model })?.rateLimits ?? null
+    : null;
   void composerProfileSnapshot;
   useEffect(() => {
     if (activeProfileSlot) void composerProfileController.loadSelection(activeProfileSlot);
@@ -219,7 +223,6 @@ export default function ThreadViewComposer ({
       onThreadModelChange={handleThreadModelChange}
       projectId={projectId}
       profileSlot={activeProfileSlot!}
-      rateLimits={rateLimits}
       stickyMode={!showDraftComposer}
       bottomUi={!showDraftComposer ? {
         before: bottomBefore,

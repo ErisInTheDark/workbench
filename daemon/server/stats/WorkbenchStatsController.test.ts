@@ -361,6 +361,38 @@ test("rate refresh and read-only account limits record actual windows and retain
   await controller.dispose();
 });
 
+test("limits read from separate sources record each source under its own account", async () => {
+  const recorded: Array<{ account: string | null; limitIds: string[] }> = [];
+  const snapshot = (limitId: string) => ({
+    limitId, limitName: null, credits: null, planType: null, secondary: null,
+    primary: { resetsAt: 1_800_000_000, usedPercent: 25, windowDurationMins: 300 },
+  });
+  const go = { fingerprint: "a".repeat(32), label: null };
+  const commandCode = { fingerprint: "b".repeat(32), label: null };
+  const limits = WorkbenchAccountLimitsSchema.parse({
+    preferredLimitId: "opencode-go", rateLimits: snapshot("opencode-go"),
+    rateLimitsByLimitId: { "opencode-go": snapshot("opencode-go"), commandcode: snapshot("commandcode") },
+    identity: go, identitiesByLimitId: { "opencode-go": go, commandcode: commandCode },
+  });
+  const controller = new WorkbenchStatsController({
+    claims, providers: providers(), harnesses,
+    database: {
+      ...importPorts(),
+      readStats: async (request) => emptyStats(request),
+      recordStatsClaimSnapshot: async () => undefined,
+      recordStatsRateLimits: async (observation) => {
+        recorded.push({ account: observation.account?.fingerprint ?? null, limitIds: observation.snapshots.map(({ limitId }) => limitId) });
+      },
+    },
+  });
+  controller.observeAccountLimits("opencode", limits);
+  await controller.dispose();
+  assert.deepEqual(recorded.sort((left, right) => String(left.account).localeCompare(String(right.account))), [
+    { account: go.fingerprint, limitIds: ["opencode-go"] },
+    { account: commandCode.fingerprint, limitIds: ["commandcode"] },
+  ]);
+});
+
 test("observations publish while capture writes are still queued, then refresh once they land", async () => {
   let releaseWrite!: () => void;
   const writeBlocked = new Promise<void>((resolve) => { releaseWrite = resolve; });

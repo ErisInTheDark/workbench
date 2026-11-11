@@ -4,7 +4,7 @@
  * - default createDraftThreadSource: own a draft's local launch preview and feed its document and account state.
  */
 import type { ThreadPayload, WorkbenchControls, WorkbenchHarness } from "workbench-shared/types";
-import type { WorkbenchRateLimitSnapshot } from "workbench-shared/workbench/provider/provider-account";
+import type { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
 import type { DraftId } from "workbench-shared/workbench/identity";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import type { WorkbenchTranscriptProjection } from "workbench-shared/workbench/transcript/workbench-transcript-projection";
@@ -17,7 +17,7 @@ export interface DraftThreadSourcePorts {
   draftId: DraftId;
   readDraft: () => ThreadPayload | null;
   subscribe: (listener: () => void) => () => void;
-  readRateLimits: (harness: WorkbenchHarness) => WorkbenchRateLimitSnapshot | null;
+  readRateLimits: (harness: WorkbenchHarness) => WorkbenchAccountLimits | null;
   watchRateLimits: (harness: WorkbenchHarness) => void;
   controls: Pick<WorkbenchControls, "setCurrentThreadAgent" | "setCurrentThreadModel" | "setCurrentThreadReasoningEffort" | "setCurrentThreadServiceTier" | "setCurrentThreadComposerSettings">;
 }

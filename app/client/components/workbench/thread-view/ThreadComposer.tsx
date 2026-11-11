@@ -9,7 +9,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
 
-import type { WorkbenchRateLimitSnapshot as RateLimitSnapshot } from "workbench-shared/workbench/provider/provider-account";
 import type { WorkbenchUserInput as UserInput } from "workbench-shared/workbench/provider/provider-input";
 import { hasStaleApprovalState, isCurrentTurnWaitingOnApproval, isThreadStatusActive } from "workbench-shared/workbench/thread/thread-runtime-state";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
@@ -140,7 +139,6 @@ export default function ThreadComposer ({
   onThreadModelChange,
   projectId,
   profileSlot,
-  rateLimits,
   sendLabel = "Send",
   surface = "card",
   stickyMode = false,
@@ -184,7 +182,6 @@ export default function ThreadComposer ({
   onThreadModelChange: (threadId: string, model: string) => void;
   projectId: string;
   profileSlot?: WorkbenchComposerProfileSlot;
-  rateLimits: RateLimitSnapshot | null;
   sendLabel?: string;
   surface?: "bare" | "card";
   stickyMode?: boolean;

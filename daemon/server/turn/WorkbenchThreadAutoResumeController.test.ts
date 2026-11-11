@@ -31,6 +31,8 @@ function capped(resetsAt: number | null): WorkbenchAccountLimits {
 function harness(options: {
   threads: Record<string, WorkbenchThreadLifecycle>; limits?: WorkbenchAccountLimits | null; statuses?: readonly string[];
   enabled?: boolean; expiredCache?: ThreadAutoResumeSettings["expiredCache"]; cacheExpiresAt?: number; dueCause?: ThreadAutoCompactCause;
+  /** Each thread's applied model; threads run on OpenCode when any model is given. */
+  models?: Record<string, string>;
 }) {
   let now = START;
   const threads = new Map(Object.entries(options.threads).map(([id, lifecycle]) => [id, { lifecycle }]));
@@ -45,7 +47,7 @@ function harness(options: {
   };
   const read = (id: string): AutoResumeThread | null => {
     const thread = threads.get(id);
-    return thread ? { harness: "claude", threadId: WorkbenchThreadIdSchema.parse(id), ...thread } : null;
+    return thread ? { harness: options.models ? "opencode" : "claude", threadId: WorkbenchThreadIdSchema.parse(id), ...thread } : null;
   };
   const controller = new WorkbenchThreadAutoResumeController({
     readSettings: async () => ({ enabled: options.enabled ?? true, expiredCache: state.expiredCache }),
@@ -55,6 +57,7 @@ function harness(options: {
       return read(id);
     },
     readLimits: async () => state.limits,
+    readModel: async thread => options.models?.[thread.threadId] ?? null,
     cacheExpiredBy: async (_id, at) => options.cacheExpiresAt !== undefined && at >= options.cacheExpiresAt,
     readTurnStatuses: async () => options.statuses ?? ["failed"],
     setResumeAt: async (thread, _turn, resumeAt) => {
@@ -178,6 +181,29 @@ test("many waiting threads resume spaced apart, and one failing on the limit re-
   assert.equal(run.resumed.length, 2);
   await run.advance(15_000);
   assert.equal(run.resumed.length, 3);
+});
+
+test("each thread waits on the quota its own model spends, and a limit failure re-gates only that quota's peers", async () => {
+  const commandCodeReset = START + 300 * MINUTE;
+  const source = (limitId: string, limits: WorkbenchAccountLimits["rateLimits"]) => ({ ...limits, limitId });
+  const commandCode = source("commandcode", capped(commandCodeReset).rateLimits);
+  const go = source("opencode-go", { ...commandCode, primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: null } });
+  const run = harness({
+    threads: { go: failed(), commandCode: failed(), goPeer: failed(START + MINUTE) },
+    models: { go: "opencode-go/kimi", commandCode: "commandcode/claude-sonnet-5-5", goPeer: "opencode-go/glm" },
+    limits: {
+      preferredLimitId: "opencode-go", rateLimits: go, rateLimitsByLimitId: { "opencode-go": go, commandcode: commandCode },
+      limitIdByModelProvider: { "opencode-go": "opencode-go", commandcode: "commandcode" },
+    },
+  });
+  run.fail("go");
+  run.fail("commandCode");
+  await run.advance(MINUTE);
+  assert.deepEqual(run.threads.get("go")!.lifecycle, failed(), "Go below its cap is a plain error");
+  assert.deepEqual(run.threads.get("commandCode")!.lifecycle, failed(commandCodeReset), "Command Code waits for its own reset");
+  await run.controller.start();
+  await run.advance(MINUTE);
+  assert.deepEqual(run.resumed, ["goPeer"], "the Command Code cap never holds a Go thread");
 });
 
 test("a process death resumes after its grace, past any split-second stop", async () => {

@@ -4,7 +4,8 @@
  * - WorkbenchRateLimitObservation: one provider's daemon-owned limits observation.
  * - WorkbenchAccountClientOptions: provider account transport and diagnostic ports.
  * - WorkbenchModelReadSupersededError: expected retirement of an obsolete model read.
- * - default WorkbenchAccountClient: own model caches and watched providers' daemon-pushed rate limits by harness.
+ * - default WorkbenchAccountClient: own model caches and watched providers' daemon-pushed limits by harness, every named
+ *   source kept so each view selects the one its model spends.
  */
 import type {
   WorkbenchHarness,
@@ -19,7 +20,7 @@ import { installedProviderKeys } from "workbench-shared/workbench/provider/provi
 
 export interface WorkbenchAccountSnapshot {
   modelsByHarness: ReadonlyMap<WorkbenchHarness, readonly WorkbenchModelOption[]>;
-  rateLimitsByHarness: ReadonlyMap<WorkbenchHarness, WorkbenchRateLimitSnapshot | null>;
+  rateLimitsByHarness: ReadonlyMap<WorkbenchHarness, WorkbenchAccountLimits | null>;
 }
 
 /** One provider's daemon-owned limits observation; `changed` fires on every new fact. */
@@ -79,18 +80,30 @@ function isRegressive(
     && !windowRolledOver(previous.primary, next.primary, now);
 }
 
-function selectRateLimits(
-  response: WorkbenchAccountLimits,
-  previous: WorkbenchRateLimitSnapshot | null,
-) {
-  const legacy = response.rateLimits as WorkbenchRateLimitSnapshot | null;
-  const byId = response.rateLimitsByLimitId ?? {};
-  if (!response.preferredLimitId) return legacy;
-  return byId[response.preferredLimitId]
-    ?? (previous?.limitId ? byId[previous.limitId] : undefined)
-    ?? (legacy?.limitId ? byId[legacy.limitId] : undefined)
-    ?? Object.values(byId)[0]
-    ?? legacy;
+function accountOf(limits: WorkbenchAccountLimits, limitId: string | null) {
+  return (limitId ? limits.identitiesByLimitId?.[limitId] : undefined)?.fingerprint ?? limits.identity?.fingerprint ?? null;
+}
+
+/**
+ * A read can land after a newer one and show more quota than is left. Each source keeps its shown snapshot against
+ * such a read; another account, or a rolled-over window, always replaces it.
+ */
+function acceptLimits(previous: WorkbenchAccountLimits | null, next: WorkbenchAccountLimits, now: number): WorkbenchAccountLimits {
+  if (!previous) return next;
+  const kept = (snapshot: WorkbenchRateLimitSnapshot) => {
+    const { limitId } = snapshot;
+    const shown = limitId === null ? previous.rateLimits
+      : previous.rateLimitsByLimitId?.[limitId] ?? (previous.rateLimits.limitId === limitId ? previous.rateLimits : null);
+    return shown && accountOf(previous, limitId) === accountOf(next, limitId) && isRegressive(shown, snapshot, now)
+      ? shown : snapshot;
+  };
+  return {
+    ...next,
+    rateLimits: kept(next.rateLimits),
+    rateLimitsByLimitId: next.rateLimitsByLimitId
+      ? Object.fromEntries(Object.entries(next.rateLimitsByLimitId).map(([limitId, snapshot]) => [limitId, kept(snapshot)]))
+      : null,
+  };
 }
 
 export default class WorkbenchAccountClient {
@@ -100,7 +113,7 @@ export default class WorkbenchAccountClient {
   private readonly modelReads = new Map<WorkbenchHarness, Promise<WorkbenchModelOption[]>>();
   private readonly now: () => number;
   private readonly options: WorkbenchAccountClientOptions;
-  private readonly rateLimits = new Map<WorkbenchHarness, WorkbenchRateLimitSnapshot | null>();
+  private readonly rateLimits = new Map<WorkbenchHarness, WorkbenchAccountLimits | null>();
   /** Watched providers' daemon observations; the daemon decides when limits are reread. */
   private readonly rateLimitObservations = new Map<WorkbenchHarness, RateLimitWatch>();
   private snapshot: WorkbenchAccountSnapshot = {
@@ -127,10 +140,6 @@ export default class WorkbenchAccountClient {
 
   getRateLimits(harness: WorkbenchHarness | null | undefined) {
     return harness ? this.rateLimits.get(harness) ?? null : null;
-  }
-
-  hasRateLimits() {
-    return [...this.rateLimits.values()].some(snapshot => snapshot !== null);
   }
 
   async listModels(harness: WorkbenchHarness, options: WorkbenchListModelsOptions = {}) {
@@ -183,9 +192,7 @@ export default class WorkbenchAccountClient {
       current.failure = fact.failure;
       if (!fact.limits) return;
       const previous = this.rateLimits.get(harness) ?? null;
-      const next = selectRateLimits(fact.limits, previous);
-      if (isRegressive(previous, next, this.now())) return;
-      this.rateLimits.set(harness, next);
+      this.rateLimits.set(harness, acceptLimits(previous, fact.limits, this.now()));
       this.publish();
     };
     this.rateLimitObservations.set(harness, entry);

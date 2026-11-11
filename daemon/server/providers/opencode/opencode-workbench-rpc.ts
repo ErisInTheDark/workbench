@@ -2,6 +2,8 @@
  * Exports:
  * - OpenCodeGoQuotaSchema/OpenCodeGoQuota: normalised credential-free Go quota facts.
  * - OpenCodeGoQuotaResultSchema/OpenCodeGoQuotaResult: bounded quota success or failure facts.
+ * - CommandCodeQuotaSchema/CommandCodeQuota: normalised credential-free Command Code included and extra credits.
+ * - CommandCodeQuotaResultSchema/CommandCodeQuotaResult: bounded Command Code quota success or failure facts.
  * - openCodeWorkbenchRpc: typed private RPC between the companion and daemon adapter.
  * - OpenCodePatchObservationSchema/OpenCodePatchObservation: transient request-fenced file previews.
  * - OpenCodeToolContextSchema/OpenCodeToolContext: exact companion child and parent identities.
@@ -71,28 +73,67 @@ export const OpenCodeGoQuotaSchema = z.object({
   /** Private display label (the Console login's email); key credentials and older companions have none. */
   accountLabel: z.string().min(1).max(320).nullish(),
   observedAt: z.number().int().nonnegative(),
+  /** A window Go's response omitted or garbled is absent; the others still show. */
   windows: z.object({
-    rolling: quotaWindow,
-    weekly: quotaWindow,
-    monthly: quotaWindow,
+    rolling: quotaWindow.optional(),
+    weekly: quotaWindow.optional(),
+    monthly: quotaWindow.optional(),
   }),
 });
 export type OpenCodeGoQuota = z.infer<typeof OpenCodeGoQuotaSchema>;
+
+const quotaFailure = z.object({
+  ok: z.literal(false),
+  error: z.object({
+    kind: z.enum(["credential", "request", "response"]),
+    message: z.string().min(1).max(500),
+  }),
+});
 
 export const OpenCodeGoQuotaResultSchema = z.discriminatedUnion("ok", [
   z.object({
     ok: z.literal(true),
     quota: OpenCodeGoQuotaSchema,
   }),
-  z.object({
-    ok: z.literal(false),
-    error: z.object({
-      kind: z.enum(["credential", "request", "response"]),
-      message: z.string().min(1).max(500),
-    }),
-  }),
+  quotaFailure,
 ]);
 export type OpenCodeGoQuotaResult = z.infer<typeof OpenCodeGoQuotaResultSchema>;
+
+const commandCodeWindow = z.object({
+  usedPercent: z.number().finite().min(0).max(100),
+  /** Epoch ms; null while the window has not opened. */
+  resetsAt: z.number().int().nonnegative().nullable(),
+});
+
+/** Command Code's included-credit usage; absent windows are unknown, never zero. */
+export const CommandCodeQuotaSchema = z.object({
+  accountFingerprint: z.string().regex(/^[0-9a-f]{16,64}$/u),
+  accountLabel: z.string().min(1).max(320).nullable(),
+  observedAt: z.number().int().nonnegative(),
+  /** The last good read, kept after a later refresh failed. */
+  stale: z.boolean(),
+  plan: z.string().min(1).max(80).nullable(),
+  /** False on pay-as-you-go accounts, which have no rolling windows. */
+  limited: z.boolean().nullable(),
+  fiveHour: commandCodeWindow.nullable(),
+  weekly: commandCodeWindow.nullable(),
+  monthly: z.object({
+    usedPercent: z.number().finite().min(0).max(100),
+    /** Epoch ms of the billing period's end. */
+    renewsAt: z.number().int().nonnegative().nullable(),
+    /** The billing period's real length, which varies by month; null when the subscription does not say. */
+    periodMins: z.number().int().positive().nullable(),
+  }).nullable(),
+  /** Purchased extra-credit balance in credit dollars, separate from included credits. */
+  purchasedCredits: z.number().finite().nonnegative().nullable(),
+});
+export type CommandCodeQuota = z.infer<typeof CommandCodeQuotaSchema>;
+
+export const CommandCodeQuotaResultSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), quota: CommandCodeQuotaSchema }),
+  quotaFailure,
+]);
+export type CommandCodeQuotaResult = z.infer<typeof CommandCodeQuotaResultSchema>;
 
 export const openCodeWorkbenchRpc = {
   id: "workbench",
@@ -100,6 +141,10 @@ export const openCodeWorkbenchRpc = {
     goQuota: {
       input: z.object({}),
       output: OpenCodeGoQuotaResultSchema,
+    },
+    commandCodeQuota: {
+      input: z.object({}),
+      output: CommandCodeQuotaResultSchema,
     },
   },
   events: { patchPreview: { schema: OpenCodePatchObservationSchema } },
