@@ -104,12 +104,13 @@ export const ThreadAutoCompactRules = {
   },
 
   /**
-   * Whether the provider's cache no longer holds the thread's context, whatever its size and whether auto-compaction is on:
-   * idle past the cache lifetime, or a prefix that changed since the last build. Providers whose cache never expires are never cold.
+   * Whether the provider's cache no longer holds the thread's context, whatever its size and whether auto-compaction is on: a prefix
+   * changed since the last build misses every provider's cache; idle past the cache lifetime only where the cache expires.
    */
   cacheCold(rules: ThreadAutoCompactRules | undefined, activityAt: number, now: number, prefixStale = false) {
+    if (prefixStale) return true;
     const expiresAt = rules ? cacheExpiresAt(rules, activityAt) : null;
-    return expiresAt !== null && (prefixStale || now >= expiresAt);
+    return expiresAt !== null && now >= expiresAt;
   },
 };
 

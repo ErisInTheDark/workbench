@@ -3,6 +3,7 @@
  * - McpToolListing: one server's offered tools with their allowed state, or why they are unavailable.
  * - formatMcpToolListing: agent-facing text for `mcp_tools`; allowed tools first, then disabled ones under one hint; a query ranks matches (a wrapped server's own search leads) and adds TypeScript-like input types.
  * - formatWorkbenchToolSection: the same ranked text for Workbench's deferred tools under server `wb`.
+ * - formatWorkbenchToolDetails: full specs of chosen Workbench tools, as a query would detail them.
  * - formatMcpToolResult: agent-facing text for one `mcp_call` result, including structured content its text does not already mirror.
  * - readMcpResultValue/describeMcpKeptValue: a result as keepable data, and a one-line description of kept data.
  */
@@ -80,6 +81,11 @@ export function formatWorkbenchToolSection(tools: readonly McpServerTool[], quer
     return queryTerms.length ? `No Workbench tools match "${query}".\n` : "No deferred Workbench tools are available.\n";
   }
   return `${section(matches.map(queryTerms.length ? detailed : brief), queryTerms.length ? "\n\n" : "\n")}\n`;
+}
+
+/** Full specs of these Workbench tools, each as `mcp_tools` details it under server `wb`. */
+export function formatWorkbenchToolDetails(tools: readonly McpServerTool[]) {
+  return tools.map(tool => detailed({ server: WORKBENCH_MCP_SERVER_NAME, tool, allowed: true })).join("\n\n");
 }
 
 export function formatMcpToolListing(listings: readonly McpToolListing[], query: string | undefined, includeDisabled = false) {

@@ -866,28 +866,6 @@ test("committed admissions of new thread items notify item-activity listeners un
   }
 });
 
-test("only live completed context compactions notify compaction listeners", async () => {
-  const { owner, threadId, turnId } = await createListenerFixture("3");
-  const compaction = (phase: "started" | "completed", observedAt: number): WorkbenchTranscriptObservation => ({
-    kind: "contextCompaction", threadId, turnId, phase, observedAt, reference: null,
-  });
-  const received: Array<{ threadId: string; turnId: string; usage: unknown }> = [];
-  owner.subscribeContextCompaction(({ threadId, turnId, usage }) => {
-    received.push({ threadId, turnId, usage });
-  });
-  try {
-    await owner.record([compaction("started", 10)], { source: "provider" });
-    assert.deepEqual(received, []);
-    await owner.record([compaction("completed", 20)], { source: "provider" });
-    assert.deepEqual(received, [{ threadId, turnId, usage: null }]);
-    // Recovery replays history; it must not re-send skills for an old compaction.
-    await owner.record([compaction("completed", 30)], { source: "provider", recovery: { gapIds: [] } });
-    assert.deepEqual(received, [{ threadId, turnId, usage: null }]);
-  } finally {
-    owner.dispose();
-  }
-});
-
 test("delivered agent messages notify delivery listeners, but held steers and compatibility imports do not", async () => {
   const { owner, threadId, turnId } = await createListenerFixture("5");
   const agentMessage = { message: "GO", senderName: "parent agent", senderThreadId: "parent" };

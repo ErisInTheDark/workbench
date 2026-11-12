@@ -18,6 +18,7 @@ import { MODE_AFTER, ModeAfterSchema, ModeIconSchema, type WorkflowMode } from "
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { InstructionSourceSpan, RenderedInstructionContent } from "./instruction-file-generation";
 import { closesMarkdownFence, readMarkdownFence, skipMarkdownCodeSpan, type MarkdownFence } from "./markdown-code";
+import { isJsonObjectText, WORKBENCH_TOOL_REFERENCE_TAG } from "./tool-reference-markup";
 
 /** `available` and `setting` are retired: their tags still parse so they strip with a warning instead of leaking into payloads. */
 type SelectorAxis = "available" | "docs" | "else" | "gate" | "harness" | "model" | "proof" | "setting" | "shell" | "role" | "tool" | "workspace" | "wrapper";
@@ -38,8 +39,8 @@ export interface WorkbenchInstructionFilterContext {
   onWarning: (warning: WorkbenchInstructionFilterWarning) => void;
   /** Receives each rendered line inside a `<docs>` region with its innermost region's tools; prompt-cost accounting only. */
   onDocsLine?: (tools: readonly string[], line: string) => void;
-  /** Formats a `<tool id>` reference from the caller's visible catalogue; null when not visible. */
-  resolveTool?: (id: string) => string | null;
+  /** Formats a `<tool id args>` reference from the caller's visible catalogue, as Markdown code; null when not visible. */
+  resolveTool?: (id: string, args: string | null) => string | null;
   /** Whether the caller sees a tool or any of its subtools; `<docs>` regions render only when one of their tools is served. */
   servesTool?: (id: string) => boolean;
   shell: WorkbenchShell;
@@ -68,6 +69,8 @@ interface SelectorControl {
   neutral: boolean;
   pattern: RegExp | null;
   value: string;
+  /** `<tool>` only: its `args` JSON object text, as written. */
+  args?: string | null;
 }
 interface SelectorTag {
   control: SelectorControl;
@@ -83,7 +86,8 @@ const MODEL_NAME_CLOSE_TAG = /<\/model>/uy;
 const MODEL_ATTR_CLOSE_TAG = /<\/model(\s[^>]*)>/uy;
 const WRAPPER_TAG = /<(\/)?>/uy;
 const ELSE_TAG = /<(\/)?else>/uy;
-const TOOL_TAG = /<tool id="([a-z][a-z0-9_]*)"\s*\/>/uy;
+/** The same markup agent messages use, so one formatter renders both. */
+const TOOL_TAG = WORKBENCH_TOOL_REFERENCE_TAG;
 const DOCS_OPEN_TAG = /<docs tools="([a-z][a-z0-9_]*(?: [a-z][a-z0-9_]*)*)">/uy;
 const DOCS_CLOSE_TAG = /<\/docs>/uy;
 const MODE_NAMES = "[A-Za-z][A-Za-z0-9_-]*(?: [A-Za-z][A-Za-z0-9_-]*)*";
@@ -144,6 +148,7 @@ function scanSelectorTags(line: string, lineIndex: number, onMalformed: (column:
           neutral: false,
           pattern: null,
           value: toolMatch[1] ?? "",
+          args: toolMatch[2]?.trim() ?? null,
         },
         end: index + toolMatch[0].length,
         line: lineIndex,
@@ -703,7 +708,7 @@ export function filterWorkbenchInstructionContent(value: string | null | undefin
         value: control.value,
       };
       let valid = control.axis === "tool"
-        ? Boolean(context.resolveTool?.(control.value))
+        ? Boolean(context.resolveTool?.(control.value, control.args ?? null)) && (!control.args || isJsonObjectText(control.args))
         : control.matchMode === "regex"
         ? control.value.length <= MAX_MODEL_REGEX_LENGTH
         : isKnownValue(control.axis, control.value);
@@ -871,7 +876,7 @@ export function filterWorkbenchInstructionContent(value: string | null | undefin
         continue;
       }
       if (control.axis === "tool") {
-        if (included()) emit(control.neutral ? line.slice(tag.start, tag.end) : `\`${context.resolveTool!(control.value)}\``);
+        if (included()) emit(control.neutral ? line.slice(tag.start, tag.end) : context.resolveTool!(control.value, control.args ?? null)!);
         cursor = tag.end;
         continue;
       }

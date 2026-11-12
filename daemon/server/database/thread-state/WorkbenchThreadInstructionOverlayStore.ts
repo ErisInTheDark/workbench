@@ -1,7 +1,8 @@
 /*
  * Exports:
- * - ThreadInstructionOverlayCommand: read one thread's pins, replace its base layers and prefix fingerprint (keeping the skills the agent
- *   was told about), merge skill layers by path, record the skills the agent was told about, or mark its skill list for refreezing.
+ * - ThreadInstructionOverlayCommand: read one thread's pins, replace its base layers and prefix fingerprint (keeping what the agent's
+ *   context was told: skills and revealed tools), merge skill layers by path, record the skills the agent was told about or the tools
+ *   revealed to it, or start a fresh context that refreezes its skill list and has been shown nothing.
  * - StoredThreadInstructionOverlays: the stored JSON as written; its owner validates it.
  * - default WorkbenchThreadInstructionOverlayStore: own each thread's pinned instruction layers and prefix fingerprint in SQLite.
  */
@@ -12,7 +13,8 @@ export type ThreadInstructionOverlayCommand =
   | { kind: "pinBase"; threadId: string; layers: readonly object[]; prefix: object | null; at: number }
   | { kind: "pinSkills"; threadId: string; skills: Readonly<Record<string, object>>; at: number }
   | { kind: "noteSkills"; threadId: string; skills: readonly object[]; at: number }
-  | { kind: "refreezeSkills"; threadId: string; at: number };
+  | { kind: "noteRevealedTools"; threadId: string; tools: readonly string[]; at: number }
+  | { kind: "freshContext"; threadId: string; at: number };
 
 export interface StoredThreadInstructionOverlays {
   base: unknown;
@@ -21,6 +23,9 @@ export interface StoredThreadInstructionOverlays {
 }
 
 type Row = { base_json: string | null; skills_json: string; prefix_json: string | null };
+
+/** What the agent's context was told outlives the prefix re-pinned around it. */
+const CONTEXT_FIELDS = ["knownSkills", "revealedTools"] as const;
 
 function parse(json: string | null): unknown {
   if (json === null) return null;
@@ -40,29 +45,26 @@ export default class WorkbenchThreadInstructionOverlayStore {
 
   execute(command: ThreadInstructionOverlayCommand): StoredThreadInstructionOverlays | null {
     if (command.kind === "pinBase") {
-      // What the agent was told about skills outlives the prefix that was re-pinned around it.
+      const current = asRecord(this.read(command.threadId)?.prefix);
+      const carried = Object.fromEntries(CONTEXT_FIELDS.flatMap(field => current[field] === undefined ? [] : [[field, current[field]]]));
+      const prefix = command.prefix ? { ...command.prefix, ...carried } : null;
       this.database.prepare(`INSERT INTO workbench_thread_instruction_overlays (thread_id, base_json, skills_json, prefix_json, updated_at)
         VALUES (?, ?, '{}', ?, ?) ON CONFLICT(thread_id) DO UPDATE SET
-          base_json = excluded.base_json,
-          prefix_json = CASE
-            WHEN excluded.prefix_json IS NULL OR NOT json_valid(coalesce(prefix_json, '')) THEN excluded.prefix_json
-            WHEN json_type(prefix_json, '$.knownSkills') IS NULL THEN excluded.prefix_json
-            ELSE json_set(excluded.prefix_json, '$.knownSkills', json(json_extract(prefix_json, '$.knownSkills')))
-          END,
-          updated_at = excluded.updated_at`)
-        .run(command.threadId, JSON.stringify(command.layers), command.prefix ? JSON.stringify(command.prefix) : null, command.at);
+          base_json = excluded.base_json, prefix_json = excluded.prefix_json, updated_at = excluded.updated_at`)
+        .run(command.threadId, JSON.stringify(command.layers), prefix ? JSON.stringify(prefix) : null, command.at);
       return null;
     }
-    if (command.kind === "noteSkills") {
+    if (command.kind === "noteSkills" || command.kind === "noteRevealedTools") {
+      const [field, value] = command.kind === "noteSkills" ? ["knownSkills", command.skills] : ["revealedTools", command.tools];
       this.database.prepare(`UPDATE workbench_thread_instruction_overlays
-        SET prefix_json = json_set(prefix_json, '$.knownSkills', json(?)), updated_at = ?
+        SET prefix_json = json_set(prefix_json, '$.${field}', json(?)), updated_at = ?
         WHERE thread_id = ? AND json_valid(coalesce(prefix_json, ''))`)
-        .run(JSON.stringify(command.skills), command.at, command.threadId);
+        .run(JSON.stringify(value), command.at, command.threadId);
       return null;
     }
-    if (command.kind === "refreezeSkills") {
+    if (command.kind === "freshContext") {
       this.database.prepare(`UPDATE workbench_thread_instruction_overlays
-        SET prefix_json = json_set(json_remove(prefix_json, '$.knownSkills'), '$.refreezeSkills', json('true')), updated_at = ?
+        SET prefix_json = json_set(json_remove(prefix_json, '$.knownSkills', '$.revealedTools'), '$.refreezeSkills', json('true')), updated_at = ?
         WHERE thread_id = ? AND json_valid(coalesce(prefix_json, ''))`)
         .run(command.at, command.threadId);
       return null;

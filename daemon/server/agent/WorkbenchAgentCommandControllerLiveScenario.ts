@@ -129,7 +129,7 @@ export default class WorkbenchAgentCommandLiveScenarioController {
   ) {
     const entry = path.join(root, WORKBENCH_LIVE_SCENARIOS[request.file].entry);
     const providers = "providers" in request
-      ? Object.entries(request.providers).map(([provider, mode]) => `--${provider}=${mode}`)
+      ? [...Object.entries(request.providers).map(([provider, mode]) => `--${provider}=${mode}`), `--compaction=${request.compaction ?? "warm"}`]
       : [];
     const child = this.spawnProcess(process.execPath, [
       "--disable-warning=ExperimentalWarning",

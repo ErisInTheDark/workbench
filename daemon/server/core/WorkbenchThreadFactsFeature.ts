@@ -2,7 +2,7 @@
  * Exports:
  * - default WorkbenchThreadFactsFeature: build the thread-owned facts (activatable skills, components, instruction selection, goals, todos,
  *   addressed feedback, network history, vis sessions and agent context, which opens a fresh session with its pending compaction handoff),
- *   fan their changes out to runtime observers and thread summaries, and answer which
+ *   fan their changes out to runtime observers and thread summaries, reset what a fresh native session was told, and answer which
  *   thread-owned work holds settlement.
  */
 import path from "node:path";
@@ -47,7 +47,6 @@ import WorkbenchThreadGoalController from "../thread/WorkbenchThreadGoalControll
 import WorkbenchThreadInstructionSelectionController from "../thread/WorkbenchThreadInstructionSelectionController";
 import WorkbenchThreadSkillsController from "../thread/WorkbenchThreadSkillsController";
 import WorkbenchThreadTodoController from "../thread/WorkbenchThreadTodoController";
-import type { WorkbenchCoreTranscript } from "./WorkbenchTurnRuntimeFeature";
 import type WorkbenchCoreThreadLookup from "./WorkbenchCoreThreadLookup";
 
 /** Bounds one component image fetch; kept snapshots and browser image requests have no caller signal. */
@@ -84,7 +83,6 @@ export default class WorkbenchThreadFactsFeature {
   constructor(ports: {
     context: Pick<DaemonProcessContext, "dataRootPath" | "localDaemonOrigin">;
     database: DaemonDatabaseRegistration;
-    transcript: Pick<WorkbenchCoreTranscript, "subscribeContextCompaction">;
     lookup: WorkbenchCoreThreadLookup;
     projectCatalog: WorkbenchProjectCatalogController;
     settings: WorkbenchServerSettings;
@@ -97,7 +95,7 @@ export default class WorkbenchThreadFactsFeature {
     /** Builds (and pins) the skill bodies this feature delivers. */
     threadInstructions: Pick<WorkbenchThreadInstructionBuilder, "skills">;
     /** The skill list each thread's prefix froze, and what its agent was told since. */
-    instructionPins: Pick<WorkbenchThreadInstructionPins, "readSkills" | "noteSkills" | "refreezeSkills">;
+    instructionPins: Pick<WorkbenchThreadInstructionPins, "readSkills" | "noteSkills" | "startFreshContext">;
     publishRuntime(threadId: string, change: Partial<ThreadRuntime>): void;
     setSummaryFacts(threadId: string, facts: ThreadSummaryFacts): void;
     /** Agent context publishes the previous generation still held for their threads' next input. */
@@ -157,7 +155,7 @@ export default class WorkbenchThreadFactsFeature {
         return await workbenchLibrary.listWorkbenchSkillCatalog(await listProjectSkillsFromRoot(owner.rootPath));
       },
       noteSkills: (thread, entries) => ports.instructionPins.noteSkills(thread.threadId, entries),
-      refreezeSkills: thread => ports.instructionPins.refreezeSkills(thread.threadId),
+      refreezeSkills: thread => ports.instructionPins.startFreshContext(thread.threadId),
       log: logProcess,
     });
     const goals = this.goals = new WorkbenchThreadGoalController({
@@ -356,12 +354,13 @@ export default class WorkbenchThreadFactsFeature {
       log: logProcess,
       held: ports.heldAgentContext,
     });
-    this.#stops.push(ports.transcript.subscribeContextCompaction(async completion => {
-      if (!lease.isCurrent()) return;
-      // Observers reread token usage when the transcript settles; agents get their skills and goal re-sent.
-      await skills.observeCompaction(completion.threadId);
-      if (lease.isCurrent()) await goals.observeCompaction(completion.threadId);
-    }));
+  }
+
+  /** Compaction moved the thread to a fresh native session: its next admission re-sends skills and goal, and nothing was revealed to it. */
+  async observeFreshSession(threadId: string) {
+    if (!this.#lease.isCurrent()) return;
+    await this.skills.observeCompaction(threadId);
+    if (this.#lease.isCurrent()) await this.goals.observeCompaction(threadId);
   }
 
   /** The skills a thread's messages can activate: its project's catalog, as the composer reads it. */

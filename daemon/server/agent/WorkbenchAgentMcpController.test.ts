@@ -558,6 +558,39 @@ test("mcp_call on server wb honours keep and keepOnly, and refuses them where it
   }
 });
 
+test("a revealing deferred tool carries the specs its next steps need, and a wrongly called one shows its input type", async () => {
+  const reveals: Array<{ threadId: string; toolIds: readonly string[] }> = [];
+  const controller = codexController({
+    executeCommand: async () => new Response("Compacting.\n"),
+    revealTools: async (threadId, toolIds) => {
+      reveals.push({ threadId, toolIds });
+      return reveals.length === 1 ? `revealed ${toolIds.join(",")}` : "";
+    },
+    getReloadScopeCatalog: () => reloadCatalog,
+    daemonOrigin: "http://127.0.0.1:4500",
+    requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
+    log: () => {},
+    requestCodex: async request => ({ id: request.id ?? null, result: { thread: { cwd: "C:/workspace" } } }),
+  });
+  const server = await startController(controller);
+  const client = await connectClient(server.url);
+  const call = (args: Record<string, unknown>) => client.callTool({ name: "mcp_call", arguments: args, _meta: { threadId: "native-thread" } });
+  try {
+    const first = responseText(await call({ server: "wb", tool: "compaction_start", arguments: {} }));
+    assert.match(first, /Compacting\.\n[\s\S]*revealed compaction_include,compaction_note,compaction_finish,transcript_read/u);
+    assert.equal(responseText(await call({ server: "wb", tool: "compaction_start", arguments: {} })), "Compacting.\n",
+      "a context already shown the tools gets the result alone");
+    assert.equal(reveals[0]?.threadId, reveals[1]?.threadId);
+
+    const wrong = await call({ server: "wb", tool: "compaction_note", arguments: { note: "guessed" } });
+    assert.equal(wrong.isError, true);
+    assert.match(responseText(wrong), /wb\/compaction_note Input: \{[\s\S]*text: string/u);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
 test("an external tool error whose text is JSON reaches the agent whole", async () => {
   const text = JSON.stringify({ authorization_url: "https://accounts.example.test/auth?a=1&b=2", message: "Authorization required." });
   const controller = codexController({

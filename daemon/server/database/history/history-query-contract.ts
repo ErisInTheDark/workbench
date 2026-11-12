@@ -4,8 +4,11 @@
  * - HISTORY_NARRATIVE_KINDS/HistoryNarrativeKind: the user-visible conversation kinds Thread Recall reads.
  * - HISTORY_QUERY_ACTIONS: the stored-history actions.
  * - HistoryQuerySchema/HistoryQuery: validate one history query over either view.
+ * - HISTORY_SINGLE_THREAD_ACTIONS: actions that read exactly one thread.
+ * - HISTORY_SCOPES/HistoryScope: how far a managed caller's query reaches without named threads.
  * - HistoryCommandFieldsSchema/HistoryCommandField: every command option, unrefined, for per-action tool schemas.
- * - HistoryCommandQuerySchema/HistoryCommandQuery: add explicit exact-turn provider recovery and all-project reach to CLI queries.
+ * - HistoryCommandQuerySchema/HistoryCommandQuery: add explicit exact-turn provider recovery, scope and all-project reach to CLI queries,
+ *   whose single thread may be left to the caller's own.
  * - HistoryField/HistoryRow/HistoryRecord/HistorySearchSummary/HistoryPage: bounded results shared by worker and front-ends.
  * - readHistoryAnchor: split a `ref[@offset]` anchor into its item id, derived-record suffix and character offset.
  * - HistoryQueryError: expected invalid query or stale-reference failure, recognisable across reload generations.
@@ -54,14 +57,22 @@ const queryFields = {
   summary: z.boolean().default(false),
 };
 
-export const HistoryQuerySchema = z.object({
+const HistoryQueryObjectSchema = z.object({
   action: z.enum(HISTORY_QUERY_ACTIONS),
   ...queryFields,
   /** Checklists whose proofs the narrative view leaves out; set by Thread Recall from the thread's instructions, never a command option. */
   hiddenChecklists: z.array(ProofOfWorkChecklistSchema).default([]),
-}).strict().superRefine((query, context) => {
+}).strict();
+
+/** Single-thread actions need their thread only once scoping has filled it; commands may still leave it to the caller's own. */
+export const HISTORY_SINGLE_THREAD_ACTIONS = ["read", "show", "turns", "timeline"] as const;
+
+function checkHistoryQuery(
+  query: z.output<typeof HistoryQueryObjectSchema>, context: z.RefinementCtx, threads: "resolved" | "optional",
+) {
   const fail = (message: string) => context.addIssue({ code: "custom", message });
-  if (["read", "show", "turns", "timeline"].includes(query.action) && query.threads.length !== 1) fail("Pass exactly one --thread <wb-thread-id>.");
+  const singleThread = (HISTORY_SINGLE_THREAD_ACTIONS as readonly string[]).includes(query.action);
+  if (singleThread && (threads === "resolved" ? query.threads.length !== 1 : query.threads.length > 1)) fail("Pass exactly one --thread <wb-thread-id>.");
   if (query.action !== "timeline" && query.summary) fail("--summary is only valid for timeline.");
   if (query.action === "show" && !query.item) fail("--item is required.");
   if (query.action === "search" && !query.query) fail("--query is required.");
@@ -70,7 +81,7 @@ export const HistoryQuerySchema = z.object({
   if (anchors && query.action !== "read") fail("--before, --after and --around are only valid for read.");
   if (anchors > 1) fail("Pass at most one of --before, --after and --around.");
   if (query.item && query.action !== "show") fail("--item is only valid for show.");
-  if (query.turn && !query.threads.length) fail("--turn requires --thread.");
+  if (threads === "resolved" && query.turn && !query.threads.length) fail("--turn requires --thread.");
   if (query.view === "narrative") {
     if (!["read", "search"].includes(query.action)) fail("The narrative view only reads and searches.");
     if (query.threads.length !== 1) fail("The narrative view reads exactly one thread.");
@@ -80,31 +91,40 @@ export const HistoryQuerySchema = z.object({
   if (query.view === "narrative" && query.kinds.some(kind => !(HISTORY_NARRATIVE_KINDS as readonly string[]).includes(kind))) {
     fail(`Narrative kinds are: ${HISTORY_NARRATIVE_KINDS.join(", ")}.`);
   }
-});
+}
+
+export const HistoryQuerySchema = HistoryQueryObjectSchema.superRefine((query, context) => checkHistoryQuery(query, context, "resolved"));
 export type HistoryQuery = z.output<typeof HistoryQuerySchema>;
+
+/** How far a managed caller's query reaches without named threads; widening is always explicit. */
+export const HISTORY_SCOPES = ["thread", "subagents", "project"] as const;
+export type HistoryScope = typeof HISTORY_SCOPES[number];
 
 const WORKBENCH_ROOT_ONLY = "only threads at the Workbench repository root";
 const commandFields = {
   provider: z.boolean().default(false),
   allProjects: z.boolean().default(false).describe(`Read every project; ${WORKBENCH_ROOT_ONLY}`),
+  scope: z.enum(HISTORY_SCOPES).nullable().default(null)
+    .describe("Without thread ids: thread (default) reads your own thread, subagents adds your direct subagents, project your whole project"),
 };
 /** Every command option without `action` or cross-field rules, so each action's tool can pick its own. */
 export const HistoryCommandFieldsSchema = z.object({
   ...queryFields,
   ...commandFields,
-  threads: queryFields.threads.describe("Exact Workbench thread ids; any thread Thread Recall can reach. Without ids a query reads the caller's project"),
+  threads: queryFields.threads.describe("Exact Workbench thread ids; any thread Thread Recall can reach. Without ids, scope decides"),
   project: queryFields.project.describe(`Read this project; ${WORKBENCH_ROOT_ONLY}`),
 }).strict();
 export type HistoryCommandField = keyof typeof HistoryCommandFieldsSchema.shape;
 
-export const HistoryCommandQuerySchema = HistoryQuerySchema.safeExtend(commandFields).superRefine((query, context) => {
+export const HistoryCommandQuerySchema = HistoryQueryObjectSchema.safeExtend(commandFields).superRefine((query, context) => {
+  checkHistoryQuery(query, context, "optional");
+  const fail = (message: string) => context.addIssue({ code: "custom", message });
+  if (query.scope && (query.threads.length || query.project || query.allProjects)) {
+    fail("--scope widens only from your own thread; drop it when naming --thread, --project or --all-projects.");
+  }
   if (!query.provider) return;
-  if (!["read", "search", "show"].includes(query.action)) {
-    context.addIssue({ code: "custom", message: "--provider is only valid for read, search and show." });
-  }
-  if (query.threads.length !== 1 || query.turn === null) {
-    context.addIssue({ code: "custom", message: "--provider requires exactly one --thread and one --turn." });
-  }
+  if (!["read", "search", "show"].includes(query.action)) fail("--provider is only valid for read, search and show.");
+  if (query.threads.length > 1 || query.turn === null) fail("--provider requires exactly one thread and one --turn.");
 });
 export type HistoryCommandQuery = z.output<typeof HistoryCommandQuerySchema>;
 

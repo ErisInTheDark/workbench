@@ -10,6 +10,7 @@ import {
   readCompactionPressure,
   splitCompactionHandoff,
   wrapCompactionHandoff,
+  wrapCompactionHandoffSection,
   wrapCompactionRecovery,
   wrapCompactionResult,
 } from "./thread-compaction-handoff.ts";
@@ -45,18 +46,36 @@ test("hidden openings are recognised only alone in their reserved wrapper, whate
   assert.equal(isWorkbenchCompactionContinueInput([...createCompactionContinueInput("body"), sibling]), false);
 });
 
-test("included results split back out of handoff text verbatim, in order, between prose", () => {
+test("legacy handoffs without sections split into prose and verbatim results, in order", () => {
   const text = wrapCompactionHandoff([
     "## Narrative", "asked to ship", "",
     wrapCompactionResult("item-7", "line one\nline two"),
     wrapCompactionResult("item-9", "<b>raw</b>"),
     "## Notes", "keep the queue",
   ].join("\n"));
-  const parts = splitCompactionHandoff(text);
-  assert.deepEqual(parts.filter(part => part.kind === "result"), [
+  const blocks = splitCompactionHandoff(text);
+  assert.deepEqual(blocks.filter(block => block.kind === "result"), [
     { kind: "result", itemId: "item-7", text: "line one\nline two" },
     { kind: "result", itemId: "item-9", text: "<b>raw</b>" },
   ]);
-  assert.match(parts[0]?.kind === "text" ? parts[0].text : "", /asked to ship/u);
-  assert.match(parts.at(-1)?.kind === "text" ? parts.at(-1)!.text : "", /keep the queue/u);
+  const first = blocks[0];
+  const last = blocks.at(-1);
+  assert.match(first?.kind === "text" ? first.text : "", /asked to ship/u);
+  assert.match(last?.kind === "text" ? last.text : "", /keep the queue/u);
+});
+
+test("sections split by name around their results, even when notes carry headings of their own", () => {
+  const text = wrapCompactionHandoff([
+    "Your context was compacted.",
+    wrapCompactionHandoffSection("narrative", "<user-message ref=\"r1\">\nship it\n</user-message>"),
+    wrapCompactionHandoffSection("results", wrapCompactionResult("item-7", "exit 1")),
+    wrapCompactionHandoffSection("notes", "## State at compaction\nmid-way"),
+    wrapCompactionHandoffSection("state", ""),
+  ].join("\n\n"));
+  const blocks = splitCompactionHandoff(text);
+  assert.deepEqual(blocks.map(block => block.kind === "section" ? block.name : block.kind), ["text", "narrative", "results", "notes", "state"]);
+  const section = (name: string) => blocks.find(block => block.kind === "section" && block.name === name);
+  assert.deepEqual(section("results"), { kind: "section", name: "results", parts: [{ kind: "result", itemId: "item-7", text: "exit 1" }] });
+  assert.deepEqual(section("notes"), { kind: "section", name: "notes", parts: [{ kind: "text", text: "## State at compaction\nmid-way" }] });
+  assert.deepEqual(section("state"), { kind: "section", name: "state", parts: [{ kind: "text", text: "(none)" }] });
 });

@@ -36,8 +36,12 @@ test("live provider tests admit only explicit modes and the exact scenario", asy
     });
   }
 
+  const cold = await parseWorkbenchAgentCliCommand(["test", "live", "--codex=fake", "--compaction=cold", "--", file], context);
+  assert.deepEqual(cold.kind === "request" ? cold.request.body : null, { cwd: context.cwd, file, providers: { codex: "fake" }, compaction: "cold" });
+
   for (const args of [
     ["test", "live", "--opencode=paid"],
+    ["test", "live", "--codex=fake", "--compaction=hot", "--", file],
     ["test", "live", "opencode", "--", file],
     ["test", "live", "--codex=paid", "--codex=fake", "--", file],
     ["test", "live", "other", "--", "test/scenarios/thread.scenario.test.ts"],

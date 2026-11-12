@@ -5,6 +5,8 @@
  * - listWorkbenchInstructionTools: the instruction catalogue for command definitions, including deferred and capability-gated commands.
  * - selectWorkbenchInstructionTools: the catalogue one caller's `<docs>` gates and tool references see.
  * - resolveWorkbenchToolReference: name a preloaded MCP tool for one provider.
+ * - formatWorkbenchToolReference: one tool reference as a provider's agent calls it, deferred tools through `mcp_call`; instructions and
+ *   agent messages share it.
  * - renderWorkbenchToolReferences: rewrite agent message tool markup into one recipient's own calls.
  * - listWorkbenchInstructionToolFamily: catalogued ids a `<docs>` gate id covers, itself and its `id_*` subtools.
  * - servesWorkbenchInstructionTool: whether an agent can use a tool or any of its `id_*` subtools, through MCP or CLI, for `<docs>` gates.
@@ -86,7 +88,13 @@ function formatToolCall(reference: WorkbenchToolReference, args: string | null) 
   return reference.invocation === "call" ? `\`${reference.name}(${args})\`` : `\`${reference.name}\` with \`${args}\``;
 }
 
-function renderToolReference(id: string, args: string | null, harness: WorkbenchHarness, catalogue: readonly WorkbenchInstructionTool[]) {
+/**
+ * One `<tool id args>` reference as this provider's agent calls it: the CLI command, `mcp_call` on server `wb` for deferred tools,
+ * or the preloaded tool; null when the caller cannot use it.
+ */
+export function formatWorkbenchToolReference(
+  id: string, args: string | null, harness: WorkbenchHarness, catalogue: readonly WorkbenchInstructionTool[],
+) {
   const tool = catalogue.find(candidate => candidate.id === id);
   if (tool?.cliCommand) return formatToolCall({ name: tool.cliCommand, invocation: "tool" }, args);
   if (tool?.deferred) {
@@ -95,12 +103,13 @@ function renderToolReference(id: string, args: string | null, harness: Workbench
     if (mcpCall) return formatToolCall(mcpCall, callArgs);
   }
   const reference = tool ? resolveWorkbenchToolReference(id, harness, catalogue) : null;
-  return reference ? formatToolCall(reference, args) : `\`${id}\` (unavailable to you)`;
+  return reference ? formatToolCall(reference, args) : null;
 }
 
 /** Senders check ids against their own daemon; ids this recipient cannot use, such as from a newer daemon, stay named instead of failing delivery. */
 export function renderWorkbenchToolReferences(text: string, harness: WorkbenchHarness, catalogue: readonly WorkbenchInstructionTool[]) {
-  return replaceWorkbenchToolReferences(text, ({ id, args }) => renderToolReference(id, args, harness, catalogue));
+  return replaceWorkbenchToolReferences(text, ({ id, args }) => formatWorkbenchToolReference(id, args, harness, catalogue)
+    ?? `\`${id}\` (unavailable to you)`);
 }
 
 export function listWorkbenchInstructionToolFamily(id: string, catalogue: readonly WorkbenchInstructionTool[]) {

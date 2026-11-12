@@ -8,11 +8,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
-import { isRecoveredCompactionHandoff, splitCompactionHandoff } from "workbench-shared/workbench/thread/thread-compaction-handoff";
+import {
+  isRecoveredCompactionHandoff, splitCompactionHandoff, type CompactionHandoffSection,
+} from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import type { WorkbenchTranscriptContextCompactionObservation } from "../database/transcript/workbench-transcript-types";
 import WorkbenchThreadHandoffController, { type WorkbenchThreadHandoffPorts } from "./WorkbenchThreadHandoffController";
 
 const threadId = WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-000000000001");
+
+/** One named section's parts, as a display reads them. */
+function section(text: string, name: CompactionHandoffSection) {
+  const found = splitCompactionHandoff(text).find(block => block.kind === "section" && block.name === name);
+  return found?.kind === "section" ? found.parts : [];
+}
+const sectionText = (text: string, name: CompactionHandoffSection) =>
+  section(text, name).map(part => part.text).join("\n");
 const liveTurn = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000002");
 const workTurn = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000003");
 
@@ -41,6 +51,8 @@ function fixture({ fullTokens = 1_000_000, selectedTokens = null as number | nul
     },
     replaceSession: async () => { log("replaceSession"); },
     cacheCold: async () => cold,
+    observeFreshSession: async () => { log("freshSession"); },
+    revealTools: async (_threadId, toolIds) => `revealed ${toolIds.join(",")}`,
     startCompactionTurn: async (_threadId, input) => {
       openings.push(input[0]?.type === "text" ? input[0].text : "");
       log(`startCompactionTurn:${input[0]?.type === "text" && input[0].text.startsWith("<wb:compaction-request>")}`);
@@ -61,8 +73,8 @@ function fixture({ fullTokens = 1_000_000, selectedTokens = null as number | nul
       records.push(observation);
       log(`record:${observation.phase}`);
     },
-    instruction: async (_threadId, path) => path.endsWith("recovered-handoff.md") ? "N:{narrative}\nS:{state}"
-      : path.endsWith("handoff.md") ? "N:{narrative}\nR:{results}\nO:{notes}\nS:{state}"
+    instruction: async (_threadId, path) => path.endsWith("recovered-handoff.md") ? "Recover.\n\n{narrative}\n\n{state}"
+      : path.endsWith("handoff.md") ? "Compacted.\n\n{narrative}\n\n{results}\n\n{notes}\n\n{state}"
       : path.endsWith("reminder.md") ? "at {context.tokens} of {window.tokens}, forced at {force.tokens}" : `body of ${path}`,
     narrative: async (_threadId, start) => { narratives.push(start); return "<user-message>ship it</user-message>"; },
     threadState: async () => "Mode: Implement.",
@@ -115,18 +127,18 @@ test("a live compaction carries included results verbatim, notes and state, and 
   await f.settled();
 
   assert.deepEqual(f.events, [
-    "record:started", "queue opened", "record:completed", "interrupt", "replaceSession", "queue delivered", "continue after live:true",
+    "record:started", "queue opened", "record:completed", "interrupt", "replaceSession", "freshSession", "queue delivered",
+    "continue after live:true",
   ]);
   assert.deepEqual(f.narratives, [{ from: "ref:abc", maxPages: 10 }]);
   const handoff = f.records.at(-1)!.handoff!;
   assert.equal(handoff.narrativeFrom, "ref:abc");
-  const parts = splitCompactionHandoff(handoff.text);
-  assert.deepEqual(parts.filter(part => part.kind === "result"), [
+  assert.deepEqual(section(handoff.text, "results"), [
     { kind: "result", itemId: "item-1", text: "output of item-1" },
     { kind: "result", itemId: "item-2", text: "output of item-2" },
   ]);
-  assert.match(handoff.text, /O:the flake is in the retry loop; see item-2/u);
-  assert.match(handoff.text, /S:Mode: Implement\./u);
+  assert.equal(sectionText(handoff.text, "notes"), "the flake is in the retry loop; see item-2");
+  assert.equal(sectionText(handoff.text, "state"), "Mode: Implement.");
 });
 
 test("a live compaction whose turn just ends completes with the default narrative and does not restart the work", async () => {
@@ -135,7 +147,7 @@ test("a live compaction whose turn just ends completes with the default narrativ
   await f.endTurn("completed");
   await f.settled();
   assert.deepEqual(f.narratives, [{ from: null, maxPages: 5 }]);
-  assert.deepEqual(f.events, ["record:started", "queue opened", "record:completed", "replaceSession", "queue delivered"]);
+  assert.deepEqual(f.events, ["record:started", "queue opened", "record:completed", "replaceSession", "freshSession", "queue delivered"]);
 });
 
 test("tools refuse before compaction starts or once it is finishing", async () => {
@@ -158,7 +170,7 @@ test("a hidden compaction turn is a known work turn, and resolves once the threa
   await f.owner.finish(threadId, null);
   await work;
   assert.equal(resolved, true);
-  assert.deepEqual(f.events, ["startCompactionTurn:true", "record:started", "record:completed", "interrupt", "replaceSession"]);
+  assert.deepEqual(f.events, ["startCompactionTurn:true", "record:started", "record:completed", "interrupt", "replaceSession", "freshSession"]);
   assert.equal(f.owner.isCompactionTurn(threadId, workTurn), false);
 });
 
@@ -170,7 +182,7 @@ test("a hidden compaction turn waits for its own end, even before the provider r
   f.owner.note(threadId, "the provider was slow to report this turn");
   await f.endTurn("completed", workTurn);
   await work;
-  assert.match(f.records.at(-1)!.handoff!.text, /O:the provider was slow to report this turn/u);
+  assert.equal(sectionText(f.records.at(-1)!.handoff!.text, "notes"), "the provider was slow to report this turn");
 });
 
 test("a hidden compaction turn that ends without the tools still hands off, and one that fails fails the compaction", async () => {
@@ -194,18 +206,23 @@ test("a cold cache moves to the fresh session before its hidden turn, which reco
   const f = fixture({ cold: true });
   const work = f.owner.compactInTurn(threadId, Object.freeze({ threadId }));
   await f.until("record:started");
-  assert.deepEqual(f.events, ["replaceSession", "startCompactionTurn:true", "record:started"], "the cold session is never replayed");
+  assert.deepEqual(f.events, ["replaceSession", "freshSession", "startCompactionTurn:true", "record:started"],
+    "the cold session is never replayed, and the fresh one is reset before its first input");
   const started = f.records.at(-1)!;
   assert.ok(started.handoff && isRecoveredCompactionHandoff(started.handoff.text), "the item shows as recovery from its start");
   assert.equal(started.handoffDelivered, true, "the recovery turn's opening already carried it, so it is never pending");
-  assert.match(started.handoff.text, /N:<user-message>ship it<\/user-message>\nS:Mode: Implement\./u);
-  assert.ok(f.openings[0]!.includes("body of wb/compaction/recover.md") && f.openings[0]!.includes(started.handoff.text));
+  assert.equal(sectionText(started.handoff.text, "narrative"), "<user-message>ship it</user-message>");
+  assert.equal(sectionText(started.handoff.text, "state"), "Mode: Implement.");
+  const opening = f.openings[0]!;
+  assert.ok(opening.includes("body of wb/compaction/recover.md") && opening.includes(started.handoff.text));
+  assert.ok(opening.includes("revealed transcript_read,transcript_search,transcript_show,compaction_finish"),
+    "the recovery opening reveals the tools recovery needs");
 
   assert.match(await f.owner.start(threadId), /body of wb\/compaction\/recover\.md/u);
   await assert.rejects(f.owner.include(threadId, ["item-1"]), /recovers context/u);
   assert.match(await f.owner.finish(threadId, null), /Context recovered/u);
   await work;
-  assert.deepEqual(f.events.slice(3), ["record:completed", "interrupt"], "finishing stops the recovery turn without another session swap");
+  assert.deepEqual(f.events.slice(4), ["record:completed", "interrupt"], "finishing stops the recovery turn without another session swap");
   assert.equal(f.records.at(-1)!.handoff, undefined);
 
   const quiet = fixture({ cold: true });
@@ -213,7 +230,7 @@ test("a cold cache moves to the fresh session before its hidden turn, which reco
   await quiet.until("record:started");
   await quiet.endTurn("completed", workTurn);
   await quietWork;
-  assert.deepEqual(quiet.events, ["replaceSession", "startCompactionTurn:true", "record:started", "record:completed"]);
+  assert.deepEqual(quiet.events, ["replaceSession", "freshSession", "startCompactionTurn:true", "record:started", "record:completed"]);
 });
 
 test("a cold compaction whose recovery turn cannot start leaves its handoff pending for the fresh session's next admission", async () => {

@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - WorkbenchCompactionRequestSchema: validate one managed caller's compaction tool call.
+ * - COMPACTION_HANDOFF_TOOLS/COMPACTION_RECOVERY_TOOLS: tools revealed to an agent building a handoff or recovering context.
  * - WORKBENCH_COMPACTION_COMMANDS: deferred tools an agent builds its compaction handoff with: start, include tool results, note, finish.
  */
 import { z } from "zod";
@@ -37,9 +38,17 @@ function request(action: "start" | "include" | "note" | "finish", input: object,
 
 const shared = { helpGroups: ["thread"], mcpDeferred: true } as const;
 
+/** Building a handoff takes the other compaction tools and the transcript tools that find result ids. */
+export const COMPACTION_HANDOFF_TOOLS = [
+  "compaction_include", "compaction_note", "compaction_finish", "transcript_read", "transcript_search", "transcript_show",
+] as const;
+/** Recovering context takes the transcript tools and the finish that ends recovery. */
+export const COMPACTION_RECOVERY_TOOLS = ["transcript_read", "transcript_search", "transcript_show", "compaction_finish"] as const;
+
 const start = defineWorkbenchAgentCommand({
   ...shared,
   description: "Start compacting this thread's context; returns how to build the handoff.",
+  mcpRevealsTools: COMPACTION_HANDOFF_TOOLS,
   words: ["compaction", "start"],
   usage: "wb compaction start",
   inputSchema: StartSchema,

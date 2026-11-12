@@ -34,7 +34,7 @@ function filter(
       onDocsLine: (tools, line) => docs.push([tools.join(" "), line]),
       onWarning: (warning) => warnings.push(warning),
       // "missing" stands for a tool the caller cannot see, such as a parent-only tool for a subagent.
-      resolveTool: id => id === "missing" ? null : `tools.${harness}.${id}`,
+      resolveTool: (id, args) => id === "missing" ? null : `\`tools.${harness}.${id}${args === null ? "" : `(${args})`}\``,
       servesTool: id => id !== "missing",
       shell,
       sourceSections,
@@ -62,6 +62,14 @@ test("tool references expand in ordinary text without disturbing selectors or ex
     "```",
   ].join("\n"));
   assert.equal(filter(value, "opencode").output?.includes("`tools.opencode.rg`"), true);
+});
+
+test("tool references carry their args to the resolver, and args that are not one JSON object warn instead of rendering", () => {
+  const rendered = filter("read <tool id=\"transcript_read\" args='{\"kinds\":[\"tool\"]}' /> first.");
+  assert.equal(rendered.output, "read `tools.codex.transcript_read({\"kinds\":[\"tool\"]})` first.");
+  assert.deepEqual(rendered.warnings, []);
+  const broken = filter("read <tool id=\"transcript_read\" args='[1]' /> first.");
+  assert.equal(broken.warnings[0]?.message, "Unknown Workbench tool id");
 });
 
 test("proof-of-work checklists render their items verbatim and declare their families", () => {

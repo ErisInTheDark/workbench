@@ -295,6 +295,12 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         const stored = (await transcript.read({ threadId, turnIds: [], turnLimit: 1 }))?.thread;
         if (stored) await projectCatalog.resolveAgentEndpointProjectFromCwd(stored.project_root, { endpointName: "Transcripts" });
       },
+      readCallerThreads: async (callerThreadId, cwd, withSubagents) => {
+        const { identity } = await nativeTarget(callerThreadId, cwd);
+        if (!withSubagents) return [identity.threadId];
+        const children = await subagents.auditChildren({ callerThreadId: identity.threadId, cwd });
+        return [identity.threadId, ...children.local.map(child => child.threadId)];
+      },
     });
     const shellAudit = new WorkbenchShellAuditController({
       resolveCaller: async (threadId, cwd) => {

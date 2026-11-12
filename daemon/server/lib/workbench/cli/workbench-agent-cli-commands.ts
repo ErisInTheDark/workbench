@@ -124,7 +124,7 @@ const HELP_GROUPS: readonly HelpGroupDefinition[] = [
     key: "transcript", usage: "wb transcript <projects|threads|turns|search|read|show|stats> [options]", words: ["transcript"],
     commandOrder: ["transcript projects", "transcript threads", "transcript turns", "transcript search", "transcript read", "transcript show", "transcript stats"],
     footer: [
-      "Start with a Workbench thread id: wb transcript search --thread <wb-id> --query <words>",
+      "Managed threads read their own thread by default: wb transcript search --query <words>. Widen explicitly with --scope subagents|project.",
       "Query: words match in any order (also inside identifiers), \"quoted phrases\" match exactly, -word excludes; repeated --query values join.",
       "Search ranks items holding more terms first, then relevance, then newest; it reports per-term hits and spelling corrections.",
       "Read directly: wb transcript read --thread <wb-id>. Inspect turns: wb transcript turns --thread <wb-id>.",
@@ -134,7 +134,7 @@ const HELP_GROUPS: readonly HelpGroupDefinition[] = [
       "SQLite only by default. Add --provider with exactly one --thread and --turn to materialise that turn before read/search/show.",
       "Provider recovery reuses the thread's native execution; it does not import arbitrary native files or sweep whole histories.",
       "Coverage describes stored thread bodies. Search also finds retained narrative of retention-expired turns.",
-      "Managed threads read their own project unless they name --thread ids, which reach any thread Thread Recall can. Other callers read every project.",
+      "--thread ids reach any thread Thread Recall can; --scope subagents adds your direct subagents on this daemon. Other callers read every project and name --thread for single-thread actions.",
       "--all-projects and --project need a thread at the Workbench repository root.",
       "Archived and settled threads are included by default. --thread uses exact Workbench ids, not provider ids.",
       "Common: --harness <provider-key> --archived <true|false> --settled <true|false>.",

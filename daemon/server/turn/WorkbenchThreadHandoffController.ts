@@ -12,10 +12,11 @@ import { WorkbenchItemIdSchema, type WorkbenchItemId, type WorkbenchThreadId, ty
 import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import {
   COMPACTION_FORCE_HEADROOM_TOKENS, COMPACTION_INCLUDED_RESULT_CHARACTERS, COMPACTION_NARRATIVE_PAGES,
-  createCompactionContinueInput, createCompactionRequestInput, readCompactionPressure, wrapCompactionHandoff, wrapCompactionRecovery,
-  wrapCompactionReminder, wrapCompactionResult, type ContextCompactionHandoff,
+  createCompactionContinueInput, createCompactionRequestInput, readCompactionPressure, wrapCompactionHandoff, wrapCompactionHandoffSection,
+  wrapCompactionRecovery, wrapCompactionReminder, wrapCompactionResult, type ContextCompactionHandoff,
 } from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import type { WorkbenchThreadAdmissionTicket } from "../thread/WorkbenchThreadAdmissionController";
+import { COMPACTION_RECOVERY_TOOLS } from "../lib/workbench/commands/compaction-command-definitions";
 import type { WorkbenchTranscriptContextCompactionObservation } from "../database/transcript/workbench-transcript-types";
 import type { WorkbenchTranscriptContextUsage } from "../database/transcript/WorkbenchTranscriptController";
 import type { WorkbenchTranscriptTurnSettlement } from "../database/transcript/workbench-transcript-types";
@@ -39,6 +40,10 @@ export interface WorkbenchThreadHandoffPorts {
   replaceSession(threadId: WorkbenchThreadId): Promise<void>;
   /** Whether replaying the thread's current native session would miss the provider's cache. */
   cacheCold(threadId: WorkbenchThreadId): Promise<boolean>;
+  /** The thread now runs on a fresh native session: what its context was told is reset before anything reaches it. */
+  observeFreshSession(threadId: WorkbenchThreadId): Promise<void>;
+  /** Full specs of the tools the thread's current context has not yet been shown; empty when it has seen them all. */
+  revealTools(threadId: WorkbenchThreadId, toolIds: readonly string[]): Promise<string>;
   /** Start a hidden turn inside an admission the caller holds; it never changes thread lifecycle. */
   startCompactionTurn(threadId: WorkbenchThreadId, input: UserInput[], admission: WorkbenchThreadAdmissionTicket): Promise<WorkbenchTurnId>;
   /** Start a hidden turn that continues the work, unless a turn runs or anything newer than `after` was admitted first. */
@@ -219,10 +224,17 @@ export default class WorkbenchThreadHandoffController {
   async compactInTurn(threadId: WorkbenchThreadId, admission: WorkbenchThreadAdmissionTicket) {
     if (this.#sessions.has(threadId)) throw new Error("This thread is already compacting.");
     const recovery = await this.ports.cacheCold(threadId) ? await this.#recoveryHandoff(threadId) : null;
-    const input = recovery
-      ? createCompactionRequestInput(`${await this.ports.instruction(threadId, INSTRUCTIONS.recover)}\n\n${recovery.text}`)
-      : createCompactionRequestInput(await this.ports.instruction(threadId, INSTRUCTIONS.request));
-    if (recovery) await this.ports.replaceSession(threadId);
+    if (recovery) {
+      await this.ports.replaceSession(threadId);
+      await this.ports.observeFreshSession(threadId);
+    }
+    const input = createCompactionRequestInput(recovery
+      ? [
+        await this.ports.instruction(threadId, INSTRUCTIONS.recover),
+        await this.ports.revealTools(threadId, COMPACTION_RECOVERY_TOOLS),
+        recovery.text,
+      ].filter(Boolean).join("\n\n")
+      : await this.ports.instruction(threadId, INSTRUCTIONS.request));
     const opened = Promise.withResolvers<void>();
     this.#opening.set(threadId, opened.promise);
     this.#endedWhileOpening.set(threadId, []);
@@ -307,7 +319,12 @@ export default class WorkbenchThreadHandoffController {
       this.ports.narrative(threadId, { from: null, maxPages: COMPACTION_NARRATIVE_PAGES.default }),
       this.ports.threadState(threadId),
     ]);
-    return { narrativeFrom: null, text: wrapCompactionRecovery(fill(template, { narrative: narrative.trim() || "(none)", state: state.trim() })) };
+    return {
+      narrativeFrom: null,
+      text: wrapCompactionRecovery(fill(template, {
+        narrative: wrapCompactionHandoffSection("narrative", narrative), state: wrapCompactionHandoffSection("state", state),
+      })),
+    };
   }
 
   /**
@@ -335,10 +352,10 @@ export default class WorkbenchThreadHandoffController {
     ]);
     const results = [...session.results].map(([id, text]) => wrapCompactionResult(id, text)).join("\n\n");
     const text = wrapCompactionHandoff(fill(template, {
-      narrative: narrative.trim() || "(none)",
-      results: results || "(none)",
-      notes: session.notes.join("\n\n") || "(none)",
-      state: state.trim(),
+      narrative: wrapCompactionHandoffSection("narrative", narrative),
+      results: wrapCompactionHandoffSection("results", results),
+      notes: wrapCompactionHandoffSection("notes", session.notes.join("\n\n")),
+      state: wrapCompactionHandoffSection("state", state),
     }));
     return { narrativeFrom, text };
   }
@@ -371,7 +388,10 @@ export default class WorkbenchThreadHandoffController {
       if (!this.#owns(session)) return;
       if (turn?.live && turn.id === session.turnId) await this.ports.interrupt(threadId);
       if (!this.#owns(session)) return;
-      if (!session.recovery) await this.ports.replaceSession(threadId);
+      if (!session.recovery) {
+        await this.ports.replaceSession(threadId);
+        await this.ports.observeFreshSession(threadId);
+      }
     } catch (error) {
       if (!this.#owns(session)) return;
       this.#warn(threadId, "fresh session", error);

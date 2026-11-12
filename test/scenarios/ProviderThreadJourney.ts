@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - SharedRuntimeCheckpoints: reopen one clone only after every selected provider reaches each checkpoint.
+ * - SharedRuntimeCheckpoints: reopen one clone only after every selected provider reaches each checkpoint, optionally changing its
+ *   environment while it is stopped.
  * - default ProviderThreadJourney: own one provider thread's transcript, questionnaire, tool-gate, turn and provider-status evidence.
  */
 import assert from "node:assert/strict";
@@ -22,6 +23,8 @@ export class SharedRuntimeCheckpoints {
     private readonly profiles: readonly WorkbenchComposerProfile[],
     private readonly prefixProof: string,
     private readonly participants: number,
+    /** Runs while every provider waits and the runtime is stopped, before it starts again for this phase. */
+    private readonly beforeReopen: (phase: number) => void = () => {},
   ) {}
 
   async reopen(phase: number) {
@@ -35,6 +38,7 @@ export class SharedRuntimeCheckpoints {
         try {
           await this.runtime.stop();
           if (this.failed) throw this.failed;
+          this.beforeReopen(this.phase);
           await this.runtime.start(this.profiles, this.prefixProof);
           if (this.failed) throw this.failed;
           this.phase++;

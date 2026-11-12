@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import type http from "node:http";
 
 import { getParseErrorMessage, normalizeObjectSchema, safeParseAsync, type AnySchema } from "@modelcontextprotocol/sdk/server/zod-compat.js";
-import { toJsonSchemaCompat } from "@modelcontextprotocol/sdk/server/zod-json-schema-compat.js";
+import { EMPTY_OBJECT_JSON_SCHEMA, listedJsonSchema, toolJsonSchema, workbenchCommandToolSpec } from "./workbench-tool-spec";
 import { createGitArcFailureFromError, formatGitArcFailureReceipt } from "workbench-shared/workbench/git/git-arc-failures";
 import {
   ProviderToolMetadataSchema, ProviderToolResultSchema,
@@ -28,6 +28,7 @@ import type { DaemonReloadScopeDescriptor } from "workbench-shared/workbench/dae
 import { WORKBENCH_MCP_COMMANDS } from "../lib/workbench/commands/mcp-command-definitions";
 import { listWorkbenchAgentCommands } from "../lib/workbench/commands/workbench-agent-command-registry";
 import { formatWorkbenchToolSection } from "../mcp-servers/mcp-tool-search";
+import { formatMcpInputSchema } from "../mcp-servers/mcp-input-schema-text";
 import {
   getWorkbenchAgentCommandToolName,
   isWorkbenchAgentCommandOnMcp,
@@ -97,8 +98,6 @@ import {
 } from "./workbench-user-message-tool";
 
 const LEGACY_MCP_CLIENT_SCOPE = "legacy";
-/** McpServer's schema for tools without an object input, so hand-served lists match what it served before. */
-const EMPTY_OBJECT_JSON_SCHEMA = { type: "object" as const, properties: {} };
 const STEER_INTERRUPTION_TEXT = "Wait interrupted: a new message arrived for this thread. Read it, then call this tool again if you still need to wait.";
 const MCP_CLIENT_SCOPE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 type WorkbenchAgentMcpRequestId = number | string;
@@ -128,6 +127,8 @@ export interface WorkbenchAgentMcpControllerOptions {
   keepToolResult?: (threadId: string, input: { keep: string; keepOnly?: boolean | undefined }, result: CallToolResult) => Promise<CallToolResult>;
   /** Saves the full text of an oversized tool result to a file the thread owns. */
   spillToolOutput?: (threadId: string, text: string) => Promise<{ path: string }>;
+  /** Full specs of the tools the thread's current context has not yet been shown; empty when it has seen them all. */
+  revealTools?: (threadId: string, toolIds: readonly string[]) => Promise<string>;
   /** Live local capability settings; capability-gated deferred tools are found and run only while enabled. */
   readLocalCapabilities?: () => Promise<WorkbenchLocalCapabilitySettings>;
   /** Whether the caller works at the Workbench repository root, the only audience of root-only commands. */
@@ -207,24 +208,6 @@ async function validateToolOutput(schema: AnySchema, result: CallToolResult, too
   }
 }
 
-function toolJsonSchema(schema: AnySchema, pipeStrategy: "input" | "output") {
-  const object = normalizeObjectSchema(schema);
-  return object ? toJsonSchemaCompat(object, { strictUnions: true, pipeStrategy }) : EMPTY_OBJECT_JSON_SCHEMA;
-}
-
-/**
- * Every listing converts every tool's schema, and input builders return fresh zod objects per call, so conversions are
- * kept per owner (a command definition or a fixed tool) and input shape. Listed schemas are only serialized, never mutated.
- */
-const listedJsonSchemas = new WeakMap<object, Map<string, ReturnType<typeof toolJsonSchema>>>();
-function listedJsonSchema(owner: object, shape: WorkbenchMcpInputShape, pipeStrategy: "input" | "output", build: () => AnySchema) {
-  const key = `${pipeStrategy}:${shape.parallelShells}:${shape.waitTimeouts}:${shape.shellYields}`;
-  let byShape = listedJsonSchemas.get(owner);
-  if (!byShape) listedJsonSchemas.set(owner, byShape = new Map());
-  let schema = byShape.get(key);
-  if (!schema) byShape.set(key, schema = toolJsonSchema(build(), pipeStrategy));
-  return schema;
-}
 const SHELL_SCHEMA_OWNER = {};
 
 const UserMessageInputSchema = z.object({ text: z.string().describe(WORKBENCH_USER_MESSAGE_TEXT_DESCRIPTION) }).strict();
@@ -281,6 +264,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
   private readonly readShellLimit: NonNullable<WorkbenchAgentMcpControllerOptions["readShellLimit"]>;
   private readonly keepToolResult: NonNullable<WorkbenchAgentMcpControllerOptions["keepToolResult"]>;
   private readonly spillToolOutput: NonNullable<WorkbenchAgentMcpControllerOptions["spillToolOutput"]>;
+  private readonly revealTools: NonNullable<WorkbenchAgentMcpControllerOptions["revealTools"]>;
   private readonly createWaitDeadline: NonNullable<WorkbenchAgentMcpControllerOptions["createWaitDeadline"]>;
 
   constructor({
@@ -301,9 +285,11 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     readShellLimit = async () => null,
     keepToolResult = async () => { throw new Error("Kept results are not available here."); },
     spillToolOutput = async () => { throw new Error("Saved output is not available here."); },
+    revealTools = async () => "",
     createWaitDeadline = createWorkbenchMcpWaitDeadline,
   }: WorkbenchAgentMcpControllerOptions) {
     this.readModeToolDenial = readModeToolDenial;
+    this.revealTools = revealTools;
     this.readShellLimit = readShellLimit;
     this.keepToolResult = keepToolResult;
     this.spillToolOutput = spillToolOutput;
@@ -426,20 +412,8 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     return query ? new Map([...deferred, ...[...direct].filter(([, definition]) => !isMcpHostingCommand(definition))]) : deferred;
   }
 
-  private toolSpec(name: string, definition: WorkbenchAgentCommandDefinition, shape: WorkbenchMcpInputShape): Tool & { description: string } {
-    return {
-      name,
-      description: `${definition.description}\n\nCLI equivalent: ${definition.usage}`,
-      inputSchema: listedJsonSchema(definition, shape, "input",
-        () => getWorkbenchMcpCommandInputSchema(definition, shape)) as Tool["inputSchema"],
-      annotations: {
-        destructiveHint: definition.effects.destructive ?? false,
-        idempotentHint: definition.effects.idempotent ?? false,
-        openWorldHint: definition.effects.openWorld ?? false,
-        readOnlyHint: definition.effects.readOnly ?? false,
-      },
-      ...(definition.mcpCodeModeEligible ? { _meta: CODE_MODE_META } : {}),
-    };
+  private toolSpec(name: string, definition: WorkbenchAgentCommandDefinition, shape: WorkbenchMcpInputShape) {
+    return workbenchCommandToolSpec(name, definition, shape);
   }
 
   async describe(scope: WorkbenchMcpScope, signal: AbortSignal, ingress?: WorkbenchMcpIngressCapabilities) {
@@ -566,11 +540,16 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
         if (keep) throw new McpError(ErrorCode.InvalidParams, `${getWorkbenchAgentCommandToolName(target.definition)} is a long wait, so its result cannot be kept.`);
         return await this.detachTool(target.definition, commandInput, timeoutMs, call, scope.clientScope, tools, transcript);
       }
+      const reveals = target.definition.mcpRevealsTools ?? [];
+      const decorate = reveals.length || keep ? async (result: CallToolResult) => {
+        const revealed = reveals.length ? await this.revealResult(scope, call, tools, reveals, result) : result;
+        return keep ? await this.keepResult(scope, call, tools, keep, revealed) : revealed;
+      } : null;
       return {
         kind: "result",
         result: await this.callTool(target.definition, commandInput, call.meta, scope.clientScope, call.requestId, call.signal, tools, {
           transcript,
-          ...keep ? { decorate: async (result: CallToolResult) => await this.keepResult(scope, call, tools, keep, result) } : {},
+          ...decorate ? { decorate } : {},
         }),
       };
     } catch (error) {
@@ -590,6 +569,16 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       result: await this.observeTool(call.name, input, call.meta, scope.clientScope, call.signal, tools,
         async () => ({ content: [{ type: "text", text }], isError: true })),
     };
+  }
+
+  /** A successful call that means the agent needs other tools next carries their specs, once per agent context. */
+  private async revealResult(
+    scope: WorkbenchMcpScope, call: WorkbenchMcpToolCall, tools: WorkbenchProviderTools, toolIds: readonly string[], result: CallToolResult,
+  ): Promise<CallToolResult> {
+    if (result.isError) return result;
+    const caller = await tools.caller(ProviderToolMetadataSchema.parse(call.meta ?? {}), call.signal, { clientScope: scope.clientScope });
+    const text = await this.revealTools(caller.threadId, toolIds);
+    return text ? { ...result, content: [...result.content, { type: "text", text }] } : result;
   }
 
   /** The caller's own thread keeps the result, so a connection serving many threads never crosses them. */
@@ -612,8 +601,10 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       throw new McpError(ErrorCode.InvalidParams,
         `${WORKBENCH_MCP_SERVER_NAME}/${name} cannot run through mcp_call. Find Workbench tools with mcp_tools on server ${WORKBENCH_MCP_SERVER_NAME}.`);
     }
+    // Deferred tools are often called without reading their schema, so a rejection shows it for one corrected retry.
+    const expected = `${WORKBENCH_MCP_SERVER_NAME}/${name} ${formatMcpInputSchema(this.toolSpec(name, definition, shape).inputSchema)}\n`;
     const input = await validateToolInput(
-      getWorkbenchMcpCommandInputSchema(definition, shape), routing.arguments ?? {}, `${WORKBENCH_MCP_SERVER_NAME}/${name}`,
+      getWorkbenchMcpCommandInputSchema(definition, shape), routing.arguments ?? {}, `${WORKBENCH_MCP_SERVER_NAME}/${name}`, expected,
     ) as object;
     return { definition, input };
   }

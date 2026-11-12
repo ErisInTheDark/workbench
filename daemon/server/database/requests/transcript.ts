@@ -41,7 +41,7 @@ export const transcriptRequests = {
       transcripts.settle(observations, mode)
     ),
     local: (...[observations]): { value: WorkbenchTranscriptSettlement } | undefined => (
-      observations.length ? undefined : { value: { changedThreadIds: [], compactionCompletions: [] } }
+      observations.length ? undefined : { value: { changedThreadIds: [] } }
     ),
     describe: (observations, mode = "live") => {
       const kinds = new Map<string, number>();

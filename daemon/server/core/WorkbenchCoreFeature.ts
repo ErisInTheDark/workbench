@@ -37,6 +37,7 @@ export const WORKBENCH_CORE_FEATURE_KEYS = [
   "threadTodos",
   "threadWorkflow",
   "threadInstructions",
+  "toolReveals",
   "vis",
   "transcriptReader",
   "transcriptReconciliation",

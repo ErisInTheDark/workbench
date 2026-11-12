@@ -15,6 +15,7 @@ import type { ThreadPayload, WorkbenchSteerHistoryEntry } from "../../shared/typ
 import type { Turn } from "../../shared/workbench/thread/workbench-thread-turn";
 import type { WorkbenchComposerProfile, WorkbenchComposerProfileTargetSelection } from "../../shared/types";
 import { isWorkbenchThreadRecoveryInput, WORKBENCH_THREAD_WORKING_STATUS_MESSAGE } from "../../shared/workbench/thread/thread-recovery-message";
+import { isRecoveredCompactionHandoff } from "../../shared/workbench/thread/thread-compaction-handoff";
 import { projectWorkbenchTranscript, type WorkbenchTranscriptProjection } from "../../shared/workbench/transcript/workbench-transcript-projection";
 import IsolatedWorkbench, {
   CLAUDE_NATIVE_INSTRUCTION_SENTINEL, WORKBENCH_INSTRUCTION_SENTINEL,
@@ -46,10 +47,16 @@ type ProviderScenario = {
   verifyNativeDeletion?: (id: string) => Promise<void>;
   verifyLegacyFiles?: () => Promise<void>;
 };
-const selectedSelection = process.env.WORKBENCH_THREAD_TEST_SELECTION
-  ? parseThreadTestArguments(Object.entries(JSON.parse(process.env.WORKBENCH_THREAD_TEST_SELECTION) as Record<string, string>)
-    .map(([provider, mode]) => `--${provider}=${mode}`))
+const selectedArguments = process.env.WORKBENCH_THREAD_TEST_SELECTION
+  ? parseThreadTestArguments([
+    ...Object.entries(JSON.parse(process.env.WORKBENCH_THREAD_TEST_SELECTION) as Record<string, string>)
+      .map(([provider, mode]) => `--${provider}=${mode}`),
+    `--compaction=${process.env.WORKBENCH_THREAD_TEST_COMPACTION ?? "warm"}`,
+  ])
   : null;
+const selectedSelection = selectedArguments?.providers ?? null;
+/** Cold: the second cold reopen revises project instructions, so every prefix is stale and the manual compaction recovers instead. */
+const coldCompaction = selectedArguments?.compaction === "cold";
 const selectedProviders = selectedSelection
   ? (["codex", "opencode", "claude"] as const).filter(provider => selectedSelection[provider])
   : [];
@@ -955,11 +962,21 @@ test("selected providers complete the shared thread boundary journey in one clon
       return found;
     };
     const manualNote = `manual-handoff-${randomUUID()}`;
-    if (fakeModel) fakeModel.enqueue(journey.fake.compaction(manualNote));
-    console.log(`[${provider} live] requesting compaction`);
+    if (fakeModel) {
+      if (coldCompaction) {
+        // The changed prefix made the cache cold: the hidden turn opens the fresh session with the Workbench-built handoff.
+        fakeModel.expectNextConversationText("<wb:compaction-recovery>");
+        fakeModel.enqueue(journey.fake.recovery());
+      } else fakeModel.enqueue(journey.fake.compaction(manualNote));
+    }
+    console.log(`[${provider} live] requesting ${coldCompaction ? "cold" : "warm"} compaction`);
     await runtime.daemon.threads.compact({ threadId });
     const manual = await waitCompaction();
-    if (fakeModel) assert.ok(manual.handoff?.text.includes(manualNote), "The agent's note must reach the handoff");
+    if (coldCompaction) {
+      assert.ok(isRecoveredCompactionHandoff(manual.handoff!.text), "A cold cache must recover instead of writing a handoff");
+      const recoveryTurn = (await durable()).turns.find(turn => turn.items.some(item => item.id === manual.id));
+      assert.match(JSON.stringify(recoveryTurn?.items ?? []), /transcript_(?:read|search|show)/u, "Recovery must read the transcript");
+    } else if (fakeModel) assert.ok(manual.handoff?.text.includes(manualNote), "The agent's note must reach the handoff");
     assert.deepEqual(visibleUserMessages(await durable()), visibleUserMessages(beforeCompact),
       "Compaction must not show a user message");
     console.log(`[${provider} live] compaction recorded at ${new Date().toISOString()}`);
@@ -972,7 +989,7 @@ test("selected providers complete the shared thread boundary journey in one clon
     const liveNote = `live-handoff-${randomUUID()}`;
     if (fakeModel) {
       // The fresh session's first input carries the handoff.
-      fakeModel.expectNextConversationText(manualNote);
+      fakeModel.expectNextConversationText(coldCompaction ? "<wb:compaction-recovery>" : manualNote);
       fakeModel.enqueue(journey.fake.liveCompaction(liveNote));
     }
     const liveCompactionTurn = await submit(journey.liveCompaction(liveNote));
@@ -1134,7 +1151,9 @@ test("selected providers complete the shared thread boundary journey in one clon
     if (selectedSelection.codex) codexGate = await prepareCodexFixture(runtime);
     journeyGate = await prepareJourneyGate(runtime);
     await runtime.start(activeProfiles, prefixProof);
-    checkpoints = new SharedRuntimeCheckpoints(runtime, activeProfiles, prefixProof, selectedProviders.length);
+    checkpoints = new SharedRuntimeCheckpoints(runtime, activeProfiles, prefixProof, selectedProviders.length, phase => {
+      if (coldCompaction && phase === 1) runtime.reviseInstructions("cold compaction");
+    });
     console.log(`[thread live] isolated runtime started for ${selectedProviders.join(", ")}`);
     await runtime.installProviderRuntimes(selectedProviders.filter((provider): provider is Exclude<Provider, "codex"> => provider !== "codex"));
     await runtime.request("project/discovery-settings/update", { paths: [path.dirname(runtime.project)] });

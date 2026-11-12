@@ -558,7 +558,8 @@ test("transcript CLI accepts Workbench ids directly and restricts managed caller
   assert.equal((await parseWorkbenchAgentCliCommand([
     "transcript", "search", "--thread", "wb-thread", "--query", "x", "--provider",
   ], context)).kind, "error");
-  assert.equal((await parseWorkbenchAgentCliCommand(["transcript", "read"], context)).kind, "error");
+  assert.equal((await parseWorkbenchAgentCliCommand(["transcript", "read"], context)).kind, "request", "reads default to the caller's own thread");
+  assert.equal((await parseWorkbenchAgentCliCommand(["transcript", "read", "--thread", "a", "--thread", "b"], context)).kind, "error");
   const elsewhere = { ...context, cwd: "C:/elsewhere" };
   assert.equal((await parseWorkbenchAgentCliCommand(["transcript", "search", "--query", "x"], elsewhere)).kind, "request");
   for (const wider of [["--all-projects"], ["--project", "other"]]) {

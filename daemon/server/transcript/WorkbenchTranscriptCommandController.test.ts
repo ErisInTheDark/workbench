@@ -1,5 +1,5 @@
 /*
- * Exports: none. Tests protect access, one history read per request, rendering and continuation.
+ * Exports: none. Tests protect access and own-thread scope, one history read per request, rendering and continuation.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -15,31 +15,51 @@ const noMaterialize = async () => {};
 const access = {
   requireThreadProject: async () => {},
   resolveProjectId: async (cwd: string) => `project-of:${cwd}`,
+  readCallerThreads: async (caller: string, _cwd: string, subagents: boolean) => subagents ? [`own:${caller}`, "child-a", "child-b"] : [`own:${caller}`],
   readTimeline: async () => null,
 };
 
 function scopeHarness() {
-  const projects: Array<string | null> = [];
+  const reads: Array<{ project: string | null; threads: string[] }> = [];
   const controller = new WorkbenchTranscriptCommandController({
     ...access, materializeTurn: noMaterialize,
-    read: async (read) => { projects.push(read.project); return empty; },
+    read: async (read) => { reads.push({ project: read.project, threads: read.threads }); return empty; },
   });
-  const search = async (extra: object) => await controller.execute({ ...query, threads: [], cwd: "C:/other", callerThreadId: "caller", ...extra }, new AbortController().signal);
-  return { projects, search };
+  const run = async (extra: object) => await controller.execute({ ...query, threads: [], cwd: "C:/other", callerThreadId: "caller", ...extra }, new AbortController().signal);
+  return { reads, run };
 }
 
-test("managed callers naming no threads read only their own project, from any folder", async () => {
-  const { projects, search } = scopeHarness();
-  assert.equal((await search({})).status, 200);
-  assert.deepEqual(projects, ["project-of:C:/other"]);
+test("managed callers naming no threads read only their own thread unless a scope widens it", async () => {
+  const { reads, run } = scopeHarness();
+  for (const scope of [null, "thread", "subagents", "project"]) assert.equal((await run({ scope })).status, 200);
+  assert.deepEqual(reads, [
+    { project: null, threads: ["own:caller"] },
+    { project: null, threads: ["own:caller"] },
+    { project: null, threads: ["own:caller", "child-a", "child-b"] },
+    { project: "project-of:C:/other", threads: [] },
+  ]);
 });
 
-test("named threads, all-projects and ordinary users are not narrowed to the caller's project", async () => {
-  const { projects, search } = scopeHarness();
+test("single-thread actions default to the caller's own thread, and a widened scope cannot satisfy them", async () => {
+  const { reads, run } = scopeHarness();
+  assert.equal((await run({ action: "read", query: null })).status, 200);
+  assert.deepEqual(reads, [{ project: null, threads: ["own:caller"] }]);
+  const widened = await run({ action: "read", query: null, scope: "subagents" });
+  assert.equal(widened.status, 400);
+  assert.match(await widened.text(), /exactly one --thread/u);
+  const unmanaged = await run({ action: "read", query: null, callerThreadId: null });
+  assert.equal(unmanaged.status, 400, "a person at a terminal has no own thread to default to");
+});
+
+test("named threads, all-projects and ordinary users are not narrowed, and scope never combines with them", async () => {
+  const { reads, run } = scopeHarness();
   for (const extra of [{ threads: ["wb-elsewhere"] }, { allProjects: true }, { callerThreadId: null }, { project: "chosen" }]) {
-    assert.equal((await search(extra)).status, 200);
+    assert.equal((await run(extra)).status, 200);
   }
-  assert.deepEqual(projects, [null, null, null, "chosen"]);
+  assert.deepEqual(reads.map(read => read.project), [null, null, null, "chosen"]);
+  assert.deepEqual(reads[0]?.threads, ["wb-elsewhere"]);
+  assert.equal((await run({ threads: ["wb-elsewhere"], scope: "project" })).status, 400);
+  assert.equal((await run({ callerThreadId: null, scope: "thread" })).status, 400);
 });
 
 test("a named thread Thread Recall would refuse is refused before reading", async () => {
@@ -55,12 +75,13 @@ test("a named thread Thread Recall would refuse is refused before reading", asyn
   assert.equal(reads, 0);
 });
 
-test("continuation commands re-run without the injected project and keep all-projects", async () => {
-  const { search } = scopeHarness();
-  const scoped = await (await search({ json: false })).text();
+test("continuation commands re-run without injected threads or project and keep explicit reach", async () => {
+  const { run } = scopeHarness();
+  const scoped = await (await run({ json: false })).text();
   assert.match(scoped, /--cursor 'next'/u);
-  assert.doesNotMatch(scoped, /--project/u);
-  assert.match(await (await search({ json: false, allProjects: true })).text(), /--all-projects/u);
+  assert.doesNotMatch(scoped, /--project|--thread/u);
+  assert.match(await (await run({ json: false, allProjects: true })).text(), /--all-projects/u);
+  assert.match(await (await run({ json: false, scope: "subagents" })).text(), /--scope 'subagents'/u);
 });
 
 test("a search request reads history once and hands continuation to the caller instead of looping", async () => {

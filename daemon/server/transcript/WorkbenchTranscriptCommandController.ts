@@ -1,16 +1,18 @@
 /*
  * Exports:
  * - default WorkbenchTranscriptCommandController: answer `wb transcript` with one history query in the items view per
- *   request, or one bounded timeline analysis of a named thread, reading what Thread Recall reaches for named threads
- *   and the caller's own project otherwise.
+ *   request, or one bounded timeline analysis of one thread, reading what Thread Recall reaches for named threads and the
+ *   caller's own thread otherwise, widened only by an explicit scope to its subagents or project.
  */
 import { z } from "zod";
 import { logProcess } from "workbench-shared/process/process-log";
 import {
   HistoryCommandQuerySchema,
   HistoryQueryError,
+  HistoryQuerySchema,
   type HistoryPage,
   type HistoryQuery,
+  type HistoryScope,
 } from "../database/history/history-query-contract";
 import type { ThreadTimelineFacts } from "./thread-timeline";
 import { analyseThreadTimeline, renderThreadTimeline } from "./thread-timeline";
@@ -25,21 +27,35 @@ interface Options {
   resolveProjectId(cwd: string): Promise<string>;
   /** Fails for a thread Thread Recall would refuse. */
   requireThreadProject(threadId: string): Promise<void>;
+  /** The managed caller's own Workbench thread id, then, when asked, its direct subagents whose transcripts this daemon stores. */
+  readCallerThreads(callerThreadId: string, cwd: string, subagents: boolean): Promise<readonly string[]>;
 }
 
 export default class WorkbenchTranscriptCommandController {
   constructor(private readonly options: Options) {}
 
-  /** Only managed callers narrow: another daemon's caller names granted threads and a person at a terminal reads everything. */
-  async #scoped(query: HistoryQuery, cwd: string, callerThreadId: string | null, allProjects: boolean) {
-    if (callerThreadId === null) return query;
+  /**
+   * Only managed callers narrow, to their own thread unless `scope` widens: another daemon's caller names granted threads and a
+   * person at a terminal reads everything. The resolved query must then hold every rule, including single-thread actions' one thread.
+   */
+  async #scoped(query: HistoryQuery, cwd: string, callerThreadId: string | null, allProjects: boolean, scope: HistoryScope | null): Promise<HistoryQuery> {
+    let scoped = query;
     try {
-      for (const threadId of query.threads) await this.options.requireThreadProject(threadId);
-      if (query.threads.length || query.project || allProjects) return query;
-      return { ...query, project: await this.options.resolveProjectId(cwd) };
+      if (callerThreadId === null) {
+        if (scope) throw new Error("--scope reaches from a managed thread; name --thread ids instead.");
+      } else {
+        for (const threadId of query.threads) await this.options.requireThreadProject(threadId);
+        if (!query.threads.length && !query.project && !allProjects) {
+          scoped = scope === "project" ? { ...query, project: await this.options.resolveProjectId(cwd) }
+            : { ...query, threads: [...await this.options.readCallerThreads(callerThreadId, cwd, scope === "subagents")] };
+        }
+      }
     } catch (error) {
       throw new HistoryQueryError(error instanceof Error ? error.message : "This transcript is out of reach.");
     }
+    const checked = HistoryQuerySchema.safeParse(scoped);
+    if (!checked.success) throw new HistoryQueryError(checked.error.issues.map(issue => issue.message).join("\n"));
+    return checked.data;
   }
 
   async execute(input: object, signal: AbortSignal) {
@@ -47,15 +63,15 @@ export default class WorkbenchTranscriptCommandController {
       cwd: z.string().min(1).max(4096), callerThreadId: z.string().min(1).max(4096).nullable(),
     }).safeParse(input);
     if (!parsed.success) return new Response(parsed.error.issues.map(issue => issue.message).join("\n").slice(0, 2000), { status: 400 });
-    const { cwd, callerThreadId, provider, allProjects, ...query } = parsed.data;
+    const { cwd, callerThreadId, provider, allProjects, scope, ...query } = parsed.data;
     try {
       signal.throwIfAborted();
-      const scoped = await this.#scoped(query, cwd, callerThreadId, allProjects);
+      const scoped = await this.#scoped(query, cwd, callerThreadId, allProjects, scope);
       signal.throwIfAborted();
       if (query.action === "timeline") {
-        const facts = await this.options.readTimeline(query.threads[0]!, { since: query.since, until: query.until });
+        const facts = await this.options.readTimeline(scoped.threads[0]!, { since: query.since, until: query.until });
         signal.throwIfAborted();
-        if (!facts) throw new HistoryQueryError(`Unknown Workbench thread: ${query.threads[0]}`);
+        if (!facts) throw new HistoryQueryError(`Unknown Workbench thread: ${scoped.threads[0]}`);
         const analysis = analyseThreadTimeline(facts);
         const headers = { "Cache-Control": "no-store" };
         return query.json
@@ -65,13 +81,14 @@ export default class WorkbenchTranscriptCommandController {
           });
       }
       if (provider) {
-        await this.options.materializeTurn(query.threads[0]!, query.turn!, signal);
+        if (scoped.threads.length !== 1) throw new HistoryQueryError("--provider requires exactly one thread and one --turn.");
+        await this.options.materializeTurn(scoped.threads[0]!, query.turn!, signal);
         signal.throwIfAborted();
       }
       const page = await this.options.read(scoped);
       signal.throwIfAborted();
       const headers = { "Cache-Control": "no-store" };
-      const written = { ...query, allProjects };
+      const written = { ...query, allProjects, scope };
       return query.json
         ? Response.json(transcriptPageOutput(written, page), { headers })
         : new Response(renderTranscriptPage(written, page, cwd), { headers: { ...headers, "Content-Type": "text/markdown; charset=utf-8" } });

@@ -65,7 +65,7 @@ do not apply timeouts for validation command runs! they own their own timeouts
 3. expensive scenario tests if necessary:
 note: the following two scenario tests take a LONG time, and should be used for FINAL validation
 `pnpm test:lifecycle` runs a clone of the full app, testing schema migration; do not use if you have not changed the db!
-`pnpm test:thread --<provider>=<paid|fake> [...--<provider>=<paid|fake>]` (eg `pnpm test:thread --codex=fake --opencode=paid`) runs clones of the full app, testing with paid or emulated provider turns, only use paid when the user asks for it!
+`pnpm test:thread --<provider>=<paid|fake> [...--<provider>=<paid|fake>] [--compaction=warm|cold]` (eg `pnpm test:thread --codex=fake --opencode=paid`) runs clones of the full app, testing with paid or emulated provider turns, only use paid when the user asks for it! `--compaction=cold` makes its manual compaction recover on a cold cache instead of writing a handoff; run both when changing compaction
 `pnpm test:install` runs the real wb installer in a sandboxed home/VP_HOME with pretend host actions; use when changing `package/` installer or setup code
 `pnpm test:daemons` runs two isolated daemons behind one app with fake model turns, testing cross-daemon agent networking end to end; use when changing relays, network grants or cross-daemon subagents
 `pnpm test:claude-account` runs the pinned Claude with your real login and a locally stubbed model, proving the account email stays out of prompts while models and usage survive; MUST run whenever the Claude provider or its SDK pin changes

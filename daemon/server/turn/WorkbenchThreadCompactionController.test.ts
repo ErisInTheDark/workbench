@@ -37,7 +37,7 @@ function fixture() {
         }
       }
       if (entries.some(entry => entry.kind === "steer" && entry.entry.status !== "pending")) resolution.resolve();
-      return { changedThreadIds: [threadId], compactionCompletions: [] };
+      return { changedThreadIds: [threadId] };
     },
     setCompacting: (_threadId, compacting) => { activity.push(compacting); },
     handoff: async (_threadId, next) => { handoffs.push(next); await handoff(next); },

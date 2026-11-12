@@ -1,18 +1,22 @@
 /*
  * Exports:
  * - default ThreadContextCompactionItem: render compaction activity, outcome, and elapsed duration in one label; a Workbench
- *   compaction's label opens onto the agent's work producing the handoff and the handoff its fresh session received, with
- *   included tool results collapsed. A cold-cache compaction's label reads as recovery and opens straight onto the recovery work.
+ *   compaction's label opens onto the agent's work producing the handoff and the handoff its fresh session received, one disclosure
+ *   per section with the narrative rendered as Thread Recall shows it and included tool results collapsed. A cold-cache compaction's
+ *   label reads as recovery and opens onto the automatic handoff it received, then the recovery work.
  */
 "use client";
 
 import type { ReactNode } from "react";
 
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
-import { isRecoveredCompactionHandoff, splitCompactionHandoff } from "workbench-shared/workbench/thread/thread-compaction-handoff";
+import {
+  isRecoveredCompactionHandoff, splitCompactionHandoff, type CompactionHandoffPart, type CompactionHandoffSection,
+} from "workbench-shared/workbench/thread/thread-compaction-handoff";
 
 import Disclosure from "../../ui/Disclosure";
-import MarkdownRender from "../../ui/MarkdownRender";
+import ThreadRecallOutput from "./ThreadRecallOutput";
+import ThreadRecallItem from "./transcript/ThreadRecallItem";
 import { shimmerTextClassName } from "../../../tailwind/shimmer-text-classes";
 import { formatDuration } from "workbench-shared/workbench/format-duration";
 import { useThreadLiveDuration } from "./use-thread-live-duration";
@@ -60,43 +64,58 @@ export default function ThreadContextCompactionItem ({
       <div className="h-[1px] grow bg-fg/muted opacity-10" />
     </div>
   );
-  if (!work && (!item.handoff || recovered)) return <section className="py-2">{line}</section>;
-  if (recovered) {
-    return (
-      <section className="py-2">
-        <Disclosure contentClassName="flex flex-col gap-1 pt-2" hideChevron stateId={`compaction:${item.id}`} summary={line}>
-          <div className="flex flex-col gap-1 py-1 pl-6">{work}</div>
-        </Disclosure>
-      </section>
-    );
-  }
+  if (!work && !item.handoff) return <section className="py-2">{line}</section>;
+  const workSection = work ? (
+    <Disclosure defaultOpen={isActive} stateId={`compaction-work:${item.id}`} summary={<span className={SECTION_SUMMARY_CLASS}>{recovered ? "Recovery work" : "Generated handoff"}</span>}>
+      <div className="flex flex-col gap-1 py-1 pl-6">{work}</div>
+    </Disclosure>
+  ) : null;
+  const handoffSection = item.handoff ? (
+    <Disclosure stateId={`compaction-handoff:${item.id}`} summary={<span className={SECTION_SUMMARY_CLASS}>Received handoff</span>}>
+      <ThreadCompactionHandoff compactionId={item.id} text={item.handoff.text} />
+    </Disclosure>
+  ) : null;
   return (
     <section className="py-2">
       <Disclosure contentClassName="flex flex-col gap-1 pt-2" hideChevron stateId={`compaction:${item.id}`} summary={line}>
-        {work ? (
-          <Disclosure defaultOpen={isActive} stateId={`compaction-work:${item.id}`} summary={<span className={SECTION_SUMMARY_CLASS}>Generated handoff</span>}>
-            <div className="flex flex-col gap-1 py-1 pl-6">{work}</div>
-          </Disclosure>
-        ) : null}
-        {item.handoff ? (
-          <Disclosure stateId={`compaction-handoff:${item.id}`} summary={<span className={SECTION_SUMMARY_CLASS}>Received handoff</span>}>
-            <ThreadCompactionHandoff compactionId={item.id} text={item.handoff.text} />
-          </Disclosure>
-        ) : null}
+        {recovered ? <>{handoffSection}{workSection}</> : <>{workSection}{handoffSection}</>}
       </Disclosure>
     </section>
+  );
+}
+
+const SECTION_LABELS: Record<CompactionHandoffSection, string> = {
+  narrative: "Narrative",
+  results: "Tool results",
+  notes: "Notes",
+  state: "Thread state",
+};
+
+/** Narrative records and prose read as Thread Recall shows them; anything else stays Markdown. */
+function renderRecallText(text: string) {
+  return <ThreadRecallOutput markdown={text} renderRecord={record => <ThreadRecallItem record={record} />} />;
+}
+
+function ThreadCompactionHandoffPart ({ compactionId, part }: { compactionId: string; part: CompactionHandoffPart }) {
+  if (part.kind === "text") return renderRecallText(part.text);
+  return (
+    <Disclosure stateId={`compaction-result:${compactionId}:${part.itemId}`} summary={<span className="font-mono text-[0.9em]">Tool result {part.itemId}</span>}>
+      <pre className="m-0 max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-fg/4 p-2 font-mono text-[0.85em]">{part.text}</pre>
+    </Disclosure>
   );
 }
 
 function ThreadCompactionHandoff ({ compactionId, text }: { compactionId: string; text: string }) {
   return (
     <div className="flex flex-col gap-1 py-1 pl-6 text-[0.92em]">
-      {splitCompactionHandoff(text).map((part, index) => part.kind === "text" ? (
-        <MarkdownRender key={index} markdown={part.text} />
-      ) : (
-        <Disclosure key={index} stateId={`compaction-result:${compactionId}:${part.itemId}`} summary={<span className="font-mono text-[0.9em]">Tool result {part.itemId}</span>}>
-          <pre className="m-0 max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-fg/4 p-2 font-mono text-[0.85em]">{part.text}</pre>
+      {splitCompactionHandoff(text).map((block, index) => block.kind === "section" ? (
+        <Disclosure key={index} stateId={`compaction-section:${compactionId}:${block.name}`} summary={<span className={SECTION_SUMMARY_CLASS}>{SECTION_LABELS[block.name]}</span>}>
+          <div className="flex flex-col gap-1 py-1 pl-6">
+            {block.parts.map((part, partIndex) => <ThreadCompactionHandoffPart key={partIndex} compactionId={compactionId} part={part} />)}
+          </div>
         </Disclosure>
+      ) : (
+        <ThreadCompactionHandoffPart key={index} compactionId={compactionId} part={block} />
       ))}
     </div>
   );

@@ -4,17 +4,18 @@
 import { parseThreadTestArguments } from "./thread-test-arguments.ts";
 import { runLiveScenario } from "./run-live-scenario.mjs";
 
-let providers;
+let selection;
 try {
-  providers = parseThreadTestArguments(process.argv.slice(2));
+  selection = parseThreadTestArguments(process.argv.slice(2));
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
 }
 
-if (providers) {
+if (selection) {
   runLiveScenario([
-    ...Object.entries(providers).map(([provider, mode]) => `--${provider}=${mode}`),
+    ...Object.entries(selection.providers).map(([provider, mode]) => `--${provider}=${mode}`),
+    `--compaction=${selection.compaction}`,
     "--", "test/scenarios/thread.scenario.test.ts",
   ]);
 }

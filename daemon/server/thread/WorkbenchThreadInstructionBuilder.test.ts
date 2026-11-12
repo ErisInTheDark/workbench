@@ -126,7 +126,7 @@ test("a thread's skill list stays as its prefix froze it, keeps what the agent w
   await owner.build(request);
   assert.deepEqual((await storedPins.readSkills("thread"))?.known, live, "what the agent was told outlives a re-pin");
 
-  await storedPins.refreezeSkills("thread");
+  await storedPins.startFreshContext("thread");
   assert.deepEqual(await storedPins.readSkills("thread"), { frozen: told.frozen, known: told.frozen, refreeze: true });
   assert.match((await owner.build(request)).baseInstructions ?? "", /name="beta"/u);
   const refrozen = (await storedPins.readSkills("thread"))!;

@@ -5,8 +5,8 @@
  * - PinnedInstructions: one thread's validated pins; skills keyed by comparable path.
  * - PinnedSkills: a thread's frozen skill list, what the agent was last told, and whether compaction asked for a refreeze.
  * - comparableSkillPath: the key a skill's pinned layer is stored and found under.
- * - default WorkbenchThreadInstructionPins: own what instructions each thread was last given, what it was told about skills since, and
- *   whether its next prefix would differ.
+ * - default WorkbenchThreadInstructionPins: own what instructions each thread was last given, what its current context was told since
+ *   (skills and revealed tools) until a fresh session forgets it, and whether its next prefix would differ.
  */
 import path from "node:path";
 import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
@@ -61,6 +61,7 @@ const StoredPrefixSchema = z.object({
   context: WorkbenchInstructionPrefixContextSchema,
   knownSkills: SkillEntriesSchema.optional(),
   refreezeSkills: z.boolean().optional(),
+  revealedTools: z.array(z.string()).optional(),
 });
 const PinnedBaseSchema = WorkbenchInstructionOverlaysSchema.array();
 
@@ -124,9 +125,24 @@ export default class WorkbenchThreadInstructionPins {
     await this.ports.execute({ kind: "noteSkills", threadId, skills, at: (this.ports.now ?? Date.now)() });
   }
 
-  /** The agent's context no longer holds earlier skill notices, so its next build lists current skills. */
-  async refreezeSkills(threadId: string) {
-    await this.ports.execute({ kind: "refreezeSkills", threadId, at: (this.ports.now ?? Date.now)() });
+  /** A fresh session holds nothing earlier: its next build lists current skills, and no tool has been revealed to it. */
+  async startFreshContext(threadId: string) {
+    await this.ports.execute({ kind: "freshContext", threadId, at: (this.ports.now ?? Date.now)() });
+  }
+
+  /** Tools revealed to the thread's current context; empty when unreadable, so a failed read only reveals again. */
+  async readRevealedTools(threadId: string): Promise<readonly string[]> {
+    try {
+      const stored = StoredPrefixSchema.safeParse((await this.ports.execute({ kind: "read", threadId }))?.prefix);
+      return stored.success ? stored.data.revealedTools ?? [] : [];
+    } catch (error) {
+      this.#fail(threadId, "revealed tools read", error);
+      return [];
+    }
+  }
+
+  async noteRevealedTools(threadId: string, tools: readonly string[]) {
+    await this.ports.execute({ kind: "noteRevealedTools", threadId, tools, at: (this.ports.now ?? Date.now)() });
   }
 
   /** Remembered from the last exact check of the current pin; never rebuilds. */

@@ -5,7 +5,7 @@
  * - WorkbenchTranscriptContextUsage: one committed model step's context size.
  * - WorkbenchTranscriptAgentMessageDelivery: one agent message that reached its recipient's model.
  * - default WorkbenchTranscriptController: own readiness, recording, recovery, reads, subscriptions, item-activity, settled-thread, turn-start,
- *   turn-end, context-usage, held-steer, agent-message delivery and live compaction publication, and disposal.
+ *   turn-end, context-usage, held-steer and agent-message delivery publication, and disposal.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
@@ -34,7 +34,6 @@ import {
   splitWorkbenchTranscriptSnapshot,
 } from "workbench-shared/workbench/transcript/workbench-transcript-envelope";
 import type {
-  WorkbenchTranscriptCompactionCompletion,
   WorkbenchTranscriptObservation,
   WorkbenchTranscriptReadRequest,
   WorkbenchTranscriptRecordingContext,
@@ -178,7 +177,6 @@ export interface WorkbenchTranscriptContextUsage {
   modelContextWindow: number | null;
 }
 
-const reportCompactionFailure = reportListenerFailure("compaction");
 const reportTurnStartFailure = reportListenerFailure("turn start");
 const reportHeldSteerFailure = reportListenerFailure("held steer");
 const reportAgentMessageDeliveryFailure = reportListenerFailure("agent message delivery");
@@ -265,9 +263,6 @@ export default class WorkbenchTranscriptController {
   readonly #subscriptions: WorkbenchTranscriptSubscriptionController;
   readonly #live = new WorkbenchTranscriptLiveController();
   readonly #itemActivityListeners = new Set<(activity: WorkbenchTranscriptItemActivity) => Promise<void> | void>();
-  readonly #compactionListeners = new Set<(
-    completion: WorkbenchTranscriptCompactionCompletion,
-  ) => Promise<void> | void>();
   readonly #turnStartListeners = new Set<(event: WorkbenchTranscriptTurnEvent) => Promise<void> | void>();
   readonly #turnSettledListeners = new Set<(event: WorkbenchTranscriptTurnSettlement) => Promise<void> | void>();
   readonly #contextUsageListeners = new Set<(event: WorkbenchTranscriptContextUsage) => Promise<void> | void>();
@@ -331,7 +326,7 @@ export default class WorkbenchTranscriptController {
     context: WorkbenchTranscriptRecordingContext,
   ) {
     this.#assertActive();
-    if (observations.length === 0) return { changedThreadIds: [], compactionCompletions: [] };
+    if (observations.length === 0) return { changedThreadIds: [] };
     const identity = observationIdentity(observations);
     // Retire at activity ingress, not settlement: database work may finish after a newer patch starts.
     // Window/catalogue observations replay history and must not end an unseen current megapatch.
@@ -400,7 +395,6 @@ export default class WorkbenchTranscriptController {
     });
     this.#publishSettlement(settlement, observations, context.source, context.source === "provider");
     this.#publishSettled(settlement.changedThreadIds);
-    this.#publishContextCompactions(settlement);
     // Compatibility imports replay history; their turns, steers and deliveries are not live news.
     if (context.source !== "compatibility") {
       this.#publishTurnEvents(observations);
@@ -475,12 +469,6 @@ export default class WorkbenchTranscriptController {
     return () => { this.#itemActivityListeners.delete(listener); };
   }
 
-  /** Observe live completed context compactions after their durable commit; recovery replays never fire. */
-  subscribeContextCompaction(listener: (completion: WorkbenchTranscriptCompactionCompletion) => Promise<void> | void) {
-    this.#compactionListeners.add(listener);
-    return () => { this.#compactionListeners.delete(listener); };
-  }
-
   /** Observe live running-turn observations after their commit; recovery replays never fire. */
   subscribeTurnStarted(listener: (event: WorkbenchTranscriptTurnEvent) => Promise<void> | void) {
     this.#turnStartListeners.add(listener);
@@ -549,13 +537,6 @@ export default class WorkbenchTranscriptController {
     } catch (error) {
       // Publication failure must never relabel a successful durable commit as a capture gap.
       reportSubscriptionFailure(error);
-    }
-  }
-
-  #publishContextCompactions(settlement: WorkbenchTranscriptSettlement) {
-    if (this.#disposed) return;
-    for (const completion of settlement.compactionCompletions ?? []) {
-      notifyListeners(this.#compactionListeners, completion, reportCompactionFailure);
     }
   }
 

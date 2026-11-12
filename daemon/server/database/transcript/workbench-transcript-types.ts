@@ -11,7 +11,6 @@
  * - WorkbenchTranscriptRecordingContext: fact ownership and provider-recovery boundary for one settlement.
  * - WorkbenchTranscriptSettlementMode: live capture, replay or explicit recovery policy.
  * - WorkbenchTranscriptTurnSettlement: one turn that ended.
- * - WorkbenchTranscriptCompactionCompletion: a completed compaction and its reset context usage.
  * - WorkbenchTranscriptSettlement: semantic commit result used to refresh subscriptions, including the turns it ended.
  * - WorkbenchTranscriptReadRequest: bounded relational read request.
  * - WorkbenchTranscriptSnapshot: hydrated transcript result.
@@ -306,13 +305,6 @@ export interface WorkbenchTranscriptRecordingContext {
 /** `explicitRecovery` replays like `replay`, and first lifts retention tombstones from the turns its windows re-read. */
 export type WorkbenchTranscriptSettlementMode = "live" | "replay" | "explicitRecovery";
 
-export interface WorkbenchTranscriptCompactionCompletion {
-  itemId: WorkbenchItemId;
-  threadId: WorkbenchThreadId;
-  turnId: WorkbenchTurnId;
-  usage: ThreadContextUsageSnapshot | null;
-}
-
 /** One turn that ended. */
 export interface WorkbenchTranscriptTurnSettlement {
   threadId: WorkbenchThreadId;
@@ -322,8 +314,6 @@ export interface WorkbenchTranscriptTurnSettlement {
 
 export interface WorkbenchTranscriptSettlement {
   changedThreadIds: string[];
-  /** Present on real repository settlements; optional for compatibility with older reload generations and test ports. */
-  compactionCompletions?: WorkbenchTranscriptCompactionCompletion[];
   /** Turns this commit moved from running to ended, however their observation arrived (alone, in a provider scope or a window). */
   settledTurns?: WorkbenchTranscriptTurnSettlement[];
   changes?: {

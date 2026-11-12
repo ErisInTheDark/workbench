@@ -18,7 +18,7 @@
 - Expire completed result bodies when their thread settles, or in unsettled threads once a day old and before the latest meaningful turn. Turns holding only reasoning, assistant messages, incoming agent messages and `task_completed` calls are not meaningful. Keep invocation, outcome, timing, error, exit, and item identity facts plus an expiry tombstone.
 - Expire unobserved settled generations three days after settlement. Keep turn identity and tombstones. Keep their user/agent message text only as search narrative, deleted once the thread is archived. Explicit recovery recreates expired payload until the next eligible retention run.
 - Naming a turn in Thread Recall is explicit recovery; relayed callers never trigger it.
-- Agent transcript reads reach any thread Thread Recall can when they name it, otherwise only the caller's project; unnamed cross-project reads need the Workbench root.
+- Agent transcript reads reach any thread Thread Recall can when they name it, otherwise only the caller's own thread unless an explicit scope widens to its subagents or project; unnamed cross-project reads need the Workbench root.
 - Aggregate expired `wb`/`wbex` call and failure facts before deletion. Count each removed call once.
 - Record each ended turn's work time per mode once, before its items expire. Stats never recompute timelines on read.
 - Collect only canonically unreachable transcript assets older than the one-hour admission grace. Addresses alone are not reachability.

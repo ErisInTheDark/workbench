@@ -34,11 +34,12 @@ import WorkbenchTranscriptReconciliationController from "../transcript/Workbench
 import WorkbenchTurnContinuationController from "../turn/WorkbenchTurnContinuationController";
 import WorkbenchTurnSettlementController from "../turn/WorkbenchTurnSettlementController";
 import type WorkbenchThreadInstructionPins from "../thread/WorkbenchThreadInstructionPins";
+import type WorkbenchToolReveals from "../agent/WorkbenchToolReveals";
 import type WorkbenchCoreThreadLookup from "./WorkbenchCoreThreadLookup";
 
 export type WorkbenchCoreTranscript = Pick<DaemonTranscriptRegistration,
   | "read" | "readMaterializedTurnIds" | "readAbandonedHoldThreadIds" | "readContextUsage" | "readRecoveryGaps" | "isThreadObserved"
-  | "record" | "subscribeItemActivity" | "subscribeContextCompaction" | "subscribeTurnStarted" | "subscribeTurnSettled"
+  | "record" | "subscribeItemActivity" | "subscribeTurnStarted" | "subscribeTurnSettled"
   | "subscribeContextUsage" | "subscribeHeldSteers" | "subscribeAgentMessageDelivery" | "subscribeSettled" | "acceptApprovalOutcome">;
 
 /** What a compaction handoff is built from, owned outside turn runtime and read at call time. */
@@ -94,6 +95,9 @@ export default class WorkbenchTurnRuntimeFeature {
     prefixes: Pick<WorkbenchThreadInstructionPins, "prefixStale" | "knownPrefixStale">;
     /** Built after this feature, read at call time. */
     handoffParts: () => WorkbenchHandoffParts;
+    toolReveals: Pick<WorkbenchToolReveals, "reveal">;
+    /** Reset what a fresh native session was told; its owner is built after this feature. */
+    observeFreshSession(threadId: string): Promise<void>;
     log: ProcessLogPort;
   }) {
     this.#shells = ports.shells;
@@ -158,6 +162,8 @@ export default class WorkbenchTurnRuntimeFeature {
       interrupt: async threadId => { await (await threadsOf(threadId)).interrupt(threadId); },
       replaceSession: async threadId => { await (await threadsOf(threadId)).replaceSession(threadId); },
       cacheCold: threadId => autoCompact.cacheCold(threadId),
+      observeFreshSession: threadId => ports.observeFreshSession(threadId),
+      revealTools: (threadId, toolIds) => ports.toolReveals.reveal(threadId, toolIds),
       startCompactionTurn: async (threadId, input, ticket) => WorkbenchTurnIdSchema.parse(
         await providers().startCompactionTurn(await providerKey(threadId), threadId, input, ticket),
       ),

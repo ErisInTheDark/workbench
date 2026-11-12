@@ -5,8 +5,9 @@
  * - COMPACTION_NARRATIVE_PAGES: recall page caps for the default and an agent-chosen narrative start.
  * - COMPACTION_INCLUDED_RESULT_CHARACTERS: total verbatim tool result text one handoff may carry.
  * - ContextCompactionHandoffSchema/ContextCompactionHandoff: the handoff a completed compaction delivers to its fresh native session.
- * - CompactionHandoffPart/wrapCompactionResult/splitCompactionHandoff: one included tool result in handoff text, and handoff text split
- *   into prose and included results for display.
+ * - COMPACTION_HANDOFF_SECTIONS/CompactionHandoffSection/wrapCompactionHandoffSection: the named sections a handoff's slots fill.
+ * - CompactionHandoffPart/CompactionHandoffBlock/wrapCompactionResult/splitCompactionHandoff: one included tool result in handoff text,
+ *   and handoff text split into prose, sections and included results for display.
  * - wrapCompactionHandoff/wrapCompactionReminder: reserved wrappers around instruction-rendered handoff and reminder text.
  * - wrapCompactionRecovery/isRecoveredCompactionHandoff: the handoff Workbench builds itself when the provider's cache went cold, whose
  *   fresh session recovers context instead of receiving an agent-written handoff, and recognising it.
@@ -45,6 +46,7 @@ export type ContextCompactionHandoff = z.infer<typeof ContextCompactionHandoffSc
 const HANDOFF_WRAPPER = defineTagWrapper("wb:compaction-handoff", { attributes: [] });
 const RECOVERY_WRAPPER = defineTagWrapper("wb:compaction-recovery", { attributes: [] });
 const RESULT_WRAPPER = defineTagWrapper("wb:tool-result", { attributes: ["id"] });
+const SECTION_WRAPPER = defineTagWrapper("wb:handoff-section", { attributes: ["name"] });
 const REMINDER_WRAPPER = defineTagWrapper("wb:compaction-reminder", { attributes: [] });
 const REQUEST_WRAPPER = defineTagWrapper("wb:compaction-request", { attributes: [] });
 const CONTINUE_WRAPPER = defineTagWrapper("wb:compaction-continue", { attributes: [] });
@@ -65,25 +67,50 @@ export function wrapCompactionResult(itemId: string, text: string) {
   return RESULT_WRAPPER.wrap(text.trim(), { id: itemId });
 }
 
+export const COMPACTION_HANDOFF_SECTIONS = ["narrative", "results", "notes", "state"] as const;
+export type CompactionHandoffSection = typeof COMPACTION_HANDOFF_SECTIONS[number];
+
+/** One filled handoff slot, named so readers and displays tell sections apart without parsing headings the notes may also use. */
+export function wrapCompactionHandoffSection(name: CompactionHandoffSection, body: string) {
+  return SECTION_WRAPPER.wrap(body.trim() || "(none)", { name });
+}
+
 export type CompactionHandoffPart = { kind: "text"; text: string } | { kind: "result"; itemId: string; text: string };
+export type CompactionHandoffBlock = CompactionHandoffPart | { kind: "section"; name: CompactionHandoffSection; parts: CompactionHandoffPart[] };
 
-// Instruction templates may place results mid-line, so blocks are found anywhere, not only at line starts.
+// Instruction templates may place blocks mid-line, so they are found anywhere, not only at line starts.
 const RESULT_BLOCK = /<wb:tool-result id="[^"\n]*">\n[\s\S]*?\n<\/wb:tool-result>/gu;
+const SECTION_BLOCK = /<wb:handoff-section name="[^"\n]*">\n[\s\S]*?\n<\/wb:handoff-section>/gu;
 
-/** Handoff text as prose and included results, in order; the parts join back to the handoff body. */
-export function splitCompactionHandoff(text: string): CompactionHandoffPart[] {
-  const body = RECOVERY_WRAPPER.read(text)?.body ?? HANDOFF_WRAPPER.unwrap(text);
-  const parts: CompactionHandoffPart[] = [];
+function splitBlocks<T>(body: string, pattern: RegExp, read: (block: string) => T | null, text: (slice: string) => T[]) {
+  const blocks: T[] = [];
   let cursor = 0;
-  for (const match of body.matchAll(RESULT_BLOCK)) {
-    const result = RESULT_WRAPPER.read(match[0]);
-    if (!result || match.index === undefined) continue;
-    if (match.index > cursor) parts.push({ kind: "text", text: body.slice(cursor, match.index) });
-    parts.push({ kind: "result", itemId: result.attributes.id, text: result.body });
+  for (const match of body.matchAll(pattern)) {
+    const block = read(match[0]);
+    if (!block || match.index === undefined) continue;
+    if (match.index > cursor) blocks.push(...text(body.slice(cursor, match.index)));
+    blocks.push(block);
     cursor = match.index + match[0].length;
   }
-  if (cursor < body.length) parts.push({ kind: "text", text: body.slice(cursor) });
-  return parts.filter(part => part.kind === "result" || part.text.trim());
+  if (cursor < body.length) blocks.push(...text(body.slice(cursor)));
+  return blocks;
+}
+
+function splitResults(body: string): CompactionHandoffPart[] {
+  return splitBlocks<CompactionHandoffPart>(body, RESULT_BLOCK, block => {
+    const result = RESULT_WRAPPER.read(block);
+    return result ? { kind: "result", itemId: result.attributes.id, text: result.body } : null;
+  }, slice => slice.trim() ? [{ kind: "text", text: slice }] : []);
+}
+
+/** Handoff text as prose, named sections and included results, in order; handoffs from before sections are prose and results. */
+export function splitCompactionHandoff(text: string): CompactionHandoffBlock[] {
+  const body = RECOVERY_WRAPPER.read(text)?.body ?? HANDOFF_WRAPPER.unwrap(text);
+  return splitBlocks<CompactionHandoffBlock>(body, SECTION_BLOCK, block => {
+    const section = SECTION_WRAPPER.read(block);
+    const name = COMPACTION_HANDOFF_SECTIONS.find(candidate => candidate === section?.attributes.name);
+    return section && name ? { kind: "section", name, parts: splitResults(section.body) } : null;
+  }, splitResults);
 }
 
 export function wrapCompactionReminder(body: string) {

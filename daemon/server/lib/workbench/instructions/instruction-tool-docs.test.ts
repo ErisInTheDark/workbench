@@ -12,15 +12,16 @@ import { filterWorkbenchInstructionContent, type WorkbenchInstructionFilterWarni
 import { readWorkbenchInstructionSources } from "./instruction-source";
 import { collectWorkbenchInstructionToolDocs } from "./instruction-tool-docs";
 import {
+  formatWorkbenchToolReference,
   listWorkbenchInstructionTools,
-  resolveWorkbenchToolReference,
   selectWorkbenchInstructionTools,
   servesWorkbenchInstructionTool,
 } from "./instruction-tool-reference";
 
 const instructionRoot = fileURLToPath(new URL("../../../../../instructions", import.meta.url));
 const catalogue = listWorkbenchInstructionTools(listWorkbenchAgentCommands([], "agent", { virtualRepos: true }));
-const mcpServed = new Set(catalogue.filter(({ deferred }) => !deferred).map(({ id }) => id));
+/** Deferred tools are referenced too: they render as `mcp_call` on server `wb`. */
+const served = new Set(catalogue.map(({ id }) => id));
 const allCapabilities = { browseRawCommandsEnabled: true };
 
 test("docs text groups by tools across sources and only counts what this caller would render", () => {
@@ -51,7 +52,7 @@ test("docs regions render for any usable subtool, CLI-only included, but never f
       harness: "claude",
       model: null,
       onWarning: () => {},
-      resolveTool: (id) => resolveWorkbenchToolReference(id, "claude", catalogue)?.name ?? null,
+      resolveTool: (id, args) => formatWorkbenchToolReference(id, args, "claude", catalogue),
       servesTool: (id) => servesWorkbenchInstructionTool(id, catalogue),
       shell: "pwsh",
     },
@@ -67,8 +68,8 @@ test("every docs region and tool reference in repository instructions names a se
     for (const [, ids] of live.matchAll(/<docs tools="([^"]*)">/gu)) {
       for (const id of ids!.split(" ")) if (!servesWorkbenchInstructionTool(id, catalogue)) unknown.push(`${relativePath}: docs ${id}`);
     }
-    for (const [, id] of live.matchAll(/<tool id="([^"]*)"\s*\/>/gu)) {
-      if (!mcpServed.has(id!)) unknown.push(`${relativePath}: tool ${id}`);
+    for (const [, id] of live.matchAll(/<tool id="([^"]*)"(?: args='[^'\n]*')?\s*\/>/gu)) {
+      if (!served.has(id!)) unknown.push(`${relativePath}: tool ${id}`);
     }
   }
   assert.deepEqual(unknown, []);
@@ -87,7 +88,7 @@ test("repository instructions render without selector warnings for root and suba
           harness,
           model: null,
           onWarning: ({ field, line, message }) => warnings.push({ field, line, message }),
-          resolveTool: (id) => resolveWorkbenchToolReference(id, harness, visible)?.name ?? null,
+          resolveTool: (id, args) => formatWorkbenchToolReference(id, args, harness, visible),
           servesTool: (id) => servesWorkbenchInstructionTool(id, visible),
           shell: "pwsh",
         });
@@ -107,7 +108,7 @@ test("harness-limited tools gate docs only for the harnesses that can use them",
       harness,
       model: null,
       onWarning: () => {},
-      resolveTool: (id) => resolveWorkbenchToolReference(id, harness, visible)?.name ?? null,
+      resolveTool: (id, args) => formatWorkbenchToolReference(id, args, harness, visible),
       servesTool: (id) => servesWorkbenchInstructionTool(id, visible),
       shell: "pwsh",
     });
@@ -127,7 +128,7 @@ test("subagent instructions retain coordination without parent-only lifecycle gu
     harness: "codex",
     model: null,
     onWarning: () => {},
-    resolveTool: (id) => resolveWorkbenchToolReference(id, "codex", visible)?.name ?? null,
+    resolveTool: (id, args) => formatWorkbenchToolReference(id, args, "codex", visible),
     servesTool: (id) => servesWorkbenchInstructionTool(id, visible),
     shell: "pwsh",
   });

@@ -27,7 +27,9 @@ const providersSchema = z.record(ProviderKeySchema, modeSchema).refine(
   "Select between one and 16 provider modes.",
 );
 
-const threadScenario = z.object({ file: z.literal(THREAD_SCENARIO), providers: providersSchema });
+/** Which route the provider journey's manual compaction takes: the agent's handoff, or recovery after a changed prefix. */
+const compactionSchema = z.enum(["warm", "cold"]);
+const threadScenario = z.object({ file: z.literal(THREAD_SCENARIO), providers: providersSchema, compaction: compactionSchema.optional() });
 const modelessScenario = z.object({ file: z.enum(MODELESS_SCENARIOS) });
 const isModelessScenario = (file: string): file is typeof MODELESS_SCENARIOS[number] => (MODELESS_SCENARIOS as readonly string[]).includes(file);
 const cwd = { cwd: z.string().trim().min(1) };
@@ -36,11 +38,12 @@ const cwd = { cwd: z.string().trim().min(1) };
 const scenarioSchema = z.object({
   file: z.enum([THREAD_SCENARIO, ...MODELESS_SCENARIOS]),
   providers: providersSchema.optional().describe("Provider journeys only: mode per provider, e.g. { codex: \"fake\" }."),
+  compaction: compactionSchema.optional().describe("Provider journeys only: warm (default) or cold manual compaction."),
 }).strict().superRefine((input, context) => {
   if (input.file === THREAD_SCENARIO && !input.providers) {
     context.addIssue({ code: "custom", path: ["providers"], message: "Provider journeys require provider modes." });
   }
-  if (isModelessScenario(input.file) && input.providers) {
+  if (isModelessScenario(input.file) && (input.providers || input.compaction)) {
     context.addIssue({ code: "custom", path: ["providers"], message: "This scenario takes no provider modes." });
   }
 });
@@ -59,13 +62,13 @@ const liveScenario = defineWorkbenchAgentCommand({
   mcpDeferred: true,
   words: ["test", "live"],
   usage: [
-    `wb test live --<provider>=paid|fake [--<provider>=paid|fake ...] -- ${THREAD_SCENARIO}`,
+    `wb test live --<provider>=paid|fake [--<provider>=paid|fake ...] [--compaction=warm|cold] -- ${THREAD_SCENARIO}`,
     ...MODELESS_SCENARIOS.map(file => `wb test live -- ${file}`),
   ].join("\n"),
   inputSchema: scenarioSchema,
   parseCliArgs(args) {
     const delimiter = args.indexOf("--");
-    if (delimiter < 0 || delimiter > MAX_LIVE_PROVIDERS || delimiter !== args.length - 2) {
+    if (delimiter < 0 || delimiter > MAX_LIVE_PROVIDERS + 1 || delimiter !== args.length - 2) {
       throw new Error("wb test live requires its exact scenario file after --, preceded by provider modes for provider journeys.");
     }
     const file = args[delimiter + 1];
@@ -74,14 +77,21 @@ const liveScenario = defineWorkbenchAgentCommand({
       return modelessScenario.parse({ file });
     }
     const providers: Record<string, "paid" | "fake"> = {};
+    let compaction: string | undefined;
     for (const flag of args.slice(0, delimiter)) {
+      const route = /^--compaction=(.*)$/u.exec(flag);
+      if (route) {
+        if (compaction !== undefined) throw new Error("Duplicate live compaction route.");
+        compaction = route[1];
+        continue;
+      }
       const match = /^--([a-z][a-z0-9_-]*)=(paid|fake)$/u.exec(flag);
       if (!match) throw new Error(`Unsupported live provider selection: ${flag}`);
       const provider = match[1]!;
       if (providers[provider]) throw new Error(`Duplicate live provider selection: ${provider}`);
       providers[provider] = match[2] as "paid" | "fake";
     }
-    return threadScenario.parse({ file, providers });
+    return threadScenario.parse({ file, providers, ...compaction === undefined ? {} : { compaction } });
   },
   buildRequest(input, { cwd }) {
     return postWorkbenchAgentCommand("/internal/test/live-scenario", { cwd, ...input });

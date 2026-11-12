@@ -71,6 +71,8 @@ import WorkbenchInteractionsFeature from "./WorkbenchInteractionsFeature";
 import WorkbenchThreadFactsFeature from "./WorkbenchThreadFactsFeature";
 import WorkbenchThreadWorkflowReader from "../thread/WorkbenchThreadWorkflowReader";
 import WorkbenchThreadInstructionPins from "../thread/WorkbenchThreadInstructionPins";
+import WorkbenchToolReveals from "../agent/WorkbenchToolReveals";
+import { describeWorkbenchTools } from "../agent/workbench-tool-spec";
 import WorkbenchThreadInstructionBuilder from "../thread/WorkbenchThreadInstructionBuilder";
 import { hasWorkbenchToolReferences } from "../lib/workbench/instructions/tool-reference-markup";
 import WorkbenchTurnRuntimeFeature, { type WorkbenchCoreTranscript } from "./WorkbenchTurnRuntimeFeature";
@@ -138,6 +140,11 @@ function createWorkbenchCoreFeature(
     }), "Thread prefix tool fingerprint"),
     rebuildPrefixHash: async prefixContext => await threadInstructions.prefixHash(prefixContext),
   });
+  const toolReveals = new WorkbenchToolReveals({
+    readRevealed: threadId => threadInstructionPins.readRevealedTools(threadId),
+    noteRevealed: (threadId, toolIds) => threadInstructionPins.noteRevealedTools(threadId, toolIds),
+    describe: describeWorkbenchTools,
+  });
   const threadInstructions = new WorkbenchThreadInstructionBuilder({
     readRoots: async projectId => {
       const project = await projectCatalog.resolveProjectById(projectId);
@@ -160,6 +167,8 @@ function createWorkbenchCoreFeature(
     shells: getProcessWorkbenchAgentMcpRequestRegistry(),
     prefixes: threadInstructionPins,
     handoffParts: () => handoffParts,
+    toolReveals,
+    observeFreshSession: threadId => facts.observeFreshSession(threadId),
     log: logProcess,
   });
   let stopShellObservation: (() => void) | null = null;
@@ -167,7 +176,7 @@ function createWorkbenchCoreFeature(
   const { admission, autoCompact, autoResume, compaction, handoffs: threadHandoffs, continuations, turnLiveness, turnSettlement } = turns;
   const { transcriptReader, transcriptReconciliation } = turns;
   const facts = new WorkbenchThreadFactsFeature({
-    context, database, transcript, lookup, projectCatalog, settings, run, lease,
+    context, database, lookup, projectCatalog, settings, run, lease,
     providers: () => providers,
     harnesses: () => harnesses,
     keptResults: () => mcpDownloads,
@@ -482,6 +491,7 @@ function createWorkbenchCoreFeature(
     browseSessionCleanup, daemonRequests, gitArc, gitPeer, branchPositions, harnesses, mcpServers, messages, modules, network, projectCatalog, projectSnapshot, projectStore, questionnaires, stats, subagents, subagentQueues: queues, threadGit, threadState: threadStateFeature, threadActions, threadSkills: facts.skills, threadTodos: facts.todos, threadWorkflow, threadInstructions, transcriptReader, transcriptReconciliation,
     vis,
     threadHandoffs,
+    toolReveals,
     workingTree,
     accountLimits,
     threadRuntime: turns.threadRuntime,

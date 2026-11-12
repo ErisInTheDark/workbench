@@ -9,12 +9,13 @@ import { parseThreadTestArguments } from "./thread-test-arguments.ts";
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const values = process.argv.slice(2);
 const file = values.pop();
-const providers = parseThreadTestArguments(values);
+const { providers, compaction } = parseThreadTestArguments(values);
 if (file !== "test/scenarios/thread.scenario.test.ts") {
   throw new Error("The live provider runner accepts only an exact allowlisted scenario.");
 }
 
 process.env.WORKBENCH_THREAD_TEST_SELECTION = JSON.stringify(providers);
+process.env.WORKBENCH_THREAD_TEST_COMPACTION = compaction;
 const { default: ProjectTestRunner } = await import("./ProjectTestRunner.ts");
 const result = await new ProjectTestRunner(projectRoot, {
   testConcurrency: 1,

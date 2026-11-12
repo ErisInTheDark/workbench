@@ -2,6 +2,7 @@
  * Exports:
  * - WorkbenchToolReferenceMarkup: one parsed `<tool id args>` reference; `args` is the validated JSON object text as written.
  * - WORKBENCH_TOOL_REFERENCE_INPUT_DESCRIPTION: how agent-facing command input names Workbench tools.
+ * - WORKBENCH_TOOL_REFERENCE_TAG/isJsonObjectText: the sticky `<tool id args>` pattern and its args check, shared with instruction files.
  * - hasWorkbenchToolReferences: whether text may hold tool markup, so callers skip catalogue reads.
  * - findWorkbenchToolReferenceProblems: send-time problems with markup outside code: malformed tags, unknown ids and non-object args.
  * - replaceWorkbenchToolReferences: render each well-formed reference outside code; malformed or unrendered markup stays as written.
@@ -20,13 +21,15 @@ type ScannedTag =
 export const WORKBENCH_TOOL_REFERENCE_INPUT_DESCRIPTION = "Agent-facing text. Name Workbench tools as <tool id=\"git_arc_status\" /> or "
   + "<tool id=\"git_arc_release\" args='{\"fromPlan\":true}' />; each renders as the recipient's own call.";
 
-const TOOL_TAG = /<tool id="([a-z][a-z0-9_]*)"(?: args='([^'\n]*)')?\s*\/>/uy;
+/** One reference at the start position; instruction files and agent messages share the syntax. */
+export const WORKBENCH_TOOL_REFERENCE_TAG = /<tool id="([a-z][a-z0-9_]*)"(?: args='([^'\n]*)')?\s*\/>/uy;
+const TOOL_TAG = WORKBENCH_TOOL_REFERENCE_TAG;
 const TOOL_LOOKALIKE = /<tool[\s/>]/uy;
 const HARNESS_PREFIX = /^(?:mcp__wb(?:ex)?__|wbex_)/u;
 const MAX_QUOTED_MARKUP_LENGTH = 120;
 
 /** Parsed only to validate; renderers reuse the text as written, so arbitrary JSON never enters Workbench state. */
-function isJsonObjectText(text: string) {
+export function isJsonObjectText(text: string) {
   try {
     const parsed: unknown = JSON.parse(text);
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);

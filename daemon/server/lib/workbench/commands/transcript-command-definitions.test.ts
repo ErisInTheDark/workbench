@@ -59,6 +59,8 @@ test("JSON input rejects options the CLI does not accept for that action, includ
 });
 
 test("query rules still reject before a request is built", async () => {
-  await assert.rejects(command("read").buildRequestFromJson({}, context), /exactly one --thread/u);
+  await assert.rejects(command("read").buildRequestFromJson({ threads: ["a", "b"] }, context), /exactly one --thread/u);
+  await assert.rejects(command("search").buildRequestFromJson({ query: "x", threads: ["t"], scope: "project" }, context), /--scope widens/u);
+  await command("read").buildRequestFromJson({}, context);
   await assert.rejects(command("search").buildRequestFromCli(["--thread", "t"], context), /--query is required/u);
 });

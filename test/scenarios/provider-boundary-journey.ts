@@ -132,6 +132,11 @@ export function createProviderBoundaryJourney(
         call("mcp_call", { server: "wb", tool: "compaction_note", arguments: { text: noteProof } }),
         endTurn(noteProof),
       ],
+      /** On a cold cache: read the thread's own tool items back, then end the turn, which completes the recovery. */
+      recovery: (): FakeThreadAction[] => [
+        call("mcp_call", { server: "wb", tool: "transcript_read", arguments: { kinds: ["tool"] } }),
+        endTurn("recovered"),
+      ],
       /** The same inside a user's turn, which also completes its task so Workbench does not wake the agent to finish it. */
       liveCompaction: (noteProof: string): FakeThreadAction[] => [
         call("mcp_call", { server: "wb", tool: "compaction_start", arguments: {} }),

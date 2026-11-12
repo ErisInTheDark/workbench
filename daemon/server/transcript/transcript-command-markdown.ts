@@ -1,25 +1,26 @@
 /*
  * Exports:
- * - TranscriptCommandSelection: a query as its caller wrote it, before default project scope.
+ * - TranscriptCommandSelection: a query as its caller wrote it, before caller scope is applied.
  * - transcriptCommand: build native-shell commands from validated query selections.
  * - transcriptPageOutput: attach exact continuation commands to bounded item data.
  * - renderTranscriptPage: render compact grouped item data, search evidence and incomplete-storage warnings.
  */
 import path from "node:path";
-import type { HistoryField, HistoryPage, HistoryQuery } from "../database/history/history-query-contract";
+import type { HistoryField, HistoryPage, HistoryQuery, HistoryScope } from "../database/history/history-query-contract";
 import { TRANSCRIPT_PREVIEW_CHAR_LIMIT } from "../database/history/history-item-fields";
 
 function quote(value: string) {
   return process.platform === "win32" ? `'${value.replaceAll("'", "''")}'` : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-/** A query as its caller wrote it; default project scope is reapplied on each request, so it never prints. */
-export type TranscriptCommandSelection = HistoryQuery & { allProjects?: boolean };
+/** A query as its caller wrote it; caller scope is reapplied on each request, so only an explicit `scope` prints. */
+export type TranscriptCommandSelection = HistoryQuery & { allProjects?: boolean; scope?: HistoryScope | null };
 
 export function transcriptCommand(query: TranscriptCommandSelection) {
   const args = ["wb", "transcript", query.action];
   const value = (flag: string, input: string | number | boolean | null) => { if (input !== null) args.push(flag, quote(String(input))); };
   query.threads.forEach(id => value("--thread", id));
+  value("--scope", query.scope ?? null);
   value("--project", query.project);
   if (query.allProjects) args.push("--all-projects");
   value("--harness", query.harness);

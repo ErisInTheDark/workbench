@@ -87,7 +87,6 @@ import type {
   WorkbenchTranscriptCaptureGapObservation,
   WorkbenchTranscriptSettlementMode,
   WorkbenchTranscriptContextCompactionObservation,
-  WorkbenchTranscriptCompactionCompletion,
   WorkbenchTranscriptTurnSettlement,
   WorkbenchTranscriptContextSnapshot,
   WorkbenchTranscriptObservation,
@@ -127,7 +126,6 @@ interface SettlementChanges {
   removedItems: Map<string, Set<string>>;
   /** Latest observed time of rows this settlement newly admitted, per thread. */
   itemActivityAt: Map<string, number>;
-  compactionCompletions: WorkbenchTranscriptCompactionCompletion[];
   /** Turns whose held steers changed; live views receive those turns' held-steer rows. */
   heldSteerTurnIds: Set<string>;
   settledTurns: WorkbenchTranscriptTurnSettlement[];
@@ -360,7 +358,7 @@ export default class WorkbenchTranscriptRepository {
     const changedThreadIds = new Set<string>();
     const affected: SettlementChanges = {
       itemIds: new Set(), completedItemIds: new Set(), turnIds: new Set(), removedItems: new Map(), itemActivityAt: new Map(),
-      compactionCompletions: [], heldSteerTurnIds: new Set(), settledTurns: [],
+      heldSteerTurnIds: new Set(), settledTurns: [],
     };
     try {
       this.#settlementChanges = affected;
@@ -425,7 +423,6 @@ export default class WorkbenchTranscriptRepository {
         });
         return {
           changedThreadIds: [...changedThreadIds],
-          compactionCompletions: affected.compactionCompletions,
           settledTurns: affected.settledTurns,
           changes,
         };
@@ -1789,17 +1786,7 @@ export default class WorkbenchTranscriptRepository {
       }
     }
     if (phase !== "started") this.#settlementChanges?.completedItemIds.add(itemId);
-    if (phase === "completed" && settlementMode === "live") {
-      const usage = this.#contextUsage.resetCurrent(threadId);
-      const completed = this.#one(selectRows(itemTables.threadItems, { where: { id: itemId } }));
-      if (!completed) throw new Error("Completed compaction lost its canonical item.");
-      this.#settlementChanges?.compactionCompletions.push({
-        itemId: WorkbenchItemIdSchema.parse(completed.public_id),
-        threadId,
-        turnId: WorkbenchTurnIdSchema.parse(completed.turn_id),
-        usage,
-      });
-    }
+    if (phase === "completed" && settlementMode === "live") this.#contextUsage.resetCurrent(threadId);
     return threadId;
   }
 

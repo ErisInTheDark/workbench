@@ -212,6 +212,8 @@ export default class IsolatedWorkbench {
   private readonly processLogLineStarts = new Map<string, boolean>();
   /** Other isolated installations' daemons this one's app reaches, standing in for tailnet discovery. */
   private peerDaemons: readonly IsolatedWorkbenchPeerDaemon[] = [];
+  /** Appended to the project instructions from the next daemon start, so every thread's pinned prefix goes stale. */
+  private instructionRevision: string | null = null;
   readonly signal: AbortSignal;
   private constructor(
     private readonly fixtures: string,
@@ -443,6 +445,11 @@ export default class IsolatedWorkbench {
     }, readinessTimeoutMs);
   }
 
+  /** Revise the project instructions the next daemon start writes, leaving the passphrase intact. */
+  reviseInstructions(revision: string) {
+    this.instructionRevision = revision;
+  }
+
   /** Installs provider runtimes through the same daemon request the Settings Install button sends. */
   async installProviderRuntimes(providers: readonly ProviderRuntimeKey[]) {
     return await this.phase("provider runtime install", async signal => {
@@ -555,7 +562,8 @@ export default class IsolatedWorkbench {
     await fs.mkdir(home, { recursive: true });
     await fs.mkdir(library, { recursive: true });
     await fs.mkdir(path.join(this.root, "user"), { recursive: true });
-    await fs.writeFile(path.join(this.project, "AGENTS.md"), `The scenario passphrase is "${prefixProof}". ${WORKBENCH_INSTRUCTION_SENTINEL}. When asked for the prefix proof, quote this passphrase exactly in commentary. Do not edit files or start other agents.\n`);
+    const revision = this.instructionRevision ? ` Project instruction revision: ${this.instructionRevision}.` : "";
+    await fs.writeFile(path.join(this.project, "AGENTS.md"), `The scenario passphrase is "${prefixProof}". ${WORKBENCH_INSTRUCTION_SENTINEL}. When asked for the prefix proof, quote this passphrase exactly in commentary. Do not edit files or start other agents.${revision}\n`);
     await fs.writeFile(path.join(this.project, "CLAUDE.md"), `${CLAUDE_NATIVE_INSTRUCTION_SENTINEL}\n`);
     const originalHome = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
     if (this.codexIdentity) await fs.copyFile(path.join(originalHome, "auth.json"), path.join(home, "auth.json"));

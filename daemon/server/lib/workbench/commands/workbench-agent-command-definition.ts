@@ -151,6 +151,8 @@ export interface WorkbenchAgentCommandDefinition {
   mcpUserStoppable?: boolean;
   /** Its behaviour follows one cwd, so MCP callers, who cannot `cd`, may name it as `workdir`. */
   mcpWorkdir?: true;
+  /** Tool ids its MCP result reveals in full, once per agent context, because calling it means the agent needs them next. */
+  mcpRevealsTools?: readonly string[];
   usage: string;
   /** Usage shown instead of `usage` to callers at the Workbench repository root, documenting root-only options. */
   workbenchRootUsage?: string;
@@ -175,6 +177,7 @@ interface TypedWorkbenchAgentCommandDefinition<TSchema extends z.ZodType<object>
   mcpWaitTimeout?: false;
   mcpUserStoppable?: boolean;
   mcpWorkdir?: true;
+  mcpRevealsTools?: readonly string[];
   parseCliArgs(args: string[]): z.input<TSchema>;
   /** Input fields only Workbench-root callers may set; anyone else setting one is refused. */
   rootOnlyInput?: readonly (keyof z.output<TSchema> & string)[];
@@ -227,6 +230,7 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
     mcpWaitTimeout: definition.mcpWaitTimeout,
     mcpUserStoppable: definition.mcpUserStoppable,
     mcpWorkdir: definition.mcpWorkdir,
+    mcpRevealsTools: definition.mcpRevealsTools,
     usage: definition.usage,
     workbenchRootUsage: definition.workbenchRootUsage,
     words: definition.words,

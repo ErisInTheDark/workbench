@@ -63,7 +63,7 @@ test("overlapping runs queue: the later one says it waits at once and spawns onl
   await first.next(/journey/u);
   children[0]!.emit("close", 0, null);
   assert.equal(LiveScenarioExit.read(await first.done), 0);
-  assert.deepEqual(spawned[0]?.args.slice(-2), ["--opencode=fake", "test/scenarios/thread.scenario.test.ts"]);
+  assert.deepEqual(spawned[0]?.args.slice(-3), ["--opencode=fake", "--compaction=warm", "test/scenarios/thread.scenario.test.ts"]);
 
   while (spawned.length < 2) await new Promise(resolve => setImmediate(resolve));
   children[1]!.emit("close", 2, null);

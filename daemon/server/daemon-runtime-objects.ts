@@ -113,11 +113,6 @@ export interface DaemonTranscriptRegistration {
   subscribeItemActivity(
     listener: (activity: import("./database/transcript/WorkbenchTranscriptController").WorkbenchTranscriptItemActivity) => Promise<void> | void,
   ): () => void;
-  subscribeContextCompaction(
-    listener: (
-      completion: import("./database/transcript/workbench-transcript-types").WorkbenchTranscriptCompactionCompletion,
-    ) => Promise<void> | void,
-  ): () => void;
   subscribeTurnStarted(
     listener: (event: import("./database/transcript/WorkbenchTranscriptController").WorkbenchTranscriptTurnEvent) => Promise<void> | void,
   ): () => void;
@@ -209,6 +204,7 @@ export interface DaemonRuntimeObjects {
   installationUpdate: WorkbenchInstallationUpdateController;
   threadActions: WorkbenchThreadActionController;
   threadHandoffs: import("./turn/WorkbenchThreadHandoffController").default;
+  toolReveals: import("./agent/WorkbenchToolReveals").default;
   gitArc: WorkbenchGitArcFeature;
   gitPeer: import("./git/WorkbenchGitPeerController").default;
   branchPositions: import("./git/WorkbenchBranchPositionController").default;

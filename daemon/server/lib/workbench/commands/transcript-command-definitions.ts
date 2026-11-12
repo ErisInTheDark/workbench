@@ -19,14 +19,14 @@ const DESCRIPTIONS: Record<Action, string> = {
   projects: "List stored transcript projects, roots and thread counts.",
   threads: "Find stored threads by title words and metadata. Returned ids are Workbench thread ids.",
   turns: "List a Workbench thread's turns and stored-body coverage.",
-  search: "Rank indexed transcript items of this project or exact --thread ids: words in any order, \"quoted phrases\", -exclusions. No provider reads.",
-  read: "Read canonical item data chronologically with trimmed text, newest page or --before/--after/--around an item id.",
-  show: "Expand complete item data through bounded pages. Follow the returned continuation.",
+  search: "Rank indexed transcript items of your own thread, a wider --scope or exact --thread ids: words in any order, \"quoted phrases\", -exclusions. No provider reads.",
+  read: "Read canonical item data chronologically with trimmed text, newest page or --before/--after/--around an item id; your own thread unless --thread names another.",
+  show: "Expand complete item data through bounded pages; your own thread unless --thread names another. Follow the returned continuation.",
   stats: "Count stored threads, turns, materialised turns and item kinds.",
   timeline: "Explain one thread's recorded work: phases, model roundtrips, tokens, cost and waste. Work time excludes Workbench long waits and between-turn idle; raw elapsed time and missing timing remain visible. Bounded to its newest items.",
 };
 
-const common = ["threads", "project", "allProjects", "harness", "since", "until", "archived", "settled", "json"] as const;
+const common = ["threads", "scope", "project", "allProjects", "harness", "since", "until", "archived", "settled", "json"] as const;
 const itemFilters = ["turn", "kinds", "phase", "tool", "file"] as const;
 const recovery = ["opaque", "provider"] as const;
 
@@ -83,7 +83,7 @@ const joinedQuery: FieldReader = {
 };
 
 const FIELD_READERS: Record<Exclude<HistoryCommandField, "view">, FieldReader> = {
-  threads: repeated("--thread"), project: text("--project"), allProjects: presence("--all-projects"), harness: text("--harness"), turn: text("--turn"),
+  threads: repeated("--thread"), scope: text("--scope"), project: text("--project"), allProjects: presence("--all-projects"), harness: text("--harness"), turn: text("--turn"),
   kinds: repeated("--kind"), phase: text("--phase"), tool: text("--tool"), file: text("--file"),
   since: time("--since"), until: time("--until"), archived: toggle("--archived"), settled: toggle("--settled"),
   query: joinedQuery, opaque: presence("--opaque"), item: text("--item"),
@@ -116,12 +116,12 @@ function readCliFields(action: Action, args: string[]) {
 const USAGE: Record<Action, string> = {
   projects: "",
   threads: " [--query <title words>]",
-  turns: " --thread <wb-id>",
-  search: " [--thread <wb-id>...] --query <words, \"phrases\", -exclusions>",
-  read: " --thread <wb-id> [--before|--after|--around <item-id>]",
-  show: " --thread <wb-id> --item <item-id>",
-  stats: "",
-  timeline: " --thread <wb-id> [--summary]",
+  turns: " [--thread <wb-id>]",
+  search: " [--thread <wb-id>... | --scope thread|subagents|project] --query <words, \"phrases\", -exclusions>",
+  read: " [--thread <wb-id>] [--before|--after|--around <item-id>]",
+  show: " [--thread <wb-id>] --item <item-id>",
+  stats: " [--scope thread|subagents|project]",
+  timeline: " [--thread <wb-id>] [--summary]",
 };
 
 export const WORKBENCH_TRANSCRIPT_COMMANDS = HISTORY_QUERY_ACTIONS.map(action => {
