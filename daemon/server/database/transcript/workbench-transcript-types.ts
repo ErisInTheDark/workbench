@@ -235,8 +235,10 @@ export interface WorkbenchTranscriptContextCompactionObservation<ThreadId extend
   reference: string | null;
   /** Provider-measured duration; dates the start when Workbench never saw one. */
   durationMs?: number | null;
-  /** A completion's handoff for the thread's fresh native session; pending until delivered. */
+  /** The handoff for the thread's fresh native session, recorded once; pending until delivered. */
   handoff?: ContextCompactionHandoff;
+  /** The fresh session already received `handoff` in the compaction's own turn, so it is never pending. */
+  handoffDelivered?: boolean;
   /** Native maintenance execution evidence; it never becomes a canonical conversation turn. */
   execution?: {
     harnessId: string;

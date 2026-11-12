@@ -3231,6 +3231,22 @@ test("a settled compaction ignores later reports and native echoes", () => {
 });
 
 for (const delivered of [false, true]) {
+  test(`a handoff recorded at start ${delivered ? "as already delivered is never pending" : "is pending once its compaction completes"}`, () => {
+    const { database, repository } = createRepository();
+    const itemId = fixtureIdentitySchemas.WorkbenchItemIdSchema.parse("00000000-0000-4000-8000-000000000098");
+    try {
+      repository.settle([
+        threadObservation(), liveTurn("live", 0),
+        { ...compaction("started", 100, { itemId }), handoff: { narrativeFrom: null, text: "recovery" }, handoffDelivered: delivered },
+      ]);
+      assert.equal(repository.readPendingCompactionHandoff("thread"), null, "a running compaction's handoff is never pending");
+      repository.settle([compaction("completed", 150, { itemId })]);
+      assert.deepEqual(repository.readPendingCompactionHandoff("thread"), delivered ? null : { itemId, text: "recovery" });
+    } finally {
+      database.close();
+    }
+  });
+
   test(`a replacement failure ${delivered ? "cannot undo a delivered handoff" : "retires an undelivered handoff"}`, () => {
     const { database, repository } = createRepository();
     const itemId = fixtureIdentitySchemas.WorkbenchItemIdSchema.parse("00000000-0000-4000-8000-000000000099");

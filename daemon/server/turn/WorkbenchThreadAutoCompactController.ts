@@ -8,7 +8,8 @@
  * - QueuedMessageDelivery: admit one message directly, or inside the admission whose ticket it carries.
  * - default WorkbenchThreadAutoCompactController: own observed eligibility and its cause (singly or from batched facts; size, idle or stale-prefix due) and
  *   compact-before-message policy, including held questionnaire answers, user messages queued behind compaction, queues handed over by a
- *   retiring generation, bouncing sends that expected no compaction, and holding messages whose sender holds rather than compacts.
+ *   retiring generation, bouncing sends that expected no compaction, and holding messages whose sender holds rather than compacts;
+ *   also answers whether a thread's provider cache is cold, for compaction's route and auto resume.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import {
@@ -166,6 +167,17 @@ export default class WorkbenchThreadAutoCompactController {
     if (!evidence) return false;
     const providerKey = installedProviderKeys.find(key => key === evidence.harness);
     return ThreadAutoCompactRules.assess(providerKey ? settings[providerKey] : undefined, evidence, at)?.cause === "noCache";
+  }
+
+  /** Whether replaying this thread now would miss the provider's cache; pays for an exact prefix check. */
+  async cacheCold(threadId: string) {
+    const [settings, evidence] = await Promise.all([this.ports.readSettings(), this.ports.readEvidence(threadId)]);
+    if (!evidence) return false;
+    const providerKey = installedProviderKeys.find(key => key === evidence.harness);
+    const rules = providerKey ? settings[providerKey] : undefined;
+    const now = this.ports.now();
+    if (ThreadAutoCompactRules.cacheCold(rules, evidence.activityAt, now)) return true;
+    return ThreadAutoCompactRules.cacheCold(rules, evidence.activityAt, now, await this.ports.prefixStale?.(threadId) ?? false);
   }
 
   async refreshObserved(threadIds?: readonly string[]) {

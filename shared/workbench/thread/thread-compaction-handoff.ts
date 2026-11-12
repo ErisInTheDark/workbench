@@ -8,6 +8,8 @@
  * - CompactionHandoffPart/wrapCompactionResult/splitCompactionHandoff: one included tool result in handoff text, and handoff text split
  *   into prose and included results for display.
  * - wrapCompactionHandoff/wrapCompactionReminder: reserved wrappers around instruction-rendered handoff and reminder text.
+ * - wrapCompactionRecovery/isRecoveredCompactionHandoff: the handoff Workbench builds itself when the provider's cache went cold, whose
+ *   fresh session recovers context instead of receiving an agent-written handoff, and recognising it.
  * - createCompactionRequestInput/createCompactionContinueInput: hidden openings of a compaction turn and of a continuation turn.
  * - isWorkbenchCompactionRequestInput/isWorkbenchCompactionContinueInput: recognise those hidden openings.
  */
@@ -41,6 +43,7 @@ export const ContextCompactionHandoffSchema = z.object({
 export type ContextCompactionHandoff = z.infer<typeof ContextCompactionHandoffSchema>;
 
 const HANDOFF_WRAPPER = defineTagWrapper("wb:compaction-handoff", { attributes: [] });
+const RECOVERY_WRAPPER = defineTagWrapper("wb:compaction-recovery", { attributes: [] });
 const RESULT_WRAPPER = defineTagWrapper("wb:tool-result", { attributes: ["id"] });
 const REMINDER_WRAPPER = defineTagWrapper("wb:compaction-reminder", { attributes: [] });
 const REQUEST_WRAPPER = defineTagWrapper("wb:compaction-request", { attributes: [] });
@@ -48,6 +51,14 @@ const CONTINUE_WRAPPER = defineTagWrapper("wb:compaction-continue", { attributes
 
 export function wrapCompactionHandoff(body: string) {
   return HANDOFF_WRAPPER.wrap(body.trim(), {});
+}
+
+export function wrapCompactionRecovery(body: string) {
+  return RECOVERY_WRAPPER.wrap(body.trim(), {});
+}
+
+export function isRecoveredCompactionHandoff(text: string) {
+  return RECOVERY_WRAPPER.read(text) !== null;
 }
 
 export function wrapCompactionResult(itemId: string, text: string) {
@@ -61,7 +72,7 @@ const RESULT_BLOCK = /<wb:tool-result id="[^"\n]*">\n[\s\S]*?\n<\/wb:tool-result
 
 /** Handoff text as prose and included results, in order; the parts join back to the handoff body. */
 export function splitCompactionHandoff(text: string): CompactionHandoffPart[] {
-  const body = HANDOFF_WRAPPER.unwrap(text);
+  const body = RECOVERY_WRAPPER.read(text)?.body ?? HANDOFF_WRAPPER.unwrap(text);
   const parts: CompactionHandoffPart[] = [];
   let cursor = 0;
   for (const match of body.matchAll(RESULT_BLOCK)) {

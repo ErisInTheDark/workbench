@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - THREAD_AUTO_COMPACT_LIMITS: settings slider bounds and increments.
- * - ThreadAutoCompactRulesSchema/ThreadAutoCompactRules: one provider's compaction rules, and pure edits and timing over them.
+ * - ThreadAutoCompactRulesSchema/ThreadAutoCompactRules: one provider's compaction rules, pure edits and timing over them, and whether
+ *   the provider's cache has gone cold.
  * - ThreadAutoCompactSettingsSchema/ThreadAutoCompactSettings: every installed provider's rules.
  * - THREAD_AUTO_COMPACT_DEFAULTS: initial per-provider rules.
  * - ThreadAutoCompactPatchSchema/ThreadAutoCompactPatch: validated partial edits to one provider's rules.
@@ -96,10 +97,22 @@ export const ThreadAutoCompactRules = {
     prefixStale = false,
   ): ThreadAutoCompactAssessment | null {
     if (!rules?.enabled || evidence.contextTokens === null) return null;
-    const expiresAt = rules.idle && evidence.contextTokens >= rules.idle.tokenThreshold
-      ? evidence.activityAt + rules.idle.minutes * 60_000 : null;
+    const expiresAt = rules.idle && evidence.contextTokens >= rules.idle.tokenThreshold ? cacheExpiresAt(rules, evidence.activityAt) : null;
     if (expiresAt !== null && (prefixStale || now >= expiresAt)) return { cause: "noCache", changesAt: null };
     if (evidence.contextTokens >= rules.turnEndTokenThreshold) return { cause: "tooMuchContext", changesAt: expiresAt };
     return expiresAt === null ? null : { cause: null, changesAt: expiresAt };
   },
+
+  /**
+   * Whether the provider's cache no longer holds the thread's context, whatever its size and whether auto-compaction is on:
+   * idle past the cache lifetime, or a prefix that changed since the last build. Providers whose cache never expires are never cold.
+   */
+  cacheCold(rules: ThreadAutoCompactRules | undefined, activityAt: number, now: number, prefixStale = false) {
+    const expiresAt = rules ? cacheExpiresAt(rules, activityAt) : null;
+    return expiresAt !== null && (prefixStale || now >= expiresAt);
+  },
 };
+
+function cacheExpiresAt(rules: ThreadAutoCompactRules, activityAt: number) {
+  return rules.idle ? activityAt + rules.idle.minutes * 60_000 : null;
+}

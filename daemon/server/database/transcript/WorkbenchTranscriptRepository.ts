@@ -1752,7 +1752,8 @@ export default class WorkbenchTranscriptRepository {
       : !existing && durationMs !== null ? Math.max(0, observedAt - durationMs) : null;
     const itemId = this.#writeItem({
       createTransform: (id) => transformContextCompaction(
-        id, phase === "started" ? "inProgress" : phase, phase === "completed" ? observation.handoff : undefined,
+        id, phase === "started" ? "inProgress" : phase, phase === "failed" ? undefined : observation.handoff,
+        observation.handoffDelivered ? observedAt : null,
       ),
       observedAt,
       ...(publicItemId ? { publicItemId } : {}),

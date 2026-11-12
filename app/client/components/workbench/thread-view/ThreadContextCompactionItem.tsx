@@ -2,14 +2,14 @@
  * Exports:
  * - default ThreadContextCompactionItem: render compaction activity, outcome, and elapsed duration in one label; a Workbench
  *   compaction's label opens onto the agent's work producing the handoff and the handoff its fresh session received, with
- *   included tool results collapsed.
+ *   included tool results collapsed. A cold-cache compaction's label reads as recovery and opens straight onto the recovery work.
  */
 "use client";
 
 import type { ReactNode } from "react";
 
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
-import { splitCompactionHandoff } from "workbench-shared/workbench/thread/thread-compaction-handoff";
+import { isRecoveredCompactionHandoff, splitCompactionHandoff } from "workbench-shared/workbench/thread/thread-compaction-handoff";
 
 import Disclosure from "../../ui/Disclosure";
 import MarkdownRender from "../../ui/MarkdownRender";
@@ -40,8 +40,10 @@ export default function ThreadContextCompactionItem ({
     : isActive ? 0 : null;
   const visibleDurationMs = useThreadLiveDuration(durationMs, isActive ? startedAt : null);
   const duration = formatDuration(visibleDurationMs ?? null);
-  const label = isActive ? "Compacting context"
-    : item.status === "failed" ? "Context compaction failed" : "Context compacted";
+  const recovered = item.handoff !== undefined && isRecoveredCompactionHandoff(item.handoff.text);
+  const label = recovered
+    ? isActive ? "Recovering context" : item.status === "failed" ? "Context recovery failed" : "Context recovered"
+    : isActive ? "Compacting context" : item.status === "failed" ? "Context compaction failed" : "Context compacted";
   const line = (
     <div
       className={`
@@ -58,7 +60,16 @@ export default function ThreadContextCompactionItem ({
       <div className="h-[1px] grow bg-fg/muted opacity-10" />
     </div>
   );
-  if (!work && !item.handoff) return <section className="py-2">{line}</section>;
+  if (!work && (!item.handoff || recovered)) return <section className="py-2">{line}</section>;
+  if (recovered) {
+    return (
+      <section className="py-2">
+        <Disclosure contentClassName="flex flex-col gap-1 pt-2" hideChevron stateId={`compaction:${item.id}`} summary={line}>
+          <div className="flex flex-col gap-1 py-1 pl-6">{work}</div>
+        </Disclosure>
+      </section>
+    );
+  }
   return (
     <section className="py-2">
       <Disclosure contentClassName="flex flex-col gap-1 pt-2" hideChevron stateId={`compaction:${item.id}`} summary={line}>

@@ -146,6 +146,22 @@ test("a provider without an idle rule compacts only over its turn-end threshold,
   await f.owner.dispose();
 });
 
+test("a cache is cold once idle past its lifetime at any size, or on a prefix found stale exactly; never without an idle rule", async () => {
+  const f = fixture();
+  f.evidence({ activityAt: 0, contextTokens: 1_000 });
+  assert.equal(await f.owner.cacheCold("thread"), true, "idle past the lifetime, however small");
+  assert.equal(f.prefix.exactChecks, 0, "an expired cache needs no prefix rebuild");
+  f.evidence({ activityAt: 29 * 60_000, contextTokens: 1_000 });
+  assert.equal(await f.owner.cacheCold("thread"), false);
+  f.prefix.stale = true;
+  assert.equal(await f.owner.cacheCold("thread"), true);
+  f.evidence({ activityAt: 0, contextTokens: 600_000 }, "codex");
+  assert.equal(await f.owner.cacheCold("thread"), false);
+  f.evidence(null);
+  assert.equal(await f.owner.cacheCold("thread"), false);
+  await f.owner.dispose();
+});
+
 test("a stale prefix makes a recently active thread due, found exactly only by sends and remembered for observation", async () => {
   const f = fixture();
   f.evidence({ activityAt: 29 * 60_000, contextTokens: 200_000 });

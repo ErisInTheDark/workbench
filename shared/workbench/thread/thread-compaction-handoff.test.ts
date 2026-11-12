@@ -1,16 +1,25 @@
-/* Exports: none. Protect compaction pressure thresholds, hidden opening recognition and included-result transport. */
+/* Exports: none. Protect compaction pressure thresholds, hidden opening recognition, included-result transport and recovered handoffs. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createCompactionContinueInput,
   createCompactionRequestInput,
   isWorkbenchCompactionContinueInput,
+  isRecoveredCompactionHandoff,
   isWorkbenchCompactionRequestInput,
   readCompactionPressure,
   splitCompactionHandoff,
   wrapCompactionHandoff,
+  wrapCompactionRecovery,
   wrapCompactionResult,
 } from "./thread-compaction-handoff.ts";
+
+test("a recovered handoff is told apart from an agent-written one and splits to its prose", () => {
+  const recovered = wrapCompactionRecovery("## Narrative\nship it");
+  assert.equal(isRecoveredCompactionHandoff(recovered), true);
+  assert.equal(isRecoveredCompactionHandoff(wrapCompactionHandoff("## Narrative\nship it")), false);
+  assert.deepEqual(splitCompactionHandoff(recovered), [{ kind: "text", text: "## Narrative\nship it" }]);
+});
 
 test("reminders start at the lower of the selected window and 100k below the full window", () => {
   const full = { fullTokens: 1_000_000, selectedTokens: null };

@@ -4,6 +4,7 @@
  * - default WorkbenchThreadHandoffController: own agent-driven context compaction for every provider: context pressure (reminders each
  *   model step, then a forced compaction), the compaction session the `compaction_*` tools build (in the live turn or a hidden compaction
  *   turn), completion with a durable handoff before any interrupt, the move to a fresh native session, and the turn that continues the work.
+ *   On a cold provider cache it builds the handoff itself and runs the hidden turn on the fresh session, recovering context there.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -11,8 +12,8 @@ import { WorkbenchItemIdSchema, type WorkbenchItemId, type WorkbenchThreadId, ty
 import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import {
   COMPACTION_FORCE_HEADROOM_TOKENS, COMPACTION_INCLUDED_RESULT_CHARACTERS, COMPACTION_NARRATIVE_PAGES,
-  createCompactionContinueInput, createCompactionRequestInput, readCompactionPressure, wrapCompactionHandoff, wrapCompactionReminder,
-  wrapCompactionResult, type ContextCompactionHandoff,
+  createCompactionContinueInput, createCompactionRequestInput, readCompactionPressure, wrapCompactionHandoff, wrapCompactionRecovery,
+  wrapCompactionReminder, wrapCompactionResult, type ContextCompactionHandoff,
 } from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import type { WorkbenchThreadAdmissionTicket } from "../thread/WorkbenchThreadAdmissionController";
 import type { WorkbenchTranscriptContextCompactionObservation } from "../database/transcript/workbench-transcript-types";
@@ -25,6 +26,8 @@ const INSTRUCTIONS = {
   procedure: "wb/compaction/procedure.md",
   continue: "wb/compaction/continue.md",
   handoff: "wb/compaction/handoff.md",
+  recover: "wb/compaction/recover.md",
+  recoveredHandoff: "wb/compaction/recovered-handoff.md",
 } as const;
 
 export interface WorkbenchThreadHandoffPorts {
@@ -34,6 +37,8 @@ export interface WorkbenchThreadHandoffPorts {
   latestTurn(threadId: WorkbenchThreadId): Promise<{ id: WorkbenchTurnId; live: boolean } | null>;
   interrupt(threadId: WorkbenchThreadId): Promise<void>;
   replaceSession(threadId: WorkbenchThreadId): Promise<void>;
+  /** Whether replaying the thread's current native session would miss the provider's cache. */
+  cacheCold(threadId: WorkbenchThreadId): Promise<boolean>;
   /** Start a hidden turn inside an admission the caller holds; it never changes thread lifecycle. */
   startCompactionTurn(threadId: WorkbenchThreadId, input: UserInput[], admission: WorkbenchThreadAdmissionTicket): Promise<WorkbenchTurnId>;
   /** Start a hidden turn that continues the work, unless a turn runs or anything newer than `after` was admitted first. */
@@ -70,6 +75,11 @@ interface Session {
   closing: boolean;
   /** Live mode: the agent was stopped mid-task, so a turn continues its work on the fresh session. */
   continues: boolean;
+  /**
+   * The cache was cold: Workbench built this handoff itself and the hidden turn already runs on the fresh session that received it,
+   * recovering context, so completion records nothing more and swaps no session.
+   */
+  recovery: ContextCompactionHandoff | null;
   results: Map<string, string>;
   notes: string[];
   /** What the compaction's admission waits for: the hidden turn's caller, or the live compaction's message queue. */
@@ -140,6 +150,7 @@ export default class WorkbenchThreadHandoffController {
     await this.#opening.get(threadId);
     let session = this.#sessions.get(threadId);
     if (session?.closing) throw new Error("This compaction is already finishing.");
+    if (session?.recovery) return await this.ports.instruction(threadId, INSTRUCTIONS.recover);
     if (!session) {
       const turn = await this.ports.latestTurn(threadId);
       if (!turn?.live) throw new Error("Compaction starts only inside a running turn.");
@@ -158,7 +169,7 @@ export default class WorkbenchThreadHandoffController {
 
   /** `compaction_include`: carry these tool results verbatim, within the total size cap. */
   async include(threadId: WorkbenchThreadId, itemIds: readonly string[]) {
-    const session = this.#requireStarted(threadId);
+    const session = this.#requireHandoff(threadId);
     const read = await Promise.all(itemIds.filter(id => !session.results.has(id)).map(async id => [id, await this.ports.readResult(threadId, id)] as const));
     const total = [...session.results.values(), ...read.map(([, text]) => text)].reduce((sum, text) => sum + text.length, 0);
     if (total > COMPACTION_INCLUDED_RESULT_CHARACTERS) {
@@ -170,7 +181,7 @@ export default class WorkbenchThreadHandoffController {
 
   /** `compaction_note`: append one note. */
   note(threadId: WorkbenchThreadId, text: string) {
-    const session = this.#requireStarted(threadId);
+    const session = this.#requireHandoff(threadId);
     session.notes.push(text.trim());
     return `Recorded note ${session.notes.length}.`;
   }
@@ -180,7 +191,8 @@ export default class WorkbenchThreadHandoffController {
     const session = this.#requireStarted(threadId);
     session.continues = session.mode === "live";
     await this.#complete(session, narrativeFrom);
-    return "Compaction complete. End your turn now; your work continues on a fresh session with the handoff.";
+    return session.recovery ? "Context recovered. End your turn now."
+      : "Compaction complete. End your turn now; your work continues on a fresh session with the handoff.";
   }
 
   /** A compaction's turn ended: completion with what was recorded, or failure when the hidden turn failed. */
@@ -200,20 +212,32 @@ export default class WorkbenchThreadHandoffController {
   }
 
   /**
-   * Compact between turns inside the caller's admission: run a hidden compaction turn on the current session, and resolve once
-   * its handoff is recorded and the thread has a fresh native session.
+   * Compact between turns inside the caller's admission, resolving once the thread runs on a fresh native session holding its handoff.
+   * A warm cache runs a hidden compaction turn on the current session for the agent's handoff. A cold one would replay that whole
+   * session uncached, so Workbench builds the handoff itself, moves to the fresh session first, and the hidden turn recovers context there.
    */
   async compactInTurn(threadId: WorkbenchThreadId, admission: WorkbenchThreadAdmissionTicket) {
     if (this.#sessions.has(threadId)) throw new Error("This thread is already compacting.");
-    const request = await this.ports.instruction(threadId, INSTRUCTIONS.request);
+    const recovery = await this.ports.cacheCold(threadId) ? await this.#recoveryHandoff(threadId) : null;
+    const input = recovery
+      ? createCompactionRequestInput(`${await this.ports.instruction(threadId, INSTRUCTIONS.recover)}\n\n${recovery.text}`)
+      : createCompactionRequestInput(await this.ports.instruction(threadId, INSTRUCTIONS.request));
+    if (recovery) await this.ports.replaceSession(threadId);
     const opened = Promise.withResolvers<void>();
     this.#opening.set(threadId, opened.promise);
     this.#endedWhileOpening.set(threadId, []);
     let session: Session;
     let ended: WorkbenchTranscriptTurnSettlement[] = [];
     try {
-      const turnId = await this.ports.startCompactionTurn(threadId, createCompactionRequestInput(request), admission);
-      session = this.#open(threadId, turnId, "turn");
+      let turnId: WorkbenchTurnId;
+      try {
+        turnId = await this.ports.startCompactionTurn(threadId, input, admission);
+      } catch (error) {
+        if (!recovery) throw error;
+        await this.#deferRecovery(threadId, recovery, error);
+        return;
+      }
+      session = this.#open(threadId, turnId, "turn", recovery);
       await this.#mark(session, "started");
     } catch (error) {
       const failed = this.#sessions.get(threadId);
@@ -238,10 +262,11 @@ export default class WorkbenchThreadHandoffController {
     await Promise.allSettled([...this.#pending]);
   }
 
-  #open(threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, mode: Session["mode"]): Session {
+  #open(threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, mode: Session["mode"], recovery: ContextCompactionHandoff | null = null): Session {
     const session: Session = {
-      threadId, turnId, mode, itemId: WorkbenchItemIdSchema.parse(this.ports.itemId?.() ?? randomUUID()),
-      started: false, closing: false, continues: false, results: new Map(), notes: [], done: Promise.withResolvers<void>(),
+      threadId, turnId, mode, itemId: this.#newItemId(), recovery,
+      // A recovery has no handoff to build, so it is under way from its first step.
+      started: recovery !== null, closing: false, continues: false, results: new Map(), notes: [], done: Promise.withResolvers<void>(),
     };
     // Settled by whoever finishes or fails the session; its waiter may already be gone.
     session.done.promise.catch(() => {});
@@ -256,11 +281,46 @@ export default class WorkbenchThreadHandoffController {
     return session;
   }
 
+  #requireHandoff(threadId: WorkbenchThreadId) {
+    const session = this.#requireStarted(threadId);
+    if (session.recovery) throw new Error("This compaction recovers context; its handoff is already built. Run compaction_finish once recovered.");
+    return session;
+  }
+
+  #newItemId() {
+    return WorkbenchItemIdSchema.parse(this.ports.itemId?.() ?? randomUUID());
+  }
+
+  /** A recovery's start carries its handoff, already received by the fresh session, so the item shows as recovery from the first moment. */
   async #mark(session: Session, phase: "started" | "failed") {
+    const recovery = phase === "started" && session.recovery;
     await this.ports.record({
       kind: "contextCompaction", itemId: session.itemId, threadId: session.threadId, turnId: session.turnId,
       phase, observedAt: this.ports.now(), reference: null,
+      ...recovery ? { handoff: recovery, handoffDelivered: true } : {},
     });
+  }
+
+  async #recoveryHandoff(threadId: WorkbenchThreadId): Promise<ContextCompactionHandoff> {
+    const [template, narrative, state] = await Promise.all([
+      this.ports.instruction(threadId, INSTRUCTIONS.recoveredHandoff),
+      this.ports.narrative(threadId, { from: null, maxPages: COMPACTION_NARRATIVE_PAGES.default }),
+      this.ports.threadState(threadId),
+    ]);
+    return { narrativeFrom: null, text: wrapCompactionRecovery(fill(template, { narrative: narrative.trim() || "(none)", state: state.trim() })) };
+  }
+
+  /**
+   * The fresh session is in place but its recovery turn never started: record the compaction complete with its handoff pending, so
+   * the thread's next admission opens the fresh session with it instead of leaving the agent without context.
+   */
+  async #deferRecovery(threadId: WorkbenchThreadId, recovery: ContextCompactionHandoff, error: unknown) {
+    this.#warn(threadId, "recovery turn", error);
+    const turn = await this.ports.latestTurn(threadId);
+    if (!turn) throw error;
+    const base = { kind: "contextCompaction", itemId: this.#newItemId(), threadId, turnId: turn.id, reference: null } as const;
+    await this.ports.record({ ...base, phase: "started", observedAt: this.ports.now(), handoff: recovery });
+    await this.ports.record({ ...base, phase: "completed", observedAt: this.ports.now() });
   }
 
   async #handoff(session: Session, narrativeFrom: string | null): Promise<ContextCompactionHandoff> {
@@ -290,11 +350,11 @@ export default class WorkbenchThreadHandoffController {
   async #complete(session: Session, narrativeFrom: string | null) {
     session.closing = true;
     try {
-      const handoff = await this.#handoff(session, narrativeFrom);
+      const handoff = session.recovery ? null : await this.#handoff(session, narrativeFrom);
       if (!this.#owns(session)) return;
       await this.ports.record({
         kind: "contextCompaction", itemId: session.itemId, threadId: session.threadId, turnId: session.turnId,
-        phase: "completed", observedAt: this.ports.now(), reference: null, handoff,
+        phase: "completed", observedAt: this.ports.now(), reference: null, ...handoff ? { handoff } : {},
       });
     } catch (error) {
       if (!this.#owns(session)) return;
@@ -311,7 +371,7 @@ export default class WorkbenchThreadHandoffController {
       if (!this.#owns(session)) return;
       if (turn?.live && turn.id === session.turnId) await this.ports.interrupt(threadId);
       if (!this.#owns(session)) return;
-      await this.ports.replaceSession(threadId);
+      if (!session.recovery) await this.ports.replaceSession(threadId);
     } catch (error) {
       if (!this.#owns(session)) return;
       this.#warn(threadId, "fresh session", error);

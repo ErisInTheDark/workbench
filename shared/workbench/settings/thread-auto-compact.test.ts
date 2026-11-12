@@ -46,3 +46,13 @@ test("a provider whose cache never expires only ever compacts for size, and disa
   assert.equal(ThreadAutoCompactRules.assess({ ...rules, enabled: false }, { activityAt: 0, contextTokens: 600_000 }, 500 * MINUTE), null);
   assert.equal(ThreadAutoCompactRules.assess(undefined, { activityAt: 0, contextTokens: 600_000 }, 500 * MINUTE), null, "a provider without rules never compacts");
 });
+
+test("a cache goes cold once idle past its lifetime or on a changed prefix, whatever the thread's size or auto-compaction", () => {
+  const disabled = { ...rules, enabled: false };
+  assert.equal(ThreadAutoCompactRules.cacheCold(disabled, 0, 59 * MINUTE), false);
+  assert.equal(ThreadAutoCompactRules.cacheCold(disabled, 0, 60 * MINUTE), true);
+  assert.equal(ThreadAutoCompactRules.cacheCold(disabled, 0, MINUTE, true), true);
+  const codex: ThreadAutoCompactRules = { enabled: true, idle: null, turnEndTokenThreshold: 500_000 };
+  assert.equal(ThreadAutoCompactRules.cacheCold(codex, 0, 500 * MINUTE, true), false, "a cache that never expires is never cold");
+  assert.equal(ThreadAutoCompactRules.cacheCold(undefined, 0, 500 * MINUTE), false);
+});

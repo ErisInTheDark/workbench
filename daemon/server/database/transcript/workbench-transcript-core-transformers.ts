@@ -27,6 +27,7 @@ export function transformContextCompaction(
   itemId: number,
   outcome: ContextCompactionStatus | "interrupted",
   handoff?: ContextCompactionHandoff,
+  handoffDeliveredAt: number | null = null,
 ): WorkbenchTranscriptItemTransform {
   return {
     itemType: "contextCompaction",
@@ -42,7 +43,7 @@ export function transformContextCompaction(
         updateColumns: ["state", "error_text"],
       }),
       ...handoff ? [insertRow(itemTables.threadItemContextCompactionHandoffs, {
-        item_id: itemId, narrative_from: handoff.narrativeFrom, handoff_text: handoff.text, delivered_at: null,
+        item_id: itemId, narrative_from: handoff.narrativeFrom, handoff_text: handoff.text, delivered_at: handoffDeliveredAt,
       })] : [],
     ],
   };

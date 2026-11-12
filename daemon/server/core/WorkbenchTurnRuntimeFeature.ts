@@ -157,6 +157,7 @@ export default class WorkbenchTurnRuntimeFeature {
       },
       interrupt: async threadId => { await (await threadsOf(threadId)).interrupt(threadId); },
       replaceSession: async threadId => { await (await threadsOf(threadId)).replaceSession(threadId); },
+      cacheCold: threadId => autoCompact.cacheCold(threadId),
       startCompactionTurn: async (threadId, input, ticket) => WorkbenchTurnIdSchema.parse(
         await providers().startCompactionTurn(await providerKey(threadId), threadId, input, ticket),
       ),
