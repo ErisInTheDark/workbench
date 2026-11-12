@@ -501,6 +501,9 @@ export default class WorkbenchThreadIdentityRepository {
       this.database.prepare("UPDATE workbench_thread_questionnaires SET turn_id = ? WHERE turn_id = ?")
         .run(turnId, row.id);
     }
+    if (this.database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'workbench_turn_profiles'").get()) {
+      this.database.prepare("UPDATE workbench_turn_profiles SET turn_id = ? WHERE turn_id = ?").run(turnId, row.id);
+    }
     const statements = [
       updateRows(coreTables.threadTurnMaterializations, { turn_id: turnId }, { turn_id: row.id }),
       updateRows(coreTables.workbenchThreadLifecycle, { turn_id: turnId }, { turn_id: row.id }),

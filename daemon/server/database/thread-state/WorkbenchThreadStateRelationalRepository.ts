@@ -31,6 +31,7 @@ import { projectWorkbenchThreadStateEntry, type WorkbenchThreadStateRecord } fro
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { WorkbenchStoredThreadTitleHistory } from "../../thread/WorkbenchThreadStateStore.ts";
 import WorkbenchThreadStateLayoutRepository, { type WorkbenchThreadLayoutOwner } from "./WorkbenchThreadStateLayoutRepository.ts";
+import { decodeProfileRow, profileRow } from "./composer-profile-storage.ts";
 
 type SqlValue = string | number | null;
 type SqlRow = Record<string, SqlValue>;
@@ -102,34 +103,6 @@ const UNFINISHED_CHILD = `EXISTS (
   WHERE child_state.parent_thread_id = state.thread_id AND child_lifecycle.settled = 0 AND child_observation.provider_observed = 1
     AND child_lifecycle.lifecycle_kind IN ('working', 'needsAttention')
 )`;
-
-function profileRow(profile: WorkbenchComposerProfileSelectionState) {
-  return {
-    selection_kind: profile.kind,
-    profile_id: profile.kind === "profile" ? profile.profileId : null,
-    agent_path: profile.settings.agentPath,
-    agent_source: profile.settings.agentSource,
-    harness_id: profile.settings.harness,
-    model: profile.settings.model,
-    reasoning_effort: profile.settings.reasoningEffort,
-    service_tier: profile.settings.serviceTier,
-    context_window_tokens: profile.settings.contextWindowTokens ?? null,
-    approval_mode: profile.approvalMode ?? null,
-  } satisfies SqlRow;
-}
-
-/** Decode one stored profile row, including the approval mode carried beside its settings. */
-function decodeProfileRow(row: Record<string, SqlValue> | ProfileRow) {
-  return WorkbenchComposerProfileSelectionSchema.parse({
-    kind: row.selection_kind, ...(row.selection_kind === "profile" ? { profileId: row.profile_id } : {}),
-    settings: {
-      harness: row.harness_id, agentPath: row.agent_path, agentSource: row.agent_source,
-      model: row.model, reasoningEffort: row.reasoning_effort, serviceTier: row.service_tier,
-      ...(row.context_window_tokens !== null ? { contextWindowTokens: row.context_window_tokens as number } : {}),
-    },
-    ...(row.approval_mode !== null && row.approval_mode !== undefined ? { approvalMode: row.approval_mode } : {}),
-  });
-}
 
 export default class WorkbenchThreadStateRelationalRepository {
   private readonly database: Database.Database;

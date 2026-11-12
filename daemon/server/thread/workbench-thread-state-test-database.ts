@@ -6,6 +6,8 @@ import { after } from "node:test";
 import Database from "better-sqlite3";
 import { installWorkbenchDatabaseSchema } from "../database/workbench-database-schema";
 import WorkbenchThreadStateRelationalRepository from "../database/thread-state/WorkbenchThreadStateRelationalRepository";
+import WorkbenchTurnProfileRepository from "../database/thread-state/WorkbenchTurnProfileRepository";
+import type WorkbenchDatabaseController from "../database/WorkbenchDatabaseController";
 import WorkbenchSubagentRelationshipRepository from "../database/thread-state/WorkbenchSubagentRelationshipRepository";
 import WorkbenchTranscriptIdentityRepository from "../database/transcript/WorkbenchTranscriptIdentityRepository";
 import WorkbenchThreadIdentityRepository from "../database/thread-identity/WorkbenchThreadIdentityRepository";
@@ -105,9 +107,12 @@ export function createThreadStateTestDatabase(sqlite = new Database(":memory:"))
       }
     }
   };
-  const database: WorkbenchThreadStateStoreDatabase & WorkbenchSubagentPersistence & {
+  const database: WorkbenchThreadStateStoreDatabase & WorkbenchSubagentPersistence & Pick<WorkbenchDatabaseController, "recordTurnProfile"> & {
     commitThreadState(changes: WorkbenchThreadStateCommit): Promise<void>;
   } = {
+    recordTurnProfile: async (threadId, turnId, profile) => {
+      new WorkbenchTurnProfileRepository(sqlite).record(threadId, turnId, profile);
+    },
     readThreadStateProject: async projectId => {
       operations.push("read:project");
       return repository.readProject(projectId);

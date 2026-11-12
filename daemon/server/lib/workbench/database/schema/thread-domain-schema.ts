@@ -7,7 +7,7 @@ import {
   primaryKey, sql, text, unique, type TableDefinition,
 } from "workbench-shared/database/schema/schema-definition";
 import {
-  addColumns, createTable, defineSubsystemHistory, defineTableHistory, rebuildTable, tableVersion, retireTableHistory,
+  addColumns, createTable, defineSubsystemHistory, defineTableHistory, rebuildTable, tableVersion, retireTableHistory, sqlData,
   type TableHistory,
 } from "workbench-shared/database/schema/schema-history";
 import databaseReleases from "workbench-shared/workbench/database/schema/releases";
@@ -239,6 +239,35 @@ export function defineThreadDomainSchema(schemaVersion: number) {
     constraints: [check(sql`(${table.selection_kind} = ${literal("custom")} AND ${table.profile_id} IS NULL) OR (${table.selection_kind} = ${literal("profile")} AND ${table.profile_id} IS NOT NULL)`)],
   })));
 
+  const turnProfileTable = defineTable("workbench_turn_profiles", {
+    turn_id: text().primaryKey().references("thread_turns", "id", { onDelete: "CASCADE" }),
+    source: enumText("captured", "inherited").notNull(),
+    selection_kind: enumText("custom", "profile").notNull(),
+    profile_id: text(),
+    harness_id: text().notNull().references("workbench_harnesses", "id"),
+    model: text().notNull(),
+    reasoning_effort: text(),
+    service_tier: enumText("fast"),
+    agent_path: text(),
+    agent_source: enumText("library", "project"),
+    context_window_tokens: integer().nonNegative(),
+    approval_mode: enumText("approvals", "skip", "auto"),
+  }, table => ({
+    constraints: [check(sql`(${table.selection_kind} = ${literal("custom")} AND ${table.profile_id} IS NULL)
+      OR (${table.selection_kind} = ${literal("profile")} AND ${table.profile_id} IS NOT NULL)`)],
+  }));
+  const profileColumns = [
+    "selection_kind", "profile_id", "harness_id", "model", "reasoning_effort", "service_tier",
+    "agent_path", "agent_source", "context_window_tokens", "approval_mode",
+  ];
+  const turnProfiles = defineTableHistory({
+    current: turnProfileTable,
+    versions: [tableVersion({
+      schemaVersion: databaseReleases.turnProfiles.version, table: turnProfileTable,
+      migration: createTable(turnProfileTable),
+    })],
+  });
+
   const drafts = installProfile(defineTable("workbench_thread_drafts", {
     id: text().primaryKey(),
     draft_id: text().notNull(),
@@ -320,7 +349,7 @@ export function defineThreadDomainSchema(schemaVersion: number) {
   }, (table) => ({ constraints: [check(sql`${table.id} = ${literal(1)}`)] })));
 
   const histories = {
-    states, topLevel, subagents, retention, snoozeDependencies, profiles, projectProfiles,
+    states, topLevel, subagents, retention, snoozeDependencies, turnProfiles, profiles, projectProfiles,
     drafts, attachments, parents, relationships, relationshipMetadata, activeRelationships, importReceipt,
   };
   // Drafts live in app presentation state now; legacy daemon drafts can never belong to a daemon project.
@@ -331,13 +360,27 @@ export function defineThreadDomainSchema(schemaVersion: number) {
     if (history === snoozeDependencies) return [name, retireTableHistory(history, databaseReleases.appOwnedSnooze.version)];
     if (history === relationships) return [name, releaseSettledNames(ownProjectReferences(relationships))];
     const owned = "project_id" in history.current.columns ? ownProjectReferences<TableDefinition>(history) : history;
-    return [name, profileHistories.has(history) ? addApprovalMode(owned) : owned];
+    const configured = profileHistories.has(history) ? addApprovalMode(owned) : owned;
+    if (history === profiles) {
+      const current = configured.versions.at(-1)!.table;
+      return [name, defineTableHistory({
+        current,
+        versions: [...configured.versions, tableVersion({
+          schemaVersion: databaseReleases.turnProfiles.version, table: current,
+          migration: sqlData([`INSERT INTO workbench_turn_profiles (turn_id, source, ${profileColumns.join(", ")})
+            SELECT t.id, 'inherited', ${profileColumns.map(column => `p.${column}`).join(", ")}
+            FROM thread_turns t JOIN workbench_thread_profiles p ON p.thread_id = t.thread_id`]),
+        })],
+      })];
+    }
+    return [name, configured];
   }));
   return {
     tables: {
       states: states.current, topLevel: topLevel.current, subagents: subagents.current,
       retention: retention.current,
       profiles: finalHistories.get("profiles")!.current, projectProfiles: finalHistories.get("projectProfiles")!.current,
+      turnProfiles: turnProfiles.current,
       drafts: drafts.current, attachments: attachments.current, parents: parents.current,
       relationships: finalHistories.get("relationships")!.current, relationshipMetadata: relationshipMetadata.current,
       activeRelationships: activeRelationships.current,

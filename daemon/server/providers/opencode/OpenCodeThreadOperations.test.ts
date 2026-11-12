@@ -21,6 +21,55 @@ import { projectWorkbenchTranscript } from "workbench-shared/workbench/transcrip
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import { normalizeProviderSidebarEntry } from "../../thread/WorkbenchThreadStateFeature";
 import { createAgentScreenshotSteerText } from "workbench-shared/workbench/thread/thread-steer-markers";
+import type { WorkbenchComposerProfileTargetSelection } from "workbench-shared/types";
+
+test("accepted OpenCode turns save their exact selection once; steers and history failures never resend", async context => {
+  context.mock.method(console, "warn", () => undefined);
+  const profile: WorkbenchComposerProfileTargetSelection = {
+    kind: "profile", profileId: "deliberate",
+    settings: {
+      harness: "opencode", model: "go/flash", reasoningEffort: "low", serviceTier: null,
+      agentPath: null, agentSource: null, contextWindowTokens: 200_000,
+    },
+  };
+  for (const failProfile of [false, true]) {
+    const snapshots: Array<{ threadId: string; turnId: string; selection: WorkbenchComposerProfileTargetSelection }> = [];
+    const pending = Promise.withResolvers<object>();
+    let prompts = 0;
+    const owner = operations({
+      session: { prompt: async () => { prompts++; return prompts === 1 ? pending.promise : {}; } },
+    }, {
+      record: async () => ({ threadId, latestTurnId: turnId }),
+      recordSteer: async () => undefined,
+    }, {
+      controller: {
+        getCanonicalThreadEntry: async () => ({ entryKind: "thread", profile }),
+        recordAcceptedSelection: async () => undefined,
+      },
+      recordAppliedTurnProfile: async (threadId: string, turnId: string, selection: WorkbenchComposerProfileTargetSelection) => {
+        snapshots.push({ threadId, turnId, selection });
+        if (failProfile) throw new Error("profile history unavailable");
+      },
+    }, { readPage: async () => ({ thread: { turns: [] } }) });
+    Object.assign(owner, { read: async () => ({ turns: [{ id: turnId, status: "inProgress", items: [] }] }) });
+    const input = [{ type: "text" as const, text: "work", text_elements: [] }];
+    try {
+      const accepted = await owner.submit({ threadId, clientMessageId: "first", intent: "newTurn", input });
+      assert.equal(accepted.kind, "started");
+      if (accepted.kind === "started") {
+        if (failProfile) assert.match(accepted.warning ?? "", /profile history unavailable/u);
+        else assert.equal(accepted.warning, undefined);
+      }
+      const steered = await owner.submit({ threadId, clientMessageId: "steer", intent: "continue", input });
+      assert.equal(steered.kind, "steered");
+      assert.equal(prompts, 2, "one initial prompt and one requested steer, never an automatic resend");
+      assert.deepEqual(snapshots, [{ threadId, turnId, selection: profile }]);
+    } finally {
+      pending.resolve({});
+      await owner.settle();
+    }
+  }
+});
 
 test("passive Workbench context steers a running prompt's conversation and never touches native instructions", async () => {
   const synthetic: Array<{ sessionID: string; text: string; delivery: string }> = [];
@@ -254,6 +303,7 @@ function operations(
     state: {
       controller: { getCanonicalThreadEntry: async () => null },
       installCreatedProfile: async () => undefined,
+      recordAppliedTurnProfile: async () => undefined,
       ...state,
     } as never,
     managed: {

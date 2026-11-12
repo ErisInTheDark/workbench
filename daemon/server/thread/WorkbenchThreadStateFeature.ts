@@ -34,6 +34,7 @@ import type { DaemonTranscriptRegistration } from "../daemon-runtime-objects";
 import { isPathWithinRoot } from "../lib/project-paths";
 import type { NativeTranscriptIdentityOwners } from "../transcript/thread-identity-transcript-mapping";
 import type { AgentEndpointProjectResolverOptions } from "../lib/workbench/project/agent-endpoint-project";
+import type WorkbenchDatabaseController from "../database/WorkbenchDatabaseController";
 
 interface ProjectRecord { id: ProjectId; rootPath: string }
 interface ProjectResolution { cwd: string; project: ProjectRecord }
@@ -60,7 +61,7 @@ export interface WorkbenchThreadStateFeatureContext {
   readComposerProfiles?: () => Promise<WorkbenchComposerProfileStorePayload>;
   recordComposerProfileUsage?: (profileId: string, at: number) => Promise<void>;
   recordComposerModelUsage?: (harness: WorkbenchHarness, modelId: string, at: number) => Promise<void>;
-  database: WorkbenchThreadStateStoreDatabase;
+  database: WorkbenchThreadStateStoreDatabase & Pick<WorkbenchDatabaseController, "recordTurnProfile">;
   /** Keyed by project id: one root can belong to several projects, so a root path cannot name the project. */
   gitArcs: {
     blocksThreadSettlement(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<boolean>;
@@ -423,6 +424,10 @@ export default class WorkbenchThreadStateFeature {
 
   async readProviderProfile(harness: WorkbenchHarness, thread: ThreadPayload) {
     return await this.readProfile(harness, await this.providerProfileTarget(harness, thread));
+  }
+
+  recordAppliedTurnProfile(threadId: string, turnId: string, selection: WorkbenchComposerProfileTargetSelection) {
+    return this.context.database.recordTurnProfile(threadId, turnId, selection);
   }
 
   /**

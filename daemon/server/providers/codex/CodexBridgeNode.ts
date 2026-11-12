@@ -25,7 +25,7 @@ import ReloadableNode from "../../runtime/ReloadableNode";
 import OpenCodeProvider from "../opencode/OpenCodeProvider";
 import ClaudeProviderNode from "../claude/ClaudeProviderNode";
 import { applyServerCodexApprovalPolicy, applyServerCodexPermissions } from "./codex-sandbox-policy";
-import { NativeThreadIdSchema, ThreadReferenceSchema } from "workbench-shared/workbench/identity";
+import { NativeThreadIdSchema, ThreadReferenceSchema, TurnReferenceSchema } from "workbench-shared/workbench/identity";
 import { WorkbenchThreadCreationProfileSchema } from "workbench-shared/workbench/thread/thread-profile";
 import type { ThreadReadResponse } from "workbench-shared/codex/generated/app-server/v2/ThreadReadResponse";
 import { readWorkbenchPromptContext, WORKBENCH_PROMPT_CONTEXT_FIELD } from "../workbench-prompt-context";
@@ -259,9 +259,27 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         requests, await threadState.readProviderProfile("codex", await threadOperations.observeThread(thread)), thread.id, signal,
       ),
       withThreadAdmission: async (thread, requests, admit, signal, fresh) => {
-        const outcome = await threadState.withProviderProfileAdmission("codex", await threadOperations.observeThread(thread), async (profile) => (
-          admit(await configureProfileRequests(requests, profile, thread.id, signal))
-        ), signal, !fresh);
+        const outcome = await threadState.withProviderProfileAdmission("codex", await threadOperations.observeThread(thread), async (profile) => {
+          const outcome = await admit(await configureProfileRequests(requests, profile, thread.id, signal));
+          if (!outcome.accepted) return outcome;
+          try {
+            const threadId = threadIdentity.workbenchIdForNative(
+              threadIdentity.knownNativeBinding("codex", NativeThreadIdSchema.parse(thread.id)),
+            );
+            const turnReference = record(record(outcome.result.result)?.turn)?.id;
+            if (typeof turnReference !== "string") throw new Error("Accepted Codex turn has no profile history identity.");
+            const turn = await threadIdentity.resolveTurn({ threadId, turnId: TurnReferenceSchema.parse(turnReference) });
+            if (!turn) throw new Error("Accepted Codex turn identity is unavailable for profile history.");
+            await threadState.recordAppliedTurnProfile(threadId, turn.turnId, profile.selection);
+            return outcome;
+          } catch (error) {
+            const warning = `Turn accepted, but its profile history could not be saved: ${
+              error instanceof Error ? error.message.slice(0, 300) : "unknown failure"
+            }`;
+            logProcess({ source: "CODEX", subject: "turn profile", status: "warning", detail: warning });
+            return { ...outcome, result: { ...outcome.result, result: { ...record(outcome.result.result), warning } } };
+          }
+        }, signal, !fresh);
         return outcome.result;
       },
       prepareTurnStart,

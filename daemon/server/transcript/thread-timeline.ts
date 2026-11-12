@@ -3,18 +3,20 @@
  * - ThreadTimelineActivity: how one call spent its time, classified without provider shapes.
  * - ThreadTimelineCall: one recorded call as the analysis sees it.
  * - ThreadTimelineEvent: one ordered call, input, mode, compaction or output fact.
- * - ThreadTimelineTurn: one turn's admission, end and cumulative usage.
+ * - ThreadTimelineTurn: one turn's admission, saved profile, observed model and cumulative usage.
+ * - ThreadTimelineTurnSummary: one turn's saved profile, observed model and usage delta.
  * - ThreadTimelineFacts: one bounded repository read, ready for analysis.
  * - ThreadTimelineStep: calls one recorded model response issued.
  * - ThreadTimelineTotals: measured work and usage totals with explicit missing-evidence counts.
  * - ThreadTimelinePhase: work between two conversation boundaries, with its own wall time.
  * - ThreadTimelineWaste: one waste finding.
- * - ThreadTimelineAnalysis: steps, phases, totals and waste.
+ * - ThreadTimelineAnalysis: steps, phases, per-turn attribution, totals and waste.
  * - analyseThreadTimeline: group calls into recorded steps and derive phases, totals and waste.
  * - renderThreadTimeline: a bounded text report of one analysis.
  */
 import { formatDuration } from "workbench-shared/workbench/format-duration";
 import type { WorkbenchHarness } from "workbench-shared/types";
+import type { TurnProfileSnapshot } from "../database/thread-state/WorkbenchTurnProfileRepository.ts";
 import { usageDelta, type WorkbenchCumulativeTokenUsage } from "workbench-shared/workbench/stats/workbench-stats-usage";
 import { estimateApiTokenCost } from "../stats/api-pricing.ts";
 
@@ -54,11 +56,22 @@ export interface ThreadTimelineTurn {
   admittedAt: number;
   endedAt: number;
   model: string | null;
+  modelIsMixed?: boolean;
   provider: WorkbenchHarness;
   turnId: string;
   turnIndex: number;
   /** Cumulative thread usage as the turn ended; null when the turn reported none. */
   usage: WorkbenchCumulativeTokenUsage | null;
+  profile?: TurnProfileSnapshot["profile"] | null;
+  profileSource?: TurnProfileSnapshot["profileSource"] | null;
+}
+
+export interface ThreadTimelineTurnSummary extends Omit<ThreadTimelineTurn, "usage"> {
+  profile: TurnProfileSnapshot["profile"] | null;
+  profileSource: TurnProfileSnapshot["profileSource"] | null;
+  modelIsMixed: boolean;
+  tokens: { input: number; output: number } | null;
+  costUsd: number | null;
 }
 
 export interface ThreadTimelineFacts {
@@ -135,6 +148,7 @@ export interface ThreadTimelineAnalysis {
   threadId: string;
   title: string;
   totals: ThreadTimelineTotals;
+  turns: ThreadTimelineTurnSummary[];
   truncated: boolean;
   wallMs: number;
   waste: ThreadTimelineWaste[];
@@ -296,11 +310,20 @@ export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelin
   let unpricedTurns = 0;
   let unreportedTurns = 0;
   let previous: WorkbenchCumulativeTokenUsage | undefined = facts.baselineUsage ?? undefined;
+  const turns: ThreadTimelineTurnSummary[] = [];
   for (const turn of facts.turns) {
+    const { usage: _usage, ...identity } = turn;
+    const summary: ThreadTimelineTurnSummary = {
+      ...identity, profile: turn.profile ?? null, profileSource: turn.profileSource ?? null, modelIsMixed: turn.modelIsMixed ?? false,
+      tokens: null, costUsd: null,
+    };
+    turns.push(summary);
     if (!turn.usage) { unreportedTurns += 1; continue; }
     const delta = usageDelta(turn.usage, previous);
     previous = turn.usage;
     const priced = priceTurn(turn, delta);
+    summary.tokens = { input: priced.input, output: priced.output };
+    summary.costUsd = priced.estimate?.totalUsd ?? null;
     const phase = phaseAt(turn.endedAt);
     tokens.input += priced.input;
     tokens.output += priced.output;
@@ -324,6 +347,7 @@ export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelin
     steps,
     threadId: facts.threadId,
     title: facts.title,
+    turns,
     totals: {
       calls: calls.length, costUsd, edits: countEdits(calls),
       steps: steps.length, thinkMs, tokens, toolsMs, unpricedTurns,
@@ -461,6 +485,21 @@ export function renderThreadTimeline(analysis: ThreadTimelineAnalysis, options: 
       lines.push("  " + [
         clock(phase.startedAt), formatDuration(phase.wallMs), formatDuration(phase.thinkMs), formatDuration(phase.toolsMs),
         phase.steps, phase.calls, phase.edits, compact(phase.tokens.input), cost(phase.costUsd), phase.beginsWith,
+      ].join("  "));
+    }
+  }
+  if (analysis.turns.length) {
+    lines.push("turns", "  index  start(UTC)  wall  provider  usage model  saved model / effort / profile  source  tokens in/out  cost");
+    for (const turn of analysis.turns) {
+      const profile = turn.profile;
+      const selection = profile
+        ? [profile.settings.model, profile.settings.reasoningEffort ?? "default",
+          profile.kind === "profile" ? profile.profileId : "custom"].join(" / ")
+        : "unrecorded";
+      lines.push("  " + [
+        turn.turnIndex, clock(turn.admittedAt), formatDuration(Math.max(0, turn.endedAt - turn.admittedAt)),
+        turn.provider, (turn.model ?? "unrecorded") + (turn.modelIsMixed ? " (mixed)" : ""), selection, turn.profileSource ?? "unrecorded",
+        turn.tokens ? `${compact(turn.tokens.input)}/${compact(turn.tokens.output)}` : "unreported", cost(turn.costUsd),
       ].join("  "));
     }
   }

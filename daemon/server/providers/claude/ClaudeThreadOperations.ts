@@ -500,10 +500,11 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     const warnings = started.warning ? [started.warning] : [];
     try {
       if (entry && entry.entryKind !== "draft" && entry.profile) {
+        await this.options.state.recordAppliedTurnProfile(identity.threadId, turnId, entry.profile);
         await this.options.state.controller.recordAcceptedSelection(entry.profile, Date.now());
       }
     } catch (error) {
-      const warning = `Turn accepted, but model/profile recency could not be saved: ${
+      const warning = `Turn accepted, but its profile history or recency could not be saved: ${
         error instanceof Error ? error.message.slice(0, 300) : "unknown failure"
       }`;
       logProcess({ source: "CLAUDE", subject: "turn start", status: "warning", detail: warning });

@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { NativeThreadIdSchema, NativeTurnIdSchema, ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import CodexBridgeNode from "./CodexBridgeNode";
 import type CodexStdioBridge from "./CodexStdioBridge";
-import type { JsonRpcRequest } from "../../bridge-types";
+import type { JsonRpcRequest, JsonRpcResponse } from "../../bridge-types";
 import type { DaemonProcessContext } from "../../daemon-process-context";
 import type { DaemonRuntimeObjects } from "../../daemon-runtime-objects";
 import CodexLifecycleController from "./CodexLifecycleController";
@@ -16,6 +16,137 @@ import { createThreadStateTestDatabase } from "../../thread/workbench-thread-sta
 import WorkbenchTranscriptRepository from "../../database/transcript/WorkbenchTranscriptRepository";
 import WorkbenchTranscriptReader from "../../transcript/WorkbenchTranscriptReader";
 import WorkbenchAgentContextController from "../../agent/WorkbenchAgentContextController";
+import WorkbenchTurnProfileRepository from "../../database/thread-state/WorkbenchTurnProfileRepository";
+import type { WorkbenchComposerProfileTargetSelection } from "workbench-shared/types";
+
+test("Codex admission saves the configured selection, never resends on snapshot failure and records nothing on rejection", async t => {
+  t.mock.method(console, "warn", () => undefined);
+  for (const failure of [null, "snapshot", "provider"] as const) {
+    const fixture = createThreadStateTestDatabase();
+    fixture.admitThread(testProjectIds.project, "saved-thread", "codex", "native-thread", "C:/repo");
+    const identity = await fixture.identities.threads.resolve({ threadId: ThreadReferenceSchema.parse("saved-thread") });
+    assert.ok(identity);
+    const snapshots = new WorkbenchTurnProfileRepository(fixture.sqlite);
+    const profile: WorkbenchComposerProfileTargetSelection = {
+      kind: "profile", profileId: "deliberate",
+      settings: { harness: "codex", model: "applied-model", reasoningEffort: "high", serviceTier: "fast",
+        agentPath: null, agentSource: null, contextWindowTokens: 200_000 },
+    };
+    const prepared = { selection: profile, subagentName: null, cwd: "C:/repo", projectId: testProjectIds.project };
+    let bridge!: CodexStdioBridge;
+    let starts = 0;
+    let saves = 0;
+    const thread = { id: "native-thread", cwd: "C:/repo", createdAt: 1, updatedAt: 1,
+      name: null, preview: "", parentThreadId: null, model: null, reasoningEffort: null,
+      status: { type: "idle" }, source: "appServer", turns: [] };
+    const turn = { id: "native-turn", items: [], itemsView: "notLoaded", status: "inProgress",
+      error: null, startedAt: 1, completedAt: null, durationMs: null };
+    const registrations = {
+      codexAppServer: {
+        appServer: { send(request: JsonRpcRequest) {
+          void (async () => {
+            let response: JsonRpcResponse;
+            if (request.method === "turn/start") {
+              starts++;
+              assert.equal((request.params as { model: string }).model, profile.settings.model);
+              if (failure === "provider") response = { id: request.id ?? null, error: { code: -32000, message: "native rejected" } };
+              else {
+                await fixture.identities.threads.observeTurn({
+                  kind: "turn", threadId: identity.threadId, turnId: NativeTurnIdSchema.parse(turn.id),
+                  nativeTurnId: NativeTurnIdSchema.parse(turn.id), nativeThreadId: NativeThreadIdSchema.parse(thread.id),
+                  nativeLocation: thread.cwd, harnessId: "codex", state: "inProgress",
+                  createdAt: 1, startedAt: 1, endedAt: null, durationMs: null,
+                });
+                response = { id: request.id ?? null, result: { turn } };
+              }
+            } else {
+              const result = request.method === "thread/read" || request.method === "thread/resume" ? { thread }
+                : request.method === "thread/turns/list" ? { data: [], nextCursor: null }
+                  : request.method === "thread/unsubscribe" || request.method === "config/mcpServer/reload" ? {} : null;
+              assert.ok(result, `unexpected native operation: ${request.method}`);
+              response = { id: request.id ?? null, result };
+            }
+            await bridge.handleUpstreamMessage(response);
+          })().catch(error => bridge.handleUpstreamMessage({
+            id: request.id ?? null,
+            error: { code: -32000, message: error instanceof Error ? error.message : String(error) },
+          }));
+        } },
+        deactivateBridge() {},
+      },
+      codexInstructions: {
+        augment: async (request: JsonRpcRequest) => request,
+        withThreadConfiguration: (request: JsonRpcRequest) => ({
+          ...request, params: { ...request.params as object, model: profile.settings.model, effort: profile.settings.reasoningEffort },
+        }),
+      },
+      codexSandboxNetwork: { resolve: async () => false },
+      agentContext: { collect: async () => undefined },
+      daemonRequests, toolRevision: { revision: "catalogue" },
+      threadIdentity: fixture.identities.threads, transcriptIdentity: fixture.identities.items,
+      threadState: {
+        withProviderProfileAdmission: async (_harness: string, _thread: object,
+          admit: (profile: typeof prepared) => Promise<{ accepted: boolean; result: JsonRpcResponse }>) =>
+          ({ ...await admit(prepared), profilePersistenceError: null }),
+        recordAppliedTurnProfile: async (threadId: string, turnId: string, selection: WorkbenchComposerProfileTargetSelection) => {
+          saves++;
+          if (failure === "snapshot") throw new Error("snapshot unavailable");
+          snapshots.record(threadId, turnId, selection);
+        },
+        getProviderMcpState: async () => ({ projectId: testProjectIds.project, generation: null }),
+        setProviderMcpGeneration: async () => undefined,
+      },
+      projectCatalog: { resolveProjectById: async () => ({
+        id: testProjectIds.project, kind: "ordinary", roots: [{ id: "root", name: "project", rootPath: "C:/repo" }],
+      }) },
+      transcript: { record: async () => undefined, readMaterializedTurnIds: async () => [] },
+    } as unknown as DaemonRuntimeObjects;
+    const instance = CodexBridgeNode.create({
+      isShuttingDown: () => false, isHardReloadPending: () => false, broadcastProviderNotification() {},
+    } as unknown as DaemonProcessContext, {
+      get: key => registrations[key], run: () => { throw new Error("Unexpected graph operation"); },
+      getSourceState: () => { throw new Error("Unexpected source read"); },
+      handoffState: undefined, isReplacing: () => false, lease: { isCurrent: () => true }, mode: "initial",
+    });
+    bridge = instance.registrations.codexBridge!;
+    try {
+      const response = await bridge.handleServerRequest({
+        id: 7, method: "workbench/codex/message/admit", params: {
+          threadId: thread.id,
+          resumeRequest: { method: "thread/resume", params: { threadId: thread.id } },
+          startRequest: { method: "turn/start", params: { threadId: thread.id,
+            input: [{ type: "text", text: "work", text_elements: [] }], clientUserMessageId: randomUUID() } },
+          steerRequest: null,
+        },
+      });
+      if (failure === null) {
+        assert.equal(response.error, undefined);
+        assert.equal((response.result as { warning?: string }).warning, undefined);
+      }
+      assert.equal(starts, 1, "a history failure must never replay native acceptance");
+      assert.equal(saves, failure === "provider" ? 0 : 1);
+      if (failure === "provider") assert.match(response.error?.message ?? "", /native rejected/u);
+      else {
+        assert.equal(response.error, undefined);
+        const result = response.result as { kind: string; warning?: string };
+        assert.equal(result.kind, "started");
+        if (failure === "snapshot") assert.match(result.warning ?? "", /snapshot unavailable/u);
+        else {
+          const admitted = await fixture.identities.threads.resolveTurn({
+            threadId: identity.threadId, turnId: NativeTurnIdSchema.parse(turn.id),
+          });
+          assert.ok(admitted);
+          assert.deepEqual(snapshots.read(identity.threadId, [admitted.turnId]), [
+            { turnId: admitted.turnId, profile, profileSource: "captured" },
+          ]);
+        }
+      }
+    } finally {
+      await instance.dispose();
+      await bridge.disposeImmediately();
+    }
+  }
+});
 
 const daemonRequests = { registerWindowsSandbox: () => () => undefined };
 

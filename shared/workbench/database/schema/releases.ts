@@ -122,6 +122,7 @@ const databaseReleases = Object.freeze({
   subagentShellPolicy: release(112, "40df69d410c9330310101ee8aa8b22373034f00db82a46415885a42041292f8d"),
   compactionHandoffs: release(113, "7b78f1bbea38cdcfb39aa25524f8ce78605f0b794f9e9e1477e6816472267dc2"),
   modelResponses: release(114, "edc8ffc189a78e15292aeed42fec0c5a22e66927a8eca550fd7b09ad453dbe08"),
+  turnProfiles: release(115, "efea0dbc662a3f577c9ac5fd775610712fd3301c2ba52f6a49f8e48d7f80d176"),
 });
 
 export default databaseReleases;

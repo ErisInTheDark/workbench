@@ -5,6 +5,7 @@
  * - default WorkbenchThreadTimelineRepository: one bounded classified read of a thread's recent work, and its live activity facts.
  */
 import type Database from "better-sqlite3";
+import WorkbenchTurnProfileRepository from "../thread-state/WorkbenchTurnProfileRepository.ts";
 import { z } from "zod";
 import { readWorkbenchDeferredCall } from "workbench-shared/workbench/mcp/mcp-server-settings";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -89,6 +90,7 @@ interface UsageRow {
   ended_at: number;
   harness_id: string;
   model: string | null;
+  model_is_mixed: number | null;
   turn_id: string;
   turn_index: number;
 }
@@ -426,7 +428,7 @@ export default class WorkbenchThreadTimelineRepository {
       FROM thread_turns tr JOIN thread_turn_usage u ON u.turn_id = tr.id
       WHERE tr.thread_id = @threadId AND tr.turn_index < @turnIndex AND u.cumulative_total_tokens IS NOT NULL
       ORDER BY tr.turn_index DESC LIMIT 1`).get({ threadId, turnIndex: first.turn_index }) as
-      Omit<UsageRow, "admitted_at" | "ended_at" | "harness_id" | "model" | "turn_id" | "turn_index"> | undefined;
+      Omit<UsageRow, "admitted_at" | "ended_at" | "harness_id" | "model" | "model_is_mixed" | "turn_id" | "turn_index"> | undefined;
     if (!row || row.cumulative_total_tokens === null) return null;
     return cumulativeUsage({
       cumulative_cache_write_input_tokens: row.cumulative_cache_write_input_tokens ?? 0,
@@ -446,20 +448,25 @@ export default class WorkbenchThreadTimelineRepository {
     const threadId = items[0]!.thread_id;
     const rows = this.database.prepare(`
       SELECT tr.id turn_id, tr.turn_index, tr.harness_id, tr.created_at admitted_at,
-        COALESCE(tr.ended_at, tr.started_at, tr.created_at) ended_at, u.model,
+        COALESCE(tr.ended_at, tr.started_at, tr.created_at) ended_at, u.model, u.model_is_mixed,
         u.cumulative_input_tokens, u.cumulative_cached_input_tokens, u.cumulative_cache_write_input_tokens,
         u.cumulative_output_tokens, u.cumulative_reasoning_output_tokens, u.cumulative_total_tokens
       FROM thread_turns tr
       LEFT JOIN thread_turn_usage u ON u.turn_id = tr.id
       WHERE tr.thread_id = @threadId AND tr.turn_index BETWEEN @firstIndex AND @lastIndex
       ORDER BY tr.turn_index`).all({ firstIndex, lastIndex, threadId }) as UsageRow[];
+    const profiles = new Map(new WorkbenchTurnProfileRepository(this.database)
+      .read(threadId, rows.map(row => row.turn_id)).map(snapshot => [snapshot.turnId, snapshot]));
     return rows.map(row => ({
       admittedAt: row.admitted_at,
       endedAt: row.ended_at,
       model: row.model,
+      modelIsMixed: Boolean(row.model_is_mixed),
       provider: row.harness_id as WorkbenchHarness,
       turnId: row.turn_id,
       turnIndex: row.turn_index,
+      profile: profiles.get(row.turn_id)?.profile ?? null,
+      profileSource: profiles.get(row.turn_id)?.profileSource ?? null,
       usage: row.cumulative_total_tokens === null ? null : {
         cacheWriteInputTokens: row.cumulative_cache_write_input_tokens ?? 0,
         cachedInputTokens: row.cumulative_cached_input_tokens ?? 0,

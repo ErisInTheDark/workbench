@@ -39,7 +39,7 @@ function messageText(content: unknown) {
 
 function fixture({
   failNative = false, failUsage = false, usage, contextWindowTokens, launches = [], starts = [], windows = [], defaults = [],
-  captured, hold, subagentName, interrupt, signal, missingRuntime = false,
+  captured, hold, subagentName, interrupt, signal, missingRuntime = false, profiles = [], failProfile = false,
   workbenchRoot = "C:/workbench",
 }: {
   workbenchRoot?: string;
@@ -47,6 +47,8 @@ function fixture({
   missingRuntime?: boolean;
   failUsage?: boolean;
   usage: string[];
+  profiles?: Array<{ threadId: string; turnId: string; selection: typeof selection }>;
+  failProfile?: boolean;
   contextWindowTokens?: number;
   /** The window cap each native launch received. */
   launches?: (string | undefined)[];
@@ -133,7 +135,10 @@ function fixture({
       return "instructions";
     },
     collectInputContext: async (_threadId: string, trigger: string) => { captured?.collected.push(trigger); },
-    state: { controller: {
+    state: { recordAppliedTurnProfile: async (threadId: string, turnId: string, selection: typeof profile) => {
+      profiles.push({ threadId, turnId, selection });
+      if (failProfile) throw new Error("profile history unavailable");
+    }, controller: {
       getCanonicalThreadEntry: async () => ({
         entryKind: subagentName ? "subagent" : "thread", name: subagentName,
         lifecycle: { kind: "working" }, profile,
@@ -218,16 +223,25 @@ test("a reserved fresh session starts a new Claude session even though the threa
 test("Claude records accepted model use and treats recency failure as a warning, not an unsent turn", async context => {
   context.mock.method(console, "warn", () => undefined);
   const usage: string[] = [];
+  const profiles: Array<{ threadId: string; turnId: string; selection: typeof selection }> = [];
   const input = { threadId, clientMessageId: "message", intent: "newTurn" as const,
     input: [{ type: "text" as const, text: "hello", text_elements: [] }] };
-  const accepted = await fixture({ usage }).submit(input);
+  const accepted = await fixture({ usage, profiles }).submit(input);
   assert.equal(accepted.kind, "started");
   assert.equal(accepted.warning, undefined);
   const warned = await fixture({ usage, failUsage: true }).submit(input);
   assert.equal(warned.kind, "started");
   assert.match(warned.warning ?? "", /history unavailable/u);
-  await assert.rejects(fixture({ usage, failNative: true }).submit(input), /native start failed/u);
+  const historyFailure = fixture({ usage: [], profiles, failProfile: true });
+  try {
+    const warned = await historyFailure.submit(input);
+    assert.equal(warned.kind, "started");
+    assert.match(warned.warning ?? "", /profile history unavailable/u);
+  } finally { await historyFailure.dispose(); }
+  await assert.rejects(fixture({ usage, profiles, failNative: true }).submit(input), /native start failed/u);
   assert.deepEqual(usage, ["sonnet", "sonnet"]);
+  assert.deepEqual(profiles, [{ threadId, turnId, selection }, { threadId, turnId, selection }],
+    "save the applied selection on the admitted turn, but never on rejected native admission");
 });
 
 test("a missing Claude runtime rejects the turn with the Settings pointer before launching", async () => {

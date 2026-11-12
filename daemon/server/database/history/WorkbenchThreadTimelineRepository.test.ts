@@ -9,6 +9,7 @@ import { installWorkbenchDatabaseSchema } from "../workbench-database-schema";
 import { SUBAGENT_SHELL_POLICY_STOP_MARKER } from "../../lib/workbench/subagent/subagent-shell-policy";
 import WorkbenchThreadTimelineRepository from "./WorkbenchThreadTimelineRepository";
 import { analyseThreadTimeline } from "../../transcript/thread-timeline";
+import WorkbenchTurnProfileRepository from "../thread-state/WorkbenchTurnProfileRepository";
 
 function itemPublicId(id: number) {
   return `00000000-0000-4000-8000-${String(id).padStart(12, "0")}`;
@@ -356,6 +357,12 @@ test("header facts come from the thread, its first turn and its latest context m
     call(1, "turn", 0, 100, "Read", { args: { file_path: "a.ts" }, modelResponse: "msg-1", namespace: "claude" });
     context(141_000, 200_000);
     usage("turn", "claude-sonnet-4-5", 1_000);
+    db.prepare("UPDATE thread_turn_usage SET model_is_mixed = 1 WHERE turn_id = 'turn'").run();
+    const profile = { kind: "profile" as const, profileId: "deliberate", settings: {
+      harness: "claude", model: "selected", reasoningEffort: "high",
+      serviceTier: null, agentPath: null, agentSource: null, contextWindowTokens: 1_000_000,
+    } };
+    new WorkbenchTurnProfileRepository(db).record("thread", "turn", profile);
     const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
     assert.ok(facts);
     assert.equal(facts.title, "Lovage");
@@ -363,6 +370,10 @@ test("header facts come from the thread, its first turn and its latest context m
     assert.deepEqual(facts.context, { used: 141_000, window: 200_000 });
     assert.equal(facts.turns[0]?.usage?.totalTokens, 1_000);
     assert.equal(facts.turns[0]?.endedAt, 900);
+    assert.deepEqual(facts.turns[0]?.profile, profile);
+    assert.equal(facts.turns[0]?.profileSource, "captured");
+    assert.equal(facts.turns[0]?.model, "claude-sonnet-4-5", "usage keeps its own observed billing model");
+    assert.equal(facts.turns[0]?.modelIsMixed, true, "a rerouted turn is not a clean run of its last model");
   } finally { db.close(); }
 });
 

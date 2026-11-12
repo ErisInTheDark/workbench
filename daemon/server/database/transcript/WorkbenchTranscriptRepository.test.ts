@@ -31,6 +31,7 @@ import {
 } from "./workbench-transcript-types.ts";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
+import WorkbenchTurnProfileRepository from "../thread-state/WorkbenchTurnProfileRepository";
 
 type StoredSteerEntry = Extract<WorkbenchTranscriptAtomicObservation, { kind: "steer" }>["entry"];
 
@@ -207,6 +208,51 @@ function providerTurnScope(
     threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
   };
 }
+
+for (const imported of [canonicalWindow, providerTurnScope]) {
+  test(`${imported.name} fills native history from the first subsequent snapshot and preserves captured settings`, () => {
+    const { database, repository } = createRepository();
+    try {
+      const profiles = new WorkbenchTurnProfileRepository(database);
+      const profile = { kind: "profile" as const, profileId: "saved", settings: {
+        harness: "codex", model: "historical", reasoningEffort: "high",
+        serviceTier: null, agentPath: null, agentSource: null,
+      } };
+      repository.settle([threadObservation(), turnObservation("newer", 2)]);
+      profiles.record("thread", "newer", profile);
+      const observations = [threadObservation(), turnObservation("older", 0), turnObservation("middle", 1)];
+      repository.settle([imported(observations, ["older", "middle"])]);
+      repository.settle([imported(observations, ["older", "middle"])]);
+      assert.deepEqual(profiles.read("thread", ["older", "middle", "newer"]).map(snapshot => [
+        snapshot.turnId, snapshot.profile, snapshot.profileSource,
+      ]), [
+        ["older", profile, "inherited"], ["middle", profile, "inherited"], ["newer", profile, "captured"],
+      ]);
+    } finally { database.close(); }
+  });
+}
+
+test("metadata-only native catalogs fill profiles before transcript bodies are loaded", () => {
+  const { database, repository } = createRepository();
+  try {
+    const profiles = new WorkbenchTurnProfileRepository(database);
+    const profile = { kind: "custom" as const, settings: {
+      harness: "codex", model: "saved", reasoningEffort: "high",
+      serviceTier: null, agentPath: null, agentSource: null,
+    } };
+    repository.settle([threadObservation(), turnObservation("newer", 1)]);
+    profiles.record("thread", "newer", profile);
+    repository.settle([{
+      kind: "turnCatalog", threadId: fixtureIdentityValues.WorkbenchThreadId.thread,
+      catalog: [threadObservation(), turnObservation("older", 0)],
+    }]);
+    assert.deepEqual(profiles.read("thread", ["older"]), [
+      { turnId: "older", profile, profileSource: "inherited" },
+    ]);
+    assert.deepEqual(repository.readMaterializedTurnIds("thread", ["older"]), [],
+      "profile inheritance must not materialize provider payloads");
+  } finally { database.close(); }
+});
 
 test("transcript settlement resolves retained project aliases and admits independent parents", () => {
   const { database, repository } = createRepository();

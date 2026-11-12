@@ -11,6 +11,7 @@ import WorkbenchTranscriptRepository from "../transcript/WorkbenchTranscriptRepo
 import WorkbenchThreadIdentityRepository from "./WorkbenchThreadIdentityRepository.ts";
 import NativeLocationRelocations from "./native-location-relocations.ts";
 import WorkbenchThreadLaunchRepository from "../thread-launch/WorkbenchThreadLaunchRepository.ts";
+import WorkbenchTurnProfileRepository from "../thread-state/WorkbenchTurnProfileRepository.ts";
 import type { WorkbenchThreadIdentityMetadata, WorkbenchTurnIdentityMetadata } from "./workbench-thread-identity-types.ts";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
@@ -550,6 +551,12 @@ test("turn identity relinks its FK graph while retaining native and old public r
       },
       { kind: "turnUsageContext", threadId, turnId: previousTurnId, model: "model", serviceTier: null, observedAt: 3 },
     ]);
+    const profiles = new WorkbenchTurnProfileRepository(database);
+    const profile = { kind: "custom" as const, settings: {
+      harness: "codex", model: "applied", reasoningEffort: "high",
+      serviceTier: null, agentPath: null, agentSource: null,
+    } };
+    profiles.record(threadId, previousTurnId, profile);
     const beforeItems = database.prepare("SELECT * FROM thread_items").all() as Array<Record<string, string | number | null>>;
     const canonical = identity.resolveTurn({ threadId, turnId: previousTurnId })!;
     assert.notEqual(canonical.turnId, previousTurnId);
@@ -562,6 +569,9 @@ test("turn identity relinks its FK graph while retaining native and old public r
       beforeItems.map((row) => ({ ...row, turn_id: canonical.turnId })));
     assert.deepEqual(database.prepare("SELECT turn_id FROM thread_turn_usage").all(), [{ turn_id: canonical.turnId }]);
     assert.deepEqual(database.prepare("SELECT turn_id FROM thread_turn_materializations").all(), [{ turn_id: canonical.turnId }]);
+    assert.deepEqual(profiles.read(threadId, [canonical.turnId]), [
+      { turnId: canonical.turnId, profile, profileSource: "captured" },
+    ]);
     assert.deepEqual(database.pragma("foreign_key_check"), []);
   } finally {
     database.close();

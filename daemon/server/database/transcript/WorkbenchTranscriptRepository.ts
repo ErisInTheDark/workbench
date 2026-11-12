@@ -16,6 +16,7 @@ import WorkbenchProjectRepository from "../project/WorkbenchProjectRepository.ts
 import WorkbenchTranscriptIdentityRepository from "./WorkbenchTranscriptIdentityRepository.ts";
 import WorkbenchThreadContextUsageRepository from "./WorkbenchThreadContextUsageRepository.ts";
 import WorkbenchApprovalOutcomeRepository from "./WorkbenchApprovalOutcomeRepository.ts";
+import WorkbenchTurnProfileRepository from "../thread-state/WorkbenchTurnProfileRepository.ts";
 import { usageTables } from "workbench-shared/workbench/database/schema/usage-schema";
 import { transcriptIdentityTables } from "workbench-shared/workbench/database/schema/transcript-identity-schema";
 import { codexTranscriptTables } from "workbench-shared/workbench/database/schema/codex-transcript-schema";
@@ -380,6 +381,14 @@ export default class WorkbenchTranscriptRepository {
               ? this.#settleAbandonedHolds(observation)
             : this.#settleObservation(observation);
           if (threadId) changedThreadIds.add(threadId);
+          if (observation.kind === "canonicalWindow" || observation.kind === "providerTurnScope" || observation.kind === "turnCatalog") {
+            new WorkbenchTurnProfileRepository(this.#database).fillImported(
+              observation.threadId,
+              observation.kind === "canonicalWindow" ? observation.materializedTurnIds
+                : observation.kind === "providerTurnScope" ? observation.completeTurnIds
+                  : observation.catalog.flatMap(fact => fact.kind === "turn" ? [fact.turnId] : []),
+            );
+          }
         }
         const items: TranscriptItemRow[] = [];
         const itemIds = [...affected.itemIds];

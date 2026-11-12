@@ -72,7 +72,7 @@ export interface OpenCodeThreadOperationsOptions {
     WorkbenchQuestionnaireController,
     "canDeliver" | "deliver" | "interruptRetainingQuestionnaire"
   >;
-  state: Pick<WorkbenchThreadStateFeature, "controller" | "installCreatedProfile">;
+  state: Pick<WorkbenchThreadStateFeature, "controller" | "installCreatedProfile" | "recordAppliedTurnProfile">;
   managed: Pick<OpenCodeManagedSessionController, "creation" | "refresh">;
   transcript: OpenCodeTranscriptAdapter;
   reader: Pick<WorkbenchTranscriptReader, "latestTurn" | "readPage">;
@@ -551,11 +551,12 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     if (!turn) throw new Error("OpenCode accepted a root intent without materialising its Workbench turn.");
     try {
       if (entry && entry.entryKind !== "draft" && entry.profile) {
+        await this.options.state.recordAppliedTurnProfile(identity.threadId, turn.id, entry.profile);
         await this.options.state.controller.recordAcceptedSelection(entry.profile, Date.now());
       }
       return { kind: "started", turn };
     } catch (error) {
-      const warning = `Turn accepted, but model/profile recency could not be saved: ${
+      const warning = `Turn accepted, but its profile history or recency could not be saved: ${
         error instanceof Error ? error.message.slice(0, 300) : "unknown failure"
       }`;
       logProcess({ source: "OPENCODE", subject: "turn start", status: "warning", detail: warning });

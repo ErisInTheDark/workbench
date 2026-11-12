@@ -330,6 +330,18 @@ test("turn cost lands in the phase where the turn ends, and missing usage stays 
   assert.ok((analysis.phases[0]?.costUsd ?? 0) > 0, "a recorded model is priced");
   assert.equal(analysis.phases[1]?.costUsd, null, "tokens without a recorded model stay unpriced");
   assert.equal(analysis.totals.unpricedTurns, 1);
+  assert.deepEqual(Reflect.get(analysis, "turns"), [
+    {
+      admittedAt: 0, endedAt: 2 * SECOND, model: "claude-sonnet-4-5", provider: "claude",
+      turnId: "t1", turnIndex: 0, profile: null, profileSource: null, modelIsMixed: false,
+      tokens: { input: 1_000, output: 0 }, costUsd: analysis.phases[0]!.costUsd,
+    },
+    {
+      admittedAt: 5 * SECOND, endedAt: 7 * SECOND, model: null, provider: "claude",
+      turnId: "t2", turnIndex: 1, profile: null, profileSource: null, modelIsMixed: false,
+      tokens: { input: 2_000, output: 0 }, costUsd: null,
+    },
+  ], "each turn keeps its own observed model and usage delta instead of inheriting the final model");
 });
 
 test("a bounded window prices only its own turns, using the baseline from before the window", () => {
@@ -348,5 +360,24 @@ test("a bounded window prices only its own turns, using the baseline from before
   }));
   assert.equal(analysis.totals.tokens.input, 5_000, "older work never leaks into a bounded window");
   assert.equal(analysis.totals.unreportedTurns, 1, "a turn with no usage is reported, not priced");
+});
+
+test("saved selections stay distinct from observed billing models and missing usage", () => {
+  const profile = {
+    kind: "profile" as const, profileId: "deliberate",
+    settings: {
+      harness: "codex", model: "selected-model", reasoningEffort: "high",
+      serviceTier: null, agentPath: null, agentSource: null, contextWindowTokens: 200_000,
+    },
+  };
+  const turn = {
+    admittedAt: 0, endedAt: SECOND, model: "observed-model", provider: "codex",
+    turnId: "t1", turnIndex: 0, usage: null, profile, profileSource: "inherited" as const, modelIsMixed: true,
+  };
+  const analysis = analyseThreadTimeline(facts([output("t1", 0, SECOND)], { turns: [turn] }));
+  assert.deepEqual(Reflect.get(analysis, "turns"), [{
+    admittedAt: 0, endedAt: SECOND, model: "observed-model", provider: "codex",
+    turnId: "t1", turnIndex: 0, profile, profileSource: "inherited", modelIsMixed: true, tokens: null, costUsd: null,
+  }], "an inherited selection is not evidence of the billed model or of zero token use");
 });
 

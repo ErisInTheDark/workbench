@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - threadStateRequests: database requests for relational thread state (project documents, records, drafts, profiles, layouts,
- *   archive facts, Git commits), subagent relationships and parents' shell policies; each runs in its own transaction.
+ *   archive facts, Git commits), immutable turn profiles, subagent relationships and parents' shell policies; each runs in its own transaction.
  */
 import type { WorkbenchSubagentRelationship } from "workbench-shared/types";
 import type { SiblingRosterEntry } from "workbench-shared/workbench/network/network-remote-calls";
@@ -19,6 +19,8 @@ import type {
   WorkbenchThreadStateProjectDocument,
 } from "../thread-state/workbench-thread-state-persistence.ts";
 import { defineDatabaseRequest, type WorkbenchDatabaseWorkerContext } from "./define-database-request.ts";
+import WorkbenchTurnProfileRepository from "../thread-state/WorkbenchTurnProfileRepository.ts";
+import type { WorkbenchComposerProfileTargetSelection } from "workbench-shared/types";
 
 type ThreadState = WorkbenchDatabaseWorkerContext["threadState"];
 
@@ -34,6 +36,11 @@ function subagents<Result>(context: WorkbenchDatabaseWorkerContext, run: (reposi
 const stateRead = { read: "core", ordering: "threadStateRead" } as const;
 
 export const threadStateRequests = {
+  recordTurnProfile: defineDatabaseRequest({
+    run: ({ database }, threadId: string, turnId: string, profile: WorkbenchComposerProfileTargetSelection) => {
+      new WorkbenchTurnProfileRepository(database).record(threadId, turnId, profile);
+    },
+  }),
   readThreadStateNavigationSummary: defineDatabaseRequest({
     ...stateRead, run: (context, projectId: ProjectId) => inTransaction(context, state => state.readNavigationSummary(projectId)),
   }),
