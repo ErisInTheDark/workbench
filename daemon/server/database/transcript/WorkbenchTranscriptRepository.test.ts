@@ -2567,7 +2567,7 @@ test("hydration pages keep full turn metadata and load only the requested immuta
   }
 });
 
-test("a row credit counts a long stretch of agent work as one row and may start inside its oldest turn", () => {
+test("a row credit spends one row per slice of a long stretch of agent work and may start inside its oldest turn", () => {
   const { database, repository } = createRepository();
   try {
     const threadId = fixtureIdentityValues.WorkbenchThreadId["thread"];
@@ -2590,11 +2590,11 @@ test("a row credit counts a long stretch of agent work as one row and may start 
     const window = repository.read({ threadId: "thread", turnLimit: 4, itemCredit: 3 })!;
     assert.deepEqual(window.loadedTurnIds, ["turn-1"]);
     const references = rootsWithReferences(window).map(({ reference }) => reference);
-    assert.deepEqual([references.length, references[0], references.at(-1)], [42, "early-b", "closing"],
-      "three rows: one message, the forty-step run, the closing message");
+    assert.deepEqual([references.length, references[0], references.at(-1)], [33, "step-8", "closing"],
+      "three rows: the closing message and the run's two newest slices");
     assert.equal(window.hasPreviousTurns, true, "the cut turn's earlier items stay in older pages");
 
-    assert.deepEqual(repository.read({ threadId: "thread", turnLimit: 4, itemCredit: 5 })!.loadedTurnIds, ["turn-0", "turn-1"]);
+    assert.deepEqual(repository.read({ threadId: "thread", turnLimit: 4, itemCredit: 7 })!.loadedTurnIds, ["turn-0", "turn-1"]);
   } finally {
     database.close();
   }
@@ -3063,6 +3063,13 @@ test("item ranges page within one turn by stable cursor without reading the whol
       before: { itemId: "message-4", itemPosition: 0, turnIndex: 0 },
       limit: 2,
     }), /cursor no longer matches/u);
+
+    const publicIds = latest.snapshot.rows.threadItems.map(item => item.public_id);
+    const bodies = repository.readItemBodies({ threadId: "thread", itemIds: publicIds });
+    assert.deepEqual(rootsWithReferences(bodies).map(({ reference }) => reference), ["message-3", "message-4"]);
+    assert.deepEqual(bodies.rows.threadItemAssistantMessages.map(message => message.text), ["message 3", "message 4"]);
+    assert.throws(() => repository.readItemBodies({ threadId: "thread", itemIds: [publicIds[0]!, "missing-item"] }),
+      /crossed its thread boundary/u, "a partial selection never returns partial bodies");
   } finally {
     database.close();
   }

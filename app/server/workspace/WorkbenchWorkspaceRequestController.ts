@@ -328,7 +328,14 @@ export default class WorkbenchWorkspaceRequestController {
     if (request.kind === "bodies") {
       const subscription = this.transcripts.get(request.params.subscriptionId);
       if (!subscription?.delivered.published) throw new Error("Transcript bodies are unavailable for this subscription.");
-      return { snapshot: subscription.delivered.bodies(request.params.itemIds) };
+      return { snapshot: await subscription.delivered.bodies(request.params.itemIds, itemIds =>
+        this.options.threads.withThread(subscription.threadId, async (source, owner) => {
+          const conformed = workbenchTranscriptOperations.bodies.conformResult(await source.request<Json>(
+            workbenchTranscriptOperations.bodies.method, { threadId: owner.identity.threadId, itemIds },
+          ));
+          if (!conformed.success || !conformed.data.snapshot) throw new Error("The daemon returned invalid transcript bodies.");
+          return conformed.data.snapshot;
+        }, this.cancellation.signal)) };
     }
     if (request.kind === "read") {
       await this.assertOpenable(request.params.threadId);

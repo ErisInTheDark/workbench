@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchDeliveredTranscriptWindow: own one browser subscription's delivered transcript items, turns, layout and
- *   history boundary; rebase reservoir pages and daemon live changes into incremental browser structure updates, and keep
- *   settled tool output bodies app-side until the browser opens them.
+ *   history boundary; rebase reservoir pages and daemon live changes into incremental browser structure updates, and serve
+ *   daemon-deferred bodies of delivered items when the browser opens them.
  */
 import {
   emptyTranscriptSnapshotRows,
@@ -17,7 +17,6 @@ import {
   splitWorkbenchTranscriptSnapshot,
 } from "workbench-shared/workbench/transcript/workbench-transcript-envelope";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
-import { deferWorkbenchTranscriptEnvelopeBody } from "workbench-shared/workbench/transcript/workbench-transcript-deferred-bodies";
 import { planCanonicalTranscriptDisplay } from "workbench-shared/workbench/transcript/thread-transcript-display-planner";
 import {
   projectWorkbenchTranscript,
@@ -76,8 +75,6 @@ export default class WorkbenchDeliveredTranscriptWindow {
   readonly #roots = new Map<string, DeliveredRoot>();
   /** Last delivered rows per item, so daemon baselines that replay unchanged items publish nothing. */
   readonly #signatures = new Map<string, string>();
-  /** Complete envelopes of delivered items whose output rows were left out, served when the browser opens them. */
-  readonly #bodies = new Map<string, WorkbenchTranscriptItemEnvelope>();
   readonly #turns = new Map<string, Turn>();
   readonly #loadedTurns = new Set<string>();
   #firstCursor: WorkbenchTranscriptItemCursor | null = null;
@@ -112,7 +109,6 @@ export default class WorkbenchDeliveredTranscriptWindow {
     this.#layout = null;
     this.#roots.clear();
     this.#signatures.clear();
-    this.#bodies.clear();
     this.#turns.clear();
     this.#loadedTurns.clear();
     this.#firstCursor = null;
@@ -145,20 +141,17 @@ export default class WorkbenchDeliveredTranscriptWindow {
     if (!this.#projection || !this.#thread) {
       this.#thread = result.catalog.thread;
       this.#signatures.clear();
-      this.#bodies.clear();
       this.#remember(fresh);
-      const envelopes = fresh.map(envelope => this.#defer(envelope));
-      const loaded = new Set(envelopes.flatMap(envelope => envelope.snapshot.loadedTurnIds));
-      return this.#apply(composeWorkbenchTranscriptWindow({ ...result.catalog, turns: browserTurns(result.catalog.turns, loaded) }, envelopes, {
+      const loaded = new Set(fresh.flatMap(envelope => envelope.snapshot.loadedTurnIds));
+      return this.#apply(composeWorkbenchTranscriptWindow({ ...result.catalog, turns: browserTurns(result.catalog.turns, loaded) }, fresh, {
         hasPreviousItems: result.hasMore,
       }), [], true);
     }
     this.#remember(fresh);
-    const envelopes = fresh.map(envelope => this.#defer(envelope));
-    if (!envelopes.length && hadPrevious === result.hasMore) return null;
+    if (!fresh.length && hadPrevious === result.hasMore) return null;
     // Reservoir catalogues can predate live state: live turns, thread and held steers stay authoritative.
     // A page carries its own turns and its new older-turn anchor; the browser already holds the rest it reads.
-    const pageTurnIds = new Set(envelopes.flatMap(envelope => envelope.snapshot.loadedTurnIds));
+    const pageTurnIds = new Set(fresh.flatMap(envelope => envelope.snapshot.loadedTurnIds));
     const catalog: WorkbenchTranscriptSnapshot = {
       ...result.catalog,
       rows: emptyTranscriptSnapshotRows(),
@@ -167,7 +160,7 @@ export default class WorkbenchDeliveredTranscriptWindow {
         .filter(turn => pageTurnIds.has(turn.id) || !this.#turns.has(turn.id))
         .map(turn => this.#turns.get(turn.id) ?? turn),
     };
-    return this.#apply(composeWorkbenchTranscriptWindow(catalog, envelopes, {
+    return this.#apply(composeWorkbenchTranscriptWindow(catalog, fresh, {
       hasPreviousItems: result.hasMore,
     }), [], false);
   }
@@ -204,32 +197,15 @@ export default class WorkbenchDeliveredTranscriptWindow {
     for (const envelope of envelopes) this.#signatures.set(envelope.itemId, signature(envelope));
   }
 
-  #defer(envelope: WorkbenchTranscriptItemEnvelope) {
-    const deferred = deferWorkbenchTranscriptEnvelopeBody(envelope);
-    if (!deferred) return envelope;
-    this.#bodies.set(envelope.itemId, envelope);
-    return deferred;
-  }
-
-  /** Complete rows for delivered items whose bodies were deferred; unknown ids fail rather than return partial data. */
-  bodies(itemIds: readonly string[]): WorkbenchTranscriptSnapshot {
+  /** Complete rows for delivered items, read from their daemon; ids this window never delivered fail. */
+  async bodies(
+    itemIds: readonly string[],
+    read: (itemIds: readonly string[]) => Promise<WorkbenchTranscriptSnapshot>,
+  ): Promise<WorkbenchTranscriptSnapshot> {
     if (!this.#thread) throw new Error("Transcript delivery has not started.");
-    const envelopes = itemIds.map(itemId => {
-      const envelope = this.#bodies.get(itemId);
-      if (!envelope) throw new Error(`Transcript item ${itemId.slice(0, 80)} has no deferred body.`);
-      return envelope;
-    });
-    const turnIds = new Set(envelopes.flatMap(envelope => envelope.snapshot.loadedTurnIds));
-    return withoutStableAliases(composeWorkbenchTranscriptWindow({
-      hasPreviousTurns: false,
-      loadedTurnIds: [],
-      rows: emptyTranscriptSnapshotRows(),
-      thread: this.#thread,
-      turns: [...turnIds].flatMap(id => {
-        const turn = this.#turns.get(id);
-        return turn ? [turn] : [];
-      }),
-    }, envelopes, { hasPreviousItems: false }));
+    const undelivered = itemIds.find(itemId => !this.#roots.has(itemId));
+    if (undelivered !== undefined) throw new Error(`Transcript item ${undelivered.slice(0, 80)} was not delivered.`);
+    return withoutStableAliases(await read(itemIds));
   }
 
   /** Same rule as the daemon live view: item-free changes matter when they carry turn, approval or thread facts. */
@@ -251,8 +227,6 @@ export default class WorkbenchDeliveredTranscriptWindow {
       const next = signature(envelope);
       if (this.#signatures.get(envelope.itemId) === next) return false;
       this.#signatures.set(envelope.itemId, next);
-      // Live changes travel complete, so the browser no longer needs a deferred body for this item.
-      this.#bodies.delete(envelope.itemId);
       return true;
     });
     if (changed.length === partition.envelopes.length) return snapshot;
@@ -288,7 +262,6 @@ export default class WorkbenchDeliveredTranscriptWindow {
     for (const id of removed) {
       this.#roots.delete(id);
       this.#signatures.delete(id);
-      this.#bodies.delete(id);
     }
     const newestLoaded = Math.max(-1, ...[...this.#loadedTurns].map(id => this.#turns.get(id)?.turn_index ?? -1));
     for (const root of snapshot.rows.threadItems) {

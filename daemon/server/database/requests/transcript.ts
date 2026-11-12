@@ -1,11 +1,14 @@
 /*
  * Exports:
  * - transcriptRequests: database requests that settle and read canonical transcripts, their assets, context usage, undelivered user
- *   steers, held and delivered agent messages, pending compaction handoffs and their delivery, history queries, history index change delivery, shell command audits, approval outcomes,
+ *   steers, deferred item bodies, held and delivered agent messages, pending compaction handoffs and their delivery, history queries, history index change delivery, shell command audits, approval outcomes,
  *   workflow ledgers, built thread timelines and their live activity facts. Settlement and transcript reads name their thread
  *   in slow-request reports.
  */
-import type { WorkbenchTranscriptItemCursor } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
+import type {
+  WorkbenchTranscriptBodiesRequest,
+  WorkbenchTranscriptItemCursor,
+} from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
 import type { WorkbenchApprovalOutcomeEntry } from "workbench-shared/workbench/provider/provider-approval";
 import { HistoryQueryError, type HistoryPage, type HistoryQuery } from "../history/history-query-contract.ts";
 import WorkbenchHistoryQueryRepository from "../history/WorkbenchHistoryQueryRepository.ts";
@@ -67,6 +70,11 @@ export const transcriptRequests = {
     read: "transcript",
     run: ({ transcripts }, request: { before?: WorkbenchTranscriptItemCursor; limit: number; threadId: string }) => transcripts.readItemRange(request),
     describe: request => `thread ${request.threadId.slice(0, 8)}, ${request.limit} items`,
+  }),
+  readTranscriptItemBodies: defineDatabaseRequest({
+    read: "transcript",
+    run: ({ transcripts }, request: WorkbenchTranscriptBodiesRequest) => transcripts.readItemBodies(request),
+    describe: request => `thread ${request.threadId.slice(0, 8)}, ${request.itemIds.length} item bodies`,
   }),
   readTranscriptProviderCursor: defineDatabaseRequest({
     read: "transcript",

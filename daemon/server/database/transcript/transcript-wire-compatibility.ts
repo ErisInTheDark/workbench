@@ -1,12 +1,24 @@
 /*
- * Keywords: transcript, wire, compatibility.
  * Exports:
- * - transcriptSnapshotForProtocol: project canonical rows for the requesting client without changing storage.
+ * - transcriptSnapshotForProtocol: project canonical rows for the requesting client without changing storage; protocol 5
+ *   clients hydrate deferred bodies, so theirs ship slimmed.
+ * - transcriptStreamUpdateForProtocol: the same body rule for streamed structure updates.
  */
 import type { WorkbenchTranscriptSnapshot } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
 import { projectWorkbenchToolOutput } from "workbench-shared/workbench/database/transcript/workbench-transcript-item-projection";
+import { deferWorkbenchTranscriptBodies } from "workbench-shared/workbench/transcript/workbench-transcript-deferred-bodies";
+import type { TranscriptStreamUpdate } from "workbench-shared/workbench/transcript/thread-transcript-stream";
+
+const BODY_DEFERRING_PROTOCOL = 5;
+
+export function transcriptStreamUpdateForProtocol(update: TranscriptStreamUpdate, protocolVersion = 1): TranscriptStreamUpdate {
+  return update.kind === "structure" && protocolVersion >= BODY_DEFERRING_PROTOCOL
+    ? { ...update, snapshot: deferWorkbenchTranscriptBodies(update.snapshot) }
+    : update;
+}
 
 export function transcriptSnapshotForProtocol(snapshot: WorkbenchTranscriptSnapshot | null, protocolVersion = 1) {
+  if (snapshot && protocolVersion >= BODY_DEFERRING_PROTOCOL) return deferWorkbenchTranscriptBodies(snapshot);
   if (!snapshot || protocolVersion >= 4) return snapshot;
   const sourceReferenceByItemId = new Map<string, { kind: "client" | "provisional" | "stable"; reference: string }>();
   const sourceRank = { client: 0, provisional: 1, stable: 2 } as const;

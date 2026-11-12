@@ -5,17 +5,32 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   emptyTranscriptSnapshotRows,
-  type WorkbenchTranscriptItemEnvelope,
   type WorkbenchTranscriptSnapshot,
 } from "../database/transcript/workbench-transcript-contract.ts";
 import { WORKBENCH_QUESTIONNAIRE_TOOL_NAME } from "../thread/thread-questionnaire-history.ts";
-import { deferWorkbenchTranscriptEnvelopeBody, TRANSCRIPT_REASONING_PREVIEW_CHARS } from "./workbench-transcript-deferred-bodies.ts";
-import { composeWorkbenchTranscriptWindow, splitWorkbenchTranscriptSnapshot } from "./workbench-transcript-envelope.ts";
+import {
+  deferWorkbenchTranscriptBodies,
+  TRANSCRIPT_DEFERRED_OUTPUT_CHARS,
+  TRANSCRIPT_REASONING_PREVIEW_CHARS,
+} from "./workbench-transcript-deferred-bodies.ts";
 import { projectWorkbenchTranscript } from "./workbench-transcript-projection.ts";
 
 type Callable = { kind: "dynamic"; tool: string } | { kind: "mcp"; server: string; tool: string };
 
-function toolSnapshot(callable: Callable, state: "completed" | "failed" | "inProgress" = "completed"): WorkbenchTranscriptSnapshot {
+const CALLABLES: readonly Callable[] = [
+  { kind: "dynamic", tool: "Read" },
+  { kind: "dynamic", tool: WORKBENCH_QUESTIONNAIRE_TOOL_NAME },
+  { kind: "mcp", server: "wb", tool: "transcript_read" },
+  { kind: "mcp", server: "wb", tool: "shell" },
+  { kind: "mcp", server: "github", tool: "search" },
+];
+
+const LARGE_OUTPUT = "x".repeat(TRANSCRIPT_DEFERRED_OUTPUT_CHARS + 1);
+
+function toolSnapshot(
+  callable: Callable,
+  { output = LARGE_OUTPUT, state = "completed" }: { output?: string; state?: "completed" | "failed" | "inProgress" } = {},
+): WorkbenchTranscriptSnapshot {
   const rows = emptyTranscriptSnapshotRows();
   const publicId = "4d29f440-0770-471a-8c55-b672c8181cf0";
   rows.threadItems.push({
@@ -36,14 +51,14 @@ function toolSnapshot(callable: Callable, state: "completed" | "failed" | "inPro
   });
   if (callable.kind === "dynamic") {
     rows.threadCallableDynamicContent.push({
-      callable_kind: "dynamic", content_index: 0, content_kind: "inputText", item_id: 1, source_revision: 1, text: "file body", url: null,
+      callable_kind: "dynamic", content_index: 0, content_kind: "inputText", item_id: 1, source_revision: 1, text: output, url: null,
     });
   } else {
     rows.threadCallableMcpResults.push({
       callable_kind: "mcp", item_id: 1, meta_json: null, source_revision: 1, structured_content_json: "{\"exitCode\":0}",
     });
     rows.threadCallableMcpResultContent.push({
-      content_index: 0, content_kind: "text", item_id: 1, opaque_json: null, source_revision: 1, text: "output",
+      content_index: 0, content_kind: "text", item_id: 1, opaque_json: null, source_revision: 1, text: output,
     });
   }
   return {
@@ -78,51 +93,62 @@ function reasoningSnapshot(
   return { ...snapshot, rows, turns: [{ ...snapshot.turns[0]!, ended_at: null, state: turn }] };
 }
 
-function envelope(snapshot: WorkbenchTranscriptSnapshot): WorkbenchTranscriptItemEnvelope {
-  return splitWorkbenchTranscriptSnapshot(snapshot).envelopes[0]!;
-}
-
-function project(source: WorkbenchTranscriptSnapshot, item: WorkbenchTranscriptItemEnvelope) {
-  const partition = splitWorkbenchTranscriptSnapshot(source);
-  const projected = projectWorkbenchTranscript(composeWorkbenchTranscriptWindow(partition.catalog, [item], { hasPreviousItems: false }));
+function project(snapshot: WorkbenchTranscriptSnapshot) {
+  const projected = projectWorkbenchTranscript(snapshot);
   assert.ok(projected.success, JSON.stringify("issues" in projected ? projected.issues : null));
   return projected.data.turns[0]!.items[0]!;
 }
 
-test("settled native tool output leaves delivery and projects as deferred until its complete rows return", () => {
-  const source = toolSnapshot({ kind: "dynamic", tool: "Read" });
-  const full = envelope(source);
-  const deferred = deferWorkbenchTranscriptEnvelopeBody(full);
-  assert.ok(deferred);
-  assert.ok(deferred.retainedBytes < full.retainedBytes);
-  const summary = project(source, deferred);
-  assert.equal(summary.type, "dynamicToolCall");
-  assert.ok(summary.type === "dynamicToolCall");
-  assert.equal(summary.bodyDeferred, true);
-  assert.equal(summary.contentItems, null);
-  assert.deepEqual(summary.arguments, { path: "a.ts" }, "summaries keep their arguments");
-  const hydrated = project(source, full);
-  assert.ok(hydrated.type === "dynamicToolCall");
-  assert.equal(hydrated.bodyDeferred, undefined);
-  assert.deepEqual(hydrated.contentItems, [{ text: "file body", type: "inputText" }]);
+test("settled tool output over the size limit leaves delivery for every tool kind, keeping arguments and structured results", () => {
+  for (const callable of CALLABLES) {
+    const source = toolSnapshot(callable);
+    const deferred = deferWorkbenchTranscriptBodies(source);
+    assert.deepEqual(deferred.deferredItemBodies, [{ itemId: 1 }], callable.tool);
+    assert.ok(JSON.stringify(deferred).length < TRANSCRIPT_DEFERRED_OUTPUT_CHARS, callable.tool);
+    const summary = project(deferred);
+    assert.ok(summary.type === "dynamicToolCall" || summary.type === "mcpToolCall", callable.tool);
+    assert.equal(summary.bodyDeferred, true, callable.tool);
+    assert.deepEqual(summary.arguments, { path: "a.ts" }, "summaries keep their arguments");
+    if (summary.type === "mcpToolCall") assert.deepEqual(summary.result?.structuredContent, { exitCode: 0 });
+    const hydrated = project(source);
+    assert.ok(hydrated.type === "dynamicToolCall" || hydrated.type === "mcpToolCall");
+    assert.equal(hydrated.bodyDeferred, undefined);
+  }
 });
 
-test("bodies that collapsed summaries read stay eager", () => {
-  assert.equal(deferWorkbenchTranscriptEnvelopeBody(envelope(toolSnapshot({ kind: "dynamic", tool: WORKBENCH_QUESTIONNAIRE_TOOL_NAME }))), null);
-  assert.equal(deferWorkbenchTranscriptEnvelopeBody(envelope(toolSnapshot({ kind: "mcp", server: "wb", tool: "git_arc_status" }))), null);
-  assert.equal(deferWorkbenchTranscriptEnvelopeBody(envelope(toolSnapshot({ kind: "dynamic", tool: "Read" }, "failed"))), null);
-  assert.equal(deferWorkbenchTranscriptEnvelopeBody(envelope(toolSnapshot({ kind: "dynamic", tool: "Read" }, "inProgress"))), null);
+test("small, failed and running tool output stays eager for every tool kind", () => {
+  for (const callable of CALLABLES) {
+    for (const source of [
+      toolSnapshot(callable, { output: "small output" }),
+      toolSnapshot(callable, { state: "failed" }),
+      toolSnapshot(callable, { state: "inProgress" }),
+    ]) assert.equal(deferWorkbenchTranscriptBodies(source), source, callable.tool);
+  }
+});
+
+test("slimming keeps facts that belong to no delivered item", () => {
+  const source = toolSnapshot({ kind: "mcp", server: "wb", tool: "transcript_read" });
+  const outcome = { itemId: "approval-without-item", outcome: "approved", resolvedAt: 3, threadId: "thread", turnId: "turn" } as const;
+  const deferred = deferWorkbenchTranscriptBodies({
+    ...source,
+    approvalOutcomes: [outcome],
+    expiredTurnPayloads: [{ expiredAt: 4, turnId: "turn" }],
+  });
+  assert.deepEqual(deferred.approvalOutcomes, [outcome]);
+  assert.deepEqual(deferred.expiredTurnPayloads, [{ expiredAt: 4, turnId: "turn" }]);
+  assert.equal(deferred.rows.threadCallableMcpResultContent.length, 0);
+});
+
+test("already deferred bodies stay deferred when slimmed again", () => {
+  const once = deferWorkbenchTranscriptBodies(toolSnapshot({ kind: "dynamic", tool: "Read" }));
+  assert.deepEqual(deferWorkbenchTranscriptBodies(once).deferredItemBodies, [{ itemId: 1 }]);
 });
 
 test("settled long reasoning ships previews that keep every step titled and openable until its full text returns", () => {
   const long = `**Tracing the cache**\n${"the cache key differs between the writer and the reader. ".repeat(20)}`;
   const longTitle = "x".repeat(TRANSCRIPT_REASONING_PREVIEW_CHARS * 2);
   const source = reasoningSnapshot([long, "**Short step**\nshort body", longTitle]);
-  const full = envelope(source);
-  const deferred = deferWorkbenchTranscriptEnvelopeBody(full);
-  assert.ok(deferred);
-  assert.ok(deferred.retainedBytes < full.retainedBytes);
-  const summary = project(source, deferred);
+  const summary = project(deferWorkbenchTranscriptBodies(source));
   assert.ok(summary.type === "reasoning");
   assert.equal(summary.bodyDeferred, true);
   assert.equal(summary.summary.length, 3, "every step stays a step");
@@ -130,7 +156,7 @@ test("settled long reasoning ships previews that keep every step titled and open
   assert.ok(summary.summary[0]!.length < long.length);
   assert.equal(summary.summary[1], "**Short step**\nshort body", "short steps ship whole");
   assert.ok(summary.summary[2]!.split("\n").filter(line => line.trim()).length > 1, "a cut title still leaves a body to open onto");
-  const hydrated = project(source, full);
+  const hydrated = project(source);
   assert.ok(hydrated.type === "reasoning");
   assert.equal(hydrated.bodyDeferred, undefined);
   assert.deepEqual(hydrated.summary, [long, "**Short step**\nshort body", longTitle]);
@@ -138,20 +164,9 @@ test("settled long reasoning ships previews that keep every step titled and open
 
 test("reasoning the live status may still read, or with nothing to cut, stays whole", () => {
   const long = "thinking ".repeat(100);
-  assert.equal(deferWorkbenchTranscriptEnvelopeBody(envelope(reasoningSnapshot([long], { reasoning: "streaming", turn: "inProgress" }))), null);
-  assert.equal(deferWorkbenchTranscriptEnvelopeBody(envelope(reasoningSnapshot([long], { turn: "inProgress" }))), null);
-  assert.equal(deferWorkbenchTranscriptEnvelopeBody(envelope(reasoningSnapshot(["**Short**\nbody"]))), null);
-});
-
-test("generic and wb shell MCP output defers while structured results stay", () => {
-  for (const callable of [{ kind: "mcp", server: "wb", tool: "shell" }, { kind: "mcp", server: "github", tool: "search" }] as const) {
-    const source = toolSnapshot(callable);
-    const deferred = deferWorkbenchTranscriptEnvelopeBody(envelope(source));
-    assert.ok(deferred, callable.tool);
-    const summary = project(source, deferred);
-    assert.ok(summary.type === "mcpToolCall");
-    assert.equal(summary.bodyDeferred, true);
-    assert.deepEqual(summary.result?.content, []);
-    assert.deepEqual(summary.result?.structuredContent, { exitCode: 0 });
-  }
+  for (const source of [
+    reasoningSnapshot([long], { reasoning: "streaming", turn: "inProgress" }),
+    reasoningSnapshot([long], { turn: "inProgress" }),
+    reasoningSnapshot(["**Short**\nbody"]),
+  ]) assert.equal(deferWorkbenchTranscriptBodies(source), source);
 });

@@ -4,7 +4,7 @@
  * - WorkbenchTranscriptTurnEvent: one thread turn named by a committed observation.
  * - WorkbenchTranscriptContextUsage: one committed model step's context size.
  * - WorkbenchTranscriptAgentMessageDelivery: one agent message that reached its recipient's model.
- * - default WorkbenchTranscriptController: own readiness, recording, recovery, reads, subscriptions, item-activity, settled-thread, turn-start,
+ * - default WorkbenchTranscriptController: own readiness, recording, recovery, reads, body-deferred prefetch and body reads, subscriptions, item-activity, settled-thread, turn-start,
  *   turn-end, context-usage, held-steer and agent-message delivery publication, and disposal.
  */
 import { logProcess } from "workbench-shared/process/process-log";
@@ -23,7 +23,9 @@ import type { WorkbenchApprovalOutcomeEntry } from "workbench-shared/workbench/p
 import WorkbenchTranscriptSubscriptionController, {
   type WorkbenchTranscriptSubscription,
 } from "./WorkbenchTranscriptSubscriptionController.ts";
+import { deferWorkbenchTranscriptBodies } from "workbench-shared/workbench/transcript/workbench-transcript-deferred-bodies";
 import type {
+  WorkbenchTranscriptBodiesRequest,
   WorkbenchTranscriptItemCursor,
   WorkbenchTranscriptPrefetchRequest,
   WorkbenchTranscriptPrefetchResult,
@@ -58,6 +60,7 @@ type WorkbenchTranscriptControllerDatabase = Pick<
     limit: number;
     threadId: string;
   }): Promise<WorkbenchTranscriptItemRange | null>;
+  readTranscriptItemBodies?(request: WorkbenchTranscriptBodiesRequest): Promise<WorkbenchTranscriptSnapshot>;
 };
 
 function mergeUnique<Value, Key>(
@@ -428,7 +431,8 @@ export default class WorkbenchTranscriptController {
         threadId: request.threadId,
       });
       if (!range) return { catalog: null, envelopes: [], hasMore: false, retainedBytes: 0 };
-      const partition = splitWorkbenchTranscriptSnapshot(range.snapshot);
+      // Slimmed before packing, so the byte budget counts what crosses the socket.
+      const partition = splitWorkbenchTranscriptSnapshot(deferWorkbenchTranscriptBodies(range.snapshot));
       catalog = mergePrefetchCatalog(catalog, partition.catalog);
       const remainingBytes = request.maxBytes - retainedBytes;
       if (newestFirst.length > 0 && remainingBytes <= 0) {
@@ -461,6 +465,12 @@ export default class WorkbenchTranscriptController {
       hasMore,
       retainedBytes,
     };
+  }
+
+  async readBodies(request: WorkbenchTranscriptBodiesRequest): Promise<WorkbenchTranscriptSnapshot> {
+    this.#assertActive();
+    if (!this.#database.readTranscriptItemBodies) throw new Error("Transcript body reads are unavailable.");
+    return this.#database.readTranscriptItemBodies(request);
   }
 
   /** Observe every committed admission of new thread items, from any source. */

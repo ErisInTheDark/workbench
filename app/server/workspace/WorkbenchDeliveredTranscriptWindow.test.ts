@@ -162,31 +162,21 @@ function withReadTool(source: ReturnType<typeof history>, index: number) {
   source.envelopes[index] = { ...envelope, snapshot: { ...envelope.snapshot, rows } };
 }
 
-test("settled history tool bodies stay app-side until the browser asks for them", () => {
+test("deferred bodies are read from the daemon only for items this window delivered", async () => {
   const source = history(4);
-  withReadTool(source, 0);
+  withReadTool(source, 3);
   const window = new WorkbenchDeliveredTranscriptWindow();
-  const browser = new Browser();
-  browser.apply(window.deliver(page(source, 2, 4, true)));
-  const older = window.deliver(page(source, 0, 2, false));
-  assert.deepEqual(older?.snapshot.deferredItemBodies, [{ itemId: 1 }]);
-  assert.deepEqual(older?.snapshot.rows.threadCallableDynamicContent, []);
-  browser.apply(older);
-  const summary = browser.item("item-0");
-  assert.ok(summary?.type === "dynamicToolCall");
-  assert.equal(summary.bodyDeferred, true);
+  window.deliver(page(source, 2, 4, true));
+  const reads: (readonly string[])[] = [];
+  const read = async (itemIds: readonly string[]) => {
+    reads.push(itemIds);
+    return live(source, 3);
+  };
 
-  const body = window.bodies(["item-0"]);
+  const body = await window.bodies(["item-3"], read);
   assert.equal(body.rows.threadCallableDynamicContent[0]?.text, "file body");
-  assert.throws(() => window.bodies(["item-1"]), /no deferred body/);
-
-  const corrected = live(source, 0);
-  corrected.rows.threadCallableDynamicContent[0] = { ...corrected.rows.threadCallableDynamicContent[0]!, text: "changed" };
-  browser.apply(window.receive(corrected, []));
-  const replaced = browser.item("item-0");
-  assert.ok(replaced?.type === "dynamicToolCall");
-  assert.equal(replaced.bodyDeferred, undefined, "live changes arrive complete");
-  assert.throws(() => window.bodies(["item-0"]), /no deferred body/);
+  await assert.rejects(window.bodies(["item-0"], read), /was not delivered/);
+  assert.deepEqual(reads, [["item-3"]], "undelivered ids never reach the daemon");
 });
 
 test("a thread without history takes its first live baseline as the browser baseline", () => {

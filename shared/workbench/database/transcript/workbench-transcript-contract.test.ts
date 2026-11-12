@@ -9,6 +9,7 @@ import {
   conformWorkbenchTranscriptStreamed,
   decodeWorkbenchTranscriptRequest,
   transcriptSnapshotTables,
+  WORKBENCH_TRANSCRIPT_BODIES_MAX_ITEMS,
   workbenchTranscriptOperations,
 } from "./workbench-transcript-contract.ts";
 
@@ -86,6 +87,19 @@ test("prefetch decoding requires a positive byte budget and a stable optional it
     before: { itemId: "item", itemPosition: -1, turnIndex: 3 },
     maxBytes: 1024,
     threadId: "thread",
+  })?.success, false);
+});
+
+test("body decoding requires a thread and a bounded set of item ids", () => {
+  const method = workbenchTranscriptOperations.bodies.method;
+  const decoded = decodeWorkbenchTranscriptRequest(method, { itemIds: [" a ", "a", "b"], threadId: " thread " });
+  assert.ok(decoded?.success);
+  assert.deepEqual(decoded.data.params, { itemIds: ["a", "b"], threadId: "thread" });
+  assert.equal(decodeWorkbenchTranscriptRequest(method, { itemIds: [], threadId: "thread" })?.success, false);
+  assert.equal(decodeWorkbenchTranscriptRequest(method, { itemIds: [""], threadId: "thread" })?.success, false);
+  assert.equal(decodeWorkbenchTranscriptRequest(method, { itemIds: ["a"] })?.success, false);
+  assert.equal(decodeWorkbenchTranscriptRequest(method, {
+    itemIds: Array.from({ length: WORKBENCH_TRANSCRIPT_BODIES_MAX_ITEMS + 1 }, (_, index) => `item-${index}`), threadId: "thread",
   })?.success, false);
 });
 

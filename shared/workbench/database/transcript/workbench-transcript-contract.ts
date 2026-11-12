@@ -9,6 +9,7 @@
  * - workbenchTranscriptNotifications/conformWorkbenchTranscriptCapabilities/conformWorkbenchTranscriptUpdated: notification contracts.
  * - WorkbenchTranscriptStreamedParams/conformWorkbenchTranscriptStreamed: incremental presentation notifications.
  * - WorkbenchTranscriptReadRequest/WorkbenchTranscriptPrefetchRequest: canonical window and byte-bounded item reads.
+ * - WorkbenchTranscriptBodiesRequest/WORKBENCH_TRANSCRIPT_BODIES_MAX_ITEMS: complete rows for deferred item bodies.
  * - WorkbenchTranscriptItemCursor/WorkbenchTranscriptItemEnvelope/WorkbenchTranscriptPrefetchResult: app-reservoir wire payloads.
  * - WorkbenchTranscriptSubscribeParams/WorkbenchTranscriptUnsubscribeParams: subscription identity and optional capabilities.
  * - WorkbenchTranscriptUpdatedParams: snapshot publication payload.
@@ -124,6 +125,14 @@ export interface WorkbenchTranscriptPrefetchRequest {
   protocolVersion?: 5;
   threadId: string;
 }
+
+/** Complete rows for items whose bodies a protocol-5 delivery deferred. */
+export interface WorkbenchTranscriptBodiesRequest {
+  itemIds: string[];
+  threadId: string;
+}
+
+export const WORKBENCH_TRANSCRIPT_BODIES_MAX_ITEMS = 64;
 
 export interface WorkbenchTranscriptPrefetchResult {
   catalog: WorkbenchTranscriptSnapshot | null;
@@ -460,6 +469,16 @@ function decodePrefetchParams(value: unknown): DecodeResult<WorkbenchTranscriptP
   };
 }
 
+function decodeBodiesParams(value: unknown): DecodeResult<WorkbenchTranscriptBodiesRequest> {
+  const threadId = isRecord(value) && typeof value.threadId === "string" ? value.threadId.trim() : "";
+  const itemIds = isRecord(value) && Array.isArray(value.itemIds) ? value.itemIds : [];
+  if (!threadId || !itemIds.length || itemIds.length > WORKBENCH_TRANSCRIPT_BODIES_MAX_ITEMS
+    || itemIds.some(itemId => typeof itemId !== "string" || !itemId.trim())) {
+    return { success: false, message: `Transcript bodies require threadId and 1-${WORKBENCH_TRANSCRIPT_BODIES_MAX_ITEMS} item ids.` };
+  }
+  return { success: true, data: { threadId, itemIds: [...new Set(itemIds.map(itemId => (itemId as string).trim()))] } };
+}
+
 interface TranscriptSubscriptionParams {
   subscriptionId: string;
 }
@@ -616,6 +635,18 @@ const prefetchOperation = Object.freeze({
   WorkbenchTranscriptPrefetchResult
 >;
 
+const bodiesOperation = Object.freeze({
+  kind: "bodies",
+  method: "workbench/transcript/bodies",
+  decodeParams: decodeBodiesParams,
+  conformResult: conformSnapshotResult,
+}) satisfies WorkbenchTranscriptOperation<
+  "bodies",
+  "workbench/transcript/bodies",
+  WorkbenchTranscriptBodiesRequest,
+  { snapshot: WorkbenchTranscriptSnapshot | null }
+>;
+
 const subscribeOperation = Object.freeze({
   kind: "subscribe",
   method: "workbench/transcript/subscribe",
@@ -642,6 +673,7 @@ const unsubscribeOperation = Object.freeze({
 }) satisfies WorkbenchTranscriptOperation<"unsubscribe", "workbench/transcript/unsubscribe", WorkbenchTranscriptUnsubscribeParams, { unsubscribed: true }>;
 
 export const workbenchTranscriptOperations = Object.freeze({
+  bodies: bodiesOperation,
   prefetch: prefetchOperation,
   read: readOperation,
   reportConformance: reportConformanceOperation,
@@ -650,6 +682,7 @@ export const workbenchTranscriptOperations = Object.freeze({
 });
 
 export type WorkbenchTranscriptRequest =
+  | { kind: "bodies"; operation: typeof bodiesOperation; params: WorkbenchTranscriptBodiesRequest }
   | { kind: "prefetch"; operation: typeof prefetchOperation; params: WorkbenchTranscriptPrefetchRequest }
   | { kind: "read"; operation: typeof readOperation; params: WorkbenchTranscriptReadRequest }
   | { kind: "reportConformance"; operation: typeof reportConformanceOperation; params: WorkbenchTranscriptConformanceReport }
@@ -666,6 +699,12 @@ export function decodeWorkbenchTranscriptRequest(
 ): DecodeResult<WorkbenchTranscriptRequest> | null {
   const operation = operationsByMethod.get(method);
   if (!operation) return null;
+  if (operation.kind === "bodies") {
+    const decoded = operation.decodeParams(params);
+    return "data" in decoded
+      ? { success: true, data: { kind: "bodies", operation, params: decoded.data } }
+      : { success: false, message: decoded.message };
+  }
   if (operation.kind === "prefetch") {
     const decoded = operation.decodeParams(params);
     return "data" in decoded

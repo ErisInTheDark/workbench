@@ -351,6 +351,48 @@ export default class WorkbenchTranscriptRepository {
     })();
   }
 
+  /** Complete rows for one thread's items by public id; missing or foreign ids fail rather than return partial bodies. */
+  readItemBodies(request: { itemIds: readonly string[]; threadId: string }): WorkbenchTranscriptSnapshot {
+    return this.#database.transaction(() => {
+      let thread = this.#one(selectRows(coreTables.workbenchThreads, { where: { id: request.threadId } }));
+      if (!thread) {
+        const identity = this.#identity.resolve({ threadId: ThreadReferenceSchema.parse(request.threadId) });
+        if (identity) thread = this.#requiredThread(identity.threadId);
+      }
+      if (!thread) throw new Error("Transcript bodies belong to an unknown thread.");
+      const itemIds = [...new Set(request.itemIds)];
+      const threadItems = this.#database.prepare(`
+        SELECT i.*
+        FROM thread_items i
+        JOIN thread_turn_materializations m ON m.thread_id = i.thread_id AND m.turn_id = i.turn_id
+        WHERE i.thread_id = ? AND i.public_id IN (SELECT value FROM json_each(?))
+        ORDER BY i.turn_id, i.item_position
+      `).all(thread.id, JSON.stringify(itemIds)) as TranscriptItemRow[];
+      if (threadItems.length !== itemIds.length) {
+        throw new Error("Transcript body selection crossed its thread boundary or disappeared.");
+      }
+      this.#promoteLegacyToolOutputs(threadItems);
+      const loadedTurnIds = [...new Set(threadItems.map(item => item.turn_id))];
+      return {
+        thread,
+        turns: this.#all(selectRows(coreTables.threadTurns, {
+          where: { thread_id: thread.id },
+          whereIn: { id: loadedTurnIds },
+          orderBy: [{ column: "turn_index" }],
+        })),
+        loadedTurnIds,
+        expiredItemPayloads: this.#rowsByItemIds(
+          threadPayloadRetentionTables.itemPayloadRetention,
+          threadItems.map(({ id }) => id),
+        ).map(({ expired_at, item_id }) => ({ expiredAt: expired_at, itemId: item_id })),
+        hasPreviousTurns: false,
+        rows: this.#readRows(thread.id, threadItems),
+        approvalOutcomes: this.#approvalOutcomes.read(thread.id, loadedTurnIds)
+          .filter(outcome => itemIds.includes(outcome.itemId)),
+      };
+    })();
+  }
+
   settle(
     observations: readonly WorkbenchTranscriptObservation[],
     settlementMode: WorkbenchTranscriptSettlementMode = "live",

@@ -256,8 +256,8 @@ export default class WorkbenchTranscriptReservoir {
       .flatMap(block => block.envelopes.map(envelope => ({ block, envelope })))
       .filter(({ envelope }) => !lease.before || cursorOrder(envelope.cursor, lease.before) < 0)
       .sort((left, right) => cursorOrder(left.envelope.cursor, right.envelope.cursor));
-    // Credit counts visible rows. Too few cached rows, or a stretch of work that may continue below the oldest cached
-    // item, waits for older items unless the cache already reaches the start of the thread.
+    // Credit counts rows, long stretches of work per bounded slice. Too few cached rows, or a stretch that may continue
+    // below the oldest cached item, waits for older items unless the cache already reaches the start of the thread.
     const types = candidates.map(({ envelope }) => envelope.itemType);
     const start = selectNewestTranscriptRows(types, credit);
     const complete = start > 0 || (countTranscriptRows(types) >= credit && !isTranscriptRunItemType(types[0] ?? ""));

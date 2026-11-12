@@ -60,7 +60,10 @@ import {
   formatWebSocketBytes as formatBytes, threadEventSubject as providerEventSubject,
 } from "workbench-shared/process/websocket-traffic-format";
 import { formatLogDuration, formatProcessLog, type ProcessLogEntry } from "workbench-shared/process/process-log";
-import { transcriptSnapshotForProtocol } from "./database/transcript/transcript-wire-compatibility";
+import {
+  transcriptSnapshotForProtocol,
+  transcriptStreamUpdateForProtocol,
+} from "./database/transcript/transcript-wire-compatibility";
 import WorkbenchWorkspaceObservationController, { type DaemonObservationChange } from "./transport/WorkbenchWorkspaceObservationController";
 import {
   DaemonWorkspaceObserveSchema, DaemonWorkspaceRetargetSchema, WorkspaceReleaseSchema,
@@ -177,7 +180,7 @@ export interface WorkbenchWebSocketRequestControllerOptions {
   setTimeout?: (callback: () => void, delayMs: number) => Timer;
   threadState: Pick<WorkbenchThreadStateController, "handleRequest">;
   transcript: Pick<DaemonTranscriptRegistration, "read" | "subscribe" | "unsubscribe">
-    & Partial<Pick<DaemonTranscriptRegistration, "prefetch">>;
+    & Partial<Pick<DaemonTranscriptRegistration, "prefetch" | "readBodies">>;
   transcriptReconciliation?: Pick<import("./transcript/WorkbenchTranscriptReconciliationController").default, "healCaptureGaps" | "recoverObservedThread">;
   writeLine?: (line: string) => void;
 }
@@ -849,6 +852,10 @@ export default class WorkbenchWebSocketRequestController {
       if (!this.transcript.prefetch) throw new Error("Transcript prefetch is unavailable.");
       return this.transcript.prefetch(request.params);
     }
+    if (request.kind === "bodies") {
+      if (!this.transcript.readBodies) throw new Error("Transcript body reads are unavailable.");
+      return { snapshot: await this.transcript.readBodies(request.params) };
+    }
     if (request.kind === "reportConformance") {
       this.log({ source: "TRANSCRIPT", subject: "client conformance", status: "warning", detail: JSON.stringify(request.params) });
       return { reported: true };
@@ -916,7 +923,10 @@ export default class WorkbenchWebSocketRequestController {
             if (signal.aborted || this.detached || this.transcriptSubscriptions.get(key) !== subscription) return;
             void this.sendJsonToClient(subscription.client, {
               method: workbenchTranscriptNotifications.streamed.method,
-              params: { subscriptionId: subscription.subscriptionId, update },
+              params: {
+                subscriptionId: subscription.subscriptionId,
+                update: transcriptStreamUpdateForProtocol(update, subscription.protocolVersion),
+              },
             }, { eventSubject: transcriptSubject(subscription.threadId) }).catch(error => this.log({
               source: "TRANSCRIPT", subject: `thread ${subscription.threadId.slice(0, 8)} stream publication`, status: "failed", error,
             }));
