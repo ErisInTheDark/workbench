@@ -22,6 +22,8 @@ export interface ModelPrice {
   standard: TokenRates;
   /** Rates for the full request once total input exceeds the threshold. */
   long?: { aboveInputTokens: number; rates: TokenRates };
+  /** Cache-write rate as a multiple of input when the model bills through its harness account, whose cache lifetime differs from API callers'. */
+  harnessCacheWriteMultiplier?: number;
   /** Applies to every applicable rate when the service tier is fast or priority. */
   fastMultiplier?: number;
   /** Replaces standard (and long) rates while the predicate reports peak time. */

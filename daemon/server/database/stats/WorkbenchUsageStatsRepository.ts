@@ -19,7 +19,7 @@ import {
   type WorkbenchCumulativeTokenUsage,
 } from "workbench-shared/workbench/stats/workbench-stats-usage";
 import type { StatsCacheEfficiency } from "workbench-shared/workbench/stats/workbench-stats-cache-contract";
-import { estimateApiTokenCost } from "../../stats/api-pricing.ts";
+import { estimateUsageCost } from "../../stats/token-cost.ts";
 
 interface TokenRow {
   attribution_model: string | null;
@@ -137,9 +137,10 @@ export default class WorkbenchUsageStatsRepository {
       if (request.provider && row.harness_id !== request.provider) continue;
       if (inWindow && model) modelFilters.add(model);
       if (request.model && model !== request.model) continue;
-      const cached = Math.min(usage.inputTokens, usage.cachedInputTokens);
-      const written = Math.min(Math.max(0, usage.inputTokens - cached), usage.cacheWriteInputTokens);
-      const fresh = Math.max(0, usage.inputTokens - cached - written);
+      // Rate tiers use the complete fact, not only the visible categories.
+      const { cachedInput: cached, cacheWriteInput: written, freshInput: fresh, estimate } = estimateUsageCost(usage, {
+        model, modelSource: source, occurredAt: row.occurred_at, provider: row.harness_id, serviceTier: row.service_tier,
+      });
       const values = {
         ...emptyTotals(),
         cachedInput: selected.has("cacheRead") ? cached : 0,
@@ -149,12 +150,6 @@ export default class WorkbenchUsageStatsRepository {
       };
       values.input = values.cachedInput + values.cacheWriteInput + values.uncachedInput;
       values.all = values.input + values.output;
-      // Rate tiers use the complete fact, not only the visible categories.
-      const estimate = estimateApiTokenCost({
-        cacheWriteInputTokens: written, cachedInputTokens: cached, inputTokens: usage.inputTokens,
-        outputTokens: usage.outputTokens, model, modelSource: source, occurredAt: row.occurred_at,
-        provider: row.harness_id, serviceTier: row.service_tier,
-      });
       const costUsd = estimate
         ? STATS_TOKEN_TYPES.reduce((sum, key) => sum + (selected.has(key) ? estimate.byTokenType[key] : 0), 0)
         : null;

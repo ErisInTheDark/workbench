@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - compactNumber: format compact readable counts.
- * - formatMoney: format API-equivalent USD estimates, keeping small amounts legible.
+ * - formatMoney: format USD cost estimates, keeping small amounts legible.
  * - formatStatsDate: format one graph bucket date.
  * - formatStatsBucket: label one day or week bucket.
  * - formatPercent: format a percentage with one decimal below 10%.

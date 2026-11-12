@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - statsRequests: database requests for usage and claim statistics, rate limits, agent feedback, and history import runs.
+ * - statsRequests: database requests for usage and claim statistics, rate limits, agent feedback, turn work recording, and history import runs.
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { WorkbenchClaimStatsRequest } from "workbench-shared/workbench/stats/workbench-stats-claims-contract";
@@ -17,6 +17,7 @@ import type {
   WorkbenchStatsUsageImportSettlement,
 } from "../stats/WorkbenchStatsImportRepository.ts";
 import type { WorkbenchRateLimitObservation, WorkbenchStoredStatsSection } from "../stats/WorkbenchStatsRepository.ts";
+import WorkbenchTurnWorkRepository from "../stats/WorkbenchTurnWorkRepository.ts";
 import { defineDatabaseRequest } from "./define-database-request.ts";
 
 export const statsRequests = {
@@ -93,6 +94,9 @@ export const statsRequests = {
   }),
   repairStatsAttributions: defineDatabaseRequest({
     run: ({ statsAttribution }, now: number, threadId: string | null = null) => ({ changes: statsAttribution.repair(now, threadId) }),
+  }),
+  recordTurnWork: defineDatabaseRequest({
+    run: ({ database }, after: number, maxTurns: number, now: number) => new WorkbenchTurnWorkRepository(database).recordPending(after, maxTurns, now),
   }),
   readStatsImportProgress: defineDatabaseRequest({
     read: "stats",

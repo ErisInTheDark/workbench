@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - VisWorldInput: a declarative fake workspace for vis mockups: devices, projects with folders per device, git facts and
- *   sidebar threads.
+ * - VisWorldInput: a declarative fake workspace for vis mockups: devices, projects with folders per device, git facts,
+ *   sidebar threads and stats sections.
  * - VisWorldPayload: one observation payload as the app server would publish it, minus its subscription envelope.
  * - default VisWorld: resolve an input into stable ids, answer workspace queries and daemon commands with schema-shaped
  *   payloads, and name folders and daemons for the vis file. Wrap real components in VisProviders to feed them.
@@ -16,6 +16,7 @@ import {
 } from "workbench-shared/workbench/identity";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import type { WorkbenchProjectOption } from "workbench-shared/types";
+import type { WorkbenchStatsSection, WorkbenchStatsSectionData } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import type { WorkspaceObservation, WorkspaceProjects, WorkspaceQuery } from "workbench-shared/workbench/workspace/workspace-observation";
 import { getProjectQualifiedThreadDisplayKey, getThreadDisplayThreadKey } from "workbench-shared/workbench/thread/thread-display-layout";
 import { WorkbenchThreadSidebarThreadRowSchema, type WorkbenchThreadSidebarThreadRow } from "workbench-shared/workbench/thread/thread-sidebar-row";
@@ -52,6 +53,8 @@ export interface VisWorldInput {
     pinned?: boolean;
     claimedPaths?: string[];
   }>;
+  /** The answer to each stats section, whatever its scope, range or filters. */
+  stats?: { [Section in WorkbenchStatsSection]?: WorkbenchStatsSectionData<Section> };
 }
 
 type VisThread = { folder: Folder; row: WorkbenchThreadSidebarThreadRow; key: string };
@@ -216,6 +219,10 @@ export default class VisWorld {
       case "daemonUpdate": return { ...current, kind: "daemonUpdate", daemonId: query.daemonId ?? null, data: null };
       case "network": return { ...current, kind: "network", data: null };
       case "accountLimits": return { ...current, kind: "accountLimits", data: null };
+      case "stats": {
+        const data = this.input.stats?.[query.request.section];
+        return data ? { ...current, kind: "stats", refinement: "current", data } : null;
+      }
       case "projectTree": return { ...current, kind: "projectTree", sourceGeneration: 0, data: null };
       case "workingTreeSummary": {
         const folder = this.at(query.location);

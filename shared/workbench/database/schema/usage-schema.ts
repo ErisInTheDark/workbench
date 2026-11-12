@@ -11,6 +11,8 @@
  * - gitClaimImports: claim import checkpoints.
  * - threadUsageImports: usage import checkpoints.
  * - threadToolDailyAggregates: permanent compact call and failure totals for expired tool payloads.
+ * - threadTurnWork: ended turns whose work is recorded, with the user messages and steers they received.
+ * - threadTurnModeWork: wait-excluded work time per workflow mode a recorded turn passed through.
  * - usageTables: current usage table registry.
  * - UsageSchemaRows: usage row types.
  * - usageSchemaHistory: additive and conversion steps.
@@ -434,6 +436,40 @@ const threadToolDailyAggregatesHistory = initialHistory(
 );
 export const threadToolDailyAggregates = threadToolDailyAggregatesHistory.current;
 
+const threadTurnWorkV1 = defineTable("thread_turn_work", {
+  turn_id: text().primaryKey().references("thread_turns", "id", { onDelete: "CASCADE" }),
+  user_inputs: integer().notNull().nonNegative(),
+  recorded_at: integer().notNull().nonNegative(),
+});
+const threadTurnWorkV2 = evolveTable(threadTurnWorkV1, {
+  /** The measurement rule the row was recorded under; readers trust only the current one. */
+  add: { work_version: integer().notNull().default(1) },
+});
+const threadTurnWorkHistory = defineTableHistory({
+  current: threadTurnWorkV2,
+  versions: [
+    tableVersion({ migration: createTable(threadTurnWorkV1), schemaVersion: databaseReleases.turnWork.version, table: threadTurnWorkV1 }),
+    tableVersion({
+      migration: addColumns({ from: threadTurnWorkV1, to: threadTurnWorkV2, columns: ["work_version"] }),
+      schemaVersion: databaseReleases.turnWorkVersion.version,
+      table: threadTurnWorkV2,
+    }),
+  ],
+});
+export const threadTurnWork = threadTurnWorkHistory.current;
+
+const threadTurnModeWorkV1 = defineTable("thread_turn_mode_work", {
+  turn_id: text().notNull().references("thread_turn_work", "turn_id", { onDelete: "CASCADE" }),
+  position: integer().notNull().nonNegative(),
+  /** Null until the turn's first mode switch: the mode carried in from earlier turns. */
+  mode: text(),
+  work_ms: integer().notNull().nonNegative(),
+}, (table) => ({
+  constraints: [primaryKey([table.turn_id, table.position])],
+}));
+const threadTurnModeWorkHistory = initialHistory(threadTurnModeWorkV1, databaseReleases.turnWork.version);
+export const threadTurnModeWork = threadTurnModeWorkHistory.current;
+
 export const usageTables = Object.freeze({
   threadContextUsage,
   accountRateLimitAccounts,
@@ -444,6 +480,8 @@ export const usageTables = Object.freeze({
   gitClaimThreadFileDays,
   threadUsageImports,
   threadToolDailyAggregates,
+  threadTurnModeWork,
+  threadTurnWork,
   threadUsageModelAttributions,
   threadTurnUsage,
 });
@@ -462,4 +500,6 @@ export const usageSchemaHistory = defineSubsystemHistory([
   ownProjectReferences(gitClaimImportsHistory),
   ownProjectReferences(threadUsageImportsHistory),
   threadToolDailyAggregatesHistory,
+  threadTurnWorkHistory,
+  threadTurnModeWorkHistory,
 ]);

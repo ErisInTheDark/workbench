@@ -2,7 +2,7 @@
  * Keywords: stats, import, reconciliation, cancellation, durable writes.
  * Exports:
  * - WorkbenchStatsImportControllerOptions: SQLite queues, usage hydration, Git hydration, clock, and scheduler ports. Keywords: stats, import, lifecycle.
- * - default WorkbenchStatsImportController: own one resumable background import run. Keywords: stats, import, controller, progress.
+ * - default WorkbenchStatsImportController: own one resumable background import run, ending with paced turn work recording. Keywords: stats, import, controller, progress.
  */
 import { randomUUID } from "node:crypto";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -17,6 +17,7 @@ import type {
   WorkbenchStatsUsageImportCandidate,
   WorkbenchStatsUsageImportSettlement,
 } from "../database/stats/WorkbenchStatsImportRepository";
+import type { TurnWorkProgress } from "../database/stats/WorkbenchTurnWorkRepository";
 
 export interface WorkbenchStatsImportControllerOptions {
   claims: {
@@ -30,6 +31,7 @@ export interface WorkbenchStatsImportControllerOptions {
     claimStatsClaimImport(runId: string, now: number): Promise<WorkbenchGitClaimImportCandidate | null>;
     claimStatsUsageImport(runId: string, harnesses: WorkbenchHarness[], now: number): Promise<WorkbenchStatsUsageImportCandidate | null>;
     readStatsImportProgress(state: WorkbenchStatsImportProgress["state"], revision: number, unsupported: number): Promise<WorkbenchStatsImportProgress>;
+    recordTurnWork(after: number, maxTurns: number, now: number): Promise<TurnWorkProgress>;
     repairStatsAttributions(now: number, threadId?: string | null): Promise<object>;
     settleStatsClaimImport(runId: string, candidate: WorkbenchGitClaimImportCandidate, settlement: WorkbenchGitClaimImportSettlement, now: number): Promise<WorkbenchStatsImportProgress>;
     settleStatsUsageImport(runId: string, candidate: WorkbenchStatsUsageImportCandidate, settlement: WorkbenchStatsUsageImportSettlement, now: number): Promise<WorkbenchStatsImportProgress>;
@@ -45,6 +47,7 @@ export interface WorkbenchStatsImportControllerOptions {
 }
 
 const PUBLISH_BATCH_SIZE = 25;
+const TURN_WORK_BATCH_SIZE = 8;
 
 export default class WorkbenchStatsImportController {
   private readonly lifetime = new AbortController();
@@ -53,6 +56,9 @@ export default class WorkbenchStatsImportController {
   private progress: WorkbenchStatsImportProgress = EMPTY_WORKBENCH_STATS_IMPORT_PROGRESS;
   private revision = 0;
   private starting: Promise<WorkbenchStatsImportProgress> | null = null;
+  private recordingTurnWork: Promise<void> | null = null;
+  /** Storage position every turn up to which is recorded, expired, or beyond measuring. */
+  private turnWorkFloor = 0;
   private unsupportedClaimCheckpoints = 0;
   private worker: Promise<void> | null = null;
 
@@ -181,8 +187,9 @@ export default class WorkbenchStatsImportController {
       if (settled % PUBLISH_BATCH_SIZE === 0 || progress.recentFailures.length > this.progress.recentFailures.length) {
         this.install(progress, "running");
       }
-      await (this.options.yieldToEventLoop ?? (() => new Promise<void>((resolve) => setImmediate(resolve))))();
+      await this.yield();
     }
+    await this.recordTurnWork();
     if (this.active) {
       this.install(await this.options.database.readStatsImportProgress(
         "complete",
@@ -190,6 +197,36 @@ export default class WorkbenchStatsImportController {
         this.unsupportedClaimCheckpoints,
       ), "complete");
     }
+  }
+
+  /**
+   * Records the work of every ended turn that still lacks it, a few turns per writer hold; callers share one walk.
+   * Turn work is measured from items retention will delete, and run statistics read nothing else.
+   */
+  recordTurnWork(): Promise<void> {
+    if (!this.active) return Promise.resolve();
+    this.recordingTurnWork ??= this.walkTurnWork().finally(() => { this.recordingTurnWork = null; });
+    return this.recordingTurnWork;
+  }
+
+  private async walkTurnWork() {
+    let cursor = this.turnWorkFloor;
+    let firstLive: number | null = null;
+    while (this.active) {
+      const step = await this.write(() => this.options.database.recordTurnWork(cursor, TURN_WORK_BATCH_SIZE, this.now()));
+      firstLive ??= step.firstLive;
+      cursor = step.cursor;
+      if (step.done) {
+        // The next walk resumes before the oldest turn still running, so its work is recorded once it ends.
+        this.turnWorkFloor = firstLive === null ? cursor : firstLive - 1;
+        return;
+      }
+      await this.yield();
+    }
+  }
+
+  private yield() {
+    return (this.options.yieldToEventLoop ?? (() => new Promise<void>((resolve) => setImmediate(resolve))))();
   }
 
   private install(progress: WorkbenchStatsImportProgress, state: WorkbenchStatsImportProgress["state"]) {

@@ -3,7 +3,8 @@
  * - WorkbenchClaimStatsExecutionRequestSchema: validate cwd-owned claim analysis.
  * - WorkbenchFeedbackStatsExecutionRequestSchema: validate cwd-owned feedback reads; only wb-channel reads from the Workbench root may span projects.
  * - WorkbenchToolStatsExecutionRequestSchema: validate cwd-owned tool value reads; --all-projects from the Workbench root spans every project.
- * - WORKBENCH_STATS_COMMANDS: deferred claim ranking, file-thread reads, agent feedback reads, and tool value ranking.
+ * - WorkbenchRunStatsExecutionRequestSchema: validate cwd-owned run comparison reads; --all-projects from the Workbench root spans every project.
+ * - WORKBENCH_STATS_COMMANDS: deferred claim ranking, file-thread reads, agent feedback reads, tool value ranking, and run comparison.
  */
 import { z } from "zod";
 import { WorkbenchClaimStatsRangeSchema } from "workbench-shared/workbench/stats/workbench-stats-claims-contract";
@@ -53,7 +54,14 @@ const toolsInputSchema = z.object({
 }).strict();
 export const WorkbenchToolStatsExecutionRequestSchema = toolsInputSchema.extend({ cwd }).strict();
 
-const TOOLS_USAGE = "wb stats tools [--range <7d|14d|30d|90d|365d>] [--sort <value|calls|cost|tool>] [--descending]";
+const runsInputSchema = z.object({
+  allProjects,
+  range: WorkbenchStatsRangeSchema.default("30d"),
+}).strict();
+export const WorkbenchRunStatsExecutionRequestSchema = runsInputSchema.extend({ cwd }).strict();
+
+const RUNS_USAGE = "wb stats runs [--range <7d|14d|30d|90d|365d>]";
+const TOOLS_USAGE ="wb stats tools [--range <7d|14d|30d|90d|365d>] [--sort <value|calls|cost|tool>] [--descending]";
 const FEEDBACK_USAGE = "wb stats feedback [--channel <wb|project>] [--category <bug|waste|confusion|opportunity>] [--sort <importance|newest>] [--range <7d|14d|30d|90d|365d|all>] [--page <n>] [--host <host>[:<folder>]]";
 
 export const WORKBENCH_STATS_COMMANDS = [defineWorkbenchAgentCommand({
@@ -125,5 +133,22 @@ export const WORKBENCH_STATS_COMMANDS = [defineWorkbenchAgentCommand({
   },
   buildRequest(input, { cwd }) {
     return postWorkbenchAgentCommand("/internal/stats/tools", { cwd, ...input });
+  },
+}), defineWorkbenchAgentCommand({
+  words: ["stats", "runs"],
+  usage: RUNS_USAGE,
+  workbenchRootUsage: `${RUNS_USAGE} [--all-projects]`,
+  rootOnlyInput: ["allProjects"],
+  description: "Compare models, and each model's efforts, on finished threads that went through the full Inspect to Review loop (subagents included): typical work time (waits excluded), cost, steers and phase split, from saved figures.",
+  effects: { readOnly: true, idempotent: true },
+  mcpDeferred: true,
+  helpGroups: ["stats"],
+  inputSchema: runsInputSchema,
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--all-projects"], values: ["--range"] });
+    return runsInputSchema.parse({ allProjects: flags.has("--all-projects"), range: flags.optional("--range") ?? "30d" });
+  },
+  buildRequest(input, { cwd }) {
+    return postWorkbenchAgentCommand("/internal/stats/runs", { cwd, ...input });
   },
 })] as const;

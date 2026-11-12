@@ -35,7 +35,7 @@ export default function WorkbenchStatsHeadline() {
   const cache = stats?.cacheEfficiency.totals.cacheHitPercent ?? null;
   const cards: Card[] = !stats ? [] : [
     {
-      label: "API-equivalent cost", value: formatMoney(stats.cost.totalUsd), primary: true,
+      label: "Estimated cost", value: formatMoney(stats.cost.totalUsd), primary: true,
       trend: stats.cost.buckets.map(({ totalUsd }) => totalUsd), trendClassName: "text-hue-40",
       comparison: { current: stats.cost.totalUsd, previous: stats.previous.costUsd },
     },
@@ -59,7 +59,7 @@ export default function WorkbenchStatsHeadline() {
       trend: stats.cacheEfficiency.buckets.map(({ cacheHitPercent }) => cacheHitPercent), trendClassName: "text-hue-300",
     },
   ];
-  const labels = ["API-equivalent cost", "Tokens", "Threads", "Turns", "Input cache hits"];
+  const labels = ["Estimated cost", "Tokens", "Threads", "Turns", "Input cache hits"];
   return (
     <dl aria-busy={loading} className={`m-0 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 [--hue-chroma:55%] ${statsReloadingClassName(loading && Boolean(stats))}`}>
       {(cards.length ? cards : labels.map((label, index) => ({ label, primary: index === 0 }))).map((card) => {

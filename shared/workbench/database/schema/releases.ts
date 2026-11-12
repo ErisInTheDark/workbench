@@ -123,6 +123,8 @@ const databaseReleases = Object.freeze({
   compactionHandoffs: release(113, "7b78f1bbea38cdcfb39aa25524f8ce78605f0b794f9e9e1477e6816472267dc2"),
   modelResponses: release(114, "edc8ffc189a78e15292aeed42fec0c5a22e66927a8eca550fd7b09ad453dbe08"),
   turnProfiles: release(115, "efea0dbc662a3f577c9ac5fd775610712fd3301c2ba52f6a49f8e48d7f80d176"),
+  turnWork: release(116, "2e7d092626db0f6120f6a6882034e60b258c80ae6e34aac28a23d2638a3b93c4"),
+  turnWorkVersion: release(117, "0325adf8019a1ed5bf892741dd79e8cc571f2f14cb23aef292d51a482b473b4a"),
 });
 
 export default databaseReleases;

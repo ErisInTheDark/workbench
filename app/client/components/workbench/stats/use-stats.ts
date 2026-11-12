@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchStatsProvider: hand the app-wide stats store to everything that reads stats.
- * - default useStats: read the stats filters, scope and actions; `useStats.usage/overview/limits/claims/feedback/tools/status` lease and read one section;
+ * - default useStats: read the stats filters, scope and actions; `useStats.usage/overview/limits/claims/feedback/tools/runs/status` lease and read one section;
  *   `useStats.failures` reads on-screen read failures; `useStats.store` reaches the store for the stats view's inputs;
  *   `useStats.feedbackReport` leases one feedback report; `useStats.modelNames` names feedback authors' models.
  */
@@ -44,6 +44,7 @@ useStats.limits = function useStatsLimits() { return useSection("limits"); };
 useStats.claims = function useStatsClaims() { return useSection("claims"); };
 useStats.feedback = function useStatsFeedback() { return useSection("feedback"); };
 useStats.tools = function useStatsTools() { return useSection("tools"); };
+useStats.runs = function useStatsRuns() { return useSection("runs"); };
 useStats.status = function useStatsStatus() { return useSection("status"); };
 /** Read failures across the sections on screen. */
 useStats.failures = function useStatsFailures() {

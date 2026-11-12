@@ -312,6 +312,75 @@ function mergeTools(sources: readonly StatsMergeSource<Section<"tools">>[]): Sec
   };
 }
 
+type RunModel = Section<"runs">["runs"]["models"][number];
+type RunFigures = RunModel["all"];
+
+/**
+ * Run counts and shapes add exactly. A median cannot be rebuilt from other medians, so typical figures become the
+ * run-weighted mean of each machine's own, which keeps phases adding up to the merged median.
+ */
+function mergeRunFigures(groups: readonly RunFigures[]): RunFigures {
+  if (groups.length === 1) return groups[0]!;
+  const runs = sum(groups, (group) => group.runs);
+  const weighted = <Item extends { runs: number }>(items: readonly Item[], value: (item: Item) => number) => {
+    const weight = sum(items, (item) => item.runs);
+    return weight ? sum(items, (item) => value(item) * item.runs) / weight : 0;
+  };
+  const priced = groups.flatMap((group) => group.costUsd ? [{ runs: group.runs, costUsd: group.costUsd, phases: group.phases }] : []);
+  const modes = [...new Set(groups.flatMap((group) => group.phases.map(({ mode }) => mode)))];
+  return {
+    runs,
+    workMs: {
+      low: Math.min(...groups.map((group) => group.workMs.low)),
+      median: weighted(groups, (group) => group.workMs.median),
+      high: Math.max(...groups.map((group) => group.workMs.high)),
+    },
+    costUsd: priced.length ? {
+      low: Math.min(...priced.map((group) => group.costUsd.low)),
+      median: weighted(priced, (group) => group.costUsd.median),
+      high: Math.max(...priced.map((group) => group.costUsd.high)),
+    } : null,
+    steers: weighted(groups, (group) => group.steers),
+    phases: modes.slice(0, 12).map((mode) => ({
+      mode,
+      workMs: weighted(groups, (group) => group.phases.find((phase) => phase.mode === mode)?.workMs ?? 0),
+      costUsd: priced.length ? weighted(priced, (group) => group.phases.find((phase) => phase.mode === mode)?.costUsd ?? 0) : null,
+    })),
+    histograms: {
+      workMs: groups[0]!.histograms.workMs.map((_, bin) => sum(groups, (group) => group.histograms.workMs[bin] ?? 0)),
+      costUsd: groups[0]!.histograms.costUsd.map((_, bin) => sum(groups, (group) => group.histograms.costUsd[bin] ?? 0)),
+    },
+  };
+}
+
+function mergeRunModels(models: readonly RunModel[]): RunModel {
+  if (models.length === 1) return models[0]!;
+  const efforts = [...new Set(models.flatMap((model) => model.efforts.map(({ effort }) => effort)))];
+  return {
+    provider: models[0]!.provider,
+    model: models[0]!.model,
+    all: mergeRunFigures(models.map((model) => model.all)),
+    efforts: efforts.map((effort) => ({
+      effort, ...mergeRunFigures(models.flatMap((model) => model.efforts.filter((entry) => entry.effort === effort).map(({ effort: _, ...figures }) => figures))),
+    })).sort((left, right) => right.runs - left.runs).slice(0, 12),
+  };
+}
+
+function mergeRuns(sources: readonly StatsMergeSource<Section<"runs">>[]): Section<"runs"> {
+  const grouped = new Map<string, RunModel[]>();
+  for (const model of sources.flatMap(({ data }) => data.runs.models)) {
+    const key = `${model.provider}\0${model.model ?? ""}`;
+    grouped.set(key, [...grouped.get(key) ?? [], model]);
+  }
+  return {
+    ...frameSource(sources).data,
+    generatedAt: Math.max(...sources.map(({ data }) => data.generatedAt)),
+    runs: {
+      models: [...grouped.values()].map(mergeRunModels).sort((left, right) => right.all.runs - left.all.runs).slice(0, 60),
+    },
+  };
+}
+
 function mergeStatus(sources: readonly StatsMergeSource<Section<"status">>[]): Section<"status"> {
   const progress = sources.map(({ data }) => data.historyImport);
   const source = (key: "claims" | "usage") => progress.reduce((total, item) => addFields(total, { ...item[key] }),
@@ -351,6 +420,7 @@ export function mergeStatsSections(sources: readonly StatsMergeSource[], context
     case "claims": return mergeClaims(typed<"claims">(), context);
     case "feedback": return mergeFeedback(typed<"feedback">());
     case "tools": return mergeTools(typed<"tools">());
+    case "runs": return mergeRuns(typed<"runs">());
     case "status": return mergeStatus(typed<"status">());
   }
 }

@@ -7,7 +7,7 @@ import { useWorkbenchProjectNavigation } from "../../../workbench/navigation/use
 import Tabs, { Tab } from "../../ui/Tabs";
 
 const LABELS: Record<WorkbenchStatsTab, { label: string; title: string }> = {
-  usage: { label: "Usage", title: "Providers, models, cost and tokens" },
+  usage: { label: "Usage", title: "Providers, models, cost, tokens and how models compare" },
   workspaces: { label: "Workspaces", title: "Contended files and agent feedback" },
   tools: { label: "Tools", title: "Tool calls against the prompt tokens they cost" },
 };

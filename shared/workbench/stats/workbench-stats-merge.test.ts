@@ -144,3 +144,32 @@ test("feedback ownership follows source daemon and id across machines", () => {
   ]).feedback;
   assert.deepEqual(merged.items.map(({ daemonId, owned }) => [daemonId, owned]), [["here", true], ["there", false]]);
 });
+
+type RunModel = WorkbenchStatsSectionData<"runs">["runs"]["models"][number];
+const runFigures = (runs: number, medianMs: number, inspectShare: number): RunModel["all"] => ({
+  runs, steers: 1,
+  workMs: { low: medianMs / 2, median: medianMs, high: medianMs * 2 }, costUsd: null,
+  phases: [
+    { mode: "Inspect", workMs: medianMs * inspectShare, costUsd: null },
+    { mode: "Implement", workMs: medianMs * (1 - inspectShare), costUsd: null },
+  ],
+  histograms: {
+    workMs: Array.from({ length: 24 }, (_, bin) => bin === 3 ? runs : 0),
+    costUsd: Array.from({ length: 24 }, (_, bin) => bin === 5 ? runs : 0),
+  },
+});
+
+test("one model's runs on two machines add up, and its merged phases still add up to its merged typical run", () => {
+  const model = (all: RunModel["all"], efforts: RunModel["efforts"]): RunModel => ({ provider: "claude", model: "opus", all, efforts });
+  const [merged] = merge<"runs">([
+    source("here", { ...EMPTY.runs, runs: { models: [model(runFigures(3, 1_000, 0.5), [{ effort: "medium", ...runFigures(3, 1_000, 0.5) }])] } }, true),
+    source("there", { ...EMPTY.runs, runs: { models: [model(runFigures(1, 5_000, 0.1), [
+      { effort: "medium", ...runFigures(1, 5_000, 0.1) }, { effort: "high", ...runFigures(2, 100, 0.5) },
+    ])] } }),
+  ]).runs.models;
+  const all = merged!.all;
+  assert.deepEqual([all.runs, all.histograms.workMs[3], all.histograms.costUsd[5], all.workMs.low, all.workMs.high], [4, 4, 4, 500, 10_000]);
+  assert.equal(all.workMs.median, 2_000);
+  assert.equal(all.phases.reduce((total, phase) => total + phase.workMs, 0), all.workMs.median);
+  assert.deepEqual(merged!.efforts.map(({ effort, runs }) => [effort, runs]), [["medium", 4], ["high", 2]]);
+});

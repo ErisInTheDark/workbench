@@ -63,6 +63,7 @@ function lifecycleFixture() {
       settleStatsClaimImport: async () => { writes.push("settle claim"); return progress("running"); },
       settleStatsUsageImport: async () => { writes.push("settle usage"); return progress("running"); },
       readStatsImportProgress: async () => progress("complete"),
+      recordTurnWork: async () => { writes.push("turn work"); return { cursor: 0, recorded: 0, done: true, firstLive: null }; },
     },
     harnesses: { hydrateUsage: async () => ({ state: "completed" }), listUsageHydrationHarnesses: async () => ["codex"] },
     reportFailure: (error) => { failures.push(error); },
@@ -154,6 +155,25 @@ test("reconciliation failure is reported without stopping history discovery", as
   assert.ok(failures.includes(failure));
 });
 
+test("turn work walks in yielding steps, one walk for concurrent callers, and the next walk resumes before the oldest running turn", async () => {
+  const { options } = lifecycleFixture();
+  const cursors: number[] = [];
+  let yields = 0;
+  options.database.recordTurnWork = async (after) => {
+    cursors.push(after);
+    if (after === 0) return { cursor: 10, recorded: 8, done: false, firstLive: 7 };
+    return { cursor: Math.max(after, 20), recorded: 1, done: true, firstLive: after < 15 ? 15 : null };
+  };
+  options.yieldToEventLoop = async () => { yields += 1; };
+  const controller = new WorkbenchStatsImportController(options);
+  await Promise.all([controller.recordTurnWork(), controller.recordTurnWork()]);
+  assert.deepEqual(cursors, [0, 10]);
+  assert.equal(yields, 1);
+  await controller.recordTurnWork();
+  await controller.dispose();
+  assert.deepEqual(cursors, [0, 10, 6]);
+});
+
 test("disposal preserves an issued database mutation but starts no follow-on work", async () => {
   const { options, writes } = lifecycleFixture();
   const entered = deferred<void>();
@@ -205,6 +225,7 @@ test("importer alternates claim and usage work while isolating item failures", a
         { completed: 0, failed: settledUsage, processed: settledUsage, total: 1, unavailable: 0 },
         { completed: settledClaims, failed: 0, processed: settledClaims, total: 1, unavailable: 0 },
       ),
+      recordTurnWork: async () => ({ cursor: 0, recorded: 0, done: true, firstLive: null }),
       repairStatsAttributions: async () => ({}),
       settleStatsClaimImport: async () => {
         settledClaims += 1;
@@ -255,6 +276,7 @@ test("importer coalesces concurrent starts into one background run", async () =>
       claimStatsClaimImport: async () => null,
       claimStatsUsageImport: async () => null,
       readStatsImportProgress: async () => progress("complete"),
+      recordTurnWork: async () => ({ cursor: 0, recorded: 0, done: true, firstLive: null }),
       repairStatsAttributions: async () => ({}),
       settleStatsClaimImport: async () => { throw new Error("Unexpected settlement."); },
       settleStatsUsageImport: async () => { throw new Error("Unexpected settlement."); },

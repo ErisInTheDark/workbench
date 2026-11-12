@@ -20,6 +20,7 @@
 - Naming a turn in Thread Recall is explicit recovery; relayed callers never trigger it.
 - Agent transcript reads reach any thread Thread Recall can when they name it, otherwise only the caller's project; unnamed cross-project reads need the Workbench root.
 - Aggregate expired `wb`/`wbex` call and failure facts before deletion. Count each removed call once.
+- Record each ended turn's work time per mode once, before its items expire. Stats never recompute timelines on read.
 - Collect only canonically unreachable transcript assets older than the one-hour admission grace. Addresses alone are not reachability.
 - Treat command presentation as derived and replaceable.
 - Rematching can replace presentation.

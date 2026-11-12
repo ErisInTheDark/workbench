@@ -19,9 +19,9 @@ export interface WorkbenchStatsObservationState {
   data: WorkbenchStatsResponse | null;
 }
 
-/** Thread activity can carry token usage, tool calls, claimants' tokens and report titles; imports touch every section. */
+/** Thread activity can carry token usage, tool calls, claimants' tokens, report titles and finished runs; imports touch every section. */
 const AFFECTED_SECTIONS = {
-  activity: ["usage", "tools", "claims", "feedback"],
+  activity: ["usage", "tools", "claims", "feedback", "runs"],
   claims: ["claims"],
   feedback: ["feedback"],
   import: WORKBENCH_STATS_SECTIONS,

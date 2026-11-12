@@ -48,6 +48,7 @@ export const EMPTY_WORKBENCH_STATS_SECTIONS: { [Section in WorkbenchStatsSection
   claims: { section: "claims", generatedAt: 0, claimHotspots: [], historyFailures: [] },
   feedback: { section: "feedback", generatedAt: 0, feedback: EMPTY_WORKBENCH_STATS_FEEDBACK },
   tools: { section: "tools", generatedAt: 0, tools: EMPTY_WORKBENCH_STATS_TOOLS },
+  runs: { section: "runs", generatedAt: 0, runs: { models: [] } },
   status: { section: "status", generatedAt: 0, failures: [], historyImport: EMPTY_WORKBENCH_STATS_IMPORT_PROGRESS },
 };
 

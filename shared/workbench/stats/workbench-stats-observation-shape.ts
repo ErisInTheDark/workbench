@@ -45,6 +45,9 @@ export const statsDataShape = observationShape.object({
       threads: observationShape.keyed(thread, item),
       workbench: observationShape.keyed((row: { tool: string }) => row.tool, item),
     } }),
+    runs: observationShape.object({ fields: {
+      models: observationShape.keyed((row: { provider: string; model: string | null }) => `${row.provider}/${row.model ?? ""}`, item),
+    } }),
     feedback: observationShape.object({ fields: {
       items: observationShape.keyed((row: { daemonId?: string | null; id: number }) => `${row.daemonId ?? ""}/${row.id}`, item),
       resolved: observationShape.keyed((row: { daemonId?: string | null; id: number }) => `${row.daemonId ?? ""}/${row.id}`, item),

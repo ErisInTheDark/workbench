@@ -66,6 +66,7 @@ function importPorts() {
     claimStatsClaimImport: async () => null,
     claimStatsUsageImport: async () => null,
     readStatsImportProgress: async () => importProgress,
+    recordTurnWork: async () => ({ cursor: 0, recorded: 0, done: true, firstLive: null }),
     repairStatsAttributions: async () => ({}),
     settleStatsClaimImport: async () => importProgress,
     settleStatsUsageImport: async () => importProgress,
@@ -193,6 +194,26 @@ test("the status section carries durable import status without reading SQLite st
   });
   try {
     assert.equal((await settled(controller, { projectIds: null, range: "7d", section: "status" })).historyImport.revision, 42);
+  } finally { await controller.dispose(); }
+});
+
+test("a runs read records ended turns' work first, for observations and the CLI alike", async () => {
+  const order: string[] = [];
+  const controller = new WorkbenchStatsController({
+    claims,
+    providers: providers(),
+    database: {
+      ...importPorts(),
+      recordTurnWork: async () => { order.push("record"); return { cursor: 0, recorded: 0, done: true, firstLive: null }; },
+      readStats: async (request) => { order.push("read"); return emptyStats(request); },
+      recordStatsClaimSnapshot: async () => undefined, recordStatsRateLimits: async () => undefined,
+    },
+    harnesses,
+  });
+  try {
+    await settled(controller, { projectIds: null, range: "7d", section: "runs" });
+    await controller.readRuns({ projectIds: null, range: "7d" });
+    assert.deepEqual(order, ["record", "read", "record", "read"]);
   } finally { await controller.dispose(); }
 });
 

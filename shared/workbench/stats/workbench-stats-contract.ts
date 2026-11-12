@@ -9,7 +9,7 @@
  * - STATS_TOKEN_TYPES/StatsTokenType: independently selectable billing categories.
  * - WORKBENCH_STATS_SECTIONS/WorkbenchStatsSectionSchema/WorkbenchStatsSection: independently observed parts of the stats view.
  * - WorkbenchStatsReadRequestSchema/WorkbenchStatsReadRequest: one section of a project-scoped, filtered stats request, or the feedback section narrowed to one report.
- * - WorkbenchStatsSectionSchemas/WorkbenchStatsResponseSchema/WorkbenchStatsResponse/WorkbenchStatsSectionData: one section's data: usage, limits, claims, feedback, tools, or status.
+ * - WorkbenchStatsSectionSchemas/WorkbenchStatsResponseSchema/WorkbenchStatsResponse/WorkbenchStatsSectionData: one section's data: usage, limits, claims, feedback, tools, runs, or status.
  * - statsRangeShape: shared UTC day/week window boundaries.
  * - statsPeriodShape: a range's buckets narrowed to a selected period.
  */
@@ -17,6 +17,7 @@ import { z } from "zod";
 import { ProviderKeySchema as harness } from "../provider/provider-key.ts";
 import { StatsCacheEfficiencySchema } from "./workbench-stats-cache-contract.ts";
 import { WorkbenchStatsFeedbackSchema } from "./workbench-stats-feedback-contract.ts";
+import { WorkbenchStatsRunsSchema } from "./workbench-stats-runs-contract.ts";
 import { WorkbenchStatsToolsSchema } from "./workbench-stats-tools-contract.ts";
 
 const finiteNonNegative = z.number().finite().nonnegative();
@@ -83,7 +84,7 @@ const StatsTokenTypesSchema = z.preprocess(
   z.array(z.enum(STATS_TOKEN_TYPES)).max(STATS_TOKEN_TYPES.length),
 );
 
-export const WORKBENCH_STATS_SECTIONS = ["usage", "limits", "claims", "feedback", "tools", "status"] as const;
+export const WORKBENCH_STATS_SECTIONS = ["usage", "limits", "claims", "feedback", "tools", "runs", "status"] as const;
 export const WorkbenchStatsSectionSchema = z.enum(WORKBENCH_STATS_SECTIONS);
 export type WorkbenchStatsSection = z.infer<typeof WorkbenchStatsSectionSchema>;
 
@@ -244,6 +245,9 @@ const FeedbackSectionSchema = section("feedback", { feedback: WorkbenchStatsFeed
 
 const ToolsSectionSchema = section("tools", { tools: WorkbenchStatsToolsSchema });
 
+/** Finished threads in the selected projects and period, compared per model and effort. */
+const RunsSectionSchema = section("runs", { runs: WorkbenchStatsRunsSchema });
+
 /** Import progress and capture failures are daemon-wide. */
 const StatusSectionSchema = section("status", {
   failures: z.array(z.object({
@@ -258,13 +262,15 @@ export const WorkbenchStatsSectionSchemas = {
   claims: ClaimsSectionSchema,
   feedback: FeedbackSectionSchema,
   limits: LimitsSectionSchema,
+  runs: RunsSectionSchema,
   status: StatusSectionSchema,
   tools: ToolsSectionSchema,
   usage: UsageSectionSchema,
 } as const satisfies Record<WorkbenchStatsSection, z.ZodObject>;
 
 export const WorkbenchStatsResponseSchema = z.discriminatedUnion("section", [
-  UsageSectionSchema, LimitsSectionSchema, ClaimsSectionSchema, FeedbackSectionSchema, ToolsSectionSchema, StatusSectionSchema,
+  UsageSectionSchema, LimitsSectionSchema, ClaimsSectionSchema, FeedbackSectionSchema, ToolsSectionSchema, RunsSectionSchema,
+  StatusSectionSchema,
 ]);
 export type WorkbenchStatsResponse = z.infer<typeof WorkbenchStatsResponseSchema>;
 export type WorkbenchStatsSectionData<Section extends WorkbenchStatsSection> = Extract<WorkbenchStatsResponse, { section: Section }>;

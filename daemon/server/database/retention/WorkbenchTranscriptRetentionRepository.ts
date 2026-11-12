@@ -1,13 +1,14 @@
 /*
  * Exports:
  * - WorkbenchTranscriptRetentionCutoffs: expiry clocks and observed threads excluded from whole-turn expiry.
- * - default WorkbenchTranscriptRetentionRepository: aggregate durable tool facts, keep expiring narrative searchable, and expire
+ * - default WorkbenchTranscriptRetentionRepository: aggregate durable tool facts, record expiring turns' work, keep expiring narrative searchable, and expire
  *   eligible result payloads in one atomic step and whole turns in bounded atomic batches. Results expire once their thread
  *   settles, or once old and superseded by a later meaningful turn.
  */
 import type Database from "better-sqlite3";
 import { purgeArchivedSearchNarrative, retainSearchNarrative } from "../history/WorkbenchHistoryIndex.ts";
 import { WORKBENCH_TOOL_SERVERS } from "../stats/WorkbenchToolStatsRepository.ts";
+import WorkbenchTurnWorkRepository from "../stats/WorkbenchTurnWorkRepository.ts";
 import {
   agentMessageInputSql,
   agentMessageOutputSql,
@@ -153,6 +154,7 @@ export default class WorkbenchTranscriptRetentionRepository {
     const turnIds = JSON.stringify(expiring);
     const batch = "SELECT value FROM json_each(@turnIds)";
     this.aggregateCandidateResults(`retained.item_id IS NULL AND item.turn_id IN (${batch})`, { turnIds });
+    new WorkbenchTurnWorkRepository(this.database).record(expiring as string[], expiredAt);
     retainSearchNarrative(this.database, "SELECT value FROM json_each(?)", [turnIds]);
     this.database.prepare(`DELETE FROM transcript_native_records WHERE turn_id IN (${batch})`).run({ turnIds });
     this.database.prepare(`DELETE FROM thread_items WHERE turn_id IN (${batch})`).run({ turnIds });

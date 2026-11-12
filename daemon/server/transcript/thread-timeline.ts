@@ -18,7 +18,7 @@ import { formatDuration } from "workbench-shared/workbench/format-duration";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { TurnProfileSnapshot } from "../database/thread-state/WorkbenchTurnProfileRepository.ts";
 import { usageDelta, type WorkbenchCumulativeTokenUsage } from "workbench-shared/workbench/stats/workbench-stats-usage";
-import { estimateApiTokenCost } from "../stats/api-pricing.ts";
+import { estimateUsageCost } from "../stats/token-cost.ts";
 import { timelineTime, type ThreadTimelineTiming } from "./timeline-time.ts";
 
 export type ThreadTimelineActivity = "read" | "edit" | "shell" | "tool";
@@ -46,6 +46,8 @@ export interface ThreadTimelineEvent {
   /** `output` is model text or reasoning, which bounds the window without splitting a phase. */
   kind: "call" | "input" | "mode" | "compaction" | "output" | "wait";
   label?: string;
+  /** The mode a `mode` event entered. */
+  mode?: string;
   modelResponse: string | null;
   /** When the item stopped, for events that carry no call. */
   endsAt?: number;
@@ -170,16 +172,10 @@ function normaliseCommand(command: string) {
 }
 
 function priceTurn(turn: ThreadTimelineTurn, usage: WorkbenchCumulativeTokenUsage) {
-  const cached = Math.min(usage.inputTokens, usage.cachedInputTokens);
-  const written = Math.min(Math.max(0, usage.inputTokens - cached), usage.cacheWriteInputTokens);
-  const estimate = estimateApiTokenCost({
-    cacheWriteInputTokens: written, cachedInputTokens: cached, inputTokens: usage.inputTokens, model: turn.model,
-    occurredAt: turn.endedAt, outputTokens: usage.outputTokens, provider: turn.provider, serviceTier: null,
+  const cost = estimateUsageCost(usage, {
+    model: turn.model, occurredAt: turn.endedAt, provider: turn.provider, serviceTier: null,
   });
-  return {
-    estimate, input: usage.inputTokens, output: usage.outputTokens,
-    freshInput: usage.inputTokens - cached - written, cachedInput: cached, cacheWriteInput: written,
-  };
+  return { ...cost, input: usage.inputTokens, output: usage.outputTokens };
 }
 
 /**

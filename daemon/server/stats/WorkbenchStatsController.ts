@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchStatsControllerOptions: database, harness, rename, tool catalogue, and warning ports.
- * - default WorkbenchStatsController: own imports, capture, agent feedback, streamed per-section stats observations (rename-aware claims, tool prompt cost, import status), one-shot tool reads for the CLI, limit history under each source's own account, refresh, failures, and disposal.
+ * - default WorkbenchStatsController: own imports, capture, agent feedback, streamed per-section stats observations (rename-aware claims, tool prompt cost, import status), one-shot tool and run reads for the CLI, limit history under each source's own account, refresh, failures, and disposal.
  */
 import type {
   WorkbenchAccountIdentity, WorkbenchAccountLimits, WorkbenchRateLimitSnapshot, WorkbenchRateLimitWindow,
@@ -50,6 +50,7 @@ export interface WorkbenchStatsControllerOptions {
     recordFeedback(entry: WorkbenchFeedbackRecord): Promise<number>;
     recordStatsClaimSnapshot(snapshot: WorkbenchGitClaimSnapshot): Promise<void>;
     recordStatsRateLimits(observation: WorkbenchRateLimitObservation): Promise<void>;
+    recordTurnWork: WorkbenchStatsImportControllerOptions["database"]["recordTurnWork"];
     repairStatsAttributions: WorkbenchStatsImportControllerOptions["database"]["repairStatsAttributions"];
     settleStatsClaimImport: WorkbenchStatsImportControllerOptions["database"]["settleStatsClaimImport"];
     settleStatsUsageImport: WorkbenchStatsImportControllerOptions["database"]["settleStatsUsageImport"];
@@ -230,6 +231,7 @@ export default class WorkbenchStatsController {
       case "status": return await this.readStatus();
       case "usage":
       case "limits": return await this.readStored({ ...request, section: request.section }, [], null, signal);
+      case "runs": return await this.readRuns(request, signal);
       case "feedback": {
         const workbenchProjectId = this.options.resolveWorkbenchProjectId ? await this.options.resolveWorkbenchProjectId() : null;
         if (this.options.resolveWorkbenchProjectId && !workbenchProjectId) {
@@ -315,6 +317,13 @@ export default class WorkbenchStatsController {
   async readTools(request: Omit<WorkbenchStatsReadRequest, "section">) {
     if (!this.active) throw new Error("Stats controller is disposed.");
     return await this.withToolCosts(await this.readStored({ ...request, section: "tools" }));
+  }
+
+  /** One runs section, for observations and the CLI alike. Ended turns are recorded first, so a thread that just finished counts. */
+  async readRuns(request: Omit<WorkbenchStatsReadRequest, "section">, signal?: AbortSignal) {
+    if (!this.active) throw new Error("Stats controller is disposed.");
+    await this.importer.recordTurnWork();
+    return await this.readStored({ ...request, section: "runs" }, [], null, signal);
   }
 
   async readClaims(request: WorkbenchClaimStatsRequest) {

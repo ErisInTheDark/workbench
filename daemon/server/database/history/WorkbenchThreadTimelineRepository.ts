@@ -2,7 +2,7 @@
  * Exports:
  * - ThreadTimelineWindow: the time bounds one timeline read honours.
  * - ThreadActivity: what a thread is doing now, for the live subagent list.
- * - default WorkbenchThreadTimelineRepository: one bounded classified read of a thread's recent work, and its live activity facts.
+ * - default WorkbenchThreadTimelineRepository: one bounded classified read of a thread's recent work, one turn's classified items, and live activity facts.
  */
 import type Database from "better-sqlite3";
 import WorkbenchTurnProfileRepository from "../thread-state/WorkbenchTurnProfileRepository.ts";
@@ -109,7 +109,7 @@ interface UsageRow {
   turn_index: number;
 }
 
-const itemQuery = `
+const itemSelect = `
   SELECT i.id, i.type, i.created_at, i.thread_id, tr.id AS turn_id, tr.turn_index, tr.state AS turn_state,
     tl.started_at, tl.completed_at, tl.first_seen_at, tl.last_seen_at, tl.model_response,
     um.input_kind, it.state AS interaction_state, it.resolved_at, fc.state AS file_change_state,
@@ -127,12 +127,16 @@ const itemQuery = `
   LEFT JOIN thread_item_tool_outputs o ON o.item_id = i.id
   LEFT JOIN thread_operation_process_sources p ON p.item_id = i.id
   LEFT JOIN thread_operation_tool_sources ts ON ts.item_id = i.id
-  LEFT JOIN thread_operation_callable_tool_sources c ON c.item_id = i.id
+  LEFT JOIN thread_operation_callable_tool_sources c ON c.item_id = i.id`;
+const itemQuery = `${itemSelect}
   WHERE tr.thread_id = @threadId
     AND (@since IS NULL OR i.created_at >= @since)
     AND (@until IS NULL OR i.created_at <= @until)
   ORDER BY tr.turn_index DESC, i.item_position DESC, i.id DESC
   LIMIT ${ITEM_BOUND + 1}`;
+const turnItemQuery = `${itemSelect}
+  WHERE tr.id = @turnId
+  ORDER BY i.item_position, i.id`;
 
 /** One SQL condition over item alias `i` for work that really changed a file, shared by the window and activity reads. */
 function editedInSql() {
@@ -240,6 +244,22 @@ export default class WorkbenchThreadTimelineRepository {
       title: thread.title,
       truncated: rows.length > ITEM_BOUND,
       turns,
+    };
+  }
+
+  /**
+   * Every item of one turn as it stands when it is over, classified like `read`; null for an unknown turn. A call or
+   * wait the turn left unfinished ends where it was last seen instead of growing to the present. Index-backed by the
+   * turn, so it needs no item bound.
+   */
+  readTurn(turnId: string): Pick<ThreadTimelineFacts, "events" | "turns"> | null {
+    const turn = this.database.prepare("SELECT thread_id, turn_index FROM thread_turns WHERE id = ?").get(turnId) as
+      { thread_id: string; turn_index: number } | undefined;
+    if (!turn) return null;
+    const items = this.database.prepare(turnItemQuery).all({ turnId }) as ItemRow[];
+    return {
+      events: this.#events(items, this.#commandActions(items), this.#editPaths(items), 0),
+      turns: this.#turnRange(turn.thread_id, turn.turn_index, turn.turn_index),
     };
   }
 
@@ -374,7 +394,7 @@ export default class WorkbenchThreadTimelineRepository {
           // Re-selecting the current mode is not a switch, so it must not invent a phase.
           if (mode && mode !== applied) {
             applied = mode;
-            events.push({ ...base, kind: "mode", label: `mode ${mode}` });
+            events.push({ ...base, kind: "mode", label: `mode ${mode}`, mode });
           }
           const call = this.#call(row, actions.get(row.id) ?? [], now);
           if (call) events.push({ ...base, at: call.startedAt, call, kind: "call" });
@@ -470,11 +490,12 @@ export default class WorkbenchThreadTimelineRepository {
   /** Usage for the turns this window actually shows, with their real end, so cost lands where each turn ended. */
   #turns(items: readonly ItemRow[]): ThreadTimelineTurn[] {
     if (!items.length) return [];
-    const firstIndex = items[0]!.turn_index;
-    const lastIndex = items.at(-1)!.turn_index;
-    const threadId = items[0]!.thread_id;
+    return this.#turnRange(items[0]!.thread_id, items[0]!.turn_index, items.at(-1)!.turn_index);
+  }
+
+  #turnRange(threadId: string, firstIndex: number, lastIndex: number): ThreadTimelineTurn[] {
     const rows = this.database.prepare(`
-      SELECT tr.id turn_id, tr.turn_index, tr.harness_id, tr.created_at admitted_at,
+      SELECT tr.id turn_id, tr.turn_index, tr.harness_id, COALESCE(tr.started_at, tr.created_at) admitted_at,
         COALESCE(tr.ended_at, tr.started_at, tr.created_at) ended_at, u.model, u.model_is_mixed,
         u.cumulative_input_tokens, u.cumulative_cached_input_tokens, u.cumulative_cache_write_input_tokens,
         u.cumulative_output_tokens, u.cumulative_reasoning_output_tokens, u.cumulative_total_tokens

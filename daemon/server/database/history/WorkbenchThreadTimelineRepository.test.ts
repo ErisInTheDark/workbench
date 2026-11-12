@@ -319,6 +319,8 @@ test("a running call in a live turn measures to this read, while a settled turn'
     const live = facts.events.find(event => event.position === 2)?.call;
     assert.equal(settled?.endedAt, 100, "a stale settled row never grows to now");
     assert.ok((live?.endedAt ?? 0) >= before, "a live turn's running call is current work");
+    const over = new WorkbenchThreadTimelineRepository(db).readTurn("live");
+    assert.equal(over?.events[0]?.call?.endedAt, 200, "one turn read as over never grows its unfinished call to now");
   } finally { db.close(); }
 });
 

@@ -376,6 +376,20 @@ test("unsettled threads keep old results from their latest meaningful turn onwar
   } finally { database.close(); }
 });
 
+test("an expiring turn's work is recorded from its items before they are deleted", () => {
+  const database = new Database(":memory:");
+  try {
+    database.pragma("foreign_keys = ON");
+    installWorkbenchDatabaseSchema(database);
+    seed(database, "gone", 1);
+    turn(database, { threadId: "gone", turnId: "gone-turn", createdAt: 1 });
+    settleItems(database, "gone", "gone-turn", 1, [userMessage("gone-ask", "please")]);
+    assert.equal(new WorkbenchTranscriptRetentionRepository(database).expireTurnPayloads({ expiredAt: 1_000, transcriptCutoff: 100 }, 10), 1);
+    assert.equal(database.prepare("SELECT COUNT(*) FROM thread_items").pluck().get(), 0);
+    assert.deepEqual(database.prepare("SELECT turn_id, user_inputs FROM thread_turn_work").all(), [{ turn_id: "gone-turn", user_inputs: 1 }]);
+  } finally { database.close(); }
+});
+
 test("settled threads expire results regardless of age while unsettled results wait a day", () => {
   const database = new Database(":memory:");
   try {

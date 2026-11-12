@@ -11,6 +11,8 @@ import { installWorkbenchDatabaseSchema } from "../workbench-database-schema.ts"
 import WorkbenchTranscriptRepository from "../transcript/WorkbenchTranscriptRepository.ts";
 import type { WorkbenchTranscriptAtomicObservation } from "../transcript/workbench-transcript-types.ts";
 import WorkbenchStatsRepository from "./WorkbenchStatsRepository.ts";
+import WorkbenchTurnWorkRepository from "./WorkbenchTurnWorkRepository.ts";
+import { estimateTokenCost } from "../../stats/token-cost.ts";
 import { STATS_TOKEN_TYPES, WorkbenchStatsResponseSchema } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
@@ -154,7 +156,10 @@ test("selected output applies to totals, pricing basis, and usage drivers", () =
     const result = new WorkbenchStatsRepository(database).read(request, now);
     assert.equal(result.tokens.totals.all, 300);
     assert.equal(result.tokens.totals.input, 0);
-    assert.equal(result.cost.totalUsd, 0.0045);
+    assert.equal(result.cost.totalUsd, estimateTokenCost({
+      cacheWriteInputTokens: 100, cachedInputTokens: 200, inputTokens: 1_000, outputTokens: 300,
+      model: "gpt-5.4", provider: "codex", serviceTier: "standard",
+    })!.byTokenType.output);
     assert.equal(result.cost.basis.exactModelTokens, 300);
     assert.equal(result.models[0]?.tokens, 300);
     assert.equal(result.topThreads[0]?.tokens, 300);
@@ -677,6 +682,13 @@ function seedUsage(database: Database.Database, options: {
   }]);
 }
 
+/** What the estimator charges one uncached usage fact, so these tests protect aggregation rather than price lists. */
+function priced(model: string, provider: "codex" | "claude", input: number, output: number) {
+  return estimateTokenCost({
+    cacheWriteInputTokens: 0, cachedInputTokens: 0, inputTokens: input, outputTokens: output, model, provider, serviceTier: null,
+  })!.totalUsd;
+}
+
 test("project scope reads exactly the selected projects and breaks usage down by project and provider", () => {
   const database = createDatabase();
   try {
@@ -688,14 +700,51 @@ test("project scope reads exactly the selected projects and breaks usage down by
     const repository = new WorkbenchStatsRepository(database);
     const scoped = repository.read({ projectIds: [testProjectIds.project, testProjectIds.other], range: "7d", section: "usage" }, now);
     assert.equal(scoped.tokens.totals.all, 1_200_000);
-    assert.equal(scoped.cost.totalUsd, 20.5);
+    const codex = priced("gpt-5.4", "codex", 200_000, 0);
+    const claude = priced("claude-opus-5-5", "claude", 0, 1_000_000);
+    assert.equal(scoped.cost.totalUsd, Number((codex + claude).toFixed(8)));
     assert.deepEqual(new Map(scoped.projects.map(({ projectId, costUsd }) => [projectId, costUsd])), new Map([
-      [testProjectIds.project, 0.5],
-      [testProjectIds.other, 20],
+      [testProjectIds.project, codex],
+      [testProjectIds.other, claude],
     ]));
     assert.deepEqual(new Set(scoped.providers.map(({ provider }) => provider)), new Set(["codex", "claude"]));
     assert.equal(repository.read({ projectIds: null, range: "7d", section: "usage" }, now).tokens.totals.all, 1_450_000);
     assert.equal(repository.read({ projectIds: [], range: "7d", section: "usage" }, now).tokens.totals.all, 0);
+  } finally { database.close(); }
+});
+
+test("runs are completed full-loop threads, subagents included, whose every turn has work recorded under the current rule", () => {
+  const database = createDatabase();
+  try {
+    const now = Date.UTC(2026, 8, 4, 12);
+    const finish = (id: string, kind: "topLevel" | "subagent", status: "completed" | "blocked") => {
+      database.prepare(`INSERT INTO workbench_thread_states
+        (thread_id, thread_kind, harness_id, title, activity_at, provider_observed) VALUES (?, ?, 'codex', ?, 1, 1)`).run(id, kind, id);
+      database.prepare(`INSERT INTO workbench_thread_lifecycle
+        (thread_id, lifecycle_kind, reason, settled, agent_status, updated_at) VALUES (?, ?, ?, 0, ?, 1)`)
+        .run(id, status === "completed" ? "completed" : "needsAttention", status === "completed" ? "agentCompleted" : "agentBlocked", status);
+    };
+    for (const id of ["done", "blocked", "child", "unrecorded", "stale"]) {
+      seedUsage(database, { id, projectId: testProjectIds.project, at: now - 60_000, model: "gpt-5.4", input: 200_000, output: 0 });
+    }
+    finish("done", "topLevel", "completed");
+    finish("blocked", "topLevel", "blocked");
+    finish("child", "subagent", "completed");
+    new WorkbenchTurnWorkRepository(database).recordPending(0, 10, now);
+    database.prepare("DELETE FROM thread_turn_mode_work").run();
+    const passThrough = database.prepare("INSERT INTO thread_turn_mode_work (turn_id, position, mode, work_ms) VALUES (?, ?, ?, 1)");
+    for (const id of ["done", "blocked", "child", "unrecorded", "stale"]) {
+      ["Inspect", "Brief", "Implement", "Review"].forEach((mode, position) => passThrough.run(id, position, mode));
+    }
+    finish("unrecorded", "topLevel", "completed");
+    finish("stale", "topLevel", "completed");
+    database.prepare("DELETE FROM thread_turn_work WHERE turn_id = 'unrecorded'").run();
+    database.prepare("UPDATE thread_turn_work SET work_version = 1 WHERE turn_id = 'stale'").run();
+    const result = new WorkbenchStatsRepository(database).read({ projectIds: [testProjectIds.project], range: "7d", section: "runs" }, now);
+    assert.equal(WorkbenchStatsResponseSchema.safeParse(result).success, true);
+    assert.deepEqual(result.runs.models.map(({ all, model, provider }) => [provider, model, all.runs]), [["codex", "gpt-5.4", 2]]);
+    assert.equal(result.runs.models[0]!.all.costUsd?.median, priced("gpt-5.4", "codex", 200_000, 0));
+    assert.equal(new WorkbenchStatsRepository(database).read({ projectIds: [], range: "7d", section: "runs" }, now).runs.models.length, 0);
   } finally { database.close(); }
 });
 
@@ -709,7 +758,7 @@ test("the previous window compares the same length immediately before the range"
     seedUsage(database, { id: "ancient", projectId: testProjectIds.project, at: now - 20 * day, model: "gpt-5.4", input: 250_000, output: 0 });
     const result = new WorkbenchStatsRepository(database).read({ projectIds: null, range: "7d", section: "usage" }, now);
     assert.equal(result.tokens.totals.all, 100_000);
-    assert.deepEqual(result.previous, { costUsd: 0.5, threadCount: 1, tokens: 200_000, turnCount: 1 });
+    assert.deepEqual(result.previous, { costUsd: priced("gpt-5.4", "codex", 200_000, 0), threadCount: 1, tokens: 200_000, turnCount: 1 });
   } finally { database.close(); }
 });
 
@@ -727,7 +776,7 @@ test("unpriced models keep their tokens but never contribute or borrow cost", ()
     `).run();
     const result = new WorkbenchStatsRepository(database).read({ projectIds: null, range: "7d", section: "usage" }, now);
     assert.equal(result.tokens.totals.all, 3_200_007);
-    assert.equal(result.cost.totalUsd, 0.5);
+    assert.equal(result.cost.totalUsd, priced("gpt-5.4", "codex", 200_000, 0));
     assert.equal(result.cost.basis.unpricedTokens, 3_000_007);
     assert.deepEqual(result.cost.unpricedModels, [
       { model: "mystery-model", provider: "codex", tokens: 3_000_000 },

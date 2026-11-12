@@ -51,6 +51,7 @@ interface WorkbenchAgentDirectPort {
   executeCpuProfile?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeClaimStats?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeToolStats?: (body: object, signal: AbortSignal) => Promise<Response>;
+  executeRunStats?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeFeedbackSubmit?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeTodoRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeThreadStateRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
@@ -490,6 +491,10 @@ export default class WorkbenchAgentCommandController {
     if (request.path === "/internal/stats/tools" && request.body) {
       if (!this.direct.executeToolStats) throw new Error("Tool statistics are not configured.");
       return await this.direct.executeToolStats(request.body, signal);
+    }
+    if (request.path === "/internal/stats/runs" && request.body) {
+      if (!this.direct.executeRunStats) throw new Error("Run statistics are not configured.");
+      return await this.direct.executeRunStats(request.body, signal);
     }
     if (request.path === "/internal/stats/feedback" && request.body) {
       if (!this.direct.executeFeedbackStats) throw new Error("Feedback statistics are not configured.");

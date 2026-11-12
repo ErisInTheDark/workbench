@@ -28,6 +28,7 @@ import WorkbenchAgentCommandLogger from "./WorkbenchAgentCommandLogger";
 import WorkbenchMcpNode from "./WorkbenchMcpNode";
 import WorkbenchTokenCountController from "./WorkbenchTokenCountController";
 import WorkbenchClaimStatsController from "./WorkbenchClaimStatsController";
+import WorkbenchRunStatsCommandController from "./WorkbenchRunStatsCommandController";
 import WorkbenchToolStatsCommandController from "./WorkbenchToolStatsCommandController";
 import WorkbenchFeedbackCommandController from "./WorkbenchFeedbackCommandController";
 import WorkbenchThreadStateCommandController from "./WorkbenchThreadStateCommandController";
@@ -106,6 +107,13 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         return { id: project.id, name: projectCatalog.getCurrentSnapshot().data.find(({ id }) => id === project.id)?.name ?? project.id };
       },
       read: async (request) => await stats.readTools(request),
+    });
+    const runStats = new WorkbenchRunStatsCommandController({
+      resolveProject: async (cwd) => {
+        const { project } = await projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, { endpointName: "Run statistics" });
+        return { id: project.id, name: projectCatalog.getCurrentSnapshot().data.find(({ id }) => id === project.id)?.name ?? project.id };
+      },
+      read: async (request) => await stats.readRuns(request),
     });
     const feedback = new WorkbenchFeedbackCommandController({
       resolveCaller: async ({ cwd, harness, threadId }, signal) => {
@@ -460,6 +468,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       },
       executeClaimStats: async (body, signal) => await claimStats.execute(body, signal),
       executeToolStats: async (body, signal) => await toolStats.execute(body, signal),
+      executeRunStats: async (body, signal) => await runStats.execute(body, signal),
       executeFeedbackSubmit: async (body, signal) => await feedback.submit(body, signal),
       executeThreadStateRequest: async (body, signal) => await threadStateCommand.execute(body, signal),
       executeCompactionRequest: async (body, signal) => {

@@ -43,6 +43,14 @@ test("Claude models price through the Anthropic catalogue with snapshot and cont
   assert.equal(estimateApiTokenCost({ ...usage, model: "claude-sonnet-4-6[1m]", provider: "claude" })?.totalUsd, 18);
 });
 
+test("Claude cache writes cost the 1-hour rate through the Claude harness and the 5-minute rate through API routes", () => {
+  const written = { ...usage, cacheWriteInputTokens: 1_000_000, outputTokens: 0 };
+  const harness = estimateApiTokenCost({ ...written, model: "claude-fable-5-2", provider: "claude" });
+  const api = estimateApiTokenCost({ ...written, model: "anthropic/claude-fable-5-2", provider: "opencode" });
+  assert.equal(harness?.byTokenType.cacheWrite, 16);
+  assert.equal(api?.byTokenType.cacheWrite, 10);
+});
+
 test("DeepSeek Flash uses combined effective pricing across billing routes and peak hours", () => {
   for (const model of [
     "opencode/deepseek-v4.1-flash", "opencode-go/deepseek-v4.1-flash", "commandcode/deepseek/deepseek-v4.1-flash",

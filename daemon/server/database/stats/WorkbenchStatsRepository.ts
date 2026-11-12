@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchRateLimitObservation: typed durable rate-limit input.
  * - WorkbenchStoredStatsSection: stats sections SQLite answers (every section but daemon-owned status).
- * - default WorkbenchStatsRepository: own live claim/rate writes, claimed-root discovery, and one bounded SQLite section read at a time (usage, limits, claims, feedback, tools).
+ * - default WorkbenchStatsRepository: own live claim/rate writes, claimed-root discovery, and one bounded SQLite section read at a time (usage, limits, claims, feedback, tools, runs).
  */
 import type Database from "better-sqlite3";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -21,6 +21,7 @@ import type { WorkbenchGitClaimRename, WorkbenchGitClaimSnapshot } from "../../s
 import WorkbenchUsageStatsRepository from "./WorkbenchUsageStatsRepository.ts";
 import WorkbenchClaimStatsRepository, { type WorkbenchClaimedRoot } from "./WorkbenchClaimStatsRepository.ts";
 import WorkbenchFeedbackRepository from "./WorkbenchFeedbackRepository.ts";
+import WorkbenchRunStatsRepository from "./WorkbenchRunStatsRepository.ts";
 import WorkbenchToolStatsRepository from "./WorkbenchToolStatsRepository.ts";
 import WorkbenchProjectRepository from "../project/WorkbenchProjectRepository.ts";
 
@@ -188,6 +189,10 @@ export default class WorkbenchStatsRepository {
         case "tools": return {
           generatedAt: now, section: "tools",
           tools: new WorkbenchToolStatsRepository(this.database).read(request.projectIds, period, now),
+        };
+        case "runs": return {
+          generatedAt: now, section: "runs",
+          runs: new WorkbenchRunStatsRepository(this.database).read(request.projectIds, period),
         };
       }
       throw new Error(`Stats section ${String(request.section)} is not stored in SQLite.`);
