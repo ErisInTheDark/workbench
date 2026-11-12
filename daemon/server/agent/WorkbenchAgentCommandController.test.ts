@@ -877,7 +877,7 @@ test("aborts the direct subagent wait when the native caller disconnects", async
   );
   const server = await startController(controller);
   try {
-    const body = subagentCommandBody(["subagent", "wait", "--id", "child-thread"]);
+    const body = subagentCommandBody(["subagent", "wait", "--id", "child-thread", "--yield-ms", "60000"]);
     const request = http.request(`${server.origin}/daemon/agent-command`, {
       headers: {
         "Content-Length": Buffer.byteLength(body),

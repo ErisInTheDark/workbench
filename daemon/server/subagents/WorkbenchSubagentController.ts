@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WorkbenchSubagentControllerOptions: provider operations, durable store, message-wait observations, settle handover ports and validated project dependencies.
+ * - WorkbenchSubagentControllerOptions: provider operations, durable store, message/claim-wait observations, settle handover ports and validated project dependencies.
  * - default WorkbenchSubagentController: own durable parent-child metadata, authorization, cross-harness lifecycle, per-child settlement with optional handover and the lanes left working after it, promotion into top-level threads and the user taking a promoted child back, forwarding or denying children's approvals, parents' shell policies and the children a shell audit reads, the live facts an unsettled list shows, and waits that end on caller abort or runtime drain, reporting shell policy stops; children in other folders or on other daemons go through WorkbenchRemoteSubagents.
  */
 import { randomUUID } from "node:crypto";
@@ -19,6 +19,7 @@ import {
 } from "../lib/workbench/project/agent-endpoint-project";
 import {
   countSubagentLanes,
+  renderSubagentClaimWait,
   renderSubagentQuestionnaireOutput,
   renderSubagentSettleOutput,
   renderSubagentTurnOutput,
@@ -50,6 +51,8 @@ import {
 } from "../lib/workbench/subagent/subagent-shell-policy";
 import type { ShellAuditChildren } from "../transcript/WorkbenchShellAuditController";
 import { z } from "zod";
+import type { GitArcWait } from "workbench-shared/workbench/git/git-arc-wait";
+import type WorkbenchGitArcWaitController from "../git/WorkbenchGitArcWaitController";
 
 interface PendingQuestionnaireList {
   data: Array<Omit<WorkbenchPendingUserInputRequest, "harness">>;
@@ -104,6 +107,7 @@ export interface WorkbenchSubagentControllerOptions {
   /** Settle handover: move every todo from one thread to another, returning the ids they received. */
   moveTodos?(fromThreadId: WorkbenchThreadId, toThreadId: WorkbenchThreadId): Promise<number[]>;
   messageWaits?: Pick<WorkbenchMessageWaitController, "isWaitingFor" | "subscribePending">;
+  gitWaits?: Pick<WorkbenchGitArcWaitController, "read" | "subscribe">;
   /** One way into a top-level thread for a child in this folder; refuses settled children. */
   promoteThread?(threadId: WorkbenchThreadId): Promise<void>;
   /** Shown outside-sandbox requests: read and decide a child's, and ask the user on a parent's thread. */
@@ -187,6 +191,7 @@ export default class WorkbenchSubagentController {
   private readonly moveTodos: WorkbenchSubagentControllerOptions["moveTodos"];
   private readonly threadState: WorkbenchSubagentControllerOptions["threadState"];
   private readonly messageWaits: WorkbenchSubagentControllerOptions["messageWaits"];
+  private readonly gitWaits: WorkbenchSubagentControllerOptions["gitWaits"];
   private readonly remote: WorkbenchSubagentControllerOptions["remote"];
   private readonly network: WorkbenchSubagentControllerOptions["network"];
   private readonly promoteThread: WorkbenchSubagentControllerOptions["promoteThread"];
@@ -215,6 +220,7 @@ export default class WorkbenchSubagentController {
     moveTodos,
     threadState,
     messageWaits,
+    gitWaits,
     remote,
     network,
     promoteThread,
@@ -241,6 +247,7 @@ export default class WorkbenchSubagentController {
     this.moveTodos = moveTodos;
     this.threadState = threadState;
     this.messageWaits = messageWaits;
+    this.gitWaits = gitWaits;
   }
 
   beginRuntimeDrain() {
@@ -270,7 +277,7 @@ export default class WorkbenchSubagentController {
       const params = isRecord(message.params) ? { ...message.params } : {};
       if (message.method === "workbench/subagent/wait") {
         const signal = callerSignal ? AbortSignal.any([callerSignal, this.lifetime.signal]) : this.lifetime.signal;
-        return { id, result: await untilAborted(this.canonicalParams(params).then(canonical => this.wait(canonical, signal)), signal) };
+        return { id, result: await this.waitWithYield(params, signal) };
       }
       if (message.method === "workbench/subagent/approval" || message.method === "workbench/subagent/promote"
         || message.method === "workbench/subagent/shell-policy") {
@@ -383,11 +390,11 @@ export default class WorkbenchSubagentController {
       const row = remoteRows.get(relationship.threadId);
       if (row) return {
         ...relationship, activityStatus: row.lifecycle.kind === "working" ? "active" as const : "inactive" as const,
-        lastActivityAt: row.activityAt, lifecycle: row.lifecycle, pinned: row.pinned,
+        lastActivityAt: row.activityAt, lifecycle: row.lifecycle, pinned: row.pinned, claimWait: row.claimWait,
       };
       const entry = await this.threadState?.getEntry(project.project.id, relationship.harness, relationship.threadId);
       return entry?.entryKind === "subagent"
-        ? { ...relationship, activityStatus: entry.lifecycle.kind === "working" ? "active" as const : "inactive" as const, lastActivityAt: entry.activityAt, lifecycle: entry.lifecycle, pinned: entry.pinned }
+        ? { ...relationship, activityStatus: entry.lifecycle.kind === "working" ? "active" as const : "inactive" as const, lastActivityAt: entry.activityAt, lifecycle: entry.lifecycle, pinned: entry.pinned, claimWait: this.gitWaits?.read(relationship.threadId) }
         : { ...relationship, activityStatus: "unknown" as const, lastActivityAt: relationship.updatedAt, pinned: false };
     }));
     if (!joinActivity) return rows;
@@ -646,6 +653,31 @@ export default class WorkbenchSubagentController {
     return (await this.pendingQuestionnaires(record.harness)).find((entry) => entry.threadId === record.threadId) ?? null;
   }
 
+  private async waitWithYield(params: Record<string, unknown>, caller: AbortSignal) {
+    const deadline = z.number().int().positive().parse(params.yieldUntil);
+    const expiry = new AbortController();
+    const yielded = new Error("Subagent wait yielded.");
+    const timer = setTimeout(() => expiry.abort(yielded), Math.max(0, deadline - Date.now()));
+    const signal = AbortSignal.any([caller, expiry.signal]);
+    try {
+      return await untilAborted(this.canonicalParams(params).then(canonical => this.wait(canonical, signal)), signal);
+    } catch (error) {
+      if (error !== yielded || caller.aborted) throw error;
+      return { yielded: true, output: "No selected child became ready before the yield time. Inspect progress or wait again." };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async claimWaitOutput(record: WorkbenchSubagentRelationship, claims: GitArcWait) {
+    const roster = await this.subagentStore.list({ parentThreadId: record.parentThreadId, projectId: record.projectId });
+    const names = new Map(roster.subagents.map(child => [child.threadId, child.name]));
+    return {
+      claimWait: { threadId: record.threadId, ...claims },
+      output: renderSubagentClaimWait(record.name, claims, record.parentThreadId, names),
+    };
+  }
+
   private async wait(params: Record<string, unknown>, signal: AbortSignal) {
     const records = await this.ownedRecords(params);
     await this.assertUnlocked(records[0]!.projectId, records);
@@ -658,11 +690,16 @@ export default class WorkbenchSubagentController {
     if (this.threadState) {
       type Ready =
         | { kind: "message"; record: WorkbenchSubagentRelationship }
+        | { kind: "claims"; record: WorkbenchSubagentRelationship; claims: GitArcWait }
         | { kind: "lifecycle"; entry: Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }>; record: WorkbenchSubagentRelationship };
       const recordKeys = new Set(records.map((record) => `${record.harness}:${record.threadId}`));
       const selectReady = async (): Promise<Ready | null> => {
         const waiting = waitingForParent();
         if (waiting) return { kind: "message", record: waiting };
+        for (const record of records) {
+          const claims = this.gitWaits?.read(record.threadId);
+          if (claims) return { kind: "claims", record, claims };
+        }
         for (const record of records) {
           const entry = await this.threadState!.getEntry(record.projectId, record.harness, record.threadId);
           if (signal.aborted) throw signal.reason;
@@ -675,6 +712,11 @@ export default class WorkbenchSubagentController {
       const unsubscribeMessages = this.messageWaits?.subscribePending(() => {
         const record = waitingForParent();
         if (record) selected.resolve({ kind: "message", record });
+      });
+      const unsubscribeClaims = this.gitWaits?.subscribe(threadId => {
+        const record = records.find(record => record.threadId === threadId);
+        const claims = record && this.gitWaits?.read(threadId);
+        if (record && claims) selected.resolve({ kind: "claims", record, claims });
       });
       const unsubscribeState = this.threadState.subscribe((projectId, entry) => {
         if (entry.entryKind !== "subagent" || projectId !== records[0]!.projectId || !recordKeys.has(`${entry.identity.harness}:${entry.identity.threadId}`)) return;
@@ -690,10 +732,12 @@ export default class WorkbenchSubagentController {
         ready = await selected.promise;
       } finally {
         unsubscribeMessages?.();
+        unsubscribeClaims?.();
         unsubscribeState();
         signal.removeEventListener("abort", onAbort);
       }
       if (ready.kind === "message") return messageWaitOutput(ready.record);
+      if (ready.kind === "claims") return await this.claimWaitOutput(ready.record, ready.claims);
       if (ready.entry.pinned) return { output: `Subagent ${ready.record.name} (${await this.publicThreadId(ready.record.threadId, ready.record.projectId)}) was locked by the user.` };
       const thread = await this.provider(ready.record.harness).threads.readLatest(ready.record.threadId);
       const pending = ready.entry.lifecycle.kind === "needsAttention" && ready.entry.lifecycle.reason === "pendingInput"
@@ -712,6 +756,10 @@ export default class WorkbenchSubagentController {
     while (true) {
       const waiting = waitingForParent();
       if (waiting) return messageWaitOutput(waiting);
+      for (const record of records) {
+        const claims = this.gitWaits?.read(record.threadId);
+        if (claims) return await this.claimWaitOutput(record, claims);
+      }
       const pendingByScope = new Map<string, Promise<PendingQuestionnaireList["data"]>>();
       const states = await Promise.all(records.map(async (record) => {
         const scopeKey = `${record.harness}\0${record.cwd}`;
@@ -779,6 +827,13 @@ export default class WorkbenchSubagentController {
       for (const record of records) {
         const threadId = await this.publicThreadId(record.threadId, record.projectId).catch(() => record.threadId);
         const row = rows.get(record.threadId);
+        const claims = row?.claimWait ?? (!record.location ? this.gitWaits?.read(record.threadId) : null);
+        if (claims) {
+          const result = await this.claimWaitOutput(record, claims);
+          return record.location && record.location.daemonId !== self
+            ? { ...result, output: formatUntrustedRemoteOutput({ hostname: record.location.hostname, source: `subagent ${record.name}` }, result.output) }
+            : result;
+        }
         if (row && (row.pinned || row.lifecycle.kind !== "working")) {
           if (row.pinned) return { output: `Subagent ${record.name} (${threadId}) was locked by the user.` };
           const text = row.output ?? "";
@@ -808,6 +863,7 @@ export default class WorkbenchSubagentController {
       const stops = [
         remote.subscribeChanges(parents => { if (parents.includes(caller.threadId)) woken.resolve(); }),
         this.messageWaits?.subscribePending(() => { if (waitingForParent()) woken.resolve(); }) ?? (() => undefined),
+        this.gitWaits?.subscribe(threadId => { if (records.some(record => record.threadId === threadId)) woken.resolve(); }) ?? (() => undefined),
         this.threadState?.subscribe((_projectId, entry) => {
           if (entry.entryKind !== "draft" && records.some(record => record.threadId === entry.identity.threadId)) woken.resolve();
         }) ?? (() => undefined),

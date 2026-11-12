@@ -33,6 +33,7 @@ import { copyComposerSettings } from "workbench-shared/workbench/thread/thread-p
 import { renderSubagentQuestionnaireOutput, renderSubagentTurnOutput } from "../lib/workbench/subagent/subagent-output";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
 import type WorkbenchSubagentStore from "./WorkbenchSubagentStore";
+import type WorkbenchGitArcWaitController from "../git/WorkbenchGitArcWaitController";
 
 type FolderTarget = Extract<NetworkTarget, { kind: "folder" }>;
 type Outcome = { text: string | null; data: unknown };
@@ -83,6 +84,7 @@ export default class WorkbenchRemoteSubagents {
   readonly #changes = new Set<(parentThreadIds: readonly WorkbenchThreadId[]) => void>();
   readonly #stops: Array<() => void> = [];
   readonly #endedTurnNotes = new Map<WorkbenchThreadId, { turnKey: string; note: string | null }>();
+  readonly #notices = new AbortController();
 
   constructor(private readonly ports: {
     network: RemoteSubagentNetwork;
@@ -94,6 +96,7 @@ export default class WorkbenchRemoteSubagents {
     auditCommands(threadIds: readonly WorkbenchThreadId[], query: RemoteCommandAuditQuery): Promise<RemoteCommandAuditResult>;
     /** One child thread's live facts, for its parent's list. */
     readChildActivity(threadId: WorkbenchThreadId): Promise<WorkbenchSubagentActivityFacts>;
+    gitWaits?: Pick<WorkbenchGitArcWaitController, "read" | "subscribe">;
     provider(harness: WorkbenchHarness): Pick<WorkbenchProvider, "threads" | "interactions">;
     profiles(): Promise<{ profiles: WorkbenchComposerProfile[] }>;
     resolveProject(projectId: ProjectId): Promise<{ id: ProjectId; rootPath: string; daemonProject: boolean }>;
@@ -124,12 +127,38 @@ export default class WorkbenchRemoteSubagents {
       const key = `${entry.lifecycle.kind}:${entry.lifecycle.settled}:${entry.pinned}`;
       if (reported.get(entry.identity.threadId) === key) return;
       reported.set(entry.identity.threadId, key);
-      void ports.network.family({ threadId: entry.identity.threadId, title: entry.title }, entry.parentDaemonId, { kind: "childChanged" },
-        AbortSignal.timeout(60_000)).catch(error => ports.log({ source: "SUBAGENT", subject: "remote parent child-change notice", status: "failed", error }));
+      this.notifyParent(entry);
+    }));
+    if (ports.gitWaits) this.#stops.push(ports.gitWaits.subscribe(threadId => {
+      void this.reportClaimWaitChange(threadId).catch(error => {
+        if (!this.#notices.signal.aborted) ports.log({
+          source: "SUBAGENT", subject: "remote parent claim-wait notice", status: "failed", error,
+        });
+      });
     }));
   }
 
-  dispose() { for (const stop of this.#stops.splice(0)) stop(); }
+  private async reportClaimWaitChange(threadId: WorkbenchThreadId) {
+    const resolved = await this.ports.resolveThread(threadId);
+    if (!resolved) return;
+    const entry = await this.ports.threadState.getEntry(resolved.projectId, resolved.harness, threadId);
+    if (entry?.entryKind === "subagent") this.notifyParent(entry);
+  }
+
+  private notifyParent(entry: Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }>) {
+    if (!entry.parentDaemonId || this.#notices.signal.aborted) return;
+    void this.ports.network.family({ threadId: entry.identity.threadId, title: entry.title }, entry.parentDaemonId,
+      { kind: "childChanged" }, AbortSignal.any([this.#notices.signal, AbortSignal.timeout(60_000)])).catch(error => {
+      if (!this.#notices.signal.aborted) this.ports.log({
+        source: "SUBAGENT", subject: "remote parent child-change notice", status: "failed", error,
+      });
+    });
+  }
+
+  dispose() {
+    this.#notices.abort();
+    for (const stop of this.#stops.splice(0)) stop();
+  }
 
   /** Wakes waits on any of `parentThreadIds` when a remote child reports a change. */
   subscribeChanges(listener: (parentThreadIds: readonly WorkbenchThreadId[]) => void) {
@@ -414,6 +443,7 @@ export default class WorkbenchRemoteSubagents {
       const rendered = !thread ? null : pending ? renderSubagentQuestionnaireOutput(thread, pending.request) : renderSubagentTurnOutput(thread, entry.lifecycle);
       return {
         threadId, lifecycle: entry.lifecycle, activityAt: entry.activityAt, pinned: entry.pinned, needsInteraction: Boolean(pending),
+        claimWait: working ? this.ports.gitWaits?.read(threadId) ?? null : null,
         output: rendered === null ? null : [rendered, note].filter(Boolean).join("\n\n"),
       };
     }));

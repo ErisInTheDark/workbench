@@ -68,7 +68,7 @@ const WorkdirFields = {
 const WorkdirSchema = z.object(WorkdirFields);
 
 function offersWaitTimeout(definition: WorkbenchAgentCommandDefinition, shape: WorkbenchMcpInputShape) {
-  return shape.waitTimeouts && definition.mcpSteerInterruptible === true;
+  return shape.waitTimeouts && definition.mcpSteerInterruptible === true && definition.mcpWaitTimeout !== false;
 }
 
 export function getWorkbenchMcpCommandInputSchema(definition: WorkbenchAgentCommandDefinition, shape: WorkbenchMcpInputShape): z.ZodType {

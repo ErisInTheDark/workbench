@@ -1,6 +1,6 @@
 <docs tools="request_user_input message_wait subagent_wait subagent_queue git_arc_wait">
 <!-- Prevent agents from restarting a lifecycle wait, polling it, or treating a Code cell yield as completion. -->
-<!-- Claude and OpenCode cannot leave a running call, so steer-interruptible waits offer an MCP-layer `timeoutMs`; Codex cells yield instead and never see it. Re-calling is safe: waits re-read state, undelivered messages persist, queue places survive. Polling with short timeouts burns turns, so it stays forbidden. Shell `yield_ms` answers while the command runs on, early on a steer so the steer is never held behind the window; its turn ending stops it, so agents must collect it with `shell_wait` within the turn. -->
+<!-- Subagent waits own a required yield window across CLI and providers; the call ends, not the children. Other steer-interruptible waits offer Claude/OpenCode MCP-layer `timeoutMs`; Codex cells yield instead. Re-calling an answered wait is safe: waits re-read state, undelivered messages persist, queue places survive. Polling with short windows burns turns, so it stays forbidden. Shell `yield_ms` answers while the command runs on, early on a steer so the steer is never held behind the window; its turn ending stops it, so agents must collect it with `shell_wait` within the turn. -->
 ## Workbench Long Waits
 
 <harness:codex>
@@ -30,19 +30,19 @@ After a still-running result, call `functions.wait` with the returned cell id:
 
 If `functions.wait` returns another still-running result, call it again with the same cell id and arguments. Repeat until the cell completes. Scoped reloads preserve the call. A steer interrupts only tools that declare steer interruption; `request_user_input` survives steers.
 
-Do not call the original Workbench wait tool again. Do not add a timeout to the original tool call. Do not sleep, poll, start a parallel wait, or write timeout commentary. A 25-minute cell yield is not a lifecycle deadline, failure, or reason to set blocked status.
+Never restart a still-running call. After `subagent_wait` yields, inspect progress before waiting again. Do not add script timeouts, sleep, poll, start parallel waits, or write timeout commentary. A Code-cell yield is not a lifecycle deadline, failure or reason to mark blocked.
 
 If a steer interrupts the wait, apply it before more work.
 </harness:codex>
 <harness:opencode>
 Use one blocking Workbench wait in one `execute` call. Await the owning `tools.wb.*` tool directly and return its result. The same program may run independent finite WB calls concurrently. Do not restart, poll, add a script timeout, or start another wait. The call remains owned until the tool returns.
 
-To do other work meanwhile, pass the tool's `timeoutMs`. A timed-out result is not failure; call the same tool again to keep waiting. Long shell commands take `yield_ms`: the command runs on until your turn ends; collect it with `shell_wait`.
+`subagent_wait` uses `yield_ms`; other steer-interruptible waits use `timeoutMs`. Yielding/timing out isn't failure: inspect progress, then wait again if needed. Long shell commands take `yield_ms`: the command runs on until your turn ends; collect it with `shell_wait`.
 
 If a steer interrupts the wait, apply it before more work.
 </harness:opencode>
 <harness:claude>
-A wait blocks your turn until it returns. To do other work meanwhile, pass the tool's `timeoutMs`. A timed-out result is not failure; call the same tool again to keep waiting. Long shell commands take `yield_ms`: the command runs on until your turn ends; collect it with `shell_wait`. Do not poll with short timeouts or start a parallel wait.
+A wait blocks until it returns. `subagent_wait` uses `yield_ms`; other steer-interruptible waits use `timeoutMs`. Yielding/timing out isn't failure: inspect progress, then wait again if needed. Long shell commands take `yield_ms`: the command runs on until your turn ends; collect it with `shell_wait`. Do not poll with short windows or start a parallel wait.
 
 If a steer interrupts the wait, apply it before more work.
 </harness:claude>

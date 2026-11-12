@@ -44,6 +44,7 @@
 - Consecutive commit-mode acceptances in one repository land as one ref transaction with one claim transition and outcome; the first invalid entry publishes only the valid prefix.
 - Batched acceptance progress advances past each proposal once its commit is built or it lands alone; publishing progress never waits inside the landing.
 - Proposal waits target one owned ID or every proposal pending when an all-target wait attaches. They complete only after every target commits, fail when any target becomes terminal without committing, and wake from Git arc mutations without polling.
+- Live plan waits expose current claim blockers to the owner's parent. Reporting never transfers claims; retries preserve the selected plan baseline.
 - Arc tree and held-path composition and mirroring stop once their caller disconnects.
 - Held-path reads list exactly an arc tree's held paths, and their baseline holds the arc tree's bytes there, without snapshotting the worktree. Their contents read from that immutable baseline outside the Git gate and ship only paths whose bytes differ from the caller's disk digests.
 - Arc trees hold every file of other threads' live claims, clean and planned new files included, at HEAD plus the sealed layers the caller builds on, in any lifecycle phase, never those threads' unrelated sealed layers.

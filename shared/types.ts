@@ -104,7 +104,7 @@
  * - WorkbenchSubagentRelationship: subagent relationship contract.
  * - WorkbenchSubagentActivityFacts: a child's stored live facts, read only for an unsettled list.
  * - WorkbenchSubagentActivity: a child's live facts, or why its own daemon could not report them.
- * - WorkbenchSubagentSummary: subagent summary alias.
+ * - WorkbenchSubagentSummary: relationship, lifecycle, claim-wait and live activity summary.
  * - WorkbenchSubagentPage: paginated subagent response.
  * - WorkbenchComposerProfileSlot: composer profile slot identity.
  * - WorkbenchComposerProfileSelection/WorkbenchComposerProfileTargetSelection: unloaded browser selection and exact durable target selection.
@@ -979,6 +979,7 @@ export type WorkbenchSubagentActivity =
   | { kind: "unavailable"; hostname: string };
 
 export interface WorkbenchSubagentSummary extends WorkbenchSubagentRelationship {
+  claimWait?: import("./workbench/git/git-arc-wait").GitArcWait | null;
   activityStatus: "active" | "inactive" | "unknown";
   lastActivityAt: number;
   /** List-only live facts; absent elsewhere, including every wait read. */

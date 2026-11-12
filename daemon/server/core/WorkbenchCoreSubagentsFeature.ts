@@ -44,7 +44,7 @@ export default class WorkbenchCoreSubagentsFeature {
     /** One thread's workflow mode and process documents, joined into the live facts its parent's list shows. */
     threadWorkflow: Pick<WorkbenchThreadWorkflowReader, "read">;
     facts: Pick<WorkbenchThreadFactsFeature, "settlementHold" | "todos" | "networkHistory" | "instructionSelection">;
-    gitArc: Pick<WorkbenchGitArcFeature, "executeRequest">;
+    gitArc: Pick<WorkbenchGitArcFeature, "executeRequest" | "waits">;
     /** Built after this feature, read at call time. */
     approvals: () => Pick<WorkbenchApprovalController, "list" | "pendingFor" | "decide" | "request">;
     questionnaires: () => Pick<WorkbenchQuestionnaireController, "canDeliver" | "deliver">;
@@ -68,6 +68,7 @@ export default class WorkbenchCoreSubagentsFeature {
         isWaitingFor: (caller, sender) => this.messages.isWaitingFor(caller, sender),
         subscribePending: listener => this.messages.subscribePending(listener),
       },
+      gitWaits: ports.gitArc.waits,
       identities,
       // Queues are built last in this feature; a note asked for before then has nothing to report.
       queueReleaseNote: threadId => (this.queues as WorkbenchSubagentQueueController | undefined)?.takeReleaseNote(threadId) ?? null,

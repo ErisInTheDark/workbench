@@ -351,7 +351,7 @@ test("CLI help and dispatch enforce every command audience", async () => {
     ["subagent_profiles", []],
     ["subagent_settle", ["--id", "child"]],
     ["subagent_stop", ["--id", "child"]],
-    ["subagent_wait", ["--id", "child"]],
+    ["subagent_wait", ["--id", "child", "--yield-ms", "60000"]],
     ["subagent_promote", ["--id", "child"]],
     ["subagent_approval", ["--id", "child", "--deny"]],
     ["subagent_shell_policy", []],
@@ -1361,11 +1361,12 @@ test("parses the cwd-owned subagent suite and requires managed thread identity",
   ], options)).kind, "error");
 
   const wait = await parseWorkbenchAgentCliCommand([
-    "subagent", "wait", "--id", "child-thread", "--id", "other-child",
+    "subagent", "wait", "--id", "child-thread", "--id", "other-child", "--yield-ms", "60000",
   ], options);
   assert.equal(wait.kind, "request");
   if (wait.kind === "request") {
-    assert.deepEqual(wait.request.body, {
+    const { yieldUntil: _deadline, ...body } = wait.request.body!;
+    assert.deepEqual(body, {
       action: "wait",
       callerThreadId: "parent-thread",
       cwd: "C:/workspace",
@@ -1374,7 +1375,7 @@ test("parses the cwd-owned subagent suite and requires managed thread identity",
     });
   }
   assert.equal((await parseWorkbenchAgentCliCommand([
-    "subagent", "wait", "--id", "child-thread", "--id", "child-thread",
+    "subagent", "wait", "--id", "child-thread", "--id", "child-thread", "--yield-ms", "60000",
   ], options)).kind, "error");
   assert.equal((await parseWorkbenchAgentCliCommand(["subagent", "stop", "--id", "child-thread"], options)).kind, "request");
   assert.equal((await parseWorkbenchAgentCliCommand(["subagent", "profiles"], { ...options, callerThreadId: null })).kind, "error");

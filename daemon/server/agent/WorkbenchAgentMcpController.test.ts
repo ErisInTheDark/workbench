@@ -549,7 +549,7 @@ test("mcp_call on server wb honours keep and keepOnly, and refuses them where it
     assert.equal(kept.length, 2, "nothing is kept without keep");
 
     assert.equal((await call({ ...rg, keepOnly: true })).isError, true);
-    const wait = await call({ server: "wb", tool: "subagent_wait", arguments: { names: ["mira"] }, keep: "found" });
+    const wait = await call({ server: "wb", tool: "subagent_wait", arguments: { names: ["mira"], yield_ms: 60_000 }, keep: "found" });
     assert.equal(wait.isError, true);
     assert.match(responseText(wait), /long wait/u);
   } finally {
@@ -1163,7 +1163,7 @@ test("stale parent-only tools cannot dispatch for a canonical child caller", asy
       subagent_profiles: {},
       subagent_settle: { threadIds: ["child"] },
       subagent_stop: { threadIds: ["child"] },
-      subagent_wait: { threadIds: ["child"] },
+      subagent_wait: { threadIds: ["child"], yield_ms: 60_000 },
       subagent_promote: { threadIds: ["child"] },
       subagent_approval: { threadId: "child", decision: "deny" },
       subagent_shell_policy: {},
@@ -1376,7 +1376,7 @@ test("releases HTTP admission and propagates caller cancellation across controll
   try {
     const call = client.callTool({
       _meta: { threadId: "thread-1" },
-      arguments: { names: ["momo"] },
+      arguments: { names: ["momo"], yield_ms: 60_000 },
       name: "subagent_wait",
     }, undefined, { signal: abort.signal });
     const serverSignal = await executionStarted.promise;
@@ -1458,7 +1458,7 @@ for (const readsStructured of [false, true]) {
       assert.equal((recorded[0]?.structuredContent as { kind?: string } | undefined)?.kind, "success");
 
       const wait = await controller.call(scope, {
-        arguments: { names: ["momo"] }, detachableShell: true, meta: {}, name: "subagent_wait", requestId: 2, signal: new AbortController().signal,
+        arguments: { names: ["momo"], yield_ms: 60_000 }, detachableShell: true, meta: {}, name: "subagent_wait", requestId: 2, signal: new AbortController().signal,
       });
       assert.ok(wait.kind === "detached");
       requestRegistry.interruptThreadWaits(threadId);
@@ -1872,7 +1872,7 @@ test("thread steer interruption ends declared waits but preserves questionnaires
   try {
     const subagentCall = client.callTool({
       _meta: { threadId: "thread-1" },
-      arguments: { names: ["momo"] },
+      arguments: { names: ["momo"], yield_ms: 60_000 },
       name: "subagent_wait",
     });
     const titleCall = client.callTool({
@@ -1947,7 +1947,7 @@ test("a steer during detached wait transcript admission interrupts before comman
   const call = controller.call(
     { clientScope: "client", projectLocal: true, provider: "codex", subagent: false },
     {
-      arguments: { names: ["momo"] },
+      arguments: { names: ["momo"], yield_ms: 60_000 },
       detachableShell: true,
       meta: {},
       name: "subagent_wait",
@@ -2009,27 +2009,28 @@ function timedWaitController(yieldsLongWaits: boolean) {
 test("a timed wait ends with a non-error timed-out result, keeps timeoutMs out of the command, and yields to an earlier steer", async () => {
   const { callTool, controller, deadlines, listedProperties, recorded, requestRegistry, scope, threadId, timeOut } = timedWaitController(false);
   try {
-    assert.ok((await listedProperties("subagent_wait")).includes("timeoutMs"));
+    assert.ok((await listedProperties("git_arc_wait")).includes("timeoutMs"));
+    assert.equal((await listedProperties("subagent_wait")).includes("timeoutMs"), false);
     assert.ok((await listedProperties("subagent_queue")).includes("timeoutMs"));
     assert.equal((await listedProperties("thread_state")).includes("timeoutMs"), false);
     assert.equal((await listedProperties("request_user_input")).includes("timeoutMs"), false);
     const rejected = await callTool("thread_state", { timeoutMs: 1_000 });
     assert.ok(rejected.kind === "result" && rejected.result.isError);
 
-    const timed = await callTool("subagent_wait", { names: ["momo"], timeoutMs: 300_000 });
+    const timed = await callTool("git_arc_wait", { timeoutMs: 300_000 });
     assert.ok(timed.kind === "detached");
     assert.equal(deadlines[0]?.timeoutMs, 300_000);
     assert.ok(timed.call.request);
     assert.equal(timed.call.request.body?.timeoutMs, undefined);
-    assert.deepEqual(timed.call.request.body?.names, ["momo"]);
+    assert.equal(timed.call.request.body?.action, "arcWait");
     timeOut(0);
     const timedOut = await controller.finish(scope, timed.call, { error: timed.call.signal.reason });
     timed.call.unregister();
     assert.equal(timedOut.isError, false);
-    assert.match(responseText(timedOut), /call subagent_wait again/u);
+    assert.match(responseText(timedOut), /call git_arc_wait again/u);
     assert.deepEqual(recorded.at(-1)?.structuredContent, { kind: "timedOut", version: 1 });
 
-    const steered = await callTool("subagent_wait", { names: ["momo"], timeoutMs: 300_000 });
+    const steered = await callTool("git_arc_wait", { timeoutMs: 300_000 });
     assert.ok(steered.kind === "detached");
     requestRegistry.interruptThreadWaits(threadId);
     timeOut(1);
@@ -2038,7 +2039,7 @@ test("a timed wait ends with a non-error timed-out result, keeps timeoutMs out o
     assert.deepEqual(recorded.at(-1)?.structuredContent, { kind: "interruptedBySteer", version: 1 });
     assert.equal(interrupted.isError, false);
 
-    const untimed = await callTool("subagent_wait", { names: ["momo"] });
+    const untimed = await callTool("git_arc_wait", {});
     assert.ok(untimed.kind === "detached");
     assert.equal(deadlines.length, 2, "a wait without timeoutMs gets no deadline");
     untimed.call.unregister();
@@ -2412,7 +2413,7 @@ test("declared waits survive runtime drain, release their generation and finish 
   try {
     const oldCall = oldClient.callTool({
       _meta: { threadId: "old-thread" },
-      arguments: { names: ["momo"] },
+      arguments: { names: ["momo"], yield_ms: 60_000 },
       name: "subagent_wait",
     });
     await oldStarted.promise;

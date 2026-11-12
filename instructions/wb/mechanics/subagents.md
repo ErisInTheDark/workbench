@@ -42,9 +42,9 @@ Let the active agent identity influence child names. Do not use task slugs, role
 <docs tools="subagent_wait">
 ### waiting
 
-<tool id="subagent_wait" /> accepts any number of `names` and `threadIds` and returns when the first selected child needs attention, completes, or stops.
+Batch selected children in one <tool id="subagent_wait" /> call, never concurrent waits. On yield, inspect activity; omit dependencies you cannot yet address.
 
-Pass every active child in one wait call. Treat it as a Workbench Long Wait. Do not use separate concurrent waits.
+For claim waits: transfer approved parent-owned claims with <tool id="git_arc_release" /> `fromPlan`, sequence the blocker, or message the child.
 
 <!-- Parents running many children kept settling a finished one, replying, then waiting on the rest while free lanes sat empty; counts were only checked when a wait woke them, so they drifted down unnoticed. A settle is the moment a lane frees: its receipt shows what still works per profile, and this gate makes refilling the price of the next wait. Not-applicable never resolves an item, so the count cannot be skipped. Coordinators also lost decisions between settles: a child called something unused, stale or done, the parent acted on it without updating its notes, deleted half-built approved work as unread, and stale lane status made it re-ask the user. Settle is the natural checkpoint for a full notes sweep, not only the child's findings. -->
 After a settle, <tool id="subagent_wait" /> is denied until you file this **Gotcha Checklist**:

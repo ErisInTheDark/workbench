@@ -100,12 +100,12 @@ async function settled(fakes: readonly FakeThreadModelServer[], journey: Provide
 
 interface Followed { name: string; runtime: IsolatedWorkbench; projectId: string; threadId: string; journey: ProviderThreadJourney }
 
-/** Each thread's durable turns in brief, so a failed run shows which thread did what; reads with their own deadline. */
+/** Each thread's latest durable turn; full histories remain in the retained scenario diagnostics. */
 async function describeThreads(followed: readonly Followed[]) {
   for (const { name, runtime, projectId, threadId } of followed) {
     const journey = new ProviderThreadJourney(runtime, "codex", projectId, threadId, AbortSignal.timeout(30_000));
     try {
-      const turns = (await journey.durable()).turns.map(turn => `${turn.status}: ${turn.items.map(item => {
+      const turns = (await journey.durable()).turns.slice(-1).map(turn => `${turn.status}: ${turn.items.map(item => {
         const { type, tool, text, result, error, arguments: args } = item as Record<string, unknown>;
         const brief = JSON.stringify({ tool, args, text, result, error }).replace(/\\n/gu, " ");
         return `${String(type)} ${brief.slice(0, 600)}`;
@@ -246,15 +246,15 @@ test("threads on two daemons network only through the app relay and the target's
       tool("subagent_create", {
         folder: "tower", profileId: profile.id, name: "Bea", title: "Remote child", message: "Say done.", userVisibleSimpleVersion: "Say done.",
       }),
-      fakeCodexTool("subagent_wait", { names: ["Bea"] }),
+      fakeCodexTool("subagent_wait", { names: ["Bea"], yield_ms: 60_000 }),
       tool("subagent_list", {}),
       tool("subagent_create", {
         profileId: profile.id, name: "Ada", title: "Local child", message: "Wait for Bea.", userVisibleSimpleVersion: "Wait for Bea.",
       }),
       tool("message_agent", { name: "Bea", message: "Message Ada.", userVisibleSimpleVersion: "Message Ada." }),
       fakeCodexTool("message_wait", { names: ["Ada"] }),
-      fakeCodexTool("subagent_wait", { names: ["Ada"] }),
-      fakeCodexTool("subagent_wait", { names: ["Bea"] }),
+      fakeCodexTool("subagent_wait", { names: ["Ada"], yield_ms: 60_000 }),
+      fakeCodexTool("subagent_wait", { names: ["Bea"], yield_ms: 60_000 }),
       tool("subagent_promote", { names: ["Bea"] }),
       tool("subagent_settle", { names: ["Ada"] }),
       ...turn({ text: "Children settled." }),
@@ -335,6 +335,62 @@ test("threads on two daemons network only through the app relay and the target's
     const resettled = await toolResult(tJourney, "subagent_settle");
     assert.ok(!/fail|cannot/iu.test(resettled), `T must settle Bea after taking her back: ${resettled.slice(0, 400)}`);
     await poll(() => b.threadSummary(bea, signal), summary => summary?.summary.row.lifecycle.settled === true, signal);
+
+    mark("a remote child's Git claim wait wakes its parent without ending the child");
+    fakeB.enqueue(turn({ steps: [
+      tool("thread_state", { mode: "Inspect" }),
+      tool("git_plan_start", { intentName: "hold claim-wait fixture", addPaths: ["claim-wait-proof.txt"] }),
+    ], text: "Holding the fixture claim." }));
+    const blockerId = await b.launchDraft(projectB.id, selection(profile), "Hold a fixture claim.");
+    const blocker = await follow("claim holder (B)", b, projectB.id, blockerId);
+    await settled(fakes, blocker, "Holding the fixture claim.");
+
+    fakeB.enqueueLane("Wait for held claims.", [
+      tool("thread_state", { mode: "Inspect" }),
+      tool("git_plan_claims", { intentName: "wait for fixture claim", addPaths: ["claim-wait-proof.txt"] }),
+      fakeCodexTool("git_arc_wait", {}),
+      ...turn({ steps: [tool("git_arc_release", {})], text: "Cora acquired and released the claim." }),
+    ]);
+    fakeA.enqueueLane("Message U.", [
+      tool("thread_state", { proofs: {
+        "coordination.notes": "The previous fixture children are settled; this phase observes a remote claim wait.",
+        "coordination.lanes": "No children are working before Cora starts.",
+        "coordination.refill": "Cora is the only new independent fixture task.",
+      } }),
+      tool("subagent_create", {
+        folder: "tower", profileId: profile.id, name: "Cora", title: "Waiting child",
+        message: "Wait for held claims.", userVisibleSimpleVersion: "Wait for held claims.",
+      }),
+      fakeCodexTool("subagent_wait", { names: ["Cora"], yield_ms: 60_000 }),
+      tool("subagent_list", {}),
+      fakeCodexTool("message_wait", { threadIds: [strangerId] }),
+      fakeCodexTool("subagent_wait", { names: ["Cora"], yield_ms: 60_000 }),
+      tool("subagent_settle", { names: ["Cora"] }),
+      ...turn({ text: "Observed and resolved the remote claim wait." }),
+    ]);
+    const observation = await tJourney.submit("Observe a remote claim wait.");
+    const claimWait = await poll(() => toolResults(tJourney, "subagent_wait"),
+      results => results.some(result => result.includes("claim-wait-proof.txt")), signal, fakes);
+    assert.ok(claimWait.some(result => result.includes("UNTRUSTED") && result.includes(blockerId)),
+      "The parent must receive the remote blocker, marked untrusted");
+    const dependencyList = await poll(() => toolResults(tJourney, "subagent_list"),
+      results => results.some(result => result.includes("claim-wait-proof.txt")), signal, fakes);
+    assert.ok(dependencyList.some(result => result.includes(blockerId)),
+      "The parent's list must retain the claim owner");
+    const coraId = await createdSubagent(tJourney, 2, signal, fakes);
+    assert.equal((await b.threadSummary(coraId, signal))?.summary.row.lifecycle.kind, "working",
+      "Reporting a claim dependency must not end the child's turn");
+    const cora = await follow("Cora (B, via A's app)", a, projectB.id, coraId);
+    fakeB.enqueue(turn({ steps: [tool("git_arc_release", {})], text: "Released the fixture claim." }));
+    await blocker.waitTurn(await blocker.submit("Release the fixture claim."));
+    await settled(fakes, cora, "Cora acquired and released the claim.");
+    fakeA.enqueue(turn({ steps: [
+      tool("message_agent", { threadId: tId, message: "The claim wait resolved.", userVisibleSimpleVersion: "The claim wait resolved." }),
+    ], text: "Woke the observer." }));
+    await stranger.waitTurn(await stranger.submit("Wake the observer."));
+    await tJourney.waitTurn(observation);
+    await drained(fakes, signal);
+    await settled(fakes, tJourney, "Observed and resolved the remote claim wait.");
   } catch (error) {
     failed = true;
     await describeThreads(followed);

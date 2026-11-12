@@ -731,12 +731,16 @@ test("workspace wait start changes zero members when any planned repository is c
     ...identity,
   };
   let starts = 0;
+  local.blockedRoots.add("C:/repo/api");
   local.blockedRoots.add("C:/repo/web");
   const blocked = await controller.tryStartWaitingArc(project, request, {
     beforeStart: () => { starts += 1; },
     throwIfAborted: () => undefined,
   });
-  assert.equal(blocked.kind, "blocked");
+  assert.ok(blocked.kind === "blocked");
+  assert.deepEqual(blocked.collisions.flatMap(collision => collision.overlaps.map(overlap => overlap.requestedPath)), [
+    "api:src/api.ts", "web:src/web.ts",
+  ]);
   assert.equal(starts, 0);
   assert.deepEqual(local.startCalls, []);
 

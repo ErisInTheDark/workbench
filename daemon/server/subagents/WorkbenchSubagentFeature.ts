@@ -39,6 +39,7 @@ export interface WorkbenchSubagentFeatureContext {
   adoptChildGitWork: NonNullable<WorkbenchSubagentControllerOptions["adoptChildGitWork"]>;
   moveTodos: NonNullable<WorkbenchSubagentControllerOptions["moveTodos"]>;
   messageWaits: NonNullable<WorkbenchSubagentControllerOptions["messageWaits"]>;
+  gitWaits: NonNullable<WorkbenchSubagentControllerOptions["gitWaits"]>;
   threadState: {
     getEntry(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<WorkbenchThreadSidebarEntry | null>;
     mutate(request: WorkbenchThreadStateRequest): Promise<{ accepted: boolean }>;
@@ -87,6 +88,7 @@ export default class WorkbenchSubagentFeature {
       takeShellPolicyNote: context.takeShellPolicyNote,
       auditCommands: context.auditCommands,
       readChildActivity: context.readChildActivity,
+      gitWaits: context.gitWaits,
       threadState: context.threadState,
       stopThread: context.stopThread,
       promoteThread: context.promoteThread,
@@ -119,6 +121,7 @@ export default class WorkbenchSubagentFeature {
       moveTodos: context.moveTodos,
       threadState: context.threadState,
       messageWaits: context.messageWaits,
+      gitWaits: context.gitWaits,
       promoteThread: threadId => context.promoteThread(threadId, null),
       approvals: context.approvals,
     });

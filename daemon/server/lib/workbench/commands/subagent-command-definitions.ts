@@ -139,19 +139,31 @@ const create = defineWorkbenchAgentCommand({
 });
 
 const wait = defineWorkbenchAgentCommand({
-  description: "Wait until any selected child needs attention or reaches a terminal state.",
+  description: "Wait until a selected child needs attention, waits for Git claims, or ends its turn; return normally when the yield time elapses without stopping children.",
   effects: { idempotent: true, readOnly: true },
   helpGroups: ["subagent"],
   mcpCodeModeEligible: true,
   mcpRuntimeDrainPolicy: "preserve-across-reload",
   mcpSteerInterruptible: true,
+  mcpWaitTimeout: false,
   words: ["subagent", "wait"],
-  usage: "wb subagent wait (--id <id> | --name <name>) [...]",
-  inputSchema: targetsSchema,
-  parseCliArgs: parseTargets,
+  usage: "wb subagent wait (--id <id> | --name <name>) [...] --yield-ms <milliseconds>",
+  inputSchema: z.object({
+    ...targetFields,
+    yield_ms: z.number().int().positive().max(2 ** 31 - 1).describe("Return after this many milliseconds if no child is ready; children keep working. Inspect progress or call again."),
+  }).strict().superRefine(refineTargets),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { repeatable: ["--id", "--name"], values: ["--yield-ms"] });
+    flags.required("--yield-ms");
+    return {
+      names: flags.repeated("--name"), threadIds: flags.repeated("--id"),
+      yield_ms: flags.optionalNonNegativeInteger("--yield-ms")!,
+    };
+  },
   buildRequest(input, { callerThreadId, cwd, workbenchOrigin }) {
     return postWorkbenchAgentCommand("/api/subagents", {
       action: "wait", callerThreadId: requireCallerThreadId(callerThreadId), cwd, ...targetsBody(input),
+      yieldUntil: Date.now() + input.yield_ms,
       ...(workbenchOrigin ? { workbenchOrigin } : {}),
     });
   },

@@ -202,7 +202,7 @@ export function createGitArcOperationRejected(action: GitArcFailureAction, messa
   };
 }
 
-const PARENT_CLAIMS_RECOVERY = "A subagent blocked by its parent's claims asks once: git_arc_release with fromPlan moves them all without a path list.";
+const PARENT_CLAIMS_RECOVERY = "A subagent's claim wait is visible to its parent through subagent_wait and subagent_list; the parent can transfer approved claims with git_arc_release fromPlan.";
 
 function isAdoptionAction(action: GitArcFailureAction) {
   return action === "plan" || action === "planAdopt" || action === "planStart" || action === "arcAdopt";

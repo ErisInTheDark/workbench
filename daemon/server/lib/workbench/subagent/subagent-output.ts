@@ -6,8 +6,11 @@
  * - SubagentSettleHandover/SubagentLanes/SubagentSettleReceipt: what a settle moved to the parent, every child's outcome, and the lanes left.
  * - countSubagentLanes: per profile, how many unsettled children work now, and which are not working.
  * - renderSubagentListOutput/renderSubagentSettleOutput: render relationship lists, unsettled rows' live activity, and per-child settlement receipts with their lanes.
+ * - renderSubagentClaimWait: group a child's blocked paths by their owning agent.
  */
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
+import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import type { GitArcWait } from "workbench-shared/workbench/git/git-arc-wait";
 import { isWorkbenchApprovalRequest } from "workbench-shared/workbench/thread/thread-user-input-requests";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import { formatDuration } from "workbench-shared/workbench/format-duration";
@@ -111,6 +114,24 @@ function renderActivity(activity: WorkbenchSubagentActivity | undefined, now: nu
 }
 
 const COMMAND_CHARS = 160;
+const CLAIM_OWNERS = 10;
+const CLAIM_PATHS = 5;
+const CLAIM_PATH_CHARS = 500;
+
+export function renderSubagentClaimWait(
+  name: string, claims: GitArcWait, parent: WorkbenchThreadId, names: ReadonlyMap<WorkbenchThreadId, string>,
+) {
+  return [
+    `${name} is waiting for claims:`,
+    ...claims.owners.slice(0, CLAIM_OWNERS).map(owner => {
+      const label = owner.threadId === parent ? "you" : names.get(owner.threadId) ?? `thread ${owner.threadId}`;
+      const paths = owner.paths.slice(0, CLAIM_PATHS).map(path => path.slice(0, CLAIM_PATH_CHARS)).join(", ");
+      return `- ${label}: ${paths}${owner.paths.length > CLAIM_PATHS ? ` (+${owner.paths.length - CLAIM_PATHS} more)` : ""}`;
+    }),
+    ...(claims.owners.length > CLAIM_OWNERS ? [`${claims.owners.length - CLAIM_OWNERS} more owners.`] : []),
+    `Transfer claims or wake ${name} with a message.`,
+  ].join("\n");
+}
 function clipCommand(command: string) {
   const line = command.replace(/\s+/gu, " ").trim();
   return line.length > COMMAND_CHARS ? `${line.slice(0, COMMAND_CHARS)}...` : line;
@@ -123,6 +144,7 @@ export function renderSubagentListOutput(
   now = Date.now(),
 ) {
   if (!subagents.length) return settled ? "No settled subagents." : "No unsettled subagents.";
+  const names = new Map(subagents.map(child => [child.threadId, child.name]));
   const rows = subagents.map((subagent) => {
     const status = subagent.lifecycle?.kind ?? (subagent.activityStatus === "active" ? "working" : "completed");
     const control = subagent.pinned ? "Locked" : "Parent-controlled";
@@ -131,6 +153,7 @@ export function renderSubagentListOutput(
       `Status: ${status}`,
       `Title: ${subagent.title}`,
       `Last activity: ${new Date(subagent.lastActivityAt).toLocaleString()}`,
+      ...(!settled && subagent.claimWait ? [renderSubagentClaimWait(subagent.name, subagent.claimWait, subagent.parentThreadId, names)] : []),
       ...(settled
         ? [`Thread ID: ${subagent.threadId}`, "Resume: use --id"]
         : [`Thread ID: ${subagent.threadId}`, `Control: ${control}`, ...renderActivity(subagent.activity, now)]),

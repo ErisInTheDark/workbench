@@ -145,6 +145,8 @@ export interface WorkbenchAgentCommandDefinition {
   mcpFullOutput?: true;
   mcpRuntimeDrainPolicy?: WorkbenchAgentMcpRuntimeDrainPolicy;
   mcpSteerInterruptible?: boolean;
+  /** The command owns its bounded wait; do not add an MCP-only deadline. */
+  mcpWaitTimeout?: false;
   /** The user may stop a running call from its transcript row, as they can a running shell. */
   mcpUserStoppable?: boolean;
   /** Its behaviour follows one cwd, so MCP callers, who cannot `cd`, may name it as `workdir`. */
@@ -170,6 +172,7 @@ interface TypedWorkbenchAgentCommandDefinition<TSchema extends z.ZodType<object>
   mcpFullOutput?: true;
   mcpRuntimeDrainPolicy?: WorkbenchAgentMcpRuntimeDrainPolicy;
   mcpSteerInterruptible?: boolean;
+  mcpWaitTimeout?: false;
   mcpUserStoppable?: boolean;
   mcpWorkdir?: true;
   parseCliArgs(args: string[]): z.input<TSchema>;
@@ -221,6 +224,7 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
     mcpFullOutput: definition.mcpFullOutput,
     mcpRuntimeDrainPolicy: definition.mcpRuntimeDrainPolicy,
     mcpSteerInterruptible: definition.mcpSteerInterruptible,
+    mcpWaitTimeout: definition.mcpWaitTimeout,
     mcpUserStoppable: definition.mcpUserStoppable,
     mcpWorkdir: definition.mcpWorkdir,
     usage: definition.usage,

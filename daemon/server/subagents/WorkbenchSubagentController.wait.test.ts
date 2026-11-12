@@ -22,6 +22,109 @@ const inactiveThreadId = "inactive-child";
 const questionnaireThreadId = "questionnaire-child";
 const noShellPolicy = { readShellPolicy: async () => [], writeShellPolicy: async () => {} };
 
+function activeWaitFixture() {
+  const cwd = process.cwd();
+  const projectId = testProjectIds.independent;
+  const childId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("active-child");
+  const record = summary({ cwd, projectId, name: "Mira", threadId: childId });
+  const identity = (threadId: string) => ({
+    threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId), projectId, projectRoot: cwd, bindings: [],
+  });
+  const subscribed = Promise.withResolvers<void>();
+  const listeners = new Set<(threadId: typeof childId) => void>();
+  let claims: { owners: Array<{ threadId: typeof childId; paths: string[] }> } | null = null;
+  let lifecycleListener: ((projectId: string, entry: WorkbenchThreadSidebarEntry) => void) | undefined;
+  const controller = new WorkbenchSubagentController({
+    identities: { resolve: async ({ threadId }) => identity(threadId), knownThread: identity },
+    publicThreadId: async threadId => fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
+    provider: () => { throw new Error("A working child has no terminal report to read."); },
+    stopThread: async () => { throw new Error("A wait must not stop children."); },
+    onRelationshipCommitted: async () => {},
+    resolveProjectFromCwd: async () => ({ cwd, project: { id: projectId }, root: {} }) as AgentEndpointProjectResolution,
+    profileStore: { read: async () => ({ profiles: [] }), mutate: async () => ({ profiles: [] }) },
+    subagentStore: {
+      getOwnedMany: async () => [record],
+      list: async () => ({ subagents: [record], nextCursor: null }),
+      remove: async () => {}, replace: async () => {},
+      reserve: async input => ({ ...input, directSubagentIndex: 0 }), ...noShellPolicy,
+    },
+    gitWaits: {
+      read: () => claims,
+      subscribe: listener => {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+    },
+    threadState: {
+      getEntry: async () => null,
+      mutate: async () => { throw new Error("A wait must not change lifecycle."); },
+      subscribe: listener => {
+        lifecycleListener = listener;
+        subscribed.resolve();
+        return () => { lifecycleListener = undefined; };
+      },
+    },
+  });
+  return {
+    controller, childId, subscribed,
+    params: { callerThreadId, cwd, threadIds: [childId], yieldUntil: Date.now() + 60_000 },
+    block() {
+      claims = { owners: [{ threadId: callerThreadId, paths: ["src/a.ts"] }] };
+      for (const listener of listeners) listener(childId);
+    },
+    clean: () => !listeners.size && lifecycleListener === undefined,
+  };
+}
+
+test("claim dependencies wake an already-waiting parent without ending the child", async context => {
+  const fixture = activeWaitFixture();
+  context.after(() => fixture.controller.dispose());
+  const wait = fixture.controller.handleRequest({
+    id: 1, method: "workbench/subagent/wait", params: { ...fixture.params, yieldUntil: Date.now() + 60_000 },
+  });
+  await fixture.subscribed.promise;
+  fixture.block();
+  let response: Awaited<typeof wait> | undefined;
+  void wait.then(value => { response = value; });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  try {
+    assert.deepEqual((response?.result as { claimWait?: object } | undefined)?.claimWait, {
+      threadId: fixture.childId, owners: [{ threadId: callerThreadId, paths: ["src/a.ts"] }],
+    });
+    assert.equal(fixture.clean(), true);
+  } finally {
+    fixture.controller.beginRuntimeDrain();
+    await wait;
+  }
+});
+
+test("yielding releases wait subscriptions, leaves the child working and permits another wait", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1000 });
+  const fixture = activeWaitFixture();
+  context.after(() => fixture.controller.dispose());
+  const wait = fixture.controller.handleRequest({
+    id: 1, method: "workbench/subagent/wait", params: { ...fixture.params, yieldUntil: 2000 },
+  });
+  await fixture.subscribed.promise;
+  context.mock.timers.tick(1000);
+  let response: Awaited<typeof wait> | undefined;
+  void wait.then(value => { response = value; });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  try {
+    assert.equal((response?.result as { yielded?: boolean } | undefined)?.yielded, true);
+    assert.equal(fixture.clean(), true);
+    const again = fixture.controller.handleRequest({
+      id: 2, method: "workbench/subagent/wait", params: { ...fixture.params, yieldUntil: 3000 },
+    });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    context.mock.timers.tick(1000);
+    assert.equal(((await again).result as { yielded: boolean }).yielded, true);
+  } finally {
+    fixture.controller.beginRuntimeDrain();
+    await wait;
+  }
+});
+
 for (const order of ["child-first", "parent-first", "during-read", "cancel", "reload", "provider-only"] as const) {
   test(`parent wait observes its selected child's message dependency (${order})`, async context => {
     const cwd = process.cwd();
@@ -92,7 +195,7 @@ for (const order of ["child-first", "parent-first", "during-read", "cancel", "re
     const parentAbort = new AbortController();
     const parentWait = controller.handleRequest({
       id: 1, method: "workbench/subagent/wait",
-      params: { callerThreadId, cwd, threadIds: [childId] },
+      params: { callerThreadId, cwd, threadIds: [childId], yieldUntil: Date.now() + 60_000 },
     }, parentAbort.signal);
     if (order === "cancel" || order === "reload") {
       await subscribed.promise;
@@ -134,7 +237,7 @@ for (const order of ["child-first", "parent-first", "during-read", "cancel", "re
     assert.equal(messageSubscriptions, 0);
     assert.deepEqual(await controller.handleRequest({
       id: 3, method: "workbench/subagent/wait",
-      params: { callerThreadId, cwd, threadIds: [childId] },
+      params: { callerThreadId, cwd, threadIds: [childId], yieldUntil: Date.now() + 60_000 },
     }), { id: 3, result: { output: "mira is waiting for a message from you." } });
     messages.receive(childId, { senderThreadId: callerThreadId, senderName: "parent", message: "continue" });
     assert.equal((await childWait)?.kind, "message");
@@ -170,7 +273,7 @@ test("caller abort ends a wait still resolving its children", async context => {
   context.after(() => controller.beginRuntimeDrain());
   const abort = new AbortController();
   const wait = controller.handleRequest({
-    id: 1, method: "workbench/subagent/wait", params: { callerThreadId, cwd, threadIds: ["slow-child"] },
+    id: 1, method: "workbench/subagent/wait", params: { callerThreadId, cwd, threadIds: ["slow-child"], yieldUntil: Date.now() + 60_000 },
   }, abort.signal);
   await lookupStarted.promise;
   abort.abort(new Error("Caller went away."));
@@ -306,7 +409,7 @@ test("multiplexed wait immediately prefers questionnaires, then inactive turns",
     subagentStore,
   });
   context.after(() => controller.dispose());
-  const params = { callerThreadId, cwd, threadIds: [inactiveThreadId, questionnaireThreadId] };
+  const params = { callerThreadId, cwd, threadIds: [inactiveThreadId, questionnaireThreadId], yieldUntil: Date.now() + 60_000 };
 
   const questionnaireResult = await controller.handleRequest({
     id: 1,

@@ -4,7 +4,7 @@
  * - SiblingRosterEntrySchema/SiblingRosterEntry: one child of a parent, as the parent last pushed it to a sibling's daemon.
  * - RemoteCallSchema/RemoteCall: every call a daemon executes for another daemon's thread; anything else is refused.
  * - RemoteCallOutcomeSchema/RemoteCallOutcome: a call's text or data, a denial naming the grant it needs, or a failure.
- * - RemoteChildRowSchema/RemoteChildRow: a remote child's lifecycle as its own daemon reports it to the parent.
+ * - RemoteChildRowSchema/RemoteChildRow: a remote child's lifecycle and claim waits as its daemon reports them.
  * - RemoteChildActivitySchema/RemoteChildActivity: a remote child's live activity, derived by its own daemon.
  * - RemoteTakenBackChildSchema/RemoteTakenBackChild: a taken-back child's folder, harness and profile, for the parent's record.
  * - RemoteChildApprovalSchema/RemoteChildApproval: one shown outside-sandbox request of a remote child.
@@ -17,6 +17,7 @@ import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "../ide
 import { WorkbenchHarnessSchema, WorkbenchThreadLifecycleSchema } from "../thread/thread-state";
 import { WorkbenchApprovalDecisionSchema, WorkbenchApprovalSubjectSchema } from "../provider/provider-approval";
 import { NetworkNeedSchema } from "./network-grants";
+import { GitArcWaitSchema } from "../git/git-arc-wait";
 
 const text = z.string().trim().min(1);
 const json = z.record(z.string(), z.json());
@@ -117,6 +118,7 @@ export const RemoteCallSchema = z.discriminatedUnion("kind", [
 export type RemoteCall = z.infer<typeof RemoteCallSchema>;
 
 export const RemoteChildRowSchema = z.object({
+  claimWait: GitArcWaitSchema.nullable().optional(),
   threadId: WorkbenchThreadIdSchema,
   lifecycle: WorkbenchThreadLifecycleSchema,
   activityAt: z.number().int().nonnegative(),

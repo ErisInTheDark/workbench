@@ -95,7 +95,7 @@ interface RootPathInput {
 }
 
 class WorkspaceGitArcWaitBlockedError extends Error {
-  constructor() {
+  constructor(readonly collisions: GitArcPlanClaimCollisionResult["collisions"]) {
     super("Sibling claims still intersect this workspace Git arc plan.");
     this.name = "WorkspaceGitArcWaitBlockedError";
   }
@@ -376,7 +376,8 @@ export default class WorkbenchWorkspaceGitArcController {
         }),
       };
     } catch (error) {
-      if (findWorkspaceGitArcWaitBlockedError(error)) return { kind: "blocked" as const };
+      const blocked = findWorkspaceGitArcWaitBlockedError(error);
+      if (blocked) return { kind: "blocked" as const, collisions: blocked.collisions };
       throw error;
     }
   }
@@ -1510,6 +1511,7 @@ export default class WorkbenchWorkspaceGitArcController {
     }
     const selected = members.filter((member) => refs.has(member.repoRoot));
     let started = false;
+    const blockedClaims: GitArcPlanClaimCollisionResult["collisions"] = [];
     const values = await this.runMembers(
       selected,
       async (member) => {
@@ -1536,7 +1538,14 @@ export default class WorkbenchWorkspaceGitArcController {
           harness: request.harness,
           threadId: request.threadId,
         });
-        if (result.collisions.length) throw new WorkspaceGitArcWaitBlockedError();
+        blockedClaims.push(...result.collisions.map(collision => ({
+          ...collision,
+          overlaps: collision.overlaps.map(overlap => ({
+            claimedPath: this.qualify(project, member, overlap.claimedPath),
+            requestedPath: this.qualify(project, member, overlap.requestedPath),
+          })),
+        })));
+        if (member === selected.at(-1) && blockedClaims.length) throw new WorkspaceGitArcWaitBlockedError(blockedClaims);
       } : undefined,
       "write",
       { harness: request.harness, project, threadId: request.threadId },

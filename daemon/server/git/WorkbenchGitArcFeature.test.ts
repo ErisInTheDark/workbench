@@ -574,6 +574,42 @@ test("Git arc wait stops on caller cancellation and feature disposal", async () 
   assert.equal((await disposedResponse).status, 400);
 });
 
+test("a blocked plan wait exposes current owners and clears its dependency on cancellation", async () => {
+  const feature = waitFeature();
+  const visible = Promise.withResolvers<void>();
+  const unsubscribe = feature.waits.subscribe(() => visible.resolve());
+  const owner = wbThreadId("codex", "sibling");
+  const threadId = wbThreadId("codex", "thread-one");
+  (feature as unknown as { controller: { findPlanClaimCollisions: () => Promise<object> } }).controller.findPlanClaimCollisions = async () => {
+    return {
+      checkpointCommit: "a".repeat(40), repoRoot: "C:/Git/Project", scopePaths: ["src/a.ts"],
+      collisions: [{
+        entry: {
+          checkpointCommit: "b".repeat(40), claimedPaths: ["src/a.ts"], harness: "codex",
+          intentDescription: "", intentName: "Sibling", threadId: owner, updatedAt: "2026-08-27T00:00:00.000Z",
+        },
+        overlaps: [{ claimedPath: "src/a.ts", requestedPath: "src/a.ts" }],
+      }],
+    };
+  };
+  const abort = new AbortController();
+  const pending = feature.executeRequest({
+    action: "arcWait", checkpointCommit: "a".repeat(40), cwd: "C:/Git/Project", harness: "codex", threadId: "thread-one",
+  }, abort.signal);
+  try {
+    await visible.promise;
+    assert.deepEqual(feature.waits.read(fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId)), {
+      owners: [{ threadId: owner, paths: ["src/a.ts"] }],
+    });
+  } finally {
+    abort.abort();
+    await pending;
+    unsubscribe();
+    assert.equal(feature.waits.read(fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId)), null);
+    feature.dispose();
+  }
+});
+
 test("Git arc wait accepts one already committed proposal", async () => {
   const feature = waitFeature();
   const proposal = {

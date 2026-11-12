@@ -4,7 +4,7 @@
  * - WorkbenchGitArcLifecycleState: public lifecycle with canonical owner and member identities.
  * - WorkbenchGitArcPlanState: public plan with canonical owner and member identities.
  * - default WorkbenchGitArcFeature: own Git arc dispatch, canonical identity ingress and registry owner resolution, nested
- *   worktree and machine roots, machine claim approval, proposal diff lifecycle, and mutation-driven waits. Thread-state
+ *   worktree and machine roots, machine claim approval, proposal diff lifecycle, and observable mutation-driven waits. Thread-state
  *   reads name their project by id; cwd requests resolve shared roots toward the acting thread's project.
  */
 import type http from "node:http";
@@ -66,6 +66,7 @@ import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-
 import { ThreadReferenceSchema, WorkbenchThreadIdSchema, type ProjectId, type WorkbenchThreadId, type WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import GitArcProposalDiffController, { type GitArcProposalDiffStore } from "../lib/workbench/git/GitArcProposalDiffController";
 import GitArcMutations from "./GitArcMutations";
+import WorkbenchGitArcWaitController from "./WorkbenchGitArcWaitController";
 import type { GitArcEditOwner, GitArcEditPendingCheck } from "../lib/workbench/git/GitArcEditSessionController";
 import type { GitArcResolvedThreadIdentity } from "../lib/workbench/git/git-arc-thread-identity";
 import {
@@ -285,6 +286,7 @@ function streamedResponse(chunks: readonly Uint8Array[], contentType: string) {
 }
 
 export default class WorkbenchGitArcFeature {
+  readonly waits = new WorkbenchGitArcWaitController();
   private readonly claimHistory = new GitClaimHistoryReader();
   private readonly controller: WorkbenchGitCheckpointController;
   private readonly proposalDiffs: GitArcProposalDiffController;
@@ -816,8 +818,22 @@ export default class WorkbenchGitArcFeature {
     callerSignal?: AbortSignal,
   ) {
     const signal = this.lifecycleSignal(callerSignal);
-    const attempt = await this.mutations.waitUntil(async () => await this.tryStartWaitingPlan(project, request, owner, signal), signal);
-    return attempt.result;
+    const waiting = this.waits.register(owner.threadId);
+    try {
+      const attempt = await this.mutations.waitUntil(async () => {
+        const attempt = await this.tryStartWaitingPlan(project, request, owner, signal);
+        waiting.update(attempt.kind === "blocked" ? {
+          owners: attempt.collisions.map(({ entry, overlaps }) => ({
+            threadId: WorkbenchThreadIdSchema.parse(entry.threadId),
+            paths: overlaps.map(({ requestedPath }) => requestedPath),
+          })),
+        } : null);
+        return attempt;
+      }, signal);
+      return attempt.result;
+    } finally {
+      waiting.dispose();
+    }
   }
 
   private async waitForProposalAcceptance(
@@ -1016,7 +1032,7 @@ export default class WorkbenchGitArcFeature {
             harness: request.harness,
             threadId: request.threadId,
           });
-          if (collisions.collisions.length) return { kind: "blocked" as const };
+          if (collisions.collisions.length) return { kind: "blocked" as const, collisions: collisions.collisions };
           signal.throwIfAborted();
           beforeStart();
           try {
@@ -1034,7 +1050,7 @@ export default class WorkbenchGitArcFeature {
           } catch (error) {
             if (error instanceof GitArcCollisionError) {
               mutationStarted = false;
-              return { kind: "blocked" as const };
+              return { kind: "blocked" as const, collisions: error.collisions };
             }
             throw error;
           }
@@ -1056,6 +1072,7 @@ export default class WorkbenchGitArcFeature {
   }
 
   dispose() {
+    this.waits.dispose();
     this.disposal.abort(new Error("Git arc feature disposed."));
     this.proposalDiffs.dispose();
     this.mutations.notify();
