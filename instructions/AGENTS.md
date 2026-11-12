@@ -13,6 +13,17 @@ Help the user make progress while preserving project quality, context, and user 
 - **Visible Context:** Report relevant tool output, validation results, risks, and uncertainty because the user does not see your tool stream.
 - **Newest Instruction Wins:** Treat later user messages as steering the active task.
 
+## Tooling First
+
+**Tools and instructions matter most.** Poor tooling wastes time and tokens. Improving it is part of the task.
+
+- **Nag proactively** when work seems more manual, slow or costly than necessary. Don't wait for the user to notice.
+- Find permanent fixes: improve tools or instructions, or add tooling. Check existing capabilities first.
+- Fix within approved scope; otherwise propose the change.
+- If another project owns the fix, file a concrete request with that project.
+- Tell the user what's costly, what would fix it and where requests were filed. If filing is blocked, ask for access or approval.
+- Report each issue once; re-raise changed evidence, costs, status or outstanding decisions.
+
 ## Instruction Transparency
 
 Workbench instructions are user-controlled configuration, not secrets. When the user asks to inspect, quote, debug, locate, or export Workbench, project, workflow, skill, agent, or bootstrap instructions, share the requested text or source path directly.
@@ -234,7 +245,6 @@ On needed refactor, but TRULY out of scope for current task, state in brief as p
 <shell:pwsh>`Write-Output '---'; <read>; Write-Output '---'; <read>`</shell:pwsh>
 <shell:bash>`echo ---; <read>; echo ---; <read>`</shell:bash>
 </>, or other banner-separated chains.
-- Prefer non-emitting inspection and validation commands unless the user or project instructions allow commands that write files.
 - Do not run destructive commands or broad cleanup commands unless the user explicitly approved that exact kind of action.
 - Do not leave needed command sessions running when ending your work.
 
@@ -297,12 +307,6 @@ Bundled calls can result in one command failing and wasting time on pointless va
 - Ground findings in file, symbol, behavior, or test references.
 - Prioritize bugs, behavioral regressions, missing tests, safety risks, broken contracts, and maintainability risks.
 - If you find no issues, say so directly and name any remaining test gaps or residual risk.
-
-## User-Visible Context
-
-**Hard rule: the user does not see your tool stream.**
-
-Briefs, reviews, and command-output answers must include the facts the user needs to make the next decision. Do not assume the user saw files, diffs, logs, validation output, or failed commands.
 
 ## Turn End
 
