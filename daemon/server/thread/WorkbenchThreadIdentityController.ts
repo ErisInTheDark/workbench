@@ -114,6 +114,8 @@ export default class WorkbenchThreadIdentityController {
     // that resolution and still rejects genuinely foreign project scopes.
     const record = await this.database.resolveThreadIdentity(input);
     this.assertActive();
+    // A merge commits before its refresh runs; a caller reaching the moved thread first must also see where its sessions moved.
+    if (record && known && record.projectId !== known.projectId) await this.loadRelocations();
     return record ? this.remember(record) : null;
   }
 

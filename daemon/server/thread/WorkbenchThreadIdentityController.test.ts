@@ -72,6 +72,21 @@ test("cached thread ownership delegates retained project aliases to the database
   } finally { controller.dispose(); }
 });
 
+test("a merged thread resolved before its merge refresh still sees its pending relocation", async () => {
+  const target = fixtureIdentitySchemas.ProjectIdSchema.parse("clone");
+  let merged = false;
+  const controller = new WorkbenchThreadIdentityController(database({
+    resolveThreadIdentity: async () => ({ ...record, projectId: target, projectRoot: "C:/clone" }),
+    readNativeLocationRelocations: async () => merged ? [{ from: "C:/project", to: "C:/clone" }] : [],
+  }), "linux");
+  try {
+    await controller.start();
+    merged = true;
+    await controller.resolve({ threadId: record.threadId, projectId: target });
+    assert.equal(controller.pendingRelocation(record.threadId), "C:/clone");
+  } finally { controller.dispose(); }
+});
+
 test("live identity projection uses committed bindings after admission and database reload", async () => {
   const initial = new WorkbenchThreadIdentityController(database({ listThreadIdentities: async () => [] }));
   const native = record.bindings[0]!;
