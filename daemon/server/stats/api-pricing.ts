@@ -8,12 +8,13 @@
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { ANTHROPIC_PRICES } from "./pricing/anthropic-prices.ts";
+import { COMMANDCODE_PRICES } from "./pricing/deepseek-flash-prices.ts";
 import { scaleRates, type ModelPrice, type PriceCatalogue, type TokenRates } from "./pricing/model-price.ts";
 import { OPENAI_PRICES } from "./pricing/openai-prices.ts";
 import { OPENCODE_GO_PRICES } from "./pricing/opencode-go-prices.ts";
 import { OPENCODE_ZEN_PRICES } from "./pricing/opencode-zen-prices.ts";
 
-export const API_PRICING_CATALOG_DATE = "2026-10-01";
+export const API_PRICING_CATALOG_DATE = "2026-11-12";
 export const API_PRICING_POLICY_VERSION = 2;
 export type ApiPricingModelSource = "exact" | "inferred";
 
@@ -40,6 +41,7 @@ interface TokenCostInput {
 /** Namespaced ids (`provider/model`) name their billing source; bare ids bill through the harness's own API. */
 const NAMESPACE_CATALOGUES: Readonly<Record<string, PriceCatalogue>> = {
   anthropic: ANTHROPIC_PRICES,
+  commandcode: COMMANDCODE_PRICES,
   openai: OPENAI_PRICES,
   opencode: OPENCODE_ZEN_PRICES,
   "opencode-go": OPENCODE_GO_PRICES,

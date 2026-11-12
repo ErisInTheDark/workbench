@@ -334,12 +334,12 @@ test("turn cost lands in the phase where the turn ends, and missing usage stays 
     {
       admittedAt: 0, endedAt: 2 * SECOND, model: "claude-sonnet-4-5", provider: "claude",
       turnId: "t1", turnIndex: 0, profile: null, profileSource: null, modelIsMixed: false,
-      tokens: { input: 1_000, output: 0 }, costUsd: analysis.phases[0]!.costUsd,
+      tokens: { input: 1_000, output: 0, freshInput: 1_000, cachedInput: 0, cacheWriteInput: 0 }, costUsd: analysis.phases[0]!.costUsd,
     },
     {
       admittedAt: 5 * SECOND, endedAt: 7 * SECOND, model: null, provider: "claude",
       turnId: "t2", turnIndex: 1, profile: null, profileSource: null, modelIsMixed: false,
-      tokens: { input: 2_000, output: 0 }, costUsd: null,
+      tokens: { input: 2_000, output: 0, freshInput: 2_000, cachedInput: 0, cacheWriteInput: 0 }, costUsd: null,
     },
   ], "each turn keeps its own observed model and usage delta instead of inheriting the final model");
 });
@@ -379,5 +379,62 @@ test("saved selections stay distinct from observed billing models and missing us
     admittedAt: 0, endedAt: SECOND, model: "observed-model", provider: "codex",
     turnId: "t1", turnIndex: 0, profile, profileSource: "inherited", modelIsMixed: true, tokens: null, costUsd: null,
   }], "an inherited selection is not evidence of the billed model or of zero token use");
+});
+
+test("work time removes turn gaps and overlapping long waits without changing elapsed time", () => {
+  const analysis = analyseThreadTimeline(facts([
+    input("t1", 0, "start"),
+    call("t1", "r1", SECOND, "subagent_wait", { endedAt: 6 * SECOND, longWait: true, timingKnown: true }),
+    call("t1", "r1", 2 * SECOND, "git_arc_wait", { endedAt: 5 * SECOND, longWait: true, timingKnown: true }),
+    input("t2", 20 * SECOND, "mode Implement", "mode"),
+    call("t2", "r2", 21 * SECOND, "read", { endedAt: 22 * SECOND }),
+    output("t2", 24 * SECOND, 25 * SECOND),
+  ], {
+    turns: [
+      { admittedAt: 0, endedAt: 10 * SECOND, model: null, provider: "claude", turnId: "t1", turnIndex: 0, usage: null },
+      { admittedAt: 20 * SECOND, endedAt: 25 * SECOND, model: null, provider: "claude", turnId: "t2", turnIndex: 1, usage: null },
+    ],
+  }));
+  assert.equal(analysis.wallMs, 25 * SECOND);
+  assert.deepEqual(Reflect.get(analysis, "timing"), {
+    workMs: 10 * SECOND, waitMs: 5 * SECOND, idleMs: 10 * SECOND, unmeasuredWaits: 0,
+  });
+  assert.equal(analysis.totals.toolsMs, SECOND);
+  assert.equal(analysis.steps[1]?.thinkMs, 5 * SECOND, "the gap between turns is not thinking");
+});
+
+test("turn token categories expose cache deltas rather than cumulative cached input", () => {
+  const analysis = analyseThreadTimeline(facts([output("t1", 0, SECOND)], {
+    baselineUsage: {
+      inputTokens: 100, cachedInputTokens: 60, cacheWriteInputTokens: 10,
+      outputTokens: 10, reasoningOutputTokens: 2, totalTokens: 110,
+    },
+    turns: [{
+      admittedAt: 0, endedAt: SECOND, model: null, provider: "opencode", turnId: "t1", turnIndex: 1,
+      usage: {
+        inputTokens: 300, cachedInputTokens: 160, cacheWriteInputTokens: 30,
+        outputTokens: 50, reasoningOutputTokens: 8, totalTokens: 350,
+      },
+    }],
+  }));
+  assert.deepEqual(analysis.turns[0]?.tokens, {
+    input: 200, output: 40, freshInput: 80, cachedInput: 100, cacheWriteInput: 20,
+  });
+});
+
+test("a long wait after the last edit is not a wasted-work tail", () => {
+  const analysis = analyseThreadTimeline(facts([
+    call("t1", "r1", 0, "edit", { activity: "edit", endedAt: SECOND }),
+    call("t1", "r2", SECOND, "git_arc_wait", {
+      endedAt: 20 * MINUTE, longWait: true, timingKnown: true,
+    }),
+    output("t1", 20 * MINUTE, 20 * MINUTE + SECOND),
+  ], {
+    turns: [{
+      admittedAt: 0, endedAt: 20 * MINUTE + SECOND, model: null, provider: "claude", turnId: "t1", turnIndex: 0, usage: null,
+    }],
+  }));
+  assert.equal(analysis.timing.workMs, 2 * SECOND);
+  assert.equal(analysis.waste.some(flag => flag.kind === "tail"), false);
 });
 

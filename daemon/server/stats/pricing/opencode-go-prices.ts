@@ -1,9 +1,10 @@
 /*
  * Exports:
  * - isOpenCodeGoPeak: DeepSeek peak hours on OpenCode Go (01-04 and 06-10 UTC, Monday to Friday).
- * - OPENCODE_GO_PRICES: OpenCode Go metered token rates for `opencode-go/<model>` (opencode.ai/docs/go, checked 2026-10-01).
+ * - OPENCODE_GO_PRICES: OpenCode Go metered rates (checked 2026-10-01), with the shared effective DeepSeek v4.1 Flash estimate.
  */
 import { createPriceCatalogue, rates, type ModelPrice, type TokenRates } from "./model-price.ts";
+import { DEEPSEEK_FLASH_PRICE } from "./deepseek-flash-prices.ts";
 
 const FREE = rates(0, 0, 0);
 
@@ -48,7 +49,7 @@ export const OPENCODE_GO_PRICES = createPriceCatalogue("OpenCode Go", [
   price("qwen3.8-max", go(2, 6, 0.25, 2.5)),
   price("qwen3.8-flash", go(0.15, 0.47, 0.016, 0.2)),
   price("qwen3.7-plus", go(0.4, 1.6, 0.04, 0.5), { long: { above: 256_000, rates: go(1.2, 4.8, 0.12, 1.5) } }),
-  price("deepseek-v4.1-flash", go(0.15, 0.6, 0.003), { peak: go(0.3, 1.2, 0.006) }),
+  DEEPSEEK_FLASH_PRICE,
   price("deepseek-v4-pro", go(0.66, 1.98, 0.022), { peak: go(1.32, 3.96, 0.044) }),
   price("deepseek-v4-flash", go(0.15, 0.6, 0.003), { peak: go(0.3, 1.2, 0.006) }),
   price("deepseek-v4-flash-vision-exp", go(0.15, 0.6, 0.003), { peak: go(0.3, 1.2, 0.006) }),

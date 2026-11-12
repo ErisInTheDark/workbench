@@ -10,7 +10,7 @@
  * - ThreadTimelineTotals: measured work and usage totals with explicit missing-evidence counts.
  * - ThreadTimelinePhase: work between two conversation boundaries, with its own wall time.
  * - ThreadTimelineWaste: one waste finding.
- * - ThreadTimelineAnalysis: steps, phases, per-turn attribution, totals and waste.
+ * - ThreadTimelineAnalysis: wait-excluded timing, steps, phases, per-turn attribution, totals and waste.
  * - analyseThreadTimeline: group calls into recorded steps and derive phases, totals and waste.
  * - renderThreadTimeline: a bounded text report of one analysis.
  */
@@ -19,6 +19,7 @@ import type { WorkbenchHarness } from "workbench-shared/types";
 import type { TurnProfileSnapshot } from "../database/thread-state/WorkbenchTurnProfileRepository.ts";
 import { usageDelta, type WorkbenchCumulativeTokenUsage } from "workbench-shared/workbench/stats/workbench-stats-usage";
 import { estimateApiTokenCost } from "../stats/api-pricing.ts";
+import { timelineTime, type ThreadTimelineTiming } from "./timeline-time.ts";
 
 export type ThreadTimelineActivity = "read" | "edit" | "shell" | "tool";
 
@@ -36,12 +37,14 @@ export interface ThreadTimelineCall {
   /** Its parent's shell policy stopped it. */
   stoppedByPolicy: boolean;
   tool: string;
+  longWait?: boolean;
+  timingKnown?: boolean;
 }
 
 export interface ThreadTimelineEvent {
   at: number;
   /** `output` is model text or reasoning, which bounds the window without splitting a phase. */
-  kind: "call" | "input" | "mode" | "compaction" | "output";
+  kind: "call" | "input" | "mode" | "compaction" | "output" | "wait";
   label?: string;
   modelResponse: string | null;
   /** When the item stopped, for events that carry no call. */
@@ -70,7 +73,7 @@ export interface ThreadTimelineTurnSummary extends Omit<ThreadTimelineTurn, "usa
   profile: TurnProfileSnapshot["profile"] | null;
   profileSource: TurnProfileSnapshot["profileSource"] | null;
   modelIsMixed: boolean;
-  tokens: { input: number; output: number } | null;
+  tokens: { input: number; output: number; freshInput: number; cachedInput: number; cacheWriteInput: number } | null;
   costUsd: number | null;
 }
 
@@ -95,10 +98,10 @@ export interface ThreadTimelineStep {
   calls: ThreadTimelineCall[];
   endedAt: number;
   modelResponse: string | null;
-  /** Gap since all earlier-starting steps ended; null for the earliest step. */
+  /** Working time since earlier-starting steps ended, excluding waits and turn gaps; null for the earliest step. */
   thinkMs: number | null;
   startedAt: number;
-  /** First call start to last call end, so a sequential batch reads as one tool span. */
+  /** Working time from first call start to last call end, with overlaps counted once. */
   toolsMs: number;
   turnId: string;
 }
@@ -119,6 +122,7 @@ export interface ThreadTimelineTotals {
 }
 
 export interface ThreadTimelinePhase {
+  timing: ThreadTimelineTiming;
   beginsWith: string;
   calls: number;
   costUsd: number | null;
@@ -139,6 +143,7 @@ export type ThreadTimelineWaste =
   | { durationMs: number; kind: "tail"; steps: number };
 
 export interface ThreadTimelineAnalysis {
+  timing: ThreadTimelineTiming;
   compactions: number;
   context: { used: number; window: number } | null;
   expiredTurns: number;
@@ -160,17 +165,6 @@ const BURST_STEPS = 4;
 
 const emptyTokens = () => ({ input: 0, output: 0 });
 
-/** Union of spans, so overlapping work is measured once. */
-function measured(spans: readonly (readonly [number, number])[]) {
-  const merged: Array<[number, number]> = [];
-  for (const [start, end] of [...spans].sort((left, right) => left[0] - right[0] || left[1] - right[1])) {
-    const last = merged.at(-1);
-    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
-    else merged.push([start, end]);
-  }
-  return merged.reduce((total, [start, end]) => total + Math.max(0, end - start), 0);
-}
-
 function normaliseCommand(command: string) {
   return command.replace(/\s+/gu, " ").trim();
 }
@@ -182,7 +176,10 @@ function priceTurn(turn: ThreadTimelineTurn, usage: WorkbenchCumulativeTokenUsag
     cacheWriteInputTokens: written, cachedInputTokens: cached, inputTokens: usage.inputTokens, model: turn.model,
     occurredAt: turn.endedAt, outputTokens: usage.outputTokens, provider: turn.provider, serviceTier: null,
   });
-  return { estimate, input: usage.inputTokens, output: usage.outputTokens };
+  return {
+    estimate, input: usage.inputTokens, output: usage.outputTokens,
+    freshInput: usage.inputTokens - cached - written, cachedInput: cached, cacheWriteInput: written,
+  };
 }
 
 /**
@@ -233,6 +230,7 @@ export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelin
     (latest, event) => Math.max(latest, event.call?.endedAt ?? event.endsAt ?? event.at), wallStart,
   );
   const wallMs = Number.isFinite(wallStart) ? Math.max(0, wallEnd - wallStart) : 0;
+  const time = timelineTime(facts, wallStart, wallEnd);
 
   // One phase per boundary, in order: a boundary that starts no work still shows its own empty phase.
   const starts: Array<{ label: string; startedAt: number }> = [{ label: "start", startedAt: wallStart }];
@@ -254,6 +252,7 @@ export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelin
     starts.push({ label: boundary.label, startedAt: boundary.at });
   }
   const phases: ThreadTimelinePhase[] = starts.map((start, index) => ({
+    timing: time.summary(start.startedAt, starts[index + 1]?.startedAt ?? wallEnd),
     beginsWith: start.label,
     calls: 0,
     costUsd: 0,
@@ -286,7 +285,7 @@ export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelin
   for (const step of steps) {
     phaseAt(step.startedAt).steps += 1;
     const thinkStart = step.thinkMs === null ? step.startedAt : Math.max(wallStart, step.startedAt - step.thinkMs);
-    allocate(thinkStart, step.startedAt, (owner, from, to) => { owner.thinkMs += to - from; });
+    allocate(thinkStart, step.startedAt, (owner, from, to) => { owner.thinkMs += time.measure([[from, to]]); });
     // A whole batch span, so a response's own gaps count as tool time; the union keeps overlaps single.
     allocate(step.startedAt, step.endedAt, (owner, from, to) => {
       const spans = toolSpans.get(owner) ?? [];
@@ -299,8 +298,12 @@ export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelin
     phase.calls += 1;
     if (call.activity === "edit") phase.edits += 1;
   }
-  for (const [phase, spans] of toolSpans) phase.toolsMs = measured(spans);
-  const toolsMs = measured(steps.map(step => [step.startedAt, step.endedAt] as const));
+  for (const [phase, spans] of toolSpans) phase.toolsMs = time.measure(spans);
+  for (const step of steps) {
+    step.thinkMs = step.thinkMs === null ? null : time.measure([[step.startedAt - step.thinkMs, step.startedAt]]);
+    step.toolsMs = time.measure([[step.startedAt, step.endedAt]]);
+  }
+  const toolsMs = time.measure(steps.map(step => [step.startedAt, step.endedAt] as const));
   const thinkMs = steps.reduce((total, step) => total + (step.thinkMs ?? 0), 0);
 
   // Cost: per-turn deltas attributed where the turn ended. The window's first turn prices against the
@@ -322,7 +325,10 @@ export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelin
     const delta = usageDelta(turn.usage, previous);
     previous = turn.usage;
     const priced = priceTurn(turn, delta);
-    summary.tokens = { input: priced.input, output: priced.output };
+    summary.tokens = {
+      input: priced.input, output: priced.output, freshInput: priced.freshInput,
+      cachedInput: priced.cachedInput, cacheWriteInput: priced.cacheWriteInput,
+    };
     summary.costUsd = priced.estimate?.totalUsd ?? null;
     const phase = phaseAt(turn.endedAt);
     tokens.input += priced.input;
@@ -339,6 +345,7 @@ export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelin
   }
 
   return {
+    timing: time.summary(),
     compactions: facts.compactions,
     context: facts.context,
     expiredTurns: facts.expiredTurns,
@@ -356,11 +363,14 @@ export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelin
     },
     truncated: facts.truncated,
     wallMs,
-    waste: readWaste(facts.events, steps),
+    waste: readWaste(facts.events, steps, time.measure),
   };
 }
 
-function readWaste(events: readonly ThreadTimelineEvent[], steps: readonly ThreadTimelineStep[]): ThreadTimelineWaste[] {
+function readWaste(
+  events: readonly ThreadTimelineEvent[], steps: readonly ThreadTimelineStep[],
+  measure: (spans: readonly (readonly [number, number])[]) => number,
+): ThreadTimelineWaste[] {
   const waste: ThreadTimelineWaste[] = [];
   const calls = events.flatMap(event => event.call ? [event.call] : []);
 
@@ -445,7 +455,7 @@ function readWaste(events: readonly ThreadTimelineEvent[], steps: readonly Threa
   const lastEdit = events.reduce((latest, event) => event.call?.activity === "edit" ? event.call.endedAt : latest, Number.NEGATIVE_INFINITY);
   if (Number.isFinite(lastEdit)) {
     const lastAt = events.reduce((latest, event) => Math.max(latest, event.call?.endedAt ?? event.endsAt ?? event.at), lastEdit);
-    const durationMs = lastAt - lastEdit;
+    const durationMs = measure([[lastEdit, lastAt]]);
     if (durationMs > MINIMUM_TAIL_MS) {
       waste.push({ durationMs, kind: "tail", steps: steps.filter(step => step.startedAt > lastEdit).length });
     }
@@ -470,26 +480,28 @@ function cost(value: number | null) {
 export function renderThreadTimeline(analysis: ThreadTimelineAnalysis, options: { summary: boolean }) {
   const { totals } = analysis;
   const lines = [
-    `${analysis.title} | ${analysis.threadId.slice(0, 8)} | ${analysis.harness ?? "provider unrecorded"} | ${formatDuration(analysis.wallMs)} wall | `
+    `${analysis.title} | ${analysis.threadId.slice(0, 8)} | ${analysis.harness ?? "provider unrecorded"} | ${formatDuration(analysis.timing.workMs)} work | ${formatDuration(analysis.wallMs)} wall | `
       + `${totals.steps} steps / ${totals.calls} calls (${totals.unrecorded} unrecorded) | ${analysis.compactions} compactions | `
       + `${compact(totals.tokens.input)} in / ${compact(totals.tokens.output)} out | ${cost(totals.costUsd)}`
       + (analysis.context ? ` | context now ${compact(analysis.context.used)}/${compact(analysis.context.window)}` : " | context not reported"),
+    `excluded: ${formatDuration(analysis.timing.waitMs)} Workbench waits / ${formatDuration(analysis.timing.idleMs)} between-turn idle`,
+    ...analysis.timing.unmeasuredWaits ? [`${analysis.timing.unmeasuredWaits} waits lack timing; work time may include them`] : [],
     ...analysis.truncated ? ["older items are outside this window"] : [],
     ...analysis.expiredTurns ? [`${analysis.expiredTurns} turns expired; their item history is unavailable`] : [],
-    ...totals.unpricedTurns ? [`${totals.unpricedTurns} turns reported no model, so their tokens are unpriced`] : [],
+    ...totals.unpricedTurns ? [`${totals.unpricedTurns} turns have no matching price; their tokens are unpriced`] : [],
     ...totals.unreportedTurns ? [`${totals.unreportedTurns} turns reported no usage at all`] : [],
   ];
   if (analysis.phases.length) {
-    lines.push("phases", "  start(UTC)  wall  think  tools  steps calls edits  tokens  cost  begins with");
+    lines.push("phases", "  start(UTC)  work  wall  think  tools  steps calls edits  tokens  cost  begins with");
     for (const phase of analysis.phases) {
       lines.push("  " + [
-        clock(phase.startedAt), formatDuration(phase.wallMs), formatDuration(phase.thinkMs), formatDuration(phase.toolsMs),
+        clock(phase.startedAt), formatDuration(phase.timing.workMs), formatDuration(phase.wallMs), formatDuration(phase.thinkMs), formatDuration(phase.toolsMs),
         phase.steps, phase.calls, phase.edits, compact(phase.tokens.input), cost(phase.costUsd), phase.beginsWith,
       ].join("  "));
     }
   }
   if (analysis.turns.length) {
-    lines.push("turns", "  index  start(UTC)  wall  provider  usage model  saved model / effort / profile  source  tokens in/out  cost");
+    lines.push("turns", "  index  start(UTC)  wall  provider  usage model  saved model / effort / profile  source  tokens in/out (cached/write)  cost");
     for (const turn of analysis.turns) {
       const profile = turn.profile;
       const selection = profile
@@ -499,7 +511,7 @@ export function renderThreadTimeline(analysis: ThreadTimelineAnalysis, options: 
       lines.push("  " + [
         turn.turnIndex, clock(turn.admittedAt), formatDuration(Math.max(0, turn.endedAt - turn.admittedAt)),
         turn.provider, (turn.model ?? "unrecorded") + (turn.modelIsMixed ? " (mixed)" : ""), selection, turn.profileSource ?? "unrecorded",
-        turn.tokens ? `${compact(turn.tokens.input)}/${compact(turn.tokens.output)}` : "unreported", cost(turn.costUsd),
+        turn.tokens ? `${compact(turn.tokens.input)}/${compact(turn.tokens.output)} (${compact(turn.tokens.cachedInput)}/${compact(turn.tokens.cacheWriteInput)})` : "unreported", cost(turn.costUsd),
       ].join("  "));
     }
   }

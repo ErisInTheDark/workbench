@@ -43,13 +43,19 @@ test("Claude models price through the Anthropic catalogue with snapshot and cont
   assert.equal(estimateApiTokenCost({ ...usage, model: "claude-sonnet-4-6[1m]", provider: "claude" })?.totalUsd, 18);
 });
 
-test("OpenCode namespaces choose Zen or Go rates for the same model id", () => {
-  const offPeakMonday = Date.UTC(2026, 8, 28, 12);
-  const zen = estimateApiTokenCost({ ...usage, model: "opencode/deepseek-v4.1-flash", provider: "opencode", occurredAt: offPeakMonday });
-  const go = estimateApiTokenCost({ ...usage, model: "opencode-go/deepseek-v4.1-flash", provider: "opencode", occurredAt: offPeakMonday });
-  assert.equal(zen?.totalUsd, 1.5);
-  assert.equal(go?.totalUsd, 0.75);
-  assert.equal(go?.catalogue, "OpenCode Go");
+test("DeepSeek Flash uses combined effective pricing across billing routes and peak hours", () => {
+  for (const model of [
+    "opencode/deepseek-v4.1-flash", "opencode-go/deepseek-v4.1-flash", "commandcode/deepseek/deepseek-v4.1-flash",
+  ]) {
+    for (const hour of [7, 12]) {
+      const estimate = estimateApiTokenCost({
+        ...usage, inputTokens: 2_000_000, cachedInputTokens: 1_000_000, model, provider: "opencode",
+        occurredAt: Date.UTC(2026, 10, 10, hour),
+      });
+      assert.deepEqual(estimate?.byTokenType, { input: 0.025, cacheRead: 0.0005, cacheWrite: 0, output: 0.1 });
+      assert.equal(estimate?.totalUsd, 0.1255);
+    }
+  }
 });
 
 test("OpenCode Go applies DeepSeek peak rates only inside weekday peak hours", () => {

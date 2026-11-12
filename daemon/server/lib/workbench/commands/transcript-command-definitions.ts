@@ -23,7 +23,7 @@ const DESCRIPTIONS: Record<Action, string> = {
   read: "Read canonical item data chronologically with trimmed text, newest page or --before/--after/--around an item id.",
   show: "Expand complete item data through bounded pages. Follow the returned continuation.",
   stats: "Count stored threads, turns, materialised turns and item kinds.",
-  timeline: "Explain one thread's recorded work: phases, model roundtrips, tool time, tokens, cost, compactions and waste. Bounded to its newest items.",
+  timeline: "Explain one thread's recorded work: phases, model roundtrips, tokens, cost and waste. Work time excludes Workbench long waits and between-turn idle; raw elapsed time and missing timing remain visible. Bounded to its newest items.",
 };
 
 const common = ["threads", "project", "allProjects", "harness", "since", "until", "archived", "settled", "json"] as const;

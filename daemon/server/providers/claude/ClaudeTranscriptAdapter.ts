@@ -3,7 +3,7 @@
  * - claudeTokenBreakdown: convert one Claude usage record into Workbench token accounting.
  * - ClaudeTranscriptTurnState: plain in-flight transcript state of one live turn, handed across bridge reloads.
  * - default ClaudeTranscriptAdapter: admit Claude session, turn, streamed item, live exact commentary-tool message, wb call
- *   (placed where the model wrote it, its request recording over that place), native tool (with effective Edit/Write diffs and claim denials), steer, screenshot steer, context and billing usage to canonical history, recover a settled turn from its session log, and expose which turns this daemon still owns.
+ *   (placed where the model wrote it, its request recording over that place), native tool (with effective Edit/Write diffs and claim denials), steer, screenshot steer, context and billing usage to canonical history, recover a settled turn with logged tool timing, and expose which turns this daemon still owns.
  */
 import path from "node:path";
 import { logProcess } from "workbench-shared/process/process-log";
@@ -574,7 +574,7 @@ export default class ClaudeTranscriptAdapter {
    * pasted images or claim-denial markers, so those are not recovered.
    */
   async recoverTurn(turn: Extract<WorkbenchTranscriptAtomicObservation, { kind: "turn" }>, records: readonly ClaudeSessionLogRecord[], recovery: { gapIds: readonly string[]; explicit?: true }) {
-    const entries = new Map<string, { item: ThreadItem; observedAt: number; modelResponse?: string }>();
+    const entries = new Map<string, { item: ThreadItem; observedAt: number; completedAt?: number; modelResponse?: string }>();
     const tools = new Map<string, { reference: string; mcp: boolean; modelResponse?: string }>();
     let prompted = false;
     for (const { line, uuid, occurredAt } of records) {
@@ -603,12 +603,14 @@ export default class ClaudeTranscriptAdapter {
             : Array.isArray(result.content) ? result.content.flatMap(part => record(part)?.type === "text" ? [{ type: "text", text: String(record(part)!.text ?? "") }] : []) : [];
           const text = parts.map(part => part.text).join("\n");
           const item = pending.item;
+          pending.completedAt = Math.max(pending.observedAt, occurredAt);
+          const durationMs = pending.completedAt - pending.observedAt;
           if (item.type === "mcpToolCall") {
-            pending.item = { ...item, status: failed ? "failed" : "completed", result: { content: parts, structuredContent: null, _meta: null } };
+            pending.item = { ...item, durationMs, status: failed ? "failed" : "completed", result: { content: parts, structuredContent: null, _meta: null } };
           } else if (item.type === "dynamicToolCall") {
             const fileChange = failed ? null : claudeFileChange(item.tool, item.arguments as ProviderToolMetadata, line.toolUseResult);
             pending.item = {
-              ...item, status: failed ? "failed" : "completed", contentItems: text ? [{ type: "inputText", text }] : null,
+              ...item, durationMs, status: failed ? "failed" : "completed", contentItems: text ? [{ type: "inputText", text }] : null,
               success: !failed, ...(fileChange ? { metadata: { fileChange } satisfies ClaudeFileChangeMetadata } : {}),
             };
           }
@@ -654,11 +656,14 @@ export default class ClaudeTranscriptAdapter {
       threadId: turn.threadId, sources: [{ turnId: turn.turnId, kind: "stable" as const, reference }],
     }))) : [];
     const items = references.map((reference, index) => {
-      const { item, observedAt, modelResponse } = entries.get(reference)!;
+      const { item, observedAt, completedAt, modelResponse } = entries.get(reference)!;
       const itemId = identities[index]!.itemId;
       return {
         kind: "item" as const, threadId: turn.threadId, turnId: turn.turnId, publicItemId: itemId,
         ...(modelResponse ? { modelResponse } : {}),
+        ...(completedAt === undefined ? {} : {
+          timeline: { itemId, startedAt: observedAt, firstSeenAt: observedAt, lastSeenAt: completedAt, completedAt },
+        }),
         item: { ...item, id: itemId }, lifecycle: "completed" as const, observedAt,
       };
     });

@@ -14,6 +14,13 @@ import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-confor
 import { cumulativeUsage, type WorkbenchCumulativeTokenUsage } from "workbench-shared/workbench/stats/workbench-stats-usage";
 import { WORKBENCH_TOOL_SERVERS } from "../stats/WorkbenchToolStatsRepository.ts";
 import { SUBAGENT_SHELL_POLICY_STOP_MARKER } from "../../lib/workbench/subagent/subagent-shell-policy.ts";
+import { WORKBENCH_GIT_ARC_COMMANDS } from "../../lib/workbench/commands/git-arc-command-definitions.ts";
+import { WORKBENCH_MESSAGE_COMMANDS } from "../../lib/workbench/commands/message-command-definitions.ts";
+import { WORKBENCH_SUBAGENT_COMMANDS } from "../../lib/workbench/commands/subagent-command-definitions.ts";
+import { WORKBENCH_QUESTIONNAIRE_COMMANDS } from "../../lib/workbench/commands/questionnaire-command-definition.ts";
+import { WORKBENCH_NETWORK_COMMANDS } from "../../lib/workbench/commands/network-command-definitions.ts";
+import { WORKBENCH_MCP_COMMANDS } from "../../lib/workbench/commands/mcp-command-definitions.ts";
+import { getWorkbenchAgentCommandToolName } from "../../lib/workbench/commands/workbench-agent-command-definition.ts";
 import type {
   ThreadTimelineCall,
   ThreadTimelineEvent,
@@ -45,6 +52,13 @@ export interface ThreadActivity {
 const ITEM_BOUND = 4_000;
 const LEGACY_MODE_TOOL = "mode_set";
 const toolArgumentsSchema = z.record(z.string(), z.json());
+const longWaitTools = new Set([
+  ...[
+    ...WORKBENCH_GIT_ARC_COMMANDS, ...WORKBENCH_MESSAGE_COMMANDS, ...WORKBENCH_SUBAGENT_COMMANDS,
+    ...WORKBENCH_QUESTIONNAIRE_COMMANDS, ...WORKBENCH_NETWORK_COMMANDS, ...WORKBENCH_MCP_COMMANDS,
+  ].filter(definition => definition.mcpRuntimeDrainPolicy === "preserve-across-reload").map(getWorkbenchAgentCommandToolName),
+  "shell_wait", "shell_stop", "subagent_approval",
+]);
 
 interface ItemRow {
   arguments_json: string | null;
@@ -326,6 +340,11 @@ export default class WorkbenchThreadTimelineRepository {
           continue;
         case "questionnaire":
         case "approval":
+          events.push({
+            ...base, at: row.created_at, kind: "wait",
+            ...(row.resolved_at !== null ? { endsAt: row.resolved_at }
+              : row.turn_state === "admitted" || row.turn_state === "inProgress" ? { endsAt: now } : {}),
+          });
           if (row.interaction_state === "answered") {
             events.push({
               ...base, at: row.resolved_at ?? base.at, kind: "input",
@@ -391,6 +410,9 @@ export default class WorkbenchThreadTimelineRepository {
     });
     const files = rule ? toolFileActivityPaths(rule, parseArguments(row.arguments_json)) : { paths: [], range: null };
     const applied = edited(row, rule);
+    const workbench = row.callable_kind === "mcp" && row.server_name !== null && WORKBENCH_TOOL_SERVERS.includes(row.server_name);
+    const deferred = workbench ? readWorkbenchDeferredCall(row.tool_name, parseArguments(row.arguments_json)) : null;
+    const longWait = workbench && longWaitTools.has(deferred?.tool ?? row.tool_name);
     return {
       // A refused or failed edit is not a change; it stays a plain tool call so no waste rule reads it as work.
       activity: rule?.kind === "edit" ? (applied ? "edit" : "tool") : rule?.kind ?? "tool",
@@ -402,6 +424,11 @@ export default class WorkbenchThreadTimelineRepository {
       startedAt,
       stoppedByPolicy: false,
       tool: row.tool_name,
+      ...longWait ? {
+        longWait: true,
+        timingKnown: measuredDuration(row) !== null || (row.started_at !== null
+          && (row.completed_at !== null || row.state === "inProgress")),
+      } : {},
     };
   }
 

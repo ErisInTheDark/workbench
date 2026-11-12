@@ -1,8 +1,9 @@
 /*
  * Exports:
- * - OPENCODE_ZEN_PRICES: OpenCode Zen pay-as-you-go rates for `opencode/<model>` (opencode.ai/docs/zen, checked 2026-10-01).
+ * - OPENCODE_ZEN_PRICES: OpenCode Zen metered rates (checked 2026-10-01), with the shared effective DeepSeek v4.1 Flash estimate.
  */
 import { createPriceCatalogue, rates, type ModelPrice, type TokenRates } from "./model-price.ts";
+import { DEEPSEEK_FLASH_PRICE } from "./deepseek-flash-prices.ts";
 
 const FREE = rates(0, 0, 0);
 
@@ -38,7 +39,7 @@ export const OPENCODE_ZEN_PRICES = createPriceCatalogue("OpenCode Zen", [
   price("qwen3.7-plus", zen(0.4, 1.6, 0.04, 0.5)),
   price("qwen3.6-plus", zen(0.5, 3, 0.05, 0.625)),
   price("qwen3.5-plus", zen(0.2, 1.2, 0.02, 0.25)),
-  price("deepseek-v4.1-flash", zen(0.3, 1.2, 0.006)),
+  DEEPSEEK_FLASH_PRICE,
   price("deepseek-v4-pro", zen(1.74, 3.48, 0.145)),
   price("deepseek-v4-flash", zen(0.14, 0.28, 0.028)),
   price("deepseek-v4-flash-vision-exp", zen(0.14, 0.28, 0.028)),

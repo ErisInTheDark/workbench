@@ -11,6 +11,8 @@ import WorkbenchTranscriptIdentityRepository from "../../database/transcript/Wor
 import { isAgentScreenshotSteerUserMessage } from "workbench-shared/workbench/thread/thread-steer-markers";
 import ClaudeTranscriptAdapter from "./ClaudeTranscriptAdapter";
 import { CLAUDE_COMMENTARY_TOOL_NAME } from "./claude-commentary-tool";
+import WorkbenchThreadTimelineRepository from "../../database/history/WorkbenchThreadTimelineRepository";
+import { analyseThreadTimeline } from "../../transcript/thread-timeline";
 
 const threadId = WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-000000000001");
 const turnId = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000002");
@@ -332,7 +334,9 @@ test("an explicit recovery rebuilds a retention-expired turn from its session lo
     line("assistant", "a2", { apiBlockIndex: 1, message: { id: "msg", content: [{ type: "text", text: "on it" }] } }),
     line("assistant", "a3", { apiBlockIndex: 2, message: { id: "msg", content: [{ type: "tool_use", id: "bash", name: "Bash", input: { command: "pwd" } }] } }),
     line("assistant", "a4", { apiBlockIndex: 3, message: { id: "msg", content: [{ type: "tool_use", id: "rg", name: "mcp__wb__rg", input: { args: ["x"] } }] } }),
-    line("user", "r1", { message: { content: [{ type: "tool_result", tool_use_id: "bash", content: "C:/repo" }] } }),
+    { ...line("assistant", "a5", { apiBlockIndex: 4, message: { id: "msg2", content: [{ type: "tool_use", id: "wait", name: "mcp__wb__request_user_input", input: { questions: [] } }] } }), occurredAt: 3 },
+    { ...line("user", "r1", { message: { content: [{ type: "tool_result", tool_use_id: "bash", content: "C:/repo" }] } }), occurredAt: 6 },
+    { ...line("user", "r2", { message: { content: [{ type: "tool_result", tool_use_id: "wait", content: "answered" }] } }), occurredAt: 8 },
     line("user", "meta", { isMeta: true, message: { content: [{ type: "text", text: "hidden context" }] } }),
   ];
   try {
@@ -346,9 +350,16 @@ test("an explicit recovery rebuilds a retention-expired turn from its session lo
     const projected = projectWorkbenchTranscript(snapshot);
     assert.ok(projected.success);
     assert.deepEqual(projected.data.turns[0]!.items.map(item => [item.type, "status" in item ? item.status : null]), [
-      ["userMessage", null], ["agentMessage", null], ["dynamicToolCall", "completed"], ["mcpToolCall", "failed"],
+      ["userMessage", null], ["agentMessage", null], ["dynamicToolCall", "completed"], ["mcpToolCall", "failed"], ["mcpToolCall", "completed"],
     ], "empty thinking and meta context are skipped; a call without a logged result ended with its turn");
     assert.equal(database.prepare("SELECT count(*) FROM thread_turn_payload_retention").pluck().get(), 0);
+    const nativeCall = projected.data.turns[0]!.items.find(item => item.type === "dynamicToolCall");
+    assert.ok(nativeCall?.type === "dynamicToolCall");
+    assert.equal(nativeCall.durationMs, 4);
+    const facts = new WorkbenchThreadTimelineRepository(database).read(threadId, { since: null, until: null })!;
+    const waiting = facts.events.find(event => event.call?.tool === "request_user_input")!.call!;
+    assert.deepEqual([waiting.startedAt, waiting.endedAt], [3, 8]);
+    assert.equal(analyseThreadTimeline(facts).timing.waitMs, 5);
   } finally { database.close(); }
 });
 

@@ -15,6 +15,43 @@ function itemPublicId(id: number) {
   return `00000000-0000-4000-8000-${String(id).padStart(12, "0")}`;
 }
 
+test("timeline excludes genuine Workbench waits including deferred calls, not namesakes", () => {
+  const { addTurn, call, db } = fixture();
+  try {
+    addTurn("turn", 0, "completed", 5_000);
+    call(1, "turn", 0, 100, "subagent_wait", { server: "wb", completedAt: 1_000 });
+    call(2, "turn", 1, 1_000, "mcp_call", {
+      server: "wb", completedAt: 2_000,
+      args: { server: "wb", tool: "git_arc_wait", arguments: {} },
+    });
+    call(3, "turn", 2, 2_000, "request_user_input", { server: "other", completedAt: 3_000 });
+    call(4, "turn", 3, 3_000, "shell_wait", { server: "wb", completedAt: 4_000 });
+    call(5, "turn", 4, 4_000, "mcp_call", {
+      server: "wb", completedAt: 5_000,
+      args: { server: "other", tool: "git_arc_wait", arguments: {} },
+    });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null })!;
+    assert.deepEqual(facts.events.flatMap(event => event.call ? [Boolean(event.call.longWait)] : []), [true, true, false, true, false]);
+    assert.equal(Reflect.get(analyseThreadTimeline(facts), "timing")?.waitMs, 2_900);
+  } finally { db.close(); }
+});
+
+test("interaction timing recovers expired wait durations without counting the tool twice", () => {
+  const { addTurn, call, db, questionnaire } = fixture();
+  try {
+    addTurn("turn", 0, "completed", 5_000);
+    call(1, "turn", 0, 100, "request_user_input", { server: "wb" });
+    db.prepare("UPDATE thread_item_timelines SET started_at = NULL, completed_at = 100, first_seen_at = 100, last_seen_at = 100 WHERE item_id = 1").run();
+    questionnaire(2, "turn", 1, 100);
+    db.prepare("UPDATE thread_item_interactions SET resolved_at = 4_000 WHERE item_id = 2").run();
+    call(3, "turn", 2, 4_500, "read");
+    const analysis = analyseThreadTimeline(new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null })!);
+    assert.equal(analysis.timing.waitMs, 3_900);
+    assert.equal(analysis.timing.unmeasuredWaits, 0);
+    assert.equal(analysis.timing.workMs, 600);
+  } finally { db.close(); }
+});
+
 function fixture() {
   const db = new Database(":memory:");
   installWorkbenchDatabaseSchema(db);
