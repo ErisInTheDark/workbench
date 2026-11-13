@@ -4,7 +4,7 @@
  * - STATS_RUN_HISTOGRAM_BINS/STATS_RUN_DOMAINS: the fixed log-spaced bins every daemon counts runs into, so counts add up across machines.
  * - statsRunBin/statsRunBinRange: the bin a value falls in, and the values a bin covers.
  * - StatsRunSpreadSchema/StatsRunSpread: a group's typical value and the range its runs cover.
- * - StatsRunFiguresSchema/StatsRunFigures: what a set of finished runs typically took, cost and looked like.
+ * - StatsRunFiguresSchema/StatsRunFigures: what a set of finished runs typically took, cost and looked like, and the files each shape bin's runs proposed.
  * - StatsRunEffortSchema/StatsRunEffort: the figures of one model's runs at one effort.
  * - StatsRunModelSchema/StatsRunModel: finished runs of one provider's model, whatever source served it: all of them, and per effort.
  * - WorkbenchStatsRunsSchema/WorkbenchStatsRuns: comparison across models of finished full workflow loops, each loop of a thread its own run.
@@ -38,6 +38,9 @@ export function statsRunBinRange(metric: StatsRunMetric, index: number): [number
 const finiteNonNegative = z.number().finite().nonnegative();
 const count = z.number().int().nonnegative();
 const histogram = z.array(count).length(STATS_RUN_HISTOGRAM_BINS);
+const binFiles = z.object({ sized: histogram, files: histogram }).strict();
+const emptyBins = () => Array.from({ length: STATS_RUN_HISTOGRAM_BINS }, () => 0);
+const emptyBinFiles = () => ({ sized: emptyBins(), files: emptyBins() });
 
 export const StatsRunSpreadSchema = z.object({
   low: finiteNonNegative,
@@ -59,6 +62,12 @@ const figures = {
   phases: z.array(z.object({ mode: z.string().min(1).max(60), workMs: finiteNonNegative, costUsd: finiteNonNegative.nullable() }).strict()).max(12),
   /** Runs counted into each metric's bins; runs that could not be priced are missing from the cost one. */
   histograms: z.object({ workMs: histogram, costUsd: histogram } satisfies Record<StatsRunMetric, typeof histogram>).strict(),
+  /**
+   * Per histogram bin, the runs whose proposed files were recorded and those files summed: sums, not averages, so bins
+   * add up across machines. Absent from daemons that predate it.
+   */
+  binFiles: z.object({ workMs: binFiles, costUsd: binFiles } satisfies Record<StatsRunMetric, typeof binFiles>).strict()
+    .default(() => ({ workMs: emptyBinFiles(), costUsd: emptyBinFiles() })),
 };
 export const StatsRunFiguresSchema = z.object(figures).strict();
 export type StatsRunFigures = z.infer<typeof StatsRunFiguresSchema>;

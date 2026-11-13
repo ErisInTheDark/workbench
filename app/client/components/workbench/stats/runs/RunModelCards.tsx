@@ -4,7 +4,7 @@
  * Exports:
  * - default RunModelCards: one flush block per model with its typical work time and cost against the average, the shape of
  *   its runs, and its phase split, over all of its runs or the effort picked from its menu. Shape, split and order follow the
- *   comparison's measure; inspecting a point on the shape says how many runs took that long or cost that much.
+ *   comparison's measure; inspecting a point on the shape says how many runs took that long or cost that much, and how many files they proposed on average.
  */
 import { useMemo, useState } from "react";
 import type { StatsRunMetric, StatsRunModel } from "workbench-shared/workbench/stats/workbench-stats-runs-contract";
@@ -58,6 +58,9 @@ function ModelBlock({ averages, hue, model, scale }: {
   // A pick belongs to the shape it was made on, so another effort, measure or reading starts unpicked.
   const bin = picked?.bins === bins ? picked.bin : null;
   const landed = bin === null ? null : bins[bin] ?? 0;
+  const binned = shown.binFiles[metric];
+  const sized = bin === null ? 0 : binned.sized[bin] ?? 0;
+  const files = bin === null || !sized ? null : Number(((binned.files[bin] ?? 0) / sized).toFixed(1));
   return (
     <li className="flex min-w-0 list-none flex-col gap-3" style={statsModelHueStyle(hue)}>
       <RunGroupName effort={effort} hue={hue} model={model} onEffort={setEffort} />
@@ -81,6 +84,7 @@ function ModelBlock({ averages, hue, model, scale }: {
           <>
             <span className="text-text">{landed ? `${landed} ${landed === 1 ? "run" : "runs"}` : "No runs"}</span>
             {" "}{SHAPES[metric].verb} {formatRunBin(metric, bin)}
+            {files === null ? null : ` · avg ${files} ${files === 1 ? "file" : "files"}`}
           </>
         )}
       />

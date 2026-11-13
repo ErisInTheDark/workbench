@@ -319,7 +319,7 @@ type RunModel = Section<"runs">["runs"]["models"][number];
 type RunFigures = RunModel["all"];
 
 /**
- * Run counts and shapes add exactly. A median cannot be rebuilt from other medians, so typical figures become the
+ * Run counts, shapes and their binned files add exactly. A median cannot be rebuilt from other medians, so typical figures become the
  * run-weighted mean of each machine's own, which keeps phases adding up to the merged median.
  */
 function mergeRunFigures(groups: readonly RunFigures[]): RunFigures {
@@ -329,6 +329,7 @@ function mergeRunFigures(groups: readonly RunFigures[]): RunFigures {
     const weight = sum(items, (item) => item.runs);
     return weight ? sum(items, (item) => value(item) * item.runs) / weight : 0;
   };
+  const sumBins = (bins: (group: RunFigures) => readonly number[]) => bins(groups[0]!).map((_, bin) => sum(groups, (group) => bins(group)[bin] ?? 0));
   const priced = groups.flatMap((group) => group.costUsd ? [{ runs: group.runs, costUsd: group.costUsd, phases: group.phases }] : []);
   const modes = [...new Set(groups.flatMap((group) => group.phases.map(({ mode }) => mode)))];
   return {
@@ -349,9 +350,10 @@ function mergeRunFigures(groups: readonly RunFigures[]): RunFigures {
       workMs: weighted(groups, (group) => group.phases.find((phase) => phase.mode === mode)?.workMs ?? 0),
       costUsd: priced.length ? weighted(priced, (group) => group.phases.find((phase) => phase.mode === mode)?.costUsd ?? 0) : null,
     })),
-    histograms: {
-      workMs: groups[0]!.histograms.workMs.map((_, bin) => sum(groups, (group) => group.histograms.workMs[bin] ?? 0)),
-      costUsd: groups[0]!.histograms.costUsd.map((_, bin) => sum(groups, (group) => group.histograms.costUsd[bin] ?? 0)),
+    histograms: { workMs: sumBins((group) => group.histograms.workMs), costUsd: sumBins((group) => group.histograms.costUsd) },
+    binFiles: {
+      workMs: { sized: sumBins((group) => group.binFiles.workMs.sized), files: sumBins((group) => group.binFiles.workMs.files) },
+      costUsd: { sized: sumBins((group) => group.binFiles.costUsd.sized), files: sumBins((group) => group.binFiles.costUsd.files) },
     },
   };
 }

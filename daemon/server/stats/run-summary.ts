@@ -199,10 +199,15 @@ function figures(runs: readonly WeightedRun[]): StatsRunFigures {
   }
   const allWork = [...totals.values()].reduce((sum, total) => sum + total.workMs, 0);
   const allCost = [...totals.values()].reduce((sum, total) => sum + total.costUsd, 0);
-  const histogram = (metric: StatsRunMetric, values: readonly number[]) => {
-    const bins = Array.from({ length: STATS_RUN_HISTOGRAM_BINS }, () => 0);
-    for (const value of values) bins[statsRunBin(metric, value)]! += 1;
-    return bins;
+  const priced = runs.filter((run) => run.costUsd !== null);
+  const bins = (metric: StatsRunMetric, binned: readonly Run[], amount: (run: Run) => number) => {
+    const totals = Array.from({ length: STATS_RUN_HISTOGRAM_BINS }, () => 0);
+    for (const run of binned) totals[statsRunBin(metric, run[metric]!)]! += amount(run);
+    return totals;
+  };
+  const binFiles = (metric: StatsRunMetric, binned: readonly Run[]) => {
+    const sized = binned.filter((run) => run.proposedFiles !== null);
+    return { sized: bins(metric, sized, () => 1), files: bins(metric, sized, (run) => run.proposedFiles!) };
   };
   return {
     runs: runs.length,
@@ -217,9 +222,8 @@ function figures(runs: readonly WeightedRun[]): StatsRunFigures {
         workMs: allWork ? workMs.median * total.workMs / allWork : 0,
         costUsd: costUsd ? (allCost ? costUsd.median * total.costUsd / allCost : 0) : null,
       })),
-    histograms: {
-      workMs: histogram("workMs", runs.map((run) => run.workMs)), costUsd: histogram("costUsd", costs.map(({ value }) => value)),
-    },
+    histograms: { workMs: bins("workMs", runs, () => 1), costUsd: bins("costUsd", priced, () => 1) },
+    binFiles: { workMs: binFiles("workMs", runs), costUsd: binFiles("costUsd", priced) },
   };
 }
 

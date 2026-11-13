@@ -14,6 +14,10 @@ const figures = (runs: number): StatsRunFigures => ({
     workMs: Array.from({ length: STATS_RUN_HISTOGRAM_BINS }, () => 0),
     costUsd: Array.from({ length: STATS_RUN_HISTOGRAM_BINS }, () => 0),
   },
+  binFiles: {
+    workMs: { sized: Array.from({ length: STATS_RUN_HISTOGRAM_BINS }, () => 0), files: Array.from({ length: STATS_RUN_HISTOGRAM_BINS }, () => 0) },
+    costUsd: { sized: Array.from({ length: STATS_RUN_HISTOGRAM_BINS }, () => 0), files: Array.from({ length: STATS_RUN_HISTOGRAM_BINS }, () => 0) },
+  },
 });
 const section = {
   ...EMPTY_WORKBENCH_STATS_SECTIONS.runs,

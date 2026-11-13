@@ -163,6 +163,10 @@ const runFigures = (runs: number, medianMs: number, inspectShare: number): RunMo
     workMs: Array.from({ length: 24 }, (_, bin) => bin === 3 ? runs : 0),
     costUsd: Array.from({ length: 24 }, (_, bin) => bin === 5 ? runs : 0),
   },
+  binFiles: {
+    workMs: { sized: Array.from({ length: 24 }, (_, bin) => bin === 3 ? runs : 0), files: Array.from({ length: 24 }, (_, bin) => bin === 3 ? runs * 2 : 0) },
+    costUsd: { sized: Array.from({ length: 24 }, () => 0), files: Array.from({ length: 24 }, () => 0) },
+  },
 });
 
 test("one model's runs on two machines add up, and its merged phases still add up to its merged typical run", () => {
@@ -175,6 +179,7 @@ test("one model's runs on two machines add up, and its merged phases still add u
   ]).runs.models;
   const all = merged!.all;
   assert.deepEqual([all.runs, all.histograms.workMs[3], all.histograms.costUsd[5], all.workMs.low, all.workMs.high], [4, 4, 4, 500, 10_000]);
+  assert.deepEqual([all.binFiles.workMs.sized[3], all.binFiles.workMs.files[3]], [4, 8]);
   assert.equal(all.workMs.median, 2_000);
   assert.equal(all.phases.reduce((total, phase) => total + phase.workMs, 0), all.workMs.median);
   assert.deepEqual(merged!.efforts.map(({ effort, runs }) => [effort, runs]), [["medium", 4], ["high", 2]]);

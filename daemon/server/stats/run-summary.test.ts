@@ -212,6 +212,17 @@ test("every run is in the work-time shape, and only priced runs are in the cost 
   assert.deepEqual([counted(model!.all.histograms.workMs), counted(model!.all.histograms.costUsd)], [3, 2]);
 });
 
+test("each shape bin sums the files of its runs with a recorded size, leaving unsized and unpriced runs out where they are", () => {
+  const [model] = summariseRuns([
+    run(10, { costUsd: 1, proposedFiles: 2 }), run(10, { costUsd: 1, proposedFiles: 6 }),
+    run(10, { costUsd: 1 }), run(10, { costUsd: null, proposedFiles: 9 }),
+  ]).models;
+  const { workMs, costUsd } = model!.all.binFiles;
+  const bin = workMs.sized.findIndex((sized) => sized > 0);
+  assert.deepEqual([workMs.sized[bin], workMs.files[bin]], [3, 17]);
+  assert.deepEqual([costUsd.sized.reduce((sum, sized) => sum + sized, 0), costUsd.files.reduce((sum, files) => sum + files, 0)], [2, 8]);
+});
+
 test("steers are the user inputs after the opening message", () => {
   const [model] = summariseRuns([looped(
     turn({ userInputs: 1, segments: [{ mode: "Inspect", workMs: MINUTE }] }),
