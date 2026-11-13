@@ -86,6 +86,29 @@ function boundedMessage(error: unknown) {
   return (error instanceof Error ? error.message : String(error)).replace(/[\r\n]/g, " ").slice(0, 500);
 }
 
+async function copyDatabaseFiles(source: string, destination: string) {
+  const lock = new Database(source, { fileMustExist: true });
+  try {
+    // Holding the write lock freezes the WAL; any main-file page a concurrent checkpoint rewrites mid-copy is overridden by the copied WAL.
+    lock.exec("BEGIN IMMEDIATE");
+    try {
+      await fs.copyFile(source, destination);
+      try { await fs.copyFile(`${source}-wal`, `${destination}-wal`); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    } finally { lock.exec("ROLLBACK"); }
+  } finally { lock.close(); }
+}
+
+function foldCopiedWal(filePath: string) {
+  const copy = new Database(filePath, { fileMustExist: true });
+  try {
+    const [result] = copy.pragma("wal_checkpoint(TRUNCATE)") as { busy: number }[];
+    if (result && result.busy !== 0) throw new Error("Copied checkpoint WAL could not be folded.");
+  } finally { copy.close(); }
+}
+
 export async function preserveWorkbenchDatabaseBackup(
   database: Database.Database,
   directory: string,
@@ -106,24 +129,8 @@ export async function preserveWorkbenchDatabaseBackup(
     await fs.mkdir(directory, { recursive: true });
     const reservation = await fs.open(temporaryPath, "wx", 0o600);
     await reservation.close();
-    let reportedAt = startedAt;
-    await database.backup(temporaryPath, {
-      progress: ({ totalPages, remainingPages }) => {
-        const now = performance.now();
-        if (now - reportedAt >= 5_000) {
-          const completed = totalPages - remainingPages;
-          reportWorkbenchDatabaseDiagnostic(diagnostic, {
-            source: "database", operation: "backup", phase: "progress", level: "info",
-            detail: `${path.basename(database.name)}, ${Math.round(completed / totalPages * 100)}%, ${completed}/${totalPages} pages`,
-            elapsedMs: now - startedAt,
-            progress: { completed, total: totalPages, unit: "pages" },
-          }, diagnosticEvent);
-          reportedAt = now;
-        }
-        // Keep the driver's default page batch; this callback only observes.
-        return 100;
-      },
-    });
+    await copyDatabaseFiles(database.name, temporaryPath);
+    foldCopiedWal(temporaryPath);
     verifyBackup(
       temporaryPath,
       installedVersion,

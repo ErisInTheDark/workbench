@@ -60,6 +60,13 @@ async function fixture(context: TestContext, targetVersion = 1) {
   return { database, directory, backups };
 }
 
+function replaceBackupCopy(context: TestContext, write: (destination: string) => Promise<void>) {
+  context.mock.method(fs, "copyFile", async (_source: string, destination: string) => {
+    if (destination.endsWith("-wal")) throw Object.assign(new Error("no WAL"), { code: "ENOENT" });
+    await write(destination);
+  });
+}
+
 async function completedBackups(directory: string) {
   try {
     return (await fs.readdir(directory)).filter(name => name.endsWith(".sqlite3"));
@@ -248,10 +255,7 @@ test("rollback restores removed schema and WAL data after a successful upgrade, 
 
 test("an invalid backup is not published and cannot permit migration", async context => {
   const { database, backups } = await fixture(context);
-  context.mock.method(database, "backup", async (destination: string) => {
-    await fs.writeFile(destination, "damaged backup");
-    return { totalPages: 0, remainingPages: 0 };
-  });
+  replaceBackupCopy(context, async destination => { await fs.writeFile(destination, "damaged backup"); });
   await assert.rejects(migrateWorkbenchDatabase(database, schema), /backup/i);
   assert.equal(database.pragma("user_version", { simple: true }), 1);
   assert.deepEqual(await completedBackups(backups), []);
@@ -259,11 +263,10 @@ test("an invalid backup is not published and cannot permit migration", async con
 
 test("a readable backup with the wrong schema version cannot permit migration", async context => {
   const { database, backups } = await fixture(context);
-  context.mock.method(database, "backup", async (destination: string) => {
+  replaceBackupCopy(context, async destination => {
     const empty = new Database(destination);
     empty.exec("CREATE TABLE wrong(value TEXT)");
     empty.close();
-    return { totalPages: 1, remainingPages: 0 };
   });
   await assert.rejects(migrateWorkbenchDatabase(database, schema), /backup/i);
   assert.equal(database.pragma("user_version", { simple: true }), 1);
