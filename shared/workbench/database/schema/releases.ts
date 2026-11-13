@@ -131,6 +131,7 @@ const databaseReleases = Object.freeze({
   mcpEventsRetiredTables: release(121, "8630b116d8d11f8aca1915b27ebedfa998ed507bcb31238d6a6855c5f9c446a8"),
   feedbackArchive: release(122, "3d41b4f01dca704f3ac243ea89f0738586713924d03aca72169867995080b006"),
   mcpEventRemovalNotices: release(123, "bdd371103ab10b40997cb79c63de6c02d6806bcd89da12d686e94598d6336765"),
+  proposalSizes: release(124, "acddd7380934eeb2b2cd05a4c3cc40b42ffdf78c81c2e275e45de64f59ee8f9c"),
 });
 
 export default databaseReleases;

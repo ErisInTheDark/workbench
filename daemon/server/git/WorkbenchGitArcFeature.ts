@@ -55,7 +55,7 @@ import type { createWorktreeGitTransitions } from "./worktree-git-transitions";
 import type { AgentEndpointProjectResolution } from "../lib/workbench/project/agent-endpoint-project";
 import type { ResolvedProject } from "../lib/project";
 import type { WorkbenchThreadClaimContext } from "../thread/WorkbenchThreadStateController";
-import type { WorkbenchGitClaimSnapshot } from "../stats/git-claim-observation";
+import type { WorkbenchGitClaimSnapshot, WorkbenchGitProposalSizeSnapshot } from "../stats/git-claim-observation";
 import WorkbenchWorkspaceGitArcController, { WorkspaceGitArcMemberError, type GitArcStackFamily, type WorkspaceGitArcLifecycleState, type WorkspaceGitArcPlanState } from "./WorkbenchWorkspaceGitArcController";
 import type WorkbenchThreadIdentityController from "../thread/WorkbenchThreadIdentityController";
 import {
@@ -100,6 +100,7 @@ export interface WorkbenchGitArcFeatureOptions {
   resolveStackFamily?(input: { projectId: ProjectId; threadId: WorkbenchThreadId }): Promise<GitArcStackFamily>;
   onReloadEligibilityChanged?: () => void;
   observeClaimSnapshot?(snapshot: WorkbenchGitClaimSnapshot): void;
+  observeProposalSizes?(snapshot: WorkbenchGitProposalSizeSnapshot): void;
   reloadScopeProjectRoot?: string;
   /** Catalogue projects whose linked worktrees nested in a project root join its arc; absent means none join. */
   listCatalogProjects?(): Promise<readonly NestedGitWorktreeCatalogProject[]>;
@@ -314,7 +315,8 @@ export default class WorkbenchGitArcFeature {
       runMany: async (paths, operation) => options.transitions.runMany
         ? await options.transitions.runMany(paths, operation)
         : await options.transitions.run(paths[0] ?? "git-arc", operation),
-    }, undefined, (snapshot) => this.options.observeClaimSnapshot?.(snapshot), this.claimHistory);
+    }, undefined, (snapshot) => this.options.observeClaimSnapshot?.(snapshot), this.claimHistory,
+    (snapshot) => this.options.observeProposalSizes?.(snapshot));
   }
 
   /**
@@ -721,7 +723,7 @@ export default class WorkbenchGitArcFeature {
                     try {
                       return await this.dispatch(effectiveRequest, undefined, undefined, stackFamily);
                     } finally {
-                      await this.observeLocalClaimSnapshot(project, effectiveRequest.threadId);
+                      await this.observeLocalArcSnapshot(project, effectiveRequest.threadId);
                     }
                   })
                   : effectiveRequest.action === "proposalState"
@@ -968,7 +970,7 @@ export default class WorkbenchGitArcFeature {
         return await this.options.transitions.run(project.cwd, operation);
       } finally {
         this.mutations.notify();
-        await this.observeLocalClaimSnapshot(project, owner.threadId);
+        await this.observeLocalArcSnapshot(project, owner.threadId);
         await this.refreshThreadGitArcState(project.project.id, owner.threadId);
       }
     };
@@ -991,7 +993,7 @@ export default class WorkbenchGitArcFeature {
           return attempt;
         }), signal);
         this.mutations.notify();
-        await this.observeLocalClaimSnapshot(project, owner.threadId);
+        await this.observeLocalArcSnapshot(project, owner.threadId);
         await this.refreshThreadGitArcState(project.project.id, owner.threadId);
         return applied.result;
       }
@@ -1042,7 +1044,7 @@ export default class WorkbenchGitArcFeature {
                 threadId: request.threadId,
               }),
             };
-            await this.observeLocalClaimSnapshot(project, request.threadId);
+            await this.observeLocalArcSnapshot(project, request.threadId);
             return result;
           } catch (error) {
             if (error instanceof GitArcCollisionError) {
@@ -1298,17 +1300,28 @@ export default class WorkbenchGitArcFeature {
     }
   }
 
-  private async observeLocalClaimSnapshot(
+  /** After a command changed the thread's arc: its claims, and its proposal sizes so run stats can tell how much each loop changed. */
+  private async observeLocalArcSnapshot(
     project: AgentEndpointProjectResolution,
     threadId: string,
   ) {
-    if (!this.options.observeClaimSnapshot) return;
+    const { observeClaimSnapshot, observeProposalSizes } = this.options;
+    if (!observeClaimSnapshot && !observeProposalSizes) return;
     try {
       const state = await this.workspaceController.findLifecycleState(project, threadId);
       const updatedAt = state ? Date.parse(state.updatedAt) : Number.NaN;
-      this.emitClaimSnapshot(project, threadId, state, Number.isFinite(updatedAt) ? updatedAt : Date.now());
+      const observedAt = Number.isFinite(updatedAt) ? updatedAt : Date.now();
+      this.emitClaimSnapshot(project, threadId, state, observedAt);
+      if (state && observeProposalSizes) {
+        observeProposalSizes({
+          observedAt, threadId,
+          proposals: state.proposals.flatMap(({ proposalId, rootId, summary }) => (
+            summary?.totals ? [{ files: summary.totals.files, proposalId, rootId }] : []
+          )),
+        });
+      }
     } catch (error) {
-      logProcess({ source: "GIT", subject: `thread ${threadId.slice(0, 8)} claim observation`, status: "failed", error: sanitizeError(error) });
+      logProcess({ source: "GIT", subject: `thread ${threadId.slice(0, 8)} arc observation`, status: "failed", error: sanitizeError(error) });
     }
   }
 

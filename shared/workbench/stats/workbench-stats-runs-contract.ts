@@ -41,6 +41,7 @@ const histogram = z.array(count).length(STATS_RUN_HISTOGRAM_BINS);
 
 export const StatsRunSpreadSchema = z.object({
   low: finiteNonNegative,
+  /** Weighted toward runs that proposed more files. */
   median: finiteNonNegative,
   high: finiteNonNegative,
 }).strict();
@@ -52,7 +53,7 @@ const figures = {
   workMs: StatsRunSpreadSchema,
   /** Null when none of the runs could be priced. */
   costUsd: StatsRunSpreadSchema.nullable(),
-  /** Median user steers per run. */
+  /** Median user steers per run, weighted like the spreads. */
   steers: finiteNonNegative,
   /** Each workflow mode's share of the median run, in workflow order, so the work times add up to the median. */
   phases: z.array(z.object({ mode: z.string().min(1).max(60), workMs: finiteNonNegative, costUsd: finiteNonNegative.nullable() }).strict()).max(12),

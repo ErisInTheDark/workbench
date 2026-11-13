@@ -127,7 +127,7 @@ test("reads walk rename history only for claimed roots from their earliest claim
       readStatsClaimedRoots: async (projectIds, range) => { claimedRequests.push({ projectIds, range }); return claimed; },
       readStats: async (request, _now, aliases) => { seen.push(aliases); return emptyStats(request); },
       readClaimStats: async (_request, _now, aliases) => { seen.push(aliases); return { kind: "files", page: 1, pages: 1, rows: [] }; },
-      recordStatsClaimSnapshot: async () => undefined, recordStatsRateLimits: async () => undefined,
+      recordStatsClaimSnapshot: async () => undefined, recordStatsProposalSizes: async () => undefined, recordStatsRateLimits: async () => undefined,
     },
     harnesses,
   });
@@ -167,7 +167,7 @@ test("controller startup begins the resumable import in the background", async (
         return importProgress;
       },
       readStats: async (request) => emptyStats(request),
-      recordStatsClaimSnapshot: async () => undefined,
+      recordStatsClaimSnapshot: async () => undefined, recordStatsProposalSizes: async () => undefined,
       recordStatsRateLimits: async () => undefined,
     },
     harnesses,
@@ -187,7 +187,7 @@ test("the status section carries durable import status without reading SQLite st
     database: {
       ...importPorts(), readStatsImportProgress: async () => progress,
       readStats: unused,
-      recordStatsClaimSnapshot: async () => undefined, recordStatsRateLimits: async () => undefined,
+      recordStatsClaimSnapshot: async () => undefined, recordStatsProposalSizes: async () => undefined, recordStatsRateLimits: async () => undefined,
     },
     harnesses,
   });
@@ -205,7 +205,7 @@ test("a runs read records ended turns' work first, for observations and the CLI 
       ...importPorts(),
       recordTurnWork: async () => { order.push("record"); return { cursor: 0, recorded: 0, done: true, firstLive: null }; },
       readStats: async (request) => { order.push("read"); return emptyStats(request); },
-      recordStatsClaimSnapshot: async () => undefined, recordStatsRateLimits: async () => undefined,
+      recordStatsClaimSnapshot: async () => undefined, recordStatsProposalSizes: async () => undefined, recordStatsRateLimits: async () => undefined,
     },
     harnesses,
   });
@@ -232,7 +232,7 @@ test("the tools section lists every catalogued tool with its prompt cost, and st
     database: {
       ...importPorts(),
       readStats: async () => calls,
-      recordStatsClaimSnapshot: async () => undefined, recordStatsRateLimits: async () => undefined,
+      recordStatsClaimSnapshot: async () => undefined, recordStatsProposalSizes: async () => undefined, recordStatsRateLimits: async () => undefined,
     },
     harnesses,
     log: entry => logs.push(formatProcessLog(entry)),
@@ -277,7 +277,7 @@ test("recorded feedback refreshes open observations and failed writes reach the 
         if (fail) throw new Error("disk full");
         return 7;
       },
-      recordStatsClaimSnapshot: async () => undefined, recordStatsRateLimits: async () => undefined,
+      recordStatsClaimSnapshot: async () => undefined, recordStatsProposalSizes: async () => undefined, recordStatsRateLimits: async () => undefined,
     },
     harnesses,
   });
@@ -316,6 +316,7 @@ test("claim writes stay ordered and disposal flushes the queue", async () => {
     database: {
       ...importPorts(),
       readStats: async (request) => emptyStats(request),
+      recordStatsProposalSizes: async () => undefined,
       recordStatsClaimSnapshot: async (snapshot) => {
         if (snapshot.roots[0]?.paths[0] === "one") await firstPending;
         writes.push(snapshot.roots[0]?.paths[0] ?? "empty");
@@ -359,7 +360,7 @@ test("rate refresh and read-only account limits record actual windows and retain
     database: {
       ...importPorts(),
       readStats: async (request) => emptyStats(request),
-      recordStatsClaimSnapshot: async () => undefined,
+      recordStatsClaimSnapshot: async () => undefined, recordStatsProposalSizes: async () => undefined,
       recordStatsRateLimits: async (observation) => {
         observations.push({
           harness: observation.harness,
@@ -398,7 +399,7 @@ test("limits read from separate sources record each source under its own account
     database: {
       ...importPorts(),
       readStats: async (request) => emptyStats(request),
-      recordStatsClaimSnapshot: async () => undefined,
+      recordStatsClaimSnapshot: async () => undefined, recordStatsProposalSizes: async () => undefined,
       recordStatsRateLimits: async (observation) => {
         recorded.push({ account: observation.account?.fingerprint ?? null, limitIds: observation.snapshots.map(({ limitId }) => limitId) });
       },
@@ -422,7 +423,7 @@ test("observations publish while capture writes are still queued, then refresh o
     database: {
       ...importPorts(),
       readStats: async (request) => emptyStats(request, ++reads),
-      recordStatsClaimSnapshot: async () => { await writeBlocked; },
+      recordStatsClaimSnapshot: async () => { await writeBlocked; }, recordStatsProposalSizes: async () => undefined,
       recordStatsRateLimits: async () => undefined,
     },
     harnesses,

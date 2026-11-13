@@ -13,6 +13,7 @@
  * - threadToolDailyAggregates: permanent compact call and failure totals for expired tool payloads.
  * - threadTurnWork: ended turns whose work is recorded, with the user messages and steers they received.
  * - threadTurnModeWork: wait-excluded work time per workflow mode a recorded turn passed through.
+ * - gitProposalSizes: each Git arc proposal's changed-file count whenever it changed.
  * - usageTables: current usage table registry.
  * - UsageSchemaRows: usage row types.
  * - usageSchemaHistory: additive and conversion steps.
@@ -580,6 +581,20 @@ const threadTurnModeWorkV1 = defineTable("thread_turn_mode_work", {
 const threadTurnModeWorkHistory = initialHistory(threadTurnModeWorkV1, databaseReleases.turnWork.version);
 export const threadTurnModeWork = threadTurnModeWorkHistory.current;
 
+/** A proposal's changed-file count each time it changed, so later revisions are measured apart from the first. */
+const gitProposalSizesV1 = defineTable("git_proposal_sizes", {
+  thread_id: text().notNull(),
+  root_id: text().notNull(),
+  proposal_id: text().notNull(),
+  observed_at: integer().notNull().nonNegative(),
+  files: integer().notNull().nonNegative(),
+}, (table) => ({
+  constraints: [primaryKey([table.thread_id, table.root_id, table.proposal_id, table.observed_at])],
+  indexes: [index("git_proposal_sizes_thread_idx", [table.thread_id, table.observed_at])],
+}));
+const gitProposalSizesHistory = initialHistory(gitProposalSizesV1, databaseReleases.proposalSizes.version);
+export const gitProposalSizes = gitProposalSizesHistory.current;
+
 export const usageTables = Object.freeze({
   threadContextUsage,
   accountRateLimitAccounts,
@@ -588,6 +603,7 @@ export const usageTables = Object.freeze({
   gitClaimImports,
   gitClaimSessions,
   gitClaimThreadFileDays,
+  gitProposalSizes,
   threadUsageImports,
   threadToolDailyAggregates,
   threadTurnModeWork,
@@ -612,4 +628,5 @@ export const usageSchemaHistory = defineSubsystemHistory([
   threadToolDailyAggregatesHistory,
   threadTurnWorkHistory,
   threadTurnModeWorkHistory,
+  gitProposalSizesHistory,
 ]);

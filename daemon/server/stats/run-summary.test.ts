@@ -2,7 +2,7 @@
  * No production exports. Node tests protect how threads become run figures: where one workflow loop ends and the next
  * begins, which loops are runs at all, the period a run belongs to, the model and effort a run joins, all-effort figures
  * counted over every run, carried modes, phases that add up to the typical run, cost following work time, what makes a
- * run unpriced, and which runs each shape counts.
+ * run unpriced, which runs each shape counts, and how proposed files weight runs.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -14,14 +14,14 @@ const LOOP = ["Inspect", "Brief", "Implement", "Review"];
 const ALWAYS = { startedAt: -Infinity, endedAt: Infinity };
 const summariseRuns = (threads: readonly RunThread[]) => summariseRunsIn(threads, ALWAYS);
 const turn = (fact: Partial<RunTurn> & Pick<RunTurn, "segments">): RunTurn => ({
-  provider: "claude", model: "opus", effort: "medium", costUsd: 0, userInputs: 0, endedAt: 0, ...fact,
+  provider: "claude", model: "opus", effort: "medium", costUsd: 0, userInputs: 0, endedAt: 0, proposedFiles: null, ...fact,
 });
 const loopTurn = (fact: Partial<RunTurn> = {}) => turn({ segments: LOOP.map((mode) => ({ mode, workMs: MINUTE })), ...fact });
 /** A workless pass through whichever loop modes the turns skip, then the turns, then Review, so the thread is one full loop. */
 function looped(...turns: RunTurn[]): RunThread {
   const seen = new Set(turns.flatMap(({ segments }) => segments.map(({ mode }) => mode?.toLowerCase())));
   const workless = (modes: readonly string[]): RunTurn => ({
-    ...turns[0]!, costUsd: 0, userInputs: 0, segments: modes.map((mode) => ({ mode, workMs: 0 })),
+    ...turns[0]!, costUsd: 0, userInputs: 0, proposedFiles: null, segments: modes.map((mode) => ({ mode, workMs: 0 })),
   });
   return { turns: [workless(LOOP.slice(0, -1).filter((mode) => !seen.has(mode.toLowerCase()))), ...turns, workless(["Review"])] };
 }
@@ -89,6 +89,37 @@ test("a run belongs to the period its last turn ended in", () => {
   const thread = { turns: [loopTurn({ endedAt: 10 }), loopTurn({ endedAt: 20 })] };
   assert.equal(summariseRunsIn([thread], { startedAt: 15, endedAt: 25 }).models[0]?.all.runs, 1);
   assert.equal(summariseRunsIn([thread], { startedAt: 0, endedAt: 20 }).models[0]?.all.runs, 1);
+});
+
+test("runs that proposed more files pull the typical figures toward them", () => {
+  const [model] = summariseRuns([
+    run(10, { proposedFiles: 0 }), run(10, { proposedFiles: 0 }), run(30, { proposedFiles: 15, costUsd: 3, userInputs: 4 }),
+  ]).models;
+  assert.deepEqual([model!.all.runs, model!.all.workMs.median, model!.all.workMs.low], [3, 30 * MINUTE, 10 * MINUTE]);
+  assert.equal(model!.all.costUsd?.median, 3);
+  assert.equal(model!.all.steers, 3);
+});
+
+test("runs that proposed nothing still count", () => {
+  const [model] = summariseRuns([
+    run(10, { proposedFiles: 0 }), run(10, { proposedFiles: 0 }), run(10, { proposedFiles: 0 }), run(100, { proposedFiles: 3 }),
+  ]).models;
+  assert.equal(model!.all.workMs.median, 10 * MINUTE);
+});
+
+test("runs of unknown size weigh what a typical model's run does", () => {
+  const { models } = summariseRuns([
+    run(10, { proposedFiles: 3 }), run(40),
+    run(5, { model: "sonnet", proposedFiles: 3 }),
+  ]);
+  assert.equal(models.find(({ model }) => model === "opus")!.all.workMs.median, 25 * MINUTE);
+});
+
+test("a turn's proposed files join the loop whose Review they were made in", () => {
+  const segments = [...LOOP.map((mode) => ({ mode, workMs: 2 * MINUTE })), ...LOOP.map((mode) => ({ mode, workMs: MINUTE }))];
+  const answered = turn({ proposedFiles: 0, segments: [{ mode: null, workMs: 0 }] });
+  const [model] = summariseRuns([{ turns: [turn({ proposedFiles: 15, segments }), answered] }]).models;
+  assert.equal(model!.all.workMs.median, 8 * MINUTE);
 });
 
 test("one model reached through two sources is one model, with the runs of both", () => {

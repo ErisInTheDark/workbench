@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - statsRequests: database requests for usage and claim statistics, rate limits, agent feedback, turn work recording, and history import runs.
+ * - statsRequests: database requests for usage and claim statistics, proposal sizes, rate limits, agent feedback, turn work recording, and history import runs.
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { WorkbenchClaimStatsRequest } from "workbench-shared/workbench/stats/workbench-stats-claims-contract";
@@ -8,9 +8,10 @@ import type { WorkbenchStatsImportProgress, WorkbenchStatsRange, WorkbenchStatsR
 import type {
   WorkbenchFeedbackReadRequest, WorkbenchFeedbackRecord, WorkbenchFeedbackState,
 } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
-import type { WorkbenchGitClaimRename, WorkbenchGitClaimSnapshot } from "../../stats/git-claim-observation.ts";
+import type { WorkbenchGitClaimRename, WorkbenchGitClaimSnapshot, WorkbenchGitProposalSizeSnapshot } from "../../stats/git-claim-observation.ts";
 import WorkbenchClaimStatsRepository from "../stats/WorkbenchClaimStatsRepository.ts";
 import WorkbenchFeedbackRepository from "../stats/WorkbenchFeedbackRepository.ts";
+import WorkbenchProposalSizeRepository from "../stats/WorkbenchProposalSizeRepository.ts";
 import type {
   WorkbenchGitClaimImportCandidate,
   WorkbenchGitClaimImportDiscovery,
@@ -25,6 +26,9 @@ import { defineDatabaseRequest } from "./define-database-request.ts";
 export const statsRequests = {
   recordStatsClaimSnapshot: defineDatabaseRequest({
     run: ({ stats }, snapshot: WorkbenchGitClaimSnapshot) => { stats.recordClaimSnapshot(snapshot); },
+  }),
+  recordStatsProposalSizes: defineDatabaseRequest({
+    run: ({ database }, snapshot: WorkbenchGitProposalSizeSnapshot) => { new WorkbenchProposalSizeRepository(database).record(snapshot); },
   }),
   recordStatsRateLimits: defineDatabaseRequest({
     run: ({ stats }, observation: WorkbenchRateLimitObservation) => { stats.recordRateLimits(observation); },

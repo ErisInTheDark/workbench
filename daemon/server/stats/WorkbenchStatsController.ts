@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchStatsControllerOptions: database, harness, rename, tool catalogue, and warning ports.
- * - default WorkbenchStatsController: own imports, capture, agent feedback, streamed per-section stats observations (rename-aware claims, tool prompt cost, import status), one-shot tool and run reads for the CLI, limit history under each source's own account, refresh, failures, and disposal.
+ * - default WorkbenchStatsController: own imports, capture (including proposal sizes for run weights), agent feedback, streamed per-section stats observations (rename-aware claims, tool prompt cost, import status), one-shot tool and run reads for the CLI, limit history under each source's own account, refresh, failures, and disposal.
  */
 import type {
   WorkbenchAccountIdentity, WorkbenchAccountLimits, WorkbenchRateLimitSnapshot, WorkbenchRateLimitWindow,
@@ -18,7 +18,7 @@ import type { WorkbenchRateLimitObservation, WorkbenchStoredStatsSection } from 
 import type WorkbenchToolCatalogueTokens from "./WorkbenchToolCatalogueTokens.ts";
 import type { WorkbenchToolPromptCost } from "./WorkbenchToolCatalogueTokens.ts";
 import type { WorkbenchClaimedRoot } from "../database/stats/WorkbenchClaimStatsRepository.ts";
-import type { WorkbenchGitClaimRename, WorkbenchGitClaimSnapshot } from "./git-claim-observation.ts";
+import type { WorkbenchGitClaimRename, WorkbenchGitClaimSnapshot, WorkbenchGitProposalSizeSnapshot } from "./git-claim-observation.ts";
 import WorkbenchStatsImportController, { type WorkbenchStatsImportControllerOptions } from "./WorkbenchStatsImportController.ts";
 import type WorkbenchClaimRenameController from "./WorkbenchClaimRenameController.ts";
 import type { WorkbenchClaimRenameRead } from "./WorkbenchClaimRenameController.ts";
@@ -48,6 +48,7 @@ export interface WorkbenchStatsControllerOptions {
     setFeedbackState(ids: readonly number[], state: WorkbenchFeedbackState): Promise<number>;
     recordFeedback(entry: WorkbenchFeedbackRecord): Promise<number>;
     recordStatsClaimSnapshot(snapshot: WorkbenchGitClaimSnapshot): Promise<void>;
+    recordStatsProposalSizes(snapshot: WorkbenchGitProposalSizeSnapshot): Promise<void>;
     recordStatsRateLimits(observation: WorkbenchRateLimitObservation): Promise<void>;
     recordTurnWork: WorkbenchStatsImportControllerOptions["database"]["recordTurnWork"];
     repairStatsAttributions: WorkbenchStatsImportControllerOptions["database"]["repairStatsAttributions"];
@@ -150,6 +151,11 @@ export default class WorkbenchStatsController {
 
   observeClaimSnapshot(snapshot: WorkbenchGitClaimSnapshot) {
     this.enqueue(null, "claim snapshot", () => this.options.database.recordStatsClaimSnapshot(snapshot), "claims");
+  }
+
+  observeProposalSizes(snapshot: WorkbenchGitProposalSizeSnapshot) {
+    if (!snapshot.proposals.length) return;
+    this.enqueue(null, "proposal sizes", () => this.options.database.recordStatsProposalSizes(snapshot), "activity");
   }
 
   /**

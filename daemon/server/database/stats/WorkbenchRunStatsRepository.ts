@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchRunStatsRepository: read threads' recorded turn work and usage in scope, subagents included, price
- *   them on read, and summarise their finished workflow loops per model and effort.
+ * - default WorkbenchRunStatsRepository: read threads' recorded turn work, usage and proposed files in scope, subagents
+ *   included, price them on read, and summarise their finished workflow loops per model and effort.
  */
 import type Database from "better-sqlite3";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -12,6 +12,7 @@ import {
 } from "workbench-shared/workbench/stats/workbench-stats-usage";
 import { summariseRuns, type RunPeriod, type RunThread, type RunTurn } from "../../stats/run-summary.ts";
 import { estimateUsageCost } from "../../stats/token-cost.ts";
+import WorkbenchProposalSizeRepository from "./WorkbenchProposalSizeRepository.ts";
 import { TURN_WORK_VERSION } from "./WorkbenchTurnWorkRepository.ts";
 
 type TurnRow = { [Key in keyof WorkbenchCumulativeUsageColumns]: number | null } & {
@@ -70,13 +71,20 @@ export default class WorkbenchRunStatsRepository {
       return kept.length && kept.every((turn) => turn.user_inputs !== null) ? [kept] : [];
     });
     const segments = this.#segments(recorded.flat().map((turn) => turn.turn_id));
+    const proposedFiles = new WorkbenchProposalSizeRepository(this.database).proposedFiles(
+      new Map(recorded.map((turns) => [turns[0]!.thread_id, turns.map((turn) => ({ endedAt: turn.ended_at }))])),
+    );
     return summariseRuns(recorded.map((turns): RunThread => {
       let previous: WorkbenchCumulativeTokenUsage | undefined;
+      const files = proposedFiles.get(turns[0]!.thread_id) ?? [];
       return {
-        turns: turns.map((turn): RunTurn => {
+        turns: turns.map((turn, index): RunTurn => {
           const model = turn.model || turn.attribution_model || turn.profile_model;
           const identity = { provider: turn.harness_id, model, effort: turn.reasoning_effort };
-          const work = { userInputs: turn.user_inputs ?? 0, endedAt: turn.ended_at, segments: segments.get(turn.turn_id) ?? [] };
+          const work = {
+            userInputs: turn.user_inputs ?? 0, endedAt: turn.ended_at, proposedFiles: files[index] ?? null,
+            segments: segments.get(turn.turn_id) ?? [],
+          };
           if (turn.cumulative_total_tokens === null) return { ...identity, ...work, costUsd: 0 };
           const cumulative = cumulativeUsage({
             cumulative_cache_write_input_tokens: turn.cumulative_cache_write_input_tokens ?? 0,

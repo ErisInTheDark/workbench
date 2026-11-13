@@ -4,7 +4,7 @@
  * - RunPeriod: the window a run's last turn must end in to count.
  * - summariseRuns: split threads into workflow loops, keep the closed ones that went through the full loop, group them by
  *   the model that did most of their work, whatever source served it, and describe its typical work time, cost, steers
- *   and phase split, over all of its runs and per effort.
+ *   and phase split, over all of its runs and per effort, with runs that proposed more files counting for more.
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
 import {
@@ -19,6 +19,8 @@ export interface RunTurn {
   costUsd: number | null;
   userInputs: number;
   endedAt: number;
+  /** Files the turn's proposals grew by; null when proposal sizes were not yet recorded. */
+  proposedFiles: number | null;
   /** A null mode continues the mode earlier turns left the thread in. */
   segments: ReadonlyArray<{ mode: string | null; workMs: number }>;
 }
@@ -42,8 +44,13 @@ interface Run {
   costUsd: number | null;
   steers: number;
   endedAt: number;
+  proposedFiles: number | null;
   /** In first-seen order. */
   phases: Map<string, { workMs: number; costUsd: number }>;
+}
+
+interface WeightedRun extends Run {
+  weight: number;
 }
 
 interface Loop {
@@ -52,6 +59,7 @@ interface Loop {
   costUsd: number | null;
   userInputs: number;
   endedAt: number;
+  proposedFiles: number | null;
 }
 
 const UNSET_MODE = "No mode";
@@ -69,29 +77,55 @@ const modeName = (mode: string) => mode.charAt(0).toUpperCase() + mode.slice(1).
 /** A model is the same model through whichever source serves it, so its source prefix is dropped. */
 const modelName = (model: string | null) => model && model.slice(model.lastIndexOf("/") + 1);
 
-function median(values: readonly number[]) {
-  const sorted = [...values].sort((left, right) => left - right);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+/** The value half the weight sits on either side of; with equal weights, the plain median. */
+function median(entries: ReadonlyArray<{ value: number; weight: number }>) {
+  const sorted = [...entries].sort((left, right) => left.value - right.value);
+  const half = sorted.reduce((sum, entry) => sum + entry.weight, 0) / 2;
+  let seen = 0;
+  for (const [index, entry] of sorted.entries()) {
+    seen += entry.weight;
+    if (seen > half) return entry.value;
+    if (seen === half) return (entry.value + sorted[index + 1]!.value) / 2;
+  }
+  return sorted.at(-1)!.value;
 }
 
-function spread(values: readonly number[]): StatsRunSpread {
-  return { low: Math.min(...values), median: median(values), high: Math.max(...values) };
+function spread(entries: ReadonlyArray<{ value: number; weight: number }>): StatsRunSpread {
+  const values = entries.map(({ value }) => value);
+  return { low: Math.min(...values), median: median(entries), high: Math.max(...values) };
+}
+
+/**
+ * Bigger work says more about a model, but by the square root of its files, so one sweeping run cannot outweigh every
+ * other run alone; the added file keeps runs that proposed nothing in the picture.
+ */
+const sizeWeight = (files: number) => Math.sqrt(files + 1);
+
+/** Runs of unknown size weigh what a typical model's run does, each model counting once as in its comparison. */
+function weighRuns(runs: readonly Run[]): WeightedRun[] {
+  const known = group(runs.filter((run) => run.proposedFiles !== null), (run) => `${run.provider}\0${run.model ?? ""}`);
+  const means = [...known.values()].map((model) => model.reduce((sum, run) => sum + sizeWeight(run.proposedFiles!), 0) / model.length);
+  const unknown = means.length ? means.reduce((sum, mean) => sum + mean, 0) / means.length : 1;
+  return runs.map((run) => ({ ...run, weight: run.proposedFiles === null ? unknown : sizeWeight(run.proposedFiles) }));
 }
 
 function mostWork<Key>(work: ReadonlyMap<Key, number>) {
   return [...work].sort(([, left], [, right]) => right - left)[0]?.[0];
 }
 
-const openLoop = (): Loop => ({ phases: new Map(), models: new Map(), costUsd: 0, userInputs: 0, endedAt: -Infinity });
+const openLoop = (): Loop => ({
+  phases: new Map(), models: new Map(), costUsd: 0, userInputs: 0, endedAt: -Infinity, proposedFiles: null,
+});
 
-function closeLoop({ phases, models, costUsd, userInputs, endedAt }: Loop): Run | null {
+function closeLoop({ phases, models, costUsd, userInputs, endedAt, proposedFiles }: Loop): Run | null {
   const workMs = [...phases.values()].reduce((sum, phase) => sum + phase.workMs, 0);
   const lead = [...models.values()].sort((left, right) => right.workMs - left.workMs)[0];
   if (!lead || workMs <= 0 || !FULL_LOOP.every((required) => phases.has(required))) return null;
   // The opening message starts the run; every later one is the user stepping in.
   const steers = Math.max(0, userInputs - 1);
-  return { provider: lead.provider, model: lead.model, effort: mostWork(lead.efforts) ?? null, workMs, costUsd, steers, endedAt, phases };
+  return {
+    provider: lead.provider, model: lead.model, effort: mostWork(lead.efforts) ?? null, workMs, costUsd, steers, endedAt, proposedFiles, phases,
+  };
 }
 
 /** A loop closes once the thread moves on from Review, or the thread ends in Review; until then it is still running. */
@@ -120,10 +154,14 @@ function readRuns(thread: RunThread): Run[] {
       modes.fill(mode, 0, opening);
     }
     loop.userInputs += turn.userInputs;
+    // Proposals are made in Review, so a turn's files join the loop its Review belongs to, or the loop it ends in.
+    const review = modes.indexOf(CLOSING_MODE);
+    const proposing = review >= 0 ? review : turn.segments.length - 1;
     for (const [index, segment] of turn.segments.entries()) {
       const next = modes[index] ?? null;
       if (mode === CLOSING_MODE && next !== CLOSING_MODE) close();
       mode = next;
+      if (index === proposing && turn.proposedFiles !== null) loop.proposedFiles = (loop.proposedFiles ?? 0) + turn.proposedFiles;
       // One turn reports one token total, so its cost follows its work time; a turn without measured work ends where it stopped.
       const share = turnWork ? segment.workMs / turnWork : index === turn.segments.length - 1 ? 1 : 0;
       const phase = loop.phases.get(mode ?? UNSET_MODE) ?? { workMs: 0, costUsd: 0 };
@@ -143,17 +181,17 @@ function readRuns(thread: RunThread): Run[] {
   return runs;
 }
 
-function figures(runs: readonly Run[]): StatsRunFigures {
-  const workMs = spread(runs.map((run) => run.workMs));
-  const costs = runs.flatMap((run) => run.costUsd ?? []);
+function figures(runs: readonly WeightedRun[]): StatsRunFigures {
+  const workMs = spread(runs.map((run) => ({ value: run.workMs, weight: run.weight })));
+  const costs = runs.flatMap((run) => run.costUsd === null ? [] : [{ value: run.costUsd, weight: run.weight }]);
   const costUsd = costs.length ? spread(costs) : null;
-  // Each run adds its own split, so one runaway run cannot become the whole picture.
+  // Each run adds its own split at its weight, so one runaway run cannot become the whole picture.
   const totals = new Map<string, { workMs: number; costUsd: number; order: number; seen: number }>();
   for (const run of runs) {
     [...run.phases].forEach(([mode, phase], index) => {
       const total = totals.get(mode) ?? { workMs: 0, costUsd: 0, order: 0, seen: 0 };
-      total.workMs += phase.workMs / run.workMs;
-      if (run.costUsd) total.costUsd += phase.costUsd / run.costUsd;
+      total.workMs += run.weight * phase.workMs / run.workMs;
+      if (run.costUsd) total.costUsd += run.weight * phase.costUsd / run.costUsd;
       total.order += index;
       total.seen += 1;
       totals.set(mode, total);
@@ -170,7 +208,7 @@ function figures(runs: readonly Run[]): StatsRunFigures {
     runs: runs.length,
     workMs,
     costUsd,
-    steers: median(runs.map((run) => run.steers)),
+    steers: median(runs.map((run) => ({ value: run.steers, weight: run.weight }))),
     // Shares of the typical run, so the phases add up to the median instead of to a sum of unrelated medians.
     phases: [...totals].sort(([, left], [, right]) => right.workMs - left.workMs).slice(0, MAX_PHASES)
       .sort(([, left], [, right]) => left.order / left.seen - right.order / right.seen)
@@ -179,7 +217,9 @@ function figures(runs: readonly Run[]): StatsRunFigures {
         workMs: allWork ? workMs.median * total.workMs / allWork : 0,
         costUsd: costUsd ? (allCost ? costUsd.median * total.costUsd / allCost : 0) : null,
       })),
-    histograms: { workMs: histogram("workMs", runs.map((run) => run.workMs)), costUsd: histogram("costUsd", costs) },
+    histograms: {
+      workMs: histogram("workMs", runs.map((run) => run.workMs)), costUsd: histogram("costUsd", costs.map(({ value }) => value)),
+    },
   };
 }
 
@@ -193,7 +233,7 @@ function group<Key, Value>(values: readonly Value[], key: (value: Value) => Key)
   return groups;
 }
 
-function summariseModel(runs: readonly Run[]): StatsRunModel {
+function summariseModel(runs: readonly WeightedRun[]): StatsRunModel {
   const efforts = group(runs.filter((run) => run.effort !== null), (run) => run.effort!);
   return {
     provider: runs[0]!.provider,
@@ -206,7 +246,7 @@ function summariseModel(runs: readonly Run[]): StatsRunModel {
 
 /** A run belongs to the period its last turn ended in. */
 export function summariseRuns(threads: readonly RunThread[], period: RunPeriod): WorkbenchStatsRuns {
-  const runs = threads.flatMap(readRuns).filter(({ endedAt }) => endedAt >= period.startedAt && endedAt < period.endedAt);
+  const runs = weighRuns(threads.flatMap(readRuns).filter(({ endedAt }) => endedAt >= period.startedAt && endedAt < period.endedAt));
   return {
     models: [...group(runs, (run) => `${run.provider}\0${run.model ?? ""}`).values()].map(summariseModel)
       .sort((left, right) => right.all.runs - left.all.runs || (left.model ?? "").localeCompare(right.model ?? ""))
