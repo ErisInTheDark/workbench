@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchStatsControllerOptions: database, harness, rename, tool catalogue, and warning ports.
- * - default WorkbenchStatsController: own imports, capture (including proposal sizes for run weights), agent feedback, streamed per-section stats observations (rename-aware claims, tool prompt cost, import status), one-shot tool and run reads for the CLI, limit history under each source's own account, refresh, failures, and disposal.
+ * - default WorkbenchStatsController: own imports, capture (including proposal sizes for run weights), agent feedback with change listeners and untriaged reads, streamed per-section stats observations (rename-aware claims, tool prompt cost, import status), one-shot tool and run reads for the CLI, limit history under each source's own account, refresh, failures, and disposal.
  */
 import type {
   WorkbenchAccountIdentity, WorkbenchAccountLimits, WorkbenchRateLimitSnapshot, WorkbenchRateLimitWindow,
@@ -18,6 +18,7 @@ import type { WorkbenchRateLimitObservation, WorkbenchStoredStatsSection } from 
 import type WorkbenchToolCatalogueTokens from "./WorkbenchToolCatalogueTokens.ts";
 import type { WorkbenchToolPromptCost } from "./WorkbenchToolCatalogueTokens.ts";
 import type { WorkbenchClaimedRoot } from "../database/stats/WorkbenchClaimStatsRepository.ts";
+import type { WorkbenchUntriagedFeedback, WorkbenchUntriagedFeedbackRequest } from "../database/stats/WorkbenchFeedbackRepository.ts";
 import type { WorkbenchGitClaimRename, WorkbenchGitClaimSnapshot, WorkbenchGitProposalSizeSnapshot } from "./git-claim-observation.ts";
 import WorkbenchStatsImportController, { type WorkbenchStatsImportControllerOptions } from "./WorkbenchStatsImportController.ts";
 import type WorkbenchClaimRenameController from "./WorkbenchClaimRenameController.ts";
@@ -45,6 +46,7 @@ export interface WorkbenchStatsControllerOptions {
     readStatsClaimedRoots(projectIds: readonly string[] | null, range: WorkbenchStatsRange | "all", now?: number): Promise<WorkbenchClaimedRoot[]>;
     readClaimStats(request: WorkbenchClaimStatsRequest, now?: number, renames?: readonly WorkbenchGitClaimRename[]): Promise<WorkbenchClaimStatsResponse>;
     readFeedback(request: WorkbenchFeedbackReadRequest): Promise<WorkbenchFeedbackReadResponse>;
+    readUntriagedFeedback(request: WorkbenchUntriagedFeedbackRequest): Promise<WorkbenchUntriagedFeedback>;
     setFeedbackState(ids: readonly number[], state: WorkbenchFeedbackState): Promise<number>;
     recordFeedback(entry: WorkbenchFeedbackRecord): Promise<number>;
     recordStatsClaimSnapshot(snapshot: WorkbenchGitClaimSnapshot): Promise<void>;
@@ -109,6 +111,7 @@ export default class WorkbenchStatsController {
   private queue: Promise<void> = Promise.resolve();
   private readonly importer: WorkbenchStatsImportController;
   private readonly observations = new Set<WorkbenchStatsObservation>();
+  private readonly feedbackListeners = new Set<() => void>();
   private readonly stopImportInvalidation: () => void;
   /** The account each provider's latest limits read reported. */
   private readonly accounts = new Map<WorkbenchHarness, WorkbenchAccountIdentity | null>();
@@ -338,19 +341,38 @@ export default class WorkbenchStatsController {
     return await this.options.database.readClaimStats(request, undefined, history.renames);
   }
 
-  /** Agents wait for the write so a failed submission reaches them; open stats views refresh once it lands. */
+  /** Agents wait for the write so a failed submission reaches them; open stats views and feedback listeners refresh once it lands. */
   async recordFeedback(entry: WorkbenchFeedbackRecord) {
     if (!this.active) throw new Error("Stats controller is disposed.");
     const id = await this.options.database.recordFeedback(entry);
-    this.invalidate("feedback");
+    this.feedbackChanged();
     return id;
   }
 
   async setFeedbackState(ids: readonly number[], state: WorkbenchFeedbackState) {
     if (!this.active) throw new Error("Stats controller is disposed.");
     const changed = await this.options.database.setFeedbackState(ids, state);
-    this.invalidate("feedback");
+    this.feedbackChanged();
     return changed;
+  }
+
+  /** Called after every feedback write, such as for event sources watching untriaged feedback; returns its removal. */
+  onFeedbackChanged(listener: () => void) {
+    this.feedbackListeners.add(listener);
+    return () => { this.feedbackListeners.delete(listener); };
+  }
+
+  async readUntriagedFeedback(request: WorkbenchUntriagedFeedbackRequest) {
+    if (!this.active) throw new Error("Stats controller is disposed.");
+    return await this.options.database.readUntriagedFeedback(request);
+  }
+
+  private feedbackChanged() {
+    this.invalidate("feedback");
+    for (const listener of [...this.feedbackListeners]) {
+      try { listener(); }
+      catch (error) { this.options.log?.({ source: "STATS", subject: "feedback listener", status: "failed", error }); }
+    }
   }
 
   async readFeedback(request: WorkbenchFeedbackReadRequest) {

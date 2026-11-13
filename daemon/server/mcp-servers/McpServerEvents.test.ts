@@ -1,25 +1,31 @@
 /*
  * No production exports. Tests protect MCP event subscriptions: one feed per distinct server, folder, event and arguments shared by
  * every subscribed thread, repeats dropped, events batched while a delivery runs, the hourly limit, failed and crash-interrupted
- * deliveries, threads that are gone, and subscriptions their server ends.
+ * deliveries, threads that are gone, subscriptions their server ends or that complete, filters that let a thread sleep through a
+ * batch or wake it, and which subscriptions keep the daemon awake.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import Database from "better-sqlite3";
 import { compileWorkbenchDatabaseStatement, type WorkbenchDatabaseRow } from "workbench-shared/database/workbench-database-statements";
 import { renderCreateTable } from "workbench-shared/database/schema/schema-definition";
+import databaseReleases from "workbench-shared/workbench/database/schema/releases";
+import { installWorkbenchDatabaseSchema } from "../database/workbench-database-schema";
 import {
-  mcpEventFeeds, mcpEventReceipts, mcpEventRemovalNotices, mcpEventSubscriptions, mcpServers,
+  mcpEventFeeds, mcpEventNotices, mcpEventReceipts, mcpEventSubscriptions, mcpServers,
 } from "../lib/workbench/database/schema/mcp-server-schema";
 import McpServerEvents, { type McpServerEventsOptions } from "./McpServerEvents";
-import { McpEventSubscriptionTerminatedError, type McpEventRequest, type McpEventStreamListener, type McpServerEventsPort } from "./McpServerConnection";
+import {
+  McpEventSubscriptionCompletedError, McpEventSubscriptionTerminatedError, type McpEventRequest, type McpEventStreamListener,
+  type McpServerEventsPort,
+} from "./McpServerConnection";
 
 const settle = async () => { for (let round = 0; round < 30; round += 1) await new Promise(resolve => setImmediate(resolve)); };
 
 function setup(options: Partial<McpServerEventsOptions> & { beforeWrite?: () => Promise<void> } = {}) {
   const database = new Database(":memory:");
   database.pragma("foreign_keys = ON");
-  const tables = Object.fromEntries([mcpServers, mcpEventSubscriptions, mcpEventFeeds, mcpEventReceipts, mcpEventRemovalNotices]
+  const tables = Object.fromEntries([mcpServers, mcpEventSubscriptions, mcpEventFeeds, mcpEventReceipts, mcpEventNotices]
     .map(table => [table.name, table] as const));
   for (const table of Object.values(tables)) database.exec(renderCreateTable(table));
   database.prepare("INSERT INTO mcp_servers (id, name, transport, allow_all, created_at) VALUES ('discord-id', 'discord', 'cli', 0, 1)").run();
@@ -82,9 +88,15 @@ function setup(options: Partial<McpServerEventsOptions> & { beforeWrite?: () => 
 const event = (eventId: string, data: Record<string, unknown> = {}) => ({ eventId, name: "message.mention", timestamp: "2026-11-13T00:00:00Z", data, cursor: `after-${eventId}` });
 
 /** Subscribe, letting the server accept a new stream the way it would. */
-async function subscribe(fixture: ReturnType<typeof setup>, events: McpServerEvents, threadId: string, args: Record<string, unknown>, maxPerHour = 10) {
+async function subscribe(
+  fixture: ReturnType<typeof setup>, events: McpServerEvents, threadId: string, args: Record<string, unknown>, maxPerHour = 10,
+  { keepAwake = false, filter = null }: { keepAwake?: boolean; filter?: string | null } = {},
+) {
   const before = fixture.streams.length;
-  const pending = events.subscribe({ serverId: "discord-id", folderProjectId: null, event: "message.mention", delivery: "push", threadId, arguments: args, maxPerHour });
+  const pending = events.subscribe({
+    serverId: "discord-id", folderProjectId: null, event: "message.mention", delivery: "push", threadId, arguments: args, maxPerHour,
+    keepAwake, filter,
+  });
   await settle();
   if (fixture.streams.length > before) fixture.streams.at(-1)!.listener.active({ cursor: "c0", truncated: false });
   return await pending;
@@ -153,6 +165,7 @@ test("a new feed's first batch, stored before its subscription is, keeps the fee
   try {
     const pending = events.subscribe({
       serverId: "discord-id", folderProjectId: null, event: "message.mention", delivery: "push", threadId: "t1", arguments: {}, maxPerHour: 3,
+      keepAwake: false, filter: null,
     });
     await settle();
     fixture.streams[0]!.listener.active({ cursor: "c0", truncated: false });
@@ -284,7 +297,133 @@ test("a thread that is gone loses its subscriptions, and one the server ends is 
     await settle();
     assert.deepEqual(await events.list({ threadId: "t2" }), []);
     assert.match(fixture.delivered[0]!.message, /Forbidden[\s\S]*was removed/u);
-    assert.equal(events.holdsAny(), false);
+    assert.equal(events.holdsAwake(), false);
+  } finally {
+    await events.dispose();
+    fixture.close();
+  }
+});
+
+test("upgrading keeps stored subscriptions, their receipts and removal notices, listening without keeping the daemon awake", () => {
+  const database = new Database(":memory:");
+  try {
+    database.pragma("foreign_keys = ON");
+    installWorkbenchDatabaseSchema(database, { targetVersion: databaseReleases.proposalSizes.version });
+    database.prepare("INSERT INTO mcp_servers (id, name, transport, allow_all, created_at) VALUES ('discord-id', 'discord', 'cli', 0, 1)").run();
+    database.prepare("INSERT INTO mcp_server_allowed (server_id, kind, name) VALUES ('discord-id', 'event', 'message.mention')").run();
+    database.prepare(`
+      INSERT INTO mcp_event_subscriptions (id, server_id, folder_project_id, thread_id, event_name, arguments, feed_key, delivery, max_per_hour, created_at)
+      VALUES ('s1', 'discord-id', NULL, 't1', 'message.mention', '{}', 'key', 'push', 3, 1)
+    `).run();
+    database.prepare(`
+      INSERT INTO mcp_event_receipts (subscription_id, event_id, state, occurred_at, data, received_at) VALUES ('s1', 'm1', 'pending', 't', '{}', 1)
+    `).run();
+    database.prepare(`
+      INSERT INTO mcp_event_removal_notices (id, thread_id, server_name, event_name, arguments, created_at) VALUES ('n1', 't1', 'discord', 'x', '{}', 1)
+    `).run();
+
+    installWorkbenchDatabaseSchema(database);
+
+    assert.deepEqual(database.prepare("SELECT id, keep_awake, filter FROM mcp_event_subscriptions").all(), [{ id: "s1", keep_awake: 0, filter: null }]);
+    assert.deepEqual(database.prepare("SELECT event_id FROM mcp_event_receipts").all(), [{ event_id: "m1" }]);
+    assert.deepEqual(database.prepare("SELECT id, kind, detail FROM mcp_event_removal_notices").all(), [{ id: "n1", kind: "removed", detail: null }]);
+    assert.deepEqual(database.prepare("SELECT server_id FROM mcp_server_allowed").all(), [{ server_id: "discord-id" }]);
+    database.prepare(`
+      INSERT INTO mcp_event_subscriptions (id, server_id, thread_id, event_name, arguments, feed_key, delivery, max_per_hour, created_at)
+      VALUES ('s2', 'wb', 't1', 'timer', '{}', 'wb-key', 'push', 3, 1)
+    `).run();
+  } finally {
+    database.close();
+  }
+});
+
+test("a one-shot subscription that completes delivers its event as the only message, then is gone", async () => {
+  const fixture = setup();
+  const events = fixture.create();
+  try {
+    await subscribe(fixture, events, "t1", {});
+    fixture.streams[0]!.listener.event(event("fired"));
+    fixture.streams[0]!.fail(new McpEventSubscriptionCompletedError("The timer fired."));
+    await settle();
+    assert.equal(fixture.delivered.length, 1);
+    assert.match(fixture.delivered[0]!.message, /"fired"/u);
+    assert.doesNotMatch(fixture.delivered[0]!.message, /removed|timer fired/u);
+    assert.deepEqual(await events.list({ threadId: "t1" }), []);
+  } finally {
+    await events.dispose();
+    fixture.close();
+  }
+});
+
+test("a filter exiting 0 lets its thread sleep through the batch, which its next input then carries with the filter's output", async () => {
+  const runs: { threadId: string; command: string; batch: string }[] = [];
+  const fixture = setup({
+    filter: async (threadId, command, batch) => { runs.push({ threadId, command, batch }); return { exitCode: 0, output: "just a greeting" }; },
+  });
+  const events = fixture.create();
+  const collect = () => events.contextSource.collect({ harness: "codex", threadId: "t1" } as never, "input" as never, new AbortController().signal);
+  try {
+    await subscribe(fixture, events, "t1", { channel: "1" }, 10, { filter: "node triage.mjs" });
+    fixture.streams[0]!.listener.event(event("m1", { text: "hi" }));
+    await settle();
+    assert.deepEqual(fixture.delivered, []);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0]!.command, "node triage.mjs");
+    assert.deepEqual(JSON.parse(runs[0]!.batch), {
+      server: "discord", event: "message.mention", arguments: { channel: "1" },
+      events: [{ eventId: "m1", occurredAt: "2026-11-13T00:00:00Z", data: { text: "hi" } }],
+    });
+
+    const notices = await collect();
+    assert.equal(notices.length, 1);
+    assert.match(notices[0]!.text, /sleep through[\s\S]*"m1"[\s\S]*"text":"hi"[\s\S]*filter exit 0\njust a greeting/u);
+    await notices[0]!.admitted?.();
+    assert.deepEqual(await collect(), []);
+
+    fixture.streams[0]!.listener.event(event("m1", { text: "hi" }));
+    await settle();
+    assert.equal(runs.length, 1, "a slept-through event still counts as seen, so its replay is dropped");
+  } finally {
+    await events.dispose();
+    fixture.close();
+  }
+});
+
+test("a filter exiting non-zero, or failing to run, wakes its thread with what it said", async () => {
+  const outcomes = [
+    async () => ({ exitCode: 1, output: "someone needs you" }),
+    async () => { throw new Error("The sandbox refused the command."); },
+  ];
+  const fixture = setup({ filter: async () => await outcomes.shift()!() });
+  const events = fixture.create();
+  try {
+    await subscribe(fixture, events, "t1", {}, 10, { filter: "node triage.mjs" });
+    fixture.streams[0]!.listener.event(event("m1"));
+    await settle();
+    fixture.streams[0]!.listener.event(event("m2"));
+    await settle();
+    assert.equal(fixture.delivered.length, 2);
+    assert.match(fixture.delivered[0]!.message, /"m1"[\s\S]*filter exit 1\nsomeone needs you/u);
+    assert.match(fixture.delivered[1]!.message, /"m2"[\s\S]*filter could not run\nThe sandbox refused the command\./u);
+  } finally {
+    await events.dispose();
+    fixture.close();
+  }
+});
+
+test("only a feed with a subscription asking to keep the daemon awake holds it awake", async () => {
+  const fixture = setup();
+  const events = fixture.create();
+  try {
+    await subscribe(fixture, events, "t1", { channel: "1" });
+    assert.equal(events.holdsAwake(), false);
+    await subscribe(fixture, events, "t2", { channel: "1" }, 10, { keepAwake: true });
+    assert.equal(fixture.streams.length, 1, "both threads share the feed");
+    assert.equal(events.holdsAwake(), true);
+    await events.unsubscribe({ threadId: "t2", serverId: "discord-id" });
+    assert.equal(events.holdsAwake(), false, "the remaining subscription listens only while the daemon is awake");
+    await subscribe(fixture, events, "t1", { channel: "1" }, 10, { keepAwake: true });
+    assert.equal(events.holdsAwake(), true, "subscribing again can ask to keep it awake");
   } finally {
     await events.dispose();
     fixture.close();

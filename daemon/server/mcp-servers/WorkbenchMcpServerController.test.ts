@@ -19,7 +19,7 @@ import { renderCreateTable } from "workbench-shared/database/schema/schema-defin
 import {
   mcpServerAuth, mcpServerCommands, mcpServerHttp, mcpServerLaunchArgs, mcpServerLaunchEnv, mcpServerOAuthClients, mcpServerOAuthPending,
   mcpServerOAuthTokens, mcpServerPackages, mcpServerProjects, mcpServers, mcpServerAllowed, mcpThreadServers,
-  mcpEventSubscriptions, mcpEventFeeds, mcpEventReceipts, mcpEventRemovalNotices,
+  mcpEventSubscriptions, mcpEventFeeds, mcpEventReceipts, mcpEventNotices,
 } from "../lib/workbench/database/schema/mcp-server-schema";
 import type {
   McpEventRequest, McpEventStreamListener, McpServerConnectionPort, McpServerEndpoint, McpServerEventsPort, McpServerLaunch, McpServerTool,
@@ -103,7 +103,7 @@ function setup(servers: Record<string, FakeServer>) {
   const tables = Object.fromEntries([
     mcpServers, mcpServerHttp, mcpServerPackages, mcpServerCommands, mcpServerLaunchArgs, mcpServerLaunchEnv, mcpServerProjects,
     mcpServerAllowed, mcpServerAuth, mcpServerOAuthClients, mcpServerOAuthTokens, mcpServerOAuthPending, mcpThreadServers,
-    mcpEventSubscriptions, mcpEventFeeds, mcpEventReceipts, mcpEventRemovalNotices,
+    mcpEventSubscriptions, mcpEventFeeds, mcpEventReceipts, mcpEventNotices,
   ].map(table => [table.name, table] as const));
   for (const table of Object.values(tables)) database.exec(renderCreateTable(table));
   const port: WorkbenchMcpServerOptions["database"] = {
@@ -1106,9 +1106,9 @@ test("an event subscription asks unless always allowed, holds its project server
   const caller = inProject("thread-a", "project-a");
   /** Subscribe, letting the server accept a new stream the way it would. */
   const noted: unknown[] = [];
-  const subscribe = async (args: Record<string, unknown>, ask: McpPermissionAsk) => {
+  const subscribe = async (args: Record<string, unknown>, ask: McpPermissionAsk, keepAwake = false) => {
     const before = streams.length;
-    const pending = owner.subscribe({ server: "discord", event: "message.mention", arguments: args, maxPerHour: 3 }, caller, ask, signal(),
+    const pending = owner.subscribe({ server: "discord", event: "message.mention", arguments: args, maxPerHour: 3, keepAwake }, caller, ask, signal(),
       async subject => { noted.push(subject); });
     for (let round = 0; round < 20 && streams.length === before; round += 1) await settle();
     streams.at(-1)?.listener.active({ cursor: null, truncated: false });
@@ -1128,23 +1128,89 @@ test("an event subscription asks unless always allowed, holds its project server
     });
     const never: McpPermissionAsk = async () => { throw new Error("asked"); };
     assert.deepEqual(noted, [], "an asked subscription leaves the user's own decision card");
-    assert.match(await subscribe({ channel: "2" }, never), /^Subscribed this thread/u, "an always-allowed event subscribes without asking");
-    assert.deepEqual(noted, [{ ...asked.at(-1) as object, arguments: "{\"channel\":\"2\"}" }], "and records the decision nobody was asked for");
+    await owner.releaseProject("project-a");
+    await settle();
+    assert.equal(discord.closed, 0, "a subscribed server keeps listening while its threads idle");
+    assert.equal(owner.holdsDaemonAwake(), false, "but only keeps the daemon awake when a subscription asks to");
+
+    assert.match(await subscribe({ channel: "2" }, never, true), /^Subscribed this thread[\s\S]*keeps the daemon awake/u,
+      "an always-allowed event subscribes without asking");
+    assert.deepEqual(noted, [{ ...asked.at(-1) as object, arguments: "{\"channel\":\"2\"}", keepAwake: true }],
+      "and records the decision nobody was asked for");
+    assert.equal(owner.holdsDaemonAwake(), true);
     await assert.rejects(owner.subscribe({ server: "discord", event: "hook", arguments: {}, maxPerHour: 3 }, caller, never, signal()), /only by webhook/u);
     assert.deepEqual((await owner.read({ configuredOnly: true })).servers[0]?.events, { allowed: ["message.mention"], subscriptions: 2, failure: null });
     assert.match(await owner.listEvents({ server: "discord" }, caller, signal()), /message\.mention \(always allowed\)[\s\S]*hook \(webhook only[\s\S]*\{"channel":"1"\}/u);
 
-    await owner.releaseProject("project-a");
-    await settle();
-    assert.equal(discord.closed, 0, "a subscribed server keeps listening while its threads idle");
-    assert.equal(owner.holdsConnections(), true);
-
     await owner.update({ action: "clearSubscriptions", id: server!.id });
     assert.equal(streams.every(stream => stream.signal.aborted), true);
-    assert.equal(owner.holdsConnections(), false);
+    assert.equal(owner.holdsDaemonAwake(), false);
     await owner.releaseProject("project-a");
     await settle();
     assert.equal(discord.closed, 1);
+  } finally { await owner.dispose(); close(); }
+});
+
+test("Workbench's own events subscribe as server wb: asked about with their stored arguments, always-allowable, and managed in settings", async () => {
+  const streams: { request: McpEventRequest; listener: McpEventStreamListener; signal: AbortSignal }[] = [];
+  const accepted: { event: string; args: Record<string, unknown>; caller: { threadId: string } }[] = [];
+  const workbenchEvents = {
+    accept: (event: string, args: Record<string, unknown>, caller: { threadId: string }) => {
+      accepted.push({ event, args, caller });
+      return { at: "2026-11-14T09:00:00.000Z" };
+    },
+    port: (): McpServerEventsPort => ({
+      heartbeats: false,
+      list: async () => [{ name: "timer", description: "Fires once", delivery: ["push"], inputSchema: {}, payloadSchema: {} }],
+      poll: async () => { throw new Error("push only"); },
+      stream: (request, listener, signal) => new Promise<void>(resolve => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+        streams.push({ request, listener, signal });
+      }),
+    }),
+  };
+  const { create, close } = setup({});
+  const owner = create({
+    resolveProject: projects, workbenchEvents,
+    events: { deliver: async () => undefined, present: async (_threadId, text) => text, isLive: async () => true, wait: () => new Promise(() => undefined) },
+  });
+  const caller = inProject("thread-a", "project-a");
+  const subscribe = async (ask: McpPermissionAsk) => {
+    const before = streams.length;
+    const pending = owner.subscribe({ server: "wb", event: "timer", arguments: { in: "2h" }, maxPerHour: 3 }, caller, ask, signal());
+    for (let round = 0; round < 20 && streams.length === before; round += 1) await settle();
+    streams.at(-1)?.listener.active({ cursor: null, truncated: false });
+    return await pending;
+  };
+  try {
+    const asked: unknown[] = [];
+    assert.match(await subscribe(async subject => { asked.push(subject); return "always"; }), /^Subscribed this thread to wb\/timer/u);
+    assert.deepEqual(accepted, [{ event: "timer", args: { in: "2h" }, caller }]);
+    assert.deepEqual(asked, [{
+      kind: "mcpSubscription", server: "wb", event: "timer", description: "Fires once", arguments: "{\"at\":\"2026-11-14T09:00:00.000Z\"}", maxPerHour: 3,
+    }], "the user approves the arguments as they will be stored");
+    assert.deepEqual(streams[0]!.request, { name: "timer", arguments: { at: "2026-11-14T09:00:00.000Z" }, cursor: null });
+    assert.deepEqual((await owner.threadSubscriptions("thread-a")).map(subscription => subscription.server), ["wb"]);
+    assert.deepEqual((await owner.read({ configuredOnly: true })).workbench?.events, { allowed: ["timer"], subscriptions: 1, failure: null });
+
+    await owner.update({ action: "setEvents", id: "wb", events: [] });
+    assert.deepEqual((await owner.read({ configuredOnly: true })).workbench?.events.allowed, []);
+    await owner.update({ action: "clearSubscriptions", id: "wb" });
+    assert.equal(streams[0]!.signal.aborted, true);
+    assert.deepEqual(await owner.threadSubscriptions("thread-a"), []);
+  } finally { await owner.dispose(); close(); }
+});
+
+test("removing a server also removes its allowed tools and events, which no longer cascade from the server row", async () => {
+  const sim = new FakeServer();
+  const { create, database, close } = setup({ "sim-bin": sim });
+  const owner = create({ resolveProject: projects });
+  try {
+    const { servers: [server] } = await owner.update({ action: "addCommand", command: "sim-bin", args: [] });
+    await owner.update({ action: "setTools", id: server!.id, tools: ["step"] });
+    await owner.update({ action: "setEvents", id: server!.id, events: ["ping"] });
+    await owner.update({ action: "remove", id: server!.id });
+    assert.deepEqual(database.prepare("SELECT * FROM mcp_server_allowed").all(), []);
   } finally { await owner.dispose(); close(); }
 });
 

@@ -2,7 +2,8 @@
  * Exports:
  * - default McpServerSettings: one daemon's user-added MCP servers as status cards, for every project and per project; sign in or set an
  *   API key, pick allowed tools, review always-allowed events and remove event subscriptions, edit a stdio (npm or cli) server's
- *   arguments and sealed environment, and add servers by URL, npm package or command.
+ *   arguments and sealed environment, and add servers by URL, npm package or command; Workbench's own events get a row of their own
+ *   once agents use them.
  */
 "use client";
 
@@ -12,7 +13,8 @@ import {
   formatMcpPackageArgs, parseMcpCliCommand, parseMcpPackageArgs, parseMcpPackageCommand,
 } from "workbench-shared/workbench/mcp/mcp-package-command";
 import {
-  McpServerEnvNameSchema, type McpServerSettingsUpdate, type McpServerSnapshot, type McpServerSource,
+  McpServerEnvNameSchema, WORKBENCH_MCP_SERVER_NAME, type McpServerEventsSnapshot, type McpServerSettingsUpdate, type McpServerSnapshot,
+  type McpServerSource,
 } from "workbench-shared/workbench/mcp/mcp-server-settings";
 import McpServerSettingsController, { isUnchecked } from "../../workbench/McpServerSettingsController";
 import SecretRowsController from "../../workbench/state/SecretRowsController";
@@ -182,24 +184,50 @@ function ToolList({ server, controller, busy }: ServerProps) {
   </div>;
 }
 
+type EventProps = { serverId: string; events: McpServerEventsSnapshot; controller: McpServerSettingsController; busy: boolean };
+
 /** Events agents subscribe to without asking, the standing subscriptions with a way to end them all, and a retrying feed's failure. */
-function EventList({ server, controller, busy }: ServerProps) {
-  const { allowed, subscriptions, failure } = server.events;
+function EventList({ serverId, events, controller, busy }: EventProps) {
+  const { allowed, subscriptions, failure } = events;
   const row = "w-full items-start rounded-lg text-sm [&>[aria-hidden]]:mt-[0.2rem]";
   return <div className="mt-2.5 flex flex-col gap-1.5 border-t border-fg/8 pt-2.5">
     {allowed.length ? <p className={panelLabel}>Agents subscribe to these events without asking:</p> : null}
     {allowed.map(name => <WorkbenchCheckbox key={name} className={row} checked disabled={busy}
       label={<code className="text-[0.9em] text-text">{name}</code>}
-      onChange={() => { void controller.update({ action: "setEvents", id: server.id, events: allowed.filter(event => event !== name) }); }} />)}
+      onChange={() => { void controller.update({ action: "setEvents", id: serverId, events: allowed.filter(event => event !== name) }); }} />)}
     <div className="flex flex-wrap items-center justify-between gap-2 px-1">
       <span className="text-[0.85em] text-fg/muted">
-        {subscriptions} thread subscription{subscriptions === 1 ? "" : "s"}; they keep this server running and Workbench awake.
+        {subscriptions} thread subscription{subscriptions === 1 ? "" : "s"}; they listen while Workbench is awake, and ones set to keep it awake do.
       </span>
       {subscriptions ? <PrimaryButton shape="compact" disabled={busy}
-        onClick={() => { void controller.update({ action: "clearSubscriptions", id: server.id }); }}>Remove all</PrimaryButton> : null}
+        onClick={() => { void controller.update({ action: "clearSubscriptions", id: serverId }); }}>Remove all</PrimaryButton> : null}
     </div>
     {failure ? <p role="alert" className="m-0 px-1 text-[0.85em] text-danger">Retrying: {failure}</p> : null}
   </div>;
+}
+
+/** The chip opening a server's event list, shown once it has subscriptions, always-allowed events or a failing feed. */
+function EventChip({ events, open, onToggle }: { events: McpServerEventsSnapshot; open: boolean; onToggle(): void }) {
+  if (!events.subscriptions && !events.allowed.length && !events.failure) return null;
+  return <button type="button" aria-expanded={open} onClick={onToggle}
+    className={`
+      inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[0.82em] hover:bg-fg/6
+      ${events.failure ? "text-danger" : "text-text"}
+    `}>
+    <ZapIcon className="size-3.5" />{events.subscriptions} event sub{events.subscriptions === 1 ? "" : "s"}
+    <ChevronDownIcon className={`size-3.5 text-fg/muted transition ${open ? "rotate-180" : ""}`} />
+  </button>;
+}
+
+/** Workbench's own events (server `wb`): listed once agents subscribe to them or the user always allows one. */
+function WorkbenchEventsCard({ events, controller, busy }: Omit<EventProps, "serverId">) {
+  const [open, setOpen] = useState(false);
+  if (!events.subscriptions && !events.allowed.length && !events.failure) return null;
+  return <WorkbenchSettingsStatusRow tone={events.failure ? "failed" : "ready"} label="Workbench events" status="Built in"
+    detail="Timers, thread completion, feedback, proposals and scripts, as server wb"
+    body={open ? <EventList serverId={WORKBENCH_MCP_SERVER_NAME} events={events} controller={controller} busy={busy} /> : null}>
+    <EventChip events={events} open={open} onToggle={() => setOpen(current => !current)} />
+  </WorkbenchSettingsStatusRow>;
 }
 
 function ServerCard({ server, controller, busy, loopbackOrigin, daemon, projectNamed }: ServerProps & {
@@ -242,7 +270,7 @@ function ServerCard({ server, controller, busy, loopbackOrigin, daemon, projectN
       {launchOpen && isStdio(server.source) ? <LaunchSettings server={server} source={server.source} controller={controller}
         busy={busy} daemon={daemon} onDone={() => setLaunchOpen(false)} /> : null}
       {toolsOpen && ready ? <ToolList server={server} controller={controller} busy={busy} /> : null}
-      {eventsOpen ? <EventList server={server} controller={controller} busy={busy} /> : null}
+      {eventsOpen ? <EventList serverId={server.id} events={server.events} controller={controller} busy={busy} /> : null}
     </>}>
     {server.catalog.status === "signInRequired" ? <PrimaryButton shape="compact" disabled={busy || !loopbackOrigin}
       title={loopbackOrigin ? undefined : "Sign in from the computer running Workbench"}
@@ -251,15 +279,7 @@ function ServerCard({ server, controller, busy, loopbackOrigin, daemon, projectN
       className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[0.82em] text-text hover:bg-fg/6">
       {toolCount}<ChevronDownIcon className={`size-3.5 text-fg/muted transition ${toolsOpen ? "rotate-180" : ""}`} />
     </button> : null}
-    {server.events.subscriptions || server.events.allowed.length || server.events.failure
-      ? <button type="button" aria-expanded={eventsOpen} onClick={() => setEventsOpen(open => !open)}
-        className={`
-          inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[0.82em] hover:bg-fg/6
-          ${server.events.failure ? "text-danger" : "text-text"}
-        `}>
-        <ZapIcon className="size-3.5" />{server.events.subscriptions} event sub{server.events.subscriptions === 1 ? "" : "s"}
-        <ChevronDownIcon className={`size-3.5 text-fg/muted transition ${eventsOpen ? "rotate-180" : ""}`} />
-      </button> : null}
+    <EventChip events={server.events} open={eventsOpen} onToggle={() => setEventsOpen(open => !open)} />
     {server.catalog.status === "error" ? <IconButton size="small" display="hover-border" label={`Retry ${server.name}`} disabled={busy}
       onClick={() => { void controller.update({ action: "refresh", id: server.id }); }}><RefreshCwIcon className="size-4" /></IconButton> : null}
     <PressDragMenu label={`More for ${server.name}`} items={menu} align="end" disabled={busy}
@@ -394,6 +414,8 @@ export default function McpServerSettings({ daemon, daemonId, projects }: {
     <ProjectScopedSettingsSection id="settings-mcp-servers" title="MCP servers" addLabel="Add project-specific servers"
       defaultLabel="All projects" projects={projects} scopedProjectIds={scopedProjectIds}
       renderScope={projectId => <div className="flex flex-col">
+        {projectId === null && state.settings?.workbench
+          ? <WorkbenchEventsCard events={state.settings.workbench.events} controller={controller} busy={state.busy} /> : null}
         {servers.filter(server => scopeOf(server) === projectId).map(server =>
           <div key={server.id} className={entering.has(server.id) ? enterMotionClassName : ""}>
             <ServerCard server={server} controller={controller} busy={state.busy} loopbackOrigin={state.loopbackOrigin} daemon={daemon}

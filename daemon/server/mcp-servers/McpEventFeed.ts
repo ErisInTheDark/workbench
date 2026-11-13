@@ -3,8 +3,10 @@
  * - McpEventFeedBatch: what one feed step received: occurrences, the cursor after them and whether events were skipped.
  * - McpEventFeedOptions: the server events surface, subscription, delivery mode, stored cursor, storage and outcome ports, and clock.
  * - MCP_EVENT_FEED_TIMING: watchdog, backoff and poll timings.
+ * - waitAbortably: resolve after a delay, or reject when a signal aborts first.
  * - default McpEventFeed: the single owner of one upstream subscription's lifetime: holds its push stream or poll loop, persists
- *   every batch in order before moving its cursor, treats a silent stream as dead, and reconnects from its cursor with one capped backoff.
+ *   every batch in order before moving its cursor, treats a silent stream as dead unless its port sends no heartbeats, and reconnects
+ *   from its cursor with one capped backoff.
  */
 import {
   McpEventSubscriptionTerminatedError, type McpEventRequest, type McpServerEventsPort,
@@ -48,7 +50,7 @@ export const MCP_EVENT_FEED_TIMING = Object.freeze({
 
 class StreamSilentError extends Error {}
 
-function defaultWait(ms: number, signal: AbortSignal) {
+export function waitAbortably(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     if (signal.aborted) return reject(signal.reason);
     const timer = setTimeout(() => {
@@ -161,8 +163,10 @@ export default class McpEventFeed {
         stream.abort(error);
       });
     };
+    // Also bounds connecting; in-process sources, which cannot go silent, switch it off once their port is known.
+    let watched = true;
     const watchdog = (async () => {
-      while (!stream.signal.aborted) {
+      while (watched && !stream.signal.aborted) {
         const silentFor = this.#now() - heardAt;
         if (silentFor >= MCP_EVENT_FEED_TIMING.silenceMs) {
           stream.abort(new StreamSilentError(`The event stream was silent for ${Math.round(silentFor / 1000)} s.`));
@@ -172,7 +176,9 @@ export default class McpEventFeed {
       }
     })();
     try {
-      await (await this.options.events()).stream({ ...this.options.subscription, cursor: this.#cursor }, {
+      const port = await this.options.events();
+      if (port.heartbeats === false) watched = false;
+      await port.stream({ ...this.options.subscription, cursor: this.#cursor }, {
         active: ({ cursor, truncated }) => {
           this.#confirmOnce();
           store({ occurrences: [], cursor, truncated });
@@ -210,5 +216,5 @@ export default class McpEventFeed {
 
   #now() { return (this.options.now ?? Date.now)(); }
 
-  #wait(ms: number, signal: AbortSignal) { return (this.options.wait ?? defaultWait)(ms, signal); }
+  #wait(ms: number, signal: AbortSignal) { return (this.options.wait ?? waitAbortably)(ms, signal); }
 }

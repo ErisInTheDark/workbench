@@ -21,10 +21,13 @@ export const WorkbenchPermissionSubjectSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("mcpRegistration"), server: z.string().min(1), commandLine: z.string().min(1), scope: z.enum(["project", "global"]),
   }).strict(),
-  /** The MCP event an agent asks to subscribe its thread to, with its canonical arguments JSON and hourly delivery limit. */
+  /**
+   * The MCP event an agent asks to subscribe its thread to, with its canonical arguments JSON and hourly delivery limit, whether it would
+   * keep the daemon awake, and the filter command it would run as the thread on each batch.
+   */
   z.object({
     kind: z.literal("mcpSubscription"), server: z.string().min(1), event: z.string().min(1), description: z.string(),
-    arguments: z.string(), maxPerHour: z.number().int().positive(),
+    arguments: z.string(), maxPerHour: z.number().int().positive(), keepAwake: z.literal(true).optional(), filter: z.string().min(1).optional(),
   }).strict(),
   /** The remote thread, folder or feedback source a network prompt asks to reach. */
   z.object({ kind: z.literal("network"), target: NetworkTargetSchema }).strict(),

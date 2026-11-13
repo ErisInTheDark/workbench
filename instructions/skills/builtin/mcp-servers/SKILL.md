@@ -11,7 +11,7 @@ description: Use when writing, adding or debugging a custom MCP server for Workb
 - Secrets never go in command lines or code: ask the user to add them as environment variables on the server card.
 
 ## Runtime contract
-- Stdio servers run from the caller's project folder when project-scoped, home when global; one process per server and folder, shared by its threads. Project servers stop when no thread there is working, unless an event subscription holds them.
+- Stdio servers run from the caller's project folder when project-scoped, home when global; one process per server and folder, shared by its threads. Project servers stop when no thread there is working, unless an event subscription holds them; only subscriptions set to keep awake stop an idle daemon sleeping.
 - Project-scoped calls carry `_meta["workbench/caller"]` = `{ threadId, cwd }`; key per-thread state on it. Global servers never receive it: design them stateless across threads.
 - Results: prefer structured content for data. Workbench spills oversized results to a file. Return https links for files and sign-in pages; agents fetch them with `mcp_download` or `mcp_authorize`.
 - Custom transcript rendering for a server's calls: skill with MCP matchers and components; load `skill-extensions`.
@@ -26,7 +26,7 @@ Workbench speaks draft ext-events (modelcontextprotocol/ext-events), push and po
   - `notifications/events/heartbeat` `{ cursor }` at least every 30 s; 60 s silence reconnects
   - `notifications/events/terminated` `{ error }` ends subscription for good
 - `events/poll` params `{ name, arguments, cursor }` -> `{ events, cursor, truncated, hasMore, nextPollMs }`; floor 1 s.
-- Cursors: return replayable ones (such as source message ids); Workbench resends last cursor on reconnect, so a cursor lets server replay events missed during reloads. `cursor: null` = no replay. Same `eventId` twice is dropped.
+- Cursors: return replayable ones (such as source message ids); Workbench resends last cursor on reconnect, so a cursor lets server replay events missed during reloads and daemon sleep. `cursor: null` = no replay. Same `eventId` twice is dropped.
 - `truncated: true` tells threads events may be missing.
 - Event text reaches agents untrusted; filter senders server-side (such as an allowlist of who may ping a bot).
 - Users see and remove a thread's subscriptions from its status row; the agent hears of a removal at its next input.

@@ -65,7 +65,12 @@ export default function ThreadEventSubscriptionPanel({ onRemove, subscriptions }
               <span className="font-medium">{subscription.server}</span>{" "}
               <span className="font-mono text-[0.92em]">{WorkbenchThreadEventSubscription.eventLabel(subscription)}</span>
             </p>
-            <p className="m-0 text-[0.72em] text-fg/muted">up to {subscription.maxPerHour} an hour</p>
+            <p className="m-0 text-[0.72em] text-fg/muted">
+              up to {subscription.maxPerHour} an hour{subscription.keepAwake ? " · keeps the daemon awake" : ""}
+            </p>
+            {subscription.filter ? (
+              <p className="m-0 truncate font-mono text-[0.72em] text-fg/muted" title={subscription.filter}>filter: {subscription.filter}</p>
+            ) : null}
           </div>
           {onRemove ? (
             <IconButton

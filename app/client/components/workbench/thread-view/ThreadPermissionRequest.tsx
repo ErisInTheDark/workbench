@@ -112,7 +112,10 @@ function McpRegistrationCard({ registration, rounded = true }: { registration: S
   </div>;
 }
 
-/** The event an agent asks to subscribe its thread to: server and event, the arguments it filters by, and its hourly limit. */
+/**
+ * The event an agent asks to subscribe its thread to: server and event, the arguments it filters by, its hourly limit, whether it keeps
+ * the daemon awake, and the filter command it would run as the thread on each batch.
+ */
 function McpSubscriptionCard({ subscription, rounded = true }: { subscription: Subject<"mcpSubscription">; rounded?: boolean }) {
   return <div className={`flex flex-col gap-2 bg-recess px-3.5 py-3 ${rounded ? "rounded-[0.9rem]" : ""}`}>
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -120,8 +123,13 @@ function McpSubscriptionCard({ subscription, rounded = true }: { subscription: S
         <span className="break-all text-base font-semibold text-text">{subscription.event}</span>
         <code className="break-all text-[0.8rem] text-fg/muted">{subscription.server}</code>
       </span>
-      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-fg/6 px-2 py-0.5 text-[0.78rem] text-text">
-        <ZapIcon className="text-fg/72" size={12} />up to {subscription.maxPerHour}/hour
+      <span className="flex shrink-0 flex-wrap items-center gap-1">
+        {subscription.keepAwake ? (
+          <span className="inline-flex items-center rounded-full bg-fg/6 px-2 py-0.5 text-[0.78rem] text-text">keeps the daemon awake</span>
+        ) : null}
+        <span className="inline-flex items-center gap-1 rounded-full bg-fg/6 px-2 py-0.5 text-[0.78rem] text-text">
+          <ZapIcon className="text-fg/72" size={12} />up to {subscription.maxPerHour}/hour
+        </span>
       </span>
     </div>
     {subscription.description ? <p className="m-0 text-sm text-fg/muted">{subscription.description}</p> : null}
@@ -129,6 +137,13 @@ function McpSubscriptionCard({ subscription, rounded = true }: { subscription: S
       min-w-0 whitespace-pre-wrap rounded-[0.6rem] bg-fg/4 px-2.5 py-2 font-mono text-[0.8rem] leading-[1.55] text-text
       [overflow-wrap:anywhere]
     `}>{subscription.arguments}</code> : null}
+    {subscription.filter ? <div className="flex min-w-0 flex-col gap-1">
+      <span className="text-[0.78rem] text-fg/muted">Runs as this thread on each batch; exit 0 sleeps through it</span>
+      <code className={`
+        min-w-0 whitespace-pre-wrap rounded-[0.6rem] bg-fg/4 px-2.5 py-2 font-mono text-[0.8rem] leading-[1.55] text-text
+        [overflow-wrap:anywhere]
+      `}>{subscription.filter}</code>
+    </div> : null}
   </div>;
 }
 

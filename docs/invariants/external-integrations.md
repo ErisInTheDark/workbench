@@ -2,5 +2,5 @@
 - Convert external data into shared Workbench types before core code uses it.
 - Only project-scoped MCP servers receive caller identity; never send thread ids or paths to global servers.
 - Stdio MCP servers run from the caller's project folder when project-scoped, home when global; never from their install directory.
-- MCP servers with event subscriptions stay connected and keep their daemon awake. Event receipts are stored before delivery; a delivery a crash interrupted is dropped, never repeated.
+- MCP event subscriptions keep their server connected while the daemon runs; only subscriptions marked keep awake keep the daemon awake. Feeds resume from their cursors on wake. Event receipts are stored before delivery; a delivery a crash interrupted is dropped, never repeated.
 - Skill-provided code runs only sandboxed: components in the thread sandbox, MCP matchers in QuickJS with deadline and memory caps. Never in the client realm.

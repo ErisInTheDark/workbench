@@ -246,6 +246,42 @@ test("feedback outlives its thread and rejects empty reports", () => {
   }
 });
 
+test("untriaged feedback sums one project's open reports that no thread here addresses, heaviest first", () => {
+  const { database, repository } = setup();
+  try {
+    const open = repository.record(report({ channel: "project", category: "bug", title: "Crash" }), now).id;
+    const light = repository.record(report({ channel: "project", category: "confusion", model: null, title: "Unclear" }), now).id;
+    const addressedHere = repository.record(report({ channel: "project", title: "Being fixed" }), now).id;
+    const addressedElsewhere = repository.record(report({ channel: "project", title: "Fixed on another daemon" }), now).id;
+    const resolved = repository.record(report({ channel: "project" }), now).id;
+    const archived = repository.record(report({ channel: "project" }), now).id;
+    repository.setState([resolved], "resolved", now);
+    repository.setState([archived], "archived", now);
+    repository.record(report({ channel: "project", projectId: testProjectIds.other }), now);
+    const wb = repository.record(report({ channel: "wb", title: "Tool noise" }), now).id;
+    const insert = database.prepare(`
+      INSERT INTO workbench_thread_addressed_feedback
+        (thread_id, source_daemon_id, feedback_id, position, category, title, author, thread_label, report, created_at)
+      VALUES ('thread', ?, ?, 0, 'bug', 'title', 'author', 'source', 'report', ?)
+    `);
+    insert.run("daemon-here", addressedHere, now);
+    insert.run("daemon-there", addressedElsewhere, now);
+
+    const project = repository.untriaged({ projectId: testProjectIds.project, channel: "project", daemonId: "daemon-here" });
+    assert.deepEqual(project.reports.map(entry => entry.id).sort(), [open, light, addressedElsewhere].sort());
+    assert.equal(project.count, 3);
+    assert.ok(Math.abs(project.total - project.reports.reduce((sum, entry) => sum + entry.importance, 0)) < 1e-9);
+    assert.ok(project.reports.every((entry, index, all) => index === 0 || all[index - 1]!.importance >= entry.importance));
+    assert.equal(project.reports.find(entry => entry.id === open)?.title, "Crash");
+
+    const any = repository.untriaged({ projectId: testProjectIds.project, channel: null, daemonId: null });
+    assert.deepEqual(any.reports.map(entry => entry.id).sort(), [open, light, wb].sort(),
+      "without a network identity every attachment is this daemon's");
+  } finally {
+    database.close();
+  }
+});
+
 test("stats summaries expose scoped compound ownership from addressed threads", () => {
   const { database, repository } = setup();
   try {

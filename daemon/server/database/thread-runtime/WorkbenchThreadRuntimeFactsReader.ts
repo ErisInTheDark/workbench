@@ -72,15 +72,20 @@ export default class WorkbenchThreadRuntimeFactsReader {
   #readEventSubscriptions(threadIds: readonly string[]) {
     const byThread = new Map<string, WorkbenchThreadEventSubscription[]>();
     if (!threadIds.length) return byThread;
+    // Workbench's own events have no server row; their server id is their reserved name.
     const rows = this.database.prepare(`
-      SELECT s.thread_id, s.id, servers.name AS server, s.event_name, s.arguments, s.max_per_hour
-      FROM mcp_event_subscriptions s JOIN mcp_servers servers ON servers.id = s.server_id
+      SELECT s.thread_id, s.id, COALESCE(servers.name, s.server_id) AS server, s.event_name, s.arguments, s.max_per_hour, s.keep_awake, s.filter
+      FROM mcp_event_subscriptions s LEFT JOIN mcp_servers servers ON servers.id = s.server_id
       WHERE s.thread_id IN (${threadIds.map(() => "?").join(", ")})
       ORDER BY s.created_at
-    `).all(...threadIds) as { thread_id: string; id: string; server: string; event_name: string; arguments: string; max_per_hour: number }[];
+    `).all(...threadIds) as {
+      thread_id: string; id: string; server: string; event_name: string; arguments: string; max_per_hour: number; keep_awake: number;
+      filter: string | null;
+    }[];
     for (const row of rows) {
       byThread.set(row.thread_id, [...byThread.get(row.thread_id) ?? [], {
         id: row.id, server: row.server, event: row.event_name, arguments: row.arguments, maxPerHour: row.max_per_hour,
+        keepAwake: row.keep_awake === 1, filter: row.filter,
       }]);
     }
     return byThread;

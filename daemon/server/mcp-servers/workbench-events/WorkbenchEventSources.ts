@@ -1,0 +1,49 @@
+/*
+ * Exports:
+ * - WORKBENCH_EVENT_SOURCES: every event Workbench offers as server `wb`: timers, thread completion, accumulated feedback, Git arc
+ *   proposals and sandboxed scripts.
+ * - default WorkbenchEventSources: Workbench's own events as an in-process MCP events server: validates and normalises subscribe
+ *   arguments, and streams each subscription from its source.
+ */
+import type { McpServerEventsPort } from "../McpServerConnection";
+import feedbackAccumulatedEventSource from "./feedback-event-source";
+import proposalsEventSource from "./proposal-event-source";
+import scriptEventSource from "./script-event-source";
+import threadsDoneEventSource from "./thread-event-source";
+import timerEventSource from "./timer-event-source";
+import type { WorkbenchEventEnvironment, WorkbenchEventSource } from "./workbench-event-source";
+
+export const WORKBENCH_EVENT_SOURCES: readonly WorkbenchEventSource[] = [
+  timerEventSource, threadsDoneEventSource, feedbackAccumulatedEventSource, proposalsEventSource, scriptEventSource,
+];
+
+export default class WorkbenchEventSources {
+  readonly #sources: ReadonlyMap<string, WorkbenchEventSource>;
+
+  constructor(private readonly environment: WorkbenchEventEnvironment, sources: readonly WorkbenchEventSource[] = WORKBENCH_EVENT_SOURCES) {
+    this.#sources = new Map(sources.map(source => [source.type.name, source]));
+  }
+
+  /** Subscribe arguments as stored, validated by their source; throws why when an event is unknown or its arguments are invalid. */
+  accept(event: string, args: Record<string, unknown>, caller: { threadId: string }) {
+    return this.#source(event).accept(args, caller, this.environment.now());
+  }
+
+  /** The events surface for subscriptions made from one folder (daemon project). */
+  port(projectId: string | null): McpServerEventsPort {
+    return {
+      heartbeats: false,
+      list: async () => [...this.#sources.values()].map(source => source.type),
+      poll: async () => { throw new Error("Workbench events are pushed, never polled."); },
+      stream: async (request, listener, signal) => {
+        await this.#source(request.name).stream(request.arguments, { projectId, cursor: request.cursor, listener, signal }, this.environment);
+      },
+    };
+  }
+
+  #source(event: string) {
+    const source = this.#sources.get(event);
+    if (!source) throw new Error(`Workbench offers no event named ${event}. List them with mcp_events on server wb.`);
+    return source;
+  }
+}

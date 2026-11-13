@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchThreadFactsFeature: build the thread-owned facts (activatable skills, components, instruction selection, goals, todos,
- *   addressed feedback, network history, vis sessions and agent context, which opens a fresh session with its pending compaction handoff),
+ *   addressed feedback, network history, vis sessions, sandboxed runs as a thread and agent context, which opens a fresh session with its
+ *   pending compaction handoff),
  *   fan their changes out to runtime observers and thread summaries, reset what a fresh native session was told, and answer which
  *   thread-owned work holds settlement.
  */
@@ -34,7 +35,7 @@ import loadQuickJS from "../skills/load-quickjs";
 import type McpDownloadStore from "../mcp-servers/McpDownloadStore";
 import { fetchPublicHttps, readBoundedBody } from "../lib/public-https-fetch";
 import { requireWorkbenchPowerShellExecutable } from "../runtime/windows-powershell-runtime";
-import { getProcessWorkbenchAgentMcpRequestRegistry } from "../agent/workbench-agent-mcp-request-registry";
+import createThreadSandboxRunner, { type ThreadSandboxRunner } from "../exec/thread-sandbox-runner";
 import WorkbenchAgentContextController, {
   type WorkbenchAgentContextHeld, type WorkbenchAgentContextSource,
 } from "../agent/WorkbenchAgentContextController";
@@ -74,6 +75,8 @@ export default class WorkbenchThreadFactsFeature {
   /** Serves vis pages to this daemon's headless checks, on an origin that reaches no daemon API. */
   readonly #visListener: WorkbenchVisListener;
   readonly agentContext: WorkbenchAgentContextController;
+  /** Runs a command as a thread in its provider's sandbox, outside any turn. */
+  readonly runAsThread: ThreadSandboxRunner;
   /** Cancels this generation's vis browser calls when the core node is disposed. */
   readonly #visBrowseLifetime = new AbortController();
   readonly #stops: Array<() => void> = [];
@@ -183,18 +186,13 @@ export default class WorkbenchThreadFactsFeature {
     const workbenchRoot = path.resolve(import.meta.dirname, "..", "..", "..");
     const componentScript = path.join(workbenchRoot, "scripts", "skill-component-build.mts");
     const componentScratch = path.join(context.dataRootPath, "daemon", "components");
-    const runAsThread = async (
-      session: { threadId: string; cwd: string }, command: string[], cwd: string, signal: AbortSignal,
-    ) => {
-      const resolved = await target(session.threadId);
-      const prepare = resolved ? providers().get(resolved.harness).tools?.prepareExecution : undefined;
-      if (!resolved || !prepare) throw new Error(`Thread ${session.threadId}'s provider cannot run sandboxed commands.`);
-      const prepared = await prepare({
-        caller: { harness: resolved.harness, threadId: resolved.identity.threadId, cwd: session.cwd },
-        command, cwd, permissions: { mode: "restricted", writableRoots: [], network: false },
-      }, signal);
-      return await getProcessWorkbenchAgentMcpRequestRegistry().executeShell(prepared, signal);
-    };
+    const runAsThread = this.runAsThread = createThreadSandboxRunner({
+      target: async threadId => {
+        const resolved = await target(threadId);
+        return resolved ? { threadId: resolved.identity.threadId, harness: resolved.harness } : null;
+      },
+      providers,
+    });
     const executeComponent = async (threadId: string, args: string[], signal?: AbortSignal) => {
       const resolved = await target(threadId);
       if (!resolved) throw new Error("This thread has no installed provider for components.");
@@ -286,7 +284,7 @@ export default class WorkbenchThreadFactsFeature {
         }
       },
       // Project vis commands run as the session's thread, in its sandbox, with nothing writable and no network.
-      runCommand: session => async ({ command, cwd }, signal) => await runAsThread(session, command, cwd, signal),
+      runCommand: session => async ({ command, cwd }, signal) => await runAsThread(session, { command, cwd }, signal),
       scratchDirectory: path.join(context.dataRootPath, "daemon", "vis"),
       powerShellExecutable: () => requireWorkbenchPowerShellExecutable(context.dataRootPath),
       // This file lives at daemon/server/core in the Workbench checkout the kit vis context builds from.

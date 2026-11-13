@@ -1,8 +1,9 @@
 /*
  * Exports:
+ * - WorkbenchUntriagedFeedbackRequest/WorkbenchUntriagedFeedback: one project's open, unaddressed reports and their summed importance.
  * - default WorkbenchFeedbackRepository: record agent feedback, set it open, resolved or archived, expire closed reports, and read
- *   importance-weighted stats summaries (open plus recently resolved and archived), paged open agent reports, and one report by id as a
- *   stats section.
+ *   importance-weighted stats summaries (open plus recently resolved and archived), paged open agent reports, one project's untriaged
+ *   reports, and one report by id as a stats section.
  */
 import type Database from "better-sqlite3";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -53,7 +54,21 @@ interface StoredScoreRow {
   id: number; model: string | null; reasoning_effort: string | null; resolved_at: number | null;
 }
 
+export interface WorkbenchUntriagedFeedbackRequest {
+  projectId: string;
+  channel: WorkbenchFeedbackChannel | null;
+  daemonId: string | null;
+}
+
+export interface WorkbenchUntriagedFeedback {
+  total: number;
+  count: number;
+  reports: Array<{ id: number; title: string; category: WorkbenchFeedbackCategory; importance: number }>;
+}
+
 const OPEN = { kind: "open" } as const;
+/** Reports an untriaged summary names; the rest only count. */
+const UNTRIAGED_FEEDBACK_LISTED = 10;
 const SCORE_COLUMNS = "id, channel, category, model, reasoning_effort, created_at, resolved_at, archived_at";
 
 function scoreRow(row: StoredScoreRow): ScoredRow {
@@ -155,6 +170,26 @@ export default class WorkbenchFeedbackRepository {
     const page = rows.slice((request.page - 1) * WORKBENCH_FEEDBACK_PAGE_SIZE, request.page * WORKBENCH_FEEDBACK_PAGE_SIZE);
     const details = this.#details(page);
     return { page: request.page, pages, rows: page.map((row) => details.get(row.id)!) };
+  }
+
+  /**
+   * Open reports filed in one project that no thread here was launched to address, heaviest first: their summed importance, count and
+   * the heaviest few. `daemonId` names this daemon's addressed reports; null when it has no network identity, so every attachment is local.
+   */
+  untriaged(request: WorkbenchUntriagedFeedbackRequest): WorkbenchUntriagedFeedback {
+    const addressed = new Set((this.database.prepare(`
+      SELECT feedback_id FROM workbench_thread_addressed_feedback WHERE @daemonId IS NULL OR source_daemon_id = @daemonId
+    `).all({ daemonId: request.daemonId }) as Array<{ feedback_id: number }>).map(row => row.feedback_id));
+    const open = ordered(this.#scored({
+      channel: request.channel, endedAt: null, projectIds: [request.projectId], resolution: OPEN, startedAt: 0,
+    }).filter(row => !addressed.has(row.id)), "importance");
+    const heaviest = open.slice(0, UNTRIAGED_FEEDBACK_LISTED);
+    const details = this.#details(heaviest);
+    return {
+      total: open.reduce((sum, row) => sum + row.importance, 0),
+      count: open.length,
+      reports: heaviest.map(row => ({ id: row.id, title: details.get(row.id)!.title, category: row.category, importance: row.importance })),
+    };
   }
 
   /** The stats section narrowed to one report by id, whatever its scope, age or state; empty once retention removes it. */

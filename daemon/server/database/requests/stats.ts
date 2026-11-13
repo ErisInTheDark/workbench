@@ -10,7 +10,7 @@ import type {
 } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
 import type { WorkbenchGitClaimRename, WorkbenchGitClaimSnapshot, WorkbenchGitProposalSizeSnapshot } from "../../stats/git-claim-observation.ts";
 import WorkbenchClaimStatsRepository from "../stats/WorkbenchClaimStatsRepository.ts";
-import WorkbenchFeedbackRepository from "../stats/WorkbenchFeedbackRepository.ts";
+import WorkbenchFeedbackRepository, { type WorkbenchUntriagedFeedbackRequest } from "../stats/WorkbenchFeedbackRepository.ts";
 import WorkbenchProposalSizeRepository from "../stats/WorkbenchProposalSizeRepository.ts";
 import type {
   WorkbenchGitClaimImportCandidate,
@@ -64,6 +64,10 @@ export const statsRequests = {
   readFeedback: defineDatabaseRequest({
     read: "stats",
     run: ({ database }, request: WorkbenchFeedbackReadRequest, now?: number) => new WorkbenchFeedbackRepository(database).read(request, now),
+  }),
+  readUntriagedFeedback: defineDatabaseRequest({
+    read: "stats",
+    run: ({ database }, request: WorkbenchUntriagedFeedbackRequest) => new WorkbenchFeedbackRepository(database).untriaged(request),
   }),
   beginStatsImport: defineDatabaseRequest({
     run: ({ statsImports }, runId: string, harnesses: WorkbenchHarness[], now: number) => {

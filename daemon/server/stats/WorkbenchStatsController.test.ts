@@ -57,6 +57,7 @@ function importPorts() {
   return {
     readClaimStats: async () => ({ kind: "files" as const, page: 1, pages: 1, rows: [] }),
     readFeedback: async () => ({ page: 1, pages: 1, rows: [] }),
+    readUntriagedFeedback: async () => ({ total: 0, count: 0, reports: [] }),
     setFeedbackState: async () => 0,
     recordFeedback: async () => 1,
     readStatsClaimedRoots: async () => [],

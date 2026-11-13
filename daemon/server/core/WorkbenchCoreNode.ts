@@ -7,7 +7,7 @@
  * Local helpers: construct reloadable modules and the core feature lifecycle.
  */
 import path from "node:path";
-import { ThreadReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
+import { ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { isSamePath } from "workbench-shared/same-path";
 import * as workbenchPromptFiles from "../lib/workbench/instructions/WorkbenchPromptFiles";
@@ -49,6 +49,10 @@ import WorkbenchMcpServerController from "../mcp-servers/WorkbenchMcpServerContr
 import McpDownloadStore from "../mcp-servers/McpDownloadStore";
 import McpPackageInstaller from "../mcp-servers/McpPackageInstaller";
 import McpProjectServerLifetime from "../mcp-servers/McpProjectServerLifetime";
+import createMcpEventFilter, { MCP_EVENT_SCRIPT_TIMEOUT_MS } from "../mcp-servers/mcp-event-filter";
+import WorkbenchEventSources from "../mcp-servers/workbench-events/WorkbenchEventSources";
+import createWorkbenchEventEnvironment from "../mcp-servers/workbench-events/workbench-event-environment";
+import { runThreadShellCommand } from "../exec/thread-sandbox-runner";
 import { spillText } from "../agent/workbench-tool-output-spill";
 import { logProcess } from "workbench-shared/process/process-log";
 import WorkbenchNativeFileController from "../project/WorkbenchNativeFileController";
@@ -349,8 +353,27 @@ function createWorkbenchCoreFeature(
     root: path.join(context.dataRootPath, "daemon", "mcp-servers", "packages"),
     log: logProcess,
   });
+  /** The thread and the folder its agent works in, where its event filters and scripts run; null once it is gone. */
+  const threadFolder = async (threadId: string) => {
+    const [identity, entry] = await Promise.all([lookup.identity(threadId), lookup.entry(threadId)]);
+    if (!identity || !entry) return null;
+    return { threadId: identity.threadId, projectId: identity.projectId, entry, cwd: entry.entryKind === "subagent" ? entry.cwd : identity.projectRoot };
+  };
+  const workbenchEvents = new WorkbenchEventSources(createWorkbenchEventEnvironment({
+    thread: async threadId => await threadFolder(threadId),
+    subscribe: listener => threadStateController.subscribe(listener),
+    projectEntries: async projectId => (await threadStateController.getSnapshot(ProjectIdSchema.parse(projectId))).entries,
+    readUntriagedFeedback: request => stats.readUntriagedFeedback(request),
+    onFeedbackChanged: listener => stats.onFeedbackChanged(listener),
+    daemonId: () => network.relay.self()?.daemonId ?? null,
+    runScript: async (threadId, command, signal) => {
+      const thread = await threadFolder(threadId);
+      if (!thread) throw new Error("The subscribing thread is gone.");
+      return await runThreadShellCommand(facts.runAsThread, thread, command, { timeoutMs: MCP_EVENT_SCRIPT_TIMEOUT_MS }, signal);
+    },
+  }));
   const mcpServers = new WorkbenchMcpServerController({
-    database, readDeviceIdentity, downloads: mcpDownloads, packages: mcpPackages,
+    database, readDeviceIdentity, downloads: mcpDownloads, packages: mcpPackages, workbenchEvents,
     resolveProject: async projectId => {
       const project = await projectCatalog.resolveProjectById(projectId);
       const location = projectCatalog.getFacts().locations?.data.find(entry => entry.project.id === project.id);
@@ -360,6 +383,11 @@ function createWorkbenchCoreFeature(
       deliver: async (threadId, input) => await messages.sendEvents({ threadId: WorkbenchThreadIdSchema.parse(threadId), ...input }),
       present: async (threadId, text) => await spillText(text, { save: async body => await mcpDownloads.spill(threadId, body) }),
       isLive: async threadId => (await lookup.entry(threadId))?.lifecycle.settled === false,
+      filter: createMcpEventFilter({
+        scratchDirectory: path.join(context.dataRootPath, "daemon", "event-filters"),
+        thread: threadFolder,
+        run: facts.runAsThread,
+      }),
       changed: threadIds => {
         void Promise.all(threadIds.map(async threadId => {
           const eventSubscriptions = await mcpServers.threadSubscriptions(threadId);
@@ -545,8 +573,8 @@ function createWorkbenchCoreFeature(
     hasPendingWork: () => admission.hasPendingWork() || compaction.hasPendingWork()
       || autoCompact.hasPendingWork() || autoResume.hasPendingWork() || threadHandoffs.hasPendingWork()
       || launches.hasPendingWork() || stats.hasPendingWork() || transcriptReconciliation.hasPendingWork()
-      // MCP event subscriptions listen for events; a sleeping daemon would miss them.
-      || mcpServers.holdsConnections(),
+      // Subscriptions that asked to keep the daemon awake; others catch up on its next wake.
+      || mcpServers.holdsDaemonAwake(),
     captureReloadState: (): WorkbenchCoreReloadState => ({
       projectStartup: projectCatalog.captureReloadState(),
       approvals: approvals.captureReloadState(),

@@ -7,6 +7,7 @@
  * - McpEventRequest/McpEventStreamListener/McpServerEventsPort: one events-extension subscription, what its push stream reports, and
  *   the list/poll/stream surface of a server's events.
  * - McpEventSubscriptionTerminatedError: the server ended a subscription for good.
+ * - McpEventSubscriptionCompletedError: a one-shot subscription fired and ended; its event is all its thread hears.
  * - McpServerConnectionPort: the catalogue/call/events/close surface the server controller depends on.
  * - boundedFetch: `fetch` whose response bodies fail past a byte limit.
  * - stderrReason: the reason a stopped local server gave on stderr, reading JSON log records and skipping stack frames.
@@ -93,7 +94,12 @@ export interface McpEventStreamListener {
 /** The server ended a subscription for good, such as when access was revoked or the event type removed. */
 export class McpEventSubscriptionTerminatedError extends Error {}
 
+/** A one-shot subscription delivered its event and ended, such as a timer; its thread needs no note about the ending. */
+export class McpEventSubscriptionCompletedError extends McpEventSubscriptionTerminatedError {}
+
 export interface McpServerEventsPort {
+  /** False for in-process sources, whose streams cannot go silent, so no heartbeat watchdog runs for them. */
+  readonly heartbeats?: boolean;
   /** Event types the server offers, or null when it does not speak the events extension. */
   list(signal?: AbortSignal): Promise<McpEventType[] | null>;
   poll(request: McpEventRequest, signal: AbortSignal): Promise<z.infer<typeof McpEventsPollResultSchema>>;

@@ -41,6 +41,7 @@ const requestKey = z.string().refine(value => value.startsWith(WORKBENCH_MCP_QUE
 const eventName = McpEventNameSchema;
 const maxPerHour = z.number().int().min(1).max(10_000);
 const DEFAULT_MAX_EVENTS_PER_HOUR = 3;
+const eventFilter = z.string().trim().min(1).max(4000);
 
 /** The managed caller's identity when there is one; project and thread servers need it, global servers do not. */
 function optionalManagedBody(context: Parameters<typeof managedWorkbenchAgentCommandBody>[0]) {
@@ -85,7 +86,7 @@ export const WorkbenchMcpRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("events"), server: McpServerNameSchema, ...caller }).strict(),
   z.object({
     action: z.literal("subscribe"), server: McpServerNameSchema, event: eventName, arguments: toolArguments, maxPerHour, reason,
-    ...caller, requestKey,
+    keepAwake: z.boolean().optional(), filter: eventFilter.optional(), ...caller, requestKey,
   }).strict(),
   z.object({
     action: z.literal("unsubscribe"), server: McpServerNameSchema, event: eventName.optional(), arguments: toolArguments.optional(), ...caller,
@@ -313,7 +314,7 @@ const mcpDownload = defineWorkbenchAgentCommand({
 const mcpEvents = defineWorkbenchAgentCommand({
   words: ["mcp", "events"],
   usage: "wb mcp events --server <name>",
-  description: "List the MCP events a user-added server offers, with each one's delivery modes and argument schema, which ones are always allowed, and this thread's subscriptions to that server.",
+  description: "List the MCP events a user-added server, or Workbench itself as server wb, offers, with each one's delivery modes and argument schema, which ones are always allowed, and this thread's subscriptions to that server.",
   effects: { readOnly: true, openWorld: true },
   helpGroups: ["mcp"],
   mcpDeferred: true,
@@ -330,8 +331,8 @@ const mcpEvents = defineWorkbenchAgentCommand({
 
 const mcpSubscribe = defineWorkbenchAgentCommand({
   words: ["mcp", "subscribe"],
-  usage: "wb mcp subscribe --server <name> --event <name> [--arguments-json <json>] [--max-per-hour <n>] --reason <text>",
-  description: "Subscribe this thread to one MCP event a user-added server offers, asking the user first unless they always allow it, and wait for their answer. Each batch of events then starts or steers this thread as an untrusted message, until mcp_unsubscribe, the thread settles, or more than maxPerHour events arrive in an hour, which removes the subscription.",
+  usage: "wb mcp subscribe --server <name> --event <name> [--arguments-json <json>] [--max-per-hour <n>] [--keep-awake] [--filter <command>] --reason <text>",
+  description: "Subscribe this thread to one MCP event a user-added server, or Workbench itself as server wb, offers, asking the user first unless they always allow it, and wait for their answer. Each batch of events then starts or steers this thread as an untrusted message, until mcp_unsubscribe, the thread settles, the event ends itself, or more than maxPerHour events arrive in an hour, which removes the subscription.",
   effects: { readOnly: false, openWorld: true },
   helpGroups: ["mcp"],
   mcpDeferred: true,
@@ -343,26 +344,34 @@ const mcpSubscribe = defineWorkbenchAgentCommand({
     arguments: toolArguments.default({}).describe("Subscription arguments matching the event's argument schema, such as a channel to watch."),
     maxPerHour: maxPerHour.default(DEFAULT_MAX_EVENTS_PER_HOUR)
       .describe("Most events an hour this subscription may deliver; set it from how often the event should fire."),
+    keepAwake: z.boolean().default(false)
+      .describe("Keep the daemon awake for these events; otherwise they wait for its next wake, and a server that cannot replay loses them."),
+    filter: eventFilter.optional()
+      .describe("Shell command run as this thread on each batch, which WB_EVENTS_FILE names as JSON: exit 0 sleeps through the batch, reported at your next input; anything else wakes you with its output."),
     reason: reason.describe("What the subscription is for, shown to the user."),
   }).strict(),
   parseCliArgs(args) {
     const flags = new WorkbenchAgentCommandFlags(args, {
-      values: ["--server", "--event", "--arguments-json", "--max-per-hour", "--reason"], leadingDashValues: ["--arguments-json"],
+      values: ["--server", "--event", "--arguments-json", "--max-per-hour", "--filter", "--reason"], boolean: ["--keep-awake"],
+      leadingDashValues: ["--arguments-json"],
     });
     const limit = flags.optional("--max-per-hour");
     const parsedLimit = limit === null ? null : maxPerHour.safeParse(Number(limit));
     if (parsedLimit && !parsedLimit.success) {
       throw new WorkbenchCommandArgumentError("unexpectedArgument", "--max-per-hour", "--max-per-hour must be a whole number from 1 to 10000.");
     }
+    const filter = flags.optional("--filter");
     return {
       server: flags.required("--server"), event: flags.required("--event"), arguments: argumentsFlag(flags) ?? {},
-      maxPerHour: parsedLimit?.data ?? DEFAULT_MAX_EVENTS_PER_HOUR, reason: flags.required("--reason"),
+      maxPerHour: parsedLimit?.data ?? DEFAULT_MAX_EVENTS_PER_HOUR, keepAwake: flags.has("--keep-awake"),
+      ...filter === null ? {} : { filter }, reason: flags.required("--reason"),
     };
   },
   buildRequest(input, context) {
     return postWorkbenchAgentCommand("/internal/mcp", {
       action: "subscribe", server: input.server, event: input.event, arguments: jsonArguments(input.arguments),
-      maxPerHour: input.maxPerHour, reason: input.reason, ...managedWorkbenchAgentCommandBody(context),
+      maxPerHour: input.maxPerHour, keepAwake: input.keepAwake, ...input.filter ? { filter: input.filter } : {}, reason: input.reason,
+      ...managedWorkbenchAgentCommandBody(context),
       requestKey: `${WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX}${randomUUID()}`,
     });
   },

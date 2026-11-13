@@ -7,10 +7,10 @@
  * - mcpServerLaunchArgs/mcpServerLaunchEnv: ordered arguments and sealed environment variables of each stdio (npm or cli) server.
  * - mcpServerProjects: the daemon project a project-scoped server belongs to.
  * - mcpThreadServers: server URLs agents connected for their current turn, with the user's approval.
- * - mcpServerAllowed: individually allowed tools, and events agents subscribe to without asking, per server.
- * - mcpEventSubscriptions/mcpEventFeeds/mcpEventReceipts: threads' standing event subscriptions, each upstream feed's cursor, and
- *   received events from storage until delivery (kept a day after for dedupe).
- * - mcpEventRemovalNotices: subscriptions the user removed, until their thread's next input reports it.
+ * - mcpServerAllowed: individually allowed tools, and events agents subscribe to without asking, per server (including `wb`).
+ * - mcpEventSubscriptions/mcpEventFeeds/mcpEventReceipts: threads' standing event subscriptions with their wake filters, each upstream
+ *   feed's cursor, and received events from storage until delivery (kept a day after for dedupe).
+ * - mcpEventNotices: subscriptions the user removed and events filters let threads sleep through, until their thread's next input.
  * - mcpServerAuth: optional per-server credential header, sealed per device and user.
  * - mcpServerOAuthClients/mcpServerOAuthTokens/mcpServerOAuthPending: OAuth sign-in registration, sealed tokens and started sign-ins awaiting their callback.
  * - mcpDownloads: files agents downloaded from server links, owned by the downloading thread until it settles.
@@ -21,7 +21,7 @@ import {
   type SelectRow, type SqlFragment, type TableDefinition,
 } from "workbench-shared/database/schema/schema-definition";
 import {
-  createTable, defineSubsystemHistory, defineTableHistory, rebuildTable, retireTableHistory, sqlData, tableVersion,
+  addColumns, createTable, defineSubsystemHistory, defineTableHistory, rebuildTable, retireTableHistory, sqlData, tableVersion,
 } from "workbench-shared/database/schema/schema-history";
 import releases from "workbench-shared/workbench/database/schema/releases";
 
@@ -178,19 +178,29 @@ const toolHistory = retireTableHistory(defineTableHistory({
   ],
 }), releases.mcpEventsRetiredTables.version);
 
-/** A tool agents may call, or an event agents may subscribe to without asking, on one server. */
-const allowed = defineTable("mcp_server_allowed", {
+const allowedV1 = defineTable("mcp_server_allowed", {
   server_id: text().notNull().references(servers.name, "id", { onDelete: "CASCADE" }),
   kind: enumText("tool", "event").notNull(),
   name: text().notNull(),
 }, table => ({ constraints: [primaryKey([table.server_id, table.kind, table.name])] }));
-const allowedHistory = created(allowed, releases.mcpEvents.version);
-
 /**
- * A thread's standing subscription to one server event with its canonical arguments JSON; `feed_key` names the upstream feed it shares
- * with every subscription of the same server, folder, event and arguments.
+ * A tool agents may call, or an event agents may subscribe to without asking, on one server. Server `wb` (Workbench's own events) has
+ * no server row, so nothing references the server table: removing a server deletes its rows itself.
  */
-const eventSubscriptions = defineTable("mcp_event_subscriptions", {
+const allowed = defineTable("mcp_server_allowed", {
+  server_id: text().notNull(),
+  kind: enumText("tool", "event").notNull(),
+  name: text().notNull(),
+}, table => ({ constraints: [primaryKey([table.server_id, table.kind, table.name])] }));
+const allowedHistory = defineTableHistory({
+  current: allowed,
+  versions: [
+    tableVersion({ schemaVersion: releases.mcpEvents.version, table: allowedV1, migration: createTable(allowedV1) }),
+    tableVersion({ schemaVersion: releases.mcpWorkbenchEvents.version, table: allowed, migration: rebuildTable({ from: allowedV1, to: allowed }) }),
+  ],
+});
+
+const eventSubscriptionsV1 = defineTable("mcp_event_subscriptions", {
   id: text().primaryKey(),
   server_id: text().notNull().references(servers.name, "id", { onDelete: "CASCADE" }),
   folder_project_id: text(),
@@ -200,6 +210,25 @@ const eventSubscriptions = defineTable("mcp_event_subscriptions", {
   feed_key: text().notNull(),
   delivery: enumText("push", "poll").notNull(),
   max_per_hour: integer().notNull().nonNegative(),
+  created_at: integer().notNull().nonNegative(),
+}, table => ({ constraints: [unique([table.thread_id, table.feed_key])] }));
+/**
+ * A thread's standing subscription to one server event with its canonical arguments JSON; `feed_key` names the upstream feed it shares
+ * with every subscription of the same server, folder, event and arguments. Like allowed rows, server `wb` has no server row to reference.
+ * `filter` is a command run as the thread on each batch, which exit 0 lets the thread sleep through.
+ */
+const eventSubscriptions = defineTable("mcp_event_subscriptions", {
+  id: text().primaryKey(),
+  server_id: text().notNull(),
+  folder_project_id: text(),
+  thread_id: text().notNull(),
+  event_name: text().notNull(),
+  arguments: text().notNull(),
+  feed_key: text().notNull(),
+  delivery: enumText("push", "poll").notNull(),
+  max_per_hour: integer().notNull().nonNegative(),
+  keep_awake: booleanInteger().notNull().default(0),
+  filter: text(),
   created_at: integer().notNull().nonNegative(),
 }, table => ({ constraints: [unique([table.thread_id, table.feed_key])] }));
 
@@ -223,7 +252,6 @@ const eventReceipts = defineTable("mcp_event_receipts", {
   received_at: integer().notNull().nonNegative(),
 }, table => ({ constraints: [primaryKey([table.subscription_id, table.event_id])] }));
 
-/** A subscription the user removed, kept until its thread's next input says so; removal itself never wakes the thread. */
 const eventRemovalNotices = defineTable("mcp_event_removal_notices", {
   id: text().primaryKey(),
   thread_id: text().notNull(),
@@ -232,9 +260,35 @@ const eventRemovalNotices = defineTable("mcp_event_removal_notices", {
   arguments: text().notNull(),
   created_at: integer().notNull().nonNegative(),
 });
+/**
+ * What a thread's next input must tell it about its subscriptions, kept until then; neither kind wakes the thread. `removed`: the user
+ * removed a subscription. `sleptThrough`: its filter let the thread sleep through events, which `detail` holds with the filter's verdict;
+ * kept apart from receipts so they outlive the subscription.
+ */
+const eventNotices = evolveTable(eventRemovalNotices, {
+  add: { kind: enumText("removed", "sleptThrough").notNull().default("removed"), detail: text() },
+});
 
-const eventSubscriptionHistory = created(eventSubscriptions, releases.mcpEvents.version);
-const eventRemovalNoticeHistory = created(eventRemovalNotices, releases.mcpEventRemovalNotices.version);
+const eventSubscriptionHistory = defineTableHistory({
+  current: eventSubscriptions,
+  versions: [
+    tableVersion({ schemaVersion: releases.mcpEvents.version, table: eventSubscriptionsV1, migration: createTable(eventSubscriptionsV1) }),
+    tableVersion({
+      schemaVersion: releases.mcpWorkbenchEvents.version, table: eventSubscriptions,
+      migration: rebuildTable({ from: eventSubscriptionsV1, to: eventSubscriptions }),
+    }),
+  ],
+});
+const eventNoticeHistory = defineTableHistory({
+  current: eventNotices,
+  versions: [
+    tableVersion({ schemaVersion: releases.mcpEventRemovalNotices.version, table: eventRemovalNotices, migration: createTable(eventRemovalNotices) }),
+    tableVersion({
+      schemaVersion: releases.mcpWorkbenchEvents.version, table: eventNotices,
+      migration: addColumns({ from: eventRemovalNotices, to: eventNotices, columns: ["kind", "detail"] }),
+    }),
+  ],
+});
 const eventFeedHistory = created(eventFeeds, releases.mcpEvents.version);
 const eventReceiptHistory = created(eventReceipts, releases.mcpEvents.version);
 const authHistory = defineTableHistory({
@@ -310,7 +364,7 @@ export const mcpServerAllowed = allowedHistory.current;
 export const mcpEventSubscriptions = eventSubscriptionHistory.current;
 export const mcpEventFeeds = eventFeedHistory.current;
 export const mcpEventReceipts = eventReceiptHistory.current;
-export const mcpEventRemovalNotices = eventRemovalNoticeHistory.current;
+export const mcpEventNotices = eventNoticeHistory.current;
 export const mcpServerAuth = authHistory.current;
 export const mcpServerOAuthClients = oauthClientHistory.current;
 export const mcpServerOAuthTokens = oauthTokenHistory.current;
@@ -322,5 +376,5 @@ export const mcpDownloads = downloadHistory.current;
 export const mcpServerSchemaHistory = defineSubsystemHistory([
   httpHistory, commandHistory, launchArgsHistory, launchEnvHistory, projectHistory, packageHistory, packageArgsHistory, packageEnvHistory,
   serverHistory, allowedHistory, toolHistory, authHistory, oauthClientHistory, oauthTokenHistory, oauthPendingHistory, downloadHistory,
-  threadServerHistory, eventSubscriptionHistory, eventFeedHistory, eventReceiptHistory, eventRemovalNoticeHistory,
+  threadServerHistory, eventSubscriptionHistory, eventFeedHistory, eventReceiptHistory, eventNoticeHistory,
 ]);

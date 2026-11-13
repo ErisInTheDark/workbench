@@ -1,6 +1,7 @@
 /*
  * No production exports. Tests protect one event feed's lifetime: batches stored in order before its cursor moves, a silent stream
- * reopened from the stored cursor, one capped backoff, a refused first attempt versus a resumed feed, termination, and poll pacing.
+ * reopened from the stored cursor unless its source sends no heartbeats, one capped backoff, a refused first attempt versus a resumed
+ * feed, termination, and poll pacing.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -122,6 +123,19 @@ test("a silent stream is dead: it reopens from the last stored cursor after the 
   assert.equal(server.streams.length, 1, "no reconnect before the backoff");
   await clock.advance(MCP_EVENT_FEED_TIMING.backoffBaseMs);
   assert.equal(server.streams[1]?.request.cursor, "c1");
+  await instance.stop();
+});
+
+test("a stream from an in-process source, which sends no heartbeats, is never treated as dead for being quiet", async () => {
+  const server = fakeServer();
+  const clock = fakeClock();
+  const { instance, failures } = feed(server, clock, { events: async () => ({ ...server.port, heartbeats: false }) });
+  await settle();
+  server.streams[0]!.listener.active({ cursor: "c0", truncated: false });
+  await settle();
+  await clock.advance(10 * MCP_EVENT_FEED_TIMING.silenceMs);
+  assert.equal(server.streams[0]!.signal.aborted, false);
+  assert.deepEqual(failures, []);
   await instance.stop();
 });
 
