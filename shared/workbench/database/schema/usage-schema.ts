@@ -13,7 +13,7 @@
  * - threadToolDailyAggregates: permanent compact call and failure totals for expired tool payloads.
  * - threadTurnWork: ended turns whose work is recorded, with the user messages and steers they received.
  * - threadTurnModeWork: wait-excluded work time per workflow mode a recorded turn passed through.
- * - gitProposalSizes: each Git arc proposal's changed-file count whenever it changed.
+ * - threadTurnModeEdits: files a recorded turn edited, per mode work segment.
  * - usageTables: current usage table registry.
  * - UsageSchemaRows: usage row types.
  * - usageSchemaHistory: additive and conversion steps.
@@ -44,6 +44,7 @@ import {
   defineSubsystemHistory,
   defineTableHistory,
   rebuildTable,
+  retireTableHistory,
   sqlData,
   tableVersion,
   type TableHistory,
@@ -581,7 +582,17 @@ const threadTurnModeWorkV1 = defineTable("thread_turn_mode_work", {
 const threadTurnModeWorkHistory = initialHistory(threadTurnModeWorkV1, databaseReleases.turnWork.version);
 export const threadTurnModeWork = threadTurnModeWorkHistory.current;
 
-/** A proposal's changed-file count each time it changed, so later revisions are measured apart from the first. */
+/** Files a recorded turn edited, by the mode work segment the edit was made in. */
+const threadTurnModeEditsV1 = defineTable("thread_turn_mode_edits", {
+  turn_id: text().notNull().references("thread_turn_work", "turn_id", { onDelete: "CASCADE" }),
+  position: integer().notNull().nonNegative(),
+  path: text().notNull(),
+}, (table) => ({
+  constraints: [primaryKey([table.turn_id, table.position, table.path])],
+}));
+const threadTurnModeEditsHistory = initialHistory(threadTurnModeEditsV1, databaseReleases.turnEdits.version);
+export const threadTurnModeEdits = threadTurnModeEditsHistory.current;
+
 const gitProposalSizesV1 = defineTable("git_proposal_sizes", {
   thread_id: text().notNull(),
   root_id: text().notNull(),
@@ -592,8 +603,24 @@ const gitProposalSizesV1 = defineTable("git_proposal_sizes", {
   constraints: [primaryKey([table.thread_id, table.root_id, table.proposal_id, table.observed_at])],
   indexes: [index("git_proposal_sizes_thread_idx", [table.thread_id, table.observed_at])],
 }));
-const gitProposalSizesHistory = initialHistory(gitProposalSizesV1, databaseReleases.proposalSizes.version);
-export const gitProposalSizes = gitProposalSizesHistory.current;
+const gitProposalSizesV2 = evolveTable(gitProposalSizesV1, {
+  /** The commit the proposal became once accepted, so history imports skip commits already sized. */
+  add: { committed_sha: text() },
+});
+/** Run sizes once came from proposals; turn edits replaced them. */
+const gitProposalSizesHistory = retireTableHistory(defineTableHistory({
+  current: gitProposalSizesV2,
+  versions: [
+    ...initialHistory(gitProposalSizesV1, databaseReleases.proposalSizes.version).versions,
+    tableVersion({
+      schemaVersion: databaseReleases.proposalSizeHistory.version, table: gitProposalSizesV2,
+      migration: [
+        sqlData(["DELETE FROM git_proposal_sizes"]),
+        addColumns({ from: gitProposalSizesV1, to: gitProposalSizesV2, columns: ["committed_sha"] }),
+      ],
+    }),
+  ],
+}), databaseReleases.turnEdits.version);
 
 export const usageTables = Object.freeze({
   threadContextUsage,
@@ -603,9 +630,9 @@ export const usageTables = Object.freeze({
   gitClaimImports,
   gitClaimSessions,
   gitClaimThreadFileDays,
-  gitProposalSizes,
   threadUsageImports,
   threadToolDailyAggregates,
+  threadTurnModeEdits,
   threadTurnModeWork,
   threadTurnWork,
   threadUsageModelAttributions,
@@ -628,5 +655,6 @@ export const usageSchemaHistory = defineSubsystemHistory([
   threadToolDailyAggregatesHistory,
   threadTurnWorkHistory,
   threadTurnModeWorkHistory,
+  threadTurnModeEditsHistory,
   gitProposalSizesHistory,
 ]);

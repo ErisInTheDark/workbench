@@ -139,7 +139,7 @@ export const WORKBENCH_STATS_COMMANDS = [defineWorkbenchAgentCommand({
   usage: RUNS_USAGE,
   workbenchRootUsage: `${RUNS_USAGE} [--all-projects]`,
   rootOnlyInput: ["allProjects"],
-  description: "Compare models, and each model's efforts, on finished threads that went through the full Inspect to Review loop (subagents included): typical work time (waits excluded), cost, steers and phase split, from saved figures.",
+  description: "Compare models, and each model's efforts, on finished workflow loops through Inspect to Review, each loop its own run (subagents included): typical work time (waits excluded), cost, steers and phase split, weighted toward runs that edited more files, from saved figures.",
   effects: { readOnly: true, idempotent: true },
   mcpDeferred: true,
   helpGroups: ["stats"],

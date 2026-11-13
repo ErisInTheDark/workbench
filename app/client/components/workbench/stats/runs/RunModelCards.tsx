@@ -4,7 +4,7 @@
  * Exports:
  * - default RunModelCards: one flush block per model with its typical work time and cost against the average, the shape of
  *   its runs, and its phase split, over all of its runs or the effort picked from its menu. Shape, split and order follow the
- *   comparison's measure; inspecting a point on the shape says how many runs took that long or cost that much, and how many files they proposed on average.
+ *   comparison's measure; inspecting a point on the shape says how many runs took that long or cost that much, and how many files they edited on average.
  */
 import { useMemo, useState } from "react";
 import type { StatsRunMetric, StatsRunModel } from "workbench-shared/workbench/stats/workbench-stats-runs-contract";

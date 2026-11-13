@@ -1,8 +1,7 @@
 /*
- * Keywords: stats, import, reconciliation, cancellation, durable writes.
  * Exports:
- * - WorkbenchStatsImportControllerOptions: SQLite queues, usage hydration, Git hydration, clock, and scheduler ports. Keywords: stats, import, lifecycle.
- * - default WorkbenchStatsImportController: own one resumable background import run, ending with paced turn work recording. Keywords: stats, import, controller, progress.
+ * - WorkbenchStatsImportControllerOptions: SQLite queues, usage hydration, Git hydration, clock, and scheduler ports.
+ * - default WorkbenchStatsImportController: own one resumable background import run (claim history, usage), ending with paced turn work recording.
  */
 import { randomUUID } from "node:crypto";
 import type { WorkbenchHarness } from "workbench-shared/types";

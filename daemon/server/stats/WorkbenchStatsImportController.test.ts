@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests protect fair usage/claim import, item failure isolation, coalesced starts, and disposal. Keywords: stats, import, lifecycle, test.
+ * No production exports. Tests protect fair usage/claim import, item failure isolation, coalesced starts, and disposal.
  */
 import assert from "node:assert/strict";
 import test from "node:test";

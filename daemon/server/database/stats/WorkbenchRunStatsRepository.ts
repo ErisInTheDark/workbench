@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchRunStatsRepository: read threads' recorded turn work, usage and proposed files in scope, subagents
+ * - default WorkbenchRunStatsRepository: read threads' recorded turn work, usage and edited files in scope, subagents
  *   included, price them on read, and summarise their finished workflow loops per model and effort.
  */
 import type Database from "better-sqlite3";
@@ -12,8 +12,7 @@ import {
 } from "workbench-shared/workbench/stats/workbench-stats-usage";
 import { summariseRuns, type RunPeriod, type RunThread, type RunTurn } from "../../stats/run-summary.ts";
 import { estimateUsageCost } from "../../stats/token-cost.ts";
-import WorkbenchProposalSizeRepository from "./WorkbenchProposalSizeRepository.ts";
-import { TURN_WORK_VERSION } from "./WorkbenchTurnWorkRepository.ts";
+import { TURN_SEGMENTS_VERSION, TURN_WORK_VERSION } from "./WorkbenchTurnWorkRepository.ts";
 
 type TurnRow = { [Key in keyof WorkbenchCumulativeUsageColumns]: number | null } & {
   attribution_model: string | null;
@@ -28,6 +27,8 @@ type TurnRow = { [Key in keyof WorkbenchCumulativeUsageColumns]: number | null }
   turn_index: number;
   /** Null when the turn's work was never recorded. */
   user_inputs: number | null;
+  /** 1 when the turn's work was recorded under a rule that keeps edited files. */
+  edits_recorded: number | null;
 };
 
 export default class WorkbenchRunStatsRepository {
@@ -40,13 +41,14 @@ export default class WorkbenchRunStatsRepository {
         usage.model, usage.service_tier, usage.cumulative_input_tokens, usage.cumulative_cached_input_tokens,
         usage.cumulative_cache_write_input_tokens, usage.cumulative_output_tokens,
         usage.cumulative_reasoning_output_tokens, usage.cumulative_total_tokens,
-        attribution.model attribution_model, profile.model profile_model, profile.reasoning_effort, work.user_inputs
+        attribution.model attribution_model, profile.model profile_model, profile.reasoning_effort, work.user_inputs,
+        work.work_version >= ${TURN_WORK_VERSION} edits_recorded
       FROM workbench_threads thread
       JOIN thread_turns turn ON turn.thread_id = thread.id
       LEFT JOIN thread_turn_usage usage ON usage.turn_id = turn.id AND usage.usage_data_version = @version
       LEFT JOIN thread_usage_model_attributions attribution ON attribution.turn_id = turn.id
       LEFT JOIN workbench_turn_profiles profile ON profile.turn_id = turn.id
-      LEFT JOIN thread_turn_work work ON work.turn_id = turn.id AND work.work_version = ${TURN_WORK_VERSION}
+      LEFT JOIN thread_turn_work work ON work.turn_id = turn.id AND work.work_version >= ${TURN_SEGMENTS_VERSION}
       WHERE (@projects IS NULL OR thread.project_id IN (SELECT value FROM json_each(@projects)))
         AND EXISTS (
           SELECT 1 FROM thread_turns recent
@@ -71,19 +73,17 @@ export default class WorkbenchRunStatsRepository {
       return kept.length && kept.every((turn) => turn.user_inputs !== null) ? [kept] : [];
     });
     const segments = this.#segments(recorded.flat().map((turn) => turn.turn_id));
-    const proposedFiles = new WorkbenchProposalSizeRepository(this.database).proposedFiles(
-      new Map(recorded.map((turns) => [turns[0]!.thread_id, turns.map((turn) => ({ endedAt: turn.ended_at }))])),
-    );
     return summariseRuns(recorded.map((turns): RunThread => {
       let previous: WorkbenchCumulativeTokenUsage | undefined;
-      const files = proposedFiles.get(turns[0]!.thread_id) ?? [];
       return {
-        turns: turns.map((turn, index): RunTurn => {
+        turns: turns.map((turn): RunTurn => {
           const model = turn.model || turn.attribution_model || turn.profile_model;
           const identity = { provider: turn.harness_id, model, effort: turn.reasoning_effort };
           const work = {
-            userInputs: turn.user_inputs ?? 0, endedAt: turn.ended_at, proposedFiles: files[index] ?? null,
-            segments: segments.get(turn.turn_id) ?? [],
+            userInputs: turn.user_inputs ?? 0, endedAt: turn.ended_at,
+            segments: (segments.get(turn.turn_id) ?? []).map(({ editedPaths, mode, workMs }) => ({
+              mode, workMs, editedPaths: turn.edits_recorded ? editedPaths : null,
+            })),
           };
           if (turn.cumulative_total_tokens === null) return { ...identity, ...work, costUsd: 0 };
           const cumulative = cumulativeUsage({
@@ -110,17 +110,22 @@ export default class WorkbenchRunStatsRepository {
   }
 
   #segments(turnIds: readonly string[]) {
-    const segments = new Map<string, Array<{ mode: string | null; workMs: number }>>();
+    const segments = new Map<string, Array<{ mode: string | null; workMs: number; editedPaths: string[] }>>();
     if (!turnIds.length) return segments;
+    const ids = JSON.stringify(turnIds);
     const rows = this.database.prepare(`
       SELECT turn_id, mode, work_ms FROM thread_turn_mode_work
       WHERE turn_id IN (SELECT value FROM json_each(?)) ORDER BY turn_id, position
-    `).all(JSON.stringify(turnIds)) as Array<{ mode: string | null; turn_id: string; work_ms: number }>;
+    `).all(ids) as Array<{ mode: string | null; turn_id: string; work_ms: number }>;
     for (const row of rows) {
       const entry = segments.get(row.turn_id) ?? [];
-      entry.push({ mode: row.mode, workMs: row.work_ms });
+      entry.push({ mode: row.mode, workMs: row.work_ms, editedPaths: [] });
       segments.set(row.turn_id, entry);
     }
+    const edits = this.database.prepare(`
+      SELECT turn_id, position, path FROM thread_turn_mode_edits WHERE turn_id IN (SELECT value FROM json_each(?))
+    `).all(ids) as Array<{ path: string; position: number; turn_id: string }>;
+    for (const edit of edits) segments.get(edit.turn_id)?.[edit.position]?.editedPaths.push(edit.path);
     return segments;
   }
 }

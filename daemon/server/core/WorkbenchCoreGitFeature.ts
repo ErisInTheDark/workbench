@@ -53,7 +53,7 @@ export default class WorkbenchCoreGitFeature {
      */
     publishThreadState(operation: (state: WorkbenchThreadStateFeature) => Promise<void>): Promise<void>;
     subagents: () => Pick<WorkbenchSubagentFeature, "resolveGitArcFamily" | "resolveGitArcPeer">;
-    stats: () => Pick<WorkbenchStatsController, "observeClaimSnapshot" | "observeProposalSizes"> | null;
+    stats: () => Pick<WorkbenchStatsController, "observeClaimSnapshot"> | null;
     /** Built after this feature, read at call time; decides new machine claims through the thread's approval mode. */
     approvals: () => Pick<WorkbenchApprovalController, "request">;
     /** The thread's in-progress turn, so a claim approval sits on the turn that asked for it. */
@@ -113,7 +113,6 @@ export default class WorkbenchCoreGitFeature {
       resolveSubagentPeer: input => ports.subagents().resolveGitArcPeer(input),
       resolveStackFamily: input => ports.subagents().resolveGitArcFamily(input),
       observeClaimSnapshot: (snapshot) => ports.stats()?.observeClaimSnapshot(snapshot),
-      observeProposalSizes: (snapshot) => ports.stats()?.observeProposalSizes(snapshot),
       listCatalogProjects: async () => (await projectCatalog.readCatalog()).data,
       resolveProjectFromCwd: async (cwd, ownerThreadId) => await projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, { endpointName: "Git arc", ownerThreadId }),
       resolveProjectById: async (projectId) => await projectCatalog.resolveProjectById(projectId),

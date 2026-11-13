@@ -50,7 +50,7 @@ import { listGitArcScopeFiles } from "../lib/workbench/git/git-arc-claim-expansi
 import type { GitArcStatus } from "workbench-shared/workbench/git/git-arc-status";
 import { parseProcessDocumentRevision } from "workbench-shared/workbench/git/git-arc-storage";
 import type { AgentEndpointProjectResolution } from "../lib/workbench/project/agent-endpoint-project";
-import type { WorkbenchGitClaimSnapshot, WorkbenchGitProposalSizeSnapshot } from "../stats/git-claim-observation";
+import type { WorkbenchGitClaimSnapshot } from "../stats/git-claim-observation";
 import type { GitArcPreparedOperation } from "../lib/workbench/git/GitArcRegistry";
 import {
   assertGitArcAdoptionStashChoice, gitArcAdoptionHandlesStash, type GitArcAdoptionInput,
@@ -189,7 +189,6 @@ export default class WorkbenchWorkspaceGitArcController {
     private readonly resolveGitRepoRoot: ResolveGitRepoRoot = async (rootPath) => (await WorkbenchGitRepository.tryOpen(rootPath))?.root ?? null,
     private readonly observeClaimSnapshot: ((snapshot: WorkbenchGitClaimSnapshot) => void) | null = null,
     private readonly claimHistory: Pick<GitClaimHistoryReader, "expandScopes"> = new GitClaimHistoryReader(),
-    private readonly observeProposalSizes: ((snapshot: WorkbenchGitProposalSizeSnapshot) => void) | null = null,
   ) {}
 
   async listLifecycleStates(project: AgentEndpointProjectResolution): Promise<WorkspaceGitArcLifecycleState[]> {
@@ -892,7 +891,7 @@ export default class WorkbenchWorkspaceGitArcController {
         }
         return results;
       } finally {
-        if (observation && mode === "write") await this.observeMemberArcs(selected, observation);
+        if (observation && mode === "write") await this.observeMemberClaims(selected, observation);
         if (mode === "write") {
           for (const member of selected.filter(isMachineMember)) await pruneMachineGitObjectsIfDue(member.repoRoot);
         }
@@ -900,28 +899,17 @@ export default class WorkbenchWorkspaceGitArcController {
     });
   }
 
-  private async observeMemberArcs(
+  private async observeMemberClaims(
     members: readonly RepoMember[],
     observation: { project: AgentEndpointProjectResolution; threadId: string },
   ) {
-    if (!this.observeClaimSnapshot && !this.observeProposalSizes) return;
+    if (!this.observeClaimSnapshot) return;
     for (const member of members) {
       try {
         const state = await this.local.findLifecycleState({
           cwd: member.repoRoot,
           threadId: observation.threadId,
         });
-        const updatedAt = state ? Date.parse(state.updatedAt) : Number.NaN;
-        const observedAt = Number.isFinite(updatedAt) ? updatedAt : Date.now();
-        if (state && this.observeProposalSizes) {
-          this.observeProposalSizes({
-            observedAt, threadId: observation.threadId,
-            proposals: state.proposals.flatMap(({ paths, proposalId, summary }) => summary.totals ? [{
-              files: summary.totals.files, proposalId, rootId: this.rootForRepoPath(member, paths[0] ?? ".").id,
-            }] : []),
-          });
-        }
-        if (!this.observeClaimSnapshot) continue;
         const roots = member.roots.map(({ id }) => ({ paths: [] as string[], rootId: id }));
         const expandedPaths = state?.claimedPaths.length
           ? await this.claimHistory.expandScopes({
@@ -935,8 +923,9 @@ export default class WorkbenchWorkspaceGitArcController {
           const target = roots.find(({ rootId }) => rootId === root.id)!;
           target.paths.push(path.relative(root.root, path.resolve(member.repoRoot, claimedPath)).replace(/\\/gu, "/") || ".");
         }
+        const updatedAt = state ? Date.parse(state.updatedAt) : Number.NaN;
         const snapshots = claimSnapshotsFor({
-          observedAt,
+          observedAt: Number.isFinite(updatedAt) ? updatedAt : Date.now(),
           threadId: observation.threadId,
         }, observation.project, member.roots.map((root) => ({
           paths: roots.find(({ rootId }) => rootId === root.id)!.paths, root,
@@ -1230,7 +1219,7 @@ export default class WorkbenchWorkspaceGitArcController {
         }
         return results;
       } finally {
-        for (const observation of observations) await this.observeMemberArcs(members, observation);
+        for (const observation of observations) await this.observeMemberClaims(members, observation);
       }
     });
   }
@@ -1731,7 +1720,7 @@ export default class WorkbenchWorkspaceGitArcController {
       try {
         await batchScope.close();
       } finally {
-        await this.observeMemberArcs([...worktrees.keys()], { ...identity, project });
+        await this.observeMemberClaims([...worktrees.keys()], { ...identity, project });
       }
     }
   }

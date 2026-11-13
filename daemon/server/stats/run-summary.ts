@@ -4,7 +4,7 @@
  * - RunPeriod: the window a run's last turn must end in to count.
  * - summariseRuns: split threads into workflow loops, keep the closed ones that went through the full loop, group them by
  *   the model that did most of their work, whatever source served it, and describe its typical work time, cost, steers
- *   and phase split, over all of its runs and per effort, with runs that proposed more files counting for more.
+ *   and phase split, over all of its runs and per effort, with runs that edited more files counting for more.
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
 import {
@@ -19,10 +19,8 @@ export interface RunTurn {
   costUsd: number | null;
   userInputs: number;
   endedAt: number;
-  /** Files the turn's proposals grew by; null when proposal sizes were not yet recorded. */
-  proposedFiles: number | null;
-  /** A null mode continues the mode earlier turns left the thread in. */
-  segments: ReadonlyArray<{ mode: string | null; workMs: number }>;
+  /** A null mode continues the mode earlier turns left the thread in; null edited paths were never recorded. */
+  segments: ReadonlyArray<{ mode: string | null; workMs: number; editedPaths: readonly string[] | null }>;
 }
 
 export interface RunThread {
@@ -44,7 +42,8 @@ interface Run {
   costUsd: number | null;
   steers: number;
   endedAt: number;
-  proposedFiles: number | null;
+  /** Distinct files the loop edited; null when any of its turns' edits went unrecorded. */
+  editedFiles: number | null;
   /** In first-seen order. */
   phases: Map<string, { workMs: number; costUsd: number }>;
 }
@@ -59,7 +58,7 @@ interface Loop {
   costUsd: number | null;
   userInputs: number;
   endedAt: number;
-  proposedFiles: number | null;
+  edited: Set<string> | null;
 }
 
 const UNSET_MODE = "No mode";
@@ -97,16 +96,16 @@ function spread(entries: ReadonlyArray<{ value: number; weight: number }>): Stat
 
 /**
  * Bigger work says more about a model, but by the square root of its files, so one sweeping run cannot outweigh every
- * other run alone; the added file keeps runs that proposed nothing in the picture.
+ * other run alone; the added file keeps runs that edited nothing in the picture.
  */
 const sizeWeight = (files: number) => Math.sqrt(files + 1);
 
 /** Runs of unknown size weigh what a typical model's run does, each model counting once as in its comparison. */
 function weighRuns(runs: readonly Run[]): WeightedRun[] {
-  const known = group(runs.filter((run) => run.proposedFiles !== null), (run) => `${run.provider}\0${run.model ?? ""}`);
-  const means = [...known.values()].map((model) => model.reduce((sum, run) => sum + sizeWeight(run.proposedFiles!), 0) / model.length);
+  const known = group(runs.filter((run) => run.editedFiles !== null), (run) => `${run.provider}\0${run.model ?? ""}`);
+  const means = [...known.values()].map((model) => model.reduce((sum, run) => sum + sizeWeight(run.editedFiles!), 0) / model.length);
   const unknown = means.length ? means.reduce((sum, mean) => sum + mean, 0) / means.length : 1;
-  return runs.map((run) => ({ ...run, weight: run.proposedFiles === null ? unknown : sizeWeight(run.proposedFiles) }));
+  return runs.map((run) => ({ ...run, weight: run.editedFiles === null ? unknown : sizeWeight(run.editedFiles) }));
 }
 
 function mostWork<Key>(work: ReadonlyMap<Key, number>) {
@@ -114,17 +113,17 @@ function mostWork<Key>(work: ReadonlyMap<Key, number>) {
 }
 
 const openLoop = (): Loop => ({
-  phases: new Map(), models: new Map(), costUsd: 0, userInputs: 0, endedAt: -Infinity, proposedFiles: null,
+  phases: new Map(), models: new Map(), costUsd: 0, userInputs: 0, endedAt: -Infinity, edited: new Set(),
 });
 
-function closeLoop({ phases, models, costUsd, userInputs, endedAt, proposedFiles }: Loop): Run | null {
+function closeLoop({ phases, models, costUsd, userInputs, endedAt, edited }: Loop): Run | null {
   const workMs = [...phases.values()].reduce((sum, phase) => sum + phase.workMs, 0);
   const lead = [...models.values()].sort((left, right) => right.workMs - left.workMs)[0];
   if (!lead || workMs <= 0 || !FULL_LOOP.every((required) => phases.has(required))) return null;
   // The opening message starts the run; every later one is the user stepping in.
   const steers = Math.max(0, userInputs - 1);
   return {
-    provider: lead.provider, model: lead.model, effort: mostWork(lead.efforts) ?? null, workMs, costUsd, steers, endedAt, proposedFiles, phases,
+    provider: lead.provider, model: lead.model, effort: mostWork(lead.efforts) ?? null, workMs, costUsd, steers, endedAt, editedFiles: edited?.size ?? null, phases,
   };
 }
 
@@ -154,14 +153,12 @@ function readRuns(thread: RunThread): Run[] {
       modes.fill(mode, 0, opening);
     }
     loop.userInputs += turn.userInputs;
-    // Proposals are made in Review, so a turn's files join the loop its Review belongs to, or the loop it ends in.
-    const review = modes.indexOf(CLOSING_MODE);
-    const proposing = review >= 0 ? review : turn.segments.length - 1;
     for (const [index, segment] of turn.segments.entries()) {
       const next = modes[index] ?? null;
       if (mode === CLOSING_MODE && next !== CLOSING_MODE) close();
       mode = next;
-      if (index === proposing && turn.proposedFiles !== null) loop.proposedFiles = (loop.proposedFiles ?? 0) + turn.proposedFiles;
+      if (!segment.editedPaths) loop.edited = null;
+      else for (const path of segment.editedPaths) loop.edited?.add(path);
       // One turn reports one token total, so its cost follows its work time; a turn without measured work ends where it stopped.
       const share = turnWork ? segment.workMs / turnWork : index === turn.segments.length - 1 ? 1 : 0;
       const phase = loop.phases.get(mode ?? UNSET_MODE) ?? { workMs: 0, costUsd: 0 };
@@ -206,8 +203,8 @@ function figures(runs: readonly WeightedRun[]): StatsRunFigures {
     return totals;
   };
   const binFiles = (metric: StatsRunMetric, binned: readonly Run[]) => {
-    const sized = binned.filter((run) => run.proposedFiles !== null);
-    return { sized: bins(metric, sized, () => 1), files: bins(metric, sized, (run) => run.proposedFiles!) };
+    const sized = binned.filter((run) => run.editedFiles !== null);
+    return { sized: bins(metric, sized, () => 1), files: bins(metric, sized, (run) => run.editedFiles!) };
   };
   return {
     runs: runs.length,

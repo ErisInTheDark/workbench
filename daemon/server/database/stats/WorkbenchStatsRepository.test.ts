@@ -11,7 +11,7 @@ import { installWorkbenchDatabaseSchema } from "../workbench-database-schema.ts"
 import WorkbenchTranscriptRepository from "../transcript/WorkbenchTranscriptRepository.ts";
 import type { WorkbenchTranscriptAtomicObservation } from "../transcript/workbench-transcript-types.ts";
 import WorkbenchStatsRepository from "./WorkbenchStatsRepository.ts";
-import WorkbenchTurnWorkRepository from "./WorkbenchTurnWorkRepository.ts";
+import WorkbenchTurnWorkRepository, { TURN_SEGMENTS_VERSION } from "./WorkbenchTurnWorkRepository.ts";
 import { estimateTokenCost } from "../../stats/token-cost.ts";
 import { STATS_TOKEN_TYPES, WorkbenchStatsResponseSchema } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
@@ -712,7 +712,7 @@ test("project scope reads exactly the selected projects and breaks usage down by
   } finally { database.close(); }
 });
 
-test("runs are full loops of any thread, subagents included, whose turns have work recorded under the current rule, a running turn aside", () => {
+test("runs are full loops of any thread, subagents included, whose turns have work recorded under a rule that still holds, a running turn aside", () => {
   const database = createDatabase();
   try {
     const now = Date.UTC(2026, 8, 4, 12);
@@ -723,7 +723,7 @@ test("runs are full loops of any thread, subagents included, whose turns have wo
         (thread_id, lifecycle_kind, reason, settled, agent_status, updated_at) VALUES (?, ?, ?, 0, ?, 1)`)
         .run(id, status === "completed" ? "completed" : "needsAttention", status === "completed" ? "agentCompleted" : "agentBlocked", status);
     };
-    for (const id of ["done", "blocked", "child", "unrecorded", "stale"]) {
+    for (const id of ["done", "blocked", "child", "unrecorded", "stale", "expired"]) {
       seedUsage(database, { id, projectId: testProjectIds.project, at: now - 60_000, model: "gpt-5.4", input: 200_000, output: 0 });
     }
     finish("done", "topLevel", "completed");
@@ -732,13 +732,16 @@ test("runs are full loops of any thread, subagents included, whose turns have wo
     new WorkbenchTurnWorkRepository(database).recordPending(0, 10, now);
     database.prepare("DELETE FROM thread_turn_mode_work").run();
     const passThrough = database.prepare("INSERT INTO thread_turn_mode_work (turn_id, position, mode, work_ms) VALUES (?, ?, ?, 1)");
-    for (const id of ["done", "blocked", "child", "unrecorded", "stale"]) {
+    for (const id of ["done", "blocked", "child", "unrecorded", "stale", "expired"]) {
       ["Inspect", "Brief", "Implement", "Review"].forEach((mode, position) => passThrough.run(id, position, mode));
     }
     finish("unrecorded", "topLevel", "completed");
     finish("stale", "topLevel", "completed");
     database.prepare("DELETE FROM thread_turn_work WHERE turn_id = 'unrecorded'").run();
     database.prepare("UPDATE thread_turn_work SET work_version = 1 WHERE turn_id = 'stale'").run();
+    // Recorded before edited files were, then its items expired: its work still counts, its size is unknown.
+    finish("expired", "topLevel", "completed");
+    database.prepare("UPDATE thread_turn_work SET work_version = ? WHERE turn_id = 'expired'").run(TURN_SEGMENTS_VERSION);
     new WorkbenchTranscriptRepository(database).settle([{
       createdAt: now, durationMs: null, endedAt: null, harnessId: "codex", kind: "turn", nativeLocation: "C:/project",
       nativeThreadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse("done"), nativeTurnId: fixtureIdentitySchemas.NativeTurnIdSchema.parse("done-next"),
@@ -747,7 +750,8 @@ test("runs are full loops of any thread, subagents included, whose turns have wo
     }]);
     const result = new WorkbenchStatsRepository(database).read({ projectIds: [testProjectIds.project], range: "7d", section: "runs" }, now);
     assert.equal(WorkbenchStatsResponseSchema.safeParse(result).success, true);
-    assert.deepEqual(result.runs.models.map(({ all, model, provider }) => [provider, model, all.runs]), [["codex", "gpt-5.4", 3]]);
+    assert.deepEqual(result.runs.models.map(({ all, model, provider }) => [provider, model, all.runs]), [["codex", "gpt-5.4", 4]]);
+    assert.equal(result.runs.models[0]!.all.binFiles.workMs.sized.reduce((sum, count) => sum + count, 0), 3);
     assert.equal(result.runs.models[0]!.all.costUsd?.median, priced("gpt-5.4", "codex", 200_000, 0));
     assert.equal(new WorkbenchStatsRepository(database).read({ projectIds: [], range: "7d", section: "runs" }, now).runs.models.length, 0);
   } finally { database.close(); }

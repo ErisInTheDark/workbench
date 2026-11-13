@@ -41,7 +41,7 @@ export default class WorkbenchRunStatsCommandController {
     const total = models.reduce((sum, model) => sum + model.all.runs, 0);
     const lines = [
       `${range} · ${project ? project.name : "all projects"} · ${total.toLocaleString("en-US")} finished runs (workflow loops through Inspect, Brief, Implement and Review; a thread runs once per loop; subagents included)`,
-      "Medians per model over all its runs, then per effort, weighted toward runs that proposed more files. Work excludes waits; cost is plan-scaled on subscription harnesses.",
+      "Medians per model over all its runs, then per effort, weighted toward runs that edited more files. Work excludes waits; cost is plan-scaled on subscription harnesses.",
       "",
       " Runs  Work  (range)          Cost  Steers  Model / effort · phases",
     ];

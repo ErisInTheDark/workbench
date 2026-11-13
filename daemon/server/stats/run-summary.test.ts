@@ -2,7 +2,7 @@
  * No production exports. Node tests protect how threads become run figures: where one workflow loop ends and the next
  * begins, which loops are runs at all, the period a run belongs to, the model and effort a run joins, all-effort figures
  * counted over every run, carried modes, phases that add up to the typical run, cost following work time, what makes a
- * run unpriced, which runs each shape counts, and how proposed files weight runs.
+ * run unpriced, which runs each shape counts, and how a loop's edited files size and weight it.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -13,19 +13,29 @@ const MINUTE = 60_000;
 const LOOP = ["Inspect", "Brief", "Implement", "Review"];
 const ALWAYS = { startedAt: -Infinity, endedAt: Infinity };
 const summariseRuns = (threads: readonly RunThread[]) => summariseRunsIn(threads, ALWAYS);
-const turn = (fact: Partial<RunTurn> & Pick<RunTurn, "segments">): RunTurn => ({
-  provider: "claude", model: "opus", effort: "medium", costUsd: 0, userInputs: 0, endedAt: 0, proposedFiles: null, ...fact,
+type TestSegment = { mode: string | null; workMs: number; editedPaths?: readonly string[] | null };
+/** `edited` gives the first segment that many files; segments without edited paths of their own were never recorded. */
+type TestTurn = Partial<Omit<RunTurn, "segments">> & { edited?: number; segments: readonly TestSegment[] };
+const files = (count: number) => Array.from({ length: count }, (_, index) => `src/file-${index}.ts`);
+const turn = ({ edited, segments, ...fact }: TestTurn): RunTurn => ({
+  provider: "claude", model: "opus", effort: "medium", costUsd: 0, userInputs: 0, endedAt: 0, ...fact,
+  segments: segments.map(({ editedPaths, ...segment }, index) => ({
+    ...segment, editedPaths: editedPaths !== undefined ? editedPaths : edited === undefined ? null : index ? [] : files(edited),
+  })),
 });
-const loopTurn = (fact: Partial<RunTurn> = {}) => turn({ segments: LOOP.map((mode) => ({ mode, workMs: MINUTE })), ...fact });
+const loopTurn = (fact: Omit<TestTurn, "segments"> = {}) => turn({ segments: LOOP.map((mode) => ({ mode, workMs: MINUTE })), ...fact });
 /** A workless pass through whichever loop modes the turns skip, then the turns, then Review, so the thread is one full loop. */
 function looped(...turns: RunTurn[]): RunThread {
   const seen = new Set(turns.flatMap(({ segments }) => segments.map(({ mode }) => mode?.toLowerCase())));
   const workless = (modes: readonly string[]): RunTurn => ({
-    ...turns[0]!, costUsd: 0, userInputs: 0, proposedFiles: null, segments: modes.map((mode) => ({ mode, workMs: 0 })),
+    ...turns[0]!, costUsd: 0, userInputs: 0, segments: modes.map((mode) => ({ mode, workMs: 0, editedPaths: [] })),
   });
   return { turns: [workless(LOOP.slice(0, -1).filter((mode) => !seen.has(mode.toLowerCase()))), ...turns, workless(["Review"])] };
 }
-const run = (minutes: number, fact: Partial<RunTurn> = {}) => looped(turn({ segments: [{ mode: "Implement", workMs: minutes * MINUTE }], ...fact }));
+const run = (minutes: number, fact: Omit<TestTurn, "segments"> = {}) => looped(turn({ segments: [{ mode: "Implement", workMs: minutes * MINUTE }], ...fact }));
+const sized = (bins: { sized: readonly number[]; files: readonly number[] }) => [
+  bins.sized.reduce((sum, count) => sum + count, 0), bins.files.reduce((sum, count) => sum + count, 0),
+];
 const worked = (phases: ReadonlyArray<{ mode: string; workMs: number }>) => phases.filter(({ workMs }) => workMs > 0).map(({ mode, workMs }) => [mode, workMs]);
 const close = (actual: number | null | undefined, expected: number) => assert.ok(
   typeof actual === "number" && Math.abs(actual - expected) <= 1e-6, `${actual} is not ${expected}`,
@@ -91,35 +101,45 @@ test("a run belongs to the period its last turn ended in", () => {
   assert.equal(summariseRunsIn([thread], { startedAt: 0, endedAt: 20 }).models[0]?.all.runs, 1);
 });
 
-test("runs that proposed more files pull the typical figures toward them", () => {
+test("runs that edited more files pull the typical figures toward them", () => {
   const [model] = summariseRuns([
-    run(10, { proposedFiles: 0 }), run(10, { proposedFiles: 0 }), run(30, { proposedFiles: 15, costUsd: 3, userInputs: 4 }),
+    run(10, { edited: 0 }), run(10, { edited: 0 }), run(30, { edited: 15, costUsd: 3, userInputs: 4 }),
   ]).models;
   assert.deepEqual([model!.all.runs, model!.all.workMs.median, model!.all.workMs.low], [3, 30 * MINUTE, 10 * MINUTE]);
   assert.equal(model!.all.costUsd?.median, 3);
   assert.equal(model!.all.steers, 3);
 });
 
-test("runs that proposed nothing still count", () => {
-  const [model] = summariseRuns([
-    run(10, { proposedFiles: 0 }), run(10, { proposedFiles: 0 }), run(10, { proposedFiles: 0 }), run(100, { proposedFiles: 3 }),
-  ]).models;
+test("runs that edited nothing still count", () => {
+  const [model] = summariseRuns([run(10, { edited: 0 }), run(10, { edited: 0 }), run(10, { edited: 0 }), run(100, { edited: 3 })]).models;
   assert.equal(model!.all.workMs.median, 10 * MINUTE);
 });
 
 test("runs of unknown size weigh what a typical model's run does", () => {
-  const { models } = summariseRuns([
-    run(10, { proposedFiles: 3 }), run(40),
-    run(5, { model: "sonnet", proposedFiles: 3 }),
-  ]);
+  const { models } = summariseRuns([run(10, { edited: 3 }), run(40), run(5, { model: "sonnet", edited: 3 })]);
   assert.equal(models.find(({ model }) => model === "opus")!.all.workMs.median, 25 * MINUTE);
 });
 
-test("a turn's proposed files join the loop whose Review they were made in", () => {
-  const segments = [...LOOP.map((mode) => ({ mode, workMs: 2 * MINUTE })), ...LOOP.map((mode) => ({ mode, workMs: MINUTE }))];
-  const answered = turn({ proposedFiles: 0, segments: [{ mode: null, workMs: 0 }] });
-  const [model] = summariseRuns([{ turns: [turn({ proposedFiles: 15, segments }), answered] }]).models;
-  assert.equal(model!.all.workMs.median, 8 * MINUTE);
+test("a loop counts each file it edited once across its turns, and edits stay with the loop of the segment they were in", () => {
+  const thread = { turns: [
+    turn({ segments: [{ mode: "Inspect", workMs: MINUTE, editedPaths: ["notes.md"] }, { mode: "Brief", workMs: MINUTE, editedPaths: [] }] }),
+    turn({ segments: [
+      { mode: "Implement", workMs: MINUTE, editedPaths: ["notes.md", "src/a.ts"] }, { mode: "Review", workMs: MINUTE, editedPaths: [] },
+      ...LOOP.map((mode, index) => ({ mode, workMs: MINUTE, editedPaths: index === 2 ? ["src/b.ts", "src/c.ts", "src/d.ts"] : [] })),
+    ] }),
+  ] };
+  const [model] = summariseRuns([thread]).models;
+  assert.equal(model!.all.runs, 2);
+  assert.deepEqual(sized(model!.all.binFiles.workMs), [2, 5]);
+});
+
+test("a loop with any turn whose edits went unrecorded has no size", () => {
+  const thread = { turns: [
+    turn({ segments: [{ mode: "Inspect", workMs: MINUTE, editedPaths: ["src/a.ts"] }, { mode: "Brief", workMs: MINUTE, editedPaths: [] }] }),
+    turn({ segments: [{ mode: "Implement", workMs: MINUTE, editedPaths: null }, { mode: "Review", workMs: MINUTE, editedPaths: [] }] }),
+  ] };
+  const [model] = summariseRuns([thread]).models;
+  assert.deepEqual([model!.all.runs, ...sized(model!.all.binFiles.workMs)], [1, 0, 0]);
 });
 
 test("one model reached through two sources is one model, with the runs of both", () => {
@@ -214,13 +234,13 @@ test("every run is in the work-time shape, and only priced runs are in the cost 
 
 test("each shape bin sums the files of its runs with a recorded size, leaving unsized and unpriced runs out where they are", () => {
   const [model] = summariseRuns([
-    run(10, { costUsd: 1, proposedFiles: 2 }), run(10, { costUsd: 1, proposedFiles: 6 }),
-    run(10, { costUsd: 1 }), run(10, { costUsd: null, proposedFiles: 9 }),
+    run(10, { costUsd: 1, edited: 2 }), run(10, { costUsd: 1, edited: 6 }),
+    run(10, { costUsd: 1 }), run(10, { costUsd: null, edited: 9 }),
   ]).models;
   const { workMs, costUsd } = model!.all.binFiles;
-  const bin = workMs.sized.findIndex((sized) => sized > 0);
+  const bin = workMs.sized.findIndex((count) => count > 0);
   assert.deepEqual([workMs.sized[bin], workMs.files[bin]], [3, 17]);
-  assert.deepEqual([costUsd.sized.reduce((sum, sized) => sum + sized, 0), costUsd.files.reduce((sum, files) => sum + files, 0)], [2, 8]);
+  assert.deepEqual(sized(costUsd), [2, 8]);
 });
 
 test("steers are the user inputs after the opening message", () => {

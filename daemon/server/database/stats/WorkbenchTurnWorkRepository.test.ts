@@ -1,5 +1,6 @@
 /*
- * No production exports. Node tests protect which turns get their work recorded, that each is recorded once, and paced walking.
+ * No production exports. Node tests protect which turns get their work and edited files recorded, that each is recorded
+ * once per rule, and paced walking.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -74,6 +75,28 @@ test("work measured by an older rule is measured again while the turn's items re
     assert.deepEqual(recorded(database), [
       { turn_id: "gone", mode: null, work_ms: 999_999 }, { turn_id: "stale", mode: null, work_ms: 60_000 },
     ]);
+  } finally { database.close(); }
+});
+
+test("re-recording a turn replaces its edited files with the ones its items show", () => {
+  const database = createDatabase();
+  try {
+    turn(database, "patched", 0, "completed", 61_000);
+    database.prepare("INSERT INTO thread_turn_work(turn_id, user_inputs, recorded_at, work_version) VALUES ('patched', 0, 1, 2)").run();
+    database.prepare("INSERT INTO thread_turn_mode_work(turn_id, position, mode, work_ms) VALUES ('patched', 0, NULL, 1)").run();
+    database.prepare("INSERT INTO thread_turn_mode_edits(turn_id, position, path) VALUES ('patched', 0, 'stale.ts')").run();
+    database.prepare("INSERT INTO workbench_transcript_item_identities(id, thread_id) VALUES ('item', 'thread')").run();
+    database.prepare(`INSERT INTO thread_items(id, public_id, thread_id, turn_id, item_position, type, created_at, updated_at)
+      VALUES (1, 'item', 'thread', 'patched', 0, 'fileChange', 2000, 2000)`).run();
+    database.prepare("INSERT INTO thread_item_file_changes(item_id, state) VALUES (1, 'completed')").run();
+    for (const [index, path] of ["C:\\project\\a.ts", "C:\\project\\b.ts"].entries()) {
+      database.prepare("INSERT INTO thread_file_changes(item_id, change_index, path, change_kind, diff) VALUES (1, ?, ?, 'update', '')").run(index, path);
+    }
+    assert.equal(new WorkbenchTurnWorkRepository(database).recordPending(0, 10, 9).recorded, 1);
+    assert.deepEqual(
+      database.prepare("SELECT position, path FROM thread_turn_mode_edits ORDER BY path").all(),
+      [{ position: 0, path: "C:/project/a.ts" }, { position: 0, path: "C:/project/b.ts" }],
+    );
   } finally { database.close(); }
 });
 

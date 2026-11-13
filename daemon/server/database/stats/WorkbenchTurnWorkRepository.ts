@@ -1,15 +1,21 @@
 /*
  * Exports:
  * - TurnWorkProgress: where one paced recording step stopped.
- * - default WorkbenchTurnWorkRepository: record each ended turn's work per mode once, from its stored items, so run
- *   statistics never recompute timelines.
+ * - TURN_WORK_VERSION / TURN_SEGMENTS_VERSION: the current measurement rule, and the oldest whose mode work still holds.
+ * - default WorkbenchTurnWorkRepository: record each ended turn's work and edited files per mode once, from its stored
+ *   items, so run statistics never recompute timelines.
  */
 import type Database from "better-sqlite3";
 import { analyseTurnWork } from "../../transcript/turn-work.ts";
 import WorkbenchThreadTimelineRepository from "../history/WorkbenchThreadTimelineRepository.ts";
 
-/** Bump when the measurement rule changes: older rows are measured again while their items remain, and ignored once they are gone. */
-export const TURN_WORK_VERSION = 2;
+/** Bump when the measurement rule changes: older rows are measured again while their items remain. */
+export const TURN_WORK_VERSION = 3;
+/**
+ * The oldest rule whose user inputs and mode work still hold, so turns whose items expired keep counting; rows older than
+ * `TURN_WORK_VERSION` have no edited files.
+ */
+export const TURN_SEGMENTS_VERSION = 2;
 
 export interface TurnWorkProgress {
   /** Pass back as `after` to continue the walk. */
@@ -39,19 +45,30 @@ export default class WorkbenchTurnWorkRepository {
       ON CONFLICT(turn_id) DO UPDATE SET
         user_inputs = excluded.user_inputs, recorded_at = excluded.recorded_at, work_version = excluded.work_version
       WHERE thread_turn_work.work_version < excluded.work_version`);
+    const readRoot = this.database.prepare(`
+      SELECT thread.project_root FROM thread_turns turn JOIN workbench_threads thread ON thread.id = turn.thread_id WHERE turn.id = ?
+    `).pluck();
     const clearSegments = this.database.prepare("DELETE FROM thread_turn_mode_work WHERE turn_id = ?");
+    const clearEdits = this.database.prepare("DELETE FROM thread_turn_mode_edits WHERE turn_id = ?");
     const insertSegment = this.database.prepare(
       "INSERT INTO thread_turn_mode_work (turn_id, position, mode, work_ms) VALUES (?, ?, ?, ?)",
     );
+    const insertEdit = this.database.prepare("INSERT INTO thread_turn_mode_edits (turn_id, position, path) VALUES (?, ?, ?)");
     return this.database.transaction(() => {
       let recorded = 0;
       for (const turnId of turnIds) {
         const facts = timeline.readTurn(turnId);
         if (!facts) continue;
-        const work = analyseTurnWork(facts);
+        const root = readRoot.get(turnId) as string | undefined;
+        if (root === undefined) continue;
+        const work = analyseTurnWork(facts, root);
         if (!writeTurn.run(turnId, work.userInputs, now).changes) continue;
         clearSegments.run(turnId);
-        work.segments.forEach((segment, position) => insertSegment.run(turnId, position, segment.mode, segment.workMs));
+        clearEdits.run(turnId);
+        work.segments.forEach((segment, position) => {
+          insertSegment.run(turnId, position, segment.mode, segment.workMs);
+          for (const path of segment.editedPaths) insertEdit.run(turnId, position, path);
+        });
         recorded += 1;
       }
       return recorded;
