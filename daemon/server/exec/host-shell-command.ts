@@ -2,6 +2,7 @@
  * Exports:
  * - prepareWorkbenchShellExecution: translate shell tool input into one host-shell command for Workbench admission
  *   (pwsh on Windows, $SHELL elsewhere).
+ * - withPwshExitStatus: make a `pwsh … -Command <script>` exit with its last failing native command's code instead of 1.
  */
 import path from "node:path";
 
@@ -36,6 +37,18 @@ function hostShellCommand(command: string, login: boolean, platform: NodeJS.Plat
     command: [executable, login ? "-lc" : "-c", command],
     shell: readPosixShell(executable),
   };
+}
+
+/**
+ * `-Command` exits 1 for any failed last statement, hiding a native command's own code. The epilogue sits on its own line so a
+ * trailing comment cannot swallow it, and a script's own `exit` still wins. Other commands run unchanged.
+ */
+const PWSH_EXIT_STATUS_EPILOGUE = "\nif (-not $?) { exit $(if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }) }";
+
+export function withPwshExitStatus(argv: readonly string[]): string[] {
+  const executable = path.basename(argv[0] ?? "").toLowerCase();
+  if ((executable !== "pwsh" && executable !== "pwsh.exe") || argv.length < 3 || argv.at(-2)?.toLowerCase() !== "-command") return [...argv];
+  return [...argv.slice(0, -1), `${argv.at(-1)}${PWSH_EXIT_STATUS_EPILOGUE}`];
 }
 
 export function prepareWorkbenchShellExecution(

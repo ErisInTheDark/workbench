@@ -1,7 +1,8 @@
 /*
- * No exports. Tests protect caller isolation, Windows sandbox level forwarding and permission-safe admitted execution.
+ * No exports. Tests protect caller isolation, Windows sandbox level forwarding, permission-safe admitted execution and pwsh exit codes.
  */
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { test } from "node:test";
 
 import type { CodexExecRequest } from "./codex-exec-protocol";
@@ -55,11 +56,39 @@ test("admitted non-Codex calls use their own WB identity and only admitted permi
   const powerShell = sandboxed(await controller.prepareAdmitted({
     ...input, command: ["pwsh", "-Command", "Get-Date"],
   }, new AbortController().signal));
-  assert.deepEqual(powerShell.command, ["C:\\workbench\\powershell\\pwsh.exe", "-Command", "Get-Date"]);
+  assert.deepEqual(powerShell.command.slice(0, 2), ["C:\\workbench\\powershell\\pwsh.exe", "-Command"]);
   const windowsPowerShell = sandboxed(await controller.prepareAdmitted({
     ...input, command: ["powershell.exe", "-Command", "Get-Date"],
   }, new AbortController().signal));
   assert.deepEqual(windowsPowerShell.command, ["powershell.exe", "-Command", "Get-Date"]);
+});
+
+async function exitCodeOf(command: readonly string[]) {
+  const [executable, ...args] = command;
+  return await new Promise<number | null>((resolve, reject) => {
+    spawn(executable!, args, { stdio: "ignore", windowsHide: true }).once("error", reject).once("exit", resolve);
+  });
+}
+
+test("pwsh commands exit with their last failing native command's code", async (context) => {
+  if (await exitCodeOf(["pwsh", "-NoProfile", "-Command", "exit 0"]).catch(() => null) !== 0) return context.skip("pwsh is unavailable");
+  const controller = new WorkbenchShellController({
+    executor: unusedExecutor, windowsSandbox: windowsSandbox("elevated"), platform: "win32", powerShellExecutable: async () => "pwsh",
+  });
+  const signal = new AbortController().signal;
+  const native = (code: number) => `& '${process.execPath.replaceAll("'", "''")}' -e 'process.exit(${code})'`;
+  const run = async (script: string, permissions?: WorkbenchAdmittedExecution["permissions"]) => {
+    const prepared = await controller.prepareAdmitted(admitted({ command: ["pwsh", "-NoProfile", "-Command", script], ...permissions ? { permissions } : {} }), signal);
+    return await exitCodeOf(prepared.kind === "approved" ? prepared.request.command : sandboxed(prepared).command);
+  };
+  assert.deepEqual(await Promise.all([
+    run(native(42)),
+    run(`${native(42)} # trailing comment`),
+    run(native(42), { mode: "approved-unrestricted" }),
+    run(`${native(42)}; Write-Output recovered`),
+    run("Get-Item -LiteralPath ./no-such-workbench-path -ErrorAction Stop"),
+    run("exit 7"),
+  ]), [42, 42, 42, 0, 1, 7]);
 });
 
 test("only commands marked expensive are prepared for a machine-wide slot", async () => {

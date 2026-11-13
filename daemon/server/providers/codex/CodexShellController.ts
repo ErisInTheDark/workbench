@@ -2,11 +2,13 @@
  * Exports:
  * - WORKBENCH_SHELL_TOOL_DESCRIPTION: the shell tool's behavior contract.
  * - CodexShellControllerOptions: inject the Windows sandbox level, sandbox ACL repair, executor and managed pwsh.
- * - default CodexShellController: prepare Workbench-admitted commands in the Codex sandbox; the exec node runs them.
+ * - default CodexShellController: prepare Workbench-admitted commands in the Codex sandbox, pwsh scripts keeping native exit
+ *   codes; the exec node runs them.
  */
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 
+import { withPwshExitStatus } from "../../exec/host-shell-command";
 import type { WorkbenchAdmittedExecution, WorkbenchShellRun } from "../provider-execution";
 import type CodexExecServer from "./CodexExecServer";
 import type CodexSandboxAclController from "./CodexSandboxAclController";
@@ -57,13 +59,14 @@ export default class CodexShellController {
   async prepareAdmitted(request: WorkbenchAdmittedExecution, signal: AbortSignal): Promise<WorkbenchShellRun> {
     const label = request.command.join(" ");
     const expensive = request.expensive === true;
+    const scripted = withPwshExitStatus(request.command);
     if (request.permissions.mode === "approved-unrestricted" && this.platform === "win32") {
-      return { kind: "approved", label, expensive, request: { ...request, permissions: request.permissions } };
+      return { kind: "approved", label, expensive, request: { ...request, command: scripted, permissions: request.permissions } };
     }
     const command = this.platform === "win32"
-      && /^pwsh(?:\.exe)?$/iu.test(path.basename(request.command[0] ?? ""))
-      ? [await (this.options.powerShellExecutable ?? (async () => "pwsh"))(), ...request.command.slice(1)]
-      : request.command;
+      && /^pwsh(?:\.exe)?$/iu.test(path.basename(scripted[0] ?? ""))
+      ? [await (this.options.powerShellExecutable ?? (async () => "pwsh"))(), ...scripted.slice(1)]
+      : scripted;
     if (request.permissions.mode !== "approved-unrestricted") this.options.sandboxAcl?.checkInBackground(request.cwd, this.runSandboxed);
     const windowsSandboxLevel = await this.options.windowsSandbox.level(request.cwd);
     signal.throwIfAborted();
