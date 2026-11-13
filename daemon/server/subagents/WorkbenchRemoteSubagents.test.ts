@@ -30,11 +30,11 @@ test("child activity answers per daemon, keeps a long command, and only trusts e
         signals.push(signal);
         if (daemonId === broken) throw new Error("Its daemon is older than the caller's.");
         if (daemonId === drifted) {
-          return { text: null, data: [{ threadId: "mira", mode: "Plan", runningCalls: [], lastEditAt: 1, compactions: 0 }] };
+          return { text: null, data: [{ threadId: "mira", runningCalls: [], lastEditAt: 1 }] };
         }
         return {
           text: null, data: [{
-            threadId: "mira", mode: "Implement", runningCalls: calls, lastEditAt: 500, compactions: 2, extra: true,
+            threadId: "mira", runningCalls: calls, lastEditAt: 500, extra: true,
           }],
         };
       },
@@ -50,7 +50,7 @@ test("child activity answers per daemon, keeps a long command, and only trusts e
       [child("mira"), local(broken)(child("rowan")), local(drifted)(child("yuzu"))], signal,
     );
     assert.deepEqual(activity.get(WorkbenchThreadIdSchema.parse("mira")), {
-      kind: "reported", mode: "Implement", runningCalls: calls, lastEditAt: 500, compactions: 2,
+      kind: "reported", runningCalls: calls, lastEditAt: 500,
     });
     assert.deepEqual(activity.get(WorkbenchThreadIdSchema.parse("rowan")), { kind: "unavailable", hostname: "far" });
     assert.deepEqual(activity.get(WorkbenchThreadIdSchema.parse("yuzu")), { kind: "unavailable", hostname: "far" });

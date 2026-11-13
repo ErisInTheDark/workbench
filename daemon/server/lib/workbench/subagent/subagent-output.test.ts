@@ -1,6 +1,6 @@
 /*
  * No production exports. Tests subagent questionnaire, approval, turn and wait output, empty questionnaire responses, the lanes
- * a settle reports, and the long-running calls a live list names.
+ * a settle reports, and which long-running calls, edit recency and lock a live list row states.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -144,7 +144,7 @@ test("the live list names only calls running two minutes or more, by item, and s
     createdAt: 1, cwd: ".", directSubagentIndex: 0, name, parentThreadId: WorkbenchThreadIdSchema.parse("parent"),
     profileId: "p", profileName: "p", projectId: testProjectIds.project, threadId: WorkbenchThreadIdSchema.parse(name), title: name,
     updatedAt: 1, activityStatus: "active", lastActivityAt: 1, lifecycle: { kind: "working", settled: false } as never,
-    activity: { kind: "reported", compactions: 0, lastEditAt: null, mode: "Implement", runningCalls },
+    activity: { kind: "reported", lastEditAt: null, runningCalls },
   });
   const output = renderSubagentListOutput([
     child("Posy", [{ itemId: "item-shell", kind: "shell", label: longCommand, since: now - 6 * 60_000 }]),
@@ -157,7 +157,30 @@ test("the live list names only calls running two minutes or more, by item, and s
   assert.ok(!output.includes(longCommand), "a long command is never repeated whole");
   assert.ok(!output.includes("item-fresh"), "a call under two minutes is ordinary work");
   assert.equal(output.split("[transcript_show]").length - 1, 1, "the inspection hint appears once, not per call");
-  assert.ok(!renderSubagentListOutput([child("Basil", [])], false, null, { now, formatTool: id => `[${id}]` }).includes("[transcript_show]"));
+  const idle = renderSubagentListOutput([child("Basil", [])], false, null, { now, formatTool: id => `[${id}]` });
+  assert.ok(!idle.includes("[transcript_show]"));
+  assert.ok(!idle.includes("Running over 2m"), "nothing running long is not worth a line");
+});
+
+test("the live list names edit recency only while a child works or needs attention, and control only when locked", () => {
+  const now = 1_000_000;
+  const child = (name: string, lifecycle: WorkbenchSubagentSummary["lifecycle"], pinned = false): WorkbenchSubagentSummary => ({
+    createdAt: 1, cwd: ".", directSubagentIndex: 0, name, parentThreadId: WorkbenchThreadIdSchema.parse("parent"),
+    profileId: "p", profileName: "p", projectId: testProjectIds.project, threadId: WorkbenchThreadIdSchema.parse(name), title: name,
+    updatedAt: 1, activityStatus: "inactive", lastActivityAt: 1, lifecycle, pinned,
+    activity: { kind: "reported", lastEditAt: now - 5_000, runningCalls: [] },
+  });
+  const rows = renderSubagentListOutput([
+    child("Posy", { kind: "working", settled: false } as never),
+    child("Hazel", { kind: "needsAttention", reason: "noActiveTurn", settled: false }, true),
+    child("Aspen", { kind: "completed", reason: "providerInactive", settled: false }),
+    child("Lost", { kind: "stopped", reason: "userMarkedStopped", settled: false }),
+  ], false, null, { now, formatTool: id => `[${id}]` }).split("\n\n");
+  const row = (name: string) => rows.find(entry => entry.startsWith(`Name: ${name}\n`)) ?? "";
+  for (const name of ["Posy", "Hazel"]) assert.match(row(name), /Last edit: /u, name);
+  for (const name of ["Aspen", "Lost"]) assert.doesNotMatch(row(name), /Last edit/u, name);
+  assert.match(row("Hazel"), /Control: Locked/u);
+  assert.doesNotMatch(row("Posy"), /Control/u, "parent control is the default, so it is never stated");
 });
 
 test("identifies multiplexed wait results while preserving singular output", () => {

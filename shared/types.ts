@@ -959,11 +959,9 @@ export interface WorkbenchSubagentRelationship {
   updatedAt: number;
 }
 
-/** What a subagent thread is doing now, derived from its stored transcript and workflow mode. */
+/** What a subagent thread is doing now, derived from its stored transcript. */
 export interface WorkbenchSubagentActivityFacts {
-  compactions: number;
   lastEditAt: number | null;
-  mode: string | null;
   /** Unfinished calls of the child's live turns, oldest first; `since` is epoch ms, `itemId` its transcript item. */
   runningCalls: Array<{ itemId: string; kind: "shell" | "tool"; label: string; since: number }>;
 }

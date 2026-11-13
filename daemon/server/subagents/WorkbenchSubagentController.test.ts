@@ -235,7 +235,7 @@ function crossTakeBackFixture(options: { childProjectId: string | null; family?:
     installChild: async record => { installed.push(record); },
     takeShellPolicyNote: () => null,
     auditCommands: async () => ({ rows: [], buckets: [], expiredTurns: 0 }),
-    readChildActivity: async () => ({ compactions: 0, lastEditAt: null, mode: null, runningCalls: [] }),
+    readChildActivity: async () => ({ lastEditAt: null, runningCalls: [] }),
     threadState,
     networkHistory: { read: async () => [] },
     stopThread: async () => {},
@@ -413,7 +413,7 @@ test("the list asks only for unsettled children's live facts, and settle lanes n
     } as never,
     readChildActivity: async threadId => {
       activityReads.push(threadId);
-      return { compactions: 1, lastEditAt: 4, mode: "Implement", runningCalls: [] };
+      return { lastEditAt: 4, runningCalls: [] };
     },
   });
   const ask = (id: number, params: Record<string, unknown>) => controller.handleRequest({
@@ -423,9 +423,7 @@ test("the list asks only for unsettled children's live facts, and settle lanes n
     const listed = await ask(1, {});
     assert.equal(listed.error, undefined, listed.error?.message);
     const rows = (listed.result as { subagents: Array<{ activity?: unknown }> }).subagents;
-    assert.deepEqual(rows.map(row => row.activity), [{
-      kind: "reported", compactions: 1, lastEditAt: 4, mode: "Implement", runningCalls: [],
-    }]);
+    assert.deepEqual(rows.map(row => row.activity), [{ kind: "reported", lastEditAt: 4, runningCalls: [] }]);
     assert.deepEqual(activityReads, ["mira"]);
 
     const settled = await ask(2, { settled: true });

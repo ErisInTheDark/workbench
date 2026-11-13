@@ -5,8 +5,8 @@
  * - renderSubagentWaitResultOutput: identify which child triggered a multiplexed wait while preserving singular output.
  * - SubagentSettleHandover/SubagentLanes/SubagentSettleReceipt: what a settle moved to the parent, every child's outcome, and the lanes left.
  * - countSubagentLanes: per profile, how many unsettled children work now, and which are not working.
- * - renderSubagentListOutput/renderSubagentSettleOutput: render relationship lists, unsettled rows' live activity with calls running over two
- *   minutes by transcript item, and per-child settlement receipts with their lanes.
+ * - renderSubagentListOutput/renderSubagentSettleOutput: render relationship lists, unsettled rows' lock, calls running over two
+ *   minutes by transcript item and, while working or needing attention, their last edit; and per-child settlement receipts with lanes.
  * - renderSubagentClaimWait: group a child's blocked paths by their owning agent.
  */
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
@@ -116,15 +116,16 @@ function describeCall(call: ReportedActivity["runningCalls"][number], now: numbe
   return `- ${label} for ${formatDuration(now - call.since)} (item ${call.itemId})`;
 }
 
-function renderActivity(activity: WorkbenchSubagentActivity | undefined, now: number) {
+/** Edit recency only matters while a child still works or waits on its parent. */
+function renderActivity(activity: WorkbenchSubagentActivity | undefined, status: WorkbenchThreadLifecycle["kind"], now: number) {
   if (!activity) return [];
   if (activity.kind === "unavailable") return [`Activity: unavailable from ${activity.hostname}`];
   const calls = longCalls(activity, now);
   return [
-    `Mode: ${activity.mode ?? "none"}`,
-    ...calls.length ? ["Running over 2m:", ...calls.map(call => describeCall(call, now))] : ["Running over 2m: nothing"],
-    `Last edit: ${activity.lastEditAt === null ? "none" : `${formatDuration(now - activity.lastEditAt)} ago`}`,
-    `Compactions: ${activity.compactions}`,
+    ...calls.length ? ["Running over 2m:", ...calls.map(call => describeCall(call, now))] : [],
+    ...status === "working" || status === "needsAttention"
+      ? [`Last edit: ${activity.lastEditAt === null ? "none" : `${formatDuration(now - activity.lastEditAt)} ago`}`]
+      : [],
   ];
 }
 
@@ -165,16 +166,14 @@ export function renderSubagentListOutput(
   const names = new Map(subagents.map(child => [child.threadId, child.name]));
   const rows = subagents.map((subagent) => {
     const status = subagent.lifecycle?.kind ?? (subagent.activityStatus === "active" ? "working" : "completed");
-    const control = subagent.pinned ? "Locked" : "Parent-controlled";
     return [
       `Name: ${subagent.name}`,
       `Status: ${status}`,
-      `Title: ${subagent.title}`,
+      `Task: ${subagent.title}`,
       `Last activity: ${new Date(subagent.lastActivityAt).toLocaleString()}`,
       ...(!settled && subagent.claimWait ? [renderSubagentClaimWait(subagent.name, subagent.claimWait, subagent.parentThreadId, names)] : []),
-      ...(settled
-        ? [`Thread ID: ${subagent.threadId}`, "Resume: use --id"]
-        : [`Thread ID: ${subagent.threadId}`, `Control: ${control}`, ...renderActivity(subagent.activity, now)]),
+      `Thread ID: ${subagent.threadId}`,
+      ...(settled ? [] : [...subagent.pinned ? ["Control: Locked"] : [], ...renderActivity(subagent.activity, status, now)]),
     ].join("\n");
   });
   const hints = [] as string[];

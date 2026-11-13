@@ -255,9 +255,7 @@ export default class WorkbenchRemoteSubagents {
         const outcome = await this.ports.network.family(caller, daemonId, { kind: "childActivity", threadIds: group.map(record => record.threadId) }, signal);
         for (const row of conformRemote(RemoteChildActivitySchema.array(), outcome.data, "child activity")) {
           if (!group.some(record => record.threadId === row.threadId)) continue;
-          activity.set(row.threadId, {
-            kind: "reported", compactions: row.compactions, lastEditAt: row.lastEditAt, mode: row.mode, runningCalls: row.runningCalls,
-          });
+          activity.set(row.threadId, { kind: "reported", lastEditAt: row.lastEditAt, runningCalls: row.runningCalls });
         }
       } catch (error) {
         signal.throwIfAborted();

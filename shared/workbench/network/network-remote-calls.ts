@@ -148,7 +148,6 @@ export type RemoteChildApproval = z.infer<typeof RemoteChildApprovalSchema>;
 /** A remote child's live activity, as its own daemon derives it from stored facts. */
 export const RemoteChildActivitySchema = z.object({
   threadId: WorkbenchThreadIdSchema,
-  mode: z.string().max(4000).nullable(),
   runningCalls: z.array(z.object({
     itemId: z.string().min(1).max(200),
     kind: z.enum(["shell", "tool"]),
@@ -156,7 +155,6 @@ export const RemoteChildActivitySchema = z.object({
     since: z.number().int().nonnegative(),
   }).strict()).max(10),
   lastEditAt: z.number().int().nonnegative().nullable(),
-  compactions: z.number().int().nonnegative(),
 }).strict();
 export type RemoteChildActivity = z.infer<typeof RemoteChildActivitySchema>;
 

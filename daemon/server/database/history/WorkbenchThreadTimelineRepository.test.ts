@@ -338,7 +338,7 @@ test("a denied edit attempt is not an applied edit, so it never becomes the last
   } finally { db.close(); }
 });
 
-test("activity reports a live turn's running calls, the newest edit and compactions", () => {
+test("activity reports a live turn's running calls and the newest edit", () => {
   const { addTurn, call, compaction, db, shell } = fixture();
   try {
     addTurn("settled", 0, "completed");
@@ -356,7 +356,6 @@ test("activity reports a live turn's running calls, the newest edit and compacti
       { itemId: itemPublicId(6), kind: "tool", label: "subagent_wait", since: 700 },
     ], "a live turn's unfinished calls are current work, deferred calls named by their target");
     assert.equal(activity.lastEditAt, 400);
-    assert.equal(activity.compactions, 1);
   } finally { db.close(); }
 });
 
@@ -385,9 +384,7 @@ test("activity never reports a command a settled turn left in progress", () => {
 test("activity for an unknown thread is empty rather than a failure", () => {
   const { db } = fixture();
   try {
-    assert.deepEqual(new WorkbenchThreadTimelineRepository(db).readActivity("missing"), {
-      compactions: 0, lastEditAt: null, runningCalls: [],
-    });
+    assert.deepEqual(new WorkbenchThreadTimelineRepository(db).readActivity("missing"), { lastEditAt: null, runningCalls: [] });
     assert.equal(new WorkbenchThreadTimelineRepository(db).read("missing", { since: null, until: null }), null);
   } finally { db.close(); }
 });

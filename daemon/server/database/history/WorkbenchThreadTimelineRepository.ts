@@ -38,8 +38,6 @@ export interface ThreadTimelineWindow {
 }
 
 export interface ThreadActivity {
-  /** Compactions stored for the thread. */
-  compactions: number;
   /** Epoch ms of the newest applied edit; null when the thread never edited. */
   lastEditAt: number | null;
   /** Unfinished calls of the thread's live turns, oldest first. */
@@ -279,11 +277,8 @@ export default class WorkbenchThreadTimelineRepository {
    * left in progress never reads as current work.
    */
   readActivity(threadId: string): ThreadActivity {
-    const empty: ThreadActivity = { compactions: 0, lastEditAt: null, runningCalls: [] };
+    const empty: ThreadActivity = { lastEditAt: null, runningCalls: [] };
     if (!this.database.prepare("SELECT 1 FROM workbench_threads WHERE id = ?").get(threadId)) return empty;
-    const compactions = (this.database.prepare(
-      "SELECT COUNT(*) AS count FROM thread_items WHERE thread_id = ? AND type = 'contextCompaction'",
-    ).get(threadId) as { count: number }).count;
     const running = this.database.prepare(`
       SELECT i.public_id, p.command, tool.tool_name, callable.arguments_json,
         COALESCE(tl.started_at, tl.first_seen_at, i.created_at) AS since
@@ -305,7 +300,6 @@ export default class WorkbenchThreadTimelineRepository {
       WHERE i.thread_id = @threadId AND (i.type = 'fileChange' OR i.type = 'operation') AND (${editedInSql()})`)
       .get({ threadId }) as { at: number | null };
     return {
-      compactions,
       lastEditAt: edit.at,
       runningCalls: running.map((row): ThreadActivityCall => row.command !== null
         ? { itemId: row.public_id, kind: "shell", label: row.command, since: row.since }
