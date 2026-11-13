@@ -20,8 +20,8 @@ User-added MCP server tools and deferred Workbench tools are not loaded directly
 - run: <tool id="mcp_call" />
 - your tool list froze with your prefix: a Workbench tool or field you lack may exist. A `wb` query shows current schemas; `mcp_call` runs any Workbench tool
 - no enabled tool fits: search with `includeDisabled`, then ask user to enable one via <tool id="mcp_request" />
-- server you started: `wb/mcp_connect` its URL for this turn, or `wb/mcp_register` its cli command to keep it
-- changed cli server code: restart via `wb/mcp_reload`
+- server you started: <tool id="mcp_connect" /> its URL for this turn, or <tool id="mcp_register" /> its cli command to keep it
+- changed cli server code: restart via <tool id="mcp_reload" />
 - local servers run from project folder, or home when not project-scoped; relative paths they write land there
 </docs>
 
