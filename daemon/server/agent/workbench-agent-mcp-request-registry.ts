@@ -261,6 +261,11 @@ const STEER_INTERRUPTION_KEY = Symbol.for("workbench.agentMcpSteerInterruption.v
 /** Yielded shells keep running under this client scope once their call has answered. */
 const BACKGROUND_CLIENT_SCOPE = "background-shells";
 
+/** Agents only receive input once their call returns; a Code mode cell retrying the wait in place never would. */
+function describeSteerInterruption(source: string) {
+  return `Workbench MCP wait was interrupted by ${source}. It reaches you only after this tool call returns: return now (in Code mode, end the cell), read it, then wait again.`;
+}
+
 function createWorkbenchAgentMcpSteerInterruption(reason: string) {
   const error = new Error(reason);
   Reflect.set(error, STEER_INTERRUPTION_KEY, true);
@@ -1062,7 +1067,7 @@ export class WorkbenchAgentMcpRequestRegistry {
 
   interruptThreadWaits(
     threadId: WorkbenchThreadId,
-    reason = "Workbench MCP wait was interrupted by a user steer.",
+    reason = describeSteerInterruption("a user steer"),
     excludedToolNames: readonly string[] = [],
   ) {
     const workbenchThreadId = WorkbenchThreadIdSchema.parse(threadId);
@@ -1101,7 +1106,7 @@ export class WorkbenchAgentMcpRequestRegistry {
   /** A message admitted for the thread interrupts its waits; message waits answer agent messages themselves. */
   interruptForSteer(threadId: WorkbenchThreadId, senderThreadId?: string) {
     return senderThreadId
-      ? this.interruptThreadWaits(threadId, "Workbench MCP wait was interrupted by an agent message.", ["message_wait"])
+      ? this.interruptThreadWaits(threadId, describeSteerInterruption(`an agent message from thread ${senderThreadId}`), ["message_wait"])
       : this.interruptThreadWaits(threadId);
   }
 

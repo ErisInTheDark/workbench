@@ -834,6 +834,9 @@ test("a wait attaching while its thread holds an undelivered message is interrup
     const subagentWait = await attach("subagent", "subagent_wait");
     assert.equal(messageWait.signal.aborted, false, "message waits answer agent mail themselves");
     assert.equal(isWorkbenchAgentMcpSteerInterruption(subagentWait.signal.reason), true);
+    const reason = (subagentWait.signal.reason as Error).message;
+    assert.match(reason, /sibling/u, "the interruption names who wrote, so a repeat is traceable");
+    assert.match(reason, /Code mode/u, "a Code mode cell must end before its agent can read the message");
     messageWait.unregister();
     subagentWait.unregister();
 
