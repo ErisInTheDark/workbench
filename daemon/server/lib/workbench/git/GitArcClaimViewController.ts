@@ -17,6 +17,7 @@ import { z } from "zod";
 import type { GitArcClaimView, GitArcHeldPaths } from "workbench-shared/workbench/git/checkpoint-contracts";
 import { normalizeThreadId } from "workbench-shared/workbench/git/git-arc-storage";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
+import createKeyedExclusive from "../../keyed-exclusive";
 import GitArcRegistry, { getGitArcLiveClaimPaths, type GitArcRegistryEntry } from "./GitArcRegistry";
 import GitArcStackController from "./GitArcStackController";
 import GitCheckoutCache from "./GitCheckoutCache";
@@ -61,21 +62,7 @@ const ManifestSchema = z.object({
 type MirroredStat = z.infer<typeof ManifestSchema>["files"][string];
 
 /** One mirror at a time per directory; parallel builds of one owner must not interleave writes. */
-const mirrorTails = new Map<string, Promise<void>>();
-
-async function exclusive<T>(key: string, work: () => Promise<T>) {
-  const prior = mirrorTails.get(key) ?? Promise.resolve();
-  let release = () => {};
-  const tail = prior.then(() => new Promise<void>(resolve => { release = resolve; }));
-  mirrorTails.set(key, tail);
-  await prior;
-  try {
-    return await work();
-  } finally {
-    release();
-    if (mirrorTails.get(key) === tail) mirrorTails.delete(key);
-  }
-}
+const exclusive = createKeyedExclusive();
 
 function isInside(parent: string, child: string) {
   const relative = path.relative(parent, child);

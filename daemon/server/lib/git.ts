@@ -18,6 +18,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type { ChangeSummary } from "workbench-shared/types";
+import createKeyedExclusive from "./keyed-exclusive";
 import { gitProcesses } from "./workbench/git/GitProcessHost";
 
 const ignoredNames = new Set([".git", ".codex", ".vscode", ".workbench", "node_modules", ".next"]);
@@ -122,11 +123,19 @@ function exactExcludePattern(relativePath: string) {
   return `/${escaped.replace(/ +$/u, spaces => "\\ ".repeat(spaces.length))}`;
 }
 
+/** Each sync rewrites the whole file, so concurrent owners of one file would otherwise drop each other's blocks. */
+const infoExcludeWrites = createKeyedExclusive();
+
 /** Repositories without their own Git directory are left alone; the file is rewritten only when its content changes. */
 export async function syncGitInfoExclude(rootDir: string, owner: string, relativePaths: readonly string[]) {
   const gitDirectory = await resolveGitDirectory(rootDir);
   if (!gitDirectory) return;
-  const excludePath = path.join(await commonGitDirectory(gitDirectory), "info", "exclude");
+  const excludePath = path.resolve(await commonGitDirectory(gitDirectory), "info", "exclude");
+  const key = process.platform === "win32" ? excludePath.toLowerCase() : excludePath;
+  await infoExcludeWrites(key, async () => await replaceInfoExcludeBlock(excludePath, owner, relativePaths));
+}
+
+async function replaceInfoExcludeBlock(excludePath: string, owner: string, relativePaths: readonly string[]) {
   const current = await readOptionalFile(excludePath) ?? "";
   const begin = `# >>> ${owner} (managed by Workbench)`;
   const end = `# <<< ${owner}`;

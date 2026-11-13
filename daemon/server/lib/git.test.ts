@@ -56,6 +56,16 @@ test("owned info/exclude blocks ignore exactly their listed paths and keep user 
   assert.deepEqual(await fs.readdir(plain), []);
 });
 
+test("concurrent info/exclude owners all keep their blocks", async (context) => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-git-exclude-race-");
+  context.after(async () => await temporary.dispose());
+  const root = path.join(temporary.path, "repo");
+  await execute("git", ["init", "-q", root], { windowsHide: true });
+  const owners = Array.from({ length: 10 }, (_, index) => `owner ${index}`);
+  await Promise.all(owners.map(async (owner, index) => await syncGitInfoExclude(root, owner, [`notes/${index}.md`])));
+  for (const [index] of owners.entries()) assert.equal(await isGitIgnored(root, `notes/${index}.md`), true, `notes/${index}.md lost its block`);
+});
+
 test("missing Git HEAD markers are not repositories, while an unborn checkout is", async (context) => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-git-marker-");
   const root = temporary.path;
