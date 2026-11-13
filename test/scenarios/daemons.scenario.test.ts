@@ -361,6 +361,7 @@ test("threads on two daemons network only through the app relay and the target's
         "coordination.notes": "The previous fixture children are settled; this phase observes a remote claim wait.",
         "coordination.lanes": "No children are working before Cora starts.",
         "coordination.refill": "Cora is the only new independent fixture task.",
+        "coordination.own_work": "No further work I can do until Cora returns: the fixture owes nothing else.",
       } }),
       tool("subagent_create", {
         folder: "tower", profileId: profile.id, name: "Cora", title: "Waiting child",

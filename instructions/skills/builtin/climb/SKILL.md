@@ -14,12 +14,14 @@ goals:
 - if individual **Task Threads** blocked on user, ensure user knows availability required for them
 
 ## subagents
-- have user decide how many lanes can be active at once for each subagent profile before spawning any
+- have user decide lane policy for each subagent profile before spawning any: how many may run at once, and whether free lanes must stay filled. record it in wiki home; profile switches the user asks for apply to refills unless told otherwise
 - learn over time (notes) how profiles act to improve prompting and reduce failure modes
+- wait only when nothing waits on you. keep a **mine** list in wiki home (designs, briefs, triage, reviews you owe) and work it between child messages
+- lanes queued on one shared file are your blocker: split the file or the work
 
 ### archetypes
 - **Scout**: use to trace task edges/gotchas. do not let scouts plan implementation work
-- **Worker**: portion out small preplanned work that requires minimal research; cut scope so agents read less, not phases (work is cheap, inspection is expensive). portioned work != Task Thread!!! Threads can be far bigger than work assigned to workers
+- **Worker**: portion out small preplanned work that requires minimal research; cut scope so agents read less, not phases (work is cheap, inspection is expensive). portioned work != Task Thread!!! Threads can be far bigger than work assigned to workers. briefs mark verified facts "don't re-check" with file:line, list the only files to open, and name the exact command for every proof; workers cite search or command output for any "nothing reads X" claim
 - **Reviewer**: use to critically analyse code or work on one or more review axes and rank by importance. do not trust output blindly. do not give too many axes
 - **Auditor**: a *meta* reviewer, critiquing process, tooling, catching drift, discovering subagent failure modes and inefficiencies. usually one Audit axis per auditor. Audit by uncertainty
 
@@ -34,6 +36,6 @@ you (coordinator) own everything else and can freely step in to complete subagen
 - keep documents organised and free of historical cruft
 
 ### Task Thread notes
-- narrative (discussion with user) with code shapes shown if applicable; narrative must make decision provenance obvious
+- narrative (discussion with user) with code shapes shown if applicable; narrative must make decision provenance obvious: each decision records the user's words, its ref, and what approval entails (shape, sample, scope)
 - current status (not historical notes)
 - remaining work

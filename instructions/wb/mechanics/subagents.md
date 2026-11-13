@@ -47,11 +47,18 @@ Batch selected children in one <tool id="subagent_wait" /> call, never concurren
 For claim waits: transfer approved parent-owned claims with <tool id="git_arc_release" /> `fromPlan`, sequence the blocker, or message the child.
 
 <!-- Parents running many children kept settling a finished one, replying, then waiting on the rest while free lanes sat empty; counts were only checked when a wait woke them, so they drifted down unnoticed. A settle is the moment a lane frees: its receipt shows what still works per profile, and this gate makes refilling the price of the next wait. Not-applicable never resolves an item, so the count cannot be skipped. Coordinators also lost decisions between settles: a child called something unused, stale or done, the parent acted on it without updating its notes, deleted half-built approved work as unread, and stale lane status made it re-ask the user. Settle is the natural checkpoint for a full notes sweep, not only the child's findings. -->
+<!-- Coordinators also passed refill with "blocked on my own design", "next refill after re-verifying" or "mine next", then
+waited with lanes empty and the same self-owned items repeated across many settles; the user found them napping. Only an
+external blocker can excuse an empty lane, and own_work makes the coordinator prove nothing waits on it before it waits.
+Users agree different lane policies per task (fill every lane, or up to N), so lanes measure against that agreement rather
+than always demanding a full house. Lanes queued behind one shared file look busy but are serialized by the coordinator's
+own cut, so they count as self-owned blockers. -->
 After a settle, <tool id="subagent_wait" /> is denied until you file this **Gotcha Checklist**:
 <proof-of-work id="coordination">
 - [ ] **Notes [coordination.notes]:** Process documents and todos current: decisions, lane status, anything found stale, done or half-built, including this child's findings. Name lines changed, or why none. "Unused" work from in-progress plans is half-built until plans say otherwise.
-- [ ] **Lanes [coordination.lanes]:** Per profile, children working now (from the settle result) against how many you may run.
-- [ ] **Refill [coordination.refill]:** For each free lane, the child you started, or the concrete reason no independent work can start.
+- [ ] **Lanes [coordination.lanes]:** Per profile, children working now (from the settle result) against the lane policy agreed with the user: how many may run, and whether free lanes must be filled.
+- [ ] **Refill [coordination.refill]:** For each lane the policy needs filled, the child you started. Only an external blocker excuses an empty one: name the running child or open user question it waits on. Your own design, brief, triage, review or stale notes are not external; neither are lanes queued on one shared file.
+- [ ] **Own work [coordination.own_work]:** Prove "no further work I can do until <children or user answers> return": each item waiting on you (designs, briefs, triage, reviews, note fixes) done this pass, or blocked on a named child or user answer.
 </proof-of-work>
 
 DO NOT USE <tool id="message_wait" /> TO WAIT FOR SUBAGENTS; IT MISSES SUBAGENT EVENTS.
