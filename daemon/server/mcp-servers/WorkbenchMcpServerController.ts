@@ -6,9 +6,9 @@
  * - MCP_CALLER_META_KEY: the `_meta` key carrying the calling thread to project-scoped servers.
  * - default WorkbenchMcpServerController: single owner of MCP servers agents reach: user-configured ones (remote URLs, Workbench-installed
  *   npm packages or local cli commands; global or scoped to one project) with their allow rules, sealed header credentials and stdio
- *   environment variables, OAuth sign-ins, and per-turn thread servers agents connected with the user's approval; owns their live
- *   (meta-tool unwrapped) connections, recent raw traffic and connection lifetimes (project release, turn end, reload); answers
- *   settings reads/updates, stdio environment reads/updates, sign-in steps and agent tool listing, enable/connect requests, calls,
+ *   environment variables, OAuth sign-ins, cli servers agents added and per-turn thread servers agents connected, each with the user's
+ *   approval; owns their live (meta-tool unwrapped) connections, recent raw traffic and connection lifetimes (project release, turn end,
+ *   reload); answers settings reads/updates, stdio environment reads/updates, sign-in steps and agent tool listing, enable/connect/register requests, calls,
  *   requests to open or download links a server sent, and `wb debug mcp`.
  */
 import { randomBytes, randomUUID } from "node:crypto";
@@ -43,6 +43,8 @@ import { matchesMcpResultLink, mcpResultLinks } from "./mcp-result-links";
 import type McpDownloadStore from "./McpDownloadStore";
 import type McpPackageInstaller from "./McpPackageInstaller";
 import WrappedMcpConnection from "./WrappedMcpConnection";
+import { formatMcpPackageArgs, parseMcpCliCommand } from "workbench-shared/workbench/mcp/mcp-package-command";
+import type { WorkbenchUserInputMcpRegistrationContext } from "workbench-shared/types";
 
 export interface WorkbenchMcpServerOptions {
   database: {
@@ -136,6 +138,12 @@ function fallbackName(source: McpServerSource) {
     : source.kind === "npm" ? source.package
       : path.basename(source.command.replaceAll("\\", "/"), path.extname(source.command));
   return serverNameFrom(reported) ?? "mcp";
+}
+
+/** What a first check of a just-added server found, for the agent that added it. */
+function catalogStatus(catalog: Catalog) {
+  if (catalog.status === "ready") return `It offers ${catalog.tools.length} tool${catalog.tools.length === 1 ? "" : "s"}.`;
+  return catalog.status === "error" ? `It is not answering yet: ${catalog.detail}` : "It asks for a sign-in.";
 }
 
 function httpUrl(server: StoredServer) {
@@ -365,10 +373,10 @@ export default class WorkbenchMcpServerController {
     }
   }
 
-  async #insert(id: string, name: string, source: McpServerSource, scope: Scope) {
+  async #insert(id: string, name: string, source: McpServerSource, scope: Scope, allowAll = false) {
     const args = source.kind === "http" ? [] : source.args;
     await this.options.database.executeTransaction([
-      insertRow(mcpServers, { id, name, transport: source.kind, allow_all: 0, created_at: this.#now() }),
+      insertRow(mcpServers, { id, name, transport: source.kind, allow_all: allowAll ? 1 : 0, created_at: this.#now() }),
       ...source.kind === "http" ? [insertRow(mcpServerHttp, { server_id: id, url: source.url })]
         : source.kind === "npm" ? [insertRow(mcpServerPackages, { server_id: id, package: source.package, version: source.version })]
           : [insertRow(mcpServerCommands, { server_id: id, command: source.command })],
@@ -643,11 +651,46 @@ export default class WorkbenchMcpServerController {
     await this.options.database.executeTransaction([
       insertRow(mcpThreadServers, { thread_id: caller.threadId, name, url, created_at: this.#now() }),
     ]);
-    const server = this.#threadServer({ thread_id: caller.threadId, name, url });
-    const catalog = await this.#catalog(server, signal);
-    const status = catalog.status === "ready" ? `It offers ${catalog.tools.length} tool${catalog.tools.length === 1 ? "" : "s"}.`
-      : catalog.status === "error" ? `It is not answering yet: ${catalog.detail}` : "It asks for a sign-in, which thread servers do not support.";
+    const catalog = await this.#catalog(this.#threadServer({ thread_id: caller.threadId, name, url }), signal);
+    const status = catalog.status === "signInRequired" ? "It asks for a sign-in, which thread servers do not support." : catalogStatus(catalog);
     return `Connected ${name} for this turn. ${status} List its tools with mcp_tools and call them with mcp_call.\n`;
+  }
+
+  /**
+   * Ask the user, through `ask`, to add the cli server `command` starts for good, as though they added it in settings: in the
+   * caller's project (run from its folder) or, when `global`, every project (run from home). Nothing is stored or run before the user
+   * approves; approved servers allow all their tools, since the agent added the server to use them.
+   */
+  async registerServer(
+    input: { name: string; command: string; global?: boolean | undefined },
+    caller: McpServerCaller,
+    ask: (mcpRegistration: WorkbenchUserInputMcpRegistrationContext) => Promise<boolean>,
+    signal: AbortSignal,
+  ) {
+    const name = McpServerNameSchema.parse(input.name);
+    if (name === WORKBENCH_MCP_SERVER_NAME) throw new Error(`"${WORKBENCH_MCP_SERVER_NAME}" is reserved for Workbench's own tools.`);
+    const parsed = parseMcpCliCommand(input.command);
+    if ("error" in parsed) throw new Error(`The command can't be read: ${parsed.error}`);
+    const source: StdioSource = { kind: "cli", ...parsed.command };
+    if (!input.global && !caller.projectId) throw new Error("This thread works outside any project; register the server with global.");
+    const scope: Scope = input.global ? { kind: "global" } : { kind: "project", projectId: (await this.#projects()(caller.projectId!)).id };
+    // Settings rename treats names as unique across every scope, so a project the caller can't see still holds its names.
+    const assertFree = async () => {
+      const taken = [...await this.#servers(), ...await this.#visible(caller)].some(server => server.name === name);
+      if (taken) throw new Error(`An MCP server named ${name} already exists. Pick another name.`);
+    };
+    await assertFree();
+    const commandLine = formatMcpPackageArgs([source.command, ...source.args]);
+    if (!await ask({ server: name, commandLine, scope: scope.kind === "global" ? "global" : "project" })) return `The user did not add ${name}.\n`;
+    // Another add may have claimed the name while the user decided.
+    await assertFree();
+    await this.#insert(randomUUID(), name, source, scope, true);
+    const catalog = await this.#catalog(await this.#named(name, caller), signal);
+    const where = scope.kind === "global" ? "for every project" : "for this project";
+    const status = catalog.status === "error"
+      ? `It did not start (${catalog.detail}); fix it, then restart it with wb/mcp_reload.`
+      : catalogStatus(catalog);
+    return `Added ${name} ${where}, with every tool enabled. ${status} List its tools with mcp_tools and call them with mcp_call.\n`;
   }
 
   /** Drop a server's connection so its next use relaunches its process or reconnects; only servers the caller sees. */

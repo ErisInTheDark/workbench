@@ -180,6 +180,12 @@ export function transformQuestionnaireEntry(
       item_id: itemId, server: mcpConnection.server, url: mcpConnection.url,
     }, { conflictColumns: ["item_id"], updateColumns: ["server", "url"] }));
   }
+  const mcpRegistration = entry.request.mcpRegistration;
+  if (mcpRegistration) {
+    mutations.push(upsertRow(interactionTables.threadInteractionMcpRegistrations, {
+      item_id: itemId, server: mcpRegistration.server, command_line: mcpRegistration.commandLine, scope: mcpRegistration.scope,
+    }, { conflictColumns: ["item_id"], updateColumns: ["server", "command_line", "scope"] }));
+  }
   const networkAccess = entry.request.networkAccess;
   if (networkAccess) {
     mutations.push(upsertRow(interactionTables.threadInteractionNetworkAccess, {
@@ -221,6 +227,8 @@ export function transformQuestionnaireEntry(
       deleteRows(interactionTables.threadInteractionMcpTools, { item_id: itemId }),
       deleteRows(interactionTables.threadInteractionMcpAuthorizations, { item_id: itemId }),
       deleteRows(interactionTables.threadInteractionMcpConnections, { item_id: itemId }),
+      deleteRows(interactionTables.threadInteractionMcpRegistrations, { item_id: itemId }),
+      deleteRows(interactionTables.threadInteractionNetworkAccess, { item_id: itemId }),
     ],
     mutations,
   };

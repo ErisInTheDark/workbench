@@ -491,6 +491,46 @@ test("answered MCP sign-in requests keep their server and host, never the one-ti
   }
 });
 
+test("answered MCP connect and register requests keep the server they named through the transcript", () => {
+  const { database, repository } = createRepository();
+  const question = {
+    allowOther: false, header: "MCP server", id: "decision", isSecret: false,
+    options: [{ description: "", label: "Approve" }, { description: "", label: "Deny" }],
+    question: "To run the simulator.",
+  };
+  const requests = [
+    { id: "request-connect", mcpConnection: { server: "scratch", url: "http://127.0.0.1:4100/mcp" }, questions: [question], submitLabel: "Submit", summary: "", title: "" },
+    {
+      id: "request-register", mcpRegistration: { server: "sim", commandLine: "node tools/sim.mjs --headless", scope: "project" as const },
+      questions: [question], submitLabel: "Submit", summary: "", title: "",
+    },
+  ];
+  try {
+    repository.settle([canonicalWindow([
+      thread(),
+      turn("turn-1", 0),
+      ...requests.map((request, index) => ({
+        entry: {
+          insertAfterItemId: null, insertAfterItemIndex: null, itemId: request.id, request, requestKey: `${request.id}-key`, resolvedAt: 2_000 + index,
+          response: { answers: { decision: { answers: ["Approve"] } } },
+          threadId: fixtureIdentityValues.WorkbenchThreadId.thread, turnId: fixtureIdentityValues.WorkbenchTurnId["turn-1"],
+        },
+        kind: "questionnaire" as const,
+        observedAt: 2_000 + index,
+      })),
+    ], ["turn-1"])]);
+    const snapshot = repository.read({ threadId: "thread", turnLimit: 1 });
+    assert.ok(snapshot);
+    const result = projectWorkbenchTranscript(snapshot);
+    assert.equal(result.success, true);
+    if (!result.success) return;
+    const interactions = result.data.turns.flatMap(({ items }) => items).flatMap(item => item.type === "questionnaire" ? [item.request] : []);
+    assert.deepEqual(interactions, requests);
+  } finally {
+    database.close();
+  }
+});
+
 test("projection reads an augmentation collection linearly as item count grows", () => {
   const { database, repository } = createRepository();
   try {

@@ -522,6 +522,10 @@ const WorkbenchUserInputRequestSchema = z.object({
   }).strict().optional(),
   /** The server URL an agent asks to connect for its turn. */
   mcpConnection: z.object({ server: z.string().min(1), url: z.string().url() }).strict().optional(),
+  /** The cli server command line an agent asks to add for good. */
+  mcpRegistration: z.object({
+    server: z.string().min(1), commandLine: z.string().min(1), scope: z.enum(["project", "global"]),
+  }).strict().optional(),
   /** The remote thread, folder or feedback source a network prompt asks to reach. */
   networkAccess: WorkbenchUserInputNetworkAccessContextSchema.optional(),
   questions: z.array(WorkbenchUserInputQuestionSchema).min(1),

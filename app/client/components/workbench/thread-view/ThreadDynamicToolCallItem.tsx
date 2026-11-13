@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadDynamicToolCallItem: render generic tool calls and code-mode executions as step rows, Workbench questionnaire history and MCP tool enable decisions.
+ * - default ThreadDynamicToolCallItem: render generic tool calls and code-mode executions as step rows, Workbench questionnaire history and MCP and network permission decisions.
  */
 "use client";
 
@@ -118,7 +118,7 @@ function parseQuestionnaireRequest (value: unknown, requestId: string) {
   } satisfies WorkbenchUserInputRequest;
 }
 
-/** What an MCP enable, sign-in or connect request or a network prompt was about, when this questionnaire was one. */
+/** What an MCP enable, sign-in, connect or register request or a network prompt was about, when this questionnaire was one. */
 function parseMcpRequestSubject (value: unknown): ThreadPermissionRequestSubject | null {
   const request = asRecord(value);
   const network = NetworkTargetSchema.safeParse(asRecord(request?.networkAccess)?.target);
@@ -134,6 +134,13 @@ function parseMcpRequestSubject (value: unknown): ThreadPermissionRequestSubject
   const connectionServer = asString(connection?.server);
   const connectionUrl = asString(connection?.url);
   if (connectionServer && connectionUrl) return { kind: "connection", connection: { server: connectionServer, url: connectionUrl } };
+  const registration = asRecord(request?.mcpRegistration);
+  const registrationServer = asString(registration?.server);
+  const commandLine = asString(registration?.commandLine);
+  const scope = registration?.scope;
+  if (registrationServer && commandLine && (scope === "project" || scope === "global")) {
+    return { kind: "registration", registration: { server: registrationServer, commandLine, scope } };
+  }
   const authorization = asRecord(request?.mcpAuthorization);
   const server = asString(authorization?.server);
   const host = asString(authorization?.host);

@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchThreadStateQuestionnaireRepository: persist one thread's canonical questionnaire source facts, including MCP tool enable,
- *   sign-in link, server connect and network access context.
+ *   sign-in link, server connect, server register and network access context.
  * - WorkbenchThreadQuestionnaires: pending request and ordered answered history.
  */
 import { randomUUID } from "node:crypto";
@@ -45,6 +45,7 @@ type AnswerRow = { questionnaire_id: string; question_id: string; answer_index: 
 type McpToolRow = { questionnaire_id: string; server: string; tool: string; title: string | null; description: string };
 type McpAuthorizationRow = { questionnaire_id: string; server: string; host: string; url: string | null };
 type McpConnectionRow = { questionnaire_id: string; server: string; url: string };
+type McpRegistrationRow = { questionnaire_id: string; server: string; command_line: string; scope: "project" | "global" };
 type NetworkAccessRow = { questionnaire_id: string; target: string };
 interface QuestionnaireBatch {
   questions: Map<string, QuestionRow[]>;
@@ -52,6 +53,7 @@ interface QuestionnaireBatch {
   mcpTools: Map<string, McpToolRow>;
   mcpAuthorizations: Map<string, McpAuthorizationRow>;
   mcpConnections: Map<string, McpConnectionRow>;
+  mcpRegistrations: Map<string, McpRegistrationRow>;
   networkAccess: Map<string, NetworkAccessRow>;
   groups: Map<string, AnswerGroupRow[]>;
   answers: Map<string, AnswerRow[]>;
@@ -95,6 +97,8 @@ export default class WorkbenchThreadStateQuestionnaireRepository {
         .all(...ids) as McpAuthorizationRow[];
       const mcpConnections = this.database.prepare(`SELECT * FROM workbench_thread_questionnaire_mcp_connections WHERE questionnaire_id IN (${selection})`)
         .all(...ids) as McpConnectionRow[];
+      const mcpRegistrations = this.database.prepare(`SELECT * FROM workbench_thread_questionnaire_mcp_registrations WHERE questionnaire_id IN (${selection})`)
+        .all(...ids) as McpRegistrationRow[];
       const networkAccess = this.database.prepare(`SELECT * FROM workbench_thread_questionnaire_network_access WHERE questionnaire_id IN (${selection})`)
         .all(...ids) as NetworkAccessRow[];
       const batch: QuestionnaireBatch = {
@@ -104,6 +108,7 @@ export default class WorkbenchThreadStateQuestionnaireRepository {
         mcpTools: new Map(mcpTools.map(row => [row.questionnaire_id, row])),
         mcpAuthorizations: new Map(mcpAuthorizations.map(row => [row.questionnaire_id, row])),
         mcpConnections: new Map(mcpConnections.map(row => [row.questionnaire_id, row])),
+        mcpRegistrations: new Map(mcpRegistrations.map(row => [row.questionnaire_id, row])),
         groups: Map.groupBy(groups, row => row.questionnaire_id),
         answers: Map.groupBy(answers, row => row.questionnaire_id),
       };
@@ -190,6 +195,12 @@ export default class WorkbenchThreadStateQuestionnaireRepository {
         INSERT INTO workbench_thread_questionnaire_mcp_connections(questionnaire_id, server, url) VALUES (?, ?, ?)
       `).run(id, mcpConnection.server, mcpConnection.url);
     }
+    const mcpRegistration = entry.request.mcpRegistration;
+    if (mcpRegistration) {
+      this.database.prepare(`
+        INSERT INTO workbench_thread_questionnaire_mcp_registrations(questionnaire_id, server, command_line, scope) VALUES (?, ?, ?, ?)
+      `).run(id, mcpRegistration.server, mcpRegistration.commandLine, mcpRegistration.scope);
+    }
     const networkAccess = entry.request.networkAccess;
     if (networkAccess) {
       this.database.prepare("INSERT INTO workbench_thread_questionnaire_network_access(questionnaire_id, target) VALUES (?, ?)")
@@ -222,6 +233,7 @@ export default class WorkbenchThreadStateQuestionnaireRepository {
     const mcpTool = batch.mcpTools.get(row.id);
     const mcpAuthorization = batch.mcpAuthorizations.get(row.id);
     const mcpConnection = batch.mcpConnections.get(row.id);
+    const mcpRegistration = batch.mcpRegistrations.get(row.id);
     const networkTarget = readNetworkTarget(batch.networkAccess.get(row.id));
     return {
       id: row.request_id, title: row.title, summary: row.summary, submitLabel: row.submit_label,
@@ -231,6 +243,9 @@ export default class WorkbenchThreadStateQuestionnaireRepository {
         server: mcpAuthorization.server, host: mcpAuthorization.host, ...(mcpAuthorization.url ? { url: mcpAuthorization.url } : {}),
       } } : {}),
       ...(mcpConnection ? { mcpConnection: { server: mcpConnection.server, url: mcpConnection.url } } : {}),
+      ...(mcpRegistration ? {
+        mcpRegistration: { server: mcpRegistration.server, commandLine: mcpRegistration.command_line, scope: mcpRegistration.scope },
+      } : {}),
       questions: questions.map((question, questionIndex) => {
         if (question.question_index !== questionIndex) throw new Error("Questionnaire has incomplete question ordering.");
         return {

@@ -431,6 +431,16 @@ test("MCP server CLI and MCP calls read as their intent, and enable requests lea
     argumentsValue: { server: "wb", tool: "mcp_authorize", arguments: { server: "eris", url: "https://accounts.example.test/auth", reason: "Sign in" } },
     server: "wb", tool: "mcp_call",
   })?.rendering.result.omitFromDisplay, true);
+  // Connect and register requests are owned the same way.
+  assert.equal(display("wb mcp connect --name scratch --url http://127.0.0.1:4100/mcp --reason 'Try it'").omitFromDisplay, true);
+  assert.equal(display("wb mcp register --name sim --command 'node sim.mjs' --reason 'Keep it'").omitFromDisplay, true);
+  for (const [tool, args] of [
+    ["mcp_connect", { name: "scratch", url: "http://127.0.0.1:4100/mcp", reason: "Try it" }],
+    ["mcp_register", { name: "sim", command: "node sim.mjs", reason: "Keep it" }],
+  ] as const) {
+    assert.equal(getWorkbenchMcpCommandRoute({ argumentsValue: { server: "wb", tool, arguments: args }, server: "wb", tool: "mcp_call" })
+      ?.rendering.result.omitFromDisplay, true, tool);
+  }
 });
 
 test("vis markup checks use the vis presentation", () => {

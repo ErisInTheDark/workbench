@@ -455,6 +455,8 @@ function interactionItem(
   const mcpAuthorization = mcpAuthorizationRows.length ? one(mcpAuthorizationRows, "threadInteractionMcpAuthorizations", itemId) : null;
   const mcpConnectionRows = indexes.interactionMcpConnections.get(itemId) ?? [];
   const mcpConnection = mcpConnectionRows.length ? one(mcpConnectionRows, "threadInteractionMcpConnections", itemId) : null;
+  const mcpRegistrationRows = indexes.interactionMcpRegistrations.get(itemId) ?? [];
+  const mcpRegistration = mcpRegistrationRows.length ? one(mcpRegistrationRows, "threadInteractionMcpRegistrations", itemId) : null;
   const networkAccessRows = indexes.interactionNetworkAccess.get(itemId) ?? [];
   const networkTarget = networkAccessRows.length ? readNetworkTarget(one(networkAccessRows, "threadInteractionNetworkAccess", itemId).target) : null;
   return {
@@ -466,6 +468,9 @@ function interactionItem(
       ...(mcpTool ? { mcpTool: { server: mcpTool.server, tool: mcpTool.tool, title: mcpTool.title, description: mcpTool.description } } : {}),
       ...(mcpAuthorization ? { mcpAuthorization: { server: mcpAuthorization.server, host: mcpAuthorization.host } } : {}),
       ...(mcpConnection ? { mcpConnection: { server: mcpConnection.server, url: mcpConnection.url } } : {}),
+      ...(mcpRegistration ? {
+        mcpRegistration: { server: mcpRegistration.server, commandLine: mcpRegistration.command_line, scope: mcpRegistration.scope },
+      } : {}),
       id: owner.request_id,
       questions,
       submitLabel: owner.submit_label,
@@ -600,6 +605,7 @@ function createIndexes(rows: Rows, sourceIdsByItemId: ReadonlyMap<number, string
     interactionMcpTools: byItem(rows.threadInteractionMcpTools ?? [], sourceIdsByItemId),
     interactionMcpAuthorizations: byItem(rows.threadInteractionMcpAuthorizations ?? [], sourceIdsByItemId),
     interactionMcpConnections: byItem(rows.threadInteractionMcpConnections ?? [], sourceIdsByItemId),
+    interactionMcpRegistrations: byItem(rows.threadInteractionMcpRegistrations ?? [], sourceIdsByItemId),
     interactionNetworkAccess: byItem(rows.threadInteractionNetworkAccess ?? [], sourceIdsByItemId),
     assistantMessages: byItem(rows.threadItemAssistantMessages, sourceIdsByItemId),
     callableSources: byItem(rows.threadOperationCallableToolSources, sourceIdsByItemId),

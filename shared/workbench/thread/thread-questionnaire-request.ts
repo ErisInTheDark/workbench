@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchQuestionnaireInputQuestion: loose questionnaire question accepted from model or wire input. Keywords: questionnaire, input, repair.
  * - repairQuestionnaireQuestion: fill missing question identity and clean options into the durable question shape. Keywords: questionnaire, repair, id, header.
- * - buildWorkbenchQuestionnaireRequest: assemble a durable questionnaire request, optionally about one MCP tool, sign-in link, server connection or network target, from loose input under shared presentation policy. Keywords: questionnaire, request, policy.
+ * - buildWorkbenchQuestionnaireRequest: assemble a durable questionnaire request, optionally about one MCP tool, sign-in link, server connection, server registration or network target, from loose input under shared presentation policy. Keywords: questionnaire, request, policy.
  * - buildWorkbenchApprovalRequest: assemble the fixed approval decision request from shared approval vocabulary. Keywords: questionnaire, approval, request.
  */
 
@@ -10,6 +10,7 @@ import type {
   WorkbenchUserInputApprovalContext,
   WorkbenchUserInputMcpAuthorizationContext,
   WorkbenchUserInputMcpConnectionContext,
+  WorkbenchUserInputMcpRegistrationContext,
   WorkbenchUserInputMcpToolContext,
   WorkbenchUserInputOption,
   WorkbenchUserInputQuestion,
@@ -88,6 +89,7 @@ export function buildWorkbenchQuestionnaireRequest(input: {
   mcpTool?: WorkbenchUserInputMcpToolContext;
   mcpAuthorization?: WorkbenchUserInputMcpAuthorizationContext;
   mcpConnection?: WorkbenchUserInputMcpConnectionContext;
+  mcpRegistration?: WorkbenchUserInputMcpRegistrationContext;
   networkAccess?: WorkbenchUserInputNetworkAccessContext;
 }): WorkbenchUserInputRequest {
   const questions = input.questions
@@ -99,6 +101,7 @@ export function buildWorkbenchQuestionnaireRequest(input: {
     ...(input.mcpTool ? { mcpTool: input.mcpTool } : {}),
     ...(input.mcpAuthorization ? { mcpAuthorization: input.mcpAuthorization } : {}),
     ...(input.mcpConnection ? { mcpConnection: input.mcpConnection } : {}),
+    ...(input.mcpRegistration ? { mcpRegistration: input.mcpRegistration } : {}),
     ...(input.networkAccess ? { networkAccess: input.networkAccess } : {}),
     questions: repaired,
     submitLabel: QUESTIONNAIRE_SUBMIT_LABEL,

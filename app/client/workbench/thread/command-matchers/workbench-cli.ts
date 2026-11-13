@@ -534,9 +534,11 @@ export const WORKBENCH_CLI_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
     match: ({ skillMcpMatchers, stage, summaryParts }) => {
       if (summaryParts.length) return null;
       const normalized = stage.text.trim();
-      const action = /^wb(?:\.cmd)?\s+mcp\s+(tools|request|call|authorize|download)(?=\s|$)/iu.exec(normalized)?.[1]?.toLowerCase();
+      const action = /^wb(?:\.cmd)?\s+mcp\s+(tools|request|call|authorize|connect|register|download)(?=\s|$)/iu.exec(normalized)?.[1]?.toLowerCase();
       if (!action) return null;
-      if (action === "authorize") return getWorkbenchCommandRendering("mcp_authorize", {})?.result ?? null;
+      if (action === "authorize" || action === "connect" || action === "register") {
+        return getWorkbenchCommandRendering(`mcp_${action}`, {})?.result ?? null;
+      }
       if (action === "download") {
         const name = readFlagValue(normalized, "name");
         const server = readFlagValue(normalized, "server");

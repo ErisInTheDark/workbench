@@ -2492,6 +2492,7 @@ export default class WorkbenchTranscriptRepository {
       threadInteractionMcpTools: itemRows(interactionTables.threadInteractionMcpTools),
       threadInteractionMcpAuthorizations: itemRows(interactionTables.threadInteractionMcpAuthorizations),
       threadInteractionMcpConnections: itemRows(interactionTables.threadInteractionMcpConnections),
+      threadInteractionMcpRegistrations: itemRows(interactionTables.threadInteractionMcpRegistrations),
       threadInteractionNetworkAccess: itemRows(interactionTables.threadInteractionNetworkAccess),
       threadBrowseEntries,
       transcriptAssetRefs,

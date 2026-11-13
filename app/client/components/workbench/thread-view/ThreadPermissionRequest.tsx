@@ -1,11 +1,11 @@
 /*
  * Exports:
  * - McpToolCard: recessed card naming one MCP server tool, with its markdown description clamped to three lines until expanded.
- * - ThreadPermissionRequestSubject: what a pending permission request asks about: an MCP enable (tool), sign-in (server link) or
- *   connect (server URL), or a network target on another daemon or folder.
+ * - ThreadPermissionRequestSubject: what a pending permission request asks about: an MCP enable (tool), sign-in (server link),
+ *   connect (server URL) or register (cli command line and scope), or a network target on another daemon or folder.
  * - ThreadPermissionRequestPanel: the composer's pending permission request; Approve and Deny (Shift: Stop) render into the composer's
  *   action slot. Network requests show the target as the app draws it and what each side gets instead of the agent's reason;
- *   approval stays disabled when this app cannot reach the target's daemon.
+ *   approval stays disabled when this app cannot reach the target's daemon. Register requests warn that the command runs unsandboxed.
  * - ThreadPermissionDecisionCard: the transcript's record of an answered permission request.
  * - ThreadMcpDownloadCard: the transcript's record of an `mcp_download`: status and server, then the file name and source URL.
  */
@@ -14,7 +14,8 @@
 import { useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type {
-  WorkbenchUserInputMcpAuthorizationContext, WorkbenchUserInputMcpConnectionContext, WorkbenchUserInputMcpToolContext,
+  WorkbenchUserInputMcpAuthorizationContext, WorkbenchUserInputMcpConnectionContext, WorkbenchUserInputMcpRegistrationContext,
+  WorkbenchUserInputMcpToolContext,
 } from "workbench-shared/types";
 import type { NetworkTarget } from "workbench-shared/workbench/network/network-access";
 import { mcpToolLabel } from "../../../workbench/mcp-tool-label";
@@ -22,8 +23,8 @@ import { openCenteredMcpSignInPopup } from "../../../workbench/mcp-sign-in-popup
 import MarkdownRender from "../../ui/MarkdownRender";
 import PrimaryButton from "../../ui/PrimaryButton";
 import {
-  BookBookmarkIcon, BotIcon, CheckIcon, ChevronDownIcon, DownloadIcon, KeyRoundIcon, LockIcon, MegaphoneIcon, NetworkIcon,
-  SendHorizontalIcon, ShieldAlertIcon, SquareIcon, XIcon, type IconProps,
+  BookBookmarkIcon, BotIcon, CheckIcon, ChevronDownIcon, DownloadIcon, HomeIcon, KeyRoundIcon, LockIcon, MegaphoneIcon, NetworkIcon,
+  ProjectIcon, SendHorizontalIcon, ShieldAlertIcon, SquareIcon, TerminalIcon, XIcon, type IconProps,
 } from "../workbench-icons";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import NetworkTargetDisplay from "./NetworkTargetDisplay";
@@ -32,16 +33,19 @@ export type ThreadPermissionRequestSubject =
   | { kind: "tool"; tool: WorkbenchUserInputMcpToolContext }
   | { kind: "authorization"; authorization: WorkbenchUserInputMcpAuthorizationContext }
   | { kind: "connection"; connection: WorkbenchUserInputMcpConnectionContext }
+  | { kind: "registration"; registration: WorkbenchUserInputMcpRegistrationContext }
   /** `reachable` is false when this app cannot reach the target's daemon, so it cannot write the grant there. */
   | { kind: "network"; target: NetworkTarget; reachable: boolean };
 
 const PANEL_TITLES = {
-  tool: "Enable MCP tool", authorization: "Sign in to MCP server", connection: "Connect MCP server", network: "Allow agent network access",
+  tool: "Enable MCP tool", authorization: "Sign in to MCP server", connection: "Connect MCP server", registration: "Add MCP server",
+  network: "Allow agent network access",
 } as const;
 const DECISION_LABELS = {
   tool: { approved: "Enabled MCP tool", denied: "Denied MCP tool" },
   authorization: { approved: "Signed in to MCP server", denied: "Skipped MCP server sign-in" },
   connection: { approved: "Connected MCP server", denied: "Denied MCP server" },
+  registration: { approved: "Added MCP server", denied: "Didn't add MCP server" },
   network: { approved: "Allowed network access", denied: "Denied network access" },
 } as const;
 const UNREACHABLE_NETWORK_TARGET = "You don't have access to the daemon this agent wants to network with. Either gain access or approve this prompt from another device.";
@@ -88,9 +92,32 @@ function McpConnectionCard({ connection, rounded = true }: { connection: Workben
   </div>;
 }
 
+const REGISTRATION_SCOPES = {
+  project: { Icon: ProjectIcon, label: "This project", detail: "Runs from this project's folder" },
+  global: { Icon: HomeIcon, label: "All projects", detail: "Runs from your home folder, in every project" },
+} as const;
+
+/** The cli server an agent asks to add for good: its name, which projects get it, and the exact command line it runs. */
+function McpRegistrationCard({ registration, rounded = true }: { registration: WorkbenchUserInputMcpRegistrationContext; rounded?: boolean }) {
+  const scope = REGISTRATION_SCOPES[registration.scope];
+  return <div className={`flex flex-col gap-2 bg-recess px-3.5 py-3 ${rounded ? "rounded-[0.9rem]" : ""}`}>
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <span className="min-w-0 break-all text-base font-semibold text-text">{registration.server}</span>
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-fg/6 px-2 py-0.5 text-[0.78rem] text-text" title={scope.detail}>
+        <scope.Icon className="text-fg/72" size={12} />{scope.label}
+      </span>
+    </div>
+    <div className="flex min-w-0 items-start gap-2 rounded-[0.6rem] bg-fg/4 px-2.5 py-2 font-mono text-[0.8rem] leading-[1.55] text-text">
+      <TerminalIcon className="mt-[0.2em] shrink-0 text-fg/60" size={14} />
+      <code className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{registration.commandLine}</code>
+    </div>
+  </div>;
+}
+
 function SubjectCard({ subject, rounded, onOpen }: { subject: ThreadPermissionRequestSubject; rounded?: boolean; onOpen?: (() => void) | undefined }) {
   if (subject.kind === "tool") return <McpToolCard tool={subject.tool} rounded={rounded} />;
   if (subject.kind === "connection") return <McpConnectionCard connection={subject.connection} rounded={rounded} />;
+  if (subject.kind === "registration") return <McpRegistrationCard registration={subject.registration} rounded={rounded} />;
   if (subject.kind === "network") return <NetworkTargetCard compact={rounded === false} target={subject.target} rounded={rounded} />;
   return <McpAuthorizationCard authorization={subject.authorization} rounded={rounded} onOpen={onOpen} />;
 }
@@ -197,6 +224,10 @@ export function ThreadPermissionRequestPanel({ subject, reason, actionTarget, on
       ? <p className="m-0 whitespace-pre-wrap break-words text-[0.95rem] leading-[1.6] text-text">{reason}</p> : null}
     {network?.kind === "thread" && network.daemonProject ? <p className="m-0 flex items-start gap-1.5 px-1 text-sm text-danger">
       <ShieldAlertIcon className="mt-0.5 shrink-0" size={14} />This thread can run commands outside the sandbox on {network.hostname}.
+    </p> : null}
+    {subject.kind === "registration" ? <p className="m-0 flex items-start gap-1.5 px-1 text-sm text-danger">
+      <ShieldAlertIcon className="mt-0.5 shrink-0" size={14} />
+      <span>Runs outside the sandbox as you whenever agents use it, with every tool enabled. Remove it any time in Settings &gt; Agents &gt; MCP servers.</span>
     </p> : null}
     {unreachable ? <p className="m-0 flex items-start gap-1.5 px-1 text-sm text-amber-700 dark:text-amber-300">
       <LockIcon className="mt-0.5 shrink-0" size={14} />{UNREACHABLE_NETWORK_TARGET}

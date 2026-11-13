@@ -2,9 +2,9 @@
  * Exports:
  * - workbenchMcpFailure: a failed `/internal/mcp` reply in the Workbench error envelope, so tool text survives unwrapping whole.
  * - WorkbenchMcpRequestSchema: validate one `mcp tools` listing, `mcp request` enable request, `mcp call` forwarding request, `mcp connect`
- *   thread server request, `mcp reload` restart, `mcp authorize` link request or `mcp download` link download.
+ *   thread server request, `mcp register` cli server request, `mcp reload` restart, `mcp authorize` link request or `mcp download` link download.
  * - WORKBENCH_MCP_COMMANDS: `wb mcp tools`, `wb mcp request`, `wb mcp call`, and deferred `wb mcp authorize`, `wb mcp download`,
- *   `wb mcp connect` and `wb mcp reload`, the only agent route to MCP server tools, shared by CLI and MCP.
+ *   `wb mcp connect`, `wb mcp register` and `wb mcp reload`, the only agent route to MCP server tools, shared by CLI and MCP.
  */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -27,6 +27,7 @@ const toolArguments = z.record(z.string(), z.unknown());
 const reason = z.string().trim().min(1).max(1000);
 const link = z.string().trim().min(1).max(8000);
 const fileName = z.string().trim().min(1).max(200);
+const commandLine = z.string().trim().min(1).max(8192);
 const keepName = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u, "Use 1-64 letters, digits, - or _.");
 const caller = { cwd: z.string().trim().min(1), threadId: z.string().trim().min(1) };
 /** Unmanaged callers have no thread, so they see global servers only. */
@@ -51,6 +52,9 @@ export const WorkbenchMcpRequestSchema = z.discriminatedUnion("action", [
     keep: keepName.optional(), keepOnly: z.boolean().optional(), ...optionalCaller,
   }).strict(),
   z.object({ action: z.literal("connect"), server: McpServerNameSchema, url: McpServerUrlSchema, reason, ...caller, requestKey }).strict(),
+  z.object({
+    action: z.literal("register"), server: McpServerNameSchema, command: commandLine, global: z.boolean().optional(), reason, ...caller, requestKey,
+  }).strict(),
   z.object({ action: z.literal("reload"), server: McpServerNameSchema, ...optionalCaller }).strict(),
   z.object({ action: z.literal("download"), server: McpServerNameSchema, url: link, name: fileName.optional(), ...caller }).strict(),
   z.object({ action: z.literal("authorize"), server: McpServerNameSchema, url: link, reason, ...caller, requestKey }).strict(),
@@ -183,6 +187,37 @@ const mcpConnect = defineWorkbenchAgentCommand({
   },
 });
 
+const mcpRegister = defineWorkbenchAgentCommand({
+  words: ["mcp", "register"],
+  usage: "wb mcp register --name <name> --command <command line> [--global] --reason <text>",
+  description: "Ask the user to add a cli MCP server you wrote, by the command line that starts it, and wait for their answer. Once approved it stays like a server the user added, with every tool enabled: mcp_tools and mcp_call reach it now and in later turns.",
+  effects: { readOnly: false, openWorld: true },
+  helpGroups: ["mcp"],
+  mcpDeferred: true,
+  mcpCodeModeEligible: true,
+  mcpRuntimeDrainPolicy: "preserve-across-reload",
+  inputSchema: z.object({
+    name: McpServerNameSchema.describe("Server name to call it by; must not match an existing server."),
+    command: commandLine.describe("Command line that starts the stdio server, program first, such as `node tools/mcp.mjs --verbose`; quote arguments containing spaces."),
+    global: z.boolean().optional().describe("Offer it in every project, run from the home folder. Omit to add it to this project, run from its folder."),
+    reason: reason.describe("What the server is for, shown to the user."),
+  }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { values: ["--name", "--command", "--reason"], boolean: ["--global"] });
+    return {
+      name: flags.required("--name"), command: flags.required("--command"), reason: flags.required("--reason"),
+      ...flags.has("--global") ? { global: true } : {},
+    };
+  },
+  buildRequest(input, context) {
+    return postWorkbenchAgentCommand("/internal/mcp", {
+      action: "register", server: input.name, command: input.command, reason: input.reason, ...input.global ? { global: true } : {},
+      ...managedWorkbenchAgentCommandBody(context),
+      requestKey: `${WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX}${randomUUID()}`,
+    });
+  },
+});
+
 const mcpReload = defineWorkbenchAgentCommand({
   words: ["mcp", "reload"],
   usage: "wb mcp reload --server <name>",
@@ -254,4 +289,4 @@ const mcpDownload = defineWorkbenchAgentCommand({
   },
 });
 
-export const WORKBENCH_MCP_COMMANDS = [mcpTools, mcpRequest, mcpCall, mcpAuthorize, mcpDownload, mcpConnect, mcpReload] as const;
+export const WORKBENCH_MCP_COMMANDS = [mcpTools, mcpRequest, mcpCall, mcpAuthorize, mcpDownload, mcpConnect, mcpRegister, mcpReload] as const;

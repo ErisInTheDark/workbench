@@ -114,6 +114,26 @@ test("a sign-in request keeps its link only while pending; answered history keep
   }
 });
 
+test("connect and register requests keep the server they name, pending and answered", () => {
+  const { database, threadId, value, repository } = fixture();
+  try {
+    const connect = { ...value.history[0]!.request, mcpConnection: { server: "scratch", url: "http://127.0.0.1:4100/mcp" } };
+    const register = {
+      ...value.history[0]!.request, mcpRegistration: { server: "sim", commandLine: "node \"tools/sim server.mjs\"", scope: "global" as const },
+    };
+    const stored = {
+      pending: { ...value.pending!, request: register },
+      history: [{ ...value.history[0]!, request: connect }, { ...value.history[0]!, requestKey: "registered", request: register }],
+    };
+    repository.replace(threadId, stored);
+    assert.deepEqual(repository.read(threadId), stored);
+    repository.replace(threadId, { pending: null, history: [] });
+    assert.deepEqual(database.prepare("SELECT * FROM workbench_thread_questionnaire_mcp_registrations").all(), []);
+  } finally {
+    database.close();
+  }
+});
+
 test("stale pending approvals are never served while answered approval history stays", () => {
   const { database, threadId, value, repository } = fixture();
   try {

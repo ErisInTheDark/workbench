@@ -3,7 +3,7 @@
  * forwarded), link requests and downloads limited to links the server sent, credential sealing, OAuth sign-in over real transport,
  * per-server failure isolation, settings validation, npm servers' background install, version pinning, arguments, sealed
  * environment, kept install failures and install removal, project-scoped visibility and caller identity, stdio launch folders,
- * project release and reload, and approved per-turn thread servers.
+ * project release and reload, approved per-turn thread servers, and approved agent-registered cli servers.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -1016,6 +1016,49 @@ test("a thread server connects only after approval, serves only its thread with 
     await settle();
     assert.equal(scratch.closed, 1);
     await assert.rejects(owner.call({ server: "scratch", tool: "probe", arguments: {} }, caller, signal()), /No MCP server is named scratch/u);
+  } finally { await owner.dispose(); close(); }
+});
+
+test("an agent's cli server is added only after approval, as the user would add it, with its tools enabled", async () => {
+  const sim = new FakeServer();
+  const drive = new FakeServer("drive");
+  sim.tools = [tool("step")];
+  const { create, close } = setup({ "sim-bin": sim, drive });
+  const owner = create({ resolveProject: projects });
+  const caller = inProject("thread-a", "project-a");
+  const never = async () => { throw new Error("asked"); };
+  try {
+    await owner.update({ action: "addCommand", command: "drive", args: [], projectId: "project-b" });
+    await assert.rejects(owner.registerServer({ name: "drive", command: "sim-bin" }, caller, never, signal()), /already exists/u,
+      "names are unique across every project, even ones the caller cannot see");
+    await assert.rejects(owner.registerServer({ name: "wb", command: "sim-bin" }, caller, never, signal()), /reserved/u);
+    await assert.rejects(owner.registerServer({ name: "sim", command: "sim-bin \"unclosed" }, caller, never, signal()), /Close the quote/u);
+    await assert.rejects(owner.registerServer({ name: "sim", command: "sim-bin" }, { ...caller, projectId: null }, never, signal()), /global/u);
+
+    const asked: unknown[] = [];
+    assert.match(await owner.registerServer({ name: "sim", command: "sim-bin --mode 'two words'" }, caller,
+      async context => { asked.push(context); return false; }, signal()), /did not add/u);
+    assert.deepEqual(asked, [{ server: "sim", commandLine: "sim-bin --mode \"two words\"", scope: "project" }]);
+    assert.equal((await owner.read({ configuredOnly: true })).servers.some(server => server.name === "sim"), false);
+    assert.equal(sim.launches.length, 0, "nothing runs before the user approves");
+
+    assert.match(await owner.registerServer({ name: "sim", command: "sim-bin --mode 'two words'" }, caller, async () => true, signal()),
+      /offers 1 tool/u);
+    const added = (await owner.read({ configuredOnly: true })).servers.find(server => server.name === "sim")!;
+    assert.deepEqual([added.projectId, added.source, added.allowAll], ["project-a", { kind: "cli", command: "sim-bin", args: ["--mode", "two words"] }, true]);
+    assert.equal((await owner.call({ server: "sim", tool: "step", arguments: {} }, inProject("thread-later", "project-a"), signal())).isError, false);
+    assert.equal(sim.launches.at(-1)?.cwd, "/projects/project-a");
+    await assert.rejects(owner.call({ server: "sim", tool: "step", arguments: {} }, inProject("thread-b", "project-b"), signal()), /No MCP server/u);
+
+    await owner.registerServer({ name: "everywhere", command: "sim-bin", global: true }, caller, async () => true, signal());
+    assert.match(await owner.listTools({}, null, signal()), /everywhere/u);
+    await assert.rejects(
+      owner.registerServer({ name: "late", command: "sim-bin" }, caller, async () => {
+        await owner.update({ action: "addCommand", command: "late", args: [] });
+        return true;
+      }, signal()),
+      /already exists/u, "a name taken while the user decided is refused rather than duplicated",
+    );
   } finally { await owner.dispose(); close(); }
 });
 

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - defineThreadQuestionnaireSchema: preserve questionnaire source facts, including the MCP tool an enable request is about and the server link a sign-in request opens, outside transcript materialisation.
+ * - defineThreadQuestionnaireSchema: preserve questionnaire source facts, including the MCP tool an enable request is about and the server link a sign-in request opens, the server a connect or register request names, and the target a network prompt reaches, outside transcript materialisation.
  */
 import {
   booleanInteger, check, defineTable, enumText, foreignKey, index, integer, literal,
@@ -151,6 +151,20 @@ export function defineThreadQuestionnaireSchema(schemaVersion: number) {
     })],
   });
 
+  /** The cli server command line a register request asks the user to add for good, and which threads would see it. */
+  const mcpRegistrationTable = defineTable("workbench_thread_questionnaire_mcp_registrations", {
+    questionnaire_id: text().primaryKey().references("workbench_thread_questionnaires", "id", { onDelete: "CASCADE" }),
+    server: text().notNull(),
+    command_line: text().notNull(),
+    scope: enumText("project", "global").notNull(),
+  });
+  const mcpRegistrations = defineTableHistory({
+    current: mcpRegistrationTable,
+    versions: [tableVersion({
+      schemaVersion: releases.mcpServerRegistrations.version, table: mcpRegistrationTable, migration: createTable(mcpRegistrationTable),
+    })],
+  });
+
   /** The remote thread, folder or feedback source a network prompt asks to reach, as a `NetworkTarget` JSON conformed on read. */
   const networkAccessTable = defineTable("workbench_thread_questionnaire_network_access", {
     questionnaire_id: text().primaryKey().references("workbench_thread_questionnaires", "id", { onDelete: "CASCADE" }),
@@ -167,10 +181,11 @@ export function defineThreadQuestionnaireSchema(schemaVersion: number) {
     tables: {
       questionnaires: questionnaires.current, questions: questions.current, options: options.current,
       answerGroups: answerGroups.current, answers: answers.current, mcpTools: mcpTools.current,
-      mcpAuthorizations: mcpAuthorizations.current, mcpConnections: mcpConnections.current, networkAccess: networkAccess.current,
+      mcpAuthorizations: mcpAuthorizations.current, mcpConnections: mcpConnections.current, mcpRegistrations: mcpRegistrations.current,
+      networkAccess: networkAccess.current,
     },
     history: defineSubsystemHistory([
-      questionnaires, questions, options, answerGroups, answers, mcpTools, mcpAuthorizations, mcpConnections, networkAccess,
+      questionnaires, questions, options, answerGroups, answers, mcpTools, mcpAuthorizations, mcpConnections, mcpRegistrations, networkAccess,
     ]),
   };
 }

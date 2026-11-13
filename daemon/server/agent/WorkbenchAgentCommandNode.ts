@@ -536,6 +536,15 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
               }, signal)), signal);
             return new Response(text, { headers });
           }
+          if (request.action === "register") {
+            const resolved = await resolveCaller(request);
+            const text = await mcpServers.registerServer({ name: request.server, command: request.command, global: request.global }, resolved.mcp,
+              async mcpRegistration => isMcpToolRequestApproved(await questionnaires.request({
+                callerThreadId: resolved.identity.threadId, cwd: request.cwd, requestKey: request.requestKey, mcpRegistration,
+                questions: mcpToolRequestQuestions(request.reason, "register"),
+              }, signal)), signal);
+            return new Response(text, { headers });
+          }
           if (request.action === "request") {
             const resolved = await resolveCaller(request);
             const { identity } = resolved;

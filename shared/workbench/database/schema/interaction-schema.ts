@@ -12,6 +12,8 @@
  * threadInteractionMcpTools: MCP server tool an answered enable request was about. Keywords: database, schema, mcp.
  * threadInteractionMcpAuthorizations: server and link host an answered sign-in request pointed at. Keywords: database, schema, mcp.
  * threadInteractionMcpConnections: server name and URL an answered connect request named. Keywords: database, schema, mcp.
+ * threadInteractionMcpRegistrations: server name, command line and scope an answered register request named. Keywords: database, schema, mcp.
+ * threadInteractionNetworkAccess: remote target an answered network prompt named. Keywords: database, schema, network.
  * interactionTables: current interaction table inventory. Keywords: database, schema, interaction.
  * InteractionSchemaRows: selected row types for current interaction tables. Keywords: database, schema, types.
  * interactionSchemaHistory: private interaction table histories. Keywords: database, schema, history.
@@ -261,6 +263,23 @@ const threadInteractionMcpConnectionsHistory = defineTableHistory({
 });
 export const threadInteractionMcpConnections = threadInteractionMcpConnectionsHistory.current;
 
+/** The cli server command line and scope an answered MCP register request named. */
+const threadInteractionMcpRegistrationsV1 = defineTable("thread_interaction_mcp_registrations", {
+  item_id: integer().primaryKey().references("thread_item_interactions", "item_id", { onDelete: "CASCADE" }),
+  server: text().notNull(),
+  command_line: text().notNull(),
+  scope: enumText("project", "global").notNull(),
+});
+const threadInteractionMcpRegistrationsHistory = defineTableHistory({
+  versions: [tableVersion({
+    schemaVersion: databaseReleases.mcpServerRegistrations.version,
+    table: threadInteractionMcpRegistrationsV1,
+    migration: createTable(threadInteractionMcpRegistrationsV1),
+  })],
+  current: threadInteractionMcpRegistrationsV1,
+});
+export const threadInteractionMcpRegistrations = threadInteractionMcpRegistrationsHistory.current;
+
 /** The remote thread, folder or feedback an answered network prompt named, as a `NetworkTarget` JSON conformed on read. */
 const threadInteractionNetworkAccessV1 = defineTable("thread_interaction_network_access", {
   item_id: integer().primaryKey().references("thread_item_interactions", "item_id", { onDelete: "CASCADE" }),
@@ -289,6 +308,7 @@ export const interactionTables = Object.freeze({
   threadInteractionMcpTools,
   threadInteractionMcpAuthorizations,
   threadInteractionMcpConnections,
+  threadInteractionMcpRegistrations,
   threadInteractionNetworkAccess,
 });
 
@@ -309,5 +329,6 @@ export const interactionSchemaHistory = defineSubsystemHistory([
   threadInteractionMcpToolsHistory,
   threadInteractionMcpAuthorizationsHistory,
   threadInteractionMcpConnectionsHistory,
+  threadInteractionMcpRegistrationsHistory,
   threadInteractionNetworkAccessHistory,
 ]);

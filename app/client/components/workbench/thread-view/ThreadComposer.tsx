@@ -698,15 +698,16 @@ export default function ThreadComposer ({
     </button>
   ) : null;
 
-  // Permission requests (MCP enable, sign-in, connect, network access) are answered with their own Approve/Deny controls.
+  // Permission requests (MCP enable, sign-in, connect, register, network access) are answered with their own Approve/Deny controls.
   const pendingRequest = visiblePendingUserInputRequest?.request;
   const pendingMcpSubject: ThreadPermissionRequestSubject | null = pendingRequest?.mcpTool
     ? { kind: "tool", tool: pendingRequest.mcpTool }
     : pendingRequest?.mcpAuthorization ? { kind: "authorization", authorization: pendingRequest.mcpAuthorization }
       : pendingRequest?.mcpConnection ? { kind: "connection", connection: pendingRequest.mcpConnection }
-        : pendingRequest?.networkAccess ? {
-          kind: "network", target: pendingRequest.networkAccess.target, reachable: networkReach.reach.has(pendingRequest.networkAccess.target.daemonId),
-        } : null;
+        : pendingRequest?.mcpRegistration ? { kind: "registration", registration: pendingRequest.mcpRegistration }
+          : pendingRequest?.networkAccess ? {
+            kind: "network", target: pendingRequest.networkAccess.target, reachable: networkReach.reach.has(pendingRequest.networkAccess.target.daemonId),
+          } : null;
   const questionnairePreviewText = visiblePendingUserInputRequest
     ? getThreadUserInputRequestPreviewText(visiblePendingUserInputRequest.request)
     : "";

@@ -61,6 +61,7 @@ const itemRowTableNames = [
   "threadInteractionMcpTools",
   "threadInteractionMcpAuthorizations",
   "threadInteractionMcpConnections",
+  "threadInteractionMcpRegistrations",
   "threadInteractionNetworkAccess",
   "threadBrowseEntries",
 ] as const satisfies readonly (keyof WorkbenchTranscriptSnapshotRows)[];

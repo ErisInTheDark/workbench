@@ -13,7 +13,7 @@ import { WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX } from "workbench-shared
 import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
 import type {
   WorkbenchPendingUserInputRequest, WorkbenchUserInputMcpAuthorizationContext, WorkbenchUserInputMcpConnectionContext,
-  WorkbenchUserInputMcpToolContext, WorkbenchUserInputResponse,
+  WorkbenchUserInputMcpRegistrationContext, WorkbenchUserInputMcpToolContext, WorkbenchUserInputResponse,
 } from "workbench-shared/types";
 import type { WorkbenchUserInputNetworkAccessContext } from "workbench-shared/workbench/network/network-access";
 import type { WorkbenchRequestUserInputCommandInput } from "../lib/workbench/commands/questionnaire-command-definition";
@@ -114,6 +114,8 @@ export default class WorkbenchQuestionnaireController {
     mcpAuthorization?: WorkbenchUserInputMcpAuthorizationContext;
     /** The server URL this request asks the user to connect for the agent's turn. */
     mcpConnection?: WorkbenchUserInputMcpConnectionContext;
+    /** The cli server this request asks the user to add for good. */
+    mcpRegistration?: WorkbenchUserInputMcpRegistrationContext;
     /** The remote thread, folder or feedback source this request asks the user to let the thread reach. */
     networkAccess?: WorkbenchUserInputNetworkAccessContext;
   }, signal: AbortSignal): Promise<WorkbenchUserInputResponse> {
@@ -137,7 +139,7 @@ export default class WorkbenchQuestionnaireController {
       itemId: restored?.itemId ?? randomUUID(),
       request: buildWorkbenchQuestionnaireRequest({
         id: requestKey, questions: input.questions, mcpTool: input.mcpTool, mcpAuthorization: input.mcpAuthorization,
-        mcpConnection: input.mcpConnection, networkAccess: input.networkAccess,
+        mcpConnection: input.mcpConnection, mcpRegistration: input.mcpRegistration, networkAccess: input.networkAccess,
       }),
       requestKey,
       turnId: restored?.turnId ?? turnId,

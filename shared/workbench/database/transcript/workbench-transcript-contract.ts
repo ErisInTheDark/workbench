@@ -81,6 +81,7 @@ export const transcriptSnapshotTables = Object.freeze({
   threadInteractionMcpTools: interactionTables.threadInteractionMcpTools,
   threadInteractionMcpAuthorizations: interactionTables.threadInteractionMcpAuthorizations,
   threadInteractionMcpConnections: interactionTables.threadInteractionMcpConnections,
+  threadInteractionMcpRegistrations: interactionTables.threadInteractionMcpRegistrations,
   threadInteractionNetworkAccess: interactionTables.threadInteractionNetworkAccess,
   threadBrowseEntries: evidenceTables.threadBrowseEntries,
   transcriptAssetRefs: evidenceTables.transcriptAssetRefs,

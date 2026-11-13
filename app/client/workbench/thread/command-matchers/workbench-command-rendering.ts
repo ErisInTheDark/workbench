@@ -65,6 +65,8 @@ export const WORKBENCH_COMMAND_PRESENTATION_NAMES = [
   "mcp_request",
   "mcp_call",
   "mcp_authorize",
+  "mcp_connect",
+  "mcp_register",
   "mcp_download",
   "network_request",
   // Vis is deferred; its CLI matcher and `mcp_call` on server wb render through these names, which also keep earlier MCP calls rendering.
@@ -935,6 +937,8 @@ export function getWorkbenchCommandRoute(
     }
     case "mcp_request":
     case "mcp_authorize":
+    case "mcp_connect":
+    case "mcp_register":
       // The composer request and its transcript decision card own this call's presentation.
       return hidden("workbench-cli.mcp-request");
     case "network_request":
