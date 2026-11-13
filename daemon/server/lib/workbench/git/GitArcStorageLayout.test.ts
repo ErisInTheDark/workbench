@@ -1,4 +1,4 @@
-/* Exports: none. Tests protect one-way arc storage conversion: nothing lost, one atomic move, reads unchanged, retry on failure. */
+/* Exports: none. Tests protect one-way arc storage conversion: nothing lost, one atomic move, reads unchanged, retry on failure, once per process. */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -137,4 +137,14 @@ test("a failed conversion is logged and retried by the next transition, then nev
   assert.deepEqual(await controller.readStatus(identity), status);
   await layout.ensure(fixture.root, exclusive);
   assert.equal(leases, 2);
+});
+
+test("a reloaded layout does not check a repository this process already checked", async context => {
+  const { fixture } = await legacyRepository(context);
+  context.mock.method(console, "info", () => {});
+  let leases = 0;
+  const exclusive = async (operation: () => Promise<void>) => { leases += 1; await operation(); };
+  await new GitArcStorageLayout(resolveOwner).ensure(fixture.root, exclusive);
+  await new GitArcStorageLayout(resolveOwner).ensure(fixture.root, exclusive);
+  assert.equal(leases, 1);
 });

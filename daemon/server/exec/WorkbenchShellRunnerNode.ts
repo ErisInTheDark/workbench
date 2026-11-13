@@ -30,11 +30,12 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     const runnerOwner = {};
     return {
       registrations: { shellRunner },
-      // Agent shells run here, leasing only this node, so reloads above it never wait on a running command.
+      // Only admission is leased; the request registry awaits the command, so no reload waits on it.
       afterCommit: () => {
-        requestRegistry.activateShellRunner(runnerOwner, async (run, signal, ticket) => (
-          await build.run("shellRunner", runner => runner.run(run, signal, ticket), "shell run")
-        ));
+        requestRegistry.activateShellRunner(runnerOwner, async (run, signal, ticket) => {
+          const admitted = await build.run("shellRunner", runner => ({ completion: runner.run(run, signal, ticket) }), "shell admission");
+          return await admitted.completion;
+        });
       },
       start: () => undefined,
       // Running commands finish on the kernel executor that admitted them; retiring only stops new admission.

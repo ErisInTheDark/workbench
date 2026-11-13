@@ -6,8 +6,9 @@
  * - GitWorkerProcess: a streaming git process whose spawning and I/O happen off the event loop.
  * - GitProcessWorkerRequest/GitProcessWorkerEvent: the worker message protocol.
  * - default GitProcessHost: run every git subprocess from one worker thread with bounded concurrency, reporting slow runs once opted in;
- *   `gitProcesses` is the daemon's host.
+ *   `background` marks sweeps whose runs yield to foreground ones; `gitProcesses` is the daemon's host.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { EventEmitter } from "node:events";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -84,6 +85,7 @@ export class GitWorkerProcess extends EventEmitter {
 }
 
 interface Queued {
+  background: boolean;
   queuedAt: number;
   options: GitProcessRunOptions;
   resolve: (result: GitProcessResult) => void;
@@ -92,7 +94,10 @@ interface Queued {
 
 const DEFAULT_MAX_BUFFER = 64 * 1024 * 1024;
 const DEFAULT_CONCURRENCY = 8;
-/** Runs slower than this, queueing included, are reported once a process opts in. */
+/**
+ * Runs slower than this are reported once a process opts in. Foreground runs count their queueing; background runs wait
+ * behind foreground ones by design, so only their running time counts.
+ */
 const SLOW_RUN_MS = 1_000;
 /** An idle worker exits, so no process or retired reload generation keeps one alive. */
 const IDLE_SHUTDOWN_MS = 30_000;
@@ -116,6 +121,7 @@ function abortError(signal: AbortSignal) {
 
 export default class GitProcessHost {
   readonly #queue: Queued[] = [];
+  readonly #background = new AsyncLocalStorage<true>();
   readonly #runs = new Map<number, { resolve: (event: GitProcessWorkerEvent) => void }>();
   readonly #streams = new Map<number, GitWorkerProcess>();
   readonly #concurrency: number;
@@ -138,10 +144,19 @@ export default class GitProcessHost {
   /** Runs one git command to completion; rejects like `execFile` when it exits unsuccessfully. */
   run(options: GitProcessRunOptions): Promise<GitProcessResult> {
     if (options.signal?.aborted) return Promise.reject(abortError(options.signal));
+    const background = this.#background.getStore() ?? false;
     return new Promise((resolve, reject) => {
-      this.#queue.push({ queuedAt: performance.now(), options, resolve, reject });
+      this.#queue.push({ background, queuedAt: performance.now(), options, resolve, reject });
       this.#pump();
     });
+  }
+
+  /**
+   * Runs `operation` as background work: its commands go after every queued foreground command and never take the last
+   * free slot, so sweeps across repositories cannot delay a request someone is waiting on.
+   */
+  background<T>(operation: () => Promise<T>): Promise<T> {
+    return this.#background.run(true, operation);
   }
 
   /** Opts this host into one log line per run slower than SLOW_RUN_MS; tests leave it silent. */
@@ -180,8 +195,13 @@ export default class GitProcessHost {
   }
 
   #pump() {
-    while (this.#active < this.#concurrency && this.#queue.length) {
-      const queued = this.#queue.shift()!;
+    while (this.#active < this.#concurrency) {
+      const free = this.#concurrency - this.#active;
+      const foreground = this.#queue.findIndex(entry => !entry.background);
+      // Background work leaves the last free slot for foreground work, unless that slot is the only one.
+      const index = foreground >= 0 ? foreground : this.#queue.length && (free > 1 || this.#concurrency === 1) ? 0 : -1;
+      if (index < 0) return;
+      const [queued] = this.#queue.splice(index, 1) as [Queued];
       const { signal } = queued.options;
       if (signal?.aborted) {
         queued.reject(abortError(signal));
@@ -196,7 +216,7 @@ export default class GitProcessHost {
     }
   }
 
-  async #start({ queuedAt, options, resolve, reject }: Queued) {
+  async #start({ background, queuedAt, options, resolve, reject }: Queued) {
     const worker = this.#ensureWorker();
     const id = ++this.#nextId;
     const startedAt = performance.now();
@@ -212,14 +232,14 @@ export default class GitProcessHost {
     this.#runs.delete(id);
     options.signal?.removeEventListener("abort", onAbort);
     const command = maskUrlCredentials(`git ${options.args.join(" ")}`).slice(0, 300);
-    const elapsedMs = performance.now() - queuedAt;
+    const elapsedMs = performance.now() - (background ? startedAt : queuedAt);
     if (this.#reportSlowRun && elapsedMs >= SLOW_RUN_MS) {
       const answered = event.kind === "result" && !event.overflow && event.code !== null
         && (event.code === 0 || (options.answerExitCodes?.includes(event.code) ?? false));
       this.#reportSlowRun({
         source: "GIT", subject: command.slice(0, 160), elapsedMs,
         status: options.signal?.aborted ? "aborted" : answered ? "slow" : "failed",
-        detail: `queued ${formatLogDuration(startedAt - queuedAt)}; ${path.basename(options.cwd)}`,
+        detail: `${background ? "background; " : ""}queued ${formatLogDuration(startedAt - queuedAt)}; ${path.basename(options.cwd)}`,
       });
     }
     if (options.signal?.aborted) {

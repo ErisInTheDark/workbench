@@ -1,5 +1,5 @@
 /*
- * No exports. Protect the git process host: bounded concurrency, execFile-compatible failures with masked URL
+ * No exports. Protect the git process host: bounded concurrency, background work yielding to foreground, execFile-compatible failures with masked URL
  * credentials, abort kills, streaming
  * relays, worker loss, a real worker round trip, and real commands finishing while another process holds their pipes.
  */
@@ -40,6 +40,25 @@ test("commands beyond the concurrency bound wait for a slot", async () => {
   assert.equal(worker.runs().length, 3);
   for (const run of worker.runs().slice(1)) worker.reply(ok(run.id));
   await Promise.all(results);
+});
+
+test("background commands leave the last free slot to foreground commands queued after them", async () => {
+  const { worker, host: git } = host(3);
+  const background = [1, 2, 3].map(index => git.background(() => git.runText({ args: ["sweep", String(index)], cwd: "." })));
+  await flush();
+  assert.deepEqual(worker.runs().map(run => run.args[1]), ["1", "2"]);
+  const foreground = git.runText({ args: ["read"], cwd: "." });
+  await flush();
+  assert.deepEqual(worker.runs().map(run => run.args[1] ?? run.args[0]), ["1", "2", "read"]);
+  worker.reply(ok(worker.runs()[0]!.id));
+  await flush();
+  assert.equal(worker.runs().length, 3);
+  worker.reply(ok(worker.runs()[2]!.id, "fresh"));
+  assert.equal(await foreground, "fresh");
+  await flush();
+  assert.deepEqual(worker.runs().map(run => run.args[1] ?? run.args[0]), ["1", "2", "read", "3"]);
+  for (const run of worker.runs().slice(1)) if (run.args[0] === "sweep") worker.reply(ok(run.id));
+  await Promise.all(background);
 });
 
 test("unsuccessful exits reject with execFile-shaped details", async () => {

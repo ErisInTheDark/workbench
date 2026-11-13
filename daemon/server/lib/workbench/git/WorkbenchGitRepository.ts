@@ -43,6 +43,7 @@ import { isFullGitObjectId } from "./GitImmutableObjects";
 import GitObjectReadSession from "./GitObjectReadSession";
 import GitObjectWriter from "./GitObjectWriter";
 import { gitProcesses, GitProcessError } from "./GitProcessHost";
+import { readGitRepositoryProcessState } from "./git-repository-process-state";
 import GitTreeObjects, { type GitTreeEdit } from "./GitTreeObjects";
 import { FILTERED_BLOB_BATCH_ARGS, parseFilteredBlobBatch, planFilteredBlobBatch } from "./filtered-blob-batch";
 import parseGitFileChangeOutput, { parseGitChangeTotalsOutput } from "./git-file-change-output";
@@ -62,10 +63,8 @@ const SHOW_REF_UNSUPPORTED = 129;
 const SHOW_REF_UNREADABLE = [1, 128];
 export const GIT_STATE_GENERATION_REF = "refs/worktree/workbench/state-generation";
 
-/** Each worktree's real index path never moves, so resolve it once per root. */
-const realIndexPaths = new Map<string, Promise<string>>();
-/** A directory's repository root only changes if the repository is removed, which `open` re-checks on every hit. */
-const repositoryRoots = new Map<string, string>();
+/** Real index paths and repository roots never move while their repository exists, so one process resolves each once. */
+const { realIndexPaths, repositoryRoots } = readGitRepositoryProcessState();
 /** Concurrent opens of one directory (every project at startup) share a single `rev-parse`. */
 const resolvingRoots = new Map<string, Promise<string>>();
 // Windows command lines cap near 32k characters; larger pathspec sets are batched or listed unscoped and filtered.

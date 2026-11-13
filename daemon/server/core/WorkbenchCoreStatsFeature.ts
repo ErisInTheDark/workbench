@@ -10,6 +10,7 @@ import { ProjectIdSchema } from "workbench-shared/workbench/identity";
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonDatabaseRegistration, DaemonRuntimeObjects } from "../daemon-runtime-objects";
 import { resolveGitDirectory } from "../lib/git";
+import { gitProcesses } from "../lib/workbench/git/GitProcessHost";
 import { readWorkbenchInstructionSources } from "../lib/workbench/instructions/instruction-source";
 import type { ReloadableNodeBuild } from "../runtime/ReloadableNode";
 import { reconcileCatalogClaims } from "../stats/reconcile-catalog-claims";
@@ -47,15 +48,16 @@ export default class WorkbenchCoreStatsFeature {
           ));
         },
       }),
+      // Claim history sweeps every catalogued repository; its Git work yields to requests someone is waiting on.
       claims: {
-        reconcile: async (signal) => await reconcileCatalogClaims({
+        reconcile: async (signal) => await gitProcesses.background(async () => await reconcileCatalogClaims({
           isCheckout: async (rootPath) => Boolean(await resolveGitDirectory(rootPath)),
           projects: projectCatalog.getCurrentSnapshot().data,
           reconcile: async (projectId) => await gitArc.reconcileClaimSnapshots(ProjectIdSchema.parse(projectId)),
           reportFailure: (projectId, error) => stats.reportCaptureFailure(null, `claim reconciliation for project ${projectId}`, error),
           signal,
-        }),
-        discover: async () => {
+        })),
+        discover: async () => await gitProcesses.background(async () => {
           const catalog = await projectCatalog.readCatalog();
           const discoveries = await Promise.all(catalog.data.flatMap((project) => project.roots.map(async (root) => (
             await gitArc.discoverClaimHistory({
@@ -68,8 +70,8 @@ export default class WorkbenchCoreStatsFeature {
             candidates: discoveries.flatMap(({ candidates }) => candidates),
             unsupported: discoveries.reduce((total, discovery) => total + discovery.unsupported, 0),
           };
-        },
-        hydrate: async (candidate) => await gitArc.hydrateClaimHistory(candidate),
+        }),
+        hydrate: async (candidate) => await gitProcesses.background(async () => await gitArc.hydrateClaimHistory(candidate)),
       },
       database: ports.database,
       harnesses: ports.harnesses,

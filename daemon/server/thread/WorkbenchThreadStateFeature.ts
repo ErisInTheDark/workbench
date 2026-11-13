@@ -13,6 +13,7 @@ import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { HarnessKind, JsonRpcRequest, JsonRpcResponse } from "../bridge-types";
 import { normalizeThreadTitle } from "../lib/thread-bootstrap";
 import type { GitArcLifecycleState as RepoGitArcLifecycleState, GitArcPlanState as RepoGitArcPlanState } from "../lib/workbench/git/WorkbenchGitCheckpointController";
+import { gitProcesses } from "../lib/workbench/git/GitProcessHost";
 
 import {
     ProjectIdSchema, ThreadReferenceSchema, TurnReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema,
@@ -194,7 +195,7 @@ export default class WorkbenchThreadStateFeature {
       interruptQuestionnaire: (projectId, threadId, questionnaire) => this.interruptQuestionnaire(projectId, threadId, questionnaire),
       getProjectCatalog: context.getProjectCatalog,
       ...(context.gitArcs.pruneThreadHistories || context.pruneThreadVis ? {
-        pruneExpiredGitState: async (projectId, identities) => {
+        pruneExpiredGitState: async (projectId, identities) => await gitProcesses.background(async () => {
           // Vis snapshots share the settled-thread retention window and never defer.
           await context.pruneThreadVis?.(identities.map(({ threadId }) => threadId));
           if (!context.gitArcs.pruneThreadHistories) return [];
@@ -204,7 +205,7 @@ export default class WorkbenchThreadStateFeature {
           const result = await context.gitArcs.pruneThreadHistories!(project.id, identities);
           const deferred = new Set(result.deferredIdentities.map(({ threadId }) => threadId));
           return identities.filter(({ threadId }) => deferred.has(threadId));
-        },
+        }),
       } : {}),
       ...(context.gitArcs.readCommitTimes ? {
         readGitCommitTimes: async (projectId, requests) => {
@@ -212,7 +213,10 @@ export default class WorkbenchThreadStateFeature {
           return await context.gitArcs.readCommitTimes!(projectId, requests);
         },
       } : {}),
-      reconcileProject: (projectId, signal, acceptProviderSnapshot, acceptGitArcSnapshot) => this.reconcileProject(projectId, signal, acceptProviderSnapshot, acceptGitArcSnapshot),
+      // Reconciliation sweeps every project; its Git work yields to requests someone is waiting on.
+      reconcileProject: (projectId, signal, acceptProviderSnapshot, acceptGitArcSnapshot) => gitProcesses.background(
+        async () => await this.reconcileProject(projectId, signal, acceptProviderSnapshot, acceptGitArcSnapshot),
+      ),
       renameThread: async (projectId, threadId, candidateTitle) => {
         const title = normalizeThreadTitle(candidateTitle);
         if (!title) throw new Error("A non-empty thread title is required.");

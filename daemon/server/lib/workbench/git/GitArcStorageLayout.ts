@@ -3,7 +3,7 @@
  * - GitArcLegacyOwnerResolver: map one provider-keyed arc owner, as its refs named it, to its canonical thread at a repository.
  * - GitArcStorageConversion: what one repository's conversion moved, kept and pruned.
  * - default GitArcStorageLayout: convert each repository's provider-keyed arc refs and registry to thread-keyed storage once,
- *   atomically, before its first gated Git transition in this process, deleting what no admitted thread owns.
+ *   atomically, before its first gated Git transition in this process (across reloads), deleting what no admitted thread owns.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import {
@@ -14,6 +14,7 @@ import {
 import { normalizePathKey } from "../../comparable-path";
 import { GIT_ARC_REGISTRY_VERSION, REGISTRY_REF } from "./GitArcRegistry";
 import WorkbenchGitRepository, { type GitRefUpdate } from "./WorkbenchGitRepository";
+import { readGitRepositoryProcessState } from "./git-repository-process-state";
 
 /** `harness` is null for the oldest refs, which named only a native provider thread id. */
 export type GitArcLegacyOwnerResolver = (input: {
@@ -77,8 +78,8 @@ function stringField(row: unknown, field: string) {
 }
 
 export default class GitArcStorageLayout {
-  /** One conversion attempt per repository root; a failed attempt is forgotten so the next transition retries it. */
-  private readonly ensured = new Map<string, Promise<void>>();
+  /** One conversion attempt per repository and registry version in this process, shared by every layout and generation. */
+  private readonly ensured = readGitRepositoryProcessState().arcStorageChecks;
 
   constructor(private readonly resolveOwner: GitArcLegacyOwnerResolver, private readonly platform: NodeJS.Platform = process.platform) {}
 
@@ -86,7 +87,7 @@ export default class GitArcStorageLayout {
   async ensure(worktreePath: string, exclusive: (operation: () => Promise<void>) => Promise<void>) {
     const repository = await WorkbenchGitRepository.tryOpen(worktreePath);
     if (!repository) return;
-    const key = normalizePathKey(repository.root, this.platform);
+    const key = `${GIT_ARC_REGISTRY_VERSION}\0${normalizePathKey(repository.root, this.platform)}`;
     let pending = this.ensured.get(key);
     if (!pending) {
       const attempt: Promise<void> = exclusive(async () => {
