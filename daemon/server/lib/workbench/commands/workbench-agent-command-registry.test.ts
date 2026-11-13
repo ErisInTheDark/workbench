@@ -6,7 +6,7 @@ import { normalizeObjectSchema } from "@modelcontextprotocol/sdk/server/zod-comp
 import { listWorkbenchAgentCommands } from "./workbench-agent-command-registry";
 
 test("every command input reduces to an object schema, so no tool silently lists as taking no arguments", () => {
-  const unlisted = listWorkbenchAgentCommands([], "agent", { virtualRepos: true })
+  const unlisted = listWorkbenchAgentCommands([], "agent")
     .filter(command => !normalizeObjectSchema(command.inputSchema))
     .map(command => command.words.join(" "));
   assert.deepEqual(unlisted, []);

@@ -141,8 +141,6 @@ export interface WorkbenchAgentMcpControllerOptions {
   /** Defaults to the registry's exec-node shell runner; tests inject their own. */
   executeShell?: WorkbenchMcpDetachedCall["executeShell"];
   getReloadScopeCatalog?: () => readonly DaemonReloadScopeDescriptor[];
-  /** Read per request so the catalogue follows the virtual repository runtime as it appears or disappears. */
-  virtualReposAvailable?: () => boolean;
   log?: ProcessLogPort;
   daemonOrigin: string;
   requestRegistry?: WorkbenchAgentMcpRequestRegistry;
@@ -247,7 +245,6 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
   /** Injected executor only; detached waits otherwise re-enter the registry without capturing this generation. */
   private readonly injectedExecuteCommand: WorkbenchAgentMcpControllerOptions["executeCommand"];
   private readonly getReloadScopeCatalog: NonNullable<WorkbenchAgentMcpControllerOptions["getReloadScopeCatalog"]>;
-  private readonly virtualReposAvailable: NonNullable<WorkbenchAgentMcpControllerOptions["virtualReposAvailable"]>;
   private readonly log: ProcessLogPort;
   private readonly daemonOrigin: string;
   private readonly requestRegistry: WorkbenchAgentMcpRequestRegistry;
@@ -271,7 +268,6 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     executeCommand,
     executeShell,
     getReloadScopeCatalog = () => [],
-    virtualReposAvailable = () => false,
     log = logProcess,
     daemonOrigin,
     tools,
@@ -297,7 +293,6 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     this.injectedExecuteCommand = executeCommand;
     this.executeCommand = executeCommand ?? (async (request, signal) => await requestRegistry.executeCommand(request, signal));
     this.getReloadScopeCatalog = getReloadScopeCatalog;
-    this.virtualReposAvailable = virtualReposAvailable;
     this.log = log;
     this.daemonOrigin = daemonOrigin;
     this.requestRegistry = requestRegistry;
@@ -956,7 +951,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
   }
 
   private listCommands() {
-    return listWorkbenchAgentCommands(this.getReloadScopeCatalog(), "agent", { virtualRepos: this.virtualReposAvailable() });
+    return listWorkbenchAgentCommands(this.getReloadScopeCatalog(), "agent");
   }
 
   /** The exact tool list a root Workbench-project thread on this provider is served, for prompt-cost accounting. */

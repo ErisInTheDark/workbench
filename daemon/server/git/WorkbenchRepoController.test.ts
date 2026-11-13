@@ -37,7 +37,6 @@ async function fixture(options: { commits?: string[]; availability?: VirtualRepo
     ? { platform: "windows", status: "missing", requirement: "winfsp" }
     : { platform: "windows", status: "available" };
   const sidecars: FakeSidecar[] = [];
-  let bumps = 0;
   const warnings: string[] = [];
   const controller = new WorkbenchRepoController({
     cacheDirectory,
@@ -47,7 +46,6 @@ async function fixture(options: { commits?: string[]; availability?: VirtualRepo
       sidecars.push(sidecar);
       return sidecar;
     },
-    bumpToolRevision: () => { bumps++; },
     log: entry => { warnings.push(plainProcessLog(entry)); },
     now: () => now,
     setTimer: (callback, delayMs) => {
@@ -57,7 +55,6 @@ async function fixture(options: { commits?: string[]; availability?: VirtualRepo
   });
   return {
     controller, cacheDirectory, sidecars, warnings,
-    get bumps() { return bumps; },
     get timer() { return timer; },
     advance(ms: number) { now += ms; },
     setAvailability(next: VirtualRepoAvailability) { availability = next; },
@@ -156,19 +153,15 @@ test("unavailable runtimes reject warms without starting a sidecar", async () =>
   assert.equal(repo.sidecars.length, 0);
 });
 
-test("availability changes bump the tool revision once per flip", async () => {
-  const repo = await fixture({ availability: "missing" });
-  await repo.controller.refreshAvailability();
-  assert.equal(repo.bumps, 0);
-  repo.setAvailability({ platform: "windows", status: "available" });
-  await repo.controller.refreshAvailability();
-  await repo.controller.refreshAvailability();
-  assert.equal(repo.bumps, 1);
-  assert.equal(repo.controller.isAvailable(), true);
+test("warms before the first probe answers or after a failed check are refused without a sidecar", async () => {
+  const repo = await fixture();
+  const early = await warm(repo.controller);
+  assert.equal(early.status, 503);
+  assert.match(early.text, /still being checked/);
   repo.setAvailability({ platform: "windows", status: "checkFailed" });
   await repo.controller.refreshAvailability();
-  assert.equal(repo.bumps, 2);
-  assert.equal(repo.controller.isAvailable(), false, "a failed check never exposes the command");
+  assert.equal((await warm(repo.controller)).status, 503, "a failed check never admits warms");
+  assert.equal(repo.sidecars.length, 0);
 });
 
 test("credentialed URLs are rejected before reaching the sidecar", async () => {

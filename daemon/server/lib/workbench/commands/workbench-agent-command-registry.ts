@@ -1,6 +1,5 @@
 /*
  * Exports:
- * - WorkbenchAgentCommandAvailability: host capabilities that add or omit runtime-dependent commands.
  * - listWorkbenchAgentCommands: assemble canonical typed wb commands with reload definitions from the active topology catalog.
  * - listWorkbenchAgentCodeModeToolNames: list the explicit default-deny subset safe for nested Code Mode calls.
  */
@@ -59,25 +58,19 @@ const WORKBENCH_AGENT_COMMANDS: readonly WorkbenchAgentCommandDefinition[] = Obj
   SHELL_AUDIT_COMMAND,
   ...WORKBENCH_GIT_COMMANDS,
   ...WORKBENCH_GIT_ARC_COMMANDS,
+  ...WORKBENCH_GIT_REPO_COMMANDS,
   ...WORKBENCH_BROWSE_COMMANDS,
   ...WORKBENCH_LIVE_SCENARIO_COMMANDS,
   ...WORKBENCH_STORE_COMMANDS,
   ...WORKBENCH_DEBUG_COMMANDS,
 ]);
 
-export interface WorkbenchAgentCommandAvailability {
-  /** The selected daemon detected its virtual repository runtime; otherwise wb git repo does not exist. */
-  virtualRepos?: boolean;
-}
-
 export function listWorkbenchAgentCommands(
   catalog: readonly DaemonReloadScopeDescriptor[] = [],
   access: DaemonReloadScopeDescriptor["access"] = "agent",
-  { virtualRepos = false }: WorkbenchAgentCommandAvailability = {},
 ) {
   return [
     ...WORKBENCH_AGENT_COMMANDS,
-    ...(virtualRepos ? WORKBENCH_GIT_REPO_COMMANDS : []),
     ...createWorkbenchReloadCommands(catalog, access),
   ];
 }

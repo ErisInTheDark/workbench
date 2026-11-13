@@ -642,7 +642,6 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           : new Response(`${value}\n`, { headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" } });
       },
       executeRepoWarm: async (body, signal) => await repo.warm(body, signal),
-      virtualReposAvailable: () => repo.isAvailable(),
       readLocalCapabilities: () => settings.readLocalCapabilities(),
       hydrateRepoPath: async (absolutePath, signal) => await repo.hydrate(absolutePath, signal),
       executeSkillRequest: async (body, signal) => {

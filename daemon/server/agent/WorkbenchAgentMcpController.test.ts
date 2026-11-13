@@ -819,12 +819,10 @@ test("provider-scoped commands register only for their providers", async () => {
   }
 });
 
-test("git_repo exists only while the virtual repository runtime is available", async () => {
-  let available = false;
+test("git_repo is always catalogued for instructions but never preloaded, so host runtime never shapes a prefix", async () => {
   const controller = new WorkbenchAgentMcpController({
     daemonOrigin: "http://127.0.0.1:4500",
     requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
-    virtualReposAvailable: () => available,
     executeCommand: async () => { throw new Error("unexpected command"); },
     tools: () => ({
       describe: async () => ({ shellDescription: "sandboxed execution" }),
@@ -832,32 +830,21 @@ test("git_repo exists only while the virtual repository runtime is available", a
       patchClaims: async () => { throw new Error("unexpected patch"); },
     }),
   });
-  const hasRepoTool = () => controller.listInstructionTools().some(({ id }) => id === "git_repo");
+  assert.equal(controller.listInstructionTools().some(({ id }) => id === "git_repo"), true);
   const server = await startController(controller);
   try {
-    const listed = async () => {
-      const client = await connectClient(server.url);
-      try { return (await client.listTools()).tools.some(({ name }) => name === "git_repo"); }
-      finally { await client.close(); }
-    };
-    assert.equal(await listed(), false);
-    assert.equal(hasRepoTool(), false);
-    available = true;
-    assert.equal(await listed(), true, "a new session must see the tool once the runtime appears");
-    assert.equal(hasRepoTool(), true);
-    available = false;
-    assert.equal(await listed(), false, "the tool must disappear with the runtime");
+    const client = await connectClient(server.url);
+    try { assert.equal((await client.listTools()).tools.some(({ name }) => name === "git_repo"), false); }
+    finally { await client.close(); }
   } finally {
     await server.close();
   }
 });
 
 test("the tool fingerprint follows served specs, not controller generations", async () => {
-  let available = false;
   const create = () => new WorkbenchAgentMcpController({
     daemonOrigin: "http://127.0.0.1:4500",
     requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
-    virtualReposAvailable: () => available,
     executeCommand: async () => { throw new Error("unexpected command"); },
     tools: () => ({
       describe: async () => ({ shellDescription: "sandboxed execution" }),
@@ -868,8 +855,6 @@ test("the tool fingerprint follows served specs, not controller generations", as
   const audience = { provider: "codex", subagent: false, projectLocal: true };
   const before = await create().toolFingerprint(audience);
   assert.equal(await create().toolFingerprint(audience), before, "a restarted or reloaded server serving the same tools");
-  available = true;
-  assert.notEqual(await create().toolFingerprint(audience), before, "a newly served tool");
 });
 
 test("lists one typed tool per eligible command and dispatches with trusted thread cwd", async () => {

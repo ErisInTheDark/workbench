@@ -24,6 +24,7 @@ const repo = defineWorkbenchAgentCommand({
   description: "Warm a git repository as a read-only folder pinned to one commit, then print its path. Not a clone: files load lazily on first read. Warming renews a 24-hour lease; if a returned path no longer exists, warm again.",
   effects: { idempotent: true, openWorld: true, readOnly: true },
   helpGroups: ["git"],
+  mcpDeferred: true,
   words: ["git", "repo"],
   usage: "wb git repo <url>[@<branch|tag>] [--kind branch|tag]",
   inputSchema: VirtualRepoWarmRequestSchema,

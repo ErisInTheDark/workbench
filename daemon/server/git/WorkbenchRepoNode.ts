@@ -18,7 +18,6 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   access: "agent",
   children: [WorkbenchAgentCommandNode, WorkbenchMcpNode, WorkbenchWebSocketNode],
   create: (context, build) => {
-    const toolRevision = build.get("toolRevision");
     const root = path.resolve(context.daemonPackageRoot, "..");
     const cacheDirectory = path.join(context.dataRootPath, ".cache", "repos");
     const stage = new NativeArtifactStage({ runtimeRoot: context.dataRootPath, log: logProcess });
@@ -26,7 +25,6 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       cacheDirectory,
       probe: async () => await WorkbenchRepoProcess.probe(root, logProcess, stage),
       startSidecar: async () => await WorkbenchRepoProcess.start(root, cacheDirectory, logProcess, stage),
-      bumpToolRevision: () => toolRevision.bump(),
       log: logProcess,
     });
     return {
@@ -47,7 +45,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload virtual repository mounts; live mounts are unmounted and remounted.",
   lifecycle: "handoff",
   provides: ["repo"],
-  requires: ["toolRevision"],
+  requires: [],
   safeAll: false,
   scope: "server:repo",
 });

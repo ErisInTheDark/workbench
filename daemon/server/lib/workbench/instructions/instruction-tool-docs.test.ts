@@ -19,7 +19,7 @@ import {
 } from "./instruction-tool-reference";
 
 const instructionRoot = fileURLToPath(new URL("../../../../../instructions", import.meta.url));
-const catalogue = listWorkbenchInstructionTools(listWorkbenchAgentCommands([], "agent", { virtualRepos: true }));
+const catalogue = listWorkbenchInstructionTools(listWorkbenchAgentCommands([], "agent"));
 /** Deferred tools are referenced too: they render as `mcp_call` on server `wb`. */
 const served = new Set(catalogue.map(({ id }) => id));
 const allCapabilities = { browseRawCommandsEnabled: true };

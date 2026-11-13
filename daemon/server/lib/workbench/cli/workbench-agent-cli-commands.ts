@@ -361,7 +361,6 @@ export async function parseWorkbenchAgentCliCommand(
     reloadCatalog = [],
     projectRoot = null,
     subagent = false,
-    virtualRepos = false,
     allowStoreRead = false,
     managedScript = false,
     readCapabilities = async () => DEFAULT_WORKBENCH_LOCAL_CAPABILITY_SETTINGS,
@@ -381,15 +380,13 @@ export async function parseWorkbenchAgentCliCommand(
     projectRoot?: string | null;
     /** Whether the canonical managed caller is a subagent. */
     subagent?: boolean;
-    /** Whether the selected daemon detected its virtual repository runtime. */
-    virtualRepos?: boolean;
     allowStoreRead?: boolean;
   } = {},
 ): Promise<WorkbenchAgentCliParseResult> {
   const isWorkbenchRoot = projectRoot !== null && isSamePath(cwd, projectRoot);
   const audience = { harness: callerHarness, subagent, workbenchRoot: callerThreadId === null || isWorkbenchRoot };
   // Refused commands still match, so the caller learns why instead of seeing an unknown command.
-  const commands = listWorkbenchAgentCommands(reloadCatalog, "cli", { virtualRepos });
+  const commands = listWorkbenchAgentCommands(reloadCatalog, "cli");
   const isLegacyCheckpointCommand = (argv[0] === "git" && argv[1] === "checkpoint") || argv[0] === "checkpoint";
   if (isLegacyCheckpointCommand) return { help: LEGACY_CHECKPOINT_MIGRATION_GUIDE, kind: "help" };
   const workbenchArgs = argsBeforeTrailingSeparator(argv);

@@ -28,7 +28,6 @@ export interface WorkbenchRepoControllerOptions {
   cacheDirectory: string;
   probe: () => Promise<VirtualRepoAvailability>;
   startSidecar: () => Promise<WorkbenchRepoSidecar>;
-  bumpToolRevision: () => void;
   log: ProcessLogPort;
   now?: () => number;
   /** The callback's promise settles when that expiry pass finishes. */
@@ -88,17 +87,14 @@ export default class WorkbenchRepoController {
     });
   }
 
-  /** Synchronous view for command catalogues: only a positive probe exposes the command. */
+  /** Only a positive probe admits warms. */
   isAvailable() {
     return this.availability?.status === "available";
   }
 
-  /** Probes again; a changed answer invalidates prepared provider tool lists. */
   async refreshAvailability(): Promise<VirtualRepoAvailability> {
     this.probing ??= this.options.probe().then(next => {
-      const was = this.isAvailable();
       this.availability = next;
-      if (was !== this.isAvailable()) this.options.bumpToolRevision();
       return next;
     }).finally(() => { this.probing = null; });
     return await this.probing;

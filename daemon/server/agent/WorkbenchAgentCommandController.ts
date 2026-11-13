@@ -66,9 +66,8 @@ interface WorkbenchAgentDirectPort {
   executeFileRemoval?: (body: object, signal: AbortSignal) => Promise<Response>;
   /** Command parsing admits human access and explicitly opted-in managed reads. */
   executeProjectStoreRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
-  /** Warms a virtual repository; the owner rejects calls from catalogues listed before the runtime disappeared. */
+  /** Warms a virtual repository; the owner refuses while its runtime is unavailable. */
   executeRepoWarm?: (body: object, signal: AbortSignal) => Promise<Response>;
-  virtualReposAvailable?: () => boolean;
   /** Live local capability settings deciding which capability-gated commands the CLI offers. */
   readLocalCapabilities?: () => Promise<WorkbenchLocalCapabilitySettings>;
   /** Bulk-fetches a virtual repository subtree before wb rg walks it; other paths are ignored. */
@@ -293,7 +292,6 @@ export default class WorkbenchAgentCommandController {
         reloadCatalog: this.direct.getReloadScopeCatalog?.() ?? [],
         projectRoot: this.direct.workbenchProjectRoot ?? null,
         subagent: caller?.subagent ?? false,
-        virtualRepos: this.direct.virtualReposAvailable?.() ?? false,
         ...(this.direct.readLocalCapabilities ? { readCapabilities: this.direct.readLocalCapabilities } : {}),
         ...(this.direct.readModeToolDenial ? { readModeToolDenial: this.direct.readModeToolDenial } : {}),
         workbenchOrigin,

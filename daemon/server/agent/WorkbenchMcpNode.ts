@@ -31,7 +31,6 @@ const REQUIRED_REGISTRATIONS = [
   "projectCatalog",
   "projectSnapshot",
   "reloadController",
-  "repo",
   "threadGit",
   "threadIdentity",
   "threadState",
@@ -44,7 +43,6 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     const agentCommand = build.get("agentCommand");
     const providers = new WorkbenchProviderDispatcher(build.run);
     const toolRevision = build.get("toolRevision");
-    const repo = build.get("repo");
     const threadIdentity = build.get("threadIdentity");
     const threadState = build.get("threadState");
     const approvals = build.get("approvals");
@@ -91,7 +89,6 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       spillToolOutput: async (threadId, text) => await build.get("mcpServers").spillToolOutput(threadId, text),
       revealTools: async (threadId, toolIds) => await build.get("toolReveals").reveal(threadId, toolIds),
       getReloadScopeCatalog: context.getReloadScopeCatalog,
-      virtualReposAvailable: () => repo.isAvailable(),
       daemonOrigin: context.localDaemonOrigin,
       requestRegistry,
     });
