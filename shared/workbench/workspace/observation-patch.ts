@@ -259,14 +259,27 @@ function parseItem(schema: z.ZodType, item: unknown, path: string, repairs: Prop
   return parsed.data;
 }
 
+/**
+ * Older servers key thread items as `<provider>:<thread id>`; current keys read `thread:<id>` or the bare id.
+ * Drop once no server predates thread-keyed identity.
+ */
+const LEGACY_PROVIDER_THREAD_KEY = /(^|\/)[a-z][a-z0-9-]*:(?=[0-9a-f]{8}-[0-9a-f]{4}-)/u;
+function legacyKeyCandidates(itemKey: string) {
+  if (!LEGACY_PROVIDER_THREAD_KEY.test(itemKey)) return [];
+  return [itemKey.replace(LEGACY_PROVIDER_THREAD_KEY, "$1thread:"), itemKey.replace(LEGACY_PROVIDER_THREAD_KEY, "$1")];
+}
+
 function applyKeyed(items: readonly unknown[], delta: KeyedDelta, node: Extract<ObservationShapeNode, { kind: "keyed" }>, path: string,
   repairs: PropertyKey[][]) {
   const keyOf = node.key as (item: unknown) => string;
   const byKey = new Map(items.map(item => [keyOf(item), item]));
   const order = items.map(keyOf);
-  const removed = new Set(delta.remove ?? []);
+  const known = (itemKey: string) => byKey.has(itemKey) ? itemKey
+    : legacyKeyCandidates(itemKey).find(candidate => byKey.has(candidate)) ?? itemKey;
+  const removed = new Set((delta.remove ?? []).map(known));
   for (const itemKey of removed) if (!byKey.delete(itemKey)) throw new Error(`Observation delta removes missing ${path} item.`);
-  for (const { key: itemKey, delta: itemDelta } of delta.update ?? []) {
+  for (const { key: sentKey, delta: itemDelta } of delta.update ?? []) {
+    const itemKey = known(sentKey);
     const current = byKey.get(itemKey);
     if (!isFields(current)) throw new Error(`Observation delta updates missing ${path} item.`);
     const shape = node.shape ?? {};
@@ -274,15 +287,20 @@ function applyKeyed(items: readonly unknown[], delta: KeyedDelta, node: Extract<
     byKey.set(itemKey, parseItem(node.item, merged, path, repairs));
   }
   const added: string[] = [];
-  for (const { key: itemKey, item } of delta.add ?? []) {
-    if (byKey.has(itemKey)) throw new Error(`Observation delta adds a duplicate ${path} item.`);
+  for (const { key: sentKey, item } of delta.add ?? []) {
     const parsed = parseItem(node.item, item, path, repairs);
-    if (keyOf(parsed) !== itemKey) throw new Error(`Observation delta added a ${path} item under the wrong key.`);
+    const itemKey = keyOf(parsed);
+    if (itemKey !== sentKey && !legacyKeyCandidates(sentKey).includes(itemKey)) {
+      throw new Error(`Observation delta added a ${path} item under the wrong key.`);
+    }
+    if (byKey.has(itemKey)) throw new Error(`Observation delta adds a duplicate ${path} item.`);
     byKey.set(itemKey, parsed);
     added.push(itemKey);
   }
   const sequence = [...order.filter(itemKey => byKey.has(itemKey) && !added.includes(itemKey)), ...added];
-  for (const { key: itemKey, after = null } of delta.move ?? []) {
+  for (const { key: sentKey, after: sentAfter = null } of delta.move ?? []) {
+    const itemKey = known(sentKey);
+    const after = sentAfter === null ? null : known(sentAfter);
     const from = sequence.indexOf(itemKey);
     if (from < 0 || (after !== null && !byKey.has(after))) throw new Error(`Observation delta moves a missing ${path} item.`);
     sequence.splice(from, 1);
@@ -343,7 +361,7 @@ export function observationDeltaSubjects(delta: ObservationDelta): { subjects: s
 /** Returns whether `delta` touched a subject, so an enclosing subject stays out when a deeper one names the change. */
 function collectSubjects(delta: ObservationDelta, subjects: Set<string>, fields: Set<string>): boolean {
   let found = false;
-  // Composite keys (`daemon/project/harness:thread`) name their most specific id last.
+  // Composite keys (`daemon/project/thread:id`) name their most specific id last.
   const subject = (key: string) => [...key.matchAll(SUBJECT_IDS)].at(-1)?.[0].slice(0, 8) ?? null;
   const changedField = (field: string, operation: "set" | "removed") => {
     const id = subject(field);

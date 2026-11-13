@@ -17,8 +17,8 @@ test("a started folder claims only its current files, leaving new files and fold
   context.after(fixture.dispose);
   const controller = new WorkbenchGitCheckpointController();
   const registry = new GitArcRegistry(await WorkbenchGitRepository.open(fixture.root));
-  const owner = { cwd: fixture.root, harness: "codex" as const, threadId: "folder-owner" };
-  const sibling = { cwd: fixture.root, harness: "codex" as const, threadId: "folder-sibling" };
+  const owner = { cwd: fixture.root, threadId: "folder-owner" };
+  const sibling = { cwd: fixture.root, threadId: "folder-sibling" };
 
   const started = await controller.createAndStartPlan({ ...owner, intentName: "own src", paths: ["src"] });
   assert.deepEqual(started.scopePaths, ["src/one.test.ts"]);
@@ -46,8 +46,8 @@ test("continuing an arc stored with a folder claim converts it to file claims", 
     JSON.stringify({ amendedFrom: null, intentName: "legacy folder", kind: "arc", scopePaths: ["src"], version: 2 }),
     "",
   ].join("\n"));
-  await repository.updateRef(`refs/worktree/agents/legacy-thread/checkpoints/legacy-${legacyCommit.slice(0, 7)}`, legacyCommit);
-  const identity = { cwd: fixture.root, harness: "opencode" as const, threadId: "legacy-thread" };
+  await repository.updateRef(`refs/worktree/workbench/threads/legacy-thread/checkpoints/legacy-${legacyCommit.slice(0, 7)}`, legacyCommit);
+  const identity = { cwd: fixture.root, threadId: "legacy-thread" };
   const controller = new WorkbenchGitCheckpointController();
   await controller.startArc({ ...identity, checkpointCommit: legacyCommit });
   const registry = new GitArcRegistry(repository);
@@ -66,7 +66,7 @@ test("continuation reports real registry and checkpoint claim differences", asyn
   const controller = new WorkbenchGitCheckpointController();
   const lifecycle = new GitArcLifecycleController();
   const registry = new GitArcRegistry(repository);
-  const identity = { cwd: fixture.root, harness: "codex" as const, threadId: "mismatch-owner" };
+  const identity = { cwd: fixture.root, threadId: "mismatch-owner" };
   await controller.createAndStartPlan({ ...identity, intentName: "own source", paths: ["src/one.test.ts"] });
   const current = await registry.find(identity);
   assert.ok(current);
@@ -91,7 +91,7 @@ test("strict addition reads only ownership before rejecting overlap and preserve
   const controller = new WorkbenchGitCheckpointController();
   const lifecycle = new GitArcLifecycleController();
   const registry = new GitArcRegistry(repository);
-  const identity = { cwd: fixture.root, harness: "codex" as const, threadId: "move-thread" };
+  const identity = { cwd: fixture.root, threadId: "move-thread" };
   const before = await registry.read();
   const indexBefore = await repository.writeIndexTree();
   const selected = path.join(fixture.root, "src/one.test.ts");
@@ -141,7 +141,7 @@ test("ordinary additions reactivate owned baseline guards without admitting unre
   const fixture = await new GitTestFixtureCache().copy(SRC_BASE_FIXTURE);
   context.after(fixture.dispose);
   const controller = new WorkbenchGitCheckpointController();
-  const owner = { cwd: fixture.root, harness: "codex" as const, threadId: "stack-owner" };
+  const owner = { cwd: fixture.root, threadId: "stack-owner" };
   const sibling = { ...owner, threadId: "stack-sibling" };
   await controller.createAndStartPlan({ ...owner, intentName: "seal source", paths: ["src/one.test.ts"] });
   await fs.writeFile(path.join(fixture.root, "src/one.test.ts"), "sealed source\n");

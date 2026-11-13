@@ -44,13 +44,12 @@ export default class ThreadIdentityController {
   async resolveTarget(projectId: string, target: WorkbenchThreadRouteTarget): Promise<WorkbenchThreadTarget> {
     if (target.kind === "draft" || target.kind === "new") return target;
     const ownerProjectId = ProjectIdSchema.parse(projectId);
-    const identity = await this.resolve({ projectId: ownerProjectId, threadId: target.threadId, harness: target.harness });
+    const identity = await this.resolve({ projectId: ownerProjectId, threadId: target.threadId });
     if (!identity) throw new Error("Thread identity has not been observed in this project.");
-    const harness = target.harness ? { harness: identity.harness } : {};
-    if (target.kind === "provider") return { ...target, threadId: identity.threadId, ...harness };
-    const parent = await this.resolve({ projectId: ownerProjectId, threadId: target.parentThreadId, harness: target.harness });
+    if (target.kind === "provider") return { ...target, threadId: identity.threadId };
+    const parent = await this.resolve({ projectId: ownerProjectId, threadId: target.parentThreadId });
     if (!parent) throw new Error("Parent thread identity has not been observed in this project.");
-    return { ...target, threadId: identity.threadId, parentThreadId: parent.threadId, ...harness };
+    return { ...target, threadId: identity.threadId, parentThreadId: parent.threadId };
   }
 
   async resolveRoute(route: WorkbenchRoute): Promise<WorkbenchRoute> {
@@ -64,6 +63,6 @@ export default class ThreadIdentityController {
   }
 
   private key(request: WorkbenchThreadIdentityResolveRequest) {
-    return JSON.stringify([request.projectId ?? null, request.harness ?? null, request.threadId]);
+    return JSON.stringify([request.projectId ?? null, request.threadId]);
   }
 }

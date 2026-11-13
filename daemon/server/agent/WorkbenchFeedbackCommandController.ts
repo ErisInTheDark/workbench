@@ -37,7 +37,7 @@ function invalid(issues: readonly { message: string; path: readonly PropertyKey[
 
 export default class WorkbenchFeedbackCommandController {
   constructor(private readonly options: {
-    resolveCaller(input: { cwd: string; harness: string; threadId: string }, signal: AbortSignal): Promise<WorkbenchFeedbackCaller>;
+    resolveCaller(input: { cwd: string; threadId: string }, signal: AbortSignal): Promise<WorkbenchFeedbackCaller>;
     resolveProjectId(cwd: string, endpointName: string): Promise<ProjectId>;
     projectName(projectId: string): string | null;
     record(entry: WorkbenchFeedbackRecord): Promise<number>;

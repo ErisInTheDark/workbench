@@ -19,7 +19,6 @@ function render(lifecycle: WorkbenchThreadLifecycle) {
     value: { controls: null, mounted: null },
   }, createElement(ThreadStatusArea, {
     gitArc: null,
-    harness: "codex",
     liveVerb: null,
     skills: null,
     threadId: "thread",
@@ -83,7 +82,7 @@ function planThread(threadId: string, gitArc: ThreadEntry["gitArc"], gitArcPlan:
     entryKind: "thread",
     gitArc,
     gitArcPlan,
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId) },
+    provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
     lifecycle: { kind: "needsAttention", reason: "pendingInput", requestKey: "questionnaire:plan", settled: false },
     metadata: { archived: false, pinned: false, snoozed: false },
     title: threadId,
@@ -123,9 +122,9 @@ function renderPlanStatus(active: boolean, liveVerb: string | null = null) {
     subscribe: () => () => undefined,
   } satisfies WorkbenchThreadSidebarStore;
   // The thread observation computes intersections where every thread's claim paths live.
-  const store = new ThreadStore(projectId, { kind: "provider", harness: "codex", threadId: planOwner.identity.threadId }, publish => {
+  const store = new ThreadStore(projectId, { kind: "provider", threadId: planOwner.threadId }, publish => {
     publish({ summary: { ...EMPTY_THREAD_STORE_STATE.summary, status: "ready", entry: planOwner,
-      claimIntersections: projectWorkbenchThreadClaimIntersections(snapshot.entries, planOwner.identity) } });
+      claimIntersections: projectWorkbenchThreadClaimIntersections(snapshot.entries, planOwner.threadId) } });
     return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {} };
   });
   const client = {
@@ -145,7 +144,6 @@ function renderPlanStatus(active: boolean, liveVerb: string | null = null) {
     value: client,
   }, createElement(ThreadStatusArea, {
     gitArc: null,
-    harness: "codex",
     liveVerb,
     skills: null,
     threadId: "thread",

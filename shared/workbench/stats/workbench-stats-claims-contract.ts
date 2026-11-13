@@ -25,5 +25,5 @@ export type WorkbenchClaimStatsResponse = {
   rows: Array<{ rootId: string; path: string; threadCount: number }>;
 } | {
   kind: "threads";
-  rows: Array<{ threadId: string; title: string | null; harness: WorkbenchHarness; identity: "managed" | "provider" }>;
+  rows: Array<{ threadId: string; title: string | null; harness: WorkbenchHarness | null; identity: "managed" | "provider" }>;
 });

@@ -1151,7 +1151,7 @@ test("discard drops frozen work without changing the worktree and keeps an inact
     assert.equal(await fs.readFile(path.join(repoRoot, "selected.txt"), "utf8"), before);
     assert.equal((await controller.readScope(identity))?.phase, expectedPhase);
     assert.equal(await controller.blocksThreadSettlementAtRepoRoot(identity), false);
-    assert.equal(await new GitArcClaimLossStore(new WorkbenchGitRepository(repoRoot)).read({ harness: "codex", threadId: state.threadId }), null);
+    assert.equal(await new GitArcClaimLossStore(new WorkbenchGitRepository(repoRoot)).read({ threadId: state.threadId }), null);
     await controller.undoDiscardedStash(identity, discarded);
     assert.equal((await controller.readScope(identity))?.phase, "stashed");
     assert.equal(await controller.blocksThreadSettlementAtRepoRoot(identity), true);

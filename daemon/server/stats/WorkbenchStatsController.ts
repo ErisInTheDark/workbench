@@ -150,7 +150,7 @@ export default class WorkbenchStatsController {
   }
 
   observeClaimSnapshot(snapshot: WorkbenchGitClaimSnapshot) {
-    this.enqueue(snapshot.harness, "claim snapshot", () => this.options.database.recordStatsClaimSnapshot(snapshot), "claims");
+    this.enqueue(null, "claim snapshot", () => this.options.database.recordStatsClaimSnapshot(snapshot), "claims");
   }
 
   /**

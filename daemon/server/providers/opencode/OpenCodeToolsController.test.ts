@@ -23,7 +23,7 @@ test("native mutation admission checks every resource against the resolved calle
   }, new AbortController().signal));
   assert.equal(result.allowed, false);
   assert.deepEqual(checked, [{
-    cwd: "/repo", harness: "opencode", threadId: "owner",
+    cwd: "/repo", threadId: "owner",
     paths: ["src/old.ts", "src/new.ts", "removed.ts"].map(resource => path.resolve("/repo", resource)),
   }]);
   assert.match(result.reason, /src\/new.ts/);

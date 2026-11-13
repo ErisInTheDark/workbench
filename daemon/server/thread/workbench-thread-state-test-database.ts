@@ -75,20 +75,20 @@ export function createThreadStateTestDatabase(sqlite = new Database(":memory:"))
   };
   const admitTurn = (record: WorkbenchThreadStateRecord, turnId: string) => {
     const binding = sqlite.prepare("SELECT native_location, native_thread_id FROM workbench_pending_import_threads WHERE thread_id = ?")
-      .get(record.identity.threadId) as { native_location: string; native_thread_id: string };
+      .get(record.threadId) as { native_location: string; native_thread_id: string };
     sqlite.prepare(`
       INSERT OR IGNORE INTO thread_turns(
         id, thread_id, turn_index, harness_id, native_location, native_thread_id, native_turn_id, state, created_at, identity_origin
       ) VALUES (?, ?, (SELECT COALESCE(MAX(turn_index) + 1, 0) FROM thread_turns WHERE thread_id = ?), ?, ?, ?, ?, 'inProgress', 1, 'workbench')
-    `).run(turnId, record.identity.threadId, record.identity.threadId, record.identity.harness, binding.native_location, binding.native_thread_id, `native:${turnId}`);
+    `).run(turnId, record.threadId, record.threadId, record.provider, binding.native_location, binding.native_thread_id, `native:${turnId}`);
     sqlite.prepare("UPDATE workbench_threads SET next_turn_index = (SELECT MAX(turn_index) + 1 FROM thread_turns WHERE thread_id = ?) WHERE id = ?")
-      .run(record.identity.threadId, record.identity.threadId);
+      .run(record.threadId, record.threadId);
   };
   const admitRecord = (record: WorkbenchThreadStateRecord) => {
     const owner = sqlite.prepare("SELECT project_id FROM workbench_threads WHERE id = ?")
-      .get(record.identity.threadId) as { project_id: string } | undefined;
-    if (!owner) throw new Error(`Fixture provider did not admit thread ${record.identity.threadId}`);
-    admitThread(owner.project_id, record.identity.threadId, record.identity.harness);
+      .get(record.threadId) as { project_id: string } | undefined;
+    if (!owner) throw new Error(`Fixture provider did not admit thread ${record.threadId}`);
+    admitThread(owner.project_id, record.threadId, record.provider);
     if (record.entryKind === "subagent") admitThread(record.projectId, record.parentThreadId);
     const lifecycle = record.lifecycle;
     const turnId = getWorkbenchLifecycleTurnId(lifecycle);
@@ -99,7 +99,7 @@ export function createThreadStateTestDatabase(sqlite = new Database(":memory:"))
       for (const itemId of [questionnaire.itemId, "insertAfterItemId" in questionnaire ? questionnaire.insertAfterItemId : null]) {
         if (typeof itemId === "string" && itemId) {
           items.admit({
-            threadId: record.identity.threadId,
+            threadId: record.threadId,
             itemId: WorkbenchItemIdSchema.parse(itemId),
             sources: [],
           });
@@ -164,7 +164,7 @@ export function createThreadStateTestDatabase(sqlite = new Database(":memory:"))
       const ownerProjectId = projects.admit(projectId);
       const project = parseProjectDocument(JSON.stringify(source), ownerProjectId);
       for (const record of project.records) {
-        admitThread(ownerProjectId, record.identity.threadId, record.identity.harness);
+        admitThread(ownerProjectId, record.threadId, record.provider);
         admitRecord(record);
       }
       await database.commitThreadState({

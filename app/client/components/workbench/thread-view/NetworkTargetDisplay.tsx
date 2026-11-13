@@ -31,7 +31,7 @@ function ThreadTarget({ target, compact }: { target: Extract<NetworkTarget, { ki
   if (!located) return <PlainTarget hostname={target.hostname} name={target.title} />;
   const row = located.summary.row;
   const href = projectHref(createLogicalExistingThreadRoute(located.logicalProjectId, {
-    harness: row.identity.harness, kind: "provider", threadId: row.identity.threadId,
+    kind: "provider", threadId: row.threadId,
   }));
   return <ul className="m-0 list-none p-0">
     <WorkbenchThreadListItem

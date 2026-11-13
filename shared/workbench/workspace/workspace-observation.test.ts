@@ -17,7 +17,7 @@ const gitArc = (claimedPaths: string[], proposals: Array<{ proposalId: string; s
 const subscriptionId = "00000000-0000-4000-8000-000000000001";
 const entry = (activityAt: number, extra: object = {}) => ({
   entryKind: "thread", title: "thread", activityAt, waitingOnThreads: [], ...extra,
-  identity: { harness: "codex", threadId },
+  provider: "codex", threadId,
   metadata: { archived: false, pinned: false, snoozed: false },
   lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
 });
@@ -58,9 +58,9 @@ test("peer commit updates preserve unchanged rows at both observation hops", () 
   }
 });
 const member = (activityAt: number) => ({
-  key: `observed/${location.daemonId}/${location.projectId}/codex:${threadId}`, homeKey: null, logicalProjectId: null,
+  key: `observed/${location.daemonId}/${location.projectId}/thread:${threadId}`, homeKey: null, logicalProjectId: null,
   location, hostname: "host", rootPath: "C:/project", title: "thread", activityAt,
-  ref: { kind: "thread", identity: { harness: "codex", threadId } },
+  ref: { kind: "thread", threadId, provider: "codex" },
 });
 const membership = (activityAt: number) => WorkspaceObservationSchema.parse({
   kind: "projectThreads", subscriptionId, generation: 1, revision: 1, phase: "current", failure: null,

@@ -28,8 +28,8 @@ function fixture() {
       createdAt: 1, updatedAt: 1, activityAt: 1,
     });
     database.prepare(`
-      INSERT INTO workbench_thread_states(thread_id, thread_kind, harness_id, title, activity_at, provider_observed)
-      VALUES (?, 'topLevel', 'codex', ?, 1, 1)
+      INSERT INTO workbench_thread_states(thread_id, thread_kind, title, activity_at, provider_observed)
+      VALUES (?, 'topLevel', ?, 1, 1)
     `).run(threadId, nativeThreadId);
     return threadId;
   });
@@ -42,7 +42,7 @@ function observations(): WorkbenchThreadGitObservations {
     updatedAt: "2026-09-10T00:00:00.000Z",
   };
   const member = {
-    ...common, harness: "codex", threadId: "git-owner-not-canonical", repoRoot: "C:/project",
+    ...common, threadId: "git-owner-not-canonical", repoRoot: "C:/project",
     rootId: "root-b", rootIds: ["root-b", "root-a"],
   };
   return {

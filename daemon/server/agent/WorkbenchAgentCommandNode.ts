@@ -116,12 +116,12 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       read: async (request) => await stats.readRuns(request),
     });
     const feedback = new WorkbenchFeedbackCommandController({
-      resolveCaller: async ({ cwd, harness, threadId }, signal) => {
-        const { identity, binding, resolution: { project } } = await nativeTarget(threadId, cwd, harness);
+      resolveCaller: async ({ cwd, threadId }, signal) => {
+        const { identity, binding, resolution: { project } } = await nativeTarget(threadId, cwd);
         signal.throwIfAborted();
         const callerHarness = WorkbenchHarnessSchema.parse(binding.harness);
         const profile = await threadState.controller.readComposerProfileTarget({
-          harness: callerHarness, kind: "thread", projectId: project.id, threadId: identity.threadId,
+          kind: "thread", projectId: project.id, threadId: identity.threadId,
         });
         return {
           harness: callerHarness,
@@ -197,17 +197,16 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     });
     const transcript = build.get("transcript");
     const reloadDirt = build.get("reloadDirt");
-    const resolveSkillRequest = async (request: { cwd: string; harness: WorkbenchHarness; name: string; threadId: string }) => {
-      const { identity, resolution: resolved } = await nativeTarget(request.threadId, request.cwd, request.harness);
+    const resolveSkillRequest = async (request: { cwd: string; name: string; threadId: string }) => {
+      const { identity, binding, resolution: resolved } = await nativeTarget(request.threadId, request.cwd);
       const profile = await threadState.controller.readComposerProfileTarget({
-        harness: request.harness,
         kind: "thread",
         projectId: resolved.project.id,
         threadId: identity.threadId,
       });
       return {
         cwd: resolved.root.rootPath,
-        harness: request.harness,
+        harness: WorkbenchHarnessSchema.parse(binding.harness),
         model: profile?.settings.model ?? "",
         name: request.name,
         threadId: identity.threadId,
@@ -220,10 +219,10 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       }),
       renderSkill: async (request, signal) => await skill.render(await resolveSkillRequest(request), signal),
     });
-    const fileRemoval = new WorkbenchFileRemovalController(async ({ cwd, harness, threadId, paths }, signal) => {
-      const { identity, binding } = await nativeTarget(threadId, cwd, harness);
+    const fileRemoval = new WorkbenchFileRemovalController(async ({ cwd, threadId, paths }, signal) => {
+      const { identity } = await nativeTarget(threadId, cwd);
       signal.throwIfAborted();
-      return await gitArc.checkActiveClaimPaths(cwd, WorkbenchHarnessSchema.parse(binding.harness), identity.threadId, paths);
+      return await gitArc.checkActiveClaimPaths(cwd, identity.threadId, paths);
     });
     const threadWorkflow = build.get("threadWorkflow");
     const managedThread = async (method: string, params: Record<string, unknown>) => {
@@ -232,19 +231,19 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       return (response.result ?? {}) as Record<string, unknown>;
     };
     const threadStateCommand = new WorkbenchThreadStateCommandController({
-      resolveCaller: async ({ cwd, harness, threadId }, signal) => {
-        const { identity } = await nativeTarget(threadId, cwd, harness);
+      resolveCaller: async ({ cwd, threadId }, signal) => {
+        const { identity } = await nativeTarget(threadId, cwd);
         signal.throwIfAborted();
         return { threadId: identity.threadId };
       },
       readWorkflow: async threadId => await threadWorkflow.read(threadId),
-      admitProcessDocuments: async ({ cwd, harness, threadId }, paths) => {
-        const { identity, binding } = await nativeTarget(threadId, cwd, harness);
-        await gitArc.admitProcessDocuments(cwd, WorkbenchHarnessSchema.parse(binding.harness), identity.threadId, paths);
+      admitProcessDocuments: async ({ cwd, threadId }, paths) => {
+        const { identity } = await nativeTarget(threadId, cwd);
+        await gitArc.admitProcessDocuments(cwd, identity.threadId, paths);
       },
-      backupProcessDocuments: async ({ cwd, harness, threadId }, paths) => {
-        const { identity, binding } = await nativeTarget(threadId, cwd, harness);
-        return await gitArc.backupProcessDocuments(cwd, WorkbenchHarnessSchema.parse(binding.harness), identity.threadId, paths);
+      backupProcessDocuments: async ({ cwd, threadId }, paths) => {
+        const { identity } = await nativeTarget(threadId, cwd);
+        return await gitArc.backupProcessDocuments(cwd, identity.threadId, paths);
       },
       readTitle: async ({ cwd, threadId }) => {
         const { title } = await managedThread("workbench/thread/title", { action: "get", callerThreadId: threadId, cwd });
@@ -362,7 +361,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         const tools = provider(harness).tools;
         if (!tools) throw new Error(`Provider ${harness} has no Workbench tools.`);
         return await tools.patchClaims(
-          input, ({ cwd, harness, paths, threadId }) => gitArc.checkActiveClaimPaths(cwd, harness, threadId, paths), signal,
+          input, ({ cwd, paths, threadId }) => gitArc.checkActiveClaimPaths(cwd, threadId, paths), signal,
         );
       },
       executeBrowseRequest: context.executeBrowseRequest,
@@ -480,9 +479,9 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       executeCompactionRequest: async (body, signal) => {
         const parsed = WorkbenchCompactionRequestSchema.safeParse(body);
         if (!parsed.success) return plainText(`Invalid compaction arguments.\n${parsed.error.issues.slice(0, 5).map(issue => issue.message).join("\n")}\n`, 400);
-        const { cwd, harness, threadId, compaction } = parsed.data;
+        const { cwd, threadId, compaction } = parsed.data;
         try {
-          const { identity } = await nativeTarget(threadId, cwd, harness);
+          const { identity } = await nativeTarget(threadId, cwd);
           signal.throwIfAborted();
           const handoffs = build.get("threadHandoffs");
           const text = compaction.action === "start" ? await handoffs.start(identity.threadId)
@@ -503,7 +502,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           return new Response(`Invalid todo arguments.\n${detail}\n`, { headers: { "Content-Type": "text/plain; charset=utf-8" }, status: 400 });
         }
         const request = parsed.data;
-        const { identity } = await nativeTarget(request.threadId, request.cwd, request.harness);
+        const { identity } = await nativeTarget(request.threadId, request.cwd);
         signal.throwIfAborted();
         const todos = build.get("threadTodos");
         const text = request.action === "list" ? await todos.renderList(identity.threadId)
@@ -518,13 +517,13 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         const request = parsed.data;
         const mcpServers = build.get("mcpServers");
         /** The managed thread behind the request and the project it works in, which decides the project servers it sees. */
-        const resolveCaller = async (target: { threadId: string; cwd: string; harness: string }) => {
-          const { identity, resolution: { project } } = await nativeTarget(target.threadId, target.cwd, target.harness);
+        const resolveCaller = async (target: { threadId: string; cwd: string }) => {
+          const { identity, resolution: { project } } = await nativeTarget(target.threadId, target.cwd);
           return { identity, mcp: { threadId: identity.threadId, cwd: target.cwd, projectId: project.id } };
         };
         /** Unmanaged callers have no thread and see global servers only. */
-        const optionalCaller = async () => request.threadId && request.cwd && request.harness
-          ? (await resolveCaller({ threadId: request.threadId, cwd: request.cwd, harness: request.harness })).mcp : null;
+        const optionalCaller = async () => request.threadId && request.cwd
+          ? (await resolveCaller({ threadId: request.threadId, cwd: request.cwd })).mcp : null;
         try {
           if (request.action === "tools") return new Response(await mcpServers.listTools(request, await optionalCaller(), signal), { headers });
           if (request.action === "reload") return new Response(await mcpServers.reload(request, await optionalCaller()), { headers });
@@ -573,7 +572,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         const parsed = conformToZodSchema(WorkbenchVisRequestSchema, body);
         if (!parsed.success) return new Response("Invalid vis arguments.\n", { headers: { "Content-Type": "text/plain; charset=utf-8" }, status: 400 });
         const request = parsed.data;
-        const { identity, binding, resolution: { project, root } } = await nativeTarget(request.threadId, request.cwd, request.harness);
+        const { identity, resolution: { project, root } } = await nativeTarget(request.threadId, request.cwd);
         signal.throwIfAborted();
         const vis = build.get("vis");
         const text = (kind: "start" | "end", result: { sessionId: string; path: string; failure: string | null }) =>
@@ -588,7 +587,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
             } }, signal)
             : request.action === "start"
             ? text("start", await vis.startSession({
-              threadId: identity.threadId, harness: binding.harness, cwd: request.cwd, projectId: project.id, rootPath: root.rootPath,
+              threadId: identity.threadId, cwd: request.cwd, projectId: project.id, rootPath: root.rootPath,
               path: request.path, project: parseVisProject(request.project),
             }))
             : request.action === "end"
@@ -640,7 +639,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       executeSkillRequest: async (body, signal) => {
         const request = WorkbenchSkillExecutionRequestSchema.parse(body);
         if (request.locate) {
-          const { resolution } = await nativeTarget(request.threadId, request.cwd, request.harness);
+          const { resolution } = await nativeTarget(request.threadId, request.cwd);
           return await skill.locate({ cwd: resolution.root.rootPath, name: request.name }, signal);
         }
         return await skill.execute(await resolveSkillRequest(request), signal);

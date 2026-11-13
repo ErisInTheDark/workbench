@@ -4,14 +4,13 @@
  * - WORKBENCH_TODO_COMMANDS: `wb todo` (list or add) and `wb todo remove`, shared by CLI and MCP.
  */
 import { z } from "zod";
-import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import { WorkbenchThreadTodoTextSchema } from "workbench-shared/workbench/thread/thread-todo";
 import { WorkbenchAgentCommandFlags, WorkbenchCommandArgumentError, preservePowerShellTrailingPaths } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
 
 const todoId = z.number().int().nonnegative();
 
-const caller = { cwd: z.string().trim().min(1), harness: ProviderKeySchema, threadId: z.string().trim().min(1) };
+const caller = { cwd: z.string().trim().min(1), threadId: z.string().trim().min(1) };
 export const WorkbenchTodoRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list"), ...caller }).strict(),
   z.object({ action: z.literal("add"), text: WorkbenchThreadTodoTextSchema, required: z.boolean(), ...caller }).strict(),

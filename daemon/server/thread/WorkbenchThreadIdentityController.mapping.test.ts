@@ -106,13 +106,13 @@ test("Git arc mutations and state callbacks share the canonical Workbench owner"
   const feature = new WorkbenchGitArcFeature({
     identities: owners.threads,
     getThreadCreatedAt: async () => 1,
-    getThreadClaimContext: async (_projectId, _harness, threadId) => {
+    getThreadClaimContext: async (_projectId, threadId) => {
       contexts.push(threadId);
       return threadId === parent.threadId
         ? { title: "Parent", lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false } }
         : null;
     },
-    refreshThreadGitArcState: async (_projectId, _harness, threadId) => { refreshed.push(threadId); },
+    refreshThreadGitArcState: async (_projectId, threadId) => { refreshed.push(threadId); },
     resolveProjectFromCwd: async () => ({ cwd: native.nativeLocation, project: { id: parent.projectId } }),
     resolveProjectById: async projectId => ({
       id: projectId, kind: "git", root: native.nativeLocation, rootPath: native.nativeLocation,
@@ -150,26 +150,26 @@ test("Git arc mutations and state callbacks share the canonical Workbench owner"
       members: [{ ...member, phase: "active" as const, claimedPaths: ["src/example.ts"], proposals: [] }],
     };
     const plan = { ...base, scopePaths: ["src/example.ts"], members: [{ ...member, scopePaths: ["src/example.ts"] }] };
-    registry.findLifecycleState = async (_project, _harness, threadId) => threadId === parent.threadId ? lifecycle : null;
-    registry.findPlanState = async (_project, _harness, threadId) => threadId === parent.threadId ? plan : null;
+    registry.findLifecycleState = async (_project, threadId) => threadId === parent.threadId ? lifecycle : null;
+    registry.findPlanState = async (_project, threadId) => threadId === parent.threadId ? plan : null;
     registry.listLifecycleStates = async () => [lifecycle];
     registry.listPlanStates = async () => [plan];
-    registry.hasLiveClaims = async (_project, _harness, threadId) => threadId === parent.threadId;
+    registry.hasLiveClaims = async (_project, threadId) => threadId === parent.threadId;
     const pruned: string[] = [];
     registry.pruneThreadHistories = async (_project, identities) => {
       pruned.push(...identities.map(identity => identity.threadId));
       return { deferredIdentities: [], prunedRefCount: 0, registryEntryRemoved: false };
     };
-    assert.equal((await feature.findLifecycleState(parent.projectId, "codex", parent.threadId))?.threadId, parent.threadId);
-    assert.equal((await feature.findPlanState(parent.projectId, "codex", parent.threadId))?.threadId, parent.threadId);
-    assert.equal(await feature.hasLiveClaims(native.nativeLocation, "codex", parent.threadId), true);
+    assert.equal((await feature.findLifecycleState(parent.projectId, parent.threadId))?.threadId, parent.threadId);
+    assert.equal((await feature.findPlanState(parent.projectId, parent.threadId))?.threadId, parent.threadId);
+    assert.equal(await feature.hasLiveClaims(native.nativeLocation, parent.threadId), true);
     const [listedLifecycle] = await feature.listLifecycleStates(parent.projectId);
     const [listedPlan] = await feature.listPlanStates(parent.projectId);
     assert.equal(listedLifecycle?.threadId, parent.threadId);
     assert.equal(listedLifecycle?.members[0]?.threadId, parent.threadId);
     assert.equal(listedPlan?.threadId, parent.threadId);
     assert.equal(listedPlan?.members[0]?.threadId, parent.threadId);
-    await feature.pruneThreadHistories(parent.projectId, [{ harness: "codex", threadId: parent.threadId }]);
+    await feature.pruneThreadHistories(parent.projectId, [{ threadId: parent.threadId }]);
     assert.deepEqual(pruned, [parent.threadId]);
   } finally {
     feature.dispose();
@@ -187,7 +187,7 @@ test("questionnaire ports retain WB identities through resolve, publication, cle
       submitLabel: "Submit", summary: "", title: "Continue?" },
   };
   const entry = WorkbenchThreadSidebarEntrySchema.parse({
-    entryKind: "thread", identity: { harness: "codex", threadId: parent.threadId },
+    entryKind: "thread", provider: "codex", threadId: parent.threadId,
     title: "Parent", activityAt: 1, metadata: { archived: false, pinned: false, snoozed: false },
     lifecycle: { kind: "needsAttention", reason: "pendingInput", requestKey: "question", turnId: turn.turnId, settled: false },
     pendingQuestionnaire: questionnaire,
@@ -708,12 +708,12 @@ test("socket reload preserves canonical publications without resolving their ide
       projectId: fixtureIdentityValues.ProjectId.project, revision: 1, error: null, freshness: "fresh",
       entries: [{
         entryKind: "thread", activityAt: 1, title: native.nativeThreadId,
-        identity: { harness: "codex", threadId: parent.threadId },
+        provider: "codex", threadId: parent.threadId,
         metadata: { archived: false, pinned: true, snoozed: false },
         lifecycle: { kind: "working", reason: "acceptedIntent", settled: false,
           agent: { agentStatus: "working", turnId: turn.turnId } },
       }],
-      displayOrder: { pinned: { [`codex:${parent.threadId}`]: { above: [], below: [] } } },
+      displayOrder: { pinned: { [`thread:${parent.threadId}`]: { above: [], below: [] } } },
     } };
     await controller.sendJsonToClient(client, sidebarMessage);
     const secondClient: BridgeClient = { ...client };
@@ -732,13 +732,13 @@ test("socket reload preserves canonical publications without resolving their ide
     await controller.sendJsonToClient(client, { method: sidebarMessage.method, params: { updateKind: "projectThreadSummary", summary } });
     await controller.sendJsonToClient(secondClient, { method: sidebarMessage.method, params: { updateKind: "projectThreadSummary", summary } });
     const sidebar = emitted.find((message) => message.method === "workbench/thread-state/updated")?.params as {
-      entries: Array<{ identity: { threadId: string }; lifecycle: { agent: { turnId: string } }; title: string }>;
+      entries: Array<{ threadId: string; lifecycle: { agent: { turnId: string } }; title: string }>;
       displayOrder: { pinned: Record<string, object> };
     };
-    assert.equal(sidebar.entries[0]?.identity.threadId, parent.threadId);
+    assert.equal(sidebar.entries[0]?.threadId, parent.threadId);
     assert.equal(sidebar.entries[0]?.lifecycle.agent.turnId, turn.turnId);
     assert.equal(sidebar.entries[0]?.title, native.nativeThreadId);
-    assert.deepEqual(Object.keys(sidebar.displayOrder.pinned), [`codex:${parent.threadId}`]);
+    assert.deepEqual(Object.keys(sidebar.displayOrder.pinned), [`thread:${parent.threadId}`]);
     assert.equal(lookup.mock.callCount(), 0);
     lookup.mock.restore();
     assert.deepEqual(controller.detachForReload().pending, []);

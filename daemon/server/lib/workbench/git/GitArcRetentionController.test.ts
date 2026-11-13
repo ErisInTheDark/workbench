@@ -19,19 +19,14 @@ test("expired plan-only thread cleanup removes its refs without touching another
   const fixture = await fixtureCache.copy(CONTROLLER_PARTIAL_READY_FIXTURE);
   context.after(fixture.dispose);
   const repository = await WorkbenchGitRepository.open(fixture.root);
-  const nativeThreadId = "partial-thread";
-  const canonicalThreadId = "wb-partial-thread";
-  const resolve: GitArcThreadIdentityResolver = async ({ threadId }) => (
-    threadId === nativeThreadId || threadId === canonicalThreadId
-      ? { nativeThreadId, threadId: canonicalThreadId }
-      : null
-  );
+  const threadId = "partial-thread";
+  const resolve: GitArcThreadIdentityResolver = async (input) => (input.threadId === threadId ? { threadId } : null);
   const controller = new WorkbenchGitCheckpointController(undefined, resolve);
   const registry = new GitArcRegistry(repository);
-  const active = await registry.find({ harness: "codex", threadId: nativeThreadId });
+  const active = await registry.find({ threadId });
   assert.ok(active);
   assert.equal(await controller.canPruneThreadHistory({
-    cwd: fixture.root, harness: "codex", threadId: canonicalThreadId,
+    cwd: fixture.root, threadId,
   }), false);
   const proposalId = "pending-retention";
   const baseCommit = await repository.currentHead();
@@ -58,7 +53,7 @@ test("expired plan-only thread cleanup removes its refs without touching another
     baseCommit,
     proposalMessage(metadata),
   );
-  await repository.updateRef(`${proposalNamespace("codex", "partial-thread")}/${proposalId}`, proposalCommit);
+  await repository.updateRef(`${proposalNamespace(threadId)}/${proposalId}`, proposalCommit);
   await registry.set({
     ...active,
     claimedPaths: [],
@@ -67,7 +62,7 @@ test("expired plan-only thread cleanup removes its refs without touching another
     proposalIds: [...active.proposalIds ?? [], proposalId],
     retainedArc: null,
   }, active.checkpointCommit);
-  const planOnly = await registry.find({ harness: "codex", threadId: nativeThreadId });
+  const planOnly = await registry.find({ threadId });
   assert.ok(planOnly);
   const savedStash = {
     checkpointCommit: active.checkpointCommit, paths: ["one.txt"], intentName: "saved",
@@ -75,17 +70,17 @@ test("expired plan-only thread cleanup removes its refs without touching another
   };
   await registry.set({ ...planOnly, savedStash }, planOnly.checkpointCommit);
   assert.equal(await controller.canPruneThreadHistory({
-    cwd: fixture.root, harness: "codex", threadId: canonicalThreadId,
+    cwd: fixture.root, threadId,
   }), false, "saved work blocks pruning even beneath a plan with no live claims");
   await assert.rejects(controller.pruneThreadHistory({
-    cwd: fixture.root, harness: "codex", threadId: canonicalThreadId,
+    cwd: fixture.root, threadId,
   }), /actionable work/i);
   await registry.set({ ...planOnly, savedStash: null }, planOnly.checkpointCommit);
   assert.equal(await controller.canPruneThreadHistory({
-    cwd: fixture.root, harness: "codex", threadId: canonicalThreadId,
+    cwd: fixture.root, threadId,
   }), false, "a pending proposal remains actionable without live claims");
   await assert.rejects(controller.pruneThreadHistory({
-    cwd: fixture.root, harness: "codex", threadId: canonicalThreadId,
+    cwd: fixture.root, threadId,
   }), /actionable work/i);
   const rescindedCommit = await repository.createCommitFromTree(
     await repository.resolveTree(baseCommit),
@@ -93,25 +88,28 @@ test("expired plan-only thread cleanup removes its refs without touching another
     proposalMessage({ ...metadata, status: "rescinded" }),
   );
   await repository.updateRef(
-    `${proposalNamespace("codex", "partial-thread")}/${proposalId}`,
+    `${proposalNamespace(threadId)}/${proposalId}`,
     rescindedCommit,
     proposalCommit,
   );
   assert.equal(await controller.canPruneThreadHistory({
-    cwd: fixture.root, harness: "codex", threadId: canonicalThreadId,
+    cwd: fixture.root, threadId,
   }), true);
 
-  const ownerRefsBefore = await repository.listRefs(`refs/worktree/agents/codex/${nativeThreadId}`);
+  const ownerRefsBefore = await repository.listRefs(`refs/worktree/workbench/threads/${threadId}`);
   assert.ok(ownerRefsBefore.length > 0);
-  const recovery = await new GitArcClaimLossStore(repository).read({ harness: "codex", threadId: nativeThreadId });
+  const recovery = await new GitArcClaimLossStore(repository).read({ threadId });
   assert.ok(recovery);
   assert.ok(ownerRefsBefore.includes(recovery.ref));
-  const canonicalRef = `refs/worktree/agents/codex/${canonicalThreadId}/checkpoints/preserved`;
-  await repository.updateRef(canonicalRef, active.checkpointCommit);
-  const unrelatedRef = "refs/worktree/agents/codex/other-thread/checkpoints/preserved";
+  // A provider-keyed leftover the storage conversion shadowed under this thread's own id expires with it.
+  const leftoverRef = `refs/worktree/agents/codex/${threadId}/checkpoints/preserved`;
+  await repository.updateRef(leftoverRef, active.checkpointCommit);
+  const unrelatedRef = "refs/worktree/workbench/threads/other-thread/checkpoints/preserved";
   await repository.updateRef(unrelatedRef, active.checkpointCommit);
+  const unrelatedLeftoverRef = "refs/worktree/agents/codex/partial-thread-two/checkpoints/preserved";
+  await repository.updateRef(unrelatedLeftoverRef, active.checkpointCommit);
   const committedProposalId = "committed-retention";
-  const committedProposalRef = `${proposalNamespace("codex", nativeThreadId)}/${committedProposalId}`;
+  const committedProposalRef = `${proposalNamespace(threadId)}/${committedProposalId}`;
   const committedProposalCommit = await repository.createCommitFromTree(
     await repository.resolveTree(baseCommit),
     baseCommit,
@@ -125,21 +123,22 @@ test("expired plan-only thread cleanup removes its refs without touching another
   await repository.updateRef(committedProposalRef, committedProposalCommit);
 
   assert.equal(await controller.canPruneThreadHistory({
-    cwd: fixture.root, harness: "codex", threadId: canonicalThreadId,
+    cwd: fixture.root, threadId,
   }), false);
   await assert.rejects(controller.pruneThreadHistory({
-    cwd: fixture.root, harness: "codex", threadId: canonicalThreadId,
+    cwd: fixture.root, threadId,
   }), /durable thread ownership/i);
 
   const result = await controller.pruneThreadHistory({
-    cwd: fixture.root, durableProposalIds: [committedProposalId], harness: "codex", threadId: canonicalThreadId,
+    cwd: fixture.root, durableProposalIds: [committedProposalId], threadId,
   });
 
   assert.equal(result.prunedRefCount, ownerRefsBefore.length + 2);
   assert.equal(result.registryEntryRemoved, true);
-  assert.deepEqual(await repository.listRefs(`refs/worktree/agents/codex/${nativeThreadId}`), []);
-  assert.deepEqual(await repository.listRefs(`refs/worktree/agents/codex/${canonicalThreadId}`), []);
+  assert.deepEqual(await repository.listRefs(`refs/worktree/workbench/threads/${threadId}`), []);
+  assert.equal(await repository.readRef(leftoverRef), null);
   assert.equal(await repository.readRef(unrelatedRef), active.checkpointCommit);
-  assert.equal(await registry.find({ harness: "codex", threadId: nativeThreadId }), null);
+  assert.equal(await repository.readRef(unrelatedLeftoverRef), active.checkpointCommit);
+  assert.equal(await registry.find({ threadId }), null);
   assert.equal(await repository.readRef(recovery.ref), null);
 });

@@ -27,7 +27,7 @@ test("node replay maps a live pre-reload native wait to its Workbench thread", a
     requestsByClient: Map<string, Map<number, { threadId?: string }>>;
   };
   state.requestsByClient.get(clientScope)!.get(1)!.threadId = nativeThreadId;
-  const waitStates: Array<{ harness: string; threadId: string; toolNames: readonly string[] }> = [];
+  const waitStates: Array<{ threadId: string; toolNames: readonly string[] }> = [];
   const registrations = {
     agentCommand: { executeStructuredRequest: async () => new Response("unused") },
     toolRevision: { bump() {} },
@@ -37,12 +37,12 @@ test("node replay maps a live pre-reload native wait to its Workbench thread", a
         return { harness: "codex", nativeLocation: "C:/repo", nativeThreadId };
       },
       workbenchIdForNative: () => workbenchThreadId,
-      knownThread: () => ({ bindings: [{ harness: "codex" }, { harness: "another-provider" }] }),
+      knownThread: (threadId: string) => ({ threadId, bindings: [{ harness: "codex" }, { harness: "another-provider" }] }),
     },
     threadState: {
       controller: {
-        setThreadWaitState: (harness: string, threadId: string, toolNames: readonly string[]) => {
-          waitStates.push({ harness, threadId, toolNames });
+        setThreadWaitState: (threadId: string, toolNames: readonly string[]) => {
+          waitStates.push({ threadId, toolNames });
         },
       },
     },
@@ -61,15 +61,9 @@ test("node replay maps a live pre-reload native wait to its Workbench thread", a
   });
   try {
     instance.afterCommit?.();
-    assert.deepEqual(waitStates, [
-      { harness: "codex", threadId: workbenchThreadId, toolNames: ["git_arc_wait"] },
-      { harness: "another-provider", threadId: workbenchThreadId, toolNames: ["git_arc_wait"] },
-    ]);
+    assert.deepEqual(waitStates, [{ threadId: workbenchThreadId, toolNames: ["git_arc_wait"] }]);
     wait.unregister();
-    assert.deepEqual(waitStates.slice(-2), [
-      { harness: "codex", threadId: workbenchThreadId, toolNames: [] },
-      { harness: "another-provider", threadId: workbenchThreadId, toolNames: [] },
-    ]);
+    assert.deepEqual(waitStates.slice(-1), [{ threadId: workbenchThreadId, toolNames: [] }]);
   } finally {
     wait.unregister();
     await instance.dispose();

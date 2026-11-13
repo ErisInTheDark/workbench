@@ -45,7 +45,7 @@ function threadGitTest(name: string, run: (context: TestContext) => Promise<void
 }
 
 class RacingGitRepository extends WorkbenchGitRepository {
-  readonly competingRef = "refs/worktree/agents/codex/concurrent-thread/race-witness";
+  readonly competingRef = "refs/worktree/workbench/threads/concurrent-thread/race-witness";
   raced = false;
 
   override async updateRefs(
@@ -332,7 +332,7 @@ threadGitTest("older amendment preserves selected/index state and remaps every W
     .find(({ threadId }) => threadId === "metadata-thread");
   assert.equal(active?.checkpointCommit, nextProposal.sourceCheckpoint);
   assert.equal(await repository.readRef(state.previousOutcomeRef), null);
-  const nextOutcomeBlob = await repository.readRef(outcomeRef("codex", "metadata-thread", nextProposal.sourceCheckpoint));
+  const nextOutcomeBlob = await repository.readRef(outcomeRef("metadata-thread", nextProposal.sourceCheckpoint));
   assert.ok(nextOutcomeBlob);
   const nextOutcome = JSON.parse(await repository.readBlob(nextOutcomeBlob)) as ArcOutcome;
   assert.equal(nextOutcome.committedSha, rewrite.commit);

@@ -15,11 +15,11 @@ export function useGitOwnerHref() {
   const logicalProjects = useProjects();
   const daemonId = useWorkingTreeDaemonId();
   return (owner: GitCheckoutOwner | undefined) => {
-    const target = owner && owner.entry.entryKind !== "draft" ? owner.entry.identity : null;
+    const target = owner && owner.entry.entryKind !== "draft" ? { kind: "provider" as const, threadId: owner.entry.threadId } : null;
     if (!owner || !target) return undefined;
-    if (!daemonId) return projectHref(createThreadRoute(owner.projectId, { kind: "provider", ...target }));
+    if (!daemonId) return projectHref(createThreadRoute(owner.projectId, target));
     const logical = logicalProjects.find(project => project.locations.some(location =>
       location.daemonId === daemonId && location.target.projectId === owner.projectId));
-    return logical ? projectHref(createLogicalExistingThreadRoute(logical.id, { kind: "provider", ...target })) : undefined;
+    return logical ? projectHref(createLogicalExistingThreadRoute(logical.id, target)) : undefined;
   };
 }

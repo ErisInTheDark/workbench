@@ -57,7 +57,7 @@ test("thread input is resolved by question identity rather than turn identity", 
 
 test("observations carry a complete entry without admitting a different thread family", () => {
   const entry: Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }> = {
-    activityAt: 1, title: "Thread", entryKind: "thread", identity: { harness: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] },
+    activityAt: 1, title: "Thread", entryKind: "thread", provider: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"],
     metadata: { archived: false, pinned: true, snoozed: false },
     lifecycle: { kind: "needsAttention", reason: "pendingInput", requestKey: "request", settled: false },
     previousTitles: [{ title: "Earlier", usedAt: 1 }],
@@ -70,25 +70,28 @@ test("observations carry a complete entry without admitting a different thread f
   };
   const observation = {
     projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), subscriptionId: "7a74a3d2-8223-4cf1-b348-92d299480570",
-    target: { kind: "provider", harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") },
+    target: { kind: "provider", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") },
     entries: [entry], error: null, freshness: "fresh", revision: 1, updateKind: "threadObservation", version: 2,
   };
   assert.deepEqual(WorkbenchThreadObservationSnapshotSchema.parse(observation).entries, [{ ...entry, waitingOnThreads: [] }]);
   assert.equal(WorkbenchThreadObservationSnapshotSchema.safeParse({ ...observation, entries: [] }).success, true);
+  // Older daemons stamp the root's provider onto the target; it names no thread.
+  assert.deepEqual(WorkbenchThreadObservationSnapshotSchema.parse({ ...observation, target: { ...observation.target, harness: "codex" } }).target,
+    observation.target);
   assert.equal(WorkbenchThreadObservationSnapshotSchema.safeParse({
     ...observation, target: { ...observation.target, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("another") },
   }).success, false);
   assert.equal(WorkbenchThreadObservationSnapshotSchema.safeParse({ ...observation, entries: [entry, entry] }).success, false);
   const child = {
     activityAt: 1, createdAt: 1, updatedAt: 1, cwd: "/repo", directSubagentIndex: 0, entryKind: "subagent",
-    identity: { harness: "opencode", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child") }, lifecycle: entry.lifecycle,
+    provider: "opencode", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child"), lifecycle: entry.lifecycle,
     name: "Child", parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"), pinned: false, profileId: "profile", profileName: "Profile", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), title: "Child",
   };
   const childObservation = { ...observation, entries: [entry, child],
-    target: { kind: "subagent", harness: "opencode", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child"), parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") } };
+    target: { kind: "subagent", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child"), parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") } };
   assert.equal(WorkbenchThreadObservationSnapshotSchema.safeParse(childObservation).success, true);
   assert.equal(WorkbenchThreadObservationSnapshotSchema.safeParse({
-    ...childObservation, target: { ...childObservation.target, harness: "codex" },
+    ...childObservation, target: { ...childObservation.target, parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("another") },
   }).success, false);
 });
 
@@ -100,7 +103,7 @@ test("a questionnaire exists only while its thread waits on it, wherever the ent
     ] },
   };
   const stored = (lifecycle: unknown) => WorkbenchThreadSidebarEntrySchema.parse({
-    activityAt: 1, title: "Task", entryKind: "thread", identity: { harness: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] },
+    activityAt: 1, title: "Task", entryKind: "thread", provider: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"],
     metadata: { archived: false, pinned: false, snoozed: false }, pendingQuestionnaire: question, lifecycle,
   });
   const waiting = {
@@ -133,7 +136,7 @@ test("sidebar completion and pinned eligibility exclude working threads", () => 
     request: { id: "request", title: "Choose", summary: "", submitLabel: "Submit", questions: [] },
   };
   const entry: Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }> = {
-    activityAt: 1, title: "Task", entryKind: "thread", identity: { harness: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] },
+    activityAt: 1, title: "Task", entryKind: "thread", provider: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"],
     metadata: { archived: false, pinned: true, snoozed: false }, pendingQuestionnaire: question,
     lifecycle: { kind: "needsAttention", reason: "pendingInput", requestKey: "request", turnId: fixtureIdentityValues.WorkbenchTurnId["turn"], settled: false },
   };
@@ -201,7 +204,7 @@ test("settlement is available only for unsettled terminal rows without Git block
   const completed = {
     activityAt: 1,
     entryKind: "thread",
-    identity: { harness: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] },
+    provider: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"],
     lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
     metadata: { archived: false, pinned: false, snoozed: false },
     title: "Thread",
@@ -221,7 +224,7 @@ test("settlement is available only for unsettled terminal rows without Git block
 test("project placement includes settled work and drafts until they are archived", () => {
   const settled = {
     activityAt: 1, entryKind: "thread",
-    identity: { harness: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId.thread },
+    provider: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId.thread,
     lifecycle: { kind: "completed", reason: "providerInactive", settled: true },
     metadata: { archived: false, pinned: false, snoozed: false }, title: "Settled",
   } satisfies Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }>;
@@ -285,7 +288,7 @@ test("legacy provider-interrupted stops read as interrupts", () => {
 });
 
 test("manual status request accepts exactly the three radio statuses", () => {
-  const request = { identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") }, method: "workbench/thread-state/status/set", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project") };
+  const request = { threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"), method: "workbench/thread-state/status/set", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project") };
   for (const status of ["needsAttention", "completed", "stopped"]) {
     assert.equal(WorkbenchThreadStateRequestSchema.safeParse({ ...request, status }).success, true);
   }
@@ -368,18 +371,18 @@ test("durable questionnaire state accepts proper questions and rejects approvals
   };
   assert.equal(WorkbenchThreadStateRequestSchema.safeParse({
     entry,
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") },
+    threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"),
     method: "workbench/thread-state/questionnaire/resolve",
     projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
   }).success, true);
   assert.equal(WorkbenchThreadStateRequestSchema.safeParse({
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") },
+    threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"),
     method: "workbench/thread-state/stop",
     projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
     requestKey: "request-key",
   }).success, true);
   assert.equal(WorkbenchThreadStateRequestSchema.safeParse({
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") },
+    threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"),
     method: "workbench/thread-state/stop",
     projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
     requestKey: "",
@@ -398,7 +401,7 @@ test("plan intersections classify active and planned siblings while stabilizing 
       checkpointCommit: "a".repeat(40), claimedPaths, intentDescription: "", intentName: threadId,
       phase: "active", proposals: [], updatedAt: "2026-08-20T00:00:00.000Z",
     } : null,
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId) },
+    provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
     lifecycle,
     metadata: { archived: false, pinned: false, snoozed: false },
     title: threadId,
@@ -443,7 +446,7 @@ test("plan intersections classify active and planned siblings while stabilizing 
   };
   const child: Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }> = {
     activityAt: 10, createdAt: 1, cwd: "C:/repo", directSubagentIndex: 0, entryKind: "subagent",
-    gitArc: working.gitArc, identity: { harness: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["child"] }, lifecycle: working.lifecycle,
+    gitArc: working.gitArc, provider: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["child"], lifecycle: working.lifecycle,
     name: "child", parentThreadId: fixtureIdentityValues.WorkbenchThreadId["owner"], pinned: false, profileId: "default", profileName: "Default",
     projectId: fixtureIdentityValues.ProjectId["project"], title: "child", updatedAt: 10,
   };
@@ -456,12 +459,12 @@ test("plan intersections classify active and planned siblings while stabilizing 
   assert.deepEqual(grouped.mainEntries.map((entry) => entry.title), ["owner", "working", "pending-attention", "completed", "attention", "unrelated", "planned", "unrelated-plan", "resolved-attention"]);
   assert.deepEqual(grouped.snoozedEntries.map((entry) => entry.title), ["snoozed-attention"]);
   assert.deepEqual(grouped.settledEntries.map((entry) => entry.title), ["settled"]);
-  assert.deepEqual(getWorkbenchThreadClaimIntersections([owner], owner.identity, "plan"), {
+  assert.deepEqual(getWorkbenchThreadClaimIntersections([owner], owner.threadId, "plan"), {
     activeEntries: [],
     hasScope: true,
     plannedEntries: [],
   });
-  const intersections = getWorkbenchThreadClaimIntersections(entries, owner.identity, "plan");
+  const intersections = getWorkbenchThreadClaimIntersections(entries, owner.threadId, "plan");
   assert.deepEqual(intersections.activeEntries.map(({ entry }) => entry.title), ["working", "completed", "attention", "settled"]);
   assert.deepEqual(intersections.activeEntries.map(({ paths }) => paths), [
     ["src/feature"], ["src/feature"], ["src/feature/card.tsx"], ["src/feature/deep/file.ts"],
@@ -470,9 +473,9 @@ test("plan intersections classify active and planned siblings while stabilizing 
   const duplicateMatches = getWorkbenchThreadClaimIntersections([
     { ...owner, gitArcPlan: { ...owner.gitArcPlan, scopePaths: ["src/feature", "src/feature/card.tsx"] } },
     { ...attention, gitArc: { ...attention.gitArc!, claimedPaths: ["src/feature/card.tsx", "docs/unrelated.ts"] } },
-  ], owner.identity, "plan");
+  ], owner.threadId, "plan");
   assert.deepEqual(duplicateMatches.activeEntries.map(({ paths }) => paths), [["src/feature/card.tsx"]]);
-  assert.equal(getWorkbenchThreadClaimIntersections(entries, { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("missing") }, "plan").hasScope, false);
+  assert.equal(getWorkbenchThreadClaimIntersections(entries, fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("missing"), "plan").hasScope, false);
 });
 
 test("stashed claim intersections use retained paths rather than a pending plan", () => {
@@ -487,7 +490,7 @@ test("stashed claim intersections use retained paths rather than a pending plan"
       checkpointCommit: "b".repeat(40), intentDescription: "", intentName: "plan",
       scopePaths: ["docs"], updatedAt: "2026-08-20",
     },
-    identity: { harness: "codex" as const, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("stashed") },
+    provider: "codex" as const, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("stashed"),
     lifecycle: { kind: "completed" as const, reason: "providerInactive" as const, settled: false },
     metadata: { archived: false, pinned: false, snoozed: false },
     title: "stashed",
@@ -499,15 +502,15 @@ test("stashed claim intersections use retained paths rather than a pending plan"
       phase: "active" as const, proposals: [], updatedAt: "2026-08-20",
     },
     gitArcPlan: null,
-    identity: { harness: "codex" as const, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId) },
+    provider: "codex" as const, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
     title: threadId,
   });
   const entries = [owner, sibling("blocking", ["src/feature/card.tsx"]), sibling("unrelated", ["docs"])];
-  const stashed = getWorkbenchThreadClaimIntersections(entries, owner.identity, "stashed");
+  const stashed = getWorkbenchThreadClaimIntersections(entries, owner.threadId, "stashed");
   assert.deepEqual(stashed.activeEntries.map(({ entry, paths }) => [entry.title, paths]), [["blocking", ["src/feature/card.tsx"]]]);
   assert.deepEqual(stashed.plannedEntries, []);
-  assert.deepEqual(getWorkbenchThreadClaimIntersections(entries, owner.identity, "plan").activeEntries.map(({ entry }) => entry.title), ["unrelated"]);
-  assert.deepEqual(getWorkbenchThreadClaimIntersections([owner], owner.identity, "stashed").activeEntries, []);
+  assert.deepEqual(getWorkbenchThreadClaimIntersections(entries, owner.threadId, "plan").activeEntries.map(({ entry }) => entry.title), ["unrelated"]);
+  assert.deepEqual(getWorkbenchThreadClaimIntersections([owner], owner.threadId, "stashed").activeEntries, []);
   const mixed = {
     ...owner,
     gitArc: WorkbenchGitArcLifecycleStateSchema.parse({
@@ -515,7 +518,7 @@ test("stashed claim intersections use retained paths rather than a pending plan"
     }),
   };
   assert.deepEqual(getWorkbenchThreadClaimIntersections(
-    [mixed, ...entries.slice(1)], owner.identity, "stashed",
+    [mixed, ...entries.slice(1)], owner.threadId, "stashed",
   ).activeEntries.map(({ entry }) => entry.title), ["blocking"]);
 });
 
@@ -527,7 +530,7 @@ test("a thread observation names intersecting threads by identity with their ove
   const thread = (threadId: string, paths: string[], scopePaths: string[] = []): Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }> => ({
     activityAt: 10, entryKind: "thread", gitArc: paths.length ? arc(paths) : null,
     gitArcPlan: scopePaths.length ? { checkpointCommit: "d".repeat(40), intentDescription: "", intentName: "plan", scopePaths, updatedAt: "2026-08-20" } : null,
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId) },
+    provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
     lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
     metadata: { archived: false, pinned: false, snoozed: false }, title: threadId,
   });
@@ -535,13 +538,13 @@ test("a thread observation names intersecting threads by identity with their ove
   const { metadata: _metadata, ...common } = thread("child", ["src/child.ts"]);
   const child: WorkbenchThreadSidebarEntry = {
     ...common, entryKind: "subagent", createdAt: 1, updatedAt: 1, cwd: "C:/repo", directSubagentIndex: 0, name: "child",
-    parentThreadId: owner.identity.threadId, pinned: false, profileId: "worker", profileName: "Worker",
+    parentThreadId: owner.threadId, pinned: false, profileId: "worker", profileName: "Worker",
     projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
   };
-  const intersections = projectWorkbenchThreadClaimIntersections([owner, child, thread("blocking", ["src/feature/card.tsx"])], owner.identity);
-  assert.deepEqual(intersections.plan, { active: [{ harness: "codex", threadId: "blocking", paths: ["src/feature/card.tsx"] }], planned: [] });
+  const intersections = projectWorkbenchThreadClaimIntersections([owner, child, thread("blocking", ["src/feature/card.tsx"])], owner.threadId);
+  assert.deepEqual(intersections.plan, { active: [{ threadId: "blocking", paths: ["src/feature/card.tsx"] }], planned: [] });
   assert.equal(intersections.stashed, null, "a thread without a stash has no stash scope");
-  assert.deepEqual(projectWorkbenchThreadClaimIntersections([owner], { harness: "codex", threadId: "missing" }), { plan: null, stashed: null });
+  assert.deepEqual(projectWorkbenchThreadClaimIntersections([owner], fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("missing")), { plan: null, stashed: null });
 });
 
 test("lifecycle parsing preserves canonical attention variants and normalizes legacy reasons", () => {
@@ -825,7 +828,7 @@ test("grouping keeps terminal status while settlement moves it to other", () => 
   const entry = {
     activityAt: 1,
     entryKind: "thread" as const,
-    identity: { harness: "codex" as const, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") },
+    provider: "codex" as const, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"),
     lifecycle: { agent: { agentStatus: "completed" as const, turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("turn") }, kind: "completed" as const, reason: "agentCompleted" as const, settled: false },
     metadata: { archived: false as const, pinned: false, snoozed: false },
     title: "Thread",
@@ -846,7 +849,7 @@ test("project summaries count each top-level thread's own status", () => {
     activityAt,
     entryKind: "thread",
     ...(gitArc ? { gitArc } : {}),
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId) },
+    provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
     lifecycle,
     metadata: { archived: false, pinned: false, snoozed },
     title: threadId,
@@ -867,7 +870,7 @@ test("project summaries count each top-level thread's own status", () => {
     cwd: "C:/repo",
     directSubagentIndex: 0,
     entryKind: "subagent",
-    identity: { harness: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["child"] },
+    provider: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["child"],
     lifecycle: { agent: { agentStatus: "working", turnId: fixtureIdentityValues.WorkbenchTurnId["turn"] }, kind: "working", reason: "acceptedIntent", settled: false },
     name: "child",
     parentThreadId: fixtureIdentityValues.WorkbenchThreadId["parent"],
@@ -882,7 +885,7 @@ test("project summaries count each top-level thread's own status", () => {
     parent,
     child,
     { ...thread("waiting", { agent: { agentStatus: "working", turnId: fixtureIdentityValues.WorkbenchTurnId["wait-turn"] }, kind: "working", reason: "acceptedIntent", settled: false }), waitingFor: "subagents" },
-    { ...child, identity: { ...child.identity, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("blocked-child") }, parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("waiting"), lifecycle: { agent: { agentStatus: "blocked" }, kind: "needsAttention", reason: "agentBlocked", settled: false } },
+    { ...child, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("blocked-child"), parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("waiting"), lifecycle: { agent: { agentStatus: "blocked" }, kind: "needsAttention", reason: "agentBlocked", settled: false } },
     thread("attention", { kind: "needsAttention", reason: "noActiveTurn", settled: false }, arc, 1, true),
     thread("active-attention", { kind: "needsAttention", reason: "noActiveTurn", settled: false }),
     thread("stopped", { kind: "stopped", reason: "userMarkedStopped", settled: false }),
@@ -911,31 +914,31 @@ test("project summaries count each top-level thread's own status", () => {
     unsettledThreads: [
       {
         activityAt: 1,
-        identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("waiting") },
+        provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("waiting"),
         status: "waiting",
         title: "waiting",
       },
       {
         activityAt: 1,
-        identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("attention") },
+        provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("attention"),
         status: "needsAttention",
         title: "attention",
       },
       {
         activityAt: 1,
-        identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("active-attention") },
+        provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("active-attention"),
         status: "needsAttentionActive",
         title: "active-attention",
       },
       {
         activityAt: 1,
-        identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("stopped") },
+        provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("stopped"),
         status: "stopped",
         title: "stopped",
       },
       {
         activityAt: 1,
-        identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("proposed") },
+        provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("proposed"),
         status: "proposedCommit",
         title: "proposed",
       },
@@ -947,12 +950,12 @@ test("pinned summary rows carry wait targets and leave out snoozed and settled p
   const pinnedThread: Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }> = {
     activityAt: 2,
     entryKind: "thread",
-    identity: { harness: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["pinned"] },
+    provider: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["pinned"],
     lifecycle: { agent: { agentStatus: "working", turnId: fixtureIdentityValues.WorkbenchTurnId["turn"] }, kind: "working", reason: "acceptedIntent", settled: false },
     metadata: { archived: false, pinned: true, snoozed: false },
     title: "Pinned provider",
     waitingOnThreads: [{
-      identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("target") },
+      threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("target"),
       projectId: fixtureIdentityValues.ProjectId["project"], title: "Target",
     }],
   };

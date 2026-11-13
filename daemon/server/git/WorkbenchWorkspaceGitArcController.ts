@@ -25,7 +25,6 @@ import type { GitArcRepositoryScope } from "workbench-shared/workbench/git/git-a
 import type { GitArcScopeState } from "workbench-shared/workbench/git/git-arc-state";
 
 import type { ResolvedProjectRoot } from "../lib/project";
-import type { WorkbenchHarness } from "workbench-shared/types";
 import type {
   GitArcClaimViewResult,
   GitArcHeldPathsResult,
@@ -179,8 +178,8 @@ export interface GitArcStackFamily {
   parentThreadId: string | null;
 }
 
-function identityKey(harness: string, threadId: string) {
-  return `${harness.toLowerCase()}\0${threadId.toLowerCase()}`;
+function identityKey(threadId: string) {
+  return threadId.toLowerCase();
 }
 
 export default class WorkbenchWorkspaceGitArcController {
@@ -199,21 +198,21 @@ export default class WorkbenchWorkspaceGitArcController {
     )))).flat();
     const groups = new Map<string, Array<{ member: RepoMember; state: GitArcLifecycleState }>>();
     for (const value of localStates) {
-      const key = identityKey(value.state.harness, value.state.threadId);
+      const key = identityKey(value.state.threadId);
       groups.set(key, [...groups.get(key) ?? [], value]);
     }
     return [...groups.values()].map((values) => this.aggregateLifecycle(project, values));
   }
 
-  async findLifecycleState(project: AgentEndpointProjectResolution, harness: WorkbenchHarness, threadId: string) {
+  async findLifecycleState(project: AgentEndpointProjectResolution, threadId: string) {
     const members = await this.resolveRepoMembers(project);
-    return await this.findLifecycleStateInMembers(project, members, harness, threadId);
+    return await this.findLifecycleStateInMembers(project, members, threadId);
   }
 
-  async hasLiveClaims(project: AgentEndpointProjectResolution, harness: WorkbenchHarness, threadId: string) {
+  async hasLiveClaims(project: AgentEndpointProjectResolution, threadId: string) {
     const members = await this.resolveRepoMembers(project);
     const claims = await Promise.all(members.map(async (member) => (
-      await this.local.hasLiveClaimsAtRepoRoot({ cwd: member.repoRoot, harness, threadId })
+      await this.local.hasLiveClaimsAtRepoRoot({ cwd: member.repoRoot, threadId })
     )));
     return claims.some(Boolean);
   }
@@ -221,16 +220,15 @@ export default class WorkbenchWorkspaceGitArcController {
   private async findLifecycleStateInMembers(
     project: AgentEndpointProjectResolution,
     members: readonly RepoMember[],
-    harness: WorkbenchHarness,
     threadId: string,
   ) {
-    const values = await this.findMemberLifecycleStates(members, harness, threadId);
+    const values = await this.findMemberLifecycleStates(members, threadId);
     return values.length ? this.aggregateLifecycle(project, values) : null;
   }
 
-  private async findMemberLifecycleStates(members: readonly RepoMember[], harness: WorkbenchHarness, threadId: string) {
+  private async findMemberLifecycleStates(members: readonly RepoMember[], threadId: string) {
     return (await Promise.all(members.map(async (member) => {
-      const state = await this.local.findLifecycleState({ cwd: member.repoRoot, harness, threadId });
+      const state = await this.local.findLifecycleState({ cwd: member.repoRoot, threadId });
       return state ? { member, state } : null;
     }))).flatMap((value) => value ? [value] : []);
   }
@@ -242,21 +240,21 @@ export default class WorkbenchWorkspaceGitArcController {
     )))).flat();
     const groups = new Map<string, Array<{ member: RepoMember; state: GitArcPlanState }>>();
     for (const value of localStates) {
-      const key = identityKey(value.state.harness, value.state.threadId);
+      const key = identityKey(value.state.threadId);
       groups.set(key, [...groups.get(key) ?? [], value]);
     }
     return [...groups.values()].map((values) => this.aggregatePlan(project, values));
   }
 
-  async findPlanState(project: AgentEndpointProjectResolution, harness: WorkbenchHarness, threadId: string) {
+  async findPlanState(project: AgentEndpointProjectResolution, threadId: string) {
     return (await this.listPlanStates(project)).find((state) => (
-      state.harness === harness && state.threadId === threadId
+      state.threadId === threadId
     )) ?? null;
   }
 
   /** Inactive members with scope; an all-empty plan keeps every member so start still rejects it. */
-  private async inactivePlanRefs(project: AgentEndpointProjectResolution, harness: WorkbenchHarness, threadId: string) {
-    const members = (await this.findPlanState(project, harness, threadId))?.members ?? [];
+  private async inactivePlanRefs(project: AgentEndpointProjectResolution, threadId: string) {
+    const members = (await this.findPlanState(project, threadId))?.members ?? [];
     const scoped = members.filter(({ scopePaths }) => scopePaths.length);
     return new Map((scoped.length ? scoped : members).map(({ repoRoot, checkpointCommit }) => [repoRoot, checkpointCommit]));
   }
@@ -268,13 +266,12 @@ export default class WorkbenchWorkspaceGitArcController {
 
   async checkActiveClaimPaths(
     project: AgentEndpointProjectResolution,
-    harness: WorkbenchHarness,
     threadId: string,
     absolutePaths: readonly string[],
   ): Promise<WorkbenchFileClaimCheckResult> {
     const members = await this.resolveRepoMembers(project);
     const [memberStates, ignoredPaths] = await Promise.all([
-      this.findMemberLifecycleStates(members, harness, threadId),
+      this.findMemberLifecycleStates(members, threadId),
       this.listIgnoredPatchPaths(project, members, absolutePaths),
     ]);
     const lifecycle = memberStates.length ? this.aggregateLifecycle(project, memberStates) : null;
@@ -330,7 +327,7 @@ export default class WorkbenchWorkspaceGitArcController {
     const members = await this.resolveRepoMembers(project);
     const refs = this.refsByRepo(project, members, request.refs);
     if (request.checkpointCommit) refs.set((await this.callerMember(project, members, request)).repoRoot, request.checkpointCommit);
-    if (!refs.size) for (const [repoRoot, ref] of await this.inactivePlanRefs(project, request.harness, request.threadId)) refs.set(repoRoot, ref);
+    if (!refs.size) for (const [repoRoot, ref] of await this.inactivePlanRefs(project, request.threadId)) refs.set(repoRoot, ref);
     const selected = members.filter((member) => refs.has(member.repoRoot));
     if (!selected.length) throw new GitArcRejectionError({ reason: "missingInactiveMembers" }, "This workspace Git arc has no matching inactive plan members.");
     const values = await Promise.all(selected.map(async (member) => ({
@@ -338,7 +335,6 @@ export default class WorkbenchWorkspaceGitArcController {
       result: await this.local.findPlanClaimCollisions({
         checkpointCommit: refs.get(member.repoRoot),
         cwd: member.repoRoot,
-        harness: request.harness,
         threadId: request.threadId,
       }),
     })));
@@ -436,17 +432,17 @@ export default class WorkbenchWorkspaceGitArcController {
     return new Map(listed.flat());
   }
 
-  async releaseActiveClaim(project: AgentEndpointProjectResolution, harness: WorkbenchHarness, threadId: string) {
+  async releaseActiveClaim(project: AgentEndpointProjectResolution, threadId: string) {
     const members = await this.resolveRepoMembers(project);
-    const lifecycle = await this.findLifecycleState(project, harness, threadId);
+    const lifecycle = await this.findLifecycleState(project, threadId);
     const selected = members.filter((member) => lifecycle?.members.some(({ repoRoot }) => repoRoot === member.repoRoot));
     if (!selected.length) return;
     await this.runMembers(
       selected,
-      async (member) => await this.local.releaseActiveClaim({ cwd: member.repoRoot, harness, threadId }),
+      async (member) => await this.local.releaseActiveClaim({ cwd: member.repoRoot, threadId }),
       undefined,
       "write",
-      { harness, project, threadId },
+      { project, threadId },
     );
   }
 
@@ -488,23 +484,23 @@ export default class WorkbenchWorkspaceGitArcController {
   }
 
   /** Every Git member re-syncs, so a document dropped from the list unhides wherever it lives. */
-  async admitProcessDocuments(project: AgentEndpointProjectResolution, harness: WorkbenchHarness, threadId: string, paths: readonly string[]) {
+  async admitProcessDocuments(project: AgentEndpointProjectResolution, threadId: string, paths: readonly string[]) {
     const members = await this.resolveRepoMembers(project);
     const placed = this.placeProcessDocuments(project, members, paths);
     const selected = members.filter(member => !isMachineMember(member));
     if (!selected.length) return;
     await this.runMembers(selected, async member => await this.local.admitProcessDocuments({
-      cwd: member.repoRoot, harness, paths: placed.get(member.repoRoot) ?? [], threadId,
+      cwd: member.repoRoot, paths: placed.get(member.repoRoot) ?? [], threadId,
     }));
   }
 
-  async backupProcessDocuments(project: AgentEndpointProjectResolution, harness: WorkbenchHarness, threadId: string, paths: readonly string[]) {
+  async backupProcessDocuments(project: AgentEndpointProjectResolution, threadId: string, paths: readonly string[]) {
     const members = await this.resolveRepoMembers(project);
     const placed = this.placeProcessDocuments(project, members, paths);
     const selected = members.filter(({ repoRoot }) => placed.has(repoRoot));
     if (!selected.length) return [];
     const values = await this.runMembers(selected, async member => await this.local.backupProcessDocuments({
-      cwd: member.repoRoot, harness, paths: placed.get(member.repoRoot)!, threadId,
+      cwd: member.repoRoot, paths: placed.get(member.repoRoot)!, threadId,
     }));
     return values.flatMap(({ result }) => result ? [result] : []);
   }
@@ -513,13 +509,12 @@ export default class WorkbenchWorkspaceGitArcController {
     project: AgentEndpointProjectResolution,
     identities: ReadonlyArray<{
       durableProposalIds?: Array<{ proposalIds: string[]; rootId: string }>;
-      harness: WorkbenchHarness;
       threadId: string;
     }>,
-  ): Promise<GitArcRetentionResult & { deferredIdentities: Array<{ harness: WorkbenchHarness; threadId: string }> }> {
+  ): Promise<GitArcRetentionResult & { deferredIdentities: Array<{ threadId: string }> }> {
     const members = await this.resolveRepoMembers(project);
     const result = {
-      deferredIdentities: [] as Array<{ harness: WorkbenchHarness; threadId: string }>,
+      deferredIdentities: [] as Array<{ threadId: string }>,
       prunedRefCount: 0, registryEntryRemoved: false,
     };
     for (const identity of identities) {
@@ -531,7 +526,6 @@ export default class WorkbenchWorkspaceGitArcController {
             durableProposalIds: (identity.durableProposalIds ?? [])
               .filter(({ rootId }) => member.roots.some(root => root.id === rootId))
               .flatMap(({ proposalIds }) => proposalIds),
-            harness: identity.harness,
             threadId: identity.threadId,
           }),
           async (member) => {
@@ -540,7 +534,6 @@ export default class WorkbenchWorkspaceGitArcController {
               durableProposalIds: (identity.durableProposalIds ?? [])
                 .filter(({ rootId }) => member.roots.some(root => root.id === rootId))
                 .flatMap(({ proposalIds }) => proposalIds),
-              harness: identity.harness,
               threadId: identity.threadId,
             })) {
               throw new WorkspaceGitArcRetentionDeferredError();
@@ -566,9 +559,9 @@ export default class WorkbenchWorkspaceGitArcController {
   /** Stamp accepted rows status showed their owner; only members with unviewed rows take a write lease. */
   async markAcceptedViewed(
     project: AgentEndpointProjectResolution,
-    input: { harness: WorkbenchHarness; proposalIds: string[]; threadId: string },
+    input: { proposalIds: string[]; threadId: string },
   ) {
-    const members = await this.joinedMembers(await this.resolveRepoMembers(project), input.harness, input.threadId);
+    const members = await this.joinedMembers(await this.resolveRepoMembers(project), input.threadId);
     const unviewed = await this.runMembers(members, async member => await this.local.readUnviewedAccepted({
       cwd: member.repoRoot, ...input,
     }), undefined, "read");
@@ -576,7 +569,7 @@ export default class WorkbenchWorkspaceGitArcController {
     if (!stale.length) return;
     const proposalIds = new Map<string, string[]>(stale.map(({ member, result }) => [member.repoRoot, result]));
     await this.runMembers(stale.map(({ member }) => member), async member => await this.local.markAcceptedViewed({
-      cwd: member.repoRoot, harness: input.harness, threadId: input.threadId, proposalIds: proposalIds.get(member.repoRoot) ?? [],
+      cwd: member.repoRoot, threadId: input.threadId, proposalIds: proposalIds.get(member.repoRoot) ?? [],
     }), undefined, "write");
   }
 
@@ -588,9 +581,9 @@ export default class WorkbenchWorkspaceGitArcController {
     const members = await this.resolveRepoMembers(project);
     switch (request.action) {
       case "arcStatus": {
-        const joined = await this.joinedMembers(members, request.harness, request.threadId);
+        const joined = await this.joinedMembers(members, request.threadId);
         const values = await this.runMembers(joined, member => this.local.readStatus({
-          cwd: member.repoRoot, harness: request.harness, threadId: request.threadId,
+          cwd: member.repoRoot, threadId: request.threadId,
         }), undefined, "read");
         const result: GitArcStatus = {
           pending: [], accepted: [], dirtyClaims: [], cleanClaims: [], stashedClaims: [], unclaimedDirt: [], recovery: [], unavailableRecovery: [],
@@ -627,17 +620,17 @@ export default class WorkbenchWorkspaceGitArcController {
       case "arcTree": {
         const selected = request.into
           ? [this.mirrorMember(members, request.into)]
-          : await this.joinedMembers(members, request.harness, request.threadId);
+          : await this.joinedMembers(members, request.threadId);
         // Mirroring happens at ingress after these member read gates are released.
         const values = await this.runMembers(selected, async member => await this.local.readClaimView({
-          cwd: member.repoRoot, harness: request.harness, threadId: request.threadId, holdOwn: request.holdOwn, signal: options.signal,
+          cwd: member.repoRoot, threadId: request.threadId, holdOwn: request.holdOwn, signal: options.signal,
           stackParentThreadId: options.stackFamily?.parentThreadId ?? null,
         }), undefined, "read");
         return { repositories: values.map(({ result }) => result) } satisfies GitArcClaimViewResult;
       }
       case "arcHeld": {
-        const values = await this.runMembers(await this.joinedMembers(members, request.harness, request.threadId), async member => await this.local.readHeldPaths({
-          cwd: member.repoRoot, harness: request.harness, threadId: request.threadId, holdOwn: request.holdOwn,
+        const values = await this.runMembers(await this.joinedMembers(members, request.threadId), async member => await this.local.readHeldPaths({
+          cwd: member.repoRoot, threadId: request.threadId, holdOwn: request.holdOwn,
           signal: options.signal, stackParentThreadId: options.stackFamily?.parentThreadId ?? null,
         }), undefined, "read");
         return { repositories: values.map(({ result }) => result) } satisfies GitArcHeldPathsResult;
@@ -646,7 +639,7 @@ export default class WorkbenchWorkspaceGitArcController {
       case "arcClaims": return await this.executeClaimChanges(project, members, request, options.stackFamily);
       case "arcScope": {
         const values = await this.runMembers(members, async (member) => await this.local.readScope({
-          cwd: member.repoRoot, harness: request.harness, threadId: request.threadId,
+          cwd: member.repoRoot, threadId: request.threadId,
         }), undefined, "read");
         const present = values.flatMap(({ member, result }) => result ? [{ member, result }] : []);
         return present.length ? {
@@ -718,10 +711,10 @@ export default class WorkbenchWorkspaceGitArcController {
   }
 
   /** Nested worktrees join a thread's agent-facing reads only once it holds arc state there; configured roots always do. */
-  private async joinedMembers(members: readonly RepoMember[], harness: WorkbenchHarness, threadId: string) {
+  private async joinedMembers(members: readonly RepoMember[], threadId: string) {
     const joined = await Promise.all(members.map(async (member) => {
       if (!member.roots.every(isNestedGitWorktreeRoot)) return true;
-      const input = { cwd: member.repoRoot, harness, threadId };
+      const input = { cwd: member.repoRoot, threadId };
       return Boolean(await this.local.findLifecycleState(input) ?? await this.local.findPlanState(input));
     }));
     return members.filter((_member, index) => joined[index]);
@@ -746,7 +739,7 @@ export default class WorkbenchWorkspaceGitArcController {
    * The repository an unnamed request targets. Daemon projects' own root is scratch, never a member, so they use the
    * machine repository holding the thread's arc state, else the first machine root.
    */
-  private async callerMember(project: AgentEndpointProjectResolution, members: readonly RepoMember[], identity: { harness: WorkbenchHarness; threadId: string }) {
+  private async callerMember(project: AgentEndpointProjectResolution, members: readonly RepoMember[], identity: { threadId: string }) {
     if (project.project.kind !== "daemon") return this.memberForRoot(members, project.root);
     const machine = members.filter(isMachineMember);
     const holding = (await Promise.all(machine.map(async (member) => {
@@ -868,7 +861,7 @@ export default class WorkbenchWorkspaceGitArcController {
     operation: (member: RepoMember) => Promise<T>,
     preflight?: (member: RepoMember) => Promise<void>,
     mode: "read" | "write" = "write",
-    observation?: { harness: WorkbenchHarness; project: AgentEndpointProjectResolution; threadId: string },
+    observation?: { project: AgentEndpointProjectResolution; threadId: string },
   ) {
     if (!selected.length) throw new GitArcRejectionError({ reason: "missingWorkspaceMembers" }, "This workspace Git arc has no matching repository members.");
     const run = mode === "read" ? this.transitions.readMany.bind(this.transitions) : this.transitions.runMany.bind(this.transitions);
@@ -908,14 +901,13 @@ export default class WorkbenchWorkspaceGitArcController {
 
   private async observeMemberClaims(
     members: readonly RepoMember[],
-    observation: { harness: WorkbenchHarness; project: AgentEndpointProjectResolution; threadId: string },
+    observation: { project: AgentEndpointProjectResolution; threadId: string },
   ) {
     if (!this.observeClaimSnapshot) return;
     for (const member of members) {
       try {
         const state = await this.local.findLifecycleState({
           cwd: member.repoRoot,
-          harness: observation.harness,
           threadId: observation.threadId,
         });
         const roots = member.roots.map(({ id }) => ({ paths: [] as string[], rootId: id }));
@@ -933,7 +925,6 @@ export default class WorkbenchWorkspaceGitArcController {
         }
         const updatedAt = state ? Date.parse(state.updatedAt) : Number.NaN;
         const snapshots = claimSnapshotsFor({
-          harness: observation.harness,
           observedAt: Number.isFinite(updatedAt) ? updatedAt : Date.now(),
           threadId: observation.threadId,
         }, observation.project, member.roots.map((root) => ({
@@ -1052,7 +1043,7 @@ export default class WorkbenchWorkspaceGitArcController {
     await this.rejectMachinePaths(additions);
     const scopes = new Map(await Promise.all(members.map(async (member) => [
       member.repoRoot,
-      await this.local.readScope({ cwd: member.repoRoot, harness: request.harness, threadId: request.threadId }),
+      await this.local.readScope({ cwd: member.repoRoot, threadId: request.threadId }),
     ] as const)));
     const inheritedIntent = [...scopes.values()].find((scope) => scope)?.intentName;
     const changed = new Set([...additions, ...removals].map(({ member }) => member.repoRoot));
@@ -1077,7 +1068,7 @@ export default class WorkbenchWorkspaceGitArcController {
       const addition = additions.find((group) => group.member === member);
       const removePaths = removals.find((group) => group.member === member)?.paths ?? [];
       const input = {
-        cwd: member.repoRoot, harness: request.harness, threadId: request.threadId,
+        cwd: member.repoRoot, threadId: request.threadId,
         addPaths: addition?.paths ?? [], adoptPaths: addition?.adoptPaths ?? [], removePaths,
         inherit: request.inherit,
       };
@@ -1092,7 +1083,7 @@ export default class WorkbenchWorkspaceGitArcController {
         stackParentThreadId: stackFamily?.parentThreadId ?? null,
         start: starting && !publishesOnly(member),
       });
-    }, undefined, "write", { harness: request.harness, project, threadId: request.threadId });
+    }, undefined, "write", { project, threadId: request.threadId });
     return this.aggregateResults(project, values);
   }
 
@@ -1109,14 +1100,14 @@ export default class WorkbenchWorkspaceGitArcController {
       const group = groups.find((candidate) => candidate.member.repoRoot === member.repoRoot)!;
       await this.absorbMachineBaseline(member, group.paths, group.adoptPaths);
       const input = {
-        adoptPaths: group.adoptPaths, cwd: member.repoRoot, harness: request.harness,
+        adoptPaths: group.adoptPaths, cwd: member.repoRoot,
         intentDescription: request.intentDescription, intentName: request.intentName, paths: group.paths,
         stackParentThreadId: stackFamily?.parentThreadId ?? null, threadId: request.threadId,
       };
       return request.action === "plan"
         ? await this.local.createPlan(input)
         : await this.local.createAndStartPlan(input);
-    }, undefined, "write", { harness: request.harness, project, threadId: request.threadId });
+    }, undefined, "write", { project, threadId: request.threadId });
     return this.aggregateResults(project, values);
   }
 
@@ -1131,7 +1122,7 @@ export default class WorkbenchWorkspaceGitArcController {
     if (!removes) await this.rejectMachinePaths(groups);
     const values = await this.runMembers(groups.map(({ member }) => member), async (member) => {
       const paths = groups.find((candidate) => candidate.member.repoRoot === member.repoRoot)!.paths;
-      const input = { cwd: member.repoRoot, harness: request.harness, paths, threadId: request.threadId };
+      const input = { cwd: member.repoRoot, paths, threadId: request.threadId };
       if (!removes && !adopts) await this.absorbMachineBaseline(member, paths, []);
       switch (request.action) {
         case "planAdd": return await this.local.addToPlan(input);
@@ -1141,7 +1132,7 @@ export default class WorkbenchWorkspaceGitArcController {
         case "arcAdopt": return await this.local.adoptIntoArc(input);
         case "arcRemove": return await this.local.removeFromArc(input);
       }
-    }, undefined, "write", { harness: request.harness, project, threadId: request.threadId });
+    }, undefined, "write", { project, threadId: request.threadId });
     return this.aggregateResults(project, values);
   }
 
@@ -1153,7 +1144,7 @@ export default class WorkbenchWorkspaceGitArcController {
     const selectedPaths = request.paths?.length
       ? new Map(this.groupRootPaths(project, members, request.paths, []).map(group => [group.member.repoRoot, group.paths]))
       : null;
-    const lifecycle = await this.findLifecycleStateInMembers(project, members, request.harness, request.threadId);
+    const lifecycle = await this.findLifecycleStateInMembers(project, members, request.threadId);
     const claimedRepoRoots = new Set(lifecycle?.members
       .filter(({ claimedPaths }) => claimedPaths.length > 0)
       .map(({ repoRoot }) => repoRoot));
@@ -1162,22 +1153,22 @@ export default class WorkbenchWorkspaceGitArcController {
     const values = await this.runMembers(
       selected,
       async (member) => await this.local.releaseArc({
-        cwd: member.repoRoot, disown: request.disown, harness: request.harness,
+        cwd: member.repoRoot, disown: request.disown,
         paths: selectedPaths?.get(member.repoRoot) ?? [], threadId: request.threadId,
       }),
       request.disown ? undefined : async (member) => await this.local.assertArcReleasable({
-        cwd: member.repoRoot, harness: request.harness, threadId: request.threadId,
+        cwd: member.repoRoot, threadId: request.threadId,
       }),
       "write",
-      { harness: request.harness, project, threadId: request.threadId },
+      { project, threadId: request.threadId },
     );
     return this.aggregateResults(project, values);
   }
 
-  async blocksThreadSettlement(project: AgentEndpointProjectResolution, harness: WorkbenchHarness, threadId: string) {
+  async blocksThreadSettlement(project: AgentEndpointProjectResolution, threadId: string) {
     const members = await this.resolveRepoMembers(project);
     const blocked = await Promise.all(members.map(async (member) => (
-      await this.local.blocksThreadSettlementAtRepoRoot({ cwd: member.repoRoot, harness, threadId })
+      await this.local.blocksThreadSettlementAtRepoRoot({ cwd: member.repoRoot, threadId })
     )));
     return blocked.some(Boolean);
   }
@@ -1186,7 +1177,7 @@ export default class WorkbenchWorkspaceGitArcController {
     members: readonly RepoMember[],
     select: () => Promise<readonly RepoMember[]>,
     prepare: (member: RepoMember) => Promise<GitArcPreparedOperation<T>>,
-    observations: readonly { harness: WorkbenchHarness; project: AgentEndpointProjectResolution; threadId: string }[],
+    observations: readonly { project: AgentEndpointProjectResolution; threadId: string }[],
   ) {
     return await this.transitions.runMany(members.map(({ repoRoot }) => repoRoot), async () => {
       try {
@@ -1241,7 +1232,7 @@ export default class WorkbenchWorkspaceGitArcController {
     const values = await this.runPreparedMembers(
       members,
       async () => {
-        const lifecycle = await this.findLifecycleStateInMembers(project, members, request.harness, request.threadId);
+        const lifecycle = await this.findLifecycleStateInMembers(project, members, request.threadId);
         if (request.action === "arcStash" && lifecycle?.stashedPaths?.length) {
           throw new Error("This thread already has a stash. Restore or discard it before saving another.");
         }
@@ -1251,10 +1242,10 @@ export default class WorkbenchWorkspaceGitArcController {
         return members.filter(member => selected.has(member.repoRoot));
       },
       member => this.local.prepareStashOperation(
-        { cwd: member.repoRoot, harness: request.harness, threadId: request.threadId },
+        { cwd: member.repoRoot, threadId: request.threadId },
         request.action === "arcStash" ? "stash" : "unstash",
       ),
-      [{ harness: request.harness, project, threadId: request.threadId }],
+      [{ project, threadId: request.threadId }],
     );
     return this.aggregateResults(project, values);
   }
@@ -1266,7 +1257,7 @@ export default class WorkbenchWorkspaceGitArcController {
     request: Extract<GitCheckpointRequest, { action: "arcStack" | "arcUnstack" }>,
     stackFamily?: GitArcStackFamily,
   ) {
-    const identity = { harness: request.harness, threadId: request.threadId };
+    const identity = { threadId: request.threadId };
     const prepared = new Map<string, GitArcPreparedOperation<GitArcStackResult>>();
     const values = await this.runPreparedMembers(
       members,
@@ -1298,7 +1289,7 @@ export default class WorkbenchWorkspaceGitArcController {
     };
   }
 
-  private async latestOwnStackLayerId(members: readonly RepoMember[], identity: { harness: WorkbenchHarness; threadId: string }) {
+  private async latestOwnStackLayerId(members: readonly RepoMember[], identity: { threadId: string }) {
     const tops = await Promise.all(members.map(async member => await this.local.readTopStackLayer({ ...identity, cwd: member.repoRoot })));
     const latest = tops.flatMap(layer => layer ? [layer] : [])
       .sort((left, right) => right.sealedAt.localeCompare(left.sealedAt))[0];
@@ -1314,14 +1305,14 @@ export default class WorkbenchWorkspaceGitArcController {
     await this.runPreparedMembers(
       members,
       async () => {
-        const lifecycle = await this.findLifecycleStateInMembers(project, members, request.harness, request.threadId);
+        const lifecycle = await this.findLifecycleStateInMembers(project, members, request.threadId);
         const selected = new Set(lifecycle?.members.filter(member => member.stashedPaths?.length).map(member => member.repoRoot));
         return members.filter(member => selected.has(member.repoRoot));
       },
       member => this.local.prepareStashOperation({
-        cwd: member.repoRoot, harness: request.harness, threadId: request.threadId,
+        cwd: member.repoRoot, threadId: request.threadId,
       }, "discard"),
-      [{ harness: request.harness, project, threadId: request.threadId }],
+      [{ project, threadId: request.threadId }],
     );
     return { ok: true as const };
   }
@@ -1329,7 +1320,6 @@ export default class WorkbenchWorkspaceGitArcController {
   /** Moves a source's complete claims and stash to `input.threadId`, or only the selected live claims when `paths` is set. */
   async adopt(project: AgentEndpointProjectResolution, input: GitArcAdoptionInput, beforeTransfer?: () => Promise<void>, paths?: string[]) {
     const members = await this.resolveRepoMembers(project);
-    const harness = input.harness ?? "codex";
     if (paths) {
       const groups = this.groupRootPaths(project, members, paths, []);
       const selected = new Map(groups.map(group => [group.member.repoRoot, group.paths]));
@@ -1338,7 +1328,7 @@ export default class WorkbenchWorkspaceGitArcController {
         members,
         async () => {
           await beforeTransfer?.();
-          const source = await this.findLifecycleStateInMembers(project, members, input.source.harness, input.source.threadId);
+          const source = await this.findLifecycleStateInMembers(project, members, input.source.threadId);
           stashMembers = new Set(source?.members.filter(member => member.stashedPaths?.length).map(member => member.repoRoot));
           assertGitArcAdoptionStashChoice(input, stashMembers.size > 0);
           return members.filter(member => selected.has(member.repoRoot)
@@ -1346,12 +1336,11 @@ export default class WorkbenchWorkspaceGitArcController {
         },
         member => this.local.prepareAdoption({
           ...input,
-          harness,
           cwd: member.repoRoot,
           selectedPaths: selected.get(member.repoRoot) ?? [],
           ...stashChoiceForMember(input, stashMembers.has(member.repoRoot)),
         }),
-        [{ harness, project, threadId: input.threadId }, { ...input.source, project }],
+        [{ project, threadId: input.threadId }, { ...input.source, project }],
       );
       return this.aggregateResults(project, values);
     }
@@ -1361,8 +1350,8 @@ export default class WorkbenchWorkspaceGitArcController {
       async () => {
         await beforeTransfer?.();
         const [source, caller] = await Promise.all([
-          this.findLifecycleStateInMembers(project, members, input.source.harness, input.source.threadId),
-          this.findLifecycleStateInMembers(project, members, harness, input.threadId),
+          this.findLifecycleStateInMembers(project, members, input.source.threadId),
+          this.findLifecycleStateInMembers(project, members, input.threadId),
         ]);
         stashMembers = new Set(source?.members.filter(member => member.stashedPaths?.length).map(member => member.repoRoot));
         assertGitArcAdoptionStashChoice(input, stashMembers.size > 0);
@@ -1376,11 +1365,10 @@ export default class WorkbenchWorkspaceGitArcController {
       },
       member => this.local.prepareAdoption({
         ...input,
-        harness,
         cwd: member.repoRoot,
         ...stashChoiceForMember(input, stashMembers.has(member.repoRoot)),
       }),
-      [{ harness, project, threadId: input.threadId }, { ...input.source, project }],
+      [{ project, threadId: input.threadId }, { ...input.source, project }],
     );
     return this.aggregateResults(project, values);
   }
@@ -1389,9 +1377,8 @@ export default class WorkbenchWorkspaceGitArcController {
     project: AgentEndpointProjectResolution,
     input: {
       cwd: string;
-      harness: WorkbenchHarness;
       threadId: string;
-      destination: { harness: WorkbenchHarness; threadId: string };
+      destination: { threadId: string };
       paths: string[];
       fromPlan?: GitArcPlanTransferEdit;
       transferStash?: boolean;
@@ -1412,11 +1399,11 @@ export default class WorkbenchWorkspaceGitArcController {
       async () => {
         await beforeTransfer?.();
         if (input.fromPlan) {
-          const source = { harness: input.harness, threadId: input.threadId };
+          const source = { threadId: input.threadId };
           const resolved = await Promise.all(members.map(async member => ({
             member,
             selection: await this.local.resolvePlanTransfer({
-              cwd: member.repoRoot, harness: input.destination.harness, threadId: input.destination.threadId, source,
+              cwd: member.repoRoot, threadId: input.destination.threadId, source,
               addPaths: planEdits.get(member.repoRoot)?.addPaths ?? [], removePaths: planEdits.get(member.repoRoot)?.removePaths ?? [],
             }),
           })));
@@ -1432,7 +1419,7 @@ export default class WorkbenchWorkspaceGitArcController {
             throw new Error("The subagent's plan covers none of the releasing thread's claims, and the request edits nothing.");
           }
         }
-        const parent = await this.findLifecycleStateInMembers(project, members, input.harness, input.threadId);
+        const parent = await this.findLifecycleStateInMembers(project, members, input.threadId);
         stashMembers = new Set(parent?.members.filter(member => member.stashedPaths?.length).map(member => member.repoRoot));
         sourceHasStash = stashMembers.size > 0;
         if (sourceHasStash && input.transferStash === undefined) {
@@ -1450,15 +1437,14 @@ export default class WorkbenchWorkspaceGitArcController {
         const planEdit = planEdits.get(member.repoRoot);
         if (paths || input.transferStash === true && stashMembers.has(member.repoRoot)) return await this.local.prepareReleaseToChild({
           cwd: member.repoRoot,
-          harness: input.destination.harness,
           threadId: input.destination.threadId,
-          source: { harness: input.harness, threadId: input.threadId },
+          source: { threadId: input.threadId },
           selectedPaths: paths ?? [],
           ...(planEdit ? { planEdit } : {}),
           transferStash: transferStashForMember(input.transferStash, stashMembers.has(member.repoRoot)),
         });
         const scope = await this.local.readScope({
-          cwd: member.repoRoot, harness: input.harness, threadId: input.threadId,
+          cwd: member.repoRoot, threadId: input.threadId,
         });
         if (!scope) throw new Error("The releasing thread's unaffected claims are unavailable.");
         const result = {
@@ -1469,7 +1455,7 @@ export default class WorkbenchWorkspaceGitArcController {
         };
         return { result, apply: async () => result, rollback: async () => {} };
       },
-      [{ harness: input.harness, project, threadId: input.threadId }, { ...input.destination, project }],
+      [{ project, threadId: input.threadId }, { ...input.destination, project }],
     );
     return this.aggregateResults(project, values);
   }
@@ -1502,11 +1488,11 @@ export default class WorkbenchWorkspaceGitArcController {
     if (!refs.size) {
       if (request.action === "arcContinue") {
         for (const member of members) {
-          const scope = await this.local.readScope({ cwd: member.repoRoot, harness: request.harness, threadId: request.threadId });
+          const scope = await this.local.readScope({ cwd: member.repoRoot, threadId: request.threadId });
           if (scope && scope.phase !== "plan") refs.set(member.repoRoot, scope.checkpointCommit);
         }
       } else {
-        for (const [repoRoot, ref] of await this.inactivePlanRefs(project, request.harness, request.threadId)) refs.set(repoRoot, ref);
+        for (const [repoRoot, ref] of await this.inactivePlanRefs(project, request.threadId)) refs.set(repoRoot, ref);
       }
     }
     const selected = members.filter((member) => refs.has(member.repoRoot));
@@ -1523,11 +1509,11 @@ export default class WorkbenchWorkspaceGitArcController {
             started = true;
           }
           return await this.local.startArc({
-            checkpointCommit, cwd: member.repoRoot, harness: request.harness, threadId: request.threadId,
+            checkpointCommit, cwd: member.repoRoot, threadId: request.threadId,
           });
         }
         return await this.local.continueArc({
-          checkpointCommit, cwd: member.repoRoot, harness: request.harness, threadId: request.threadId,
+          checkpointCommit, cwd: member.repoRoot, threadId: request.threadId,
         });
       },
       options.preflightClaims ? async (member) => {
@@ -1535,7 +1521,6 @@ export default class WorkbenchWorkspaceGitArcController {
         const result = await this.local.findPlanClaimCollisions({
           checkpointCommit: refs.get(member.repoRoot),
           cwd: member.repoRoot,
-          harness: request.harness,
           threadId: request.threadId,
         });
         blockedClaims.push(...result.collisions.map(collision => ({
@@ -1548,7 +1533,7 @@ export default class WorkbenchWorkspaceGitArcController {
         if (member === selected.at(-1) && blockedClaims.length) throw new WorkspaceGitArcWaitBlockedError(blockedClaims);
       } : undefined,
       "write",
-      { harness: request.harness, project, threadId: request.threadId },
+      { project, threadId: request.threadId },
     );
     return this.aggregateResults(project, values);
   }
@@ -1566,14 +1551,14 @@ export default class WorkbenchWorkspaceGitArcController {
     let selected = unique([...groups.map(({ member }) => member.repoRoot), ...refs.keys()])
       .map((repoRoot) => members.find((member) => member.repoRoot === repoRoot)!);
     if (!selected.length) {
-      const lifecycle = await this.findLifecycleState(project, request.harness, request.threadId);
-      const plan = await this.findPlanState(project, request.harness, request.threadId);
+      const lifecycle = await this.findLifecycleState(project, request.threadId);
+      const plan = await this.findPlanState(project, request.threadId);
       selected = unique([...(lifecycle?.members ?? []), ...(plan?.members ?? [])].map(({ repoRoot }) => repoRoot))
         .map((repoRoot) => members.find((member) => member.repoRoot === repoRoot)!);
     }
     if (!selected.length) throw new GitArcRejectionError({ reason: "missingWorkspaceMembers" }, "This workspace Git arc has no matching repository members.");
     const selectedRepos = new Set(selected.map(({ repoRoot }) => repoRoot));
-    const joined = await this.joinedMembers(members, request.harness, request.threadId);
+    const joined = await this.joinedMembers(members, request.threadId);
     const inspected = members.filter((member) => selectedRepos.has(member.repoRoot) || joined.includes(member));
     const values = await this.runMembers(inspected, async (member) => {
       const inspectionSnapshot = await this.local.createInspectionSnapshot(member.repoRoot, signal);
@@ -1587,7 +1572,7 @@ export default class WorkbenchWorkspaceGitArcController {
       }
       const group = groups.find((candidate) => candidate.member.repoRoot === member.repoRoot);
       const input = {
-        cwd: member.repoRoot, harness: request.harness, threadId: request.threadId,
+        cwd: member.repoRoot, threadId: request.threadId,
         // Only diff pages show patch text; compare reads counts.
         patches: request.action === "diff",
         ...(group?.paths.length ? { paths: group.paths } : {}),
@@ -1646,7 +1631,7 @@ export default class WorkbenchWorkspaceGitArcController {
     const targetedAmend = Boolean(request.amendProposalId);
     const messageOnlyAmend = Boolean(targetedAmend && !request.amend && !request.paths?.length);
     const inferredMember = request.amendProposalId && !request.rootId
-      ? await this.findProposalMember(members, { harness: request.harness, proposalId: request.amendProposalId, threadId: request.threadId })
+      ? await this.findProposalMember(members, { proposalId: request.amendProposalId, threadId: request.threadId })
       : null;
     const configuredMultiRoot = isConfiguredMultiRoot(project);
     if (configuredMultiRoot && !request.rootId && !inferredMember) {
@@ -1668,7 +1653,7 @@ export default class WorkbenchWorkspaceGitArcController {
     }
     let selectedPaths = requestedPaths?.map(({ absolute }) => absolute);
     if (!messageOnlyAmend && !selectedPaths?.length && configuredMultiRoot) {
-      const state = await this.local.findLifecycleState({ cwd: member.repoRoot, harness: request.harness, threadId: request.threadId });
+      const state = await this.local.findLifecycleState({ cwd: member.repoRoot, threadId: request.threadId });
       selectedPaths = state?.claimedPaths.filter((candidate) => this.rootForRepoPath(member, candidate).id === root.id) ?? [];
     }
     if (!messageOnlyAmend && configuredMultiRoot && !request.amend && !selectedPaths?.length) {
@@ -1677,12 +1662,12 @@ export default class WorkbenchWorkspaceGitArcController {
     const values = await this.runMembers([member], async () => await this.local.createProposal({
       amend: request.amend,
       ...(request.amendProposalId ? { amendProposalId: request.amendProposalId } : {}),
-      cwd: member.repoRoot, description: request.description, harness: request.harness,
+      cwd: member.repoRoot, description: request.description,
       ...(request.freshDescription !== undefined ? { freshDescription: request.freshDescription } : {}),
       ...(request.freshTitle ? { freshTitle: request.freshTitle } : {}),
       ...(selectedPaths?.length ? { paths: selectedPaths } : {}),
       threadId: request.threadId, title: request.title,
-    }), undefined, "write", { harness: request.harness, project, threadId: request.threadId });
+    }), undefined, "write", { project, threadId: request.threadId });
     const proposal = values[0]!.result;
     return { ...proposal, ...(qualifiesGitArcRoot(project, root) ? { rootId: root.id } : {}) };
   }
@@ -1707,7 +1692,7 @@ export default class WorkbenchWorkspaceGitArcController {
       if (last?.member === member) last.entries.push(entry);
       else runs.push({ entries: [entry], member });
     }
-    const identity = { harness: request.harness, threadId: request.threadId };
+    const identity = { threadId: request.threadId };
     const worktrees = new Map<RepoMember, GitWorktreeSnapshot>();
     const landed: GitCheckpointProposal[] = [];
     const landRun = async ({ entries, member }: (typeof runs)[number]) => await this.transitions.runMany([member.repoRoot], async () => {
@@ -1753,7 +1738,7 @@ export default class WorkbenchWorkspaceGitArcController {
   private async inspectionRefMember(
     project: AgentEndpointProjectResolution,
     members: readonly RepoMember[],
-    request: { harness: WorkbenchHarness; threadId: string },
+    request: { threadId: string },
     ref: string,
   ) {
     const callerMember = await this.callerMember(project, members, request);
@@ -1767,12 +1752,12 @@ export default class WorkbenchWorkspaceGitArcController {
     }
   }
 
-  private async findProposalMember(members: readonly RepoMember[], request: { harness: WorkbenchHarness; proposalId: string; threadId: string }) {
+  private async findProposalMember(members: readonly RepoMember[], request: { proposalId: string; threadId: string }) {
     // A single repository needs no probe; its own operation reports a missing proposal.
     if (members.length === 1) return members[0]!;
     for (const member of members) {
       try {
-        await this.local.getProposal({ cwd: member.repoRoot, harness: request.harness, includeNewer: false, proposalId: request.proposalId, threadId: request.threadId });
+        await this.local.getProposal({ cwd: member.repoRoot, includeNewer: false, proposalId: request.proposalId, threadId: request.threadId });
         return member;
       } catch (error) {
         if (!(error instanceof GitArcRejectionError) || error.rejection.reason !== "proposalNotFound") throw error;
@@ -1792,7 +1777,6 @@ export default class WorkbenchWorkspaceGitArcController {
       if (request.action === "proposalRescind") return await this.local.rescindProposal({ ...request, cwd: member.repoRoot });
       return await this.local.commitProposal({ ...request, cwd: member.repoRoot });
     }, undefined, request.action === "proposalState" ? "read" : "write", request.action === "proposalState" ? undefined : {
-      harness: request.harness,
       project,
       threadId: request.threadId,
     });
@@ -1818,7 +1802,6 @@ export default class WorkbenchWorkspaceGitArcController {
       throw new GitArcRejectionError({ reason: "invalidRestackTarget" }, "A restack can only edit proposals in one repository.");
     }
     const values = await this.runMembers([member], async () => await this.local.restackArc({ ...request, cwd: member.repoRoot }), undefined, "write", {
-      harness: request.harness,
       project,
       threadId: request.threadId,
     });
@@ -1842,7 +1825,7 @@ export default class WorkbenchWorkspaceGitArcController {
     // Any named ref makes the request historical, so a root it misses must fail rather than land on that root's baseline.
     const refFree = !refs.size && !request.confirmRestore;
     if (request.confirmRestore && !refs.size) {
-      const lifecycle = await this.findLifecycleState(project, request.harness, request.threadId);
+      const lifecycle = await this.findLifecycleState(project, request.threadId);
       for (const member of lifecycle?.members ?? []) refs.set(member.repoRoot, member.checkpointCommit);
     }
     const selected = unique([...groups.map(({ member }) => member.repoRoot), ...refs.keys()])
@@ -1852,10 +1835,10 @@ export default class WorkbenchWorkspaceGitArcController {
       const checkpointCommit = refs.get(member.repoRoot);
       if (!checkpointCommit && !(refFree && group?.paths.length)) throw new GitArcRejectionError({ reason: "missingRestoreRef", rootId: member.roots[0]!.id }, `Restore is missing the current ref for ${member.roots[0]!.id}.`);
       return await this.local.restore({
-        ...(checkpointCommit ? { checkpointCommit } : {}), confirmRestore: request.confirmRestore, cwd: member.repoRoot, harness: request.harness,
+        ...(checkpointCommit ? { checkpointCommit } : {}), confirmRestore: request.confirmRestore, cwd: member.repoRoot,
         ...(group?.paths.length ? { paths: group.paths } : {}), threadId: request.threadId,
       });
-    }, undefined, "write", { harness: request.harness, project, threadId: request.threadId });
+    }, undefined, "write", { project, threadId: request.threadId });
     return this.aggregateResults(project, values);
   }
 
@@ -1895,7 +1878,6 @@ export default class WorkbenchWorkspaceGitArcController {
     return {
       checkpointCommit: first.checkpointCommit,
       claimedPaths: members.flatMap(({ claimedPaths }) => claimedPaths),
-      harness: first.harness,
       intentDescription: first.intentDescription,
       intentName: first.intentName,
       members,
@@ -1924,7 +1906,6 @@ export default class WorkbenchWorkspaceGitArcController {
     const first = members[0]!;
     return {
       checkpointCommit: first.checkpointCommit,
-      harness: first.harness,
       intentDescription: first.intentDescription,
       intentName: first.intentName,
       members,

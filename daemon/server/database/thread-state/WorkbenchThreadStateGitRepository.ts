@@ -37,7 +37,6 @@ type GitEntry = {
   intent_description: string;
   updated_at: string;
   phase: "active" | "stashed" | "resolved" | null;
-  harness: string | null;
   thread_id: string | null;
   repo_root: string | null;
   root_id: string | null;
@@ -248,7 +247,7 @@ export default class WorkbenchThreadStateGitRepository {
     const base = ({ checkpointCommit, intentDescription, intentName, updatedAt }: WorkbenchGitArcPlanState | ArcMember | PlanMember | WorkbenchGitArcLifecycleState) => (
       { checkpointCommit, intentName, intentDescription, updatedAt }
     );
-    const member = ({ harness, repoRoot, rootId, rootIds, threadId }: ArcMember | PlanMember) => ({ harness, threadId, repoRoot, rootId, rootIds });
+    const member = ({ repoRoot, rootId, rootIds, threadId }: ArcMember | PlanMember) => ({ threadId, repoRoot, rootId, rootIds });
     // Acceptance time and amend lineage live on the permanent commit row, never in the replaceable proposal cache.
     const proposals = (values: WorkbenchGitArcLifecycleState["proposals"]) => values.map(({ proposalId, rootId, status, summary }) => {
       if (!summary) return { proposalId, status, ...(rootId === undefined ? {} : { rootId }) };
@@ -386,12 +385,12 @@ export default class WorkbenchThreadStateGitRepository {
     this.database.prepare(`
       INSERT INTO workbench_thread_git_entries(
         id, observation_id, observation_kind, has_value, entry_kind, entry_index,
-        checkpoint_commit, intent_name, intent_description, updated_at, phase, harness, thread_id, repo_root, root_id
-      ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        checkpoint_commit, intent_name, intent_description, updated_at, phase, thread_id, repo_root, root_id
+      ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id, observationId, kind, member ? "member" : "summary", index,
       value.checkpointCommit, value.intentName, value.intentDescription, value.updatedAt,
-      arc ? value.phase : null, member?.harness ?? null, member?.threadId ?? null,
+      arc ? value.phase : null, member?.threadId ?? null,
       member?.repoRoot ?? null, member?.rootId ?? null,
     );
     const insertPath = this.database.prepare(`
@@ -443,7 +442,7 @@ export default class WorkbenchThreadStateGitRepository {
     const roots = batch.roots.get(entry.id) ?? [];
     this.requireOrdered(roots.map((root) => root.root_index));
     return {
-      harness: entry.harness, threadId: entry.thread_id, repoRoot: entry.repo_root, rootId: entry.root_id,
+      threadId: entry.thread_id, repoRoot: entry.repo_root, rootId: entry.root_id,
       rootIds: roots.map((root) => root.root_id),
     };
   }

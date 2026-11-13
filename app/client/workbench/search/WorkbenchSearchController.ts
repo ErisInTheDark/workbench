@@ -13,7 +13,6 @@ import type {
 import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import { createLogicalThreadRoute, type WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
-import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkspaceThreadSummary } from "workbench-shared/workbench/workspace/workspace-observation";
 import type { WorkspaceQuerySnapshot } from "../app/WorkbenchWorkspaceClient";
 
@@ -30,7 +29,7 @@ export const WorkbenchSearchHit = {
   threadRoute(hit: Extract<WorkbenchSearchHit, { kind: "thread" }>): WorkbenchRoute | null {
     if (!hit.logicalProjectId || !hit.source) return null;
     return createLogicalThreadRoute(null, hit.logicalProjectId, hit.source, {
-      kind: "provider", harness: WorkbenchHarnessSchema.parse(hit.harnessId), threadId: ThreadReferenceSchema.parse(hit.threadId),
+      kind: "provider", threadId: ThreadReferenceSchema.parse(hit.threadId),
     });
   },
 };

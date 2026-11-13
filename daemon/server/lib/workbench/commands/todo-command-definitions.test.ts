@@ -7,7 +7,7 @@ import test from "node:test";
 import { parseWorkbenchAgentCliCommand } from "../cli/workbench-agent-cli-commands";
 
 const agent = { callerHarness: "codex", callerThreadId: "thread-1", cwd: "C:/project", workbenchOrigin: null };
-const caller = { cwd: "C:/project", harness: "codex", threadId: "thread-1" };
+const caller = { cwd: "C:/project", threadId: "thread-1" };
 const body = async (argv: string[]) => {
   const parsed = await parseWorkbenchAgentCliCommand(argv, agent);
   return parsed.kind === "request" ? parsed.request.body : parsed.kind;

@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import type { GitArcStackedProposal } from "workbench-shared/workbench/git/git-arc-receipts";
-import { checkpointMessage, type CheckpointMetadata, type GitArcHarness } from "workbench-shared/workbench/git/git-arc-storage";
+import { checkpointMessage, type CheckpointMetadata } from "workbench-shared/workbench/git/git-arc-storage";
 import type { GitArcStackLayer } from "./GitArcStackController";
 import type GitCheckpointStore from "./GitCheckpointStore";
 import type { StoredProposal } from "./GitCheckpointStore";
@@ -149,7 +149,7 @@ export default class GitArcStackRebuild {
       this.claimFoldOverlaps(results, index);
       this.pass.rebuilt.push(...results.map(({ foldedIn: _foldedIn, ...result }) => result));
       if (!group.layer) continue;
-      const stored = await this.store.readCheckpoint(group.layer.layer.harness as GitArcHarness, group.layer.layer.threadId, group.layer.tipCommit);
+      const stored = await this.store.readCheckpoint(group.layer.layer.threadId, group.layer.tipCommit);
       if (!stored.metadata?.stackLayer) throw new Error("The sealed proposal layer is unavailable.");
       this.pass.layerDeletes.push({ oldValue: group.layer.tipCommit, ref: stored.checkpointRef });
       this.pass.replacedLayerRefs.push(stored.checkpointRef);

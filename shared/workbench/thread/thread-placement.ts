@@ -26,8 +26,8 @@ export default class ThreadPlacement {
   /** The app's records decide placement even over a stale daemon flag; an unchanged row keeps its identity. */
   apply<Value extends Row>(row: Value): Value {
     if (row.entryKind !== "thread" || row.metadata.archived) return row;
-    const pinned = this.pins.has(row.identity.threadId);
+    const pinned = this.pins.has(row.threadId);
     const placed = row.metadata.pinned === pinned ? row : { ...row, metadata: { ...row.metadata, pinned } };
-    return ThreadSnooze.apply(placed, this.snoozes.get(row.identity.threadId));
+    return ThreadSnooze.apply(placed, this.snoozes.get(row.threadId));
   }
 }

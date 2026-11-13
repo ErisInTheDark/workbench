@@ -117,7 +117,7 @@ test("leads with the thread error or interruption instead of empty output", () =
 
 test("lanes count working children per profile, most first, and name the unsettled ones not working", () => {
   const child = (name: string, profileName: string, kind: "working" | "completed" | null): WorkbenchSubagentSummary => ({
-    createdAt: 1, cwd: ".", directSubagentIndex: 0, harness: "opencode", name, parentThreadId: WorkbenchThreadIdSchema.parse("parent"),
+    createdAt: 1, cwd: ".", directSubagentIndex: 0, name, parentThreadId: WorkbenchThreadIdSchema.parse("parent"),
     profileId: profileName, profileName, projectId: testProjectIds.project, threadId: WorkbenchThreadIdSchema.parse(name), title: name,
     updatedAt: 1, activityStatus: "unknown", lastActivityAt: 1,
     ...kind === "working" ? { lifecycle: { kind: "working", settled: false } as never }

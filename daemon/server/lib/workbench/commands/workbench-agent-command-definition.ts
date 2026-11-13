@@ -16,7 +16,7 @@
  * - isWorkbenchAgentMcpRuntimeReloadInterruption: recognise cross-generation reload re-entry.
  */
 import { z } from "zod";
-import { ProviderKeySchema, type ProviderKey } from "workbench-shared/workbench/provider/provider-key";
+import type { ProviderKey } from "workbench-shared/workbench/provider/provider-key";
 import type { WorkbenchLocalCapabilitySettings } from "workbench-shared/types";
 import { findWorkbenchToolReferenceProblems } from "../instructions/tool-reference-markup";
 
@@ -104,12 +104,10 @@ export function createWorkbenchAgentMcpRuntimeReloadInterruption() {
   return error;
 }
 
-export function managedWorkbenchAgentCommandBody({ callerHarness, callerThreadId, cwd }: Pick<WorkbenchAgentCommandContext, "callerHarness" | "callerThreadId" | "cwd">) {
+/** The daemon reads the caller's provider from its thread's binding; the body names only the thread. */
+export function managedWorkbenchAgentCommandBody({ callerThreadId, cwd }: Pick<WorkbenchAgentCommandContext, "callerThreadId" | "cwd">) {
   if (!callerThreadId) throw new Error("A managed Workbench thread identity is required.");
-  if (!ProviderKeySchema.safeParse(callerHarness).success) {
-    throw new Error("A managed Workbench harness identity is required.");
-  }
-  return { cwd, harness: callerHarness, threadId: callerThreadId };
+  return { cwd, threadId: callerThreadId };
 }
 
 export function isWorkbenchAgentMcpRuntimeReloadInterruption(error: unknown) {

@@ -60,7 +60,7 @@ function thread(
         phase: "active", proposals: [], updatedAt: "2026-08-25T00:00:00.000Z",
       },
     } : {}),
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(id) },
+    provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(id),
     lifecycle,
     metadata: { archived: false, pinned: options.pinned ?? false, snoozed: options.snoozed ?? false },
     orderAt,
@@ -97,7 +97,7 @@ test("archives follow settled layout and snoozed claims stay below working threa
     thread("working", 1, { lifecycle: working("turn") }),
   ];
   assert.deepEqual(ids(resolveWorkbenchThreadDisplayOrder(entries, {}).entries), [
-    "codex:working", "codex:purple", "codex:settled", "codex:archive",
+    "thread:working", "thread:purple", "thread:settled", "thread:archive",
   ]);
   assert.equal(getWorkbenchThreadDisplaySection(archived), null);
 });
@@ -119,18 +119,18 @@ test("automatic sidebar order applies settlement, priority, claims, lifecycle, a
   ];
 
   assert.deepEqual(ids(resolveWorkbenchThreadDisplayOrder(entries, {}).entries), [
-    "codex:pinned-claim-complete",
-    "codex:pinned-working",
-    "codex:normal-claim-complete",
+    "thread:pinned-claim-complete",
+    "thread:pinned-working",
+    "thread:normal-claim-complete",
     "draft:00000000-0000-4000-8000-000000000001",
-    "codex:normal-attention",
-    "codex:normal-working-newer",
-    "codex:normal-working-older",
-    "codex:normal-stopped",
-    "codex:normal-complete",
-    "codex:snoozed-claim",
-    "codex:settled-pinned",
-    "codex:settled-normal",
+    "thread:normal-attention",
+    "thread:normal-working-newer",
+    "thread:normal-working-older",
+    "thread:normal-stopped",
+    "thread:normal-complete",
+    "thread:snoozed-claim",
+    "thread:settled-pinned",
+    "thread:settled-normal",
   ]);
 });
 
@@ -139,20 +139,20 @@ test("a complete user snapshot becomes a total comparator rank and refreshes aro
   const attentionEntry = thread("attention", 2, { lifecycle: attention(), pinned: true });
   const moved = thread("moved", 1, { pinned: true });
   const natural = resolveWorkbenchThreadDisplayOrder([claimed, attentionEntry, moved], {});
-  const order = moveWorkbenchThreadDisplayOrder(natural.entries, natural.displayOrder, "pinned", "codex:moved", "codex:claimed");
+  const order = moveWorkbenchThreadDisplayOrder(natural.entries, natural.displayOrder, "pinned", "thread:moved", "thread:claimed");
   assert.ok(order);
 
   const arrival = thread("arrival", 4, { claimed: true, lifecycle: attention(), pinned: true });
   const resolved = resolveWorkbenchThreadDisplayOrder([arrival, claimed, attentionEntry, moved], order);
-  assert.deepEqual(ids(resolved.entries), ["codex:arrival", "codex:moved", "codex:claimed", "codex:attention"]);
-  assert.deepEqual(resolved.displayOrder.pinned?.["codex:moved"], {
-    above: ["codex:arrival"],
-    below: ["codex:claimed", "codex:attention"],
+  assert.deepEqual(ids(resolved.entries), ["thread:arrival", "thread:moved", "thread:claimed", "thread:attention"]);
+  assert.deepEqual(resolved.displayOrder.pinned?.["thread:moved"], {
+    above: ["thread:arrival"],
+    below: ["thread:claimed", "thread:attention"],
   });
 
   const automaticallyMoved = { ...attentionEntry, lifecycle: working("changed"), orderAt: 10 };
   const refreshed = resolveWorkbenchThreadDisplayOrder([arrival, claimed, automaticallyMoved, moved], resolved.displayOrder);
-  assert.deepEqual(ids(refreshed.entries), ["codex:arrival", "codex:moved", "codex:claimed", "codex:attention"]);
+  assert.deepEqual(ids(refreshed.entries), ["thread:arrival", "thread:moved", "thread:claimed", "thread:attention"]);
 });
 
 test("project layout keys stay aligned when non-layout rows precede reorderable rows", () => {
@@ -162,7 +162,7 @@ test("project layout keys stay aligned when non-layout rows precede reorderable 
     cwd: "C:/project",
     directSubagentIndex: 0,
     entryKind: "subagent",
-    identity: { harness: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["child"] },
+    provider: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["child"],
     lifecycle: working("child-turn"),
     name: "child",
     parentThreadId: fixtureIdentityValues.WorkbenchThreadId["parent"],
@@ -175,19 +175,19 @@ test("project layout keys stay aligned when non-layout rows precede reorderable 
   };
   const first = thread("first", 3, { snoozed: true });
   const second = thread("second", 2, { snoozed: true });
-  const moved = moveWorkbenchThreadDisplayOrder([child, first, second], {}, "snoozed", "codex:second", "codex:first");
+  const moved = moveWorkbenchThreadDisplayOrder([child, first, second], {}, "snoozed", "thread:second", "thread:first");
   assert.ok(moved);
   const resolved = resolveWorkbenchThreadDisplayOrder([child, first, second], moved);
   assert.deepEqual(
     resolved.entries.filter((entry) => getWorkbenchThreadDisplaySection(entry) === "snoozed").map(getWorkbenchThreadDisplayKey),
-    ["codex:second", "codex:first"],
+    ["thread:second", "thread:first"],
   );
 });
 
 test("leaving a reorderable section clears the row and every touching relation", () => {
   const first = thread("first", 2, { pinned: true });
   const second = thread("second", 1, { pinned: true });
-  const moved = moveWorkbenchThreadDisplayOrder([first, second], {}, "pinned", "codex:second", "codex:first");
+  const moved = moveWorkbenchThreadDisplayOrder([first, second], {}, "pinned", "thread:second", "thread:first");
   assert.ok(moved);
   const reconciled = reconcileWorkbenchThreadDisplayOrder([first, thread("second", 1)], moved);
   assert.deepEqual(reconciled, {});
@@ -203,9 +203,9 @@ test("folders replace their source at the root and own total child order", () =>
   const second = thread("second", 2, { pinned: true });
   const third = thread("third", 1, { pinned: true });
   const folderId = "00000000-0000-4000-8000-000000000010";
-  const created = createWorkbenchThreadFolder([first, second, third], {}, folderId, "codex:second", "Work");
+  const created = createWorkbenchThreadFolder([first, second, third], {}, folderId, "thread:second", "Work");
   assert.ok(created);
-  const filled = moveWorkbenchThreadDisplayItem([first, second, third], created, "pinned", "codex:first", folderId, "codex:second");
+  const filled = moveWorkbenchThreadDisplayItem([first, second, third], created, "pinned", "thread:first", folderId, "thread:second");
   assert.ok(filled);
   const items = projectWorkbenchThreadDisplaySection([first, second, third], filled, "pinned");
   assert.deepEqual(items.map((item) => item.itemKind === "folder" ? item.folder.title : item.entry.title), ["Work", "third"]);
@@ -216,9 +216,9 @@ test("moving the last member out prunes its empty folder and positions the threa
   const first = thread("first", 2, { snoozed: true });
   const second = thread("second", 1, { snoozed: true });
   const folderId = "00000000-0000-4000-8000-000000000011";
-  const created = createWorkbenchThreadFolder([first, second], {}, folderId, "codex:first", "Later");
+  const created = createWorkbenchThreadFolder([first, second], {}, folderId, "thread:first", "Later");
   assert.ok(created);
-  const moved = moveWorkbenchThreadDisplayItem([first, second], created, "snoozed", "codex:first", null, "codex:second");
+  const moved = moveWorkbenchThreadDisplayItem([first, second], created, "snoozed", "thread:first", null, "thread:second");
   assert.ok(moved);
   assert.equal(moved.folders, undefined);
   assert.deepEqual(projectWorkbenchThreadDisplaySection([first, second], moved, "snoozed").map((item) => item.itemKind === "thread" ? item.entry.title : item.folder.title), ["first", "second"]);
@@ -227,7 +227,7 @@ test("moving the last member out prunes its empty folder and positions the threa
 test("reconciliation removes members that leave a folder section and prunes empty folders", () => {
   const snoozed = thread("thread", 1, { snoozed: true });
   const folderId = "00000000-0000-4000-8000-000000000012";
-  const created = createWorkbenchThreadFolder([snoozed], {}, folderId, "codex:thread", "Later");
+  const created = createWorkbenchThreadFolder([snoozed], {}, folderId, "thread:thread", "Later");
   assert.ok(created);
   const reconciled = reconcileWorkbenchThreadDisplayOrder([thread("thread", 1, { pinned: true })], created);
   assert.deepEqual(reconciled, {});
@@ -237,16 +237,16 @@ test("drafts can join matching unsettled folders and transfer membership to a pi
   const source = thread("source", 2, { pinned: true });
   const pending = draft("00000000-0000-4000-8000-000000000013", 3, { pinned: true });
   const folderId = "00000000-0000-4000-8000-000000000014";
-  const created = createWorkbenchThreadFolder([pending, source], {}, folderId, "codex:source", "Work");
+  const created = createWorkbenchThreadFolder([pending, source], {}, folderId, "thread:source", "Work");
   assert.ok(created);
   const filled = moveWorkbenchThreadDisplayItem([pending, source], created, "pinned", `draft:${pending.draft.draftId}`, folderId, null);
   assert.ok(filled);
   const projected = projectWorkbenchThreadDisplaySection([pending, source], filled, "pinned")[0];
-  assert.deepEqual(projected?.itemKind === "folder" ? projected.entries.map(getWorkbenchThreadDisplayKey) : [], ["codex:source", `draft:${pending.draft.draftId}`]);
+  assert.deepEqual(projected?.itemKind === "folder" ? projected.entries.map(getWorkbenchThreadDisplayKey) : [], ["thread:source", `draft:${pending.draft.draftId}`]);
   const replacement = thread("materialized", 4, { pinned: true, lifecycle: working("turn") });
-  const transferred = replaceWorkbenchThreadFolderMember(filled, `draft:${pending.draft.draftId}`, "codex:materialized");
+  const transferred = replaceWorkbenchThreadFolderMember(filled, `draft:${pending.draft.draftId}`, "thread:materialized");
   const reconciled = reconcileWorkbenchThreadDisplayOrder([replacement, source], transferred);
-  assert.deepEqual(reconciled.folders?.[0]?.threadKeys, ["codex:source", "codex:materialized"]);
+  assert.deepEqual(reconciled.folders?.[0]?.threadKeys, ["thread:source", "thread:materialized"]);
 });
 
 test("cyclic persisted relations resolve to natural order and refresh consistently", () => {
@@ -254,15 +254,15 @@ test("cyclic persisted relations resolve to natural order and refresh consistent
   const second = thread("second", 1, { pinned: true });
   const cyclic: WorkbenchThreadDisplayOrder = {
     pinned: {
-      "codex:first": { above: ["codex:second"], below: [] },
-      "codex:second": { above: ["codex:first"], below: [] },
+      "thread:first": { above: ["thread:second"], below: [] },
+      "thread:second": { above: ["thread:first"], below: [] },
     },
   };
   const resolved = resolveWorkbenchThreadDisplayOrder([first, second], cyclic);
-  assert.deepEqual(ids(resolved.entries), ["codex:first", "codex:second"]);
+  assert.deepEqual(ids(resolved.entries), ["thread:first", "thread:second"]);
   assert.deepEqual(resolved.displayOrder.pinned, {
-    "codex:first": { above: [], below: ["codex:second"] },
-    "codex:second": { above: ["codex:first"], below: [] },
+    "thread:first": { above: [], below: ["thread:second"] },
+    "thread:second": { above: ["thread:first"], below: [] },
   });
 });
 
@@ -270,20 +270,20 @@ test("invalid stored ordering safely becomes empty ordering", () => {
   const first = thread("first", 2, { pinned: true });
   const second = thread("second", 1, { pinned: true });
   const resolved = resolveWorkbenchThreadDisplayOrder([first, second], { pinned: "nope" });
-  assert.deepEqual(ids(resolved.entries), ["codex:first", "codex:second"]);
+  assert.deepEqual(ids(resolved.entries), ["thread:first", "thread:second"]);
   assert.deepEqual(resolved.displayOrder, {});
 });
 
 test("global pinned keys keep equal provider identities distinct across projects", () => {
-  const left = getProjectQualifiedThreadDisplayKey(fixtureIdentityValues.ProjectId["project/a"], fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("codex:thread"));
-  const right = getProjectQualifiedThreadDisplayKey(fixtureIdentityValues.ProjectId["project/b"], fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("codex:thread"));
+  const left = getProjectQualifiedThreadDisplayKey(fixtureIdentityValues.ProjectId["project/a"], fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("thread:thread"));
+  const right = getProjectQualifiedThreadDisplayKey(fixtureIdentityValues.ProjectId["project/b"], fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("thread:thread"));
   assert.notEqual(left, right);
-  assert.deepEqual(parseProjectQualifiedThreadDisplayKey(left), { projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project/a"), threadKey: "codex:thread" });
+  assert.deepEqual(parseProjectQualifiedThreadDisplayKey(left), { projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project/a"), threadKey: "thread:thread" });
 });
 
 test("global pinned folders accept mixed projects without pruning a cold project member", () => {
-  const left = getProjectQualifiedThreadDisplayKey(fixtureIdentityValues.ProjectId["project/a"], fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("codex:left"));
-  const right = getProjectQualifiedThreadDisplayKey(fixtureIdentityValues.ProjectId["project/b"], fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("codex:right"));
+  const left = getProjectQualifiedThreadDisplayKey(fixtureIdentityValues.ProjectId["project/a"], fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("thread:left"));
+  const right = getProjectQualifiedThreadDisplayKey(fixtureIdentityValues.ProjectId["project/b"], fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("thread:right"));
   const folderId = "00000000-0000-4000-8000-000000000030";
   const entries = [{ key: left, section: "pinned" as const }, { key: right, section: "pinned" as const }];
   const created = createThreadDisplayFolder(entries, {}, folderId, left, "Everywhere", { preserveMissing: true });

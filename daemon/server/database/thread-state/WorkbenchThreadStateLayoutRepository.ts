@@ -20,8 +20,8 @@ import WorkbenchProjectRepository from "../project/WorkbenchProjectRepository.ts
 
 export type WorkbenchThreadLayoutOwner = { kind: "project"; projectId: ProjectId } | { kind: "pinned" | "home" };
 export interface WorkbenchThreadLayoutReferences {
-  resolveThread(projectId: ProjectId, harness: WorkbenchHarness, threadId: ThreadReference): WorkbenchThreadId;
-  readThread(threadId: WorkbenchThreadId): { projectId: ProjectId; harness: WorkbenchHarness; threadId: WorkbenchThreadId };
+  resolveThread(projectId: ProjectId, threadId: ThreadReference, nativeHarness?: WorkbenchHarness): WorkbenchThreadId;
+  readThread(threadId: WorkbenchThreadId): { projectId: ProjectId; threadId: WorkbenchThreadId };
 }
 
 type LayoutItem = {
@@ -191,12 +191,14 @@ export default class WorkbenchThreadStateLayoutRepository {
             `).run(item.id, draft.id);
           } else {
             const separator = local.threadKey.indexOf(":");
-            const harness = local.threadKey.slice(0, separator);
+            const prefix = local.threadKey.slice(0, separator);
             const threadId = local.threadKey.slice(separator + 1);
-            if (!ProviderKeySchema.safeParse(harness).success || !threadId) {
+            // Older apps key threads `<provider>:<id>`; the provider only narrows a native id's lookup.
+            const provider = prefix === "thread" ? null : ProviderKeySchema.safeParse(prefix);
+            if ((provider && !provider.success) || !threadId) {
               throw new Error("Layout thread reference is invalid.");
             }
-            const canonicalId = this.references.resolveThread(local.projectId, harness, ThreadReferenceSchema.parse(threadId));
+            const canonicalId = this.references.resolveThread(local.projectId, ThreadReferenceSchema.parse(threadId), provider?.data);
             this.database.prepare(`
               INSERT INTO workbench_sidebar_layout_threads(item_id, item_kind, thread_id) VALUES (?, 'thread', ?)
             `).run(item.id, canonicalId);
@@ -283,7 +285,7 @@ export default class WorkbenchThreadStateLayoutRepository {
       if (!row.thread_id) throw new Error("Layout thread metadata is incomplete.");
       const reference = this.references.readThread(row.thread_id);
       projectId = reference.projectId;
-      threadKey = getThreadDisplayThreadKey(reference.harness, reference.threadId);
+      threadKey = getThreadDisplayThreadKey(reference.threadId);
     }
     if (owner.kind === "project") {
       if (projectId !== owner.projectId) throw new Error("Layout reference belongs to another project.");

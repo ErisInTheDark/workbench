@@ -18,23 +18,20 @@ import {
   type GitArcEditPhase,
   type GitArcEditResult,
 } from "workbench-shared/workbench/git/git-arc-edit-contracts";
-import type { GitArcHarness } from "workbench-shared/workbench/git/git-arc-storage";
 import GitArcEditPlanner, { normalizeGitArcEditOperations, selectGitArcEditHunks, type GitArcEditPlan } from "./GitArcEditPlanner";
 import GitArcEditSessionStore, { type GitArcEditSession, type GitArcEditSessionMetadata } from "./GitArcEditSessionStore";
 import GitObjectReadSession from "./GitObjectReadSession";
-import { passthroughGitArcThreadIdentityResolver, type GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
 import WorkbenchGitRepository, { type GitTreeFile } from "./WorkbenchGitRepository";
 
 export interface GitArcEditOwner {
   /** Workspace root directory: relative operation and diff paths resolve against it. */
   cwd: string;
-  harness: GitArcHarness;
   threadId: string;
   /** Machine roots: every touched path, ignored or not, must already be actively claimed; apply never claims. */
   claimedOnly?: boolean;
 }
 
-type Identity = Pick<GitArcEditOwner, "harness" | "threadId"> & { cwd: string };
+type Identity = Pick<GitArcEditOwner, "threadId"> & { cwd: string };
 
 export interface GitArcEditArcPort {
   /** Every path the caller's active arc guards, active or baseline; null without an active arc. */
@@ -149,13 +146,12 @@ function parseDiffTarget(value: string) {
 export default class GitArcEditSessionController {
   constructor(
     private readonly arc: GitArcEditArcPort,
-    private readonly resolveThreadIdentity: GitArcThreadIdentityResolver = passthroughGitArcThreadIdentityResolver,
     private readonly planner = new GitArcEditPlanner(),
   ) {}
 
   private async open(owner: GitArcEditOwner) {
     const repository = await WorkbenchGitRepository.open(owner.cwd);
-    return { identity: { ...owner, cwd: repository.root }, repository, store: new GitArcEditSessionStore(repository, this.resolveThreadIdentity) };
+    return { identity: { ...owner, cwd: repository.root }, repository, store: new GitArcEditSessionStore(repository) };
   }
 
   private async requireSession(store: GitArcEditSessionStore, owner: GitArcEditOwner) {

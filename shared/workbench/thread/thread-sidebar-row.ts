@@ -15,7 +15,7 @@
  */
 import { z } from "zod";
 import {
-  projectWorkbenchSidebarGitArc, settleWorkbenchQuestionnaireWait, WorkbenchSidebarGitArcSchema, WorkbenchThreadSidebarEntryVariants,
+  fromLegacyThreadIdentity, projectWorkbenchSidebarGitArc, settleWorkbenchQuestionnaireWait, WorkbenchSidebarGitArcSchema, WorkbenchThreadSidebarEntryVariants,
   type WorkbenchThreadSidebarEntry, WorkbenchThreadSidebarSnapshotSchema, type WorkbenchThreadSidebarSnapshot,
 } from "./thread-state";
 import { getWorkbenchGitArcClaimCounts, getWorkbenchGitArcPlanScopeCount } from "./thread-git-arc-counts";
@@ -52,12 +52,12 @@ const ThreadRowSchema = WorkbenchThreadSidebarEntryVariants.thread.omit(heavy)
 const SubagentRowSchema = WorkbenchThreadSidebarEntryVariants.subagent.omit(heavy).extend(lean).strict()
   .superRefine(WorkbenchThreadSidebarEntryVariants.refineSubagent)
   .transform(settleWorkbenchQuestionnaireWait);
-export const WorkbenchThreadSidebarRowSchema = z.discriminatedUnion("entryKind", [
+export const WorkbenchThreadSidebarRowSchema = z.preprocess(fromLegacyThreadIdentity, z.discriminatedUnion("entryKind", [
   WorkbenchThreadSidebarEntryVariants.draft, ThreadRowSchema, SubagentRowSchema,
-]);
+]));
 export type WorkbenchThreadSidebarRow = z.infer<typeof WorkbenchThreadSidebarRowSchema>;
 /** A provider thread's or subagent's lean row; drafts have no thread of their own. */
-export const WorkbenchThreadSidebarThreadRowSchema = z.discriminatedUnion("entryKind", [ThreadRowSchema, SubagentRowSchema]);
+export const WorkbenchThreadSidebarThreadRowSchema = z.preprocess(fromLegacyThreadIdentity, z.discriminatedUnion("entryKind", [ThreadRowSchema, SubagentRowSchema]));
 export type WorkbenchThreadSidebarThreadRow = z.infer<typeof WorkbenchThreadSidebarThreadRowSchema>;
 
 export const WorkbenchThreadSidebarRowSnapshotSchema = WorkbenchThreadSidebarSnapshotSchema.extend({
@@ -72,7 +72,7 @@ type RowSource = WorkbenchThreadSidebarEntry | WorkbenchThreadSidebarRow;
 export function sidebarRowKey(row: RowSource) {
   return row.entryKind === "draft"
     ? getThreadDisplayDraftKey(row.draft.draftId)
-    : getThreadDisplayThreadKey(row.identity.harness, row.identity.threadId);
+    : getThreadDisplayThreadKey(row.threadId);
 }
 
 // Null and absent mean the same for these; storage reads yield null while in-memory rewrites omit them,
@@ -130,7 +130,7 @@ function subagentClaimsByParent(entries: readonly RowSource[]) {
     if (entry.entryKind !== "subagent" || entry.gitArc?.phase !== "active") continue;
     const parent = claims.get(entry.parentThreadId) ?? [];
     parent.push({
-      threadId: entry.identity.threadId, parentThreadId: entry.parentThreadId, name: entry.name, title: entry.title,
+      threadId: entry.threadId, parentThreadId: entry.parentThreadId, name: entry.name, title: entry.title,
       directSubagentIndex: entry.directSubagentIndex, claimCount: getWorkbenchGitArcClaimCounts(entry.gitArc).claimed,
     });
     claims.set(entry.parentThreadId, parent);
@@ -155,7 +155,7 @@ function withSubagentClaims(row: WorkbenchThreadSidebarRow, claims: WorkbenchSid
 export function projectSidebarRowSnapshot(
   snapshot: WorkbenchThreadSidebarSnapshot | WorkbenchThreadSidebarRowSnapshot,
 ): WorkbenchThreadSidebarRowSnapshot {
-  const archived = new Set(snapshot.entries.flatMap(entry => entry.entryKind === "thread" && entry.metadata.archived ? [entry.identity.threadId] : []));
+  const archived = new Set(snapshot.entries.flatMap(entry => entry.entryKind === "thread" && entry.metadata.archived ? [entry.threadId] : []));
   const claims = subagentClaimsByParent(snapshot.entries);
   let unchanged = true;
   const entries = snapshot.entries.flatMap(entry => {
@@ -164,7 +164,7 @@ export function projectSidebarRowSnapshot(
       return [];
     }
     const lean = projectSidebarRow(entry);
-    const row = claims && lean.entryKind === "thread" ? withSubagentClaims(lean, claims.get(lean.identity.threadId)) : lean;
+    const row = claims && lean.entryKind === "thread" ? withSubagentClaims(lean, claims.get(lean.threadId)) : lean;
     if (row !== entry) unchanged = false;
     return [row];
   });

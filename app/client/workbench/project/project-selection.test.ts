@@ -20,7 +20,7 @@ function row(project: WorkbenchLogicalProject, archived: boolean): WorkbenchLogi
   return {
     logicalProjectId: project.id, location: project.locations[0]!.target, hostname: "local", rootPath: "/",
     entry: { entryKind: "thread", title: "t", activityAt: 1,
-      identity: { harness: "codex", threadId: WorkbenchThreadIdSchema.parse(`${project.label}-thread`) },
+      provider: "codex", threadId: WorkbenchThreadIdSchema.parse(`${project.label}-thread`),
       metadata: { archived, pinned: false, snoozed: false },
       lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false } },
   } as WorkbenchLogicalThreadRow;

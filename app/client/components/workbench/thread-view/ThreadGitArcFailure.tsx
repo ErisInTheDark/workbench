@@ -18,8 +18,8 @@ import ThreadGitArcPresentationContext from "./ThreadGitArcPresentationContext";
 import { useThread } from "../use-thread";
 import WorkbenchClientContext from "../workbench-client-context";
 
-function identityKey(harness: string, threadId: string) {
-  return `${harness.toLowerCase()}\0${threadId.toLowerCase()}`;
+function identityKey(threadId: string) {
+  return threadId.toLowerCase();
 }
 
 type GitArcConflict = Extract<GitArcFailure, { code: "siblingClaimCollision" }>["conflicts"][number];
@@ -28,7 +28,7 @@ function MissingConflictOwners({ owners }: { owners: readonly GitArcConflict["ow
   return owners.length ? (
     <ul className="m-0 flex flex-col gap-1 py-1 text-[0.9em]">
       {owners.map((owner) => (
-        <li className="min-w-0" key={identityKey(owner.harness, owner.threadId)}>
+        <li className="min-w-0" key={identityKey(owner.threadId)}>
           <span className="font-medium text-text">{owner.title || owner.intentName}</span>
           <span className="ml-2 text-fg/muted">{owner.lifecycle}</span>
           <span className="ml-2 font-mono text-fg/muted">{owner.checkpointCommit.slice(0, 8)}</span>
@@ -49,15 +49,15 @@ function LiveConflictOwners({
     threadId,
     conflicts.map(({ owner }) => owner),
   );
-  const liveKeys = new Set(entries.map((entry) => identityKey(entry.identity.harness, entry.identity.threadId)));
+  const liveKeys = new Set(entries.map((entry) => identityKey(entry.threadId)));
   const missingOwners = conflicts.map(({ owner }) => owner)
-    .filter((owner) => !liveKeys.has(identityKey(owner.harness, owner.threadId)));
+    .filter((owner) => !liveKeys.has(identityKey(owner.threadId)));
   return (
     <>
       {entries.length && ownerProjectId ? (
         <WorkbenchThreadReferenceList
           references={entries.map((entry) => ({
-            entry, identity: entry.identity, paths: [], projectId: ownerProjectId,
+            entry, threadId: entry.threadId, paths: [], projectId: ownerProjectId,
             logicalProjectId, title: entry.title,
           }))}
         />

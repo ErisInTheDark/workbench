@@ -19,7 +19,6 @@ const recursive = z.boolean().default(false).describe("Allow deleting directorie
 
 export const WorkbenchFileRemovalExecutionRequestSchema = z.object({
   cwd: z.string().trim().min(1),
-  harness: z.string().trim().min(1),
   paths: removalPaths,
   recursive,
   threadId: z.string().trim().min(1),

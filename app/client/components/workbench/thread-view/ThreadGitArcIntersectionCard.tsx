@@ -59,7 +59,7 @@ export default function ThreadGitArcIntersectionCard({
     snoozedPlannedThreadCount ? formatThreadCount(snoozedPlannedThreadCount, "snoozed") : null,
   ].filter(Boolean).join(" and ");
   const references = (entries: typeof intersections.activeEntries, withPaths: boolean) => entries.map(({ entry, paths }) => ({
-    entry, identity: entry.identity, projectId: ownerProjectId,
+    entry, threadId: entry.threadId, projectId: ownerProjectId,
     logicalProjectId, title: entry.title, paths: withPaths ? paths : [],
   }));
 
@@ -110,13 +110,12 @@ export default function ThreadGitArcIntersectionCard({
   );
 }
 
-export function ObservedThreadGitArcIntersectionCard({ harness, mode = "plan", threadId, ...card }: {
+export function ObservedThreadGitArcIntersectionCard({ mode = "plan", threadId, ...card }: {
   chrome?: "card" | "flush" | "notice";
-  harness: WorkbenchHarnessId;
   mode?: IntersectionMode;
   presentation?: "compact" | "full";
   threadId: string;
 }) {
-  const observed = useThread.claimIntersections(threadId, harness, mode === "stashed" ? "stashed" : "plan");
+  const observed = useThread.claimIntersections(threadId, mode === "stashed" ? "stashed" : "plan");
   return <ThreadGitArcIntersectionCard {...card} {...observed} mode={mode} />;
 }

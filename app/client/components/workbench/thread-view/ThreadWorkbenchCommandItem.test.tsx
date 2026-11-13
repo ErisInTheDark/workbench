@@ -312,10 +312,10 @@ function createClient(
       getThreadStore: (projectId, target) => new ThreadStore(projectId, target, publish => {
         const entries = (sourceStore!.getLocationSnapshot!(ownerLocation)?.entries ?? []) as WorkbenchThreadSidebarEntry[];
         const threadId = target.kind === "draft" ? "" : target.threadId;
-        const entry = entries.find(candidate => candidate.entryKind !== "draft" && candidate.identity.threadId === threadId);
+        const entry = entries.find(candidate => candidate.entryKind !== "draft" && candidate.threadId === threadId);
         publish({ summary: { ...EMPTY_THREAD_STORE_STATE.summary, status: entry ? "ready" : "loading",
           entry: entry && entry.entryKind !== "draft" ? entry : null,
-          claimIntersections: entry && entry.entryKind !== "draft" ? projectWorkbenchThreadClaimIntersections(entries, entry.identity) : null } });
+          claimIntersections: entry && entry.entryKind !== "draft" ? projectWorkbenchThreadClaimIntersections(entries, entry.threadId) : null } });
         return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {} };
       }),
       threadOwnerFor: () => ({
@@ -412,7 +412,7 @@ function threadEntry(
     entryKind: "thread",
     gitArc,
     gitArcPlan,
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId) },
+    provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
     lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
     metadata: { archived: false, pinned: false, snoozed: false },
     title: threadId,
@@ -594,7 +594,6 @@ test("failed Git arc starts compose drift evidence into one named failure card",
       overlaps: [{ claimedPath: driftedPath, requestedPath: driftedPath }],
       owner: {
         checkpointCommit: blockerRef,
-        harness: "codex",
         intentName: "blocking work",
         lifecycle: "active",
         threadId: "blocking-thread",

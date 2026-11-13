@@ -23,7 +23,7 @@ function summary(source: typeof first, threadId: string, title: string): Workspa
     location: source, logicalProjectId: null,
     summary: { facts: {}, row: {
       activityAt: 1, entryKind: "thread",
-      identity: { harness: "codex", threadId: WorkbenchThreadIdSchema.parse(threadId) },
+      provider: "codex", threadId: WorkbenchThreadIdSchema.parse(threadId),
       lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
       metadata: { archived: false, pinned: false, snoozed: false }, title,
     } },

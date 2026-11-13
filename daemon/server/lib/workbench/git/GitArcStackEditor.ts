@@ -12,7 +12,6 @@ import { logProcess } from "workbench-shared/process/process-log";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import type { GitArcRestackOutcome } from "workbench-shared/workbench/git/git-arc-restack";
 import {
-  type GitArcHarness,
   normalizeThreadId,
   type ProposalMetadata,
   remapProposalMetadata,
@@ -56,12 +55,11 @@ export interface GitArcStackEditResult {
 }
 
 interface Identity {
-  harness: GitArcHarness;
   threadId: string;
 }
 
 function ownsLayer(layer: GitArcStackLayer, identity: Identity) {
-  return layer.layer.harness === identity.harness && normalizeThreadId(layer.layer.threadId) === normalizeThreadId(identity.threadId);
+  return normalizeThreadId(layer.layer.threadId) === normalizeThreadId(identity.threadId);
 }
 
 function lifecycleProposalIds(entry: GitArcRegistryEntry) {
@@ -85,7 +83,7 @@ export default class GitArcStackEditor {
     if (foldTargets.size !== (edit.fold?.length ?? 0)) invalidRestack("Each proposal can fold into only one target.");
 
     const registry = new GitArcRegistry(this.repository, this.resolveThreadIdentity);
-    const store = new GitCheckpointStore(this.repository, this.resolveThreadIdentity);
+    const store = new GitCheckpointStore(this.repository);
     const entry = await registry.find(identity);
     if (!entry) throw new GitArcRejectionError({ reason: "proposalNotOwned" });
     const stack = new GitArcStackController(this.repository, this.resolveThreadIdentity);
@@ -95,12 +93,12 @@ export default class GitArcStackEditor {
     const groups: GitArcStackGroup[] = await Promise.all(chain.map(async layer => ({
       layer,
       proposals: await Promise.all(layer.layer.proposalIds.map(async id => (
-        await store.readProposal(layer.layer.harness as GitArcHarness, layer.layer.threadId, id)
+        await store.readProposal(layer.layer.threadId, id)
       ))),
     })));
     const unsealedIds = new Set([...lifecycleProposalIds(entry), ...revise ? [revise.proposalId] : []]);
     const unsealed = await Promise.all([...unsealedIds].filter(id => !sealedIds.has(id))
-      .map(async id => await store.readProposal(identity.harness, identity.threadId, id)));
+      .map(async id => await store.readProposal(identity.threadId, id)));
     groups.push({ layer: null, proposals: unsealed.filter(({ metadata }) => metadata.status === "proposed" && !metadata.messageOnly) });
 
     // Chain reads once stopped 200 layers deep, so deep stacks resealed their lowest proposals at the top, overwriting
@@ -237,7 +235,7 @@ export default class GitArcStackEditor {
     const releasedClaims = [...new Set(pass.released)].filter(candidate => guards.covers(candidate)).sort();
     if (edit.dryRun) return { dryRun: true, layers: pass.resultLayers, proposals: outcomes, releasedClaims, replacements: new Map(), stackTip };
 
-    const ownProposals = await store.listProposals(identity.harness, identity.threadId);
+    const ownProposals = await store.listProposals(identity.threadId);
     const rewrite = pass.layerCommits.size
       ? await new GitArcHistoryRewriter(this.repository).prepare(pass.layerCommits, {
         excludeRefs: [
@@ -287,7 +285,7 @@ export default class GitArcStackEditor {
         ...(revision ? { description: revision.description, sourceCheckpoint: revision.sourceCheckpoint, title: revision.title } : {}),
       };
       const created = await store.createProposalCommit(result.tree, metadata);
-      proposalUpdates.push({ newValue: created.commit, oldValue: null, ref: await store.proposalRefName(identity.harness, identity.threadId, result.newId) });
+      proposalUpdates.push({ newValue: created.commit, oldValue: null, ref: await store.proposalRefName(identity.threadId, result.newId) });
       replacements.set(result.newId, created.metadata);
       await settle(proposal, { ...remapped, status: "superseded", supersededByProposalId: result.newId, supersededBySha: null, unavailableReason: null });
     }

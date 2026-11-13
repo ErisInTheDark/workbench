@@ -118,7 +118,7 @@ export default class WorkbenchAgentRelay {
         });
       }
       await source.daemon.threads.questionnaire.respond({
-        projectId: owner.location.projectId, threadId: owner.identity.threadId, harness: owner.identity.harness,
+        projectId: owner.location.projectId, threadId: owner.identity.threadId, harness: owner.identity.provider,
         requestKey, response: NetworkAccessDecision.response(true), insertAfterItemId: null, insertAfterItemIndex: null,
       });
       return { approved: true as const };
@@ -147,7 +147,7 @@ export default class WorkbenchAgentRelay {
         if (!located) return { kind: "failed", failure: `Thread ${target.threadId} is not on any daemon this app reaches.` };
         const location = this.location(located.daemonId, located.projectId);
         return { kind: "resolved", target: {
-          kind: "thread", daemonId: located.daemonId, hostname: located.hostname, threadId: located.summary.row.identity.threadId,
+          kind: "thread", daemonId: located.daemonId, hostname: located.hostname, threadId: located.summary.row.threadId,
           title: located.summary.row.title, projectName: location?.name ?? located.projectId,
           daemonProject: location?.project?.kind === "daemon",
         } };

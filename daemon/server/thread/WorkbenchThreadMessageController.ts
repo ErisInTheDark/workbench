@@ -58,7 +58,7 @@ export interface WorkbenchThreadMessageControllerOptions {
   recordQuestionnaire(entry: WorkbenchQuestionnaireHistoryEntryState): Promise<void>;
   resolveProjectFromCwd: AgentEndpointProjectResolver;
   threadState: {
-    getEntry(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<WorkbenchThreadSidebarEntry | null>;
+    getEntry(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<WorkbenchThreadSidebarEntry | null>;
     resolvePendingQuestionnaire: WorkbenchQuestionnaireResponseStatePort["resolvePendingQuestionnaire"];
   };
   /** Consume the commands a subagent's shell policy stopped that its parent has not heard about, as one note. */
@@ -168,7 +168,7 @@ export default class WorkbenchThreadMessageController {
     if (!this.active) return Promise.reject(new Error("Thread message controller is draining for runtime reload."));
     const operation = (async () => {
       const target = await this.resolveThread(input.threadId, "Workbench notice target");
-      const entry = await this.options.threadState.getEntry(target.projectId, target.harness, target.threadId);
+      const entry = await this.options.threadState.getEntry(target.projectId, target.threadId);
       await this.options.provider(target.harness).threads.messageAgent({
         cwd: target.thread.cwd,
         threadId: target.threadId,
@@ -206,7 +206,7 @@ export default class WorkbenchThreadMessageController {
   }
 
   private async isUnsettled(record: WorkbenchSubagentRelationship) {
-    const entry = await this.options.threadState.getEntry(record.projectId, record.harness, record.threadId);
+    const entry = await this.options.threadState.getEntry(record.projectId, record.threadId);
     return !entry || entry.entryKind !== "subagent" || !entry.lifecycle.settled;
   }
 
@@ -248,7 +248,7 @@ export default class WorkbenchThreadMessageController {
     relationship: WorkbenchSubagentRelationship | null,
   ) {
     if (!relationship) return;
-    const entry = await this.options.threadState.getEntry(projectId, relationship.harness, relationship.threadId);
+    const entry = await this.options.threadState.getEntry(projectId, relationship.threadId);
     if (entry?.entryKind === "subagent" && entry.pinned) {
       throw new Error(`Subagent ${entry.name} is locked: this subagent is user-owned and may send you follow-up messages.`);
     }
@@ -363,7 +363,7 @@ export default class WorkbenchThreadMessageController {
       message: { message: request.message, ...sender, userVisibleSimpleVersion: request.userVisibleSimpleVersion },
     };
     const active = isThreadStatusActive(target.thread.status);
-    const entry = await this.options.threadState.getEntry(target.projectId, target.harness, target.threadId);
+    const entry = await this.options.threadState.getEntry(target.projectId, target.threadId);
     const stored = directChild && entry && entry.entryKind !== "draft" ? entry.pendingQuestionnaire : null;
     const question = stored && isWorkbenchMcpQuestionnaireRequestKey(stored.requestKey) ? stored : null;
     const nativeQuestion = directChild && active && !question

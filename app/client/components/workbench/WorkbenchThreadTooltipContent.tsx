@@ -7,7 +7,6 @@
 
 import type { ComponentProps, ComponentType, ReactNode } from "react";
 
-import type { WorkbenchHarness } from "workbench-shared/types";
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import ClaimedPathsPanel from "./ClaimedPathsPanel";
 import ThreadAgentName from "./thread-view/ThreadAgentName";
@@ -99,7 +98,7 @@ export default function ThreadTooltipContent({
   /** Direct children's active claims, listed per subagent below the thread's own. */
   subagentClaims?: readonly WorkbenchSubagentClaims[];
   title: string;
-  identity?: { harness: WorkbenchHarness; threadId: WorkbenchThreadId };
+  identity?: { threadId: WorkbenchThreadId };
 }) {
   const withOwn = !stashed && claimCount > 0;
   return (
@@ -109,7 +108,7 @@ export default function ThreadTooltipContent({
           {agentName ? <>{agentName}{" "}</> : null}
           {title}
         </p>
-        {identity ? <WorkbenchThreadTitleHistory key={`${projectId}:${identity.harness}:${identity.threadId}`} projectId={projectId} harness={identity.harness} threadId={identity.threadId} /> : null}
+        {identity ? <WorkbenchThreadTitleHistory key={`${projectId}:${identity.threadId}`} projectId={projectId} threadId={identity.threadId} /> : null}
       </div>
       <div className="flex min-w-0 items-center gap-1.5 text-[0.76rem] text-fg/muted">
         <Icon className={`shrink-0 ${statusClassName}`} size={14} />

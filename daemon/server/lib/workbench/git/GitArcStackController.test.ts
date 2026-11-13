@@ -58,7 +58,7 @@ function branch<Key extends keyof StackFixtureState>(key: Key) {
 test("stack projection reuses immutable layers and bulk-reads pending proposal paths", async (context) => {
   const { cwd } = branch("stacked");
   const repository = await WorkbenchGitRepository.open(cwd);
-  const entry = await new GitArcRegistry(repository).find({ harness: "codex", threadId: "owner" });
+  const entry = await new GitArcRegistry(repository).find({ threadId: "owner" });
   assert.ok(entry?.stackTip);
   const stack = new GitArcStackController(repository);
   const chainReads = context.mock.method(repository, "readCommitAt");
@@ -151,7 +151,7 @@ test("stacked proposals wait on sealed layers, reject sealed mutations and land 
   await assert.rejects(commit("owner", state.upper, "second"), /layer one/u);
   await assert.rejects(controller.unstackArc(owner), /builds on/iu);
   await assert.rejects(controller.stashArc(owner), /stack/iu);
-  await assert.rejects(controller.adoptArc({ cwd, threadId: "other", source: { harness: "codex", threadId: "owner" } }), /stack/iu);
+  await assert.rejects(controller.adoptArc({ cwd, threadId: "other", source: { threadId: "owner" } }), /stack/iu);
   assert.deepEqual(await controller.readScope(owner).then(scope => scope?.claimedPaths), ["one.txt"], "rejections leave ownership intact");
 
   const lowerEntry = { proposalId: revised.proposalId, title: "first revised", description: "", includeNewer: false };
@@ -170,7 +170,7 @@ test("stacked proposals wait on sealed layers, reject sealed mutations and land 
   // Accepted commits carry their proposal time, not the moment each layer happened to land.
   const store = new GitCheckpointStore(await WorkbenchGitRepository.open(cwd));
   const proposedAt = await Promise.all([state.upper, state.lower]
-    .map(async id => (await store.readProposal("codex", "owner", id)).metadata.proposedAt));
+    .map(async id => (await store.readProposal("owner", id)).metadata.proposedAt));
   assert.ok(proposedAt.every(Boolean));
   assert.deepEqual((await git("log", "-2", "--date=raw", "--format=%ad|%cd")).trim().split("\n"),
     proposedAt.map(date => `${date}|${date}`));
@@ -238,7 +238,7 @@ test("claim and plan changes keep sealed proposals visible, and unstack reopens 
 
   const repository = await WorkbenchGitRepository.open(cwd);
   const registry = new GitArcRegistry(repository);
-  const active = await registry.find({ harness: "codex", threadId: owner.threadId });
+  const active = await registry.find({ threadId: owner.threadId });
   assert.ok(active);
   await registry.set({ ...active, proposalId: null, proposalIds: [] }, active.checkpointCommit);
   assert.deepEqual(
@@ -265,7 +265,7 @@ test("outside commits on unsealed paths never strand work beneath a pending stac
   [{ additions: 1, deletions: 0, filePath: "two.txt" }], "the outside commit is not the owner's change");
 
   const upper = await controller.createProposal({ ...owner, paths: ["two.txt"], title: "owner two", description: "" });
-  const { stackBase } = (await new GitCheckpointStore(repository).readProposal("codex", "owner", upper.proposalId)).metadata;
+  const { stackBase } = (await new GitCheckpointStore(repository).readProposal("owner", upper.proposalId)).metadata;
   assert.equal((await repository.readCommitAt(stackBase!))?.identity.parents[0], await repository.currentHead(),
     "the pending stack rebased onto the outside commit");
   const { diff } = (await read("owner", upper.proposalId)).changes[0]!;
@@ -314,7 +314,7 @@ test("stacking leaves pending rewords unsealed beside the layer", async () => {
 test("transferred claims keep sealed proposals committable, never lower a stack tip, and fast-forward a child on a lower layer", async () => {
   const { commit, cwd, git, read, state } = branch("transfer");
   const registry = new GitArcRegistry(await WorkbenchGitRepository.open(cwd));
-  const owner = async (threadId: string) => await registry.find({ harness: "codex", threadId });
+  const owner = async (threadId: string) => await registry.find({ threadId });
   const parentTip = (await owner("parent"))?.stackTip;
   const childTip = (await owner("child"))?.stackTip;
   const revisedLower = await controller.createProposal({
@@ -324,12 +324,12 @@ test("transferred claims keep sealed proposals committable, never lower a stack 
   assert.notEqual((await owner("child"))?.stackTip, childTip, "the child's inherited lower-layer tip follows the revision");
   // The child holds three.txt on layer one; the parent has since sealed layer two. Taking it back keeps the parent's top.
   await (await controller.prepareAdoption({
-    cwd, threadId: "parent", source: { harness: "codex", threadId: "child" }, selectedPaths: ["three.txt"],
+    cwd, threadId: "parent", source: { threadId: "child" }, selectedPaths: ["three.txt"],
   })).apply();
   const revisedParentTip = (await owner("parent"))?.stackTip;
   assert.deepEqual([(await owner("parent"))?.stackTip, (await owner("child"))?.claimedPaths], [revisedParentTip, []]);
   await (await controller.prepareReleaseToChild({
-    cwd, threadId: "child", source: { harness: "codex", threadId: "parent" }, selectedPaths: ["two.txt"],
+    cwd, threadId: "child", source: { threadId: "parent" }, selectedPaths: ["two.txt"],
   })).apply();
   await assert.rejects(controller.editArcClaims({ cwd, threadId: "child", inherit: true, removePaths: ["two.txt"] }),
     (error) => error instanceof GitArcRejectionError && error.rejection.reason === "sealedStackContent",
@@ -392,7 +392,7 @@ test("transferred claims keep sealed proposals committable, never lower a stack 
   await fs.writeFile(path.join(cwd, "one.txt"), "handed over\n");
   await commit("parent", later.proposalId, "parent three");
   await (await controller.prepareReleaseToChild({
-    cwd, threadId: "child", source: { harness: "codex", threadId: "parent" }, selectedPaths: ["one.txt"],
+    cwd, threadId: "child", source: { threadId: "parent" }, selectedPaths: ["one.txt"],
   })).apply();
   assert.match((await controller.diff({ cwd, threadId: "child", paths: ["one.txt"] })).diff, /-parent three\n\+handed over/u);
   await controller.editArcClaims({ cwd, threadId: "child", inherit: true });
@@ -413,7 +413,7 @@ test("a stack accepted in one batch lands as one claim transition and outcome", 
   const upper = await controller.createProposal({ ...owner, paths: ["three.txt"], title: "third", description: "" });
   await controller.stackArc({ ...owner, title: "layer three" });
   await fs.writeFile(path.join(cwd, "four.txt"), "still dirty\n");
-  const agentRefs = path.posix.dirname(checkpointNamespace("codex", "owner"));
+  const agentRefs = path.posix.dirname(checkpointNamespace("owner"));
   const refCounts = async () => ({
     checkpoints: (await repository.listRefs(`${agentRefs}/checkpoints`)).length,
     outcomes: (await repository.listRefs(`${agentRefs}/arc-outcomes`)).length,
@@ -515,7 +515,7 @@ async function family(name: string) {
   const cwd = path.join(fixture!.bundleRoot, "r", name);
   await fs.cp(familyRoot, cwd, { recursive: true });
   const registry = new GitArcRegistry(await WorkbenchGitRepository.open(cwd));
-  const tip = async (threadId: string) => (await registry.find({ harness: "codex", threadId }))?.stackTip ?? null;
+  const tip = async (threadId: string) => (await registry.find({ threadId }))?.stackTip ?? null;
   const seal = async (content: string, children: string[] = []) => {
     await fs.writeFile(path.join(cwd, "one.txt"), content);
     await controller.createProposal({ cwd, threadId: "owner", paths: ["one.txt"], title: content.trim(), description: "" });
@@ -585,7 +585,7 @@ test("a claim transferred to an inactive plan holds at the stack for everyone, r
   await controller.createPlan({ cwd, threadId: "planner", intentName: "takes one", paths: ["one.txt"] });
   const top = await seal("second\n");
   await (await controller.prepareReleaseToChild({
-    cwd, threadId: "planner", source: { harness: "codex", threadId: "owner" }, selectedPaths: ["one.txt"],
+    cwd, threadId: "planner", source: { threadId: "owner" }, selectedPaths: ["one.txt"],
   })).apply();
   assert.equal(await tip("planner"), top);
   await fs.writeFile(path.join(cwd, "one.txt"), "planner edit\n");
@@ -615,7 +615,7 @@ test("only a parent's pending stack attaches, children with no tip join the firs
 test("pending layers shape a thread's view after its last claims leave, until they land", async () => {
   const { cwd, held, tip } = await family("family-resolved");
   await (await controller.prepareReleaseToChild({
-    cwd, threadId: "child", source: { harness: "codex", threadId: "owner" }, selectedPaths: ["one.txt"],
+    cwd, threadId: "child", source: { threadId: "owner" }, selectedPaths: ["one.txt"],
   })).apply();
   assert.ok(await tip("owner"));
   assert.equal(await held("owner", "one.txt"), "first\n", "a resolved owner keeps its pending layers in view");

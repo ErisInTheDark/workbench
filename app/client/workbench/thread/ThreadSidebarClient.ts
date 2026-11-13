@@ -31,7 +31,7 @@ const EMPTY_LISTING: WorkbenchThreadListing = {
 };
 
 function rowKey(row: WorkbenchLogicalThreadRow) {
-  const id = row.entry.entryKind === "draft" ? `draft:${row.entry.draft.draftId}` : `thread:${row.entry.identity.threadId}`;
+  const id = row.entry.entryKind === "draft" ? `draft:${row.entry.draft.draftId}` : `thread:${row.entry.threadId}`;
   return `${row.logicalProjectId}\0${row.location.daemonId}/${row.location.projectId}\0${id}`;
 }
 

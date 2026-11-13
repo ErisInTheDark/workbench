@@ -12,6 +12,7 @@ import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thre
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import type { ThreadTranscriptProjectionState } from "../../../workbench/transcript/ThreadTranscriptProjectionController";
 import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
+import { sqliteThreadTextSource } from "../../../workbench/thread/ThreadTextPresentationController";
 import { deriveThreadItemApprovals, ThreadItemApprovalsContext } from "../../../workbench/thread/thread-item-approvals";
 import {
   deriveThreadItemShellQueue, deriveThreadYieldedShells, getThreadYieldedShellsKey, ThreadItemShellQueueContext,
@@ -142,10 +143,7 @@ export default function ThreadViewTranscript ({
               canLoadPreviousTurn={turns.canLoadOlder}
               hiddenReasoningStep={null}
               historySentinelRef={historyPaging.setSentinel}
-              presentationSource={{
-                kind: "sqlite",
-                sourceKey: `${activeThread.harness}:${projection.thread.id}`,
-              }}
+              presentationSource={sqliteThreadTextSource(projection.thread.id)}
               projection={projection}
               liveTurnId={turns.liveTurnId}
               relatedThreadsById={relatedThreadsById}

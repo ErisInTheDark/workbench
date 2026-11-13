@@ -62,7 +62,7 @@ test("pinned thread summaries come from the app's watched rows in the project's 
   const projects = projectLogicalProjects(snapshot, new Map());
   const row = (threadId: string, lifecycle: WorkbenchThreadLifecycle, snoozed = false): WorkbenchThreadSidebarEntry => ({
     entryKind: "thread", title: threadId, activityAt: 1, lifecycle,
-    identity: { harness: "codex", threadId: WorkbenchThreadIdSchema.parse(threadId) },
+    provider: "codex", threadId: WorkbenchThreadIdSchema.parse(threadId),
     metadata: { archived: false, pinned: true, snoozed },
   });
   const completed: WorkbenchThreadLifecycle = { kind: "completed", reason: "providerInactive", settled: false };
@@ -73,7 +73,7 @@ test("pinned thread summaries come from the app's watched rows in the project's 
     ["elsewhere", { location: { daemonId: second, projectId: concrete }, row: row("elsewhere", completed) }],
   ]);
   const pinned = projectLogicalSummaries(projects, new Map(), snapshot, pinnedRows).get(localId)!.pinnedThreads;
-  assert.deepEqual(pinned.map(item => item.entry.entryKind === "thread" ? item.entry.identity.threadId : null), ["kept"]);
+  assert.deepEqual(pinned.map(item => item.entry.entryKind === "thread" ? item.entry.threadId : null), ["kept"]);
   assert.equal(pinned[0]?.entry.entryKind === "thread" && pinned[0].entry.status, "completed");
 });
 
@@ -118,7 +118,7 @@ test("remote identity has one row, collisions show hosts, and unavailable locati
       counts: { completed: 0, needsAttention: 0, needsAttentionActive: 0,
         proposedCommit: 0, stopped: 0, working },
       unsettledThreads: [{
-        activityAt: working, identity: { harness: "codex" as const, threadId: WorkbenchThreadIdSchema.parse(threadId) },
+        activityAt: working, provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse(threadId),
         status: "working" as const, title: threadId,
       }],
     }],
@@ -129,7 +129,7 @@ test("remote identity has one row, collisions show hosts, and unavailable locati
   ]), snapshot);
   assert.equal(summaries.get(remoteId)?.counts.working, 2);
   assert.deepEqual(summaries.get(remoteId)?.unsettledThreads.map(item => [
-    item.location.daemonId, item.entry.identity.threadId,
+    item.location.daemonId, item.entry.threadId,
   ]), [[second, "laptop-thread"], [first, "desktop-thread"]]);
   const groups = projectLogicalGroups(projects, Object.fromEntries(summaries), new Map(), snapshot);
   assert.deepEqual(groups.unsettledProjectIds, [remoteId]);
@@ -169,7 +169,7 @@ test("hidden registered and observed folders leave every projection and only rem
     projectId: concrete, revision: 1, lastThreadUpdateAt: 1,
     counts: { completed: 0, needsAttention: 0, needsAttentionActive: 0, proposedCommit: 0, stopped: 0, working: 1 },
     unsettledThreads: [{ activityAt: 1, status: "working" as const, title: threadId,
-      identity: { harness: "codex" as const, threadId: WorkbenchThreadIdSchema.parse(threadId) } }],
+      provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse(threadId) }],
   }] });
   const summary = projectLogicalSummaries([project!], new Map([[first, working("desktop")], [second, working("laptop")]]), snapshot)
     .get(remoteId);
@@ -434,7 +434,7 @@ test("one logical project includes thread rows from both daemon folders", () => 
   };
   const entry = (id: string): WorkbenchProjectThreadSidebars["projects"][number]["entries"][number] => ({
     entryKind: "thread", title: id, activityAt: 1,
-    identity: { harness: "codex", threadId: WorkbenchThreadIdSchema.parse(id) },
+    provider: "codex", threadId: WorkbenchThreadIdSchema.parse(id),
     lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
     metadata: { archived: false, pinned: false, snoozed: false },
   });
@@ -446,13 +446,13 @@ test("one logical project includes thread rows from both daemon folders", () => 
   ]);
   const rows = projectLogicalThreadRows(projectLogicalProjects(snapshot, new Map()), sidebars, snapshot, new Set());
   assert.deepEqual(rows.map(row => [row.logicalProjectId, row.location.daemonId,
-    row.entry.entryKind === "thread" ? row.entry.identity.threadId : null]), [
+    row.entry.entryKind === "thread" ? row.entry.threadId : null]), [
     [remoteId, first, "first-thread"], [remoteId, second, "second-thread"],
   ]);
 });
 
 test("app snoozes place and count rows on any daemon, waiting on targets elsewhere", () => {
-  const target = { identity: { harness: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("target") },
+  const target = { provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("target"),
     projectId: concrete, title: "Target" };
   const snapshot: PresentationSnapshot = {
     revision: 1,
@@ -469,7 +469,7 @@ test("app snoozes place and count rows on any daemon, waiting on targets elsewhe
     })),
   };
   const entry = (id: string, status: "completed" | "needsAttentionActive") => ({
-    activityAt: 1, status, title: id, identity: { harness: "codex" as const, threadId: WorkbenchThreadIdSchema.parse(id) },
+    activityAt: 1, status, title: id, provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse(id),
   });
   const project = projectLogicalProjects(snapshot, new Map())[0]!;
   const summary = projectLogicalSummaries([project], new Map([
@@ -481,7 +481,7 @@ test("app snoozes place and count rows on any daemon, waiting on targets elsewhe
 
   const rows = projectLogicalThreadRows([project], new Map([[first, { projects: [{ projectId: concrete, entries: [{
     entryKind: "thread" as const, title: "waiting", activityAt: 1,
-    identity: { harness: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("waiting") },
+    provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("waiting"),
     lifecycle: { kind: "completed" as const, reason: "providerInactive" as const, settled: false },
     metadata: { archived: false as const, pinned: false, snoozed: false },
   }] }] }]]), snapshot, new Set());
@@ -513,7 +513,7 @@ test("an in-flight launch's draft holds its new thread's slot until accepted; an
   const working: WorkbenchThreadLifecycle = { kind: "working", reason: "acceptedIntent", settled: false, agent: { agentStatus: "working" } };
   const thread = (id: string, orderAt: number, lifecycle: WorkbenchThreadLifecycle, launch?: string): WorkbenchThreadSidebarEntry => ({
     entryKind: "thread", title: id, activityAt: orderAt, orderAt,
-    identity: { harness: "codex", threadId: WorkbenchThreadIdSchema.parse(id) },
+    provider: "codex", threadId: WorkbenchThreadIdSchema.parse(id),
     lifecycle, metadata: { archived: false, pinned: false, snoozed: false }, ...(launch ? { launchId: launch } : {}),
   });
   const sources: ReadonlyMap<typeof first, WorkbenchProjectThreadSidebars> = new Map([[first, { projects: [{
@@ -571,7 +571,7 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
     options: { claimed?: boolean; pinned?: boolean } = {},
   ): WorkbenchThreadSidebarEntry => ({
     entryKind: "thread", title: id, activityAt,
-    identity: { harness: "codex", threadId: WorkbenchThreadIdSchema.parse(id) },
+    provider: "codex", threadId: WorkbenchThreadIdSchema.parse(id),
     lifecycle,
     metadata: { archived: false, pinned: options.pinned ?? false, snoozed: false },
     ...(options.claimed ? { gitArc: {
@@ -633,7 +633,7 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
   const parent = rows[parentIndex]!;
   if (parent.entry.entryKind !== "thread") throw new Error("Expected the claimed parent thread.");
   const claims = [{
-    threadId: WorkbenchThreadIdSchema.parse("child"), parentThreadId: parent.entry.identity.threadId,
+    threadId: WorkbenchThreadIdSchema.parse("child"), parentThreadId: parent.entry.threadId,
     name: "Lily", title: "child", directSubagentIndex: 0, claimedPaths: ["child.ts"],
   }];
   const claimed = rows.map((row, index) => index === parentIndex ? { ...parent, entry: { ...parent.entry, subagentClaims: claims } } : row);
@@ -671,7 +671,7 @@ test("observed daemon facts show Home rows without becoming persisted launch tar
       projectId: concrete, revision: 1, error: null, freshness: "fresh",
       entries: [{
         entryKind: "thread", title: "Observed thread", activityAt: 1,
-        identity: { harness: "codex", threadId: WorkbenchThreadIdSchema.parse("observed-thread") },
+        provider: "codex", threadId: WorkbenchThreadIdSchema.parse("observed-thread"),
         lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
         metadata: { archived: false, pinned: false, snoozed: false },
       }],

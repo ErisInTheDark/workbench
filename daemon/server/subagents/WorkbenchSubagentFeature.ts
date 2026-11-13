@@ -41,7 +41,7 @@ export interface WorkbenchSubagentFeatureContext {
   messageWaits: NonNullable<WorkbenchSubagentControllerOptions["messageWaits"]>;
   gitWaits: NonNullable<WorkbenchSubagentControllerOptions["gitWaits"]>;
   threadState: {
-    getEntry(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<WorkbenchThreadSidebarEntry | null>;
+    getEntry(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<WorkbenchThreadSidebarEntry | null>;
     mutate(request: WorkbenchThreadStateRequest): Promise<{ accepted: boolean }>;
     subscribe(listener: (projectId: string, entry: WorkbenchThreadSidebarEntry) => void): () => void;
   };
@@ -81,8 +81,8 @@ export default class WorkbenchSubagentFeature {
       publicThreadId,
       resolveThread: async threadId => {
         const identity = await context.identities.resolve({ threadId });
-        const harness = identity?.bindings[0]?.harness;
-        return identity && harness ? { projectId: identity.projectId, harness: harness as WorkbenchHarness } : null;
+        const harness = context.identities.provider(threadId);
+        return identity && harness ? { projectId: identity.projectId, harness } : null;
       },
       installChild: context.onRelationshipCommitted,
       takeShellPolicyNote: context.takeShellPolicyNote,

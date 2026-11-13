@@ -120,7 +120,7 @@ function fixture({
   ]);
   const projectFor = (cwd: string) => cwd === "C:/other" ? identitySchemas.ProjectIdSchema.parse("other") : projectId;
   const relationship: WorkbenchSubagentRelationship = {
-    createdAt: 1, cwd: childCwd, directSubagentIndex: 0, harness: childHarness, name: "luna",
+    createdAt: 1, cwd: childCwd, directSubagentIndex: 0, name: "luna",
     parentThreadId: identitySchemas.WorkbenchThreadIdSchema.parse("reviewer"),
     profileId: "profile", profileName: "reviewer", projectId: projectFor(childCwd),
     threadId: identitySchemas.WorkbenchThreadIdSchema.parse("child"), title: "child", updatedAt: 1,
@@ -201,13 +201,13 @@ function fixture({
       root: { id: "root", name: "repo", root: cwd ?? "", rootPath: cwd ?? "" },
     }),
     threadState: {
-      getEntry: async (selected, selectedHarness, threadId) => questionnaireState
-        ? await questionnaireState.getThreadEntry(selected, selectedHarness, threadId)
+      getEntry: async (selected, threadId) => questionnaireState
+        ? await questionnaireState.getThreadEntry(selected, threadId)
         : (
           selected === relationship.projectId && threadId === relationship.threadId
         ) ? {
           activityAt: 2, createdAt: 1, cwd: childCwd, directSubagentIndex: 0, entryKind: "subagent" as const,
-          identity: { harness: childHarness, threadId: relationship.threadId },
+          provider: childHarness, threadId: relationship.threadId,
           lifecycle: { agent: { agentStatus: "working" as const }, kind: "working" as const, reason: "acceptedIntent" as const, settled: false as const },
           name: relationship.name, parentThreadId: relationship.parentThreadId, pinned: childPinned,
           profileId: relationship.profileId, profileName: relationship.profileName, projectId: relationship.projectId, title: relationship.title, updatedAt: 2,
@@ -244,7 +244,7 @@ async function questionnaireFixture(childHarness: WorkbenchHarness, options: {
   };
   const record: WorkbenchThreadStateRecord = {
     activityAt: 2, createdAt: 1, cwd: "C:/repo", directSubagentIndex: 0, entryKind: "subagent",
-    identity: { harness: childHarness, threadId },
+    provider: childHarness, threadId,
     lifecycle: { kind: "needsAttention", reason: "pendingInput", requestKey: question.requestKey, turnId, settled: false },
     name: "luna", parentThreadId: identitySchemas.WorkbenchThreadIdSchema.parse("reviewer"), pinned: false,
     profileId: "profile", profileName: "reviewer", projectId, title: "child", updatedAt: 2,
@@ -262,6 +262,7 @@ async function questionnaireFixture(childHarness: WorkbenchHarness, options: {
   });
   const state = new WorkbenchThreadStateController({
     threadStateStore: database.persistence,
+    threadProvider: () => childHarness,
     resolveProjectId: id => id,
     hasGitArcBlockingSettlement: async () => false,
     resolveGitArc: async () => null,
@@ -304,7 +305,7 @@ async function questionnaireFixture(childHarness: WorkbenchHarness, options: {
     subscribePending: listener => state.subscribe((selectedProjectId, entry) => {
       if (entry.entryKind === "draft") return;
       listener({
-        projectId: selectedProjectId, threadId: entry.identity.threadId,
+        projectId: selectedProjectId, threadId: entry.threadId,
         requestKey: entry.pendingQuestionnaire?.requestKey ?? null,
       });
     }),

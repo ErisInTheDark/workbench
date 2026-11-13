@@ -22,7 +22,7 @@ const fixtureIdentityValues = {
 
 type ThreadEntry = Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }>;
 const stopped: ThreadEntry = {
-  activityAt: 1, title: "Task", entryKind: "thread", identity: { harness: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] },
+  activityAt: 1, title: "Task", entryKind: "thread", provider: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"],
   metadata: { archived: false, pinned: false, snoozed: false },
   lifecycle: { kind: "stopped", reason: "userMarkedStopped", settled: false },
 };

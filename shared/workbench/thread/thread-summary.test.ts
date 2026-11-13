@@ -9,7 +9,7 @@ import { createThreadSummary, ThreadSummarySchema } from "./thread-summary";
 
 const row = {
   activityAt: 12_000, entryKind: "thread", title: "summary",
-  identity: { harness: "codex", threadId: "00000001-0000-4000-8000-000000000000" },
+  provider: "codex", threadId: "00000001-0000-4000-8000-000000000000",
   lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
   metadata: { archived: false, pinned: false, snoozed: false },
 } as const;

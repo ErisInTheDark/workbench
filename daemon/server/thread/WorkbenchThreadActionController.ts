@@ -589,7 +589,7 @@ export default class WorkbenchThreadActionController {
       },
       observedAt: now,
     }], { source: "workbench" });
-    await this.owners.state.reportAgentMessageHeld(identity.projectId, target.harness, identity.threadId);
+    await this.owners.state.reportAgentMessageHeld(identity.projectId, identity.threadId);
   }
 
   private async redeliverAgentMessages(threadId: string, turnId: string) {

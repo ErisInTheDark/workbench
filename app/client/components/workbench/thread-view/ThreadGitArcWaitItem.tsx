@@ -60,7 +60,7 @@ export default function ThreadGitArcWaitItem({
       label="Waiting for Git arc claims"
       progress={{ durationMs, state: "inProgress" }}
     >
-      <ObservedThreadGitArcIntersectionCard chrome="flush" harness={gitArcPresentation.harness} mode="wait" threadId={threadId} />
+      <ObservedThreadGitArcIntersectionCard chrome="flush" mode="wait" threadId={threadId} />
     </ThreadCard>
   );
 }

@@ -92,7 +92,7 @@ test("a resolved replay of accepted proposals applies and carries the resolution
   await fs.writeFile(path.join(f.root, ".workbench", "integrate", "thread-a", "shared.txt"), "both\n");
   await f.session.resolve();
   await f.session.apply();
-  const proposalRef = (await f.git("for-each-ref", "--format=%(refname)", "refs/worktree/agents"))
+  const proposalRef = (await f.git("for-each-ref", "--format=%(refname)", "refs/worktree/workbench/threads"))
     .split("\n").find(ref => ref.endsWith(`/checkpoint-proposals/${conflicting}`));
   assert.ok(proposalRef);
   assert.equal(await f.git("rev-parse", `${proposalRef}^{tree}`), await f.git("rev-parse", "HEAD^{tree}"));

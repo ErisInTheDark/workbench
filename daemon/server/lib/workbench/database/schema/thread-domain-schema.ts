@@ -51,6 +51,19 @@ export function defineThreadDomainSchema(schemaVersion: number) {
     });
   }
 
+  // A thread's provider is its running binding, read when needed; the stored copy keyed thread facts by provider.
+  function dropProviderCopy<Table extends TableDefinition>(history: TableHistory<Table>) {
+    const previous = history.versions.at(-1)!.table;
+    const current = evolveTable(previous, { drop: ["harness_id"] });
+    return defineTableHistory<TableDefinition>({
+      current,
+      versions: [...history.versions, tableVersion({
+        schemaVersion: databaseReleases.threadIdentityKeys.version, table: current,
+        migration: rebuildTable({ from: previous, to: current }),
+      })],
+    });
+  }
+
   function releaseSettledNames(history: typeof relationships) {
     const previous = history.versions.at(-1)!.table;
     const current = evolveTable(previous, {
@@ -359,6 +372,7 @@ export function defineThreadDomainSchema(schemaVersion: number) {
     if (history === importReceipt) return [name, retireTableHistory(history, databaseReleases.retireLegacyImportReceipts.version)];
     if (history === snoozeDependencies) return [name, retireTableHistory(history, databaseReleases.appOwnedSnooze.version)];
     if (history === relationships) return [name, releaseSettledNames(ownProjectReferences(relationships))];
+    if (history === states || history === relationshipMetadata) return [name, dropProviderCopy<TableDefinition>(history)];
     const owned = "project_id" in history.current.columns ? ownProjectReferences<TableDefinition>(history) : history;
     const configured = profileHistories.has(history) ? addApprovalMode(owned) : owned;
     if (history === profiles) {
@@ -377,12 +391,12 @@ export function defineThreadDomainSchema(schemaVersion: number) {
   }));
   return {
     tables: {
-      states: states.current, topLevel: topLevel.current, subagents: subagents.current,
+      states: finalHistories.get("states")!.current, topLevel: topLevel.current, subagents: subagents.current,
       retention: retention.current,
       profiles: finalHistories.get("profiles")!.current, projectProfiles: finalHistories.get("projectProfiles")!.current,
       turnProfiles: turnProfiles.current,
       drafts: drafts.current, attachments: attachments.current, parents: parents.current,
-      relationships: finalHistories.get("relationships")!.current, relationshipMetadata: relationshipMetadata.current,
+      relationships: finalHistories.get("relationships")!.current, relationshipMetadata: finalHistories.get("relationshipMetadata")!.current,
       activeRelationships: activeRelationships.current,
     },
     history: defineSubsystemHistory([...finalHistories.values()]),

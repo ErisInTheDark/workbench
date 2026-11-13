@@ -4,7 +4,6 @@
  */
 "use client";
 
-import type { WorkbenchHarness } from "workbench-shared/types";
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
 import { getWorkbenchGitArcClaimCounts } from "workbench-shared/workbench/thread/thread-git-arc-counts";
@@ -29,13 +28,11 @@ import { ThreadTooltipSection } from "./WorkbenchThreadTooltipContent";
 import WorkbenchThreadTooltipTodos from "./WorkbenchThreadTooltipTodos";
 
 export default function WorkbenchThreadTooltipDetails({
-  harness,
   materialized,
   fallbackProjectId,
   threadId,
   parentThreadId,
 }: {
-  harness: WorkbenchHarness;
   materialized: boolean;
   /** The project to read the thread through when no sidebar or summary lists it. */
   fallbackProjectId: ProjectId | "";
@@ -44,17 +41,16 @@ export default function WorkbenchThreadTooltipDetails({
 }) {
   useThread.ownerLease(threadId);
   const sidebars = useThreads.sidebars();
-  const settings = useSettings.forThread(parentThreadId
-    ? { kind: "subagent", harness, parentThreadId, threadId } : { kind: "provider", harness, threadId });
+  const target = useMemo<WorkbenchThreadRouteTarget>(() => parentThreadId
+    ? { kind: "subagent", parentThreadId, threadId } : { kind: "provider", threadId },
+  [parentThreadId, threadId]);
+  const settings = useSettings.forThread(target);
   const summaries = useProjects.threads();
   const projectId = useMemo(() => sidebars.projects.find(({ entries }) => entries.some(candidate => (
-    candidate.entryKind !== "draft" && candidate.identity.harness === harness && candidate.identity.threadId === threadId
+    candidate.entryKind !== "draft" && candidate.threadId === threadId
   )))?.projectId ?? summaries.projects.find(({ unsettledThreads }) => (
-    unsettledThreads.some(candidate => candidate.identity.harness === harness && candidate.identity.threadId === threadId)
-  ))?.projectId ?? fallbackProjectId, [fallbackProjectId, harness, sidebars, summaries, threadId]);
-  const target = useMemo<WorkbenchThreadRouteTarget>(() => parentThreadId
-    ? { kind: "subagent", harness, parentThreadId, threadId } : { kind: "provider", harness, threadId },
-  [harness, parentThreadId, threadId]);
+    unsettledThreads.some(candidate => candidate.threadId === threadId)
+  ))?.projectId ?? fallbackProjectId, [fallbackProjectId, sidebars, summaries, threadId]);
   const thread = useThread(projectId, target);
   const questionnaire = useComposer.questionnaire(projectId, target, thread);
   const threadContext = useWorkbenchClientController().mounted?.threadContextFor(threadId) ?? null;
@@ -63,10 +59,10 @@ export default function WorkbenchThreadTooltipDetails({
   const roots = threadContext?.project.roots;
   const workspaceRoots = useMemo<readonly WorkspaceFileLinkRoot[]>(() => roots && roots.length > 1
     ? roots.map(root => ({ id: root.id, rootPath: root.rootPath })) : [], [roots]);
-  const sidebarEntry = useThread.sidebarEntry(projectId, harness, threadId);
-  const ownerArcEntry = useThread.arc(threadId, harness);
-  const planIntersections = useThread.claimIntersections(threadId, harness, "plan");
-  const stashedIntersections = useThread.claimIntersections(threadId, harness, "stashed");
+  const sidebarEntry = useThread.sidebarEntry(projectId, threadId);
+  const ownerArcEntry = useThread.arc(threadId);
+  const planIntersections = useThread.claimIntersections(threadId, "plan");
+  const stashedIntersections = useThread.claimIntersections(threadId, "stashed");
   const entry = thread.entry ?? ownerArcEntry ?? sidebarEntry;
   const { claimed, stashed } = getWorkbenchGitArcClaimCounts(ownerArcEntry?.gitArc ?? entry?.gitArc);
   const hasStash = stashed > 0;
@@ -162,7 +158,6 @@ export default function WorkbenchThreadTooltipDetails({
               acceptance={stack?.acceptance ?? null}
               commitActions={commitActions}
               cwd={cwd}
-              harness={harness}
               proposals={pendingProposals}
               stackLayers={stack?.stackLayers ?? []}
               threadId={threadId}

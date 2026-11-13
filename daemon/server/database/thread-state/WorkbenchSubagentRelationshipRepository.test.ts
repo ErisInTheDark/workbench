@@ -36,7 +36,7 @@ function fixture() {
     database, parentThreadId, childThreadId, otherParentThreadId,
     repository: new WorkbenchSubagentRelationshipRepository(database),
     reservation: {
-      reservationId: randomUUID(), parentThreadId, projectId: fixtureIdentityValues.ProjectId.project, harness: "opencode" as const,
+      reservationId: randomUUID(), parentThreadId, projectId: fixtureIdentityValues.ProjectId.project,
       cwd: "C:/project", name: "lena", title: "check things", profileId: "review", profileName: "reviewer",
       createdAt: 1, updatedAt: 1,
     },
@@ -77,7 +77,7 @@ test("settled names can be reserved again without losing history or accepting li
     assert.throws(reserveAgain, /already in use/);
     const states = new WorkbenchThreadStateRelationalRepository(database);
     const writeState = (settled: boolean) => states.writeRecords([{
-      ...active, entryKind: "subagent", identity: { harness: active.harness, threadId: childThreadId },
+      ...active, entryKind: "subagent", provider: "codex", threadId: childThreadId,
       activityAt: 1, pinned: false, lifecycle: { kind: "completed", reason: "agentCompleted", settled, agent: { agentStatus: "completed" } },
       profile: null, providerObserved: true, settledAt: settled ? 2 : null, gitHistoryCleanedAt: null,
       mcpGeneration: null,
@@ -145,7 +145,7 @@ test("a child's commands are capped by its own parent's policy for its profile, 
       ...reserved, entryKind: "subagent",
       parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(randomUUID()),
       parentDaemonId: fixtureIdentitySchemas.DaemonIdSchema.parse(randomUUID()), parentHostname: "far",
-      identity: { harness: "codex", threadId: remoteChildThreadId }, activityAt: 1, pinned: false,
+      provider: "codex", threadId: remoteChildThreadId, activityAt: 1, pinned: false,
       lifecycle: { kind: "working", reason: "acceptedIntent", settled: false, agent: { agentStatus: "working" } },
       profile: null, providerObserved: true, settledAt: null, gitHistoryCleanedAt: null, mcpGeneration: null,
     }]);

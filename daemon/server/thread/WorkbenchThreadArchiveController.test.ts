@@ -8,7 +8,7 @@ import { parseWorkbenchThreadStateEntry, type WorkbenchThreadStateRecord } from 
 
 function settled(archived = false): WorkbenchThreadStateRecord {
   const entry = parseWorkbenchThreadStateEntry({
-    entryKind: "thread", identity: { harness: "codex", threadId: "thread" }, activityAt: 1, title: "Thread",
+    entryKind: "thread", provider: "codex", threadId: "thread", activityAt: 1, title: "Thread",
     lifecycle: { kind: "completed", reason: "providerInactive", settled: true },
     metadata: { archived, pinned: false, snoozed: false }, settledAt: 1,
   });

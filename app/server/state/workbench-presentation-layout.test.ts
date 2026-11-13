@@ -19,9 +19,9 @@ function row(index: number, logicalProjectId = project): WorkbenchLogicalThreadR
     logicalProjectId, hostname: "source", rootPath: "C:/source",
     location: { daemonId, projectId: ProjectIdSchema.parse(logicalProjectId) },
     entry: {
-      entryKind: "thread", identity: { harness: "codex", threadId: WorkbenchThreadIdSchema.parse(
+      entryKind: "thread", provider: "codex", threadId: WorkbenchThreadIdSchema.parse(
         `20000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-      ) }, activityAt: index, title: `thread ${index}`,
+      ), activityAt: index, title: `thread ${index}`,
       metadata: { archived: false, pinned: true, snoozed: false },
       lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
     },
@@ -37,7 +37,7 @@ function snapshot(rows: WorkbenchLogicalThreadRow[]): PresentationSnapshot {
       scope: "project", logicalProjectId: row.logicalProjectId,
       folderId: position < 2 && row.logicalProjectId === project ? folderId : null,
       kind: "thread", draftId: null, thread: {
-        location: row.location, threadId: row.entry.entryKind === "draft" ? "" : row.entry.identity.threadId,
+        location: row.location, threadId: row.entry.entryKind === "draft" ? "" : row.entry.threadId,
       }, position,
     })),
   };

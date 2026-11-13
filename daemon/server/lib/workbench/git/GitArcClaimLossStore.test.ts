@@ -10,7 +10,6 @@ import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
 import { CLAIM_LOSS_OPERATIONS_FIXTURE } from "./GitArcClaimLossTestFixtures";
 import { CONTROLLER_BASE_FIXTURE } from "./GitArcControllerTestFixtures";
-import type { GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
 
 const fixtures = new GitTestFixtureCache();
 type ClaimLossFixture = GitTestFixtureCopy<Awaited<ReturnType<typeof CLAIM_LOSS_OPERATIONS_FIXTURE.prepare>>>;
@@ -19,17 +18,18 @@ async function checkAtomicLoss(prepared: ClaimLossFixture) {
   const fixture = { root: path.join(prepared.bundleRoot, prepared.state.atomicRoot) };
   const repository = new WorkbenchGitRepository(fixture.root);
   const controller = new WorkbenchGitCheckpointController();
-  const identity = { cwd: fixture.root, harness: "codex" as const, threadId: prepared.state.threadId };
+  const identity = { cwd: fixture.root, threadId: prepared.state.threadId };
   const registry = new GitArcRegistry(repository);
   const store = new GitArcClaimLossStore(repository);
   const entry = await registry.find(identity);
   assert.ok(entry);
-  const partial = await registry.prepareSet({ ...entry, claimedPaths: ["one.txt"] }, entry.checkpointCommit);
+  const owning = (paths: string[]) => ({ claimedPaths: paths, activeClaimedPaths: paths });
+  const partial = await registry.prepareSet({ ...entry, ...owning(["one.txt"]) }, entry.checkpointCommit);
   await repository.updateRefs(partial.updates);
   assert.equal(await store.read(identity), null);
   await fs.writeFile(path.join(fixture.root, "one.txt"), "boundary\n");
-  const loss = await registry.prepareSet({ ...entry, claimedPaths: [], phase: "resolved" }, entry.checkpointCommit);
-  const competing = await registry.prepareSet({ ...entry, claimedPaths: ["one.txt"], intentName: "competing writer" }, entry.checkpointCommit);
+  const loss = await registry.prepareSet({ ...entry, ...owning([]), phase: "resolved" }, entry.checkpointCommit);
+  const competing = await registry.prepareSet({ ...entry, ...owning(["one.txt"]), intentName: "competing writer" }, entry.checkpointCommit);
   await repository.updateRefs(competing.updates);
   await assert.rejects(repository.updateRefs(loss.updates));
   assert.equal(await store.read(identity), null);
@@ -84,27 +84,19 @@ async function checkLossRoutes(prepared: ClaimLossFixture) {
     const repository = new WorkbenchGitRepository(fixture.root);
     const registry = new GitArcRegistry(repository);
     const store = new GitArcClaimLossStore(repository);
-    const identity = { cwd: fixture.root, harness: "codex" as const, threadId: prepared.state.threadId };
+    const identity = { cwd: fixture.root, threadId: prepared.state.threadId };
     if (route === "planning") await controller.createPlan({ ...identity, intentName: "new plan", paths: ["two.txt"] });
     else if (route === "removal") await controller.editArcClaims({ ...identity, inherit: true, removePaths: ["one.txt"] });
     else if (route === "settlement") {
       await controller.releaseActiveClaim(identity);
-      const canonicalThreadId = `wb-${identity.threadId}`;
-      const resolve: GitArcThreadIdentityResolver = async ({ threadId }) => (
-        threadId === identity.threadId || threadId === canonicalThreadId
-          ? { nativeThreadId: identity.threadId, threadId: canonicalThreadId }
-          : null
-      );
-      const mappedController = new WorkbenchGitCheckpointController(undefined, resolve);
-      const canonicalIdentity = { ...identity, threadId: canonicalThreadId };
-      const status = await mappedController.readStatus(canonicalIdentity);
+      const status = await controller.readStatus(identity);
       assert.deepEqual(status.unavailableRecovery, []);
       assert.deepEqual(status.recovery[0]?.paths, ["one.txt"]);
-      assert.deepEqual((await mappedController.compare(canonicalIdentity)).changes, []);
-      const successor = await new GitArcClaimLossStore(repository, resolve).prepare(identity, ["one.txt"]);
-      assert.match(successor.ref, new RegExp(`/codex/${canonicalThreadId}/claim-loss$`, "u"));
+      assert.deepEqual((await controller.compare(identity)).changes, []);
+      const successor = await new GitArcClaimLossStore(repository).prepare(identity, ["one.txt"]);
+      assert.match(successor.ref, new RegExp(`/threads/${identity.threadId}/claim-loss$`, "u"));
       await repository.updateRefs([successor]);
-      assert.equal((await new GitArcClaimLossStore(repository, resolve).read(identity))?.ref, successor.ref);
+      assert.equal((await new GitArcClaimLossStore(repository).read(identity))?.ref, successor.ref);
     }
     else {
       await fs.writeFile(path.join(fixture.root, "one.txt"), "restore me\n");
@@ -135,15 +127,15 @@ test("rehome refuses an occupied caller stash address without losing the source 
   context.after(fixture.dispose);
   const repository = await WorkbenchGitRepository.open(fixture.root);
   const controller = new WorkbenchGitCheckpointController();
-  const source = { harness: "codex" as const, threadId: "child" };
-  const caller = { harness: "codex" as const, threadId: "parent" };
+  const source = { threadId: "child" };
+  const caller = { threadId: "parent" };
   await controller.createAndStartPlan({ cwd: fixture.root, ...source, intentName: "save child work", paths: ["two.txt"] });
   await fs.writeFile(path.join(fixture.root, "two.txt"), "saved\n");
   await controller.stashArc({ cwd: fixture.root, ...source });
   const snapshots = new GitArcClaimLossStore(repository);
   const frozen = await snapshots.read(source);
   assert.ok(frozen?.frozen);
-  const occupiedRef = "refs/worktree/agents/codex/parent/arc-stash";
+  const occupiedRef = "refs/worktree/workbench/threads/parent/arc-stash";
   await repository.updateRef(occupiedRef, frozen.commit);
   const prepare = Reflect.get(snapshots, "prepareRehomeFrozen");
   assert.equal(typeof prepare, "function", "the frozen snapshot owner must guard rehoming");

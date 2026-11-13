@@ -43,9 +43,8 @@ export default function ThreadView({ thread: fallbackThread, routeOwned = false,
   const [previousDisplay, setPreviousDisplay] = useState(requestedDisplay);
   const interest = routeOwned ? "route" : "view";
   const thread = useThread(props.projectId, target, interest);
-  const child = thread.subagents.find(candidate => candidate.threadId === selectedId);
   const active = useThread(props.projectId, selectedId && selectedId !== rootId
-    ? thread.status === "ready" ? { kind: "subagent", parentThreadId: ThreadReferenceSchema.parse(rootId), threadId: ThreadReferenceSchema.parse(selectedId), harness: child?.harness } : null
+    ? thread.status === "ready" ? { kind: "subagent", parentThreadId: ThreadReferenceSchema.parse(rootId), threadId: ThreadReferenceSchema.parse(selectedId) } : null
     : target, selectedId !== rootId ? "view" : interest);
   const activeTurns = useTranscript.turns(active.store);
   const heldDraft = useThread(previousDisplay?.projectId ?? props.projectId,

@@ -278,8 +278,8 @@ function seedThread(database: Database.Database, projectId: string, threadId: st
   database.prepare(`INSERT INTO workbench_threads
     (id, project_id, project_root, title, transcript_content_version, created_at, updated_at, activity_at)
     VALUES (?, ?, ?, 'thread', 1, 1, 1, 1)`).run(threadId, projectId, projectRoot);
-  database.prepare(`INSERT INTO workbench_thread_states (thread_id, thread_kind, harness_id, title, activity_at, provider_observed)
-    VALUES (?, 'topLevel', 'codex', 'thread', 1, 1)`).run(threadId);
+  database.prepare(`INSERT INTO workbench_thread_states (thread_id, thread_kind, title, activity_at, provider_observed)
+    VALUES (?, 'topLevel', 'thread', 1, 1)`).run(threadId);
   database.prepare("INSERT INTO workbench_top_level_thread_states (thread_id, thread_kind, archived) VALUES (?, 'topLevel', ?)")
     .run(threadId, archived ? 1 : 0);
   database.prepare(`INSERT INTO thread_tool_daily_aggregates (project_id, thread_id, day, tool_name, call_count, failure_count)

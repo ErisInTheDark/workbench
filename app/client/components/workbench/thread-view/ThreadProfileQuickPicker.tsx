@@ -36,8 +36,7 @@ export default function ThreadProfileQuickPicker({
   const getItems = (): PressDragMenuItem[] => {
     const selection = profiles.controller.getDisplaySelection(slot);
     const selected = profiles.controller.getSelectedProfile(slot);
-    const visible = profiles.controller.getVisibleProfiles(slot.projectId,
-      slot.kind === "thread" ? slot.harness : null);
+    const visible = profiles.controller.getVisibleProfiles(slot.projectId, profiles.controller.getThreadProvider(slot));
     const available = selected && !visible.some(profile => profile.id === selected.id) ? [...visible, selected] : visible;
     return [
       { id: "edit", content: "Edit profiles" },

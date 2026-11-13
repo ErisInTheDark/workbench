@@ -7,7 +7,6 @@
  * - GitCheckpointProposalReceipt: published proposal identity.
  */
 import { randomUUID } from "node:crypto";
-import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 
 import type { GitArcProposalCommitEntry, GitCheckpointProposal, GitCheckpointRequest } from "workbench-shared/workbench/git/checkpoint-contracts";
@@ -39,7 +38,6 @@ import WorkbenchGitRepository, { type GitRefUpdate, type GitWorktreeSnapshot } f
 import {
   type ArcOutcome,
   type CheckpointMetadata,
-  type GitArcHarness,
   outcomeRef,
   type ProposalMetadata,
   remapArcOutcome,
@@ -48,7 +46,6 @@ import {
 
 interface ArcIdentityInput {
   cwd: string;
-  harness?: GitArcHarness;
   threadId: string;
 }
 
@@ -100,7 +97,6 @@ export type GitArcDurableProposalReader = (threadIds: readonly string[]) => Prom
 export interface GitArcLifecycleState {
   checkpointCommit: string;
   claimedPaths: string[];
-  harness: string;
   intentDescription: string;
   intentName: string;
   phase: "active" | "stashed" | "resolved";
@@ -111,12 +107,6 @@ export interface GitArcLifecycleState {
   stashedPaths?: string[];
   threadId: string;
   updatedAt: string;
-}
-
-function normalizeHarness(harness: string | undefined): GitArcHarness {
-  const parsed = ProviderKeySchema.safeParse(harness ?? "codex");
-  if (parsed.success) return parsed.data;
-  throw new GitArcRejectionError({ reason: "invalidHarness" }, "A valid checkpoint harness is required.");
 }
 
 function lifecycleEntry(entry: GitArcRegistryEntry) {
@@ -162,7 +152,6 @@ function projectLifecycleState(
 ): GitArcLifecycleState {
   const common = {
     checkpointCommit: lifecycle.checkpointCommit,
-    harness: entry.harness,
     intentDescription: lifecycle.intentDescription,
     intentName: lifecycle.intentName,
     proposals: summaries.flatMap(({ changes, committedAt, committedSha, description, mode, paths, proposalId, replacedSha, status, title }) => (
@@ -267,7 +256,6 @@ function proposalAlreadyCommitted(proposal: StoredProposal) {
 async function prepareAcceptedClaimTransition({
   acceptedHead,
   commitRemaps,
-  harness,
   proposalIds,
   registry,
   resolveThreadIdentity,
@@ -279,7 +267,6 @@ async function prepareAcceptedClaimTransition({
 }: {
   acceptedHead: string;
   commitRemaps?: ReadonlyMap<string, string>;
-  harness: GitArcHarness;
   /** Every proposal this transition accepts, in landing order. */
   proposalIds: readonly string[];
   registry: GitArcRegistry;
@@ -290,7 +277,7 @@ async function prepareAcceptedClaimTransition({
   store: GitCheckpointStore;
   threadId: string;
 }) {
-  const current = await registry.find({ harness, threadId });
+  const current = await registry.find({ threadId });
   if (!current) {
     throw new GitArcRejectionError({ reason: "proposalNotOwned" }, "The proposal no longer belongs to this thread's Git arc.");
   }
@@ -336,7 +323,6 @@ async function prepareAcceptedClaimTransition({
       version: 3,
     };
     const prepared = await store.prepareCheckpoint(
-      harness,
       threadId,
       await repository.resolveTree(acceptedHead),
       acceptedHead,
@@ -509,7 +495,6 @@ async function persistProposalTransition(
 async function resolveProposalState(
   resolveThreadIdentity: GitArcThreadIdentityResolver,
   repository: WorkbenchGitRepository,
-  harness: GitArcHarness,
   threadId: string,
   proposalId: string,
   options: {
@@ -529,8 +514,8 @@ async function resolveProposalState(
   transitioned: boolean;
   waitingForLayer: string | null;
 }> {
-  const store = new GitCheckpointStore(repository, resolveThreadIdentity);
-  let proposal = await store.readProposal(harness, threadId, proposalId);
+  const store = new GitCheckpointStore(repository);
+  let proposal = await store.readProposal(threadId, proposalId);
   let transitioned = false;
   const applyTransition = async (metadata: ProposalMetadata, treeish?: string) => {
     if (options.persistTransitions) return await persistProposalTransition(repository, proposal, metadata, treeish);
@@ -661,7 +646,7 @@ function derivedStatusResolver(
   acceptedInBatch?: ReadonlySet<string>,
 ): GitArcStackStatusResolver {
   return async (owner, proposalId) => acceptedInBatch?.has(proposalId) ? "committed" : (await resolveProposalState(
-    resolveThreadIdentity, repository, normalizeHarness(owner.harness), owner.threadId, proposalId,
+    resolveThreadIdentity, repository, owner.threadId, proposalId,
     { acceptedInBatch, includeNewer: false, persistTransitions: false, snapshot },
   )).proposal.metadata.status;
 }
@@ -678,7 +663,7 @@ export default class GitArcProposalController {
   }
 
   private store(repository: WorkbenchGitRepository) {
-    return new GitCheckpointStore(repository, this.resolveThreadIdentity);
+    return new GitCheckpointStore(repository);
   }
 
   private stack(repository: WorkbenchGitRepository) {
@@ -695,8 +680,7 @@ export default class GitArcProposalController {
     repository: WorkbenchGitRepository,
     snapshot: { head: string | null; tree: string },
   ) {
-    const harness = normalizeHarness(input.harness);
-    const entry = await this.registry(repository).find({ harness, threadId: input.threadId });
+    const entry = await this.registry(repository).find({ threadId: input.threadId });
     const layers = await this.stack(repository).readOwnLayers(entry);
     const pending: Array<{ proposalId: string; title: string }> = [];
     const stackedPending = new Map<string, Array<{ proposalId: string; title: string }>>();
@@ -708,7 +692,7 @@ export default class GitArcProposalController {
     // Viewed and dismissed ids are accepted proposals status never shows again, so they need no read at all.
     const shownIds = proposalIds.filter(proposalId => !hiddenAccepted.has(proposalId));
     // Committed metadata is final, so one batched read settles those rows without per-proposal resolution.
-    const summaries = new Map((await this.store(repository).readProposalSummaries(harness, input.threadId, shownIds))
+    const summaries = new Map((await this.store(repository).readProposalSummaries(input.threadId, shownIds))
       .map(summary => [summary.proposalId, summary]));
     for (const proposalId of shownIds) {
       const summary = summaries.get(proposalId);
@@ -718,7 +702,7 @@ export default class GitArcProposalController {
         }
         continue;
       }
-      const { proposal } = await resolveProposalState(this.resolveThreadIdentity, repository, harness, input.threadId, proposalId, {
+      const { proposal } = await resolveProposalState(this.resolveThreadIdentity, repository, input.threadId, proposalId, {
         includeNewer: false, persistTransitions: false, snapshot,
       });
       const metadata = proposal.metadata;
@@ -751,7 +735,7 @@ export default class GitArcProposalController {
   /** The given accepted proposal ids this thread's lifecycle owns that status has not yet shown it. */
   async readUnviewedAccepted(input: ArcIdentityInput & { proposalIds: string[]; repository?: WorkbenchGitRepository }) {
     const repository = input.repository ?? await WorkbenchGitRepository.open(input.cwd);
-    const entry = await this.registry(repository).find({ harness: normalizeHarness(input.harness), threadId: input.threadId });
+    const entry = await this.registry(repository).find({ threadId: input.threadId });
     if (!entry) return [];
     const owned = new Set(lifecycleEntry(entry)?.proposalIds ?? []);
     const { viewed } = acceptedVisibility(entry);
@@ -763,7 +747,7 @@ export default class GitArcProposalController {
   async markAcceptedViewed(input: ArcIdentityInput & { proposalIds: string[]; repository?: WorkbenchGitRepository }) {
     const repository = input.repository ?? await WorkbenchGitRepository.open(input.cwd);
     const registry = this.registry(repository);
-    const entry = await registry.find({ harness: normalizeHarness(input.harness), threadId: input.threadId });
+    const entry = await registry.find({ threadId: input.threadId });
     if (!entry) return;
     const owned = new Set(lifecycleEntry(entry)?.proposalIds ?? []);
     const visibility = acceptedVisibility(entry);
@@ -791,13 +775,12 @@ export default class GitArcProposalController {
     const durable = await this.readDurableProposalIds([...new Set(projected.map(({ entry }) => entry.threadId))]);
     const summaries = await store.readProposalSummaryGroups(
       projected.map(({ entry, lifecycle }, index) => ({
-        harness: normalizeHarness(entry.harness),
         proposalIds: projectedProposalIds(lifecycle!, stackLayers[index] ?? [], durable.get(entry.threadId)),
         threadId: entry.threadId,
       })),
     );
     const committed = await store.readCommittedProposalHistories(projected.map(({ entry }) => ({
-      exclude: durable.get(entry.threadId), harness: normalizeHarness(entry.harness), threadId: entry.threadId,
+      exclude: durable.get(entry.threadId), threadId: entry.threadId,
     })));
     return projected.map(({ entry, lifecycle, saved }, index) => (
       projectLifecycleState(
@@ -813,8 +796,7 @@ export default class GitArcProposalController {
   async findLifecycleState(input: ArcIdentityInput) {
     const repository = await WorkbenchGitRepository.tryOpen(input.cwd);
     if (!repository) return null;
-    const harness = normalizeHarness(input.harness);
-    const entry = await this.registry(repository).find({ harness, threadId: input.threadId });
+    const entry = await this.registry(repository).find({ threadId: input.threadId });
     if (!entry) return null;
     const saved = entry.savedStash ?? null;
     const lifecycle = savedLifecycle(entry, saved);
@@ -823,11 +805,10 @@ export default class GitArcProposalController {
     const store = this.store(repository);
     const durable = (await this.readDurableProposalIds([entry.threadId])).get(entry.threadId);
     const summaries = await store.readProposalSummaries(
-      harness,
       input.threadId,
       projectedProposalIds(lifecycle, stackLayers, durable),
     );
-    const committed = await store.readCommittedProposalHistory(harness, input.threadId, durable);
+    const committed = await store.readCommittedProposalHistory(input.threadId, durable);
     return projectLifecycleState(entry, lifecycle, lifecycleSummaries(committed, summaries), saved, stackLayers);
   }
 
@@ -837,27 +818,25 @@ export default class GitArcProposalController {
     checkpoint?: StoredCheckpoint;
   }) {
     const repository = input.repository ?? await WorkbenchGitRepository.open(input.cwd);
-    const harness = normalizeHarness(input.harness);
     return await this.store(repository).readAcceptedOutcomes(
-      harness, input.threadId, input.checkpoint ?? input.checkpointCommit,
+      input.threadId, input.checkpoint ?? input.checkpointCommit,
     );
   }
 
   async requireNoAcceptedReceipts(input: ArcIdentityInput & { checkpointCommit: string; repository?: WorkbenchGitRepository }) {
     const repository = input.repository ?? await WorkbenchGitRepository.open(input.cwd);
-    const harness = normalizeHarness(input.harness);
     const store = this.store(repository);
-    const outcome = await store.readOutcome(harness, input.threadId, input.checkpointCommit);
+    const outcome = await store.readOutcome(input.threadId, input.checkpointCommit);
     const receipts = outcome?.acceptedProposals ?? [];
     if (receipts.length) {
-      const entry = await this.registry(repository).find({ harness, threadId: input.threadId });
+      const entry = await this.registry(repository).find({ threadId: input.threadId });
       const claimedPaths = entry?.phase === "active" && entry.checkpointCommit === input.checkpointCommit
         ? entry.claimedPaths
         : [];
       const titledReceipts = await Promise.all(receipts.map(async (receipt) => ({
         commitSha: receipt.commitSha,
         proposalId: receipt.proposalId,
-        title: (await store.readProposal(harness, input.threadId, receipt.proposalId)).metadata.title,
+        title: (await store.readProposal(input.threadId, receipt.proposalId)).metadata.title,
       })));
       throw new GitArcAcceptedProposalsError(titledReceipts, claimedPaths);
     }
@@ -874,15 +853,14 @@ export default class GitArcProposalController {
     repository?: WorkbenchGitRepository;
   }) {
     const repository = input.repository ?? await WorkbenchGitRepository.open(input.cwd);
-    const harness = normalizeHarness(input.harness);
     if (!input.ignoreStack) {
-      const entry = input.entry !== undefined ? input.entry : await this.registry(repository).find({ harness, threadId: input.threadId });
+      const entry = input.entry !== undefined ? input.entry : await this.registry(repository).find({ threadId: input.threadId });
       const stack = this.stack(repository);
       const tip = await stack.baselineTip(entry, { parent: input.checkpointParent });
       // Unsealed paths in a tip are stale HEAD content; measure them from HEAD instead.
       if (tip) return await stack.sealedTree(await repository.headOrNull(), tip.commit);
     }
-    const outcome = await this.store(repository).readOutcome(harness, input.threadId, input.checkpointCommit);
+    const outcome = await this.store(repository).readOutcome(input.threadId, input.checkpointCommit);
     return outcome?.acceptedProposals?.at(-1)?.headSha ?? input.checkpointParent;
   }
 
@@ -890,18 +868,15 @@ export default class GitArcProposalController {
     amendProposalId,
     cwd,
     description,
-    harness: rawHarness,
     threadId,
     title,
   }: ArcIdentityInput & { amendProposalId: string; description: string; title: string }): Promise<GitCheckpointProposalReceipt> {
     const repository = await WorkbenchGitRepository.open(cwd);
-    const harness = normalizeHarness(rawHarness);
     const store = this.store(repository);
-    const target = await store.readProposal(harness, threadId, amendProposalId);
+    const target = await store.readProposal(threadId, amendProposalId);
     if (target.metadata.status === "proposed") {
       return await this.publishPendingRevision({
         description,
-        harness,
         repository,
         target,
         threadId,
@@ -922,10 +897,10 @@ export default class GitArcProposalController {
       throw new GitArcRejectionError({ reason: "unchangedMessage" }, "The proposed commit message is unchanged.");
     }
 
-    const source = await store.readCheckpoint(harness, threadId, target.metadata.sourceCheckpoint);
+    const source = await store.readCheckpoint(threadId, target.metadata.sourceCheckpoint);
     const sourceMetadata = requireArcMetadata(source.metadata);
     const registry = this.registry(repository);
-    const current = await registry.find({ harness, threadId });
+    const current = await registry.find({ threadId });
     const proposalId = randomUUID();
     const metadata: ProposalMetadata = {
       amendTargetSha: amendability.resolvedTarget,
@@ -963,7 +938,6 @@ export default class GitArcProposalController {
     } : {
       checkpointCommit: source.checkpointCommit,
       claimedPaths: [],
-      harness,
       intentDescription: sourceMetadata.intentDescription ?? "",
       intentName: sourceMetadata.intentName ?? "message amendment",
       phase: "resolved",
@@ -973,7 +947,7 @@ export default class GitArcProposalController {
       threadId,
     }, current ? { expectedCheckpointCommit: current.checkpointCommit } : undefined);
     await repository.updateRefs([
-      { newValue: proposalCommit, oldValue: null, ref: await store.proposalRefName(harness, threadId, proposalId) },
+      { newValue: proposalCommit, oldValue: null, ref: await store.proposalRefName(threadId, proposalId) },
       ...registryMutation.updates,
     ]);
     return {
@@ -990,7 +964,6 @@ export default class GitArcProposalController {
 
   private async publishPendingRevision({
     description,
-    harness,
     livePaths,
     paths,
     repository,
@@ -1000,7 +973,6 @@ export default class GitArcProposalController {
     tree,
   }: {
     description: string;
-    harness: GitArcHarness;
     livePaths?: string[];
     paths?: string[];
     repository: WorkbenchGitRepository;
@@ -1010,7 +982,7 @@ export default class GitArcProposalController {
     tree: string;
   }): Promise<GitCheckpointProposalReceipt> {
     const registry = this.registry(repository);
-    const current = await registry.find({ harness, threadId });
+    const current = await registry.find({ threadId });
     if (!current) throw new GitArcRejectionError({ reason: "proposalNotOwned" });
     const stack = this.stack(repository);
     const sealingLayer = await stack.sealingLayer(current, target.metadata.proposalId);
@@ -1024,7 +996,7 @@ export default class GitArcProposalController {
     ) {
       throw new GitArcRejectionError({ reason: "unchangedMessage" });
     }
-    const edited = await new GitArcStackEditor(repository, this.resolveThreadIdentity).apply({ harness, threadId }, {
+    const edited = await new GitArcStackEditor(repository, this.resolveThreadIdentity).apply({ threadId }, {
       revise: {
         description: proposalDescription,
         livePaths: livePaths ?? target.metadata.livePaths,
@@ -1057,7 +1029,6 @@ export default class GitArcProposalController {
     description,
     freshDescription,
     freshTitle,
-    harness: rawHarness,
     paths: rawPaths,
     threadId,
     title,
@@ -1076,17 +1047,16 @@ export default class GitArcProposalController {
         amendProposalId,
         cwd,
         description,
-        harness: rawHarness,
         threadId,
         title,
       });
     }
-    let proposable = await this.requireProposableArc({ cwd, harness: rawHarness, threadId });
+    let proposable = await this.requireProposableArc({ cwd, threadId });
     // New work builds on a pending stack, so the stack first follows HEAD past commits that left its sealed paths alone.
     if (await this.stack(proposable.repository).rebaseOntoHead(proposable.active, await proposable.repository.headOrNull())) {
-      proposable = await this.requireProposableArc({ cwd, harness: rawHarness, threadId });
+      proposable = await this.requireProposableArc({ cwd, threadId });
     }
-    const { active, arc, checkpoint, claimedPaths, harness, metadata: checkpointMetadata, proposalIds, registry, repository } = proposable;
+    const { active, arc, checkpoint, claimedPaths, metadata: checkpointMetadata, proposalIds, registry, repository } = proposable;
     const store = this.store(repository);
     const stack = this.stack(repository);
     const [baselineTip, sealedIds] = await Promise.all([stack.baselineTip(active, checkpoint), stack.sealedProposalIds(active)]);
@@ -1096,7 +1066,7 @@ export default class GitArcProposalController {
     // A rescinded proposal comes back as a new proposal over current work, keeping its message, paths and mode.
     let revivalTarget: StoredProposal | null = null;
     if (amendProposalId) {
-      const target = await store.readProposal(harness, threadId, amendProposalId);
+      const target = await store.readProposal(threadId, amendProposalId);
       if (target.metadata.status === "proposed") {
         replacementTarget = target;
         amend = false;
@@ -1140,7 +1110,7 @@ export default class GitArcProposalController {
       await stack.validateBaseline(baselineTip.commit, requestedPaths, await repository.headOrNull());
       liveBaseCommit = await repository.headOrNull();
     } else {
-      const logicalBaseline = (await store.readOutcome(harness, threadId, checkpoint.checkpointCommit))?.acceptedProposals?.at(-1)?.headSha
+      const logicalBaseline = (await store.readOutcome(threadId, checkpoint.checkpointCommit))?.acceptedProposals?.at(-1)?.headSha
         ?? checkpoint.parent;
       const headMovement = await repository.classifyHeadMovement(logicalBaseline, requestedPaths, logicalBaseline);
       if (headMovement.kind === "incompatible") {
@@ -1170,7 +1140,7 @@ export default class GitArcProposalController {
     let unproposedPaths: string[] | null = null;
     if (amendProposalId && !rawPaths?.length) {
       representedTree = await repository.resolveTree(liveBaseCommit);
-      const pendingProposals = (await store.listProposals(harness, threadId))
+      const pendingProposals = (await store.listProposals(threadId))
         .filter(proposal => proposal.metadata.status === "proposed" && !sealedIds.has(proposal.metadata.proposalId));
       for (const proposal of pendingProposals) {
         representedTree = await repository.writeTreeWithPathsFromSource(
@@ -1187,7 +1157,7 @@ export default class GitArcProposalController {
       if (!representedTree || !editedTree || !unproposedPaths) {
         representedTree = await repository.resolveTree(liveBaseCommit);
         for (const proposalId of proposalIds.filter(id => !sealedIds.has(id))) {
-          const proposal = await store.readProposal(harness, threadId, proposalId);
+          const proposal = await store.readProposal(threadId, proposalId);
           if (proposal.metadata.status !== "proposed") continue;
           representedTree = await repository.writeTreeWithPathsFromSource(
             representedTree,
@@ -1210,7 +1180,6 @@ export default class GitArcProposalController {
       const paths = [...new Set([...replacementTarget.metadata.paths, ...unproposedPaths])].sort();
       return await this.publishPendingRevision({
         description,
-        harness,
         livePaths: paths,
         paths,
         repository,
@@ -1225,7 +1194,7 @@ export default class GitArcProposalController {
     const livePaths = await repository.listChangedPaths(liveBaseCommit, proposalTree, selectedPaths);
     if (!livePaths.length) throw new GitArcRejectionError({ reason: "noChangesToPropose" }, "The selected arc paths do not contain any working-tree changes to propose.");
     // Sealed proposals may overlap: later layers deliberately build on their files.
-    await this.requireNoPendingOverlap(repository, harness, threadId, proposalIds.filter(id => !sealedIds.has(id)), livePaths);
+    await this.requireNoPendingOverlap(repository, threadId, proposalIds.filter(id => !sealedIds.has(id)), livePaths);
     const paths = amendTargetSha
       ? await repository.listAllChangedPaths(baseCommit, proposalTree)
       : livePaths;
@@ -1287,7 +1256,7 @@ export default class GitArcProposalController {
       }),
     }, active.checkpointCommit);
     await repository.updateRefs([
-      { newValue: proposalCommit, oldValue: null, ref: await store.proposalRefName(harness, threadId, proposalId) },
+      { newValue: proposalCommit, oldValue: null, ref: await store.proposalRefName(threadId, proposalId) },
       ...registryMutation.updates,
       ...retiredRevivalTarget ? [retiredRevivalTarget] : [],
     ]);
@@ -1306,7 +1275,6 @@ export default class GitArcProposalController {
   /** Pending proposals in one thread must stay independently committable, so their live paths never overlap. */
   private async requireNoPendingOverlap(
     repository: WorkbenchGitRepository,
-    harness: GitArcHarness,
     threadId: string,
     proposalIds: string[],
     livePaths: string[],
@@ -1314,7 +1282,7 @@ export default class GitArcProposalController {
     // Each pending proposal checks its own paths against one index; the full overlap list is built only to reject.
     const requested = new GitArcPathSet(livePaths);
     for (const proposalId of proposalIds) {
-      const { proposal } = await resolveProposalState(this.resolveThreadIdentity, repository, harness, threadId, proposalId, {
+      const { proposal } = await resolveProposalState(this.resolveThreadIdentity, repository, threadId, proposalId, {
         includeNewer: false, persistTransitions: false,
       });
       if (proposal.metadata.status !== "proposed") continue;
@@ -1336,15 +1304,13 @@ export default class GitArcProposalController {
     return listGitArcUnclaimedPaths(repository, changedPaths, entries, excludedPaths);
   }
 
-  async getProposal({ cwd, harness: rawHarness, includeNewer, includeUnclaimed, proposalId, threadId }: ArcIdentityInput & { includeNewer: boolean; includeUnclaimed?: boolean; proposalId: string }) {
+  async getProposal({ cwd, includeNewer, includeUnclaimed, proposalId, threadId }: ArcIdentityInput & { includeNewer: boolean; includeUnclaimed?: boolean; proposalId: string }) {
     const repository = await WorkbenchGitRepository.open(cwd);
-    const harness = normalizeHarness(rawHarness);
     const snapshot = includeUnclaimed ? await repository.writeWorktreeSnapshot() : undefined;
-    const sealingLayer = await this.sealingLayer(repository, harness, threadId, proposalId);
+    const sealingLayer = await this.sealingLayer(repository, threadId, proposalId);
     const { currentTree, includeNewerAvailable, proposal, waitingForLayer } = await resolveProposalState(
       this.resolveThreadIdentity,
       repository,
-      harness,
       threadId,
       proposalId,
       { includeNewer, persistTransitions: false, sealed: Boolean(sealingLayer), snapshot },
@@ -1369,17 +1335,16 @@ export default class GitArcProposalController {
   }
 
 
-  private async sealingLayer(repository: WorkbenchGitRepository, harness: GitArcHarness, threadId: string, proposalId: string) {
-    return await this.stack(repository).sealingLayer(await this.registry(repository).find({ harness, threadId }), proposalId);
+  private async sealingLayer(repository: WorkbenchGitRepository, threadId: string, proposalId: string) {
+    return await this.stack(repository).sealingLayer(await this.registry(repository).find({ threadId }), proposalId);
   }
 
   async rescindProposal(input: ArcIdentityInput & { proposalId: string }) {
     const repository = await WorkbenchGitRepository.open(input.cwd);
-    const harness = normalizeHarness(input.harness);
-    if (await this.sealingLayer(repository, harness, input.threadId, input.proposalId)) {
+    if (await this.sealingLayer(repository, input.threadId, input.proposalId)) {
       throw new GitArcRejectionError({ reason: "sealedProposal" }, "Sealed proposals cannot be rescinded. Unstack the top layer first when nothing builds on it.");
     }
-    const proposal = await this.store(repository).readProposal(harness, input.threadId, input.proposalId);
+    const proposal = await this.store(repository).readProposal(input.threadId, input.proposalId);
     if (proposal.metadata.status === "committed") {
       throw proposalAlreadyCommitted(proposal);
     }
@@ -1392,14 +1357,12 @@ export default class GitArcProposalController {
 
   private async commitMessageAmendment({
     description,
-    harness,
     proposal,
     repository,
     threadId,
     title,
   }: {
     description: string;
-    harness: GitArcHarness;
     proposal: StoredProposal;
     repository: WorkbenchGitRepository;
     threadId: string;
@@ -1413,11 +1376,11 @@ export default class GitArcProposalController {
     }
     const store = this.store(repository);
     const supersededPrior = proposal.metadata.status === "proposed"
-      ? await store.findCommittedProposalBySha(harness, threadId, target, proposal.metadata.proposalId)
+      ? await store.findCommittedProposalBySha(threadId, target, proposal.metadata.proposalId)
       : null;
-    const oldOutcomeRef = outcomeRef(harness, threadId, proposal.metadata.sourceCheckpoint);
+    const oldOutcomeRef = outcomeRef(threadId, proposal.metadata.sourceCheckpoint);
     const oldOutcomeValue = await repository.readRef(oldOutcomeRef);
-    const oldOutcome = await store.readOutcome(harness, threadId, proposal.metadata.sourceCheckpoint);
+    const oldOutcome = await store.readOutcome(threadId, proposal.metadata.sourceCheckpoint);
     let committedMetadata: ProposalMetadata | null = null;
     let amendedCommit: string | null = null;
     try {
@@ -1470,7 +1433,7 @@ export default class GitArcProposalController {
           const receiptIndex = acceptedProposals.findIndex((candidate) => candidate.proposalId === receipt.proposalId);
           if (receiptIndex >= 0) acceptedProposals[receiptIndex] = receipt;
           else acceptedProposals.push(receipt);
-          const nextOutcomeRef = outcomeRef(harness, threadId, sourceCheckpoint);
+          const nextOutcomeRef = outcomeRef(threadId, sourceCheckpoint);
           const outcomeBlob = await repository.writeBlob(`${JSON.stringify({
             acceptedProposals,
             committedSha: nextCommit,
@@ -1501,8 +1464,8 @@ export default class GitArcProposalController {
     return await buildProposalResult(this.proposalDiffs, repository, committedMetadata, { commit: amendedCommit });
   }
 
-  async commitProposal({ cwd, harness, threadId, ...entry }: ArcIdentityInput & GitArcProposalCommitEntry): Promise<GitCheckpointProposal> {
-    const { failed, landed } = await this.commitProposals({ cwd, entries: [entry], harness, threadId });
+  async commitProposal({ cwd, threadId, ...entry }: ArcIdentityInput & GitArcProposalCommitEntry): Promise<GitCheckpointProposal> {
+    const { failed, landed } = await this.commitProposals({ cwd, entries: [entry], threadId });
     if (failed) throw failed.error;
     return landed[0]!;
   }
@@ -1512,7 +1475,7 @@ export default class GitArcProposalController {
    * fresh commits land in memory and publish as one ref transaction with one claim transition; history amends and
    * message-only acceptances publish alone. One worktree capture serves the whole batch: edits made while it runs count as after it.
    */
-  async commitProposals({ cwd, entries, harness: rawHarness, onAdvance, threadId, worktree: captured }: ArcIdentityInput & {
+  async commitProposals({ cwd, entries, onAdvance, threadId, worktree: captured }: ArcIdentityInput & {
     entries: GitArcProposalCommitEntry[];
     /**
      * Called synchronously once the acceptance moves past a proposal: its commit is built for the shared publish, or it
@@ -1523,8 +1486,7 @@ export default class GitArcProposalController {
     worktree?: GitWorktreeSnapshot;
   }) {
     const repository = await WorkbenchGitRepository.open(cwd);
-    const harness = normalizeHarness(rawHarness);
-    const worktree = captured ?? await this.captureAcceptanceWorktree({ cwd, entries, harness, threadId });
+    const worktree = captured ?? await this.captureAcceptanceWorktree({ cwd, entries, threadId });
     const landed: GitCheckpointProposal[] = [];
     let batch: CommitBatch | null = null;
     const flush = async () => {
@@ -1532,7 +1494,7 @@ export default class GitArcProposalController {
       batch = null;
       if (!pending?.landings.length) return null;
       try {
-        landed.push(...await this.publishCommitBatch(repository, harness, threadId, pending));
+        landed.push(...await this.publishCommitBatch(repository, threadId, pending));
         return null;
       } catch (error) {
         return { failed: { error, proposalId: pending.landings[0]!.proposal.metadata.proposalId }, landed };
@@ -1540,9 +1502,9 @@ export default class GitArcProposalController {
     };
     for (const entry of entries) {
       try {
-        if (await this.landsInBatch(repository, harness, threadId, entry)) {
-          batch ??= await this.openCommitBatch(repository, harness, threadId, worktree);
-          await this.prepareCommitLanding(repository, harness, threadId, entry, batch);
+        if (await this.landsInBatch(repository, threadId, entry)) {
+          batch ??= await this.openCommitBatch(repository, threadId, worktree);
+          await this.prepareCommitLanding(repository, threadId, entry, batch);
           onAdvance?.(entry.proposalId);
           continue;
         }
@@ -1561,7 +1523,7 @@ export default class GitArcProposalController {
       const stopped = await flush();
       if (stopped) return stopped;
       try {
-        landed.push(await this.acceptProposal(repository, harness, threadId, entry, worktree));
+        landed.push(await this.acceptProposal(repository, threadId, entry, worktree));
       } catch (error) {
         return { failed: { error, proposalId: entry.proposalId }, landed };
       }
@@ -1571,15 +1533,14 @@ export default class GitArcProposalController {
   }
 
   /** Worktree content for every claimed and proposed path, or the whole worktree when unclaimed files are being folded in. */
-  async captureAcceptanceWorktree({ cwd, entries, harness: rawHarness, threadId }: ArcIdentityInput & { entries: GitArcProposalCommitEntry[] }): Promise<GitWorktreeSnapshot> {
+  async captureAcceptanceWorktree({ cwd, entries, threadId }: ArcIdentityInput & { entries: GitArcProposalCommitEntry[] }): Promise<GitWorktreeSnapshot> {
     const repository = await WorkbenchGitRepository.open(cwd);
-    const harness = normalizeHarness(rawHarness);
     if (entries.some(({ unclaimedSelection }) => unclaimedSelection)) return await repository.writeWorktreeSnapshot();
     const store = this.store(repository);
-    const active = await this.registry(repository).find({ harness, threadId });
+    const active = await this.registry(repository).find({ threadId });
     const proposalPaths = await Promise.all(entries.map(async ({ proposalId }) => {
       try {
-        return (await store.readProposal(harness, threadId, proposalId)).metadata.livePaths;
+        return (await store.readProposal(threadId, proposalId)).metadata.livePaths;
       } catch (error) {
         // Its acceptance reports the missing proposal itself.
         if (error instanceof GitArcRejectionError && error.rejection.reason === "proposalNotFound") return [];
@@ -1598,19 +1559,17 @@ export default class GitArcProposalController {
    */
   private async resolveAcceptance(
     repository: WorkbenchGitRepository,
-    harness: GitArcHarness,
     threadId: string,
     { includeNewer: requestedIncludeNewer, proposalId, unclaimedSelection }: GitArcProposalCommitEntry,
     snapshot: { head: string | null; tree: string },
     acceptedInBatch?: ReadonlySet<string>,
   ) {
     // Newer work above a sealed proposal belongs to higher layers, so sealed commits never include it.
-    const sealed = Boolean(await this.sealingLayer(repository, harness, threadId, proposalId));
+    const sealed = Boolean(await this.sealingLayer(repository, threadId, proposalId));
     const includeNewer = requestedIncludeNewer && !sealed;
     const resolved = await resolveProposalState(
       this.resolveThreadIdentity,
       repository,
-      harness,
       threadId,
       proposalId,
       { acceptedInBatch, includeNewer, persistTransitions: false, sealed, snapshot },
@@ -1653,8 +1612,8 @@ export default class GitArcProposalController {
   }
 
   /** Whether an entry lands as a fresh commit, which batches; history amends and message-only acceptances land alone. */
-  private async landsInBatch(repository: WorkbenchGitRepository, harness: GitArcHarness, threadId: string, { mode, proposalId }: GitArcProposalCommitEntry) {
-    const { metadata } = await this.store(repository).readProposal(harness, threadId, proposalId);
+  private async landsInBatch(repository: WorkbenchGitRepository, threadId: string, { mode, proposalId }: GitArcProposalCommitEntry) {
+    const { metadata } = await this.store(repository).readProposal(threadId, proposalId);
     if (metadata.status === "committed" || metadata.messageOnly) return false;
     return (mode ?? metadata.mode) === "commit";
   }
@@ -1662,7 +1621,6 @@ export default class GitArcProposalController {
   /** Land one proposal that amends history or only its message; fresh commits land through commit batches. */
   private async acceptProposal(
     repository: WorkbenchGitRepository,
-    harness: GitArcHarness,
     threadId: string,
     entry: GitArcProposalCommitEntry,
     worktree: GitWorktreeSnapshot,
@@ -1670,54 +1628,54 @@ export default class GitArcProposalController {
     const { description, mode, proposalId, title } = entry;
     // HEAD moves as earlier entries land; the captured worktree content stays.
     const snapshot = { head: await repository.headOrNull(), tree: worktree.tree };
-    const { includeNewer, resolved, unavailable } = await this.resolveAcceptance(repository, harness, threadId, entry, snapshot);
+    const { includeNewer, resolved, unavailable } = await this.resolveAcceptance(repository, threadId, entry, snapshot);
     if (unavailable) resolved.proposal = await persistProposalTransition(repository, unavailable, unavailable.metadata, unavailable.tree);
     const proposal = resolved.proposal;
     if (proposal.metadata.status === "committed") {
-      return await this.commitMessageAmendment({ description, harness, proposal, repository, threadId, title });
+      return await this.commitMessageAmendment({ description, proposal, repository, threadId, title });
     }
     if (proposal.metadata.status !== "proposed") {
       throw new GitArcRejectionError({ reason: "proposalUnavailable" }, proposal.metadata.unavailableReason || "Checkpoint proposal is not available to commit.");
     }
     if (proposal.metadata.messageOnly) {
       if (mode === "commit") throw new GitArcRejectionError({ reason: "messageAmendCannotCommitFresh" }, "Message-only amendment proposals cannot be committed fresh.");
-      return await this.commitMessageAmendment({ description, harness, proposal, repository, threadId, title });
+      return await this.commitMessageAmendment({ description, proposal, repository, threadId, title });
     }
     const selectedMode = mode ?? proposal.metadata.mode;
     if (selectedMode === "amend" && proposal.metadata.mode !== "amend") {
       throw new GitArcRejectionError({ reason: "cannotCommitAsAmend" }, "Only amend proposals can be accepted as amendments.");
     }
     const store = this.store(repository);
-    const proposalSource = await store.readCheckpoint(harness, threadId, proposal.metadata.sourceCheckpoint);
+    const proposalSource = await store.readCheckpoint(threadId, proposal.metadata.sourceCheckpoint);
     requireArcMetadata(proposalSource.metadata);
     const registry = this.registry(repository);
-    const active = await registry.find({ harness, threadId });
+    const active = await registry.find({ threadId });
     const lifecycle = active ? lifecycleEntry(active) : null;
     if (!active || !lifecycle) {
       throw new GitArcRejectionError({ reason: "proposalNotOwned" }, "The proposal no longer belongs to this thread's Git arc.");
     }
     const activeSource = lifecycle.checkpointCommit === proposalSource.checkpointCommit
       ? proposalSource
-      : await store.readCheckpoint(harness, threadId, lifecycle.checkpointCommit);
+      : await store.readCheckpoint(threadId, lifecycle.checkpointCommit);
     const stack = this.stack(repository);
-    const sourceIsOwned = await store.lineageContains(harness, threadId, activeSource, proposalSource.checkpointCommit)
+    const sourceIsOwned = await store.lineageContains(threadId, activeSource, proposalSource.checkpointCommit)
       || Boolean(await stack.sealingLayer(active, proposalId));
     if (!sourceIsOwned) {
       throw new GitArcRejectionError({ reason: "proposalNotOwned" }, "The proposal no longer belongs to this thread's active Git arc.");
     }
-    const previousAcceptedProposals = await store.readAcceptedOutcomes(harness, threadId, activeSource);
+    const previousAcceptedProposals = await store.readAcceptedOutcomes(threadId, activeSource);
     if (selectedMode === "amend") {
       const amendTargetSha = proposal.metadata.amendTargetSha;
       if (!amendTargetSha) throw new Error("This amend proposal has no target commit.");
       const message = commitMessage(title, description);
       const targetTree = includeNewer && resolved.includeNewerAvailable ? resolved.currentTree! : proposal.tree;
-      const oldOutcomeRef = outcomeRef(harness, threadId, activeSource.checkpointCommit);
+      const oldOutcomeRef = outcomeRef(threadId, activeSource.checkpointCommit);
       const supersededProposalId = previousAcceptedProposals.slice().reverse().find((receipt) => (
         receipt.commitSha === amendTargetSha && receipt.proposalId !== proposalId
       ))?.proposalId ?? null;
       const supersededPrior = supersededProposalId
-        ? await store.readProposal(harness, threadId, supersededProposalId)
-        : await store.findCommittedProposalBySha(harness, threadId, amendTargetSha, proposalId);
+        ? await store.readProposal(threadId, supersededProposalId)
+        : await store.findCommittedProposalBySha(threadId, amendTargetSha, proposalId);
       let committedMetadata: ProposalMetadata | null = null;
       let committedResult: GitCheckpointProposal | null = null;
       try {
@@ -1765,7 +1723,6 @@ export default class GitArcProposalController {
           const transition = await prepareAcceptedClaimTransition({
             acceptedHead: newHead,
             commitRemaps: arcPlan.commits,
-            harness,
             proposalIds: [proposalId],
             registry,
             resolveThreadIdentity: this.resolveThreadIdentity,
@@ -1780,7 +1737,7 @@ export default class GitArcProposalController {
             if (update.ref.endsWith("/claim-loss")) replaceRefs.push(update.ref);
           }
           const oldOutcome = await repository.readRef(oldOutcomeRef);
-          const nextOutcomeRef = outcomeRef(harness, threadId, transition.sourceCheckpoint);
+          const nextOutcomeRef = outcomeRef(threadId, transition.sourceCheckpoint);
           const acceptedProposals = previousAcceptedProposals.map((receipt) => ({
             ...receipt,
             commitSha: arcPlan.commits.get(receipt.commitSha) ?? receipt.commitSha,
@@ -1822,17 +1779,17 @@ export default class GitArcProposalController {
   }
 
   /** The arc facts every landing in a batch shares; nothing publishes until the batch does, so they stay current. */
-  private async openCommitBatch(repository: WorkbenchGitRepository, harness: GitArcHarness, threadId: string, worktree: GitWorktreeSnapshot): Promise<CommitBatch> {
+  private async openCommitBatch(repository: WorkbenchGitRepository, threadId: string, worktree: GitWorktreeSnapshot): Promise<CommitBatch> {
     const store = this.store(repository);
-    const active = await this.registry(repository).find({ harness, threadId });
+    const active = await this.registry(repository).find({ threadId });
     const lifecycle = active ? lifecycleEntry(active) : null;
     if (!active || !lifecycle) {
       throw new GitArcRejectionError({ reason: "proposalNotOwned" }, "The proposal no longer belongs to this thread's Git arc.");
     }
-    const activeSource = await store.readCheckpoint(harness, threadId, lifecycle.checkpointCommit);
+    const activeSource = await store.readCheckpoint(threadId, lifecycle.checkpointCommit);
     const head = await repository.headOrNull();
     return {
-      accepted: [...await store.readAcceptedOutcomes(harness, threadId, activeSource)],
+      accepted: [...await store.readAcceptedOutcomes(threadId, activeSource)],
       acceptedIds: new Set(),
       active,
       activeSource,
@@ -1846,14 +1803,13 @@ export default class GitArcProposalController {
   /** Commit one fresh-commit proposal onto the batch head in memory; earlier landings count as committed. */
   private async prepareCommitLanding(
     repository: WorkbenchGitRepository,
-    harness: GitArcHarness,
     threadId: string,
     entry: GitArcProposalCommitEntry,
     batch: CommitBatch,
   ) {
     const { description, proposalId, title } = entry;
     const { includeNewer, resolved, unavailable } = await this.resolveAcceptance(
-      repository, harness, threadId, entry, { head: batch.head, tree: batch.worktree.tree }, batch.acceptedIds,
+      repository, threadId, entry, { head: batch.head, tree: batch.worktree.tree }, batch.acceptedIds,
     );
     if (unavailable) throw new UnavailableLandingError(unavailable);
     const proposal = resolved.proposal;
@@ -1864,9 +1820,9 @@ export default class GitArcProposalController {
       throw new GitArcRejectionError({ reason: "missingFreshCommitChoice" }, "This amend proposal does not include a fresh commit choice.");
     }
     const store = this.store(repository);
-    const proposalSource = await store.readCheckpoint(harness, threadId, proposal.metadata.sourceCheckpoint);
+    const proposalSource = await store.readCheckpoint(threadId, proposal.metadata.sourceCheckpoint);
     requireArcMetadata(proposalSource.metadata);
-    const sourceIsOwned = await store.lineageContains(harness, threadId, batch.activeSource, proposalSource.checkpointCommit)
+    const sourceIsOwned = await store.lineageContains(threadId, batch.activeSource, proposalSource.checkpointCommit)
       || Boolean(await this.stack(repository).sealingLayer(batch.active, proposalId));
     if (!sourceIsOwned) {
       throw new GitArcRejectionError({ reason: "proposalNotOwned" }, "The proposal no longer belongs to this thread's active Git arc.");
@@ -1904,12 +1860,11 @@ export default class GitArcProposalController {
   }
 
   /** Publish a batch's landings, one claim transition and one outcome in a single ref transaction. */
-  private async publishCommitBatch(repository: WorkbenchGitRepository, harness: GitArcHarness, threadId: string, batch: CommitBatch) {
+  private async publishCommitBatch(repository: WorkbenchGitRepository, threadId: string, batch: CommitBatch) {
     const store = this.store(repository);
     const last = batch.landings.at(-1)!;
     const transition = await prepareAcceptedClaimTransition({
       acceptedHead: last.committedSha,
-      harness,
       proposalIds: batch.landings.map(({ proposal }) => proposal.metadata.proposalId),
       registry: this.registry(repository),
       resolveThreadIdentity: this.resolveThreadIdentity,
@@ -1919,7 +1874,7 @@ export default class GitArcProposalController {
       store,
       threadId,
     });
-    const outcomeUpdate = await store.prepareOutcome(harness, threadId, {
+    const outcomeUpdate = await store.prepareOutcome(threadId, {
       acceptedProposals: batch.accepted,
       committedSha: last.committedSha,
       proposalId: last.proposal.metadata.proposalId,
@@ -1955,17 +1910,15 @@ export default class GitArcProposalController {
 
   async prepareUnavailableUpdates({
     cwd,
-    harness: rawHarness,
     proposalIds,
     reason,
     repository: existingRepository,
     threadId,
   }: ArcIdentityInput & { proposalIds: string[]; reason: string; repository?: WorkbenchGitRepository }) {
     const repository = existingRepository ?? await WorkbenchGitRepository.open(cwd);
-    const harness = normalizeHarness(rawHarness);
     const store = this.store(repository);
     const invalidations = await Promise.all(proposalIds.map(async (proposalId) => {
-      const proposal = await store.readProposal(harness, threadId, proposalId);
+      const proposal = await store.readProposal(threadId, proposalId);
       if (proposal.metadata.status !== "proposed") return null;
       const { commit: stateCommit } = await store.createProposalCommit(
         proposal.tree,
@@ -1984,11 +1937,11 @@ export default class GitArcProposalController {
   }
 
   /** Still-proposed proposals among `proposalIds`, with their live paths intersecting the given paths. */
-  async proposalsCoveringPaths(repository: WorkbenchGitRepository, harness: string, threadId: string, proposalIds: string[], paths: string[]) {
+  async proposalsCoveringPaths(repository: WorkbenchGitRepository, threadId: string, proposalIds: string[], paths: string[]) {
     const store = this.store(repository);
     const selected = new GitArcPathSet(paths);
     const covering = await Promise.all(proposalIds.map(async (proposalId) => {
-      const proposal = await store.readProposal(normalizeHarness(harness), threadId, proposalId);
+      const proposal = await store.readProposal(threadId, proposalId);
       if (proposal.metadata.status !== "proposed") return null;
       const overlapping = proposal.metadata.livePaths.filter(live => selected.overlaps(live));
       return overlapping.length ? { paths: overlapping, proposalId } : null;
@@ -1998,9 +1951,8 @@ export default class GitArcProposalController {
 
   private async requireProposableArc(input: ArcIdentityInput) {
     const repository = await WorkbenchGitRepository.open(input.cwd);
-    const harness = normalizeHarness(input.harness);
     const registry = this.registry(repository);
-    const active = await registry.find({ harness, threadId: input.threadId });
+    const active = await registry.find({ threadId: input.threadId });
     const arc = active?.phase === "plan" ? active.retainedArc : active;
     const ownership = active
       ? await new GitArcClaimOwnershipController(repository, this.resolveThreadIdentity).project(active)
@@ -2008,7 +1960,7 @@ export default class GitArcProposalController {
     if (!active || !arc || arc.phase !== "active" || !ownership?.activeClaims.length) {
       throw new GitArcRejectionError({ reason: "missingActiveArc" }, "This thread does not own active Git arc claims.");
     }
-    const checkpoint = await this.store(repository).readCheckpoint(harness, input.threadId, arc.checkpointCommit);
+    const checkpoint = await this.store(repository).readCheckpoint(input.threadId, arc.checkpointCommit);
     const metadata = requireArcMetadata(checkpoint.metadata);
     const scope = new Set(metadata.scopePaths);
     const claimsMatch = active.phase === "plan"
@@ -2023,7 +1975,6 @@ export default class GitArcProposalController {
       arc,
       checkpoint,
       claimedPaths: ownership.activeClaims,
-      harness,
       metadata,
       proposalIds: arc.proposalIds ?? (active.proposalId ? [active.proposalId] : []),
       registry,

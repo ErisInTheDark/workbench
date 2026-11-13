@@ -227,7 +227,7 @@ export default class WorkbenchThreadGitFeature {
           ]);
           const match = findCommitThreadId(document.records.map(record => ({
             gitArc: record.gitArc,
-            threadId: record.identity.threadId,
+            threadId: record.threadId,
           })), resolvedCommit.commit, durableOwners);
           if (match.kind === "missing") throw new Error(`No Workbench thread owns commit ${resolvedCommit.commit}.`);
           if (match.kind === "ambiguous") {

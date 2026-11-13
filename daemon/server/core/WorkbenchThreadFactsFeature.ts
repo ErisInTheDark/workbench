@@ -138,7 +138,7 @@ export default class WorkbenchThreadFactsFeature {
         if (!resolved) return null;
         const owner = await projectCatalog.resolveProjectById(resolved.identity.projectId);
         const profile = await lookup.requireThreadState().controller.readComposerProfileTarget({
-          harness: thread.harness, kind: "thread", projectId: owner.id, threadId: resolved.identity.threadId,
+          kind: "thread", projectId: owner.id, threadId: resolved.identity.threadId,
         });
         return await ports.threadInstructions.skills({
           harness: thread.harness, model: profile?.settings.model ?? null, threadId: resolved.identity.threadId,
@@ -182,13 +182,13 @@ export default class WorkbenchThreadFactsFeature {
     const componentScript = path.join(workbenchRoot, "scripts", "skill-component-build.mts");
     const componentScratch = path.join(context.dataRootPath, "daemon", "components");
     const runAsThread = async (
-      session: { harness: string; threadId: string; cwd: string }, command: string[], cwd: string, signal: AbortSignal,
+      session: { threadId: string; cwd: string }, command: string[], cwd: string, signal: AbortSignal,
     ) => {
-      const key = installedProviderKeys.find(candidate => candidate === session.harness);
-      const prepare = key ? providers().get(key).tools?.prepareExecution : undefined;
-      if (!prepare) throw new Error(`Provider ${session.harness} cannot run sandboxed commands.`);
+      const resolved = await target(session.threadId);
+      const prepare = resolved ? providers().get(resolved.harness).tools?.prepareExecution : undefined;
+      if (!resolved || !prepare) throw new Error(`Thread ${session.threadId}'s provider cannot run sandboxed commands.`);
       const prepared = await prepare({
-        caller: { harness: session.harness, threadId: WorkbenchThreadIdSchema.parse(session.threadId), cwd: session.cwd },
+        caller: { harness: resolved.harness, threadId: resolved.identity.threadId, cwd: session.cwd },
         command, cwd, permissions: { mode: "restricted", writableRoots: [], network: false },
       }, signal);
       return await getProcessWorkbenchAgentMcpRequestRegistry().executeShell(prepared, signal);
@@ -199,7 +199,7 @@ export default class WorkbenchThreadFactsFeature {
       const owner = await projectCatalog.resolveProjectById(resolved.identity.projectId);
       const cancellation = signal ? AbortSignal.any([visBrowseLifetime.signal, signal]) : visBrowseLifetime.signal;
       const output = await this.vis.runComponentCommand(
-        { harness: resolved.harness, threadId: resolved.identity.threadId, cwd: owner.rootPath },
+        { threadId: resolved.identity.threadId, cwd: owner.rootPath },
         [process.execPath, "--disable-warning=ExperimentalWarning", "--import", "tsx", componentScript, ...args],
         path.join(workbenchRoot, "daemon"), cancellation,
       );
@@ -382,7 +382,7 @@ export default class WorkbenchThreadFactsFeature {
   /** A settled thread's live vis sessions end with a final snapshot, so no live card outlives its thread. */
   endVisOnSettlement(subscribe: (listener: (projectId: string, entry: WorkbenchThreadSidebarEntry) => void) => () => void) {
     this.#stops.push(subscribe((_projectId, entry) => {
-      if (this.#lease.isCurrent() && entry.entryKind !== "draft" && entry.lifecycle.settled) void this.vis.endThread(entry.identity.threadId);
+      if (this.#lease.isCurrent() && entry.entryKind !== "draft" && entry.lifecycle.settled) void this.vis.endThread(entry.threadId);
     }));
   }
 

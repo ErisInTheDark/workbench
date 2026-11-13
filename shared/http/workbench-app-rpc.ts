@@ -20,6 +20,7 @@ import { WorkspaceObserveSchema, WorkspaceReleaseSchema, WorkspaceRetargetSchema
 import {
   WorkspaceCommandSchema, WorkspaceTranscriptRequestSchema, WorkspaceThreadMutationSchema, WorkspaceDraftLaunchSchema,
   WorkspaceLayoutRequestSchema, WorkspaceThreadActionSchema, WorkspaceNetworkApproveSchema, WorkspaceNetworkRevokeSchema,
+  type LegacyWorkspaceThreadMutation,
 } from "../workbench/workspace/workspace-commands";
 
 const dirtyScope = ReloadDirtScopeSchema.extend({
@@ -103,4 +104,4 @@ export type WorkbenchAppRpcIntent = {
   [Method in WorkbenchAppRpcRequest["method"]]: Omit<
     Extract<WorkbenchAppRpcRequest, { method: Method }>, "id"
   >;
-}[WorkbenchAppRpcRequest["method"]];
+}[WorkbenchAppRpcRequest["method"]] | { method: "workspace/thread/mutate"; params: LegacyWorkspaceThreadMutation };

@@ -4,7 +4,6 @@
  */
 import path from "node:path";
 import { z } from "zod";
-import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import { GitArcRejectionError, gitArcRejectionIssue } from "workbench-shared/workbench/git/git-arc-rejections";
 import { GitArcClaimsSchema, GitArcRestackEditsSchema } from "workbench-shared/workbench/git/checkpoint-contracts";
 import { GitArcEditOperationsSchema } from "workbench-shared/workbench/git/git-arc-edit-contracts";
@@ -62,13 +61,8 @@ function requireCallerThreadId(callerThreadId: string | null) {
   return callerThreadId;
 }
 
-function requireCallerHarness(callerHarness: string) {
-  if (ProviderKeySchema.safeParse(callerHarness).success) return callerHarness;
-  throw new GitArcRejectionError({ reason: "invalidHarness" }, "A managed Workbench harness identity is required.");
-}
-
-function baseBody(callerHarness: string, callerThreadId: string | null, cwd: string) {
-  return { cwd, harness: requireCallerHarness(callerHarness), threadId: requireCallerThreadId(callerThreadId) };
+function baseBody(callerThreadId: string | null, cwd: string) {
+  return { cwd, threadId: requireCallerThreadId(callerThreadId) };
 }
 
 const start = defineWorkbenchAgentCommand({
@@ -81,10 +75,10 @@ const start = defineWorkbenchAgentCommand({
     const flags = new WorkbenchAgentCommandFlags(args, { values: ["--ref"] });
     return { ref: flags.optional("--ref") ?? undefined, refs: [] };
   },
-  buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
       action: "arcStart", ...(input.ref ? { checkpointCommit: input.ref } : {}),
-      ...(input.refs.length ? { refs: input.refs } : {}), ...baseBody(callerHarness, callerThreadId, cwd),
+      ...(input.refs.length ? { refs: input.refs } : {}), ...baseBody(callerThreadId, cwd),
     }, "git-arc-start");
   },
 });
@@ -122,11 +116,11 @@ const wait = defineWorkbenchAgentCommand({
       refs: [],
     };
   },
-  buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
       action: "arcWait", ...(input.ref ? { checkpointCommit: input.ref } : {}),
       ...(input.proposalId ? { proposalId: input.proposalId } : {}),
-      ...(input.refs.length ? { refs: input.refs } : {}), ...baseBody(callerHarness, callerThreadId, cwd),
+      ...(input.refs.length ? { refs: input.refs } : {}), ...baseBody(callerThreadId, cwd),
     }, "git-arc-wait");
   },
   mcpCodeModeEligible: true,
@@ -144,10 +138,10 @@ const continueArc = defineWorkbenchAgentCommand({
     const flags = new WorkbenchAgentCommandFlags(args, { values: ["--ref"] });
     return { ref: flags.optional("--ref") ?? undefined, refs: [] };
   },
-  buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
       action: "arcContinue", ...(input.ref ? { checkpointCommit: input.ref } : {}),
-      ...(input.refs.length ? { refs: input.refs } : {}), ...baseBody(callerHarness, callerThreadId, cwd),
+      ...(input.refs.length ? { refs: input.refs } : {}), ...baseBody(callerThreadId, cwd),
     }, "git-arc-continue");
   },
 });
@@ -182,10 +176,10 @@ const editStart = defineWorkbenchAgentCommand({
     }
     return { operations, operationsFile: flags.optional("--operations-json") ?? undefined, rootId: flags.optional("--root") ?? undefined };
   },
-  async buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  async buildRequest(input, { callerThreadId, cwd }) {
     const operations = input.operations ?? await readCwdJsonFile(cwd, input.operationsFile!, GitArcEditOperationsSchema, "edit operations");
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      action: "arcEditStart", ...baseBody(callerHarness, callerThreadId, cwd), operations,
+      action: "arcEditStart", ...baseBody(callerThreadId, cwd), operations,
       ...(input.rootId ? { rootId: input.rootId } : {}),
     }, "git-arc-edit");
   },
@@ -203,9 +197,9 @@ const editView = defineWorkbenchAgentCommand({
     const flags = editRootFlag(args, ["--page"], ["--diff"]);
     return { diffs: flags.repeated("--diff"), page: flags.optionalNonNegativeInteger("--page") ?? 1, rootId: flags.optional("--root") ?? undefined };
   },
-  buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      action: "arcEditView", ...baseBody(callerHarness, callerThreadId, cwd), diffs: input.diffs, page: input.page,
+      action: "arcEditView", ...baseBody(callerThreadId, cwd), diffs: input.diffs, page: input.page,
       ...(input.rootId ? { rootId: input.rootId } : {}),
     }, "git-arc-edit");
   },
@@ -226,9 +220,9 @@ function editStep(step: "apply" | "revert" | "end", description: string, effects
     parseCliArgs(args) {
       return { rootId: editRootFlag(args).optional("--root") ?? undefined };
     },
-    buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+    buildRequest(input, { callerThreadId, cwd }) {
       return postWorkbenchAgentCommand("/api/git-checkpoint", {
-        action, ...baseBody(callerHarness, callerThreadId, cwd), ...(input.rootId ? { rootId: input.rootId } : {}),
+        action, ...baseBody(callerThreadId, cwd), ...(input.rootId ? { rootId: input.rootId } : {}),
       }, "git-arc-edit");
     },
   });
@@ -276,7 +270,7 @@ const release = defineWorkbenchAgentCommand({
       ...(flags.has("--leave-stash") ? { transferStash: false } : flags.has("--transfer-stash") ? { transferStash: true } : {}),
     };
   },
-  buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
       ...(input.toSubagent
         ? {
@@ -287,7 +281,7 @@ const release = defineWorkbenchAgentCommand({
           ...(input.transferStash === undefined ? {} : { transferStash: input.transferStash }),
         }
         : { action: "arcRelease" as const }),
-      ...baseBody(callerHarness, callerThreadId, cwd),
+      ...baseBody(callerThreadId, cwd),
       ...(!input.toSubagent ? { disown: input.disown, ...(input.paths.length ? { paths: input.paths } : {}) } : {}),
     }, "git-arc-release");
   },
@@ -335,9 +329,9 @@ function inspectionCommand(action: "compare" | "diff") {
         ...(action === "diff" ? { threadId: flags.optional("--thread") ?? undefined } : {}),
       };
     },
-    buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+    buildRequest(input, { callerThreadId, cwd }) {
       return postWorkbenchAgentCommand("/api/git-checkpoint", {
-        action, ...baseBody(callerHarness, callerThreadId, cwd),
+        action, ...baseBody(callerThreadId, cwd),
         ...("page" in input && typeof input.page === "number" ? { page: input.page } : {}),
         ...(input.ref ? { ref: input.ref } : {}),
         ...(input.paths.length ? { paths: input.paths } : {}),
@@ -359,9 +353,9 @@ const rescind = defineWorkbenchAgentCommand({
     const flags = new WorkbenchAgentCommandFlags(args, { values: ["--proposal"] });
     return { proposalId: flags.required("--proposal") };
   },
-  buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      action: "proposalRescind", ...baseBody(callerHarness, callerThreadId, cwd), proposalId: input.proposalId,
+      action: "proposalRescind", ...baseBody(callerThreadId, cwd), proposalId: input.proposalId,
     }, "git-arc-propose");
   },
 });
@@ -384,11 +378,11 @@ const restore = defineWorkbenchAgentCommand({
     const confirmRestore = flags.has("--confirm");
     return { confirmRestore, paths: flags.trailing, ref: confirmRestore ? flags.required("--ref") : flags.optional("--ref") ?? undefined, refs: [], roots: [] };
   },
-  buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
       action: "restore", ...(input.ref ? { checkpointCommit: input.ref } : {}),
       ...(input.confirmRestore ? { confirmRestore: true } : {}),
-      ...baseBody(callerHarness, callerThreadId, cwd),
+      ...baseBody(callerThreadId, cwd),
       ...(input.paths.length ? { paths: input.paths } : {}),
       ...(input.refs.length ? { refs: input.refs } : {}),
       ...(input.roots.length ? { roots: input.roots } : {}),
@@ -402,11 +396,11 @@ const claims = defineWorkbenchAgentCommand({
   usage: "wb git arc claims --inherit [--paths-file <cwd-json> | -- <add-path> -<remove-path> '*<adopt-path>'...]",
   inputSchema: claimsCommandSchema,
   parseCliArgs: parseClaimsCommandArguments,
-  async buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  async buildRequest(input, { callerThreadId, cwd }) {
     const { pathsFile, ...inline } = input;
     const changes = pathsFile ? await readGitClaimPathFile(cwd, pathsFile) : inline;
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      ...baseBody(callerHarness, callerThreadId, cwd), action: "arcClaims", ...changes, inherit: true,
+      ...baseBody(callerThreadId, cwd), action: "arcClaims", ...changes, inherit: true,
     }, "git-arc-claims");
   },
 });
@@ -444,9 +438,9 @@ const adopt = defineWorkbenchAgentCommand({
       ...(flags.has("--discard-stash") ? { discardStash: true as const } : {}),
     };
   },
-  buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      ...baseBody(callerHarness, callerThreadId, cwd), action: "arcAdoptSource",
+      ...baseBody(callerThreadId, cwd), action: "arcAdoptSource",
       source: input.name ? { kind: "subagent", name: input.name } : { kind: "thread", threadId: input.threadId! },
       ...(input.paths.length ? { paths: input.paths } : {}),
       ...(input.releaseToSubagent ? { releaseToSubagent: { kind: "subagent" as const, name: input.releaseToSubagent } } : {}),
@@ -470,10 +464,10 @@ function stashCommand(action: "arcStash" | "arcUnstash", word: "stash" | "unstas
       if (args.length) throw new Error(`Git arc ${word} accepts no paths or flags.`);
       return {};
     },
-    buildRequest(_input, { callerHarness, callerThreadId, cwd }) {
+    buildRequest(_input, { callerThreadId, cwd }) {
       return postWorkbenchAgentCommand("/api/git-checkpoint", {
         action,
-        ...baseBody(callerHarness, callerThreadId, cwd),
+        ...baseBody(callerThreadId, cwd),
       }, `git-arc-${word}`);
     },
   });
@@ -492,9 +486,9 @@ const stack = defineWorkbenchAgentCommand({
     const flags = new WorkbenchAgentCommandFlags(args, { values: ["--title"], leadingDashValues: ["--title"] });
     return { title: flags.required("--title") };
   },
-  buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      action: "arcStack", ...baseBody(callerHarness, callerThreadId, cwd), title: input.title,
+      action: "arcStack", ...baseBody(callerThreadId, cwd), title: input.title,
     }, "git-arc-stack");
   },
 });
@@ -509,9 +503,9 @@ const unstack = defineWorkbenchAgentCommand({
     if (args.length) throw new Error("Git arc unstack accepts no paths or flags.");
     return {};
   },
-  buildRequest(_input, { callerHarness, callerThreadId, cwd }) {
+  buildRequest(_input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      action: "arcUnstack", ...baseBody(callerHarness, callerThreadId, cwd),
+      action: "arcUnstack", ...baseBody(callerThreadId, cwd),
     }, "git-arc-unstack");
   },
 });
@@ -554,9 +548,9 @@ const restack = defineWorkbenchAgentCommand({
       strip: [...strip].map(([proposalId, stripPaths]) => ({ paths: stripPaths, proposalId })),
     };
   },
-  buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      action: "arcRestack", ...baseBody(callerHarness, callerThreadId, cwd),
+      action: "arcRestack", ...baseBody(callerThreadId, cwd),
       drop: input.drop, dryRun: input.dryRun, fold: input.fold, partial: input.partial, strip: input.strip,
     }, "git-arc-restack");
   },
@@ -581,9 +575,9 @@ const status = defineWorkbenchAgentCommand({
       threadId: flags.optional("--thread") ?? undefined,
     };
   },
-  buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      ...baseBody(callerHarness, callerThreadId, cwd), action: "arcStatus", full: input.full,
+      ...baseBody(callerThreadId, cwd), action: "arcStatus", full: input.full,
       ...(input.threadId ? { targetThreadId: input.threadId } : {}),
     }, "git-arc-status");
   },
@@ -604,9 +598,9 @@ const tree = defineWorkbenchAgentCommand({
     });
     return { holdOwn: flags.has("--hold-own"), into: flags.optional("--into") ?? undefined, paths: flags.trailing };
   },
-  buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      action: "arcTree", ...baseBody(callerHarness, callerThreadId, cwd), holdOwn: input.holdOwn,
+      action: "arcTree", ...baseBody(callerThreadId, cwd), holdOwn: input.holdOwn,
       // The caller's cwd anchors a relative mirror; the daemon resolves requests from the project root.
       ...(input.into ? { into: path.resolve(cwd, input.into) } : {}),
       paths: input.paths,
@@ -626,9 +620,9 @@ const held = defineWorkbenchAgentCommand({
     const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--contents", "--hold-own"] });
     return { contents: flags.has("--contents"), holdOwn: flags.has("--hold-own") };
   },
-  buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      action: "arcHeld", ...baseBody(callerHarness, callerThreadId, cwd), contents: input.contents, holdOwn: input.holdOwn,
+      action: "arcHeld", ...baseBody(callerThreadId, cwd), contents: input.contents, holdOwn: input.holdOwn,
     }, "json");
   },
 });

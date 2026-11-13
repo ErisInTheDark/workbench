@@ -19,7 +19,7 @@ test("counts rendered skill text without recording a skill load", async () => {
     },
   });
   const result = await controller.execute({
-    cwd: "C:/project", harness: "codex", kind: "skill", model: "gpt-5.6",
+    cwd: "C:/project", kind: "skill", model: "gpt-5.6",
     name: "spark", threadId: "thread",
   }, new AbortController().signal);
   assert.equal(result.status, 200);
@@ -40,7 +40,7 @@ test("passes skill rendering failures through without reporting a count", async 
     renderSkill: async () => new Response("missing", { status: 404 }),
   });
   const result = await controller.execute({
-    cwd: "C:/project", harness: "codex", kind: "skill", model: "gpt-5.6",
+    cwd: "C:/project", kind: "skill", model: "gpt-5.6",
     name: "spark", threadId: "thread",
   }, new AbortController().signal);
   assert.equal(result.status, 404);

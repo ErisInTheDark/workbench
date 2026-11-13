@@ -63,7 +63,8 @@ export interface WorkbenchThreadStateCommit {
 
 export type WorkbenchThreadRecordQuery =
   | { selection: "live"; projectId: ProjectId }
-  | { selection: "working"; harness: WorkbenchHarness }
+  /** Working threads, optionally only those running on `provider`. */
+  | { selection: "working"; provider?: WorkbenchHarness }
   | { selection: "threads"; threadIds: readonly WorkbenchThreadId[]; projectId?: ProjectId }
   | { selection: "children"; parentThreadId: WorkbenchThreadId }
   | { selection: "parentStatus"; parentThreadIds: readonly WorkbenchThreadId[] }

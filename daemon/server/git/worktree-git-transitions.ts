@@ -1,33 +1,57 @@
 /*
  * Exports:
- * - createWorktreeGitTransitions: adapt resolved worktree paths into canonical transition keys, plus per-thread Git ownership leases.
+ * - WorktreeGitTransitionPreparation: work every worktree needs once before its first transition, run under its own lease.
+ * - createWorktreeGitTransitions: adapt resolved worktree paths into canonical transition keys, plus per-thread Git ownership leases
+ *   and preparation for reads outside the gate.
  */
 import { normalizePathKey } from "../lib/comparable-path";
 import type WorkbenchThreadTransitionCoordinator from "../turn/WorkbenchThreadTransitionCoordinator";
+
+export type WorktreeGitTransitionPreparation = (
+  worktreePath: string,
+  exclusive: (operation: () => Promise<void>) => Promise<void>,
+) => Promise<void>;
 
 export function createWorktreeGitTransitions(
   transitions: Pick<WorkbenchThreadTransitionCoordinator, "run" | "runMany">
     & Partial<Pick<WorkbenchThreadTransitionCoordinator, "read" | "readMany">>,
   platform: NodeJS.Platform = process.platform,
+  { prepare }: { prepare?: WorktreeGitTransitionPreparation } = {},
 ) {
   const key = (worktreePath: string) => {
     const normalized = normalizePathKey(worktreePath.trim(), platform);
     if (!normalized) throw new Error("A worktree path is required for Git transition coordination.");
     return `git-worktree\0${normalized}`;
   };
+  // Preparation takes the worktree's own lease, so it finishes before the caller's lease rather than nesting inside it.
+  const prepared = async (worktreePaths: readonly string[]) => {
+    if (!prepare) return;
+    for (const worktreePath of new Set(worktreePaths)) {
+      await prepare(worktreePath, async operation => await transitions.run(key(worktreePath), operation));
+    }
+  };
   const read = transitions.read?.bind(transitions) ?? transitions.run.bind(transitions);
   const readMany = transitions.readMany?.bind(transitions) ?? transitions.runMany.bind(transitions);
+  const sortedKeys = (worktreePaths: readonly string[]) => [...new Set(worktreePaths.map(key))].sort((left, right) => left.localeCompare(right));
   return {
-    read: async <TValue>(worktreePath: string, operation: () => Promise<TValue>) => await read(key(worktreePath), operation),
+    read: async <TValue>(worktreePath: string, operation: () => Promise<TValue>) => {
+      await prepared([worktreePath]);
+      return await read(key(worktreePath), operation);
+    },
     readMany: async <TValue>(worktreePaths: readonly string[], operation: () => Promise<TValue>) => {
-      const keys = [...new Set(worktreePaths.map(key))].sort((left, right) => left.localeCompare(right));
-      return await readMany(keys, operation);
+      await prepared(worktreePaths);
+      return await readMany(sortedKeys(worktreePaths), operation);
     },
-    run: async <TValue>(worktreePath: string, operation: () => Promise<TValue>) => await transitions.run(key(worktreePath), operation),
+    run: async <TValue>(worktreePath: string, operation: () => Promise<TValue>) => {
+      await prepared([worktreePath]);
+      return await transitions.run(key(worktreePath), operation);
+    },
     runMany: async <TValue>(worktreePaths: readonly string[], operation: () => Promise<TValue>) => {
-      const keys = [...new Set(worktreePaths.map(key))].sort((left, right) => left.localeCompare(right));
-      return await transitions.runMany(keys, operation);
+      await prepared(worktreePaths);
+      return await transitions.runMany(sortedKeys(worktreePaths), operation);
     },
+    /** Finishes each worktree's preparation without taking a caller lease, for reads that run outside the Git gate. */
+    prepare: async (worktreePaths: readonly string[]) => await prepared(worktreePaths),
     /**
      * Exclusive Git ownership of Workbench threads across every repository: settlement and claim transfers into or out of
      * a thread serialize here, never on unrelated worktree writes. Take it before any worktree lease.

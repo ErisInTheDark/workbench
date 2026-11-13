@@ -9,7 +9,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 export const GIT_TEST_FIXTURE_MANIFEST_ENV = "WORKBENCH_GIT_TEST_FIXTURE_MANIFEST";
-const CACHE_FORMAT_VERSION = 2;
+/** Bump when prepared fixtures' stored shape changes, such as Git arc storage layout; every fixture then rebuilds once. */
+const CACHE_FORMAT_VERSION = 3;
 type EmptyFixtureState = Record<string, never>;
 
 export interface GitTestFixturePrepareContext {

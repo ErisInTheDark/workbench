@@ -19,7 +19,7 @@ test("typed rejection receipts preserve escaped facts and keep diagnostics agent
   assert.match(formatGitArcFailureText(failure), /agent-only-detail/u);
 });
 const conflict = {
-  owner: { checkpointCommit: ref, harness: "codex", intentName: "fix\ncounts", lifecycle: "active", threadId: "thread", title: "a title" },
+  owner: { checkpointCommit: ref, intentName: "fix\ncounts", lifecycle: "active", threadId: "thread", title: "a title" },
   overlaps: [{ claimedPath: "line\nbreak.ts", requestedPath: "line\nbreak.ts" }],
 };
 
@@ -115,6 +115,17 @@ end failure`;
   const expected = { ...failure, comparison: null };
   assert.deepEqual(parseGitArcFailureReceipt(historical), expected);
   assert.deepEqual(parseGitArcFailureReceipt(`Workbench arc failure: ${JSON.stringify(failure)}`), expected);
+});
+
+test("receipts from provider-keyed owners remain readable", () => {
+  const failure: GitArcFailure = {
+    action: "arcStart", code: "siblingClaimCollision", conflicts: [conflict, { ...conflict, overlapCount: 9 }], version: 1,
+  };
+  const stored = { ...failure, conflicts: failure.conflicts.map(item => ({ ...item, owner: { ...item.owner, harness: "codex" } })) };
+  assert.deepEqual(parseGitArcFailureReceipt(`Workbench arc failure: ${JSON.stringify(stored)}`), failure);
+  const legacyText = formatGitArcFailureReceipt(failure).replace(/^(a{40})\t/gmu, "$1\tcodex\t");
+  assert.notEqual(legacyText, formatGitArcFailureReceipt(failure));
+  assert.deepEqual(parseGitArcFailureReceipt(legacyText), failure);
 });
 
 test("historical failures remain readable and truncated facts reject", () => {

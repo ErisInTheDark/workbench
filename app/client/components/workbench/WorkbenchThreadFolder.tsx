@@ -71,7 +71,7 @@ function getFolderStatus(entries: readonly FolderEntry[], attentionLabelsByThrea
   return {
     dashed: !waiting && (entry.lifecycle.kind === "needsAttention" || entry.lifecycle.kind === "stopped"),
     Icon: Icon as FolderStatusIcon,
-    label: waiting ? wait.label : proposed ? "Proposed commit" : entry.lifecycle.kind === "needsAttention" ? attentionLabelsByThreadId[entry.identity.threadId]?.trim() || "Needs attention" : entry.lifecycle.kind === "working" ? "Working" : entry.lifecycle.kind === "stopped" ? "Stopped" : "Completed",
+    label: waiting ? wait.label : proposed ? "Proposed commit" : entry.lifecycle.kind === "needsAttention" ? attentionLabelsByThreadId[entry.threadId]?.trim() || "Needs attention" : entry.lifecycle.kind === "working" ? "Working" : entry.lifecycle.kind === "stopped" ? "Stopped" : "Completed",
     statusClassName: getWorkbenchThreadStatusClassName(tone),
     strokeOpacity: 1,
   };

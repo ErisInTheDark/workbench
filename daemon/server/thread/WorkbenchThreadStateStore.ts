@@ -6,7 +6,7 @@
  * - default WorkbenchThreadStateStore: adapt consumer objects to relational persistence.
  */
 import type {
-  WorkbenchHarnessId, WorkbenchProjectThreadSummary, WorkbenchThreadGitCommit, WorkbenchThreadGitCommitRef,
+  WorkbenchProjectThreadSummary, WorkbenchThreadGitCommit, WorkbenchThreadGitCommitRef,
 } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadGitCommitTime } from "../database/thread-state/WorkbenchThreadStateGitRepository";
 import type { WorkbenchThreadTitleHistoryEntry } from "workbench-shared/workbench/thread/thread-title-history";
@@ -18,7 +18,7 @@ import type { WorkbenchThreadStateRecord } from "./workbench-thread-state-record
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 
 export interface WorkbenchStoredThreadTitleHistory {
-  identity: { harness: WorkbenchHarnessId; threadId: WorkbenchThreadId };
+  threadId: WorkbenchThreadId;
   titles: WorkbenchThreadTitleHistoryEntry[];
 }
 

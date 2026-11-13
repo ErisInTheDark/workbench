@@ -35,7 +35,7 @@ function activeWaitFixture() {
   let claims: { owners: Array<{ threadId: typeof childId; paths: string[] }> } | null = null;
   let lifecycleListener: ((projectId: string, entry: WorkbenchThreadSidebarEntry) => void) | undefined;
   const controller = new WorkbenchSubagentController({
-    identities: { resolve: async ({ threadId }) => identity(threadId), knownThread: identity },
+    identities: { resolve: async ({ threadId }) => identity(threadId), knownThread: identity, provider: () => "codex" },
     publicThreadId: async threadId => fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
     provider: () => { throw new Error("A working child has no terminal report to read."); },
     stopThread: async () => { throw new Error("A wait must not stop children."); },
@@ -147,7 +147,7 @@ for (const order of ["child-first", "parent-first", "during-read", "cancel", "re
     let reads = 0;
     let messageSubscriptions = 0;
     const controller = new WorkbenchSubagentController({
-      identities: { resolve: async ({ threadId }) => identity(threadId), knownThread: identity },
+      identities: { resolve: async ({ threadId }) => identity(threadId), knownThread: identity, provider: () => "codex" },
       publicThreadId: async threadId => fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
       provider: () => { throw new Error("A waiting child has no completed turn to read."); },
       stopThread: async () => { throw new Error("Do not stop the child."); },
@@ -226,7 +226,7 @@ for (const order of ["child-first", "parent-first", "during-read", "cancel", "re
     // A terminal event makes a missing dependency wake fail promptly rather than hang the suite.
     if (order !== "parent-first") await Promise.race([subscribed.promise, parentWait]);
     stateListener?.(projectId, {
-      ...record, entryKind: "subagent", identity: { harness: "codex", threadId: childId },
+      ...record, entryKind: "subagent", provider: "codex", threadId: childId,
       activityAt: 1, pinned: false,
       lifecycle: { kind: "completed", reason: "agentCompleted", settled: false, agent: { agentStatus: "completed" } },
     });
@@ -252,6 +252,7 @@ test("caller abort ends a wait still resolving its children", async context => {
     identities: {
       resolve: async ({ threadId }) => ({ threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId), projectId, projectRoot: cwd, bindings: [] }),
       knownThread: threadId => ({ threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId), projectId, projectRoot: cwd, bindings: [] }),
+      provider: () => "codex",
     },
     publicThreadId: async threadId => fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
     provider: () => { throw new Error("An aborted wait reads no child."); },
@@ -323,7 +324,6 @@ function summary({ cwd, name, projectId, threadId }: { cwd: string; name: string
     createdAt: 1,
     cwd,
     directSubagentIndex: 0,
-    harness: "codex",
     name,
     parentThreadId: callerThreadId,
     profileId: "profile-1",

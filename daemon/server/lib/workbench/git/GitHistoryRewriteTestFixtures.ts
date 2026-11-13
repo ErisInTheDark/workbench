@@ -30,7 +30,7 @@ export const HISTORY_ARC_READY_FIXTURE = {
   prepare: async ({ repositoryRoot, runGit }) => {
     const repository = await WorkbenchGitRepository.open(repositoryRoot);
     const controller = new WorkbenchGitCheckpointController();
-    const identity = { cwd: repositoryRoot, harness: "codex" as const, threadId: "amend-thread" };
+    const identity = { cwd: repositoryRoot, threadId: "amend-thread" };
     const writeSelected = (contents: string) => fs.writeFile(path.join(repositoryRoot, "selected.txt"), contents, "utf8");
     const plan = await controller.createPlan({ ...identity, intentName: "amend lifecycle", paths: ["selected.txt"] });
     await controller.startArc({ ...identity, checkpointCommit: plan.checkpointCommit });
@@ -54,12 +54,13 @@ export const HISTORY_ARC_READY_FIXTURE = {
     const originalDescendant = await repository.currentHead();
     await writeSelected("first proposal\nfirst amendment\n");
     const amendment = await controller.createProposal({
-      ...identity, amend: true, amendProposalId: first.proposalId, description: "", title: "",
+      ...identity, amend: true, amendProposalId: first.proposalId, description: "", title: "", freshTitle: "first amendment",
     });
     // Pending proposals in one thread never overlap, so the deep amend edits its own file.
     await fs.writeFile(path.join(repositoryRoot, "deep.txt"), "second amendment\n", "utf8");
     const second = await controller.createProposal({
       ...identity, amend: true, amendProposalId: first.proposalId, description: "", paths: ["deep.txt"], title: "second pending amend",
+      freshTitle: "second amendment",
     });
     return {
       amendmentProposalId: amendment.proposalId,

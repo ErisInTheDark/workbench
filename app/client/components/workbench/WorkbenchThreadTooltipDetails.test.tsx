@@ -110,8 +110,8 @@ async function renderDetails(
   }, retarget: () => {}, release: async () => {} });
   let ready!: () => void;
   const loaded = new Promise<void>(resolve => { ready = resolve; });
-  const key = getThreadObservationKey("project", { kind: "provider", harness: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] });
-  const consumer = owner.acquire("project", { kind: "provider", harness: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] }, () => {
+  const key = getThreadObservationKey("project", { kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] });
+  const consumer = owner.acquire("project", { kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] }, () => {
     if (owner.getSnapshot(key).observation || owner.getSnapshot(key).status === "failed") ready();
   });
   if (!options.observationPending) {
@@ -124,10 +124,10 @@ async function renderDetails(
     currentThread: null, currentThreadId: "", subagents: [], threadDocuments: { documentsByKey: {}, keysByThreadId: {}, selectedThreadKey: "" }, threads: [], threadsError: "",
   });
   // The tooltip reads the thread store's summary and questionnaire; mirror the fixture observation into them.
-  const store = new ThreadStore("project", { kind: "provider", harness: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] }, publish => {
+  const store = new ThreadStore("project", { kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] }, publish => {
     const sync = () => {
       const observed = owner.getSnapshot(key);
-      const entry = observed.observation?.entries.find(candidate => candidate.entryKind !== "draft" && candidate.identity.threadId === "thread");
+      const entry = observed.observation?.entries.find(candidate => candidate.entryKind !== "draft" && candidate.threadId === "thread");
       publish({
         summary: {
           ...EMPTY_THREAD_STORE_STATE.summary,
@@ -136,7 +136,7 @@ async function renderDetails(
           // The daemon computes intersections over the project's entries; the fixture sidebar stands in for them.
           claimIntersections: projectWorkbenchThreadClaimIntersections(
             sourceEntries(options.sidebarStore ?? planStore, options.ownerLocation ?? defaultOwnerLocation),
-            { harness: "codex", threadId: "thread" }),
+            "thread"),
           // The thread's own head carries its cwd; a thread whose head has not loaded has none.
           head: cwd || options.todos ? { ...threadHead, cwd: cwd ?? "", todos: options.todos ?? [] } : null,
         },
@@ -151,7 +151,6 @@ async function renderDetails(
   client.mounted!.getThreadStore = () => store;
   const html = renderWithClient(
     createElement(WorkbenchThreadTooltipDetails, {
-      harness: "codex",
       materialized,
       fallbackProjectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
       threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"),
@@ -179,10 +178,10 @@ function observedStore(
   return new ThreadStore(location.projectId, target, publish => {
     const entries = sourceEntries(sourceStore, location);
     const threadId = target.kind === "draft" ? "" : target.threadId;
-    const entry = entries.find(candidate => candidate.entryKind !== "draft" && candidate.identity.threadId === threadId);
+    const entry = entries.find(candidate => candidate.entryKind !== "draft" && candidate.threadId === threadId);
     publish({ summary: { ...EMPTY_THREAD_STORE_STATE.summary, status: entry ? "ready" : "loading",
       entry: entry && entry.entryKind !== "draft" ? entry : null,
-      claimIntersections: entry && entry.entryKind !== "draft" ? projectWorkbenchThreadClaimIntersections(entries, entry.identity) : null } });
+      claimIntersections: entry && entry.entryKind !== "draft" ? projectWorkbenchThreadClaimIntersections(entries, entry.threadId) : null } });
     return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {} };
   });
 }
@@ -254,7 +253,7 @@ function planThread(
     entryKind: "thread",
     gitArc,
     gitArcPlan,
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId) },
+    provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
     lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
     metadata: { archived: false, pinned: false, snoozed: false },
     title: threadId,
@@ -385,15 +384,14 @@ test("planned-work tooltips keep active intersection navigation and omit planned
 
   const fullHtml = renderWithClient(
     createElement(ObservedThreadGitArcIntersectionCard, {
-      harness: "codex",
       threadId: "thread",
     }),
     planStore,
   );
   assert.match(fullHtml, /<details/u);
   const plannedHtml = renderWithClient(createElement(WorkbenchThreadReferenceList, {
-    references: getWorkbenchThreadClaimIntersections(planSnapshot.entries, planOwner.identity, "plan").plannedEntries.map(({ entry, paths }) => ({
-      entry, identity: entry.identity, paths, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), title: entry.title,
+    references: getWorkbenchThreadClaimIntersections(planSnapshot.entries, planOwner.threadId, "plan").plannedEntries.map(({ entry, paths }) => ({
+      entry, threadId: entry.threadId, paths, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), title: entry.title,
     })),
   }), planStore);
   assert.match(plannedHtml, /data-project-file-relative-path="src\/feature\/other.ts"/u);
@@ -420,7 +418,6 @@ test("a tooltip reads planned intersections from its owner's source during a pen
 
 test("a home-view intersection uses the known owner", () => {
   const html = renderWithClient(createElement(ObservedThreadGitArcIntersectionCard, {
-    harness: "codex",
     threadId: "thread",
   }), planStore);
   assert.match(html, /data-workbench-sidebar-thread-link="true"/u);
@@ -430,11 +427,11 @@ test("waiting references reuse compact rows and keep unloaded targets navigable"
   const html = renderWithClient(createElement(WorkbenchThreadReferenceList, {
     references: [{
       entry: activeIntersection,
-      identity: activeIntersection.identity,
+      threadId: activeIntersection.threadId,
       projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
       title: "stale title",
     }, {
-      identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("missing wait") },
+      threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("missing wait"),
       projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("other"),
       title: "Missing wait",
     }],
@@ -447,7 +444,6 @@ test("waiting references reuse compact rows and keep unloaded targets navigable"
 test("Git arc waits show active claim owners without planned-only intersections", () => {
   const html = renderWithClient(
     createElement(ObservedThreadGitArcIntersectionCard, {
-      harness: "codex",
       mode: "wait",
       threadId: "thread",
     }),
@@ -560,7 +556,7 @@ test("tooltips list the threads a thread waits for", async () => {
   const html = await renderDetails(false, "C:/workspace", true, {
     pendingRequest: null, proposalId: null,
     waitingOnThreads: [{
-      identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("blocker") },
+      threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("blocker"),
       projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
       title: "Blocking work",
     }],

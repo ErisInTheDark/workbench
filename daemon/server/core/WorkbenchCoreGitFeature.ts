@@ -5,7 +5,6 @@
  *   moves and upstream pulls over shared worktree transitions; opts the daemon's git processes into slow-run log lines.
  */
 import { ProjectIdSchema, ThreadReferenceSchema, type WorkbenchThreadId, type WorkbenchTurnId } from "workbench-shared/workbench/identity";
-import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { DaemonDatabaseRegistration, DaemonRuntimeObjects } from "../daemon-runtime-objects";
 import { HistoryQuerySchema } from "../database/history/history-query-contract";
@@ -86,7 +85,7 @@ export default class WorkbenchCoreGitFeature {
           return new Map();
         }
       },
-      getThreadCreatedAt: async (projectId, _harness, threadId) => {
+      getThreadCreatedAt: async (projectId, threadId) => {
         const snapshot = await ports.transcript.read({ threadId, turnLimit: 1 });
         if (!snapshot) return null;
         if (snapshot.thread.project_id !== projectId) {
@@ -94,29 +93,36 @@ export default class WorkbenchCoreGitFeature {
         }
         return snapshot.thread.created_at;
       },
-      getThreadClaimContext: async (projectId, harness, threadId) => (
-        await requireThreadState("ownership").getThreadClaimContext(projectId, harness, threadId)
+      getThreadClaimContext: async (projectId, threadId) => (
+        await requireThreadState("ownership").getThreadClaimContext(projectId, threadId)
       ),
-      publishGitArcAcceptance: async (projectId, harness, threadId, acceptance) => {
+      publishGitArcAcceptance: async (projectId, threadId, acceptance) => {
         await ports.publishThreadState(async state => {
-          await state.controller.publishGitArcAcceptance(projectId, harness, threadId, acceptance);
+          await state.controller.publishGitArcAcceptance(projectId, threadId, acceptance);
         });
       },
-      refreshThreadGitArcState: async (projectId, harness, threadId) => {
+      refreshThreadGitArcState: async (projectId, threadId) => {
         await ports.publishThreadState(async state => {
-          await state.controller.refreshGitArcState(projectId, harness, threadId);
+          await state.controller.refreshGitArcState(projectId, threadId);
         });
       },
-      publishAgentContext: (target, text) => ports.agentContext.publish(target, text),
+      publishAgentContext: async ({ threadId }, text) => {
+        const harness = identities.provider(threadId);
+        return harness ? await ports.agentContext.publish({ harness, threadId }, text) : "unsupported";
+      },
       resolveSubagentPeer: input => ports.subagents().resolveGitArcPeer(input),
       resolveStackFamily: input => ports.subagents().resolveGitArcFamily(input),
       observeClaimSnapshot: (snapshot) => ports.stats()?.observeClaimSnapshot(snapshot),
       listCatalogProjects: async () => (await projectCatalog.readCatalog()).data,
       resolveProjectFromCwd: async (cwd, ownerThreadId) => await projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, { endpointName: "Git arc", ownerThreadId }),
       resolveProjectById: async (projectId) => await projectCatalog.resolveProjectById(projectId),
-      approveMachineClaims: async (request, signal, invocation) => await ports.approvals().request({
-        ...request, turnId: request.turnId ?? await ports.activeTurn(request.threadId, request.harness),
-      }, signal, invocation),
+      approveMachineClaims: async (request, signal, invocation) => {
+        const harness = identities.provider(request.threadId);
+        if (!harness) throw new Error("The thread has no provider to ask for machine claim approval.");
+        return await ports.approvals().request({
+          ...request, harness, turnId: request.turnId ?? await ports.activeTurn(request.threadId, harness),
+        }, signal, invocation);
+      },
       transitions,
     });
     const resolveGitArcIdentity: GitArcThreadIdentityResolver = async input => await gitArc.resolveThreadIdentity(input);
@@ -134,10 +140,10 @@ export default class WorkbenchCoreGitFeature {
         waitForClaims: (attempt, signal) => gitArc.waitForClaimChanges(attempt, signal),
       },
     });
-    const readOwner = async (threadId: string, harness: string) => {
+    const readOwner = async (threadId: string) => {
       const identity = await identities.resolve({ threadId: ThreadReferenceSchema.parse(threadId) });
       if (!identity) return null;
-      const entry = await requireThreadState("ownership").getThreadEntry(identity.projectId, WorkbenchHarnessSchema.parse(harness), identity.threadId);
+      const entry = await requireThreadState("ownership").getThreadEntry(identity.projectId, identity.threadId);
       return entry ? { id: identity.threadId, projectId: identity.projectId, entry } : null;
     };
     this.workingTree = new WorkbenchWorkingTreeController({
@@ -163,9 +169,7 @@ export default class WorkbenchCoreGitFeature {
       commitThreads: async (projectId, sha) => {
         const owners = [];
         for (const threadId of await database.findThreadGitCommitOwners(ProjectIdSchema.parse(projectId), sha)) {
-          const identity = await identities.resolve({ threadId: ThreadReferenceSchema.parse(threadId) });
-          const harness = identity?.bindings[0]?.harness;
-          const owner = harness ? await readOwner(threadId, harness) : null;
+          const owner = await readOwner(threadId);
           if (owner) owners.push(owner);
         }
         return owners;

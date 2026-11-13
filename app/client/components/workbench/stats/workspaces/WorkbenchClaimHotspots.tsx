@@ -26,12 +26,12 @@ function ClaimantList({ hotspot, isLocal, path, project }: {
   hotspot: Hotspot; isLocal: (daemonId: string | null | undefined) => boolean; path: string; project: string | null;
 }) {
   // Claimants arrive largest first; only threads Workbench owns can open, the rest are only counted.
-  const references = hotspot.threads.flatMap(({ daemonId, harness, threadId, title, tokens }) => {
-    const thread = statsThreadIdentity({ harness, projectId: hotspot.projectId, threadId });
+  const references = hotspot.threads.flatMap(({ daemonId, threadId, title, tokens }) => {
+    const thread = statsThreadIdentity({ projectId: hotspot.projectId, threadId });
     const logicalProjectId = isLocal(daemonId) ? null : LogicalProjectIdSchema.safeParse(hotspot.logicalProjectId).data ?? null;
     return thread ? [{
       detail: <span className="tabular-nums" title="Lifetime tokens">{tokens ? compactNumber(tokens) : "-"}</span>,
-      identity: { harness: thread.harness, threadId: thread.threadId }, logicalProjectId,
+      threadId: thread.threadId, logicalProjectId,
       projectId: thread.projectId, title: title ?? "Untitled thread",
     }] : [];
   });

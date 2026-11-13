@@ -5,17 +5,16 @@
 "use client";
 
 import type { ComponentProps, ReactNode } from "react";
-import type { WorkbenchHarness } from "workbench-shared/types";
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { describeThreadEntry } from "./thread-entry-presentation";
 import { useThread } from "./use-thread";
 import ThreadTooltipContent from "./WorkbenchThreadTooltipContent";
 import Tooltip from "../ui/Tooltip";
 
-interface ThreadIdentity { harness: WorkbenchHarness; projectId: ProjectId; threadId: WorkbenchThreadId }
+interface ThreadIdentity { projectId: ProjectId; threadId: WorkbenchThreadId }
 
 /** Mounted only while the tooltip is open, so hovering is what leases the thread's summary. */
-function LoadedThreadTooltip({ agentName, harness, projectId, threadId, title }: ThreadIdentity & { agentName?: ReactNode; title: string }) {
+function LoadedThreadTooltip({ agentName, projectId, threadId, title }: ThreadIdentity & { agentName?: ReactNode; title: string }) {
   const thread = useThread.summary(threadId);
   if (!thread) return <p className="m-0 text-[0.8rem] text-fg/muted">{`Loading ${title}…`}</p>;
   const entry = thread.summary.row;
@@ -26,10 +25,10 @@ function LoadedThreadTooltip({ agentName, harness, projectId, threadId, title }:
       agentName={agentName}
       claimCount={shown.claimCount}
       claimsTarget={entry.entryKind === "subagent"
-        ? { kind: "subagent", harness, parentThreadId: entry.parentThreadId, threadId }
-        : { kind: "provider", harness, threadId }}
+        ? { kind: "subagent", parentThreadId: entry.parentThreadId, threadId }
+        : { kind: "provider", threadId }}
       Icon={shown.Icon}
-      identity={{ harness, threadId }}
+      identity={{ threadId }}
       projectId={projectId}
       snoozed={shown.group === "snoozed"}
       stashed={shown.stashed}

@@ -401,14 +401,15 @@ test("thread lookup resolves native and WB inputs without publishing native bind
       assert.deepEqual(await controller.handle({
         id: 1, method: "thread/identity/resolve", params: { threadId, projectId },
       }), {
-        id: 1, result: { data: { threadId: identity.threadId, projectId, harness: "codex" } },
+        id: 1, result: { data: { threadId: identity.threadId, projectId, provider: "codex" } },
       });
+      // Clients still name the provider for older daemons; the slot resolves by thread alone.
       await controller.handle({ id: 4, method: "profiles/target/read", params: {
         slot: { kind: "thread", threadId, projectId, harness: "codex" },
       } });
     }
     assert.deepEqual(targetReads, [0, 1].map(() => ({
-      kind: "thread", threadId: identity.threadId, projectId, harness: "codex",
+      kind: "thread", threadId: identity.threadId, projectId,
     })));
     const wrongProject = await controller.handle({
       id: 2, method: "thread/identity/resolve", params: { threadId: identity.threadId, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("elsewhere") },
@@ -723,6 +724,7 @@ for (const harness of ["codex", "copilot", "opencode"] as const) {
       const state = new WorkbenchThreadStateController({
         resolveProjectId: id => id,
         threadStateStore: persistence,
+        threadProvider: () => harness,
         getProjectCatalog: () => ({ data: [], rootPath: "C:/" }),
         readComposerProfiles: async () => ({ profiles: [{
           ...settings, id: selection.profileId, name: "Selected profile",
@@ -740,12 +742,12 @@ for (const harness of ["codex", "copilot", "opencode"] as const) {
     try {
       const state = createState();
       await state.ensureProviderEntry(projectId, {
-        entryKind: "thread", identity: { harness, threadId: admitted.threadId },
+        entryKind: "thread", provider: harness, threadId: admitted.threadId,
         activityAt: 1, orderAt: 1, title: "Profile owner",
         lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
         metadata: { archived: false, pinned: false, snoozed: false },
       });
-      const slot = { kind: "thread", harness, projectId, threadId: admitted.threadId } as const;
+      const slot = { kind: "thread", projectId, threadId: admitted.threadId } as const;
       const { controller } = createController({
         threadIdentity: { resolve: async input => identities.resolve(input) },
         profileTargets: state,
@@ -766,7 +768,7 @@ for (const harness of ["codex", "copilot", "opencode"] as const) {
       await state.dispose();
       const reopened = createState();
       assert.deepEqual(await reopened.readComposerProfileTarget(slot), selection);
-      assert.equal(repository.readProject(projectId).records[0]?.identity.threadId, admitted.threadId);
+      assert.equal(repository.readProject(projectId).records[0]?.threadId, admitted.threadId);
       assert.equal(identities.list().length, 1);
     } finally {
       await Promise.all(states.map(state => state.dispose()));
@@ -799,7 +801,7 @@ test("auto-compact settings dispatch accepts one provider's field edits and reje
 
 test("profile target dispatch preserves exact slot and settings contracts", async () => {
   const { controller, targetReads, targetWrites } = createController();
-  const slot = { draftId: fixtureIdentitySchemas.DraftIdSchema.parse("draft"), harness: "codex", kind: "draft", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project") };
+  const slot = { draftId: fixtureIdentitySchemas.DraftIdSchema.parse("draft"), kind: "draft", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project") };
   const selection = {
     kind: "profile",
     profileId: "profile",
@@ -889,7 +891,7 @@ test("Git arc dispatch returns domain data and preserves structured failure data
     (await release.controller.handle({
       id: 3,
       method: "git/arc/release",
-      params: { cwd: "C:/git/web/workbench", disown: true, harness: "codex", threadId: "thread" },
+      params: { cwd: "C:/git/web/workbench", disown: true, threadId: "thread" },
     })).result,
     { ok: true },
   );
@@ -897,7 +899,6 @@ test("Git arc dispatch returns domain data and preserves structured failure data
     action: "arcRelease",
     cwd: "C:/git/web/workbench",
     disown: true,
-    harness: "codex",
     threadId: "thread",
   }]);
 
@@ -910,12 +911,11 @@ test("Git arc dispatch returns domain data and preserves structured failure data
   assert.deepEqual((await unstash.controller.handle({
     id: 4,
     method: "git/arc/unstash",
-    params: { cwd: "C:/git/web/workbench", harness: "codex", threadId: "thread" },
+    params: { cwd: "C:/git/web/workbench", threadId: "thread" },
   })).result, unstashResult);
   assert.deepEqual(unstash.gitArcRequests, [{
     action: "arcUnstash",
     cwd: "C:/git/web/workbench",
-    harness: "codex",
     threadId: "thread",
   }]);
 
@@ -923,12 +923,11 @@ test("Git arc dispatch returns domain data and preserves structured failure data
   assert.deepEqual((await discard.controller.handle({
     id: 5,
     method: "git/arc/stash/discard",
-    params: { cwd: "C:/git/web/workbench", harness: "codex", threadId: "thread" },
+    params: { cwd: "C:/git/web/workbench", threadId: "thread" },
   })).result, { ok: true });
   assert.deepEqual(discard.gitArcRequests, [{
     action: "arcDiscardStash",
     cwd: "C:/git/web/workbench",
-    harness: "codex",
     threadId: "thread",
   }]);
 });

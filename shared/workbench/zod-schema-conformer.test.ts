@@ -8,6 +8,19 @@ import { z } from "zod";
 
 import { conformToZodSchema } from "./zod-schema-conformer.ts";
 
+test("a preprocessed schema repairs inside its output shape instead of replacing the whole value", () => {
+  const renamed = z.preprocess(
+    value => value && typeof value === "object" && "legacyName" in value
+      ? (({ legacyName, ...rest }) => ({ ...rest, name: legacyName }))(value as { legacyName: unknown })
+      : value,
+    z.object({ count: z.number().int(), name: z.string() }).strict(),
+  );
+  const conformed = conformToZodSchema(renamed, { count: "broken", legacyName: "kept" }, { count: 0, name: "fallback" });
+
+  assert.deepEqual(conformed.data, { count: 0, name: "kept" });
+  assert.deepEqual(conformed.repairedPaths, [["count"]]);
+});
+
 test("conformance preserves valid siblings and valid array entries", () => {
   const schema = z.object({
     nested: z.object({ count: z.number().int(), label: z.string() }).strict(),

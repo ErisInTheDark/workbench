@@ -13,7 +13,6 @@ import {
 import type { Gpt5TokenMeasure } from "../lib/workbench/commands/gpt-5-text-tokens";
 import { Gpt5TokenDeadlineError, measureGpt5Tokens } from "../lib/workbench/commands/gpt-5-token-measure";
 import { WorkbenchTokenCountExecutionRequestSchema } from "../lib/workbench/commands/token-command-definition";
-import type { WorkbenchHarness } from "workbench-shared/types";
 
 interface ProjectInstructionResolution {
   readonly cwd: string;
@@ -23,7 +22,7 @@ interface ProjectInstructionResolution {
 interface WorkbenchTokenCountControllerOptions {
   projectRoot: string;
   resolveProjectFromCwd(cwd: string): Promise<ProjectInstructionResolution>;
-  renderSkill?(request: { cwd: string; harness: WorkbenchHarness; name: string; threadId: string }, signal: AbortSignal): Promise<Response>;
+  renderSkill?(request: { cwd: string; name: string; threadId: string }, signal: AbortSignal): Promise<Response>;
 }
 
 function boundedErrorMessage(error: unknown) {

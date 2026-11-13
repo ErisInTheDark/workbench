@@ -152,7 +152,7 @@ test("Git arc thread routing canonicalises the owner without forwarding project 
   const result = { conflictedPaths: [], phase: "stashed", stashedPaths: ["src/changed.ts"] };
   const owner = {
     phase: "current" as const,
-    identity: { harness: "codex" as const, projectId, threadId },
+    identity: { provider: "codex" as const, projectId, threadId },
     location: { daemonId, projectId },
     logicalProjectId: null,
   };
@@ -170,11 +170,11 @@ test("Git arc thread routing canonicalises the owner without forwarding project 
 
   assert.deepEqual(await f.owner.command(WorkspaceCommandSchema.parse({
     method: "git/arc/stash",
-    params: { cwd: "C:/repo", harness: "codex", threadId: requestedThreadId },
+    params: { cwd: "C:/repo", threadId: requestedThreadId },
   })), result);
   assert.deepEqual(calls, [{
     method: "git/arc/stash",
-    params: { cwd: "C:/repo", harness: "codex", threadId },
+    params: { cwd: "C:/repo", threadId },
   }]);
 });
 
@@ -446,7 +446,7 @@ test("bounded transcript delivery streams only browser-relevant changes and rele
   const threadId = WorkbenchThreadIdSchema.parse(randomUUID());
   const owner = {
     phase: "current" as const,
-    identity: { harness: "codex" as const, projectId, threadId },
+    identity: { provider: "codex" as const, projectId, threadId },
     location: { daemonId, projectId },
     logicalProjectId: null,
   };
@@ -620,7 +620,7 @@ test("item delivery starts from the live baseline and keeps live changes that ra
   const threadId = WorkbenchThreadIdSchema.parse(randomUUID());
   const owner = {
     phase: "current" as const,
-    identity: { harness: "codex" as const, projectId, threadId },
+    identity: { provider: "codex" as const, projectId, threadId },
     location: { daemonId, projectId },
     logicalProjectId: null,
   };
@@ -898,7 +898,7 @@ test("a thread summary batch asks every daemon once, locates each thread from it
     WorkbenchThreadIdSchema.parse(`${prefix}-0000-4000-8000-000000000000`));
   const summary = (threadId: string, title: string) => ({ facts: {}, row: {
     entryKind: "thread" as const, title, activityAt: 10_000,
-    identity: { harness: "codex" as const, threadId },
+    provider: "codex" as const, threadId,
     metadata: { archived: false as const, pinned: false, snoozed: false },
     lifecycle: { kind: "needsAttention" as const, reason: "noActiveTurn" as const, settled: false as const },
   } });
@@ -1011,7 +1011,7 @@ test("two daemons both claiming a thread read as a conflict, not either owner", 
   const threadId = WorkbenchThreadIdSchema.parse("00000004-0000-4000-8000-000000000000");
   const row = { facts: {}, row: {
     entryKind: "thread" as const, title: "twin", activityAt: 10_000,
-    identity: { harness: "codex" as const, threadId },
+    provider: "codex" as const, threadId,
     metadata: { archived: false as const, pinned: false, snoozed: false },
     lifecycle: { kind: "needsAttention" as const, reason: "noActiveTurn" as const, settled: false as const },
   } };

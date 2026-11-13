@@ -136,13 +136,13 @@ export default class VisWorld {
       const threadId = WorkbenchThreadIdSchema.parse(thread.id);
       const row = WorkbenchThreadSidebarThreadRowSchema.parse({
         activityAt: now - (thread.minutesAgo ?? 1) * 60_000, entryKind: "thread", title: thread.title,
-        identity: { harness: "codex", threadId }, lifecycle: LIFECYCLES[thread.status ?? "completed"],
+        provider: "codex", threadId, lifecycle: LIFECYCLES[thread.status ?? "completed"],
         metadata: { archived: false, pinned: Boolean(thread.pinned), snoozed: false },
         ...(thread.claimedPaths?.length ? { gitArc: {
           phase: "active", checkpointCommit: sha(`${thread.id}/checkpoint`), claimCount: thread.claimedPaths.length, proposals: [],
         } } : {}),
       });
-      return { folder, row, key: getProjectQualifiedThreadDisplayKey(folder.logicalProjectId, getThreadDisplayThreadKey("codex", threadId)) };
+      return { folder, row, key: getProjectQualifiedThreadDisplayKey(folder.logicalProjectId, getThreadDisplayThreadKey(threadId)) };
     });
   }
 
@@ -186,7 +186,7 @@ export default class VisWorld {
           members: listed.map(({ folder, row, key }) => ({
             key, homeKey: key, logicalProjectId: folder.logicalProjectId, location: { daemonId: folder.daemon.id, projectId: folder.projectId },
             hostname: folder.daemon.hostname, rootPath: folder.input.path, title: row.title, activityAt: row.activityAt,
-            ref: { kind: "thread" as const, identity: row.identity },
+            ref: { kind: "thread" as const, threadId: row.threadId, provider: row.provider },
           })),
           folders: { pinned: [], projects: {} },
           placement: {
@@ -209,7 +209,7 @@ export default class VisWorld {
         return { ...current, kind: "thread", data: null, runtime: {}, owner: thread ? {
           phase: "current", logicalProjectId: thread.folder.logicalProjectId,
           location: { daemonId: thread.folder.daemon.id, projectId: thread.folder.projectId },
-          identity: { harness: thread.row.identity.harness, projectId: thread.folder.projectId, threadId: thread.row.identity.threadId },
+          identity: { provider: thread.row.provider, projectId: thread.folder.projectId, threadId: thread.row.threadId },
         } : { phase: "unavailable", failure: "This vis world has no such thread." } };
       }
       case "runtime": return { ...current, kind: "runtime", data: null };
@@ -314,7 +314,7 @@ export default class VisWorld {
   }
 
   private thread(threadId: string) {
-    return this.threads.find(thread => thread.row.identity.threadId === threadId) ?? null;
+    return this.threads.find(thread => thread.row.threadId === threadId) ?? null;
   }
 
   private roots(daemon: Folder["daemon"]) {

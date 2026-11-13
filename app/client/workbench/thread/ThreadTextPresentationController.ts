@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - ThreadTextPresentationField/ThreadTextPresentationKey/ThreadTextPresentationSource: exact source-qualified streaming text identity.
+ * - sqliteThreadTextSource: the presentation source of a thread's canonical transcript.
  * - default ThreadTextPresentationController: owns token-paced text presentation independent of delta shape (whole paragraphs
  *   for reasoning arriving too fast to read), and exact-field subscriptions.
  */
@@ -11,6 +12,11 @@ export type ThreadTextPresentationField = TranscriptTextField;
 export interface ThreadTextPresentationSource {
   kind: "json" | "sqlite";
   sourceKey: string;
+}
+
+/** A thread's canonical transcript; one source per thread, whichever provider streams it. */
+export function sqliteThreadTextSource(threadId: string): ThreadTextPresentationSource {
+  return { kind: "sqlite", sourceKey: `thread:${threadId}` };
 }
 
 export interface ThreadTextPresentationKey {

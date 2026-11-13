@@ -170,7 +170,7 @@ test("installation changes publish typed deltas only to update observers and rel
 type ThreadOverrides = Partial<Omit<Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }>, "lifecycle" | "pendingQuestionnaire">>;
 const thread = (index: number, overrides: ThreadOverrides = {}): WorkbenchThreadSidebarEntry => ({
   entryKind: "thread", title: `Thread ${index} with a realistic title`, activityAt: 1_000 + index,
-  identity: { harness: "codex", threadId: WorkbenchThreadIdSchema.parse(`${String(index).padStart(8, "0")}-0000-4000-8000-000000000000`) },
+  provider: "codex", threadId: WorkbenchThreadIdSchema.parse(`${String(index).padStart(8, "0")}-0000-4000-8000-000000000000`),
   metadata: { archived: false, pinned: false, snoozed: false },
   lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false }, waitingOnThreads: [],
   ...overrides,
@@ -225,9 +225,9 @@ test("lean rows leave out archived threads and their subagents but count them", 
   const archived = thread(1, { metadata: { archived: true, pinned: false, snoozed: false } });
   const child: WorkbenchThreadSidebarEntry = {
     entryKind: "subagent", title: "child", activityAt: 5, createdAt: 5, updatedAt: 5, cwd: "C:/a", directSubagentIndex: 0,
-    identity: { harness: "codex", threadId: WorkbenchThreadIdSchema.parse("00000002-0000-4000-8000-000000000000") },
+    provider: "codex", threadId: WorkbenchThreadIdSchema.parse("00000002-0000-4000-8000-000000000000"),
     lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false }, name: "child",
-    parentThreadId: archived.entryKind === "thread" ? archived.identity.threadId : threadId,
+    parentThreadId: archived.entryKind === "thread" ? archived.threadId : threadId,
     pinned: false, profileId: "", profileName: "", projectId: a,
   };
   const project = { ...sidebar(a), entries: [thread(0, { questionnaireHistory: [], previousTitles: [{ title: "old", usedAt: 1 }] }), archived, child] };
@@ -247,7 +247,7 @@ test("thread summary reads and announcements publish one delta per task", async 
     return entry;
   });
   const summaries = new Map(entries.map(entry => [
-    entry.identity.threadId as string,
+    entry.threadId as string,
     { projectId: a, summary: createThreadSummary(entry, {}) },
   ]));
   const known = new Set<string>();
@@ -257,7 +257,7 @@ test("thread summary reads and announcements publish one delta per task", async 
     read: async threadId => { known.add(threadId); return summaries.get(threadId) ?? null; },
     subscribe: listener => { announce = listener; return () => {}; },
   } });
-  const threadIds = entries.map(entry => entry.identity.threadId);
+  const threadIds = entries.map(entry => entry.threadId);
   const opened = f.observe({ kind: "threadSummaries", threadIds: threadIds.map(id => ThreadReferenceSchema.parse(id)) });
   assert.equal(opened.phase, "pending");
   const loaded = await f.wait(value => value.subscriptionId === opened.subscriptionId && value.phase === "current");
@@ -266,10 +266,10 @@ test("thread summary reads and announcements publish one delta per task", async 
     "reads settling together publish one batch");
 
   for (const [index, entry] of entries.entries()) {
-    summaries.set(entry.identity.threadId, {
+    summaries.set(entry.threadId, {
       projectId: a, summary: createThreadSummary(entry, { requiredTodoCount: index + 1 }),
     });
-    announce(entry.identity.threadId);
+    announce(entry.threadId);
   }
   const changed = await f.wait(value => value.subscriptionId === opened.subscriptionId && value.revision > loaded.revision);
   assert.ok(changed.kind === "threadSummaries");
@@ -302,7 +302,7 @@ test("thread summary reads settling across separate tasks still publish one batc
     read: threadId => new Promise(resolve => { reads.set(threadId, resolve); }),
     subscribe: () => () => {},
   } });
-  const threadIds = entries.map(entry => entry.identity.threadId);
+  const threadIds = entries.map(entry => entry.threadId);
   const opened = f.observe({ kind: "threadSummaries", threadIds: threadIds.map(id => ThreadReferenceSchema.parse(id)) });
   const published = () => f.updates.filter(update => update.value.subscriptionId === opened.subscriptionId);
   for (const threadId of threadIds) {
@@ -318,7 +318,7 @@ test("thread summary reads settling across separate tasks still publish one batc
 test("a thread summary batch reads unknown threads, retargets as deltas, and follows summary changes", async context => {
   const [first, second] = [thread(0), thread(1)];
   if (first.entryKind !== "thread" || second.entryKind !== "thread") throw new Error("Expected thread fixtures.");
-  const summaries = new Map([first, second].map(entry => [entry.identity.threadId as string, { projectId: a, summary: createThreadSummary(entry, {}) }]));
+  const summaries = new Map([first, second].map(entry => [entry.threadId as string, { projectId: a, summary: createThreadSummary(entry, {}) }]));
   const known = new Set<string>();
   let announce: (threadId: string) => void = () => {};
   const f = fixture(context, { summaries: {
@@ -326,7 +326,7 @@ test("a thread summary batch reads unknown threads, retargets as deltas, and fol
     read: async threadId => { known.add(threadId); return summaries.get(threadId) ?? null; },
     subscribe: listener => { announce = listener; return () => {}; },
   } });
-  const [firstId, secondId] = [first.identity.threadId, second.identity.threadId];
+  const [firstId, secondId] = [first.threadId, second.threadId];
   const opened = f.observe({ kind: "threadSummaries", threadIds: [ThreadReferenceSchema.parse(firstId)] });
   assert.equal(opened.phase, "pending");
   const loaded = await f.wait(value => value.kind === "threadSummaries" && value.phase === "current");
@@ -367,8 +367,8 @@ function indexedSummaries(context: TestContext) {
     if (entry.entryKind !== "thread") throw new Error("Expected thread fixture.");
     return entry;
   });
-  const firstIds = entries.slice(0, -1).map(entry => ThreadReferenceSchema.parse(entry.identity.threadId));
-  const otherId = ThreadReferenceSchema.parse(entries.at(-1)!.identity.threadId);
+  const firstIds = entries.slice(0, -1).map(entry => ThreadReferenceSchema.parse(entry.threadId));
+  const otherId = ThreadReferenceSchema.parse(entries.at(-1)!.threadId);
   const held = Promise.withResolvers<WorkbenchThreadSidebarSnapshot>();
   const entered = Promise.withResolvers<void>();
   const reads: ProjectId[] = [];
@@ -556,7 +556,7 @@ test("a thread family's runtime is one batched read, and releasing during it pub
   const runtimeReads: string[][] = [];
   const f = fixture(context, { runtime: {
     readMany: async requested => {
-      runtimeReads.push(requested.map(entry => entry.identity.threadId));
+      runtimeReads.push(requested.map(entry => entry.threadId));
       firstRead.resolve();
       return heldRuntime.promise;
     },
@@ -570,7 +570,7 @@ test("a thread family's runtime is one batched read, and releasing during it pub
   });
   const observation = f.observe({ kind: "thread", projectId: a, threadId: ThreadReferenceSchema.parse(threadId) });
   await firstRead.promise;
-  assert.deepEqual(runtimeReads, [entries.map(entry => entry.entryKind === "draft" ? "" : entry.identity.threadId)]);
+  assert.deepEqual(runtimeReads, [entries.map(entry => entry.entryKind === "draft" ? "" : entry.threadId)]);
   f.owner.release("connection", { subscriptionId: observation.subscriptionId, generation: observation.generation });
   heldRuntime.resolve(new Map());
   await heldRuntime.promise;
@@ -626,7 +626,7 @@ test("placement observation tracks settled unarchived work without publishing th
   });
   const settled = {
     activityAt: 1, entryKind: "thread" as const,
-    identity: { harness: "codex" as const, threadId },
+    provider: "codex" as const, threadId,
     lifecycle: { kind: "completed" as const, reason: "providerInactive" as const, settled: true },
     metadata: { archived: false, pinned: false, snoozed: false }, title: "Settled",
   };
@@ -660,7 +660,7 @@ test("placement read failure retains the last usable project fact and surfaces t
     if (++reads > 1) throw new Error("placement storage unavailable");
     return { ...sidebar(projectId), entries: [{
       activityAt: 1, entryKind: "thread",
-      identity: { harness: "codex", threadId },
+      provider: "codex", threadId,
       lifecycle: { kind: "completed", reason: "providerInactive", settled: true },
       metadata: { archived: false, pinned: false, snoozed: false }, title: "Settled",
     }] };

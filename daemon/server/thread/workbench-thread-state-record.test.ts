@@ -20,7 +20,7 @@ const fixtureIdentityValues = {
 const entry = {
   activityAt: 10,
   entryKind: "thread" as const,
-  identity: { harness: "codex" as const, threadId: "thread" },
+  provider: "codex" as const, threadId: "thread",
   lifecycle: { kind: "needsAttention" as const, reason: "noActiveTurn" as const, settled: false },
   metadata: { archived: false as const, pinned: false, snoozed: false },
   title: "Thread",
@@ -124,6 +124,7 @@ test("stored-record conformance repairs malformed lifecycle to a non-terminal st
 });
 
 test("stored-record conformance rejects a record whose identity cannot be recovered", () => {
-  const conformed = conformStoredWorkbenchThreadStateRecord({ ...entry, identity: { harness: "codex" } }, fixtureIdentityValues.ProjectId["project"]);
+  const { threadId: _threadId, provider: _provider, ...anonymous } = entry;
+  const conformed = conformStoredWorkbenchThreadStateRecord({ ...anonymous, identity: { harness: "codex" } }, fixtureIdentityValues.ProjectId["project"]);
   assert.equal(conformed.success, false);
 });

@@ -11,7 +11,7 @@ import WorkbenchRemoteSubagents from "./WorkbenchRemoteSubagents";
 const far = DaemonIdSchema.parse("22222222-2222-4222-8222-222222222222");
 const projectId = ProjectIdSchema.parse("project");
 const child = (name: string): WorkbenchSubagentRelationship => ({
-  threadId: WorkbenchThreadIdSchema.parse(name), parentThreadId: WorkbenchThreadIdSchema.parse("parent"), projectId, harness: "codex",
+  threadId: WorkbenchThreadIdSchema.parse(name), parentThreadId: WorkbenchThreadIdSchema.parse("parent"), projectId,
   cwd: "C:/far", name, title: name, profileId: "builder", profileName: "Builder", directSubagentIndex: 0, createdAt: 1, updatedAt: 1,
   location: { daemonId: far, hostname: "far", projectId, settledAt: null },
 });

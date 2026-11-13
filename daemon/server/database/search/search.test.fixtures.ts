@@ -66,8 +66,8 @@ export function seedSearchThread(database: Database.Database, input: {
 }
 
 export function placeSearchThread(database: Database.Database, threadId: string, placement: { archived: boolean; settledAt?: number }) {
-  database.prepare(`INSERT INTO workbench_thread_states (thread_id, thread_kind, harness_id, title, activity_at, provider_observed)
-    VALUES (?, 'topLevel', 'codex', 'thread', 1, 1)`).run(threadId);
+  database.prepare(`INSERT INTO workbench_thread_states (thread_id, thread_kind, title, activity_at, provider_observed)
+    VALUES (?, 'topLevel', 'thread', 1, 1)`).run(threadId);
   database.prepare("INSERT INTO workbench_top_level_thread_states (thread_id, thread_kind, archived) VALUES (?, 'topLevel', ?)")
     .run(threadId, Number(placement.archived));
   if (placement.settledAt !== undefined) {

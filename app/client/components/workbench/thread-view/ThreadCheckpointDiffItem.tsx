@@ -4,11 +4,9 @@
  */
 "use client";
 
-import { defaultProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type { FileUpdateChange } from "workbench-shared/workbench/thread/workbench-thread-items";
-import type { WorkbenchHarness } from "workbench-shared/types";
 import {
   createGitArcOperationRejected,
   GitArcFailureException,
@@ -20,7 +18,6 @@ import {
 } from "../../../workbench/thread/thread-command-matchers";
 import { ThreadFileChangeList } from "./ThreadFileChangeItem";
 import ThreadGitArcFailure from "./ThreadGitArcFailure";
-import ThreadGitArcPresentationContext from "./ThreadGitArcPresentationContext";
 import { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
 
 type CheckpointDiffState =
@@ -28,25 +25,6 @@ type CheckpointDiffState =
   | { changes: FileUpdateChange[]; status: "loaded" }
   | { status: "loading" }
   | { status: "idle" };
-
-function buildFullDiffRequestBody({
-  cwd,
-  diffArtifactId,
-  harness,
-  threadId,
-}: {
-  cwd: string;
-  diffArtifactId: string;
-  harness: WorkbenchHarness;
-  threadId: string;
-}) {
-  return {
-    cwd,
-    diffArtifactId,
-    harness,
-    threadId,
-  };
-}
 
 export default function ThreadCheckpointDiffItem({
   cwd,
@@ -60,7 +38,6 @@ export default function ThreadCheckpointDiffItem({
   threadId: string;
 }) {
   const daemon = useWorkbenchDaemonClient();
-  const gitArcPresentation = useContext(ThreadGitArcPresentationContext);
   const legacyChanges = useMemo(() => parseGitCheckpointDiffOutput(output), [output]);
   const diffArtifactId = useMemo(() => parseGitCheckpointDiffArtifactId(output), [output]);
   const [state, setState] = useState<CheckpointDiffState>({ status: "idle" });
@@ -73,12 +50,7 @@ export default function ThreadCheckpointDiffItem({
 
     const abortController = new AbortController();
     setState({ status: "loading" });
-    void daemon.git.arc.diffArtifact(buildFullDiffRequestBody({
-        cwd,
-        diffArtifactId,
-        harness: gitArcPresentation?.harness ?? defaultProviderKey,
-        threadId,
-      })).then((text) => {
+    void daemon.git.arc.diffArtifact({ cwd, diffArtifactId, threadId }).then((text) => {
       if (!abortController.signal.aborted) {
         setState({
           changes: parseGitCheckpointDiffOutput(text),
@@ -99,7 +71,7 @@ export default function ThreadCheckpointDiffItem({
     });
 
     return () => abortController.abort();
-  }, [cwd, daemon, diffArtifactId, gitArcPresentation?.harness, legacyChanges.length, threadId]);
+  }, [cwd, daemon, diffArtifactId, legacyChanges.length, threadId]);
 
   if (legacyChanges.length) {
     return (

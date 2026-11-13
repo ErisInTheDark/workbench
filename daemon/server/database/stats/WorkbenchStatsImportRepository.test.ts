@@ -9,15 +9,15 @@ import { installWorkbenchDatabaseSchema } from "../workbench-database-schema.ts"
 import WorkbenchStatsImportRepository from "./WorkbenchStatsImportRepository.ts";
 import { WORKBENCH_STATS_USAGE_IMPORT_VERSION } from "workbench-shared/workbench/stats/workbench-stats-usage";
 
-test("claim discovery admits future providers independently of thread admission and remains repeat-safe", () => {
+test("claim discovery stays independent of thread admission and remains repeat-safe", () => {
   const database = new Database(":memory:");
   database.pragma("foreign_keys = ON");
   installWorkbenchDatabaseSchema(database);
   try {
     const repository = new WorkbenchStatsImportRepository(database);
     const discovery = {
-      checkpointCommit: "a".repeat(40), checkpointRef: "refs/worktree/agents/future-provider/thread/checkpoints/one",
-      harness: "future-provider", observedAt: Date.UTC(2026, 8, 4), projectId: testProjectIds.project,
+      checkpointCommit: "a".repeat(40), checkpointRef: "refs/worktree/workbench/threads/thread/checkpoints/one",
+      observedAt: Date.UTC(2026, 8, 4), projectId: testProjectIds.project,
       repositoryRoot: "C:/project", rootId: "root", threadId: "thread", workspaceRoot: "C:/project",
     };
     repository.addClaimDiscoveries("run", [discovery, discovery], 1);
@@ -28,8 +28,8 @@ test("claim discovery admits future providers independently of thread admission 
     repository.settleClaims("run", { ...claim, projectId: "old-claims" }, { paths: ["src/file.ts"], state: "completed" }, 3);
     repository.addClaimDiscoveries("run", [discovery], 4);
     assert.equal(repository.claimClaims("run", 5), null);
-    assert.deepEqual(database.prepare("SELECT harness_id, thread_id FROM git_claim_thread_file_days").all(), [
-      { harness_id: "future-provider", thread_id: "thread" },
+    assert.deepEqual(database.prepare("SELECT thread_id FROM git_claim_thread_file_days").all(), [
+      { thread_id: "thread" },
     ]);
     assert.deepEqual(database.pragma("foreign_key_check"), []);
   } finally { database.close(); }
@@ -42,8 +42,8 @@ test("rediscovering unchanged completed checkpoints leaves their rows untouched 
   try {
     const repository = new WorkbenchStatsImportRepository(database);
     const discovery = (name: string) => ({
-      checkpointCommit: "a".repeat(40), checkpointRef: `refs/worktree/agents/codex/thread/checkpoints/${name}`,
-      harness: "codex", observedAt: 1, projectId: testProjectIds.project,
+      checkpointCommit: "a".repeat(40), checkpointRef: `refs/worktree/workbench/threads/thread/checkpoints/${name}`,
+      observedAt: 1, projectId: testProjectIds.project,
       repositoryRoot: "C:/project", rootId: "root", threadId: "thread", workspaceRoot: "C:/project",
     });
     repository.addClaimDiscoveries("first", [discovery("same"), discovery("moved")], 1);
@@ -84,8 +84,7 @@ test("usage and claim imports resume safely and isolate failed work", () => {
 
     repository.addClaimDiscoveries("run-b", [{
       checkpointCommit: "a".repeat(40),
-      checkpointRef: "refs/worktree/agents/codex/thread/checkpoints/one",
-      harness: "codex",
+      checkpointRef: "refs/worktree/workbench/threads/thread/checkpoints/one",
       observedAt: Date.UTC(2026, 8, 4),
       projectId: testProjectIds.project,
       repositoryRoot: "C:/project",
@@ -122,8 +121,7 @@ test("removed project roots do not retry unfinished claim imports or lose comple
     const repository = new WorkbenchStatsImportRepository(database);
     const discovery = (rootId: string, name: string, observedAt: number) => ({
       checkpointCommit: "a".repeat(40),
-      checkpointRef: `refs/worktree/agents/codex/thread/checkpoints/${name}`,
-      harness: "codex",
+      checkpointRef: `refs/worktree/workbench/threads/thread/checkpoints/${name}`,
       observedAt,
       projectId: testProjectIds.project,
       repositoryRoot: `C:/${rootId}`,

@@ -94,7 +94,6 @@ async function renderList(
         acceptance: null,
         commitActions,
         cwd: "/repo",
-        harness: "opencode",
         ...(history.length ? { history: historyOf(history, proposals) } : {}),
         proposals,
         stackLayers: [],

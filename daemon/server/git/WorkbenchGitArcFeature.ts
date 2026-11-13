@@ -40,7 +40,6 @@ import { GitCheckpointDirtyPathsError, GitCheckpointIgnoredPathsError } from "..
 import { GitArcStartDiagnosticError } from "../lib/workbench/git/git-arc-start-diagnostics";
 import { GitArcCollisionError } from "../lib/workbench/git/GitArcRegistry";
 import { GitCheckpointMissingObjectError } from "../lib/workbench/git/GitCheckpointStore";
-import type { WorkbenchHarness } from "workbench-shared/types";
 import {
   GitCheckpointProposalSchema,
   GitCheckpointRequestSchema,
@@ -51,7 +50,6 @@ import {
 } from "workbench-shared/workbench/git/checkpoint-contracts";
 import { GitArcStatusSchema, type GitArcStatus } from "workbench-shared/workbench/git/git-arc-status";
 import type { WorkbenchContextAdmission } from "workbench-shared/workbench/provider/provider-context";
-import type { WorkbenchAgentContextTarget } from "../agent/WorkbenchAgentContextController";
 import type WorkbenchThreadTransitionCoordinator from "../turn/WorkbenchThreadTransitionCoordinator";
 import type { createWorktreeGitTransitions } from "./worktree-git-transitions";
 import type { AgentEndpointProjectResolution } from "../lib/workbench/project/agent-endpoint-project";
@@ -60,15 +58,14 @@ import type { WorkbenchThreadClaimContext } from "../thread/WorkbenchThreadState
 import type { WorkbenchGitClaimSnapshot } from "../stats/git-claim-observation";
 import WorkbenchWorkspaceGitArcController, { WorkspaceGitArcMemberError, type GitArcStackFamily, type WorkspaceGitArcLifecycleState, type WorkspaceGitArcPlanState } from "./WorkbenchWorkspaceGitArcController";
 import type WorkbenchThreadIdentityController from "../thread/WorkbenchThreadIdentityController";
-import { WorkbenchHarnessSchema, type WorkbenchGitArcLifecycleState as ObservedGitArcLifecycleState } from "workbench-shared/workbench/thread/thread-state";
-import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
-import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
+import {
+  WorkbenchHarnessSchema, withoutLegacyProvider, type WorkbenchGitArcLifecycleState as ObservedGitArcLifecycleState,
+} from "workbench-shared/workbench/thread/thread-state";
 import { ThreadReferenceSchema, WorkbenchThreadIdSchema, type ProjectId, type WorkbenchThreadId, type WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import GitArcProposalDiffController, { type GitArcProposalDiffStore } from "../lib/workbench/git/GitArcProposalDiffController";
 import GitArcMutations from "./GitArcMutations";
 import WorkbenchGitArcWaitController from "./WorkbenchGitArcWaitController";
 import type { GitArcEditOwner, GitArcEditPendingCheck } from "../lib/workbench/git/GitArcEditSessionController";
-import type { GitArcResolvedThreadIdentity } from "../lib/workbench/git/git-arc-thread-identity";
 import {
   claimSnapshotsFor,
   isNestedGitWorktreeOf,
@@ -90,17 +87,16 @@ export interface WorkbenchGitArcFeatureOptions {
   /** Accepted proposals already in permanent thread history; lifecycle reads stop publishing them. */
   readDurableProposalIds?: GitArcDurableProposalReader;
   getReloadScopesForPaths?(paths: readonly string[]): string[];
-  getThreadCreatedAt(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<number | null>;
-  getThreadClaimContext(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<WorkbenchThreadClaimContext | null>;
+  getThreadCreatedAt(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<number | null>;
+  getThreadClaimContext(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<WorkbenchThreadClaimContext | null>;
   publishGitArcAcceptance?(
     projectId: ProjectId,
-    harness: WorkbenchHarness,
     threadId: WorkbenchThreadId,
     acceptance: GitArcAcceptance,
   ): Promise<void>;
-  refreshThreadGitArcState(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<void>;
-  publishAgentContext?(target: WorkbenchAgentContextTarget, text: string): Promise<WorkbenchContextAdmission | "failed">;
-  resolveSubagentPeer?(input: { cwd: string; parentThreadId: WorkbenchThreadId; name: string }): Promise<{ harness: WorkbenchHarness; threadId: WorkbenchThreadId }>;
+  refreshThreadGitArcState(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<void>;
+  publishAgentContext?(target: { threadId: WorkbenchThreadId }, text: string): Promise<WorkbenchContextAdmission | "failed">;
+  resolveSubagentPeer?(input: { cwd: string; parentThreadId: WorkbenchThreadId; name: string }): Promise<{ threadId: WorkbenchThreadId }>;
   resolveStackFamily?(input: { projectId: ProjectId; threadId: WorkbenchThreadId }): Promise<GitArcStackFamily>;
   onReloadEligibilityChanged?: () => void;
   observeClaimSnapshot?(snapshot: WorkbenchGitClaimSnapshot): void;
@@ -115,7 +111,6 @@ export interface WorkbenchGitArcFeatureOptions {
   withMachineRoots?(resolution: AgentEndpointProjectResolution, requestPaths: readonly string[]): Promise<AgentEndpointProjectResolution>;
   /** The thread's approval mode deciding new machine claims; absent rejects them. `invocation` is the call a reload replays. */
   approveMachineClaims?(request: {
-    harness: WorkbenchHarness;
     threadId: WorkbenchThreadId;
     turnId: WorkbenchTurnId | null;
     itemId: string | null;
@@ -123,7 +118,8 @@ export interface WorkbenchGitArcFeatureOptions {
   }, signal: AbortSignal, invocation?: AbortSignal): Promise<WorkbenchApprovalDecision>;
   transitions: Pick<WorkbenchThreadTransitionCoordinator, "run">
     & Partial<Pick<WorkbenchThreadTransitionCoordinator, "read" | "readMany" | "runMany">>
-    & Pick<ReturnType<typeof createWorktreeGitTransitions>, "ownership">;
+    & Pick<ReturnType<typeof createWorktreeGitTransitions>, "ownership">
+    & Partial<Pick<ReturnType<typeof createWorktreeGitTransitions>, "prepare">>;
 }
 
 type PublicGitOwner<T extends { threadId: string }> = Omit<T, "threadId"> & { threadId: WorkbenchThreadId };
@@ -146,8 +142,8 @@ const COALESCED_CARD_READ_ACTIONS = new Set<GitCheckpointRequest["action"]>(["co
 const CLAIM_START_ACTIONS = new Set<GitCheckpointRequest["action"]>(["arcContinue", "arcStart", "planStart"]);
 const STACK_FAMILY_ACTIONS = new Set<GitCheckpointRequest["action"]>(["arcClaims", "arcHeld", "arcStack", "arcTree", "plan", "planClaims", "planStart"]);
 
-function acceptanceKey(owner: { harness: string; threadId: string }) {
-  return `${owner.harness}\0${owner.threadId}`;
+function acceptanceKey(owner: { threadId: string }) {
+  return owner.threadId;
 }
 
 function sanitizeError(error: unknown) {
@@ -325,29 +321,43 @@ export default class WorkbenchGitArcFeature {
    * Resolves a registry owner at a repository boundary: a thread of the repository's own project, or one bound at the
    * checkout a nested worktree belongs to. Other foreign owners stay unresolved.
    */
-  async resolveThreadIdentity(input: { harness: string; repositoryRoot: string; threadId: string }): Promise<GitArcResolvedThreadIdentity | null> {
-    const harness = WorkbenchHarnessSchema.parse(input.harness);
+  async resolveThreadIdentity(input: { repositoryRoot: string; threadId: string }): Promise<{ threadId: string } | null> {
     // Machine worktrees belong to no catalogue location; only daemon-project threads may own their arcs.
     if (isMachineGitWorktree(input.repositoryRoot)) {
-      const identity = await this.options.identities.resolve({ harness, threadId: ThreadReferenceSchema.parse(input.threadId) });
+      const identity = await this.options.identities.resolve({ threadId: ThreadReferenceSchema.parse(input.threadId) });
       if (!identity || (await this.resolveCatalogProject(identity.projectRoot, identity.threadId)).project.kind !== "daemon") return null;
-      return await this.options.identities.resolveGitArcThreadIdentity({
-        harness, projectId: identity.projectId, repositoryRoot: identity.projectRoot, threadId: input.threadId,
+      return await this.options.identities.resolveGitArcThreadOwner({
+        projectId: identity.projectId, repositoryRoot: identity.projectRoot, threadId: input.threadId,
       });
     }
     const project = await this.resolveCatalogProject(input.repositoryRoot, input.threadId);
     // Scoped lookups reject threads of other projects, so the owner's own project picks the binding location.
-    const identity = await this.options.identities.resolve({ harness, threadId: ThreadReferenceSchema.parse(input.threadId) });
+    const identity = await this.options.identities.resolve({ threadId: ThreadReferenceSchema.parse(input.threadId) });
     if (!identity) return null;
     if (identity.projectId === project.project.id) {
-      return await this.options.identities.resolveGitArcThreadIdentity({
-        harness, projectId: project.project.id, repositoryRoot: project.cwd, threadId: input.threadId,
+      return await this.options.identities.resolveGitArcThreadOwner({
+        projectId: project.project.id, repositoryRoot: project.cwd, threadId: input.threadId,
       });
     }
     if (!await isNestedGitWorktreeOf(identity.projectRoot, input.repositoryRoot)) return null;
-    return await this.options.identities.resolveGitArcThreadIdentity({
-      harness, projectId: identity.projectId, repositoryRoot: identity.projectRoot, threadId: input.threadId,
+    return await this.options.identities.resolveGitArcThreadOwner({
+      projectId: identity.projectId, repositoryRoot: identity.projectRoot, threadId: input.threadId,
     });
+  }
+
+  /**
+   * The canonical owner of provider-keyed arc storage, for its one-time conversion: a provider-scoped native id resolves
+   * through that provider's bindings first, then the owner must pass the same repository boundary as any arc owner.
+   */
+  async resolveLegacyOwner(input: { harness: string | null; repositoryRoot: string; threadId: string }) {
+    const harness = WorkbenchHarnessSchema.safeParse(input.harness);
+    const reference = ThreadReferenceSchema.safeParse(input.threadId);
+    if (!reference.success) return null;
+    const identity = await this.options.identities.resolve({
+      threadId: reference.data, ...(harness.success ? { harness: harness.data } : {}),
+    }).catch(() => null);
+    if (!identity) return null;
+    return (await this.resolveThreadIdentity({ repositoryRoot: input.repositoryRoot, threadId: identity.threadId }))?.threadId ?? null;
   }
 
   /** The Git arc's view of a project: catalogue roots plus catalogued linked worktrees nested inside them. */
@@ -364,9 +374,13 @@ export default class WorkbenchGitArcFeature {
   }
 
   private async withArcRoots(project: AgentEndpointProjectResolution, requestPaths: readonly string[] = []) {
-    if (project.project.kind === "daemon") return await (this.options.withMachineRoots ?? withMachineGitArcRoots)(project, requestPaths);
-    const catalog = await this.options.listCatalogProjects?.();
-    return catalog ? await withNestedGitWorktreeRoots(project, catalog) : project;
+    const catalog = project.project.kind === "daemon" ? null : await this.options.listCatalogProjects?.();
+    const resolved = project.project.kind === "daemon"
+      ? await (this.options.withMachineRoots ?? withMachineGitArcRoots)(project, requestPaths)
+      : catalog ? await withNestedGitWorktreeRoots(project, catalog) : project;
+    // Arc reads that never enter the Git gate, such as startup reconciliation, still need converted storage first.
+    await this.options.transitions.prepare?.(resolved.project.roots.map(root => root.rootPath));
+    return resolved;
   }
 
   /**
@@ -377,15 +391,15 @@ export default class WorkbenchGitArcFeature {
   private async approveMachineClaims(
     project: AgentEndpointProjectResolution,
     request: GitCheckpointRequest,
-    owner: { harness: WorkbenchHarness; threadId: WorkbenchThreadId },
-    adoptionSource: { harness: WorkbenchHarness; threadId: WorkbenchThreadId } | null,
+    owner: { threadId: WorkbenchThreadId },
+    adoptionSource: { threadId: WorkbenchThreadId } | null,
     signal: AbortSignal,
     invocation?: AbortSignal,
   ) {
     if (project.project.kind !== "daemon" || !project.project.roots.some(isMachineGitArcRoot)) return;
     const requested = await this.requestedMachineClaims(project, request, owner, adoptionSource);
     if (!requested.length) return;
-    const held = await this.workspaceController.findLifecycleState(project, owner.harness, owner.threadId);
+    const held = await this.workspaceController.findLifecycleState(project, owner.threadId);
     const owned = new GitArcPathSet(held?.phase === "active" ? held.claimedPaths.map(machinePathKey) : []);
     const machineRoots = project.project.roots.filter(isMachineGitArcRoot);
     const paths = [...new Set(requested.filter(candidate => path.isAbsolute(candidate)
@@ -395,7 +409,7 @@ export default class WorkbenchGitArcFeature {
     if (!paths.length) return;
     if (!this.options.approveMachineClaims) throw new Error("Machine Git arc claims need an approval owner, and none is available.");
     const decision = await this.options.approveMachineClaims({
-      harness: owner.harness, threadId: owner.threadId, turnId: null, itemId: null,
+      threadId: owner.threadId, turnId: null, itemId: null,
       subject: { kind: "claims", reason: await this.claimIntent(project, request, owner), paths },
     }, signal, invocation);
     if (decision.kind === "decline") throw new Error(decision.feedback ?? `Machine claims were declined: ${paths.join(", ")}`);
@@ -405,10 +419,10 @@ export default class WorkbenchGitArcFeature {
   private async claimIntent(
     project: AgentEndpointProjectResolution,
     request: GitCheckpointRequest,
-    owner: { harness: WorkbenchHarness; threadId: WorkbenchThreadId },
+    owner: { threadId: WorkbenchThreadId },
   ) {
     const stated = (request.action === "planStart" || request.action === "planClaims") && request.intentName ? request : null;
-    const intent = stated ?? await this.workspaceController.findPlanState(project, owner.harness, owner.threadId);
+    const intent = stated ?? await this.workspaceController.findPlanState(project, owner.threadId);
     const name = intent?.intentName?.trim();
     if (!name) return null;
     const description = intent?.intentDescription?.trim();
@@ -419,13 +433,13 @@ export default class WorkbenchGitArcFeature {
   private async requestedMachineClaims(
     project: AgentEndpointProjectResolution,
     request: GitCheckpointRequest,
-    owner: { harness: WorkbenchHarness; threadId: WorkbenchThreadId },
-    adoptionSource: { harness: WorkbenchHarness; threadId: WorkbenchThreadId } | null,
+    owner: { threadId: WorkbenchThreadId },
+    adoptionSource: { threadId: WorkbenchThreadId } | null,
   ) {
     const rootPaths = (roots: ReadonlyArray<{ paths?: string[]; addPaths?: string[]; adoptPaths?: string[] }>) => (
       roots.flatMap(root => [...root.paths ?? [], ...root.addPaths ?? [], ...root.adoptPaths ?? []])
     );
-    const planned = async () => (await this.workspaceController.findPlanState(project, owner.harness, owner.threadId))?.scopePaths ?? [];
+    const planned = async () => (await this.workspaceController.findPlanState(project, owner.threadId))?.scopePaths ?? [];
     switch (request.action) {
       case "planStart": return [...request.paths, ...request.adoptPaths, ...rootPaths(request.roots)];
       case "planClaims":
@@ -436,11 +450,11 @@ export default class WorkbenchGitArcFeature {
       case "arcAdopt": return [...request.paths, ...rootPaths(request.roots)];
       case "arcStart":
       case "arcWait": return await planned();
-      case "arcUnstash": return (await this.workspaceController.findLifecycleState(project, owner.harness, owner.threadId))?.stashedPaths ?? [];
+      case "arcUnstash": return (await this.workspaceController.findLifecycleState(project, owner.threadId))?.stashedPaths ?? [];
       case "arcAdoptSource": {
         if (request.paths?.length) return request.paths;
         if (!adoptionSource) return [];
-        const source = await this.workspaceController.findLifecycleState(project, adoptionSource.harness, adoptionSource.threadId);
+        const source = await this.workspaceController.findLifecycleState(project, adoptionSource.threadId);
         return [...source?.claimedPaths ?? [], ...source?.stashedPaths ?? []];
       }
       default: return [];
@@ -458,24 +472,24 @@ export default class WorkbenchGitArcFeature {
     };
   }
 
-  async checkActiveClaimPaths(cwd: string, harness: WorkbenchHarness, threadId: WorkbenchThreadId, paths: readonly string[]) {
+  async checkActiveClaimPaths(cwd: string, threadId: WorkbenchThreadId, paths: readonly string[]) {
     const project = await this.resolveProject(cwd, threadId);
-    const owner = await this.gitThreadIdentity(project, harness, threadId);
-    const result = await this.workspaceController.checkActiveClaimPaths(project, owner.harness, owner.threadId, paths);
+    const owner = await this.gitThreadIdentity(project, threadId);
+    const result = await this.workspaceController.checkActiveClaimPaths(project, owner.threadId, paths);
     const modeDenial = await this.options.workflow?.readEditDenial(threadId, paths, result.claimedPaths ?? []);
     return modeDenial ? { ...result, allowed: false, modeDenial } : result;
   }
 
-  async admitProcessDocuments(cwd: string, harness: WorkbenchHarness, threadId: WorkbenchThreadId, paths: readonly string[]) {
+  async admitProcessDocuments(cwd: string, threadId: WorkbenchThreadId, paths: readonly string[]) {
     const project = await this.resolveProject(cwd, threadId);
-    const owner = await this.gitThreadIdentity(project, harness, threadId);
-    await this.workspaceController.admitProcessDocuments(project, owner.harness, owner.threadId, paths);
+    const owner = await this.gitThreadIdentity(project, threadId);
+    await this.workspaceController.admitProcessDocuments(project, owner.threadId, paths);
   }
 
-  async backupProcessDocuments(cwd: string, harness: WorkbenchHarness, threadId: WorkbenchThreadId, paths: readonly string[]) {
+  async backupProcessDocuments(cwd: string, threadId: WorkbenchThreadId, paths: readonly string[]) {
     const project = await this.resolveProject(cwd, threadId);
-    const owner = await this.gitThreadIdentity(project, harness, threadId);
-    return await this.workspaceController.backupProcessDocuments(project, owner.harness, owner.threadId, paths);
+    const owner = await this.gitThreadIdentity(project, threadId);
+    return await this.workspaceController.backupProcessDocuments(project, owner.threadId, paths);
   }
 
   async listReloadScopeClaims(_cwd: string) {
@@ -484,25 +498,24 @@ export default class WorkbenchGitArcFeature {
 
   async pruneThreadHistories(projectId: ProjectId, identities: ReadonlyArray<{
     durableProposalIds?: Array<{ proposalIds: string[]; rootId: string }>;
-    harness: WorkbenchHarness;
     threadId: WorkbenchThreadId;
   }>) {
-    if (!identities.length) return { deferredIdentities: [] as Array<{ harness: WorkbenchHarness; threadId: WorkbenchThreadId }>, prunedRefCount: 0, registryEntryRemoved: false };
+    if (!identities.length) return { deferredIdentities: [] as Array<{ threadId: WorkbenchThreadId }>, prunedRefCount: 0, registryEntryRemoved: false };
     const project = await this.resolveProjectById(projectId);
-    const resolved = await Promise.all(identities.map(async ({ durableProposalIds, harness, threadId }) => {
-      const identity = await this.options.identities.resolveGitArcThreadIdentity({
-        harness, projectId: project.project.id, repositoryRoot: project.cwd, threadId,
+    const resolved = await Promise.all(identities.map(async ({ durableProposalIds, threadId }) => {
+      const identity = await this.options.identities.resolveGitArcThreadOwner({
+        projectId: project.project.id, repositoryRoot: project.cwd, threadId,
       });
-      return identity ? { durableProposalIds: durableProposalIds ?? [], harness, threadId: WorkbenchThreadIdSchema.parse(identity.threadId) } : null;
+      return identity ? { durableProposalIds: durableProposalIds ?? [], threadId: identity.threadId } : null;
     }));
     const owners = resolved.filter((owner): owner is NonNullable<typeof owner> => owner !== null);
-    if (!owners.length) return { deferredIdentities: [] as Array<{ harness: WorkbenchHarness; threadId: WorkbenchThreadId }>, prunedRefCount: 0, registryEntryRemoved: false };
+    if (!owners.length) return { deferredIdentities: [] as Array<{ threadId: WorkbenchThreadId }>, prunedRefCount: 0, registryEntryRemoved: false };
     const result = await this.workspaceController.pruneThreadHistories(project, owners);
-    const deferred = new Set(result.deferredIdentities.map(({ harness, threadId }) => `${harness}:${threadId}`));
+    const deferred = new Set(result.deferredIdentities.map(({ threadId }) => threadId));
     return {
       ...result,
       deferredIdentities: identities.flatMap((identity, index) => (
-        resolved[index] && deferred.has(`${resolved[index]!.harness}:${resolved[index]!.threadId}`) ? [identity] : []
+        resolved[index] && deferred.has(resolved[index]!.threadId) ? [identity] : []
       )),
     };
   }
@@ -512,10 +525,10 @@ export default class WorkbenchGitArcFeature {
     return await this.workspaceController.readCommitTimes(await this.resolveProjectById(projectId), requests);
   }
 
-  async findLifecycleState(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<WorkbenchGitArcLifecycleState | null> {
+  async findLifecycleState(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<WorkbenchGitArcLifecycleState | null> {
     const project = await this.resolveProjectById(projectId);
-    const owner = await this.gitThreadIdentity(project, harness, threadId);
-    const state = await this.workspaceController.findLifecycleState(project, owner.harness, owner.threadId);
+    const owner = await this.gitThreadIdentity(project, threadId);
+    const state = await this.workspaceController.findLifecycleState(project, owner.threadId);
     if (!state) return null;
     const acceptance = this.acceptances.read(acceptanceKey(owner));
     return { ...this.publicState(state), ...(acceptance ? { acceptance } : {}) };
@@ -529,16 +542,16 @@ export default class WorkbenchGitArcFeature {
     return await this.claimHistory.hydrate(candidate);
   }
 
-  async hasLiveClaims(cwd: string, harness: WorkbenchHarness, threadId: WorkbenchThreadId) {
+  async hasLiveClaims(cwd: string, threadId: WorkbenchThreadId) {
     const project = await this.resolveProject(cwd, threadId);
-    const owner = await this.gitThreadIdentity(project, harness, threadId);
-    return await this.workspaceController.hasLiveClaims(project, owner.harness, owner.threadId);
+    const owner = await this.gitThreadIdentity(project, threadId);
+    return await this.workspaceController.hasLiveClaims(project, owner.threadId);
   }
 
-  async blocksThreadSettlement(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId) {
+  async blocksThreadSettlement(projectId: ProjectId, threadId: WorkbenchThreadId) {
     const project = await this.resolveProjectById(projectId);
-    const owner = await this.gitThreadIdentity(project, harness, threadId);
-    return await this.workspaceController.blocksThreadSettlement(project, owner.harness, owner.threadId);
+    const owner = await this.gitThreadIdentity(project, threadId);
+    return await this.workspaceController.blocksThreadSettlement(project, owner.threadId);
   }
 
   async listLifecycleStates(projectId: ProjectId): Promise<WorkbenchGitArcLifecycleState[]> {
@@ -551,14 +564,14 @@ export default class WorkbenchGitArcFeature {
     const project = await this.resolveProjectById(projectId);
     const observedAt = Date.now();
     for (const state of await this.workspaceController.listLifecycleStates(project)) {
-      this.emitClaimSnapshot(project, state.harness as WorkbenchHarness, state.threadId, state, observedAt);
+      this.emitClaimSnapshot(project, state.threadId, state, observedAt);
     }
   }
 
-  async findPlanState(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<WorkbenchGitArcPlanState | null> {
+  async findPlanState(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<WorkbenchGitArcPlanState | null> {
     const project = await this.resolveProjectById(projectId);
-    const owner = await this.gitThreadIdentity(project, harness, threadId);
-    const state = await this.workspaceController.findPlanState(project, owner.harness, owner.threadId);
+    const owner = await this.gitThreadIdentity(project, threadId);
+    const state = await this.workspaceController.findPlanState(project, owner.threadId);
     return state ? this.publicState(state) : null;
   }
 
@@ -585,21 +598,18 @@ export default class WorkbenchGitArcFeature {
 
   /** `invocation` is the original agent call a reload replays; approvals this request opens belong to it. */
   async executeRequest(input: object, signal?: AbortSignal, invocation?: AbortSignal) {
-    const parsed = GitCheckpointRequestSchema.safeParse(input);
+    // Packages and clients keep sending a provider while older daemons still need it; the thread id alone decides here.
+    const parsed = GitCheckpointRequestSchema.safeParse(withoutLegacyProvider(input));
     if (!parsed.success) return failureResponse(createGitArcFailureFromError("unknown", parsed.error));
     try {
       const project = await this.resolveProject(parsed.data.cwd, parsed.data.threadId, requestPathHints(parsed.data));
-      const identity = await this.options.identities.resolveGitArcThreadIdentity({
-        harness: parsed.data.harness,
+      const identity = await this.options.identities.resolveGitArcThreadOwner({
         projectId: project.project.id,
         repositoryRoot: project.cwd,
         threadId: parsed.data.threadId,
       });
       if (!identity) throw unmanagedRepository();
-      const request = {
-        ...parsed.data, cwd: project.cwd,
-        harness: WorkbenchHarnessSchema.parse(parsed.data.harness), threadId: WorkbenchThreadIdSchema.parse(identity.threadId),
-      };
+      const request = { ...parsed.data, cwd: project.cwd, threadId: identity.threadId };
       const target = (request.action === "arcStatus" || request.action === "diff") && request.targetThreadId
         ? await this.options.identities.resolveGitArcThreadOwner({
           projectId: project.project.id,
@@ -611,8 +621,8 @@ export default class WorkbenchGitArcFeature {
         throw new Error("The target thread has no Git arc identity for this repository.");
       }
       const owner = target
-        ? { harness: target.harness, threadId: WorkbenchThreadIdSchema.parse(target.threadId) }
-        : { harness: request.harness, threadId: request.threadId };
+        ? { threadId: WorkbenchThreadIdSchema.parse(target.threadId) }
+        : { threadId: request.threadId };
       const effectiveRequest = target ? { ...request, ...owner } : request;
       const adoptionSource = effectiveRequest.action === "arcAdoptSource"
         ? await this.resolveAdoptionSource(project, effectiveRequest) : null;
@@ -624,7 +634,7 @@ export default class WorkbenchGitArcFeature {
       const transferDestination = effectiveRequest.action === "arcTransferClaims"
         ? await this.resolveOwnedSubagent(project, owner.threadId, effectiveRequest.destination.name) : null;
       const modifiedSince = effectiveRequest.action === "compare" || effectiveRequest.action === "diff"
-        ? await this.options.getThreadCreatedAt(project.project.id, owner.harness, owner.threadId)
+        ? await this.options.getThreadCreatedAt(project.project.id, owner.threadId)
         : null;
       if ((effectiveRequest.action === "compare" || effectiveRequest.action === "diff") && modifiedSince === null) {
         throw new Error("The managed thread creation timestamp is unavailable for Git arc inspection.");
@@ -662,7 +672,7 @@ export default class WorkbenchGitArcFeature {
       const execute = async () => {
         try {
           if (CLAIM_START_ACTIONS.has(effectiveRequest.action)) {
-            const before = await this.options.getThreadClaimContext(project.project.id, owner.harness, owner.threadId);
+            const before = await this.options.getThreadClaimContext(project.project.id, owner.threadId);
             if (!before) throw new Error("The managed thread is not available for Git arc ownership.");
             if (before.lifecycle.settled) throw new Error("A settled thread cannot start or continue a Git arc.");
           }
@@ -670,14 +680,14 @@ export default class WorkbenchGitArcFeature {
           try {
             response = effectiveRequest.action === "arcTransferClaims" && transferDestination
               ? Response.json(await this.options.transitions.ownership([owner.threadId, transferDestination.threadId], async () => await this.workspaceController.releaseToChild(project, {
-                cwd: project.cwd, harness: owner.harness, threadId: owner.threadId,
+                cwd: project.cwd, threadId: owner.threadId,
                 destination: transferDestination, paths: effectiveRequest.paths,
                 ...(effectiveRequest.fromPlan ? { fromPlan: effectiveRequest.fromPlan } : {}),
                 transferStash: effectiveRequest.transferStash,
               }, async () => {
                 const [parent, child] = await Promise.all([
-                  this.options.getThreadClaimContext(project.project.id, owner.harness, owner.threadId),
-                  this.options.getThreadClaimContext(project.project.id, transferDestination.harness, transferDestination.threadId),
+                  this.options.getThreadClaimContext(project.project.id, owner.threadId),
+                  this.options.getThreadClaimContext(project.project.id, transferDestination.threadId),
                 ]);
                 if (!parent || parent.lifecycle.settled || !child || child.lifecycle.settled) {
                   throw new Error("Both ownership threads must be available and unsettled during claim transfer.");
@@ -687,13 +697,12 @@ export default class WorkbenchGitArcFeature {
               ? Response.json(await this.options.transitions.ownership([
                 adoptionSource.threadId, adoptionRecipient?.threadId ?? owner.threadId,
               ], async () => await this.workspaceController.adopt(project, {
-                cwd: project.cwd, harness: adoptionRecipient?.harness ?? owner.harness,
-                threadId: adoptionRecipient?.threadId ?? owner.threadId, source: adoptionSource,
+                cwd: project.cwd, threadId: adoptionRecipient?.threadId ?? owner.threadId, source: adoptionSource,
                 transferStash: effectiveRequest.transferStash,
                 ...effectiveRequest.discardStash ? { discardStash: true } : {},
               }, async () => {
                 const owners = await Promise.all([owner, ...adoptionRecipient ? [adoptionRecipient] : []].map(async identity => (
-                  await this.options.getThreadClaimContext(project.project.id, identity.harness, identity.threadId)
+                  await this.options.getThreadClaimContext(project.project.id, identity.threadId)
                 )));
                 if (owners.some(context => !context || context.lifecycle.settled)) {
                   throw new Error("A settled or unavailable thread cannot adopt Git arc ownership.");
@@ -712,7 +721,7 @@ export default class WorkbenchGitArcFeature {
                     try {
                       return await this.dispatch(effectiveRequest, undefined, undefined, stackFamily);
                     } finally {
-                      await this.observeLocalClaimSnapshot(project, effectiveRequest.harness, effectiveRequest.threadId);
+                      await this.observeLocalClaimSnapshot(project, effectiveRequest.threadId);
                     }
                   })
                   : effectiveRequest.action === "proposalState"
@@ -740,7 +749,7 @@ export default class WorkbenchGitArcFeature {
               const { accepted } = await response.clone().json() as GitArcStatus;
               if (accepted.length) {
                 await this.workspaceController.markAcceptedViewed(project, {
-                  harness: owner.harness, proposalIds: accepted.map(({ proposalId }) => proposalId), threadId: owner.threadId,
+                  proposalIds: accepted.map(({ proposalId }) => proposalId), threadId: owner.threadId,
                 });
               }
             }
@@ -748,9 +757,9 @@ export default class WorkbenchGitArcFeature {
             throw new GitArcFailureException(await this.createFailure(project.project.id, effectiveRequest, error));
           }
           if (response.ok && CLAIM_START_ACTIONS.has(effectiveRequest.action)) {
-            const after = await this.options.getThreadClaimContext(project.project.id, owner.harness, owner.threadId);
+            const after = await this.options.getThreadClaimContext(project.project.id, owner.threadId);
             if (after?.lifecycle.settled) {
-              await this.workspaceController.releaseActiveClaim(project, effectiveRequest.harness, effectiveRequest.threadId);
+              await this.workspaceController.releaseActiveClaim(project, effectiveRequest.threadId);
               throw new Error("The thread settled while its Git arc claim was starting. The new claim was released.");
             }
           }
@@ -758,11 +767,7 @@ export default class WorkbenchGitArcFeature {
             try {
               const result = await response.clone().json() as { conflictedPaths?: string[] };
               if (result.conflictedPaths?.length) {
-                const harness = installedProviderKeys.find(key => key === owner.harness);
-                if (!harness) throw new Error("The Git arc owner provider is unavailable for passive conflict context.");
-                const admission = await this.options.publishAgentContext?.({
-                  harness, threadId: owner.threadId,
-                }, UNSTASH_CONFLICT_CONTEXT) ?? "unsupported";
+                const admission = await this.options.publishAgentContext?.({ threadId: owner.threadId }, UNSTASH_CONFLICT_CONTEXT) ?? "unsupported";
                 if (admission === "unsupported") reportPassiveContext("unstash conflict", owner.threadId, admission);
               }
             } catch (error) {
@@ -771,9 +776,7 @@ export default class WorkbenchGitArcFeature {
           }
           if (response.ok && adoptionSource) {
             try {
-              const sourceHarness = installedProviderKeys.find(key => key === adoptionSource.harness);
-              if (!sourceHarness) throw new Error("The adopted source provider is unavailable for passive context.");
-              const admission = await this.options.publishAgentContext?.({ harness: sourceHarness, threadId: adoptionSource.threadId },
+              const admission = await this.options.publishAgentContext?.({ threadId: adoptionSource.threadId },
                 `Git arc claims and saved stash ownership transferred to coordinating thread ${owner.threadId}. Read arc status before further edits; transferred work is no longer yours.`) ?? "unsupported";
               if (admission !== "admitted") reportPassiveContext("adoption source", adoptionSource.threadId, admission);
             } catch (error) {
@@ -782,9 +785,7 @@ export default class WorkbenchGitArcFeature {
           }
           if (response.ok && transferDestination) {
             try {
-              const harness = installedProviderKeys.find(key => key === transferDestination.harness);
-              if (!harness) throw new Error("The receiving subagent provider is unavailable for passive context.");
-              const admission = await this.options.publishAgentContext?.({ harness, threadId: transferDestination.threadId },
+              const admission = await this.options.publishAgentContext?.({ threadId: transferDestination.threadId },
                 describeChildTransfer(owner.threadId, effectiveRequest.action === "arcTransferClaims" ? effectiveRequest.fromPlan : undefined)) ?? "unsupported";
               if (admission !== "admitted") reportPassiveContext("transfer recipient", transferDestination.threadId, admission);
             } catch (error) {
@@ -795,9 +796,9 @@ export default class WorkbenchGitArcFeature {
         } finally {
           if (mutatesGitArcState(effectiveRequest)) {
             this.mutations.notify();
-            await this.refreshThreadGitArcState(project.project.id, owner.harness, owner.threadId);
-            if (adoptionSource) await this.refreshThreadGitArcState(project.project.id, adoptionSource.harness, adoptionSource.threadId);
-            if (transferDestination) await this.refreshThreadGitArcState(project.project.id, transferDestination.harness, transferDestination.threadId);
+            await this.refreshThreadGitArcState(project.project.id, owner.threadId);
+            if (adoptionSource) await this.refreshThreadGitArcState(project.project.id, adoptionSource.threadId);
+            if (transferDestination) await this.refreshThreadGitArcState(project.project.id, transferDestination.threadId);
           }
         }
       };
@@ -814,7 +815,7 @@ export default class WorkbenchGitArcFeature {
   private async waitForPlanAndStart(
     project: AgentEndpointProjectResolution,
     request: Extract<GitCheckpointRequest, { action: "arcWait" }>,
-    owner: { harness: WorkbenchHarness; threadId: WorkbenchThreadId },
+    owner: { threadId: WorkbenchThreadId },
     callerSignal?: AbortSignal,
   ) {
     const signal = this.lifecycleSignal(callerSignal);
@@ -899,7 +900,6 @@ export default class WorkbenchGitArcFeature {
       action: "arcStatus" as const,
       cwd: request.cwd,
       full: [],
-      harness: request.harness,
       threadId: request.threadId,
     };
     if (usesWorkspaceController(project, request)) {
@@ -917,7 +917,6 @@ export default class WorkbenchGitArcFeature {
     const proposalRequest = {
       action: "proposalState" as const,
       cwd: request.cwd,
-      harness: request.harness,
       includeNewer: false,
       proposalId,
       threadId: request.threadId,
@@ -944,7 +943,7 @@ export default class WorkbenchGitArcFeature {
   private async executeEdit(
     project: AgentEndpointProjectResolution,
     request: GitArcEditRequest,
-    owner: { harness: WorkbenchHarness; threadId: WorkbenchThreadId },
+    owner: { threadId: WorkbenchThreadId },
     callerSignal?: AbortSignal,
   ) {
     // Daemon scratch is no repository: machine edit sessions default to the first machine root.
@@ -954,11 +953,11 @@ export default class WorkbenchGitArcFeature {
       : machine ? project.project.roots.find(isMachineGitArcRoot) : project.root;
     if (!root) throw new Error(`Unknown workspace root: ${request.rootId}`);
     const editOwner: GitArcEditOwner = {
-      cwd: root.root, harness: owner.harness, threadId: owner.threadId, ...machine ? { claimedOnly: true } : {},
+      cwd: root.root, threadId: owner.threadId, ...machine ? { claimedOnly: true } : {},
     };
     const sessions = this.controller.editSessions;
     const checkPending: GitArcEditPendingCheck = async (absolutePaths) => (
-      (await this.workspaceController.checkActiveClaimPaths(project, owner.harness, owner.threadId, absolutePaths))
+      (await this.workspaceController.checkActiveClaimPaths(project, owner.threadId, absolutePaths))
         .pendingProposals?.flatMap(({ paths }) => paths) ?? []
     );
     const signal = this.lifecycleSignal(callerSignal);
@@ -969,8 +968,8 @@ export default class WorkbenchGitArcFeature {
         return await this.options.transitions.run(project.cwd, operation);
       } finally {
         this.mutations.notify();
-        await this.observeLocalClaimSnapshot(project, owner.harness, owner.threadId);
-        await this.refreshThreadGitArcState(project.project.id, owner.harness, owner.threadId);
+        await this.observeLocalClaimSnapshot(project, owner.threadId);
+        await this.refreshThreadGitArcState(project.project.id, owner.threadId);
       }
     };
     switch (request.action) {
@@ -983,7 +982,7 @@ export default class WorkbenchGitArcFeature {
           diffs: request.diffs, owner: editOwner, page: request.page,
         }));
       case "arcEditApply": {
-        const before = await this.options.getThreadClaimContext(project.project.id, owner.harness, owner.threadId);
+        const before = await this.options.getThreadClaimContext(project.project.id, owner.threadId);
         if (!before) throw new Error("The managed thread is not available for Git arc ownership.");
         if (before.lifecycle.settled) throw new Error("A settled thread cannot apply an edit session.");
         const applied = await this.mutations.waitUntil(async () => await this.options.transitions.run(project.cwd, async () => {
@@ -992,8 +991,8 @@ export default class WorkbenchGitArcFeature {
           return attempt;
         }), signal);
         this.mutations.notify();
-        await this.observeLocalClaimSnapshot(project, owner.harness, owner.threadId);
-        await this.refreshThreadGitArcState(project.project.id, owner.harness, owner.threadId);
+        await this.observeLocalClaimSnapshot(project, owner.threadId);
+        await this.refreshThreadGitArcState(project.project.id, owner.threadId);
         return applied.result;
       }
       case "arcEditRevert":
@@ -1006,10 +1005,10 @@ export default class WorkbenchGitArcFeature {
   private async tryStartWaitingPlan(
     project: AgentEndpointProjectResolution,
     request: Extract<GitCheckpointRequest, { action: "arcWait" }>,
-    owner: { harness: WorkbenchHarness; threadId: WorkbenchThreadId },
+    owner: { threadId: WorkbenchThreadId },
     signal: AbortSignal,
   ) {
-    const before = await this.options.getThreadClaimContext(project.project.id, owner.harness, owner.threadId);
+    const before = await this.options.getThreadClaimContext(project.project.id, owner.threadId);
     if (!before) throw new Error("The managed thread is not available for Git arc ownership.");
     if (before.lifecycle.settled) throw new Error("A settled thread cannot start or continue a Git arc.");
 
@@ -1029,7 +1028,6 @@ export default class WorkbenchGitArcFeature {
           const collisions = await this.controller.findPlanClaimCollisions({
             checkpointCommit: request.checkpointCommit,
             cwd: project.cwd,
-            harness: request.harness,
             threadId: request.threadId,
           });
           if (collisions.collisions.length) return { kind: "blocked" as const, collisions: collisions.collisions };
@@ -1041,11 +1039,10 @@ export default class WorkbenchGitArcFeature {
               result: await this.controller.startArc({
                 checkpointCommit: request.checkpointCommit,
                 cwd: project.cwd,
-                harness: request.harness,
                 threadId: request.threadId,
               }),
             };
-            await this.observeLocalClaimSnapshot(project, request.harness, request.threadId);
+            await this.observeLocalClaimSnapshot(project, request.threadId);
             return result;
           } catch (error) {
             if (error instanceof GitArcCollisionError) {
@@ -1057,16 +1054,16 @@ export default class WorkbenchGitArcFeature {
         });
       if (attempt.kind === "blocked") return attempt;
 
-      const after = await this.options.getThreadClaimContext(project.project.id, owner.harness, owner.threadId);
+      const after = await this.options.getThreadClaimContext(project.project.id, owner.threadId);
       if (after?.lifecycle.settled) {
-        await this.workspaceController.releaseActiveClaim(project, request.harness, request.threadId);
+        await this.workspaceController.releaseActiveClaim(project, request.threadId);
         throw new Error("The thread settled while its Git arc claim was starting. The new claim was released.");
       }
       return attempt;
     } finally {
       if (mutationStarted) {
         this.mutations.notify();
-        await this.refreshThreadGitArcState(project.project.id, owner.harness, owner.threadId);
+        await this.refreshThreadGitArcState(project.project.id, owner.threadId);
       }
     }
   }
@@ -1140,14 +1137,14 @@ export default class WorkbenchGitArcFeature {
     project: AgentEndpointProjectResolution,
     request: Extract<GitCheckpointRequest, { action: "proposalCommitMany" }>,
   ): Promise<GitArcProposalCommitManyResult> {
-    const owner = await this.gitThreadIdentity(project, request.harness, request.threadId);
+    const owner = await this.gitThreadIdentity(project, request.threadId);
     const key = acceptanceKey(owner);
     this.acceptances.start(key, request.entries.map(({ proposalId }) => proposalId), async acceptance => {
-      await this.publishGitArcAcceptance(project.project.id, owner.harness, owner.threadId, acceptance);
+      await this.publishGitArcAcceptance(project.project.id, owner.threadId, acceptance);
     });
     let result: Awaited<ReturnType<WorkbenchWorkspaceGitArcController["commitProposals"]>>;
     try {
-      await this.refreshThreadGitArcState(project.project.id, owner.harness, owner.threadId);
+      await this.refreshThreadGitArcState(project.project.id, owner.threadId);
       result = await this.workspaceController.commitProposals(project, request, proposalId => this.acceptances.advance(key, proposalId));
     } finally {
       // The request's own completion publishes the settled lifecycle without this fact.
@@ -1232,20 +1229,14 @@ export default class WorkbenchGitArcFeature {
       ? error.collisions
       : error instanceof GitArcStartDiagnosticError ? error.details.collisions : [];
     const conflicts = await Promise.all(collisions.slice(0, 8).map(async (collision) => {
-      const harness = WorkbenchHarnessSchema.parse(collision.entry.harness);
       const threadId = WorkbenchThreadIdSchema.parse(collision.entry.threadId);
-      const ownerContext = await this.options.getThreadClaimContext(
-        projectId,
-        harness,
-        threadId,
-      );
+      const ownerContext = await this.options.getThreadClaimContext(projectId, threadId);
       const owner = liveCollisionOwner(collision.entry);
       return {
         overlaps: collision.overlaps.slice(0, 20),
         ...(collision.overlaps.length > 20 ? { overlapCount: collision.overlaps.length } : {}),
         owner: {
           checkpointCommit: owner.checkpointCommit,
-          harness: collision.entry.harness,
           intentName: owner.intentName,
           lifecycle: ownerContext?.lifecycle.kind ?? "unknown",
           threadId,
@@ -1283,9 +1274,9 @@ export default class WorkbenchGitArcFeature {
     return createGitArcFailureFromError(request.action, error);
   }
 
-  private async refreshThreadGitArcState(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId) {
+  private async refreshThreadGitArcState(projectId: ProjectId, threadId: WorkbenchThreadId) {
     try {
-      await this.options.refreshThreadGitArcState(projectId, harness, threadId);
+      await this.options.refreshThreadGitArcState(projectId, threadId);
     } catch (error) {
       logProcess({ source: "GIT", subject: `thread ${threadId.slice(0, 8)} arc state refresh`, status: "failed", error: sanitizeError(error) });
     }
@@ -1293,15 +1284,14 @@ export default class WorkbenchGitArcFeature {
 
   private async publishGitArcAcceptance(
     projectId: ProjectId,
-    harness: WorkbenchHarness,
     threadId: WorkbenchThreadId,
     acceptance: GitArcAcceptance,
   ) {
     try {
       if (this.options.publishGitArcAcceptance) {
-        await this.options.publishGitArcAcceptance(projectId, harness, threadId, acceptance);
+        await this.options.publishGitArcAcceptance(projectId, threadId, acceptance);
       } else {
-        await this.options.refreshThreadGitArcState(projectId, harness, threadId);
+        await this.options.refreshThreadGitArcState(projectId, threadId);
       }
     } catch (error) {
       logProcess({ source: "GIT", subject: `thread ${threadId.slice(0, 8)} acceptance publication`, status: "failed", error: sanitizeError(error) });
@@ -1310,14 +1300,13 @@ export default class WorkbenchGitArcFeature {
 
   private async observeLocalClaimSnapshot(
     project: AgentEndpointProjectResolution,
-    harness: WorkbenchHarness,
     threadId: string,
   ) {
     if (!this.options.observeClaimSnapshot) return;
     try {
-      const state = await this.workspaceController.findLifecycleState(project, harness, threadId);
+      const state = await this.workspaceController.findLifecycleState(project, threadId);
       const updatedAt = state ? Date.parse(state.updatedAt) : Number.NaN;
-      this.emitClaimSnapshot(project, harness, threadId, state, Number.isFinite(updatedAt) ? updatedAt : Date.now());
+      this.emitClaimSnapshot(project, threadId, state, Number.isFinite(updatedAt) ? updatedAt : Date.now());
     } catch (error) {
       logProcess({ source: "GIT", subject: `thread ${threadId.slice(0, 8)} claim observation`, status: "failed", error: sanitizeError(error) });
     }
@@ -1325,7 +1314,6 @@ export default class WorkbenchGitArcFeature {
 
   private emitClaimSnapshot(
     project: AgentEndpointProjectResolution,
-    harness: WorkbenchHarness,
     threadId: string,
     state: WorkspaceGitArcLifecycleState | null,
     observedAt: number,
@@ -1334,7 +1322,7 @@ export default class WorkbenchGitArcFeature {
     if (!observe) return;
     const paths = state?.claimedPaths ?? [];
     const prefixes = project.project.roots.filter(root => qualifiesGitArcRoot(project, root)).map(({ id }) => `${id}:`);
-    const snapshots = claimSnapshotsFor({ harness, observedAt, threadId }, project, project.project.roots.map((root) => ({
+    const snapshots = claimSnapshotsFor({ observedAt, threadId }, project, project.project.roots.map((root) => ({
       paths: qualifiesGitArcRoot(project, root)
         ? paths.flatMap((candidate) => candidate.startsWith(`${root.id}:`) ? [candidate.slice(root.id.length + 1) || "."] : [])
         : paths.filter((candidate) => !prefixes.some(prefix => candidate.startsWith(prefix))),
@@ -1343,15 +1331,14 @@ export default class WorkbenchGitArcFeature {
     for (const snapshot of snapshots) observe(snapshot);
   }
 
-  private async gitThreadIdentity(project: AgentEndpointProjectResolution, harness: WorkbenchHarness, threadId: string) {
-    const identity = await this.options.identities.resolveGitArcThreadIdentity({
-      harness,
+  private async gitThreadIdentity(project: AgentEndpointProjectResolution, threadId: string) {
+    const identity = await this.options.identities.resolveGitArcThreadOwner({
       projectId: project.project.id,
       repositoryRoot: project.cwd,
       threadId,
     });
     if (!identity) throw unmanagedRepository();
-    return { harness, threadId: WorkbenchThreadIdSchema.parse(identity.threadId) };
+    return identity;
   }
 
   private async resolveAdoptionSource(
@@ -1365,14 +1352,13 @@ export default class WorkbenchGitArcFeature {
       projectId: project.project.id, repositoryRoot: project.cwd, threadId: input.source.threadId,
     });
     if (!source) throw new Error("The source thread has no admitted Git arc identity for this repository.");
-    return { harness: ProviderKeySchema.parse(source.harness), threadId: WorkbenchThreadIdSchema.parse(source.threadId) };
+    return source;
   }
 
   private async resolveOwnedSubagent(project: AgentEndpointProjectResolution, parentThreadId: WorkbenchThreadId, name: string) {
     const child = await this.options.resolveSubagentPeer?.({ cwd: project.cwd, parentThreadId, name });
     if (!child) throw new Error("Owned subagent resolution is unavailable.");
-    const identity = await this.gitThreadIdentity(project, child.harness, child.threadId);
-    return { ...identity, harness: ProviderKeySchema.parse(identity.harness) };
+    return await this.gitThreadIdentity(project, child.threadId);
   }
 
   /** Reads take the repository's read gate when the transition owner offers one, else its exclusive gate. */
@@ -1429,7 +1415,7 @@ export default class WorkbenchGitArcFeature {
   }
 
   private async dispatch(input: GitCheckpointRequest, modifiedSince?: number, signal?: AbortSignal, stackFamily?: GitArcStackFamily) {
-    const common = { cwd: input.cwd, harness: input.harness, threadId: input.threadId };
+    const common = { cwd: input.cwd, threadId: input.threadId };
     const stackParentThreadId = stackFamily?.parentThreadId ?? null;
     switch (input.action) {
       case "planClaims": return Response.json(await this.controller.editPlanClaims({ ...common, ...input, stackParentThreadId }));

@@ -52,7 +52,7 @@ test("workspace status qualifies recovery facts and keeps roots with no lifecycl
     },
   } as unknown as WorkbenchGitCheckpointController, new WorkbenchThreadTransitionCoordinator(), async root => root);
   const result = GitArcStatusSchema.parse(await controller.execute(project, {
-    action: "arcStatus", cwd: project.cwd, harness: "codex", threadId: "thread-one", full: [],
+    action: "arcStatus", cwd: project.cwd, threadId: "thread-one", full: [],
   }));
   assert.equal(calls.length, 2);
   assert.deepEqual(result.dirtyClaims, ["api:one.ts", "web:one.ts"]);
@@ -60,7 +60,7 @@ test("workspace status qualifies recovery facts and keeps roots with no lifecycl
   assert.equal(result.baselineClaims, undefined);
   assert.deepEqual(result.recovery.flatMap(value => value.comparison.map(change => change.path)), ["api:old.ts", "web:old.ts"]);
   const expanded = GitArcStatusSchema.parse(await controller.execute(project, {
-    action: "arcStatus", cwd: project.cwd, harness: "codex", threadId: "thread-one", full: ["baseline"],
+    action: "arcStatus", cwd: project.cwd, threadId: "thread-one", full: ["baseline"],
   }));
   assert.deepEqual(expanded.baselineClaims, ["api:sealed.ts", "web:sealed.ts"]);
 });
@@ -69,7 +69,7 @@ test("a subagent's family reaches every plan, seal and build view across reposit
   const local = new FakeLocalGitArcController();
   const project = createWorkspace("C:/repo/api", "C:/repo/web");
   const controller = new WorkbenchWorkspaceGitArcController(local as unknown as WorkbenchGitCheckpointController, new WorkbenchThreadTransitionCoordinator(), async (root) => root);
-  const identity = { cwd: project.cwd, harness: "codex" as const, threadId: "thread-one" };
+  const identity = { cwd: project.cwd, threadId: "thread-one" };
   const stackFamily = { childThreadIds: ["child-one"], parentThreadId: "parent-one" };
   const seen: Array<[string, unknown]> = [];
   const capture = (name: "createPlan" | "createAndStartPlan" | "editPlanClaims" | "readClaimView" | "readHeldPaths") => {
@@ -106,7 +106,7 @@ test("proposal lookup never mistakes unexpected missing-data errors for an absen
   let reads = 0;
   local.getProposal = async () => { reads += 1; throw failure; };
   await assert.rejects(controller.execute(project, {
-    action: "proposalState", cwd: project.cwd, harness: "codex", threadId: "thread-one", proposalId: "proposal-one", includeNewer: false,
+    action: "proposalState", cwd: project.cwd, threadId: "thread-one", proposalId: "proposal-one", includeNewer: false,
   }), (error) => error === failure);
   assert.equal(reads, 1);
 });
@@ -115,7 +115,7 @@ test("inherited scope revisions retain unmentioned repositories and qualify exac
   const local = new FakeLocalGitArcController();
   const project = createWorkspace("C:/repo/api", "C:/repo/web");
   const controller = new WorkbenchWorkspaceGitArcController(local as unknown as WorkbenchGitCheckpointController, new WorkbenchThreadTransitionCoordinator(), async (root) => root);
-  const identity = { cwd: project.cwd, harness: "codex" as const, threadId: "thread-one" };
+  const identity = { cwd: project.cwd, threadId: "thread-one" };
   await controller.execute(project, {
     ...identity, action: "planClaims", inherit: false, start: false, intentName: "shared change",
     addPaths: [], removePaths: [], adoptPaths: [],
@@ -152,7 +152,7 @@ test("repositories without workspace plan scope never block the repositories a r
   const local = new FakeLocalGitArcController();
   const project = createWorkspace("C:/repo/api", "C:/repo/web");
   const controller = new WorkbenchWorkspaceGitArcController(local as unknown as WorkbenchGitCheckpointController, new WorkbenchThreadTransitionCoordinator(), async (root) => root);
-  const identity = { cwd: project.cwd, harness: "codex" as const, threadId: "thread-one" };
+  const identity = { cwd: project.cwd, threadId: "thread-one" };
   const root = (rootId: string, addPaths: string[]) => ({ rootId, addPaths, removePaths: [], adoptPaths: [] });
   const planClaims = (change: { inherit?: boolean; start?: boolean; roots?: ReturnType<typeof root>[] }) => controller.execute(project, {
     ...identity, action: "planClaims", inherit: false, start: false, intentName: "web work",
@@ -192,7 +192,7 @@ test("arc claims join a repository with no arc state while another repository ho
   const project = createWorkspace("C:/repo/api", "C:/repo/web");
   project.project.roots.push({ id: "docs", name: "Docs", root: "C:/repo/docs", rootPath: "C:/repo/docs" });
   const controller = new WorkbenchWorkspaceGitArcController(local as unknown as WorkbenchGitCheckpointController, new WorkbenchThreadTransitionCoordinator(), async (root) => root);
-  const identity = { cwd: project.cwd, harness: "codex" as const, threadId: "thread-one" };
+  const identity = { cwd: project.cwd, threadId: "thread-one" };
   await local.createPlan({ ...identity, cwd: "C:/repo/api", intentDescription: "", intentName: "web work", paths: [] });
   await local.createPlan({ ...identity, cwd: "C:/repo/web", intentDescription: "", intentName: "web work", paths: ["C:/repo/web/one.ts"] });
   await local.startArc({ cwd: "C:/repo/web" });
@@ -242,10 +242,10 @@ class FakeLocalGitArcController {
   readonly preparedPlanEdits: Array<{ addPaths: string[]; removePaths: string[] }> = [];
   readonly startCalls: string[] = [];
   private nextProposal = 0;
-  private readonly plans = new Map<string, { checkpointCommit: string; harness: string; intentDescription: string; intentName: string; scopePaths: string[]; threadId: string; updatedAt: string }>();
+  private readonly plans = new Map<string, { checkpointCommit: string; intentDescription: string; intentName: string; scopePaths: string[]; threadId: string; updatedAt: string }>();
   private readonly proposals = new Map<string, { cwd: string; paths: string[]; proposalId: string }>();
   private readonly states = new Map<string, {
-    checkpointCommit: string; claimedPaths: string[]; harness: string; intentDescription: string; intentName: string;
+    checkpointCommit: string; claimedPaths: string[]; intentDescription: string; intentName: string;
     phase: "active" | "stashed"; proposals: GitArcLifecycleState["proposals"]; stashedPaths?: string[];
     stackLayers?: GitArcLifecycleState["stackLayers"]; threadId: string; updatedAt: string; pendingPlan?: boolean;
   }>();
@@ -276,7 +276,7 @@ class FakeLocalGitArcController {
     };
   }
 
-  async editPlanClaims(input: GitArcClaimChanges & { cwd: string; harness: string; threadId: string; intentName?: string; start?: boolean }) {
+  async editPlanClaims(input: GitArcClaimChanges & { cwd: string; threadId: string; intentName?: string; start?: boolean }) {
     this.claimEditCalls.push(input);
     const current = await this.readScope(input);
     const normalize = (values: string[] | undefined) => (values ?? []).map((value) => path.relative(input.cwd, value).replace(/\\/gu, "/"));
@@ -301,7 +301,7 @@ class FakeLocalGitArcController {
     return { checkpointCommit: state.checkpointCommit, checkpointRef: `refs/${state.checkpointCommit}`, kind: "arc", phase: "active", repoRoot: input.cwd, scopePaths: claimedPaths };
   }
 
-  async createPlan(input: { cwd: string; harness: string; intentDescription: string; intentName: string; paths: string[]; threadId: string }) {
+  async createPlan(input: { cwd: string; intentDescription: string; intentName: string; paths: string[]; threadId: string }) {
     const relativePaths = input.paths.map((filePath) => path.relative(input.cwd, filePath).replace(/\\/gu, "/")).sort();
     const skippedIgnoredPaths = relativePaths.filter((filePath) => filePath.startsWith("ignored/"));
     const scopePaths = relativePaths.filter((filePath) => !filePath.startsWith("ignored/"));
@@ -312,7 +312,7 @@ class FakeLocalGitArcController {
       ? `${String(this.plans.size + 1).repeat(40).slice(0, 40)}`
       : "a".repeat(40);
     this.plans.set(input.cwd, {
-      checkpointCommit, harness: input.harness, intentDescription: input.intentDescription, intentName: input.intentName,
+      checkpointCommit, intentDescription: input.intentDescription, intentName: input.intentName,
       scopePaths, threadId: input.threadId, updatedAt: "2026-08-24T00:00:00.000Z",
     });
     return {
@@ -328,7 +328,6 @@ class FakeLocalGitArcController {
     this.states.set(input.cwd, {
       checkpointCommit: plan.checkpointCommit,
       claimedPaths: plan.scopePaths,
-      harness: plan.harness,
       intentDescription: plan.intentDescription,
       intentName: plan.intentName,
       phase: "active",
@@ -370,18 +369,17 @@ class FakeLocalGitArcController {
     return this.unclaimedDirt.get(input.cwd) ?? [];
   }
 
-  async findLifecycleState(input: { cwd: string; harness: string; threadId: string }) {
+  async findLifecycleState(input: { cwd: string; threadId: string }) {
     this.lifecycleFindCalls.push(input.cwd);
     const state = this.states.get(input.cwd);
-    return state?.harness === input.harness && state.threadId === input.threadId ? state : null;
+    return state?.threadId === input.threadId ? state : null;
   }
 
-  async hasLiveClaimsAtRepoRoot(input: { cwd: string; harness: string; threadId: string }) {
+  async hasLiveClaimsAtRepoRoot(input: { cwd: string; threadId: string }) {
     this.claimPresenceCalls.push(input.cwd);
     const state = this.states.get(input.cwd);
     return Boolean(
       state
-      && state.harness === input.harness
       && state.threadId === input.threadId
       && state.claimedPaths.length,
     );
@@ -391,9 +389,9 @@ class FakeLocalGitArcController {
     if (!this.states.has(input.cwd)) throw new Error("This thread does not own any live Git arc claims.");
   }
 
-  async blocksThreadSettlementAtRepoRoot(input: { cwd: string; harness: string; threadId: string }) {
+  async blocksThreadSettlementAtRepoRoot(input: { cwd: string; threadId: string }) {
     const state = this.states.get(input.cwd);
-    return Boolean(state && state.harness === input.harness && state.threadId === input.threadId
+    return Boolean(state && state.threadId === input.threadId
       && (state.claimedPaths.length || state.phase === "stashed"));
   }
 
@@ -592,7 +590,7 @@ class FakeLocalGitArcController {
       checkpointCommit: input.checkpointCommit ?? plan.checkpointCommit,
       collisions: this.blockedRoots.has(input.cwd) ? [{
         entry: {
-          checkpointCommit: "f".repeat(40), claimedPaths: plan.scopePaths, harness: "opencode",
+          checkpointCommit: "f".repeat(40), claimedPaths: plan.scopePaths,
           intentDescription: "", intentName: "Blocking arc", threadId: "blocking-thread",
           updatedAt: "2026-08-24T00:00:00.000Z",
         },
@@ -669,7 +667,7 @@ test("workspace claim waits resolve current and explicit refs for every inactive
     new WorkbenchThreadTransitionCoordinator(),
     async (rootPath) => rootPath,
   );
-  const identity = { cwd: project.cwd, harness: "codex" as const, threadId: "thread-one" };
+  const identity = { cwd: project.cwd, threadId: "thread-one" };
   const plan = await controller.execute(project, {
     action: "plan",
     adoptPaths: [],
@@ -712,7 +710,7 @@ test("workspace wait start changes zero members when any planned repository is c
     new WorkbenchThreadTransitionCoordinator(),
     async (rootPath) => rootPath,
   );
-  const identity = { cwd: project.cwd, harness: "codex" as const, threadId: "thread-one" };
+  const identity = { cwd: project.cwd, threadId: "thread-one" };
   const plan = await controller.execute(project, {
     action: "plan",
     adoptPaths: [],
@@ -795,9 +793,9 @@ test("active claims and Git ignore rules cover patch paths across workspace root
     new WorkbenchThreadTransitionCoordinator(),
     async (rootPath) => rootPath,
   );
-  const identity = { cwd: apiRoot, harness: "opencode" as const, threadId: "claim-thread" };
+  const identity = { cwd: apiRoot, threadId: "claim-thread" };
   const checkWithClaims = async (paths: string[], threadId: string = identity.threadId) => (
-    await controller.checkActiveClaimPaths(project, identity.harness, threadId, paths)
+    await controller.checkActiveClaimPaths(project, threadId, paths)
   );
   const check = async (paths: string[], threadId?: string) => withoutClaimedPaths(await checkWithClaims(paths, threadId));
   const plan = await controller.execute(project, {
@@ -851,7 +849,7 @@ test("active claims and Git ignore rules cover patch paths across workspace root
   await execFileAsync("git", ["init"], { cwd: nestedRoot });
   const nestedHolder = path.join(apiRoot, "ignored");
   assert.deepEqual(
-    withoutClaimedPaths(await controller.checkActiveClaimPaths(createWorkspace(apiRoot, nestedRoot), identity.harness, "no-active-arc", [nestedHolder])),
+    withoutClaimedPaths(await controller.checkActiveClaimPaths(createWorkspace(apiRoot, nestedRoot), "no-active-arc", [nestedHolder])),
     { allowed: false, pendingProposals: [], uncoveredPaths: [nestedHolder] },
     "ignore rules never waive deleting a folder holding another root",
   );
@@ -868,14 +866,15 @@ test("active claims and Git ignore rules cover patch paths across workspace root
 
   const native = new OpenCodeToolsController({
     resolveCaller: async () => ({
-      cwd: apiRoot, harness: "opencode",
+      harness: "opencode",
+      cwd: apiRoot,
       threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(identity.threadId),
     }),
     prepareExecution: async () => { throw new Error("must not execute"); },
   });
   const admit = async (resources: string[]) => JSON.parse(await native.patchClaims({
     callerThreadId: null, raw: JSON.stringify({ sessionID: "native", resources }),
-  }, caller => controller.checkActiveClaimPaths(project, caller.harness, caller.threadId, caller.paths), new AbortController().signal));
+  }, caller => controller.checkActiveClaimPaths(project, caller.threadId, caller.paths), new AbortController().signal));
   assert.deepEqual(await admit([
     "src/nested.ts", "src/new.ts", "future.ts", "../web/claimed.ts", covered[0]!,
   ]), { allowed: true });
@@ -895,7 +894,7 @@ test("workspace arc results qualify ignored skips and become no-ops only when ev
     new WorkbenchThreadTransitionCoordinator(),
     async (rootPath) => rootPath,
   );
-  const identity = { cwd: apiRoot, harness: "codex" as const, threadId: "ignored-plan-thread" };
+  const identity = { cwd: apiRoot, threadId: "ignored-plan-thread" };
 
   const mixed = await controller.execute(project, {
     action: "plan",
@@ -942,7 +941,7 @@ test("one workspace arc aggregates two repositories and keeps proposals root-spe
     new WorkbenchThreadTransitionCoordinator(),
     async (rootPath) => rootPath,
   );
-  const identity = { cwd: apiRoot, harness: "codex" as const, threadId: "workspace-thread" };
+  const identity = { cwd: apiRoot, threadId: "workspace-thread" };
 
   const plan = await controller.execute(project, {
     action: "plan",
@@ -959,14 +958,14 @@ test("one workspace arc aggregates two repositories and keeps proposals root-spe
 
   assert.deepEqual(plan.scopePaths, ["api:one.txt", "web:two.txt"]);
   assert.deepEqual(plan.members.map(({ rootId }) => rootId), ["api", "web"]);
-  const plannedState = await controller.findPlanState(project, "codex", identity.threadId);
+  const plannedState = await controller.findPlanState(project, identity.threadId);
   assert.ok(plannedState);
-  const { harness: _planHarness, threadId: _planThreadId, ...sidebarPlan } = plannedState;
+  const { threadId: _planThreadId, ...sidebarPlan } = plannedState;
   assert.doesNotThrow(() => WorkbenchGitArcPlanStateSchema.parse(sidebarPlan));
   const refs = plan.members.map(({ checkpointCommit, rootId }) => ({ ref: checkpointCommit, rootId }));
   await controller.execute(project, { action: "arcStart", refs, ...identity });
   const lifecycleReadsBeforeClaims = local.lifecycleFindCalls.length + local.lifecycleListCalls.length;
-  assert.equal(await controller.hasLiveClaims(project, "codex", identity.threadId), true);
+  assert.equal(await controller.hasLiveClaims(project, identity.threadId), true);
   assert.deepEqual(local.claimPresenceCalls, [apiRoot, webRoot]);
   assert.equal(local.lifecycleFindCalls.length + local.lifecycleListCalls.length, lifecycleReadsBeforeClaims);
 
@@ -1004,8 +1003,8 @@ test("one workspace arc aggregates two repositories and keeps proposals root-spe
     ...identity,
   }, { modifiedSince: 1 });
   assert.deepEqual(local.compareCalls.slice(compareCallCount), [
-    { cwd: apiRoot, harness: "codex", patches: false, ref: apiProposal.proposalId, threadId: identity.threadId },
-    { cwd: webRoot, harness: "codex", patches: false, ref: webProposal.proposalId, threadId: identity.threadId },
+    { cwd: apiRoot, patches: false, ref: apiProposal.proposalId, threadId: identity.threadId },
+    { cwd: webRoot, patches: false, ref: webProposal.proposalId, threadId: identity.threadId },
   ]);
   const messageAmendment = await controller.execute(project, {
     action: "proposalCreate", amend: false, amendProposalId: webProposal.proposalId,
@@ -1038,7 +1037,7 @@ test("one workspace arc aggregates two repositories and keeps proposals root-spe
   const findCallsBefore = local.lifecycleFindCalls.length;
   const listCallsBefore = local.lifecycleListCalls.length;
   const proposalDetailCallsBefore = local.proposalDetailCalls.length;
-  const lifecycle = await controller.findLifecycleState(project, "codex", identity.threadId);
+  const lifecycle = await controller.findLifecycleState(project, identity.threadId);
   assert.deepEqual(local.lifecycleFindCalls.slice(findCallsBefore).sort(), [apiRoot, webRoot].sort());
   assert.equal(local.lifecycleListCalls.length, listCallsBefore);
   // Roots come from the lifecycle's own summary paths: aggregation reads no proposal.
@@ -1047,7 +1046,7 @@ test("one workspace arc aggregates two repositories and keeps proposals root-spe
   assert.ok(lifecycle.proposals.every(({ summary }) => summary), "aggregate proposals publish their summaries");
   assert.ok(lifecycle.members.every(({ proposals }) => proposals.every(proposal => !("summary" in proposal) && !("paths" in proposal))),
     "member proposals publish neither repository paths nor a second copy of each summary");
-  const { harness: _arcHarness, threadId: _arcThreadId, ...sidebarLifecycle } = lifecycle;
+  const { threadId: _arcThreadId, ...sidebarLifecycle } = lifecycle;
   assert.deepEqual(WorkbenchGitArcLifecycleStateSchema.parse(sidebarLifecycle).claimedPaths, ["api:one.txt", "web:two.txt"]);
   assert.deepEqual(lifecycle?.claimedPaths, ["api:one.txt", "web:two.txt"]);
   assert.deepEqual(lifecycle?.proposals.map(({ proposalId, rootId }) => ({ proposalId, rootId })), [
@@ -1063,13 +1062,13 @@ test("one workspace arc aggregates two repositories and keeps proposals root-spe
   }) as { releasedClaims: string[]; scopePaths: string[] };
   assert.deepEqual(partial.releasedClaims, ["api:one.txt"]);
   assert.deepEqual(partial.scopePaths, ["web:two.txt"]);
-  assert.deepEqual((await controller.findLifecycleState(project, "codex", identity.threadId))?.claimedPaths, ["web:two.txt"]);
+  assert.deepEqual((await controller.findLifecycleState(project, identity.threadId))?.claimedPaths, ["web:two.txt"]);
   const released = await controller.execute(project, {
     action: "arcRelease", disown: true, ...identity,
   }) as { releasedClaims: string[] };
   assert.deepEqual(released.releasedClaims, ["web:two.txt"]);
-  assert.equal(await controller.findLifecycleState(project, "codex", identity.threadId), null);
-  assert.equal(await controller.hasLiveClaims(project, "codex", identity.threadId), false);
+  assert.equal(await controller.findLifecycleState(project, identity.threadId), null);
+  assert.equal(await controller.hasLiveClaims(project, identity.threadId), false);
 });
 
 test("selected disown releases only the named root's dirty claims", async () => {
@@ -1082,7 +1081,7 @@ test("selected disown releases only the named root's dirty claims", async () => 
     new WorkbenchThreadTransitionCoordinator(),
     async (rootPath) => rootPath,
   );
-  const identity = { cwd: apiRoot, harness: "codex" as const, threadId: "workspace-thread" };
+  const identity = { cwd: apiRoot, threadId: "workspace-thread" };
   const plan = await controller.execute(project, {
     action: "plan", adoptPaths: [], intentDescription: "Change both projects.", intentName: "multi-project change", paths: [],
     roots: [
@@ -1100,7 +1099,7 @@ test("selected disown releases only the named root's dirty claims", async () => 
     action: "arcRelease", disown: true, paths: ["web:two.txt"], ...identity,
   }) as { releasedClaims: string[] };
   assert.deepEqual(released.releasedClaims, ["web:two.txt"]);
-  assert.deepEqual((await controller.findLifecycleState(project, "codex", identity.threadId))?.claimedPaths, ["api:one.txt"]);
+  assert.deepEqual((await controller.findLifecycleState(project, identity.threadId))?.claimedPaths, ["api:one.txt"]);
 });
 
 test("workspace diff uses one packed page budget and reports dirt from every repository", async () => {
@@ -1113,7 +1112,7 @@ test("workspace diff uses one packed page budget and reports dirt from every rep
     new WorkbenchThreadTransitionCoordinator(),
     async (rootPath) => rootPath,
   );
-  const identity = { cwd: apiRoot, harness: "codex" as const, threadId: "paged-thread" };
+  const identity = { cwd: apiRoot, threadId: "paged-thread" };
   const plan = await controller.execute(project, {
     action: "plan",
     adoptPaths: [],
@@ -1178,7 +1177,6 @@ test("workspace roots in one repository share one member while keeping qualified
     action: "plan",
     adoptPaths: [],
     cwd: repoRoot,
-    harness: "codex",
     intentDescription: "",
     intentName: "shared repository roots",
     paths: [],
@@ -1192,20 +1190,20 @@ test("workspace roots in one repository share one member while keeping qualified
   assert.equal(result.members.length, 1);
   assert.deepEqual(result.scopePaths, ["api:ordinary.txt", "web:one.txt"]);
   await controller.execute(project, {
-    action: "arcStart", cwd: repoRoot, harness: "codex", refs: [{ ref: result.members[0]!.checkpointCommit, rootId: "api" }],
+    action: "arcStart", cwd: repoRoot, refs: [{ ref: result.members[0]!.checkpointCommit, rootId: "api" }],
     threadId: "shared-repository-thread",
   });
   const webProposal = await controller.execute(project, {
-    action: "proposalCreate", amend: false, cwd: repoRoot, description: "", harness: "codex", rootId: "web",
+    action: "proposalCreate", amend: false, cwd: repoRoot, description: "", rootId: "web",
     threadId: "shared-repository-thread", title: "change web",
   }) as { paths: string[] };
   assert.deepEqual(webProposal.paths, ["nested/one.txt"]);
   await assert.rejects(controller.execute(project, {
-    action: "proposalCreate", amend: false, cwd: repoRoot, description: "", harness: "codex", paths: ["web:one.txt"], rootId: "api",
+    action: "proposalCreate", amend: false, cwd: repoRoot, description: "", paths: ["web:one.txt"], rootId: "api",
     threadId: "shared-repository-thread", title: "cross-root proposal",
   }), /cannot include paths from another workspace root/u);
   await assert.rejects(controller.execute(project, {
-    action: "proposalCreate", amend: false, cwd: repoRoot, description: "", harness: "codex", rootId: "docs",
+    action: "proposalCreate", amend: false, cwd: repoRoot, description: "", rootId: "docs",
     threadId: "shared-repository-thread", title: "empty-root proposal",
   }), /has no claimed paths to propose/u);
 });
@@ -1225,7 +1223,7 @@ test("workspace mutations expand directory claims to their contained files", asy
       )),
     },
   );
-  const identity = { cwd: project.cwd, harness: "codex" as const, threadId: "claim-thread" };
+  const identity = { cwd: project.cwd, threadId: "claim-thread" };
   const plan = await controller.execute(project, {
     action: "plan",
     adoptPaths: [],
@@ -1265,7 +1263,7 @@ test("workspace partial mutation failure still observes every member's post-fail
     (snapshot) => snapshots.push(snapshot),
     { expandScopes: async ({ scopePaths }) => scopePaths },
   );
-  const identity = { cwd: project.cwd, harness: "codex" as const, threadId: "partial-thread" };
+  const identity = { cwd: project.cwd, threadId: "partial-thread" };
   const plan = await controller.execute(project, {
     action: "plan",
     adoptPaths: [],
@@ -1309,7 +1307,7 @@ test("workspace stash and unstash compensate completed members when a later repo
     new WorkbenchThreadTransitionCoordinator(),
     async root => root,
   );
-  const identity = { cwd: project.cwd, harness: "codex" as const, threadId: "thread-stash" };
+  const identity = { cwd: project.cwd, threadId: "thread-stash" };
   const plan = await controller.execute(project, {
     ...identity,
     action: "planClaims",
@@ -1335,7 +1333,7 @@ test("workspace stash and unstash compensate completed members when a later repo
   await assert.rejects(controller.execute(project, { ...identity, action: "arcStash" }), /stash failed/u);
   assert.deepEqual(local.stashCalls.map(path.normalize), [path.resolve("C:/repo/api"), path.resolve("C:/repo/web")].map(path.normalize));
   assert.deepEqual(local.unstashCalls.map(path.normalize), [path.resolve("C:/repo/api")].map(path.normalize));
-  assert.equal((await controller.findLifecycleState(project, "codex", identity.threadId))?.phase, "active");
+  assert.equal((await controller.findLifecycleState(project, identity.threadId))?.phase, "active");
 
   local.stashFailureRoots.clear();
   local.markPendingPlan("C:/repo/api");
@@ -1344,15 +1342,15 @@ test("workspace stash and unstash compensate completed members when a later repo
   local.unstashFailureRoots.add("C:/repo/web");
   await assert.rejects(controller.execute(project, { ...identity, action: "arcUnstash" }), /unstash failed/u);
   assert.deepEqual(local.restashCalls.map(path.normalize), [path.resolve("C:/repo/api")].map(path.normalize));
-  assert.equal((await controller.findLifecycleState(project, "codex", identity.threadId))?.phase, "stashed");
+  assert.equal((await controller.findLifecycleState(project, identity.threadId))?.phase, "stashed");
   const scopePhase = async () => ScopeMembersSchema.parse(await controller.execute(project, { ...identity, action: "arcScope" })).members[0]?.phase;
   assert.equal(await scopePhase(), "stashed");
-  assert.equal(await controller.hasLiveClaims(project, "codex", identity.threadId), false);
-  assert.equal(await controller.blocksThreadSettlement(project, "codex", identity.threadId), true);
+  assert.equal(await controller.hasLiveClaims(project, identity.threadId), false);
+  assert.equal(await controller.blocksThreadSettlement(project, identity.threadId), true);
   local.discardFailureRoots.add("C:/repo/web");
   await assert.rejects(controller.execute(project, { ...identity, action: "arcDiscardStash" }), /discard failed/u);
   assert.deepEqual(local.undoDiscardCalls.map(path.normalize), [path.resolve("C:/repo/api")]);
-  assert.equal((await controller.findLifecycleState(project, "codex", identity.threadId))?.phase, "stashed");
+  assert.equal((await controller.findLifecycleState(project, identity.threadId))?.phase, "stashed");
   local.discardFailureRoots.clear();
   local.unstashFailureRoots.clear();
   const restored = await controller.execute(project, { ...identity, action: "arcUnstash" });
@@ -1370,7 +1368,7 @@ test("workspace adoption restores an earlier source member when a later member f
     new WorkbenchThreadTransitionCoordinator(),
     async root => root,
   );
-  const source = { cwd: project.cwd, harness: "codex" as const, threadId: "child" };
+  const source = { cwd: project.cwd, threadId: "child" };
   const plan = await controller.execute(project, {
     ...source, action: "planClaims", inherit: false, start: false,
     intentName: "child work", addPaths: [], removePaths: [], adoptPaths: [],
@@ -1385,15 +1383,15 @@ test("workspace adoption restores an earlier source member when a later member f
   });
   local.adoptionFailureRoots.add("C:/repo/web");
   await assert.rejects(controller.adopt(project, {
-    cwd: project.cwd, harness: "codex", threadId: "parent",
-    source: { harness: "codex", threadId: "child" },
+    cwd: project.cwd, threadId: "parent",
+    source: { threadId: "child" },
   }), /adoption failed/u);
   assert.deepEqual(local.adoptionCalls.map(path.normalize), [
     path.resolve("C:/repo/api"), path.resolve("C:/repo/web"),
   ].map(path.normalize));
   assert.deepEqual(local.undoAdoptionCalls.map(path.normalize), [path.resolve("C:/repo/api")].map(path.normalize));
-  assert.deepEqual((await controller.findLifecycleState(project, "codex", "child"))?.claimedPaths, ["api:one.ts", "web:two.ts"]);
-  assert.equal(await controller.findLifecycleState(project, "codex", "parent"), null);
+  assert.deepEqual((await controller.findLifecycleState(project, "child"))?.claimedPaths, ["api:one.ts", "web:two.ts"]);
+  assert.equal(await controller.findLifecycleState(project, "parent"), null);
 });
 
 test("selected release leaves other roots claimed and compensates a later transfer failure", async () => {
@@ -1406,21 +1404,21 @@ test("selected release leaves other roots claimed and compensates a later transf
   );
   for (const [rootId, file] of [["api", "one.ts"], ["web", "two.ts"]] as const) {
     const cwd = `C:/repo/${rootId}`;
-    await local.createPlan({ cwd, harness: "codex", threadId: "parent", paths: [`${cwd}/${file}`], intentName: "parent work", intentDescription: "" });
+    await local.createPlan({ cwd, threadId: "parent", paths: [`${cwd}/${file}`], intentName: "parent work", intentDescription: "" });
     await local.startArc({ cwd });
   }
   const input = {
-    cwd: project.cwd, harness: "codex" as const, threadId: "parent",
-    destination: { harness: "codex" as const, threadId: "child" },
+    cwd: project.cwd, threadId: "parent",
+    destination: { threadId: "child" },
   };
   const result = await controller.releaseToChild(project, { ...input, paths: ["api:one.ts"] });
   assert.deepEqual(result.releasedClaims, ["api:one.ts"]);
   assert.deepEqual(result.scopePaths, ["web:two.ts"]);
-  assert.deepEqual((await controller.findLifecycleState(project, "codex", "child"))?.claimedPaths, ["api:one.ts"]);
-  assert.deepEqual((await controller.findLifecycleState(project, "codex", "parent"))?.claimedPaths, ["web:two.ts"]);
+  assert.deepEqual((await controller.findLifecycleState(project, "child"))?.claimedPaths, ["api:one.ts"]);
+  assert.deepEqual((await controller.findLifecycleState(project, "parent"))?.claimedPaths, ["web:two.ts"]);
 
   await local.createPlan({
-    cwd: "C:/repo/api", harness: "codex", threadId: "parent",
+    cwd: "C:/repo/api", threadId: "parent",
     paths: ["C:/repo/api/one.ts"], intentName: "parent work", intentDescription: "",
   });
   await local.startArc({ cwd: "C:/repo/api" });
@@ -1429,7 +1427,7 @@ test("selected release leaves other roots claimed and compensates a later transf
     ...input, paths: ["api:one.ts", "web:two.ts"],
   }), /transfer failed/u);
   assert.deepEqual(local.undoTransferCalls, ["C:/repo/api"]);
-  assert.deepEqual((await controller.findLifecycleState(project, "codex", "parent"))?.claimedPaths, ["api:one.ts", "web:two.ts"]);
+  assert.deepEqual((await controller.findLifecycleState(project, "parent"))?.claimedPaths, ["api:one.ts", "web:two.ts"]);
 });
 
 test("plan-selected release resolves each repository under its lock and only moves what the child's plan selects", async () => {
@@ -1442,12 +1440,12 @@ test("plan-selected release resolves each repository under its lock and only mov
   );
   for (const [rootId, files] of [["api", ["one.ts", "keep.ts"]], ["web", ["two.ts"]]] as const) {
     const cwd = `C:/repo/${rootId}`;
-    await local.createPlan({ cwd, harness: "codex", threadId: "parent", paths: files.map(file => `${cwd}/${file}`), intentName: "parent work", intentDescription: "" });
+    await local.createPlan({ cwd, threadId: "parent", paths: files.map(file => `${cwd}/${file}`), intentName: "parent work", intentDescription: "" });
     await local.startArc({ cwd });
   }
   const input = {
-    cwd: project.cwd, harness: "codex" as const, threadId: "parent", paths: [],
-    destination: { harness: "codex" as const, threadId: "child" },
+    cwd: project.cwd, threadId: "parent", paths: [],
+    destination: { threadId: "child" },
   };
   const nothing = { addPaths: [], removePaths: [] };
 
@@ -1464,9 +1462,9 @@ test("plan-selected release resolves each repository under its lock and only mov
   assert.deepEqual(local.planTransferInputs.findLast(({ cwd }) => cwd === "C:/repo/api")?.removePaths.map(value => value.replace(/\\/gu, "/")), ["C:/repo/api/keep.ts"]);
   assert.deepEqual(local.transferCalls, [{ cwd: "C:/repo/api", paths: ["one.ts"] }]);
   assert.deepEqual(local.preparedPlanEdits.map(edit => edit?.removePaths.map(value => value.replace(/\\/gu, "/"))), [["C:/repo/api/keep.ts"]]);
-  assert.deepEqual((await controller.findLifecycleState(project, "codex", "parent"))?.claimedPaths, ["web:two.ts"]);
+  assert.deepEqual((await controller.findLifecycleState(project, "parent"))?.claimedPaths, ["web:two.ts"]);
 
-  await local.createPlan({ cwd: "C:/repo/api", harness: "codex", threadId: "parent", paths: ["C:/repo/api/one.ts"], intentName: "parent work", intentDescription: "" });
+  await local.createPlan({ cwd: "C:/repo/api", threadId: "parent", paths: ["C:/repo/api/one.ts"], intentName: "parent work", intentDescription: "" });
   await local.startArc({ cwd: "C:/repo/api" });
   local.planTransfers.set("C:/repo/web", { selectedPaths: ["two.ts"], editsPlan: false });
   local.transferFailureRoots.add("C:/repo/web");
@@ -1484,20 +1482,19 @@ test("workspace transfers preserve explicit leave-stash intent for each reposito
       async root => root,
     );
     await local.createPlan({
-      cwd: "C:/repo/web", harness: "codex", threadId: "parent",
+      cwd: "C:/repo/web", threadId: "parent",
       paths: ["C:/repo/web/two.ts"], intentName: "saved parent work", intentDescription: "",
     });
     await local.startArc({ cwd: "C:/repo/web" });
     await controller.execute(project, {
-      cwd: project.cwd, harness: "codex", threadId: "parent", action: "arcStash",
+      cwd: project.cwd, threadId: "parent", action: "arcStash",
     });
     local.addLiveClaimsOverSavedStash("C:/repo/web", ["three.ts"]);
 
     if (route === "release") {
       await controller.releaseToChild(project, {
         cwd: project.cwd,
-        destination: { harness: "codex", threadId: "child" },
-        harness: "codex",
+        destination: { threadId: "child" },
         paths: ["web:three.ts"],
         threadId: "parent",
         transferStash: false,
@@ -1507,8 +1504,7 @@ test("workspace transfers preserve explicit leave-stash intent for each reposito
     } else {
       await controller.adopt(project, {
         cwd: project.cwd,
-        harness: "codex",
-        source: { harness: "codex", threadId: "parent" },
+        source: { threadId: "parent" },
         threadId: "child",
         transferStash: false,
       }, undefined, route === "selected adoption" ? ["web:three.ts"] : undefined);
@@ -1527,18 +1523,17 @@ test("workspace release transfers saved stash without requiring live claim paths
     async root => root,
   );
   await local.createPlan({
-    cwd: "C:/repo/web", harness: "codex", threadId: "parent",
+    cwd: "C:/repo/web", threadId: "parent",
     paths: ["C:/repo/web/two.ts"], intentName: "saved parent work", intentDescription: "",
   });
   await local.startArc({ cwd: "C:/repo/web" });
   await controller.execute(project, {
-    cwd: project.cwd, harness: "codex", threadId: "parent", action: "arcStash",
+    cwd: project.cwd, threadId: "parent", action: "arcStash",
   });
 
   const result = await controller.releaseToChild(project, {
     cwd: project.cwd,
-    destination: { harness: "codex", threadId: "child" },
-    harness: "codex",
+    destination: { threadId: "child" },
     paths: [],
     threadId: "parent",
     transferStash: true,
@@ -1546,8 +1541,8 @@ test("workspace release transfers saved stash without requiring live claim paths
 
   assert.deepEqual(result.releasedClaims, []);
   assert.deepEqual(result.stashedPaths, ["web:two.ts"]);
-  assert.equal(await controller.findLifecycleState(project, "codex", "parent"), null);
-  assert.deepEqual((await controller.findLifecycleState(project, "codex", "child"))?.stashedPaths, ["web:two.ts"]);
+  assert.equal(await controller.findLifecycleState(project, "parent"), null);
+  assert.deepEqual((await controller.findLifecycleState(project, "child"))?.stashedPaths, ["web:two.ts"]);
 });
 
 test("a caller stash in another root blocks the whole source stash transfer", async () => {
@@ -1561,30 +1556,30 @@ test("a caller stash in another root blocks the whole source stash transfer", as
   for (const [threadId, rootId, file] of [
     ["parent", "api", "one.ts"], ["child", "web", "two.ts"],
   ] as const) {
-    const identity = { cwd: project.cwd, harness: "codex" as const, threadId };
+    const identity = { cwd: project.cwd, threadId };
     const cwd = `C:/repo/${rootId}`;
-    await local.createPlan({ cwd, harness: "codex", threadId, paths: [`${cwd}/${file}`], intentName: "save work", intentDescription: "" });
+    await local.createPlan({ cwd, threadId, paths: [`${cwd}/${file}`], intentName: "save work", intentDescription: "" });
     await local.startArc({ cwd });
     await controller.execute(project, { ...identity, action: "arcStash" });
   }
-  assert.deepEqual((await controller.findLifecycleState(project, "codex", "parent"))?.stashedPaths, ["api:one.ts"]);
-  assert.deepEqual((await controller.findLifecycleState(project, "codex", "child"))?.stashedPaths, ["web:two.ts"]);
+  assert.deepEqual((await controller.findLifecycleState(project, "parent"))?.stashedPaths, ["api:one.ts"]);
+  assert.deepEqual((await controller.findLifecycleState(project, "child"))?.stashedPaths, ["web:two.ts"]);
   await assert.rejects(controller.adopt(project, {
-    cwd: project.cwd, harness: "codex", threadId: "parent",
-    source: { harness: "codex", threadId: "child" }, transferStash: true,
+    cwd: project.cwd, threadId: "parent",
+    source: { threadId: "child" }, transferStash: true,
   }), /already has a stash/u);
   assert.deepEqual(local.adoptionCalls, []);
-  assert.deepEqual((await controller.findLifecycleState(project, "codex", "parent"))?.stashedPaths, ["api:one.ts"]);
-  assert.deepEqual((await controller.findLifecycleState(project, "codex", "child"))?.stashedPaths, ["web:two.ts"]);
+  assert.deepEqual((await controller.findLifecycleState(project, "parent"))?.stashedPaths, ["api:one.ts"]);
+  assert.deepEqual((await controller.findLifecycleState(project, "child"))?.stashedPaths, ["web:two.ts"]);
   await local.createPlan({
-    cwd: "C:/repo/web", harness: "codex", threadId: "parent",
+    cwd: "C:/repo/web", threadId: "parent",
     paths: ["C:/repo/web/two.ts"], intentName: "continue work", intentDescription: "",
   });
   await local.startArc({ cwd: "C:/repo/web" });
   await assert.rejects(controller.execute(project, {
-    cwd: project.cwd, harness: "codex", threadId: "parent", action: "arcStash",
+    cwd: project.cwd, threadId: "parent", action: "arcStash",
   }), /already has a stash/u);
-  assert.deepEqual((await controller.findLifecycleState(project, "codex", "parent"))?.stashedPaths, ["api:one.ts"]);
+  assert.deepEqual((await controller.findLifecycleState(project, "parent"))?.stashedPaths, ["api:one.ts"]);
 });
 
 test("workspace retention defers a whole thread before pruning any repository member", async () => {
@@ -1592,39 +1587,34 @@ test("workspace retention defers a whole thread before pruning any repository me
   const pruned: string[] = [];
   const durableByRepository: Array<{ cwd: string; proposalIds: string[] }> = [];
   const controller = new WorkbenchWorkspaceGitArcController({
-    canPruneThreadHistory: async ({ cwd, harness, threadId }: { cwd: string; harness: string; threadId: string }) => (
-      harness !== "codex" || threadId !== "deferred" || cwd.endsWith("api")
+    canPruneThreadHistory: async ({ cwd, threadId }: { cwd: string; threadId: string }) => (
+      threadId !== "deferred" || cwd.endsWith("api")
     ),
     pruneThreadHistory: async ({
-      cwd, durableProposalIds, harness, threadId,
-    }: { cwd: string; durableProposalIds: string[]; harness: string; threadId: string }) => {
-      pruned.push(`${cwd}:${harness}:${threadId}`);
+      cwd, durableProposalIds, threadId,
+    }: { cwd: string; durableProposalIds: string[]; threadId: string }) => {
+      pruned.push(`${cwd}:${threadId}`);
       if (threadId === "eligible") durableByRepository.push({ cwd, proposalIds: durableProposalIds });
       return { prunedRefCount: 1, registryEntryRemoved: true };
     },
   } as unknown as WorkbenchGitCheckpointController, new WorkbenchThreadTransitionCoordinator(), async root => root);
   const result = await controller.pruneThreadHistories(project, [
-    { harness: "codex", threadId: "deferred" },
+    { threadId: "deferred" },
     {
       durableProposalIds: [
         { proposalIds: ["api-proposal"], rootId: "api" },
         { proposalIds: ["web-proposal"], rootId: "web" },
       ],
-      harness: "codex",
       threadId: "eligible",
     },
-    { harness: "opencode", threadId: "deferred" },
   ]);
-  assert.deepEqual(result.deferredIdentities, [{ harness: "codex", threadId: "deferred" }]);
-  assert.deepEqual(pruned, [
-    "C:/repo/api:codex:eligible", "C:/repo/web:codex:eligible",
-    "C:/repo/api:opencode:deferred", "C:/repo/web:opencode:deferred",
-  ]);
+  assert.deepEqual(result.deferredIdentities, [{ threadId: "deferred" }]);
+  assert.deepEqual(pruned, ["C:/repo/api:eligible", "C:/repo/web:eligible"]);
   assert.deepEqual(durableByRepository, [
     { cwd: "C:/repo/api", proposalIds: ["api-proposal"] },
     { cwd: "C:/repo/web", proposalIds: ["web-proposal"] },
   ]);
-  assert.equal(result.prunedRefCount, 4);
+  assert.equal(result.prunedRefCount, 2);
 });
 
 function createNestedWorktreeController(options: { snapshots?: WorkbenchGitClaimSnapshot[] } = {}) {
@@ -1646,7 +1636,7 @@ const nestedClaims = (addPaths: string[]) => ({
 test("nested worktree paths join the worktree's arc while main paths read like a single repository", async () => {
   const { controller, local } = createNestedWorktreeController();
   const project = createNestedWorktreeProject("C:/repo/main");
-  const identity = { cwd: project.cwd, harness: "codex" as const, threadId: "thread-one" };
+  const identity = { cwd: project.cwd, threadId: "thread-one" };
   await controller.execute(project, { ...identity, ...nestedClaims(["src/main.ts", ".worktrees/lab/src/lab.ts", "lab:src/other.ts"]) });
   assert.deepEqual(local.claimEditCalls.map(({ addPaths, cwd }) => ({ addPaths, cwd })), [
     { addPaths: [path.resolve("C:/repo/main/src/main.ts")], cwd: "C:/repo/main" },
@@ -1655,7 +1645,7 @@ test("nested worktree paths join the worktree's arc while main paths read like a
       cwd: "C:/repo/main/.worktrees/lab",
     },
   ]);
-  const lifecycle = await controller.findLifecycleState(project, "codex", "thread-one");
+  const lifecycle = await controller.findLifecycleState(project, "thread-one");
   assert.deepEqual([...lifecycle?.claimedPaths ?? []].sort(), ["lab:src/lab.ts", "lab:src/other.ts", "src/main.ts"]);
 
   const fresh = createNestedWorktreeController().controller;
@@ -1668,7 +1658,7 @@ test("nested worktree paths join the worktree's arc while main paths read like a
 test("status reads a nested worktree only once the thread holds arc state there", async () => {
   const { controller, local } = createNestedWorktreeController();
   const project = createNestedWorktreeProject("C:/repo/main");
-  const identity = { cwd: project.cwd, harness: "codex" as const, threadId: "thread-one" };
+  const identity = { cwd: project.cwd, threadId: "thread-one" };
   const reads: string[] = [];
   Object.assign(local, {
     readStatus: async (input: { cwd: string }) => {
@@ -1689,7 +1679,7 @@ test("status reads a nested worktree only once the thread holds arc state there"
 test("unnamed proposals belong to the root their paths name, defaulting to the caller's root", async () => {
   const { controller } = createNestedWorktreeController();
   const project = createNestedWorktreeProject("C:/repo/main");
-  const identity = { cwd: project.cwd, harness: "codex" as const, threadId: "thread-one" };
+  const identity = { cwd: project.cwd, threadId: "thread-one" };
   await controller.execute(project, { ...identity, ...nestedClaims(["src/main.ts", "lab:src/lab.ts"]) });
   const proposal = { ...identity, action: "proposalCreate" as const, amend: false, description: "", title: "change" };
   const lab = await controller.execute(project, { ...proposal, paths: [".worktrees/lab/src/lab.ts"] }) as { paths: string[]; rootId: string };
@@ -1704,7 +1694,7 @@ test("a claim-view mirror reads only the repository containing its directory", a
   const project = createNestedWorktreeProject("C:/repo/main");
   const views: string[] = [];
   Object.assign(local, { readClaimView: async (input: { cwd: string }) => { views.push(input.cwd); return { repoRoot: input.cwd }; } });
-  const tree = { cwd: project.cwd, harness: "codex" as const, threadId: "thread-one", action: "arcTree" as const, holdOwn: false, paths: [] };
+  const tree = { cwd: project.cwd, threadId: "thread-one", action: "arcTree" as const, holdOwn: false, paths: [] };
   await controller.execute(project, { ...tree, into: "C:/repo/main/.worktrees/lab/.mirror" });
   await controller.execute(project, { ...tree, into: "C:/repo/main/.mirror" });
   assert.deepEqual(views, ["C:/repo/main/.worktrees/lab", "C:/repo/main"]);
@@ -1714,7 +1704,7 @@ test("nested worktree claim stats belong to the worktree's own project", async (
   const snapshots: WorkbenchGitClaimSnapshot[] = [];
   const { controller } = createNestedWorktreeController({ snapshots });
   const project = createNestedWorktreeProject("C:/repo/main");
-  await controller.execute(project, { cwd: project.cwd, harness: "codex", threadId: "thread-one", ...nestedClaims(["src/main.ts", "lab:src/lab.ts"]) });
+  await controller.execute(project, { cwd: project.cwd, threadId: "thread-one", ...nestedClaims(["src/main.ts", "lab:src/lab.ts"]) });
   assert.deepEqual(snapshots.map(({ projectId, roots }) => ({ projectId, roots })), [
     { projectId: "main-project", roots: [{ paths: ["src/main.ts"], rootId: "main" }] },
     { projectId: "lab-project", roots: [{ paths: ["src/lab.ts"], rootId: "lab-checkout" }] },
@@ -1741,10 +1731,10 @@ test("nested worktree files follow the worktree's own ignore rules, not the cont
   await commit(lab, "lab ignores");
   const project = createNestedWorktreeProject(main);
   const { controller } = createNestedWorktreeController();
-  await controller.execute(project, { cwd: main, harness: "codex", threadId: "thread-one", ...nestedClaims(["lab:src/lab.ts"]) });
+  await controller.execute(project, { cwd: main, threadId: "thread-one", ...nestedClaims(["lab:src/lab.ts"]) });
   const allowed = [path.join(lab, "src", "lab.ts"), path.join(lab, "debug.log"), path.join(main, "scratch.tmp")];
   const uncovered = [path.join(lab, "src", "other.ts"), path.join(lab, "notes.tmp"), path.join(lab, "keep.log")];
-  assert.deepEqual(withoutClaimedPaths(await controller.checkActiveClaimPaths(project, "codex", "thread-one", [...allowed, ...uncovered])), {
+  assert.deepEqual(withoutClaimedPaths(await controller.checkActiveClaimPaths(project, "thread-one", [...allowed, ...uncovered])), {
     allowed: false, pendingProposals: [], uncoveredPaths: uncovered,
   });
 });
@@ -1770,21 +1760,21 @@ test("process documents hide, back up and restore in each document's own reposit
   await writeFile(notes, "notes\n", "utf8");
   await writeFile(plan, "plan\n", "utf8");
 
-  await controller.admitProcessDocuments(project, "codex", "thread", listed);
+  await controller.admitProcessDocuments(project, "thread", listed);
   assert.equal(await status(api), "");
   assert.equal(await status(web), "");
-  assert.equal((await controller.backupProcessDocuments(project, "codex", "thread", listed)).length, 2);
-  assert.deepEqual(await controller.backupProcessDocuments(project, "codex", "thread", listed), []);
+  assert.equal((await controller.backupProcessDocuments(project, "thread", listed)).length, 2);
+  assert.deepEqual(await controller.backupProcessDocuments(project, "thread", listed), []);
 
   await writeFile(notes, "mangled\n", "utf8");
   await writeFile(plan, "mangled\n", "utf8");
   await controller.execute(project, GitCheckpointRequestSchema.parse({
-    action: "restore", checkpointCommit: "process-documents", cwd: project.cwd, harness: "codex", paths: listed, threadId: "thread",
+    action: "restore", checkpointCommit: "process-documents", cwd: project.cwd, paths: listed, threadId: "thread",
   }));
   assert.equal(await readFile(notes, "utf8"), "notes\n");
   assert.equal(await readFile(plan, "utf8"), "plan\n");
 
-  await controller.admitProcessDocuments(project, "codex", "thread", ["notes.md"]);
+  await controller.admitProcessDocuments(project, "thread", ["notes.md"]);
   assert.equal(await status(api), "");
   assert.match(await status(web), /plan\.md/u, "dropping a document unhides it in its own repository");
 
@@ -1792,9 +1782,9 @@ test("process documents hide, back up and restore in each document's own reposit
     new WorkbenchGitCheckpointControllerImpl(), new WorkbenchThreadTransitionCoordinator(), async rootPath => rootPath === plain ? null : rootPath,
   );
   const mixed = createWorkspace(api, plain);
-  await withoutRepository.admitProcessDocuments(mixed, "codex", "thread", ["notes.md", "web:loose.md"]);
+  await withoutRepository.admitProcessDocuments(mixed, "thread", ["notes.md", "web:loose.md"]);
   assert.equal(await status(api), "", "a root without a repository only skips hiding");
-  assert.equal((await withoutRepository.backupProcessDocuments(mixed, "codex", "thread", ["web:loose.md"])).length, 0);
+  assert.equal((await withoutRepository.backupProcessDocuments(mixed, "thread", ["web:loose.md"])).length, 0);
 });
 
 test("workspace selected restore routes proposal ids to their repository and never turns an explicit ref into a ref-free restore", async context => {
@@ -1803,7 +1793,7 @@ test("workspace selected restore routes proposal ids to their repository and nev
   const base = await realpath(temporary.path);
   const [api, web] = [path.join(base, "api"), path.join(base, "web")];
   const local = new WorkbenchGitCheckpointControllerImpl();
-  const identity = { harness: "codex" as const, threadId: "thread" };
+  const identity = { threadId: "thread" };
   for (const [repository, files] of [[api, ["a.txt"]], [web, ["b.txt", "c.txt"]]] as const) {
     await execFileAsync("git", ["init", "-q", repository], { windowsHide: true });
     for (const [key, value] of [["user.name", "fixture"], ["user.email", "fixture@example.com"], ["core.autocrlf", "false"]]) {
@@ -1868,7 +1858,7 @@ test("machine roots claim existing files by absolute path, admit scratch edits, 
     new WorkbenchGitCheckpointControllerImpl(), new WorkbenchThreadTransitionCoordinator(),
     async (rootPath) => rootPath === drive ? drive : enclosingRepository,
   );
-  const identity = { cwd: daemonWorkspaceRoot, harness: "codex" as const, threadId: "machine-thread" };
+  const identity = { cwd: daemonWorkspaceRoot, threadId: "machine-thread" };
   const display = (absolute: string) => path.resolve(absolute).replace(/\\/gu, "/");
 
   await controller.execute(project, {
@@ -1877,7 +1867,7 @@ test("machine roots claim existing files by absolute path, admit scratch edits, 
   await writeFile(config, "changed\n", "utf8");
   await writeFile(cached, "recached\n", "utf8");
   await writeFile(fresh, "created after claiming\n", "utf8");
-  assert.deepEqual((await controller.findLifecycleState(project, "codex", "machine-thread"))?.claimedPaths, [display(config), display(fresh), display(cached)].sort());
+  assert.deepEqual((await controller.findLifecycleState(project, "machine-thread"))?.claimedPaths, [display(config), display(fresh), display(cached)].sort());
   const machine = new WorkbenchGitRepository(drive);
   const baseline = await machine.readTreeFiles("HEAD", ["notes/config.txt", "repo/cache/data.txt"]);
   assert.equal(baseline.get("notes/config.txt")?.bytes.toString("utf8"), "original\n");
@@ -1885,7 +1875,7 @@ test("machine roots claim existing files by absolute path, admit scratch edits, 
   assert.deepEqual(await machine.listWorktreeChangedPaths("HEAD", ["notes/config.txt", "repo/cache/data.txt"]), ["notes/config.txt", "repo/cache/data.txt"]);
 
   const other = path.join(drive, "notes", "other.txt");
-  assert.deepEqual(withoutClaimedPaths(await controller.checkActiveClaimPaths(project, "codex", "machine-thread", [config, path.join(daemonWorkspaceRoot, "tmp.txt"), other])), {
+  assert.deepEqual(withoutClaimedPaths(await controller.checkActiveClaimPaths(project, "machine-thread", [config, path.join(daemonWorkspaceRoot, "tmp.txt"), other])), {
     allowed: false, pendingProposals: [], uncoveredPaths: [other],
   });
   // Claimed folders become file claims, so deleting a machine folder is admitted by those files, inside nested repositories too.
@@ -1896,12 +1886,12 @@ test("machine roots claim existing files by absolute path, admit scratch edits, 
     action: "arcClaims", addPaths: [archive], adoptPaths: [], removePaths: [], roots: [], inherit: true, ...identity,
   });
   const cacheFolder = path.join(drive, "repo", "cache");
-  assert.deepEqual(withoutClaimedPaths(await controller.checkActiveClaimPaths(project, "codex", "machine-thread", [archive, cacheFolder])), {
+  assert.deepEqual(withoutClaimedPaths(await controller.checkActiveClaimPaths(project, "machine-thread", [archive, cacheFolder])), {
     allowed: true, pendingProposals: [], uncoveredPaths: [],
   });
   const stray = path.join(archive, "stray.txt");
   await writeFile(stray, "unclaimed\n", "utf8");
-  assert.deepEqual(withoutClaimedPaths(await controller.checkActiveClaimPaths(project, "codex", "machine-thread", [archive])), {
+  assert.deepEqual(withoutClaimedPaths(await controller.checkActiveClaimPaths(project, "machine-thread", [archive])), {
     allowed: false, pendingProposals: [], uncoveredPaths: [stray],
   });
   await rm(stray);

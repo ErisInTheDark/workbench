@@ -5,6 +5,7 @@
  * - WorkspaceCommandSchema: closed method registry and bounded JSON edge validation before owner validation.
  * - WORKSPACE_COMMAND_NOT_SENT/WORKSPACE_COMMAND_UNCERTAIN: distinguish dispatch outcomes.
  * - WorkspaceThreadMutation/WorkspaceThreadMutationSchema: admitted thread state operations.
+ * - LegacyWorkspaceThreadMutation: the provider-addressed form clients send while older app servers run.
  * - WorkspaceThreadActionSchema: identity-addressed user actions.
  * - WorkspaceThreadActionResult/WorkspaceThreadActionResultSchema: app result for thread actions.
  * - WorkspaceDraftLaunchSchema: saved-draft launch intent.
@@ -25,6 +26,7 @@ import { ProjectLocationReferenceSchema } from "../project/project-location";
 import { DaemonIdSchema, ThreadReferenceSchema, LogicalProjectIdSchema, ThreadDisplayKeySchema } from "../identity";
 import { WorkbenchThreadStateRequestSchema, WorkbenchHomeThreadDisplayOrderSchema, type WorkbenchThreadStateRequest } from "../thread/thread-state";
 import { WorkbenchThreadDisplayOrderSchema } from "../thread/thread-display-order";
+import { CanonicalThreadDisplayKeySchema, canonicalThreadDisplayKey } from "../thread/thread-display-layout";
 import { NetworkTargetSchema } from "../network/network-access";
 import { WorkbenchMessageContextSchema } from "../provider/provider-input";
 import {
@@ -107,6 +109,10 @@ const threadMutationMethods = [
   "workbench/thread-state/archive/set",
 ] as const;
 export type WorkspaceThreadMutation = Extract<WorkbenchThreadStateRequest, { method: typeof threadMutationMethods[number] }>;
+/** How clients address a thread mutation while app servers that predate thread-keyed identity run; drop with them. */
+export type LegacyWorkspaceThreadMutation = WorkspaceThreadMutation extends infer Mutation
+  ? Mutation extends { threadId: infer ThreadId } ? Omit<Mutation, "threadId"> & { identity: { harness: string; threadId: ThreadId } } : never
+  : never;
 export const WorkspaceThreadMutationSchema = WorkbenchThreadStateRequestSchema
   .refine(value => threadMutationMethods.some(method => method === value.method), "Not a workspace thread mutation.")
   .transform(value => value as WorkspaceThreadMutation);
@@ -162,21 +168,23 @@ export const WorkspaceSearchResponseSchema = z.object({
   corrections: z.array(WorkbenchSearchCorrectionSchema).max(16).optional(),
 }).strict();
 
+const layoutKey = CanonicalThreadDisplayKeySchema;
+const projectLayoutKey = z.preprocess(value => typeof value === "string" ? canonicalThreadDisplayKey(value) : value, ThreadDisplayKeySchema);
 const layoutEdit = {
   move: z.object({
-    kind: z.literal("move"), sourceKey: z.string().min(1),
-    destinationFolderId: z.uuid().nullable(), beforeKey: z.string().min(1).nullable(),
+    kind: z.literal("move"), sourceKey: layoutKey,
+    destinationFolderId: z.uuid().nullable(), beforeKey: layoutKey.nullable(),
   }).strict(),
   drop: z.object({
-    kind: z.literal("drop"), sourceKey: z.string().min(1), targetKey: z.string().min(1),
+    kind: z.literal("drop"), sourceKey: layoutKey, targetKey: layoutKey,
     destinationFolderId: z.uuid().nullable(), folderId: z.uuid().optional(),
   }).strict(),
   rename: z.object({ kind: z.literal("rename"), folderId: z.uuid(), title: z.string().trim().min(1).max(80) }).strict(),
 };
 const section = z.enum(["pinned", "snoozed", "settled"]);
 export const WorkspaceHomeLayoutIntentSchema = z.object({
-  sourceKey: z.string().min(1), section,
-  destinationFolderKey: z.string().min(1).nullable(), beforeKey: z.string().min(1).nullable(),
+  sourceKey: layoutKey, section,
+  destinationFolderKey: layoutKey.nullable(), beforeKey: layoutKey.nullable(),
 }).strict();
 export type WorkspaceHomeLayoutIntent = z.infer<typeof WorkspaceHomeLayoutIntentSchema>;
 const layoutRevision = { expectedRevision: z.number().int().nonnegative() };
@@ -192,8 +200,8 @@ export const WorkspaceLayoutRequestSchema = z.discriminatedUnion("action", [
   }).strict(),
   z.object({ ...layoutRevision, action: z.literal("projectEdit"), logicalProjectId: LogicalProjectIdSchema,
     intent: z.discriminatedUnion("kind", [
-      layoutEdit.move.extend({ sourceKey: ThreadDisplayKeySchema, section }),
-      layoutEdit.drop.extend({ sourceKey: ThreadDisplayKeySchema, targetKey: ThreadDisplayKeySchema, section }),
+      layoutEdit.move.extend({ sourceKey: projectLayoutKey, section }),
+      layoutEdit.drop.extend({ sourceKey: projectLayoutKey, targetKey: projectLayoutKey, section }),
       layoutEdit.rename,
     ]),
   }).strict(),

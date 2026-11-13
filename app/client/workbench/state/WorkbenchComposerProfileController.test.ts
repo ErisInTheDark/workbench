@@ -179,7 +179,7 @@ test("draft snapshots retain approval choices through saves and a replacement co
   context.after(() => controller.dispose());
   const slot: WorkbenchComposerProfileSlot = {
     kind: "draft", projectId: fixtureIdentityValues.ProjectId["project-a"],
-    draftId: fixtureIdentityValues.DraftId["draft-a"], harness: "codex",
+    draftId: fixtureIdentityValues.DraftId["draft-a"],
   };
   assert.deepEqual(controller.getDraftSelection(slot, CODEX_SETTINGS), { kind: "custom", settings: CODEX_SETTINGS });
   for (const kind of ["custom", "profile"] as const) {
@@ -206,7 +206,7 @@ test("draft snapshots retain approval choices through saves and a replacement co
 
 test("missing daemon selection never resolves settings from a raw thread", async () => {
   const { controller } = await createController();
-  const slot = { kind: "thread" as const, harness: "codex" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a"), threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") };
+  const slot = { kind: "thread" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a"), threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") };
   assert.equal(controller.resolveSettings(slot), null);
   controller.dispose();
 });
@@ -215,7 +215,7 @@ test("empty target reads finish loading and allow a profile to be selected", asy
   const { controller } = await createController([profile()]);
   const slots: WorkbenchComposerProfileSlot[] = [
     { kind: "new-thread", projectId: fixtureIdentityValues.ProjectId["project-a"] },
-    { kind: "draft", projectId: fixtureIdentityValues.ProjectId["project-a"], harness: "codex", draftId: fixtureIdentityValues.DraftId["draft-a"] },
+    { kind: "draft", projectId: fixtureIdentityValues.ProjectId["project-a"], draftId: fixtureIdentityValues.DraftId["draft-a"] },
   ];
   try {
     for (const slot of slots) {
@@ -234,7 +234,7 @@ test("empty target reads finish loading and allow a profile to be selected", asy
 
 test("targets requested before connection load when persistence arrives", async () => {
   const controller = new WorkbenchComposerProfileController();
-  const slot = { kind: "thread" as const, harness: "codex" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a"), threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") };
+  const slot = { kind: "thread" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a"), threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") };
   const targets = new MemoryTargetPersistence();
   await targets.write(slot, { kind: "custom", settings: CODEX_SETTINGS });
   let notifications = 0;
@@ -252,7 +252,7 @@ test("targets requested before connection load when persistence arrives", async 
 
 test("disconnect fences late reads without severing profile subscribers", async () => {
   const controller = new WorkbenchComposerProfileController();
-  const slot = { kind: "thread" as const, harness: "codex" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a"), threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") };
+  const slot = { kind: "thread" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a"), threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") };
   let release!: (selection: WorkbenchComposerProfileTargetSelection) => void;
   const pending = new Promise<WorkbenchComposerProfileTargetSelection>((resolve) => { release = resolve; });
   await controller.initializeTargetPersistence({ read: async () => pending, write: async () => undefined });
@@ -278,7 +278,7 @@ test("draft profile reads wait for app facts while configured threads still read
   const daemon = new WorkbenchDaemonClient({
     request: async <TResponse>() => { reads++; return { selection: { kind: "custom", settings: CODEX_SETTINGS } } as TResponse; },
   });
-  const slot = { kind: "draft" as const, harness: "codex" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a"), draftId: fixtureIdentitySchemas.DraftIdSchema.parse("draft") };
+  const slot = { kind: "draft" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a"), draftId: fixtureIdentitySchemas.DraftIdSchema.parse("draft") };
   const appDrafts = { ready: async () => saving,
     draft: (id: string) => {
       assert.equal(id, slot.draftId);
@@ -291,7 +291,7 @@ test("draft profile reads wait for app facts while configured threads still read
   release();
   assert.deepEqual(await reading, { kind: "custom", settings: CODEX_SETTINGS });
   assert.equal(reads, 0);
-  await persistence.read({ kind: "thread", harness: "codex", projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] });
+  await persistence.read({ kind: "thread", projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] });
   assert.equal(reads, 1);
 });
 
@@ -300,7 +300,7 @@ test("draft profile edits await app acknowledgement and preserve failed-save pro
   const saving = new Promise<void>((resolve) => { release = resolve; });
   let writes = 0;
   const daemon = new WorkbenchDaemonClient({ request: async () => { throw new Error("Draft profiles are app-owned."); } });
-  const slot = { kind: "draft" as const, harness: "codex" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a"), draftId: fixtureIdentitySchemas.DraftIdSchema.parse("draft") };
+  const slot = { kind: "draft" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a"), draftId: fixtureIdentitySchemas.DraftIdSchema.parse("draft") };
   const selection = { kind: "custom" as const, settings: CODEX_SETTINGS };
   let fail = false;
   const appDrafts = {
@@ -407,15 +407,16 @@ test("scope changes retain stable ids and preserve hidden out-of-scope links", a
 
 test("materialization copies only compatible profile links to durable destination slots", async () => {
   const sourceSlot = { kind: "new-thread" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a") };
-  const { controller, targets } = await createController([profile()]);
+  const { controller, targets } = await createController([profile(), profile({ id: "copilot-profile", harness: "copilot" })]);
   controller.selectProfile(sourceSlot, "profile-a");
   await controller.loadSelection(sourceSlot);
 
   controller.materializeSelection(sourceSlot, fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-a"), "codex");
   controller.materializeSelection(sourceSlot, fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-b"), "copilot");
-  assert.equal(controller.getSelectedProfile({ harness: "codex", kind: "thread", projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-a"] })?.id, "profile-a");
-  assert.equal(controller.getSelection({ harness: "copilot", kind: "thread", projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-b"] }).kind, "custom");
-  assert.equal(controller.selectProfile({ harness: "copilot", kind: "thread", projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-c"] }, "profile-a"), false);
+  assert.equal(controller.getSelectedProfile({ kind: "thread", projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-a"] })?.id, "profile-a");
+  assert.equal(controller.getSelection({ kind: "thread", projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-b"] }).kind, "custom");
+  // A materialized thread runs on its saved selection's provider, so another provider's profile cannot link to it.
+  assert.equal(controller.selectProfile({ kind: "thread", projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-a"] }, "copilot-profile"), false);
   assert.equal(targets.selections.size, 1);
   controller.dispose();
 });
@@ -439,7 +440,7 @@ test("a stored profile can change provider and project agents cannot be promoted
 });
 
 test("deleting a definition previews Custom without rewriting the saved snapshot", async () => {
-  const slot = { harness: "codex" as const, kind: "thread" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a"), threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-a") };
+  const slot = { kind: "thread" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a"), threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-a") };
   const { controller, targets } = await createController([profile()]);
   controller.selectProfile(slot, "profile-a");
   await controller.waitForSelection(slot);
@@ -454,7 +455,7 @@ test("deleting a definition previews Custom without rewriting the saved snapshot
 });
 
 test("a provider-drifted linked profile previews its saved Custom snapshot", async () => {
-  const slot = { harness: "codex" as const, kind: "thread" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a"), threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-a") };
+  const slot = { kind: "thread" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a"), threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-a") };
   const { controller, targets } = await createController([profile()]);
   controller.selectProfile(slot, "profile-a");
   await controller.waitForSelection(slot);
@@ -526,22 +527,20 @@ test("profile resolution preserves the thread payload contract", async () => {
   controller.dispose();
 });
 
-test("draft profile slots stay UUID-isolated and provider-mobile", async () => {
+test("draft profile slots stay UUID-isolated", async () => {
   const { controller } = await createController([profile()]);
-  const first = { draftId: fixtureIdentitySchemas.DraftIdSchema.parse("11111111-1111-4111-8111-111111111111"), harness: "codex" as const, kind: "draft" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a") };
+  const first = { draftId: fixtureIdentitySchemas.DraftIdSchema.parse("11111111-1111-4111-8111-111111111111"), kind: "draft" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a") };
   const second = { ...first, draftId: fixtureIdentitySchemas.DraftIdSchema.parse("22222222-2222-4222-8222-222222222222") };
 
   assert.equal(controller.selectProfile(first, "profile-a"), true);
   assert.deepEqual(controller.getSelection(first), { kind: "profile", profileId: "profile-a", settings: CODEX_SETTINGS });
   assert.deepEqual(controller.getSelection(second), { kind: "custom" });
-  // A draft is not provider-bound: selecting the profile at another provider retargets the draft.
-  assert.equal(controller.selectProfile({ ...first, harness: "opencode" }, "profile-a"), true);
-  assert.equal(controller.getSelectedProfile({ ...first, harness: "opencode" })?.id, "profile-a");
+  assert.equal(controller.getSelectedProfile(first)?.id, "profile-a");
   controller.dispose();
 });
 
 test("a draft adopts a drifted linked profile's provider instead of falling back", async () => {
-  const slot = { draftId: fixtureIdentitySchemas.DraftIdSchema.parse("33333333-3333-4333-8333-333333333333"), harness: "codex" as const, kind: "draft" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a") };
+  const slot = { draftId: fixtureIdentitySchemas.DraftIdSchema.parse("33333333-3333-4333-8333-333333333333"), kind: "draft" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a") };
   const { controller } = await createController([profile()]);
   controller.selectProfile(slot, "profile-a");
   await controller.waitForSelection(slot);
@@ -578,7 +577,7 @@ test("definition edits update next-turn preview without rewriting target snapsho
 
 test("reopening refreshes an externally edited definition", async () => {
   const { controller, persistence, targets } = await createController([profile()]);
-  const slot = { kind: "thread" as const, harness: "codex" as const, projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-a"] };
+  const slot = { kind: "thread" as const, projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-a"] };
   await targets.write(slot, { kind: "profile", profileId: "profile-a", settings: CODEX_SETTINGS });
   await controller.loadSelection(slot);
   persistence.profiles = [profile({ model: "external-model" })];
@@ -589,7 +588,7 @@ test("reopening refreshes an externally edited definition", async () => {
 
 test("a pushed target does not discard the current catalogue refresh", async (context) => {
   const { controller, persistence, targets } = await createController([profile()]);
-  const slot = { kind: "thread" as const, harness: "codex" as const, projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-a"] };
+  const slot = { kind: "thread" as const, projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-a"] };
   const selection = { kind: "profile" as const, profileId: "profile-a", settings: CODEX_SETTINGS };
   await targets.write(slot, selection);
   let release!: () => void;
@@ -606,7 +605,7 @@ test("a pushed target does not discard the current catalogue refresh", async (co
 
 test("a Custom deletion preview still waits for the pending definition save", async (context) => {
   const { controller, persistence } = await createController([profile()]);
-  const slot = { kind: "thread" as const, harness: "codex" as const, projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-a"] };
+  const slot = { kind: "thread" as const, projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-a"] };
   controller.selectProfile(slot, "profile-a");
   await controller.waitForSelection(slot);
   let release!: () => void;
@@ -623,7 +622,7 @@ test("a Custom deletion preview still waits for the pending definition save", as
 
 test("missing pushed snapshots recover next-turn settings and catalogue failures stay visible", async () => {
   const { controller, persistence, targets } = await createController([profile()]);
-  const slot = { kind: "thread" as const, harness: "codex" as const, projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-a"] };
+  const slot = { kind: "thread" as const, projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-a"] };
   const selection = { kind: "profile" as const, profileId: "profile-a", settings: CODEX_SETTINGS };
   await targets.write(slot, selection);
   await controller.observeSelection(slot, null);
@@ -713,7 +712,7 @@ test("target persistence failure restores acknowledged settings and exposes the 
 
 test("Custom provider changes persist before models arrive and only fill the current blank selection", async () => {
   const controller = new WorkbenchComposerProfileController();
-  const slot = { kind: "draft" as const, projectId: fixtureIdentityValues.ProjectId["project-a"], draftId: fixtureIdentityValues.DraftId["draft-a"], harness: "codex" as const };
+  const slot = { kind: "draft" as const, projectId: fixtureIdentityValues.ProjectId["project-a"], draftId: fixtureIdentityValues.DraftId["draft-a"] };
   let saved: WorkbenchComposerProfileTargetSelection = { kind: "custom", settings: CODEX_SETTINGS };
   await controller.initializeTargetPersistence({
     read: async (target) => target.kind === "draft" ? saved : null,
@@ -728,7 +727,7 @@ test("Custom provider changes persist before models arrive and only fill the cur
     contextWindowTokens: null,
   } });
   assert.equal(await controller.fillMissingModel(slot, "opencode", [OPENCODE_MODEL]), true);
-  assert.deepEqual(controller.resolveSettings({ ...slot, harness: "opencode" }), {
+  assert.deepEqual(controller.resolveSettings(slot), {
     harness: "opencode", model: "native/default", agentPath: null, agentSource: null, reasoningEffort: "high", serviceTier: null,
     contextWindowTokens: 200_000,
   });
@@ -741,7 +740,7 @@ test("Custom provider changes persist before models arrive and only fill the cur
 test("a cached model can fill a Custom provider while its blank selection write is still pending", async () => {
   const controller = new WorkbenchComposerProfileController();
   const slot = { kind: "draft" as const, projectId: fixtureIdentityValues.ProjectId["project-a"],
-    draftId: fixtureIdentityValues.DraftId["draft-a"], harness: "codex" as const };
+    draftId: fixtureIdentityValues.DraftId["draft-a"] };
   let saved: WorkbenchComposerProfileTargetSelection = { kind: "custom", settings: CODEX_SETTINGS };
   const blankWrite = Promise.withResolvers<void>();
   await controller.initializeTargetPersistence({
@@ -764,7 +763,7 @@ test("a cached model can fill a Custom provider while its blank selection write 
 test("other provider changes still wait for a supported model before saving", async () => {
   const controller = new WorkbenchComposerProfileController();
   const slot = { kind: "draft" as const, projectId: fixtureIdentityValues.ProjectId["project-a"],
-    draftId: fixtureIdentityValues.DraftId["draft-a"], harness: "opencode" as const };
+    draftId: fixtureIdentityValues.DraftId["draft-a"] };
   let saved: WorkbenchComposerProfileTargetSelection = { kind: "custom", settings: { ...CODEX_SETTINGS, harness: "opencode" } };
   await controller.initializeTargetPersistence({
     read: async () => saved,

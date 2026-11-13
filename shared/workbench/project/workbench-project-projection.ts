@@ -69,7 +69,7 @@ export function projectLogicalHomeDisplayOrder(
   presentation: PresentationSnapshot,
 ): WorkbenchHomeThreadDisplayOrder {
   const byThread = new Map<string, WorkbenchLogicalThreadRow>(rows.flatMap(row => row.entry.entryKind === "draft" ? [] : [[
-    `${row.location.daemonId}/${row.location.projectId}/${row.entry.identity.threadId}`, row,
+    `${row.location.daemonId}/${row.location.projectId}/${row.entry.threadId}`, row,
   ] as const]));
   const byDraft = new Map<string, WorkbenchLogicalThreadRow>(rows.flatMap(row => row.entry.entryKind === "draft"
     ? [[row.entry.draft.draftId, row] as const] : []));
@@ -98,7 +98,7 @@ export function projectLogicalPinnedDisplayOrder(
   presentation: PresentationSnapshot,
 ): WorkbenchThreadDisplayOrder {
   const byThread = new Map<string, WorkbenchLogicalThreadRow>(rows.flatMap(row => row.entry.entryKind === "draft" ? [] : [[
-    `${row.location.daemonId}/${row.location.projectId}/${row.entry.identity.threadId}`, row,
+    `${row.location.daemonId}/${row.location.projectId}/${row.entry.threadId}`, row,
   ] as const]));
   const byDraft = new Map<string, WorkbenchLogicalThreadRow>(rows.flatMap(row => row.entry.entryKind === "draft"
     ? [[row.entry.draft.draftId, row] as const] : []));
@@ -140,7 +140,7 @@ export function projectLogicalThreadDisplayOrder(
 ): WorkbenchThreadDisplayOrder {
   const candidates = rows.filter(row => row.logicalProjectId === logicalProjectId);
   const byThread = new Map<string, WorkbenchLogicalThreadRow>(candidates.flatMap(row => row.entry.entryKind === "draft" ? [] : [[
-    `${row.location.daemonId}/${row.location.projectId}/${row.entry.identity.threadId}`, row,
+    `${row.location.daemonId}/${row.location.projectId}/${row.entry.threadId}`, row,
   ] as const]));
   const byDraft = new Map<string, WorkbenchLogicalThreadRow>(candidates.flatMap(row => row.entry.entryKind === "draft"
     ? [[row.entry.draft.draftId, row] as const] : []));
@@ -258,7 +258,7 @@ export function projectWorkspaceThreadMember(row: WorkbenchProjectedThreadRow): 
     title: entry.title, activityAt: entry.activityAt,
     ref: entry.entryKind === "draft"
       ? { kind: "draft", draftId: entry.draft.draftId, ...(entry.draft.launching ? { launching: true } : {}) }
-      : { kind: "thread", identity: { harness: entry.identity.harness, threadId: entry.identity.threadId } },
+      : { kind: "thread", threadId: entry.threadId, provider: entry.provider },
   };
 }
 
@@ -443,7 +443,7 @@ export function projectLogicalSummaries(
       }
       // Snoozed threads only count while they need attention, and then never as active attention.
       for (const entry of summary.unsettledThreads) {
-        const status = !snoozes.has(entry.identity.threadId) ? entry.status
+        const status = !snoozes.has(entry.threadId) ? entry.status
           : entry.status === "needsAttention" || entry.status === "needsAttentionActive" ? "needsAttention" : null;
         if (!status) continue;
         counts[status] = (counts[status] ?? 0) + 1;

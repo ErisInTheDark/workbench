@@ -7,7 +7,6 @@
  * - GitArcPlanResult/GitArcPlanState/GitArcStartResult: plan and activation results.
  */
 import type { GitCheckpointFileChange } from "workbench-shared/workbench/git/checkpoint-contracts";
-import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import { applyGitClaimChanges, type GitArcClaimChanges, type GitArcPlanningDrift } from "workbench-shared/workbench/git/git-arc-state";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import createGitArcStartDiagnosticError from "./git-arc-start-diagnostics";
@@ -29,14 +28,12 @@ import {
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import {
   type CheckpointMetadata,
-  type GitArcHarness,
   type GitArcSavedStash,
 } from "workbench-shared/workbench/git/git-arc-storage";
 
 interface PlanInput {
   adoptPaths?: string[];
   cwd: string;
-  harness?: GitArcHarness;
   intentDescription?: string;
   intentName: string;
   paths: string[];
@@ -60,7 +57,6 @@ interface PlanOptions {
 
 interface PlanIdentityInput {
   cwd: string;
-  harness?: GitArcHarness;
   threadId: string;
 }
 
@@ -82,7 +78,6 @@ export interface GitArcPlanResult {
 
 export interface GitArcPlanState {
   checkpointCommit: string;
-  harness: string;
   intentDescription: string;
   intentName: string;
   scopePaths: string[];
@@ -175,12 +170,6 @@ export function createGitArcNoopResult(
   };
 }
 
-function normalizeHarness(harness: string | undefined): GitArcHarness {
-  const parsed = ProviderKeySchema.safeParse(harness ?? "codex");
-  if (parsed.success) return parsed.data;
-  throw new GitArcRejectionError({ reason: "invalidHarness" }, "A valid checkpoint harness is required.");
-}
-
 function collapseScopePaths(paths: string[]) {
   const uniquePaths = [...new Set(paths)].sort((left, right) => left.localeCompare(right));
   const scopes = new GitArcPathSet(uniquePaths);
@@ -220,14 +209,13 @@ function presentation(entry: GitArcRegistryEntry) {
 /** Successor work keeps a pending stack whole, otherwise only live (pending or unavailable) proposals; resolved ids drop. */
 async function activationProposalIds(
   store: GitCheckpointStore,
-  harness: GitArcHarness,
   threadId: string,
   current: GitArcRegistryEntry | null,
   retainedArc = current ? presentation(current) : null,
 ) {
   const ids = retainedArc?.proposalIds ?? [];
   if (current?.stackTip || !ids.length) return ids;
-  const live = new Set((await store.readProposalSummaries(harness, threadId, ids))
+  const live = new Set((await store.readProposalSummaries(threadId, ids))
     .filter(({ status }) => status === "proposed" || status === "unavailable")
     .map(({ proposalId }) => proposalId));
   return ids.filter(id => live.has(id));
@@ -246,7 +234,7 @@ export default class GitArcPlanController {
   }
 
   private store(repository: WorkbenchGitRepository) {
-    return new GitCheckpointStore(repository, this.resolveThreadIdentity);
+    return new GitCheckpointStore(repository);
   }
   async listPlanStates({ cwd }: { cwd: string }): Promise<GitArcPlanState[]> {
     const repository = await WorkbenchGitRepository.tryOpen(cwd);
@@ -254,11 +242,10 @@ export default class GitArcPlanController {
     const entries = (await this.registry(repository).list()).filter((entry) => entry.phase === "plan");
     const store = this.store(repository);
     return await Promise.all(entries.map(async (entry) => {
-      const checkpoint = await store.readCheckpoint(normalizeHarness(entry.harness), entry.threadId, entry.checkpointCommit);
+      const checkpoint = await store.readCheckpoint(entry.threadId, entry.checkpointCommit);
       const metadata = requirePlanMetadata(checkpoint.metadata);
       return {
         checkpointCommit: entry.checkpointCommit,
-        harness: entry.harness,
         intentDescription: metadata.intentDescription ?? "",
         intentName: metadata.intentName ?? entry.intentName,
         scopePaths: metadata.scopePaths.length ? repository.normalizePaths(metadata.scopePaths) : [],
@@ -270,17 +257,15 @@ export default class GitArcPlanController {
 
   async findPlanState(input: PlanIdentityInput): Promise<GitArcPlanState | null> {
     const states = await this.listPlanStates({ cwd: input.cwd });
-    const harness = normalizeHarness(input.harness);
-    return states.find((state) => state.harness === harness && state.threadId === input.threadId) ?? null;
+    return states.find((state) => state.threadId === input.threadId) ?? null;
   }
 
   async createPlan(input: PlanInput): Promise<GitArcPlanResult | GitArcNoopResult> {
     const repository = await WorkbenchGitRepository.open(input.cwd);
-    const harness = normalizeHarness(input.harness);
     const registry = this.registry(repository);
-    const current = await registry.find({ harness, threadId: input.threadId });
-    const baselinePlan = await this.readPendingPlan(repository, harness, input.threadId, current);
-    return await this.writePlan(repository, registry, harness, input.threadId, current, {
+    const current = await registry.find({ threadId: input.threadId });
+    const baselinePlan = await this.readPendingPlan(repository, input.threadId, current);
+    return await this.writePlan(repository, registry, input.threadId, current, {
       adoptPaths: input.adoptPaths ?? [],
       intentDescription: input.intentDescription ?? "",
       intentName: input.intentName,
@@ -290,11 +275,10 @@ export default class GitArcPlanController {
 
   async editClaims(input: PlanIdentityInput & GitArcClaimChanges & { intentName?: string; intentDescription?: string; stackParentThreadId?: string | null; start?: boolean }) {
     const repository = await WorkbenchGitRepository.open(input.cwd);
-    const harness = normalizeHarness(input.harness);
     const registry = this.registry(repository);
-    const current = await registry.find({ harness, threadId: input.threadId });
+    const current = await registry.find({ threadId: input.threadId });
     if (input.inherit && !current) throw new GitArcRejectionError({ reason: "missingLifecycle" }, "This thread has no plan or arc to inherit.");
-    const baselinePlan = await this.readPendingPlan(repository, harness, input.threadId, current);
+    const baselinePlan = await this.readPendingPlan(repository, input.threadId, current);
     const existing = baselinePlan?.metadata?.scopePaths ?? (current ? liveClaims(current) : []);
     const normalise = (paths: string[] | undefined) => paths?.length ? repository.normalizePaths(paths) : [];
     const additions = await partitionIgnoredGitArcPaths(repository, input.addPaths ?? []);
@@ -326,9 +310,9 @@ export default class GitArcPlanController {
     };
     const planOptions = { baselinePlan, skippedIgnoredPaths, stackParentThreadId: input.stackParentThreadId };
     const result = input.start
-      ? await this.activatePreparedPlan(repository, registry, harness, input, current,
-        await this.preparePlan(repository, registry, harness, input.threadId, current, planInput, planOptions))
-      : await this.writePlan(repository, registry, harness, input.threadId, current, planInput, planOptions);
+      ? await this.activatePreparedPlan(repository, registry, input, current,
+        await this.preparePlan(repository, registry, input.threadId, current, planInput, planOptions))
+      : await this.writePlan(repository, registry, input.threadId, current, planInput, planOptions);
     const existingPaths = new Set(existing);
     const nextPaths = new Set([...paths, ...(result.kind === "noop" ? [] : result.retainedPaths ?? [])]);
     return {
@@ -352,23 +336,21 @@ export default class GitArcPlanController {
 
   async createAndStartPlan(input: PlanInput): Promise<GitArcStartResult | GitArcNoopResult> {
     const repository = await WorkbenchGitRepository.open(input.cwd);
-    const harness = normalizeHarness(input.harness);
     const registry = this.registry(repository);
-    const current = await registry.find({ harness, threadId: input.threadId });
-    const baselinePlan = await this.readPendingPlan(repository, harness, input.threadId, current);
-    const plan = await this.preparePlan(repository, registry, harness, input.threadId, current, {
+    const current = await registry.find({ threadId: input.threadId });
+    const baselinePlan = await this.readPendingPlan(repository, input.threadId, current);
+    const plan = await this.preparePlan(repository, registry, input.threadId, current, {
       adoptPaths: input.adoptPaths ?? [],
       intentDescription: input.intentDescription ?? "",
       intentName: input.intentName,
       paths: input.paths,
     }, { baselinePlan, stackParentThreadId: input.stackParentThreadId });
-    return await this.activatePreparedPlan(repository, registry, harness, input, current, plan);
+    return await this.activatePreparedPlan(repository, registry, input, current, plan);
   }
 
   private async activatePreparedPlan(
     repository: WorkbenchGitRepository,
     registry: GitArcRegistry,
-    harness: GitArcHarness,
     input: PlanIdentityInput,
     current: GitArcRegistryEntry | null,
     plan: Awaited<ReturnType<GitArcPlanController["preparePlan"]>>,
@@ -382,7 +364,7 @@ export default class GitArcPlanController {
     const guardPaths = [...new Set([...claimPaths, ...plan.baselineClaims])]
       .sort((left, right) => left.localeCompare(right));
 
-    const collisions = findGitArcCollisions(await registry.list(), { harness, threadId: input.threadId }, guardPaths);
+    const collisions = findGitArcCollisions(await registry.list(), { threadId: input.threadId }, guardPaths);
     if (collisions.length) throw new GitArcCollisionError(collisions);
     const permittedDirty = new GitArcPathSet([...plan.adoptPaths, ...(retainedArc?.claimedPaths ?? [])]);
     const unexplained = plan.dirtyPaths.filter((candidate) => !permittedDirty.covers(candidate));
@@ -398,23 +380,21 @@ export default class GitArcPlanController {
     };
     const store = this.store(repository);
     const active = await store.prepareCheckpoint(
-      harness,
       input.threadId,
       await repository.resolveTree(plan.head),
       plan.head,
       activeMetadata,
     );
-    const successor = await this.prepareStashedSuccessor(repository, harness, input.threadId, current);
+    const successor = await this.prepareStashedSuccessor(repository, input.threadId, current);
     const registryMutation = await registry.prepareClaim({
       checkpointCommit: active.checkpointCommit,
       activeClaimedPaths: claimPaths,
       claimedPaths: guardPaths,
-      harness,
       intentDescription: plan.metadata.intentDescription ?? "",
       intentName: plan.metadata.intentName ?? "Unnamed arc",
       phase: "active",
       proposalId: null,
-      proposalIds: await activationProposalIds(store, harness, input.threadId, current, retainedArc),
+      proposalIds: await activationProposalIds(store, input.threadId, current, retainedArc),
       retainedArc: undefined,
       ...(successor ? { savedStash: successor.savedStash } : {}),
       ...(plan.stackTip ? { stackTip: plan.stackTip } : {}),
@@ -444,13 +424,12 @@ export default class GitArcPlanController {
 
   async startArc(input: PlanIdentityInput & { checkpointCommit?: string }): Promise<GitArcStartResult | GitArcNoopResult> {
     const repository = await WorkbenchGitRepository.open(input.cwd);
-    const harness = normalizeHarness(input.harness);
     const registry = this.registry(repository);
-    const current = await registry.find({ harness, threadId: input.threadId });
+    const current = await registry.find({ threadId: input.threadId });
     const checkpointCommit = input.checkpointCommit ?? (current?.phase === "plan" ? current.checkpointCommit : null);
     if (!checkpointCommit) throw new GitArcRejectionError({ reason: "missingInactivePlan" }, "This thread does not have a current inactive Git arc plan.");
     const store = this.store(repository);
-    const plan = await store.readCheckpoint(harness, input.threadId, checkpointCommit);
+    const plan = await store.readCheckpoint(input.threadId, checkpointCommit);
     if (plan.metadata && (plan.metadata.kind === "arc" || plan.metadata.kind === "implement")) {
       const metadata = plan.metadata;
       if (!metadata.scopePaths.length) throw new GitArcRejectionError({ reason: "emptyPlan" }, "An empty Git arc plan cannot start. Add at least one path first.");
@@ -460,7 +439,7 @@ export default class GitArcPlanController {
         return createGitArcNoopResult(repository, partitioned.skippedIgnoredPaths);
       }
       const registryEntries = await registry.list();
-      const collisions = findGitArcCollisions(registryEntries, { harness, threadId: input.threadId }, paths);
+      const collisions = findGitArcCollisions(registryEntries, { threadId: input.threadId }, paths);
       if (collisions.length) throw new GitArcCollisionError(collisions);
       const currentTree = await repository.writeScopedWorktreeTree(paths);
       const changes = await repository.buildFileChanges(plan.checkpointCommit, currentTree, paths);
@@ -469,7 +448,6 @@ export default class GitArcPlanController {
           adoptedPaths: [],
           currentHead: await repository.headOrNull(),
           currentTree,
-          harness,
           planBaseCommit: plan.parent,
           planCheckpointCommit: plan.checkpointCommit,
           planPaths: paths,
@@ -482,12 +460,11 @@ export default class GitArcPlanController {
       const claimed = await registry.claim({
         checkpointCommit: plan.checkpointCommit,
         claimedPaths: paths,
-        harness,
         intentDescription: metadata.intentDescription ?? "",
         intentName: metadata.intentName ?? "Unnamed arc",
         phase: "active",
         proposalId: null,
-        proposalIds: await activationProposalIds(store, harness, input.threadId, current),
+        proposalIds: await activationProposalIds(store, input.threadId, current),
         retainedArc: undefined,
         threadId: input.threadId,
       });
@@ -515,7 +492,7 @@ export default class GitArcPlanController {
       ? (await partitionIgnoredGitArcPaths(repository, metadata.adoptedPaths)).paths
       : [];
     const registryEntries = await registry.list();
-    const collisions = findGitArcCollisions(registryEntries, { harness, threadId: input.threadId }, paths);
+    const collisions = findGitArcCollisions(registryEntries, { threadId: input.threadId }, paths);
     if (collisions.length) throw new GitArcCollisionError(collisions);
     const headIdentity = await repository.readHead();
     const head = headIdentity?.commit ?? null;
@@ -526,7 +503,6 @@ export default class GitArcPlanController {
         adoptedPaths,
         currentHead: head,
         currentTree,
-        harness,
         planBaseCommit: plan.parent,
         planCheckpointCommit: plan.checkpointCommit,
         planPaths: paths,
@@ -561,18 +537,17 @@ export default class GitArcPlanController {
       version: 3,
     };
     const baselineTree = headIdentity?.identity.tree ?? await repository.resolveTree(null);
-    const prepared = await store.prepareCheckpoint(harness, input.threadId, baselineTree, head, activeMetadata);
+    const prepared = await store.prepareCheckpoint(input.threadId, baselineTree, head, activeMetadata);
     const releasedClaims = current ? liveClaims(current) : [];
     const registryMutation = await registry.prepareClaim({
       checkpointCommit: prepared.checkpointCommit,
       activeClaimedPaths: paths,
       claimedPaths: guardPaths,
-      harness,
       intentDescription: metadata.intentDescription ?? "",
       intentName: metadata.intentName ?? "Unnamed arc",
       phase: "active",
       proposalId: null,
-      proposalIds: await activationProposalIds(store, harness, input.threadId, current),
+      proposalIds: await activationProposalIds(store, input.threadId, current),
       retainedArc: undefined,
       threadId: input.threadId,
     }, current ? { expectedCheckpointCommit: current.checkpointCommit } : undefined);
@@ -593,9 +568,8 @@ export default class GitArcPlanController {
 
   private async revisePlan(input: PlanIdentityInput & { paths: string[] }, operation: "add" | "adopt" | "remove") {
     const repository = await WorkbenchGitRepository.open(input.cwd);
-    const harness = normalizeHarness(input.harness);
     const registry = this.registry(repository);
-    const current = await registry.find({ harness, threadId: input.threadId });
+    const current = await registry.find({ threadId: input.threadId });
     if (!current) throw new GitArcRejectionError({ reason: "missingLifecycle" }, "This thread does not have a current Git arc or inactive plan.");
     if (current.phase === "stashed") throw new Error("This Git arc is stashed. Unstash it before revising its plan.");
     if (current.phase === "active" && operation !== "add") {
@@ -611,22 +585,20 @@ export default class GitArcPlanController {
   private async writePlan(
     repository: WorkbenchGitRepository,
     registry: GitArcRegistry,
-    harness: GitArcHarness,
     threadId: string,
     current: GitArcRegistryEntry | null,
     input: PlanRequest,
     options: PlanOptions = {},
   ): Promise<GitArcPlanResult | GitArcNoopResult> {
-    const plan = await this.preparePlan(repository, registry, harness, threadId, current, input, options);
+    const plan = await this.preparePlan(repository, registry, threadId, current, input, options);
     if (!plan.paths.length && plan.skippedIgnoredPaths.length) {
       return createGitArcNoopResult(repository, plan.skippedIgnoredPaths);
     }
     const { retainedArc } = plan;
-    const successor = await this.prepareStashedSuccessor(repository, harness, threadId, current);
+    const successor = await this.prepareStashedSuccessor(repository, threadId, current);
     const registryMutation = await registry.prepareSet({
       checkpointCommit: plan.prepared.checkpointCommit,
       claimedPaths: [],
-      harness,
       intentDescription: plan.metadata.intentDescription ?? "",
       intentName: plan.metadata.intentName ?? "Unnamed plan",
       phase: "plan",
@@ -660,18 +632,16 @@ export default class GitArcPlanController {
 
   private async readPendingPlan(
     repository: WorkbenchGitRepository,
-    harness: GitArcHarness,
     threadId: string,
     current: GitArcRegistryEntry | null,
   ) {
     return current?.phase === "plan" || current?.phase === "stashed" && current.retainedArc
-      ? await this.store(repository).readCheckpoint(harness, threadId, current.checkpointCommit)
+      ? await this.store(repository).readCheckpoint(threadId, current.checkpointCommit)
       : null;
   }
 
   private async prepareStashedSuccessor(
     repository: WorkbenchGitRepository,
-    harness: GitArcHarness,
     threadId: string,
     current: GitArcRegistryEntry | null,
   ): Promise<{
@@ -680,10 +650,10 @@ export default class GitArcPlanController {
     updates: Array<{ newValue: string; oldValue: string | null; ref: string }>;
   } | null> {
     if (current?.phase !== "stashed") return null;
-    const stashes = new GitArcClaimLossStore(repository, this.resolveThreadIdentity);
-    const saved = await stashes.readOwnedStash({ harness, threadId }, current);
+    const stashes = new GitArcClaimLossStore(repository);
+    const saved = await stashes.readOwnedStash({ threadId }, current);
     if (!saved?.legacy) throw new Error("The ordinary Git arc stash is unavailable.");
-    const moved = await stashes.prepareRehomeFrozen({ harness, threadId }, { harness, threadId }, saved.paths);
+    const moved = await stashes.prepareRehomeFrozen({ threadId }, { threadId }, saved.paths);
     return {
       deletions: moved.deletions,
       savedStash: {
@@ -700,7 +670,6 @@ export default class GitArcPlanController {
   private async preparePlan(
     repository: WorkbenchGitRepository,
     registry: GitArcRegistry,
-    harness: GitArcHarness,
     threadId: string,
     current: GitArcRegistryEntry | null,
     input: PlanRequest,
@@ -713,7 +682,6 @@ export default class GitArcPlanController {
     const baselineClaims = ownership?.baselineClaims ?? [];
     const retained = await this.prepareRetainedArc(
       repository,
-      harness,
       threadId,
       currentPresentation
         ? { ...currentPresentation, activeClaimedPaths: ownership?.activeClaims ?? currentPresentation.activeClaimedPaths }
@@ -743,7 +711,7 @@ export default class GitArcPlanController {
     const adoptedScope = new GitArcPathSet(adoptPaths);
     const unexplained = dirtyPaths.filter((dirtyPath) => !adoptedScope.covers(dirtyPath) && !liveOwners.covers(dirtyPath));
     if (unexplained.length) throw new GitCheckpointDirtyPathsError(unexplained);
-    const adoptionCollisions = findGitArcCollisions(entries, { harness, threadId }, adoptPaths);
+    const adoptionCollisions = findGitArcCollisions(entries, { threadId }, adoptPaths);
     if (adoptionCollisions.length) throw new GitArcCollisionError(adoptionCollisions);
     const dirty = new GitArcPathSet(dirtyPaths);
     const cleanAdoptions = adoptPaths.filter((candidate) => !dirty.has(candidate) && !dirty.contains(candidate));
@@ -776,7 +744,6 @@ export default class GitArcPlanController {
     } : undefined;
     const tree = worktreeTree;
     const prepared = await store.prepareCheckpoint(
-      harness,
       threadId,
       tree,
       head,
@@ -801,7 +768,6 @@ export default class GitArcPlanController {
 
   private async prepareRetainedArc(
     repository: WorkbenchGitRepository,
-    harness: GitArcHarness,
     threadId: string,
     retainedArc: GitArcRegistryEntry["retainedArc"] | null,
     baselineClaims: string[],
@@ -809,8 +775,8 @@ export default class GitArcPlanController {
   ): Promise<{ dirtyPaths: string[]; retainedArc: GitArcRegistryEntry["retainedArc"] | null }> {
     if (!retainedArc || retainedArc.phase === "resolved" || !retainedArc.claimedPaths.length) return { dirtyPaths: [], retainedArc };
     const store = this.store(repository);
-    const checkpoint = await store.readCheckpoint(harness, threadId, retainedArc.checkpointCommit);
-    const outcome = await store.readOutcome(harness, threadId, checkpoint.checkpointCommit);
+    const checkpoint = await store.readCheckpoint(threadId, retainedArc.checkpointCommit);
+    const outcome = await store.readOutcome(threadId, checkpoint.checkpointCommit);
     const activeClaims = retainedArc.activeClaimedPaths ?? retainedArc.claimedPaths;
     let dirtyPaths: string[] = [];
     if (activeClaims.length) {

@@ -72,7 +72,7 @@ export type WorkbenchThreadDisplayItem<Entry extends WorkbenchThreadSidebarEntry
 export function getWorkbenchThreadDisplayKey(entry: WorkbenchThreadSidebarEntry) {
   return entry.entryKind === "draft"
     ? getThreadDisplayDraftKey(entry.draft.draftId)
-    : getThreadDisplayThreadKey(entry.identity.harness, entry.identity.threadId);
+    : getThreadDisplayThreadKey(entry.threadId);
 }
 
 export function getWorkbenchThreadFolderKey(folderId: FolderId) {
@@ -125,9 +125,7 @@ function threadTurnStartSort(entry: WorkbenchThreadSidebarEntry) {
 }
 
 function compareThreadIdentity(left: WorkbenchThreadSidebarEntry, right: WorkbenchThreadSidebarEntry) {
-  const leftHarness = left.entryKind === "draft" ? left.draft.composerSettings.harness : left.identity.harness;
-  const rightHarness = right.entryKind === "draft" ? right.draft.composerSettings.harness : right.identity.harness;
-  return leftHarness.localeCompare(rightHarness) || getWorkbenchThreadDisplayKey(left).localeCompare(getWorkbenchThreadDisplayKey(right));
+  return getWorkbenchThreadDisplayKey(left).localeCompare(getWorkbenchThreadDisplayKey(right));
 }
 
 export function compareThreadSidebarEntries(left: WorkbenchThreadSidebarEntry, right: WorkbenchThreadSidebarEntry) {

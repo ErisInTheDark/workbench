@@ -42,13 +42,13 @@ function fixture(
   let resolveOlder!: (turnIds: readonly string[] | null) => void;
   let published: Partial<ThreadStoreState> = {};
   const entry = {
-    activityAt: 1, title: "Thread", entryKind: "thread", identity: { harness: "codex", threadId },
+    activityAt: 1, title: "Thread", entryKind: "thread", provider: "codex", threadId,
     metadata: { archived: false, pinned: false, snoozed },
     lifecycle, gitArc,
   };
   const ports = {
     projectId: "project",
-    target: { kind: "provider", harness: "codex", threadId },
+    target: { kind: "provider", threadId },
     observations: {
       acquire: () => ({ key: "key", release: () => {} }),
       getSnapshot: () => ({ status: "ready", error: null, observation: { entries: [entry], runtime } }),

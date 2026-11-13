@@ -207,7 +207,7 @@ export default function ThreadComposer ({
   const questionnaireTarget = useMemo<WorkbenchThreadTarget>(() => thread.isDraft
     ? { kind: "draft", draftId: DraftIdSchema.parse(thread.id) }
     : threadTarget?.kind === "subagent" && threadTarget.threadId === thread.id ? threadTarget
-    : { kind: "provider", harness: thread.harness, threadId: ThreadReferenceSchema.parse(thread.id) },
+    : { kind: "provider", threadId: ThreadReferenceSchema.parse(thread.id) },
   [thread.harness, thread.id, thread.isDraft, threadTarget]);
   const threadController = useThread(projectId, questionnaireTarget);
   const questionnaire = useComposer.questionnaire(projectId, questionnaireTarget, threadController);
@@ -215,7 +215,7 @@ export default function ThreadComposer ({
   const client = useWorkbenchClientController();
   const workspaceClient = client.mounted?.workspace ?? null;
   const networkReach = useNetworkReach();
-  const summary = useThread.summary(sidebarEntry?.entryKind === "thread" ? sidebarEntry.identity.threadId : null);
+  const summary = useThread.summary(sidebarEntry?.entryKind === "thread" ? sidebarEntry.threadId : null);
   const threadState = useMemo(() => ({ status: thread.status, turns: [...turns] }), [thread.status, turns]);
   const threadLifecycle = sidebarEntry?.lifecycle ?? null;
   const pendingUserInputRequest = questionnaire.getRequest();
@@ -223,7 +223,7 @@ export default function ThreadComposer ({
   const { controller: composerProfileController, snapshot: composerProfileSnapshot } = useWorkbenchComposerProfiles();
   const composerTarget = useMemo<WorkbenchThreadTarget>(() => thread.isDraft
     ? threadTarget ?? { kind: "draft", draftId: thread.id }
-    : { kind: "provider", harness: thread.harness, threadId: thread.id },
+    : { kind: "provider", threadId: thread.id },
   [thread.harness, thread.id, thread.isDraft, threadTarget]);
   const emptyDraft = useMemo<WorkbenchComposerInputDraft>(() => ({ attachments: [], text: "", updatedAt: 0 }), []);
   const composer = useComposer(projectId, thread.id, composerTarget);
@@ -530,9 +530,9 @@ export default function ThreadComposer ({
     try {
       if (stopControlState.action === "settle") {
         if (sidebarEntry?.entryKind !== "thread") throw new Error("The thread is no longer available.");
-        const accepted = await client.controls?.threadAction(sidebarEntry.identity.threadId, { kind: "settle" });
+        const accepted = await client.controls?.threadAction(sidebarEntry.threadId, { kind: "settle" });
         if (!accepted) throw new Error("The thread changed before it could be settled.");
-        onThreadSettled?.({ kind: "provider", ...sidebarEntry.identity }, projectId);
+        onThreadSettled?.({ kind: "provider", threadId: sidebarEntry.threadId }, projectId);
       } else if (stopControlState.action === "snooze") {
         await threadController.actions.snooze(questionnaireRequestKey || undefined);
       } else {

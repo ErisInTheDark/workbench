@@ -7,7 +7,6 @@ import { z } from "zod";
 
 import Gpt5TextTokens from "./gpt-5-text-tokens";
 import { workbenchSkillName } from "./skill-command-definition";
-import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
 
@@ -25,7 +24,7 @@ export const WorkbenchTokenCountExecutionRequestSchema = z.discriminatedUnion("k
   z.object({ cwd, kind: z.literal("text"), model, text }).strict(),
   z.object({ callerThreadId, cwd, kind: z.literal("instructions"), model, toc }).strict(),
   z.object({ cwd, kind: z.literal("projectInstructions"), model, toc }).strict(),
-  z.object({ cwd, harness: ProviderKeySchema, kind: z.literal("skill"), model, name: workbenchSkillName, threadId: z.string().trim().min(1) }).strict(),
+  z.object({ cwd, kind: z.literal("skill"), model, name: workbenchSkillName, threadId: z.string().trim().min(1) }).strict(),
 ]);
 
 const countText = defineWorkbenchAgentCommand({

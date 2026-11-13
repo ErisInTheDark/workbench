@@ -82,7 +82,7 @@ async function checkContentAmend({ repositoryOwner, root, selectionStore, target
   const beforeLater = await fs.readFile(path.join(root, "later.txt"));
   const owner = await WorkbenchThreadGit.create({ cwd: root, selectionStore, threadId: "thread-one" });
   await owner.add(["selected.txt"]);
-  const editSessionRef = "refs/worktree/agents/codex/thread-one/edit-session";
+  const editSessionRef = "refs/worktree/workbench/threads/thread-one/edit-session";
   const editSession = await repositoryOwner.createCommitFromTree(await repositoryOwner.resolveTree(oldHead), null, "edit session");
   await repositoryOwner.updateRef(editSessionRef, editSession);
 
@@ -111,7 +111,7 @@ async function checkMessageAmend({ repositoryOwner, root, target }: Awaited<Retu
   const before = await repositoryOwner.readCommits([target, oldHead]);
   const controller = new WorkbenchGitCheckpointController();
   await controller.createPlan({
-    cwd: root, harness: "codex", threadId: "message-plan", intentName: "selected snapshot",
+    cwd: root, threadId: "message-plan", intentName: "selected snapshot",
     paths: ["selected.txt"], adoptPaths: ["selected.txt"],
   });
 
@@ -129,7 +129,7 @@ async function checkMessageAmend({ repositoryOwner, root, target }: Awaited<Retu
   const after = await repositoryOwner.readCommits([result.amendedCommit, result.commit]);
   assert.equal(after.commits.get(result.amendedCommit)?.tree, before.commits.get(target)?.tree);
   assert.equal(after.commits.get(result.commit)?.tree, before.commits.get(oldHead)?.tree);
-  const remappedPlan = await controller.findPlanState({ cwd: root, harness: "codex", threadId: "message-plan" });
+  const remappedPlan = await controller.findPlanState({ cwd: root, threadId: "message-plan" });
   assert.ok(remappedPlan);
   assert.equal(await repositoryOwner.readBlob(`${remappedPlan.checkpointCommit}:selected.txt`), "unstaged and unrelated\n");
   assert.equal(await repositoryOwner.readBlob(`${remappedPlan.checkpointCommit}:later.txt`), await repositoryOwner.readBlob("HEAD:later.txt"));
@@ -224,29 +224,27 @@ historyTest("arc proposal amend remaps sibling state, completed proposals, and a
   const originalDescendantPatch = await git(root, ["show", "--format=", "--binary", "--no-renames", originalDescendant]);
 
   const amendment = { proposalId: state.amendmentProposalId, sourceCheckpoint: state.amendmentSourceCheckpoint };
-  const amendmentPreview = (await store.readProposal("codex", "amend-thread", amendment.proposalId)).metadata;
+  const amendmentPreview = (await store.readProposal("amend-thread", amendment.proposalId)).metadata;
   assert.equal(amendmentPreview.title, "Original title");
   assert.equal(amendmentPreview.description, "Original description");
   const lossStore = new GitArcClaimLossStore(repository);
-  const lossBefore = await lossStore.read({ harness: "codex", threadId: "amend-thread" });
+  const lossBefore = await lossStore.read({ threadId: "amend-thread" });
   assert.ok(lossBefore);
   assert.equal(lossBefore.head, oldHead);
   const second = { proposalId: state.secondProposalId };
   const secondBefore = await controller.getProposal({
     cwd: root,
-    harness: "codex",
     includeNewer: false,
     proposalId: second.proposalId,
     threadId: "amend-thread",
   });
   assert.equal(secondBefore.status, "proposed");
   assert.equal(secondBefore.amendTargetSha, oldHead);
-  const secondStoredBefore = await store.readProposal("codex", "amend-thread", second.proposalId);
+  const secondStoredBefore = await store.readProposal("amend-thread", second.proposalId);
 
   const amended = await controller.commitProposal({
     cwd: root,
     description: amendmentPreview.description,
-    harness: "codex",
     includeNewer: false,
     proposalId: amendment.proposalId,
     threadId: "amend-thread",
@@ -254,7 +252,7 @@ historyTest("arc proposal amend remaps sibling state, completed proposals, and a
   });
   assert.notEqual(amended.committedSha, oldHead);
   assert.equal(await repository.resolveParent(amended.committedSha!), originalParent);
-  const lossAfter = await lossStore.read({ harness: "codex", threadId: "amend-thread" });
+  const lossAfter = await lossStore.read({ threadId: "amend-thread" });
   assert.ok(lossAfter);
   assert.equal(lossAfter.head, amended.committedSha);
   assert.equal(lossAfter.tree, lossBefore.tree);
@@ -269,13 +267,13 @@ historyTest("arc proposal amend remaps sibling state, completed proposals, and a
     await git(root, ["show", "--format=", "--binary", "--no-renames", firstRewrittenDescendant]),
     originalDescendantPatch,
   );
-  const superseded = (await store.readProposal("codex", "amend-thread", firstProposalId)).metadata;
+  const superseded = (await store.readProposal("amend-thread", firstProposalId)).metadata;
   assert.equal(superseded.status, "superseded");
   assert.equal(superseded.committedSha, amended.committedSha);
   assert.equal(superseded.supersededByProposalId, amendment.proposalId);
   assert.equal(superseded.supersededBySha, amended.committedSha);
-  assert.equal(await repository.readRef(outcomeRef("codex", "amend-thread", amendment.sourceCheckpoint)), null);
-  const outcomeNamespace = "refs/worktree/agents/codex/amend-thread/arc-outcomes";
+  assert.equal(await repository.readRef(outcomeRef("amend-thread", amendment.sourceCheckpoint)), null);
+  const outcomeNamespace = "refs/worktree/workbench/threads/amend-thread/arc-outcomes";
   const outcomeRefs = await repository.listRefs(outcomeNamespace);
   const outcomeBlobs = await repository.readBlobs(outcomeRefs);
   const amendedOutcomes = outcomeRefs.flatMap(ref => {
@@ -288,7 +286,7 @@ historyTest("arc proposal amend remaps sibling state, completed proposals, and a
   const { outcome: amendedOutcome, ref: amendedOutcomeRef } = amendedOutcomes[0]!;
   assert.equal(amendedOutcome.committedSha, amended.committedSha);
   assert.notEqual(amendedOutcome.sourceCheckpoint, amendment.sourceCheckpoint);
-  assert.equal(amendedOutcomeRef, outcomeRef("codex", "amend-thread", amendedOutcome.sourceCheckpoint));
+  assert.equal(amendedOutcomeRef, outcomeRef("amend-thread", amendedOutcome.sourceCheckpoint));
 
   const activeClaimsAfterFirst = await controller.listActiveClaims({ cwd: root });
   const amendAfterFirst = activeClaimsAfterFirst.find(({ threadId }) => threadId === "amend-thread");
@@ -306,12 +304,11 @@ historyTest("arc proposal amend remaps sibling state, completed proposals, and a
 
   const secondAfterFirst = await controller.getProposal({
     cwd: root,
-    harness: "codex",
     includeNewer: false,
     proposalId: second.proposalId,
     threadId: "amend-thread",
   });
-  const secondStoredAfterFirst = await store.readProposal("codex", "amend-thread", second.proposalId);
+  const secondStoredAfterFirst = await store.readProposal("amend-thread", second.proposalId);
   assert.equal(secondAfterFirst.status, "proposed");
   assert.equal(secondAfterFirst.amendTargetSha, amended.committedSha);
   assert.equal(secondStoredAfterFirst.metadata.liveBaseCommit, firstRewrittenDescendant);
@@ -319,19 +316,18 @@ historyTest("arc proposal amend remaps sibling state, completed proposals, and a
   assert.notEqual(secondStoredAfterFirst.proposalCommit, secondStoredBefore.proposalCommit);
 
   const pendingPlan = await controller.createPlan({
-    cwd: root, harness: "codex", intentName: "next work", paths: ["deep.txt", "selected.txt"], threadId: "amend-thread",
+    cwd: root, intentName: "next work", paths: ["deep.txt", "selected.txt"], threadId: "amend-thread",
   });
   const secondCommitted = await controller.commitProposal({
     cwd: root,
     description: secondAfterFirst.description,
-    harness: "codex",
     includeNewer: false,
     proposalId: second.proposalId,
     threadId: "amend-thread",
     title: secondAfterFirst.title,
   });
   assert.ok(secondCommitted.committedSha);
-  const retainedPlan = await controller.findPlanState({ cwd: root, harness: "codex", threadId: "amend-thread" });
+  const retainedPlan = await controller.findPlanState({ cwd: root, threadId: "amend-thread" });
   assert.ok(retainedPlan);
   assert.equal(retainedPlan.intentName, pendingPlan.intentName);
   assert.deepEqual(retainedPlan.scopePaths, pendingPlan.scopePaths);
@@ -345,7 +341,7 @@ historyTest("arc proposal amend remaps sibling state, completed proposals, and a
     await git(root, ["show", "--format=", "--binary", "--no-renames", finalDescendant]),
     originalDescendantPatch,
   );
-  const firstAfterSecond = (await store.readProposal("codex", "amend-thread", amendment.proposalId)).metadata;
+  const firstAfterSecond = (await store.readProposal("amend-thread", amendment.proposalId)).metadata;
   assert.equal(firstAfterSecond.status, "superseded");
   assert.equal(firstAfterSecond.supersededByProposalId, second.proposalId);
   assert.equal(firstAfterSecond.supersededBySha, secondCommitted.committedSha);
@@ -356,14 +352,13 @@ historyTest("arc proposal amend remaps sibling state, completed proposals, and a
   assert.notEqual(activeSibling.checkpointCommit, siblingAfterFirst.checkpointCommit);
   const remappedRefs = await repository.refsPointingAt(
     activeSibling.checkpointCommit,
-    "refs/worktree/agents/codex/sibling-thread/checkpoints",
+    "refs/worktree/workbench/threads/sibling-thread/checkpoints",
   );
   assert.equal(remappedRefs.length, 1);
   assert.equal(await repository.readRef(remappedRefs[0]!), activeSibling.checkpointCommit);
   const startedSibling = await controller.continueArc({
     checkpointCommit: siblingPlanCheckpoint,
     cwd: root,
-    harness: "codex",
     threadId: "sibling-thread",
   });
   assert.notEqual(startedSibling.checkpointCommit, siblingPlanCheckpoint);
@@ -437,7 +432,7 @@ historyTest("root amendments preserve parentless proposal history and accepted r
   const repository = await WorkbenchGitRepository.open(fixture.root);
   assert.deepEqual((await repository.readCommit(amended.committedSha)).parents, []);
   assert.equal(await repository.readBlob("HEAD:one.txt"), "amended\n");
-  const prior = (await new GitCheckpointStore(repository).readProposal("codex", identity.threadId, accepted.proposalId)).metadata;
+  const prior = (await new GitCheckpointStore(repository).readProposal(identity.threadId, accepted.proposalId)).metadata;
   assert.notEqual(prior.committedSha, accepted.committedSha);
   assert.equal(prior.committedSha, amended.committedSha);
 });

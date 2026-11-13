@@ -18,14 +18,13 @@ function thread(harness: ThreadPayload["harness"]): ThreadPayload {
   };
 }
 
-test("deleteDocumentKey preserves a newer same-id harness index", () => {
+test("a provider switch replaces the thread's one document under its unchanged key", () => {
   const store = ThreadDocumentStore();
   store.upsertDocument(thread("codex"), { select: true });
   store.upsertDocument(thread("copilot"), { select: true });
-  assert.equal(store.deleteDocumentKey("codex:same"), true);
-  assert.equal(store.getSelectedThreadKey(), "copilot:same");
+  assert.equal(store.getSelectedThreadKey(), "thread:same");
   assert.equal(store.getDocumentByThreadId("same")?.harness, "copilot");
-  assert.equal(store.deleteDocumentKey("copilot:same"), true);
+  assert.equal(store.deleteDocumentKey("thread:same"), true);
   assert.equal(store.getSelectedThreadKey(), "");
   assert.equal(store.getDocumentByThreadId("same"), null);
 });
@@ -33,17 +32,8 @@ test("deleteDocumentKey preserves a newer same-id harness index", () => {
 test("one exact selected key coordinates selected document and snapshot", () => {
   const store = ThreadDocumentStore();
   const source = thread("codex");
-  store.materializeFinalVisibleDocument("codex:same", source, { select: true });
-  assert.equal(store.getSelectedThreadKey(), "codex:same");
+  store.materializeFinalVisibleDocument("thread:same", source, { select: true });
+  assert.equal(store.getSelectedThreadKey(), "thread:same");
   assert.equal(store.getSelectedDocument(), source);
-  assert.equal(store.getSnapshot().selectedThreadKey, "codex:same");
-});
-
-test("draft harness replacement installs and selects new key before deleting old", () => {
-  const store = ThreadDocumentStore();
-  store.upsertDocument(thread("codex"), { select: true });
-  store.upsertDocument(thread("opencode"), { select: true });
-  store.deleteDocumentKey("codex:same");
-  assert.equal(store.getSelectedThreadKey(), "opencode:same");
-  assert.equal(store.getDocumentByThreadId("same")?.harness, "opencode");
+  assert.equal(store.getSnapshot().selectedThreadKey, "thread:same");
 });

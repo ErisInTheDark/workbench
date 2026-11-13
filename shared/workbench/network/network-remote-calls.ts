@@ -6,7 +6,7 @@
  * - RemoteCallOutcomeSchema/RemoteCallOutcome: a call's text or data, a denial naming the grant it needs, or a failure.
  * - RemoteChildRowSchema/RemoteChildRow: a remote child's lifecycle and claim waits as its daemon reports them.
  * - RemoteChildActivitySchema/RemoteChildActivity: a remote child's live activity, derived by its own daemon.
- * - RemoteTakenBackChildSchema/RemoteTakenBackChild: a taken-back child's folder, harness and profile, for the parent's record.
+ * - RemoteTakenBackChildSchema/RemoteTakenBackChild: a taken-back child's folder and profile, for the parent's record.
  * - RemoteChildApprovalSchema/RemoteChildApproval: one shown outside-sandbox request of a remote child.
  * - RemoteShellLimitRuleSchema: one parent shell policy rule resolved for a remote child, in match order.
  * - RemoteCommandAuditQuerySchema/RemoteCommandAuditQuery: one source's slice of a shell audit: a longest-first page or trend buckets.
@@ -134,7 +134,8 @@ export type RemoteChildRow = z.infer<typeof RemoteChildRowSchema>;
 export const RemoteTakenBackChildSchema = z.object({
   projectId: ProjectIdSchema,
   cwd: z.string().min(1),
-  harness: WorkbenchHarnessSchema,
+  /** Sent by older daemons; a child's provider is its own daemon's concern. */
+  harness: WorkbenchHarnessSchema.optional(),
   title: z.string(),
   profileId: z.string(),
   profileName: z.string(),

@@ -228,7 +228,11 @@ function conformInput(
   if (schema instanceof z.ZodRecord) return conformRecord(schema, value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
   if (schema instanceof z.ZodUnion) return conformUnion(schema, value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
   if (schema instanceof z.ZodPipe) {
-    const candidate = conformInput(classicSchema(schema.in), value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
+    // A preprocess rewrites the raw value first, so repair descends into its output schema.
+    const preprocessed = schema.in instanceof z.ZodTransform ? schema.in.safeParse(value) : null;
+    const candidate = preprocessed?.success
+      ? conformInput(classicSchema(schema.out), preprocessed.data, fallback, path, repairedPaths, fallbackPaths, discardedPaths)
+      : conformInput(classicSchema(schema.in), value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
     return schema.safeParse(candidate).success
       ? candidate
       : fallbackValue(fallback, path, repairedPaths, fallbackPaths);

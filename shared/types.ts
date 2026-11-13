@@ -948,7 +948,6 @@ export interface WorkbenchSubagentRelationship {
   createdAt: number;
   cwd: string;
   directSubagentIndex: number;
-  harness: WorkbenchHarness;
   /** Parent's view: set when the child lives in another folder or on another daemon; `cwd` is that folder's root. */
   location?: { daemonId: DaemonId; hostname: string; projectId: ProjectId; settledAt: number | null } | undefined;
   /** Child's view: set when the parent lives on another daemon. */
@@ -994,9 +993,9 @@ export interface WorkbenchSubagentPage {
 }
 
 export type WorkbenchComposerProfileSlot =
-  | { draftId: DraftId; harness: WorkbenchHarness; kind: "draft"; projectId: ProjectId }
+  | { draftId: DraftId; kind: "draft"; projectId: ProjectId }
   | { kind: "new-thread"; projectId: ProjectId }
-  | { harness: WorkbenchHarness; kind: "thread"; projectId: ProjectId; threadId: WorkbenchThreadId };
+  | { kind: "thread"; projectId: ProjectId; threadId: WorkbenchThreadId };
 
 /** Outside-sandbox policy for daemon-project threads; absent means approvals on. */
 export type WorkbenchApprovalMode = "approvals" | "skip" | "auto";
@@ -1057,7 +1056,6 @@ export interface ThreadPayloadData<Id extends string> extends ThreadSummary<Id> 
 }
 
 export interface WorkbenchThreadTitleRequest {
-  harness: WorkbenchHarness;
   projectId?: string;
   threadId: string;
   title: string;

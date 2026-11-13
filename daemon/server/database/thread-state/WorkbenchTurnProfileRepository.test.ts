@@ -29,8 +29,8 @@ function fixture() {
   for (const id of ["thread", "other"]) {
     database.prepare(`INSERT INTO workbench_threads(id, project_id, project_root, title, transcript_content_version, created_at, updated_at, activity_at)
       VALUES (?, ?, '/project', 'work', 3, 1, 1, 1)`).run(id, testProjectIds.project);
-    database.prepare(`INSERT INTO workbench_thread_states(thread_id, thread_kind, harness_id, title, activity_at, provider_observed)
-      VALUES (?, 'topLevel', 'codex', 'work', 1, 1)`).run(id);
+    database.prepare(`INSERT INTO workbench_thread_states(thread_id, thread_kind, title, activity_at, provider_observed)
+      VALUES (?, 'topLevel', 'work', 1, 1)`).run(id);
   }
   const turn = (id: string, index: number, threadId = "thread") => {
     database.prepare(`INSERT INTO thread_turns(id, thread_id, turn_index, harness_id, native_location, native_thread_id, state, created_at)

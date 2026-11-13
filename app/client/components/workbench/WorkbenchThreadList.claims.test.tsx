@@ -95,7 +95,7 @@ function createThreadEntry({
     activityAt: 1_723_456_789_000,
     entryKind: "thread",
     ...(gitArc ? { gitArc } : {}),
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId) },
+    provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
     lifecycle: { agent: { agentStatus: "completed", turnId: fixtureIdentityValues.WorkbenchTurnId["turn-one"] }, kind: "completed", reason: "agentCompleted", settled: false },
     metadata: { archived: false, pinned: false, snoozed: false },
     title,
@@ -412,7 +412,7 @@ async function renderThreadItemWithComposerDraft(
     daemonRegistrationId: "memory",
     kind: "composerDraft",
     projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
-    threadId: entry.identity.threadId,
+    threadId: entry.threadId,
     value,
   });
   return renderToStaticMarkup(createElement(
@@ -474,7 +474,7 @@ test("stashed arcs show the archive icon count and retained paths instead of liv
 test("thread tooltip hides stashed paths but keeps active claim links leased from the thread observation", () => {
   const projectId = fixtureIdentitySchemas.ProjectIdSchema.parse("project");
   const observed = createThreadEntry({ claimedPaths: ["src/one.ts"], stashedPaths: ["src/saved.ts"], threadId: "thread", title: "Thread" });
-  const target = { kind: "provider" as const, harness: "codex" as const, threadId: observed.identity.threadId };
+  const target = { kind: "provider" as const, harness: "codex" as const, threadId: observed.threadId };
   const store = new ThreadStore(projectId, target, publish => {
     publish({ summary: { ...EMPTY_THREAD_STORE_STATE.summary, status: "ready", entry: observed } });
     return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {} };
@@ -587,7 +587,7 @@ test("only completed parent thread rows show addressed feedback counts", () => {
   const completed = createThreadEntry({ threadId: "completed-feedback", title: "Completed feedback" });
   const working = {
     ...completed,
-    identity: { ...completed.identity, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("working-feedback") },
+    threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("working-feedback"),
     lifecycle: {
       agent: { agentStatus: "working" as const, turnId: fixtureIdentityValues.WorkbenchTurnId["turn-one"] },
       kind: "working" as const, reason: "acceptedIntent" as const, settled: false as const,
@@ -818,16 +818,16 @@ test("project thread drag exposes group outcomes and folder targets only in fold
   };
   const html = renderThreads([pinned, ungroupedPinned, main, snoozed], {
     ownerProjectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
-    projectSourceKey: fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("codex:source"),
+    projectSourceKey: fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("thread:source"),
     section: "main",
-    sourceKey: "codex:source",
-    target: { harness: "codex", kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["source"] },
+    sourceKey: "thread:source",
+    target: { kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["source"] },
     type: "thread-row",
   }, {
     folders: [{
       folderId: fixtureIdentitySchemas.FolderIdSchema.parse("00000000-0000-4000-8000-000000000202"),
       section: "pinned",
-      threadKeys: ["codex:pinned-target"],
+      threadKeys: ["thread:pinned-target"],
       title: "Pinned folder",
     }],
   });
@@ -901,7 +901,7 @@ test("home renders one combined priority list with project-owned folders and for
   const folderId = fixtureIdentitySchemas.FolderIdSchema.parse("00000000-0000-4000-8000-000000000303");
   const projectThreadSidebars: WorkbenchProjectThreadSidebars = {
     projects: [{
-      displayOrder: { folders: [{ folderId, section: "pinned", threadKeys: ["codex:alpha-pinned"], title: "Alpha folder" }] },
+      displayOrder: { folders: [{ folderId, section: "pinned", threadKeys: ["thread:alpha-pinned"], title: "Alpha folder" }] },
       entries: [alphaPinned, alphaMain, alphaSettled],
       error: null,
       freshness: "fresh",
@@ -919,10 +919,10 @@ test("home renders one combined priority list with project-owned folders and for
   const html = renderHomeThreads({
     activeDragPayload: {
       ownerProjectId: fixtureIdentitySchemas.ProjectIdSchema.parse("beta"),
-      projectSourceKey: fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("codex:beta-pinned"),
+      projectSourceKey: fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("thread:beta-pinned"),
       section: "pinned",
       sourceKey: "beta/codex%3Abeta-pinned",
-      target: { harness: "codex", kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["beta-pinned"] },
+      target: { kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["beta-pinned"] },
       type: "home-thread-row",
     },
     projectThreadSidebars,

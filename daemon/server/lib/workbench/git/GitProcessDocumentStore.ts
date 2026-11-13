@@ -7,9 +7,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
-import { processDocumentsRef, type GitArcHarness } from "workbench-shared/workbench/git/git-arc-storage";
+import { threadStorageRef } from "workbench-shared/workbench/git/git-arc-storage";
 import { syncGitInfoExclude } from "../../git";
-import GitArcRegistry, { getGitArcLiveClaimPaths } from "./GitArcRegistry";
+import GitArcRegistry, { getGitArcLiveClaimPaths, type GitArcIdentity } from "./GitArcRegistry";
 import { passthroughGitArcThreadIdentityResolver, type GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
 import type WorkbenchGitRepository from "./WorkbenchGitRepository";
 import type { GitTreeFile } from "./WorkbenchGitRepository";
@@ -17,19 +17,11 @@ import type { GitTreeFile } from "./WorkbenchGitRepository";
 const BACKUP_MESSAGE = "workbench process documents backup";
 const FILE_MODE = "100644";
 
-interface Identity { harness: GitArcHarness; threadId: string }
-
 export default class GitProcessDocumentStore {
   constructor(
     private readonly repository: WorkbenchGitRepository,
     private readonly resolveThreadIdentity: GitArcThreadIdentityResolver = passthroughGitArcThreadIdentityResolver,
   ) {}
-
-  private async canonicalThreadId(identity: Identity) {
-    const resolved = await this.resolveThreadIdentity({ ...identity, repositoryRoot: this.repository.root });
-    if (!resolved) throw new Error("The process document owner identity is unavailable.");
-    return resolved.threadId;
-  }
 
   private relative(paths: readonly string[]) {
     return paths.length ? this.repository.normalizePaths([...paths]) : [];
@@ -56,15 +48,14 @@ export default class GitProcessDocumentStore {
   }
 
   /** The thread's complete list in this repository: replaces its block, so anything left out becomes committable again. */
-  async admit(identity: Identity, paths: readonly string[]) {
+  async admit({ threadId }: GitArcIdentity, paths: readonly string[]) {
     const relativePaths = this.relative(paths);
     await this.assertListable(relativePaths);
-    await this.hide(await this.canonicalThreadId(identity), relativePaths);
+    await this.hide(threadId, relativePaths);
   }
 
   /** Commits the documents on the previous backup when their contents changed; returns the new commit, or null when nothing changed. */
-  async backup(identity: Identity, paths: readonly string[]) {
-    const threadId = await this.canonicalThreadId(identity);
+  async backup({ threadId }: GitArcIdentity, paths: readonly string[]) {
     const relativePaths = this.relative(paths);
     await this.hide(threadId, relativePaths);
     const files = new Map<string, GitTreeFile>();
@@ -75,7 +66,7 @@ export default class GitProcessDocumentStore {
       });
       if (bytes) files.set(relativePath, { bytes, mode: FILE_MODE });
     }
-    const ref = processDocumentsRef(identity.harness, threadId);
+    const ref = threadStorageRef(threadId, "process-documents");
     const tip = await this.repository.readRef(ref);
     const tree = await this.repository.writeTreeWithFiles(null, files);
     if (tip ? (await this.repository.readCommit(tip)).tree === tree : !files.size) return null;
@@ -85,10 +76,9 @@ export default class GitProcessDocumentStore {
   }
 
   /** Writes the selected documents back from a backup. Paths no longer ignored were unlisted and may hold committed work, so they refuse. */
-  async restore(identity: Identity, revision: number, paths: readonly string[]) {
-    const threadId = await this.canonicalThreadId(identity);
+  async restore({ threadId }: GitArcIdentity, revision: number, paths: readonly string[]) {
     const relativePaths = this.relative(paths);
-    const ref = processDocumentsRef(identity.harness, threadId);
+    const ref = threadStorageRef(threadId, "process-documents");
     if (!await this.repository.readRef(ref)) throw new Error("This thread has no process document backups here.");
     const commit = await this.repository.run(["rev-parse", "-q", "--verify", `${ref}~${revision}^{commit}`]).then(output => output.trim())
       .catch(() => { throw new Error(`This thread has no process document backup ${revision} before its latest.`); });

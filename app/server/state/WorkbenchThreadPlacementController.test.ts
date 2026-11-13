@@ -17,7 +17,7 @@ type Row = WorkbenchThreadSidebarThreadRow;
 
 function row(threadId: string, lifecycle: object, extra: object = {}): Row {
   return {
-    activityAt: 0, title: threadId, entryKind: "thread", identity: { harness: "codex", threadId },
+    activityAt: 0, title: threadId, entryKind: "thread", provider: "codex", threadId,
     metadata: { archived: false, pinned: false, snoozed: false }, lifecycle, waitingOnThreads: [], ...extra,
   } as unknown as Row;
 }
@@ -49,7 +49,7 @@ function daemon(name: string) {
   return {
     id, projectId, source, interrupts,
     put(next: Row) {
-      rows.set(next.identity.threadId, next);
+      rows.set(next.threadId, next);
       for (const listener of [...listeners]) listener();
     },
     holds: (threadId: string) => rows.has(threadId),
@@ -99,7 +99,7 @@ test("a thread waits on a thread from another daemon and wakes once that target 
   const f = await fixture(context, [desktop, remote]);
 
   assert.equal(await f.controller.toggleTarget(sourceId, targetId), true);
-  assert.deepEqual(f.controller.read().snoozes.get(sourceId)?.targets.map(target => [target.identity.threadId, target.projectId]),
+  assert.deepEqual(f.controller.read().snoozes.get(sourceId)?.targets.map(target => [target.threadId, target.projectId]),
     [[targetId, remote.projectId]]);
 
   remote.put(row(targetId, completed("t1"), { gitArc: {

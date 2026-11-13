@@ -209,7 +209,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     const value = owners.get(id)?.getSnapshot().value?.data;
     if (value && value.phase !== "pending") return value.phase === "current" ? value.location : null;
     const matches = visibleRows()?.members.filter(member =>
-      member.ref.kind === "thread" && member.ref.identity.threadId === id) ?? [];
+      member.ref.kind === "thread" && member.ref.threadId === id) ?? [];
     const first = matches[0]?.location;
     return first && matches.every(member => sameLocation(member.location, first))
       ? first : localThreadLocations.get(id) ?? null;
@@ -490,7 +490,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
           ? [materializeWorkspaceThreadRow(member,
             projectPresentationDraftRow(draft, logical, member.ref.launching === true).entry)] : [];
       }
-      const located = threadSummaries.get(member.ref.identity.threadId);
+      const located = threadSummaries.get(member.ref.threadId);
       return located ? [materializeWorkspaceThreadRow(member, located.summary.row)] : [];
     });
   }
@@ -507,7 +507,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
   }
 
   function syncMemberLeases(members: readonly WorkspaceThreadMember[]) {
-    const wanted = new Set<string>(members.flatMap(member => member.ref.kind === "thread" ? [member.ref.identity.threadId] : []));
+    const wanted = new Set<string>(members.flatMap(member => member.ref.kind === "thread" ? [member.ref.threadId] : []));
     for (const [threadId, release] of memberLeases) {
       if (wanted.has(threadId)) continue;
       release();
@@ -614,7 +614,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     const settledKeys = new Set([...main?.placement.archived ?? [],
       ...main?.placement.settled.flatMap(item => item.kind === "thread" ? [item.key] : item.keys) ?? []]);
     for (const member of main?.members ?? []) {
-      if (member.ref.kind === "thread" && member.ref.identity.harness === "opencode"
+      if (member.ref.kind === "thread" && member.ref.provider === "opencode"
         && member.homeKey && !settledKeys.has(member.homeKey)) warmOpenCode(member.location);
     }
     routeIntents.factsChanged();
@@ -789,14 +789,12 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       selectFolder(data.location);
       selectRenderer(data.location);
       draftLocation = null;
-      const outcome = await threadClient.openThread(data.identity.threadId, {
-        harness: data.identity.harness, project, isCurrent: context.isCurrent,
-      });
+      const outcome = await threadClient.openThread(data.identity.threadId, { project, isCurrent: context.isCurrent });
       if (!context.isCurrent() || outcome.kind === "superseded") return { ok: false };
       if (outcome.kind === "failure") return { ok: false, error: outcome.message };
       const canonical = projectNavigator.withFolder({
         ...withProjectSelection(createLogicalExistingThreadRoute(logicalId ?? null,
-          target?.kind === "provider" ? { ...target, harness: data.identity.harness } : target!, null),
+          target!, null),
           route.selectedProjectIds),
         folderAddress: route.folderAddress,
       }, data.location);
@@ -926,7 +924,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       }
       if (!options.onThreadLaunched && options.selectThread !== false && navigation.getSnapshot().route === route) {
         routeIntents.request(withProjectSelection(createLogicalExistingThreadRoute(route.logical?.projectId ?? null,
-          { kind: "provider", threadId: ThreadReferenceSchema.parse(launched.threadId), harness },
+          { kind: "provider", threadId: ThreadReferenceSchema.parse(launched.threadId) },
           route.logical?.browseLocation ?? null), route.selectedProjectIds));
       }
       return null;
@@ -936,8 +934,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       const { data: owner } = await daemon.threads.resolveIdentity({ threadId: ThreadReferenceSchema.parse(request.threadId) });
       if (!owner) throw new Error("The thread owner is unavailable.");
       const response = await workspace.request("workbench/thread-state/title/set", {
-        identity: { harness: request.harness, threadId: request.threadId },
-        projectId: owner.projectId, title: request.title,
+        threadId: request.threadId, projectId: owner.projectId, title: request.title,
       });
       const parsed = WorkbenchThreadTitleMutationResultSchema.safeParse(response);
       if (!parsed.success) {

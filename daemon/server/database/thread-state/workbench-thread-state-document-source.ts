@@ -118,7 +118,8 @@ function legacyRecord(value: unknown, projectId: ProjectId) {
   return conformStoredWorkbenchThreadStateRecord({
     activityAt: record.orderAt,
     entryKind: "thread",
-    identity: { harness: record.harness, threadId: record.threadId },
+    provider: record.harness,
+    threadId: record.threadId,
     lifecycle: record.lifecycle,
     mcpGeneration: record.mcpGeneration,
     metadata: { archived: record.archived, pinned: record.pinned, snoozed: record.snoozed },
@@ -190,7 +191,7 @@ export function parseProjectImport(encoded: string, projectId: ProjectId): Proje
       const actual = parsed.records[index]!;
       if (actual.entryKind !== "thread") throw new Error("Legacy thread changed its kind during import.");
       preserve(record, {
-        ...actual.metadata, harness: actual.identity.harness, threadId: actual.identity.threadId,
+        ...actual.metadata, harness: actual.provider, threadId: actual.threadId,
         lifecycle: actual.lifecycle, mcpGeneration: actual.mcpGeneration, orderAt: actual.orderAt,
         pendingQuestionnaire: actual.pendingQuestionnaire, questionnaireHistory: actual.questionnaireHistory,
         titleFallback: actual.title,
@@ -228,13 +229,12 @@ export function createSourceDigest(
   relationships: readonly WorkbenchStoredSubagent[],
 ) {
   const relationshipRows = [...relationships].sort((left, right) => (
-    `${left.projectId}\0${left.harness}\0${left.kind === "reserved" ? left.reservationId : left.threadId}`
-      .localeCompare(`${right.projectId}\0${right.harness}\0${right.kind === "reserved" ? right.reservationId : right.threadId}`)
+    `${left.projectId}\0${left.kind === "reserved" ? left.reservationId : left.threadId}`
+      .localeCompare(`${right.projectId}\0${right.kind === "reserved" ? right.reservationId : right.threadId}`)
   )).map((relationship) => ({
     createdAt: relationship.createdAt,
     cwd: relationship.cwd,
     directSubagentIndex: relationship.directSubagentIndex,
-    harness: relationship.harness,
     kind: relationship.kind,
     name: relationship.name,
     parentThreadId: relationship.parentThreadId,

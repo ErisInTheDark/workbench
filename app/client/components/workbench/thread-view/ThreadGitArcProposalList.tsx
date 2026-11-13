@@ -158,7 +158,6 @@ export default function ThreadGitArcProposalList({
   acceptance,
   commitActions,
   cwd,
-  harness,
   history,
   proposals,
   stackLayers,
@@ -169,7 +168,6 @@ export default function ThreadGitArcProposalList({
   acceptance: WorkbenchGitArcLifecycleState["acceptance"] | null;
   commitActions: ThreadCheckpointCommitActions;
   cwd: string;
-  harness: WorkbenchHarnessId;
   history?: WorkbenchThreadGitCommitHistory;
   threadId: string;
   proposals: readonly WorkbenchGitArcProposalState[];
@@ -238,7 +236,7 @@ export default function ThreadGitArcProposalList({
     setCommittingAll(true);
     try {
       // One batched acceptance; each card surfaces its own outcome and the run stops at the first failure.
-      await commitActions.commitAll(ids, async entries => await daemon.git.arc.proposal.commitMany({ cwd, entries, harness, threadId }));
+      await commitActions.commitAll(ids, async entries => await daemon.git.arc.proposal.commitMany({ cwd, entries, threadId }));
     } finally {
       setCommittingAll(false);
     }
@@ -280,7 +278,6 @@ export default function ThreadGitArcProposalList({
       <ThreadCheckpointCommitController
         cwd={cwd}
         disclosure={disclosure}
-        harness={harness}
         intent={null}
         proposalId={proposalId}
         sourceItemId={`lifecycle-proposal:${proposalId}`}
@@ -309,7 +306,6 @@ export default function ThreadGitArcProposalList({
       >
         <ThreadCheckpointCommitController
           cwd={cwd}
-          harness={harness}
           intent={null}
           proposalId={commit.sourceProposalId}
           sourceItemId={`durable-commit:${commit.rootId}:${commit.sourceProposalId}`}

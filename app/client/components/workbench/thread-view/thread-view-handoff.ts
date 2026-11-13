@@ -30,7 +30,7 @@ export function resolveThreadViewHandoff(
     previous.target.kind === "draft" && requested.target.kind === "draft"
       && previous.target.draftId === requested.target.draftId
     || previous.target.kind === "provider" && requested.target.kind === "provider"
-      && previous.target.threadId === requested.target.threadId && previous.target.harness === requested.target.harness
+      && previous.target.threadId === requested.target.threadId
   )) return previous;
   return requested;
 }

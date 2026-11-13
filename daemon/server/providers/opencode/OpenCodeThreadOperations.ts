@@ -78,7 +78,7 @@ export interface OpenCodeThreadOperationsOptions {
   reader: Pick<WorkbenchTranscriptReader, "latestTurn" | "readPage">;
   signal: AbortSignal;
   reconciliation: Pick<WorkbenchTranscriptReconciliationController, "reconcile">;
-  readWorkingRecords(): Promise<Array<Pick<WorkbenchThreadStateRecord, "identity" | "lifecycle">>>;
+  readWorkingRecords(): Promise<Array<Pick<WorkbenchThreadStateRecord, "threadId" | "lifecycle">>>;
   readProviderCursor(threadId: string, turnId: string): Promise<string | null | undefined>;
   /** Workbench context due at this input boundary; each delivered text precedes the prompt. */
   collectInputContext(
@@ -776,11 +776,11 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
       const turnId = getWorkbenchLifecycleTurnId(record.lifecycle);
       if (!turnId) continue;
       try {
-        const { binding } = await this.native(record.identity.threadId);
+        const { binding } = await this.native(record.threadId);
         durableWorking.set(binding.nativeThreadId, turnId);
       } catch (error) {
         if (signal.aborted) throw error;
-        logProcess({ source: "OPENCODE", subject: `working thread ${record.identity.threadId.slice(0, 8)} reconciliation`, status: "unavailable", detail: "no native session", error });
+        logProcess({ source: "OPENCODE", subject: `working thread ${record.threadId.slice(0, 8)} reconciliation`, status: "unavailable", detail: "no native session", error });
       }
     }
     const candidates = new Set([

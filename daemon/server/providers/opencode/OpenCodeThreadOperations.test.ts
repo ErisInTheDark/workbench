@@ -1458,7 +1458,7 @@ test("connection recovery includes a persisted working OpenCode thread after its
   {}, {
     readPage: async () => ({ thread: { turns: [{ id: latestTurnId, status: "interrupted", items: [] }] } }),
     workingRecords: async () => [{
-      identity: { harness: "opencode", threadId },
+      provider: "opencode", threadId,
       lifecycle: { kind: "working", reason: "acceptedIntent", agent: { agentStatus: "working", turnId }, settled: false },
     }],
   });
@@ -1507,7 +1507,7 @@ test("connection recovery retires only the interrupted turn's undelivered queue 
   }) }, {}, {
     readPage: async () => ({ thread: { turns: [{ id: turnId, status: "interrupted", items: [] }] } }),
     workingRecords: async () => [{
-      identity: { harness: "opencode", threadId },
+      provider: "opencode", threadId,
       lifecycle: { kind: "working", reason: "acceptedIntent", agent: { agentStatus: "working", turnId }, settled: false },
     }],
   });

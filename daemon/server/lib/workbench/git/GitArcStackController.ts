@@ -15,7 +15,6 @@ import {
   CHECKPOINT_METADATA_MARKER,
   checkpointMessage,
   type CheckpointMetadata,
-  type GitArcHarness,
   type GitArcProposalStatus,
   normalizeThreadId,
   parseMarkedMetadata,
@@ -38,7 +37,7 @@ export interface GitArcStackLayer {
   tipCommit: string;
 }
 
-export type GitArcStackStatusResolver = (owner: { harness: string; threadId: string }, proposalId: string) => Promise<GitArcProposalStatus>;
+export type GitArcStackStatusResolver = (owner: { threadId: string }, proposalId: string) => Promise<GitArcProposalStatus>;
 
 export type GitArcStackedProposalState =
   | { kind: "waiting"; layerTitle: string }
@@ -46,12 +45,6 @@ export type GitArcStackedProposalState =
   | { kind: "broken" };
 
 interface StackIdentity {
-  harness: GitArcHarness;
-  threadId: string;
-}
-
-interface StackIdentityLike {
-  harness: string;
   threadId: string;
 }
 
@@ -70,11 +63,11 @@ function chainScope(chain: readonly GitArcStackLayer[]) {
   return [...new Set(chain.flatMap(({ scopePaths }) => scopePaths))];
 }
 
-function sameThread(left: StackIdentityLike, right: StackIdentityLike) {
-  return left.harness === right.harness && normalizeThreadId(left.threadId) === normalizeThreadId(right.threadId);
+function sameThread(left: StackIdentity, right: StackIdentity) {
+  return normalizeThreadId(left.threadId) === normalizeThreadId(right.threadId);
 }
 
-function ownsLayer(layer: StackLayerMetadata, identity: StackIdentityLike) {
+function ownsLayer(layer: StackLayerMetadata, identity: StackIdentity) {
   return sameThread(layer, identity);
 }
 
@@ -89,7 +82,7 @@ export default class GitArcStackController {
   }
 
   private store() {
-    return new GitCheckpointStore(this.repository, this.resolveThreadIdentity);
+    return new GitCheckpointStore(this.repository);
   }
 
   /** Bottom-first stack tips reachable from `tip`. An unreadable tip ends the chain with a warning. */
@@ -119,7 +112,7 @@ export default class GitArcStackController {
     });
   }
 
-  ownLayers(chain: readonly GitArcStackLayer[], identity: { harness: string; threadId: string }) {
+  ownLayers(chain: readonly GitArcStackLayer[], identity: StackIdentity) {
     return chain.filter(({ layer }) => ownsLayer(layer, identity));
   }
 
@@ -131,7 +124,6 @@ export default class GitArcStackController {
   /** Stored statuses are enough to decide whether a chain still shapes the baseline. */
   private async storedPendingIds(chain: readonly GitArcStackLayer[]) {
     const summaries = await this.store().readProposalSummaryGroups(chain.map(({ layer }) => ({
-      harness: layer.harness as GitArcHarness,
       proposalIds: layer.proposalIds,
       threadId: layer.threadId,
     })));
@@ -167,7 +159,7 @@ export default class GitArcStackController {
     if (chain.some(({ scopePaths, tipCommit }) => !inherited.has(tipCommit) && scopePaths.some(scope => held.overlaps(scope)))) return false;
     const owned = lifecycleProposalIds(entry);
     if (!owned.length) return true;
-    const [summaries] = await this.store().readProposalSummaryGroups([{ harness: entry.harness as GitArcHarness, proposalIds: owned, threadId: entry.threadId }]);
+    const [summaries] = await this.store().readProposalSummaryGroups([{ proposalIds: owned, threadId: entry.threadId }]);
     return !(summaries ?? []).some(({ status }) => status === "proposed");
   }
 
@@ -206,7 +198,6 @@ export default class GitArcStackController {
   async pendingBaselinePaths(entry: GitArcRegistryEntry, excludedProposalIds: ReadonlySet<string> = new Set()) {
     const layers = await this.readChain(entry.stackTip);
     const summaries = await this.store().readProposalSummaryGroups(layers.map(({ layer }) => ({
-      harness: layer.harness as GitArcHarness,
       proposalIds: layer.proposalIds,
       threadId: layer.threadId,
     })));
@@ -275,11 +266,7 @@ export default class GitArcStackController {
     const deletes: Array<{ oldValue: string; ref: string }> = [];
     const replacedRefs: string[] = [];
     for (const current of layers) {
-      const stored = await store.readCheckpoint(
-        current.layer.harness as GitArcHarness,
-        current.layer.threadId,
-        current.tipCommit,
-      );
+      const stored = await store.readCheckpoint(current.layer.threadId, current.tipCommit);
       if (!stored.metadata || stored.metadata.kind !== "stack" || !stored.metadata.stackLayer) {
         throw new Error("The sealed proposal layer is unavailable.");
       }
@@ -318,7 +305,7 @@ export default class GitArcStackController {
     const store = this.store();
     const pending = await this.storedPendingIds(chain);
     const pendingPaths = new GitArcPathSet((await Promise.all(pending.flatMap(({ layer, pending: ids }) => ids.map(async id => (
-      (await store.readProposal(layer.layer.harness as GitArcHarness, layer.layer.threadId, id)).metadata.paths
+      (await store.readProposal(layer.layer.threadId, id)).metadata.paths
     ))))).flat());
     return changed.filter(candidate => !pendingPaths.overlaps(candidate));
   }
@@ -333,7 +320,7 @@ export default class GitArcStackController {
     const chain = await this.readChain(entry.stackTip);
     if (!chain.length) return null;
     const summaries = (await this.store().readProposalSummaryGroups(chain.map(({ layer }) => ({
-      harness: layer.harness as GitArcHarness, proposalIds: layer.proposalIds, threadId: layer.threadId,
+      proposalIds: layer.proposalIds, threadId: layer.threadId,
     })))).flat();
     if (summaries.some(({ status }) => status === "proposed")) return { commit: entry.stackTip, pending: true };
     const landings = summaries.flatMap(({ committedSha }) => committedSha ? [committedSha] : []);
@@ -352,7 +339,7 @@ export default class GitArcStackController {
     const arc = entry.phase === "plan" ? entry.retainedArc : entry;
     const live = arc && arc.phase !== "resolved" ? arc : null;
     const parent = live
-      ? (await this.store().readCheckpoint(entry.harness as GitArcHarness, entry.threadId, live.checkpointCommit)).parent
+      ? (await this.store().readCheckpoint(entry.threadId, live.checkpointCommit)).parent
       : null;
     const tip = await this.baselineTip(entry, { parent });
     return tip && (live || tip.pending) ? await this.sealedTree(head, tip.commit) : null;
@@ -428,7 +415,7 @@ export default class GitArcStackController {
     const stored: StoredProposal[] = [];
     for (const proposalId of candidates) {
       if (await resolveStatus(identity, proposalId) !== "proposed") continue;
-      const proposal = await store.readProposal(identity.harness, identity.threadId, proposalId);
+      const proposal = await store.readProposal(identity.threadId, proposalId);
       // Rewords carry no content to seal, so they stay pending beside the layer.
       if (!proposal.metadata.messageOnly) stored.push(proposal);
     }
@@ -462,7 +449,6 @@ export default class GitArcStackController {
       title: metadata.title,
     })));
     const stackLayer: StackLayerMetadata = {
-      harness: identity.harness,
       layerId: input.layerId,
       proposalIds: proposals.map(({ proposalId }) => proposalId),
       proposals,
@@ -471,7 +457,7 @@ export default class GitArcStackController {
       title: input.title.trim(),
     };
     const scopePaths = [...new Set(pending.flatMap(({ metadata }) => metadata.paths))].sort();
-    const prepared = await store.prepareCheckpoint(identity.harness, identity.threadId, tree, parent, {
+    const prepared = await store.prepareCheckpoint(identity.threadId, tree, parent, {
       amendedFrom: null,
       kind: "stack",
       scopePaths,
@@ -487,12 +473,12 @@ export default class GitArcStackController {
     );
     const nextChain: GitArcStackLayer[] = [...parentTip ? chain : [], { layer: stackLayer, parent, scopePaths, tipCommit: prepared.checkpointCommit }];
     const children = new Set((input.stackChildThreadIds ?? []).map(normalizeThreadId));
-    const followers: StackIdentityLike[] = [];
+    const followers: StackIdentity[] = [];
     for (const candidate of children.size ? await registry.list() : []) {
       if (children.has(normalizeThreadId(candidate.threadId)) && await this.canFollow(candidate, nextChain)) followers.push(candidate);
     }
     const mutation = await registry.prepareSet(nextEntry, entry.checkpointCommit, {
-      followStackTip: { identities: followers.map(({ harness, threadId }) => ({ harness: harness as GitArcHarness, threadId })), tip: prepared.checkpointCommit },
+      followStackTip: { identities: followers.map(({ threadId }) => ({ threadId })), tip: prepared.checkpointCommit },
     });
     const updates = [...freshUpdates, prepared.update, ...mutation.updates];
     return this.operation(updates, {
@@ -551,18 +537,18 @@ export default class GitArcStackController {
   private async requireLayerUnused(entry: GitArcRegistryEntry, top: GitArcStackLayer) {
     const store = this.store();
     for (const proposalId of lifecycleProposalIds(entry)) {
-      const proposal = await store.readProposal(entry.harness as GitArcHarness, entry.threadId, proposalId);
+      const proposal = await store.readProposal(entry.threadId, proposalId);
       if (proposal.metadata.status === "proposed" && proposal.metadata.stackBase === top.tipCommit) {
         throw new GitArcRejectionError({ reason: "stackLayerInUse" }, `Pending proposal ${proposalId} builds on the top stack layer.`);
       }
     }
     const blockers: string[] = [];
-    const quiet: StackIdentityLike[] = [];
+    const quiet: StackIdentity[] = [];
     for (const { chain, entry: other } of await this.foreignChains(entry)) {
       if (!chain.some(({ tipCommit }) => tipCommit === top.tipCommit)) continue;
       const held = await this.heldStackWork(other, chain);
       if (held.length) blockers.push(`${other.threadId} (${held.map(({ label }) => label).join(", ")})`);
-      else quiet.push({ harness: other.harness, threadId: other.threadId });
+      else quiet.push({ threadId: other.threadId });
     }
     if (blockers.length) {
       throw new GitArcRejectionError({ reason: "stackLayerInUse" }, `Other threads build on the top stack layer: ${blockers.join("; ")}.`);
@@ -574,7 +560,7 @@ export default class GitArcStackController {
    * A rewrite moves other threads' tips, and worktrees stay put, so changed content on a file they hold would appear in
    * their diff as their own work. `layerCommits` maps each rewritten layer tip to its replacement.
    */
-  async requireForeignPathsUnchanged(identity: StackIdentityLike, layerCommits: ReadonlyMap<string, string>) {
+  async requireForeignPathsUnchanged(identity: StackIdentity, layerCommits: ReadonlyMap<string, string>) {
     if (!layerCommits.size) return;
     const blockers: string[] = [];
     for (const { chain, entry } of await this.foreignChains(identity)) {
@@ -590,14 +576,14 @@ export default class GitArcStackController {
     }
   }
 
-  private async foreignChains(identity: StackIdentityLike) {
+  private async foreignChains(identity: StackIdentity) {
     const others = (await this.registry().list()).filter(entry => entry.stackTip && !sameThread(entry, identity));
     return await Promise.all(others.map(async entry => ({ chain: await this.readChain(entry.stackTip), entry })));
   }
 
   /** What a thread could still land, keep or resume. Plans and settled proposals hold nothing. */
   private async heldStackWork(entry: GitArcRegistryEntry, chain: readonly GitArcStackLayer[]) {
-    const summaries = await this.store().readProposalSummaries(entry.harness as GitArcHarness, entry.threadId, [
+    const summaries = await this.store().readProposalSummaries(entry.threadId, [
       ...lifecycleProposalIds(entry),
       ...this.ownLayers(chain, entry).flatMap(({ layer }) => layer.proposalIds),
     ]);

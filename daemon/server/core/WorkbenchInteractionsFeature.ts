@@ -6,8 +6,7 @@
  */
 import path from "node:path";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
-import { ProjectIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
-import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
+import { ProjectIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import type WorkbenchGitArcFeature from "../git/WorkbenchGitArcFeature";
 import { DEFAULT_APPROVAL_MODE, resolveApprovalMode } from "workbench-shared/workbench/approval-review/approval-mode";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
@@ -88,8 +87,8 @@ export default class WorkbenchInteractionsFeature {
       commandApprovals: ports.commandApprovals,
       deliver: async (harness, input) => await lookup.provider(harness).interactions?.deliverApproval?.(input) ?? false,
       log: ports.log,
-      observeLifecycle: async (harness, threadId, event) => {
-        await threadState.controller.observeLifecycle(harness, threadId, event);
+      observeLifecycle: async (_harness, threadId, event) => {
+        await threadState.controller.observeLifecycle(WorkbenchThreadIdSchema.parse(threadId), event);
       },
       pendingChanged: threadId => ports.publishRuntime(threadId, { pendingApproval: this.readPendingApproval(threadId) }),
       recordOutcome: async entry => {
@@ -109,17 +108,16 @@ export default class WorkbenchInteractionsFeature {
         }
         if (!entry || entry.entryKind === "draft" || entry.entryKind === "subagent") return DEFAULT_APPROVAL_MODE;
         return resolveApprovalMode(await states.readComposerProfileSnapshot({
-          kind: "thread", projectId: identity.projectId, harness: entry.identity.harness, threadId: entry.identity.threadId,
+          kind: "thread", projectId: identity.projectId, threadId: entry.threadId,
         }));
       },
       review: (input, signal) => approvalReview.review(input.subject, signal),
       // Machine claims are approved write permission only in daemon projects; normal projects keep asking.
       coveredByClaims: async (threadId, paths) => {
         const identity = await identities.resolve({ threadId });
-        const harness = identity?.bindings[0]?.harness;
-        if (!identity || !harness || (await projectCatalog.resolveProjectById(identity.projectId)).kind !== "daemon") return false;
+        if (!identity || (await projectCatalog.resolveProjectById(identity.projectId)).kind !== "daemon") return false;
         const absolute = paths.map(candidate => path.resolve(identity.projectRoot, candidate));
-        return (await ports.gitArc.checkActiveClaimPaths(identity.projectRoot, WorkbenchHarnessSchema.parse(harness), identity.threadId, absolute)).allowed;
+        return (await ports.gitArc.checkActiveClaimPaths(identity.projectRoot, identity.threadId, absolute)).allowed;
       },
     }, ports.approvalHandoff);
     const questionnaireSteers = this.questionnaireSteers = new WorkbenchQuestionnaireSteerController({

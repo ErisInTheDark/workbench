@@ -12,21 +12,17 @@ import {
   type WorkbenchDragPayload,
   type WorkbenchThreadRowDragPayload,
 } from "../../workbench/layout/workbench-drag";
-import type { WorkbenchHarnessId } from "workbench-shared/workbench/thread/thread-state";
 import { FolderInputIcon } from "./workbench-icons";
 import { GitArcWaitIcon } from "./thread-view/GitArcIcon";
 import DropTarget from "./drag/DropTarget";
 
 interface ThreadIdentity {
-  harness: WorkbenchHarnessId;
   threadId: string;
 }
 
 function sourceIdentity(payload: WorkbenchThreadRowDragPayload): ThreadIdentity | null {
   const { target } = payload;
-  return target.kind === "provider" && target.harness
-    ? { harness: target.harness, threadId: target.threadId }
-    : null;
+  return target.kind === "provider" ? { threadId: target.threadId } : null;
 }
 
 function DropSelectionEffect({ onChange, selected }: { onChange: (selected: boolean) => void; selected: boolean }) {
@@ -96,7 +92,6 @@ export default function WorkbenchThreadDragTargets({
   const sameTarget = Boolean(
     draggedIdentity
     && targetIdentity
-    && draggedIdentity.harness === targetIdentity.harness
     && draggedIdentity.threadId === targetIdentity.threadId,
   );
   if (sameTarget) return null;

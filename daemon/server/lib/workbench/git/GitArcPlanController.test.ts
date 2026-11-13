@@ -46,7 +46,7 @@ for (const adopted of [false, true]) {
       assert.doesNotMatch(result.changes[0]!.diff, /edit after publication/u);
     }
     assert.equal(snapshots.mock.callCount(), 1);
-    assert.equal((await new GitArcRegistry(repository).find({ harness: "codex", threadId: input.threadId }))?.phase, "active");
+    assert.equal((await new GitArcRegistry(repository).find({ threadId: input.threadId }))?.phase, "active");
   });
 }
 
@@ -80,7 +80,7 @@ for (const start of [false, true]) {
       const repository = await WorkbenchGitRepository.open(fixture.root);
       const registry = new GitArcRegistry(repository);
       const ownership = new GitArcClaimOwnershipController(repository);
-      const owner = { cwd: fixture.root, harness: "codex" as const, threadId: "stack-plan-owner" };
+      const owner = { cwd: fixture.root, threadId: "stack-plan-owner" };
       const sibling = { ...owner, threadId: "stack-plan-sibling" };
       await controller.createAndStartPlan({ ...owner, intentName: "seal selected", paths: ["selected.txt"] });
       const selected = path.join(fixture.root, "selected.txt");

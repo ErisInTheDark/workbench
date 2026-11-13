@@ -91,7 +91,7 @@ export interface WorkbenchPreparedShell {
 }
 
 export type WorkbenchPatchClaimCheck = (request: {
-  cwd: string; harness: string; paths: string[]; threadId: WorkbenchThreadId;
+  cwd: string; paths: string[]; threadId: WorkbenchThreadId;
 }) => Promise<WorkbenchFileClaimCheckResult>;
 
 export interface WorkbenchProviderTools {

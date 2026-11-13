@@ -41,7 +41,7 @@ test("canonical pages traverse mixed-provider turns without provider reads", asy
       harness: "codex",
       entry: {
         entryKind: "thread", title: "current title", activityAt: 4,
-        identity: { kind: "thread", projectId: testProjectIds.project, threadId, harness: "codex" },
+        provider: "codex", threadId,
         lifecycle: { kind: "needsAttention", reason: "pendingInput", requestKey: "question", settled: false },
         metadata: { archived: false, pinned: false, snoozed: false },
         profile: { kind: "custom", settings: {

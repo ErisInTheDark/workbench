@@ -39,23 +39,23 @@ test("consumer objects retain thread facts, title replacement and project isolat
     })));
     const store = new WorkbenchThreadStateStore(database);
     const records = identities.map((identity): WorkbenchThreadStateRecord => ({
-      entryKind: "thread", identity: { harness: "codex", threadId: identity.threadId }, title: identity.projectId,
+      entryKind: "thread", provider: "codex", threadId: identity.threadId, title: identity.projectId,
       activityAt: 1, metadata: { archived: false, pinned: false, snoozed: false },
       lifecycle: { kind: "completed", reason: "userCompleted", settled: false },
       gitHistoryCleanedAt: null, mcpGeneration: null, profile: null, providerObserved: true, settledAt: null,
     }));
     for (const [index, record] of records.entries()) {
       await store.writeProject(identities[index]!.projectId, { version: 4, records: [record], drafts: [] },
-        [{ identity: record.identity, titles: [{ title: "old", usedAt: 1 }] }]);
+        [{ threadId: record.threadId, titles: [{ title: "old", usedAt: 1 }] }]);
     }
     const first = records[0]!;
-    const updated = [{ identity: first.identity, titles: [{ title: "renamed", usedAt: 3 }] }];
+    const updated = [{ threadId: first.threadId, titles: [{ title: "renamed", usedAt: 3 }] }];
     await store.writeChanges(fixtureIdentityValues.ProjectId["first"], { records: [{ ...first, title: "renamed", titleHistory: updated[0]!.titles }] });
     const before = await store.readProject(fixtureIdentityValues.ProjectId["first"]);
     await assert.rejects(store.writeProject(fixtureIdentityValues.ProjectId["first"], { version: 4, records: [records[1]], drafts: [] }), /project/i);
     assert.deepEqual(await store.readProject(fixtureIdentityValues.ProjectId["first"]), before);
     assert.deepEqual(await store.readTitleHistories(fixtureIdentityValues.ProjectId["first"]), updated);
-    assert.deepEqual(await store.readTitleHistories(fixtureIdentityValues.ProjectId["second"]), [{ identity: records[1]!.identity, titles: [{ title: "old", usedAt: 1 }] }]);
+    assert.deepEqual(await store.readTitleHistories(fixtureIdentityValues.ProjectId["second"]), [{ threadId: records[1]!.threadId, titles: [{ title: "old", usedAt: 1 }] }]);
     await assert.rejects(store.writeChanges(fixtureIdentityValues.ProjectId["first"], {
       records: [{ ...first, title: "must roll back" }, records[1]!],
     }), /project/i);
@@ -88,7 +88,7 @@ test("same-tick title renames keep recency order across cold reopen", async () =
       projectId: fixtureIdentityValues.ProjectId.first, projectRoot: directory, title: "title-order", createdAt: 1, updatedAt: 1, activityAt: 1,
     }]);
     const record: WorkbenchThreadStateRecord = {
-      entryKind: "thread", identity: { harness: "codex", threadId: identity!.threadId }, title: "zeta",
+      entryKind: "thread", provider: "codex", threadId: identity!.threadId, title: "zeta",
       activityAt: 1, metadata: { archived: false, pinned: false, snoozed: false },
       lifecycle: { kind: "completed", reason: "userCompleted", settled: false },
       gitHistoryCleanedAt: null, mcpGeneration: null, profile: null, providerObserved: true, settledAt: null,

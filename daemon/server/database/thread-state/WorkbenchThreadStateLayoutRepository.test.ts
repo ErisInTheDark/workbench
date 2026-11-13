@@ -31,17 +31,17 @@ function fixture() {
     createdAt: 1, updatedAt: 1, activityAt: 1,
   }));
   const repository = new WorkbenchThreadStateLayoutRepository(database, {
-    resolveThread(projectId, harness, threadId) {
-      const reference = identities.resolve({ projectId, harness, threadId });
+    resolveThread(projectId, threadId, nativeHarness) {
+      const reference = identities.resolve({ projectId, threadId, ...nativeHarness ? { harness: nativeHarness } : {} });
       if (!reference) throw new Error("missing thread");
       return reference.threadId;
     },
     readThread(threadId) {
       const reference = references.find((value) => value.threadId === threadId)!;
-      return { projectId: reference.projectId, harness: "codex", threadId: reference.threadId };
+      return { projectId: reference.projectId, threadId: reference.threadId };
     },
   });
-  const keys = references.map(reference => getThreadDisplayThreadKey("codex", reference.threadId));
+  const keys = references.map(reference => getThreadDisplayThreadKey(reference.threadId));
   return { database, repository, keys };
 }
 

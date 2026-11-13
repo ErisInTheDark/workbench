@@ -8,7 +8,6 @@
  */
 import type { GitCheckpointProposal } from "workbench-shared/workbench/git/checkpoint-contracts";
 import { GitArcFailureException, type GitArcFailure } from "workbench-shared/workbench/git/git-arc-failures";
-import type { WorkbenchHarness } from "workbench-shared/types";
 import type { WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
 
 type ThreadEntry = Exclude<WorkbenchThreadSidebarEntry, { entryKind: "draft" }>;
@@ -30,7 +29,7 @@ export function getThreadGitArcProposalObservationKey(proposalId: string, { incl
 
 export interface ThreadGitArcProposalObserverPorts {
   read?: (input: {
-    cwd: string; harness: WorkbenchHarness; includeNewer: boolean; includeUnclaimed: boolean; proposalId: string; rootId?: string; threadId: string;
+    cwd: string; includeNewer: boolean; includeUnclaimed: boolean; proposalId: string; rootId?: string; threadId: string;
   }) => Promise<GitCheckpointProposal>;
   subscribeRefresh?: (listener: () => void) => () => void;
   /** A read settled or a refresh was requested; the owner re-syncs and republishes. */
@@ -93,7 +92,7 @@ export default class ThreadGitArcProposalObserver {
         this.ports.changed();
       });
     }
-    const key = [cwd, entry.identity.harness, entry.identity.threadId].join("\0");
+    const key = [cwd, entry.threadId].join("\0");
     const lifecycle = {
       accepting: Boolean(entry.gitArc?.acceptance),
       checkpoint: entry.gitArc?.checkpointCommit ?? "",
@@ -174,12 +173,11 @@ export default class ThreadGitArcProposalObserver {
     this.reads.set(observationKey, token);
     void this.ports.read!({
       cwd,
-      harness: entry.identity.harness,
       includeNewer,
       includeUnclaimed,
       proposalId,
       ...(rootId ? { rootId } : {}),
-      threadId: entry.identity.threadId,
+      threadId: entry.threadId,
     }).then((proposal) => {
       if (!this.isCurrent(token, observationKey)) return;
       this.proposals = { ...this.proposals, [observationKey]: { proposal, status: "loaded" } };

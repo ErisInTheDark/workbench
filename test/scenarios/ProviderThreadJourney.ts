@@ -169,7 +169,8 @@ export default class ProviderThreadJourney {
     return (located ? [located.summary.row] : []).flatMap(entry =>
       entry.entryKind === "thread" && entry.pendingQuestionnaire ? [{
         ...entry.pendingQuestionnaire,
-        ...entry.identity,
+        harness: entry.provider,
+        threadId: entry.threadId,
         itemId: entry.pendingQuestionnaire.itemId ?? null,
         turnId: entry.pendingQuestionnaire.turnId ?? null,
       }] : []);

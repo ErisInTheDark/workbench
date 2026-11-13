@@ -29,7 +29,7 @@ test("switching between equal physical project IDs never retains the previous da
   });
   const sidebar: WorkbenchThreadSidebarSnapshot = {
     projectId, revision: 1, displayOrder: {}, freshness: "fresh", error: null,
-    entries: [{ entryKind: "thread", identity: { harness: "codex", threadId: WorkbenchThreadIdSchema.parse("a-thread") },
+    entries: [{ entryKind: "thread", provider: "codex", threadId: WorkbenchThreadIdSchema.parse("a-thread"),
       title: "A", activityAt: 1, metadata: { pinned: false, snoozed: false, archived: false as const },
       lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false } }],
   };
@@ -58,7 +58,7 @@ test("owner rows stay source-qualified when no folder is selected for browsing",
   const sidebar = {
     projectId, revision: 1, displayOrder: {}, freshness: "fresh" as const, error: null,
     entries: [{ entryKind: "thread" as const,
-      identity: { harness: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("a-thread") },
+      provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("a-thread"),
       title: "A", activityAt: 1, metadata: { pinned: false, snoozed: false, archived: false as const },
       lifecycle: { kind: "needsAttention" as const, reason: "noActiveTurn" as const, settled: false as const } }],
   };
@@ -84,7 +84,7 @@ test("an equal listing push keeps every identity and stays silent; a changed row
   const location = { daemonId: DaemonIdSchema.parse(crypto.randomUUID()), projectId: ProjectIdSchema.parse("project") };
   const logicalProjectId = LogicalProjectIdSchema.parse(crypto.randomUUID());
   const entry = (threadId: string, title: string) => ({
-    entryKind: "thread" as const, identity: { harness: "codex" as const, threadId: WorkbenchThreadIdSchema.parse(threadId) },
+    entryKind: "thread" as const, provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse(threadId),
     title, activityAt: 1, metadata: { pinned: false, snoozed: false, archived: false as const },
     lifecycle: { kind: "needsAttention" as const, reason: "noActiveTurn" as const, settled: false as const },
   });
@@ -117,7 +117,7 @@ test("thread activity leaves the listing structure untouched; a placement change
   const location = { daemonId: DaemonIdSchema.parse(crypto.randomUUID()), projectId: ProjectIdSchema.parse("project") };
   const member = (activityAt: number, title: string) => ({
     key: "k", homeKey: "home:k", logicalProjectId: null, location, hostname: "local", rootPath: "/p", title, activityAt,
-    ref: { kind: "thread" as const, identity: { harness: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("t") } },
+    ref: { kind: "thread" as const, provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("t") },
   });
   const placement = (main: string[]) => ({ main, archived: [], pinned: [], snoozed: [], settled: [] });
   const client = new ThreadSidebarClient({

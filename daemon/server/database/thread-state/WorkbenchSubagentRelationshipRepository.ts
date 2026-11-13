@@ -23,7 +23,6 @@ type RelationshipRow = {
   direct_subagent_index: number;
   created_at: number;
   updated_at: number;
-  harness_id: WorkbenchSubagentRelationship["harness"] | null;
   cwd: string | null;
   name: string | null;
   title: string | null;
@@ -37,7 +36,7 @@ type RelationshipRow = {
 };
 
 const SELECT_RELATIONSHIPS = `
-  SELECT relationship.*, metadata.harness_id, metadata.cwd, metadata.name, metadata.title,
+  SELECT relationship.*, metadata.cwd, metadata.name, metadata.title,
     metadata.profile_id, metadata.profile_name, COALESCE(active.thread_id, remote.thread_id) AS thread_id,
     remote.child_daemon_id, remote.child_hostname, remote.child_project_id, remote.settled_at AS child_settled_at
   FROM workbench_subagent_relationships relationship
@@ -80,17 +79,17 @@ export default class WorkbenchSubagentRelationshipRepository {
   /** Local children of parents on other daemons, as relationships seen from the child's side. */
   private readRemoteParented(projectId: ProjectId): WorkbenchSubagentRelationship[] {
     const rows = this.database.prepare(`
-      SELECT child.*, state.harness_id, state.title FROM workbench_remote_subagent_thread_states child
+      SELECT child.*, state.title FROM workbench_remote_subagent_thread_states child
       JOIN workbench_thread_states state ON state.thread_id = child.thread_id
       JOIN workbench_threads thread ON thread.id = child.thread_id
       WHERE thread.project_id = ? ORDER BY child.created_at, child.thread_id
     `).all(projectId) as Array<{
       thread_id: WorkbenchThreadId; parent_thread_id: WorkbenchThreadId; parent_daemon_id: DaemonId; parent_hostname: string;
       cwd: string; name: string; profile_id: string; profile_name: string; direct_subagent_index: number;
-      created_at: number; updated_at: number; harness_id: WorkbenchSubagentRelationship["harness"]; title: string;
+      created_at: number; updated_at: number; title: string;
     }>;
     return rows.map(row => ({
-      threadId: row.thread_id, parentThreadId: row.parent_thread_id, projectId, harness: row.harness_id, cwd: row.cwd,
+      threadId: row.thread_id, parentThreadId: row.parent_thread_id, projectId, cwd: row.cwd,
       name: row.name, title: row.title, profileId: row.profile_id, profileName: row.profile_name,
       directSubagentIndex: row.direct_subagent_index, createdAt: row.created_at, updatedAt: row.updated_at,
       parent: { daemonId: row.parent_daemon_id, hostname: row.parent_hostname },
@@ -336,24 +335,23 @@ export default class WorkbenchSubagentRelationshipRepository {
   }
 
   private writeMetadata(id: string, record: Omit<WorkbenchSubagentRelationship, "threadId" | "location">) {
-    this.database.prepare("INSERT OR IGNORE INTO workbench_harnesses(id) VALUES (?)").run(record.harness);
     this.database.prepare(`
-      INSERT INTO workbench_subagent_relationship_metadata(relationship_id, harness_id, cwd, name, title, profile_id, profile_name)
-      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(relationship_id) DO UPDATE SET
-        harness_id = excluded.harness_id, cwd = excluded.cwd, name = excluded.name,
+      INSERT INTO workbench_subagent_relationship_metadata(relationship_id, cwd, name, title, profile_id, profile_name)
+      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(relationship_id) DO UPDATE SET
+        cwd = excluded.cwd, name = excluded.name,
         title = excluded.title, profile_id = excluded.profile_id, profile_name = excluded.profile_name
-    `).run(id, record.harness, record.cwd, record.name, record.title, record.profileId, record.profileName);
+    `).run(id, record.cwd, record.name, record.title, record.profileId, record.profileName);
   }
 
   private readRow(row: RelationshipRow): WorkbenchStoredSubagent {
-    if (row.harness_id === null || row.cwd === null || row.name === null || row.title === null
+    if (row.cwd === null || row.name === null || row.title === null
       || row.profile_id === null || row.profile_name === null
       || (row.relationship_kind === "active") !== (row.thread_id !== null)) {
       throw new Error("Subagent relationship has incomplete metadata or membership.");
     }
     const metadata = {
       parentThreadId: row.parent_thread_id, projectId: row.project_id, directSubagentIndex: row.direct_subagent_index,
-      createdAt: row.created_at, updatedAt: row.updated_at, harness: row.harness_id,
+      createdAt: row.created_at, updatedAt: row.updated_at,
       cwd: row.cwd, name: row.name, title: row.title, profileId: row.profile_id, profileName: row.profile_name,
     };
     const location = row.child_daemon_id && row.child_hostname !== null && row.child_project_id

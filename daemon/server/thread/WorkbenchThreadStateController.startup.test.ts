@@ -31,6 +31,7 @@ function controller(database: ReturnType<typeof createThreadStateTestDatabase>, 
   reconcileProject: ReconcileProject = async () => []) {
   return new WorkbenchThreadStateController({
     ...(log ? { log } : {}),
+    threadProvider: () => null,
     resolveProjectId: id => {
       if (id !== fixtureIdentityValues.ProjectId.project) throw new Error("Unknown fixture project.");
       return id;
@@ -57,7 +58,7 @@ test("cold relational startup preserves canonical entries and layout across reop
   const turnId = "8997417f-de30-47a7-b63b-fb41e6e8b4e5";
   database.admitThread(fixtureIdentityValues.ProjectId.project, threadId);
   const storedRecord = record({
-    entryKind: "thread", identity: { harness: "codex", threadId },
+    entryKind: "thread", provider: "codex", threadId,
     title: "Saved", activityAt: 2,
     metadata: { archived: false, pinned: false, snoozed: false },
     lifecycle: { kind: "working", reason: "acceptedIntent", settled: false,
@@ -75,7 +76,7 @@ test("cold relational startup preserves canonical entries and layout across reop
     const entry = first.entries[0]!;
     assert.equal(entry.entryKind, "thread");
     assert.ok(entry.entryKind === "thread");
-    assert.equal(entry.identity.threadId, threadId);
+    assert.equal(entry.threadId, threadId);
     assert.equal(entry.lifecycle.kind, "working");
     assert.ok("agent" in entry.lifecycle && entry.lifecycle.agent && "turnId" in entry.lifecycle.agent);
     assert.equal(entry.lifecycle.agent.turnId, turnId);
@@ -98,7 +99,7 @@ test("reopening an already canonical project never rewrites it, with or without 
     const threadId = "43596355-c379-497b-b1e0-2f2619c977a1";
     database.admitThread(fixtureIdentityValues.ProjectId.project, threadId);
     const storedRecord = record({
-      entryKind: "thread", identity: { harness: "codex", threadId }, title: "Saved", activityAt: 2,
+      entryKind: "thread", provider: "codex", threadId, title: "Saved", activityAt: 2,
       metadata: { archived: false, pinned: false, snoozed: false },
       lifecycle: { kind: "working", reason: "acceptedIntent", settled: false,
         agent: { agentStatus: "completed", turnId: "8997417f-de30-47a7-b63b-fb41e6e8b4e5" } },
@@ -130,7 +131,7 @@ test("a provider snapshot that matches stored threads rewrites none of them afte
   createThreadStateTestDatabase(sqlite).admitThread(fixtureIdentityValues.ProjectId.project, threadId);
   const provider: WorkbenchThreadSidebarEntry = {
     activityAt: 2, entryKind: "thread", title: "Saved",
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId) },
+    provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
     lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
     metadata: { archived: false, pinned: false, snoozed: false },
   };
@@ -151,7 +152,7 @@ test("a provider snapshot that matches stored threads rewrites none of them afte
   const rewritten: string[] = [];
   const writeChanges = database.persistence.writeChanges.bind(database.persistence);
   database.persistence.writeChanges = async (projectId, changes) => {
-    rewritten.push(...(changes.records ?? []).map(record => record.identity.threadId));
+    rewritten.push(...(changes.records ?? []).map(record => record.threadId));
     await writeChanges(projectId, changes);
   };
   const reopened = await open(database);
@@ -167,17 +168,17 @@ test("complete cold serving isolates projects and retains settled cross-harness 
   const parentId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("7b6a28d5-0aad-4bed-8997-4d3cec747e68");
   const childId = "17cbfbd0-4b9e-41e0-925e-6e5edb833904";
   const foreignId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("f5efad70-c326-4947-b0ce-6b389d04cab3");
-  for (const [projectId, id] of [[fixtureIdentityValues.ProjectId.project, parentId], [fixtureIdentityValues.ProjectId.project, childId], [testProjectIds.other, foreignId]]) {
-    database.admitThread(projectId!, id!);
-  }
+  database.admitThread(fixtureIdentityValues.ProjectId.project, parentId);
+  database.admitThread(fixtureIdentityValues.ProjectId.project, childId, "opencode");
+  database.admitThread(testProjectIds.other, foreignId);
   await database.commitThreadState({ records: [
     ...[parentId, foreignId].map(threadId => record({
-      entryKind: "thread", identity: { harness: "codex", threadId }, title: threadId, activityAt: 2,
+      entryKind: "thread", provider: "codex", threadId, title: threadId, activityAt: 2,
       metadata: { archived: false, pinned: true, snoozed: false },
       lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
     })),
     record({
-      entryKind: "subagent", identity: { harness: "opencode", threadId: childId },
+      entryKind: "subagent", provider: "opencode", threadId: childId,
       parentThreadId: parentId, projectId: fixtureIdentityValues.ProjectId.project, name: "Child", profileId: "profile", profileName: "Profile",
       cwd: "/repo", title: "Child", activityAt: 2, createdAt: 1, updatedAt: 2,
       directSubagentIndex: 0, pinned: false,
@@ -187,12 +188,12 @@ test("complete cold serving isolates projects and retains settled cross-harness 
   const current = controller(database);
   try {
     const opened = await current.readProject(fixtureIdentityValues.ProjectId.project);
-    assert.deepEqual(new Set(opened.entries.map(entry => entry.entryKind !== "draft" && entry.identity.threadId)), new Set([parentId, childId]));
+    assert.deepEqual(new Set(opened.entries.map(entry => entry.entryKind !== "draft" && entry.threadId)), new Set([parentId, childId]));
     const children = await database.readThreadStateRecords({ selection: "children", parentThreadId: parentId });
     assert.equal(children.length, 1);
     assert.ok(children[0]?.entryKind === "subagent");
     assert.equal(children[0].parentThreadId, parentId);
-    assert.equal(children[0].identity.harness, "opencode");
+    assert.equal(children[0].provider, "opencode");
     assert.deepEqual(await database.readThreadStateRecords({ selection: "threads", projectId: fixtureIdentityValues.ProjectId["project"], threadIds: [foreignId] }), []);
   } finally {
     await current.dispose();

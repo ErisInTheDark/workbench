@@ -43,7 +43,9 @@ import {
   defineSubsystemHistory,
   defineTableHistory,
   rebuildTable,
+  sqlData,
   tableVersion,
+  type TableHistory,
 } from "../../../database/schema/schema-history.ts";
 
 function initialHistory<Table extends TableDefinition>(table: Table, schemaVersion: number = databaseReleases.usage.version) {
@@ -51,6 +53,11 @@ function initialHistory<Table extends TableDefinition>(table: Table, schemaVersi
     current: table,
     versions: [tableVersion({ migration: createTable(table), schemaVersion, table })],
   });
+}
+
+/** The registered final version a later migration must start from; a history's `current` is a published copy. */
+function finalTable<Table extends TableDefinition>(history: TableHistory<Table>) {
+  return history.versions.at(-1)!.table as Table;
 }
 
 const threadTurnUsageV1 = defineTable("thread_turn_usage", {
@@ -272,7 +279,63 @@ const gitClaimSessionsV1 = defineTable("git_claim_sessions", {
     ], { unique: true, where: sql`${table.released_at} IS NULL` }),
   ],
 }));
-const gitClaimSessionsHistory = initialHistory(gitClaimSessionsV1);
+const gitClaimSessionsOwned = ownProjectReferences(initialHistory(gitClaimSessionsV1));
+const gitClaimSessionsOwnedTable = finalTable(gitClaimSessionsOwned);
+const gitClaimSessionsV2 = evolveTable(gitClaimSessionsOwnedTable, {
+  drop: ["harness_id"],
+  extras: table => ({
+    constraints: [check(sql`${table.released_at} IS NULL OR ${table.released_at} >= ${table.claimed_at}`)],
+    indexes: [
+      index("git_claim_sessions_range_idx", [table.project_id, table.claimed_at, table.released_at]),
+      index("git_claim_sessions_open_idx", [
+        table.project_id, table.root_id, table.thread_id, table.claimed_path,
+      ], { unique: true, where: sql`${table.released_at} IS NULL` }),
+    ],
+  }),
+});
+
+/**
+ * Claims stored before owners were keyed by thread id alone may name a provider-native thread; each becomes its one
+ * canonical owner where identity admits exactly one, and rows that then repeat collapse, keeping the earliest.
+ */
+function canonicalClaimOwners(table: "git_claim_sessions" | "git_claim_thread_file_days", duplicateKey: string) {
+  const owner = `(SELECT m.thread_id FROM temp.claim_owner_map m WHERE m.native_id = ${table}.thread_id AND m.project_id = ${table}.project_id
+    AND (m.harness_id IS NULL OR m.harness_id = ${table}.harness_id) ORDER BY m.harness_id IS NULL LIMIT 1)`;
+  const native = `NOT EXISTS (SELECT 1 FROM workbench_threads w WHERE w.id = ${table}.thread_id) AND ${owner} IS NOT NULL`;
+  return [
+    "DROP TABLE IF EXISTS temp.claim_owner_map",
+    `CREATE TEMP TABLE claim_owner_map AS
+      SELECT t.harness_id, t.native_thread_id native_id, w.project_id, MIN(t.thread_id) thread_id
+      FROM (
+        SELECT thread_id, harness_id, native_thread_id FROM thread_turns
+        UNION SELECT thread_id, harness_id, native_thread_id FROM workbench_pending_import_threads
+      ) t JOIN workbench_threads w ON w.id = t.thread_id
+      GROUP BY t.harness_id, t.native_thread_id, w.project_id
+      HAVING COUNT(DISTINCT t.thread_id) = 1
+      UNION ALL
+      SELECT NULL, a.alias, w.project_id, a.thread_id
+      FROM workbench_thread_legacy_aliases a JOIN workbench_threads w ON w.id = a.thread_id`,
+    `UPDATE OR IGNORE ${table} SET thread_id = ${owner} WHERE ${native}`,
+    `DELETE FROM ${table} WHERE ${native}`,
+    `DELETE FROM ${table} WHERE rowid NOT IN (SELECT MIN(rowid) FROM ${table} GROUP BY ${duplicateKey})`,
+    "DROP TABLE temp.claim_owner_map",
+  ];
+}
+
+const gitClaimSessionsHistory = defineTableHistory({
+  current: gitClaimSessionsV2,
+  versions: [
+    ...gitClaimSessionsOwned.versions,
+    tableVersion({
+      schemaVersion: databaseReleases.threadIdentityKeys.version, table: gitClaimSessionsV2,
+      migration: [
+        sqlData(canonicalClaimOwners("git_claim_sessions",
+          "project_id, root_id, thread_id, claimed_path, CASE WHEN released_at IS NULL THEN 0 ELSE id END")),
+        rebuildTable({ from: gitClaimSessionsOwnedTable, to: gitClaimSessionsV2 }),
+      ],
+    }),
+  ],
+});
 export const gitClaimSessions = gitClaimSessionsHistory.current;
 
 const gitClaimThreadFileDaysV1 = defineTable("git_claim_thread_file_days", {
@@ -292,7 +355,7 @@ const gitClaimThreadFileDaysV2 = evolveTable(gitClaimThreadFileDaysV1, {
   drop: ["harness_id"],
   add: { harness_id: text().notNull().references("workbench_harnesses", "id") },
 });
-const gitClaimThreadFileDaysHistory = defineTableHistory({
+const gitClaimThreadFileDaysOwned = ownProjectReferences(defineTableHistory({
   current: gitClaimThreadFileDaysV2,
   versions: [
     ...initialHistory(gitClaimThreadFileDaysV1, databaseReleases.usageAttribution.version).versions,
@@ -301,6 +364,27 @@ const gitClaimThreadFileDaysHistory = defineTableHistory({
       migration: [
         copyDistinctValues({ from: gitClaimThreadFileDaysV1, sourceColumn: "harness_id", to: workbenchHarnesses, targetColumn: "id" }),
         rebuildTable({ from: gitClaimThreadFileDaysV1, to: gitClaimThreadFileDaysV2 }),
+      ],
+    }),
+  ],
+}));
+const gitClaimThreadFileDaysOwnedTable = finalTable(gitClaimThreadFileDaysOwned);
+const gitClaimThreadFileDaysV3 = evolveTable(gitClaimThreadFileDaysOwnedTable, {
+  drop: ["harness_id"],
+  extras: table => ({
+    constraints: [primaryKey([table.project_id, table.root_id, table.thread_id, table.claimed_path, table.claimed_day])],
+    indexes: [index("git_claim_thread_file_days_range_idx", [table.project_id, table.claimed_day, table.claimed_path])],
+  }),
+});
+const gitClaimThreadFileDaysHistory = defineTableHistory({
+  current: gitClaimThreadFileDaysV3,
+  versions: [
+    ...gitClaimThreadFileDaysOwned.versions,
+    tableVersion({
+      schemaVersion: databaseReleases.threadIdentityKeys.version, table: gitClaimThreadFileDaysV3,
+      migration: [
+        sqlData(canonicalClaimOwners("git_claim_thread_file_days", "project_id, root_id, thread_id, claimed_path, claimed_day")),
+        rebuildTable({ from: gitClaimThreadFileDaysOwnedTable, to: gitClaimThreadFileDaysV3 }),
       ],
     }),
   ],
@@ -334,7 +418,7 @@ const gitClaimImportsV2 = evolveTable(gitClaimImportsV1, {
   drop: ["harness_id"],
   add: { harness_id: text().notNull().references("workbench_harnesses", "id") },
 });
-const gitClaimImportsHistory = defineTableHistory({
+const gitClaimImportsOwned = ownProjectReferences(defineTableHistory({
   current: gitClaimImportsV2,
   versions: [
     ...initialHistory(gitClaimImportsV1, databaseReleases.usageAttribution.version).versions,
@@ -343,6 +427,32 @@ const gitClaimImportsHistory = defineTableHistory({
       migration: [
         copyDistinctValues({ from: gitClaimImportsV1, sourceColumn: "harness_id", to: workbenchHarnesses, targetColumn: "id" }),
         rebuildTable({ from: gitClaimImportsV1, to: gitClaimImportsV2 }),
+      ],
+    }),
+  ],
+}));
+const gitClaimImportsOwnedTable = finalTable(gitClaimImportsOwned);
+const gitClaimImportsV3 = evolveTable(gitClaimImportsOwnedTable, {
+  drop: ["harness_id"],
+  extras: table => ({
+    constraints: [
+      primaryKey([table.project_id, table.root_id, table.checkpoint_ref]),
+      check(sql`${table.state} = ${literal("processing")} OR ${table.run_id} IS NULL`),
+      check(sql`${table.state} != ${literal("processing")} OR ${table.run_id} IS NOT NULL`),
+    ],
+    indexes: [index("git_claim_imports_queue_idx", [table.state, table.observed_at])],
+  }),
+});
+const gitClaimImportsHistory = defineTableHistory({
+  current: gitClaimImportsV3,
+  versions: [
+    ...gitClaimImportsOwned.versions,
+    // Unfinished imports of provider-keyed refs are rediscovered under the thread-keyed refs their repository converts to.
+    tableVersion({
+      schemaVersion: databaseReleases.threadIdentityKeys.version, table: gitClaimImportsV3,
+      migration: [
+        sqlData(["DELETE FROM git_claim_imports WHERE state != 'completed' AND checkpoint_ref LIKE 'refs/worktree/agents/%'"]),
+        rebuildTable({ from: gitClaimImportsOwnedTable, to: gitClaimImportsV3 }),
       ],
     }),
   ],
@@ -495,9 +605,9 @@ export const usageSchemaHistory = defineSubsystemHistory([
   accountRateLimitAccountsHistory,
   accountRateLimitSamplesHistory,
   accountRateLimitWindowsHistory,
-  ownProjectReferences(gitClaimSessionsHistory),
-  ownProjectReferences(gitClaimThreadFileDaysHistory),
-  ownProjectReferences(gitClaimImportsHistory),
+  gitClaimSessionsHistory,
+  gitClaimThreadFileDaysHistory,
+  gitClaimImportsHistory,
   ownProjectReferences(threadUsageImportsHistory),
   threadToolDailyAggregatesHistory,
   threadTurnWorkHistory,

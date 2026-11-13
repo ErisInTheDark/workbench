@@ -46,12 +46,12 @@ function createDatabase() {
   return database;
 }
 
-test("live claims admit their provider without a thread and repeated snapshots do not duplicate facts", () => {
+test("live claims record without an admitted thread and repeated snapshots do not duplicate facts", () => {
   const database = createDatabase();
   try {
     const repository = new WorkbenchStatsRepository(database);
     const snapshot = {
-      projectId: fixtureIdentityValues.ProjectId.project, threadId: "future-thread", harness: "future-provider",
+      projectId: fixtureIdentityValues.ProjectId.project, threadId: "future-thread",
       observedAt: Date.UTC(2026, 8, 4), roots: [{ rootId: "root", paths: ["src/file.ts"] }],
     };
     repository.recordClaimSnapshot(snapshot);
@@ -63,8 +63,8 @@ test("live claims admit their provider without a thread and repeated snapshots d
     assert.equal(database.prepare("SELECT project_id FROM git_claim_thread_file_days WHERE claimed_path = 'aliased.ts'").pluck().get(), canonical);
     database.prepare("DELETE FROM git_claim_thread_file_days WHERE claimed_path = 'aliased.ts'").run();
     repository.recordClaimSnapshot(snapshot);
-    assert.deepEqual(database.prepare("SELECT harness_id, thread_id FROM git_claim_thread_file_days").all(), [
-      { harness_id: "future-provider", thread_id: "future-thread" },
+    assert.deepEqual(database.prepare("SELECT thread_id FROM git_claim_thread_file_days").all(), [
+      { thread_id: "future-thread" },
     ]);
     assert.deepEqual(database.pragma("foreign_key_check"), []);
   } finally { database.close(); }
@@ -242,7 +242,7 @@ test("category selection reconciles costs, includes cache writes, and excludes n
     const repository = new WorkbenchStatsRepository(database);
     const base = { projectIds: [fixtureIdentityValues.ProjectId.project], range: "7d" as const, section: "usage" as const };
     repository.recordClaimSnapshot({
-      projectId: fixtureIdentityValues.ProjectId.project, threadId: "thread", harness: "codex", observedAt: now,
+      projectId: fixtureIdentityValues.ProjectId.project, threadId: "thread", observedAt: now,
       roots: [{ rootId: "root", paths: ["src/file.ts"] }],
     });
     const full = repository.read(base, now);
@@ -291,7 +291,7 @@ test("a selected period narrows usage, comparison and claims to its days while p
     seedTurn(database, now - 60_000);
     const repository = new WorkbenchStatsRepository(database);
     repository.recordClaimSnapshot({
-      projectId: fixtureIdentityValues.ProjectId.project, threadId: "thread", harness: "codex", observedAt: now,
+      projectId: fixtureIdentityValues.ProjectId.project, threadId: "thread", observedAt: now,
       roots: [{ rootId: "root", paths: ["src/file.ts"] }],
     });
     repository.recordRateLimits({ harness: "codex", observedAt: today - 5 * day, snapshots: [{
@@ -548,7 +548,6 @@ test("claim traffic counts distinct threads instead of observations or occupied 
     seedTurn(database, now - 60_000);
     for (const [threadId, observedAt] of [["two", now - 60_000], ["two", now], ["thread", now]] as const) {
       repository.recordClaimSnapshot({
-        harness: "codex",
         observedAt,
         projectId: fixtureIdentityValues.ProjectId.project,
         roots: [{ paths: ["src/file.ts"], rootId: "root" }],
@@ -560,10 +559,10 @@ test("claim traffic counts distinct threads instead of observations or occupied 
       projectId: fixtureIdentityValues.ProjectId.project,
       rootId: "root",
       threadCount: 2,
-      // Claimants rank by lifetime tokens; provider-only claimants have no openable thread, title, or usage.
+      // Claimants rank by lifetime tokens; unadmitted claimants have no openable thread, provider, title, or usage.
       threads: [
         { harness: "codex", threadId: "thread", title: "Stats thread", tokens: 9_999 },
-        { harness: "codex", threadId: null, title: null, tokens: 0 },
+        { harness: null, threadId: null, title: null, tokens: 0 },
       ],
     }]);
   } finally {
@@ -719,7 +718,7 @@ test("runs are completed full-loop threads, subagents included, whose every turn
     const now = Date.UTC(2026, 8, 4, 12);
     const finish = (id: string, kind: "topLevel" | "subagent", status: "completed" | "blocked") => {
       database.prepare(`INSERT INTO workbench_thread_states
-        (thread_id, thread_kind, harness_id, title, activity_at, provider_observed) VALUES (?, ?, 'codex', ?, 1, 1)`).run(id, kind, id);
+        (thread_id, thread_kind, title, activity_at, provider_observed) VALUES (?, ?, ?, 1, 1)`).run(id, kind, id);
       database.prepare(`INSERT INTO workbench_thread_lifecycle
         (thread_id, lifecycle_kind, reason, settled, agent_status, updated_at) VALUES (?, ?, ?, 0, ?, 1)`)
         .run(id, status === "completed" ? "completed" : "needsAttention", status === "completed" ? "agentCompleted" : "agentBlocked", status);
@@ -794,7 +793,7 @@ test("claimed roots report only roots with claims in the window and their earlie
     const day = 86_400_000;
     for (const [rootId, observedAt] of [["a", now - 3 * day], ["a", now - day], ["b", now - 30 * day]] as const) {
       repository.recordClaimSnapshot({
-        harness: "codex", observedAt, projectId: testProjectIds.project, roots: [{ paths: ["src/file.ts"], rootId }], threadId: "thread",
+        observedAt, projectId: testProjectIds.project, roots: [{ paths: ["src/file.ts"], rootId }], threadId: "thread",
       });
     }
     assert.deepEqual(repository.claimedRoots([testProjectIds.project], "7d", now), [

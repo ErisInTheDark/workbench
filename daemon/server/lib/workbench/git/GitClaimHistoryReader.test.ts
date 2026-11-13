@@ -28,9 +28,9 @@ test("claim history imports active scopes, excludes plans, and expands directori
       amendedFrom: null, kind: "plan", scopePaths: ["nested"], version: 3,
     }));
     const malformed = await repository.createCommitFromTree(tree, head, `${CHECKPOINT_METADATA_MARKER}\n{broken\n`);
-    await repository.updateRef("refs/worktree/agents/codex/thread/checkpoints/active", active);
-    await repository.updateRef("refs/worktree/agents/codex/thread/checkpoints/plan", plan);
-    await repository.updateRef("refs/worktree/agents/codex/thread/checkpoints/malformed", malformed);
+    await repository.updateRef("refs/worktree/workbench/threads/thread/checkpoints/active", active);
+    await repository.updateRef("refs/worktree/workbench/threads/thread/checkpoints/plan", plan);
+    await repository.updateRef("refs/worktree/workbench/threads/thread/checkpoints/malformed", malformed);
     const reader = new GitClaimHistoryReader();
     const discovered = await reader.discover({
       projectId: "project",
@@ -52,7 +52,7 @@ test("claim history hydrates its discovered checkpoint after the ref is renamed"
     const original = await repository.createCommitFromTree(tree, head, checkpointMessage({
       amendedFrom: null, kind: "arc", scopePaths: ["nested"], version: 3,
     }));
-    const oldRef = "refs/worktree/agents/codex/thread/checkpoints/old";
+    const oldRef = "refs/worktree/workbench/threads/thread/checkpoints/old";
     await repository.updateRef(oldRef, original);
     const reader = new GitClaimHistoryReader();
     const discovered = await reader.discover({ projectId: "project", rootId: "root", workspaceRoot: fixture.root });
@@ -60,7 +60,7 @@ test("claim history hydrates its discovered checkpoint after the ref is renamed"
     const replacement = await repository.createCommitFromTree(tree, head, checkpointMessage({
       amendedFrom: null, kind: "arc", scopePaths: ["deleted.ts"], version: 3,
     }));
-    await repository.updateRef("refs/worktree/agents/codex/thread/checkpoints/new", replacement);
+    await repository.updateRef("refs/worktree/workbench/threads/thread/checkpoints/new", replacement);
     await repository.deleteRef(oldRef, original);
     assert.deepEqual(await reader.hydrate(candidate), ["nested/one.txt", "nested/two.txt"]);
     await assert.rejects(

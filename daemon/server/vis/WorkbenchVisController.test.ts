@@ -136,7 +136,7 @@ async function fixture(context: TestContext) {
   };
   const file = path.join(root, "mock.html");
   const start = (controller: WorkbenchVisController) => controller.startSession({
-    threadId: "thread", harness: "codex", cwd: root, projectId: "project", rootPath: root, path: "mock.html", project: { kind: "caller" },
+    threadId: "thread", cwd: root, projectId: "project", rootPath: root, path: "mock.html", project: { kind: "caller" },
   });
   return { root, file, create, start, snapshots, sessions, watchers, css, workbenchRoot, browse };
 }
@@ -289,7 +289,7 @@ test("a component re-renders when a file its build read changes, and watching fo
   f.css.next = { exitCode: 0, stdout: JSON.stringify({ document: "<p>one</p>", inputs: ["mock.tsx", "Button.tsx", "node_modules/react/index.js"] }), stderr: "" };
   const controller = f.create();
   const { sessionId } = await controller.startSession({
-    threadId: "thread", harness: "codex", cwd: f.root, projectId: "project", rootPath: f.root, path: "mock.tsx", project: { kind: "caller" },
+    threadId: "thread", cwd: f.root, projectId: "project", rootPath: f.root, path: "mock.tsx", project: { kind: "caller" },
   });
   assert.deepEqual([...f.watchers.keys()].sort(), [button, entry].sort(), "dependencies are watched; node_modules is not");
 
@@ -331,7 +331,7 @@ test("ending snapshots the current file and stops watching; a new generation res
   assert.equal(f.watchers.size, 0);
   await assert.rejects(second.endSession({ threadId: "thread", cwd: f.root, rootPath: f.root, path: "mock.html" }), /No vis session is live/u);
   await assert.rejects(f.create().startSession({
-    threadId: "thread", harness: "codex", cwd: f.root, projectId: "project", rootPath: f.root, path: "../outside.html", project: { kind: "caller" },
+    threadId: "thread", cwd: f.root, projectId: "project", rootPath: f.root, path: "../outside.html", project: { kind: "caller" },
   }), /ENOENT|inside the caller's project/u);
   assert.equal(await readFile(f.file, "utf8"), "<p>end</p>");
   second.dispose();
@@ -404,7 +404,7 @@ test("a session builds in its chosen context, and a resumed session keeps it", a
   f.css.next = { exitCode: 0, stdout: JSON.stringify({ document: "<p>kit</p>", inputs: ["../mock.tsx", "../../kit-outside-the-project/index.ts"] }), stderr: "" };
   const first = f.create();
   await first.startSession({
-    threadId: "thread", harness: "codex", cwd: f.root, projectId: "project", rootPath: f.root, path: "mock.tsx", project: { kind: "kit" },
+    threadId: "thread", cwd: f.root, projectId: "project", rootPath: f.root, path: "mock.tsx", project: { kind: "kit" },
   });
   assert.equal(f.css.cwds[0], f.workbenchRoot, "the kit context runs in Workbench's checkout");
   assert.ok(f.css.commands[0]?.at(-1)?.includes("'--kit'"), "and builds with the kit");
@@ -419,11 +419,11 @@ test("a session builds in its chosen context, and a resumed session keeps it", a
 
   const folder = path.join(f.root, "other");
   await assert.rejects(resumed.startSession({
-    threadId: "thread", harness: "codex", cwd: f.root, projectId: "project", rootPath: f.root, path: "mock.tsx", project: { kind: "folder", path: "other" },
+    threadId: "thread", cwd: f.root, projectId: "project", rootPath: f.root, path: "mock.tsx", project: { kind: "folder", path: "other" },
   }), /not a folder/u);
   await mkdir(folder);
   await assert.rejects(f.create().startSession({
-    threadId: "thread", harness: "codex", cwd: f.root, projectId: "project", rootPath: f.root, path: "mock.tsx", project: { kind: "folder", path: "other" },
+    threadId: "thread", cwd: f.root, projectId: "project", rootPath: f.root, path: "mock.tsx", project: { kind: "folder", path: "other" },
   }), /no \.wb\.json/u);
 });
 

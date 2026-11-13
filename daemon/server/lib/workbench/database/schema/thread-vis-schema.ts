@@ -5,15 +5,15 @@
  */
 import { defineTable, enumText, evolveTable, index, integer, primaryKey, sql, text } from "workbench-shared/database/schema/schema-definition";
 import {
-  addColumns, createTable, defineSubsystemHistory, defineTableHistory, retireTableHistory, tableVersion,
+  addColumns, createTable, defineSubsystemHistory, defineTableHistory, rebuildTable, retireTableHistory, tableVersion,
 } from "workbench-shared/database/schema/schema-history";
 import releases from "workbench-shared/workbench/database/schema/releases";
 
 const sessions = defineTable("workbench_thread_vis_sessions", {
   id: text().primaryKey(),
   thread_id: text().notNull().references("workbench_threads", "id", { onDelete: "CASCADE" }),
-  /** The provider and working directory the CSS command runs as, so live sessions resume after a reload. */
   harness: text().notNull(),
+  /** The working directory the CSS command runs in, so live sessions resume after a reload. */
   cwd: text().notNull(),
   project_id: text().notNull(),
   path: text().notNull(),
@@ -32,6 +32,16 @@ const sessionsWithEnder = evolveTable(sessions, { add: { ended_by: enumText("age
 // The build context: null kind (older sessions) and `caller` build with the caller's project; `folder` with build_root's `.wb.json`.
 const sessionsWithContext = evolveTable(sessionsWithEnder, {
   add: { build_kind: enumText("caller", "folder", "default"), build_root: text() },
+});
+
+// Commands run as the thread's running provider, read when they run.
+const sessionsWithoutProvider = evolveTable(sessionsWithContext, {
+  drop: ["harness"],
+  extras: (table) => ({
+    indexes: [index("workbench_thread_vis_sessions_active_idx", [table.thread_id, table.path], {
+      unique: true, where: sql`${table.ended_at} IS NULL`,
+    })],
+  }),
 });
 
 /** JSON values a vis sent through `wb.send`, before synced control state replaced them. */
@@ -64,7 +74,7 @@ const snapshots = defineTable("workbench_thread_vis_snapshots", {
 
 export const threadVisSchemaHistory = defineSubsystemHistory([
   defineTableHistory({
-    current: sessionsWithContext,
+    current: sessionsWithoutProvider,
     versions: [
       tableVersion({ schemaVersion: releases.threadVis.version, table: sessions, migration: createTable(sessions) }),
       tableVersion({
@@ -74,6 +84,10 @@ export const threadVisSchemaHistory = defineSubsystemHistory([
       tableVersion({
         schemaVersion: releases.threadVisContextsAndAnswers.version, table: sessionsWithContext,
         migration: addColumns({ from: sessionsWithEnder, to: sessionsWithContext, columns: ["build_kind", "build_root"] }),
+      }),
+      tableVersion({
+        schemaVersion: releases.threadIdentityKeys.version, table: sessionsWithoutProvider,
+        migration: rebuildTable({ from: sessionsWithContext, to: sessionsWithoutProvider }),
       }),
     ],
   }),

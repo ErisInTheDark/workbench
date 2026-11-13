@@ -3,17 +3,11 @@
  * - default GitArcClaimLossStore: own frozen claim-loss snapshots and guarded adopted-stash ref moves.
  */
 import { GitArcClaimLossSchema, type GitArcClaimLoss } from "workbench-shared/workbench/git/git-arc-status";
-import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
-import { normalizeThreadId } from "workbench-shared/workbench/git/git-arc-storage";
+import { threadStorageRef } from "workbench-shared/workbench/git/git-arc-storage";
 import WorkbenchGitRepository, { type GitRefUpdate, type GitWorktreeSnapshot } from "./WorkbenchGitRepository";
-import type { GitArcRegistryEntry } from "./GitArcRegistry";
-import {
-  gitArcThreadStorageIds,
-  passthroughGitArcThreadIdentityResolver,
-  type GitArcThreadIdentityResolver,
-} from "./git-arc-thread-identity";
+import type { GitArcIdentity, GitArcRegistryEntry } from "./GitArcRegistry";
 
-interface Identity { harness: string; threadId: string }
+type Identity = GitArcIdentity;
 
 /** Claim scopes are unique paths whose stored order differs between writers, so snapshots match by membership. */
 function matchesPaths(snapshot: { paths: readonly string[] } | null | undefined, expected: readonly string[]) {
@@ -23,29 +17,14 @@ function matchesPaths(snapshot: { paths: readonly string[] } | null | undefined,
 }
 
 export default class GitArcClaimLossStore {
-  constructor(
-    private readonly repository: WorkbenchGitRepository,
-    private readonly resolveThreadIdentity: GitArcThreadIdentityResolver = passthroughGitArcThreadIdentityResolver,
-  ) {}
+  constructor(private readonly repository: WorkbenchGitRepository) {}
 
   private ref(identity: Identity) {
-    if (!ProviderKeySchema.safeParse(identity.harness).success) throw new Error("Invalid claim-loss harness.");
-    return `refs/worktree/agents/${identity.harness}/${normalizeThreadId(identity.threadId)}/claim-loss`;
+    return threadStorageRef(identity.threadId, "claim-loss");
   }
 
   private adoptedRef(identity: Identity) {
-    if (!ProviderKeySchema.safeParse(identity.harness).success) throw new Error("Invalid saved-stash harness.");
-    return `refs/worktree/agents/${identity.harness}/${normalizeThreadId(identity.threadId)}/arc-stash`;
-  }
-
-  private async identity(identity: Identity) {
-    const resolved = await this.resolveThreadIdentity({
-      harness: identity.harness,
-      repositoryRoot: this.repository.root,
-      threadId: identity.threadId,
-    });
-    if (!resolved) throw new Error("The Git arc owner identity is unavailable.");
-    return resolved;
+    return threadStorageRef(identity.threadId, "arc-stash");
   }
 
   async prepare(
@@ -62,23 +41,14 @@ export default class GitArcClaimLossStore {
       frozen: options.frozen ?? false,
     });
     const commit = await this.repository.createCommitFromTree(boundary.tree, boundary.head, JSON.stringify(metadata));
-    const ref = this.ref({ ...identity, threadId: (await this.identity(identity)).threadId });
+    const ref = this.ref(identity);
     return { newValue: commit, oldValue: await this.repository.readRef(ref), ref };
   }
 
   async read(identity: Identity) {
-    const refs = gitArcThreadStorageIds(await this.identity(identity))
-      .map(threadId => this.ref({ ...identity, threadId }));
-    let selected: { commit: string; ref: string } | null = null;
-    for (const ref of refs) {
-      const commit = await this.repository.readRef(ref);
-      if (commit) {
-        selected = { commit, ref };
-        break;
-      }
-    }
-    if (!selected) return null;
-    return await this.readSnapshotRef(selected.ref, selected.commit);
+    const ref = this.ref(identity);
+    const commit = await this.repository.readRef(ref);
+    return commit ? await this.readSnapshotRef(ref, commit) : null;
   }
 
   private async readSnapshotRef(ref: string, commit: string) {
@@ -91,8 +61,7 @@ export default class GitArcClaimLossStore {
   }
 
   async readAdopted(identity: Identity) {
-    const resolved = await this.identity(identity);
-    const ref = this.adoptedRef({ ...identity, threadId: resolved.threadId });
+    const ref = this.adoptedRef(identity);
     const commit = await this.repository.readRef(ref);
     if (!commit) return null;
     const snapshot = await this.readSnapshotRef(ref, commit);
@@ -101,8 +70,7 @@ export default class GitArcClaimLossStore {
   }
 
   private async prepareAdoptedAddress(snapshot: NonNullable<Awaited<ReturnType<GitArcClaimLossStore["read"]>>>, destination: Identity, deletions: Array<{ oldValue: string; ref: string }>) {
-    const resolved = await this.identity(destination);
-    const ref = this.adoptedRef({ ...destination, threadId: resolved.threadId });
+    const ref = this.adoptedRef(destination);
     if (await this.repository.readRef(ref)) throw new Error("The caller's saved-stash address is already occupied.");
     return {
       snapshot,
@@ -168,11 +136,6 @@ export default class GitArcClaimLossStore {
     if (!snapshot?.frozen || !matchesPaths(snapshot, expectedPaths)) {
       throw new Error("The frozen Git arc stash snapshot does not match its saved paths.");
     }
-    const refs = gitArcThreadStorageIds(await this.identity(identity))
-      .map(threadId => this.ref({ ...identity, threadId }));
-    const deletions = (await Promise.all(refs.map(async ref => ({
-      ref, value: await this.repository.readRef(ref),
-    })))).flatMap(({ ref, value }) => value === snapshot.commit ? [{ oldValue: value, ref }] : []);
-    return { deletions };
+    return { deletions: [{ oldValue: snapshot.commit, ref: snapshot.ref }] };
   }
 }

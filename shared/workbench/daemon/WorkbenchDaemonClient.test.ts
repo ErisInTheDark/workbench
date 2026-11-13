@@ -237,7 +237,6 @@ test("Git arc requests return exact domain results and preserve structured failu
   assert.deepEqual(
     await success.git.arc.compare({
       cwd: "C:/git/web/workbench",
-      harness: "codex",
       refs: [],
       roots: [],
       threadId: "thread",
@@ -250,7 +249,6 @@ test("Git arc requests return exact domain results and preserve structured failu
   });
   assert.deepEqual(await stashClient.git.arc.unstash({
     cwd: "C:/git/web/workbench",
-    harness: "codex",
     threadId: "thread",
   }), stashResult);
 
@@ -268,7 +266,6 @@ test("Git arc requests return exact domain results and preserve structured failu
   await assert.rejects(
     rejected.git.arc.compare({
       cwd: "C:/git/web/workbench",
-      harness: "codex",
       refs: [],
       roots: [],
       threadId: "thread",

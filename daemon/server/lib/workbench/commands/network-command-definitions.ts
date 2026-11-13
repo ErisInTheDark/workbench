@@ -13,7 +13,7 @@ const text = z.string().trim().min(1).max(4096);
 const targets = z.array(text).max(16).optional();
 
 export const WorkbenchNetworkRequestSchema = z.object({
-  threadId: text, cwd: text, harness: text, requestKey: text, reason: text,
+  threadId: text, cwd: text, requestKey: text, reason: text,
   threads: z.array(text).max(16), folders: z.array(text).max(16), feedback: z.array(text).max(16),
 }).strict();
 export type WorkbenchNetworkRequest = z.infer<typeof WorkbenchNetworkRequestSchema>;

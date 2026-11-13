@@ -6,8 +6,6 @@ import {
   CHECKPOINT_METADATA_MARKER,
   checkpointMessage,
   checkpointNamespace,
-  legacyCheckpointNamespace,
-  legacyProposalNamespace,
   outcomeRef,
   proposalMessage,
   proposalNamespace,
@@ -93,18 +91,15 @@ class FakeProposalRepository {
   }
 }
 
-test("proposal summary groups read only the requested thread proposal namespaces", async () => {
-  const canonical = proposalNamespace("codex", "wb-target-thread");
-  const canonicalLegacy = legacyProposalNamespace("wb-target-thread");
-  const provider = proposalNamespace("codex", "target-thread");
-  const providerLegacy = legacyProposalNamespace("target-thread");
+test("proposal summary groups read only the requested thread proposal namespace", async () => {
+  const target = proposalNamespace("target-thread");
   const proposedCommit = "1".repeat(40);
   const committedCommit = "2".repeat(40);
   const committedSha = "3".repeat(40);
   const repository = new FakeProposalRepository([
-    { ref: `${canonical}/proposal-one`, value: proposedCommit },
-    { ref: `${providerLegacy}/proposal-two`, value: committedCommit },
-    { ref: `${proposalNamespace("codex", "unrelated-thread")}/unrelated`, value: "4".repeat(40) },
+    { ref: `${target}/proposal-one`, value: proposedCommit },
+    { ref: `${target}/proposal-two`, value: committedCommit },
+    { ref: `${proposalNamespace("unrelated-thread")}/unrelated`, value: "4".repeat(40) },
   ], new Map([
     [proposedCommit, commitIdentity(proposalMessage(proposalMetadata("proposal-one", "proposed", null)), "1792200000 +1300")],
     // The committed state commit is written at acceptance, so its committer date is the acceptance time.
@@ -113,19 +108,14 @@ test("proposal summary groups read only the requested thread proposal namespaces
       changes: [{ additions: 3, deletions: 1, kind: "update", path: "two.ts" }],
     }), "1792200000 +1300")],
   ]));
-  const store = new GitCheckpointStore(repository as unknown as WorkbenchGitRepository, async ({ threadId }) => (
-    threadId === "target-thread" || threadId === "wb-target-thread"
-      ? { nativeThreadId: "target-thread", threadId: "wb-target-thread" }
-      : null
-  ));
+  const store = new GitCheckpointStore(repository as unknown as WorkbenchGitRepository);
 
   const summaries = await store.readProposalSummaryGroups([{
-    harness: "codex",
     proposalIds: ["proposal-one", "proposal-two", "proposal-one"],
     threadId: "target-thread",
   }]);
 
-  assert.deepEqual(repository.namespaceReads, [[canonical, canonicalLegacy, provider, providerLegacy]]);
+  assert.deepEqual(repository.namespaceReads, [[target]]);
   assert.deepEqual(repository.commitReads, [[proposedCommit, committedCommit]], "one batched commit read, no diffs");
   assert.deepEqual(summaries, [[
     // Proposals written before totals were recorded summarise without them.
@@ -142,14 +132,14 @@ test("proposal summary groups read only the requested thread proposal namespaces
 });
 
 test("proposal summary groups reuse one ref-scoped snapshot until publication invalidates it", async () => {
-  const namespace = proposalNamespace("codex", "thread");
+  const namespace = proposalNamespace("thread");
   const commit = "1".repeat(40);
   const repository = new FakeProposalRepository(
     [{ ref: `${namespace}/proposal`, value: commit }],
     new Map([[commit, commitIdentity(proposalMessage(proposalMetadata("proposal", "proposed", null)))]]),
   );
   const store = new GitCheckpointStore(repository as unknown as WorkbenchGitRepository);
-  const request = [{ harness: "codex" as const, proposalIds: ["proposal"], threadId: "thread" }];
+  const request = [{ proposalIds: ["proposal"], threadId: "thread" }];
 
   await GitObjectReadSession.run(async () => {
     await store.readProposalSummaryGroups(request);
@@ -167,15 +157,15 @@ test("proposal summary groups with no proposal ids do not enumerate refs", async
   const store = new GitCheckpointStore(repository as unknown as WorkbenchGitRepository);
 
   assert.deepEqual(await store.readProposalSummaryGroups([
-    { harness: "codex", proposalIds: [], threadId: "one" },
-    { harness: "opencode", proposalIds: [], threadId: "two" },
+    { proposalIds: [], threadId: "one" },
+    { proposalIds: [], threadId: "two" },
   ]), [[], []]);
   assert.deepEqual(repository.namespaceReads, []);
   assert.deepEqual(repository.commitReads, []);
 });
 
 test("committed proposal history reads every surviving thread proposal in acceptance order", async () => {
-  const namespace = proposalNamespace("codex", "thread");
+  const namespace = proposalNamespace("thread");
   const older = "1".repeat(40);
   const newer = "2".repeat(40);
   const superseded = "3".repeat(40);
@@ -191,14 +181,14 @@ test("committed proposal history reads every surviving thread proposal in accept
   const store = new GitCheckpointStore(repository as unknown as WorkbenchGitRepository);
 
   assert.deepEqual(
-    (await store.readCommittedProposalHistory("codex", "thread")).map(({ proposalId }) => proposalId),
+    (await store.readCommittedProposalHistory("thread")).map(({ proposalId }) => proposalId),
     ["older", "newer"],
   );
 });
 
 test("committed histories of many threads come from one ref listing and one commit read, each keeping its own exclusions", async () => {
-  const first = proposalNamespace("codex", "first");
-  const second = proposalNamespace("codex", "second");
+  const first = proposalNamespace("first");
+  const second = proposalNamespace("second");
   const [kept, excluded, other] = ["1", "2", "3"].map(digit => digit.repeat(40)) as [string, string, string];
   const committed = (proposalId: string, sha: string) => commitIdentity(proposalMessage(proposalMetadata(proposalId, "committed", sha)));
   const repository = new FakeProposalRepository([
@@ -213,47 +203,13 @@ test("committed histories of many threads come from one ref listing and one comm
   const store = new GitCheckpointStore(repository as unknown as WorkbenchGitRepository);
 
   const histories = await store.readCommittedProposalHistories([
-    { harness: "codex", threadId: "first", exclude: new Set(["excluded"]) },
-    { harness: "codex", threadId: "second" },
+    { threadId: "first", exclude: new Set(["excluded"]) },
+    { threadId: "second" },
   ]);
 
   assert.deepEqual(histories.map(history => history.map(({ proposalId }) => proposalId)), [["kept"], ["other"]]);
   assert.equal(repository.namespaceReads.length, 1);
   assert.deepEqual(repository.commitReads, [[kept, other]], "excluded proposals are never read");
-});
-
-test("checkpoint, proposal, and outcome writes use only the canonical WB namespace", async () => {
-  const repository = {
-    root: "C:/repo",
-    createCommitFromTree: async () => "c".repeat(40),
-    readRef: async () => null,
-    writeBlob: async () => "b".repeat(40),
-  } as unknown as WorkbenchGitRepository;
-  const store = new GitCheckpointStore(repository, async () => ({
-    nativeThreadId: "provider-thread",
-    threadId: "wb-thread",
-  }));
-  const checkpoint = await store.prepareCheckpoint("codex", "provider-thread", "a".repeat(40), null, {
-    amendedFrom: null,
-    kind: "plan",
-    scopePaths: [],
-    version: 3,
-  });
-  const outcome = await store.prepareOutcome("codex", "provider-thread", {
-    acceptedProposals: [],
-    committedSha: null,
-    proposalId: null,
-    sourceCheckpoint: "c".repeat(40),
-    status: "released",
-    successorCheckpoint: null,
-    version: 1,
-  });
-
-  assert.match(checkpoint.checkpointRef, /\/codex\/wb-thread\//u);
-  assert.equal(await store.proposalRefName("codex", "provider-thread", "proposal"), `${proposalNamespace("codex", "wb-thread")}/proposal`);
-  assert.equal(outcome.ref, outcomeRef("codex", "wb-thread", "c".repeat(40)));
-  assert.ok(!checkpoint.checkpointRef.includes("provider-thread"));
-  assert.ok(!outcome.ref.includes("provider-thread"));
 });
 
 class HistoryRepository extends WorkbenchGitRepository {
@@ -266,7 +222,7 @@ class HistoryRepository extends WorkbenchGitRepository {
     super(pathForHistory);
     for (let index = 1; index <= length; index += 1) {
       const commit = historyCommit(index);
-      this.refs.set(`${checkpointNamespace("codex", "history")}/${index}`, commit);
+      this.refs.set(`${checkpointNamespace("history")}/${index}`, commit);
       this.identities.set(commit, commitIdentity(checkpointMessage({
           amendedFrom: index > 1 ? historyCommit(index - 1) : null,
           kind: index === 1 ? "plan" : "arc",
@@ -344,7 +300,7 @@ const historyCommit = (index: number) => index.toString(16).padStart(40, "0");
 
 test("owned checkpoint metadata uses one repository lookup", async () => {
   const repository = new HistoryRepository(1);
-  const checkpoint = await new GitCheckpointStore(repository).readCheckpoint("codex", "history", historyCommit(1));
+  const checkpoint = await new GitCheckpointStore(repository).readCheckpoint("history",historyCommit(1));
   assert.equal(checkpoint.checkpointCommit, historyCommit(1));
   assert.equal(checkpoint.metadata?.kind, "plan");
   assert.ok(repository.reads <= 1, `owned checkpoint needed ${repository.reads} reads`);
@@ -371,23 +327,23 @@ test("receipt history preserves nearest ledgers through empty outcomes and ignor
   context.mock.method(WorkbenchGitRepository, "open", async () => repository);
   const receipt = { commitSha: "a".repeat(40), headSha: "b".repeat(40), proposalId: "accepted" };
   for (const index of [3, 6, 7]) {
-    repository.outcomes.set(outcomeRef("codex", "history", historyCommit(index)), JSON.stringify({
+    repository.outcomes.set(outcomeRef("history", historyCommit(index)), JSON.stringify({
       acceptedProposals: index === 3 ? [receipt] : [],
       committedSha: null, proposalId: null, sourceCheckpoint: historyCommit(index),
       status: "continued", successorCheckpoint: historyCommit(index + 1), version: 1,
     }));
   }
-  repository.outcomes.set(outcomeRef("codex", "history", historyCommit(1)), "invalid older outcome");
+  repository.outcomes.set(outcomeRef("history", historyCommit(1)), "invalid older outcome");
   const corrupt = historyCommit(90);
-  repository.refs.set(`${checkpointNamespace("codex", "history")}/unvisited`, corrupt);
+  repository.refs.set(`${checkpointNamespace("history")}/unvisited`, corrupt);
   repository.identities.set(corrupt, { ...repository.identities.get(historyCommit(1))!, message: `${CHECKPOINT_METADATA_MARKER}\n{` });
-  repository.outcomes.set(outcomeRef("codex", "history", corrupt), "invalid unrelated outcome");
+  repository.outcomes.set(outcomeRef("history", corrupt), "invalid unrelated outcome");
 
   const controller = new GitArcProposalController();
   const input = { cwd: pathForHistory, threadId: "history", checkpointCommit: historyCommit(8) };
   assert.deepEqual(await controller.readAcceptedOutcomes(input), [receipt]);
   const newer = { ...receipt, proposalId: "newer" };
-  repository.outcomes.set(outcomeRef("codex", "history", historyCommit(7)), JSON.stringify({
+  repository.outcomes.set(outcomeRef("history", historyCommit(7)), JSON.stringify({
     acceptedProposals: [newer], committedSha: null, proposalId: null, sourceCheckpoint: historyCommit(7),
     status: "continued", successorCheckpoint: historyCommit(8), version: 1,
   }));
@@ -395,14 +351,12 @@ test("receipt history preserves nearest ledgers through empty outcomes and ignor
   await assert.rejects(controller.readAcceptedOutcomes({ ...input, checkpointCommit: corrupt }), /metadata is invalid/u);
 });
 
-test("receipt history retains legacy ownership, alias resolution, plan boundaries and failures", async (context) => {
+test("receipt history retains ownership, alias resolution, plan boundaries and failures", async (context) => {
   const repository = new HistoryRepository(4);
   context.mock.method(WorkbenchGitRepository, "open", async () => repository);
   const controller = new GitArcProposalController();
   const input = { cwd: pathForHistory, threadId: "history", checkpointCommit: historyCommit(4) };
-  repository.refs.delete(`${checkpointNamespace("codex", "history")}/2`);
-  repository.refs.set(`${legacyCheckpointNamespace("history")}/2`, historyCommit(2));
-  repository.outcomes.set(outcomeRef("codex", "history", historyCommit(2)), JSON.stringify({
+  repository.outcomes.set(outcomeRef("history", historyCommit(2)), JSON.stringify({
     committedSha: "a".repeat(40), proposalId: "legacy", sourceCheckpoint: historyCommit(2),
     status: "committed", successorCheckpoint: null, version: 1,
   }));
@@ -414,7 +368,7 @@ test("receipt history retains legacy ownership, alias resolution, plan boundarie
   repository.outcomes.set(COMMIT_REWRITE_MAP_REF, JSON.stringify({ [alias]: historyCommit(4) }));
   assert.deepEqual(await controller.readAcceptedOutcomes({ ...input, checkpointCommit: alias }), expected);
 
-  repository.refs.delete(`${legacyCheckpointNamespace("history")}/2`);
+  repository.refs.delete(`${checkpointNamespace("history")}/2`);
   await assert.rejects(controller.readAcceptedOutcomes(input), /not in this thread\/worktree checkpoint timeline/u);
   repository.identities.delete(historyCommit(2));
   await assert.rejects(controller.readAcceptedOutcomes(input), /missing/u);

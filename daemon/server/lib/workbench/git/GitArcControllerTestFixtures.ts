@@ -32,11 +32,11 @@ async function preparePartial(repositoryRoot: string) {
   const repository = await WorkbenchGitRepository.open(repositoryRoot);
   const controller = new WorkbenchGitCheckpointController();
   const plan = await controller.createPlan({
-    cwd: repositoryRoot, harness: "codex", intentName: "change both files",
+    cwd: repositoryRoot, intentName: "change both files",
     paths: ["one.txt", "two.txt"], threadId: "partial-thread",
   });
   await controller.startArc({
-    checkpointCommit: plan.checkpointCommit, cwd: repositoryRoot, harness: "codex", threadId: "partial-thread",
+    checkpointCommit: plan.checkpointCommit, cwd: repositoryRoot, threadId: "partial-thread",
   });
   return { planCheckpoint: plan.checkpointCommit, repositoryHead: await repository.currentHead() };
 }
@@ -62,7 +62,7 @@ export const CONTROLLER_OPERATIONS_FIXTURE = {
       return { root, relativeRoot };
     };
     const propose = async (cwd: string, paths: string[], title: string) => (
-      await controller.createProposal({ cwd, harness: "codex", threadId: "partial-thread", paths, title, description: "" })
+      await controller.createProposal({ cwd, threadId: "partial-thread", paths, title, description: "" })
     );
     const empty = await fork("e");
     const legacy = await fork("l");
@@ -73,7 +73,7 @@ export const CONTROLLER_OPERATIONS_FIXTURE = {
       JSON.stringify({ amendedFrom: null, intentName: "legacy plan", kind: "arc", scopePaths: ["two.txt"], version: 2 }),
       "",
     ].join("\n"));
-    await legacyRepository.updateRef(`refs/worktree/agents/legacy-thread/checkpoints/legacy-${legacyCommit.slice(0, 7)}`, legacyCommit);
+    await legacyRepository.updateRef(`refs/worktree/workbench/threads/legacy-thread/checkpoints/legacy-${legacyCommit.slice(0, 7)}`, legacyCommit);
 
     const diagnostics = await fork("d");
     await write(diagnostics.root, "nested/base.txt", "base\n");
@@ -83,7 +83,7 @@ export const CONTROLLER_OPERATIONS_FIXTURE = {
     const diagnosticRepository = new WorkbenchGitRepository(diagnostics.root);
     const planHead = await diagnosticRepository.currentHead();
     const comparisonPlan = await controller.createPlan({
-      cwd: diagnostics.root, harness: "codex", threadId: "comparison-thread",
+      cwd: diagnostics.root, threadId: "comparison-thread",
       intentName: "inspect scoped drift", paths: ["one.txt", "two.txt", "nested"],
     });
     await write(diagnostics.root, "unrelated.txt", "unrelated\n".repeat(3_000));
@@ -102,14 +102,14 @@ export const CONTROLLER_OPERATIONS_FIXTURE = {
 
     const workspace = await fork("w");
     await controller.createAndStartPlan({
-      cwd: workspace.root, harness: "codex", threadId: "adopt-thread", intentName: "adopt workspace work", paths: ["one.txt"],
+      cwd: workspace.root, threadId: "adopt-thread", intentName: "adopt workspace work", paths: ["one.txt"],
     });
     const adoption = await fork("a", workspace.root);
     const remote = await fork("r", workspace.root);
-    await controller.addToArc({ cwd: workspace.root, harness: "codex", threadId: "adopt-thread", paths: ["nested"] });
+    await controller.addToArc({ cwd: workspace.root, threadId: "adopt-thread", paths: ["nested"] });
     await new GitArcRegistry(new WorkbenchGitRepository(workspace.root)).claim({
       checkpointCommit: await new WorkbenchGitRepository(workspace.root).currentHead(),
-      claimedPaths: ["sibling.txt"], harness: "codex", intentDescription: "",
+      claimedPaths: ["sibling.txt"], intentDescription: "",
       intentName: "Sibling owner", proposalId: null, threadId: "sibling-thread",
     });
 
@@ -123,18 +123,18 @@ export const CONTROLLER_OPERATIONS_FIXTURE = {
     await write(adoption.root, ".gitignore", "ignored/\nignored-delete/\n");
     await runGit(["add", "--", ".gitignore"], { cwd: adoption.root });
     const ignoredPlan = await controller.createPlan({
-      cwd: adoption.root, harness: "codex", threadId: "ignored-deletion-thread",
+      cwd: adoption.root, threadId: "ignored-deletion-thread",
       intentName: "ignore and delete tracked file",
       paths: [".gitignore", "ignored-delete/environment.toml"],
       adoptPaths: [".gitignore", "ignored-delete/environment.toml"],
     });
     await controller.startArc({
-      cwd: adoption.root, harness: "codex", threadId: "ignored-deletion-thread", checkpointCommit: ignoredPlan.checkpointCommit,
+      cwd: adoption.root, threadId: "ignored-deletion-thread", checkpointCommit: ignoredPlan.checkpointCommit,
     });
     const adoptionRepository = new WorkbenchGitRepository(adoption.root);
     await new GitArcRegistry(adoptionRepository).claim({
       checkpointCommit: await adoptionRepository.currentHead(), claimedPaths: ["collision.txt"],
-      harness: "opencode", intentDescription: "", intentName: "sibling collision",
+      intentDescription: "", intentName: "sibling collision",
       proposalId: null, threadId: "sibling-thread",
     });
 
@@ -148,7 +148,7 @@ export const CONTROLLER_OPERATIONS_FIXTURE = {
     const status = await fork("s", claims.root);
     const partial = await fork("p", claims.root);
     const replacement = await fork("x", claims.root);
-    await controller.addToArc({ cwd: status.root, harness: "codex", threadId: "partial-thread", paths: ["added.txt"] });
+    await controller.addToArc({ cwd: status.root, threadId: "partial-thread", paths: ["added.txt"] });
     await write(status.root, "one.txt", "proposed content\n");
     await write(status.root, "added.txt", "proposed addition\n");
     const statusProposal = await propose(status.root, ["added.txt", "one.txt"], "change one");
@@ -158,13 +158,19 @@ export const CONTROLLER_OPERATIONS_FIXTURE = {
     await write(partial.root, "two.txt", "remaining two\n");
     const secondProposal = await propose(partial.root, ["two.txt"], "commit two");
     await write(retained.root, "two.txt", "retained two\n");
+    // Only a committed proposal takes a content amendment with its own separate-commit message.
+    await controller.commitProposal({
+      cwd: retained.root, threadId: "partial-thread", proposalId: firstProposal.proposalId,
+      title: "commit one", description: "", includeNewer: false,
+    });
+    await write(retained.root, "one.txt", "amended one\n");
     const retainedProposal = await controller.createProposal({
-      cwd: retained.root, harness: "codex", threadId: "partial-thread",
+      cwd: retained.root, threadId: "partial-thread",
       amend: true, amendProposalId: firstProposal.proposalId, paths: ["one.txt"],
       title: "amend one", description: "", freshTitle: "commit one separately",
     });
 
-    await controller.addToArc({ cwd: replacement.root, harness: "codex", threadId: "partial-thread", paths: ["three.txt"] });
+    await controller.addToArc({ cwd: replacement.root, threadId: "partial-thread", paths: ["three.txt"] });
     await write(replacement.root, "one.txt", "replace one\n");
     await write(replacement.root, "two.txt", "rescind two\n");
     await write(replacement.root, "three.txt", "commit three\n");
@@ -172,15 +178,15 @@ export const CONTROLLER_OPERATIONS_FIXTURE = {
     const rescindTarget = await propose(replacement.root, ["two.txt"], "rescind target");
     const commitTarget = await propose(replacement.root, ["three.txt"], "commit target");
     const committed = await controller.commitProposal({
-      cwd: replacement.root, harness: "codex", threadId: "partial-thread",
+      cwd: replacement.root, threadId: "partial-thread",
       proposalId: commitTarget.proposalId, title: "commit target", description: "", includeNewer: false,
     });
     const replacementPlan = await controller.createPlan({
-      cwd: replacement.root, harness: "codex", threadId: "partial-thread",
+      cwd: replacement.root, threadId: "partial-thread",
       intentName: "replace prior proposals", paths: ["one.txt", "two.txt"],
     });
     await controller.startArc({
-      cwd: replacement.root, harness: "codex", threadId: "partial-thread", checkpointCommit: replacementPlan.checkpointCommit,
+      cwd: replacement.root, threadId: "partial-thread", checkpointCommit: replacementPlan.checkpointCommit,
     });
 
     for (const branch of [empty, legacy, diagnostics, workspace, adoption, remote, claims, status, partial, retained, replacement]) {
@@ -276,7 +282,7 @@ export const STACK_OPERATIONS_FIXTURE = {
     await controller.stackArc({ cwd: transfer, threadId: "parent", title: "layer one" });
     await write(transfer, "three.txt", "child start\n");
     await (await controller.prepareReleaseToChild({
-      cwd: transfer, threadId: "child", source: { harness: "codex", threadId: "parent" }, selectedPaths: ["three.txt"],
+      cwd: transfer, threadId: "child", source: { threadId: "parent" }, selectedPaths: ["three.txt"],
     })).apply();
     const transferUpper = await propose(transfer, "parent", "two.txt", "parent two\n", "parent two");
     await controller.stackArc({ cwd: transfer, threadId: "parent", title: "layer two" });
@@ -311,16 +317,16 @@ async function resealIntoTopLayer(root: string, proposalId: string) {
   const repository = await WorkbenchGitRepository.open(root);
   const store = new GitCheckpointStore(repository);
   const registry = new GitArcRegistry(repository);
-  const entry = await registry.find({ harness: "codex", threadId: "owner" });
+  const entry = await registry.find({ threadId: "owner" });
   if (!entry?.stackTip) throw new Error("The fixture owner has no stack.");
   const chain = await new GitArcStackController(repository).readChain(entry.stackTip);
   const summary = chain.flatMap(({ layer }) => layer.proposals ?? []).find(candidate => candidate.proposalId === proposalId);
-  const top = await store.readCheckpoint("codex", "owner", entry.stackTip);
+  const top = await store.readCheckpoint("owner", entry.stackTip);
   const layer = top.metadata?.stackLayer;
   if (!summary || !top.metadata || !layer) throw new Error("The fixture stack is missing its sealed proposal.");
-  const proposal = await store.readProposal("codex", "owner", proposalId);
+  const proposal = await store.readProposal("owner", proposalId);
   const tree = await repository.writeTreeWithPathsFromSource(entry.stackTip, proposal.proposalCommit, proposal.metadata.paths);
-  const prepared = await store.prepareCheckpoint("codex", "owner", tree, top.parent, {
+  const prepared = await store.prepareCheckpoint("owner", tree, top.parent, {
     ...top.metadata,
     scopePaths: [...new Set([...proposal.metadata.paths, ...top.metadata.scopePaths])].sort(),
     stackLayer: { ...layer, proposalIds: [proposalId, ...layer.proposalIds], proposals: [summary, ...layer.proposals ?? []] },

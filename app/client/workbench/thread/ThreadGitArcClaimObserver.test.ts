@@ -13,7 +13,7 @@ type Entry = Parameters<ThreadGitArcClaimObserver["sync"]>[0];
 function entry({ claimedPaths = ["src/a.ts"], checkpoint = "a", working = false } = {}): Entry {
   return {
     entryKind: "thread",
-    identity: { harness: "codex", threadId: "thread" },
+    provider: "codex", threadId: "thread",
     lifecycle: working ? { kind: "working", settled: false } : { kind: "completed", reason: "agentCompleted", settled: false },
     gitArc: {
       checkpointCommit: checkpoint.repeat(40), claimedPaths, intentDescription: "", intentName: "work",

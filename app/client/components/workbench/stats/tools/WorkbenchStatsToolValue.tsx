@@ -46,7 +46,7 @@ function PeriodDetail({ bucketStarts, index, row, threads, unit }: {
     const identity = named ? statsThreadIdentity(named) : null;
     return named && identity ? [{
       detail: <span className="tabular-nums">{compactNumber(threadCalls)}</span>,
-      identity: { harness: identity.harness, threadId: identity.threadId },
+      threadId: identity.threadId,
       logicalProjectId: LogicalProjectIdSchema.safeParse(remoteLogicalProject(named.projectId, named.daemonId)).data ?? null,
       projectId: identity.projectId, title: named.title || "Untitled thread",
     }] : [];

@@ -19,7 +19,7 @@ import {
   type WorkbenchComposerProfileSelectionState,
   type WorkbenchThreadLifecycle,
 } from "workbench-shared/workbench/thread/thread-state";
-import WorkbenchThreadIdentityRepository from "../thread-identity/WorkbenchThreadIdentityRepository.ts";
+import WorkbenchThreadIdentityRepository, { threadProviderSql } from "../thread-identity/WorkbenchThreadIdentityRepository.ts";
 import WorkbenchProjectRepository from "../project/WorkbenchProjectRepository.ts";
 import WorkbenchThreadStateGitRepository, { type WorkbenchThreadGitCommitTime } from "./WorkbenchThreadStateGitRepository.ts";
 import WorkbenchThreadStateQuestionnaireRepository from "./WorkbenchThreadStateQuestionnaireRepository.ts";
@@ -41,7 +41,7 @@ type TitleRow = { thread_id: string; title: string; used_at: number };
 interface ThreadStateRow {
   thread_id: WorkbenchThreadId;
   thread_kind: "topLevel" | "subagent";
-  harness_id: WorkbenchHarness;
+  provider_id: string | null;
   title: string;
   activity_at: number;
   provider_observed: 0 | 1;
@@ -74,7 +74,7 @@ interface ThreadStateRow {
 
 // A subagent's state lives in exactly one of the local or remote-parent tables; `child` reads whichever holds it.
 const SELECT_THREAD_STATES = `
-  SELECT state.*, thread.project_id, top.archived, top.order_at,
+  SELECT state.*, ${threadProviderSql("state.thread_id")} AS provider_id, thread.project_id, top.archived, top.order_at,
     child.parent_thread_id, child.parent_daemon_id, child.parent_hostname, child.cwd, child.name, child.profile_id,
     child.profile_name, child.direct_subagent_index, child.created_at, child.updated_at, child.pinned AS child_pinned,
     lifecycle.lifecycle_kind, lifecycle.reason, lifecycle.settled, lifecycle.turn_id,
@@ -120,20 +120,15 @@ export default class WorkbenchThreadStateRelationalRepository {
     this.git = new WorkbenchThreadStateGitRepository(database);
     this.questionnaires = new WorkbenchThreadStateQuestionnaireRepository(database);
     this.layouts = new WorkbenchThreadStateLayoutRepository(database, {
-      resolveThread: (projectId, harness, threadId) => {
-        const identity = this.threadIdentity.resolve({ projectId, harness, threadId });
+      resolveThread: (projectId, threadId, nativeHarness) => {
+        const identity = this.threadIdentity.resolve({ projectId, threadId, ...(nativeHarness ? { harness: nativeHarness } : {}) });
         if (!identity) throw new Error("Layout references an unresolved canonical thread.");
         return identity.threadId;
       },
       readThread: (threadId) => {
         const identity = this.threadIdentity.resolve({ threadId });
         if (!identity) throw new Error("Layout references an unresolved canonical thread.");
-        const state = this.database.prepare("SELECT harness_id FROM workbench_thread_states WHERE thread_id = ?")
-          .get(threadId) as { harness_id: string } | undefined;
-        return {
-          threadId: identity.threadId, projectId: identity.projectId,
-          harness: WorkbenchHarnessSchema.parse(state?.harness_id ?? identity.bindings[0]?.harness),
-        };
+        return { threadId: identity.threadId, projectId: identity.projectId };
       },
     });
   }
@@ -150,7 +145,7 @@ export default class WorkbenchThreadStateRelationalRepository {
       return {
         version: 4 as const,
         records: this.readRecords({ selection: "project", projectId }).map(record => (
-          record.entryKind === "thread" && committed.has(record.identity.threadId) ? { ...record, hasAcceptedCommits: true as const } : record
+          record.entryKind === "thread" && committed.has(record.threadId) ? { ...record, hasAcceptedCommits: true as const } : record
         )),
         drafts: this.readDrafts(projectId).map(({ draft, pinned, snoozed }) => ({ ...draft, pinned, snoozed })),
         newThreadProfile: this.readProjectProfile(projectId),
@@ -188,19 +183,16 @@ export default class WorkbenchThreadStateRelationalRepository {
   readTitleHistories(projectId: ProjectId): WorkbenchStoredThreadTitleHistory[] {
     projectId = this.projects.requireStoredReference(projectId);
     const rows = this.database.prepare(`
-      SELECT title.thread_id, title.title, title.used_at, state.harness_id
+      SELECT title.thread_id, title.title, title.used_at
       FROM workbench_thread_title_history title
       JOIN workbench_threads thread ON thread.id = title.thread_id
-      LEFT JOIN workbench_thread_states state ON state.thread_id = title.thread_id
       WHERE thread.project_id = ? ORDER BY title.used_at DESC, title.title
-    `).all(projectId) as Array<{ thread_id: WorkbenchThreadId; title: string; used_at: number; harness_id: string | null }>;
+    `).all(projectId) as Array<{ thread_id: WorkbenchThreadId; title: string; used_at: number }>;
     const histories = new Map<string, WorkbenchStoredThreadTitleHistory>();
     for (const row of rows) {
       let history = histories.get(row.thread_id);
       if (!history) {
-        const harness = WorkbenchHarnessSchema.parse(row.harness_id
-          ?? this.threadIdentity.resolve({ projectId, threadId: row.thread_id })?.bindings[0]?.harness);
-        history = { identity: { harness, threadId: row.thread_id }, titles: [] };
+        history = { threadId: row.thread_id, titles: [] };
         histories.set(row.thread_id, history);
       }
       history.titles.push({ title: row.title, usedAt: row.used_at });
@@ -212,11 +204,11 @@ export default class WorkbenchThreadStateRelationalRepository {
     this.database.transaction(() => {
       projectId = this.projects.requireStoredReference(projectId);
       for (const record of document.records) {
-        const identity = this.threadIdentity.resolve({ projectId, threadId: record.identity.threadId });
-        if (!identity || identity.threadId !== record.identity.threadId) throw new Error("Project state requires a canonical thread in its project.");
+        const identity = this.threadIdentity.resolve({ projectId, threadId: record.threadId });
+        if (!identity || identity.threadId !== record.threadId) throw new Error("Project state requires a canonical thread in its project.");
       }
       if (document.drafts.some(draft => this.projects.resolveStoredReference(draft.projectId) !== projectId)) throw new Error("Draft belongs to another project.");
-      const retainedThreads = new Set(document.records.map(record => record.identity.threadId));
+      const retainedThreads = new Set(document.records.map(record => record.threadId));
       const removedThreads = (this.database.prepare(`
         SELECT state.thread_id FROM workbench_thread_states state
         JOIN workbench_threads thread ON thread.id = state.thread_id WHERE thread.project_id = ?
@@ -240,10 +232,8 @@ export default class WorkbenchThreadStateRelationalRepository {
       if (titleHistories !== undefined) {
         const desired = new Map<string, Map<string, number>>();
         for (const history of titleHistories) {
-          const identity = this.threadIdentity.resolve({ projectId, ...history.identity });
-          if (!identity || identity.threadId !== history.identity.threadId) throw new Error("Title history requires a canonical thread in its project.");
-          const state = document.records.find(record => record.identity.threadId === identity.threadId);
-          if (state && state.identity.harness !== history.identity.harness) throw new Error("Title history does not match its thread.");
+          const identity = this.threadIdentity.resolve({ projectId, threadId: history.threadId });
+          if (!identity || identity.threadId !== history.threadId) throw new Error("Title history requires a canonical thread in its project.");
           const titles = new Map(history.titles.map(entry => [entry.title, entry.usedAt]));
           if (desired.has(identity.threadId) || titles.size !== history.titles.length
             || history.titles.some(entry => !Number.isSafeInteger(entry.usedAt) || entry.usedAt < 0)) throw new Error("Title history contains invalid or duplicate facts.");
@@ -283,7 +273,7 @@ export default class WorkbenchThreadStateRelationalRepository {
       if (changes.projectId !== undefined) {
         const projectId = changes.projectId;
         for (const threadId of [
-          ...(changes.records ?? []).map(record => record.identity.threadId),
+          ...(changes.records ?? []).map(record => record.threadId),
           ...(changes.deletedThreadIds ?? []),
         ]) {
           const identity = this.threadIdentity.resolve({ projectId, threadId });
@@ -402,8 +392,11 @@ export default class WorkbenchThreadStateRelationalRepository {
     let where: string;
     switch (query.selection) {
       case "working":
-        where = "state.harness_id = ? AND lifecycle.lifecycle_kind = 'working' AND lifecycle.settled = 0";
-        parameters.push(query.harness);
+        where = "lifecycle.lifecycle_kind = 'working' AND lifecycle.settled = 0";
+        if (query.provider !== undefined) {
+          where += ` AND ${threadProviderSql("state.thread_id")} = ?`;
+          parameters.push(query.provider);
+        }
         break;
       case "threads":
         if (!query.threadIds.length) return [];
@@ -509,13 +502,13 @@ export default class WorkbenchThreadStateRelationalRepository {
 
   writeRecords(records: readonly WorkbenchThreadStateRecord[], promoted: ReadonlySet<string> = new Set()) {
     this.database.transaction(() => {
-      for (const record of records) this.writeThreadIdentityState(record, promoted.has(record.identity.threadId));
+      for (const record of records) this.writeThreadIdentityState(record, promoted.has(record.threadId));
       for (const record of records) this.writeThreadState(record);
     })();
   }
 
   private writeThreadIdentityState(record: WorkbenchThreadStateRecord, promoted: boolean) {
-    const threadId = record.identity.threadId;
+    const threadId = record.threadId;
     const existing = this.database.prepare("SELECT thread_kind FROM workbench_thread_states WHERE thread_id = ?")
       .get(threadId) as { thread_kind: "topLevel" | "subagent" } | undefined;
     const threadKind = record.entryKind === "thread" ? "topLevel" : "subagent";
@@ -532,7 +525,7 @@ export default class WorkbenchThreadStateRelationalRepository {
       throw new Error("Settled subagent cannot remain pinned.");
     }
     this.writeDomainFact("workbench_thread_states", ["thread_id"], {
-      thread_id: threadId, thread_kind: threadKind, harness_id: record.identity.harness,
+      thread_id: threadId, thread_kind: threadKind,
       title: record.title, activity_at: record.activityAt, provider_observed: Number(record.providerObserved !== false),
     });
     if (record.entryKind === "thread") {
@@ -560,7 +553,7 @@ export default class WorkbenchThreadStateRelationalRepository {
   }
 
   private writeThreadState(record: WorkbenchThreadStateRecord) {
-    const threadId = record.identity.threadId;
+    const threadId = record.threadId;
     const lifecycle = WorkbenchThreadLifecycleSchema.parse(record.lifecycle);
     const agent = "agent" in lifecycle ? lifecycle.agent : undefined;
     const lifecycleFacts = {
@@ -675,8 +668,9 @@ export default class WorkbenchThreadStateRelationalRepository {
       ...(row.resume_at === null ? {} : { resumeAt: row.resume_at }),
     });
     const { profile, questionnaires, titles } = related;
+    if (row.provider_id === null) throw new Error("Thread state has no provider binding.");
     const common = {
-      identity: { harness: row.harness_id, threadId: row.thread_id }, title: row.title,
+      threadId: row.thread_id, provider: WorkbenchHarnessSchema.parse(row.provider_id), title: row.title,
       activityAt: row.activity_at, lifecycle, providerObserved: Boolean(row.provider_observed),
       settledAt: row.settled_at, gitHistoryCleanedAt: row.git_history_cleaned_at, mcpGeneration: row.mcp_generation,
       titleHistory: titles.map((title) => ({ title: title.title, usedAt: title.used_at })),

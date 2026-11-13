@@ -189,7 +189,6 @@ test("proposal cards consume loaded validity from thread observation", () => {
     },
     children: createElement(ThreadCheckpointCommitController, {
       cwd: "C:/workspace",
-      harness: "codex",
       intent: null,
       proposalId: proposal.proposalId,
       sourceItemId: "proposal-item",
@@ -220,7 +219,6 @@ test("hydrating proposal cards show the observed summary instead of skeletons", 
     proposals: { "proposal-hydrating": { status: "loading" } },
     children: createElement(ThreadCheckpointCommitController, {
       cwd: "C:/workspace",
-      harness: "codex",
       intent: null,
       proposalId: "proposal-hydrating",
       sourceItemId: "proposal-item",
@@ -280,7 +278,6 @@ test("targeted pending proposal revisions keep the stored commit mode", () => {
     proposals: { [proposal.proposalId]: { proposal, status: "loaded" } },
     children: createElement(ThreadCheckpointCommitController, {
       cwd: "C:/workspace",
-      harness: "codex",
       intent: {
         description: proposal.description,
         mode: null,

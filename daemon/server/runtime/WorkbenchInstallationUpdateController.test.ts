@@ -94,7 +94,7 @@ test("divergent clean checkout rebases and preserves its local commit on upstrea
 test("divergent pull re-parents Workbench checkpoint refs onto the replayed commit", async t => {
   const f = await fixture(t);
   const local = await f.commit(f.local, "local.txt", "local\n", "local work");
-  const checkpointRef = "refs/worktree/agents/claude/thread/checkpoints/1";
+  const checkpointRef = "refs/worktree/workbench/threads/thread/checkpoints/1";
   const tree = await f.git(f.local, "rev-parse", "HEAD^{tree}");
   const checkpoint = await f.git(f.local, "commit-tree", tree, "-p", local, "-m", "checkpoint");
   await f.git(f.local, "update-ref", checkpointRef, checkpoint);

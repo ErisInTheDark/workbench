@@ -941,7 +941,7 @@ test("lists one typed tool per eligible command and dispatches with trusted thre
     }, { callerHarness: "codex", callerThreadId: "thread-1", cwd: "C:/authoritative", knownToolIds: new Set(), workbenchOrigin: null, workbenchRoot: false });
     assert.deepEqual(claimRequest.body, {
       action: "arcClaims", inherit: true, addPaths: ["-literal.ts"], removePaths: ["old.ts"], adoptPaths: ["dirty.ts"], roots: [],
-      cwd: "C:/authoritative", harness: "codex", threadId: "thread-1",
+      cwd: "C:/authoritative", threadId: "thread-1",
     });
     const commit = inventory.tools.find(({ name }) => name === "git_commit");
     assert.ok(commit);
@@ -986,7 +986,7 @@ test("lists one typed tool per eligible command and dispatches with trusted thre
         workbenchOrigin: null,
         workbenchRoot: false,
       }), {
-        body: { action, cwd: "C:/authoritative", harness: "codex", threadId: "thread-1" },
+        body: { action, cwd: "C:/authoritative", threadId: "thread-1" },
         method: "POST",
         path: "/api/git-checkpoint",
         responseKind,
@@ -1005,7 +1005,7 @@ test("lists one typed tool per eligible command and dispatches with trusted thre
       workbenchOrigin: null,
       workbenchRoot: false,
     }), {
-      body: { action: "diff", cwd: "C:/authoritative", harness: "codex", page: 3, threadId: "thread-1" },
+      body: { action: "diff", cwd: "C:/authoritative", page: 3, threadId: "thread-1" },
       method: "POST",
       path: "/api/git-checkpoint",
       responseKind: "git-arc-diff",
@@ -1019,7 +1019,7 @@ test("lists one typed tool per eligible command and dispatches with trusted thre
       workbenchRoot: false,
     }), {
       body: {
-        action: "diff", cwd: "C:/authoritative", harness: "codex", ref: "proposal-one",
+        action: "diff", cwd: "C:/authoritative", ref: "proposal-one",
         targetThreadId: "target-thread", threadId: "thread-1",
       },
       method: "POST",
@@ -1038,7 +1038,7 @@ test("lists one typed tool per eligible command and dispatches with trusted thre
       workbenchRoot: false,
     }), {
       body: {
-        action: "arcStatus", cwd: "C:/authoritative", full: [], harness: "codex",
+        action: "arcStatus", cwd: "C:/authoritative", full: [],
         targetThreadId: "target-thread", threadId: "thread-1",
       },
       method: "POST",
@@ -1060,7 +1060,7 @@ test("lists one typed tool per eligible command and dispatches with trusted thre
       workbenchOrigin: null,
       workbenchRoot: false,
     }), {
-      body: { action: "arcRelease", cwd: "C:/authoritative", disown: false, harness: "codex", threadId: "thread-1" },
+      body: { action: "arcRelease", cwd: "C:/authoritative", disown: false, threadId: "thread-1" },
       method: "POST",
       path: "/api/git-checkpoint",
       responseKind: "git-arc-release",
@@ -1070,7 +1070,7 @@ test("lists one typed tool per eligible command and dispatches with trusted thre
     }, {
       callerHarness: "codex", callerThreadId: "thread-1", cwd: "C:/authoritative", knownToolIds: new Set(), workbenchOrigin: null, workbenchRoot: false,
     })).body, {
-      action: "arcTransferClaims", cwd: "C:/authoritative", harness: "codex", threadId: "thread-1",
+      action: "arcTransferClaims", cwd: "C:/authoritative", threadId: "thread-1",
       destination: { kind: "subagent", name: "mira" }, paths: ["src/one.ts"],
     });
 
@@ -1081,7 +1081,7 @@ test("lists one typed tool per eligible command and dispatches with trusted thre
     });
     assert.equal(searchResult.isError, false);
     assert.deepEqual(executed.at(-1), {
-      body: { args: ["-n", "a pattern with 'quotes'", "webapp"], cwd: "C:/authoritative", harness: "codex" },
+      body: { args: ["-n", "a pattern with 'quotes'", "webapp"], cwd: "C:/authoritative" },
       method: "POST",
       path: "/api/rg",
       responseKind: "native",
@@ -1107,7 +1107,7 @@ test("lists one typed tool per eligible command and dispatches with trusted thre
     });
     assert.equal(skillTokens.isError, false);
     assert.deepEqual(executed.at(-1), {
-      body: { cwd: "C:/authoritative", harness: "codex", kind: "skill", model: "gpt-5-test", name: "spark", threadId: "thread-1" },
+      body: { cwd: "C:/authoritative", kind: "skill", model: "gpt-5-test", name: "spark", threadId: "thread-1" },
       method: "POST",
       path: "/internal/tokens",
       responseKind: "native",

@@ -1,6 +1,8 @@
 /*
  * Exports:
  * - captureThreadStateMigrationSource: copy one consistent snapshot of a live database into the scenario.
+ * - retainedLocations: map real filesystem addresses into a private root, every spelling of one location to one place and
+ *   paths inside a project root inside that root's place.
  * - isolateThreadStateMigrationSource: rewrite the capture's filesystem addresses in place, before any process opens it.
  * - readDatabaseBackups: the rollback checkpoints a database owner left beside a database, with their schema versions.
  */
@@ -10,6 +12,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
 import { workbenchDatabaseSchema } from "../../daemon/server/database/workbench-database-schema";
+import { normalizePathKey } from "../../daemon/server/lib/comparable-path";
 
 type CopyOptions = {
   signal?: AbortSignal;
@@ -59,13 +62,43 @@ export async function captureThreadStateMigrationSource(sourceDatabasePath: stri
   return { databasePath, version };
 }
 
-/** The capture keeps its own schema version, so only the current tables and columns it actually has are rewritten. */
+/**
+ * Every spelling of one location lands in one place, and a path inside a project root lands inside that root's place, so
+ * bindings, cwds and nested worktrees keep their real relationships. The outermost anchor wins: a worktree nested in a
+ * checkout stays inside the checkout's copy. Filesystem roots never anchor.
+ */
+export function retainedLocations(anchors: readonly string[], privateRoot: string) {
+  const directory = path.join(privateRoot, "retained-locations");
+  const place = (key: string) => path.join(directory, createHash("sha256").update(key).digest("hex").slice(0, 16));
+  const anchorKeys = [...new Set(anchors.filter(anchor => path.isAbsolute(anchor) && path.parse(path.resolve(anchor)).root !== path.resolve(anchor))
+    .map(anchor => normalizePathKey(path.resolve(anchor))))].sort((left, right) => left.length - right.length);
+  const locate = (value: string) => {
+    if (!path.isAbsolute(value)) return place(value);
+    const key = normalizePathKey(path.resolve(value));
+    const anchor = anchorKeys.find(candidate => key === candidate || key.startsWith(`${candidate}/`));
+    if (!anchor) return place(key);
+    const relative = path.relative(anchor, path.resolve(value));
+    return relative ? path.join(place(anchor), relative) : place(anchor);
+  };
+  return { directory, locate };
+}
+
+/**
+ * The capture keeps its own schema version, so only the current tables and columns it actually has are rewritten. Discovery
+ * scans only the private retained locations: a real discovery folder would hand the isolated daemon the user's checkouts.
+ */
 export async function isolateThreadStateMigrationSource(databasePath: string, privateRoot: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const database = new Database(databasePath, { fileMustExist: true });
   try {
     database.pragma("mmap_size = 2147483648");
     database.pragma("foreign_keys = ON");
+    const anchors = database.prepare(`
+      SELECT root.root_path AS value FROM workbench_project_roots root
+      JOIN workbench_projects project ON project.id = root.project_id WHERE project.kind IN ('git', 'workspace')
+      UNION SELECT workspace_path FROM workbench_projects WHERE workspace_path IS NOT NULL
+    `).pluck().all() as string[];
+    const locations = retainedLocations(anchors, privateRoot);
     database.transaction(() => {
       // Commit refuses any dangling reference without scanning every table.
       database.pragma("defer_foreign_keys = ON");
@@ -75,13 +108,13 @@ export async function isolateThreadStateMigrationSource(databasePath: string, pr
         for (const column of Object.keys(table.columns)) {
           if (!ISOLATED_PATH_COLUMNS.has(column) || !existing.has(column)) continue;
           const values = database.prepare(`SELECT DISTINCT "${column}" AS value FROM "${table.name}"`).all() as Array<{ value: string | null }>;
-          for (const { value } of values) {
-            if (!value) continue;
-            const key = createHash("sha256").update(value).digest("hex");
-            const isolated = path.join(privateRoot, "retained-locations", key);
-            database.prepare(`UPDATE "${table.name}" SET "${column}" = ? WHERE "${column}" = ?`).run(isolated, value);
-          }
+          const update = database.prepare(`UPDATE "${table.name}" SET "${column}" = ? WHERE "${column}" = ?`);
+          for (const { value } of values) if (value) update.run(locations.locate(value), value);
         }
+      }
+      if (database.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'workbench_project_discovery_roots'").get()) {
+        database.prepare("DELETE FROM workbench_project_discovery_roots").run();
+        database.prepare("INSERT INTO workbench_project_discovery_roots(position, path) VALUES (0, ?)").run(locations.directory);
       }
     })();
     const counts = {
@@ -90,7 +123,7 @@ export async function isolateThreadStateMigrationSource(databasePath: string, pr
       relationships: Number(database.prepare("SELECT count(*) FROM workbench_subagent_relationships").pluck().get()),
     };
     console.log("isolated startup uses current source counts", counts);
-    return counts;
+    return { counts, locations };
   } finally { database.close(); }
 }
 

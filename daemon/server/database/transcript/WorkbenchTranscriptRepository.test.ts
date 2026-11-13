@@ -3104,8 +3104,8 @@ test("provider replay cannot restore expired result or turn payloads", () => {
     repository.settle([threadObservation(), providerReplay()]);
     database.prepare(`
       INSERT INTO workbench_thread_states
-        (thread_id, thread_kind, harness_id, title, activity_at, provider_observed)
-      VALUES ('thread', 'topLevel', 'codex', 'Thread', 10, 1)
+        (thread_id, thread_kind, title, activity_at, provider_observed)
+      VALUES ('thread', 'topLevel', 'Thread', 10, 1)
     `).run();
     database.prepare(`
       INSERT INTO workbench_thread_retention(thread_id, settled_at)
@@ -3397,8 +3397,8 @@ test("stranded compaction holds end undelivered even while a questionnaire waits
       { kind: "steer", entry: held("questionnaire:virtual", 120), observedAt: 120 },
     ]);
     database.prepare(`
-      INSERT INTO workbench_thread_states (thread_id, thread_kind, harness_id, title, activity_at, provider_observed)
-      SELECT thread_id, 'topLevel', harness_id, '', 0, 1 FROM thread_turns WHERE id = ?
+      INSERT INTO workbench_thread_states (thread_id, thread_kind, title, activity_at, provider_observed)
+      SELECT thread_id, 'topLevel', '', 0, 1 FROM thread_turns WHERE id = ?
     `).run(first);
     database.prepare(`
       INSERT INTO workbench_thread_questionnaires (id, thread_id, state, turn_id, request_key, request_id, title, summary, submit_label)
@@ -3429,8 +3429,8 @@ test("steers on a turn that ends while a questionnaire waits stay virtual until 
       status: "pending", threadId: thread, turnId: live,
     }, observedAt: 110 }]);
     database.prepare(`
-      INSERT INTO workbench_thread_states (thread_id, thread_kind, harness_id, title, activity_at, provider_observed)
-      SELECT thread_id, 'topLevel', harness_id, '', 0, 1 FROM thread_turns WHERE id = ?
+      INSERT INTO workbench_thread_states (thread_id, thread_kind, title, activity_at, provider_observed)
+      SELECT thread_id, 'topLevel', '', 0, 1 FROM thread_turns WHERE id = ?
     `).run(live);
     database.prepare(`
       INSERT INTO workbench_thread_questionnaires (id, thread_id, state, turn_id, request_key, request_id, title, summary, submit_label)

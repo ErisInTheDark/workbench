@@ -340,7 +340,7 @@ export default class WorkbenchSubagentQueueController {
 
   private observeLifecycle(projectId: string, entry: WorkbenchThreadSidebarEntry) {
     if (this.disposed || entry.entryKind === "draft") return;
-    const threadId = entry.identity.threadId;
+    const threadId = entry.threadId;
     const activity = classify(entry.lifecycle);
     for (const queue of this.state.queues.values()) {
       if (queue.projectId !== projectId) continue;

@@ -573,7 +573,7 @@ test("agent messages stay undelivered when the new turn already ended or the ste
 test("a held agent message is recorded pending on the latest turn, needs the user's attention, and steers the next running turn", async () => {
   const f = fixture();
   const attention: string[] = [];
-  f.owners.state.reportAgentMessageHeld = async (projectId, harness, threadId) => { attention.push(`${projectId}:${harness}:${threadId}`); return null as never; };
+  f.owners.state.reportAgentMessageHeld = async (projectId, threadId) => { attention.push(`${projectId}:${threadId}`); return null as never; };
   f.owners.transcript.read = async () => ({ turns: [{ id: "ended-turn" }] }) as never;
   await f.controller.holdAgentMessage("wb-thread", { message: "review is done", senderName: "Rose", senderThreadId: "child" });
   const [held] = f.recorded as Array<{ kind: string; entry: { entryKey: string; status: string; turnId: string; input: Array<{ text: string }> } }>;
@@ -582,7 +582,7 @@ test("a held agent message is recorded pending on the latest turn, needs the use
   assert.equal(held!.entry.turnId, "ended-turn");
   assert.ok(held!.entry.entryKey.startsWith(AGENT_HOLD_ENTRY_PREFIX));
   assert.deepEqual(readWorkbenchAgentMessageInput(held!.entry.input as never)?.message, "review is done");
-  assert.deepEqual(attention, ["project:codex:wb-thread"]);
+  assert.deepEqual(attention, ["project:wb-thread"]);
 
   const next = fixture();
   next.provider.threads.isTurnLive = async () => true;

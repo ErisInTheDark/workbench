@@ -1,19 +1,19 @@
 /*
  * Exports:
- * - createThreadDocumentKey: build the harness-scoped identity key for a thread document.
+ * - createThreadDocumentKey: build the identity key for a thread document; a thread keeps it across provider changes.
  * - createThreadDocumentKeyForThread: build a document key from a thread payload.
  * - getThreadDocumentFromSnapshot: resolve a thread payload from a document snapshot by thread id.
  */
 
-import type { ThreadPayload, WorkbenchHarness, WorkbenchThreadDocumentSnapshot } from "workbench-shared/types";
+import type { ThreadPayload, WorkbenchThreadDocumentSnapshot } from "workbench-shared/types";
 import { ThreadDocumentKeySchema, type DraftId, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 
-export function createThreadDocumentKey(harness: WorkbenchHarness, threadId: WorkbenchThreadId | DraftId) {
-  return ThreadDocumentKeySchema.parse(`${harness}:${threadId}`);
+export function createThreadDocumentKey(threadId: WorkbenchThreadId | DraftId) {
+  return ThreadDocumentKeySchema.parse(`thread:${threadId}`);
 }
 
-export function createThreadDocumentKeyForThread(thread: Pick<ThreadPayload, "harness" | "id">) {
-  return createThreadDocumentKey(thread.harness, thread.id);
+export function createThreadDocumentKeyForThread(thread: Pick<ThreadPayload, "id">) {
+  return createThreadDocumentKey(thread.id);
 }
 
 export function getThreadDocumentFromSnapshot(

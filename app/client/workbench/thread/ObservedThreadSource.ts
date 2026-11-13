@@ -45,7 +45,7 @@ export interface ObservedThreadSourcePorts {
     onState: (state: ThreadTranscriptProjectionState) => void,
     onText: (update: TranscriptTextUpdate, canonicalText: string) => void,
   ) => { controller: ThreadTranscriptProjectionController; stopAvailability: () => void };
-  presentText: (harness: WorkbenchHarness, update: TranscriptTextUpdate, canonicalText: string) => void;
+  presentText: (update: TranscriptTextUpdate, canonicalText: string) => void;
   /** Absent `workflowIds` keeps the thread's recorded workflows. */
   messageContext: (options: { workflowIds?: readonly string[]; instructionInjections?: Record<string, string>; activatedSkillPaths?: readonly string[] }) => WorkbenchMessageContext;
   readRateLimits: (harness: WorkbenchHarness) => WorkbenchAccountLimits | null;
@@ -55,7 +55,7 @@ export interface ObservedThreadSourcePorts {
   /** The owning project's root, the thread's cwd for Git arc reads while no transcript has loaded. */
   projectRootPath?: () => string | null;
   readGitArcProposal?: (input: {
-    cwd: string; harness: WorkbenchHarness; includeNewer: boolean; includeUnclaimed: boolean; proposalId: string; rootId?: string; threadId: string;
+    cwd: string; includeNewer: boolean; includeUnclaimed: boolean; proposalId: string; rootId?: string; threadId: string;
   }) => Promise<GitCheckpointProposal>;
   /** Compares the thread's active claim with its checkpoint, for the claimed files' dirty state; aborting cancels it upstream. */
   compareGitArcClaims?: ThreadGitArcClaimObserverPorts["compare"];
@@ -88,7 +88,7 @@ function statusOf(entry: ThreadEntry) {
 function headOf(entry: ThreadEntry, runtime: ThreadRuntime | undefined, cwd: string): ThreadHead {
   const settings = entry.profile?.settings;
   return {
-    id: entry.identity.threadId, harness: entry.identity.harness, isDraft: false, name: entry.title,
+    id: entry.threadId, harness: entry.provider, isDraft: false, name: entry.title,
     agentNickname: entry.entryKind === "subagent" ? entry.name : null, agentRole: null,
     cwd: entry.entryKind === "subagent" ? entry.cwd : cwd, status: statusOf(entry),
     model: settings?.model ?? null, reasoningEffort: settings?.reasoningEffort ?? null,
@@ -112,7 +112,7 @@ function pendingOf(entry: ThreadEntry | null, runtime: ThreadRuntime | undefined
   if (!entry) return null;
   const pending = entry.pendingQuestionnaire ?? runtime?.pendingApproval ?? null;
   return pending ? {
-    harness: entry.identity.harness, threadId: entry.identity.threadId,
+    harness: entry.provider, threadId: entry.threadId,
     itemId: pending.itemId, request: pending.request, requestKey: pending.requestKey, turnId: pending.turnId,
   } : null;
 }
@@ -189,14 +189,14 @@ export default function createObservedThreadSource(
 
   const readEntry = () => {
     const state = ports.observations.getSnapshot(observationKey);
-    const candidate = state.observation?.entries.find(entry => entry.entryKind !== "draft" && entry.identity.threadId === threadId);
+    const candidate = state.observation?.entries.find(entry => entry.entryKind !== "draft" && entry.threadId === threadId);
     return { state, entry: candidate && candidate.entryKind !== "draft" ? candidate : null };
   };
 
   const projection = () => "projection" in transcriptState ? transcriptState.projection : null;
 
   const localThread = (entry: ThreadEntry): ThreadTranscriptLocalThread => ({
-    id: entry.identity.threadId, harness: entry.identity.harness,
+    id: entry.threadId, harness: entry.provider,
     turns: [...pending.values()].map(input => input.turn), turnHistory: [],
   });
 
@@ -233,7 +233,7 @@ export default function createObservedThreadSource(
 
   const presentText = (update: TranscriptTextUpdate, canonicalText: string) => {
     const { entry } = readEntry();
-    if (entry) ports.presentText(entry.identity.harness, update, canonicalText);
+    if (entry) ports.presentText(update, canonicalText);
   };
 
   function sync() {
@@ -241,7 +241,7 @@ export default function createObservedThreadSource(
     const { state, entry } = readEntry();
     const failure = state.status === "failed" || (!entry && (state.status === "absent" || state.status === "ready"))
       ? state.error || "This thread is no longer available." : null;
-    if (entry && views) ports.watchRateLimits(entry.identity.harness);
+    if (entry && views) ports.watchRateLimits(entry.provider);
     if (entry && views && !transcript && !creatingTranscript) {
       // Creation and selection publish synchronously (re-entering sync); everything below reads the result.
       creatingTranscript = true;
@@ -261,17 +261,17 @@ export default function createObservedThreadSource(
     const subagents: WorkbenchSubagentSummary[] = ports.observations.getSubagents(observationKey);
     const family = state.observation?.entries ?? [];
     const relatedHeads = Object.fromEntries(family.flatMap(candidate =>
-      candidate.entryKind === "subagent" ? [[candidate.identity.threadId, headOf(candidate, runtime[candidate.identity.threadId], candidate.cwd)]] : []));
+      candidate.entryKind === "subagent" ? [[candidate.threadId, headOf(candidate, runtime[candidate.threadId], candidate.cwd)]] : []));
     const subagentClaimPaths = Object.fromEntries(family.flatMap(candidate =>
       candidate.entryKind === "subagent" && candidate.parentThreadId === threadId && candidate.gitArc?.claimedPaths.length
-        ? [[candidate.identity.threadId, candidate.gitArc.claimedPaths]] : []));
+        ? [[candidate.threadId, candidate.gitArc.claimedPaths]] : []));
     // The observation computes intersections for its root only.
     const claimIntersections = entry?.entryKind === "thread" ? state.observation?.claimIntersections ?? null : null;
     const pendingQuestionnaire = pendingOf(entry, runtime[threadId]);
     publish({
       summary: {
         status: failure ? "failed" : entry ? "ready" : "loading", error: failure, head, entry,
-        subagents, rateLimits: entry ? ports.readRateLimits(entry.identity.harness) : null,
+        subagents, rateLimits: entry ? ports.readRateLimits(entry.provider) : null,
         gitArcProposals: gitArc.proposals, gitArcClaimChanges: gitArcClaims.claimChanges, relatedHeads,
         subagentClaimPaths, claimIntersections, olderSettledSubagents: state.observation?.olderSettledSubagents ?? 0, draftDocument: null,
       },
@@ -325,7 +325,7 @@ export default function createObservedThreadSource(
             intent: options.startNewTurn ? "newTurn" : "continue",
             clientMessageId: clientId,
             input: normalized,
-            threadId: entry.identity.threadId,
+            threadId: entry.threadId,
             context: ports.messageContext({
               // A subagent keeps the workflow it was created with; a user's steer must not reset it.
               workflowIds: options.workflowIds ?? (entry.entryKind === "subagent" ? undefined : ["default"]),
@@ -359,10 +359,10 @@ export default function createObservedThreadSource(
         const requestKey = readPending()?.requestKey ?? null;
         if (entry.lifecycle.kind !== "working" && !requestKey) return;
         await ports.daemon.threads.stop({
-          threadId: entry.identity.threadId, intent: "stop", ...(requestKey ? { requestKey } : {}),
+          threadId: entry.threadId, intent: "stop", ...(requestKey ? { requestKey } : {}),
         });
       },
-      async compact() { await ports.daemon.threads.compact({ threadId: requireEntry().identity.threadId }); },
+      async compact() { await ports.daemon.threads.compact({ threadId: requireEntry().threadId }); },
       async resendSteer(itemId) { await ports.daemon.threads.steer.resend({ threadId, itemId }); },
       async dismissSteer(itemId) { await ports.daemon.threads.steer.dismiss({ threadId, itemId }); },
       async stopCall(itemId) {
@@ -408,7 +408,7 @@ export default function createObservedThreadSource(
       },
       async snooze(requestKey) {
         const entry = requireEntry();
-        const accepted = await ports.snoozeThread(entry.identity.threadId, requestKey || undefined);
+        const accepted = await ports.snoozeThread(entry.threadId, requestKey || undefined);
         if (!accepted) throw new Error("The thread changed before it could be snoozed.");
       },
       // Settings are owned by the composer profile selection, which persists to the thread entry.

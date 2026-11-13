@@ -273,7 +273,6 @@ export default memo(function ThreadViewContent ({
       <ThreadStoreGitArcObservationProvider thread={active}>
       <ThreadGitArcPresentationContext.Provider value={{
         gitArcPlan: active.entry?.gitArcPlan ?? null,
-        harness: activeThread?.harness ?? thread.harness,
         hasActiveGitArc: active.entry?.gitArc?.phase === "active",
         projectId,
         threadId: activeThread?.id ?? thread.id,

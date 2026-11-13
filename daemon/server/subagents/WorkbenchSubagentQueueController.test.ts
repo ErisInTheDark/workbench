@@ -50,7 +50,7 @@ function createHarness(handoff?: WorkbenchSubagentQueueHandoff) {
   }, handoff);
   const emit = (threadId: WorkbenchThreadId, lifecycle: WorkbenchThreadLifecycle) => {
     lifecycles.set(threadId, lifecycle);
-    const entry = { entryKind: "subagent", identity: { harness: "codex", threadId }, lifecycle } as unknown as WorkbenchThreadSidebarEntry;
+    const entry = { entryKind: "subagent", provider: "codex", threadId, lifecycle } as unknown as WorkbenchThreadSidebarEntry;
     for (const listener of listeners) listener(projectId, entry);
   };
   const queue = (caller: WorkbenchThreadId, input: Record<string, string> = {}, signal = new AbortController().signal) =>

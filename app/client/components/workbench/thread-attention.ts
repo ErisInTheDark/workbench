@@ -12,9 +12,9 @@ function visitAttention(sidebars: WorkbenchProjectThreadRowSidebars, visit: (thr
   for (const project of sidebars.projects) {
     for (const entry of project.entries) {
       if (entry.entryKind === "draft") continue;
-      if (entry.pendingQuestionnaire) visit(entry.identity.threadId, getQuestionnaireTitle(entry.pendingQuestionnaire.request));
+      if (entry.pendingQuestionnaire) visit(entry.threadId, getQuestionnaireTitle(entry.pendingQuestionnaire.request));
       // Live approval prompts are not durable; their lifecycle still says the thread waits on input.
-      else if (entry.lifecycle.kind === "needsAttention" && entry.lifecycle.reason === "pendingInput") visit(entry.identity.threadId, "Questionnaire");
+      else if (entry.lifecycle.kind === "needsAttention" && entry.lifecycle.reason === "pendingInput") visit(entry.threadId, "Questionnaire");
     }
   }
 }

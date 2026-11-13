@@ -15,7 +15,6 @@ import type { WorkbenchThreadRouteTarget, WorkbenchThreadStateRequest } from "wo
 import { useWorkbenchProjectNavigation } from "../../../workbench/navigation/use-workbench-project-navigation";
 import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
 import {
-  getSubagentHarness,
   getSubagentSummary,
   getSubagentTabLayout,
   getSubagentThreadIds,
@@ -70,8 +69,8 @@ export default function useThreadSubagentTabs ({
   const settledReveal = settledState.threadId === thread.id ? settledState.reveal : memory.read(thread.id).settledReveal;
   // The family observation lists settled subagents only as far back as the strip reveals them.
   const rootTarget = useMemo<WorkbenchThreadRouteTarget>(() => ({
-    harness: thread.harness, kind: "provider", threadId: ThreadReferenceSchema.parse(thread.id),
-  }), [thread.harness, thread.id]);
+    kind: "provider", threadId: ThreadReferenceSchema.parse(thread.id),
+  }), [thread.id]);
   const root = useThread(projectId, rootTarget);
   const showSettledSince = root.actions.showSettledSubagentsSince;
   useEffect(() => {
@@ -151,21 +150,20 @@ export default function useThreadSubagentTabs ({
 
   const getTabHref = useCallback((threadId: string) => {
     const target: WorkbenchThreadRouteTarget = threadId === thread.id
-      ? { harness: thread.harness, kind: "provider", threadId: ThreadReferenceSchema.parse(thread.id) }
+      ? { kind: "provider", threadId: ThreadReferenceSchema.parse(thread.id) }
       : {
-        harness: getSubagentHarness(subagents, threadId, thread.harness),
         kind: "subagent",
         parentThreadId: ThreadReferenceSchema.parse(thread.id),
         threadId: ThreadReferenceSchema.parse(threadId),
       };
     return getThreadHref?.(target) ?? projectHref(createThreadRoute(projectId, target));
-  }, [getThreadHref, projectHref, projectId, subagents, thread.harness, thread.id]);
+  }, [getThreadHref, projectHref, projectId, thread.id]);
 
   const togglePin = useCallback((threadId: string) => {
     const subagent = getSubagentSummary(subagents, threadId);
     if (!subagent) return;
     void updateThreadState({
-      identity: { harness: subagent.harness, threadId: subagent.threadId },
+      threadId: subagent.threadId,
       method: "workbench/thread-state/pin/set",
       pinned: !subagent.pinned,
       projectId: subagent.projectId,
@@ -176,7 +174,7 @@ export default function useThreadSubagentTabs ({
     const subagent = getSubagentSummary(subagents, threadId);
     if (!subagent) return;
     void updateThreadState({
-      identity: { harness: subagent.harness, threadId: subagent.threadId },
+      threadId: subagent.threadId,
       method: settled ? "workbench/thread-state/settle" : "workbench/thread-state/restore",
       projectId: subagent.projectId,
     });

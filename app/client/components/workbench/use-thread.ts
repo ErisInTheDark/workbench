@@ -103,36 +103,36 @@ useThread.questionnaire = function useThreadQuestionnaire(store: ThreadStore | n
 
 /** One project-owned thread sidebar row by identity; null while unknown or owned by another project. */
 useThread.sidebarEntry = function useThreadSidebarEntry(
-  projectId: ProjectId | "" | null | undefined, harness: WorkbenchHarness, threadId: string,
+  projectId: ProjectId | "" | null | undefined, threadId: string,
   explicitClient?: WorkbenchClientController,
 ) {
   const snapshot = useThreads.sidebar(projectId, explicitClient);
   return useMemo(() => snapshot?.entries.find((entry): entry is ProviderThreadSidebarEntry => (
-    entry.entryKind !== "draft" && entry.identity.harness === harness && entry.identity.threadId === threadId
-  )) ?? null, [harness, snapshot, threadId]);
+    entry.entryKind !== "draft" && entry.threadId === threadId
+  )) ?? null, [snapshot, threadId]);
 };
 
 /** Previous titles plus project-qualified reapply and dismiss intent. */
-useThread.titleHistory = function useThreadTitleHistory(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId) {
+useThread.titleHistory = function useThreadTitleHistory(projectId: ProjectId, threadId: WorkbenchThreadId) {
   const client = useWorkbenchClientController();
   const summary = useThread.summary(threadId);
   const row = summary?.summary.row;
   const target: WorkbenchThreadRouteTarget | null = !row ? null
     : row.entryKind === "subagent"
-      ? { kind: "subagent", parentThreadId: row.parentThreadId, ...row.identity }
-      : { kind: "provider", ...row.identity };
+      ? { kind: "subagent", parentThreadId: row.parentThreadId, threadId: row.threadId }
+      : { kind: "provider", threadId: row.threadId };
   const thread = useThread(projectId, target);
   const reapply = useCallback(async (title: string) => {
     if (!client.controls) throw new Error("Workbench controls are not ready.");
-    await client.controls.setThreadTitle({ projectId, harness, threadId, title });
-  }, [client.controls, harness, projectId, threadId]);
+    await client.controls.setThreadTitle({ projectId, threadId, title });
+  }, [client.controls, projectId, threadId]);
   const dismiss = useCallback(async (title: string) => {
     if (!client.controls) throw new Error("Workbench controls are not ready.");
     const accepted = await client.controls.updateThreadStateWithAcceptance({
-      method: "workbench/thread-state/title/dismiss", projectId, identity: { harness, threadId }, title,
+      method: "workbench/thread-state/title/dismiss", projectId, threadId, title,
     });
     if (!accepted) throw new Error("The current title cannot be dismissed.");
-  }, [client.controls, harness, projectId, threadId]);
+  }, [client.controls, projectId, threadId]);
   return { previousTitles: thread.entry?.previousTitles ?? [], reapply, dismiss };
 };
 
@@ -192,20 +192,13 @@ useThread.attention = function useThreadAttention(threadId: string | null) {
 
 const NO_SUBAGENT_KEY = () => "";
 
-/** A provider thread's subagent relationship (parent and harness) from the runtime; null when it is no subagent. */
-useThread.subagent = function useThreadSubagent(threadId: string | null, harness?: WorkbenchHarness, explicitClient?: WorkbenchClientController) {
+/** A provider thread's subagent relationship (its parent) from the runtime; null when it is no subagent. */
+useThread.subagent = function useThreadSubagent(threadId: string | null, explicitClient?: WorkbenchClientController) {
   const store = useWorkbenchClientController(explicitClient).mounted?.threadRuntime ?? null;
-  const getKey = useCallback(() => {
-    const relationship = threadId ? store?.getSnapshot().subagents.find(entry => entry.threadId === threadId
-      && (!harness || entry.harness === harness)) : null;
-    return relationship ? `${relationship.harness}\0${relationship.parentThreadId}` : "";
-  }, [harness, store, threadId]);
-  const key = useSyncExternalStore(store?.subscribe ?? EMPTY_SUBSCRIBE, store ? getKey : NO_SUBAGENT_KEY, NO_SUBAGENT_KEY);
-  return useMemo(() => {
-    if (!key) return null;
-    const [relationshipHarness, parentThreadId] = key.split("\0") as [WorkbenchHarness, string];
-    return { harness: relationshipHarness, parentThreadId };
-  }, [key]);
+  const getKey = useCallback(() => threadId
+    ? store?.getSnapshot().subagents.find(entry => entry.threadId === threadId)?.parentThreadId ?? "" : "", [store, threadId]);
+  const parentThreadId = useSyncExternalStore(store?.subscribe ?? EMPTY_SUBSCRIBE, store ? getKey : NO_SUBAGENT_KEY, NO_SUBAGENT_KEY);
+  return useMemo(() => parentThreadId ? { parentThreadId } : null, [parentThreadId]);
 };
 
 /** Hold a thread's owner lookup while mounted, for views of threads outside the route; re-renders when the owner lands. */
@@ -242,9 +235,9 @@ function resolveIntersections(
 ): WorkbenchThreadClaimIntersections {
   if (!observed) return EMPTY_WORKBENCH_THREAD_CLAIM_INTERSECTIONS;
   const rows = new Map<string, ThreadSidebarThreadEntry>(snapshot?.entries.flatMap(entry => entry.entryKind === "thread"
-    ? [[`${entry.identity.harness}:${entry.identity.threadId}`, entry] as const] : []) ?? []);
-  const resolve = (matches: typeof observed.active) => matches.flatMap(({ harness, threadId, paths }) => {
-    const entry = rows.get(`${harness}:${threadId}`);
+    ? [[entry.threadId, entry] as const] : []) ?? []);
+  const resolve = (matches: typeof observed.active) => matches.flatMap(({ threadId, paths }) => {
+    const entry = rows.get(threadId);
     return entry ? [{ entry, paths }] : [];
   });
   return { activeEntries: resolve(observed.active), hasScope: true, plannedEntries: resolve(observed.planned) };
@@ -252,11 +245,11 @@ function resolveIntersections(
 
 /** Leases the thread's observation, which computes its intersections where every thread's claim paths live. */
 useThread.claimIntersections = function useThreadClaimIntersections(
-  threadId: string, harness: WorkbenchHarnessId, scope: "plan" | "stashed",
+  threadId: string, scope: "plan" | "stashed",
 ) {
   const { store, daemonId, projectId, logicalProjectId } = useOwnerSource(threadId);
   const target = useMemo<WorkbenchThreadRouteTarget | null>(() => projectId
-    ? { kind: "provider", harness, threadId: WorkbenchThreadIdSchema.parse(threadId) } : null, [harness, projectId, threadId]);
+    ? { kind: "provider", threadId: WorkbenchThreadIdSchema.parse(threadId) } : null, [projectId, threadId]);
   const observed = useThread(projectId ?? "", target).claimIntersections?.[scope] ?? null;
   const getSnapshot = useCallback(() => ownerSourceSnapshot(store, daemonId, projectId), [daemonId, projectId, store]);
   const snapshot = useSyncExternalStore(store?.subscribe ?? EMPTY_SUBSCRIBE, getSnapshot, getSnapshot);
@@ -269,16 +262,16 @@ useThread.claimIntersections = function useThreadClaimIntersections(
 };
 
 useThread.collisions = function useThreadCollisions(
-  threadId: string, owners: readonly { harness: string; threadId: string }[],
+  threadId: string, owners: readonly { threadId: string }[],
 ) {
   const { store, daemonId, projectId, logicalProjectId } = useOwnerSource(threadId);
-  const ownerKey = owners.map(owner => `${owner.harness.toLowerCase()}\0${owner.threadId.toLowerCase()}`).sort().join("\n");
+  const ownerKey = owners.map(owner => owner.threadId.toLowerCase()).sort().join("\n");
   const select = useMemo(() => {
     let selected: ThreadSidebarThreadEntry[] = [];
     const keys = new Set(ownerKey.split("\n"));
     return (snapshot: WorkbenchThreadSidebarRowSnapshot | null) => {
       const next = (snapshot?.entries ?? []).filter((entry): entry is ThreadSidebarThreadEntry =>
-        entry.entryKind === "thread" && keys.has(`${entry.identity.harness.toLowerCase()}\0${entry.identity.threadId.toLowerCase()}`));
+        entry.entryKind === "thread" && keys.has(entry.threadId.toLowerCase()));
       if (areDeeplyEqual(selected, next)) return selected;
       selected = next;
       return selected;
@@ -291,18 +284,18 @@ useThread.collisions = function useThreadCollisions(
   return { entries, logicalProjectId, ownerProjectId: projectId };
 };
 
-useThread.arc = function useThreadArc(threadId: string, harness: WorkbenchHarnessId) {
+useThread.arc = function useThreadArc(threadId: string) {
   const { store, daemonId, projectId } = useOwnerSource(threadId);
   const select = useMemo(() => {
     let selected: ThreadSidebarThreadEntry | null = null;
     return (snapshot: WorkbenchThreadSidebarRowSnapshot | null) => {
       const next = snapshot?.entries.find((entry): entry is ThreadSidebarThreadEntry =>
-        entry.entryKind === "thread" && entry.identity.harness === harness && entry.identity.threadId === threadId) ?? null;
+        entry.entryKind === "thread" && entry.threadId === threadId) ?? null;
       if (areDeeplyEqual(selected, next)) return selected;
       selected = next;
       return selected;
     };
-  }, [harness, threadId]);
+  }, [threadId]);
   const getSnapshot = useCallback(() => select(ownerSourceSnapshot(store, daemonId, projectId)),
     [daemonId, projectId, select, store]);
   return useSyncExternalStore(store?.subscribe ?? EMPTY_SUBSCRIBE, getSnapshot, getSnapshot);

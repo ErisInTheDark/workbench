@@ -5,7 +5,6 @@
  * - WORKBENCH_COMPACTION_COMMANDS: deferred tools an agent builds its compaction handoff with: start, include tool results, note, finish.
  */
 import { z } from "zod";
-import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
 import {
   defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand, type WorkbenchAgentCommandContext,
@@ -22,7 +21,6 @@ const FinishSchema = z.object({
 
 export const WorkbenchCompactionRequestSchema = z.object({
   cwd: z.string().trim().min(1),
-  harness: ProviderKeySchema,
   threadId: z.string().trim().min(1),
   compaction: z.discriminatedUnion("action", [
     StartSchema.extend({ action: z.literal("start") }),

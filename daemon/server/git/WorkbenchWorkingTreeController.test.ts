@@ -21,7 +21,7 @@ test("retained directory claims protect rename sources and reject mutations afte
   let inaccessible = false;
   let mutations = 0;
   const claim: GitArcRegistryEntry = {
-    threadId: "owner", harness: "codex", checkpointCommit: "e".repeat(40), claimedPaths: ["src"],
+    threadId: "owner", checkpointCommit: "e".repeat(40), claimedPaths: ["src"],
     phase: "plan", intentName: "work", intentDescription: "", updatedAt: "",
     retainedArc: { checkpointCommit: "e".repeat(40), claimedPaths: ["src"], intentName: "work", intentDescription: "", phase: "active", proposalIds: [] },
   };

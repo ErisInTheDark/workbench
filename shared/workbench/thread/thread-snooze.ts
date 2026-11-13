@@ -75,14 +75,14 @@ function canWait(row: Row) {
 function toggleTarget(
   snooze: ThreadSnooze | null, source: ThreadRow, target: WorkbenchThreadWaitTarget, targetReady: boolean,
 ): ThreadSnooze | null {
-  const held = snooze?.targets.some(wait => wait.identity.threadId === target.identity.threadId) ?? false;
+  const held = snooze?.targets.some(wait => wait.threadId === target.threadId) ?? false;
   if (held) {
-    const targets = snooze!.targets.filter(wait => wait.identity.threadId !== target.identity.threadId);
+    const targets = snooze!.targets.filter(wait => wait.threadId !== target.threadId);
     return targets.length ? { ...snooze!, targets } : null;
   }
   if (targetReady) return snooze;
   return {
-    threadId: WorkbenchThreadIdSchema.parse(source.identity.threadId),
+    threadId: WorkbenchThreadIdSchema.parse(source.threadId),
     basis: snooze?.basis ?? capture(source, waitingQuestionnaireKey(source)),
     targets: [...snooze?.targets ?? [], target],
   };

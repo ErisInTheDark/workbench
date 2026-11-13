@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { processDocumentsRef } from "workbench-shared/workbench/git/git-arc-storage";
+import { threadStorageRef } from "workbench-shared/workbench/git/git-arc-storage";
 
 import { CONTROLLER_BASE_FIXTURE } from "./GitArcControllerTestFixtures";
 import GitArcRetentionController from "./GitArcRetentionController";
@@ -15,9 +15,9 @@ import GitTestFixtureCache from "./GitTestFixtureCache";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 
-const thread = { harness: "codex" as const, threadId: "thread" };
-const other = { harness: "codex" as const, threadId: "other" };
-const ref = processDocumentsRef("codex", "thread");
+const thread = { threadId: "thread" };
+const other = { threadId: "other" };
+const ref = threadStorageRef("thread", "process-documents");
 
 async function fixture(context: TestContext) {
   const copied = await new GitTestFixtureCache().copyFresh(CONTROLLER_BASE_FIXTURE);
@@ -132,7 +132,7 @@ test("the checkpoint controller routes the backup ref to the store and needs pat
   await store.admit(thread, ["notes.md"]);
   await store.backup(thread, ["notes.md"]);
   await write("notes.md", "bad\n");
-  const input = { checkpointCommit: "process-documents", cwd: root, harness: "codex", threadId: "thread" };
+  const input = { checkpointCommit: "process-documents", cwd: root, threadId: "thread" };
   await assert.rejects(controller.restore({ ...input, confirmRestore: true }), /needs paths/u);
   const restored = await controller.restore({ ...input, paths: ["notes.md"] });
   assert.deepEqual(restored.restoredPaths, ["notes.md"]);
@@ -144,6 +144,6 @@ test("retention takes a thread's backups with the rest of its Git history", asyn
   await write("notes.md", "notes\n");
   await store.backup(thread, ["notes.md"]);
   assert.ok(await repository.readRef(ref));
-  await new GitArcRetentionController().pruneThread({ cwd: root, durableProposalIds: [], harness: "codex", threadId: "thread" });
+  await new GitArcRetentionController().pruneThread({ cwd: root, durableProposalIds: [], threadId: "thread" });
   assert.equal(await repository.readRef(ref), null);
 });

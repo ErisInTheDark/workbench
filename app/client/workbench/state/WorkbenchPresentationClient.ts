@@ -159,9 +159,8 @@ export default class WorkbenchPresentationClient {
   private async layout(intent: LayoutIntent) {
     this.assertOpen();
     if (!this.state.data) throw new Error("Layout facts are unavailable.");
-    const result = await this.options.workspace.rpc.requestRaw({
-      method: "workspace/layout", params: { ...intent, expectedRevision: this.state.data.revision },
-    });
+    const params = await this.options.workspace.withLegacyDisplayKeys({ ...intent, expectedRevision: this.state.data.revision });
+    const result = await this.options.workspace.rpc.requestRaw({ method: "workspace/layout", params });
     this.accept(this.parseSnapshot(result));
   }
 

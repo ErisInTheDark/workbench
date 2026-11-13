@@ -171,23 +171,24 @@ export interface WorkbenchThreadStateControllerOptions {
   recordComposerProfileUsage?: (profileId: string, at: number) => Promise<void>;
   recordComposerModelUsage?: (harness: WorkbenchHarnessId, modelId: string, at: number) => Promise<void>;
   getProjectCatalog: () => WorkbenchProjectsPayload;
-  hasGitArcBlockingSettlement: (projectId: ProjectId, harness: WorkbenchHarnessId, threadId: WorkbenchThreadId) => Promise<boolean>;
+  hasGitArcBlockingSettlement: (projectId: ProjectId, threadId: WorkbenchThreadId) => Promise<boolean>;
   /** Thread-owned work, such as required todos or unhandled addressed feedback, blocks settlement the same way live claims do. */
   settlementHold?: (threadId: WorkbenchThreadId) => Promise<WorkbenchThreadSettlementHold | null>;
   /** A parent's unsettled children in other folders or on other daemons, which their own daemons project. */
   /** A parent's unsettled children that live in another folder or daemon. */
   readRemoteSubagents?: (projectId: ProjectId, parentThreadId: WorkbenchThreadId) => Promise<{ daemonId: DaemonId; threadId: WorkbenchThreadId; name: string }[]>;
   log?: ProcessLogPort;
-  publishAgentContext?: (harness: WorkbenchHarnessId, threadId: WorkbenchThreadId, text: string) => Promise<void>;
+  publishAgentContext?: (threadId: WorkbenchThreadId, text: string) => Promise<void>;
   now?: () => number;
   pruneExpiredGitState?: (
     projectId: ProjectId,
     identities: Array<{
       durableProposalIds?: Array<{ proposalIds: string[]; rootId: string }>;
-      harness: WorkbenchHarnessId;
       threadId: WorkbenchThreadId;
     }>,
-  ) => Promise<ReadonlyArray<{ harness: WorkbenchHarnessId; threadId: WorkbenchThreadId }> | void>;
+  ) => Promise<ReadonlyArray<{ threadId: WorkbenchThreadId }> | void>;
+  /** The thread's running provider, from its identity binding; null when it has none. */
+  threadProvider: (threadId: WorkbenchThreadId) => WorkbenchHarnessId | null;
   /**
    * Git commit times keyed `${rootId}\0${commitSha}`, for durable commits stored without one. Missing commits are
    * omitted. Implementations read one repository at a time.
@@ -196,16 +197,16 @@ export interface WorkbenchThreadStateControllerOptions {
     projectId: ProjectId,
     requests: Array<{ commitShas: string[]; rootId: string }>,
   ) => Promise<ReadonlyMap<string, string>>;
-  renameThread?: (projectId: ProjectId, harness: WorkbenchHarnessId, threadId: WorkbenchThreadId, title: string) => Promise<string>;
-  interruptQuestionnaire?: (projectId: ProjectId, harness: WorkbenchHarnessId, threadId: WorkbenchThreadId, questionnaire: WorkbenchDurableQuestionnaire) => Promise<boolean>;
+  renameThread?: (projectId: ProjectId, threadId: WorkbenchThreadId, title: string) => Promise<string>;
+  interruptQuestionnaire?: (projectId: ProjectId, threadId: WorkbenchThreadId, questionnaire: WorkbenchDurableQuestionnaire) => Promise<boolean>;
   reconcileProject: (
     projectId: ProjectId,
     signal: AbortSignal,
     acceptProviderSnapshot: (harness: WorkbenchHarnessId, entries: WorkbenchObservedThreadEntry[], options: { complete: boolean }) => Promise<void>,
     acceptGitArcSnapshot: (snapshot: WorkbenchThreadGitArcSnapshot) => Promise<void>,
   ) => Promise<WorkbenchThreadReconciliationFailure[]>;
-  resolveGitArc: (projectId: ProjectId, harness: WorkbenchHarnessId, threadId: WorkbenchThreadId) => Promise<WorkbenchGitArcLifecycleState | LegacyGitArcClaim | null>;
-  resolveGitArcPlan: (projectId: ProjectId, harness: WorkbenchHarnessId, threadId: WorkbenchThreadId) => Promise<WorkbenchGitArcPlanState | null>;
+  resolveGitArc: (projectId: ProjectId, threadId: WorkbenchThreadId) => Promise<WorkbenchGitArcLifecycleState | LegacyGitArcClaim | null>;
+  resolveGitArcPlan: (projectId: ProjectId, threadId: WorkbenchThreadId) => Promise<WorkbenchGitArcPlanState | null>;
   /** Exclusive Git ownership of one thread, shared with claim transfers into or out of it. */
   runGitArcOwnershipTransition: <TValue>(threadId: WorkbenchThreadId, operation: () => Promise<TValue>) => Promise<TValue>;
   /** The process lock manager, so thread-state queues and Git transition leases share one deadlock-free graph. */
@@ -219,8 +220,8 @@ export interface WorkbenchThreadReconciliationFailure {
 }
 
 export interface WorkbenchThreadGitArcSnapshot {
-  arcs: Array<{ harness: WorkbenchHarnessId; state: WorkbenchGitArcLifecycleState; threadId: WorkbenchThreadId }>;
-  plans: Array<{ harness: WorkbenchHarnessId; state: WorkbenchGitArcPlanState; threadId: WorkbenchThreadId }>;
+  arcs: Array<{ state: WorkbenchGitArcLifecycleState; threadId: WorkbenchThreadId }>;
+  plans: Array<{ state: WorkbenchGitArcPlanState; threadId: WorkbenchThreadId }>;
 }
 
 export interface WorkbenchThreadClaimContext {
@@ -246,7 +247,7 @@ interface NaturalOrder {
 
 function entryKey(entry: WorkbenchThreadStateEntry | WorkbenchThreadSidebarEntry) {
   if (entry.entryKind === "draft") return getThreadDisplayDraftKey(entry.draft.draftId);
-  return getThreadDisplayThreadKey(entry.identity.harness, entry.identity.threadId);
+  return getThreadDisplayThreadKey(entry.threadId);
 }
 
 function sanitizeError(error: unknown) {
@@ -267,18 +268,13 @@ function describeRequestField(record: Record<string, unknown>, key: string) {
 
 function describeInvalidRequest(input: object, issue: { code: string; message: string; path: PropertyKey[] }) {
   const record = input as Record<string, unknown>;
-  const identity = record.identity && typeof record.identity === "object" && !Array.isArray(record.identity)
-    ? record.identity as Record<string, unknown>
-    : {};
   const path = issue.path.length ? issue.path.map(sanitizeLogValue).join(".") : "root";
   return [
     `issueCode=${sanitizeLogValue(issue.code)}`,
     `issuePath=${path}`,
     `issueMessage=${sanitizeError(issue.message)}`,
     `keys=${Object.keys(record).sort().map(sanitizeLogValue).join(",") || "none"}`,
-    `fields=${["projectId", "title", "turnId"].map((key) => describeRequestField(record, key)).join(",")}`,
-    `identityKeys=${Object.keys(identity).sort().map(sanitizeLogValue).join(",") || "none"}`,
-    `identityFields=${["harness", "threadId"].map((key) => describeRequestField(identity, key)).join(",")}`,
+    `fields=${["projectId", "threadId", "title", "turnId"].map((key) => describeRequestField(record, key)).join(",")}`,
   ].join(" ");
 }
 
@@ -457,8 +453,8 @@ export default class WorkbenchThreadStateController {
     return await this.handleRequestOwned(connectionId, input);
   }
 
-  setThreadWaitState(harness: WorkbenchHarnessId, threadId: string, toolNames: readonly string[]) {
-    const key = `${harness}:${threadId}`;
+  setThreadWaitState(threadId: WorkbenchThreadId, toolNames: readonly string[]) {
+    const key = getThreadDisplayThreadKey(threadId);
     const waitingFor = toolNames.length
       ? toolNames.every((toolName) => toolName === "subagent_wait") ? "subagents" : "other"
       : null;
@@ -468,6 +464,23 @@ export default class WorkbenchThreadStateController {
     this.waitingVersion++;
     for (const [projectId, state] of this.projects) {
       if (state.entries.has(key)) this.publish(projectId, state);
+    }
+  }
+
+  /** A thread's running binding changed provider; its resident entry follows. Storage derives the provider, so nothing persists. */
+  async refreshThreadProvider(threadId: WorkbenchThreadId) {
+    const provider = this.options.threadProvider(threadId);
+    if (!provider) return;
+    const key = getThreadDisplayThreadKey(threadId);
+    for (const [projectId, state] of this.projects) {
+      if (!state.entries.has(key)) continue;
+      await this.enqueue(`${projectId}:thread:${key}`, async () => {
+        const entry = state.entries.get(key);
+        if (!entry || entry.entryKind === "draft" || entry.provider === provider) return;
+        const next = parseWorkbenchThreadStateEntry({ ...entry, provider });
+        state.entries.set(key, next);
+        this.publish(projectId, state, next);
+      });
     }
   }
 
@@ -487,8 +500,8 @@ export default class WorkbenchThreadStateController {
     switch (request.method) {
       case "workbench/thread-state/title/set":
       case "workbench/thread-state/title/dismiss": {
-        const owner = await this.getCanonicalThreadEntry(request.projectId, request.identity.threadId);
-        if (!owner || owner.entryKind === "draft" || owner.identity.harness !== request.identity.harness) {
+        const owner = await this.getCanonicalThreadEntry(request.projectId, request.threadId);
+        if (!owner || owner.entryKind === "draft") {
           return { error: { code: "invalidThreadOwner", message: "The title request does not match an admitted thread in this project." } };
         }
         try {
@@ -549,14 +562,14 @@ export default class WorkbenchThreadStateController {
       return resolvedAt !== null
         && resolvedAt < cutoff
         && (entry.gitHistoryCleanedAt === null || entry.gitHistoryCleanedAt < resolvedAt)
-        ? [{ identity: entry.identity, key, resolvedAt }]
+        ? [{ threadId: entry.threadId, key, resolvedAt }]
         : [];
     });
     if (!expired.length) return [];
-    const history = new Map((await this.options.threadStateStore.readGitCommits(expired.map(({ identity }) => identity.threadId)))
+    const history = new Map((await this.options.threadStateStore.readGitCommits(expired.map(({ threadId }) => threadId)))
       .map(({ commits, threadId }) => [threadId, commits]));
     return expired.map((record) => {
-      const byRoot = Map.groupBy(history.get(record.identity.threadId) ?? [], ({ rootId }) => rootId);
+      const byRoot = Map.groupBy(history.get(record.threadId) ?? [], ({ rootId }) => rootId);
       return byRoot.size ? {
         ...record,
         durableProposalIds: [...byRoot].map(([rootId, commits]) => ({ proposalIds: commits.map(({ sourceProposalId }) => sourceProposalId), rootId })),
@@ -571,15 +584,15 @@ export default class WorkbenchThreadStateController {
     try {
       const expiredRecords = await this.expiredGitRecords(state);
       if (!expiredRecords.length) return null;
-      const deferred = await prune(projectId, expiredRecords.map(({ identity, ...record }) => ({
-        ...identity,
+      const deferred = await prune(projectId, expiredRecords.map((record) => ({
+        threadId: record.threadId,
         ...("durableProposalIds" in record ? { durableProposalIds: record.durableProposalIds } : {}),
       })));
-      const deferredKeys = new Set((Array.isArray(deferred) ? deferred : []).map(({ harness, threadId }) => `${harness}:${threadId}`));
+      const deferredThreadIds = new Set((Array.isArray(deferred) ? deferred : []).map(({ threadId }) => threadId));
       const gitHistoryCleanedAt = this.now();
       const cleanedKeys: string[] = [];
       for (const expired of expiredRecords) {
-        if (deferredKeys.has(expired.key)) continue;
+        if (deferredThreadIds.has(expired.threadId)) continue;
         const current = state.entries.get(expired.key);
         if (!current || current.entryKind === "draft" || this.gitRetentionEpoch(current) !== expired.resolvedAt) continue;
         state.entries.set(expired.key, { ...current, gitHistoryCleanedAt });
@@ -593,10 +606,10 @@ export default class WorkbenchThreadStateController {
     }
   }
 
-  private acceptedIntentEntry(input: { harness: WorkbenchHarnessId; threadId: WorkbenchThreadId; title: string; turnId: WorkbenchTurnId; pinned?: boolean }): WorkbenchThreadSidebarEntry {
+  private acceptedIntentEntry(input: { provider: WorkbenchHarnessId; threadId: WorkbenchThreadId; title: string; turnId: WorkbenchTurnId; pinned?: boolean }): WorkbenchThreadSidebarEntry {
     const activityAt = this.now();
     return {
-      activityAt, entryKind: "thread", identity: { harness: input.harness, threadId: input.threadId },
+      activityAt, entryKind: "thread", provider: input.provider, threadId: input.threadId,
       lifecycle: { agent: { agentStatus: "working", turnId: input.turnId }, kind: "working", reason: "acceptedIntent", settled: false },
       metadata: { archived: false, pinned: input.pinned ?? false, snoozed: false },
       orderAt: activityAt, title: input.title,
@@ -612,36 +625,39 @@ export default class WorkbenchThreadStateController {
     return request;
   }
 
-  private async acceptStartedIntent(projectId: ProjectId, harness: WorkbenchHarnessId, threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, firstMessagePreview?: string) {
+  private async acceptStartedIntent(projectId: ProjectId, threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, firstMessagePreview?: string) {
+    const existing = (await this.getProject(this.canonicalProjectId(projectId))).entries.get(getThreadDisplayThreadKey(threadId));
+    const provider = this.options.threadProvider(threadId) ?? (existing && existing.entryKind !== "draft" ? existing.provider : null);
+    if (!provider) throw new Error("The started thread has no provider binding.");
     const providerEntry = this.acceptedIntentEntry({
-      harness, threadId, turnId,
+      provider, threadId, turnId,
       title: resolveWorkbenchThreadTitle({ id: threadId, name: null, preview: firstMessagePreview }),
     });
-    return await this.applyLifecycle(projectId, harness, threadId, { kind: "acceptedIntent", turnId }, providerEntry);
+    return await this.applyLifecycle(projectId, threadId, { kind: "acceptedIntent", turnId }, providerEntry);
   }
 
   /** Move a message target by what its provider did: a started turn is new intent; a steer is input on the live turn. */
   async acceptAdmission(
-    projectId: ProjectId, harness: WorkbenchHarnessId, threadId: WorkbenchThreadId,
+    projectId: ProjectId, threadId: WorkbenchThreadId,
     admitted: { kind: "started" | "steered"; turnId: WorkbenchTurnId },
     firstMessagePreview?: string,
   ) {
     // A steer must never read as new intent: that would drop the live turn's questionnaire while it still waits.
     return admitted.kind === "started"
-      ? await this.acceptStartedIntent(projectId, harness, threadId, admitted.turnId, firstMessagePreview)
-      : await this.applyLifecycle(projectId, harness, threadId, { kind: "userInputDelivered", turnId: admitted.turnId });
+      ? await this.acceptStartedIntent(projectId, threadId, admitted.turnId, firstMessagePreview)
+      : await this.applyLifecycle(projectId, threadId, { kind: "userInputDelivered", turnId: admitted.turnId });
   }
 
-  async reportRecoveryFailed(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId) {
-    return await this.applyLifecycle(projectId, harness, threadId, { kind: "recoveryFailed" });
+  async reportRecoveryFailed(projectId: ProjectId, threadId: WorkbenchThreadId) {
+    return await this.applyLifecycle(projectId, threadId, { kind: "recoveryFailed" });
   }
 
-  async reportAutoResume(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, resumeAt: number | null) {
-    return await this.applyLifecycle(projectId, harness, threadId, { kind: "autoResumeScheduled", turnId, resumeAt });
+  async reportAutoResume(projectId: ProjectId, threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, resumeAt: number | null) {
+    return await this.applyLifecycle(projectId, threadId, { kind: "autoResumeScheduled", turnId, resumeAt });
   }
 
-  async reportAgentMessageHeld(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId) {
-    return await this.applyLifecycle(projectId, harness, threadId, { kind: "agentMessageHeld" });
+  async reportAgentMessageHeld(projectId: ProjectId, threadId: WorkbenchThreadId) {
+    return await this.applyLifecycle(projectId, threadId, { kind: "agentMessageHeld" });
   }
 
   async refresh(projectId: ProjectId) {
@@ -660,7 +676,7 @@ export default class WorkbenchThreadStateController {
       // Raw provider reads cannot classify Workbench parent-child ownership.
       if (existing?.entryKind === "subagent" && providerEntry.entryKind === "thread") return existing;
       const previousEntries = new Map(state.entries);
-      const changed = this.installProviderSnapshot(state, providerEntry.identity.harness, [providerEntry], { complete: false }, previousEntries);
+      const changed = this.installProviderSnapshot(state, providerEntry.provider, [providerEntry], { complete: false }, previousEntries);
       if (changed) {
         await this.persist(projectId, state, [key]);
         this.publish(projectId, state, state.entries.get(key));
@@ -670,17 +686,17 @@ export default class WorkbenchThreadStateController {
     });
   }
 
-  async getMcpGeneration(projectId: ProjectId, harness: WorkbenchHarnessId, threadId: WorkbenchThreadId) {
+  async getMcpGeneration(projectId: ProjectId, threadId: WorkbenchThreadId) {
     projectId = this.canonicalProjectId(projectId);
     const state = await this.getProject(projectId);
-    const entry = state.entries.get(`${harness}:${threadId}`);
+    const entry = state.entries.get(getThreadDisplayThreadKey(threadId));
     return entry?.entryKind === "draft" ? null : entry?.mcpGeneration ?? null;
   }
 
-  async setMcpGeneration(projectId: ProjectId, harness: WorkbenchHarnessId, threadId: WorkbenchThreadId, generation: string) {
+  async setMcpGeneration(projectId: ProjectId, threadId: WorkbenchThreadId, generation: string) {
     projectId = this.canonicalProjectId(projectId);
     const state = await this.getProject(projectId);
-    const key = `${harness}:${threadId}`;
+    const key = getThreadDisplayThreadKey(threadId);
     return await this.enqueue(`${projectId}:thread:${key}`, async () => {
       const entry = state.entries.get(key);
       if (!entry || entry.entryKind === "draft") throw new Error("The managed thread is not present in internal thread state.");
@@ -729,7 +745,7 @@ export default class WorkbenchThreadStateController {
       const selection = await this.resolveComposerProfileTarget(state, slot, true);
       if (!selection) throw new Error("The thread has no available daemon composer profile.");
       if (!selection.settings.model.trim()) throw new Error("The thread has no available daemon composer model.");
-      const entry = slot.kind === "thread" ? state.entries.get(`${slot.harness}:${slot.threadId}`) : null;
+      const entry = slot.kind === "thread" ? state.entries.get(getThreadDisplayThreadKey(slot.threadId)) : null;
       return { selection, subagentName: entry?.entryKind === "subagent" ? entry.name : null };
     });
   }
@@ -749,7 +765,7 @@ export default class WorkbenchThreadStateController {
       const selection = await this.resolveComposerProfileTarget(state, slot, refresh);
       if (!selection) throw new Error("The thread has no available daemon composer profile.");
       if (!selection.settings.model.trim()) throw new Error("The thread has no available daemon composer model.");
-      const entry = state.entries.get(`${slot.harness}:${slot.threadId}`);
+      const entry = state.entries.get(getThreadDisplayThreadKey(slot.threadId));
       const outcome = await admit({ selection, subagentName: entry?.entryKind === "subagent" ? entry.name : null });
       if (!outcome.accepted) return { ...outcome, profilePersistenceError: null };
       const acceptedAt = this.now();
@@ -777,7 +793,8 @@ export default class WorkbenchThreadStateController {
   }
 
   private async resolveComposerProfileTarget(state: ProjectState, slot: WorkbenchComposerProfileSlot, refresh = false): Promise<WorkbenchComposerProfileTargetSelection | null> {
-    const entry = slot.kind === "thread" ? state.entries.get(`${slot.harness}:${slot.threadId}`) : null;
+    const entry = slot.kind === "thread" ? state.entries.get(getThreadDisplayThreadKey(slot.threadId)) : null;
+    const threadProvider = entry && entry.entryKind !== "draft" ? entry.provider : null;
     const draft = slot.kind === "draft" ? state.drafts.get(slot.draftId) : null;
     if (slot.kind === "thread" && (!entry || entry.entryKind === "draft")) return null;
     if (slot.kind === "draft" && !draft) return null;
@@ -786,7 +803,7 @@ export default class WorkbenchThreadStateController {
         : entry && entry.entryKind !== "draft" ? entry.profile
           : null;
     if (refresh && !selection && slot.kind === "thread" && entry?.entryKind === "thread"
-      && state.newThreadProfile?.settings.harness === slot.harness) {
+      && state.newThreadProfile?.settings.harness === threadProvider) {
       selection = state.newThreadProfile;
     }
     const link = selection?.kind === "profile" ? selection
@@ -796,11 +813,11 @@ export default class WorkbenchThreadStateController {
       if (!this.options.readComposerProfiles) throw new Error("The daemon composer profile catalogue is unavailable.");
       // A deleted definition, or a linked thread definition whose provider drifted, previews the saved Custom snapshot.
       selection = resolveLinkedProfileSelection((await this.options.readComposerProfiles()).profiles, link,
-        slot.kind === "thread" ? { harness: slot.harness } : undefined);
+        threadProvider ? { harness: threadProvider } : undefined);
     }
     if (!selection || !selection.settings.model.trim()
       && (slot.kind === "thread" || selection.kind !== "custom" || selection.settings.harness !== "opencode")) return null;
-    if (slot.kind === "thread" && selection.settings.harness !== slot.harness) {
+    if (threadProvider && selection.settings.harness !== threadProvider) {
       throw new Error("The daemon composer profile harness does not match the thread.");
     }
     return WorkbenchComposerProfileSelectionSchema.parse(selection);
@@ -821,9 +838,9 @@ export default class WorkbenchThreadStateController {
       state.entries.set(`draft:${slot.draftId}`, state.draftStore.projectEntry(next, entry?.entryKind === "draft" ? entry.metadata : undefined));
       state.newThreadProfile = selection;
     } else {
-      const key = `${slot.harness}:${slot.threadId}`;
+      const key = getThreadDisplayThreadKey(slot.threadId);
       const entry = state.entries.get(key);
-      if (!entry || entry.entryKind === "draft" || selection.settings.harness !== slot.harness
+      if (!entry || entry.entryKind === "draft" || selection.settings.harness !== entry.provider
         || !selection.settings.model.trim()) return false;
       state.entries.set(key, { ...entry, profile: selection });
     }
@@ -836,7 +853,7 @@ export default class WorkbenchThreadStateController {
       const staged = state.stage();
       if (!this.installComposerProfileTarget(staged, slot, selection)) return false;
       await this.writeSelectedState(slot.projectId, staged,
-        slot.kind === "thread" ? [`${slot.harness}:${slot.threadId}`]
+        slot.kind === "thread" ? [getThreadDisplayThreadKey(slot.threadId)]
           : slot.kind === "draft" ? [getThreadDisplayDraftKey(slot.draftId)] : [],
         { profile: slot.kind !== "thread" });
       this.installComposerProfileTarget(state, slot, selection);
@@ -847,7 +864,6 @@ export default class WorkbenchThreadStateController {
 
   async applyLifecycle(
     projectId: ProjectId,
-    harness: WorkbenchHarness,
     threadId: WorkbenchThreadId,
     event: WorkbenchLifecycleEvent,
     providerEntry?: WorkbenchObservedThreadEntry,
@@ -857,7 +873,7 @@ export default class WorkbenchThreadStateController {
   ) {
     projectId = this.canonicalProjectId(projectId);
     const state = await this.getProject(projectId);
-    const key = `${harness}:${threadId}`;
+    const key = getThreadDisplayThreadKey(threadId);
     const result = await this.enqueue(`${projectId}:thread:${key}`, async () => {
       const beforePublication = new Map(state.entries);
       if (!state.entries.has(key) && providerEntry?.entryKind === "thread" && entryKey(providerEntry) === key) {
@@ -938,11 +954,11 @@ export default class WorkbenchThreadStateController {
     if (previous.kind !== "completed" && !(previous.kind === "needsAttention"
       && (previous.reason === "agentBlocked" || (answered && previous.reason === "pendingInput")))) return;
     try {
-      await this.options.publishAgentContext?.(after.identity.harness, after.identity.threadId, WORKBENCH_THREAD_WORKING_STATUS_MESSAGE);
+      await this.options.publishAgentContext?.(after.threadId, WORKBENCH_THREAD_WORKING_STATUS_MESSAGE);
     } catch {
       // Context failures can quote private context, so the line names the step only.
       this.options.log?.({
-        source: "THREAD", subject: `${after.identity.threadId} working-status context`, status: "failed", detail: "status still saved",
+        source: "THREAD", subject: `${after.threadId} working-status context`, status: "failed", detail: "status still saved",
       });
     }
   }
@@ -960,9 +976,9 @@ export default class WorkbenchThreadStateController {
     };
   }
 
-  findPendingSidebarQuestionnaire(harness: WorkbenchHarnessId, threadId: WorkbenchThreadId) {
+  findPendingSidebarQuestionnaire(threadId: WorkbenchThreadId) {
     for (const [projectId, state] of this.projects) {
-      const entry = state.entries.get(`${harness}:${threadId}`);
+      const entry = state.entries.get(getThreadDisplayThreadKey(threadId));
       if (entry?.entryKind === "thread" && !entry.metadata.archived && entry.pendingQuestionnaire) {
         return { projectId, entry, questionnaire: entry.pendingQuestionnaire };
       }
@@ -974,40 +990,38 @@ export default class WorkbenchThreadStateController {
     return [...this.projects.values()].flatMap(state =>
       [...state.entries.values()].flatMap(entry =>
         entry.entryKind === "thread"
-          && (!harness || entry.identity.harness === harness)
+          && (!harness || entry.provider === harness)
           && !entry.metadata.archived
           && entry.pendingQuestionnaire
           ? [{
-            harness: entry.identity.harness,
+            harness: entry.provider,
             ...entry.pendingQuestionnaire,
             itemId: entry.pendingQuestionnaire.itemId ?? null,
-            threadId: entry.identity.threadId,
+            threadId: entry.threadId,
             turnId: entry.pendingQuestionnaire.turnId ?? null,
           }]
           : []),
     );
   }
 
-  async getThreadEntry(projectId: ProjectId, harness: WorkbenchHarnessId, threadId: WorkbenchThreadId) {
+  async getThreadEntry(projectId: ProjectId, threadId: WorkbenchThreadId) {
     projectId = this.canonicalProjectId(projectId);
     const state = await this.getProject(projectId);
-    return this.naturallyOrderedEntries(state).find(entry => entry.entryKind !== "draft"
-      && entry.identity.harness === harness && entry.identity.threadId === threadId) ?? null;
+    return this.naturallyOrderedEntries(state).find(entry => entry.entryKind !== "draft" && entry.threadId === threadId) ?? null;
   }
 
   async getCanonicalThreadEntry(projectId: ProjectId, threadId: WorkbenchThreadId) {
     projectId = this.canonicalProjectId(projectId);
     const state = await this.getProject(projectId);
-    return [...state.entries.values()].find(entry => entry.entryKind !== "draft" && entry.identity.threadId === threadId) ?? null;
+    return [...state.entries.values()].find(entry => entry.entryKind !== "draft" && entry.threadId === threadId) ?? null;
   }
 
   async setAgentStatus(projectId: ProjectId, threadId: WorkbenchThreadId, status: "completed" | "blocked") {
     projectId = this.canonicalProjectId(projectId);
     const entry = await this.getCanonicalThreadEntry(projectId, threadId);
     if (!entry || entry.entryKind === "draft") throw new Error("The managed thread has no stored thread state.");
-    const harness = entry.identity.harness;
     // An answer resumes the agent before its settlement; a status the agent reports meanwhile belongs after it.
-    return await this.enqueue(`${projectId}:questionnaire:${harness}:${threadId}`, async () => {
+    return await this.enqueue(`${projectId}:questionnaire:${getThreadDisplayThreadKey(threadId)}`, async () => {
       const state = await this.getProject(projectId);
       const remote = await this.options.readRemoteSubagents?.(projectId, threadId) ?? [];
       const unsettled = [...[...state.entries.values()].flatMap(child =>
@@ -1016,7 +1030,7 @@ export default class WorkbenchThreadStateController {
       if (unsettled.length) {
         throw new Error(`Cannot mark task ${status}: unsettled subagents: ${unsettled.join(", ")}. Use \`wb subagent list\`, then \`wb subagent settle\` once each child is completed or stopped.`);
       }
-      const next = await this.applyLifecycle(projectId, harness, threadId, { kind: "agentStatus", status });
+      const next = await this.applyLifecycle(projectId, threadId, { kind: "agentStatus", status });
       if (!next || !("agent" in next.lifecycle) || next.lifecycle.agent?.agentStatus !== status) {
         throw new Error("The thread status was not applied.");
       }
@@ -1028,7 +1042,7 @@ export default class WorkbenchThreadStateController {
     projectId = this.canonicalProjectId(projectId);
     const entry = await this.getCanonicalThreadEntry(projectId, threadId);
     if (!entry || entry.entryKind === "draft") throw new Error("The questionnaire thread has no stored thread state.");
-    const next = await this.applyLifecycle(projectId, entry.identity.harness, threadId,
+    const next = await this.applyLifecycle(projectId, threadId,
       { kind: "pendingInput", requestKey: questionnaire.requestKey }, undefined, { kind: "set", questionnaire });
     if (!next) throw new Error("The questionnaire could not be stored.");
     return next;
@@ -1038,13 +1052,12 @@ export default class WorkbenchThreadStateController {
     projectId = this.canonicalProjectId(projectId);
     const entry = await this.getCanonicalThreadEntry(projectId, threadId);
     if (!entry || entry.entryKind === "draft") throw new Error("The questionnaire thread has no stored thread state.");
-    return this.applyLifecycle(projectId, entry.identity.harness, threadId,
+    return this.applyLifecycle(projectId, threadId,
       { kind: "inputResolved", requestKey, ...(answered ? { answered } : {}) }, undefined, { kind: "clear", requestKey });
   }
 
   async resolvePendingQuestionnaire<TDelivery>(
     input: {
-      harness: WorkbenchHarnessId;
       projectId: ProjectId;
       requestKey: string;
       resolvedAt: number;
@@ -1063,7 +1076,7 @@ export default class WorkbenchThreadStateController {
   ) {
     input = { ...input, projectId: this.canonicalProjectId(input.projectId) };
     const state = await this.getProject(input.projectId);
-    const key = `${input.harness}:${input.threadId}`;
+    const key = getThreadDisplayThreadKey(input.threadId);
     const candidate = state.entries.get(key);
     const questionnaire = candidate?.entryKind !== "draft" ? candidate?.pendingQuestionnaire : null;
     if (!questionnaire || questionnaire.requestKey !== input.requestKey) return null;
@@ -1130,15 +1143,15 @@ export default class WorkbenchThreadStateController {
     return (await this.getProject(projectId)).revision;
   }
 
-  async observeLifecycleInProject(projectId: ProjectId, harness: WorkbenchHarnessId, threadId: WorkbenchThreadId, event: WorkbenchObservedLifecycleEvent) {
+  async observeLifecycleInProject(projectId: ProjectId, threadId: WorkbenchThreadId, event: WorkbenchObservedLifecycleEvent) {
     projectId = this.canonicalProjectId(projectId);
     await this.getProject(projectId);
-    return this.observeLifecycle(harness, threadId, event, projectId);
+    return this.observeLifecycle(threadId, event, projectId);
   }
 
-  async observeLifecycle(harness: WorkbenchHarness, threadId: WorkbenchThreadId, event: WorkbenchObservedLifecycleEvent, selectedProjectId?: ProjectId) {
+  async observeLifecycle(threadId: WorkbenchThreadId, event: WorkbenchObservedLifecycleEvent, selectedProjectId?: ProjectId) {
     if (selectedProjectId) selectedProjectId = this.canonicalProjectId(selectedProjectId);
-    const key = `${harness}:${threadId}`;
+    const key = getThreadDisplayThreadKey(threadId);
     const projectIds = [...this.projects.entries()].filter(([id, state]) => (!selectedProjectId || id === selectedProjectId) && state.entries.has(key)).map(([projectId]) => projectId);
     let lifecycle: WorkbenchThreadLifecycle | null = null;
     for (const projectId of projectIds) {
@@ -1162,10 +1175,10 @@ export default class WorkbenchThreadStateController {
           ? { kind: "clear" as const, requestKey: event.requestKey }
           : undefined;
       if (exactEvent) {
-        const next = await this.applyLifecycle(projectId, harness, threadId, exactEvent, undefined, questionnaireMutation);
+        const next = await this.applyLifecycle(projectId, threadId, exactEvent, undefined, questionnaireMutation);
         if (next) lifecycle = next.lifecycle;
       } else if (questionnaireMutation) {
-        const next = await this.updateQuestionnaireState(projectId, harness, threadId, questionnaireMutation);
+        const next = await this.updateQuestionnaireState(projectId, threadId, questionnaireMutation);
         if (next) lifecycle = next.lifecycle;
       }
     }
@@ -1174,12 +1187,11 @@ export default class WorkbenchThreadStateController {
 
   private async updateQuestionnaireState(
     projectId: ProjectId,
-    harness: WorkbenchHarnessId,
     threadId: WorkbenchThreadId,
     mutation: QuestionnaireStateMutation,
   ) {
     const state = await this.getProject(projectId);
-    const key = `${harness}:${threadId}`;
+    const key = getThreadDisplayThreadKey(threadId);
     return await this.enqueue(`${projectId}:thread:${key}`, async () => {
       const existing = state.entries.get(key);
       if (!existing || existing.entryKind === "draft") return null;
@@ -1200,10 +1212,10 @@ export default class WorkbenchThreadStateController {
   }
 
   /** A turn start orders the sidebar thread; it is not activity, which only admitted items record. */
-  async observeTurnStarted(harness: WorkbenchHarness, threadId: WorkbenchThreadId, turnStartedAt: number | null, selectedProjectId?: ProjectId) {
+  async observeTurnStarted(threadId: WorkbenchThreadId, turnStartedAt: number | null, selectedProjectId?: ProjectId) {
     if (selectedProjectId) selectedProjectId = this.canonicalProjectId(selectedProjectId);
     if (selectedProjectId) await this.getProject(selectedProjectId);
-    const key = `${harness}:${threadId}`;
+    const key = getThreadDisplayThreadKey(threadId);
     for (const [projectId, state] of this.projects) {
       if (selectedProjectId && selectedProjectId !== projectId || !state.entries.has(key)) continue;
       await this.enqueue(`${projectId}:thread:${key}`, async () => {
@@ -1223,10 +1235,7 @@ export default class WorkbenchThreadStateController {
   async observeItemActivity(projectId: ProjectId, threadId: WorkbenchThreadId, activityAt: number, liveTurnIds: readonly WorkbenchTurnId[] = []) {
     projectId = this.canonicalProjectId(projectId);
     const state = await this.getProject(projectId);
-    const located = [...state.entries.values()].find(entry => entry.entryKind !== "draft" && entry.identity.threadId === threadId);
-    if (!located || located.entryKind === "draft") return;
-    const harness = located.identity.harness;
-    const key = `${harness}:${threadId}`;
+    const key = getThreadDisplayThreadKey(threadId);
     await this.enqueue(`${projectId}:thread:${key}`, async () => {
       const entry = state.entries.get(key);
       if (!entry || entry.entryKind === "draft" || entry.activityAt >= activityAt) return;
@@ -1236,11 +1245,11 @@ export default class WorkbenchThreadStateController {
       this.publish(projectId, state, next);
     });
     const liveTurnId = liveTurnIds.at(-1);
-    if (liveTurnId) await this.applyLifecycle(projectId, harness, threadId, { kind: "providerTurnActive", turnId: liveTurnId });
+    if (liveTurnId) await this.applyLifecycle(projectId, threadId, { kind: "providerTurnActive", turnId: liveTurnId });
   }
 
-  async observeDisplayLabel(harness: WorkbenchHarness, threadId: WorkbenchThreadId, label: string, selectedProjectId?: ProjectId) {
-    const key = `${harness}:${threadId}`;
+  async observeDisplayLabel(threadId: WorkbenchThreadId, label: string, selectedProjectId?: ProjectId) {
+    const key = getThreadDisplayThreadKey(threadId);
     const projects = selectedProjectId
       ? [[this.canonicalProjectId(selectedProjectId), await this.getProject(this.canonicalProjectId(selectedProjectId))] as const]
       : [...this.projects];
@@ -1260,10 +1269,10 @@ export default class WorkbenchThreadStateController {
     }
   }
 
-  async setTitle(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId, title: string) {
+  async setTitle(projectId: ProjectId, threadId: WorkbenchThreadId, title: string) {
     projectId = this.canonicalProjectId(projectId);
     const state = await this.getProject(projectId);
-    const key = `${harness}:${threadId}`;
+    const key = getThreadDisplayThreadKey(threadId);
     return await this.enqueue(`${projectId}:thread:${key}`, async () => await this.setTitleOwned(projectId, state, key, title));
   }
 
@@ -1271,14 +1280,14 @@ export default class WorkbenchThreadStateController {
     const renameThread = this.options.renameThread;
     if (!renameThread) throw new Error("Thread title mutation is unavailable.");
     const state = await this.getProject(request.projectId);
-    const key = `${request.identity.harness}:${request.identity.threadId}`;
+    const key = getThreadDisplayThreadKey(request.threadId);
     return await this.enqueue(`${request.projectId}:thread:${key}`, async () => {
       const entry = state.entries.get(key);
       if (!entry || entry.entryKind === "draft") throw new Error("The thread is not available in the observed project.");
-      const title = await renameThread(request.projectId, request.identity.harness, request.identity.threadId, request.title);
+      const title = await renameThread(request.projectId, request.threadId, request.title);
       const renamed = await this.setTitleOwned(request.projectId, state, key, title);
       if (!renamed) throw new Error("The renamed thread is no longer available in the observed project.");
-      return { identity: request.identity, ok: true as const, title };
+      return { threadId: request.threadId, ok: true as const, title };
     });
   }
 
@@ -1293,7 +1302,7 @@ export default class WorkbenchThreadStateController {
 
   private async dismissTitle(request: Extract<WorkbenchThreadStateRequest, { method: "workbench/thread-state/title/dismiss" }>) {
     const state = await this.getProject(request.projectId);
-    const key = `${request.identity.harness}:${request.identity.threadId}`;
+    const key = getThreadDisplayThreadKey(request.threadId);
     return await this.enqueue(`${request.projectId}:thread:${key}`, async () => {
       const result = state.recordStore.dismissTitle(key, request.title);
       if (!result) throw new Error("The thread is not available in the observed project.");
@@ -1311,16 +1320,16 @@ export default class WorkbenchThreadStateController {
     return this.snapshot(projectId, state);
   }
 
-  async getThreadClaimContext(projectId: ProjectId, harness: WorkbenchHarnessId, threadId: WorkbenchThreadId): Promise<WorkbenchThreadClaimContext | null> {
+  async getThreadClaimContext(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<WorkbenchThreadClaimContext | null> {
     projectId = this.canonicalProjectId(projectId);
     const state = await this.getProject(projectId);
-    const key = `${harness}:${threadId}`;
+    const key = getThreadDisplayThreadKey(threadId);
     const entry = state.entries.get(key);
     // Every lifecycle change lands here before it persists, so a resident entry is never behind storage. Claim checks run
     // on each arc command, so only an entry missing here reads (and decodes) the whole stored project.
     if (entry && entry.entryKind !== "draft") return { lifecycle: entry.lifecycle, title: entry.title };
     const stored = await this.loadProjectStorage(projectId);
-    const storedEntry = stored.records.find((candidate) => candidate.identity.harness === harness && candidate.identity.threadId === threadId);
+    const storedEntry = stored.records.find((candidate) => candidate.threadId === threadId);
     const lifecycle = storedEntry?.lifecycle ?? null;
     if (!lifecycle) return null;
     return {
@@ -1331,13 +1340,12 @@ export default class WorkbenchThreadStateController {
 
   async publishGitArcAcceptance(
     projectId: ProjectId,
-    harness: WorkbenchHarnessId,
     threadId: WorkbenchThreadId,
     acceptance: NonNullable<WorkbenchGitArcLifecycleState["acceptance"]>,
   ) {
     projectId = this.canonicalProjectId(projectId);
     const state = await this.getProject(projectId);
-    const key = `${harness}:${threadId}`;
+    const key = getThreadDisplayThreadKey(threadId);
     return await this.enqueue(`${projectId}:thread:${key}`, async () => {
       const entry = state.entries.get(key);
       if (!entry || entry.entryKind === "draft" || !entry.gitArc) {
@@ -1364,16 +1372,16 @@ export default class WorkbenchThreadStateController {
     });
   }
 
-  async refreshGitArcState(projectId: ProjectId, harness: WorkbenchHarnessId, threadId: WorkbenchThreadId) {
+  async refreshGitArcState(projectId: ProjectId, threadId: WorkbenchThreadId) {
     projectId = this.canonicalProjectId(projectId);
     const state = await this.getProject(projectId);
-    const key = `${harness}:${threadId}`;
+    const key = getThreadDisplayThreadKey(threadId);
     const result = await this.enqueue(`${projectId}:thread:${key}`, async () => {
       const entry = state.entries.get(key);
       if (!entry || entry.entryKind === "draft") return null;
       const [resolvedGitArc, gitArcPlan] = await Promise.all([
-        this.options.resolveGitArc(projectId, harness, threadId),
-        this.options.resolveGitArcPlan(projectId, harness, threadId),
+        this.options.resolveGitArc(projectId, threadId),
+        this.options.resolveGitArcPlan(projectId, threadId),
       ]);
       const gitArc = normalizeResolvedGitArc(resolvedGitArc);
       const next = parseWorkbenchThreadStateEntry({ ...entry, gitArc, gitArcPlan });
@@ -1548,13 +1556,13 @@ export default class WorkbenchThreadStateController {
    * history. Commits stored before times were recorded are handed to the backfill, which never delays this read.
    */
   private async withGitCommits(projectId: ProjectId, state: ProjectState, entries: readonly WorkbenchThreadSidebarEntry[]) {
-    const threadIds = entries.flatMap(entry => entry.entryKind === "draft" ? [] : [entry.identity.threadId]);
+    const threadIds = entries.flatMap(entry => entry.entryKind === "draft" ? [] : [entry.threadId]);
     const history = new Map((await this.options.threadStateStore.readGitCommitRefs(threadIds)).map(({ commits, threadId }) => [threadId, commits]));
     if (!history.size) return [...entries];
     for (const [threadId, commits] of history) this.backfillGitCommitTimes(projectId, state, threadId, commits);
     return entries.map(entry => {
       if (entry.entryKind === "draft") return entry;
-      const refs = history.get(entry.identity.threadId);
+      const refs = history.get(entry.threadId);
       return refs ? { ...entry, gitCommitHistory: getWorkbenchThreadGitCommitHistory(refs, entry.gitArc?.proposals ?? []) } : entry;
     });
   }
@@ -1614,10 +1622,10 @@ export default class WorkbenchThreadStateController {
         projectId,
       );
       const histories = new Map((await this.options.threadStateStore.readTitleHistories(projectId))
-        .map((history) => [`${history.identity.harness}:${history.identity.threadId}`, history.titles]));
+        .map((history) => [history.threadId, history.titles]));
       const records = decoded.records.map((record) => ({
         ...record,
-        titleHistory: histories.get(entryKey(record)) ?? [],
+        titleHistory: histories.get(record.threadId) ?? [],
       }));
       // A full project rewrite holds the database writer, so it should only follow a real repair; name what forced it.
       const difference = stored === null ? "missing" : firstDeepDifference(stored, decoded);
@@ -1628,7 +1636,7 @@ export default class WorkbenchThreadStateController {
           });
         }
         await this.options.threadStateStore.writeProject(projectId, decoded, records.map((record) => ({
-          identity: record.identity, titles: record.titleHistory,
+          threadId: record.threadId, titles: record.titleHistory,
         })));
       }
       return { ...decoded, records };
@@ -1659,33 +1667,22 @@ export default class WorkbenchThreadStateController {
     const rootThreadId = target.kind === "subagent" ? target.parentThreadId : target.threadId;
     const root = entries.find((entry) => (
       entry.entryKind === "thread"
-      && entry.identity.threadId === rootThreadId
-      && (target.kind === "subagent" || !target.harness || entry.identity.harness === target.harness)
+      && entry.threadId === rootThreadId
       && (!requirePinned || getThreadSidebarGroup(entry) === "pinned")
     ));
     if (!root || root.entryKind !== "thread") return null;
     const subagents = entries.filter((entry) => (
       entry.entryKind === "subagent"
-      && entry.parentThreadId === root.identity.threadId
+      && entry.parentThreadId === root.threadId
     ));
     if (target.kind === "subagent") {
       const selectedSubagent = subagents.find((entry) => (
         entry.entryKind === "subagent"
-        && entry.identity.threadId === target.threadId
-        && (!target.harness || entry.identity.harness === target.harness)
+        && entry.threadId === target.threadId
       ));
       if (!selectedSubagent || selectedSubagent.entryKind !== "subagent") return null;
-      return {
-        entries: [root, ...subagents],
-        projectId,
-        target: { ...target, harness: selectedSubagent.identity.harness },
-      };
     }
-    return {
-      entries: [root, ...subagents],
-      projectId,
-      target: { ...target, harness: root.identity.harness },
-    };
+    return { entries: [root, ...subagents], projectId, target };
   }
 
   /**
@@ -1703,15 +1700,15 @@ export default class WorkbenchThreadStateController {
     const targetId = request.target.kind === "subagent" ? request.target.threadId : request.focusThreadId ?? null;
     const since = request.settledSince;
     const family = context?.entries.filter(entry => since === undefined || entry.entryKind !== "subagent" || !entry.lifecycle.settled
-      || entry.activityAt >= since || entry.identity.threadId === targetId) ?? [];
+      || entry.activityAt >= since || entry.threadId === targetId) ?? [];
     const olderSettledSubagents = (context?.entries.length ?? 0) - family.length;
     const entries = context ? await this.withGitCommits(request.projectId, state, family) : [];
     const root = entries.find(entry => entry.entryKind === "thread");
     const remoteSubagents = root && this.options.readRemoteSubagents
-      ? (await this.options.readRemoteSubagents(request.projectId, root.identity.threadId)).map(({ daemonId, threadId }) => ({ daemonId, threadId }))
+      ? (await this.options.readRemoteSubagents(request.projectId, root.threadId)).map(({ daemonId, threadId }) => ({ daemonId, threadId }))
       : [];
     return {
-      ...(root ? { claimIntersections: projectWorkbenchThreadClaimIntersections(this.naturallyOrderedEntries(state), root.identity) } : {}),
+      ...(root ? { claimIntersections: projectWorkbenchThreadClaimIntersections(this.naturallyOrderedEntries(state), root.threadId) } : {}),
       entries,
       ...(olderSettledSubagents ? { olderSettledSubagents } : {}),
       ...(remoteSubagents.length ? { remoteSubagents } : {}),
@@ -1926,7 +1923,10 @@ export default class WorkbenchThreadStateController {
     for (const candidate of entries) {
       const { workbenchTitle, ...sidebarEntry } = candidate;
       const parsed = WorkbenchThreadSidebarEntrySchema.safeParse(sidebarEntry);
-      if (!parsed.success || parsed.data.entryKind === "draft" || parsed.data.identity.harness !== harness) continue;
+      if (!parsed.success || parsed.data.entryKind === "draft" || parsed.data.provider !== harness) continue;
+      // After a provider switch the old provider still lists its session; only the running provider owns the thread.
+      const running = this.options.threadProvider(parsed.data.threadId);
+      if (running && running !== harness) continue;
       const key = entryKey(parsed.data);
       providerKeys.add(key);
       const existingEntry = state.entries.get(key);
@@ -1985,7 +1985,8 @@ export default class WorkbenchThreadStateController {
       const isAcceptedIntentAwaitingProvider = entry.entryKind !== "draft"
         && entry.lifecycle.kind === "working"
         && entry.lifecycle.reason === "acceptedIntent";
-      if (entry.entryKind !== "draft" && entry.identity.harness === harness && !providerKeys.has(key) && !isAcceptedIntentAwaitingProvider) {
+      if (entry.entryKind !== "draft" && !providerKeys.has(key) && !isAcceptedIntentAwaitingProvider
+        && (this.options.threadProvider(entry.threadId) ?? entry.provider) === harness) {
         install(key, { ...entry, providerObserved: false });
       }
     }
@@ -1993,16 +1994,16 @@ export default class WorkbenchThreadStateController {
   }
 
   private installGitArcSnapshot(state: ProjectState, snapshot: WorkbenchThreadGitArcSnapshot) {
-    const arcs = new Map(snapshot.arcs.map(({ harness, state: gitArc, threadId }) => [`${harness}:${threadId}`, gitArc]));
-    const plans = new Map(snapshot.plans.map(({ harness, state: gitArcPlan, threadId }) => [`${harness}:${threadId}`, gitArcPlan]));
+    const arcs = new Map<string, WorkbenchGitArcLifecycleState>(snapshot.arcs.map(({ state: gitArc, threadId }) => [threadId, gitArc]));
+    const plans = new Map<string, WorkbenchGitArcPlanState>(snapshot.plans.map(({ state: gitArcPlan, threadId }) => [threadId, gitArcPlan]));
     let changed = false;
     for (const [key, entry] of state.entries) {
       if (entry.entryKind === "draft") continue;
-      const observedGitArc = arcs.get(key) ?? null;
+      const observedGitArc = arcs.get(entry.threadId) ?? null;
       const next = parseWorkbenchThreadStateEntry({
         ...entry,
         gitArc: observedGitArc,
-        gitArcPlan: plans.get(key) ?? null,
+        gitArcPlan: plans.get(entry.threadId) ?? null,
         lifecycle: gitArcPreventsThreadSettlement(observedGitArc) && entry.lifecycle.settled
           ? { ...entry.lifecycle, settled: false as const }
           : entry.lifecycle,
@@ -2033,7 +2034,7 @@ export default class WorkbenchThreadStateController {
     method: "workbench/thread-state/title/set" | "workbench/thread-state/title/dismiss";
   }>) {
     const state = await this.getProject(request.projectId);
-    const key = getThreadDisplayThreadKey(request.identity.harness, request.identity.threadId);
+    const key = getThreadDisplayThreadKey(request.threadId);
     const candidate = state.entries.get(key);
     const heldQuestionnaire = request.method === "workbench/thread-state/questionnaire/hold"
       && candidate?.entryKind === "thread" && !candidate.metadata.archived
@@ -2054,7 +2055,7 @@ export default class WorkbenchThreadStateController {
     if (interruptedQuestionnaire) {
       this.assertActive();
       if (!this.options.interruptQuestionnaire) throw new Error("Questionnaire interruption is unavailable.");
-      if (!await this.options.interruptQuestionnaire(request.projectId, request.identity.harness, request.identity.threadId, interruptedQuestionnaire)) {
+      if (!await this.options.interruptQuestionnaire(request.projectId, request.threadId, interruptedQuestionnaire)) {
         return { accepted: false, revision: state.revision };
       }
     }
@@ -2087,8 +2088,8 @@ export default class WorkbenchThreadStateController {
       }
       if (
         request.method === "workbench/thread-state/settle"
-        && (await this.options.hasGitArcBlockingSettlement(request.projectId, entry.identity.harness, entry.identity.threadId)
-          || await this.options.settlementHold?.(entry.identity.threadId))
+        && (await this.options.hasGitArcBlockingSettlement(request.projectId, entry.threadId)
+          || await this.options.settlementHold?.(entry.threadId))
       ) {
         return { accepted: false, revision: state.revision };
       }
@@ -2141,7 +2142,7 @@ export default class WorkbenchThreadStateController {
       }
       if (request.method === "workbench/thread-state/questionnaire/resolve") {
         if (
-          request.entry.threadId !== request.identity.threadId
+          request.entry.threadId !== request.threadId
           || entry.pendingQuestionnaire?.requestKey !== request.entry.requestKey
         ) return { accepted: false, revision: state.revision };
         next = {
@@ -2161,7 +2162,7 @@ export default class WorkbenchThreadStateController {
       return { accepted: true, revision: state.revision };
     });
     return request.method === "workbench/thread-state/settle"
-      ? await this.options.runGitArcOwnershipTransition(request.identity.threadId, mutate)
+      ? await this.options.runGitArcOwnershipTransition(request.threadId, mutate)
       : await mutate();
   }
 
@@ -2169,10 +2170,10 @@ export default class WorkbenchThreadStateController {
    * One way: an unsettled subagent becomes a top-level thread, keeping its turn, Git work and questions. The subagent lock
    * is dropped, since top-level pins are app-owned; ending the parent relationship is the caller's.
    */
-  async promoteSubagent(projectId: ProjectId, identity: { harness: WorkbenchHarnessId; threadId: WorkbenchThreadId }) {
+  async promoteSubagent(projectId: ProjectId, threadId: WorkbenchThreadId) {
     projectId = this.canonicalProjectId(projectId);
     const state = await this.getProject(projectId);
-    const key = getThreadDisplayThreadKey(identity.harness, identity.threadId);
+    const key = getThreadDisplayThreadKey(threadId);
     return await this.enqueue(`${projectId}:thread:${key}`, async () => {
       const entry = state.entries.get(key);
       if (entry?.entryKind !== "subagent" || entry.lifecycle.settled) return { accepted: false };
@@ -2186,7 +2187,7 @@ export default class WorkbenchThreadStateController {
       });
       if (!parsed.success) return { accepted: false };
       state.entries.set(key, parsed.data);
-      await this.persist(projectId, state, [key], { promotedThreadIds: [identity.threadId] });
+      await this.persist(projectId, state, [key], { promotedThreadIds: [threadId] });
       this.publish(projectId, state, state.entries.get(key));
       return { accepted: true };
     });
@@ -2250,7 +2251,8 @@ function recordFromStoredMetadata(candidate: StoredThreadMetadata, projectId: Pr
   return conformStoredWorkbenchThreadStateRecord({
     activityAt: candidate?.orderAt,
     entryKind: "thread",
-    identity: { harness: candidate?.harness, threadId: candidate?.threadId },
+    provider: candidate?.harness,
+    threadId: candidate?.threadId,
     lifecycle: candidate?.lifecycle,
     mcpGeneration: typeof candidate.mcpGeneration === "string" ? candidate.mcpGeneration : null,
     metadata: { archived: candidate?.archived, pinned: candidate?.pinned, snoozed: candidate?.snoozed },

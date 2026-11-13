@@ -82,7 +82,7 @@ export interface ThreadListRowContext {
 function targetForEntry(entry: ListedEntry): ListedTarget {
   return entry.entryKind === "draft"
     ? { draftId: entry.draft.draftId, kind: "draft" }
-    : { harness: entry.identity.harness, kind: "provider", threadId: entry.identity.threadId };
+    : { kind: "provider", threadId: entry.threadId };
 }
 
 export function targetForRowEntry(entry: ThreadListRowEntry): ListedTarget {
@@ -90,7 +90,7 @@ export function targetForRowEntry(entry: ThreadListRowEntry): ListedTarget {
   const { ref } = entry.slot;
   return ref.kind === "draft"
     ? { draftId: DraftIdSchema.parse(ref.draftId), kind: "draft" }
-    : { harness: ref.identity.harness, kind: "provider", threadId: ref.identity.threadId };
+    : { kind: "provider", threadId: ref.threadId };
 }
 
 /**
@@ -121,8 +121,8 @@ export default function WorkbenchThreadListRow({
   reorderSection?: WorkbenchThreadDisplaySection;
 }) {
   const { entry, qualified, member } = useRowFacts(listEntry, Boolean(context.logicalProjects), context.attachedDaemonId);
-  const attentionLabel = useThread.attention(entry && entry.entryKind !== "draft" ? entry.identity.threadId : null);
-  const networkDaemonIds = useThread.summary(entry && entry.entryKind !== "draft" ? entry.identity.threadId : null)?.summary.facts.networkDaemonIds;
+  const attentionLabel = useThread.attention(entry && entry.entryKind !== "draft" ? entry.threadId : null);
+  const networkDaemonIds = useThread.summary(entry && entry.entryKind !== "draft" ? entry.threadId : null)?.summary.facts.networkDaemonIds;
   const { reach, hostname } = useNetworkReach();
   // A thread networked with daemons this app cannot reach still opens, into its summary-only view; the app refuses its detail.
   const missingDaemons = ThreadNetworkAccess.missing(networkDaemonIds, reach);
@@ -141,7 +141,7 @@ export default function WorkbenchThreadListRow({
       <WorkbenchPendingThreadListItem
         activityAt={member.activityAt}
         contextMenu={presentation === "row" && member.ref.kind === "thread"
-          ? ctx.actions.getPendingThreadContextMenu(member.ref.identity.threadId, member.title) : null}
+          ? ctx.actions.getPendingThreadContextMenu(member.ref.threadId, member.title) : null}
         href={ctx.getThreadHref ? ctx.getThreadHref(target, sourceProjectId) : ctx.projectHref(target.kind === "provider"
           ? createLogicalExistingThreadRoute(null, target)
           : createLogicalThreadRoute(null, LogicalProjectIdSchema.parse(entryProjectId), member.location, target))}
@@ -186,7 +186,7 @@ export default function WorkbenchThreadListRow({
   const frozenSection = placementSection ?? reorderSection ?? (entry.metadata.pinned ? "pinned" : "main");
   const dragSection: WorkbenchThreadDragSection = frozenSection === "archived" ? "main" : frozenSection;
   const archived = frozenSection === "archived";
-  const targetIdentity = entry.entryKind === "thread" ? entry.identity : null;
+  const targetIdentity = entry.entryKind === "thread" ? { threadId: entry.threadId } : null;
   const targetReady = entry.entryKind === "thread"
     && entry.lifecycle.kind === "completed"
     && !getWorkbenchGitArcClaimCounts(entry.gitArc).claimed;
@@ -316,7 +316,7 @@ export default function WorkbenchThreadListRow({
         target,
         type: "home-thread-row",
         waitingOnThreadIds: entry.entryKind === "thread"
-          ? entry.waitingOnThreads?.map(wait => wait.identity.threadId) ?? [] : [],
+          ? entry.waitingOnThreads?.map(wait => wait.threadId) ?? [] : [],
       }}
     >
       {renderRow}

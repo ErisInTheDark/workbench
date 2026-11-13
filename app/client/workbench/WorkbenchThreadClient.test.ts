@@ -17,7 +17,7 @@ type ThreadEventListener = (notification: { method: string; params?: unknown }, 
 
 function threadEntry(threadId: string) {
   return {
-    activityAt: 1, entryKind: "thread", title: "Thread", identity: { harness: "codex", threadId },
+    activityAt: 1, entryKind: "thread", title: "Thread", provider: "codex", threadId,
     metadata: { archived: false, pinned: true, snoozed: false },
     lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
   };
@@ -25,7 +25,7 @@ function threadEntry(threadId: string) {
 
 function subagentEntry(parentThreadId: string, threadId: string) {
   return {
-    activityAt: 2, title: "Child", entryKind: "subagent", identity: { harness: "codex", threadId },
+    activityAt: 2, title: "Child", entryKind: "subagent", provider: "codex", threadId,
     createdAt: 1, cwd: "C:/repo", directSubagentIndex: 0, name: "Lily", parentThreadId, pinned: false,
     profileId: "worker", profileName: "Worker", projectId: "project", updatedAt: 2,
     lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
@@ -87,7 +87,7 @@ function withClient(run: (client: ReturnType<typeof WorkbenchThreadClient>, edge
 }
 
 test("opening a thread selects it once its observation admits it, without reading its page", withClient(async (client, edge) => {
-  const opening = client.openThread("thread", { harness: "codex", project });
+  const opening = client.openThread("thread", { project });
   await settle();
   assert.equal(edge.observations.length, 1);
   assert.equal(client.getSnapshot().currentThreadId, "", "nothing is selected before admission");
@@ -99,7 +99,7 @@ test("opening a thread selects it once its observation admits it, without readin
 }));
 
 test("a newer selection supersedes a pending open and its late admission cannot reclaim the selection", withClient(async (client, edge) => {
-  const opening = client.openThread("a", { harness: "codex", project });
+  const opening = client.openThread("a", { project });
   await settle();
   const draft = client.createThread("codex", DraftIdSchema.parse("draft"), { project });
   edge.observations[0]!.resolve([threadEntry("a")]);
@@ -112,11 +112,11 @@ test("failed opens report their exact failure and leave the current selection al
   t.mock.method(console, "warn", () => {});
   await withClient(async (client, edge) => {
     const draft = client.createThread("codex", DraftIdSchema.parse("draft"), { project });
-    const rejected = client.openThread("missing", { harness: "codex", project });
+    const rejected = client.openThread("missing", { project });
     await settle();
     edge.observations[0]!.reject(new Error("transcript ownership conflict"));
     assert.deepEqual(await rejected, { kind: "failure", message: "transcript ownership conflict" });
-    const absent = client.openThread("other", { harness: "codex", project });
+    const absent = client.openThread("other", { project });
     await settle();
     edge.observations[1]!.resolve([]);
     assert.deepEqual(await absent, { kind: "failure", message: "This thread is no longer available." });
@@ -125,7 +125,7 @@ test("failed opens report their exact failure and leave the current selection al
 });
 
 test("the selected thread publishes its observed subagents until the selection clears", withClient(async (client, edge) => {
-  const opening = client.openThread("thread", { harness: "codex", project });
+  const opening = client.openThread("thread", { project });
   await settle();
   edge.observations[0]!.resolve([threadEntry("thread"), subagentEntry("thread", "child")]);
   await opening;
@@ -137,7 +137,7 @@ test("the selected thread publishes its observed subagents until the selection c
   assert.deepEqual(edge.released, [edge.observations[0]!.params.subscriptionId], "clearing releases the selected observation");
 }));
 
-test("drafts own their settings; a provider change re-keys the draft without moving selection", withClient(async client => {
+test("drafts own their settings; a provider change keeps the draft's key and selection", withClient(async client => {
   const selected = client.createThread("codex", DraftIdSchema.parse("selected"), { project });
   const draft = client.createThread("codex", DraftIdSchema.parse("draft"), { project, select: false });
   assert.equal(draft.cwd, "C:/repo");
@@ -152,13 +152,14 @@ test("drafts own their settings; a provider change re-keys the draft without mov
   assert.equal(document?.reasoningEffort, "high");
   assert.equal(document?.serviceTier, "fast");
   const documents = client.getSnapshot().threadDocuments;
-  assert.equal(documents.keysByThreadId.draft, "opencode:draft");
-  assert.equal(documents.documentsByKey["codex:draft"], undefined);
+  assert.equal(documents.keysByThreadId.draft, "thread:draft");
+  assert.equal(documents.documentsByKey["thread:draft"]?.harness, "opencode");
   assert.equal(client.getSnapshot().currentThreadId, selected.id);
-  assert.equal(documents.selectedThreadKey, "codex:selected");
+  assert.equal(documents.selectedThreadKey, "thread:selected");
 
   client.setDraftThreadHarness("opencode");
-  assert.equal(client.getSnapshot().threadDocuments.selectedThreadKey, "opencode:selected", "the selected draft follows its new key");
+  assert.equal(client.getSnapshot().threadDocuments.selectedThreadKey, "thread:selected");
+  assert.equal(client.getSnapshot().threadDocuments.documentsByKey["thread:selected"]?.harness, "opencode");
   release();
 }));
 

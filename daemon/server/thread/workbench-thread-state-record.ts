@@ -12,6 +12,7 @@ import { WorkbenchThreadIdSchema, type ProjectId } from "workbench-shared/workbe
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import { currentThreadTitleName, previousThreadTitles, WorkbenchThreadTitleHistoryEntrySchema, type WorkbenchThreadTitleHistoryEntry } from "workbench-shared/workbench/thread/thread-title-history";
 import {
+  fromLegacyThreadIdentity,
   WorkbenchComposerProfileSelectionSchema,
   WorkbenchHarnessSchema,
   WorkbenchThreadSidebarEntrySchema,
@@ -39,21 +40,18 @@ export type StoredWorkbenchThreadStateRecordConformance =
   | { data: WorkbenchThreadStateRecord; repairedPaths: PropertyKey[][]; success: true }
   | { error: z.ZodError; success: false };
 
-const ThreadIdentitySchema = z.object({
-  harness: WorkbenchHarnessSchema,
-  threadId: WorkbenchThreadIdSchema,
-}).strip();
-
 const StoredRecordLocatorSchema = z.discriminatedUnion("entryKind", [
   z.object({
     entryKind: z.literal("thread"),
-    identity: ThreadIdentitySchema,
+    provider: WorkbenchHarnessSchema,
+    threadId: WorkbenchThreadIdSchema,
   }).passthrough(),
   z.object({
     cwd: z.string().trim().min(1),
     entryKind: z.literal("subagent"),
-    identity: ThreadIdentitySchema,
     parentThreadId: WorkbenchThreadIdSchema,
+    provider: WorkbenchHarnessSchema,
+    threadId: WorkbenchThreadIdSchema,
   }).passthrough(),
 ]);
 
@@ -96,12 +94,14 @@ function storedRecordDefaults(
   projectId: ProjectId,
 ): WorkbenchProviderThreadEntry {
   const lifecycle = defaultLifecycle(candidate.lifecycle);
-  const title = locator.identity.threadId;
+  const { provider, threadId } = locator;
+  const title = threadId;
   if (locator.entryKind === "thread") {
     return {
       activityAt: 0,
       entryKind: "thread",
-      identity: locator.identity,
+      provider,
+      threadId,
       lifecycle,
       metadata: defaultThreadMetadata(candidate.metadata),
       title,
@@ -113,9 +113,10 @@ function storedRecordDefaults(
     cwd: locator.cwd,
     directSubagentIndex: 0,
     entryKind: "subagent",
-    identity: locator.identity,
+    provider,
+    threadId,
     lifecycle,
-    name: locator.identity.threadId,
+    name: threadId,
     parentThreadId: locator.parentThreadId,
     pinned: false,
     profileId: "",
@@ -182,7 +183,7 @@ export function conformStoredWorkbenchThreadStateRecord(
   projectId: ProjectId,
 ): StoredWorkbenchThreadStateRecordConformance {
   const publicCandidate = value && typeof value === "object" && !Array.isArray(value)
-    ? (({ titleHistory: _titleHistory, gitHistoryCleanedAt: _gitHistoryCleanedAt, mcpGeneration: _mcpGeneration, profile: _profile, providerObserved: _providerObserved, settledAt: _settledAt, snoozedUntil: _snoozedUntil, waitingFor: _waitingFor, waitingOnThreads: _waitingOnThreads, ...candidate }) => candidate)(value as Record<string, unknown>)
+    ? (({ titleHistory: _titleHistory, gitHistoryCleanedAt: _gitHistoryCleanedAt, mcpGeneration: _mcpGeneration, profile: _profile, providerObserved: _providerObserved, settledAt: _settledAt, snoozedUntil: _snoozedUntil, waitingFor: _waitingFor, waitingOnThreads: _waitingOnThreads, ...candidate }) => candidate)(fromLegacyThreadIdentity(value) as Record<string, unknown>)
     : value;
   const locator = StoredRecordLocatorSchema.safeParse(publicCandidate);
   if (!locator.success) return { error: locator.error, success: false };

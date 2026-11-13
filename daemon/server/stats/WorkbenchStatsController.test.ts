@@ -326,7 +326,6 @@ test("claim writes stay ordered and disposal flushes the queue", async () => {
     harnesses,
   });
   const snapshot = (path: string) => controller.observeClaimSnapshot({
-    harness: "codex",
     observedAt: 1,
     projectId: "project",
     roots: [{ paths: [path], rootId: "root" }],
@@ -429,7 +428,7 @@ test("observations publish while capture writes are still queued, then refresh o
     },
     harnesses,
   });
-  controller.observeClaimSnapshot({ harness: "codex", observedAt: 1, projectId: "project", roots: [{ paths: ["a"], rootId: "root" }], threadId: "t" });
+  controller.observeClaimSnapshot({ observedAt: 1, projectId: "project", roots: [{ paths: ["a"], rootId: "root" }], threadId: "t" });
   const published: number[] = [];
   let first!: () => void;
   let landed!: () => void;

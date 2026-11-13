@@ -244,11 +244,11 @@ export default class WorkbenchProjectIdentityMigration {
 
   private receiptsConflict(source: string, destination: string) {
     const overlaps = this.database.prepare(`SELECT a.checkpoint_commit a_commit, b.checkpoint_commit b_commit,
-      a.harness_id a_harness, b.harness_id b_harness, a.thread_id a_thread, b.thread_id b_thread,
+      a.thread_id a_thread, b.thread_id b_thread,
       a.repository_root a_repository, b.repository_root b_repository, a.workspace_root a_workspace, b.workspace_root b_workspace
       FROM git_claim_imports a JOIN git_claim_imports b ON a.root_id = b.root_id AND a.checkpoint_ref = b.checkpoint_ref
       WHERE a.project_id = ? AND b.project_id = ?`).all(source, destination) as Array<Record<string, string>>;
-    return overlaps.some(row => row.a_commit !== row.b_commit || row.a_harness !== row.b_harness || row.a_thread !== row.b_thread
+    return overlaps.some(row => row.a_commit !== row.b_commit || row.a_thread !== row.b_thread
       || nativeLocationKey(row.a_repository!) !== nativeLocationKey(row.b_repository!)
       || nativeLocationKey(row.a_workspace!) !== nativeLocationKey(row.b_workspace!));
   }
@@ -256,8 +256,8 @@ export default class WorkbenchProjectIdentityMigration {
   private mergeShadow(source: string, destination: string) {
     this.database.prepare("DELETE FROM workbench_search_documents WHERE project_id = ?").run(source);
     this.database.prepare(`INSERT OR IGNORE INTO git_claim_thread_file_days
-      (project_id, root_id, harness_id, thread_id, claimed_path, claimed_day)
-      SELECT ?, root_id, harness_id, thread_id, claimed_path, claimed_day FROM git_claim_thread_file_days WHERE project_id = ?`).run(destination, source);
+      (project_id, root_id, thread_id, claimed_path, claimed_day)
+      SELECT ?, root_id, thread_id, claimed_path, claimed_day FROM git_claim_thread_file_days WHERE project_id = ?`).run(destination, source);
     const receipts = this.database.prepare("SELECT * FROM git_claim_imports WHERE project_id = ?").all(source) as UsageSchemaRows["gitClaimImports"][];
     for (const receipt of receipts) {
       const current = this.database.prepare("SELECT state, updated_at FROM git_claim_imports WHERE project_id = ? AND root_id = ? AND checkpoint_ref = ?")

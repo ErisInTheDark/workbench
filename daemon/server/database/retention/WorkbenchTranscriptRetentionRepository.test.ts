@@ -19,8 +19,8 @@ function seed(database: Database.Database, threadId: string, settledAt: number |
     (id, project_id, project_root, title, transcript_content_version, created_at, updated_at, activity_at)
     VALUES (?, ?, 'C:/project', 'thread', 1, 1, 1, 1)`).run(threadId, testProjectIds.project);
   database.prepare(`INSERT INTO workbench_thread_states
-    (thread_id, thread_kind, harness_id, title, activity_at, provider_observed)
-    VALUES (?, 'topLevel', 'codex', 'thread', 1, 1)`).run(threadId);
+    (thread_id, thread_kind, title, activity_at, provider_observed)
+    VALUES (?, 'topLevel', 'thread', 1, 1)`).run(threadId);
   database.prepare(`INSERT INTO workbench_top_level_thread_states
     (thread_id, thread_kind, archived)
     VALUES (?, 'topLevel', 0)`).run(threadId);

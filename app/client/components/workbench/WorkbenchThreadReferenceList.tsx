@@ -35,16 +35,15 @@ export default function WorkbenchThreadReferenceList({
   return (<>
     {label ? <div className="px-2 pt-1 text-[0.78em] font-medium text-fg/muted">{label}</div> : null}
     <ul className="m-0 flex flex-col gap-1 px-1 py-1" data-thread-reference-list="true">
-      {references.map(({ detail, entry: suppliedEntry, identity, logicalProjectId, paths = [], projectId, title }) => {
+      {references.map(({ detail, entry: suppliedEntry, threadId, logicalProjectId, paths = [], projectId, title }) => {
         const entry = suppliedEntry ?? sidebars.projects.find(sidebar => sidebar.projectId === projectId)?.entries.find(
-          (candidate): candidate is ProviderThreadSidebarEntry => candidate.entryKind === "thread"
-            && candidate.identity.harness === identity.harness && candidate.identity.threadId === identity.threadId,
+          (candidate): candidate is ProviderThreadSidebarEntry => candidate.entryKind === "thread" && candidate.threadId === threadId,
         );
-        const target = { harness: identity.harness, kind: "provider" as const, threadId: identity.threadId };
+        const target = { kind: "provider" as const, threadId };
         const href = projectHref(logicalProjectId
           ? createLogicalExistingThreadRoute(logicalProjectId, target)
           : createThreadRoute(projectId, target));
-        return <li key={`${projectId}:${identity.harness}:${identity.threadId}`}>
+        return <li key={`${projectId}:${threadId}`}>
           {entry ? <WorkbenchThreadListItem
             className="pb-px"
             compact

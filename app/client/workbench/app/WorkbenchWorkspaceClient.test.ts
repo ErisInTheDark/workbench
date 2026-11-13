@@ -4,7 +4,7 @@ import test from "node:test";
 import { workspaceObservationShape } from "workbench-shared/workbench/workspace/workspace-observation";
 import { diffObservationValue } from "workbench-shared/workbench/workspace/observation-patch";
 import { createWorkspaceClientFixture } from "./workspace-client-fixture";
-import { DaemonIdSchema, ProjectIdSchema, ThreadReferenceSchema } from "workbench-shared/workbench/identity";
+import { DaemonIdSchema, ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import { THREAD_AUTO_COMPACT_DEFAULTS } from "workbench-shared/workbench/settings/thread-auto-compact";
 
 test("working-tree reads cross the workspace socket with their folder scope and validate replies", async context => {
@@ -18,10 +18,8 @@ test("working-tree reads cross the workspace socket with their folder scope and 
   const daemon = fixture.workspace.daemon({ kind: "folder", location });
   const read = daemon.git.workingTree.read({ projectId: location.projectId });
   const rejected = read.catch((error: unknown) => error);
-  await Promise.resolve();
-  const request = socket.sent.find(item => item.method === "workspace/command"
-    && item.params.method === "git/working-tree/read");
-  assert.ok(request?.method === "workspace/command");
+  const request = await socket.request("workspace/command");
+  assert.equal(request.params.method, "git/working-tree/read");
   assert.deepEqual(request.params.scope, { kind: "folder", location });
   const tree = { repositories: [], errors: [] };
   socket.reply(request, tree);
@@ -69,10 +67,18 @@ test("thread-scoped commands keep the identity they name and fall back to the sc
   const parent = ThreadReferenceSchema.parse("00000000-0000-4000-8000-0000000000a1");
   const child = ThreadReferenceSchema.parse("00000000-0000-4000-8000-0000000000b2");
   const daemon = fixture.workspace.daemon({ kind: "thread", threadId: parent });
-  const discard = daemon.git.arc.discardStash({ cwd: "C:/repo", harness: "codex", threadId: child });
+  const discard = daemon.git.arc.discardStash({ cwd: "C:/repo", threadId: child });
+  // Older daemons still need the named thread's provider on arc requests; current ones ignore it.
+  const owner = await socket.request("workspace/observe");
+  assert.deepEqual(owner.params.query, { kind: "threadOwner", threadId: child });
+  const location = { daemonId: DaemonIdSchema.parse("00000001-0000-4000-8000-000000000000"), projectId: ProjectIdSchema.parse("folder") };
+  await socket.observation(owner, { kind: "threadOwner", phase: "current", failure: null, data: {
+    phase: "current", identity: { threadId: WorkbenchThreadIdSchema.parse(child), projectId: location.projectId, provider: "opencode" }, location, logicalProjectId: null,
+  } });
   const request = await socket.request("workspace/command");
   assert.equal(request.params.method, "git/arc/stash/discard");
   assert.equal(request.params.params.threadId, child);
+  assert.equal(request.params.params.harness, "opencode");
   socket.reply(request, { ok: true });
   await discard;
 

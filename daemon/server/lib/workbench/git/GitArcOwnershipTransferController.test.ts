@@ -53,9 +53,9 @@ test("whole-source adoption keeps caller claims, pending proposals and source di
   const childProposal = await controller.createProposal({ cwd, description: "", threadId: "child", title: "child work" });
   assert.equal(typeof controller.adoptArc, "function", "the Git owner must support whole-source adoption");
   await assert.rejects(controller.adoptArc({
-    cwd, threadId: "parent", source: { harness: "codex", threadId: "child" }, transferStash: true,
+    cwd, threadId: "parent", source: { threadId: "child" }, transferStash: true,
   }), /stash|saved work|nothing/i);
-  const adopted = await controller.adoptArc({ cwd, threadId: "parent", source: { harness: "codex", threadId: "child" } }) as {
+  const adopted = await controller.adoptArc({ cwd, threadId: "parent", source: { threadId: "child" } }) as {
     invalidatedProposals: Array<{ proposalId: string }>;
   };
   assert.deepEqual(adopted.invalidatedProposals.map(({ proposalId }) => proposalId), [childProposal.proposalId],
@@ -79,7 +79,7 @@ test("adoption followed by continuation ignores claim serialisation order", asyn
   await controller.adoptArc({
     cwd,
     selectedPaths: ["README.md"],
-    source: { harness: "codex", threadId: "child" },
+    source: { threadId: "child" },
     threadId: "parent",
   });
 
@@ -102,26 +102,26 @@ test("adopted stash coexists with caller claims and restores without losing call
   await start(controller, cwd, "child", ["two.txt"]);
   await fs.writeFile(path.join(cwd, "one.txt"), "parent change\n");
   const parentLoss = new GitArcClaimLossStore(await WorkbenchGitRepository.open(cwd));
-  const boundary = await parentLoss.prepare({ harness: "codex", threadId: "parent" }, ["one.txt"]);
+  const boundary = await parentLoss.prepare({ threadId: "parent" }, ["one.txt"]);
   await (await WorkbenchGitRepository.open(cwd)).updateRefs([boundary]);
   await fs.writeFile(path.join(cwd, "two.txt"), "saved child change\n");
   await controller.stashArc({ cwd, threadId: "child" });
   const repository = await WorkbenchGitRepository.open(cwd);
   const registry = new GitArcRegistry(repository);
   const losses = new GitArcClaimLossStore(repository);
-  const frozen = await losses.read({ harness: "codex", threadId: "child" });
-  assert.equal((await registry.find({ harness: "codex", threadId: "child" }))?.phase, "stashed",
+  const frozen = await losses.read({ threadId: "child" });
+  assert.equal((await registry.find({ threadId: "child" }))?.phase, "stashed",
     "ordinary stash ownership must retain its existing registry phase");
   assert.ok(frozen?.frozen, "ordinary stash work must keep its frozen claim-loss snapshot");
   assert.equal(typeof controller.adoptArc, "function", "the Git owner must support stash adoption");
   await controller.adoptArc({
-    cwd, threadId: "parent", source: { harness: "codex", threadId: "child" }, transferStash: true,
+    cwd, threadId: "parent", source: { threadId: "child" }, transferStash: true,
   });
-  assert.equal((await parentLoss.read({ harness: "codex", threadId: "parent" }))?.commit, boundary.newValue,
+  assert.equal((await parentLoss.read({ threadId: "parent" }))?.commit, boundary.newValue,
     "the caller's earlier recovery boundary stays intact during adoption");
-  assert.equal(await repository.readRef("refs/worktree/agents/codex/parent/arc-stash"), frozen!.commit,
+  assert.equal(await repository.readRef("refs/worktree/workbench/threads/parent/arc-stash"), frozen!.commit,
     "adoption must reuse the frozen Git object under the caller's separate stash address");
-  assert.equal(await losses.read({ harness: "codex", threadId: "child" }), null,
+  assert.equal(await losses.read({ threadId: "child" }), null,
     "the transferred source no longer owns its frozen snapshot");
   const status = await controller.readStatus({ cwd, threadId: "parent" });
   assert.deepEqual(status.dirtyClaims, ["one.txt"]);
@@ -129,7 +129,7 @@ test("adopted stash coexists with caller claims and restores without losing call
   assert.equal(await fs.readFile(path.join(cwd, "two.txt"), "utf8"), "two\n");
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, []);
   await controller.unstashArc({ cwd, threadId: "parent" });
-  assert.equal((await parentLoss.read({ harness: "codex", threadId: "parent" }))?.commit, boundary.newValue,
+  assert.equal((await parentLoss.read({ threadId: "parent" }))?.commit, boundary.newValue,
     "restoring adopted work must not overwrite an earlier recovery boundary");
   // The restored checkpoint carries its own evidence, so the unrelated earlier boundary cannot break status.
   const restored = await controller.readStatus({ cwd, threadId: "parent" });
@@ -151,23 +151,23 @@ test("stash ownership can be declined, adopted alone, and returned onto inherite
   await controller.stashArc({ cwd, threadId: "child" });
   await start(controller, cwd, "donor", ["two.txt"]);
   await controller.adoptArc({
-    cwd, threadId: "child", source: { harness: "codex", threadId: "donor" },
+    cwd, threadId: "child", source: { threadId: "donor" },
   });
 
   await assert.rejects(controller.adoptArc({
-    cwd, threadId: "parent", source: { harness: "codex", threadId: "child" },
+    cwd, threadId: "parent", source: { threadId: "child" },
   }), /transferStash|saved stash|stash.*explicit/i);
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, ["one.txt"]);
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).cleanClaims, ["two.txt"]);
   await controller.adoptArc({
-    cwd, threadId: "parent", source: { harness: "codex", threadId: "child" }, transferStash: false,
+    cwd, threadId: "parent", source: { threadId: "child" }, transferStash: false,
   });
 
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).cleanClaims, ["two.txt"]);
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).stashedClaims, []);
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, ["one.txt"]);
   await controller.adoptArc({
-    cwd, threadId: "parent", source: { harness: "codex", threadId: "child" }, transferStash: true,
+    cwd, threadId: "parent", source: { threadId: "child" }, transferStash: true,
   });
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).stashedClaims, ["one.txt"]);
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, []);
@@ -175,7 +175,7 @@ test("stash ownership can be declined, adopted alone, and returned onto inherite
   await (await controller.prepareReleaseToChild({
     cwd,
     threadId: "stacker",
-    source: { harness: "codex", threadId: "parent" },
+    source: { threadId: "parent" },
     selectedPaths: ["two.txt"],
     transferStash: false,
   })).apply();
@@ -185,17 +185,17 @@ test("stash ownership can be declined, adopted alone, and returned onto inherite
   await (await controller.prepareReleaseToChild({
     cwd,
     threadId: "child",
-    source: { harness: "codex", threadId: "stacker" },
+    source: { threadId: "stacker" },
     selectedPaths: ["two.txt"],
   })).apply();
   const registry = new GitArcRegistry(await WorkbenchGitRepository.open(cwd));
-  const inheritedTip = (await registry.find({ harness: "codex", threadId: "child" }))?.stackTip;
+  const inheritedTip = (await registry.find({ threadId: "child" }))?.stackTip;
   assert.ok(inheritedTip);
 
   await (await controller.prepareReleaseToChild({
     cwd,
     threadId: "child",
-    source: { harness: "codex", threadId: "parent" },
+    source: { threadId: "parent" },
     selectedPaths: [],
     transferStash: true,
   })).apply();
@@ -203,7 +203,7 @@ test("stash ownership can be declined, adopted alone, and returned onto inherite
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).cleanClaims, []);
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).stashedClaims, []);
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, ["one.txt"]);
-  assert.equal((await registry.find({ harness: "codex", threadId: "child" }))?.stackTip, inheritedTip);
+  assert.equal((await registry.find({ threadId: "child" }))?.stackTip, inheritedTip);
 });
 
 test("discarding adoption deletes only the source stash, even beside the caller's pending stack layers", async context => {
@@ -211,7 +211,7 @@ test("discarding adoption deletes only the source stash, even beside the caller'
   context.after(() => fixture.dispose());
   const cwd = fixture.root;
   const controller = new WorkbenchGitCheckpointController() as AdoptionOwner;
-  const child = { harness: "codex" as const, threadId: "child" };
+  const child = { threadId: "child" };
   await start(controller, cwd, "parent", ["README.md"]);
   await fs.writeFile(path.join(cwd, "README.md"), "parent stacked\n");
   await controller.createProposal({ cwd, description: "", threadId: "parent", title: "parent work" });
@@ -221,7 +221,7 @@ test("discarding adoption deletes only the source stash, even beside the caller'
   await controller.stashArc({ cwd, threadId: "child" });
   const repository = await WorkbenchGitRepository.open(cwd);
   const registry = new GitArcRegistry(repository);
-  const parentTip = (await registry.find({ harness: "codex", threadId: "parent" }))?.stackTip;
+  const parentTip = (await registry.find({ threadId: "parent" }))?.stackTip;
   assert.ok(parentTip);
 
   await assert.rejects(controller.adoptArc({ cwd, threadId: "parent", source: child, transferStash: true }), /pending stack/i);
@@ -231,7 +231,7 @@ test("discarding adoption deletes only the source stash, even beside the caller'
   assert.equal(await new GitArcClaimLossStore(repository).read(child), null, "the frozen source stash is deleted");
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, []);
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).stashedClaims, []);
-  assert.equal((await registry.find({ harness: "codex", threadId: "parent" }))?.stackTip, parentTip, "the caller's layers are untouched");
+  assert.equal((await registry.find({ threadId: "parent" }))?.stackTip, parentTip, "the caller's layers are untouched");
   assert.equal(await fs.readFile(path.join(cwd, "one.txt"), "utf8"), "one\n", "discard never rewrites the worktree");
   await assert.rejects(controller.adoptArc({ cwd, threadId: "parent", source: child, discardStash: true }), /no saved stash|owns no/i);
 });
@@ -245,16 +245,16 @@ test("discarding adoption moves live source claims and deletes its saved stash s
   await fs.writeFile(path.join(cwd, "one.txt"), "child saved\n");
   await controller.stashArc({ cwd, threadId: "child" });
   await start(controller, cwd, "donor", ["two.txt"]);
-  await controller.adoptArc({ cwd, threadId: "child", source: { harness: "codex", threadId: "donor" } });
+  await controller.adoptArc({ cwd, threadId: "child", source: { threadId: "donor" } });
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, ["one.txt"]);
 
-  await controller.adoptArc({ cwd, threadId: "parent", source: { harness: "codex", threadId: "child" }, discardStash: true });
+  await controller.adoptArc({ cwd, threadId: "parent", source: { threadId: "child" }, discardStash: true });
 
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).cleanClaims, ["two.txt"]);
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).stashedClaims, []);
   const childStatus = await controller.readStatus({ cwd, threadId: "child" });
   assert.deepEqual([childStatus.stashedClaims, childStatus.cleanClaims], [[], []]);
-  const childEntry = await new GitArcRegistry(await WorkbenchGitRepository.open(cwd)).find({ harness: "codex", threadId: "child" });
+  const childEntry = await new GitArcRegistry(await WorkbenchGitRepository.open(cwd)).find({ threadId: "child" });
   assert.equal(childEntry?.savedStash ?? null, null);
 });
 
@@ -270,7 +270,7 @@ test("an existing caller stash rejects adoption without transferring source clai
   }
   assert.equal(typeof controller.adoptArc, "function", "the Git owner must reject unsafe stash adoption");
   await assert.rejects(controller.adoptArc({
-    cwd, threadId: "parent", source: { harness: "codex", threadId: "child" }, transferStash: true,
+    cwd, threadId: "parent", source: { threadId: "child" }, transferStash: true,
   }), /stash/i);
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).stashedClaims, ["one.txt"]);
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, ["two.txt"]);
@@ -286,16 +286,16 @@ test("a caller's ordinary stash survives adoption of live child claims", async c
   await start(controller, cwd, "parent", ["one.txt"]);
   await fs.writeFile(path.join(cwd, "one.txt"), "parent saved\n");
   await controller.stashArc({ cwd, threadId: "parent" });
-  const frozen = await losses.read({ harness: "codex", threadId: "parent" });
+  const frozen = await losses.read({ threadId: "parent" });
   assert.ok(frozen?.frozen);
   await start(controller, cwd, "child", ["two.txt"]);
   await fs.writeFile(path.join(cwd, "two.txt"), "child live\n");
   const adopted = await controller.adoptArc({
-    cwd, threadId: "parent", source: { harness: "codex", threadId: "child" },
+    cwd, threadId: "parent", source: { threadId: "child" },
   }) as { stashedPaths: string[] };
   assert.deepEqual(adopted.stashedPaths, ["one.txt"]);
-  assert.equal(await repository.readRef("refs/worktree/agents/codex/parent/arc-stash"), frozen.commit);
-  assert.equal(await losses.read({ harness: "codex", threadId: "parent" }), null);
+  assert.equal(await repository.readRef("refs/worktree/workbench/threads/parent/arc-stash"), frozen.commit);
+  assert.equal(await losses.read({ threadId: "parent" }), null);
   const saved = await controller.readStatus({ cwd, threadId: "parent" });
   assert.deepEqual(saved.dirtyClaims, ["two.txt"]);
   assert.deepEqual(saved.stashedClaims, ["one.txt"]);
@@ -324,7 +324,7 @@ test("selected release returns dirty claims to a resolved child without exposing
   const kept = await controller.createProposal({ cwd, description: "", paths: ["two.txt"], threadId: "parent", title: "kept" });
   const repository = await WorkbenchGitRepository.open(cwd);
   const index = await repository.writeIndexTree();
-  const selection = { cwd, threadId: "child", source: { harness: "codex" as const, threadId: "parent" }, selectedPaths: ["one.txt"] };
+  const selection = { cwd, threadId: "child", source: { threadId: "parent" }, selectedPaths: ["one.txt"] };
   await assert.rejects(controller.prepareReleaseToChild(selection), (error: GitArcRejectionError) => {
     assert.deepEqual(error.rejection, { reason: "pathsInPendingProposal", paths: ["one.txt"] });
     assert.ok(error.message.includes(moved.proposalId), "the diagnostic names the proposal to stack or rescind");
@@ -347,7 +347,7 @@ test("selected release returns dirty claims to a resolved child without exposing
   await controller.stackArc({ cwd, threadId: "parent", title: "parent layer" });
   await controller.stashArc({ cwd, threadId: "child" });
   await assert.rejects((controller as AdoptionOwner).adoptArc({
-    cwd, threadId: "parent", source: { harness: "codex", threadId: "child" }, transferStash: true,
+    cwd, threadId: "parent", source: { threadId: "child" }, transferStash: true,
   }), /pending stack|stack/i);
   assert.equal((await controller.listLifecycleStates({ cwd }))
     .find(state => state.threadId === "parent")?.stackLayers?.length, 1);
@@ -364,14 +364,14 @@ test("selected release preserves the child's ordinary stash under its side addre
   await controller.stashArc({ cwd, threadId: "child" });
   const repository = await WorkbenchGitRepository.open(cwd);
   const losses = new GitArcClaimLossStore(repository);
-  const frozen = await losses.read({ harness: "codex", threadId: "child" });
+  const frozen = await losses.read({ threadId: "child" });
   await start(controller, cwd, "parent", ["two.txt"]);
   await fs.writeFile(path.join(cwd, "two.txt"), "parent gives this\n");
   await (await controller.prepareReleaseToChild({
-    cwd, threadId: "child", source: { harness: "codex", threadId: "parent" },
+    cwd, threadId: "child", source: { threadId: "parent" },
     selectedPaths: ["two.txt"], transferStash: false,
   })).apply();
-  assert.equal(await repository.readRef("refs/worktree/agents/codex/child/arc-stash"), frozen?.commit);
+  assert.equal(await repository.readRef("refs/worktree/workbench/threads/child/arc-stash"), frozen?.commit);
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, ["one.txt"]);
   assert.deepEqual((await controller.readScope({ cwd, threadId: "child" }))?.claimedPaths, ["two.txt"]);
   assert.deepEqual((await controller.readScope({ cwd, threadId: "parent" }))?.claimedPaths ?? [], []);
@@ -386,13 +386,13 @@ test("returning adopted live claims leaves the parent's saved stash with the par
   await fs.writeFile(path.join(cwd, "one.txt"), "parent saved\n");
   await controller.stashArc({ cwd, threadId: "parent" });
   await start(controller, cwd, "child", ["two.txt"]);
-  await controller.adoptArc({ cwd, threadId: "parent", source: { harness: "codex", threadId: "child" } });
+  await controller.adoptArc({ cwd, threadId: "parent", source: { threadId: "child" } });
   const repository = await WorkbenchGitRepository.open(cwd);
-  const savedRef = "refs/worktree/agents/codex/parent/arc-stash";
+  const savedRef = "refs/worktree/workbench/threads/parent/arc-stash";
   const savedCommit = await repository.readRef(savedRef);
   await fs.writeFile(path.join(cwd, "two.txt"), "returned dirty work\n");
   await (await controller.prepareReleaseToChild({
-    cwd, threadId: "child", source: { harness: "codex", threadId: "parent" },
+    cwd, threadId: "child", source: { threadId: "parent" },
     selectedPaths: ["two.txt"], transferStash: false,
   })).apply();
   assert.equal(await repository.readRef(savedRef), savedCommit);
@@ -414,7 +414,7 @@ test("selected release keeps a parent's inactive plan while narrowing its retain
     addPaths: [], removePaths: [], adoptPaths: [],
   });
   const result = await (await controller.prepareReleaseToChild({
-    cwd, threadId: "child", source: { harness: "codex", threadId: "parent" }, selectedPaths: ["one.txt"],
+    cwd, threadId: "child", source: { threadId: "parent" }, selectedPaths: ["one.txt"],
   })).apply();
   assert.deepEqual(result.plannedPaths, ["one.txt", "two.txt"]);
   const parent = await controller.readScope({ cwd, threadId: "parent" });
@@ -431,7 +431,7 @@ test("selected release rejects unowned paths and widens a child plan that lacks 
   const controller = new WorkbenchGitCheckpointController();
   await start(controller, cwd, "parent", ["two.txt"]);
   const input = {
-    cwd, threadId: "child", source: { harness: "codex" as const, threadId: "parent" }, selectedPaths: ["one.txt", "two.txt"],
+    cwd, threadId: "child", source: { threadId: "parent" }, selectedPaths: ["one.txt", "two.txt"],
   };
   await assert.rejects(controller.prepareReleaseToChild(input), (error: GitArcRejectionError) => {
     assert.deepEqual(error.rejection, { reason: "unclaimedRemoval", paths: ["one.txt"] });
@@ -479,7 +479,7 @@ test("a child's inherited baseline guard outside its republished plan does not b
   });
 });
 
-const PLAN_SOURCE = { harness: "codex" as const, threadId: "parent" };
+const PLAN_SOURCE = { threadId: "parent" };
 
 async function planChild(controller: WorkbenchGitCheckpointController, cwd: string, addPaths: string[]) {
   await controller.editPlanClaims({ cwd, threadId: "child", inherit: false, intentName: "child work", addPaths, removePaths: [], adoptPaths: [] });

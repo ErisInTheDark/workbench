@@ -18,7 +18,7 @@ const fixtureIdentityValues = {
 };
 
 test("route identity distinguishes blank composers, durable drafts, and provider threads", () => {
-  const temporaryDraft = { harness: "codex" as const, id: fixtureIdentitySchemas.DraftIdSchema.parse("draft:temporary"), isDraft: true as const };
+  const temporaryDraft = { id: fixtureIdentitySchemas.DraftIdSchema.parse("draft:temporary"), isDraft: true as const };
 
   assert.deepEqual(
     resolveThreadComposerProfileSlot(fixtureIdentitySchemas.ProjectIdSchema.parse("project"), { kind: "new" }, temporaryDraft),
@@ -31,19 +31,16 @@ test("route identity distinguishes blank composers, durable drafts, and provider
     }, temporaryDraft),
     {
       draftId: fixtureIdentitySchemas.DraftIdSchema.parse("11111111-1111-4111-8111-111111111111"),
-      harness: "codex",
       kind: "draft",
       projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
     },
   );
   assert.deepEqual(
     resolveThreadComposerProfileSlot(fixtureIdentitySchemas.ProjectIdSchema.parse("project"), {
-      harness: "codex",
       kind: "provider",
       threadId: fixtureIdentityValues.WorkbenchThreadId["route-thread"],
-    }, { harness: "opencode", id: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("active-thread"), isDraft: false }),
+    }, { id: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("active-thread"), isDraft: false }),
     {
-      harness: "opencode",
       kind: "thread",
       projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
       threadId: "active-thread",
@@ -51,12 +48,10 @@ test("route identity distinguishes blank composers, durable drafts, and provider
   );
   assert.deepEqual(
     resolveThreadComposerProfileSlot(fixtureIdentitySchemas.ProjectIdSchema.parse("project"), null, {
-      harness: "codex",
       id: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("legacy-thread"),
       isDraft: false,
     }),
     {
-      harness: "codex",
       kind: "thread",
       projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
       threadId: "legacy-thread",

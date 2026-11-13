@@ -5,7 +5,7 @@
  */
 import type Database from "better-sqlite3";
 import type { WorkbenchHarness } from "workbench-shared/types";
-import type { NativeThreadId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { statsRangeShape } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import {
   WORKBENCH_CLAIM_STATS_PAGE_SIZE,
@@ -22,32 +22,21 @@ const CLAIM_IDENTITIES = `
       json_extract(value, '$.from') source_path,
       json_extract(value, '$.to') target_path
     FROM json_each(@renames)
-  ), native AS (
-    SELECT t.harness_id, t.native_thread_id, w.project_id, MIN(t.thread_id) thread_id
-    FROM (
-      SELECT thread_id, harness_id, native_thread_id FROM thread_turns
-      UNION SELECT thread_id, harness_id, native_thread_id FROM workbench_pending_import_threads
-    ) t JOIN workbench_threads w ON w.id = t.thread_id
-    GROUP BY t.harness_id, t.native_thread_id, w.project_id
-    HAVING COUNT(DISTINCT t.thread_id) = 1
   ), resolved AS (
-    SELECT c.project_id, c.root_id, c.harness_id, c.thread_id, c.claimed_day,
-      COALESCE(r.target_path, c.claimed_path) claimed_path,
-      COALESCE(w.id, a.thread_id, n.thread_id) managed_id
+    SELECT c.project_id, c.root_id, c.thread_id, c.claimed_day,
+      COALESCE(r.target_path, c.claimed_path) claimed_path, w.id managed_id
     FROM git_claim_thread_file_days c
     LEFT JOIN renames r ON r.project_id = c.project_id AND r.root_id = c.root_id AND r.source_path = c.claimed_path
-    LEFT JOIN workbench_thread_legacy_aliases a
-      ON a.alias = c.thread_id AND EXISTS (SELECT 1 FROM workbench_threads owner WHERE owner.id = a.thread_id AND owner.project_id = c.project_id)
     LEFT JOIN workbench_threads w ON w.id = c.thread_id AND w.project_id = c.project_id
-    LEFT JOIN native n
-      ON n.native_thread_id = c.thread_id AND n.harness_id = c.harness_id AND n.project_id = c.project_id
     WHERE c.claimed_day BETWEEN @startedAt AND @endedAt
       AND (@projects IS NULL OR c.project_id IN (SELECT value FROM json_each(@projects)))
   ), claims AS (
-    SELECT *, COALESCE(managed_id, thread_id) identity_id,
-      COALESCE(managed_id, harness_id || char(0) || thread_id) claimant_key FROM resolved
+    SELECT *, thread_id identity_id, thread_id claimant_key FROM resolved
   )
 `;
+
+/** A managed claimant's provider is the one its latest turn ran on; claims of unadmitted provider threads have none. */
+const RUNNING_PROVIDER = (thread: string) => `(SELECT tt.harness_id FROM thread_turns tt WHERE tt.thread_id = ${thread} ORDER BY tt.turn_index DESC LIMIT 1)`;
 
 export interface WorkbenchClaimedRoot {
   projectId: string;
@@ -92,11 +81,11 @@ export default class WorkbenchClaimStatsRepository {
       project_id: string; root_id: string; claimed_path: string; thread_count: number;
     }>;
     const claimants = this.database.prepare(`${files}, claimants AS (
-        SELECT c.project_id, c.root_id, c.claimed_path, MAX(c.managed_id) managed_id, MIN(c.harness_id) harness_id
+        SELECT c.project_id, c.root_id, c.claimed_path, MAX(c.managed_id) managed_id
         FROM claims c JOIN top t ON t.project_id = c.project_id AND t.root_id = c.root_id AND t.claimed_path = c.claimed_path
         GROUP BY c.project_id, c.root_id, c.claimed_path, c.claimant_key
       )
-      SELECT c.project_id, c.root_id, c.claimed_path, c.harness_id harness, w.id thread_id,
+      SELECT c.project_id, c.root_id, c.claimed_path, ${RUNNING_PROVIDER("c.managed_id")} harness, w.id thread_id,
         COALESCE(NULLIF(s.title, ''), NULLIF(w.title, '')) title,
         COALESCE((
           SELECT MAX(u.cumulative_total_tokens) FROM thread_turns tt JOIN thread_turn_usage u ON u.turn_id = tt.id
@@ -106,11 +95,11 @@ export default class WorkbenchClaimStatsRepository {
       LEFT JOIN workbench_threads w ON w.id = c.managed_id
       LEFT JOIN workbench_thread_states s ON s.thread_id = w.id
     `).all(params) as Array<{
-      project_id: string; root_id: string; claimed_path: string; harness: WorkbenchHarness;
+      project_id: string; root_id: string; claimed_path: string; harness: WorkbenchHarness | null;
       thread_id: string | null; title: string | null; tokens: number;
     }>;
     const fileKey = (projectId: string, rootId: string, path: string) => `${projectId}\0${rootId}\0${path}`;
-    const threads = new Map<string, Array<{ harness: WorkbenchHarness; threadId: string | null; title: string | null; tokens: number }>>();
+    const threads = new Map<string, Array<{ harness: WorkbenchHarness | null; threadId: string | null; title: string | null; tokens: number }>>();
     for (const row of claimants) {
       const key = fileKey(row.project_id, row.root_id, row.claimed_path);
       threads.set(key, [...threads.get(key) ?? [], { harness: row.harness, threadId: row.thread_id, title: row.title, tokens: row.tokens }]);
@@ -137,38 +126,28 @@ export default class WorkbenchClaimStatsRepository {
       const target = renames.find((rename) => rename.projectId === request.projectId && rename.rootId === file.rootId && rename.from === file.path)?.to;
       const scoped = { ...params, rootId: file.rootId, path: target ?? file.path };
       const query = `${CLAIM_IDENTITIES}, selected AS (
-        SELECT project_id, MIN(harness_id) harness_id, identity_id, MAX(managed_id) managed_id, MAX(claimed_day) last_day
+        SELECT project_id, identity_id, MAX(managed_id) managed_id, MAX(claimed_day) last_day
         FROM claims WHERE root_id = @rootId AND claimed_path = @path
         GROUP BY project_id, claimant_key
       )`;
       const count = this.database.prepare(`${query} SELECT COUNT(*) count FROM selected`).get(scoped) as { count: number };
       const rows = this.database.prepare(`${query}
-        SELECT c.identity_id, c.harness_id, c.managed_id,
+        SELECT c.identity_id, ${RUNNING_PROVIDER("c.managed_id")} harness_id, c.managed_id,
           COALESCE(NULLIF(s.title, ''), NULLIF(w.title, '')) title
         FROM selected c
         LEFT JOIN workbench_threads w ON w.id = c.managed_id AND w.project_id = c.project_id
         LEFT JOIN workbench_thread_states s ON s.thread_id = w.id
-        ORDER BY c.last_day DESC, c.identity_id, c.harness_id
+        ORDER BY c.last_day DESC, c.identity_id
         LIMIT @limit OFFSET @offset
       `).all({ ...scoped, limit: pageSize, offset: (page - 1) * pageSize }) as Array<{
-        identity_id: string; harness_id: WorkbenchHarness; managed_id: WorkbenchThreadId | null; title: string | null;
+        identity_id: string; harness_id: WorkbenchHarness | null; managed_id: WorkbenchThreadId | null; title: string | null;
       }>;
       return {
         kind: "threads", page, pages: Math.max(1, Math.ceil(count.count / pageSize)),
         rows: rows.map((row) => {
-          let identity = row.managed_id
+          const identity = row.managed_id
             ? this.identities.resolve({ threadId: row.managed_id, projectId: request.projectId })
             : null;
-          if (row.managed_id && !identity) {
-            const native = this.database.prepare(`
-              SELECT harness_id harness, native_location nativeLocation, native_thread_id nativeThreadId
-              FROM thread_turns WHERE thread_id = ?
-              UNION SELECT harness_id, native_location, native_thread_id
-              FROM workbench_pending_import_threads WHERE thread_id = ?
-              LIMIT 1
-            `).get(row.managed_id, row.managed_id) as { harness: string; nativeLocation: string; nativeThreadId: NativeThreadId } | undefined;
-            if (native) identity = this.identities.resolveNative(native);
-          }
           return {
             threadId: identity?.threadId ?? row.identity_id, title: row.title, harness: row.harness_id,
             identity: identity ? "managed" as const : "provider" as const,

@@ -5,7 +5,6 @@
  */
 "use client";
 
-import { defaultProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 
 import type { ThreadPayload, WorkbenchProjectRoot } from "workbench-shared/types";
@@ -21,7 +20,7 @@ import ThreadStatusRow from "./ThreadStatusRow";
 import { getLiveThreadVerb } from "./thread-live-activity";
 import type { ThreadRenderContext, ThreadRenderFlags } from "./thread-render-lab-options";
 import { threadPayloadToProjection } from "./thread-render-lab-projection";
-import type { ThreadTextPresentationSource } from "../../../workbench/thread/ThreadTextPresentationController";
+import { sqliteThreadTextSource, type ThreadTextPresentationSource } from "../../../workbench/thread/ThreadTextPresentationController";
 
 function createThreadProjectRoots(cwd: string | undefined): WorkbenchProjectRoot[] {
   if (!cwd) {
@@ -100,7 +99,7 @@ export default function ThreadRenderSurface({
   const liveTurn = activityTurn?.status === "inProgress" ? activityTurn : null;
   const liveVerb = getLiveThreadVerb({ context: { cwd, knownSkills, skillMcpMatchers, workspaceRoots }, pendingUserInputRequest: null, turn: liveTurn });
   const presentationSource = suppliedPresentationSource
-    ?? { kind: "sqlite" as const, sourceKey: `${thread?.harness ?? defaultProviderKey}:${threadId}` };
+    ?? sqliteThreadTextSource(threadId);
   const style = {
     fontSize: `${fontSizeRem}rem`,
   } satisfies CSSProperties;

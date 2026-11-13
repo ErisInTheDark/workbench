@@ -12,8 +12,8 @@ test("integrity accepts empty current storage and rejects orphaned canonical sta
     const integrity = new WorkbenchThreadStateIntegrity(database);
     assert.doesNotThrow(() => integrity.verify());
     database.pragma("foreign_keys = OFF");
-    database.exec(`INSERT INTO workbench_thread_states(thread_id, thread_kind, harness_id, title, activity_at, provider_observed)
-      VALUES ('missing', 'topLevel', 'codex', 'retained title', 1, 1)`);
+    database.exec(`INSERT INTO workbench_thread_states(thread_id, thread_kind, title, activity_at, provider_observed)
+      VALUES ('missing', 'topLevel', 'retained title', 1, 1)`);
     assert.throws(() => integrity.verify(), /foreign-key/);
   } finally { database.close(); }
 });

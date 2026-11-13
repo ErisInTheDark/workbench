@@ -232,7 +232,7 @@ export default class WorkbenchPresentationRepository {
       threadId: row.thread_id,
       basis: { lifecycleKind: row.basis_lifecycle_kind, turnId: row.basis_turn_id, questionnaireKey: row.basis_questionnaire_key },
       targets: (targets.get(row.thread_id) ?? []).map(target => ({
-        identity: { harness: target.target_harness, threadId: target.target_thread_id },
+        threadId: target.target_thread_id,
         projectId: target.target_project_id, title: target.title,
       })),
     }));
@@ -614,15 +614,15 @@ export default class WorkbenchPresentationRepository {
       VALUES (?, ?, ?, ?)
     `);
     const insertTarget = db.prepare(`
-      INSERT INTO presentation_thread_snooze_targets(source_thread_id, target_thread_id, target_harness, target_project_id, title)
-      VALUES (?, ?, ?, ?, ?)
+      INSERT INTO presentation_thread_snooze_targets(source_thread_id, target_thread_id, target_project_id, title)
+      VALUES (?, ?, ?, ?)
     `);
     for (const threadId of wake) remove.run(threadId);
     for (const snooze of put) {
       remove.run(snooze.threadId);
       insert.run(snooze.threadId, snooze.basis.lifecycleKind, snooze.basis.turnId, snooze.basis.questionnaireKey);
       for (const target of snooze.targets) {
-        insertTarget.run(snooze.threadId, target.identity.threadId, target.identity.harness, target.projectId, target.title);
+        insertTarget.run(snooze.threadId, target.threadId, target.projectId, target.title);
       }
     }
     this.nextRevision();

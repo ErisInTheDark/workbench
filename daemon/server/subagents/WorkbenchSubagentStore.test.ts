@@ -47,7 +47,7 @@ function fixture() {
     readSubagentShellLimitRules: async threadId => repository.readShellLimitRules(threadId),
   };
   const metadata = (parentThreadId: fixtureIdentitySchemas.WorkbenchThreadId, name: string, createdAt = 1) => ({
-    parentThreadId, reservationId: randomUUID(), projectId: fixtureIdentityValues.ProjectId.project, harness: "codex" as const,
+    parentThreadId, reservationId: randomUUID(), projectId: fixtureIdentityValues.ProjectId.project,
     cwd: "C:/project", name, title: `Task ${name}`, profileId: "profile", profileName: "reviewer",
     createdAt, updatedAt: createdAt,
   });

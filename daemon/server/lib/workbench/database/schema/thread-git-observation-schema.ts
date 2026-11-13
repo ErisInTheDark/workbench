@@ -64,15 +64,37 @@ export function defineThreadGitObservationSchema(schemaVersion: number) {
   }
 
   const entriesV1 = defineEntries(enumText("active", "resolved"));
-  const entriesTable = defineEntries(enumText("active", "stashed", "resolved"));
+  const entriesV2 = defineEntries(enumText("active", "stashed", "resolved"));
+  // Arc members are Workbench threads; a member's provider never keyed it.
+  const entriesTable = evolveTable(entriesV2, {
+    drop: ["harness"],
+    extras: (table) => ({
+      constraints: [
+        foreignKey([table.observation_id, table.observation_kind, table.has_value], {
+          table: "workbench_thread_git_observations", columns: ["id", "observation_kind", "has_value"], onDelete: "CASCADE",
+        }),
+        unique([table.observation_id, table.entry_kind, table.entry_index]),
+        unique([table.id, table.observation_kind]),
+        unique([table.id, table.entry_kind]),
+        check(sql`${table.has_value} = ${literal(1)}`),
+        check(sql`(${table.observation_kind} = ${literal("arc")} AND ${table.phase} IS NOT NULL) OR (${table.observation_kind} = ${literal("plan")} AND ${table.phase} IS NULL)`),
+        check(sql`(${table.entry_kind} = ${literal("summary")} AND ${table.entry_index} = ${literal(0)} AND ${table.thread_id} IS NULL AND ${table.repo_root} IS NULL AND ${table.root_id} IS NULL) OR (${table.entry_kind} = ${literal("member")} AND ${table.thread_id} IS NOT NULL AND ${table.repo_root} IS NOT NULL AND ${table.root_id} IS NOT NULL)`),
+      ],
+    }),
+  });
   const entries = defineTableHistory({
     current: entriesTable,
     versions: [
       tableVersion({ schemaVersion, table: entriesV1, migration: createTable(entriesV1) }),
       tableVersion({
         schemaVersion: databaseReleases.stashedGitArcObservations.version,
+        table: entriesV2,
+        migration: rebuildTable({ from: entriesV1, to: entriesV2 }),
+      }),
+      tableVersion({
+        schemaVersion: databaseReleases.threadIdentityKeys.version,
         table: entriesTable,
-        migration: rebuildTable({ from: entriesV1, to: entriesTable }),
+        migration: rebuildTable({ from: entriesV2, to: entriesTable }),
       }),
     ],
   });

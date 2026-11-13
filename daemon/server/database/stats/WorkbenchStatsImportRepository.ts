@@ -23,7 +23,6 @@ export interface WorkbenchStatsUsageImportCandidate {
 export interface WorkbenchGitClaimImportDiscovery {
   checkpointCommit: string;
   checkpointRef: string;
-  harness: WorkbenchHarness;
   observedAt: number;
   projectId: string;
   repositoryRoot: string;
@@ -100,15 +99,10 @@ export default class WorkbenchStatsImportRepository {
           AND (run_id IS NULL OR run_id != ?)
       `).run(now, ...harnesses, runId);
       this.database.prepare(`
-        INSERT INTO workbench_harnesses(id)
-        SELECT DISTINCT harness_id FROM git_claim_sessions WHERE harness_id IS NOT NULL
-        ON CONFLICT(id) DO NOTHING
-      `).run();
-      this.database.prepare(`
         INSERT OR IGNORE INTO git_claim_thread_file_days (
-          project_id, root_id, harness_id, thread_id, claimed_path, claimed_day
+          project_id, root_id, thread_id, claimed_path, claimed_day
         )
-        SELECT project_id, root_id, harness_id, thread_id, claimed_path,
+        SELECT project_id, root_id, thread_id, claimed_path,
           claimed_at - (claimed_at % ${DAY_MS})
         FROM git_claim_sessions
       `).run();
@@ -119,13 +113,12 @@ export default class WorkbenchStatsImportRepository {
     const insert = this.database.prepare(`
       INSERT INTO git_claim_imports (
         project_id, root_id, repository_root, workspace_root, checkpoint_ref, checkpoint_commit,
-        harness_id, thread_id, observed_at, state, run_id, attempt_count, updated_at, error_text
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, 0, ?, NULL)
+        thread_id, observed_at, state, run_id, attempt_count, updated_at, error_text
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, 0, ?, NULL)
       ON CONFLICT(project_id, root_id, checkpoint_ref) DO UPDATE SET
         repository_root = excluded.repository_root,
         workspace_root = excluded.workspace_root,
         checkpoint_commit = excluded.checkpoint_commit,
-        harness_id = excluded.harness_id,
         thread_id = excluded.thread_id,
         observed_at = excluded.observed_at,
         state = CASE WHEN git_claim_imports.checkpoint_commit = excluded.checkpoint_commit
@@ -136,11 +129,9 @@ export default class WorkbenchStatsImportRepository {
       WHERE git_claim_imports.checkpoint_commit != excluded.checkpoint_commit
         OR git_claim_imports.repository_root != excluded.repository_root
         OR git_claim_imports.workspace_root != excluded.workspace_root
-        OR git_claim_imports.harness_id != excluded.harness_id
         OR git_claim_imports.thread_id != excluded.thread_id
         OR git_claim_imports.observed_at != excluded.observed_at
     `);
-    const admitHarness = this.database.prepare("INSERT INTO workbench_harnesses(id) VALUES (?) ON CONFLICT(id) DO NOTHING");
     const projects = new WorkbenchProjectRepository(this.database);
     this.database.transaction(() => {
       this.database.prepare(`
@@ -153,7 +144,6 @@ export default class WorkbenchStatsImportRepository {
           )
       `).run();
       // Every run rediscovers all checkpoints ever seen, so per-row admission work multiplies by thousands.
-      for (const harness of new Set(discoveries.map(discovery => discovery.harness))) admitHarness.run(harness);
       const projectIds = new Map([...new Set(discoveries.map(discovery => discovery.projectId))]
         .map(projectId => [projectId, projects.admitStoredReference(projectId)]));
       for (const discovery of discoveries) {
@@ -164,7 +154,6 @@ export default class WorkbenchStatsImportRepository {
           discovery.workspaceRoot,
           discovery.checkpointRef,
           discovery.checkpointCommit,
-          discovery.harness,
           discovery.threadId,
           discovery.observedAt,
           now,
@@ -208,7 +197,7 @@ export default class WorkbenchStatsImportRepository {
         SELECT * FROM git_claim_imports WHERE state = 'pending'
         ORDER BY observed_at DESC, project_id, root_id, checkpoint_ref LIMIT 1
       `).get() as {
-        checkpoint_commit: string; checkpoint_ref: string; harness_id: WorkbenchHarness;
+        checkpoint_commit: string; checkpoint_ref: string;
         observed_at: number; project_id: string; repository_root: string; root_id: string; thread_id: string; workspace_root: string;
       } | undefined;
       if (!row) return null;
@@ -220,7 +209,6 @@ export default class WorkbenchStatsImportRepository {
       return {
         checkpointCommit: row.checkpoint_commit,
         checkpointRef: row.checkpoint_ref,
-        harness: row.harness_id,
         kind: "claims" as const,
         observedAt: row.observed_at,
         projectId: row.project_id,
@@ -253,12 +241,12 @@ export default class WorkbenchStatsImportRepository {
       if (settlement.state === "completed") {
         const insert = this.database.prepare(`
           INSERT OR IGNORE INTO git_claim_thread_file_days (
-            project_id, root_id, harness_id, thread_id, claimed_path, claimed_day
-          ) VALUES (?, ?, ?, ?, ?, ?)
+            project_id, root_id, thread_id, claimed_path, claimed_day
+          ) VALUES (?, ?, ?, ?, ?)
         `);
         const claimedDay = candidate.observedAt - candidate.observedAt % DAY_MS;
         for (const path of new Set(settlement.paths ?? [])) {
-          insert.run(candidate.projectId, candidate.rootId, candidate.harness, candidate.threadId, path, claimedDay);
+          insert.run(candidate.projectId, candidate.rootId, candidate.threadId, path, claimedDay);
         }
       }
       this.database.prepare(`
@@ -295,9 +283,9 @@ export default class WorkbenchStatsImportRepository {
       FROM thread_usage_imports WHERE state = 'failed' ORDER BY updated_at DESC LIMIT 10
     `).all() as Array<{ harness: string; message: string | null; subject: string }>;
     const claimFailures = this.database.prepare(`
-      SELECT harness_id harness, checkpoint_ref subject, error_text message
+      SELECT NULL harness, checkpoint_ref subject, error_text message
       FROM git_claim_imports WHERE state = 'failed' ORDER BY updated_at DESC LIMIT 10
-    `).all() as Array<{ harness: string; message: string | null; subject: string }>;
+    `).all() as Array<{ harness: null; message: string | null; subject: string }>;
     return {
       claims,
       percent: total ? processed / total * 100 : 100,

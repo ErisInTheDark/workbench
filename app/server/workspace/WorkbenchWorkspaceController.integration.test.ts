@@ -194,7 +194,7 @@ test("app merges compact placement across daemons and falls back only for an old
     projects: [{ projectId, phase: "current", failure: null, sidebar: {
       projectId, revision: 1, displayOrder: {}, error: null, freshness: "fresh", entries: [{
         activityAt: 1, entryKind: "thread",
-        identity: { harness: "codex", threadId },
+        provider: "codex", threadId,
         lifecycle: { kind: "completed", reason: "providerInactive", settled: true },
         metadata: { archived: false, pinned: false, snoozed: false }, title: "Settled",
       }],
@@ -242,7 +242,7 @@ test("thread routing progresses on its known source and fences a later conflicti
   const socketA = await owners.open(a);
   socketA.push(await socketA.query("threadIdentity"), {
     kind: "threadIdentity", phase: "current", failure: null,
-    identity: { threadId, projectId, harness: "codex" },
+    identity: { threadId, projectId, provider: "codex" },
   });
   assert.equal(observation.getSnapshot().phase, "current");
   const cancellation = new AbortController();
@@ -250,7 +250,7 @@ test("thread routing progresses on its known source and fences a later conflicti
   const socketB = await owners.open(b);
   socketB.push(await socketB.query("threadIdentity"), {
     kind: "threadIdentity", phase: "current", failure: null,
-    identity: { threadId, projectId, harness: "codex" },
+    identity: { threadId, projectId, provider: "codex" },
   });
   assert.equal(observation.getSnapshot().phase, "conflict");
   await assert.rejects(owners.threads.withThread(threadId,
@@ -400,13 +400,13 @@ test("real app sockets share daemon interests, route mutations and isolate a hel
 
   const owner = second.workspace.observe({ kind: "threadOwner", threadId: ThreadReferenceSchema.parse(threadId) });
   daemonA.answer(await daemonA.query("threadIdentity"), {
-    kind: "threadIdentity", phase: "current", failure: null, identity: { threadId, projectId, harness: "codex" },
+    kind: "threadIdentity", phase: "current", failure: null, identity: { threadId, projectId, provider: "codex" },
   });
   await waitFor(owner, snapshot => snapshot.value?.data.phase === "current");
   const mutation = second.rpc.requestRaw({ method: "workspace/thread/action",
     params: { threadId, intent: { kind: "archive", archived: true } } });
   const dispatch = await daemonA.wait(request => request.method === "workbench/thread-state/archive/set");
-  assert.deepEqual(dispatch.params, { projectId, identity: { threadId, harness: "codex" }, archived: true });
+  assert.deepEqual(dispatch.params, { projectId, threadId, archived: true });
   dispatch.socket.send(JSON.stringify({ id: dispatch.id, result: { accepted: true, revision: 1 } }));
   assert.deepEqual(WorkspaceThreadActionResultSchema.parse(await mutation), { accepted: true, revision: 1 });
   assert.equal(daemonB.requests.some(request => request.method === dispatch.method), false);
@@ -478,7 +478,7 @@ test("real app sockets share daemon interests, route mutations and isolate a hel
   daemonA.answer(restoredCatalogue, { kind: "catalogue", phase: "current", failure: null,
     catalogue: { data: catalogue.data.map(item => item.project), aliases: [], rootPath: "C:/" }, locations: catalogue });
   daemonA.answer(await daemonA.query("threadIdentity", 1), {
-    kind: "threadIdentity", phase: "current", failure: null, identity: { threadId, projectId, harness: "codex" },
+    kind: "threadIdentity", phase: "current", failure: null, identity: { threadId, projectId, provider: "codex" },
   });
   await waitFor(owner, snapshot => snapshot.value?.data.phase === "current");
   assert.equal(daemonA.connections.length, 2);
@@ -486,7 +486,7 @@ test("real app sockets share daemon interests, route mutations and isolate a hel
     "reconnection restores subscriptions but never resends the interrupted mutation");
 
   daemonB.answer(await daemonB.query("threadIdentity"), {
-    kind: "threadIdentity", phase: "current", failure: null, identity: { threadId, projectId, harness: "codex" },
+    kind: "threadIdentity", phase: "current", failure: null, identity: { threadId, projectId, provider: "codex" },
   });
   await waitFor(owner, snapshot => snapshot.value?.data.phase === "conflict");
   await assert.rejects(second.rpc.requestRaw({ method: "workspace/thread/action",

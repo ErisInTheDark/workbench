@@ -578,7 +578,7 @@ export default function WorkbenchThreadList ({
           ? controls.setPresentationDraftPriority(row.entry.draft.draftId, {
             pinned: false, snoozed: false,
           })
-          : controls.threadAction(row.entry.identity.threadId, { kind: "priority", priority });
+          : controls.threadAction(row.entry.threadId, { kind: "priority", priority });
         void mutation.catch(error => {
           const message = error instanceof Error ? error.message.slice(0, 500) : "Thread priority could not be saved.";
           setLayoutError(message);

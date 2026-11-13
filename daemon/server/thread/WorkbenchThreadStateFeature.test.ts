@@ -6,12 +6,13 @@ import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDire
 import path from "node:path";
 import test from "node:test";
 
-import type { WorkbenchHarness, WorkbenchSubagentRelationship } from "workbench-shared/types";
+import type { ThreadPayload, WorkbenchHarness, WorkbenchSubagentRelationship } from "workbench-shared/types";
 import { withWorkbenchThreadLifecycle, type WorkbenchDurableQuestionnaire, type WorkbenchThreadSidebarEntry, type WorkbenchThreadSidebarSnapshot } from "workbench-shared/workbench/thread/thread-state";
 import type { JsonRpcNotification, JsonRpcRequest, JsonRpcResponse } from "../bridge-types";
 import WorkbenchThreadStateFeature, { normalizeProviderSidebarEntry as normalizeSidebar, normalizeSubagentProviderLifecycle } from "./WorkbenchThreadStateFeature";
 import { mapProviderLifecycleNotification as mapLifecycle, mapProviderTurnStartedNotification as mapTurnStarted } from "../providers/codex/CodexProviderObservations";
 import type { ThreadReadResponse } from "workbench-shared/codex/generated/app-server/v2/ThreadReadResponse";
+import { toThreadPayload } from "workbench-shared/codex/thread-adapter";
 import { createThreadStateTestDatabase } from "./workbench-thread-state-test-database";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
@@ -166,7 +167,19 @@ function createFeature(options: Omit<ConstructorParameters<typeof WorkbenchThrea
     const snapshot = feature.controller.peekProject(projectId);
     if (snapshot) options.onProject?.(snapshot);
   });
-  return Object.assign(feature, { observeThread: (thread: ThreadReadResponse["thread"]) => getOperations("codex").observeThread(thread) });
+  return Object.assign(feature, {
+    observeThread: async (thread: ThreadReadResponse["thread"], harness: WorkbenchHarness = "codex"): Promise<ThreadPayload> => {
+      if (harness === "codex") return await getOperations(harness).observeThread(thread);
+      // Codex operations always bind codex; other providers' threads need their own running binding.
+      const { project } = await options.resolveProjectFromCwd(thread.cwd);
+      const [identity] = await options.database.identities.threads.observeMany([{
+        native: { harness, nativeLocation: thread.cwd, nativeThreadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse(thread.id) },
+        projectId: project.id, projectRoot: project.rootPath, title: thread.name ?? "",
+        createdAt: thread.createdAt * 1_000, updatedAt: thread.updatedAt * 1_000, activityAt: thread.updatedAt * 1_000,
+      }]);
+      return { ...toThreadPayload({ ...thread, id: identity!.threadId }, harness, thread.model), isDraft: false as const };
+    },
+  });
 }
 
 function discoveredProject(rootPath: string) {
@@ -213,10 +226,10 @@ test("project reads reject unknown owners before loading or writing state", asyn
     await feature.controller.ensureProviderEntry(projectId,
       withWorkbenchThreadLifecycle(sidebar, { kind: "needsAttention", reason: "noActiveTurn", settled: false }));
     const completed = await feature.controller.handleRequest("observer", {
-      method: "workbench/thread-state/status/set", projectId, identity: sidebar.identity, status: "completed",
+      method: "workbench/thread-state/status/set", projectId, threadId: sidebar.threadId, status: "completed",
     });
     assert.equal(completed.error, undefined);
-    const saved = await feature.controller.getCanonicalThreadEntry(projectId, sidebar.identity.threadId);
+    const saved = await feature.controller.getCanonicalThreadEntry(projectId, sidebar.threadId);
     assert.ok(saved?.entryKind === "thread" && saved.lifecycle.kind === "completed");
     const before = database.sqlite.prepare("SELECT * FROM workbench_sidebar_project_layouts").all();
     database.operations.length = 0;
@@ -232,7 +245,7 @@ test("Workbench Library threads project their Git arc proposals", async () => {
   const projectId = fixtureIdentityValues.ProjectId.project;
   const threadId = fixtureIdentityValues.WorkbenchThreadId.thread;
   const lifecycle = {
-    checkpointCommit: "a".repeat(40), claimedPaths: ["skills/note.md"], harness: "codex" as const,
+    checkpointCommit: "a".repeat(40), claimedPaths: ["skills/note.md"],
     intentDescription: "", intentName: "library edit", phase: "active" as const,
     proposals: [{ proposalId: "library-proposal", status: "proposed" as const }],
     threadId, updatedAt: "2026-10-19T00:00:00.000Z",
@@ -254,7 +267,7 @@ test("Workbench Library threads project their Git arc proposals", async () => {
     const sidebar = normalizeProviderSidebarEntry("codex", { id: "thread", status: { type: "idle" }, name: "Idle", updatedAt: 1 });
     assert.ok(sidebar?.entryKind === "thread");
     await feature.controller.ensureProviderEntry(projectId, sidebar);
-    const refreshed = await feature.controller.refreshGitArcState(projectId, "codex", threadId);
+    const refreshed = await feature.controller.refreshGitArcState(projectId, threadId);
     assert.ok(refreshed?.entryKind === "thread");
     assert.deepEqual(refreshed.gitArc?.proposals, lifecycle.proposals);
   } finally { await feature.dispose(); }
@@ -274,7 +287,7 @@ async function questionnaireHarness(harness: WorkbenchHarness = "codex") {
     },
   };
   const provider: Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }> = {
-    activityAt: 1, entryKind: "thread", identity: { harness, threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] },
+    activityAt: 1, entryKind: "thread", provider: harness, threadId: fixtureIdentityValues.WorkbenchThreadId["thread"],
     lifecycle: { kind: "needsAttention", reason: "pendingInput", requestKey: questionnaire.requestKey, settled: false, turnId: fixtureIdentityValues.WorkbenchTurnId["turn"] },
     metadata: { archived: false, pinned: false, snoozed: false }, title: "Task", pendingQuestionnaire: questionnaire,
   };
@@ -337,14 +350,14 @@ async function questionnaireHarness(harness: WorkbenchHarness = "codex") {
   await options.database.identities.threads.start();
   for (const turnId of ["turn", "new-turn", "resumed"]) {
     await options.database.identities.threads.resolveTurn({
-      threadId: provider.identity.threadId, turnId: fixtureIdentitySchemas.TurnReferenceSchema.parse(turnId),
+      threadId: provider.threadId, turnId: fixtureIdentitySchemas.TurnReferenceSchema.parse(turnId),
     });
   }
   const feature = createFeature(options);
   await feature.controller.readProject(fixtureIdentityValues.ProjectId["project"]);
   await feature.controller.refresh(fixtureIdentityValues.ProjectId["project"]);
   await feature.controller.ensureProviderEntry(fixtureIdentityValues.ProjectId["project"], provider);
-  await feature.controller.observeLifecycle(harness, fixtureIdentityValues.WorkbenchThreadId["thread"], {
+  await feature.controller.observeLifecycle(fixtureIdentityValues.WorkbenchThreadId["thread"], {
     kind: "pendingInput", questionnaire, requestKey: questionnaire.requestKey, turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("turn"),
   });
   requests.length = 0;
@@ -352,7 +365,7 @@ async function questionnaireHarness(harness: WorkbenchHarness = "codex") {
     feature, provider, questionnaire, releases, requests, state, contexts,
     read: async () => (await feature.controller.getSnapshot(fixtureIdentityValues.ProjectId["project"])).entries.find((entry) => entry.entryKind === "thread"),
     complete: () => feature.controller.handleRequest("observer", {
-      identity: provider.identity, method: "workbench/thread-state/status/set", projectId: fixtureIdentityValues.ProjectId.project, status: "completed",
+      threadId: provider.threadId, method: "workbench/thread-state/status/set", projectId: fixtureIdentityValues.ProjectId.project, status: "completed",
     }),
   };
 }
@@ -361,7 +374,7 @@ test("answered provider evidence publishes context for the canonical thread and 
   const h = await questionnaireHarness();
   const threadId = fixtureIdentityValues.WorkbenchThreadId.thread;
   try {
-    await h.feature.controller.applyLifecycle(fixtureIdentityValues.ProjectId.project, "codex", threadId, { kind: "agentStatus", status: "blocked" });
+    await h.feature.controller.applyLifecycle(fixtureIdentityValues.ProjectId.project, threadId, { kind: "agentStatus", status: "blocked" });
     const resolve = (requestKey: string) => h.feature.observeProviderNotification("codex", {
       lifecycle: { threadId, event: { kind: "inputResolved", requestKey, answered: true } },
       turnStarted: null, displayLabel: null,
@@ -398,7 +411,7 @@ test("manual questionnaire completion dismisses its question like stop and survi
 test("completing an agent-blocked sidebar questionnaire fences late events from its interrupted turn", async () => {
   const h = await questionnaireHarness();
   try {
-    await h.feature.controller.observeLifecycle("codex", fixtureIdentityValues.WorkbenchThreadId["thread"], { kind: "agentStatus", status: "blocked", turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("turn") });
+    await h.feature.controller.observeLifecycle(fixtureIdentityValues.WorkbenchThreadId["thread"], { kind: "agentStatus", status: "blocked", turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("turn") });
     await h.complete();
     await h.feature.observeProviderNotification("codex", {
       lifecycle: { threadId: fixtureIdentityValues.WorkbenchThreadId.thread, event: {
@@ -428,11 +441,11 @@ test("questionnaire hold preserves provider questionnaires and fences failures o
       try {
         h.state.failInterrupt = outcome === "fail";
         if (outcome === "answer" && harness === "codex") h.state.beforeRelease = async () => {
-          await h.feature.controller.observeLifecycle(harness, fixtureIdentityValues.WorkbenchThreadId["thread"], { kind: "inputResolved", requestKey: h.questionnaire.requestKey });
+          await h.feature.controller.observeLifecycle(fixtureIdentityValues.WorkbenchThreadId["thread"], { kind: "inputResolved", requestKey: h.questionnaire.requestKey });
         };
         const hold = h.feature.controller.handleRequest("observer", {
           method: "workbench/thread-state/questionnaire/hold", projectId: fixtureIdentityValues.ProjectId.project,
-          identity: { harness, threadId: "thread" }, requestKey: h.questionnaire.requestKey,
+          threadId: "thread", requestKey: h.questionnaire.requestKey,
         });
         if (outcome === "fail") await assert.rejects(hold, /interrupt failed/u);
         else {
@@ -448,7 +461,7 @@ test("questionnaire hold preserves provider questionnaires and fences failures o
           assert.equal(entry.lifecycle.reason, "pendingInput");
           assert.equal(entry.lifecycle.kind === "needsAttention" && entry.lifecycle.reason === "pendingInput"
             ? entry.lifecycle.requestKey : null, h.questionnaire.requestKey);
-          await h.feature.controller.observeLifecycle(harness, fixtureIdentityValues.WorkbenchThreadId["thread"], { kind: "acceptedIntent", turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("resumed") });
+          await h.feature.controller.observeLifecycle(fixtureIdentityValues.WorkbenchThreadId["thread"], { kind: "acceptedIntent", turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("resumed") });
           const resumed = await h.read();
           assert.ok(resumed?.entryKind === "thread");
           assert.equal(resumed.lifecycle.kind, "working");
@@ -489,7 +502,7 @@ test("answer or newer-turn observations during release prevent stale completion 
     const h = await questionnaireHarness();
     try {
       h.state.beforeRelease = async () => {
-        await h.feature.controller.observeLifecycle("codex", fixtureIdentityValues.WorkbenchThreadId["thread"], answer
+        await h.feature.controller.observeLifecycle(fixtureIdentityValues.WorkbenchThreadId["thread"], answer
           ? { kind: "inputResolved", requestKey: h.questionnaire.requestKey }
           : { kind: "acceptedIntent", turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("new-turn") });
       };
@@ -574,7 +587,7 @@ test("a launched thread keeps its launch and first-message name through untitled
     const untitled = normalizeProviderSidebarEntry("codex", created);
     assert.ok(untitled?.entryKind === "thread");
     await feature.controller.ensureProviderEntry(projectId, untitled);
-    const entry = await feature.controller.getCanonicalThreadEntry(projectId, untitled.identity.threadId);
+    const entry = await feature.controller.getCanonicalThreadEntry(projectId, untitled.threadId);
     assert.ok(entry?.entryKind === "thread");
     assert.equal(entry.title, "Fix the login redirect");
     assert.equal(entry.launchId, launchId);
@@ -642,7 +655,7 @@ test("provider notification observation returns the persisted lifecycle result",
   const provider: Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }> = {
     activityAt: 1,
     entryKind: "thread" as const,
-    identity: { harness: "codex" as const, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") },
+    provider: "codex" as const, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"),
     lifecycle: { agent: { agentStatus: "working" as const, turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("turn") }, kind: "working" as const, reason: "acceptedIntent" as const, settled: false },
     metadata: { archived: false, pinned: false, snoozed: false },
     title: "Thread",
@@ -685,7 +698,7 @@ test("settlement succeeds when the thread's project worktree is gone", async () 
   const entry: Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }> = {
     activityAt: 1,
     entryKind: "thread",
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-one") },
+    provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-one"),
     lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
     metadata: { archived: false, pinned: false, snoozed: false },
     title: "Thread one",
@@ -705,11 +718,11 @@ test("settlement succeeds when the thread's project worktree is gone", async () 
   await feature.controller.readProject(fixtureIdentityValues.ProjectId.project);
   await feature.controller.ensureProviderEntry(fixtureIdentityValues.ProjectId.project, entry);
   const settled = await feature.controller.handleRequest("observer", {
-    identity: entry.identity, method: "workbench/thread-state/settle", projectId: fixtureIdentityValues.ProjectId.project,
+    threadId: entry.threadId, method: "workbench/thread-state/settle", projectId: fixtureIdentityValues.ProjectId.project,
   });
   assert.equal("result" in settled ? (settled.result as { accepted?: boolean }).accepted : false, true);
   const [record] = await database.readThreadStateRecords({
-    selection: "threads", projectId: fixtureIdentityValues.ProjectId.project, threadIds: [entry.identity.threadId],
+    selection: "threads", projectId: fixtureIdentityValues.ProjectId.project, threadIds: [entry.threadId],
   });
   assert.equal(record?.lifecycle.settled, true);
   await feature.dispose();
@@ -723,7 +736,7 @@ test("settlement waits only on Git ownership of the settling thread, never on un
   const entry: Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }> = {
     activityAt: 1,
     entryKind: "thread",
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-one") },
+    provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-one"),
     lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
     metadata: { archived: false, pinned: false, snoozed: false },
     title: "Thread one",
@@ -745,7 +758,7 @@ test("settlement waits only on Git ownership of the settling thread, never on un
   await feature.controller.ensureProviderEntry(fixtureIdentityValues.ProjectId.project, entry);
   const settle = async () => {
     const response = await feature.controller.handleRequest("observer", {
-      identity: entry.identity, method: "workbench/thread-state/settle", projectId: fixtureIdentityValues.ProjectId.project,
+      threadId: entry.threadId, method: "workbench/thread-state/settle", projectId: fixtureIdentityValues.ProjectId.project,
     });
     return "result" in response ? (response.result as { accepted?: boolean }).accepted : false;
   };
@@ -762,12 +775,12 @@ test("settlement waits only on Git ownership of the settling thread, never on un
   assert.equal(settledBeforeRelease, true);
 
   const restored = await feature.controller.handleRequest("observer", {
-    identity: entry.identity, method: "workbench/thread-state/restore", projectId: fixtureIdentityValues.ProjectId.project,
+    threadId: entry.threadId, method: "workbench/thread-state/restore", projectId: fixtureIdentityValues.ProjectId.project,
   });
   assert.equal("result" in restored ? (restored.result as { accepted?: boolean }).accepted : false, true);
   const transfer = deferred<void>();
   let settleResult: boolean | undefined;
-  const transferring = transitions.ownership([entry.identity.threadId], async () => {
+  const transferring = transitions.ownership([entry.threadId], async () => {
     await transfer.promise;
     transferredClaims = true;
   });
@@ -817,7 +830,7 @@ test("creation installs captured settings before first admission and refreshes o
       const captured = await feature.captureCreationProfile(harness, "C:/workspace", {
         kind: "snapshot", selection: { kind: "profile", profileId: "profile", settings },
       });
-      const native = { ...await feature.observeThread(providerThread("C:/workspace", "created")), harness };
+      const native = { ...await feature.observeThread(providerThread("C:/workspace", "created"), harness), harness };
       await feature.installCreatedProfile(harness, native, captured.selection);
       assert.equal(catalogueReads, 0);
       assert.deepEqual((await feature.readProviderProfile(harness, native)).selection, captured.selection);
@@ -837,7 +850,7 @@ test("creation installs captured settings before first admission and refreshes o
       const entries = (await feature.controller.getSnapshot(projectId)).entries;
       const created = entries.find(entry => entry.entryKind !== "draft");
       assert.ok(created);
-      const slot = { kind: "thread" as const, projectId, harness, threadId: created.identity.threadId };
+      const slot = { kind: "thread" as const, projectId, threadId: created.threadId };
       model = "preview-definition";
       assert.equal((await feature.controller.readComposerProfileTarget(slot))?.settings.model, model);
       assert.equal((await feature.readProviderProfile(harness, native)).selection.settings.model, "later-definition");
@@ -857,13 +870,13 @@ test("creation installs captured settings before first admission and refreshes o
 test("accepted newer work drops an unchanged questionnaire before a hold can act", async () => {
   const h = await questionnaireHarness();
   try {
-    await h.feature.controller.observeLifecycle("codex", h.provider.identity.threadId, {
+    await h.feature.controller.observeLifecycle(h.provider.threadId, {
       kind: "acceptedIntent", turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("new-turn"),
     });
     h.state.turn = { id: "native:new-turn", status: "inProgress", items: [] };
     const result = await h.feature.controller.handleRequest("observer", {
       method: "workbench/thread-state/questionnaire/hold", projectId: fixtureIdentityValues.ProjectId.project,
-      identity: h.provider.identity, requestKey: h.questionnaire.requestKey,
+      threadId: h.provider.threadId, requestKey: h.questionnaire.requestKey,
     });
     assert.equal("result" in result && (result.result as { accepted: boolean }).accepted, false);
     const entry = await h.read();
@@ -876,11 +889,11 @@ test("accepted newer work drops an unchanged questionnaire before a hold can act
 test("agent status records completion without dismissing pending input or reading the provider", async () => {
   const h = await questionnaireHarness();
   try {
-    await h.feature.controller.observeLifecycle("codex", h.provider.identity.threadId, { kind: "recoveryFailed" });
+    await h.feature.controller.observeLifecycle(h.provider.threadId, { kind: "recoveryFailed" });
     h.requests.length = 0;
     const result = await h.feature.handleManagedThreadRequest({
       id: "status", method: "workbench/thread/status",
-      params: { callerThreadId: h.provider.identity.threadId, cwd: "C:/workspace", status: "completed" },
+      params: { callerThreadId: h.provider.threadId, cwd: "C:/workspace", status: "completed" },
     });
     assert.equal(result.error, undefined);
     const entry = await h.read();
@@ -943,7 +956,7 @@ test("MCP admission consumes translated metadata without additional provider rea
   };
   const savedEntry = (await feature.controller.getSnapshot(fixtureIdentityValues.ProjectId["project"])).entries.find(entry => entry.entryKind === "thread");
   assert.ok(savedEntry?.entryKind === "thread");
-  await feature.controller.setComposerProfileTarget({ kind: "thread", projectId: fixtureIdentityValues.ProjectId["project"], ...savedEntry.identity }, selection);
+  await feature.controller.setComposerProfileTarget({ kind: "thread", projectId: fixtureIdentityValues.ProjectId["project"], threadId: savedEntry.threadId }, selection);
   const provider: ThreadReadResponse["thread"] = {
     cwd: storageRoot, id: "thread", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("untrusted-provider-project"), status: { type: "notLoaded" }, turns: [], updatedAt: 1,
     agentNickname: null, agentRole: null, canAcceptDirectInput: null, cliVersion: "", createdAt: 1,
@@ -1017,7 +1030,7 @@ for (const foreignPage of ["first", "last"] as const) {
         threadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse(local.id), harness: "codex",
       });
       assert.ok(localIdentity);
-      await feature.controller.setComposerProfileTarget({ kind: "thread", projectId, harness: "codex", threadId: localIdentity.threadId }, selection);
+      await feature.controller.setComposerProfileTarget({ kind: "thread", projectId, threadId: localIdentity.threadId }, selection);
       const neighbourIdentity = await database.identities.threads.resolve({
         threadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse(neighbour.id), harness: "codex",
       });
@@ -1025,14 +1038,14 @@ for (const foreignPage of ["first", "last"] as const) {
       const neighbourBefore = database.repository.readRecords({ selection: "threads", threadIds: [neighbourIdentity.threadId] });
       const commit = database.commitThreadState.bind(database);
       database.commitThreadState = async changes => {
-        assert.ok(changes.records?.every(record => record.identity.threadId !== neighbourIdentity.threadId) ?? true);
+        assert.ok(changes.records?.every(record => record.threadId !== neighbourIdentity.threadId) ?? true);
         await commit(changes);
       };
       assert.deepEqual(await feature.readProviderProfile("codex", observed), {
         cwd: local.cwd, projectId, selection, subagentName: null,
       });
       assert.deepEqual(await feature.getProviderMcpState(observed), { generation: null, projectId });
-      await feature.setProviderMcpGeneration(projectId, "codex", localIdentity.threadId, "generation");
+      await feature.setProviderMcpGeneration(projectId, localIdentity.threadId, "generation");
       assert.deepEqual(await feature.getProviderMcpState(observed), { generation: "generation", projectId });
       const snapshot = await feature.controller.getSnapshot(projectId);
       assert.equal(snapshot.error, null);
@@ -1061,7 +1074,6 @@ test("a relationship committed during provider pagination remains a subagent aft
     createdAt: 1,
     cwd: storageRoot,
     directSubagentIndex: 0,
-    harness: "codex",
     name: "Mimi",
     parentThreadId: fixtureIdentityValues.WorkbenchThreadId["parent"],
     profileId: "profile",
@@ -1098,7 +1110,7 @@ test("a relationship committed during provider pagination remains a subagent aft
   await feature.installSubagentRelationship(relationship);
   releaseSecondPage.resolve();
   await waitFor(async () => (await feature.controller.getSnapshot(fixtureIdentityValues.ProjectId["project"])).freshness === "fresh", "Final provider reconciliation did not finish.");
-  const child = (await feature.controller.getSnapshot(fixtureIdentityValues.ProjectId["project"])).entries.find((entry) => entry.entryKind !== "draft" && entry.identity.threadId === "child");
+  const child = (await feature.controller.getSnapshot(fixtureIdentityValues.ProjectId["project"])).entries.find((entry) => entry.entryKind !== "draft" && entry.threadId === "child");
   assert.equal(child?.entryKind, "subagent");
   await feature.dispose();
   await temporary.dispose();
@@ -1148,7 +1160,6 @@ test("provider reconciliation publishes its first page before deeper history and
   const lifecycleState = {
     checkpointCommit: "a".repeat(40),
     claimedPaths: ["one.txt"],
-    harness: "codex" as const,
     intentDescription: "Keep the parent claim visible.",
     intentName: "parent claim",
     phase: "active" as const,
@@ -1162,7 +1173,6 @@ test("provider reconciliation publishes its first page before deeper history and
   };
   const planState = {
     checkpointCommit: "b".repeat(40),
-    harness: "codex" as const,
     intentDescription: "Plan around the active owner.",
     intentName: "planned overlap",
     scopePaths: ["one.txt", "two.txt"],
@@ -1187,7 +1197,6 @@ test("provider reconciliation publishes its first page before deeper history and
         createdAt: 1,
         cwd: "C:/projects/project",
         directSubagentIndex: 0,
-        harness: "codex",
         name: "Child",
         parentThreadId: fixtureIdentityValues.WorkbenchThreadId.parent,
         profileId: "default",
@@ -1219,7 +1228,7 @@ test("provider reconciliation publishes its first page before deeper history and
   });
 
   await feature.controller.readProject(fixtureIdentityValues.ProjectId["project"]);
-  await waitFor(() => publications.some((snapshot) => "entries" in snapshot && snapshot.entries.some((entry) => entry.entryKind !== "draft" && entry.identity.harness === "codex")), "First page did not publish while deeper history remained pending.");
+  await waitFor(() => publications.some((snapshot) => "entries" in snapshot && snapshot.entries.some((entry) => entry.entryKind !== "draft" && entry.provider === "codex")), "First page did not publish while deeper history remained pending.");
   assert.deepEqual(starts, installedProviderKeys);
   assert.deepEqual(codexCursors, [null, "codex-next"]);
   assert.equal(codexRequests[0]?.workbenchRequestSource, "autoRefresh");
@@ -1236,13 +1245,13 @@ test("provider reconciliation publishes its first page before deeper history and
   assert.equal(progressive && "entries" in progressive ? progressive.freshness : null, "partial");
 
   releaseCodexNext();
-  await waitFor(() => publications.some((snapshot) => "entries" in snapshot && snapshot.entries.some((entry) => entry.entryKind !== "draft" && entry.identity.threadId === "parent")), "Deep Codex page did not publish its claimed parent.");
+  await waitFor(() => publications.some((snapshot) => "entries" in snapshot && snapshot.entries.some((entry) => entry.entryKind !== "draft" && entry.threadId === "parent")), "Deep Codex page did not publish its claimed parent.");
   const final = [...publications].reverse().find((snapshot) => "entries" in snapshot);
   assert.ok(final && "entries" in final);
   assert.equal(final.freshness, "fresh");
   assert.equal(final.error, null);
-  assert.equal(final.entries.some((entry) => entry.entryKind === "subagent" && entry.identity.threadId === "child"), true);
-  const parent = final.entries.find((entry) => entry.entryKind !== "draft" && entry.identity.threadId === "parent");
+  assert.equal(final.entries.some((entry) => entry.entryKind === "subagent" && entry.threadId === "child"), true);
+  const parent = final.entries.find((entry) => entry.entryKind !== "draft" && entry.threadId === "parent");
   assert.ok(parent && parent.entryKind !== "draft");
   assert.deepEqual({ gitArc: parent.gitArc, gitArcPlan: parent.gitArcPlan, lifecycleListCalls }, {
     gitArc: {
@@ -1264,8 +1273,8 @@ test("provider reconciliation publishes its first page before deeper history and
     },
     lifecycleListCalls: 2,
   });
-  const refreshedParent = await feature.controller.refreshGitArcState(fixtureIdentityValues.ProjectId["project"], "codex", fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("parent"));
-  assert.equal(refreshedParent?.identity.threadId, "parent");
+  const refreshedParent = await feature.controller.refreshGitArcState(fixtureIdentityValues.ProjectId["project"], fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("parent"));
+  assert.equal(refreshedParent?.threadId, "parent");
   assert.deepEqual((refreshedParent as { gitArc?: unknown } | null)?.gitArc, {
     checkpointCommit: lifecycleState.checkpointCommit,
     claimedPaths: ["one.txt"],
@@ -1380,7 +1389,7 @@ test("managed title commands use the workbench-recorded title as the mutation pr
 
   assert.deepEqual(response, {
     id: 1,
-    result: { harness: "codex", threadId: "thread-one", title: "" },
+    result: { threadId: "thread-one", title: "" },
   });
   assert.deepEqual(requests[0], {
     harness: "codex",
@@ -1400,7 +1409,7 @@ test("managed title commands use the workbench-recorded title as the mutation pr
   });
   assert.deepEqual(initiallyNamed, {
     id: 2,
-    result: { changed: true, harness: "codex", threadId: "thread-one", title: "Current task" },
+    result: { changed: true, threadId: "thread-one", title: "Current task" },
   });
 
   const named = await feature.handleManagedThreadRequest({
@@ -1410,7 +1419,7 @@ test("managed title commands use the workbench-recorded title as the mutation pr
   });
   assert.deepEqual(named, {
     id: 3,
-    result: { harness: "codex", threadId: "thread-one", title: "Current task" },
+    result: { threadId: "thread-one", title: "Current task" },
   });
 
   const providerSetCount = requests.filter(({ method }) => method === "thread/name/set").length;
@@ -1428,7 +1437,7 @@ test("managed title commands use the workbench-recorded title as the mutation pr
     });
     assert.deepEqual(alreadyCurrent, {
       id,
-      result: { changed: false, harness: "codex", threadId: "thread-one", title: "Current task" },
+      result: { changed: false, threadId: "thread-one", title: "Current task" },
     });
   }
   assert.equal(requests.filter(({ method }) => method === "thread/name/set").length, providerSetCount);
@@ -1470,13 +1479,13 @@ test("managed title commands use the workbench-recorded title as the mutation pr
   });
   assert.deepEqual(renamed, {
     id: 6,
-    result: { changed: true, harness: "codex", threadId: "thread-one", title: "New overarching task" },
+    result: { changed: true, threadId: "thread-one", title: "New overarching task" },
   });
   // Only the two accepted sets may rename the provider.
   assert.equal(requests.filter(({ method }) => method === "thread/name/set").length, 2);
 
   const titleEntry = (await feature.controller.getSnapshot(fixtureIdentityValues.ProjectId["project"])).entries.find((entry) => (
-    entry.entryKind !== "draft" && entry.identity.threadId === "thread-one"
+    entry.entryKind !== "draft" && entry.threadId === "thread-one"
   ));
   assert.deepEqual(
     titleEntry && "previousTitles" in titleEntry
@@ -1494,7 +1503,7 @@ test("managed title commands use the workbench-recorded title as the mutation pr
   });
   assert.deepEqual(providerLabelCannotClear, {
     id: 7,
-    result: { harness: "codex", threadId: "thread-one", title: "New overarching task" },
+    result: { threadId: "thread-one", title: "New overarching task" },
   });
 
   const stillNamed = await feature.handleManagedThreadRequest({
@@ -1553,7 +1562,7 @@ test("expired settled threads reach repository retention through the feature bou
     }],
     version: 3,
   });
-  const pruned: Array<{ projectId: string; identities: ReadonlyArray<{ harness: WorkbenchHarness; threadId: string }> }> = [];
+  const pruned: Array<{ projectId: string; identities: ReadonlyArray<{ threadId: string }> }> = [];
   const feature = createFeature({
     database,
     getProjectCatalog: () => ({ data: [], rootPath: storageRoot }),
@@ -1573,7 +1582,7 @@ test("expired settled threads reach repository retention through the feature bou
 
   await feature.controller.readProject(fixtureIdentityValues.ProjectId["project"]);
   await waitFor(() => pruned.length === 1, "Expired thread did not reach Git retention through the feature.");
-  assert.deepEqual(pruned, [{ projectId: fixtureIdentityValues.ProjectId.project, identities: [identity] }]);
+  assert.deepEqual(pruned, [{ projectId: fixtureIdentityValues.ProjectId.project, identities: [{ threadId: identity.threadId }] }]);
   await feature.dispose();
   await temporary.dispose();
 });
@@ -1589,7 +1598,6 @@ test("provider reconciliation cannot overwrite a newer resolved Git arc projecti
   const lifecycleState = () => ({
     checkpointCommit: resolved ? "b".repeat(40) : activeClaim.checkpointCommit,
     claimedPaths: resolved ? [] : activeClaim.claimedPaths,
-    harness: "codex" as const,
     intentDescription: "",
     intentName: "settle projection",
     phase: resolved ? "resolved" as const : "active" as const,
@@ -1611,7 +1619,7 @@ test("provider reconciliation cannot overwrite a newer resolved Git arc projecti
     updatedAt: resolved ? "2026-08-23T00:01:00.000Z" : activeClaim.updatedAt,
   });
   const planState = {
-    checkpointCommit: "c".repeat(40), harness: "codex" as const, intentDescription: "",
+    checkpointCommit: "c".repeat(40), intentDescription: "",
     intentName: "old plan", scopePaths: ["owned.ts"], threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-one"), updatedAt: "2026-08-23T00:00:00.000Z",
   };
   const feature = createFeature({
@@ -1660,7 +1668,7 @@ test("provider reconciliation cannot overwrite a newer resolved Git arc projecti
       checkpointCommit: "e".repeat(40), intentDescription: "", intentName: "stale plan",
       scopePaths: ["stale.ts"], updatedAt: "2026-08-22T00:00:00.000Z",
     },
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-one") },
+    provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-one"),
     lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
     metadata: { archived: false, pinned: false, snoozed: false },
     title: "Thread one",
@@ -1668,23 +1676,23 @@ test("provider reconciliation cannot overwrite a newer resolved Git arc projecti
   await feature.controller.readProject(fixtureIdentityValues.ProjectId["project"]);
   await waitFor(async () => {
     const snapshot = await feature.controller.getSnapshot(fixtureIdentityValues.ProjectId["project"]);
-    const entry = snapshot.entries.find((candidate) => candidate.entryKind !== "draft" && candidate.identity.threadId === "thread-one");
+    const entry = snapshot.entries.find((candidate) => candidate.entryKind !== "draft" && candidate.threadId === "thread-one");
     return transitionCount === 1 && secondPageStarted && entry?.entryKind === "thread"
       && entry.gitArc?.checkpointCommit === activeClaim.checkpointCommit
       && entry.gitArcPlan?.checkpointCommit === planState.checkpointCommit;
   }, "The initial Git snapshot did not repair stale state before provider pagination.");
   resolved = true;
-  const refreshed = await feature.controller.refreshGitArcState(fixtureIdentityValues.ProjectId["project"], "codex", fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-one"));
+  const refreshed = await feature.controller.refreshGitArcState(fixtureIdentityValues.ProjectId["project"], fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-one"));
   assert.equal(refreshed?.entryKind === "thread" ? refreshed.gitArc?.phase : null, "resolved");
   secondPageGate.resolve();
   await waitFor(async () => {
     const snapshot = await feature.controller.getSnapshot(fixtureIdentityValues.ProjectId["project"]);
-    const entry = snapshot.entries.find((candidate) => candidate.entryKind !== "draft" && candidate.identity.threadId === "thread-one");
+    const entry = snapshot.entries.find((candidate) => candidate.entryKind !== "draft" && candidate.threadId === "thread-one");
     return transitionCount === 2 && entry?.entryKind === "thread" && entry.gitArc?.phase === "resolved" && entry.gitArcPlan === null;
   }, "The final reconciliation did not preserve the resolved Git projection.");
   assert.equal(transitionCount, 2);
   const final = await feature.controller.getSnapshot(fixtureIdentityValues.ProjectId["project"]);
-  const thread = final.entries.find((entry) => entry.entryKind !== "draft" && entry.identity.threadId === "thread-one");
+  const thread = final.entries.find((entry) => entry.entryKind !== "draft" && entry.threadId === "thread-one");
   assert.ok(thread && thread.entryKind === "thread");
   assert.deepEqual(thread.gitArc, {
     checkpointCommit: "b".repeat(40), claimedPaths: [], intentDescription: "", intentName: "settle projection",
@@ -1730,7 +1738,7 @@ test("managed resume validates the provider thread before requesting lifecycle-o
   const database = createThreadStateDatabase(storageRoot, [["thread-one", "codex"]]);
   database.admitRecord({
     ...storedRecordDefaults,
-    identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-one") },
+    provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-one"),
     entryKind: "thread", activityAt: 1, title: "Current task", providerObserved: true,
     metadata: { archived: false, pinned: false, snoozed: false },
     lifecycle: { kind: "working", reason: "acceptedIntent", settled: false,
@@ -1822,43 +1830,43 @@ test("observed title mutations update the provider and published sidebar togethe
   await feature.controller.readProject(fixtureIdentityValues.ProjectId["project"]);
   await waitFor(() => publications.some((snapshot) => (
     "entries" in snapshot
-    && snapshot.entries.some((entry) => entry.entryKind !== "draft" && entry.identity.threadId === "thread-one")
+    && snapshot.entries.some((entry) => entry.entryKind !== "draft" && entry.threadId === "thread-one")
   )), "Provider title entry did not load.");
   publications.length = 0;
 
   const renamed = await feature.controller.handleRequest("observer", {
-    identity: { harness: "codex", threadId: "thread-one" },
+    threadId: "thread-one",
     method: "workbench/thread-state/title/set",
     projectId: fixtureIdentityValues.ProjectId.project,
     title: '  "Renamed   thread..."  ',
   });
 
   assert.deepEqual(renamed, {
-    result: { identity: { harness: "codex", threadId: "thread-one" }, ok: true, title: "Renamed thread" },
+    result: { threadId: "thread-one", ok: true, title: "Renamed thread" },
   });
   assert.deepEqual(titleRequests, [{
     harness: "codex",
     params: { name: "Renamed thread", threadId: "native:thread-one" },
   }]);
-  const renamedEntry = (await feature.controller.getSnapshot(fixtureIdentityValues.ProjectId["project"])).entries.find((entry) => entry.entryKind !== "draft" && entry.identity.threadId === "thread-one");
+  const renamedEntry = (await feature.controller.getSnapshot(fixtureIdentityValues.ProjectId["project"])).entries.find((entry) => entry.entryKind !== "draft" && entry.threadId === "thread-one");
   assert.equal(renamedEntry?.title, "Renamed thread");
   const lastPublication = publications.at(-1);
   const publishedEntry = lastPublication && "entries" in lastPublication
-    ? lastPublication.entries.find((entry) => entry.entryKind !== "draft" && entry.identity.threadId === "thread-one")
+    ? lastPublication.entries.find((entry) => entry.entryKind !== "draft" && entry.threadId === "thread-one")
     : null;
   assert.equal(publishedEntry?.title, "Renamed thread");
 
   rejectTitle = true;
   const publicationCount = publications.length;
   const rejected = await feature.controller.handleRequest("observer", {
-    identity: { harness: "codex", threadId: "thread-one" },
+    threadId: "thread-one",
     method: "workbench/thread-state/title/set",
     projectId: fixtureIdentityValues.ProjectId.project,
     title: "Rejected title",
   });
   assert.deepEqual(rejected, { error: { code: "threadTitleMutationFailed", message: "Provider rejected title" } });
   assert.equal(publications.length, publicationCount);
-  assert.equal((await feature.controller.getSnapshot(fixtureIdentityValues.ProjectId["project"])).entries.find((entry) => entry.entryKind !== "draft" && entry.identity.threadId === "thread-one")?.title, "Renamed thread");
+  assert.equal((await feature.controller.getSnapshot(fixtureIdentityValues.ProjectId["project"])).entries.find((entry) => entry.entryKind !== "draft" && entry.threadId === "thread-one")?.title, "Renamed thread");
 
   await feature.dispose();
   await temporary.dispose();

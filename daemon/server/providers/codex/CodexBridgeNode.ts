@@ -144,7 +144,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         if (response.error) throw new Error(response.error.message);
       });
       signal.throwIfAborted();
-      await persist(() => threadState.setProviderMcpGeneration(state.projectId, "codex", threadIdentity.knownThread(ThreadReferenceSchema.parse(thread.id)).threadId, generation));
+      await persist(() => threadState.setProviderMcpGeneration(state.projectId, threadIdentity.knownThread(ThreadReferenceSchema.parse(thread.id)).threadId, generation));
       signal.throwIfAborted();
       applyServerCodexPermissions(
         request,
@@ -218,7 +218,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           const cwd = record(request.params)?.cwd;
           if (typeof cwd !== "string") throw new Error("A fresh session requires the current session's cwd.");
           const configured = await configureProfileRequests(
-            { resumeRequest: nativeRequest }, await threadState.readKnownThreadProfile("codex", workbenchReplacementFor, cwd), null, signal,
+            { resumeRequest: nativeRequest }, await threadState.readKnownThreadProfile(workbenchReplacementFor, cwd), null, signal,
           );
           const context = readWorkbenchPromptContext(configured.resumeRequest);
           return create({

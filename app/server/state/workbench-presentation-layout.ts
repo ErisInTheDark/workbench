@@ -33,7 +33,7 @@ type LayoutSelection =
 
 function rowIdentity(row: WorkbenchLogicalThreadRow) {
   return row.entry.entryKind === "draft" ? `draft:${row.entry.draft.draftId}`
-    : `thread:${row.location.daemonId}/${row.location.projectId}/${row.entry.identity.threadId}`;
+    : `thread:${row.location.daemonId}/${row.location.projectId}/${row.entry.threadId}`;
 }
 
 function memberIdentity(member: Layout["members"][number]) {
@@ -74,7 +74,7 @@ export function createPresentationLayoutMutation(
       scope: selection.scope, logicalProjectId: selection.logicalProjectId, folderId,
       position: members.length, kind: row.entry.entryKind === "draft" ? "draft" : "thread",
       draftId: row.entry.entryKind === "draft" ? row.entry.draft.draftId : null,
-      thread: row.entry.entryKind === "draft" ? null : { location: row.location, threadId: row.entry.identity.threadId },
+      thread: row.entry.entryKind === "draft" ? null : { location: row.location, threadId: row.entry.threadId },
     });
   };
   if (selection.scope === "home") {

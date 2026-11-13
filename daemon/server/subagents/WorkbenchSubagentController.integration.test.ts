@@ -192,14 +192,14 @@ test("older children remain listable and name-addressable before settled history
   const historicalId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("unrelated-thread");
   const { reservationId, ...reserved } = await store.reserve({
     reservationId: randomUUID(), parentThreadId: callerThreadId, projectId: testProjectIds.workbench,
-    harness: "codex", cwd, name: "Mimi", title: "Previous work", profileId: profile().id,
+    cwd, name: "Mimi", title: "Previous work", profileId: profile().id,
     profileName: profile().name, createdAt: 1, updatedAt: 1,
   });
   const historical = { ...reserved, threadId: historicalId };
   await store.replace(callerThreadId, reservationId, historical);
   const writeState = (record: WorkbenchSubagentRelationship, settled: boolean) => {
     const state: WorkbenchThreadStateRecord = {
-      ...record, entryKind: "subagent", identity: { harness: record.harness, threadId: record.threadId },
+      ...record, entryKind: "subagent", provider: "codex", threadId: record.threadId,
       activityAt: 1, pinned: false, lifecycle: { kind: "completed", reason: "agentCompleted", settled, agent: { agentStatus: "completed" } },
       profile: null, providerObserved: true, settledAt: settled ? 2 : null,
       gitHistoryCleanedAt: null, mcpGeneration: null,
@@ -231,7 +231,7 @@ test("older children remain listable and name-addressable before settled history
     },
     stopThread: async id => { stopped.push(id); },
     threadState: {
-      getEntry: async (projectId, _harness, threadId) =>
+      getEntry: async (projectId, threadId) =>
         fixture.database.repository.readRecords({ selection: "threads", threadIds: [threadId], projectId })[0] ?? null,
       mutate: async () => { throw new Error("Unexpected state mutation"); },
       subscribe: () => () => {},

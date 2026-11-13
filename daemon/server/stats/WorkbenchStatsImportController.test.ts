@@ -28,7 +28,7 @@ function progress(
 
 const discovery = {
   checkpointCommit: "a".repeat(40),
-  checkpointRef: "refs/worktree/agents/codex/claim-thread/checkpoints/one",
+  checkpointRef: "refs/worktree/workbench/threads/claim-thread/checkpoints/one",
   harness: "codex" as const,
   observedAt: 1,
   projectId: "project",

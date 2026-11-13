@@ -13,7 +13,7 @@ type ReadInput = Parameters<NonNullable<ConstructorParameters<typeof ThreadGitAr
 function entry(checkpoint: string): Entry {
   return {
     entryKind: "thread",
-    identity: { harness: "codex", threadId: "thread" },
+    provider: "codex", threadId: "thread",
     lifecycle: { kind: "completed", reason: "agentCompleted", settled: false },
     gitArc: {
       checkpointCommit: checkpoint.repeat(40), claimedPaths: ["src/a.ts"], intentDescription: "", intentName: "work",

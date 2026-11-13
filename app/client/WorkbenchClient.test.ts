@@ -371,7 +371,7 @@ test("project row selections retarget one subscription without blanking or refet
     logicalProjectId: logicalId, location, hostname: "local", rootPath: project.rootPath,
     entry: {
       entryKind: "thread" as const, title: "first", activityAt: 1,
-      identity: { harness: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("first") },
+      provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("first"),
       metadata: { archived: false, pinned: false, snoozed: false },
       lifecycle: { kind: "needsAttention" as const, reason: "noActiveTurn" as const, settled: false },
     },
@@ -398,7 +398,7 @@ test("project row selections retarget one subscription without blanking or refet
   const secondRow = {
     ...firstRow, logicalProjectId: secondId, location: secondLocation, rootPath: "C:/git/app/other",
     entry: { ...firstRow.entry, title: "second",
-      identity: { harness: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("second") } },
+      provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("second") },
   } satisfies WorkbenchLogicalThreadRow;
   await socket.observation(rows, { kind: "projectThreads", phase: "current", failure: null,
     data: membership([firstRow, secondRow]) }, 3);
@@ -537,21 +537,21 @@ test("observed unsettled opencode threads warm their source but settled and code
     logicalProjectId: logicalId, location, hostname: "local", rootPath: project.rootPath,
     entry: {
       entryKind: "thread" as const, title: "thread", activityAt: 1,
-      identity: { harness: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("thread") },
+      provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("thread"),
       metadata: { archived: false, pinned: false, snoozed: false },
       lifecycle: { kind: "needsAttention" as const, reason: "noActiveTurn" as const, settled: false },
     },
   } satisfies WorkbenchLogicalThreadRow;
   await socket.observation(rows, { kind: "projectThreads", phase: "current", failure: null,
     data: membership([base, { ...base, entry: { ...base.entry,
-      identity: { harness: "opencode", threadId: WorkbenchThreadIdSchema.parse("settled") },
+      provider: "opencode", threadId: WorkbenchThreadIdSchema.parse("settled"),
       lifecycle: { kind: "completed", reason: "providerInactive", settled: true } } }]) });
   await Promise.resolve();
   assert.equal(socket.sent.some(request => request.method === "workspace/command"
     && request.params.method === "models/list" && request.params.params?.provider === "opencode"), false);
   await socket.observation(rows, { kind: "projectThreads", phase: "current", failure: null,
     data: membership([{ ...base, entry: { ...base.entry,
-      identity: { harness: "opencode", threadId: WorkbenchThreadIdSchema.parse("unsettled") } } }]) }, 2);
+      provider: "opencode", threadId: WorkbenchThreadIdSchema.parse("unsettled") } }]) }, 2);
   const warming = await socket.request("workspace/command", 0, request => request.params.method === "models/list"
     && request.params.params?.provider === "opencode");
   assert.deepEqual(warming.params.scope, { kind: "installation", daemonId });
@@ -653,11 +653,11 @@ test("a thread owner uses its projected folder label", async context => {
   await socket.observation(projects, { kind: "projects", phase: "current", failure: null, data });
   const threadId = WorkbenchThreadIdSchema.parse(crypto.randomUUID());
   const route = createLogicalExistingThreadRoute(logicalId,
-    { kind: "provider", harness: "codex", threadId }, null);
+    { kind: "provider", threadId }, null);
   assert.equal((await client.controls.applyRoute(route)).pending, true);
   const owner = await socket.request("workspace/observe", 0, request => request.params.query.kind === "threadOwner");
   await socket.observation(owner, { kind: "threadOwner", phase: "current", failure: null, data: {
-    phase: "current", identity: { threadId, projectId: project.id, harness: "codex" },
+    phase: "current", identity: { threadId, projectId: project.id, provider: "codex" },
     location, logicalProjectId: logicalId,
   } });
   const opening = client.controls.applyRoute(route);
@@ -682,7 +682,7 @@ const ownerOf = (socket: ObservedSocket, threadId: string) => threadOwnerRequest
   request.params.query.kind === "threadOwner" && request.params.query.threadId === threadId);
 const landOwner = (socket: ObservedSocket, request: NonNullable<ReturnType<typeof ownerOf>>, threadId: WorkbenchThreadId, projectId: typeof project.id) =>
   socket.observation(request, { kind: "threadOwner", phase: "current", failure: null, data: {
-    phase: "current", identity: { threadId, projectId, harness: "codex" },
+    phase: "current", identity: { threadId, projectId, provider: "codex" },
     location: { daemonId, projectId }, logicalProjectId: logicalId,
   } });
 
@@ -701,7 +701,7 @@ test("a subagent is addressed through its own owner, never its parent's", async 
   const parentId = WorkbenchThreadIdSchema.parse(crypto.randomUUID());
   const childId = WorkbenchThreadIdSchema.parse(crypto.randomUUID());
   await client.controls.applyRoute(createLogicalExistingThreadRoute(logicalId,
-    { kind: "subagent", harness: "codex", parentThreadId: parentId, threadId: childId }, null));
+    { kind: "subagent", parentThreadId: parentId, threadId: childId }, null));
 
   const childOwner = ownerOf(socket, childId);
   assert.ok(childOwner, "the shown child's owner is looked up");
@@ -754,11 +754,11 @@ test("viewing a thread browses the thread's own folder over the folder the url l
   await socket.observation(projects, { kind: "projects", phase: "current", failure: null, data });
   const threadId = WorkbenchThreadIdSchema.parse(crypto.randomUUID());
   const route = { ...createLogicalExistingThreadRoute(logicalId,
-    { kind: "provider", harness: "codex", threadId }, null), folderAddress: ["bak"] };
+    { kind: "provider", threadId }, null), folderAddress: ["bak"] };
   assert.equal((await client.controls.applyRoute(route)).pending, true);
   const owner = await socket.request("workspace/observe", 0, request => request.params.query.kind === "threadOwner");
   await socket.observation(owner, { kind: "threadOwner", phase: "current", failure: null, data: {
-    phase: "current", identity: { threadId, projectId: other.projectId, harness: "codex" },
+    phase: "current", identity: { threadId, projectId: other.projectId, provider: "codex" },
     location: other, logicalProjectId: logicalId,
   } });
   const opening = client.controls.applyRoute(route);
@@ -815,11 +815,11 @@ test("a resolved existing thread starts its observation while catalogue metadata
   await socket.observation(projects, { kind: "projects", phase: "stale", failure: null, data });
   const threadId = WorkbenchThreadIdSchema.parse(crypto.randomUUID());
   const route = createLogicalExistingThreadRoute(logicalId,
-    { kind: "provider", harness: "codex", threadId }, null);
+    { kind: "provider", threadId }, null);
   assert.equal((await client.controls.applyRoute(route)).pending, true);
   const owner = await socket.request("workspace/observe", 0, request => request.params.query.kind === "threadOwner");
   await socket.observation(owner, { kind: "threadOwner", phase: "current", failure: null, data: {
-    phase: "current", identity: { threadId, projectId: project.id, harness: "codex" },
+    phase: "current", identity: { threadId, projectId: project.id, provider: "codex" },
     location, logicalProjectId: logicalId,
   } });
   const opening = client.controls.applyRoute(route);
@@ -860,12 +860,12 @@ test("a thread viewed from another project keeps demand for its owning project r
   await socket.observation(projects, { kind: "projects", phase: "stale", failure: null, data });
   const threadId = WorkbenchThreadIdSchema.parse(crypto.randomUUID());
   const route = createLogicalExistingThreadRoute(logicalId,
-    { kind: "provider", harness: "codex", threadId }, null);
+    { kind: "provider", threadId }, null);
   assert.equal((await client.controls.applyRoute(route)).pending, true);
   const owner = await socket.request("workspace/observe", 0, request => request.params.query.kind === "threadOwner");
   const ownerRowOffset = socket.sent.length;
   await socket.observation(owner, { kind: "threadOwner", phase: "current", failure: null, data: {
-    phase: "current", identity: { threadId, projectId: ownerLocation.projectId, harness: "codex" },
+    phase: "current", identity: { threadId, projectId: ownerLocation.projectId, provider: "codex" },
     location: ownerLocation, logicalProjectId: ownerLogicalId,
   } });
   const opening = client.controls.applyRoute(route);

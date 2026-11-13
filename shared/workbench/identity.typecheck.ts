@@ -11,7 +11,7 @@ import type { getProjectQualifiedThreadDisplayKey, getThreadDisplayThreadKey } f
 type Assert<Value extends true> = Value;
 type Distinct<Left, Right> = Left extends Right ? false : Right extends Left ? false : true;
 type ThreadProfileId = Extract<WorkbenchComposerProfileSlot, { kind: "thread" }>["threadId"];
-type DisplayThreadId = Parameters<typeof getThreadDisplayThreadKey>[1];
+type DisplayThreadId = Parameters<typeof getThreadDisplayThreadKey>[0];
 type LocalKey = ReturnType<typeof getThreadDisplayThreadKey>;
 type QualifiedKey = ReturnType<typeof getProjectQualifiedThreadDisplayKey>;
 

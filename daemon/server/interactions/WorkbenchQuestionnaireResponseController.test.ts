@@ -222,8 +222,8 @@ test("admitted native turns settle questionnaire history under SQLite canonical 
       harnessId: "codex", state: "inProgress", createdAt: 1, startedAt: 1, endedAt: null, durationMs: null,
     });
     assert.notEqual(turn.turnId, nativeAdmittedTurnId);
-    database.prepare(`INSERT INTO workbench_thread_states(thread_id, thread_kind, harness_id, title, activity_at, provider_observed)
-      VALUES (?, 'topLevel', 'codex', 'thread', 1, 1)`).run(thread.threadId);
+    database.prepare(`INSERT INTO workbench_thread_states(thread_id, thread_kind, title, activity_at, provider_observed)
+      VALUES (?, 'topLevel', 'thread', 1, 1)`).run(thread.threadId);
     const repository = new WorkbenchThreadStateQuestionnaireRepository(database);
     const pending = { ...questionnaire, turnId: null, itemId: null };
     repository.replace(thread.threadId, { pending, history: [] });

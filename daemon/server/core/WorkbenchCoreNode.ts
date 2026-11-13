@@ -62,6 +62,7 @@ import WorkbenchWebSocketNode from "../transport/WorkbenchWebSocketNode";
 import WorkbenchVoiceNode from "../voice/WorkbenchVoiceNode";
 import WorkbenchInstallationUpdateNode from "../runtime/WorkbenchInstallationUpdateNode";
 import { createWorktreeGitTransitions } from "../git/worktree-git-transitions";
+import GitArcStorageLayout from "../lib/workbench/git/GitArcStorageLayout";
 import WorkbenchCoreGitFeature from "./WorkbenchCoreGitFeature";
 import WorkbenchCoreProjectsFeature from "./WorkbenchCoreProjectsFeature";
 import WorkbenchCoreStatsFeature from "./WorkbenchCoreStatsFeature";
@@ -120,7 +121,11 @@ function createWorkbenchCoreFeature(
   const modules = createModules();
   const projects = new WorkbenchCoreProjectsFeature({ context, database, initialCatalog });
   const { catalog: projectCatalog, settings } = projects;
-  const worktreeGitTransitions = createWorktreeGitTransitions(threadTransitions);
+  // The Git arc feature resolves owners at repository boundaries; it exists before any gated transition runs.
+  const arcStorage = new GitArcStorageLayout(async input => await git.gitArc.resolveLegacyOwner(input));
+  const worktreeGitTransitions = createWorktreeGitTransitions(threadTransitions, process.platform, {
+    prepare: async (worktreePath, exclusive) => await arcStorage.ensure(worktreePath, exclusive),
+  });
   let threadState: WorkbenchThreadStateFeature | null = null;
   /** Turn runtime and thread facts are wired before thread state exists; their facts reach the index once it does. */
   let threadSummaries: WorkbenchThreadSummaryIndex | null = null;
@@ -222,7 +227,6 @@ function createWorkbenchCoreFeature(
       if (!identity) throw new Error("Accepted message has no canonical Workbench thread identity.");
       await lookup.requireThreadState().controller.acceptAdmission(
         identity.projectId,
-        admitted.harness,
         identity.threadId,
         { kind: admitted.kind, turnId: WorkbenchTurnIdSchema.parse(admitted.turnId) },
         admitted.firstMessagePreview,
@@ -295,10 +299,9 @@ function createWorkbenchCoreFeature(
   });
   const summaries = threadSummaries;
   const busyThreads = threadBusy = new WorkbenchThreadBusyTracker({
-    readWorkingThreadIds: async () => (await Promise.all(installedProviderKeys.map(harness =>
-      database.readThreadStateRecords({ selection: "working", harness })))).flat().map(record => record.identity.threadId),
+    readWorkingThreadIds: async () => (await database.readThreadStateRecords({ selection: "working" })).map(record => record.threadId),
     subscribe: listener => threadStateController.subscribe((_projectId, entry) => {
-      if (entry.entryKind !== "draft") listener(entry.identity.threadId, entry.lifecycle.kind === "working");
+      if (entry.entryKind !== "draft") listener(entry.threadId, entry.lifecycle.kind === "working");
     }),
     hold: reason => context.busy.hold("threads", reason),
     log: logProcess,
@@ -335,7 +338,7 @@ function createWorkbenchCoreFeature(
     database,
     threads: {
       onSettled: listener => threadStateController.subscribe((_projectId, entry) => {
-        if (entry.entryKind !== "draft" && entry.lifecycle.settled) listener(entry.identity.threadId);
+        if (entry.entryKind !== "draft" && entry.lifecycle.settled) listener(entry.threadId);
       }),
       settled: async threadId => (await lookup.entry(threadId))?.lifecycle.settled ?? null,
     },
@@ -354,15 +357,14 @@ function createWorkbenchCoreFeature(
     },
   });
   const readWorkingThreads = async () => {
-    const records = (await Promise.all(installedProviderKeys.map(harness =>
-      database.readThreadStateRecords({ selection: "working", harness })))).flat();
-    const identities = await Promise.all(records.map(record => lookup.identity(record.identity.threadId)));
+    const records = await database.readThreadStateRecords({ selection: "working" });
+    const identities = await Promise.all(records.map(record => lookup.identity(record.threadId)));
     return identities.flatMap(identity => identity ? [{ projectId: identity.projectId, threadId: identity.threadId }] : []);
   };
   const mcpProjectServers = new McpProjectServerLifetime({
     readWorking: readWorkingThreads,
     subscribe: listener => threadStateController.subscribe((projectId, entry) => {
-      if (entry.entryKind !== "draft") listener(projectId, entry.identity.threadId, entry.lifecycle.kind === "working");
+      if (entry.entryKind !== "draft") listener(projectId, entry.threadId, entry.lifecycle.kind === "working");
     }),
     active: projectId => mcpServers.noteFolderActive(projectId),
     release: projectId => {

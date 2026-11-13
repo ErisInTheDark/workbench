@@ -58,7 +58,7 @@ function controllerTest<Key extends keyof ControllerFixtureState>(
 
 async function checkClaimLoss({ source }: ControllerBranch<"workspace">) {
   const controller = new WorkbenchGitCheckpointController();
-  const identity = { cwd: source, harness: "codex" as const, threadId: "adopt-thread" };
+  const identity = { cwd: source, threadId: "adopt-thread" };
   await fs.writeFile(path.join(source, "one.txt"), "boundary\n");
   await controller.releaseArc({ ...identity, disown: true });
   assert.deepEqual((await controller.compare(identity)).changes, []);
@@ -79,7 +79,7 @@ async function checkClaimLoss({ source }: ControllerBranch<"workspace">) {
 controllerTest("status", "status and proposal reads preserve pending state, materialisation boundaries and accepted receipts", async (fixture) => {
   const { repository, source, state } = fixture;
   const controller = new WorkbenchGitCheckpointController();
-  const identity = { cwd: source, harness: "codex" as const, threadId: "partial-thread" };
+  const identity = { cwd: source, threadId: "partial-thread" };
   const proposal = { proposalId: state.proposalId };
   const before = await repository.listRefsWithValues("refs/worktree");
   const pending = await controller.readStatus(identity);
@@ -132,7 +132,7 @@ controllerTest("status", "status and proposal reads preserve pending state, mate
 controllerTest("workspace", "workspace status, recent dirt and claim loss reuse one ownership history", async (fixture) => {
   const { source } = fixture;
   const controller = new WorkbenchGitCheckpointController();
-  const other = { cwd: source, harness: "codex" as const, threadId: "adopt-thread" };
+  const other = { cwd: source, threadId: "adopt-thread" };
   await fs.writeFile(path.join(source, "one.txt"), "other work\n");
   await fs.mkdir(path.join(source, "nested"));
   await fs.writeFile(path.join(source, "nested", "child.txt"), "owned child\n");
@@ -182,7 +182,6 @@ controllerTest("registry", "registry ownership preserves overlap, release, idemp
     registry.claim({
       checkpointCommit,
       claimedPaths: ["one.txt"],
-      harness: "codex",
       intentDescription: "",
       intentName: "change one",
       proposalId: null,
@@ -191,7 +190,6 @@ controllerTest("registry", "registry ownership preserves overlap, release, idemp
     new GitArcRegistry(repository).claim({
       checkpointCommit,
       claimedPaths: ["one.txt"],
-      harness: "opencode",
       intentDescription: "",
       intentName: "change one too",
       proposalId: null,
@@ -204,7 +202,6 @@ controllerTest("registry", "registry ownership preserves overlap, release, idemp
   await assert.rejects(registry.claim({
     checkpointCommit,
     claimedPaths: ["one.txt", "two.txt"],
-    harness: "codex",
     intentDescription: "inspect overlap",
     intentName: "change both",
     proposalId: null,
@@ -214,15 +211,14 @@ controllerTest("registry", "registry ownership preserves overlap, release, idemp
   await registry.claim({
     checkpointCommit,
     claimedPaths: ["two.txt"],
-    harness: "codex",
     intentDescription: "change the independent file",
     intentName: "change two",
     proposalId: null,
     threadId: "thread-three",
   });
   assert.equal((await registry.read()).state.entries.length, 2);
-  await registry.release({ harness: owner.harness, threadId: owner.threadId });
-  assert.equal(await registry.find({ harness: owner.harness, threadId: owner.threadId }), null);
+  await registry.release({ threadId: owner.threadId });
+  assert.equal(await registry.find({ threadId: owner.threadId }), null);
   assert.equal(await fs.readFile(path.join(source, "one.txt"), "utf8"), "one\n");
   await checkRegistryRetries(repository);
 });
@@ -233,7 +229,6 @@ async function checkRegistryRetries(repository: WorkbenchGitRepository) {
   const initial = await registry.claim({
     checkpointCommit: initialCheckpoint,
     claimedPaths: ["two.txt"],
-    harness: "codex",
     intentDescription: "",
     intentName: "change one",
     proposalId: null,
@@ -242,7 +237,6 @@ async function checkRegistryRetries(repository: WorkbenchGitRepository) {
   assert.deepEqual(await registry.claim({
     checkpointCommit: initialCheckpoint,
     claimedPaths: ["two.txt"],
-    harness: "codex",
     intentDescription: "ignored retry text",
     intentName: "ignored retry name",
     proposalId: null,
@@ -251,7 +245,6 @@ async function checkRegistryRetries(repository: WorkbenchGitRepository) {
   await assert.rejects(registry.claim({
     checkpointCommit: "1".repeat(40),
     claimedPaths: ["two.txt"],
-    harness: "codex",
     intentDescription: "",
     intentName: "different arc",
     proposalId: null,
@@ -261,7 +254,6 @@ async function checkRegistryRetries(repository: WorkbenchGitRepository) {
   const replacement = await registry.prepareClaim({
     checkpointCommit: "2".repeat(40),
     claimedPaths: ["two.txt"],
-    harness: "codex",
     intentDescription: "",
     intentName: "continued arc",
     proposalId: null,
@@ -272,7 +264,6 @@ async function checkRegistryRetries(repository: WorkbenchGitRepository) {
   await assert.rejects(registry.prepareClaim({
     checkpointCommit: "3".repeat(40),
     claimedPaths: ["two.txt"],
-    harness: "codex",
     intentDescription: "",
     intentName: "stale continuation",
     proposalId: null,
@@ -297,7 +288,6 @@ controllerTest("empty", "empty and ignored plans preserve visibility and no-op b
   const controller = new WorkbenchGitCheckpointController();
   const plan = await controller.createPlan({
     cwd: source,
-    harness: "codex",
     intentName: "empty diagnostic plan",
     paths: [],
     threadId: "empty-plan-thread",
@@ -308,7 +298,6 @@ controllerTest("empty", "empty and ignored plans preserve visibility and no-op b
   assert.equal(states.length, 1);
   assert.deepEqual(states[0], {
     checkpointCommit: plan.checkpointCommit,
-    harness: "codex",
     intentDescription: "",
     intentName: "empty diagnostic plan",
     scopePaths: [],
@@ -318,7 +307,6 @@ controllerTest("empty", "empty and ignored plans preserve visibility and no-op b
   await assert.rejects(controller.startArc({
     checkpointCommit: plan.checkpointCommit,
     cwd: source,
-    harness: "codex",
     threadId: "empty-plan-thread",
   }), (error: Error) => {
     assert.ok(error instanceof GitArcRejectionError);
@@ -328,7 +316,6 @@ controllerTest("empty", "empty and ignored plans preserve visibility and no-op b
   await fs.writeFile(path.join(source, ".gitignore"), "ignored/\n", "utf8");
   const ignoredPlan = await controller.createPlan({
     cwd: source,
-    harness: "codex",
     intentName: "skip ignored plan",
     paths: ["ignored/generated.ts"],
     threadId: "ignored-plan-thread",
@@ -340,11 +327,10 @@ controllerTest("empty", "empty and ignored plans preserve visibility and no-op b
   assert.deepEqual(ignoredPlan.scopePaths, []);
   assert.deepEqual(ignoredPlan.skippedIgnoredPaths, ["ignored/generated.ts"]);
   assert.equal(await controller.findPlanState({
-    cwd: source, harness: "codex", threadId: "ignored-plan-thread",
+    cwd: source, threadId: "ignored-plan-thread",
   }), null);
   const ignoredStart = await controller.createAndStartPlan({
     cwd: source,
-    harness: "codex",
     intentName: "skip ignored plan start",
     paths: ["ignored/generated.ts"],
     threadId: "ignored-plan-start-thread",
@@ -352,12 +338,11 @@ controllerTest("empty", "empty and ignored plans preserve visibility and no-op b
   assert.equal(ignoredStart.kind, "noop");
   assert.deepEqual(ignoredStart.skippedIgnoredPaths, ["ignored/generated.ts"]);
   assert.equal(await controller.findLifecycleState({
-    cwd: source, harness: "codex", threadId: "ignored-plan-start-thread",
+    cwd: source, threadId: "ignored-plan-start-thread",
   }), null);
 
   const mixedStart = await controller.createAndStartPlan({
     cwd: source,
-    harness: "codex",
     intentName: "skip ignored start member",
     paths: ["ignored/generated.ts", "two.txt"],
     threadId: "mixed-plan-start-thread",
@@ -368,7 +353,6 @@ controllerTest("empty", "empty and ignored plans preserve visibility and no-op b
 
   const mixedPlan = await controller.createPlan({
     cwd: source,
-    harness: "codex",
     intentName: "skip ignored plan member",
     paths: ["ignored/generated.ts", "one.txt"],
     threadId: "mixed-plan-thread",
@@ -380,7 +364,7 @@ controllerTest("empty", "empty and ignored plans preserve visibility and no-op b
 
 controllerTest("legacy", "v3 plans and legacy activation preserve adoption, drift and ownership", async ({ repository, source, state }) => {
   const controller = new WorkbenchGitCheckpointController();
-  const inspectionIdentity = { cwd: source, harness: "codex" as const, threadId: "no-arc-inspection" };
+  const inspectionIdentity = { cwd: source, threadId: "no-arc-inspection" };
   await fs.writeFile(path.join(source, "ordinary.txt"), "selected edit\n");
   await fs.writeFile(path.join(source, "unselected.txt"), "unselected edit\n");
   try {
@@ -390,7 +374,7 @@ controllerTest("legacy", "v3 plans and legacy activation preserve adoption, drif
     assert.match(selected.diff, /new file mode 100644/u);
     assert.match(selected.diff, /\+selected edit/u);
     assert.doesNotMatch(selected.diff, /unselected edit/u);
-    assert.equal(await new GitArcRegistry(repository).find({ harness: "codex", threadId: inspectionIdentity.threadId }), null);
+    assert.equal(await new GitArcRegistry(repository).find({ threadId: inspectionIdentity.threadId }), null);
     await assert.rejects(controller.diff(inspectionIdentity), /active Git arc/u);
   } finally {
     await fs.unlink(path.join(source, "ordinary.txt"));
@@ -400,50 +384,45 @@ controllerTest("legacy", "v3 plans and legacy activation preserve adoption, drif
   const duplicate = await controller.createPlan({
     adoptPaths: ["duplicate.txt"],
     cwd: source,
-    harness: "codex",
     intentName: "duplicate adoption",
     paths: ["duplicate.txt"],
     threadId: "overlap-thread",
   });
-  const duplicateCheckpoint = await new GitCheckpointStore(repository).readCheckpoint("codex", "overlap-thread", duplicate.checkpointCommit);
+  const duplicateCheckpoint = await new GitCheckpointStore(repository).readCheckpoint("overlap-thread", duplicate.checkpointCommit);
   assert.deepEqual(duplicateCheckpoint.metadata?.scopePaths, ["duplicate.txt"]);
   assert.deepEqual(duplicateCheckpoint.metadata?.adoptedPaths, ["duplicate.txt"]);
   const overlappingEdit = await controller.editPlanClaims({
     addPaths: ["duplicate.txt"],
     adoptPaths: ["duplicate.txt"],
     cwd: source,
-    harness: "codex",
     inherit: true,
     intentName: "overlapping plan operations",
     threadId: "overlap-thread",
   });
   assert.deepEqual(overlappingEdit.scopePaths, ["duplicate.txt"]);
   assert.ok("checkpointCommit" in overlappingEdit);
-  const editedCheckpoint = await new GitCheckpointStore(repository).readCheckpoint("codex", "overlap-thread", overlappingEdit.checkpointCommit);
+  const editedCheckpoint = await new GitCheckpointStore(repository).readCheckpoint("overlap-thread", overlappingEdit.checkpointCommit);
   assert.deepEqual(editedCheckpoint.metadata?.adoptedPaths, ["duplicate.txt"]);
   await fs.mkdir(path.join(source, "folder"));
   await fs.writeFile(path.join(source, "folder", "file.txt"), "intentional nested work\n");
   const nested = await controller.createPlan({
     adoptPaths: ["folder/file.txt"],
     cwd: source,
-    harness: "codex",
     intentName: "nested adoption",
     paths: ["folder"],
     threadId: "nested-adoption-thread",
   });
-  const nestedCheckpoint = await new GitCheckpointStore(repository).readCheckpoint("codex", "nested-adoption-thread", nested.checkpointCommit);
+  const nestedCheckpoint = await new GitCheckpointStore(repository).readCheckpoint("nested-adoption-thread", nested.checkpointCommit);
   assert.deepEqual(nestedCheckpoint.metadata?.scopePaths, ["folder"]);
   assert.deepEqual(nestedCheckpoint.metadata?.adoptedPaths, ["folder/file.txt"]);
   const reverseNested = await controller.createPlan({
     adoptPaths: ["folder"],
     cwd: source,
-    harness: "codex",
     intentName: "reverse nested adoption",
     paths: ["folder/file.txt"],
     threadId: "reverse-nested-adoption-thread",
   });
   const reverseNestedCheckpoint = await new GitCheckpointStore(repository).readCheckpoint(
-    "codex",
     "reverse-nested-adoption-thread",
     reverseNested.checkpointCommit,
   );
@@ -451,7 +430,6 @@ controllerTest("legacy", "v3 plans and legacy activation preserve adoption, drif
   assert.deepEqual(reverseNestedCheckpoint.metadata?.adoptedPaths, ["folder"]);
   await assert.rejects(controller.removeFromPlan({
     cwd: source,
-    harness: "codex",
     paths: ["folder/file.txt"],
     threadId: "nested-adoption-thread",
   }), (error: unknown) => {
@@ -462,17 +440,15 @@ controllerTest("legacy", "v3 plans and legacy activation preserve adoption, drif
   const startedNested = await controller.startArc({
     checkpointCommit: nested.checkpointCommit,
     cwd: source,
-    harness: "codex",
     threadId: "nested-adoption-thread",
   });
   assert.deepEqual(startedNested.scopePaths, ["folder/file.txt"]);
-  const startedNestedEntry = await new GitArcRegistry(repository).find({ harness: "codex", threadId: "nested-adoption-thread" });
+  const startedNestedEntry = await new GitArcRegistry(repository).find({ threadId: "nested-adoption-thread" });
   assert.equal(startedNestedEntry?.phase, "active");
   assert.deepEqual(startedNestedEntry?.claimedPaths, ["folder/file.txt"]);
   await assert.rejects(controller.startArc({
     checkpointCommit: "deadbeef",
     cwd: source,
-    harness: "codex",
     threadId: "missing-ref-thread",
   }), (error: unknown) => {
     assert(error instanceof GitCheckpointMissingObjectError);
@@ -482,14 +458,12 @@ controllerTest("legacy", "v3 plans and legacy activation preserve adoption, drif
   await assert.rejects(controller.createPlan({
     adoptPaths: ["one.txt"],
     cwd: source,
-    harness: "codex",
     intentName: "clean adoption",
     paths: [],
     threadId: "clean-thread",
   }), /clean against current HEAD/u);
   const original = await controller.createPlan({
     cwd: source,
-    harness: "codex",
     intentName: "fresh plan",
     paths: ["one.txt"],
     threadId: "preserved-plan-thread",
@@ -500,7 +474,6 @@ controllerTest("legacy", "v3 plans and legacy activation preserve adoption, drif
   const causalCommit = await repository.currentHead();
   const replacement = await controller.createPlan({
     cwd: source,
-    harness: "codex",
     intentName: "restate the plan",
     paths: ["one.txt"],
     threadId: "preserved-plan-thread",
@@ -508,14 +481,12 @@ controllerTest("legacy", "v3 plans and legacy activation preserve adoption, drif
   assert.deepEqual(replacement.planningDrift?.paths, ["one.txt"]);
   assert.equal(replacement.planningDrift?.previousRef, original.checkpointCommit);
   const replacementCheckpoint = await new GitCheckpointStore(repository).readCheckpoint(
-    "codex",
     "preserved-plan-thread",
     replacement.checkpointCommit,
   );
   assert.equal(replacementCheckpoint.parent, causalCommit);
   const historical = await controller.diff({
     cwd: source,
-    harness: "codex",
     paths: ["one.txt"],
     ref: original.checkpointCommit,
     threadId: "preserved-plan-thread",
@@ -523,7 +494,6 @@ controllerTest("legacy", "v3 plans and legacy activation preserve adoption, drif
   assert.match(historical.diff, /deleted file/u);
   const refreshed = await controller.addToPlan({
     cwd: source,
-    harness: "codex",
     paths: ["one.txt"],
     threadId: "preserved-plan-thread",
   });
@@ -532,7 +502,6 @@ controllerTest("legacy", "v3 plans and legacy activation preserve adoption, drif
   await controller.startArc({
     checkpointCommit: refreshed.checkpointCommit,
     cwd: source,
-    harness: "codex",
     threadId: "preserved-plan-thread",
   });
 
@@ -541,11 +510,10 @@ controllerTest("legacy", "v3 plans and legacy activation preserve adoption, drif
   const adopted = await controller.startArc({
     checkpointCommit: state.legacyCommit,
     cwd: source,
-    harness: "opencode",
     threadId: "legacy-thread",
   });
   assert.deepEqual(adopted.changes.map((change) => change.path), ["two.txt"]);
-  const active = await new GitArcRegistry(repository).find({ harness: "opencode", threadId: "legacy-thread" });
+  const active = await new GitArcRegistry(repository).find({ threadId: "legacy-thread" });
   assert.equal(active?.checkpointCommit, state.legacyCommit);
   assert.deepEqual(active?.claimedPaths, ["two.txt"]);
 });
@@ -553,7 +521,7 @@ controllerTest("legacy", "v3 plans and legacy activation preserve adoption, drif
 controllerTest("diagnostics", "activation diagnostics preserve scoped drift, causal history and collision precedence", async (fixture) => {
   const { source, state } = fixture;
   const controller = new WorkbenchGitCheckpointController();
-  const identity = { cwd: source, harness: "codex" as const, threadId: "comparison-thread" };
+  const identity = { cwd: source, threadId: "comparison-thread" };
   const plan = { checkpointCommit: state.planCheckpoint };
   const addedPaths = state.addedPaths;
 
@@ -585,7 +553,6 @@ async function checkCausalDiagnostics({ repository, source, state }: ControllerB
   await new GitArcRegistry(repository).claim({
     checkpointCommit: await repository.currentHead(),
     claimedPaths: ["claimed-dirty.txt", "two.txt"],
-    harness: "opencode",
     intentDescription: "",
     intentName: "claim sibling paths",
     proposalId: null,
@@ -601,7 +568,6 @@ async function checkCausalDiagnostics({ repository, source, state }: ControllerB
     adoptedPaths: [],
     currentHead,
     currentTree,
-    harness: "codex",
     planBaseCommit: planHead,
     planCheckpointCommit: planHead,
     planPaths,
@@ -616,7 +582,7 @@ async function checkCausalDiagnostics({ repository, source, state }: ControllerB
   assert.match(error.message, /New commits affecting planned files:/u);
   assert.match(error.message, new RegExp(`${relevantCommit.slice(0, 8)}[^\\n]*change planned one[\\s\\S]*one\\.txt`, "u"));
   assert.doesNotMatch(error.message, /unrelated housekeeping|unrelated\.txt/u);
-  assert.match(error.message, /Planned paths claimed by other arcs:[\s\S]*opencode\/sibling-thread[\s\S]*claim sibling paths/u);
+  assert.match(error.message, /Planned paths claimed by other arcs:[\s\S]*`sibling-thread` claim sibling paths/u);
   assert.match(error.message, /claims `two\.txt` through planned path `two\.txt`/u);
   assert.match(error.message, /claims `claimed-dirty\.txt` through planned path `claimed-dirty\.txt`/u);
   assert.deepEqual(error.details.dirtyUnclaimedPaths, ["three.txt"]);
@@ -624,7 +590,6 @@ async function checkCausalDiagnostics({ repository, source, state }: ControllerB
   const controller = new WorkbenchGitCheckpointController();
   const claimedPlan = await controller.createPlan({
     cwd: source,
-    harness: "codex",
     intentName: "start claimed path",
     paths: ["claimed-dirty.txt"],
     threadId: "target-thread",
@@ -638,62 +603,57 @@ async function checkCausalDiagnostics({ repository, source, state }: ControllerB
     }]);
     return true;
   };
-  const baseline = await new GitArcRegistry(repository).find({ harness: "codex", threadId: "target-thread" });
+  const baseline = await new GitArcRegistry(repository).find({ threadId: "target-thread" });
   await fs.writeFile(path.join(source, "claimed-dirty.txt"), "sibling changed this after publication\n");
   await assert.rejects(controller.startArc({
     checkpointCommit: claimedPlan.checkpointCommit,
     cwd: source,
-    harness: "codex",
     threadId: "target-thread",
   }), assertSiblingCollision);
   await assert.rejects(controller.createAndStartPlan({
     cwd: source,
-    harness: "codex",
     intentName: "start sibling-owned dirt",
     paths: ["claimed-dirty.txt"],
     threadId: "direct-start-thread",
   }), assertSiblingCollision);
   await assert.rejects(controller.adoptIntoPlan({
     cwd: source,
-    harness: "codex",
     paths: ["claimed-dirty.txt"],
     threadId: "target-thread",
   }), assertSiblingCollision);
   await controller.createAndStartPlan({
     cwd: source,
-    harness: "codex",
     intentName: "extend active claim",
     paths: ["unrelated.txt"],
     threadId: "add-thread",
   });
   await assert.rejects(controller.addToArc({
     cwd: source,
-    harness: "codex",
     paths: ["claimed-dirty.txt"],
     threadId: "add-thread",
   }), assertSiblingCollision);
-  assert.deepEqual(await new GitArcRegistry(repository).find({ harness: "codex", threadId: "target-thread" }), baseline);
-  await new GitArcRegistry(repository).release({ harness: "opencode", threadId: "sibling-thread" });
+  assert.deepEqual(await new GitArcRegistry(repository).find({ threadId: "target-thread" }), baseline);
+  await new GitArcRegistry(repository).release({ threadId: "sibling-thread" });
   await assert.rejects(controller.startArc({
-    checkpointCommit: claimedPlan.checkpointCommit, cwd: source, harness: "codex", threadId: "target-thread",
+    checkpointCommit: claimedPlan.checkpointCommit, cwd: source, threadId: "target-thread",
   }), (failure: unknown) => {
     assert(failure instanceof GitArcStartDiagnosticError);
     assert.deepEqual(failure.details.collisions, []);
     assert.deepEqual(failure.details.snapshotDrift, ["claimed-dirty.txt"]);
     return true;
   });
-  assert.deepEqual(await new GitArcRegistry(repository).find({ harness: "codex", threadId: "target-thread" }), baseline);
+  assert.deepEqual(await new GitArcRegistry(repository).find({ threadId: "target-thread" }), baseline);
   assert.match(error.message, /git_arc_wait/u);
   assert.doesNotMatch(error.message, /git_arc_diff|git_plan_claims|git_plan_start/u);
-  const identity = { cwd: source, harness: "codex" as const, threadId: "historical-start-thread" };
+  const identity = { cwd: source, threadId: "historical-start-thread" };
   const arc = await controller.createAndStartPlan({ ...identity, intentName: "historical activation", paths: ["one.txt"] });
   const registry = new GitArcRegistry(repository);
   await registry.release(identity);
-  await controller.createAndStartPlan({ cwd: source, harness: "codex", threadId: "historical-sibling", intentName: "sibling work", paths: ["one.txt"] });
+  await controller.createAndStartPlan({ cwd: source, threadId: "historical-sibling", intentName: "sibling work", paths: ["one.txt"] });
   await fs.writeFile(path.join(source, "one.txt"), "sibling changed the historical snapshot\n");
   await assert.rejects(controller.startArc({ ...identity, checkpointCommit: arc.checkpointCommit }), GitArcCollisionError);
   assert.equal(await registry.find(identity), null);
-  await registry.release({ harness: "codex", threadId: "historical-sibling" });
+  await registry.release({ threadId: "historical-sibling" });
   await assert.rejects(controller.startArc({ ...identity, checkpointCommit: arc.checkpointCommit }), GitArcStartDiagnosticError);
   assert.equal(await registry.find(identity), null);
 }
@@ -712,37 +672,35 @@ controllerTest("adoption", "adoption preserves snapshot, ignored-deletion, index
   await git(source, ["add", "staged.txt"]);
   const [stagedBefore, activeBeforeIgnoredAdopt] = await Promise.all([
     git(source, ["diff", "--cached", "--binary"]),
-    new GitArcRegistry(repository).find({ harness: "codex", threadId: "adopt-thread" }),
+    new GitArcRegistry(repository).find({ threadId: "adopt-thread" }),
   ]);
   const ignoredAdoption = await controller.adoptIntoArc({
     cwd: source,
-    harness: "codex",
     paths: ["ignored/generated.ts"],
     threadId: "adopt-thread",
   });
   assert.equal(ignoredAdoption.kind, "noop");
   assert.deepEqual(ignoredAdoption.skippedIgnoredPaths, ["ignored/generated.ts"]);
   assert.deepEqual(
-    await new GitArcRegistry(repository).find({ harness: "codex", threadId: "adopt-thread" }),
+    await new GitArcRegistry(repository).find({ threadId: "adopt-thread" }),
     activeBeforeIgnoredAdopt,
   );
 
   const adopted = await controller.adoptIntoArc({
     cwd: source,
-    harness: "codex",
     paths: ["two.txt", "deleted.txt", "ignored/generated.ts", "untracked.txt"],
     threadId: "adopt-thread",
   });
   assert.deepEqual(adopted.scopePaths, ["deleted.txt", "one.txt", "two.txt", "untracked.txt"]);
   assert.deepEqual(adopted.skippedIgnoredPaths, ["ignored/generated.ts"]);
   const [active, checkpointRef, two, untracked, , stagedAfter, compared] = await Promise.all([
-    new GitArcRegistry(repository).find({ harness: "codex", threadId: "adopt-thread" }),
+    new GitArcRegistry(repository).find({ threadId: "adopt-thread" }),
     repository.readRef(adopted.checkpointRef),
     fs.readFile(path.join(source, "two.txt"), "utf8"),
     fs.readFile(path.join(source, "untracked.txt"), "utf8"),
     assert.rejects(fs.access(path.join(source, "deleted.txt"))),
     git(source, ["diff", "--cached", "--binary"]),
-    controller.compare({ cwd: source, harness: "codex", threadId: "adopt-thread" }),
+    controller.compare({ cwd: source, threadId: "adopt-thread" }),
   ]);
   assert.equal(active?.checkpointCommit, adopted.checkpointCommit);
   assert.equal(checkpointRef, adopted.checkpointCommit);
@@ -752,19 +710,16 @@ controllerTest("adoption", "adoption preserves snapshot, ignored-deletion, index
   assert.deepEqual(compared.changes.map((change) => change.path), ["deleted.txt", "two.txt", "untracked.txt"]);
   await assert.rejects(controller.adoptIntoArc({
     cwd: source,
-    harness: "codex",
     paths: ["staged.txt"],
     threadId: "missing-thread",
   }), /does not own an active Git arc/u);
   await assert.rejects(controller.adoptIntoArc({
     cwd: source,
-    harness: "codex",
     paths: ["one.txt"],
     threadId: "adopt-thread",
   }), /Adoption requires unclaimed paths/u);
   await assert.rejects(controller.adoptIntoArc({
     cwd: source,
-    harness: "codex",
     paths: ["clean-missing.txt"],
     threadId: "adopt-thread",
   }), /Adoption requires dirty unclaimed paths: clean-missing\.txt/u);
@@ -772,13 +727,11 @@ controllerTest("adoption", "adoption preserves snapshot, ignored-deletion, index
   const ignoredDeletionProposal = await controller.createProposal({
     cwd: source,
     description: "",
-    harness: "codex",
     threadId: "ignored-deletion-thread",
     title: "ignore and delete tracked file",
   });
   const pendingIgnoredDeletion = await controller.getProposal({
     cwd: source,
-    harness: "codex",
     includeNewer: false,
     proposalId: ignoredDeletionProposal.proposalId,
     threadId: "ignored-deletion-thread",
@@ -793,7 +746,6 @@ controllerTest("adoption", "adoption preserves snapshot, ignored-deletion, index
   const committedIgnoredDeletion = await controller.commitProposal({
     cwd: source,
     description: "",
-    harness: "codex",
     includeNewer: false,
     proposalId: ignoredDeletionProposal.proposalId,
     threadId: "ignored-deletion-thread",
@@ -803,7 +755,6 @@ controllerTest("adoption", "adoption preserves snapshot, ignored-deletion, index
   assert.deepEqual(await repository.listTreePaths("HEAD", [".gitignore", "ignored-delete"]), [".gitignore"]);
   assert.equal(await git(source, ["status", "--short", "--", ".gitignore", "ignored-delete/environment.toml"]), "");
   const resolvedIgnoredDeletion = await new GitArcRegistry(repository).find({
-    harness: "codex",
     threadId: "ignored-deletion-thread",
   });
   assert.equal(resolvedIgnoredDeletion?.phase, "resolved");
@@ -838,10 +789,10 @@ async function checkRecentWorkspaceDirt({ source }: ControllerBranch<"workspace"
 async function checkLiveClaims(source: string) {
   const controller = new WorkbenchGitCheckpointController();
   assert.equal(await controller.hasLiveClaimsAtRepoRoot({
-    cwd: source, harness: "codex", threadId: "adopt-thread",
+    cwd: source, threadId: "adopt-thread",
   }), true);
   assert.equal(await controller.hasLiveClaimsAtRepoRoot({
-    cwd: source, harness: "codex", threadId: "missing-thread",
+    cwd: source, threadId: "missing-thread",
   }), false);
 }
 
@@ -856,7 +807,6 @@ async function checkInspectionSnapshot(source: string) {
   const [comparison, unclaimedDirtPaths] = await Promise.all([
     controller.compare({
       cwd: source,
-      harness: "codex",
       patches: true,
       threadId: "adopt-thread",
     }, snapshot),
@@ -872,29 +822,28 @@ async function checkRejectedAdoption({ repository, source }: ControllerBranch<"a
   const controller = new WorkbenchGitCheckpointController();
   const registry = new GitArcRegistry(repository);
   await fs.writeFile(path.join(source, "collision.txt"), "dirty collision\n");
-  const refsBefore = await repository.listRefs("refs/worktree/agents/codex/adopt-thread/checkpoints");
-  const activeBefore = await registry.find({ harness: "codex", threadId: "adopt-thread" });
+  const refsBefore = await repository.listRefs("refs/worktree/workbench/threads/adopt-thread/checkpoints");
+  const activeBefore = await registry.find({ threadId: "adopt-thread" });
 
   await assert.rejects(controller.adoptIntoArc({
     cwd: source,
-    harness: "codex",
     paths: ["collision.txt"],
     threadId: "adopt-thread",
   }), /overlap active sibling work/u);
-  assert.deepEqual(await repository.listRefs("refs/worktree/agents/codex/adopt-thread/checkpoints"), refsBefore);
-  assert.deepEqual(await registry.find({ harness: "codex", threadId: "adopt-thread" }), activeBefore);
+  assert.deepEqual(await repository.listRefs("refs/worktree/workbench/threads/adopt-thread/checkpoints"), refsBefore);
+  assert.deepEqual(await registry.find({ threadId: "adopt-thread" }), activeBefore);
 }
 
 controllerTest("partial", "partial acceptance preserves claims and unrelated state", async (fixture, context) => {
   const { repository, source, state } = fixture;
   const controller = new WorkbenchGitCheckpointController();
   const registry = new GitArcRegistry(repository);
-  const started = await registry.find({ harness: "codex", threadId: "partial-thread" });
+  const started = await registry.find({ threadId: "partial-thread" });
   assert.equal(started?.phase, "active");
   const firstProposal = { proposalId: state.firstProposalId };
   const secondProposal = { proposalId: state.secondProposalId };
   const refsBeforeScope = await repository.listRefsWithValues("refs/worktree");
-  const recoveredScope = await controller.readScope({ cwd: source, harness: "codex", threadId: "partial-thread" });
+  const recoveredScope = await controller.readScope({ cwd: source, threadId: "partial-thread" });
   assert.deepEqual(recoveredScope?.proposals, [
     { proposalId: firstProposal.proposalId, status: "proposed" },
     { proposalId: secondProposal.proposalId, status: "proposed" },
@@ -913,7 +862,6 @@ controllerTest("partial", "partial acceptance preserves claims and unrelated sta
   await assert.rejects(controller.commitProposal({
     cwd: source,
     description: "",
-    harness: "codex",
     includeNewer: false,
     proposalId: firstProposal.proposalId,
     threadId: "partial-thread",
@@ -921,12 +869,12 @@ controllerTest("partial", "partial acceptance preserves claims and unrelated sta
   }), /Commit was not published[\s\S]*proposal remains pending[\s\S]*index\.lock/u);
   assert.equal(await repository.currentHead(), headBeforeLock);
   const inspected = await controller.getProposal({
-    cwd: source, harness: "codex", includeNewer: false, includeUnclaimed: true, proposalId: firstProposal.proposalId, threadId: "partial-thread",
+    cwd: source, includeNewer: false, includeUnclaimed: true, proposalId: firstProposal.proposalId, threadId: "partial-thread",
   });
   assert.equal(inspected.status, "proposed");
   assert.ok(inspected.unclaimedDirt);
   assert.deepEqual(inspected.unclaimedDirt.changes.map(change => change.path), ["loose.txt", "unchecked.txt"]);
-  const locked = await new GitArcRegistry(repository).find({ harness: "codex", threadId: "partial-thread" });
+  const locked = await new GitArcRegistry(repository).find({ threadId: "partial-thread" });
   assert.equal(locked?.phase, "active");
   assert.deepEqual(locked?.claimedPaths, ["one.txt", "two.txt"]);
   await lock.close();
@@ -934,7 +882,6 @@ controllerTest("partial", "partial acceptance preserves claims and unrelated sta
   const acceptance = {
     cwd: source,
     description: "",
-    harness: "codex" as const,
     includeNewer: false,
     proposalId: firstProposal.proposalId,
     threadId: "partial-thread",
@@ -952,10 +899,10 @@ controllerTest("partial", "partial acceptance preserves claims and unrelated sta
   const firstAccepted = await controller.commitProposal(acceptance);
   assert.deepEqual(firstAccepted.changes.map(change => change.path), ["loose.txt", "one.txt"]);
   const [partial, one, two, compared] = await Promise.all([
-    new GitArcRegistry(repository).find({ harness: "codex", threadId: "partial-thread" }),
+    new GitArcRegistry(repository).find({ threadId: "partial-thread" }),
     fs.readFile(path.join(source, "one.txt"), "utf8"),
     fs.readFile(path.join(source, "two.txt"), "utf8"),
-    controller.compare({ cwd: source, harness: "codex", threadId: "partial-thread" }),
+    controller.compare({ cwd: source, threadId: "partial-thread" }),
   ]);
   assert.equal(partial?.phase, "active");
   assert.deepEqual(partial?.claimedPaths, ["one.txt", "two.txt"]);
@@ -966,7 +913,6 @@ controllerTest("partial", "partial acceptance preserves claims and unrelated sta
   const continued = await controller.continueArc({
     checkpointCommit: started!.checkpointCommit,
     cwd: source,
-    harness: "codex",
     threadId: "partial-thread",
   });
   assert.equal(continued.checkpointCommit, partial?.checkpointCommit);
@@ -975,14 +921,13 @@ controllerTest("partial", "partial acceptance preserves claims and unrelated sta
   await fs.writeFile(path.join(source, "one.txt"), "committed one\n");
   await fs.unlink(path.join(source, "loose.txt"));
   const remainingDirt = await controller.getProposal({
-    cwd: source, harness: "codex", includeNewer: false, includeUnclaimed: true, proposalId: secondProposal.proposalId, threadId: "partial-thread",
+    cwd: source, includeNewer: false, includeUnclaimed: true, proposalId: secondProposal.proposalId, threadId: "partial-thread",
   });
   assert.ok(remainingDirt.unclaimedDirt);
   assert.equal(remainingDirt.unclaimedDirt.changes.find(change => change.path === "loose.txt")?.kind.type, "delete");
   const secondAccepted = await controller.commitProposal({
     cwd: source,
     description: "",
-    harness: "codex",
     includeNewer: false,
     proposalId: secondProposal.proposalId,
     threadId: "partial-thread",
@@ -992,30 +937,29 @@ controllerTest("partial", "partial acceptance preserves claims and unrelated sta
   assert.equal(secondAccepted.changes.find(change => change.path === "loose.txt")?.kind.type, "delete");
   assert.equal(await git(source, ["show", ":unchecked.txt"]), "keep staged\n");
   assert.equal(await fs.readFile(path.join(source, "unchecked.txt"), "utf8"), "unchecked drift\n");
-  const retained = await new GitArcRegistry(repository).find({ harness: "codex", threadId: "partial-thread" });
+  const retained = await new GitArcRegistry(repository).find({ threadId: "partial-thread" });
   assert.equal(retained?.phase, "resolved");
   assert.deepEqual(retained?.claimedPaths, []);
   const completed = await controller.continueArc({
     checkpointCommit: started!.checkpointCommit,
     cwd: source,
-    harness: "codex",
     threadId: "partial-thread",
   });
   assert.equal(completed.phase, "resolved");
   assert.deepEqual(completed.scopePaths, []);
-  const resolvedComparison = await controller.compare({ cwd: source, harness: "codex", threadId: "partial-thread" });
+  const resolvedComparison = await controller.compare({ cwd: source, threadId: "partial-thread" });
   assert.deepEqual(resolvedComparison.scopePaths, ["one.txt", "two.txt"]);
   assert.deepEqual(resolvedComparison.changes, []);
   const followUp = await controller.editArcClaims({
-    cwd: source, harness: "codex", threadId: "partial-thread", inherit: true, addPaths: ["planned.txt"],
+    cwd: source, threadId: "partial-thread", inherit: true, addPaths: ["planned.txt"],
   });
   assert.equal(followUp.phase, "active");
   assert.deepEqual(followUp.scopePaths, ["planned.txt"]);
   assert.equal(followUp.intentName, completed.intentName);
-  const inventory = await controller.readScope({ cwd: source, harness: "codex", threadId: "partial-thread" });
+  const inventory = await controller.readScope({ cwd: source, threadId: "partial-thread" });
   assert.deepEqual(inventory?.claimedPaths, ["planned.txt"]);
   // Status shows unseen accepted rows once, then keeps only later unseen acceptances.
-  const identity = { cwd: source, harness: "codex" as const, threadId: "partial-thread" };
+  const identity = { cwd: source, threadId: "partial-thread" };
   assert.deepEqual((await controller.readStatus(identity)).accepted.map(({ proposalId }) => proposalId), [firstProposal.proposalId, secondProposal.proposalId]);
   assert.deepEqual(await controller.readUnviewedAccepted({ ...identity, proposalIds: [firstProposal.proposalId] }), [firstProposal.proposalId]);
   await controller.markAcceptedViewed({ ...identity, proposalIds: [firstProposal.proposalId] });
@@ -1044,7 +988,7 @@ async function checkProposalReadPurity({ repository, source, state }: Controller
   const controller = new WorkbenchGitCheckpointController();
   const receipt = { proposalId: state.proposalId };
   const store = new GitCheckpointStore(repository);
-  const stored = await store.readProposal("codex", "partial-thread", receipt.proposalId);
+  const stored = await store.readProposal("partial-thread", receipt.proposalId);
   const unavailable = await repository.createCommitFromTree(stored.tree, stored.metadata.baseCommit, proposalMessage({
     ...stored.metadata, status: "unavailable", unavailableReason: "added.txt no longer has working-tree changes.",
   }));
@@ -1057,7 +1001,6 @@ async function checkProposalReadPurity({ repository, source, state }: Controller
 
   const defaultCard = await controller.getProposal({
     cwd: source,
-    harness: "codex",
     includeNewer: false,
     proposalId: receipt.proposalId,
     threadId: "partial-thread",
@@ -1073,7 +1016,6 @@ async function checkProposalReadPurity({ repository, source, state }: Controller
 
   const newerCard = await controller.getProposal({
     cwd: source,
-    harness: "codex",
     includeNewer: true,
     proposalId: receipt.proposalId,
     threadId: "partial-thread",
@@ -1087,7 +1029,6 @@ async function checkProposalReadPurity({ repository, source, state }: Controller
   const committed = await controller.commitProposal({
     cwd: source,
     description: "",
-    harness: "codex",
     includeNewer: true,
     proposalId: receipt.proposalId,
     threadId: "partial-thread",
@@ -1111,17 +1052,16 @@ controllerTest("replacement", "amend targets prior pending and committed proposa
     amendProposalId: replaceTarget.proposalId,
     cwd: source,
     description: "",
-    harness: "codex",
     paths: ["one.txt"],
     threadId: "partial-thread",
     title: "replacement",
   });
   const [superseded, currentReplacement] = await Promise.all([
     controller.getProposal({
-      cwd: source, harness: "codex", includeNewer: false, proposalId: replaceTarget.proposalId, threadId: "partial-thread",
+      cwd: source, includeNewer: false, proposalId: replaceTarget.proposalId, threadId: "partial-thread",
     }),
     controller.getProposal({
-      cwd: source, harness: "codex", includeNewer: false, proposalId: replacement.proposalId, threadId: "partial-thread",
+      cwd: source, includeNewer: false, proposalId: replacement.proposalId, threadId: "partial-thread",
     }),
   ]);
   assert.equal(superseded.status, "superseded");
@@ -1130,10 +1070,9 @@ controllerTest("replacement", "amend targets prior pending and committed proposa
 
   await fs.writeFile(path.join(source, ".gitignore"), "ignored/\n", "utf8");
   const activeBeforeIgnoredAdd = await new GitArcRegistry(repository)
-    .find({ harness: "codex", threadId: "partial-thread" });
+    .find({ threadId: "partial-thread" });
   const ignoredAdd = await controller.addToArc({
     cwd: source,
-    harness: "codex",
     paths: ["ignored/generated.ts"],
     threadId: "partial-thread",
   });
@@ -1141,19 +1080,18 @@ controllerTest("replacement", "amend targets prior pending and committed proposa
   assert.deepEqual(ignoredAdd.skippedIgnoredPaths, ["ignored/generated.ts"]);
   assert.deepEqual(
     await new GitArcRegistry(repository)
-      .find({ harness: "codex", threadId: "partial-thread" }),
+      .find({ threadId: "partial-thread" }),
     activeBeforeIgnoredAdd,
   );
 
   const successor = await controller.addToArc({
     cwd: source,
-    harness: "codex",
     paths: ["four.txt", "ignored/generated.ts"],
     threadId: "partial-thread",
   });
   assert.deepEqual(successor.skippedIgnoredPaths, ["ignored/generated.ts"]);
   const stillPending = await controller.getProposal({
-    cwd: source, harness: "codex", includeNewer: false, proposalId: replacement.proposalId, threadId: "partial-thread",
+    cwd: source, includeNewer: false, proposalId: replacement.proposalId, threadId: "partial-thread",
   });
   assert.equal(stillPending.status, "proposed");
   await fs.writeFile(path.join(source, "four.txt"), "newly claimed four\n");
@@ -1162,38 +1100,37 @@ controllerTest("replacement", "amend targets prior pending and committed proposa
     amendProposalId: replacement.proposalId,
     cwd: source,
     description: "",
-    harness: "codex",
     threadId: "partial-thread",
     title: "continued replacement",
   });
   assert.deepEqual(continuedReplacement.paths, ["four.txt", "one.txt"]);
   assert.equal(continuedReplacement.sourceCheckpoint, successor.checkpointCommit);
   const continuedSuperseded = await controller.getProposal({
-    cwd: source, harness: "codex", includeNewer: false, proposalId: replacement.proposalId, threadId: "partial-thread",
+    cwd: source, includeNewer: false, proposalId: replacement.proposalId, threadId: "partial-thread",
   });
   assert.equal(continuedSuperseded.status, "superseded");
   assert.equal(continuedSuperseded.supersededByProposalId, continuedReplacement.proposalId);
   assert.equal(continuedSuperseded.unavailableReason, null);
   await controller.rescindProposal({
-    cwd: source, harness: "codex", proposalId: continuedReplacement.proposalId, threadId: "partial-thread",
+    cwd: source, proposalId: continuedReplacement.proposalId, threadId: "partial-thread",
   });
 
   assert.deepEqual(await controller.rescindProposal({
-    cwd: source, harness: "codex", proposalId: rescindTarget.proposalId, threadId: "partial-thread",
+    cwd: source, proposalId: rescindTarget.proposalId, threadId: "partial-thread",
   }), { committedSha: null, proposalId: rescindTarget.proposalId, status: "rescinded" });
   assert.equal((await controller.getProposal({
-    cwd: source, harness: "codex", includeNewer: false, proposalId: rescindTarget.proposalId, threadId: "partial-thread",
+    cwd: source, includeNewer: false, proposalId: rescindTarget.proposalId, threadId: "partial-thread",
   })).status, "rescinded");
 
   // Rescind, edit, then amend the rescinded proposal: it returns with its message and current changed claims.
   await fs.writeFile(path.join(source, "two.txt"), "rescind two\nrevived two\n");
   const revive = async () => await controller.createProposal({
-    amend: true, amendProposalId: rescindTarget.proposalId, cwd: source, description: "", harness: "codex",
+    amend: true, amendProposalId: rescindTarget.proposalId, cwd: source, description: "",
     threadId: "partial-thread", title: "",
   });
   const revived = await revive();
   const [retired, revivedState] = await Promise.all([rescindTarget.proposalId, revived.proposalId].map(async proposalId => (
-    await controller.getProposal({ cwd: source, harness: "codex", includeNewer: false, proposalId, threadId: "partial-thread" })
+    await controller.getProposal({ cwd: source, includeNewer: false, proposalId, threadId: "partial-thread" })
   )));
   assert.deepEqual([retired!.status, retired!.supersededByProposalId], ["superseded", revived.proposalId]);
   assert.deepEqual(
@@ -1203,10 +1140,10 @@ controllerTest("replacement", "amend targets prior pending and committed proposa
   assert.match(revivedState!.changes.find(change => change.path === "two.txt")?.diff ?? "", /^\+revived two$/mu);
   await assert.rejects(revive(), (error) => error instanceof GitArcRejectionError
     && error.rejection.reason === "proposalRequiresCommittedTarget");
-  await controller.rescindProposal({ cwd: source, harness: "codex", proposalId: revived.proposalId, threadId: "partial-thread" });
+  await controller.rescindProposal({ cwd: source, proposalId: revived.proposalId, threadId: "partial-thread" });
 
   const committedTarget = await controller.getProposal({
-    cwd: source, harness: "codex", includeNewer: false, proposalId: commitTarget.proposalId, threadId: "partial-thread",
+    cwd: source, includeNewer: false, proposalId: commitTarget.proposalId, threadId: "partial-thread",
   });
   assert.ok(committedTarget.committedSha);
   const assertCommittedTarget = (error: unknown) => {
@@ -1222,12 +1159,11 @@ controllerTest("replacement", "amend targets prior pending and committed proposa
     amendProposalId: commitTarget.proposalId,
     cwd: source,
     description: "",
-    harness: "codex",
     threadId: "partial-thread",
     title: "invalid replacement",
   }), /separate commit choice/iu);
   await assert.rejects(controller.rescindProposal({
-    cwd: source, harness: "codex", proposalId: commitTarget.proposalId, threadId: "partial-thread",
+    cwd: source, proposalId: commitTarget.proposalId, threadId: "partial-thread",
   }), assertCommittedTarget);
   const amendment = await controller.createProposal({
     amend: true,
@@ -1236,13 +1172,12 @@ controllerTest("replacement", "amend targets prior pending and committed proposa
     description: "",
     freshDescription: "Preserve the accepted commit.",
     freshTitle: "add committed target correction",
-    harness: "codex",
     threadId: "partial-thread",
     title: "amend committed target",
   });
   const laterHead = await advanceHead(repository, "advance after content proposal");
   const proposed = await controller.getProposal({
-    cwd: source, harness: "codex", includeNewer: false, includeUnclaimed: true, proposalId: amendment.proposalId, threadId: "partial-thread",
+    cwd: source, includeNewer: false, includeUnclaimed: true, proposalId: amendment.proposalId, threadId: "partial-thread",
   });
   assert.equal(proposed.mode, "amend");
   assert.equal(proposed.amendTargetSha, state.committedSha);
@@ -1258,17 +1193,16 @@ controllerTest("replacement", "amend targets prior pending and committed proposa
   assert.match(proposed.changes.find(({ path: filePath }) => filePath === "one.txt")?.diff ?? "", /replace one/u);
   assert.match(proposed.changes.find(({ path: filePath }) => filePath === "two.txt")?.diff ?? "", /rescind two/u);
   assert.deepEqual(
-    (await new GitArcRegistry(repository).find({ harness: "codex", threadId: "partial-thread" }))?.proposalIds,
+    (await new GitArcRegistry(repository).find({ threadId: "partial-thread" }))?.proposalIds,
     [continuedReplacement.proposalId, revived.proposalId, amendment.proposalId],
   );
   const pendingPlan = await controller.createPlan({
-    cwd: source, harness: "codex", intentName: "next work", paths: successor.scopePaths, threadId: "partial-thread",
+    cwd: source, intentName: "next work", paths: successor.scopePaths, threadId: "partial-thread",
   });
   await fs.writeFile(path.join(source, "one.txt"), "replace one\nnewer correction\n");
   const committedFresh = await controller.commitProposal({
     cwd: source,
     description: "Preserve the accepted commit.",
-    harness: "codex",
     includeNewer: true,
     unclaimedSelection: { paths: [".gitignore"], tree: proposed.unclaimedDirt.tree },
     mode: "commit",
@@ -1280,11 +1214,11 @@ controllerTest("replacement", "amend targets prior pending and committed proposa
   assert.ok(committedFresh.paths.includes(".gitignore"));
   assert.match(committedFresh.changes.find(change => change.path === "one.txt")?.diff ?? "", /newer correction/);
   const [retainedPlan, parent, title, originalTarget] = await Promise.all([
-    controller.findPlanState({ cwd: source, harness: "codex", threadId: "partial-thread" }),
+    controller.findPlanState({ cwd: source, threadId: "partial-thread" }),
     git(source, ["rev-parse", `${committedFresh.committedSha}^`]),
     git(source, ["show", "-s", "--format=%s", committedFresh.committedSha!]),
     controller.getProposal({
-      cwd: source, harness: "codex", includeNewer: false, proposalId: commitTarget.proposalId, threadId: "partial-thread",
+      cwd: source, includeNewer: false, proposalId: commitTarget.proposalId, threadId: "partial-thread",
     }),
   ]);
   assert.equal(retainedPlan?.checkpointCommit, pendingPlan.checkpointCommit);
@@ -1293,7 +1227,7 @@ controllerTest("replacement", "amend targets prior pending and committed proposa
   assert.equal(title.trim(), "add committed target correction");
   assert.equal(originalTarget.status, "committed");
   await assert.rejects(controller.getProposal({
-    cwd: source, harness: "codex", includeNewer: false, proposalId: replaceTarget.proposalId, threadId: "foreign-thread",
+    cwd: source, includeNewer: false, proposalId: replaceTarget.proposalId, threadId: "foreign-thread",
   }), (error: Error) => {
     assert.ok(error instanceof GitArcRejectionError);
     assert.deepEqual(error.rejection, { reason: "proposalNotFound", proposalId: replaceTarget.proposalId });
@@ -1305,22 +1239,22 @@ controllerTest("claims", "combined claims and inactive plan edits preserve dirty
   const { repository, source } = fixture;
   const controller = new WorkbenchGitCheckpointController();
   await fs.writeFile(path.join(source, "one.txt"), "keep this work\n");
-  const before = await new GitArcRegistry(repository).find({ harness: "codex", threadId: "partial-thread" });
+  const before = await new GitArcRegistry(repository).find({ threadId: "partial-thread" });
   await assert.rejects(controller.editArcClaims({
-    cwd: source, harness: "codex", threadId: "partial-thread", inherit: true,
+    cwd: source, threadId: "partial-thread", inherit: true,
     removePaths: ["one.txt"], addPaths: ["planned.txt"],
   }), /dirty|clean/i);
-  assert.deepEqual(await new GitArcRegistry(repository).find({ harness: "codex", threadId: "partial-thread" }), before);
+  assert.deepEqual(await new GitArcRegistry(repository).find({ threadId: "partial-thread" }), before);
   const edited = await controller.editArcClaims({
-    cwd: source, harness: "codex", threadId: "partial-thread", inherit: true,
+    cwd: source, threadId: "partial-thread", inherit: true,
     removePaths: ["two.txt"], addPaths: ["planned.txt"],
   });
   assert.deepEqual(edited.scopePaths, ["one.txt", "planned.txt"]);
   assert.equal(await fs.readFile(path.join(source, "one.txt"), "utf8"), "keep this work\n");
-  const current = await controller.continueArc({ cwd: source, harness: "codex", threadId: "partial-thread" });
+  const current = await controller.continueArc({ cwd: source, threadId: "partial-thread" });
   assert.equal(current.checkpointCommit, edited.checkpointCommit);
   const historical = await controller.diff({
-    cwd: source, harness: "codex", threadId: "partial-thread", ref: before!.checkpointCommit, paths: ["one.txt"],
+    cwd: source, threadId: "partial-thread", ref: before!.checkpointCommit, paths: ["one.txt"],
   });
   assert.match(historical.diff, /\+keep this work/u);
   await checkActivePlanEditing(fixture);
@@ -1331,35 +1265,34 @@ async function checkActivePlanEditing({ repository, source }: ControllerBranch<"
   await fs.writeFile(path.join(source, "one.txt"), "retained one\n");
 
   await assert.rejects(controller.removeFromPlan({
-    cwd: source, harness: "codex", paths: ["planned.txt"], threadId: "partial-thread",
+    cwd: source, paths: ["planned.txt"], threadId: "partial-thread",
   }), /legacy operation/u);
   await assert.rejects(controller.adoptIntoPlan({
-    cwd: source, harness: "codex", paths: ["two.txt"], threadId: "partial-thread",
+    cwd: source, paths: ["two.txt"], threadId: "partial-thread",
   }), /legacy operation/u);
   await fs.writeFile(path.join(source, ".gitignore"), "ignored/\n", "utf8");
-  const activeBeforeIgnoredPlanAdd = await new GitArcRegistry(repository).find({ harness: "codex", threadId: "partial-thread" });
+  const activeBeforeIgnoredPlanAdd = await new GitArcRegistry(repository).find({ threadId: "partial-thread" });
   const ignoredPlanAdd = await controller.addToPlan({
-    cwd: source, harness: "codex", paths: ["ignored/generated.ts"], threadId: "partial-thread",
+    cwd: source, paths: ["ignored/generated.ts"], threadId: "partial-thread",
   });
   assert.equal(ignoredPlanAdd.kind, "noop");
   assert.deepEqual(ignoredPlanAdd.skippedIgnoredPaths, ["ignored/generated.ts"]);
   assert.deepEqual(
-    await new GitArcRegistry(repository).find({ harness: "codex", threadId: "partial-thread" }),
+    await new GitArcRegistry(repository).find({ threadId: "partial-thread" }),
     activeBeforeIgnoredPlanAdd,
   );
 
   const extended = await controller.addToPlan({
-    cwd: source, harness: "codex", paths: ["ignored/generated.ts", "two.txt"], threadId: "partial-thread",
+    cwd: source, paths: ["ignored/generated.ts", "two.txt"], threadId: "partial-thread",
   });
   assert.deepEqual(extended.scopePaths, ["one.txt", "planned.txt", "two.txt"]);
   assert.deepEqual(extended.skippedIgnoredPaths, ["ignored/generated.ts"]);
-  let registryEntry = await new GitArcRegistry(repository).find({ harness: "codex", threadId: "partial-thread" });
+  let registryEntry = await new GitArcRegistry(repository).find({ threadId: "partial-thread" });
   assert.equal(registryEntry?.phase, "plan");
   assert.deepEqual(registryEntry?.claimedPaths, []);
   assert.deepEqual(registryEntry?.retainedArc?.claimedPaths, ["one.txt"]);
-  assert.deepEqual(await controller.findPlanState({ cwd: source, harness: "codex", threadId: "partial-thread" }), {
+  assert.deepEqual(await controller.findPlanState({ cwd: source, threadId: "partial-thread" }), {
     checkpointCommit: extended.checkpointCommit,
-    harness: "codex",
     intentDescription: "",
     intentName: "change both files",
     scopePaths: ["one.txt", "planned.txt", "two.txt"],
@@ -1368,18 +1301,17 @@ async function checkActivePlanEditing({ repository, source }: ControllerBranch<"
   });
   const planBeforeIgnoredAdopt = registryEntry;
   const ignoredPlanAdopt = await controller.adoptIntoPlan({
-    cwd: source, harness: "codex", paths: ["ignored/generated.ts"], threadId: "partial-thread",
+    cwd: source, paths: ["ignored/generated.ts"], threadId: "partial-thread",
   });
   assert.equal(ignoredPlanAdopt.kind, "noop");
   assert.deepEqual(ignoredPlanAdopt.skippedIgnoredPaths, ["ignored/generated.ts"]);
   assert.deepEqual(
-    await new GitArcRegistry(repository).find({ harness: "codex", threadId: "partial-thread" }),
+    await new GitArcRegistry(repository).find({ threadId: "partial-thread" }),
     planBeforeIgnoredAdopt,
   );
   await fs.writeFile(path.join(source, "adopted.txt"), "adopted work\n");
   const adoptedPlan = await controller.adoptIntoPlan({
     cwd: source,
-    harness: "codex",
     paths: ["adopted.txt", "ignored/generated.ts"],
     threadId: "partial-thread",
   });
@@ -1389,19 +1321,18 @@ async function checkActivePlanEditing({ repository, source }: ControllerBranch<"
   assert.equal((await controller.listPlanStates({ cwd: source })).length, 1);
 
   await controller.startArc({
-    checkpointCommit: adoptedPlan.checkpointCommit, cwd: source, harness: "codex", threadId: "partial-thread",
+    checkpointCommit: adoptedPlan.checkpointCommit, cwd: source, threadId: "partial-thread",
   });
-  assert.equal(await controller.findPlanState({ cwd: source, harness: "codex", threadId: "partial-thread" }), null);
+  assert.equal(await controller.findPlanState({ cwd: source, threadId: "partial-thread" }), null);
   await fs.rm(path.join(source, "adopted.txt"));
   const replacement = await controller.createPlan({
     cwd: source,
-    harness: "codex",
     intentName: "replan an ordinary active arc",
     paths: ["one.txt", "planned.txt", "two.txt"],
     threadId: "partial-thread",
   });
   assert.deepEqual(replacement.scopePaths, ["one.txt", "planned.txt", "two.txt"]);
-  registryEntry = await new GitArcRegistry(repository).find({ harness: "codex", threadId: "partial-thread" });
+  registryEntry = await new GitArcRegistry(repository).find({ threadId: "partial-thread" });
   assert.equal(registryEntry?.phase, "plan");
   assert.deepEqual(registryEntry?.retainedArc?.claimedPaths, ["one.txt"]);
 }
@@ -1410,19 +1341,19 @@ controllerTest("retained", "replacement plans retain every dirty claim and relea
   const controller = new WorkbenchGitCheckpointController();
   const proposal = { proposalId: state.proposalId };
   const replacement = await controller.createPlan({
-    cwd: source, harness: "codex", intentName: "carry retained dirt", paths: ["one.txt", "two.txt"], threadId: "partial-thread",
+    cwd: source, intentName: "carry retained dirt", paths: ["one.txt", "two.txt"], threadId: "partial-thread",
   });
   await controller.addToPlan({
-    cwd: source, harness: "codex", paths: ["planned.txt"], threadId: "partial-thread",
+    cwd: source, paths: ["planned.txt"], threadId: "partial-thread",
   });
   await fs.writeFile(path.join(source, "loose.txt"), "amended dirt\n");
   const inspected = await controller.getProposal({
-    cwd: source, harness: "codex", includeNewer: false, includeUnclaimed: true, proposalId: proposal.proposalId, threadId: "partial-thread",
+    cwd: source, includeNewer: false, includeUnclaimed: true, proposalId: proposal.proposalId, threadId: "partial-thread",
   });
   assert.ok(inspected.unclaimedDirt);
   assert.deepEqual(inspected.unclaimedDirt.changes.map(change => change.path), ["loose.txt"]);
   const amended = await controller.commitProposal({
-    cwd: source, description: "", harness: "codex", includeNewer: false, proposalId: proposal.proposalId,
+    cwd: source, description: "", includeNewer: false, proposalId: proposal.proposalId,
     threadId: "partial-thread", title: "commit one",
     unclaimedSelection: { paths: ["loose.txt"], tree: inspected.unclaimedDirt.tree },
   });
@@ -1430,28 +1361,28 @@ controllerTest("retained", "replacement plans retain every dirty claim and relea
   assert.ok(amended.paths.includes("loose.txt"));
 
   const omitted = await controller.createPlan({
-    cwd: source, harness: "codex", intentName: "omit retained dirt", paths: ["one.txt"], threadId: "partial-thread",
+    cwd: source, intentName: "omit retained dirt", paths: ["one.txt"], threadId: "partial-thread",
   });
   assert.ok("retainedPaths" in omitted);
   assert.deepEqual(omitted.retainedPaths, ["two.txt"]);
   assert.deepEqual(omitted.scopePaths, ["one.txt", "two.txt"]);
   const removed = await controller.removeFromPlan({
-    cwd: source, harness: "codex", paths: ["two.txt"], threadId: "partial-thread",
+    cwd: source, paths: ["two.txt"], threadId: "partial-thread",
   });
   assert.ok(removed.kind !== "noop");
   assert.deepEqual(removed.retainedPaths, ["two.txt"]);
   assert.deepEqual(removed.scopePaths, ["one.txt", "two.txt"]);
   assert.ok(!removed.removedClaims.includes("two.txt"));
 
-  let registryEntry = await new GitArcRegistry(repository).find({ harness: "codex", threadId: "partial-thread" });
+  let registryEntry = await new GitArcRegistry(repository).find({ threadId: "partial-thread" });
   assert.equal(registryEntry?.phase, "plan");
   assert.deepEqual(registryEntry?.retainedArc?.claimedPaths, ["two.txt"]);
 
   await fs.writeFile(path.join(source, "two.txt"), "two\n");
   await controller.createPlan({
-    cwd: source, harness: "codex", intentName: "release clean retained work", paths: ["one.txt"], threadId: "partial-thread",
+    cwd: source, intentName: "release clean retained work", paths: ["one.txt"], threadId: "partial-thread",
   });
-  registryEntry = await new GitArcRegistry(repository).find({ harness: "codex", threadId: "partial-thread" });
+  registryEntry = await new GitArcRegistry(repository).find({ threadId: "partial-thread" });
   assert.equal(registryEntry?.phase, "plan");
   assert.equal(registryEntry?.retainedArc?.phase, "resolved");
   assert.deepEqual(registryEntry?.retainedArc?.claimedPaths, []);
@@ -1462,7 +1393,7 @@ controllerTest("retained", "replacement plans retain every dirty claim and relea
 controllerTest("remote", "published amend targets become fresh commits; unavailable refreshes and detached HEAD reject", async (fixture) => {
   const { source } = fixture;
   const controller = new WorkbenchGitCheckpointController();
-  const identity = { cwd: source, harness: "codex" as const, threadId: "adopt-thread" };
+  const identity = { cwd: source, threadId: "adopt-thread" };
   await fs.writeFile(path.join(source, "one.txt"), "published proposal\n");
   const published = await controller.createProposal({ ...identity, description: "", paths: ["one.txt"], title: "publish one" });
   await controller.commitProposal({
@@ -1479,7 +1410,6 @@ controllerTest("remote", "published amend targets become fresh commits; unavaila
     description: "",
     freshDescription: "separate body",
     freshTitle: "commit pushed correction separately",
-    harness: "codex",
     threadId: "adopt-thread",
     title: "",
   });
@@ -1487,7 +1417,7 @@ controllerTest("remote", "published amend targets become fresh commits; unavaila
   assert.equal(proposal.title, "commit pushed correction separately");
   assert.equal(proposal.description, "separate body");
   const stored = await controller.getProposal({
-    cwd: source, harness: "codex", includeNewer: false, proposalId: proposal.proposalId, threadId: "adopt-thread",
+    cwd: source, includeNewer: false, proposalId: proposal.proposalId, threadId: "adopt-thread",
   });
   assert.equal(stored.mode, "commit");
   assert.equal(stored.amendTargetSha, null);

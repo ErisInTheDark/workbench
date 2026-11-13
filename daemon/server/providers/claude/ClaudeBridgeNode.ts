@@ -64,7 +64,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     let detachHooks: (() => Promise<void>) | null = null;
     const attachHooks = () => {
       detachHooks = sessions.attach({
-        checkFileClaims: ({ cwd, threadId, paths }) => gitArc.checkActiveClaimPaths(cwd, "claude", threadId, paths),
+        checkFileClaims: ({ cwd, threadId, paths }) => gitArc.checkActiveClaimPaths(cwd, threadId, paths),
         recordNativeToolDenial: (turnId, toolUseId) => transcript.recordNativeToolDenial(turnId, toolUseId),
         readModeToolDenial: ({ threadId, toolName }) => threadWorkflow.readToolDenial(threadId, toolName),
         toolBatch: getProcessWorkbenchAgentMcpRequestRegistry(),

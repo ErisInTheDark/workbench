@@ -177,7 +177,7 @@ test("fast-forward pulls advance only the receiver to the existing sender commit
 
 test("rebase pulls rewrite only the sender and fast-forward the published receiver", async t => {
   const f = await checkouts(t);
-  const checkpointRef = "refs/worktree/agents/claude/source/checkpoints/1";
+  const checkpointRef = "refs/worktree/workbench/threads/source/checkpoints/1";
   const checkpoint = await f.git(server, "commit-tree", await f.git(server, "rev-parse", "HEAD^{tree}"),
     "-p", f.incoming, "-m", "source checkpoint");
   await f.git(server, "update-ref", checkpointRef, checkpoint);
@@ -191,7 +191,7 @@ test("rebase pulls rewrite only the sender and fast-forward the published receiv
   assert.equal(await f.git(desktop, "show", "HEAD:incoming.txt"), "incoming");
   assert.equal(await f.git(server, "show", "HEAD:local.txt"), "local");
   assert.equal(await f.git(server, "rev-parse", `${checkpointRef}^`), head);
-  assert.equal(await f.git(desktop, "for-each-ref", "--format=%(refname)", "refs/worktree/agents"), "");
+  assert.equal(await f.git(desktop, "for-each-ref", "--format=%(refname)", "refs/worktree/workbench/threads"), "");
 });
 
 test("merge pulls preserve published commits on both devices without moving the sender", async t => {

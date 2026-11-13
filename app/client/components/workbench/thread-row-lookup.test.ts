@@ -9,7 +9,7 @@ import { threadRowLookup } from "./thread-row-lookup";
 test("qualified thread rows retain logical and physical source ownership", () => {
   const shared = {
     activityAt: 1, entryKind: "thread" as const, title: "same display key",
-    identity: { harness: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("source") },
+    provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("source"),
     lifecycle: { kind: "needsAttention" as const, reason: "noActiveTurn" as const, settled: false as const },
     metadata: { archived: false as const, pinned: false, snoozed: false },
   };

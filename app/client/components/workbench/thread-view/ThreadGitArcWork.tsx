@@ -42,7 +42,6 @@ export interface ThreadGitArcWorkProps {
   claim: ThreadGitArcWorkClaim | null;
   commitActions: ThreadCheckpointCommitActions;
   cwd: string;
-  harness: WorkbenchHarnessId;
   history?: WorkbenchThreadGitCommitHistory;
   /** A running turn still owns its claims: they list, but their actions wait for the turn to stop. */
   running: boolean;
@@ -53,7 +52,6 @@ export default function ThreadGitArcWork ({
   claim,
   commitActions,
   cwd,
-  harness,
   history,
   running,
   threadId,
@@ -87,18 +85,17 @@ export default function ThreadGitArcWork ({
     try {
       if (action === "stash" || action === "unstash") {
         const result = action === "stash"
-          ? await daemon.git.arc.stash({ cwd, harness, threadId })
-          : await daemon.git.arc.unstash({ cwd, harness, threadId });
+          ? await daemon.git.arc.stash({ cwd, threadId })
+          : await daemon.git.arc.unstash({ cwd, threadId });
         setConflictedPaths(result.conflictedPaths);
       } else if (action === "discardStash") {
-        await daemon.git.arc.discardStash({ cwd, harness, threadId });
+        await daemon.git.arc.discardStash({ cwd, threadId });
         setConflictedPaths([]);
       } else if (action === "restore" || action === "restoreAndUnclaim") {
         const confirmRestore = action === "restoreAndUnclaim";
         await daemon.git.arc.restore(memberRefs.length ? {
           confirmRestore,
           cwd,
-          harness,
           ...(confirmRestore ? {} : { paths: claim.claimedPaths }),
           refs: memberRefs,
           roots: [],
@@ -107,7 +104,6 @@ export default function ThreadGitArcWork ({
           checkpointCommit: claim.checkpointCommit,
           confirmRestore,
           cwd,
-          harness,
           paths: claim.claimedPaths,
           refs: [],
           roots: [],
@@ -117,7 +113,6 @@ export default function ThreadGitArcWork ({
         await daemon.git.arc.release({
           cwd,
           disown: true,
-          harness,
           threadId,
         });
       }
@@ -151,7 +146,6 @@ export default function ThreadGitArcWork ({
           acceptance={claim?.acceptance ?? null}
           commitActions={commitActions}
           cwd={cwd}
-          harness={harness}
           history={history}
           proposals={visibleProposals}
           stackLayers={claim?.stackLayers ?? []}

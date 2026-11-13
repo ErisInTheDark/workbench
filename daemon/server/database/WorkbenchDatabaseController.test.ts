@@ -182,8 +182,8 @@ test("retention protects current observers while reclaiming a historical databas
   `).run(testProjectIds.project);
   seeded.exec(`
     INSERT INTO workbench_harnesses(id) VALUES ('codex');
-    INSERT INTO workbench_thread_states(thread_id, thread_kind, harness_id, title, activity_at, provider_observed)
-      VALUES ('thread', 'topLevel', 'codex', 'thread', 1, 1);
+    INSERT INTO workbench_thread_states(thread_id, thread_kind, title, activity_at, provider_observed)
+      VALUES ('thread', 'topLevel', 'thread', 1, 1);
     INSERT INTO workbench_thread_retention(thread_id, settled_at) VALUES ('thread', 1);
     INSERT INTO thread_turns(id, thread_id, turn_index, harness_id, native_location, native_thread_id, state, created_at)
       VALUES ('turn', 'thread', 0, 'codex', '/repo', 'native', 'completed', 1);
@@ -690,7 +690,6 @@ async function checkSuspendedClose(controller: WorkbenchDatabaseController) {
 async function checkClaimStats(controller: WorkbenchDatabaseController) {
     const now = Date.UTC(2026, 8, 4, 12);
     await controller.recordStatsClaimSnapshot({
-      harness: "codex",
       observedAt: now - 60_000,
       projectId: fixtureIdentityValues.ProjectId.project,
       roots: [{ paths: ["src"], rootId: "root" }],
@@ -729,9 +728,9 @@ test("schema constraints reject invalid thread state and mismatched item augment
         ('historical-child', '${testProjectIds.project}', 'C:/project', 'Child', 3, 1, 2, 2),
         ('replacement-child', '${testProjectIds.project}', 'C:/project', 'Replacement', 3, 3, 4, 4);
       INSERT INTO workbench_thread_states VALUES
-        ('parent', 'topLevel', 'codex', 'Parent', 2, 1),
-        ('historical-child', 'subagent', 'codex', 'Child', 2, 1),
-        ('replacement-child', 'subagent', 'codex', 'Replacement', 4, 1);
+        ('parent', 'topLevel', 'Parent', 2, 1),
+        ('historical-child', 'subagent', 'Child', 2, 1),
+        ('replacement-child', 'subagent', 'Replacement', 4, 1);
       INSERT INTO workbench_subagent_thread_states
         VALUES ('historical-child', 'subagent', 'parent', 'C:/project', 'child', 'profile', 'Profile', 0, 1, 2, 0);
     `);
@@ -1121,7 +1120,7 @@ async function checkWorkspaceSearch(controller: WorkbenchDatabaseController) {
 
 async function checkInvalidThreadState(controller: WorkbenchDatabaseController) {
     await assert.rejects(controller.commitThreadState({ records: [{
-      entryKind: "thread", identity: { harness: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["unadmitted"] },
+      entryKind: "thread", provider: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["unadmitted"],
       title: "not committed", activityAt: 1, providerObserved: true,
       metadata: { archived: false, pinned: false, snoozed: false },
       lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },

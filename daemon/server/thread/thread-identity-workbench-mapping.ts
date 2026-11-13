@@ -70,7 +70,7 @@ export function createWorkbenchQuestionnaireStatePorts(
     },
     subscribePending: listener => state.subscribe((projectId, entry) => {
       if (entry.entryKind === "draft") return;
-      const thread = threads.knownThread(entry.identity.threadId);
+      const thread = threads.knownThread(entry.threadId);
       if (thread.projectId !== projectId) throw new Error("Questionnaire observation crossed project ownership.");
       listener({ projectId: thread.projectId, requestKey: entry.pendingQuestionnaire?.requestKey ?? null, threadId: thread.threadId });
     }),
@@ -80,7 +80,8 @@ export function createWorkbenchQuestionnaireStatePorts(
 export type NativeThreadStateIdentityOwners = NativeTranscriptIdentityOwners
   & Partial<Pick<WorkbenchHarnessController, "resolveThreadIdentity" | "resolveTurnIdentity">>;
 
-type ThreadIdentity = { harness: WorkbenchHarness; threadId: string };
+/** A canonical or retained thread reference; a native reference may name its provider to narrow the lookup. */
+type ThreadIdentity = { harness?: WorkbenchHarness; threadId: string };
 
 export async function resolveNativeReference(owners: NativeThreadStateIdentityOwners, identity: { threadId: string; harness?: WorkbenchHarness }, projectId?: string) {
   const input = { ...identity, threadId: ThreadReferenceSchema.parse(identity.threadId), ...(projectId ? { projectId: ProjectIdSchema.parse(projectId) } : {}) };
@@ -155,17 +156,17 @@ export async function mapNativeQuestionnaireHistory(owners: NativeTranscriptIden
 export async function mapWorkbenchThreadStateRequest(owners: NativeTranscriptIdentityOwners, request: WorkbenchThreadStateRequest): Promise<WorkbenchThreadStateRequest> {
   const projectId = "projectId" in request ? request.projectId : undefined;
   let result = request;
-  if ("identity" in request) {
-    const thread = await resolveNativeReference(owners, request.identity, projectId);
+  if ("threadId" in request) {
+    const thread = await resolveNativeReference(owners, { threadId: request.threadId }, projectId);
     const turn = "turnId" in request && request.turnId
       ? await owners.threads.resolveTurn({ threadId: thread.threadId, turnId: TurnReferenceSchema.parse(request.turnId) }) : null;
     if ("turnId" in request && request.turnId && !turn) throw new Error("Requested turn does not belong to the thread.");
-    result = { ...result, identity: { ...request.identity, threadId: thread.threadId },
+    result = { ...result, threadId: thread.threadId,
       ...("turnId" in request ? { turnId: turn?.turnId ?? request.turnId } : {}),
     } as WorkbenchThreadStateRequest;
   }
   if (request.method === "workbench/thread-state/questionnaire/resolve") {
-    result = { ...result, entry: await mapNativeQuestionnaireHistory(owners, request.identity, {
+    result = { ...result, entry: await mapNativeQuestionnaireHistory(owners, { threadId: request.threadId }, {
       ...request.entry,
       itemId: request.entry.itemId ?? null,
       insertAfterItemId: request.entry.insertAfterItemId ?? null,

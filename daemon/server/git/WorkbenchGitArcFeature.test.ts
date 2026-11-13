@@ -133,18 +133,18 @@ function ownershipRecorder() {
 }
 
 test("adoption resolves admitted source ids and preserves explicit stash intent", async () => {
-  const captured: Array<{ threadId: string; source: { harness: string; threadId: string }; transferStash?: boolean }> = [];
+  const captured: Array<{ threadId: string; source: { threadId: string }; transferStash?: boolean }> = [];
   const ownership = ownershipRecorder();
   const heldDuringAdoption: Array<readonly string[] | null> = [];
   const feature = waitFeature({
     publishAgentContext: async () => "admitted",
     resolveSubagentPeer: async () => ({
-      harness: "opencode", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(wbThreadId("opencode", "sibling")),
+      threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(wbThreadId("opencode", "sibling")),
     }),
     transitions: ownership.transitions,
   });
   const internal = feature as unknown as {
-    workspaceController: { adopt: (project: object, input: { threadId: string; source: { harness: string; threadId: string }; transferStash?: boolean }) => Promise<object> };
+    workspaceController: { adopt: (project: object, input: { threadId: string; source: { threadId: string }; transferStash?: boolean }) => Promise<object> };
   };
   internal.workspaceController.adopt = async (_project, input) => {
     heldDuringAdoption.push(ownership.held());
@@ -156,13 +156,13 @@ test("adoption resolves admitted source ids and preserves explicit stash intent"
     [{ kind: "subagent", name: "mira" }, true],
   ] as const) {
     const response = await feature.executeRequest({
-      action: "arcAdoptSource", cwd: "C:/Git/Project", harness: "codex", threadId: "thread", source, transferStash,
+      action: "arcAdoptSource", cwd: "C:/Git/Project", threadId: "thread", source, transferStash,
     });
     assert.equal(response.ok, true, await response.text());
   }
   assert.deepEqual(captured, [
-    { cwd: "C:/Git/Project", harness: "codex", threadId: wbThreadId("codex", "thread"), source: { harness: "codex", threadId: wbThreadId("codex", "sibling") }, transferStash: false },
-    { cwd: "C:/Git/Project", harness: "codex", threadId: wbThreadId("codex", "thread"), source: { harness: "opencode", threadId: wbThreadId("opencode", "sibling") }, transferStash: true },
+    { cwd: "C:/Git/Project", threadId: wbThreadId("codex", "thread"), source: { threadId: wbThreadId("codex", "sibling") }, transferStash: false },
+    { cwd: "C:/Git/Project", threadId: wbThreadId("codex", "thread"), source: { threadId: wbThreadId("opencode", "sibling") }, transferStash: true },
   ]);
   assert.deepEqual(heldDuringAdoption, [
     [wbThreadId("codex", "sibling"), wbThreadId("codex", "thread")],
@@ -176,10 +176,10 @@ test("release to a named child keeps the parent as source and refreshes both own
   const childId = wbThreadId("opencode", "sibling");
   const ownership = ownershipRecorder();
   const feature = waitFeature({
-    refreshThreadGitArcState: async (_project: string, _harness: string, threadId: string) => { refreshed.push(threadId); },
+    refreshThreadGitArcState: async (_project: string, threadId: string) => { refreshed.push(threadId); },
     publishAgentContext: async (target: { threadId: string }) => { notices.push(target.threadId); return "admitted"; },
     resolveSubagentPeer: async () => ({
-      harness: "opencode", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(childId),
+      threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(childId),
     }),
     transitions: ownership.transitions,
   });
@@ -197,13 +197,13 @@ test("release to a named child keeps the parent as source and refreshes both own
     return { checkpointCommit: "a".repeat(40), intentName: "parent", kind: "arc", phase: "resolved", scopePaths: [], releasedClaims: ["one.txt"] };
   };
   const response = await feature.executeRequest({
-    action: "arcTransferClaims", cwd: "C:/Git/Project", harness: "codex", threadId: "thread",
+    action: "arcTransferClaims", cwd: "C:/Git/Project", threadId: "thread",
     destination: { kind: "subagent", name: "mira" }, paths: ["one.txt"], transferStash: false,
   });
   assert.equal(response.ok, true, await response.text());
   assert.deepEqual(captured, {
-    cwd: "C:/Git/Project", harness: "codex", threadId: wbThreadId("codex", "thread"),
-    destination: { harness: "opencode", threadId: childId }, paths: ["one.txt"], transferStash: false,
+    cwd: "C:/Git/Project", threadId: wbThreadId("codex", "thread"),
+    destination: { threadId: childId }, paths: ["one.txt"], transferStash: false,
   });
   assert.deepEqual(refreshed, [wbThreadId("codex", "thread"), childId]);
   assert.deepEqual(notices, [childId]);
@@ -216,7 +216,7 @@ test("plan-selected release passes its edits to the workspace owner and tells th
   const feature = waitFeature({
     publishAgentContext: async (_target: { threadId: string }, text: string) => { notices.push(text); return "admitted"; },
     resolveSubagentPeer: async () => ({
-      harness: "opencode", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(childId),
+      threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(childId),
     }),
     transitions: ownershipRecorder().transitions,
   });
@@ -232,7 +232,7 @@ test("plan-selected release passes its edits to the workspace owner and tells th
   };
   const fromPlan = { addPaths: ["extra.txt"], removePaths: ["keep.txt"] };
   const response = await feature.executeRequest({
-    action: "arcTransferClaims", cwd: "C:/Git/Project", harness: "codex", threadId: "thread",
+    action: "arcTransferClaims", cwd: "C:/Git/Project", threadId: "thread",
     destination: { kind: "subagent", name: "mira" }, paths: [], fromPlan,
   });
   assert.equal(response.ok, true, await response.text());
@@ -243,17 +243,31 @@ test("plan-selected release passes its edits to the workspace owner and tells th
 });
 
 test("a thread with no Git arc identity for the repository gets a typed rejection tools can match", async () => {
-  const response = await waitFeature().executeRequest({ action: "arcHeld", cwd: "C:/Git/Project", harness: "codex", threadId: "stranger" });
+  const response = await waitFeature().executeRequest({ action: "arcHeld", cwd: "C:/Git/Project", threadId: "stranger" });
   const { gitArcFailure } = await response.json() as GitArcFailureEnvelope;
   assert.deepEqual([response.ok, gitArcFailure.action, gitArcFailure.code === "rejection" && gitArcFailure.rejection.reason],
     [false, "arcHeld", "unmanagedRepository"]);
 });
 
+test("a caller's arc owner is its thread alone, whatever provider runs it or a stale caller names", async () => {
+  const feature = waitFeature();
+  const internal = feature as unknown as { controller: { readHeldPaths: (input: { threadId: string }) => Promise<object> } };
+  const owners: string[] = [];
+  internal.controller.readHeldPaths = async input => { owners.push(input.threadId); return { repoRoot: "C:/Git/Project", paths: [] }; };
+  const threadId = wbThreadId("opencode", "thread-one");
+  // A project MCP server knows only the thread id; older packages and clients still name a provider, sometimes wrongly.
+  for (const caller of [{}, { harness: "codex" }, { harness: "opencode" }]) {
+    const response = await feature.executeRequest({ action: "arcHeld", cwd: "C:/Git/Project", threadId, ...caller });
+    assert.equal(response.ok, true, await response.clone().text());
+  }
+  assert.deepEqual(owners, [threadId, threadId, threadId]);
+});
+
 test("conflicted unstash passively informs the owner without changing the successful result", async () => {
-  const admitted: Array<{ harness: string; threadId: string; text: string }> = [];
+  const admitted: Array<{ threadId: string; text: string }> = [];
   let admission: "admitted" | "failed" = "admitted";
   const feature = waitFeature({
-    publishAgentContext: async (target: { harness: string; threadId: string }, text: string) => {
+    publishAgentContext: async (target: { threadId: string }, text: string) => {
       admitted.push({ ...target, text });
       return admission;
     },
@@ -267,7 +281,7 @@ test("conflicted unstash passively informs the owner without changing the succes
     conflictedPaths, intentName: "test", kind: "plan", phase: "active",
     repoRoot: "C:/Git/Project", scopePaths: ["selected.txt"], stashedPaths: [],
   });
-  const request = { action: "arcUnstash", cwd: "C:/Git/Project", harness: "codex", threadId: "thread" };
+  const request = { action: "arcUnstash", cwd: "C:/Git/Project", threadId: "thread" };
   assert.equal((await feature.executeRequest(request)).ok, true);
   assert.equal(admitted.length, 0);
 
@@ -300,7 +314,7 @@ test("proposal dispatch preserves on-demand inspection and inspected selection",
   internal.controller.getProposal = async input => input;
   internal.controller.commitProposal = async input => input;
   const common = {
-    cwd: "C:/Git/Project", harness: "codex" as const, threadId: "thread",
+    cwd: "C:/Git/Project", threadId: "thread",
     proposalId: "proposal-one", includeNewer: false,
   };
   const response = await feature.executeRequest({ ...common, action: "proposalState", includeUnclaimed: true });
@@ -322,12 +336,11 @@ test("a batched acceptance durably refreshes only at its boundaries and publishe
   feature = waitFeature({
     publishGitArcAcceptance: async (
       _project: string,
-      _harness: "codex",
       _threadId: string,
       acceptance: { landingId: string | null; queuedIds: string[] },
     ) => { progress.push(acceptance); },
-    refreshThreadGitArcState: async (_project: string, harness: "codex", threadId: string) => {
-      const state = await feature.findLifecycleState(fixtureIdentitySchemas.ProjectIdSchema.parse("project"), harness, fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId));
+    refreshThreadGitArcState: async (_project: string, threadId: string) => {
+      const state = await feature.findLifecycleState(fixtureIdentitySchemas.ProjectIdSchema.parse("project"), fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId));
       durable.push(state?.acceptance ?? null);
     },
   });
@@ -338,7 +351,7 @@ test("a batched acceptance durably refreshes only at its boundaries and publishe
     };
   };
   internal.workspaceController.findLifecycleState = async () => ({
-    checkpointCommit: "a".repeat(40), claimedPaths: [], harness: "codex", intentDescription: "", intentName: "work",
+    checkpointCommit: "a".repeat(40), claimedPaths: [], intentDescription: "", intentName: "work",
     members: [], phase: "resolved", proposals: [], threadId: wbThreadId("codex", "thread"), updatedAt: "now",
   });
   internal.workspaceController.commitProposals = async (_project, request, onAdvance) => {
@@ -346,7 +359,7 @@ test("a batched acceptance durably refreshes only at its boundaries and publishe
     return { failed: null, landed: [] };
   };
   const response = await feature.executeRequest({
-    action: "proposalCommitMany", cwd: "C:/Git/Project", harness: "codex", threadId: "thread",
+    action: "proposalCommitMany", cwd: "C:/Git/Project", threadId: "thread",
     entries: ["one", "two"].map(proposalId => ({ proposalId, title: proposalId, description: "", includeNewer: false })),
   });
   assert.equal(response.ok, true, await response.text());
@@ -380,7 +393,7 @@ test("a failed lightweight acceptance publication never falsifies landed Git res
   };
 
   const response = await feature.executeRequest({
-    action: "proposalCommitMany", cwd: "C:/Git/Project", harness: "codex", threadId: "thread",
+    action: "proposalCommitMany", cwd: "C:/Git/Project", threadId: "thread",
     entries: [{ proposalId: "one", title: "one", description: "", includeNewer: false }],
   });
 
@@ -414,14 +427,12 @@ test("startup claim reconciliation seeds current scopes at observation time", as
     workspaceController: {
       listLifecycleStates: () => Promise<Array<{
         claimedPaths: string[];
-        harness: string;
         threadId: string;
       }>>;
     };
   };
   internal.workspaceController.listLifecycleStates = async () => [{
     claimedPaths: ["api:src", "web:packages/ui"],
-    harness: "codex",
     threadId: "thread",
   }];
   const startedAt = Date.now();
@@ -438,7 +449,7 @@ for (const driftAfterRelease of [false, true]) test(`competing Git arc waits rev
   const feature = new WorkbenchGitArcFeature({
     identities: gitFixtureIdentities(),
     getThreadCreatedAt: async () => 1,
-    getThreadClaimContext: async (_projectId, _harness, threadId) => ({
+    getThreadClaimContext: async (_projectId, threadId) => ({
       lifecycle: { agent: { agentStatus: "working", turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("turn") }, kind: "working", reason: "acceptedIntent", settled: false },
       title: threadId,
     }),
@@ -468,7 +479,7 @@ for (const driftAfterRelease of [false, true]) test(`competing Git arc waits rev
       checkpointCommit: checkpointCommit ?? "a".repeat(40),
       collisions: owner && owner !== threadId ? [{
         entry: {
-          checkpointCommit: "f".repeat(40), claimedPaths: ["src/a.ts"], harness: "codex", intentDescription: "",
+          checkpointCommit: "f".repeat(40), claimedPaths: ["src/a.ts"], intentDescription: "",
           intentName: "Competing wait", threadId: owner, updatedAt: "2026-08-27T00:00:00.000Z",
         },
         overlaps: [{ claimedPath: "src/a.ts", requestedPath: "src/a.ts" }],
@@ -505,7 +516,7 @@ for (const driftAfterRelease of [false, true]) test(`competing Git arc waits rev
   };
   const request = (threadId: string, checkpointCommit: string) => ({
     action: "arcWait" as const, checkpointCommit, cwd: "C:/Git/Project",
-    harness: "codex" as const, threadId,
+    threadId,
   });
   const first = feature.executeRequest(request("thread-one", "a".repeat(40)));
   const second = feature.executeRequest(request("thread-two", "b".repeat(40)));
@@ -518,7 +529,7 @@ for (const driftAfterRelease of [false, true]) test(`competing Git arc waits rev
   assert.equal(owner, wbThreadId("codex", "thread-one"));
 
   assert.equal((await feature.executeRequest({
-    action: "arcRelease", cwd: "C:/Git/Project", disown: false, harness: "codex", threadId: "thread-one",
+    action: "arcRelease", cwd: "C:/Git/Project", disown: false, threadId: "thread-one",
   })).status, 200);
   const secondResponse = await second;
   if (driftAfterRelease) {
@@ -547,7 +558,7 @@ test("Git arc wait stops on caller cancellation and feature disposal", async () 
       return {
         checkpointCommit: "a".repeat(40),
         collisions: [{ entry: {
-          checkpointCommit: "b".repeat(40), claimedPaths: ["src/a.ts"], harness: "codex", intentDescription: "",
+          checkpointCommit: "b".repeat(40), claimedPaths: ["src/a.ts"], intentDescription: "",
           intentName: "Sibling", threadId: "sibling", updatedAt: "2026-08-27T00:00:00.000Z",
         }, overlaps: [{ claimedPath: "src/a.ts", requestedPath: "src/a.ts" }] }],
         repoRoot: "C:/Git/Project",
@@ -558,7 +569,7 @@ test("Git arc wait stops on caller cancellation and feature disposal", async () 
   };
   const request = {
     action: "arcWait", checkpointCommit: "a".repeat(40), cwd: "C:/Git/Project",
-    harness: "codex" as const, threadId: "thread-one",
+    threadId: "thread-one",
   };
   const cancelled = createBlocked();
   const caller = new AbortController();
@@ -585,7 +596,7 @@ test("a blocked plan wait exposes current owners and clears its dependency on ca
       checkpointCommit: "a".repeat(40), repoRoot: "C:/Git/Project", scopePaths: ["src/a.ts"],
       collisions: [{
         entry: {
-          checkpointCommit: "b".repeat(40), claimedPaths: ["src/a.ts"], harness: "codex",
+          checkpointCommit: "b".repeat(40), claimedPaths: ["src/a.ts"],
           intentDescription: "", intentName: "Sibling", threadId: owner, updatedAt: "2026-08-27T00:00:00.000Z",
         },
         overlaps: [{ claimedPath: "src/a.ts", requestedPath: "src/a.ts" }],
@@ -594,7 +605,7 @@ test("a blocked plan wait exposes current owners and clears its dependency on ca
   };
   const abort = new AbortController();
   const pending = feature.executeRequest({
-    action: "arcWait", checkpointCommit: "a".repeat(40), cwd: "C:/Git/Project", harness: "codex", threadId: "thread-one",
+    action: "arcWait", checkpointCommit: "a".repeat(40), cwd: "C:/Git/Project", threadId: "thread-one",
   }, abort.signal);
   try {
     await visible.promise;
@@ -624,7 +635,6 @@ test("Git arc wait accepts one already committed proposal", async () => {
   const response = await feature.executeRequest({
     action: "arcWait",
     cwd: "C:/Git/Project",
-    harness: "codex",
     proposalId: proposal.proposalId,
     threadId: "thread-one",
   });
@@ -642,7 +652,6 @@ test("Git arc wait for every proposal returns when none are pending", async () =
   const response = await feature.executeRequest({
     action: "arcWait",
     cwd: "C:/Git/Project",
-    harness: "codex",
     proposalId: "*",
     threadId: "thread-one",
   });
@@ -673,7 +682,6 @@ test("Git arc wait for every proposal freezes unsealed and stacked targets", asy
   const waiting = feature.executeRequest({
     action: "arcWait",
     cwd: "C:/Git/Project",
-    harness: "codex",
     proposalId: "*",
     threadId: "thread-one",
   });
@@ -720,7 +728,6 @@ test("Git arc proposal wait fails when a target becomes unavailable", async () =
   const waiting = feature.executeRequest({
     action: "arcWait",
     cwd: "C:/Git/Project",
-    harness: "codex",
     proposalId: proposal.proposalId,
     threadId: "thread-one",
   });
@@ -766,8 +773,8 @@ test("sibling thread card reads share the Git read lease instead of taking the w
     cwd: "ignored after validation",
   } as const;
 
-  await feature.executeRequest({ ...request, harness: "codex", threadId: "thread-one" });
-  await feature.executeRequest({ ...request, harness: "opencode", threadId: "thread-two" });
+  await feature.executeRequest({ ...request, threadId: "thread-one" });
+  await feature.executeRequest({ ...request, threadId: "thread-two" });
 
   assert.deepEqual(keys, ["read:C:/Git/Project", "read:C:/Git/Project"]);
 });
@@ -804,7 +811,7 @@ test("exact concurrent proposal and claim card reads share one transition operat
         return Response.json({ action, shared: true });
       },
     });
-    const common = { action, cwd: "C:/Git/Project", harness: "codex" as const, threadId: "thread-one" };
+    const common = { action, cwd: "C:/Git/Project", threadId: "thread-one" };
     const request = action === "proposalState"
       ? { ...common, includeNewer: false, proposalId: "proposal-one" }
       : common;
@@ -846,7 +853,7 @@ test("different proposal cards read in one turn share one read lease, and a muta
     },
   });
   const read = (proposalId: string) => feature.executeRequest({
-    action: "proposalState", cwd: "C:/Git/Project", harness: "codex", includeNewer: false, proposalId, threadId: "thread-one",
+    action: "proposalState", cwd: "C:/Git/Project", includeNewer: false, proposalId, threadId: "thread-one",
   });
 
   const responses = await Promise.all(["one", "two", "three"].map(read));
@@ -858,7 +865,7 @@ test("different proposal cards read in one turn share one read lease, and a muta
   dispatched.length = 0;
   const before = read("one");
   const mutation = feature.executeRequest({
-    action: "proposalRescind", cwd: "C:/Git/Project", harness: "codex", proposalId: "two", threadId: "thread-one",
+    action: "proposalRescind", cwd: "C:/Git/Project", proposalId: "two", threadId: "thread-one",
   });
   const after = read("three");
   await Promise.all([before, mutation, after]);
@@ -908,8 +915,7 @@ test("a Git arc mutation fences later card reads from an older shared result", a
   const readRequest = {
     action: "proposalState" as const,
     cwd: "C:/Git/Project",
-    harness: "codex" as const,
-    includeNewer: false,
+        includeNewer: false,
     proposalId: "proposal-one",
     threadId: "thread-one",
   };
@@ -920,7 +926,6 @@ test("a Git arc mutation fences later card reads from an older shared result", a
   const mutation = feature.executeRequest({
     action: "proposalRescind",
     cwd: "C:/Git/Project",
-    harness: "codex",
     proposalId: "proposal-one",
     threadId: "thread-one",
   });
@@ -976,7 +981,6 @@ test("compare forwards an explicit inspection ref to the controller", async () =
   const response = await feature.executeRequest({
     action: "compare",
     cwd: "C:/Git/Project",
-    harness: "codex",
     ref: "proposal-one",
     threadId: "thread-one",
   });
@@ -1012,7 +1016,6 @@ test("arc release forwards explicit dirty disown intent to the controller", asyn
     action: "arcRelease",
     cwd: "C:/Git/Project",
     disown: true,
-    harness: "codex",
     threadId: "thread-one",
   });
 
@@ -1037,7 +1040,6 @@ test("settled threads cannot start claims", async () => {
     action: "arcStart",
     checkpointCommit: "a".repeat(40),
     cwd: "C:/Git/Project",
-    harness: "codex",
     threadId: "thread-one",
   });
   assert.equal(response.status, 400);
@@ -1049,15 +1051,15 @@ test("retention prunes repository-bound threads without rejecting unrelated unbo
   const received: string[][] = [];
   const internal = feature as unknown as {
     workspaceController: {
-      pruneThreadHistories: (_project: object, owners: Array<{ harness: string; threadId: string }>) => Promise<{ deferredIdentities: Array<{ harness: string; threadId: string }>; prunedRefCount: number; registryEntryRemoved: boolean }>;
+      pruneThreadHistories: (_project: object, owners: Array<{ threadId: string }>) => Promise<{ deferredIdentities: Array<{ threadId: string }>; prunedRefCount: number; registryEntryRemoved: boolean }>;
     };
   };
   internal.workspaceController.pruneThreadHistories = async (_project, owners) => {
     received.push(owners.map(owner => owner.threadId));
     return { deferredIdentities: owners, prunedRefCount: 0, registryEntryRemoved: false };
   };
-  const bound = { harness: "codex" as const, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(wbThreadId("codex", "thread-one")) };
-  const unbound = { harness: "opencode" as const, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(wbThreadId("opencode", "unbound")) };
+  const bound = { threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(wbThreadId("codex", "thread-one")) };
+  const unbound = { threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(wbThreadId("opencode", "unbound")) };
 
   assert.deepEqual(await feature.pruneThreadHistories(fixtureIdentitySchemas.ProjectIdSchema.parse("project"), [unbound, bound]), {
     deferredIdentities: [bound], prunedRefCount: 0, registryEntryRemoved: false,
@@ -1072,7 +1074,7 @@ test("atomic claim collisions use structured owner and path diagnostics", async 
   const feature = new WorkbenchGitArcFeature({
     identities: gitFixtureIdentities(),
     getThreadCreatedAt: async () => 1,
-    getThreadClaimContext: async (_projectId, _harness, threadId) => ({
+    getThreadClaimContext: async (_projectId, threadId) => ({
       lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
       title: threadId === "wb:project:opencode:owner-thread" ? "Render ownership" : "Starting thread",
     }),
@@ -1087,7 +1089,6 @@ test("atomic claim collisions use structured owner and path diagnostics", async 
         entry: {
           checkpointCommit: "b".repeat(40),
           claimedPaths: ["app/client/components/workbench"],
-          harness: "opencode",
           intentDescription: "",
           intentName: "change rendering",
           phase: "active",
@@ -1106,14 +1107,13 @@ test("atomic claim collisions use structured owner and path diagnostics", async 
     action: "arcStart",
     checkpointCommit: "a".repeat(40),
     cwd: "C:/Git/Project",
-    harness: "codex",
     threadId: "starting-thread",
   });
   const result = await response.json() as GitArcFailureEnvelope;
   assert.equal(response.status, 400);
   assert.equal(result.gitArcFailure.code, "siblingClaimCollision");
   assert.equal(result.gitArcFailure.action, "arcStart");
-  assert.match(result.error, /opencode\/wb:project:opencode:owner-thread.*Render ownership.*completed/u);
+  assert.match(result.error, /- wb:project:opencode:owner-thread Render ownership \[completed\]/u);
   assert.match(result.error, /claims app\/client\/components\/workbench through requested path app\/client\/components\/workbench\/thread-view\/ThreadView\.tsx/u);
   if (result.gitArcFailure.code !== "siblingClaimCollision") throw new Error("Expected a collision failure.");
   assert.deepEqual(result.gitArcFailure.conflicts[0], {
@@ -1123,7 +1123,6 @@ test("atomic claim collisions use structured owner and path diagnostics", async 
     }],
     owner: {
       checkpointCommit: "b".repeat(40),
-      harness: "opencode",
       intentName: "change rendering",
       lifecycle: "completed",
       threadId: "wb:project:opencode:owner-thread",
@@ -1153,7 +1152,6 @@ test("missing arc refs return one typed message without unrelated recovery", asy
     action: "arcStart",
     checkpointCommit: "deadbeef",
     cwd: "C:/Git/Project",
-    harness: "codex",
     threadId: "thread-one",
   });
   const result = await response.json() as GitArcFailureEnvelope;
@@ -1187,7 +1185,6 @@ test("ignored path failures remain typed through workspace member wrappers", asy
   const response = await feature.executeRequest({
     action: "planAdd",
     cwd: "C:/Git/Project",
-    harness: "codex",
     paths: ["ignored/output.ts"],
     threadId: "thread-one",
   });
@@ -1213,7 +1210,7 @@ test("owner rejections survive the feature boundary without losing structured re
     },
   });
   const response = await feature.executeRequest({
-    action: "arcContinue", cwd: "C:/Git/Project", harness: "codex", threadId: "thread-one",
+    action: "arcContinue", cwd: "C:/Git/Project", threadId: "thread-one",
   });
   const result = await response.json() as GitArcFailureEnvelope;
   assert.equal(response.status, 400);
@@ -1251,7 +1248,6 @@ test("accepted proposal receipts remain structured when a resolved arc cannot co
     action: "arcContinue",
     checkpointCommit: "a".repeat(40),
     cwd: "C:/Git/Project",
-    harness: "codex",
     threadId: "thread-one",
   });
   const result = await response.json() as GitArcFailureEnvelope;
@@ -1307,8 +1303,8 @@ test("known proposal and claim-set errors keep recovery typed", async () => {
     });
     Object.defineProperty(feature, "dispatch", { value: async () => { throw item.error; } });
     const request = item.action === "proposalCreate"
-      ? { action: item.action, amend: false, cwd: "C:/Git/Project", description: "", harness: "codex", threadId: "thread-one", title: "replacement" }
-      : { action: item.action, cwd: "C:/Git/Project", harness: "codex", threadId: "thread-one" };
+      ? { action: item.action, amend: false, cwd: "C:/Git/Project", description: "", threadId: "thread-one", title: "replacement" }
+      : { action: item.action, cwd: "C:/Git/Project", threadId: "thread-one" };
     const response = await feature.executeRequest(request);
     const result = await response.json() as GitArcFailureEnvelope;
     assert.equal(response.status, 400);
@@ -1336,7 +1332,6 @@ test("successful Git responses survive a failed thread claim refresh", async (co
     amend: false,
     cwd: "C:/Git/Project",
     description: "",
-    harness: "codex",
     threadId: "thread-one",
     title: "Proposal",
   });
@@ -1365,7 +1360,6 @@ test("failed Git mutations still refresh durable arc projection once", async () 
     amend: false,
     cwd: "C:/Git/Project",
     description: "",
-    harness: "codex",
     threadId: "thread-one",
     title: "Proposal",
   });
@@ -1390,7 +1384,7 @@ test("plan creation and edit session endings refresh Git arc state while edit vi
   });
   Object.defineProperty(feature, "dispatch", { value: async () => Response.json({ ok: true }) });
 
-  const common = { cwd: "C:/Git/Project", harness: "codex", threadId: "thread-one" } as const;
+  const common = { cwd: "C:/Git/Project", threadId: "thread-one" } as const;
   assert.equal((await feature.executeRequest({
     action: "plan",
     intentDescription: "",
@@ -1428,8 +1422,7 @@ test("Git arc responses ignore legacy reload projections and admission claims", 
   const request = {
     action: "plan" as const,
     cwd: "ignored",
-    harness: "codex" as const,
-    intentName: "reload",
+        intentName: "reload",
     paths: ["daemon/server/WorkbenchAgentMcpController.ts"],
     threadId: "thread-one",
   };
@@ -1466,7 +1459,7 @@ test("reloadable Git arc dispatch owns current-plan and proposal lifecycle actio
     };
   }
   internal.listUnclaimedWorkspaceDirt = async () => [];
-  const common = { cwd: "C:/Git/Project", harness: "codex" as const, threadId: "thread-one" };
+  const common = { cwd: "C:/Git/Project", threadId: "thread-one" };
   const requests = [
     { action: "planClaims", inherit: false, intentName: "draft", addPaths: ["new.ts"], ...common },
     { action: "arcClaims", inherit: true, addPaths: ["new.ts"], removePaths: ["old.ts"], ...common },
@@ -1493,12 +1486,12 @@ test("reloadable Git arc dispatch owns current-plan and proposal lifecycle actio
 });
 
 test("status and proposal diff may inspect a cross-harness target without changing caller ownership", async () => {
-  const calls: Array<{ action: string; harness: string; threadId: string; ref?: string }> = [];
-  const timestamps: Array<{ harness: string; threadId: string }> = [];
+  const calls: Array<{ action: string; threadId: string; ref?: string }> = [];
+  const timestamps: Array<{ threadId: string }> = [];
   const feature = new WorkbenchGitArcFeature({
     identities: gitFixtureIdentities(),
-    getThreadCreatedAt: async (_projectId, harness, threadId) => {
-      timestamps.push({ harness, threadId });
+    getThreadCreatedAt: async (_projectId, threadId) => {
+      timestamps.push({ threadId });
       return 1;
     },
     getThreadClaimContext: async () => ({
@@ -1516,9 +1509,9 @@ test("status and proposal diff may inspect a cross-harness target without changi
   const internal = (feature as unknown as {
     controller: {
       createInspectionSnapshot: () => Promise<object>;
-      diff: (input: { harness: string; threadId: string; ref?: string; signal?: AbortSignal }) => Promise<object>;
+      diff: (input: { threadId: string; ref?: string; signal?: AbortSignal }) => Promise<object>;
       listUnclaimedWorkspaceDirt: () => Promise<string[]>;
-      readStatus: (input: { harness: string; threadId: string }) => Promise<object>;
+      readStatus: (input: { threadId: string }) => Promise<object>;
     };
   }).controller;
   internal.createInspectionSnapshot = async () => ({});
@@ -1538,7 +1531,7 @@ test("status and proposal diff may inspect a cross-harness target without changi
     calls.push({ action: "diff", ...input });
     return { changes: [], checkpointCommit: "a".repeat(40), diff: "", scopePaths: [] };
   };
-  const caller = { cwd: "C:/Git/Project", harness: "codex" as const, threadId: "thread-one" };
+  const caller = { cwd: "C:/Git/Project", threadId: "thread-one" };
   const targetThreadId = wbThreadId("opencode", "thread-two");
   assert.equal((await feature.executeRequest({
     action: "arcStatus", full: [], targetThreadId, ...caller,
@@ -1547,10 +1540,10 @@ test("status and proposal diff may inspect a cross-harness target without changi
     action: "diff", ref: "proposal-one", targetThreadId, ...caller,
   })).status, 200);
   assert.deepEqual(calls, [
-    { action: "status", cwd: "C:/Git/Project", harness: "opencode", threadId: targetThreadId },
-    { action: "diff", cwd: "C:/Git/Project", harness: "opencode", ref: "proposal-one", threadId: targetThreadId },
+    { action: "status", cwd: "C:/Git/Project", threadId: targetThreadId },
+    { action: "diff", cwd: "C:/Git/Project", ref: "proposal-one", threadId: targetThreadId },
   ]);
-  assert.deepEqual(timestamps, [{ harness: "opencode", threadId: targetThreadId }]);
+  assert.deepEqual(timestamps, [{ threadId: targetThreadId }]);
   assert.equal((await feature.executeRequest({
     action: "arcStatus", full: [], targetThreadId, ...caller, threadId: "missing-caller",
   })).status, 400);
@@ -1578,7 +1571,8 @@ test("nested worktree registries resolve owners bound at the containing checkout
     projectId: fixtureIdentitySchemas.ProjectIdSchema.parse(projectId),
     projectRoot,
     bindings: [{
-      harness: "codex", nativeLocation: projectRoot,
+      harness: "codex",
+      nativeLocation: projectRoot,
       nativeThreadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse(nativeThreadId), pending: false, turnIndex: 1,
     }],
   });
@@ -1603,9 +1597,9 @@ test("nested worktree registries resolve owners bound at the containing checkout
     identities,
     resolveProjectFromCwd: async (cwd: string) => ({ cwd, project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse(projects.get(cwd)!) } }),
   });
-  const owner = async (threadId: string) => await feature.resolveThreadIdentity({ harness: "codex", repositoryRoot: lab, threadId });
-  assert.deepEqual(await owner("main-thread"), { nativeThreadId: "main-thread", threadId: wbThreadId("codex", "main-thread", "main") });
-  assert.deepEqual(await owner("lab-thread"), { nativeThreadId: "lab-thread", threadId: wbThreadId("codex", "lab-thread", "lab") });
+  const owner = async (threadId: string) => await feature.resolveThreadIdentity({ repositoryRoot: lab, threadId });
+  assert.deepEqual(await owner("main-thread"), { threadId: wbThreadId("codex", "main-thread", "main") });
+  assert.deepEqual(await owner("lab-thread"), { threadId: wbThreadId("codex", "lab-thread", "lab") });
   assert.equal(await owner("outside-thread"), null);
 });
 
@@ -1616,7 +1610,8 @@ test("a thread of one of two projects sharing a root settles and reads its arc t
     projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("single"),
     projectRoot: shared,
     bindings: [{
-      harness: "codex", nativeLocation: shared,
+      harness: "codex",
+      nativeLocation: shared,
       nativeThreadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse("thread"), pending: false, turnIndex: 1,
     }],
   } satisfies WorkbenchThreadIdentityRecord;
@@ -1654,8 +1649,8 @@ test("a thread of one of two projects sharing a root settles and reads its arc t
   internal.workspaceController.blocksThreadSettlement = async project => { projects.push(project.project.id); return false; };
   internal.workspaceController.findLifecycleState = async project => { projects.push(project.project.id); return null; };
 
-  assert.equal(await feature.blocksThreadSettlement(thread.projectId, "codex", thread.threadId), false);
-  assert.equal(await feature.findLifecycleState(thread.projectId, "codex", thread.threadId), null);
+  assert.equal(await feature.blocksThreadSettlement(thread.projectId, thread.threadId), false);
+  assert.equal(await feature.findLifecycleState(thread.projectId, thread.threadId), null);
   assert.deepEqual(projects, ["single", "single"]);
   assert.deepEqual(owners, [], "project-named reads never guess the project from its root");
 
@@ -1671,7 +1666,7 @@ test("a thread of one of two projects sharing a root settles and reads its arc t
   controller.readStatus = async () => ({
     pending: [], accepted: [], dirtyClaims: [], cleanClaims: [], stashedClaims: [], unclaimedDirt: [], recovery: [], unavailableRecovery: [],
   });
-  const response = await feature.executeRequest({ action: "arcStatus", full: [], cwd: shared, harness: "codex", threadId: thread.threadId });
+  const response = await feature.executeRequest({ action: "arcStatus", full: [], cwd: shared, threadId: thread.threadId });
   assert.equal(response.status, 200, await response.text());
 });
 
@@ -1712,7 +1707,7 @@ test("daemon claims ask the approval mode once for exactly the new machine paths
   internal.workspaceController.execute = async () => { events.push("execute"); return {}; };
   const claim = async () => await feature.executeRequest({
     action: "arcClaims", addPaths: [held, fresh, path.join(scratch.root, "relative.txt")], adoptPaths: [], removePaths: [], roots: [],
-    inherit: true, cwd: scratch.root, harness: "codex", threadId: "thread",
+    inherit: true, cwd: scratch.root, threadId: "thread",
   });
 
   const approved = await claim();

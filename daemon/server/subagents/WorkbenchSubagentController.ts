@@ -82,7 +82,7 @@ export interface WorkbenchSubagentControllerOptions {
   /** Live Workbench-owned approvals; a child waiting on one needs interaction, not completion. */
   liveApprovals?: () => readonly WorkbenchPendingUserInputRequest[];
   publicThreadId: (threadId: WorkbenchThreadId | ThreadReference, projectId: ProjectId) => Promise<WorkbenchThreadId>;
-  identities: Pick<WorkbenchThreadIdentityController, "resolve" | "knownThread">;
+  identities: Pick<WorkbenchThreadIdentityController, "resolve" | "knownThread" | "provider">;
   onRelationshipCommitted(record: WorkbenchSubagentRelationship): Promise<void>;
   profileStore: Pick<WorkbenchComposerProfileStore, "read" | "mutate">;
   resolveProjectFromCwd: AgentEndpointProjectResolver;
@@ -102,7 +102,7 @@ export interface WorkbenchSubagentControllerOptions {
   readChildActivity?(threadId: WorkbenchThreadId): Promise<WorkbenchSubagentActivityFacts>;
   /** Settle handover: move an owned child's complete Git claims, and its saved stash when asked, to the parent; throws the Git rejection. */
   adoptChildGitWork?(input: {
-    cwd: string; harness: WorkbenchHarness; name: string; parentThreadId: WorkbenchThreadId; transferStash?: true;
+    cwd: string; name: string; parentThreadId: WorkbenchThreadId; transferStash?: true;
   }): Promise<void>;
   /** Settle handover: move every todo from one thread to another, returning the ids they received. */
   moveTodos?(fromThreadId: WorkbenchThreadId, toThreadId: WorkbenchThreadId): Promise<number[]>;
@@ -123,7 +123,7 @@ export interface WorkbenchSubagentControllerOptions {
   remote?: WorkbenchRemoteSubagents;
   network?: Pick<RemoteSubagentNetwork, "self">;
   threadState?: {
-    getEntry(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<WorkbenchThreadSidebarEntry | null>;
+    getEntry(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<WorkbenchThreadSidebarEntry | null>;
     mutate(request: WorkbenchThreadStateRequest): Promise<{ accepted: boolean }>;
     subscribe(listener: (projectId: string, entry: WorkbenchThreadSidebarEntry) => void): () => void;
   };
@@ -328,6 +328,13 @@ export default class WorkbenchSubagentController {
     return this.profileStore.mutate(value);
   }
 
+  /** The provider a child runs on now, which receives its native commands. */
+  private threadProvider(threadId: WorkbenchThreadId) {
+    const harness = this.identities.provider(threadId);
+    if (!harness) throw new Error("The subagent thread has no provider session.");
+    return harness;
+  }
+
   private readThreadId(params: Record<string, unknown>, key: string) {
     return this.identities.knownThread(ThreadReferenceSchema.parse(requiredString(params, key))).threadId;
   }
@@ -392,7 +399,7 @@ export default class WorkbenchSubagentController {
         ...relationship, activityStatus: row.lifecycle.kind === "working" ? "active" as const : "inactive" as const,
         lastActivityAt: row.activityAt, lifecycle: row.lifecycle, pinned: row.pinned, claimWait: row.claimWait,
       };
-      const entry = await this.threadState?.getEntry(project.project.id, relationship.harness, relationship.threadId);
+      const entry = await this.threadState?.getEntry(project.project.id, relationship.threadId);
       return entry?.entryKind === "subagent"
         ? { ...relationship, activityStatus: entry.lifecycle.kind === "working" ? "active" as const : "inactive" as const, lastActivityAt: entry.activityAt, lifecycle: entry.lifecycle, pinned: entry.pinned, claimWait: this.gitWaits?.read(relationship.threadId) }
         : { ...relationship, activityStatus: "unknown" as const, lastActivityAt: relationship.updatedAt, pinned: false };
@@ -473,7 +480,7 @@ export default class WorkbenchSubagentController {
       const reservationId = randomUUID();
       const now = Date.now();
       const reservation = await this.subagentStore.reserve({
-        createdAt: now, cwd: caller.cwd, harness: profile.harness,
+        createdAt: now, cwd: caller.cwd,
         name, parentThreadId: caller.callerThreadId, profileId: profile.id, profileName: profile.name,
         projectId: caller.project.id, reservationId, title, updatedAt: now,
       });
@@ -523,7 +530,7 @@ export default class WorkbenchSubagentController {
     const relationships = await this.subagentStore.list({ parentThreadId, projectId });
     const sameName = relationships.subagents.filter((relationship) => relationship.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase());
     for (const relationship of sameName) {
-      const entry = await this.threadState?.getEntry(projectId, relationship.harness, relationship.threadId);
+      const entry = await this.threadState?.getEntry(projectId, relationship.threadId);
       if (!entry || entry.entryKind !== "subagent" || !entry.lifecycle.settled) throw new Error(`An unsettled direct child already owns the name ${relationship.name}.`);
     }
   }
@@ -540,30 +547,29 @@ export default class WorkbenchSubagentController {
       const [parent, child] = await Promise.all([
         this.identities.resolve({ threadId: parentThreadId }), this.identities.resolve({ threadId: childThreadId }),
       ]);
-      const parentHarness = parent?.bindings[0]?.harness;
+      const parentHarness = this.identities.provider(parentThreadId);
       if (!parentHarness || parent?.projectId !== projectId) throw new Error("This thread is not on this daemon.");
       const relationships = await this.subagentStore.list({ projectId });
       if (relationships.subagents.some(({ threadId }) => threadId === parentThreadId)) {
         throw new Error("This thread is a subagent, and subagents can't have their own.");
       }
       await this.assertChildNameFree(parentThreadId, projectId, name);
-      const childHarness = child?.bindings[0]?.harness;
       let senderHost: string | null = null;
-      if (child && childHarness && child.projectId === projectId) {
+      if (child?.bindings.length && child.projectId === projectId) {
         const { title, profileId, profileName } = await adoptablePromotedThread(
-          await this.threadState?.getEntry(projectId, childHarness, childThreadId) ?? null, name, () => this.profileStore.read());
+          await this.threadState?.getEntry(projectId, childThreadId) ?? null, name, () => this.profileStore.read());
         const now = Date.now();
         const reservationId = randomUUID();
         const { reservationId: _reservationId, ...metadata } = await this.subagentStore.reserve({
-          createdAt: now, cwd, harness: childHarness, name, parentThreadId, profileId, profileName, projectId, reservationId, title, updatedAt: now,
+          createdAt: now, cwd, name, parentThreadId, profileId, profileName, projectId, reservationId, title, updatedAt: now,
         });
         const record = { ...metadata, threadId: childThreadId };
         await this.subagentStore.replace(parentThreadId, reservationId, record);
         await this.onRelationshipCommitted(record);
       } else {
-        const parentEntry = await this.threadState?.getEntry(projectId, parentHarness, parentThreadId);
+        const parentEntry = await this.threadState?.getEntry(projectId, parentThreadId);
         ({ hostname: senderHost } = await this.requireRemote().takeBack(
-          { threadId: parentThreadId, cwd, projectId, harness: parentHarness, title: parentEntry?.entryKind === "draft" ? "agent" : parentEntry?.title || "agent" },
+          { threadId: parentThreadId, cwd, projectId, title: parentEntry?.entryKind === "draft" ? "agent" : parentEntry?.title || "agent" },
           { threadId: childThreadId, name }, AbortSignal.timeout(REMOTE_TAKE_BACK_TIMEOUT_MS)));
       }
       const publicChildId = child ? await this.publicThreadId(childThreadId, child.projectId) : childThreadId;
@@ -598,7 +604,7 @@ export default class WorkbenchSubagentController {
     if (!record) throw new Error("The owned subagent is unavailable.");
     if (record.location) throw new Error(`Subagent ${record.name} works in another folder; Git claims cannot move between folders.`);
     await this.assertUnlocked(record.projectId, records);
-    return { harness: record.harness, threadId: record.threadId };
+    return { threadId: record.threadId };
   }
 
   private async ownedRecords(params: Record<string, unknown>) {
@@ -620,7 +626,7 @@ export default class WorkbenchSubagentController {
         const matches = relationships.subagents.filter((record) => record.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase());
         const unsettled = [] as WorkbenchSubagentRelationship[];
         for (const record of matches) {
-          const entry = await this.threadState?.getEntry(project.project.id, record.harness, record.threadId);
+          const entry = await this.threadState?.getEntry(project.project.id, record.threadId);
           if (!entry || entry.entryKind !== "subagent" || !entry.lifecycle.settled) unsettled.push(record);
         }
         if (unsettled.length !== 1) throw new Error(unsettled.length ? `Subagent name ${name} is ambiguous.` : `Unsettled subagent ${name} was not found.`);
@@ -639,7 +645,7 @@ export default class WorkbenchSubagentController {
   private async assertUnlocked(projectId: ProjectId, records: readonly WorkbenchSubagentRelationship[]) {
     if (!this.threadState) return;
     const entries = await Promise.all(records.filter(record => !record.location)
-      .map((record) => this.threadState!.getEntry(projectId, record.harness, record.threadId)));
+      .map((record) => this.threadState!.getEntry(projectId, record.threadId)));
     const locked = entries.find((entry) => entry?.entryKind === "subagent" && entry.pinned);
     if (locked?.entryKind === "subagent") throw new Error(`Subagent ${locked.name} is locked: this subagent is user-owned and may send you follow-up messages.`);
   }
@@ -650,7 +656,7 @@ export default class WorkbenchSubagentController {
   }
 
   private async pendingQuestionnaire(record: WorkbenchSubagentRelationship) {
-    return (await this.pendingQuestionnaires(record.harness)).find((entry) => entry.threadId === record.threadId) ?? null;
+    return (await this.pendingQuestionnaires(this.threadProvider(record.threadId))).find((entry) => entry.threadId === record.threadId) ?? null;
   }
 
   private async waitWithYield(params: Record<string, unknown>, caller: AbortSignal) {
@@ -692,7 +698,7 @@ export default class WorkbenchSubagentController {
         | { kind: "message"; record: WorkbenchSubagentRelationship }
         | { kind: "claims"; record: WorkbenchSubagentRelationship; claims: GitArcWait }
         | { kind: "lifecycle"; entry: Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }>; record: WorkbenchSubagentRelationship };
-      const recordKeys = new Set(records.map((record) => `${record.harness}:${record.threadId}`));
+      const recordIds = new Set<string>(records.map((record) => record.threadId));
       const selectReady = async (): Promise<Ready | null> => {
         const waiting = waitingForParent();
         if (waiting) return { kind: "message", record: waiting };
@@ -701,7 +707,7 @@ export default class WorkbenchSubagentController {
           if (claims) return { kind: "claims", record, claims };
         }
         for (const record of records) {
-          const entry = await this.threadState!.getEntry(record.projectId, record.harness, record.threadId);
+          const entry = await this.threadState!.getEntry(record.projectId, record.threadId);
           if (signal.aborted) throw signal.reason;
           if (entry?.entryKind === "subagent" && (entry.pinned || entry.lifecycle.kind !== "working")) return { kind: "lifecycle", entry, record };
         }
@@ -719,9 +725,9 @@ export default class WorkbenchSubagentController {
         if (record && claims) selected.resolve({ kind: "claims", record, claims });
       });
       const unsubscribeState = this.threadState.subscribe((projectId, entry) => {
-        if (entry.entryKind !== "subagent" || projectId !== records[0]!.projectId || !recordKeys.has(`${entry.identity.harness}:${entry.identity.threadId}`)) return;
+        if (entry.entryKind !== "subagent" || projectId !== records[0]!.projectId || !recordIds.has(entry.threadId)) return;
         if (!entry.pinned && entry.lifecycle.kind === "working") return;
-        const record = records.find(candidate => candidate.threadId === entry.identity.threadId && candidate.harness === entry.identity.harness);
+        const record = records.find(candidate => candidate.threadId === entry.threadId);
         if (record) selected.resolve({ kind: "lifecycle", entry, record });
       });
       signal.addEventListener("abort", onAbort, { once: true });
@@ -739,7 +745,7 @@ export default class WorkbenchSubagentController {
       if (ready.kind === "message") return messageWaitOutput(ready.record);
       if (ready.kind === "claims") return await this.claimWaitOutput(ready.record, ready.claims);
       if (ready.entry.pinned) return { output: `Subagent ${ready.record.name} (${await this.publicThreadId(ready.record.threadId, ready.record.projectId)}) was locked by the user.` };
-      const thread = await this.provider(ready.record.harness).threads.readLatest(ready.record.threadId);
+      const thread = await this.provider(this.threadProvider(ready.record.threadId)).threads.readLatest(ready.record.threadId);
       const pending = ready.entry.lifecycle.kind === "needsAttention" && ready.entry.lifecycle.reason === "pendingInput"
         ? await this.pendingQuestionnaire(ready.record)
         : null;
@@ -762,14 +768,15 @@ export default class WorkbenchSubagentController {
       }
       const pendingByScope = new Map<string, Promise<PendingQuestionnaireList["data"]>>();
       const states = await Promise.all(records.map(async (record) => {
-        const scopeKey = `${record.harness}\0${record.cwd}`;
+        const harness = this.threadProvider(record.threadId);
+        const scopeKey = `${harness}\0${record.cwd}`;
         let pendingPromise = pendingByScope.get(scopeKey);
         if (!pendingPromise) {
-          pendingPromise = this.pendingQuestionnaires(record.harness);
+          pendingPromise = this.pendingQuestionnaires(harness);
           pendingByScope.set(scopeKey, pendingPromise);
         }
         const [thread, pending] = await Promise.all([
-          this.provider(record.harness).threads.read(record.threadId, { background: true }),
+          this.provider(harness).threads.read(record.threadId, { background: true }),
           pendingPromise,
         ]);
         return { pending: pending.find((entry) => entry.threadId === record.threadId) ?? null, record, thread };
@@ -778,7 +785,7 @@ export default class WorkbenchSubagentController {
       if (nowWaiting) return messageWaitOutput(nowWaiting);
       const questionnaireState = states.find((state) => state.pending);
       if (questionnaireState?.pending) {
-        const thread = await this.provider(questionnaireState.record.harness).threads.readLatest(questionnaireState.record.threadId);
+        const thread = await this.provider(this.threadProvider(questionnaireState.record.threadId)).threads.readLatest(questionnaireState.record.threadId);
         return { output: renderSubagentWaitResultOutput({
           multiplexed: records.length > 1,
           name: questionnaireState.record.name,
@@ -789,7 +796,7 @@ export default class WorkbenchSubagentController {
       }
       const finishedState = states.find((state) => state.thread.status === "idle" || state.thread.status === "systemError");
       if (finishedState) {
-        const thread = await this.provider(finishedState.record.harness).threads.readLatest(finishedState.record.threadId);
+        const thread = await this.provider(this.threadProvider(finishedState.record.threadId)).threads.readLatest(finishedState.record.threadId);
         if (thread.status === "active" || thread.status === "notLoaded") {
           await delay(POLL_INTERVAL_MS, signal);
           continue;
@@ -845,10 +852,10 @@ export default class WorkbenchSubagentController {
           }) };
         }
         if (record.location || !this.threadState) continue;
-        const entry = await this.threadState.getEntry(record.projectId, record.harness, record.threadId);
+        const entry = await this.threadState.getEntry(record.projectId, record.threadId);
         if (entry?.entryKind !== "subagent" || (!entry.pinned && entry.lifecycle.kind === "working")) continue;
         if (entry.pinned) return { output: `Subagent ${record.name} (${threadId}) was locked by the user.` };
-        const thread = await this.provider(record.harness).threads.readLatest(record.threadId);
+        const thread = await this.provider(this.threadProvider(record.threadId)).threads.readLatest(record.threadId);
         const pending = entry.lifecycle.kind === "needsAttention" && entry.lifecycle.reason === "pendingInput"
           ? await this.pendingQuestionnaire(record) : null;
         return { output: renderSubagentWaitResultOutput({
@@ -865,7 +872,7 @@ export default class WorkbenchSubagentController {
         this.messageWaits?.subscribePending(() => { if (waitingForParent()) woken.resolve(); }) ?? (() => undefined),
         this.gitWaits?.subscribe(threadId => { if (records.some(record => record.threadId === threadId)) woken.resolve(); }) ?? (() => undefined),
         this.threadState?.subscribe((_projectId, entry) => {
-          if (entry.entryKind !== "draft" && records.some(record => record.threadId === entry.identity.threadId)) woken.resolve();
+          if (entry.entryKind !== "draft" && records.some(record => record.threadId === entry.threadId)) woken.resolve();
         }) ?? (() => undefined),
       ];
       try { await Promise.race([woken.promise, delay(REMOTE_WAIT_POLL_MS, signal)]); }
@@ -1026,11 +1033,8 @@ export default class WorkbenchSubagentController {
     }
     const records = owned.filter(item => !item.location);
     if (!records.length) return remoteReceipt;
-    const parent = handover ? {
-      harness: WorkbenchHarnessSchema.parse(params.callerHarness),
-      threadId: this.readThreadId(params, "callerThreadId"),
-    } : null;
-    const entryOf = (record: WorkbenchSubagentRelationship) => threadState.getEntry(record.projectId, record.harness, record.threadId);
+    const parent = handover ? { threadId: this.readThreadId(params, "callerThreadId") } : null;
+    const entryOf = (record: WorkbenchSubagentRelationship) => threadState.getEntry(record.projectId, record.threadId);
     const isTerminal = (entry: WorkbenchThreadSidebarEntry | null) => entry?.entryKind === "subagent"
       && (entry.lifecycle.kind === "completed" || entry.lifecycle.kind === "stopped");
     const deadline = Date.now() + SETTLE_READY_TIMEOUT_MS;
@@ -1058,7 +1062,7 @@ export default class WorkbenchSubagentController {
         }
         moved = handed;
       }
-      const { accepted } = await threadState.mutate({ identity: { harness: record.harness, threadId: record.threadId }, method: "workbench/thread-state/settle", projectId: record.projectId });
+      const { accepted } = await threadState.mutate({ threadId: record.threadId, method: "workbench/thread-state/settle", projectId: record.projectId });
       if (accepted) receipt.settled.push({ ...target, ...moved ? { handover: moved } : {} });
       else receipt.blocked.push({ ...target, reason: await this.settlementRefusal(record, await entryOf(record)) });
     }
@@ -1072,7 +1076,7 @@ export default class WorkbenchSubagentController {
   /** Moves a terminal child's Git work and todos to its parent; a refused Git adoption leaves the child untouched. */
   private async handOver(
     record: WorkbenchSubagentRelationship,
-    parent: { harness: WorkbenchHarness; threadId: WorkbenchThreadId },
+    parent: { threadId: WorkbenchThreadId },
     entry: WorkbenchThreadSidebarEntry | null,
   ): Promise<SubagentSettleHandover | { reason: string }> {
     if (!this.adoptChildGitWork || !this.moveTodos) return { reason: "handover is unavailable in this runtime." };
@@ -1085,7 +1089,7 @@ export default class WorkbenchSubagentController {
     if (gitArcPreventsThreadSettlement(arc)) {
       try {
         await this.adoptChildGitWork({
-          cwd: record.cwd, harness: parent.harness, name: record.name, parentThreadId: parent.threadId,
+          cwd: record.cwd, name: record.name, parentThreadId: parent.threadId,
           ...stashedPathCount ? { transferStash: true } : {},
         });
       } catch (error) {

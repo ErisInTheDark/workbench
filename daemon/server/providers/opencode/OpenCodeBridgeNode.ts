@@ -42,7 +42,6 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         const identity = build.get("threadIdentity").knownThread(threadId);
         const profile = await build.get("threadState").controller.readComposerProfileSnapshot({
           kind: "thread",
-          harness: "opencode",
           projectId: identity.projectId,
           threadId: identity.threadId,
         });
@@ -55,7 +54,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     });
     const reader = build.get("transcriptReader");
     const readWorkingRecords = () => build.get("database").readThreadStateRecords({
-      selection: "working", harness: "opencode",
+      selection: "working", provider: "opencode",
     });
     const managed = new OpenCodeManagedSessionController({
       acquire,

@@ -75,7 +75,7 @@ function ThreadLifecycleStatusIcon({ accentChromaPercent, lifecycle, subagent }:
 
 /** One subagent tab with its sidebar-equivalent claim badge and hover tooltip. */
 function SubagentTabLink({
-  harness,
+  fallbackHarness,
   href,
   onSelect,
   onTogglePin,
@@ -84,7 +84,8 @@ function SubagentTabLink({
   selected,
   tab,
 }: {
-  harness: WorkbenchHarness;
+  /** The parent's provider, shown until the child's summary names its own. */
+  fallbackHarness: WorkbenchHarness;
   href: string | undefined;
   onSelect: () => void;
   onTogglePin: () => void;
@@ -97,6 +98,7 @@ function SubagentTabLink({
   const parsedProjectId = ProjectIdSchema.safeParse(projectId).data ?? null;
   const threadId = WorkbenchThreadIdSchema.parse(tab.id);
   const summary = useThread.summary(threadId)?.summary ?? null;
+  const harness = summary?.row.provider ?? fallbackHarness;
   // Live claims and thread-owned holds keep a child from settling, so the option is absent, matching thread rows.
   const settleable = (tab.subagent?.lifecycle?.kind === "completed" || tab.subagent?.lifecycle?.kind === "stopped")
     && !gitArcPreventsThreadSettlement(summary?.row.gitArc) && !getWorkbenchThreadSettlementHold(summary?.facts);
@@ -132,7 +134,7 @@ function SubagentTabLink({
       <WorkbenchThreadHoverTooltip
         agentName={tab.subagent ? <ThreadAgentName subagent={tab.subagent} thread={tab.thread} /> : undefined}
         placement="top"
-        thread={parsedProjectId ? { harness, projectId: parsedProjectId, threadId } : null}
+        thread={parsedProjectId ? { projectId: parsedProjectId, threadId } : null}
         title={tab.subagent?.title ?? tab.subagent?.name ?? "Subagent"}
       >
         <Tab
@@ -199,14 +201,14 @@ export default function ThreadAgentTabs ({
   projectId: string;
   tabs: readonly SubagentTab[];
 }) {
-  const mainThread = useThread(projectId, { kind: "provider", harness: mainThreadHarness, threadId: ThreadReferenceSchema.parse(mainThreadId) });
+  const mainThread = useThread(projectId, { kind: "provider", threadId: ThreadReferenceSchema.parse(mainThreadId) });
   const mainThreadLifecycle = mainThread.entry?.lifecycle ?? null;
   if (!tabs.length && !hasSettledSubagents) return null;
   const unsettledTabs = tabs.filter((tab) => !tab.subagent?.lifecycle?.settled);
   const settledTabs = tabs.filter((tab) => tab.subagent?.lifecycle?.settled);
   const renderTab = (tab: SubagentTab) => (
     <SubagentTabLink
-      harness={tab.subagent?.harness ?? mainThreadHarness}
+      fallbackHarness={mainThreadHarness}
       href={getThreadHref(tab.id)}
       key={tab.id}
       onSelect={() => onSelectThread(tab.id)}

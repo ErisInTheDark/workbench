@@ -33,7 +33,7 @@ export function findSearchThreadEntry(readSummary: (threadId: string) => Workspa
   if (result.kind !== "thread" || !result.source) return undefined;
   const located = readSummary(result.threadId);
   if (!located || located.location.daemonId !== result.source.daemonId || located.location.projectId !== result.projectId) return undefined;
-  return located.summary.row.identity.harness === result.harnessId ? located.summary.row : undefined;
+  return located.summary.row.provider === result.harnessId ? located.summary.row : undefined;
 }
 
 /** Results arrive already grouped by kind; each run of one kind becomes a section. */
@@ -124,7 +124,7 @@ export default function WorkbenchSearchDialog() {
             dimmedOverride={false}
             entry={thread}
             href={projectHref(WorkbenchSearchHit.threadRoute(result) ?? createThreadRoute(result.projectId,
-              { kind: "provider", harness: thread.identity.harness, threadId: thread.identity.threadId }))}
+              { kind: "provider", threadId: thread.threadId }))}
             id={id}
             onActivate={() => controller.activate(result)}
             project={logicalProject ?? project}

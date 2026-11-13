@@ -163,8 +163,8 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
       ? createLogicalThreadRoute(selectedLogicalProjectId, row.logicalProjectId, null,
         { kind: "draft", draftId: row.entry.draft.draftId })
       : createLogicalExistingThreadRoute(selectedLogicalProjectId,
-        { kind: "provider", harness: row.entry.identity.harness,
-          threadId: ThreadReferenceSchema.parse(row.entry.identity.threadId) }));
+        { kind: "provider",
+          threadId: ThreadReferenceSchema.parse(row.entry.threadId) }));
   }, [navigateToRoute]);
   const handlePresentationDraftDeleted = useCallback((draftId: string) => {
     const current = currentRouteRef.current;
@@ -320,7 +320,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     browseSessionController.selectProject(attachedProjectId);
   }, [attachedProjectId, browseSessionController]);
   const routeProviderTarget = route.view === "thread" && route.threadTarget?.kind === "provider" ? route.threadTarget : null;
-  const routeSubagent = useThread.subagent(routeProviderTarget?.threadId ?? null, routeProviderTarget?.harness, workbenchClient);
+  const routeSubagent = useThread.subagent(routeProviderTarget?.threadId ?? null, workbenchClient);
   useEffect(() => {
     if (route.view !== "thread" || route.threadTarget?.kind !== "provider") return;
     const providerTarget = route.threadTarget;
@@ -329,7 +329,6 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     if (!relationship || !parentThreadId) return;
     const ownerProjectId = route.threadOwnerProjectId || route.projectId;
     const target = {
-      harness: relationship.harness,
       kind: "subagent" as const,
       parentThreadId,
       threadId: providerTarget.threadId,
@@ -514,7 +513,6 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
           break;
         }
         void openThreadFromExplorer({
-          harness: result.harnessId as WorkbenchHarness,
           kind: "provider",
           threadId: ThreadReferenceSchema.parse(result.threadId),
         }, result.projectId);
@@ -664,10 +662,9 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
   const handleSelectedThreadChange = useCallback((selectedThreadId: string) => {
     if (!route.threadTarget || route.threadTarget.kind === "new" || route.threadTarget.kind === "draft") return;
     const rootThreadId = route.threadTarget.kind === "subagent" ? route.threadTarget.parentThreadId : route.threadTarget.threadId;
-    const harness = route.threadTarget.harness ?? threadForThreadView?.harness;
     const target = selectedThreadId === rootThreadId
-      ? { harness, kind: "provider" as const, threadId: rootThreadId }
-      : { harness, kind: "subagent" as const, parentThreadId: rootThreadId, threadId: ThreadReferenceSchema.parse(selectedThreadId) };
+      ? { kind: "provider" as const, threadId: rootThreadId }
+      : { kind: "subagent" as const, parentThreadId: rootThreadId, threadId: ThreadReferenceSchema.parse(selectedThreadId) };
     const ownerProjectId = route.view === "thread" ? route.threadOwnerProjectId || route.projectId : activeProjectId;
     if (route.logical) {
       navigateToRoute(createLogicalExistingThreadRoute(route.logical.projectId, target,
@@ -679,7 +676,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
       : ownerProjectId === activeProjectId
         ? createThreadRoute(activeProjectId, target)
         : createPinnedThreadRoute(activeProjectId, ownerProjectId, target));
-  }, [activeProjectId, route.threadTarget, navigateToRoute, route, threadForThreadView?.harness]);
+  }, [activeProjectId, route.threadTarget, navigateToRoute, route]);
   const routeFallbackProjectId = route.view === "thread" ? route.threadOwnerProjectId || route.projectId : route.projectId || activeProjectId;
   const threadProjectId = routeThreadContext?.project.id ?? routeDraftContext?.project.id ?? routeFallbackProjectId;
   const rootThreadProjectId = routeRootContext?.project.id ?? routeDraftContext?.project.id ?? routeFallbackProjectId;
@@ -769,11 +766,10 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
   }, [route.threadTarget, isThreadViewReady]);
   const renderThreadTooltipDetails = useCallback((entry: WorkbenchThreadSidebarEntry) => {
     if (entry.entryKind === "draft") return null;
-    const threadId = entry.identity.threadId;
+    const threadId = entry.threadId;
     const rootThreadId = entry.entryKind === "subagent" ? entry.parentThreadId : threadId;
     return (
       <WorkbenchThreadTooltipDetails
-        harness={entry.identity.harness}
         materialized={materializedThreadRootIds.has(rootThreadId)}
         fallbackProjectId={activeProjectId}
         threadId={threadId}

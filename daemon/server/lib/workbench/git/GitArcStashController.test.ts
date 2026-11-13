@@ -24,7 +24,7 @@ test("discarding an adopted stash preserves the caller's live claims and changes
   await controller.createAndStartPlan({ cwd, threadId: "owner", intentName: "live", paths: ["two.txt"] });
   await fs.writeFile(path.join(cwd, "two.txt"), "live change\n");
   await controller.adoptArc({
-    cwd, threadId: "owner", source: { harness: "codex", threadId: "child" }, transferStash: true,
+    cwd, threadId: "owner", source: { threadId: "child" }, transferStash: true,
   });
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "owner" })).stashedClaims, ["one.txt"]);
   await assert.rejects(controller.stashArc({ cwd, threadId: "owner" }), /stash/i);
@@ -56,7 +56,7 @@ test("repeated stash cycles survive claim paths whose code-unit and locale order
   await controller.stashArc(owner);
   const repository = await WorkbenchGitRepository.open(cwd);
   const registry = new GitArcRegistry(repository);
-  const entry = await registry.find({ harness: "codex", threadId: "owner" });
+  const entry = await registry.find({ threadId: "owner" });
   assert.ok(entry);
   const reordered = [...entry.claimedPaths].reverse();
   await repository.updateRefs((await registry.prepareSet(
@@ -78,7 +78,7 @@ test("stashed pending proposals can be reworded without changing frozen work", a
   });
   await controller.stashArc({ cwd, threadId: "owner" });
   const repository = await WorkbenchGitRepository.open(cwd);
-  const stashRef = "refs/worktree/agents/codex/owner/arc-stash";
+  const stashRef = "refs/worktree/workbench/threads/owner/arc-stash";
   const frozenBefore = await repository.readRef(stashRef);
 
   const reworded = await controller.createProposal({

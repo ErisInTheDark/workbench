@@ -17,13 +17,13 @@ import type { GitArcRegistryEntry } from "../../../daemon/server/lib/workbench/g
 import { readGitArcValidationRejection } from "workbench-shared/workbench/git/git-arc-rejections";
 
 const require = createRequire(import.meta.url);
-const { default: GitArcRegistry } = require("../../../daemon/server/lib/workbench/git/GitArcRegistry") as typeof import("../../../daemon/server/lib/workbench/git/GitArcRegistry");
+const { default: GitArcRegistry, GIT_ARC_REGISTRY_VERSION } = require("../../../daemon/server/lib/workbench/git/GitArcRegistry") as typeof import("../../../daemon/server/lib/workbench/git/GitArcRegistry");
 const { default: WorkbenchGitCheckpointController } = require("../../../daemon/server/lib/workbench/git/WorkbenchGitCheckpointController") as typeof import("../../../daemon/server/lib/workbench/git/WorkbenchGitCheckpointController");
 
 function registryFromState(entries: object[]) {
   let nextBlob = 0;
   return new GitArcRegistry({
-    readBlobAtRef: async () => ({ blob: "a".repeat(40), contents: `${JSON.stringify({ entries, version: 1 })}\n` }),
+    readBlobAtRef: async () => ({ blob: "a".repeat(40), contents: `${JSON.stringify({ entries, version: GIT_ARC_REGISTRY_VERSION })}\n` }),
     writeBlob: async () => `${String(++nextBlob).padStart(40, "b")}`,
   } as never);
 }
@@ -136,7 +136,6 @@ test("plan and arc requests encode claimed-path defaults and successor refs", ()
     action: "arcRelease",
     cwd: "C:/repo",
     disown: false,
-    harness: "codex",
     threadId: "thread-one",
   });
   assert.equal(GitCheckpointRequestSchema.safeParse({
@@ -381,7 +380,7 @@ test("proposal and plan diagnostics encode explicit lifecycle targets", () => {
 
 test("proposal dirt selections retain inspected identity and reject incomplete input", () => {
   const request = {
-    action: "proposalCommit", cwd: "C:/workspace", harness: "codex", threadId: "thread",
+    action: "proposalCommit", cwd: "C:/workspace", threadId: "thread",
     description: "", includeNewer: false, proposalId: "proposal", title: "accept",
   };
   const selection = { paths: ["added.txt"], tree: "a".repeat(40) };
@@ -516,10 +515,10 @@ test("accepted proposal receipt ledgers remap both target and resulting HEAD com
 
 test("registry reads normalize legacy phase and scalar proposal identity without migration", async () => {
   const registry = registryFromState([{
-    checkpointCommit: "a".repeat(40), claimedPaths: ["src/a.ts"], harness: "codex", intentDescription: "", intentName: "legacy",
+    checkpointCommit: "a".repeat(40), claimedPaths: ["src/a.ts"], intentDescription: "", intentName: "legacy",
     proposalId: "proposal-one", threadId: "legacy", updatedAt: "2026-08-20T00:00:00.000Z",
   }]);
-  const legacy = await registry.find({ harness: "codex", threadId: "legacy" }) as { phase?: string; proposalIds?: string[] } | null;
+  const legacy = await registry.find({ threadId: "legacy" }) as { phase?: string; proposalIds?: string[] } | null;
   assert.deepEqual({ phase: legacy?.phase, proposalIds: legacy?.proposalIds }, { phase: "active", proposalIds: ["proposal-one"] });
 });
 
@@ -527,7 +526,6 @@ test("registry reads and writes drop obsolete reload scope snapshots", async () 
   const original: GitArcRegistryEntry = {
     checkpointCommit: "a".repeat(40),
     claimedPaths: ["src/a.ts"],
-    harness: "codex",
     intentDescription: "",
     intentName: "reload-aware arc",
     phase: "active" as const,
@@ -548,7 +546,7 @@ test("registry reads and writes drop obsolete reload scope snapshots", async () 
 });
 
 test("registry collisions use only active and retained-plan claims", async () => {
-  const common = { checkpointCommit: "a".repeat(40), harness: "codex", intentDescription: "", proposalIds: [], updatedAt: "2026-08-20T00:00:00.000Z" };
+  const common = { checkpointCommit: "a".repeat(40), intentDescription: "", proposalIds: [], updatedAt: "2026-08-20T00:00:00.000Z" };
   const registry = registryFromState([
     { ...common, claimedPaths: ["src/active.ts"], intentName: "active", phase: "active", threadId: "active" },
     { ...common, claimedPaths: [], intentName: "fresh", phase: "plan", threadId: "fresh-plan" },
@@ -556,12 +554,12 @@ test("registry collisions use only active and retained-plan claims", async () =>
     { ...common, claimedPaths: ["src/resolved.ts"], intentName: "resolved", phase: "resolved", threadId: "resolved" },
   ]);
   const allowed = await registry.prepareClaim({
-    checkpointCommit: "b".repeat(40), claimedPaths: ["src/resolved.ts"], harness: "codex", intentDescription: "", intentName: "new", proposalId: null, threadId: "new",
+    checkpointCommit: "b".repeat(40), claimedPaths: ["src/resolved.ts"], intentDescription: "", intentName: "new", proposalId: null, threadId: "new",
   });
   let retainedCollision = false;
   try {
     await registry.prepareClaim({
-      checkpointCommit: "c".repeat(40), claimedPaths: ["src/retained.ts"], harness: "codex", intentDescription: "", intentName: "collision", proposalId: null, threadId: "collision",
+      checkpointCommit: "c".repeat(40), claimedPaths: ["src/retained.ts"], intentDescription: "", intentName: "collision", proposalId: null, threadId: "collision",
     });
   } catch { retainedCollision = true; }
   assert.deepEqual({

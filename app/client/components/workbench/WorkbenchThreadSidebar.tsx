@@ -31,7 +31,7 @@ function findRow(
       ? candidate.entry.entryKind === "draft" && candidate.entry.draft.draftId === target.draftId
       : target.kind === "provider" || target.kind === "subagent"
         ? candidate.entry.entryKind !== "draft"
-          && candidate.entry.identity.threadId === (target.kind === "subagent" ? target.parentThreadId : target.threadId)
+          && candidate.entry.threadId === (target.kind === "subagent" ? target.parentThreadId : target.threadId)
         : false));
 }
 

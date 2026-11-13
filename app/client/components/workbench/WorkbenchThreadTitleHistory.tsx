@@ -5,7 +5,6 @@
 "use client";
 
 import { useState } from "react";
-import type { WorkbenchHarness } from "workbench-shared/types";
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { useThread } from "./use-thread";
 import { PanelCloseIcon, ReapplyTitleIcon } from "./workbench-icons";
@@ -15,12 +14,11 @@ const actionClassName = `
   hover:bg-accent-soft hover:text-text focus-visible:outline-accent disabled:opacity-40
 `;
 
-export default function WorkbenchThreadTitleHistory({ projectId, harness, threadId }: {
+export default function WorkbenchThreadTitleHistory({ projectId, threadId }: {
   projectId: ProjectId;
-  harness: WorkbenchHarness;
   threadId: WorkbenchThreadId;
 }) {
-  const history = useThread.titleHistory(projectId, harness, threadId);
+  const history = useThread.titleHistory(projectId, threadId);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const apply = async (kind: "reapply" | "dismiss", title: string) => {

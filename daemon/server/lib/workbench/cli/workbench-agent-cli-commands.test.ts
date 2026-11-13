@@ -232,7 +232,7 @@ test("bulk claim files and explicit stash choices preserve typed request semanti
   }, context);
   assert.deepEqual(request.body, {
     action: "arcClaims", addPaths: ["new.ts"], adoptPaths: ["dirty.ts"], cwd: temporaryDirectoryPath,
-    harness: "codex", inherit: true, removePaths: ["old.ts"], roots: [], threadId: gitArcOptions.callerThreadId,
+    inherit: true, removePaths: ["old.ts"], roots: [], threadId: gitArcOptions.callerThreadId,
   });
   await assert.rejects(definition.buildRequestFromJson({
     addPaths: ["inline.ts"], inherit: true, pathsFile: claimsPath,
@@ -452,7 +452,7 @@ test("token commands restrict managed threads without restricting direct users",
   assert.deepEqual(await parseWorkbenchAgentCliCommand(["tokens", "skill", "spark", "--model", "gpt-5-test"], threadOutside), {
     kind: "request",
     request: {
-      body: { cwd: "C:/other", harness: "codex", kind: "skill", model: "gpt-5-test", name: "spark", threadId: "thread" },
+      body: { cwd: "C:/other", kind: "skill", model: "gpt-5-test", name: "spark", threadId: "thread" },
       method: "POST", path: "/internal/tokens", responseKind: "native",
     },
   });
@@ -925,7 +925,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
     removePaths: [],
     adoptPaths: [],
     cwd: "C:/workspace",
-    harness: "codex",
     intentDescription: "Coordinate the shared boundary.",
     intentName: "Update files",
     addPaths: ["src/file.ts"],
@@ -951,7 +950,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
     action: "arcStart",
     checkpointCommit: "abc",
     cwd: "C:/workspace",
-    harness: "codex",
     threadId: "thread-1",
   });
   assert.equal(start.request.responseKind, "git-arc-start");
@@ -964,7 +962,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
     action: "arcWait",
     checkpointCommit: "abc",
     cwd: "C:/workspace",
-    harness: "codex",
     threadId: "thread-1",
   });
   assert.equal(wait.request.responseKind, "git-arc-wait");
@@ -976,7 +973,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
   assert.deepEqual(proposalWait.request.body, {
     action: "arcWait",
     cwd: "C:/workspace",
-    harness: "codex",
     proposalId: "*",
     threadId: "thread-1",
   });
@@ -996,7 +992,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
     action: "arcContinue",
     checkpointCommit: "abc",
     cwd: "C:/workspace",
-    harness: "codex",
     threadId: "thread-1",
   });
   assert.equal(continuedArc.request.responseKind, "git-arc-continue");
@@ -1008,7 +1003,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
   assert.deepEqual(compare.request.body, {
     action: "compare",
     cwd: "C:/workspace",
-    harness: "codex",
     paths: ["src/file.ts"],
     ref: "proposal-one",
     threadId: "thread-1",
@@ -1023,7 +1017,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
   assert.deepEqual(checkpointDiff.request.body, {
     action: "diff",
     cwd: "C:/workspace",
-    harness: "codex",
     ref: "proposal-one",
     targetThreadId: "target-thread",
     threadId: "thread-1",
@@ -1036,7 +1029,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
   assert.deepEqual(pagedDiff.request.body, {
     action: "diff",
     cwd: "C:/workspace",
-    harness: "codex",
     page: 2,
     threadId: "thread-1",
   });
@@ -1052,7 +1044,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
   assert.deepEqual(editStart.request.body, {
     action: "arcEditStart",
     cwd: "C:/workspace",
-    harness: "codex",
     operations: [{ flags: "", globs: [], includeIgnored: false, kind: "replace", pattern: "\\bOld\\b", replacement: "New", roots: ["."] }],
     threadId: "thread-1",
   });
@@ -1061,7 +1052,7 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
   ], gitOptions);
   assert.equal(editView.kind, "request");
   assert.deepEqual(editView.request.body, {
-    action: "arcEditView", cwd: "C:/workspace", diffs: ["src/a.ts:4", "src/b.ts"], harness: "codex", page: 2, threadId: "thread-1",
+    action: "arcEditView", cwd: "C:/workspace", diffs: ["src/a.ts:4", "src/b.ts"], page: 2, threadId: "thread-1",
   });
   assert.equal((await parseWorkbenchAgentCliCommand(["git", "arc", "edit", "start", "--operations", "not json"], gitOptions)).kind, "error");
 
@@ -1071,7 +1062,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
     action: "arcRelease",
     cwd: "C:/workspace",
     disown: false,
-    harness: "codex",
     threadId: "thread-1",
   });
   assert.equal(release.request.responseKind, "git-arc-release");
@@ -1086,7 +1076,7 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
   ], gitOptions);
   assert.equal(transfer.kind, "request");
   assert.deepEqual(transfer.request.body, {
-    action: "arcTransferClaims", cwd: "C:/workspace", harness: "codex", threadId: "thread-1",
+    action: "arcTransferClaims", cwd: "C:/workspace", threadId: "thread-1",
     destination: { kind: "subagent", name: "mira" }, paths: ["api:src/one.ts"],
   });
   const planTransfer = await parseWorkbenchAgentCliCommand([
@@ -1094,7 +1084,7 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
   ], gitOptions);
   assert.equal(planTransfer.kind, "request");
   assert.deepEqual(planTransfer.request.body, {
-    action: "arcTransferClaims", cwd: "C:/workspace", harness: "codex", threadId: "thread-1",
+    action: "arcTransferClaims", cwd: "C:/workspace", threadId: "thread-1",
     destination: { kind: "subagent", name: "mira" }, paths: [], transferStash: false,
     fromPlan: { addPaths: ["src/extra.ts"], removePaths: ["src/keep.ts"] },
   });
@@ -1118,7 +1108,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
     amend: false,
     cwd: "C:/workspace",
     description: "Description",
-    harness: "codex",
     threadId: "thread-1",
     title: "Title",
   });
@@ -1138,7 +1127,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
     description: "Replacement description",
     freshDescription: "Fresh description",
     freshTitle: "Fresh title",
-    harness: "codex",
     threadId: "thread-1",
     title: "Replacement title",
   });
@@ -1153,7 +1141,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
     amendProposalId: "proposal-one",
     cwd: "C:/workspace",
     description: "Message-only description",
-    harness: "codex",
     threadId: "thread-1",
     title: "Message-only title",
   });
@@ -1193,7 +1180,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
   assert.deepEqual(rescindProposal.request.body, {
     action: "proposalRescind",
     cwd: "C:/workspace",
-    harness: "codex",
     proposalId: "proposal-one",
     threadId: "thread-1",
   });
@@ -1207,7 +1193,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
     checkpointCommit: "abc",
     confirmRestore: true,
     cwd: "C:/workspace",
-    harness: "codex",
     threadId: "thread-1",
   });
   assert.equal(checkpointRestore.request.responseKind, "git-arc-restore");
@@ -1220,7 +1205,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
     action: "restore",
     checkpointCommit: "abc",
     cwd: "C:/workspace",
-    harness: "codex",
     paths: ["src/one.ts", "src/two.ts"],
     threadId: "thread-1",
   });
@@ -1238,7 +1222,6 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
   assert.deepEqual(baselinePathRestore.request.body, {
     action: "restore",
     cwd: "C:/workspace",
-    harness: "codex",
     paths: ["src/one.ts"],
     threadId: "thread-1",
   });
@@ -1250,7 +1233,7 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
   ], { cwd: "C:/workspace" });
   assert.equal(ripgrep.kind, "request");
   assert.deepEqual(ripgrep.request, {
-    body: { args: ["-n", "a pattern with 'quotes'", "webapp"], cwd: "C:/workspace", harness: "codex" },
+    body: { args: ["-n", "a pattern with 'quotes'", "webapp"], cwd: "C:/workspace" },
     method: "POST",
     path: "/api/rg",
     responseKind: "native",
@@ -1258,7 +1241,7 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
 
   const ripgrepHelp = await parseWorkbenchAgentCliCommand(["rg", "--", "--help"], { cwd: "C:/workspace" });
   assert.equal(ripgrepHelp.kind, "request");
-  assert.deepEqual(ripgrepHelp.request.body, { args: ["--help"], cwd: "C:/workspace", harness: "codex" });
+  assert.deepEqual(ripgrepHelp.request.body, { args: ["--help"], cwd: "C:/workspace" });
 
   const browse = await parseWorkbenchAgentCliCommand([
     "browse", "run", "--thread", "thread-1", "--session", "research",
@@ -1649,7 +1632,7 @@ test("skill CLI requires a managed caller and routes its name without output ado
   assert.equal(parsed.kind, "request");
   if (parsed.kind !== "request") return;
   assert.deepEqual(parsed.request.body, {
-    cwd: "C:/workspace", harness: "codex", name: "react", threadId: "thread-one",
+    cwd: "C:/workspace", name: "react", threadId: "thread-one",
   });
   assert.equal(parsed.request.path, "/api/skill");
   assert.equal(parsed.request.responseKind, "native");
@@ -1658,7 +1641,7 @@ test("skill CLI requires a managed caller and routes its name without output ado
     assert.equal(located.kind, "request");
     if (located.kind !== "request") return;
     assert.deepEqual(located.request.body, {
-      cwd: "C:/workspace", harness: "codex", locate: true, name: "react", threadId: "thread-one",
+      cwd: "C:/workspace", locate: true, name: "react", threadId: "thread-one",
     });
   }
   assert.equal((await parseWorkbenchAgentCliCommand(["skill", "--locate"], context)).kind, "error");
@@ -2102,7 +2085,6 @@ test("parses current-plan creation and revision commands", async () => {
     removePaths: [],
     adoptPaths: ["src/dirty-a.ts", "src/dirty-b.ts"],
     cwd: "C:/workspace",
-    harness: "codex",
     intentName: "Adopt dirt",
     addPaths: ["src/clean.ts"],
     threadId: "thread-1",

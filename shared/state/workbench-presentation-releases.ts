@@ -10,5 +10,6 @@ const presentationReleases = Object.freeze({
   attachmentOrder: Object.freeze({ version: 5, fingerprint: "093d5ffa35128dd7c2cb284822db6c60202850a25029ba16145e55704cce6698" }),
   threadSnoozes: Object.freeze({ version: 6, fingerprint: "6a6c690655b29e0fe236061fe79022a09cd05746c0e786c06e1633b78ed7ac8f" }),
   threadPins: Object.freeze({ version: 7, fingerprint: "8f0042a48f79483e3396a238846cedd8c032157ee2531e23896dfdac816d9e97" }),
+  threadIdentityKeys: Object.freeze({ version: 8, fingerprint: "dc756a062207b0d95bf87ae96e99cfe056339329e908c702ab4038ba26de2ee8" }),
 });
 export default presentationReleases;

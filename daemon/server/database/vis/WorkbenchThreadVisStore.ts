@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - ThreadVisStoredBuild: the build context a stored session renders in.
- * - ThreadVisStoredSession: one stored vis session and who it runs as.
+ * - ThreadVisStoredSession: one stored vis session, its thread and where it runs.
  * - ThreadVisCommand: atomic vis session starts, ends, control changes, reads and retention deletes.
  * - ThreadVisStoredSnapshot: one stored session moment with its document.
  * - ThreadVisResult: the sessions, snapshot or control state one command produced.
@@ -16,7 +16,6 @@ export type ThreadVisStoredBuild = { kind: "caller" } | { kind: "folder"; root: 
 export interface ThreadVisStoredSession {
   sessionId: string;
   threadId: string;
-  harness: string;
   cwd: string;
   projectId: string;
   path: string;
@@ -50,7 +49,7 @@ export interface ThreadVisResult {
 }
 
 interface SessionRow {
-  id: string; thread_id: string; harness: string; cwd: string; project_id: string; path: string;
+  id: string; thread_id: string; cwd: string; project_id: string; path: string;
   build_kind: "caller" | "folder" | "default" | null; build_root: string | null;
   started_at: number; ended_at: number | null;
 }
@@ -63,7 +62,7 @@ function build(row: SessionRow): ThreadVisStoredBuild {
 
 function session(row: SessionRow): ThreadVisStoredSession {
   return {
-    sessionId: row.id, threadId: row.thread_id, harness: row.harness, cwd: row.cwd, projectId: row.project_id,
+    sessionId: row.id, threadId: row.thread_id, cwd: row.cwd, projectId: row.project_id,
     path: row.path, build: build(row), startedAt: row.started_at, endedAt: row.ended_at,
   };
 }
@@ -78,10 +77,10 @@ export default class WorkbenchThreadVisStore {
           const { session: value, snapshot } = command;
           if (this.#active(value.threadId, value.path)) throw new Error(`A vis session is already live on ${value.path}; end it first.`);
           this.database.prepare(`INSERT INTO workbench_thread_vis_sessions
-            (id, thread_id, harness, cwd, project_id, path, build_kind, build_root, started_at, ended_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`)
+            (id, thread_id, cwd, project_id, path, build_kind, build_root, started_at, ended_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`)
             .run(
-              value.sessionId, value.threadId, value.harness, value.cwd, value.projectId, value.path,
+              value.sessionId, value.threadId, value.cwd, value.projectId, value.path,
               value.build.kind === "kit" ? "default" : value.build.kind, value.build.kind === "folder" ? value.build.root : null, value.startedAt,
             );
           this.#snapshot(value.sessionId, "start", snapshot);

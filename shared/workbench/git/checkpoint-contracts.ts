@@ -19,7 +19,6 @@
  * - GitArcProposalCommitManyResultSchema/GitArcProposalCommitManyResult: landed proposals and the first failure of a batch.
  */
 import { z } from "zod";
-import { ProviderKeySchema } from "../provider/provider-key.ts";
 import { GitArcEditOperationsSchema } from "./git-arc-edit-contracts";
 import { GitArcFailureSchema } from "./git-arc-failures";
 import { GitArcStackedProposalSchema } from "./git-arc-receipts";
@@ -100,7 +99,6 @@ export type GitArcInspectionMemberRef = z.infer<typeof GitArcInspectionMemberRef
 
 const checkpointBaseRequest = {
   cwd: nonEmptyString,
-  harness: ProviderKeySchema.default("codex"),
   threadId: nonEmptyString,
 };
 

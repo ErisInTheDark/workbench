@@ -107,11 +107,9 @@ export default function ThreadViewStatus ({
           claim: gitArcWork,
           commitActions: checkpointCommitActions,
           cwd: activeThread.cwd,
-          harness: activeThread.harness,
           running: liveTurn !== null,
         } : null}
         gitCommitHistory={gitCommitHistory}
-        harness={activeThread.harness}
         key={activeThread.id}
         liveVerb={liveVerb}
         skills={entry && !isDraftThreadView ? { onDeactivate: active.actions.deactivateSkill, skills: active.head?.skills ?? [] } : null}

@@ -74,7 +74,7 @@ async function fixture(t: test.TestContext, claims: Array<Pick<GitArcRegistryEnt
     discoverProject: async () => null,
     fetchUpstream: async id => await positions.fetch(id),
     listClaims: async () => claims.map(claim => ({
-      harness: "codex", checkpointCommit: "x", intentDescription: "", intentName: "", updatedAt: "", phase: "active", ...claim,
+      checkpointCommit: "x", intentDescription: "", intentName: "", updatedAt: "", phase: "active", ...claim,
     })),
   });
   return { root, git, write, commit, controller };

@@ -277,7 +277,7 @@ function createDaemonFeatureContext(endpoint: WorkbenchDaemonEndpoint, providers
     installSubagentRelationship: async (record) => await featureHost.run(
       "threadState",
       (feature) => feature.installSubagentRelationship(record),
-      `thread state: install subagent ${record.harness}:${record.threadId}`,
+      `thread state: install subagent ${record.threadId}`,
     ),
     legacyMigrationProjectRoot: PROJECT_ROOT,
     localDaemonOrigin: endpoint.origin,

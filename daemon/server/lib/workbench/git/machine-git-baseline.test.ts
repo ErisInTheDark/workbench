@@ -37,7 +37,7 @@ test("absorption takes unowned disk content and leaves owned and adopted work as
   await write("existing.txt", "original\n");
   await write("adopted.txt", "made by a command\n");
   const owner: GitArcRegistryEntry = {
-    checkpointCommit: tracked, claimedPaths: ["owned.txt"], harness: "codex", intentDescription: "", intentName: "Owner",
+    checkpointCommit: tracked, claimedPaths: ["owned.txt"], intentDescription: "", intentName: "Owner",
     phase: "active", threadId: "owner", updatedAt: "",
   };
   const request = { paths: ["adopted.txt", "existing.txt", "external.txt", "owned.txt"], adoptPaths: ["adopted.txt"] };
@@ -62,7 +62,7 @@ test("whole-worktree snapshots stop walking requested paths no arc references an
   await ensureMachineGitWorktree(drive, path.join(temporary.path, "machine-git"));
   const repository = new WorkbenchGitRepository(drive);
   const owner: GitArcRegistryEntry = {
-    checkpointCommit: "0".repeat(40), claimedPaths: ["store"], harness: "codex", intentDescription: "", intentName: "Owner",
+    checkpointCommit: "0".repeat(40), claimedPaths: ["store"], intentDescription: "", intentName: "Owner",
     phase: "active", threadId: "owner", updatedAt: "",
   };
   await absorbMachineBaseline(repository, [owner], { paths: ["store"], adoptPaths: [] });

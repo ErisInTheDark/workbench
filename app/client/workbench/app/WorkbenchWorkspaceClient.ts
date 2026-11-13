@@ -33,7 +33,13 @@ import type WorkbenchSocketClient from "workbench-shared/workbench/WorkbenchSock
 import type { WorkbenchClientNotification } from "workbench-shared/workbench/WorkbenchSocketClient";
 import type { WorkbenchHarness, WorkbenchSendThreadMessageOptions } from "workbench-shared/types";
 import { WorkbenchHarnessSchema, type WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
-import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
+import { ThreadReferenceSchema, type ThreadReference } from "workbench-shared/workbench/identity";
+import { defaultProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
+
+type JsonRecord = { [key: string]: z.infer<ReturnType<typeof z.json>> };
+const isJsonRecord = (value: unknown): value is JsonRecord => typeof value === "object" && value !== null && !Array.isArray(value);
+const CANONICAL_DISPLAY_THREAD_KEY = /(?:^|\/)thread(?::|%3A)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/u;
+const canonicalDisplayThreadId = (key: string) => CANONICAL_DISPLAY_THREAD_KEY.exec(key)?.[1] ?? null;
 
 /** Transcript calls the browser addresses to the daemon, routed through the app's typed transcript owner. */
 const transcriptRequestKinds = new Map<string, z.infer<typeof WorkspaceTranscriptRequestSchema>["kind"]>([
@@ -97,6 +103,7 @@ function lingerFor(expire: () => void) {
 
 export default class WorkbenchWorkspaceClient {
   private readonly interests = new Map<string, Interest>();
+  private readonly legacyProviders = new Map<string, Promise<WorkbenchHarness>>();
   private readonly unsubscribe: Array<() => void>;
   private disposed = false;
   private readonly cancellation = new AbortController();
@@ -203,16 +210,14 @@ export default class WorkbenchWorkspaceClient {
         await this.connect();
         if (method === "thread/identity/resolve") {
           const target = z.object({ threadId: ThreadReferenceSchema }).parse(params);
-          const observation = this.observe({ kind: "threadOwner", threadId: target.threadId });
-          try {
-            const result = await this.waitFor(observation);
-            if (result.data.phase === "conflict") throw new Error(result.data.failure ?? "Conflicting thread ownership.");
-            return { data: result.data.phase === "current" ? result.data.identity : null } as Result;
-          } finally { observation.release(); }
+          return { data: await this.resolveThreadOwner(target.threadId) } as Result;
         }
         if (method.startsWith("workbench/thread-state/")) {
-          const mutation = WorkspaceThreadMutationSchema.parse({ ...params, method });
-          return await this.rpc.requestRaw({ method: "workspace/thread/mutate", params: mutation }) as Result;
+          const { threadId, ...mutation } = WorkspaceThreadMutationSchema.parse({ ...params, method });
+          const harness = await this.legacyThreadProvider(threadId);
+          return await this.rpc.requestRaw({
+            method: "workspace/thread/mutate", params: { ...mutation, identity: { harness, threadId } },
+          }) as Result;
         }
         const transcriptKind = transcriptRequestKinds.get(method);
         if (transcriptKind) {
@@ -230,9 +235,57 @@ export default class WorkbenchWorkspaceClient {
             ? { kind: "installation" as const, daemonId: scope.location.daemonId }
             : scope?.kind === "installation" || scope?.kind === "thread" ? scope : undefined
           : undefined;
+        await this.addLegacyProviders(method, fields);
         const command = WorkspaceCommandSchema.parse({ method, params: fields, scope: destination });
         // The semantic daemon facade validates each result with its domain schema.
         return await this.rpc.requestRaw({ method: "workspace/command", params: command }, options) as Result;
+  }
+
+  private async resolveThreadOwner(threadId: ThreadReference) {
+    const observation = this.observe({ kind: "threadOwner", threadId });
+    try {
+      const result = await this.waitFor(observation);
+      if (result.data.phase === "conflict") throw new Error(result.data.failure ?? "Conflicting thread ownership.");
+      return result.data.phase === "current" ? result.data.identity : null;
+    } finally { observation.release(); }
+  }
+
+  /*
+   * Daemons that predate thread-keyed identity still need a thread's provider on thread-addressed requests;
+   * current daemons ignore it. Drop with them.
+   */
+  private async legacyThreadProvider(threadId: string) {
+    let provider = this.legacyProviders.get(threadId);
+    if (!provider) {
+      provider = this.resolveThreadOwner(ThreadReferenceSchema.parse(threadId)).then(owner => owner?.provider ?? defaultProviderKey);
+      this.legacyProviders.set(threadId, provider);
+      provider.catch(() => this.legacyProviders.delete(threadId));
+    }
+    return await provider;
+  }
+
+  /** Rewrites an outgoing layout request's `thread:<id>` display keys to the provider-keyed form older app servers match. */
+  async withLegacyDisplayKeys<Value>(value: Value): Promise<Value> {
+    const threadIds = new Set<string>();
+    const visit = (node: unknown, rewrite: (key: string) => string): unknown => {
+      if (typeof node === "string") return rewrite(node);
+      if (Array.isArray(node)) return node.map(item => visit(item, rewrite));
+      if (!isJsonRecord(node)) return node;
+      return Object.fromEntries(Object.entries(node).map(([key, item]) => [rewrite(key), visit(item, rewrite)]));
+    };
+    visit(value, key => { const threadId = canonicalDisplayThreadId(key); if (threadId) threadIds.add(threadId); return key; });
+    const providers = new Map(await Promise.all([...threadIds].map(async threadId => [threadId, await this.legacyThreadProvider(threadId)] as const)));
+    return visit(value, key => {
+      const threadId = canonicalDisplayThreadId(key);
+      const provider = threadId ? providers.get(threadId) : undefined;
+      return provider ? key.replace(`thread:${threadId}`, `${provider}:${threadId}`).replace(`thread%3A${threadId}`, `${provider}%3A${threadId}`) : key;
+    }) as Value;
+  }
+
+  private async addLegacyProviders(method: string, fields: Record<string, z.infer<ReturnType<typeof z.json>>>) {
+    if (method.startsWith("git/arc/") && typeof fields.threadId === "string") {
+      fields.harness = await this.legacyThreadProvider(fields.threadId);
+    }
   }
 
   onWorkbenchNotification(listener: (notification: Notification) => void) {

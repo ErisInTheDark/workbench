@@ -80,9 +80,9 @@ export default class WorkbenchCoreSubagentsFeature {
       }),
       settlementHold: threadId => facts.settlementHold(threadId),
       // Handover adopts through the ordinary Git arc ingress so it keeps every ownership gate and rejection.
-      adoptChildGitWork: async ({ cwd, harness, name, parentThreadId, transferStash }) => {
+      adoptChildGitWork: async ({ cwd, name, parentThreadId, transferStash }) => {
         const response = await ports.gitArc.executeRequest({
-          action: "arcAdoptSource", cwd, harness, threadId: parentThreadId,
+          action: "arcAdoptSource", cwd, threadId: parentThreadId,
           source: { kind: "subagent", name }, ...(transferStash ? { transferStash } : {}),
         });
         if (response.ok) return;
@@ -105,9 +105,8 @@ export default class WorkbenchCoreSubagentsFeature {
       },
       promoteThread: async (threadId, formerParent) => {
         const identity = await identities.resolve({ threadId });
-        const harness = identity?.bindings[0]?.harness;
-        if (!identity || !harness) throw new Error("the subagent is not on this daemon.");
-        const { accepted } = await threadState.controller.promoteSubagent(identity.projectId, { harness, threadId });
+        if (!identity) throw new Error("the subagent is not on this daemon.");
+        const { accepted } = await threadState.controller.promoteSubagent(identity.projectId, identity.threadId);
         if (!accepted) throw new Error("only an unsettled subagent can be promoted.");
         // A proper thread runs the default workflow; its next message launches with it.
         await facts.instructionSelection.record(threadId, { workflowIds: ["default"] });
@@ -125,7 +124,7 @@ export default class WorkbenchCoreSubagentsFeature {
       persistence: ports.database,
       stopThread: threadId => ports.threadActions().stopThread(threadId),
       threadState: {
-        getEntry: async (projectId, harness, threadId) => threadState.controller.getThreadEntry(projectId, harness, threadId),
+        getEntry: async (projectId, threadId) => threadState.controller.getThreadEntry(projectId, threadId),
         mutate: async (request: WorkbenchThreadStateRequest) => {
           const response = await threadState.controller.handleRequest("subagent-controller", request);
           if (response.error) throw new Error(response.error.message);
@@ -175,7 +174,7 @@ export default class WorkbenchCoreSubagentsFeature {
       },
       resolveProjectFromCwd: async (cwd, options) => await projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, options),
       threadState: {
-        getEntry: async (projectId, harness, threadId) => await threadState.controller.getThreadEntry(projectId, harness, threadId),
+        getEntry: async (projectId, threadId) => await threadState.controller.getThreadEntry(projectId, threadId),
         resolvePendingQuestionnaire: (input, deliver) => threadState.controller.resolvePendingQuestionnaire(input, deliver),
       },
       takeShellPolicyNote,

@@ -865,10 +865,10 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
   private async familyRuntime(observation: Observation<Client>, entries: readonly WorkbenchThreadSidebarEntry[]) {
     const previous = observation.value.kind === "thread" ? observation.value.runtime : {};
     const threads = entries.flatMap(entry => entry.entryKind === "draft" ? [] : [entry]);
-    const unread = threads.filter(({ identity }) => !previous[identity.threadId]);
+    const unread = threads.filter(({ threadId }) => !previous[threadId]);
     const read = unread.length ? await this.readRuntime(unread) : new Map<string, ThreadRuntime>();
     // A thread the batch could not read keeps an empty runtime, so it is not reread on every publication.
-    return Object.fromEntries(threads.map(({ identity: { threadId } }) => [threadId,
+    return Object.fromEntries(threads.map(({ threadId }) => [threadId,
       previous[threadId] ?? read.get(threadId) ?? { tokenUsage: null, autoCompactCause: null }]));
   }
 
@@ -948,7 +948,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
     const sidebar = this.owners.threads.peekProject(projectId);
     if (!sidebar) return null;
     return sidebar.entries.flatMap(entry => entry.entryKind === "draft" || !entry.gitArc ? [] : [
-      `${entry.identity.threadId}:${entry.gitArc.phase}:${entry.gitArc.claimedPaths.join("\0")}:${(entry.gitArc.stashedPaths ?? []).join("\0")}`,
+      `${entry.threadId}:${entry.gitArc.phase}:${entry.gitArc.claimedPaths.join("\0")}:${(entry.gitArc.stashedPaths ?? []).join("\0")}`,
     ]).sort().join("\n");
   }
 
@@ -1004,7 +1004,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
           kind: "threadIdentity", phase: "current", failure: null,
           identity: record ? {
             threadId: record.threadId, projectId: record.projectId,
-            harness: WorkbenchHarnessSchema.parse(harness),
+            provider: WorkbenchHarnessSchema.parse(harness),
           } : null,
         });
       } catch (error) {

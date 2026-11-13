@@ -89,14 +89,14 @@ const THREAD_ACTIONS: Record<ThreadAction, { Icon: ThreadStatusIcon; label: stri
 function claimsTargetFor(entry: ThreadListEntry): WorkbenchThreadRouteTarget | null {
   if (entry.entryKind === "draft") return null;
   return entry.entryKind === "subagent"
-    ? { kind: "subagent", harness: entry.identity.harness, parentThreadId: entry.parentThreadId, threadId: entry.identity.threadId }
-    : { kind: "provider", harness: entry.identity.harness, threadId: entry.identity.threadId };
+    ? { kind: "subagent", parentThreadId: entry.parentThreadId, threadId: entry.threadId }
+    : { kind: "provider", threadId: entry.threadId };
 }
 
 function targetForEntry(entry: ThreadListEntry): WorkbenchThreadTarget {
   return entry.entryKind === "draft"
     ? { draftId: isPinnedDraftSummaryEntry(entry) ? entry.draftId : entry.draft.draftId, kind: "draft" }
-    : { harness: entry.identity.harness, kind: "provider", threadId: entry.identity.threadId };
+    : { kind: "provider", threadId: entry.threadId };
 }
 
 export default function WorkbenchThreadListItem({
@@ -176,10 +176,10 @@ export default function WorkbenchThreadListItem({
   const { openContextMenu } = useWorkbenchContextMenu();
   const hasComposerDraft = useWorkbenchComposerDraftPresence(
     projectId,
-    entry.entryKind === "draft" ? null : entry.identity.threadId,
+    entry.entryKind === "draft" ? null : entry.threadId,
   );
   const target = targetForEntry(entry);
-  const facts = useThread.summary(entry.entryKind === "draft" ? null : entry.identity.threadId)?.summary.facts;
+  const facts = useThread.summary(entry.entryKind === "draft" ? null : entry.threadId)?.summary.facts;
   const requiredTodoCount = facts?.requiredTodoCount ?? 0;
   const heldAgentMessageCount = facts?.heldAgentMessageCount ?? 0;
   const {
@@ -188,7 +188,7 @@ export default function WorkbenchThreadListItem({
   } = describeThreadEntry(entry, { attentionLabel, facts, hasTooltipDetails: Boolean(tooltipDetails) });
   // Row text is pointer-transparent under the link overlay; the row tooltip's own time carries the full form.
   const rowTime = <WorkbenchRelativeTime timestampMs={activityAt} tooltip={false} />;
-  const subagentClaims = useWorkbenchSubagentClaims(entry.entryKind === "thread" ? entry.identity.threadId : null);
+  const subagentClaims = useWorkbenchSubagentClaims(entry.entryKind === "thread" ? entry.threadId : null);
   const activeClaimCount = claimCount + subagentClaims.reduce((total, child) => total + child.claimCount, 0);
   const proposalCount = entry.entryKind === "draft"
     ? 0
@@ -291,7 +291,7 @@ export default function WorkbenchThreadListItem({
       {presentation === "row" ? <ContextMenuCapability menu={contextMenu}>
         <Tooltip
           content={showTooltip
-            ? <ThreadTooltipContent activityAt={activityAt} claimCount={claimCount} claimsTarget={claimsTargetFor(entry)} extraDetails={tooltipDetails} Icon={Icon} projectId={projectId} snoozed={group === "snoozed"} status={tooltipStatus} statusClassName={statusClassName} stashed={stashed} subagentClaims={subagentClaims} title={entry.title} identity={entry.entryKind === "draft" ? undefined : entry.identity} />
+            ? <ThreadTooltipContent activityAt={activityAt} claimCount={claimCount} claimsTarget={claimsTargetFor(entry)} extraDetails={tooltipDetails} Icon={Icon} projectId={projectId} snoozed={group === "snoozed"} status={tooltipStatus} statusClassName={statusClassName} stashed={stashed} subagentClaims={subagentClaims} title={entry.title} identity={entry.entryKind === "draft" ? undefined : { threadId: entry.threadId }} />
             // Without the rich tooltip, the row still offers the full time its pointer-transparent timestamp cannot.
             : <span className="whitespace-nowrap">Last activity: {formatLongTimestamp(activityAt)}</span>}
           enabled={!isDragActive && (showTooltip || trailing === undefined)}

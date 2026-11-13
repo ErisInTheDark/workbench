@@ -223,11 +223,10 @@ test("blank routes own their private future draft identity without owning unrela
 });
 
 test("thread target selection matches the visible root without crossing unrelated identities", () => {
-  const provider = { harness: "codex" as const, kind: "provider" as const, threadId: fixtureIdentitySchemas.ThreadReferenceSchema.parse("parent") };
+  const provider = { kind: "provider" as const, threadId: fixtureIdentitySchemas.ThreadReferenceSchema.parse("parent") };
   assert.equal(isWorkbenchThreadTargetSelected(provider, provider), true);
-  assert.equal(isWorkbenchThreadTargetSelected(provider, { harness: "codex", kind: "subagent", parentThreadId: fixtureIdentitySchemas.ThreadReferenceSchema.parse("parent"), threadId: fixtureIdentitySchemas.ThreadReferenceSchema.parse("child") }), true);
-  assert.equal(isWorkbenchThreadTargetSelected(provider, { harness: "opencode", kind: "subagent", parentThreadId: fixtureIdentitySchemas.ThreadReferenceSchema.parse("parent"), threadId: fixtureIdentitySchemas.ThreadReferenceSchema.parse("child") }), false);
-  assert.equal(isWorkbenchThreadTargetSelected(provider, { harness: "codex", kind: "provider", threadId: fixtureIdentitySchemas.ThreadReferenceSchema.parse("other") }), false);
+  assert.equal(isWorkbenchThreadTargetSelected(provider, { kind: "subagent", parentThreadId: fixtureIdentitySchemas.ThreadReferenceSchema.parse("parent"), threadId: fixtureIdentitySchemas.ThreadReferenceSchema.parse("child") }), true);
+  assert.equal(isWorkbenchThreadTargetSelected(provider, { kind: "provider", threadId: fixtureIdentitySchemas.ThreadReferenceSchema.parse("other") }), false);
   assert.equal(isWorkbenchThreadTargetSelected({ draftId: fixtureIdentityValues.DraftId["draft-one"], kind: "draft" }, { draftId: fixtureIdentitySchemas.DraftIdSchema.parse("draft-one"), kind: "draft" }), true);
   assert.equal(isWorkbenchThreadTargetSelected({ draftId: fixtureIdentityValues.DraftId["draft-one"], kind: "draft" }, { draftId: fixtureIdentitySchemas.DraftIdSchema.parse("draft-two"), kind: "draft" }), false);
   assert.equal(isWorkbenchThreadTargetSelected({ kind: "new" }, { kind: "new" }), true);
@@ -238,7 +237,7 @@ test("thread target selection matches the visible root without crossing unrelate
 test("settling the viewed thread keeps the project selection it was listed under", () => {
   const first = "123e4567-e89b-42d3-a456-426614174001";
   const second = "123e4567-e89b-42d3-a456-426614174002";
-  const target = { harness: "codex" as const, kind: "provider" as const, threadId: fixtureIdentitySchemas.ThreadReferenceSchema.parse("one") };
+  const target = { kind: "provider" as const, threadId: fixtureIdentitySchemas.ThreadReferenceSchema.parse("one") };
 
   const multi = createSettledThreadExitRoute({
     ...withProjectSelection(createLogicalExistingThreadRoute(null, target), [first, second]),

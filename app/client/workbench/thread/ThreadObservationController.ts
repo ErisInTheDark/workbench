@@ -120,14 +120,14 @@ export default class ThreadObservationController {
     const observation = this.getSnapshot(key).observation;
     const remote = new Map((observation?.remoteSubagents ?? []).map(child => [child.threadId, child.daemonId]));
     return observation?.entries.flatMap(entry => entry.entryKind === "subagent" ? [{
-      ...(remote.has(entry.identity.threadId) ? { location: {
-        daemonId: remote.get(entry.identity.threadId)!, hostname: "", projectId: ProjectIdSchema.parse(entry.projectId), settledAt: null,
+      ...(remote.has(entry.threadId) ? { location: {
+        daemonId: remote.get(entry.threadId)!, hostname: "", projectId: ProjectIdSchema.parse(entry.projectId), settledAt: null,
       } } : {}),
       activityStatus: entry.lifecycle.kind === "working" ? "active" as const : "inactive" as const,
       createdAt: entry.createdAt, cwd: entry.cwd, directSubagentIndex: entry.directSubagentIndex,
-      harness: entry.identity.harness, lastActivityAt: entry.activityAt, lifecycle: entry.lifecycle,
+      harness: entry.provider, lastActivityAt: entry.activityAt, lifecycle: entry.lifecycle,
       name: entry.name, parentThreadId: entry.parentThreadId, pinned: entry.pinned, profileId: entry.profileId,
-      profileName: entry.profileName, projectId: entry.projectId, threadId: entry.identity.threadId,
+      profileName: entry.profileName, projectId: entry.projectId, threadId: entry.threadId,
       title: entry.title, updatedAt: entry.updatedAt,
     }] : []) ?? [];
   }

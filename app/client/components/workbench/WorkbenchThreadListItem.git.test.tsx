@@ -11,7 +11,7 @@ import { OpenThreadIcon } from "./workbench-icons";
 
 test("disclosure summaries leave navigation exclusively to the supplied action", () => {
   const entry = WorkbenchThreadSidebarEntrySchema.parse({
-    entryKind: "thread", activityAt: 1, title: "working", identity: { harness: "codex", threadId: "owner" },
+    entryKind: "thread", activityAt: 1, title: "working", provider: "codex", threadId: "owner",
     lifecycle: { agent: { agentStatus: "completed", turnId: "turn" }, kind: "completed", reason: "agentCompleted", settled: false },
     metadata: { archived: false, pinned: false, snoozed: false },
   });

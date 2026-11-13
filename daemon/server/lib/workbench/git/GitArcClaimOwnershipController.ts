@@ -105,7 +105,7 @@ export default class GitArcClaimOwnershipController {
     return { ...entry, activeClaimedPaths: active };
   }
 
-  async find(identity: { harness: string; threadId: string }, worktreeTree?: string | null) {
+  async find(identity: { threadId: string }, worktreeTree?: string | null) {
     const entry = await new GitArcRegistry(this.repository, this.resolveThreadIdentity).find(identity);
     return entry ? { entry, ownership: await this.project(entry, worktreeTree) } : null;
   }

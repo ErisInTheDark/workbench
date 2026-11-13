@@ -33,7 +33,6 @@ import type { ThreadGitArcProposalObservation, ThreadGitArcProposalVariant } fro
 export interface ThreadCheckpointCommitControllerProps {
   cwd: string | null;
   disclosure?: ThreadCommitDisclosure;
-  harness?: WorkbenchHarness;
   intent: GitCheckpointCommitCommandIntent | null;
   proposalId: string | null;
   sourceItemId: string;
@@ -56,7 +55,6 @@ function failedCardState(
 function ThreadCheckpointCommitController({
   cwd,
   disclosure,
-  harness,
   intent,
   proposalId,
   sourceItemId,
@@ -68,7 +66,6 @@ function ThreadCheckpointCommitController({
   proposalSummary,
 }: ThreadCheckpointCommitControllerProps & {
   cwd: string;
-  harness: WorkbenchHarness;
   isProposalObserved: boolean;
   observeProposal: ((proposalId: string, variant?: ThreadGitArcProposalVariant) => () => void) | null;
   proposalObservation: ThreadGitArcProposalObservation | null;
@@ -269,7 +266,7 @@ function ThreadCheckpointCommitController({
     setState((current) => current.status === "loaded" ? current : hydratingState());
     try {
       const proposal = await daemon.git.arc.proposal.read(
-        { cwd, harness, includeNewer, includeUnclaimed, proposalId, threadId },
+        { cwd, includeNewer, includeUnclaimed, proposalId, threadId },
       );
       if (signal?.aborted) return;
       acceptProposal(proposal);
@@ -280,7 +277,7 @@ function ThreadCheckpointCommitController({
         : createGitArcOperationRejected("proposalState", error instanceof Error ? error.message : "Unable to load checkpoint proposal.");
       setState(failedCardState(error instanceof Error ? error.message : "Unable to load checkpoint proposal.", failure, permanentSummary.current));
     }
-  }, [acceptProposal, cwd, daemon, harness, hydratingState, includeNewer, includeUnclaimed, proposalId, threadId]);
+  }, [acceptProposal, cwd, daemon, hydratingState, includeNewer, includeUnclaimed, proposalId, threadId]);
 
   // Including newer work or unclaimed dirt is its own observed read, demanded while chosen.
   const variantActive = includeNewer || includeUnclaimed;
@@ -379,7 +376,7 @@ function ThreadCheckpointCommitController({
     committingRef.current = true;
     setCommitting(true);
     try {
-      settle({ proposal: await daemon.git.arc.proposal.commit({ ...choices, cwd, harness, threadId }) });
+      settle({ proposal: await daemon.git.arc.proposal.commit({ ...choices, cwd, threadId }) });
       return true;
     } catch (error) {
       settle({ error });
@@ -480,7 +477,6 @@ function ThreadCheckpointCommitController({
 export default function ThreadCheckpointCommitControllerRoot(props: ThreadCheckpointCommitControllerProps) {
   const presentation = useContext(ThreadGitArcPresentationContext);
   const proposalObservation = useThreadGitArcProposalObservation(props.proposalId);
-  const harness = props.harness ?? presentation?.harness ?? defaultProviderKey;
   const resolvedIntent = props.intent ?? (props.proposalId ? presentation?.proposalIntents?.get(props.proposalId) ?? null : null);
   if (!props.cwd) {
     return (
@@ -497,7 +493,6 @@ export default function ThreadCheckpointCommitControllerRoot(props: ThreadCheckp
     <ThreadCheckpointCommitController
       {...props}
       cwd={props.cwd}
-      harness={harness}
       intent={resolvedIntent}
       isProposalObserved={proposalObservation.isObserved}
       observeProposal={proposalObservation.observe}

@@ -10,7 +10,6 @@ import {
   GitArcFailureException,
   type GitArcFailure,
 } from "workbench-shared/workbench/git/git-arc-failures";
-import type { WorkbenchHarness } from "workbench-shared/types";
 import type { WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
 
 type ThreadEntry = Exclude<WorkbenchThreadSidebarEntry, { entryKind: "draft" }>;
@@ -21,7 +20,7 @@ export type ThreadGitArcClaimObservation =
 
 export interface ThreadGitArcClaimObserverPorts {
   compare?: (
-    input: { cwd: string; harness: WorkbenchHarness; threadId: string },
+    input: { cwd: string; threadId: string },
     signal: AbortSignal,
   ) => Promise<{ changeCount: number; hasUncommittedChanges: boolean }>;
   subscribeRefresh?: (listener: () => void) => () => void;
@@ -84,12 +83,12 @@ export default class ThreadGitArcClaimObserver {
         this.ports.changed();
       });
     }
-    const key = [cwd, entry.identity.harness, entry.identity.threadId, arc.checkpointCommit, ...arc.claimedPaths].join("\0");
+    const key = [cwd, entry.threadId, arc.checkpointCommit, ...arc.claimedPaths].join("\0");
     if (key === this.key) return;
     this.key = key;
     const current = this.claimChanges;
     this.claimChanges = current?.status === "loaded" ? { ...current, refreshing: true } : { status: "loading" };
-    this.read({ cwd, harness: entry.identity.harness, threadId: entry.identity.threadId });
+    this.read({ cwd, threadId: entry.threadId });
   }
 
   clear() {
@@ -111,7 +110,7 @@ export default class ThreadGitArcClaimObserver {
     this.reading = null;
   }
 
-  private read(input: { cwd: string; harness: WorkbenchHarness; threadId: string }) {
+  private read(input: { cwd: string; threadId: string }) {
     this.abortRead();
     const reading = new AbortController();
     this.reading = reading;

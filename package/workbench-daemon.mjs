@@ -14,7 +14,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 
 export function daemonGitArcIdentity(env = process.env) {
   const threadId = env.WORKBENCH_THREAD_ID || env.CODEX_THREAD_ID;
-  return threadId ? { harness: env.WORKBENCH_HARNESS || "codex", threadId } : null;
+  if (!threadId) return null;
+  // Older daemons still key owners by provider; current daemons ignore it. Drop once no daemon predates thread-keyed owners.
+  return env.WORKBENCH_HARNESS ? { harness: env.WORKBENCH_HARNESS, threadId } : { threadId };
 }
 
 function isLoopbackOrigin(value) {

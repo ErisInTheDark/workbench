@@ -45,8 +45,8 @@ function fixture(databasePath = ":memory:") {
   };
   const receipt = (project: string, ref: string, state: "completed" | "failed" | "processing", commit = "a") => {
     database.prepare(`INSERT INTO git_claim_imports(project_id, root_id, repository_root, workspace_root,
-      checkpoint_ref, checkpoint_commit, harness_id, thread_id, observed_at, state, run_id, updated_at)
-      VALUES (?, 'root', 'C:/repo', 'C:/repo', ?, ?, 'codex', 'thread', 1, ?, ?, 2)`)
+      checkpoint_ref, checkpoint_commit, thread_id, observed_at, state, run_id, updated_at)
+      VALUES (?, 'root', 'C:/repo', 'C:/repo', ?, ?, 'thread', 1, ?, ?, 2)`)
       .run(project, ref, commit, state, state === "processing" ? "stale-run" : null);
   };
   return { database, discovery, receipt };
@@ -62,8 +62,8 @@ test("empty split recovery retains thread ownership, unions facts and keeps comp
     receipt(newKey, "unique", "processing");
     for (const [owner, file] of [[oldKey, "shared"], [newKey, "shared"], [newKey, "new"]]) {
       database.prepare(`INSERT INTO git_claim_thread_file_days
-        (project_id, root_id, harness_id, thread_id, claimed_path, claimed_day)
-        VALUES (?, 'root', 'codex', 'thread', ?, 1)`).run(owner, file);
+        (project_id, root_id, thread_id, claimed_path, claimed_day)
+        VALUES (?, 'root', 'thread', ?, 1)`).run(owner, file);
     }
     const migration = new WorkbenchProjectIdentityMigration(database);
     await migration.run(discovery);

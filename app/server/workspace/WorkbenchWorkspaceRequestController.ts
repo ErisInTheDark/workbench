@@ -50,7 +50,7 @@ import {
   getWorkbenchThreadDisplayKey, getWorkbenchThreadDisplaySection,
 } from "workbench-shared/workbench/thread/thread-display-order";
 import { getProjectQualifiedThreadDisplayKey, parseProjectQualifiedThreadDisplayKey } from "workbench-shared/workbench/thread/thread-display-layout";
-import { WorkbenchThreadStateMutationResultSchema, WorkbenchComposerProfileSlotSchema } from "workbench-shared/workbench/thread/thread-state";
+import { WorkbenchThreadStateMutationResultSchema, WorkbenchComposerProfileSlotInputSchema } from "workbench-shared/workbench/thread/thread-state";
 import {
   WorkspaceTranscriptRequestSchema,
   type WorkspaceTranscriptDemandResult,
@@ -176,7 +176,7 @@ export default class WorkbenchWorkspaceRequestController {
       for (const row of interest.threadRows) {
         if (!row.logicalProjectId) continue;
         const identity = row.entry.entryKind === "draft" ? `draft:${row.entry.draft.draftId}`
-          : `${row.location.daemonId}/${row.location.projectId}/${row.entry.identity.threadId}`;
+          : `${row.location.daemonId}/${row.location.projectId}/${row.entry.threadId}`;
         byIdentity.set(identity, { ...row, logicalProjectId: row.logicalProjectId });
       }
     }
@@ -204,7 +204,7 @@ export default class WorkbenchWorkspaceRequestController {
           changePriority = async () => this.options.presentation.mutate({ kind: "setDraftPriority", draftId,
             expectedRevision: draft.revision, pinned: section === "pinned", snoozed: section === "snoozed" }).revision;
         } else {
-          const threadId = source.entry.identity.threadId;
+          const threadId = source.entry.threadId;
           changePriority = async () => {
             if (!await this.setThreadPriority(threadId, section)) throw new Error("The thread rejected the priority change.");
             return this.options.presentation.read().revision;
@@ -262,11 +262,10 @@ export default class WorkbenchWorkspaceRequestController {
 
   async mutateThread(input: WorkspaceThreadMutation) {
     const request = WorkspaceThreadMutationSchema.parse(input);
-    await this.assertOpenable(request.identity.threadId);
-    return this.options.threads.withThread(request.identity.threadId, async (source, owner) => {
+    await this.assertOpenable(request.threadId);
+    return this.options.threads.withThread(request.threadId, async (source, owner) => {
       const { method, ...params } = request;
-      return source.request<Json>(method, { ...params, projectId: owner.location.projectId,
-        identity: { threadId: owner.identity.threadId, harness: owner.identity.harness } });
+      return source.request<Json>(method, { ...params, projectId: owner.location.projectId, threadId: owner.identity.threadId });
     }, this.cancellation.signal);
   }
 
@@ -278,10 +277,10 @@ export default class WorkbenchWorkspaceRequestController {
     if (intent.kind === "snoozeUntil") return { accepted: await this.options.placements.toggleTarget(threadId, intent.targetThreadId) };
     return this.options.threads.withThread(threadId, async (source, owner) => {
       const projectId = owner.location.projectId;
-      const identity = { harness: owner.identity.harness, threadId: owner.identity.threadId };
+      const threadId = owner.identity.threadId;
       if (intent.kind === "stop") {
         await source.daemon.threads.stop({
-          threadId: identity.threadId, intent: "stop",
+          threadId, intent: "stop",
           ...(intent.turnId ? { turnId: intent.turnId } : {}),
           ...(intent.requestKey ? { requestKey: intent.requestKey } : {}),
         });
@@ -291,7 +290,7 @@ export default class WorkbenchWorkspaceRequestController {
         : intent.kind === "status" ? { method: "workbench/thread-state/status/set", status: intent.status }
           : { method: intent.kind === "restore" ? "workbench/thread-state/restore" : "workbench/thread-state/settle" };
       const { method, ...params } = mutation;
-      return WorkbenchThreadStateMutationResultSchema.parse(await source.request<Json>(method, { ...params, projectId, identity }));
+      return WorkbenchThreadStateMutationResultSchema.parse(await source.request<Json>(method, { ...params, projectId, threadId }));
     }, this.cancellation.signal);
   }
 
@@ -464,11 +463,10 @@ export default class WorkbenchWorkspaceRequestController {
     const command = WorkspaceCommandSchema.parse(input);
     const options = { signal };
     if (command.method === "profiles/target/read" || command.method === "profiles/target/set") {
-      const slot = WorkbenchComposerProfileSlotSchema.parse(command.params.slot);
+      const slot = WorkbenchComposerProfileSlotInputSchema.parse(command.params.slot);
       if (slot.kind === "thread") return this.options.threads.withThread(slot.threadId,
         (source, owner) => source.request<Json>(command.method, {
-          ...command.params, slot: { ...slot, projectId: owner.location.projectId,
-            threadId: owner.identity.threadId, harness: owner.identity.harness },
+          ...command.params, slot: { ...slot, projectId: owner.location.projectId, threadId: owner.identity.threadId },
         }, {}, options), this.cancellation.signal);
     }
     const route = workspaceCommandRoutes[command.method];
@@ -1021,7 +1019,7 @@ export default class WorkbenchWorkspaceRequestController {
         const runtime = value?.runtime ?? {};
         // A thread networked with a daemon this app cannot reach shows only its summary; its detail stays out of this app.
         const root = value?.data?.entries.find(entry => entry.entryKind === "thread");
-        const history = root ? runtime[root.identity.threadId]?.networkHistory ?? [] : [];
+        const history = root ? runtime[root.threadId]?.networkHistory ?? [] : [];
         if (this.options.reach) this.options.sources.recognise(history.map(entry => entry.target));
         const missing = root && this.options.reach
           ? ThreadNetworkAccess.missing(ThreadNetworkAccess.daemonIds(history), this.options.reach()) : [];

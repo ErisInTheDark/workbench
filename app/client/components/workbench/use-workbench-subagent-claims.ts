@@ -41,7 +41,7 @@ export function useWorkbenchSubagentClaims(parentThreadId: string | null) {
 function selectClaims(members: WorkbenchThreadListing["members"], parentThreadId: string | null): readonly WorkbenchSubagentClaims[] {
   if (!parentThreadId) return NO_CLAIMS;
   const member = Object.values(members).find(candidate => candidate.ref.kind === "thread"
-    && candidate.ref.identity.threadId === parentThreadId && candidate.subagentClaims);
+    && candidate.ref.threadId === parentThreadId && candidate.subagentClaims);
   return member?.subagentClaims?.length ? member.subagentClaims
     .map(({ claimedPaths: _paths, ...claim }) => ({ ...claim, claimCount: getWorkbenchSubagentClaimCount({ ...claim, claimedPaths: _paths }) }))
     .sort((left, right) => left.name.localeCompare(right.name) || left.threadId.localeCompare(right.threadId)) : NO_CLAIMS;

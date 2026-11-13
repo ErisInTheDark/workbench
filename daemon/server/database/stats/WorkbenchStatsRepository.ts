@@ -69,15 +69,14 @@ export default class WorkbenchStatsRepository {
     const claimedDay = utcDayStart(snapshot.observedAt);
     const insert = this.database.prepare(`
       INSERT OR IGNORE INTO git_claim_thread_file_days (
-        project_id, root_id, harness_id, thread_id, claimed_path, claimed_day
-      ) VALUES (?, ?, ?, ?, ?, ?)
+        project_id, root_id, thread_id, claimed_path, claimed_day
+      ) VALUES (?, ?, ?, ?, ?)
     `);
     this.database.transaction(() => {
       snapshot = { ...snapshot, projectId: new WorkbenchProjectRepository(this.database).admitStoredReference(snapshot.projectId) };
-      this.database.prepare("INSERT INTO workbench_harnesses(id) VALUES (?) ON CONFLICT(id) DO NOTHING").run(snapshot.harness);
       for (const root of snapshot.roots) {
         for (const path of root.paths) {
-          insert.run(snapshot.projectId, root.rootId, snapshot.harness, snapshot.threadId, path, claimedDay);
+          insert.run(snapshot.projectId, root.rootId, snapshot.threadId, path, claimedDay);
         }
       }
     })();

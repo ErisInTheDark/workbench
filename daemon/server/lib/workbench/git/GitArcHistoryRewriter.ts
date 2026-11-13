@@ -16,6 +16,8 @@ import {
   PROPOSAL_METADATA_MARKER,
   checkpointMessage,
   type CheckpointMetadata,
+  GIT_ARC_THREAD_REFS,
+  LEGACY_GIT_ARC_AGENT_REFS,
   parseMarkedMetadata,
   proposalMessage,
   type ProposalMetadata,
@@ -86,7 +88,8 @@ export default class GitArcHistoryRewriter {
     const deletes: Array<{ oldValue: string; ref: string }> = [];
     const warnings: string[] = [];
     const excludedRefs = new Set(options.excludeRefs ?? []);
-    const refs = (await this.repository.listRefsWithValues("refs/worktree/agents"))
+    // Owners the storage conversion could not resolve keep their provider-keyed refs, which must still follow rewritten history.
+    const refs = (await this.repository.listRefsWithValues(GIT_ARC_THREAD_REFS, LEGACY_GIT_ARC_AGENT_REFS))
       .filter(({ ref }) => !excludedRefs.has(ref));
     // Edit sessions and process document backups are parentless snapshot chains outside branch history, so rewrites never touch them.
     const missingRefs = refs.filter(({ objectType, ref }) => (

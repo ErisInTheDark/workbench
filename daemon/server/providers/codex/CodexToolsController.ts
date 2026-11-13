@@ -42,7 +42,7 @@ export default class CodexToolsController implements WorkbenchProviderTools {
       signal.throwIfAborted();
       if (hook.sessionId !== caller.nativeThreadId) throw new Error("Codex hook session_id does not match the managed thread.");
       const [result] = await Promise.all([
-        check({ cwd: hook.cwd, harness: "codex", paths: hook.paths, threadId: caller.threadId }),
+        check({ cwd: hook.cwd, paths: hook.paths, threadId: caller.threadId }),
         this.options.sandboxAcl?.ensureWritable(hook.paths, signal, this.options.shell.runSandboxed),
       ]);
       signal.throwIfAborted();

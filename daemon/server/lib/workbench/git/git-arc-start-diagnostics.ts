@@ -12,7 +12,6 @@ import {
 } from "./GitArcRegistry";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import { collectGitArcDrift } from "./git-arc-drift";
-import type { GitArcHarness } from "workbench-shared/workbench/git/git-arc-storage";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import {
   describeGitArcDriftRecovery,
@@ -34,7 +33,6 @@ interface GitArcStartDiagnosticInput {
   adoptedPaths: string[];
   currentHead: string | null;
   currentTree: string;
-  harness: GitArcHarness;
   planBaseCommit: string | null;
   planCheckpointCommit: string;
   planPaths: string[];
@@ -84,7 +82,7 @@ export function formatGitArcCollisionLines(presentations: readonly GitArcCollisi
   const lines: string[] = [];
   presentations.slice(0, MAX_COLLISIONS).forEach(({ collision, lifecycle, title }) => {
     const owner = liveArc(collision.entry);
-    const identity = `${collision.entry.harness}/${collision.entry.threadId}`;
+    const identity = collision.entry.threadId;
     const intent = boundedText(owner.intentName);
     const ownerTitle = boundedText(title?.trim() ?? "");
     const label = ownerTitle && ownerTitle !== intent ? `${ownerTitle} (intent: ${intent})` : intent;
@@ -104,7 +102,6 @@ export default async function createGitArcStartDiagnosticError(input: GitArcStar
     adoptedPaths,
     currentHead,
     currentTree,
-    harness,
     planBaseCommit,
     planCheckpointCommit,
     planPaths,
@@ -113,7 +110,7 @@ export default async function createGitArcStartDiagnosticError(input: GitArcStar
     snapshotDrift,
     threadId,
   } = input;
-  const collisions = findGitArcCollisions(registryEntries, { harness, threadId }, planPaths);
+  const collisions = findGitArcCollisions(registryEntries, { threadId }, planPaths);
   const { comparison, commits: commitChanges, headMovement } = await collectGitArcDrift({
     repository, baseline: planCheckpointCommit, baseHead: planBaseCommit, head: currentHead,
     tree: currentTree, paths: planPaths, commitPaths: snapshotDrift, netCommittedOnly: true,

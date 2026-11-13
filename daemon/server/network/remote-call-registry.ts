@@ -32,7 +32,7 @@ export interface RemoteCallPorts {
   feedbackStats(projectId: ProjectId | null, body: Record<string, unknown>, signal: AbortSignal): Promise<string>;
   message(caller: RemoteCaller, input: Extract<RemoteCall, { kind: "message" }>): Promise<void>;
   subagentProfiles(projectId: ProjectId): Promise<unknown>;
-  subagentCreate(caller: RemoteCaller, input: Extract<RemoteCall, { kind: "subagentCreate" }>): Promise<{ threadId: WorkbenchThreadId; cwd: string; harness: string }>;
+  subagentCreate(caller: RemoteCaller, input: Extract<RemoteCall, { kind: "subagentCreate" }>): Promise<{ threadId: WorkbenchThreadId; cwd: string }>;
   childRead(threadIds: readonly WorkbenchThreadId[]): Promise<RemoteChildRow[]>;
   childStop(threadIds: readonly WorkbenchThreadId[]): Promise<void>;
   childSettle(threadId: WorkbenchThreadId): Promise<string>;

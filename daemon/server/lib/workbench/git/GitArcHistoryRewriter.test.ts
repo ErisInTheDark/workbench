@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { processDocumentsRef } from "workbench-shared/workbench/git/git-arc-storage";
+import { threadStorageRef } from "workbench-shared/workbench/git/git-arc-storage";
 
 import GitArcHistoryRewriter, { remapGitArcClaimLossHead } from "./GitArcHistoryRewriter";
 import GitArcRegistry, { REGISTRY_REF } from "./GitArcRegistry";
@@ -29,7 +29,7 @@ test("history replacement leaves process document backups alone, and reports one
   context.after(fixture.dispose);
   const repository = await WorkbenchGitRepository.open(fixture.root);
   const store = new GitProcessDocumentStore(repository);
-  const identity = { harness: "codex" as const, threadId: "thread" };
+  const identity = { threadId: "thread" };
   await fs.writeFile(path.join(fixture.root, "notes.md"), "notes\n");
   await store.admit(identity, ["notes.md"]);
   const backup = await store.backup(identity, ["notes.md"]);
@@ -37,7 +37,7 @@ test("history replacement leaves process document backups alone, and reports one
   const previous = await repository.currentHead();
   assert.ok(previous);
   const next = await repository.createCommitFromTree(await repository.resolveTree(previous), previous, "replacement");
-  const ref = processDocumentsRef("codex", "thread");
+  const ref = threadStorageRef("thread", "process-documents");
   const rewrite = await new GitArcHistoryRewriter(repository).prepare(new Map([[previous, next]]));
   assert.equal(rewrite.updates.some(update => update.ref === ref), false);
   assert.equal(rewrite.deletes.some(entry => entry.ref === ref), false);
@@ -60,11 +60,11 @@ test("history replacement remaps the caller checkpoint but keeps adopted frozen 
   await fs.writeFile(path.join(fixture.root, "two.txt"), "saved work\n");
   await controller.stashArc({ cwd: fixture.root, threadId: "child" });
   await controller.adoptArc({
-    cwd: fixture.root, threadId: "parent", source: { harness: "codex", threadId: "child" }, transferStash: true,
+    cwd: fixture.root, threadId: "parent", source: { threadId: "child" }, transferStash: true,
   });
-  const owner = await new GitArcRegistry(repository).find({ harness: "codex", threadId: "parent" });
+  const owner = await new GitArcRegistry(repository).find({ threadId: "parent" });
   assert.ok(owner?.savedStash);
-  const stashRef = "refs/worktree/agents/codex/parent/arc-stash";
+  const stashRef = "refs/worktree/workbench/threads/parent/arc-stash";
   const frozen = await repository.readRef(stashRef);
   assert.ok(frozen);
   const previous = await repository.currentHead();

@@ -4,7 +4,6 @@
  * - WORKBENCH_FEEDBACK_COMMANDS: `wb feedback` and the `feedback` MCP tool for reporting avoidable friction.
  */
 import { z } from "zod";
-import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import {
   WorkbenchFeedbackCategorySchema,
   WorkbenchFeedbackChannelSchema,
@@ -29,7 +28,6 @@ const inputSchema = z.object({
 
 export const WorkbenchFeedbackSubmitRequestSchema = inputSchema.extend({
   cwd: z.string().trim().min(1),
-  harness: ProviderKeySchema,
   threadId: z.string().trim().min(1),
 }).strict();
 

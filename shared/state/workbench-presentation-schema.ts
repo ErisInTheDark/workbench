@@ -8,7 +8,7 @@ import {
   type SelectRow, type TableDefinition,
 } from "../database/schema/schema-definition.ts";
 import {
-  addColumns, createTable, defineSubsystemHistory, defineTableHistory, defineWorkbenchDatabaseSchema, sqlData, tableVersion,
+  addColumns, createTable, defineSubsystemHistory, defineTableHistory, defineWorkbenchDatabaseSchema, rebuildTable, sqlData, tableVersion,
 } from "../database/schema/schema-history.ts";
 import releases from "./workbench-presentation-releases.ts";
 
@@ -295,7 +295,7 @@ const threadSnoozes = snoozeTable(defineTable("presentation_thread_snoozes", {
   basis_turn_id: text(),
   basis_questionnaire_key: text(),
 }));
-const threadSnoozeTargets = snoozeTable(defineTable("presentation_thread_snooze_targets", {
+const threadSnoozeTargetsV1 = defineTable("presentation_thread_snooze_targets", {
   source_thread_id: text().notNull(),
   target_thread_id: text().notNull(),
   target_harness: text().notNull(),
@@ -308,7 +308,29 @@ const threadSnoozeTargets = snoozeTable(defineTable("presentation_thread_snooze_
       table: "presentation_thread_snoozes", columns: ["thread_id"], onDelete: "CASCADE",
     }),
   ],
-})));
+}));
+// A target is its thread; the thread's provider can change while the snooze waits on it.
+const threadSnoozeTargetTable = evolveTable(threadSnoozeTargetsV1, {
+  drop: ["target_harness"],
+  extras: table => ({
+    constraints: [
+      primaryKey([table.source_thread_id, table.target_thread_id]),
+      foreignKey([table.source_thread_id], {
+        table: "presentation_thread_snoozes", columns: ["thread_id"], onDelete: "CASCADE",
+      }),
+    ],
+  }),
+});
+const threadSnoozeTargets = defineTableHistory({
+  current: threadSnoozeTargetTable,
+  versions: [
+    tableVersion({ schemaVersion: releases.threadSnoozes.version, table: threadSnoozeTargetsV1, migration: createTable(threadSnoozeTargetsV1) }),
+    tableVersion({
+      schemaVersion: releases.threadIdentityKeys.version, table: threadSnoozeTargetTable,
+      migration: rebuildTable({ from: threadSnoozeTargetsV1, to: threadSnoozeTargetTable }),
+    }),
+  ],
+});
 // Keyed by thread UUID alone: a pinned thread may live on any daemon.
 const threadPinTable = defineTable("presentation_thread_pins", { thread_id: text().primaryKey() });
 const threadPins = defineTableHistory({

@@ -44,7 +44,7 @@ function fixture(ledger: WorkflowLedgerEntry[] = [], {
     setStatus: async (_caller, status) => { applied.push(`status:${status}`); },
   });
   const call = async (state: object) => {
-    const response = await controller.execute({ cwd: "C:/project", harness: "claude", threadId: "thread", state }, new AbortController().signal);
+    const response = await controller.execute({ cwd: "C:/project", threadId: "thread", state }, new AbortController().signal);
     return { status: response.status, body: await response.text() };
   };
   return { applied, call };

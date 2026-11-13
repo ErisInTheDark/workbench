@@ -108,7 +108,7 @@ function ThreadMessageBoardHistory({
   subagents: readonly WorkbenchSubagentSummary[];
 }) {
   const live = useThread(projectId, {
-    harness: subagent.harness, kind: "subagent", parentThreadId: subagent.parentThreadId, threadId: subagent.threadId,
+    kind: "subagent", parentThreadId: subagent.parentThreadId, threadId: subagent.threadId,
   }, "view");
   const { transcript, turns, canLoadOlder } = useTranscript.turns(live.store);
   const projection = "projection" in transcript ? transcript.projection : null;

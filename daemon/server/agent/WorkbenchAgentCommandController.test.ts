@@ -565,7 +565,6 @@ test("dispatches rg arguments with the caller's cwd to the search owner", async 
     assert.deepEqual(received?.request, {
       args: ["-n", "a pattern with 'quotes'", "webapp"],
       cwd: process.cwd(),
-      harness: "opencode",
     });
     assert.equal(received?.signal.aborted, false);
   } finally {
@@ -711,7 +710,6 @@ test("skill command returns its daemon-owned plain text without an envelope", as
       executeSkillRequest: async body => {
         assert.deepEqual(body, {
           cwd: process.cwd(),
-          harness: "codex",
           name: "react",
           threadId: "managed-thread",
         });

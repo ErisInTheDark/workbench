@@ -23,7 +23,7 @@ test("failed task status updates expose the rejection reason instead of success"
 test("blocked task status rows follow the live Git arc presentation phase", () => {
   const renderBlocked = (hasActiveGitArc: boolean) => renderToStaticMarkup(createElement(
     ThreadGitArcPresentationContext.Provider,
-    { value: { harness: "codex", hasActiveGitArc } },
+    { value: { hasActiveGitArc } },
     createElement(ThreadStatusCommandItem, { outcome: "completed", status: "blocked" }),
   ));
   const inactive = renderBlocked(false);

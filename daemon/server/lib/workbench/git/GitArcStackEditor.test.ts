@@ -30,7 +30,7 @@ function branch<Key extends keyof StackEditorFixtureState>(key: Key) {
   const state = editor!.state[key];
   const cwd = path.join(editor!.bundleRoot, state.root);
   const repository = async () => await WorkbenchGitRepository.open(cwd);
-  const stackTip = async () => (await new GitArcRegistry(await repository()).find({ harness: "codex", threadId: "owner" }))?.stackTip ?? null;
+  const stackTip = async () => (await new GitArcRegistry(await repository()).find({ threadId: "owner" }))?.stackTip ?? null;
   const tipFiles = async (paths: string[]) => {
     const tip = await stackTip();
     assert.ok(tip);
@@ -41,7 +41,7 @@ function branch<Key extends keyof StackEditorFixtureState>(key: Key) {
     [file, await fs.readFile(path.join(cwd, file), "utf8").catch(() => null)] as const
   ))));
   const refs = async () => await (await repository()).listRefsWithValues("refs/worktree");
-  const status = async (proposalId: string) => (await new GitCheckpointStore(await repository()).readProposal("codex", "owner", proposalId)).metadata.status;
+  const status = async (proposalId: string) => (await new GitCheckpointStore(await repository()).readProposal("owner", proposalId)).metadata.status;
   return { cwd, refs, stackTip, state, status, tipFiles, worktreeFiles };
 }
 
@@ -107,7 +107,7 @@ test("partial folds move what merges cleanly, keep the rest at the source, and n
   assert.deepEqual(result.layers.map(({ proposalIds }) => proposalIds.length), [2, 1, 1], "extra's layer emptied away");
   // Target gains source.txt and source's line 6 hunk; line 3 stays in the residual.
   const store = new GitCheckpointStore(await WorkbenchGitRepository.open(cwd));
-  const moved = await store.readProposal("codex", "owner", split.replacementId);
+  const moved = await store.readProposal("owner", split.replacementId);
   assert.deepEqual(moved.metadata.paths, ["source.txt", "span.txt", "target.txt"]);
   const movedSpan = (await (await WorkbenchGitRepository.open(cwd)).readTreeFiles(moved.tree, ["span.txt"])).get("span.txt")?.bytes.toString("utf8");
   assert.equal(movedSpan, "1 t\n2\n3\n4\n5\n6 s\n7\n8\n9\n");
@@ -211,9 +211,9 @@ async function transferBranch(name: string) {
   const cwd = path.join(stacks!.bundleRoot, `r/${name}`);
   await fs.cp(path.join(stacks!.bundleRoot, root), cwd, { recursive: true });
   const repository = await WorkbenchGitRepository.open(cwd);
-  const tip = async (threadId: string) => (await new GitArcRegistry(repository).find({ harness: "codex", threadId }))?.stackTip ?? null;
+  const tip = async (threadId: string) => (await new GitArcRegistry(repository).find({ threadId }))?.stackTip ?? null;
   const hand = async (from: string, to: string, selectedPaths: string[]) => await (await controller.prepareReleaseToChild({
-    cwd, threadId: to, source: { harness: "codex", threadId: from }, selectedPaths,
+    cwd, threadId: to, source: { threadId: from }, selectedPaths,
   })).apply();
   const refs = async () => await repository.listRefsWithValues("refs/worktree");
   const write = async (file: string, content: string) => await fs.writeFile(path.join(cwd, file), content);
@@ -284,7 +284,7 @@ test("revision rejects changing a file another thread claims", async () => {
   const { hand, lower, refs, repository } = await transferBranch("revised-file");
   await hand("parent", "child", ["one.txt"]);
   const before = await refs();
-  await assert.rejects(new GitArcStackEditor(repository).apply({ harness: "codex", threadId: "parent" }, {
+  await assert.rejects(new GitArcStackEditor(repository).apply({ threadId: "parent" }, {
     revise: {
       description: "", livePaths: ["one.txt"], paths: ["one.txt"], proposalId: lower, sourceCheckpoint: "unused", title: "revised",
       tree: await repository.resolveTree(await repository.headOrNull()),
@@ -309,6 +309,6 @@ test("an inherited stack tip does not hold a quiet thread's history, but an owne
   const { cwd, hand, tip } = await transferBranch("retention");
   await hand("child", "parent", ["three.txt"]);
   assert.ok(await tip("child"), "the quiet child still inherits the stack");
-  assert.equal(await controller.canPruneThreadHistory({ cwd, harness: "codex", threadId: "child" }), true);
-  assert.equal(await controller.canPruneThreadHistory({ cwd, harness: "codex", threadId: "parent" }), false);
+  assert.equal(await controller.canPruneThreadHistory({ cwd, threadId: "child" }), true);
+  assert.equal(await controller.canPruneThreadHistory({ cwd, threadId: "parent" }), false);
 });

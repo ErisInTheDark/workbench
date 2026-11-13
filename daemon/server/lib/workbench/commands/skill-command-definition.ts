@@ -5,7 +5,6 @@
  * - workbenchSkillName: validate a skill directory name.
  */
 import { z } from "zod";
-import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import { defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
 
 export const workbenchSkillName = z.string().trim().min(1).max(64)
@@ -17,7 +16,6 @@ const locate = z.boolean().optional()
 
 export const WorkbenchSkillExecutionRequestSchema = z.object({
   cwd: z.string().trim().min(1),
-  harness: ProviderKeySchema,
   locate,
   name: workbenchSkillName,
   threadId: z.string().trim().min(1),

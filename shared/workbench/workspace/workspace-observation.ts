@@ -34,7 +34,7 @@ import {
   DaemonIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema,
   ThreadReferenceSchema, WorkbenchThreadIdSchema,
 } from "../identity";
-import { ThreadDisplayFolderSchema } from "../thread/thread-display-layout";
+import { CanonicalThreadDisplayKeySchema, ThreadDisplayFolderSchema } from "../thread/thread-display-layout";
 import {
   WorkbenchProjectStateUpdateSchema, WorkbenchProjectsPayloadSchema, WorkbenchProjectOptionSchema,
   WorkbenchProjectSnapshotSchema, WorkbenchProjectTreeNodeSchema, WorkbenchProjectTreeNodeFieldsSchema,
@@ -411,6 +411,14 @@ export const WorkspaceProjectGroupsSchema = z.object({
 }).strict();
 export type WorkspaceProjectGroups = z.infer<typeof WorkspaceProjectGroupsSchema>;
 
+/** Older app servers name a thread member by `identity: { harness, threadId }`. */
+function fromLegacyThreadMemberRef(value: unknown) {
+  if (typeof value !== "object" || value === null || !("identity" in value)) return value;
+  const { identity, ...rest } = value as { identity: unknown };
+  return typeof identity === "object" && identity !== null && "threadId" in identity
+    ? { ...rest, threadId: identity.threadId, ...("harness" in identity ? { provider: identity.harness } : {}) } : value;
+}
+
 /**
  * One listed sidebar thread or draft: where it lives plus the basics a row shows before its summary lands.
  * Thread detail rides `threadSummaries`; draft detail is the presentation draft.
@@ -419,7 +427,7 @@ export const WorkspaceThreadMemberSchema = z.object({
   /** Delta identity, unique across every listed location. */
   key: z.string().min(1),
   /** Placement key (logical-project-qualified display key); null for rows outside a logical project. */
-  homeKey: z.string().min(1).nullable(),
+  homeKey: CanonicalThreadDisplayKeySchema.nullable(),
   logicalProjectId: LogicalProjectIdSchema.nullable(),
   location: ProjectLocationReferenceSchema,
   hostname: z.string(),
@@ -427,26 +435,28 @@ export const WorkspaceThreadMemberSchema = z.object({
   observedOnly: z.boolean().optional(),
   title: z.string(),
   activityAt: z.number(),
-  ref: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("thread"), identity: z.object({ harness: ProviderKeySchema, threadId: WorkbenchThreadIdSchema }).strict() }).strict(),
+  ref: z.preprocess(fromLegacyThreadMemberRef, z.discriminatedUnion("kind", [
+    /** `provider`: the thread's running provider, so rows can act on it before their summary lands. */
+    z.object({ kind: z.literal("thread"), threadId: WorkbenchThreadIdSchema, provider: ProviderKeySchema }).strict(),
     /** `launching`: the app is launching this draft, so it stands in for its thread. */
     z.object({ kind: z.literal("draft"), draftId: z.string().min(1), launching: z.literal(true).optional() }).strict(),
-  ]),
+  ])),
   /** Direct subagents holding active claims; their own rows are not listed, so the parent row carries their claims. */
   subagentClaims: WorkbenchSidebarSubagentClaimsSchema.optional(),
 }).strict();
 export type WorkspaceThreadMember = z.infer<typeof WorkspaceThreadMemberSchema>;
+const placementKey = CanonicalThreadDisplayKeySchema;
 const placementItem = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("thread"), key: z.string().min(1) }).strict(),
-  z.object({ kind: z.literal("folder"), projectId: z.string().min(1), folder: ThreadDisplayFolderSchema, keys: z.array(z.string().min(1)) }).strict(),
+  z.object({ kind: z.literal("thread"), key: placementKey }).strict(),
+  z.object({ kind: z.literal("folder"), projectId: z.string().min(1), folder: ThreadDisplayFolderSchema, keys: z.array(placementKey) }).strict(),
 ]);
 /** The combined sidebar list for every listed logical project, as placement keys; browsers filter it to their selection. */
 export const WorkspaceThreadPlacementSchema = z.object({
-  main: z.array(z.string().min(1)),
-  archived: z.array(z.string().min(1)),
+  main: z.array(placementKey),
+  archived: z.array(placementKey),
   pinned: z.array(placementItem),
   snoozed: z.array(placementItem),
-  working: z.array(z.string().min(1)).optional(),
+  working: z.array(placementKey).optional(),
   /** The first settled threads up to the query's `settledLimit`; `settledCount` counts every settled thread. */
   settled: z.array(placementItem),
   settledCount: z.number().int().nonnegative().optional(),
@@ -573,8 +583,7 @@ const pathList = observationShape.keyed((path: string) => path, z.string().min(1
 const gitArcProposals = observationShape.keyed(
   (proposal: { proposalId: string; rootId?: string }) => `${proposal.rootId ?? ""}/${proposal.proposalId}`, z.json());
 // One thread joins a multi-root arc once per root; a key without the root would repeat and resend every member whole.
-const gitArcMemberKey = (member: { harness: string; threadId: string; rootId: string }) =>
-  `${member.harness}:${member.threadId}:${member.rootId}`;
+const gitArcMemberKey = (member: { threadId: string; rootId: string }) => `${member.threadId}:${member.rootId}`;
 const gitArcShape = observationShape.object({ fields: {
   claimedPaths: pathList, stashedPaths: pathList, proposals: gitArcProposals,
   members: observationShape.keyed(gitArcMemberKey, z.json(), {
@@ -632,9 +641,8 @@ const membersShape = (schema: z.ZodObject, project: z.ZodType) => observationSha
 const threadObservationObject: z.ZodObject = WorkbenchThreadObservationSnapshotSchema;
 // A token-usage tick ships one thread's changed runtime field.
 const runtimeShape = observationShape.record(ThreadRuntimeSchema, { schema: ThreadRuntimeSchema });
-type SummaryEntry = { entryKind?: string; draftId?: string; identity?: { harness: string; threadId: string } };
-const summaryEntryKey = (entry: SummaryEntry) => entry.identity
-  ? `${entry.identity.harness}:${entry.identity.threadId}` : `draft:${entry.draftId ?? ""}`;
+type SummaryEntry = { entryKind?: string; draftId?: string; threadId?: string };
+const summaryEntryKey = (entry: SummaryEntry) => entry.threadId ? `thread:${entry.threadId}` : `draft:${entry.draftId ?? ""}`;
 const locatedSummaryKey = (item: { location: { daemonId: string; projectId: string }; entry: SummaryEntry }) =>
   `${item.location.daemonId}/${item.location.projectId}/${summaryEntryKey(item.entry)}`;
 

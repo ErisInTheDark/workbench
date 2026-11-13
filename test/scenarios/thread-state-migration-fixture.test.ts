@@ -5,7 +5,7 @@ import path from "node:path";
 import WorkbenchTemporaryDirectory from "../../shared/WorkbenchTemporaryDirectory";
 import test, { type TestContext } from "node:test";
 import Database from "better-sqlite3";
-import { captureThreadStateMigrationSource } from "./thread-state-migration-fixture";
+import { captureThreadStateMigrationSource, retainedLocations } from "./thread-state-migration-fixture";
 
 async function source(context: TestContext) {
   const temporary = await WorkbenchTemporaryDirectory.create("scenario-capture-");
@@ -74,6 +74,21 @@ for (const timing of ["before", "during"] as const) {
     assert.ok(!entries.some(entry => entry.endsWith("workbench.sqlite3")));
   });
 }
+
+test("isolated locations keep one place per location and keep nested paths inside their outermost project root", () => {
+  const real = (value: string) => path.resolve(path.parse(process.cwd()).root, value);
+  const checkout = real("git/web/checkout");
+  const { directory, locate } = retainedLocations([checkout, path.join(checkout, ".worktrees", "lab"), path.parse(checkout).root], "/private");
+  const copy = locate(checkout);
+  assert.equal(path.dirname(copy), directory);
+  const spelling = `${checkout.replace(/\\/gu, "/")}/`;
+  assert.equal(locate(process.platform === "win32" ? spelling.toUpperCase() : spelling), copy, "every spelling of one root lands in one place");
+  assert.equal(locate(path.join(checkout, ".worktrees", "lab")), path.join(copy, ".worktrees", "lab"));
+  assert.equal(locate(path.join(checkout, "daemon", "server")), path.join(copy, "daemon", "server"));
+  const elsewhere = locate(real("git/other"));
+  assert.equal(path.dirname(elsewhere), directory, "a filesystem root never anchors unrelated paths");
+  assert.notEqual(elsewhere, copy);
+});
 
 test("capture refuses to overwrite an existing destination", async context => {
   const fixture = await source(context);

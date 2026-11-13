@@ -2,17 +2,17 @@
  * Exports:
  * - CHECKPOINT_METADATA_MARKER/PROPOSAL_METADATA_MARKER: identify stored metadata messages.
  * - CheckpointKind: checkpoint lifecycle kind.
- * - GitArcHarness: supported owning harness.
  * - GitArcProposalStatus/GitArcProposalUnavailableReasonCode: proposal state and unavailability reason.
  * - CheckpointMetadata/ProposalMetadata/ArcOutcome: durable arc metadata and nullable history bases.
  * - GitArcRestoredStashEvidence: unstash base HEAD and changed paths kept on the restored checkpoint.
  * - StackLayerMetadata: sealed proposal layer owned by a stack tip checkpoint.
  * - normalizeArcOutcome: conform legacy acceptance receipts.
  * - normalizeThreadId/normalizeCommit: validate ref identity inputs.
- * - checkpointNamespace/legacyCheckpointNamespace: checkpoint ref namespaces.
- * - proposalNamespace/legacyProposalNamespace: proposal ref namespaces.
- * - outcomeRef: checkpoint-qualified outcome ref.
- * - processDocumentsRef/parseProcessDocumentRevision: a thread's process document backup ref, and the restore refs that name its backups.
+ * - GIT_ARC_THREAD_REFS/LEGACY_GIT_ARC_AGENT_REFS: thread-keyed arc storage root, and the provider-keyed root it replaced.
+ * - checkpointNamespace/proposalNamespace/outcomeRef: a thread's checkpoint, proposal and checkpoint-qualified outcome refs.
+ * - GitArcThreadRefKind/threadStorageRef: a thread's single-valued storage refs.
+ * - parseGitArcThreadRef: the owner and remainder a thread-keyed ref names.
+ * - parseProcessDocumentRevision: the restore refs that name a thread's process document backups.
  * - checkpointMessage/proposalMessage: serialise marked metadata.
  * - parseMarkedMetadata: decode marked metadata messages.
  * - remapCheckpointMetadata/remapProposalMetadata/remapArcOutcome: rewrite stored commit identities.
@@ -26,8 +26,6 @@ export const PROPOSAL_METADATA_MARKER = "workbench-git-checkpoint-proposal-v1";
 const CHECKPOINT_COMMIT_PATTERN = /^[a-f0-9]{7,64}$/iu;
 
 export type CheckpointKind = "arc" | "implement" | "plan" | "stack";
-export type { ProviderKey as GitArcHarness } from "../provider/provider-key.ts";
-import type { ProviderKey as GitArcHarness } from "../provider/provider-key.ts";
 export type GitArcProposalStatus = "committed" | "proposed" | "rescinded" | "superseded" | "unavailable";
 export type GitArcProposalUnavailableReasonCode = "committed-outside-proposal";
 
@@ -53,7 +51,6 @@ export interface CheckpointMetadata {
 }
 
 export interface StackLayerMetadata {
-  harness: string;
   layerId: string;
   proposalIds: string[];
   /** Message and per-file totals captured at sealing; absent on layers sealed before they were recorded. */
@@ -141,28 +138,36 @@ export function normalizeCommit(commit: string) {
   return normalized;
 }
 
-export function checkpointNamespace(harness: GitArcHarness, threadId: string) {
-  return `refs/worktree/agents/${harness}/${normalizeThreadId(threadId)}/checkpoints`;
+export const GIT_ARC_THREAD_REFS = "refs/worktree/workbench/threads";
+/** Provider-keyed storage from before owners were keyed by thread id alone; only the storage converter and history rewrites read it. */
+export const LEGACY_GIT_ARC_AGENT_REFS = "refs/worktree/agents";
+
+export type GitArcThreadRefKind = "arc-stash" | "claim-loss" | "edit-session" | "process-documents";
+
+function threadPrefix(threadId: string) {
+  return `${GIT_ARC_THREAD_REFS}/${normalizeThreadId(threadId)}`;
 }
 
-export function legacyCheckpointNamespace(threadId: string) {
-  return `refs/worktree/agents/${normalizeThreadId(threadId)}/checkpoints`;
+export function checkpointNamespace(threadId: string) {
+  return `${threadPrefix(threadId)}/checkpoints`;
 }
 
-export function proposalNamespace(harness: GitArcHarness, threadId: string) {
-  return `refs/worktree/agents/${harness}/${normalizeThreadId(threadId)}/checkpoint-proposals`;
+export function proposalNamespace(threadId: string) {
+  return `${threadPrefix(threadId)}/checkpoint-proposals`;
 }
 
-export function legacyProposalNamespace(threadId: string) {
-  return `refs/worktree/agents/${normalizeThreadId(threadId)}/checkpoint-proposals`;
+export function outcomeRef(threadId: string, sourceCheckpoint: string) {
+  return `${threadPrefix(threadId)}/arc-outcomes/${normalizeCommit(sourceCheckpoint)}`;
 }
 
-export function outcomeRef(harness: GitArcHarness, threadId: string, sourceCheckpoint: string) {
-  return `refs/worktree/agents/${harness}/${normalizeThreadId(threadId)}/arc-outcomes/${normalizeCommit(sourceCheckpoint)}`;
+export function threadStorageRef(threadId: string, kind: GitArcThreadRefKind) {
+  return `${threadPrefix(threadId)}/${kind}`;
 }
 
-export function processDocumentsRef(harness: GitArcHarness, threadId: string) {
-  return `refs/worktree/agents/${harness}/${normalizeThreadId(threadId)}/process-documents`;
+/** The owner a thread-keyed arc ref names, or null for any other ref. */
+export function parseGitArcThreadRef(ref: string) {
+  const match = /^refs\/worktree\/workbench\/threads\/([^/]+)\/(.+)$/u.exec(ref);
+  return match ? { threadId: match[1]!, rest: match[2]! } : null;
 }
 
 /** How many backups before the latest a restore ref names: `process-documents` is 0, `process-documents~2` is 2; null for any other ref. */

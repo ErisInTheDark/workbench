@@ -77,7 +77,7 @@ export default class WorkbenchCoreNetworkFeature {
 
   releaseOnSettlement(subscribe: (listener: (projectId: string, entry: WorkbenchThreadSidebarEntry) => void) => () => void) {
     this.#stops.push(subscribe((_projectId, entry) => {
-      if (entry.entryKind !== "draft" && entry.lifecycle.settled) void this.#settlement.settled({ threadId: entry.identity.threadId, title: entry.title });
+      if (entry.entryKind !== "draft" && entry.lifecycle.settled) void this.#settlement.settled({ threadId: entry.threadId, title: entry.title });
     }));
   }
 

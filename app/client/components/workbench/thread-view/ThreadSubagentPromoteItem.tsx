@@ -29,7 +29,7 @@ function PromotedChild({ child }: { child: Promoted }) {
   const row = located?.summary.row ?? null;
   return located && row ? (
     <WorkbenchThreadReferenceList references={[{
-      entry: row, identity: row.identity, logicalProjectId: located.logicalProjectId, projectId: located.location.projectId, title: row.title,
+      entry: row, threadId: row.threadId, logicalProjectId: located.logicalProjectId, projectId: located.location.projectId, title: row.title,
     }]} />
   ) : <span className="px-2 text-fg/muted">{child.name} is a sidebar thread</span>;
 }

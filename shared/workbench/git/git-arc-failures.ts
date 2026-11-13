@@ -55,14 +55,18 @@ const GitArcOverlapSchema = z.object({
   requestedPath: boundedPath,
 }).strict();
 
-const GitArcConflictOwnerSchema = z.object({
+/** Transcripts keep receipts from when owners were provider-keyed; their `harness` names no thread and is dropped. */
+const GitArcConflictOwnerSchema = z.preprocess(value => {
+  if (!value || typeof value !== "object" || Array.isArray(value) || !("harness" in value)) return value;
+  const { harness: _harness, ...owner } = value;
+  return owner;
+}, z.object({
   checkpointCommit: checkpointSha,
-  harness: nonEmptyString.max(80),
   intentName: z.string().max(200),
   lifecycle: z.string().max(100),
   threadId: nonEmptyString.max(200),
   title: z.string().max(200),
-}).strict();
+}).strict());
 
 const GitArcConflictSchema = z.object({
   overlaps: z.array(GitArcOverlapSchema).min(1).max(20),
@@ -331,7 +335,7 @@ export function describeGitArcFailure(failure: GitArcFailure) {
 
 function appendConflictLines(lines: string[], failure: Extract<GitArcFailure, { code: "siblingClaimCollision" | "planDrift" }>) {
   failure.conflicts.forEach(({ overlapCount, overlaps, owner }) => {
-    lines.push(`- ${owner.harness}/${owner.threadId} ${owner.title || owner.intentName} [${owner.lifecycle}] (${owner.checkpointCommit.slice(0, 8)})`);
+    lines.push(`- ${owner.threadId} ${owner.title || owner.intentName} [${owner.lifecycle}] (${owner.checkpointCommit.slice(0, 8)})`);
     overlaps.forEach(({ claimedPath, requestedPath }) => lines.push(`  - claims ${claimedPath} through requested path ${requestedPath}`));
     if (overlapCount) lines.push(`  - and ${overlapCount - overlaps.length} more`);
   });
@@ -402,7 +406,7 @@ export function formatGitArcFailureReceipt(failure: GitArcFailure) {
   if ("conflicts" in facts) {
     lines.push(`conflicts ${facts.conflicts.length}`);
     for (const { overlapCount, owner, overlaps } of facts.conflicts) {
-      row(owner.checkpointCommit, owner.harness, owner.intentName, owner.lifecycle, owner.threadId, owner.title, String(overlaps.length),
+      row(owner.checkpointCommit, owner.intentName, owner.lifecycle, owner.threadId, owner.title, String(overlaps.length),
         ...overlapCount ? [`of ${overlapCount} total`] : []);
       overlaps.forEach(({ claimedPath, requestedPath }) => row(claimedPath, requestedPath));
     }
@@ -473,14 +477,19 @@ function parseTextFailure(output: string) {
       });
     } else if (key === "conflicts") {
       result.conflicts = Array.from({ length: count(value) }, () => {
-        const [checkpointCommit, harness, intentName, lifecycle, threadId, title, length, total] = row(7, 8);
+        const values = row(6, 8);
+        // Provider-keyed receipts carried the owner's harness second.
+        const legacy = values.length === 8 || (values.length === 7 && !/^of \d+ total$/u.test(values[6]!));
+        const [checkpointCommit, intentName, lifecycle, threadId, title, length, total] = legacy
+          ? [values[0], ...values.slice(2)]
+          : values;
         const overlaps = Array.from({ length: count(length!) }, () => {
           const [claimedPath, requestedPath] = row(2);
           return { claimedPath, requestedPath };
         });
         const overlapCount = /^of (\d+) total$/u.exec(total ?? "")?.[1];
         return {
-          owner: { checkpointCommit, harness, intentName, lifecycle, threadId, title }, overlaps,
+          owner: { checkpointCommit, intentName, lifecycle, threadId, title }, overlaps,
           ...overlapCount ? { overlapCount: Number(overlapCount) } : {},
         };
       });

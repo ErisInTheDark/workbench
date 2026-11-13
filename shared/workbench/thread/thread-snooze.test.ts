@@ -13,7 +13,7 @@ type Question = WorkbenchDurableQuestionnaire;
 function row(lifecycle: unknown, extra: Partial<Omit<ThreadEntry, "lifecycle" | "pendingQuestionnaire">> = {}): ThreadEntry {
   return {
     activityAt: 0, title: "Source", entryKind: "thread",
-    identity: { harness: "codex", threadId: WorkbenchThreadIdSchema.parse("source") },
+    provider: "codex", threadId: WorkbenchThreadIdSchema.parse("source"),
     metadata: { archived: false, pinned: false, snoozed: false },
     lifecycle: WorkbenchThreadLifecycleSchema.parse(lifecycle),
     waitingOnThreads: [],
@@ -28,7 +28,7 @@ const claims = { gitArc: {
   phase: "active", checkpointCommit: "a".repeat(40), proposals: [], claimedPaths: ["file.ts"], intentName: "work",
 } } as unknown as Partial<ThreadEntry>;
 const target = {
-  identity: { harness: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("target") },
+  provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("target"),
   projectId: ProjectIdSchema.parse("remote"), title: "Target",
 };
 const snoozeOf = (source: ThreadEntry, targets = [] as typeof target[]) => ({

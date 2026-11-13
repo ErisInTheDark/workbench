@@ -15,7 +15,7 @@ import path from "node:path";
 import { z } from "zod";
 
 import type { GitArcClaimView, GitArcHeldPaths } from "workbench-shared/workbench/git/checkpoint-contracts";
-import { type GitArcHarness, normalizeThreadId } from "workbench-shared/workbench/git/git-arc-storage";
+import { normalizeThreadId } from "workbench-shared/workbench/git/git-arc-storage";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import GitArcRegistry, { getGitArcLiveClaimPaths, type GitArcRegistryEntry } from "./GitArcRegistry";
 import GitArcStackController from "./GitArcStackController";
@@ -26,7 +26,6 @@ import { passthroughGitArcThreadIdentityResolver, type GitArcThreadIdentityResol
 
 export interface GitArcClaimViewInput {
   cwd: string;
-  harness: GitArcHarness;
   holdOwn: boolean;
   /** Aborts once the caller is gone, so abandoned views stop composing. */
   signal?: AbortSignal;
@@ -241,7 +240,7 @@ export default class GitArcClaimViewController {
       repository.headOrNull(),
       new GitArcRegistry(repository, this.resolveThreadIdentity).list(),
     ]);
-    const isCaller = (entry: GitArcRegistryEntry) => entry.harness === input.harness && entry.threadId === caller;
+    const isCaller = (entry: GitArcRegistryEntry) => entry.threadId === caller;
     const owners = entries.flatMap((entry) => {
       // Inactive plans with no retained arc own nothing yet; their listed paths are only planned scope.
       if (entry.phase === "plan" && !entry.retainedArc) return [];

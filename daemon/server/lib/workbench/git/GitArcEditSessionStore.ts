@@ -8,10 +8,10 @@ import { z } from "zod";
 import { logProcess } from "workbench-shared/process/process-log";
 
 import { GitArcEditFileSchema, GitArcEditOperationSchema } from "workbench-shared/workbench/git/git-arc-edit-contracts";
-import { normalizeThreadId } from "workbench-shared/workbench/git/git-arc-storage";
+import { threadStorageRef } from "workbench-shared/workbench/git/git-arc-storage";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
-import { passthroughGitArcThreadIdentityResolver, type GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
 import type WorkbenchGitRepository from "./WorkbenchGitRepository";
+import type { GitArcIdentity } from "./GitArcRegistry";
 
 const SESSION_KIND = "workbench-arc-edit-session";
 
@@ -43,18 +43,13 @@ export interface GitArcEditSession {
   target: string;
 }
 
-interface Identity { harness: string; threadId: string }
+type Identity = GitArcIdentity;
 
 export default class GitArcEditSessionStore {
-  constructor(
-    private readonly repository: WorkbenchGitRepository,
-    private readonly resolveThreadIdentity: GitArcThreadIdentityResolver = passthroughGitArcThreadIdentityResolver,
-  ) {}
+  constructor(private readonly repository: WorkbenchGitRepository) {}
 
   private async ref(identity: Identity) {
-    const resolved = await this.resolveThreadIdentity({ ...identity, repositoryRoot: this.repository.root });
-    if (!resolved) throw new Error("The edit session owner identity is unavailable.");
-    return `refs/worktree/agents/${identity.harness}/${normalizeThreadId(resolved.threadId)}/edit-session`;
+    return threadStorageRef(identity.threadId, "edit-session");
   }
 
   async read(identity: Identity): Promise<GitArcEditSession | null> {

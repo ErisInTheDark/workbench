@@ -495,7 +495,7 @@ test("daemon deltas apply onto the exact first value, may arrive before it, and 
   const request = await socket.request("workspace/observe");
   const row = (title: string) => ({
     entryKind: "thread" as const, title, activityAt: 1, waitingOnThreads: [],
-    identity: { harness: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("00000001-0000-4000-8000-000000000000") },
+    provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("00000001-0000-4000-8000-000000000000"),
     metadata: { archived: false as const, pinned: false, snoozed: false },
     lifecycle: { kind: "needsAttention" as const, reason: "noActiveTurn" as const, settled: false as const },
   });

@@ -27,7 +27,7 @@ interface Options {
   /** The project's checkout root, or null when the project has none. */
   resolveRoot(projectId: string): Promise<string | null>;
   resolveIdentity: GitArcThreadIdentityResolver;
-  readOwner(threadId: string, harness: string): Promise<GitCheckoutOwner | null>;
+  readOwner(threadId: string): Promise<GitCheckoutOwner | null>;
   transitions: Pick<ReturnType<typeof createWorktreeGitTransitions>, "read" | "run">;
   /** Catalogue a just-created worktree folder, returning its project. */
   discoverProject(rootPath: string): Promise<string | null>;
@@ -73,7 +73,7 @@ export default class WorkbenchGitCheckoutController {
         ? paths.some(file => liveSet.overlaps(file))
         : live.length > 0 || Boolean(claim.proposalIds?.length) || Boolean(claim.stackTip);
       if (!affected || owners.some(owner => owner.id === claim.threadId)) continue;
-      const owner = await this.options.readOwner(claim.threadId, claim.harness);
+      const owner = await this.options.readOwner(claim.threadId);
       if (owner) owners.push(owner);
     }
     return owners;

@@ -67,7 +67,6 @@ export function getThreadStatusAttention({ dirtyClaimedPaths, feedbackCount, pen
 export default function ThreadStatusArea({
   gitArc,
   gitCommitHistory,
-  harness,
   liveVerb,
   network = null,
   skills,
@@ -81,7 +80,6 @@ export default function ThreadStatusArea({
   network?: { history: readonly NetworkHistoryEntry[]; onRevoke(entry: NetworkHistoryEntry): Promise<void> } | null;
   gitArc: Omit<ThreadGitArcWorkProps, "threadId"> | null;
   gitCommitHistory?: WorkbenchThreadGitCommitHistory;
-  harness: WorkbenchHarnessId;
   liveVerb: string | null;
   /** Absent where a thread has no skills to manage, such as draft views. */
   skills: { onDeactivate: (path: string) => Promise<void>; skills: readonly WorkbenchThreadSkill[] } | null;
@@ -93,7 +91,7 @@ export default function ThreadStatusArea({
   /** The live turn is blocked on this thread's proposal acceptance, so the arc panel opens for it. */
   waitingForProposalAcceptance?: boolean;
 }) {
-  const { intersections, logicalProjectId, ownerProjectId } = useThread.claimIntersections(threadId, harness, "plan");
+  const { intersections, logicalProjectId, ownerProjectId } = useThread.claimIntersections(threadId, "plan");
   const overlapCount = intersections.hasScope ? intersections.activeEntries.length : 0;
   const plannedOverlapCount = intersections.hasScope ? intersections.plannedEntries.length : 0;
   const showPlanIntersectionStatus = !liveVerb && intersections.hasScope;

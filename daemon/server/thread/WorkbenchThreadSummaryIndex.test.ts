@@ -15,7 +15,7 @@ const PROJECT = "project" as ProjectId;
 function entry(threadId: string, title: string) {
   return {
     activityAt: 1_000_000, entryKind: "thread", title,
-    identity: { harness: "codex", threadId },
+    provider: "codex", threadId,
     lifecycle: { kind: "completed", reason: "agentCompleted", settled: false },
     metadata: { archived: false, pinned: false, snoozed: false },
   };
@@ -98,7 +98,7 @@ function batchFixture(context: TestContext) {
     projectId, revision: 1, freshness: "fresh", error: null, displayOrder: {},
     entries: ids.map(threadId => ({
       activityAt: 1, entryKind: "thread", title: threadId,
-      identity: { harness: "codex", threadId },
+      provider: "codex", threadId,
       lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
       metadata: { archived: false, pinned: false, snoozed: false },
     })),
@@ -133,7 +133,7 @@ test("concurrent reads share one project snapshot and cached summaries need no n
   assert.deepEqual(f.peeks, [f.firstProject]);
   assert.deepEqual(f.reads, []);
   assert.equal(values[0], values[2]);
-  assert.deepEqual(values.slice(0, 2).map(value => value?.summary.row.identity.threadId), f.ids.slice(0, 2));
+  assert.deepEqual(values.slice(0, 2).map(value => value?.summary.row.threadId), f.ids.slice(0, 2));
   assert.equal(await f.index.read(f.ids[0]!), values[0]);
   assert.deepEqual(f.peeks, [f.firstProject]);
 });
@@ -150,7 +150,7 @@ test("reads joining a held project share its snapshot without blocking other pro
   const values = await Promise.all([first, joined, duplicate]);
   assert.deepEqual(f.reads, [f.firstProject, f.secondProject]);
   assert.equal(values[0], values[2]);
-  assert.deepEqual(values.slice(0, 2).map(value => value?.summary.row.identity.threadId), f.ids.slice(0, 2));
+  assert.deepEqual(values.slice(0, 2).map(value => value?.summary.row.threadId), f.ids.slice(0, 2));
 });
 
 test("a failed project batch rejects its readers and a later read can retry", async context => {

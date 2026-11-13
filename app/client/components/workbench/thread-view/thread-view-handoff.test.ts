@@ -13,7 +13,7 @@ const draft: ThreadViewDisplay = {
   target: { kind: "draft", draftId: DraftIdSchema.parse("draft") },
 };
 const accepted: ThreadViewDisplay = {
-  ...draft, target: { kind: "provider", harness: "codex", threadId: ThreadReferenceSchema.parse("accepted") },
+  ...draft, target: { kind: "provider", threadId: ThreadReferenceSchema.parse("accepted") },
 };
 
 function turns(withInput: boolean, threadId = "accepted"): ThreadTurnsSlice {

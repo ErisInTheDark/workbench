@@ -2,6 +2,7 @@
  * Exports:
  * - default WorkbenchThreadIdentityRepository: own UUID allocation and pending/turn identity on the database connection, comparing
  *   native locations through merge relocations and rebinding them once a provider moved.
+ * - threadProviderSql: SQL expression for a thread's running provider, the harness of its first identity binding.
  */
 import { randomUUID } from "node:crypto";
 
@@ -47,6 +48,14 @@ interface ThreadRow {
 }
 
 type TurnRow = CoreSchemaRows["threadTurns"];
+
+/** Orders bindings like `read`: a pending binding first, then the binding of the latest turn. */
+export function threadProviderSql(threadIdColumn: string) {
+  return `COALESCE(
+    (SELECT pending.harness_id FROM workbench_pending_import_threads pending WHERE pending.thread_id = ${threadIdColumn}),
+    (SELECT turn.harness_id FROM thread_turns turn WHERE turn.thread_id = ${threadIdColumn} ORDER BY turn.turn_index DESC LIMIT 1)
+  )`;
+}
 
 export default class WorkbenchThreadIdentityRepository {
   private relocationStorage = false;

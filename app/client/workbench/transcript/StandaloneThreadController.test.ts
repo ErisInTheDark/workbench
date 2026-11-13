@@ -127,7 +127,7 @@ test("standalone uses bounded pages and shared SQL text projection without provi
     assert.equal(f.owner.getSnapshot().source.status, "ready");
     f.stream({ kind: "text", threadId: f.threadId, turnId: "latest", itemId: assistantItemId, field: "agentMessageText", index: null, append: true, text: " end" });
     assert.equal(f.owner.text.getSnapshot({
-      source: { kind: "sqlite", sourceKey: `codex:${f.threadId}` }, threadId: f.threadId, turnId: "latest", itemId: assistantItemId, field: "agentMessageText", index: null,
+      source: { kind: "sqlite", sourceKey: `thread:${f.threadId}` }, threadId: f.threadId, turnId: "latest", itemId: assistantItemId, field: "agentMessageText", index: null,
     }), "start end");
     await f.owner.loadPrevious();
     await flush();

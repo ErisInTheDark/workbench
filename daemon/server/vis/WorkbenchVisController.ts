@@ -35,8 +35,8 @@ export interface WorkbenchVisControllerOptions {
   store(command: ThreadVisCommand): Promise<ThreadVisResult>;
   /** The project root a stored session's path is relative to; null once the project is gone. */
   resolveRoot(session: ThreadVisStoredSession): Promise<string | null>;
-  /** Runs a project's vis command as the session's thread, in that thread's sandbox. */
-  runCommand(session: Pick<ThreadVisStoredSession, "threadId" | "harness" | "cwd">): VisCommandRunner;
+  /** Runs a project's vis command as the session's thread, in its running provider's sandbox. */
+  runCommand(session: Pick<ThreadVisStoredSession, "threadId" | "cwd">): VisCommandRunner;
   /** Workbench-owned directory for project command input files. */
   scratchDirectory: string;
   /** Workbench's checkout, where the kit context's commands run. */
@@ -132,13 +132,13 @@ export default class WorkbenchVisController {
   }
 
   async startSession(input: {
-    threadId: string; harness: string; cwd: string; projectId: string; rootPath: string; path: string; project: VisProject;
+    threadId: string; cwd: string; projectId: string; rootPath: string; path: string; project: VisProject;
   }) {
     await this.start();
     const { file, display } = await this.#resolve(input.rootPath, input.cwd, input.path);
     const build = await this.#resolveBuild(input.cwd, input.project);
     const stored: ThreadVisStoredSession = {
-      sessionId: randomUUID(), threadId: input.threadId, harness: input.harness, cwd: input.cwd,
+      sessionId: randomUUID(), threadId: input.threadId, cwd: input.cwd,
       projectId: input.projectId, path: display, build, startedAt: this.#now(), endedAt: null,
     };
     if (this.#findLive(input.threadId, display)) throw new Error(`A vis session is already live on ${display}; end it first.`);
@@ -236,7 +236,7 @@ export default class WorkbenchVisController {
   }
 
   async runComponentCommand(
-    caller: Pick<ThreadVisStoredSession, "threadId" | "harness" | "cwd">,
+    caller: Pick<ThreadVisStoredSession, "threadId" | "cwd">,
     command: readonly string[], cwd: string, signal: AbortSignal,
   ) {
     return await runVisCommand({

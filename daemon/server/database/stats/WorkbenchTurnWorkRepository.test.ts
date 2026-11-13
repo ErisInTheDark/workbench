@@ -103,8 +103,8 @@ test("a live turn of a settled thread is recorded, since nothing will end it", (
   try {
     turn(database, "stuck", 0, "inProgress", null);
     database.prepare(`INSERT INTO workbench_thread_states
-      (thread_id, thread_kind, harness_id, title, activity_at, provider_observed)
-      VALUES ('thread', 'topLevel', 'codex', 'thread', 1, 1)`).run();
+      (thread_id, thread_kind, title, activity_at, provider_observed)
+      VALUES ('thread', 'topLevel', 'thread', 1, 1)`).run();
     database.prepare("INSERT INTO workbench_thread_retention(thread_id, settled_at) VALUES ('thread', 1)").run();
     assert.equal(new WorkbenchTurnWorkRepository(database).recordPending(0, 10, 9).recorded, 1);
   } finally { database.close(); }

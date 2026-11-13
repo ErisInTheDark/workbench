@@ -4,14 +4,12 @@
  * - WORKBENCH_THREAD_STATE_COMMANDS: expose the thread_state tool through MCP and CLI.
  */
 import { z } from "zod";
-import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import { ThreadStateSchema } from "workbench-shared/workbench/thread/workflow-modes";
 import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
 
 export const WorkbenchThreadStateRequestSchema = z.object({
   cwd: z.string().trim().min(1),
-  harness: ProviderKeySchema,
   state: ThreadStateSchema,
   threadId: z.string().trim().min(1),
 }).strict();

@@ -50,7 +50,7 @@ function ProjectTooltipContent({ entry }: { entry: DisplaySidebarProject }) {
         {unsettledThreads.map(({ entry: thread, source }) => {
           const status = WorkbenchThreadStatusCounts.itemsByKey.get(thread.status) ?? WorkbenchThreadStatusCounts.items.at(-1)!;
           return (
-            <div className="flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-[0.76rem]" key={`${source ? `${source.daemonId}:${source.projectId}:` : ""}${thread.identity.harness}:${thread.identity.threadId}`}>
+            <div className="flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-[0.76rem]" key={`${source ? `${source.daemonId}:${source.projectId}:` : ""}${thread.provider}:${thread.threadId}`}>
               <span aria-label={status.label} className="inline-flex shrink-0" title={status.label}>
                 <status.Icon className={`size-3.5 ${getWorkbenchThreadStatusClassName(status.tone)}`} />
               </span>

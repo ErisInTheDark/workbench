@@ -47,7 +47,7 @@ async function createHarness() {
   for (const [threadId, name] of [[childThreadId, "Yuzu"], [secondThreadId, "Mochi"]] as const) {
     database.admitThread(projectId, threadId);
     const relationship: WorkbenchSubagentRelationship = {
-      createdAt: 1, cwd, directSubagentIndex: 0, harness: "codex", name, parentThreadId: callerThreadId,
+      createdAt: 1, cwd, directSubagentIndex: 0, name, parentThreadId: callerThreadId,
       profileId: "profile-1", profileName: "Lily", projectId, threadId, title: `${name} task`, updatedAt: 1,
     };
     const { threadId: _threadId, directSubagentIndex: _directSubagentIndex, ...metadata } = relationship;
@@ -87,13 +87,13 @@ async function createHarness() {
     profileStore: { read: async () => ({ profiles: [] }), mutate: async () => ({ profiles: [] }) },
     subagentStore,
     threadState: {
-      getEntry: async (_project, _harness, threadId) => {
+      getEntry: async (_project, threadId) => {
         const state = child(threadId);
         return { entryKind: "subagent", gitArc: state.gitArc, pinned: false, lifecycle: state.lifecycle } as never;
       },
       mutate: async (request) => {
         mutations.push(request as unknown as Record<string, unknown>);
-        const threadId = (request as { identity: { threadId: string } }).identity.threadId;
+        const threadId = (request as { threadId: string }).threadId;
         events.push(`settle:${threadId}`);
         const state = child(threadId);
         const accepted = !state.refuseMutation && !state.hold && !state.gitArc;
@@ -111,7 +111,7 @@ async function createHarness() {
   });
   return {
     adoptions, child, controller, events, mutations, settle, stop,
-    handover: (threadIds: string[] = [childThreadId]) => settle(threadIds, { handover: true, callerHarness: "claude" }),
+    handover: (threadIds: string[] = [childThreadId]) => settle(threadIds, { handover: true }),
     setAdoptionFailure: (message: string | null) => { adoptionFailure = message; },
     setGitArc: (next: unknown, threadId?: string) => { child(threadId).gitArc = next; },
     setLifecycle: (next: Lifecycle, threadId?: string) => { child(threadId).lifecycle = next; },
@@ -175,7 +175,7 @@ test("a child still working at the deadline is reported while its terminal sibli
   assert.match(response.error?.message ?? "", /Not settled Yuzu \(child-thread\): can be settled only after it is Completed or Stopped/u);
   assert.match(response.error?.message ?? "", /Settled Mochi \(second-child-thread\)\./u);
   assert.ok(response.error?.message.includes("1 Lily"), "a partial settle still reports the lane left working");
-  assert.deepEqual(harness.mutations.map(({ identity }) => (identity as { threadId: string }).threadId), [secondThreadId]);
+  assert.deepEqual(harness.mutations.map(({ threadId }) => threadId), [secondThreadId]);
 });
 
 test("lanes leave out every settled child and name an unsettled one that is not working", async (context) => {
@@ -256,7 +256,7 @@ test("handover adopts Git work with its stash, then moves todos, then settles", 
   assert.equal(response.error, undefined);
   assert.deepEqual(harness.events, ["adopt:Yuzu", `todos:${childThreadId}->${callerThreadId}`, `settle:${childThreadId}`]);
   assert.deepEqual(harness.adoptions, [{
-    cwd: process.cwd(), harness: "claude", name: "Yuzu", parentThreadId: callerThreadId, transferStash: true,
+    cwd: process.cwd(), name: "Yuzu", parentThreadId: callerThreadId, transferStash: true,
   }]);
   assert.deepEqual(response.result, {
     settled: [{ name: "Yuzu", threadId: childThreadId, handover: { claimCount: 2, stashedPathCount: 1, todoIds: [4, 5] } }],

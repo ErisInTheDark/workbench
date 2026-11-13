@@ -603,6 +603,8 @@ stream_max_retries = 0
         : path.join(os.homedir(), ".npm")),
       npm_config_userconfig: process.env.npm_config_userconfig ?? path.join(os.homedir(), ".npmrc"),
       WORKBENCH_DATA_ROOT: this.dataRootPath,
+      // The scenario lives inside a real checkout; Git work in a folder without its own repository must never find that one.
+      GIT_CEILING_DIRECTORIES: this.root,
       WORKBENCH_PROJECTS_ROOT: path.dirname(this.project),
       WORKBENCH_STARTUP_DIAGNOSTICS: "1",
       ...(this.processEvent ? { WORKBENCH_SCENARIO_DIAGNOSTICS: "1" } : {}),

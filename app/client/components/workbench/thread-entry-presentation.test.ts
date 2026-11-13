@@ -7,7 +7,7 @@ import { describeThreadEntry } from "./thread-entry-presentation";
 const base = {
   activityAt: 1,
   entryKind: "thread",
-  identity: { harness: "codex", threadId: "00000000-0000-4000-8000-000000000001" },
+  provider: "codex", threadId: "00000000-0000-4000-8000-000000000001",
   metadata: { archived: false, pinned: false, snoozed: false },
   title: "Thread",
   waitingOnThreads: [],

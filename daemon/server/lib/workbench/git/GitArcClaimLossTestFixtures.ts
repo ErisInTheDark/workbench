@@ -17,7 +17,7 @@ export const CLAIM_LOSS_OPERATIONS_FIXTURE = {
     const controller = new WorkbenchGitCheckpointController();
     const threadId = "claim-loss";
     await controller.createAndStartPlan({
-      cwd: repositoryRoot, harness: "codex", threadId,
+      cwd: repositoryRoot, threadId,
       intentName: "claim loss", paths: ["one.txt", "two.txt"],
     });
     const fork = async (relativeRoot: string, source: string) => {
@@ -27,7 +27,7 @@ export const CLAIM_LOSS_OPERATIONS_FIXTURE = {
     };
     const planning = await fork("r/p", repositoryRoot);
     const onePathArc = await controller.editArcClaims({
-      cwd: planning, harness: "codex", threadId, inherit: true, removePaths: ["two.txt"],
+      cwd: planning, threadId, inherit: true, removePaths: ["two.txt"],
     });
     const routes = { planning: "r/p", removal: "r/m", restore: "r/r", settlement: "r/s" };
     for (const route of ["removal", "restore", "settlement"] as const) {

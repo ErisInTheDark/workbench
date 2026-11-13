@@ -67,7 +67,9 @@ export default class OpenCodeToolsController implements WorkbenchProviderTools {
     const request = OpenCodeFileClaimRequestSchema.parse(JSON.parse(input.raw));
     const caller = await this.caller({ sessionID: request.sessionID }, signal);
     // Native internal resources are session-relative; shared claim admission requires absolute paths.
-    const result = await check({ ...caller, paths: request.resources.map(resource => path.resolve(caller.cwd, resource)) });
+    const result = await check({
+      cwd: caller.cwd, threadId: caller.threadId, paths: request.resources.map(resource => path.resolve(caller.cwd, resource)),
+    });
     signal.throwIfAborted();
     return JSON.stringify(result.allowed ? { allowed: true } : {
       allowed: false,

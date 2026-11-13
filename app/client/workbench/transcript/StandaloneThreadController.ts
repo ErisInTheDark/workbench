@@ -10,7 +10,7 @@ import { WORKBENCH_TRANSCRIPT_RECOVERY_REQUIRED, type WorkbenchThreadPageResult 
 import type { ThreadPayload } from "workbench-shared/types";
 import { workbenchTranscriptOperations } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
 import WorkbenchTranscriptClient from "../database/transcript/WorkbenchTranscriptClient";
-import ThreadTextPresentationController from "../thread/ThreadTextPresentationController";
+import ThreadTextPresentationController, { sqliteThreadTextSource } from "../thread/ThreadTextPresentationController";
 import ThreadTranscriptProjectionController, { type ThreadTranscriptProjectionState } from "./ThreadTranscriptProjectionController";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
@@ -65,7 +65,7 @@ export default class StandaloneThreadController {
         const thread = this.#state.thread;
         if (!thread || thread.id !== update.threadId) return;
         const key = {
-          source: { kind: "sqlite" as const, sourceKey: `${thread.harness}:${update.threadId}` },
+          source: sqliteThreadTextSource(update.threadId),
           threadId: update.threadId, turnId: update.turnId, itemId: update.itemId, field: update.field, index: update.index,
         };
         this.text.acceptDelta({ key, canonicalText, delta: update.append ? update.text : canonicalText });

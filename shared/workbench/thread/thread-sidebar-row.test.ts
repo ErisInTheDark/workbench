@@ -16,7 +16,7 @@ function thread(threadId = parentId): Extract<WorkbenchThreadSidebarEntry, { ent
     gitArc: null,
     gitArcPlan: null,
     gitCommitHistory: { count: 1, revision: "1.0.0" },
-    identity: { harness: "codex", threadId },
+    provider: "codex", threadId,
     lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
     metadata: { archived: false, pinned: false, snoozed: false },
     previousTitles: [{ title: "older title", usedAt: 1 }],
@@ -29,7 +29,7 @@ function thread(threadId = parentId): Extract<WorkbenchThreadSidebarEntry, { ent
 }
 
 const subagent = (threadId: string, name: string, parentThreadId: string, gitArc: unknown) => ({
-  entryKind: "subagent", identity: { harness: "codex", threadId }, name, title: `${name} task`, parentThreadId,
+  entryKind: "subagent", provider: "codex", threadId, name, title: `${name} task`, parentThreadId,
   directSubagentIndex: 0, gitArc,
 }) as unknown as WorkbenchThreadSidebarEntry;
 const arc = (phase: "active" | "stashed", paths: string[]) => ({

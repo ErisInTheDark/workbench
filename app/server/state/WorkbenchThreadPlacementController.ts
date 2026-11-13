@@ -113,7 +113,7 @@ export default class WorkbenchThreadPlacementController {
     if (sourceRow?.entryKind !== "thread" || !ThreadSnooze.canWait(sourceRow)
       || targetRow?.entryKind !== "thread" || targetRow.metadata.archived) return false;
     const next = ThreadSnooze.toggleTarget(this.placement.snoozes.get(id) ?? null, sourceRow, {
-      identity: targetRow.identity, projectId: target!.projectId, title: targetRow.title,
+      threadId: targetRow.threadId, projectId: target!.projectId, title: targetRow.title,
     }, ThreadSnooze.isTargetReady(targetRow));
     this.writeSnoozes(next ? [next] : [], next ? [] : [id]);
     return true;
@@ -168,7 +168,7 @@ export default class WorkbenchThreadPlacementController {
     const threadIds = [...new Set([
       ...this.placement.pins,
       ...[...this.placement.snoozes.values()].flatMap(snooze =>
-        [snooze.threadId, ...snooze.targets.map(target => target.identity.threadId)]),
+        [snooze.threadId, ...snooze.targets.map(target => target.threadId)]),
     ])].sort().map(id => ThreadReferenceSchema.parse(id));
     const query = { kind: "threadSummaries" as const, threadIds };
     const sources = threadIds.length ? this.options.sources.all() : [];
@@ -221,7 +221,7 @@ export default class WorkbenchThreadPlacementController {
         continue;
       }
       const targets = snooze.targets.filter(target => {
-        const targetRow = rows.get(target.identity.threadId)?.row;
+        const targetRow = rows.get(target.threadId)?.row;
         return !targetRow || !ThreadSnooze.isTargetReady(targetRow);
       });
       if (targets.length === snooze.targets.length) continue;

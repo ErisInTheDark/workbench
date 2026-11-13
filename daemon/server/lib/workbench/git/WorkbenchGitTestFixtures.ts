@@ -105,7 +105,6 @@ export const SRC_ARC_READY_FIXTURE = {
     const controller = new WorkbenchGitCheckpointController();
     const plan = await controller.createPlan({
       cwd: repositoryRoot,
-      harness: "codex",
       intentName: "move one file",
       paths: ["src"],
       threadId: "move-thread",
@@ -113,7 +112,6 @@ export const SRC_ARC_READY_FIXTURE = {
     await controller.startArc({
       checkpointCommit: plan.checkpointCommit,
       cwd: repositoryRoot,
-      harness: "codex",
       threadId: "move-thread",
     });
     return {};
@@ -136,12 +134,11 @@ export const EDIT_SESSION_ARC_READY_FIXTURE = {
     const controller = new WorkbenchGitCheckpointController();
     const plan = await controller.createPlan({
       cwd: repositoryRoot,
-      harness: "codex",
       intentName: "edit session",
       paths: ["docs/notes.md"],
       threadId: "edit-thread",
     });
-    await controller.startArc({ checkpointCommit: plan.checkpointCommit, cwd: repositoryRoot, harness: "codex", threadId: "edit-thread" });
+    await controller.startArc({ checkpointCommit: plan.checkpointCommit, cwd: repositoryRoot, threadId: "edit-thread" });
     return {};
   },
 } satisfies GitTestFixtureSpec;
@@ -166,15 +163,14 @@ export const HISTORY_GLOBAL_REMAP_READY_FIXTURE = {
     const { head: oldHead, target } = await targetAndHead(repositoryRoot, runGit);
     const plan = await controller.createPlan({
       cwd: repositoryRoot,
-      harness: "codex",
       intentName: "metadata witness",
       paths: ["later.txt"],
       threadId: "metadata-thread",
     });
-    await controller.startArc({
+    // Activation writes the arc's own checkpoint; proposals and outcomes name that one.
+    const { checkpointCommit: activeCheckpoint } = await controller.startArc({
       checkpointCommit: plan.checkpointCommit,
       cwd: repositoryRoot,
-      harness: "codex",
       threadId: "metadata-thread",
     });
     const proposalMetadata: ProposalMetadata = {
@@ -187,7 +183,7 @@ export const HISTORY_GLOBAL_REMAP_READY_FIXTURE = {
       mode: "commit",
       paths: ["later.txt"],
       proposalId: "synthetic-completed",
-      sourceCheckpoint: plan.checkpointCommit,
+      sourceCheckpoint: activeCheckpoint,
       status: "superseded",
       supersededByProposalId: "replacement-proposal",
       supersededBySha: oldHead,
@@ -200,14 +196,14 @@ export const HISTORY_GLOBAL_REMAP_READY_FIXTURE = {
       oldHead,
       proposalMessage(proposalMetadata),
     );
-    const proposalRef = "refs/worktree/agents/codex/metadata-thread/checkpoint-proposals/synthetic-completed";
-    const previousOutcomeRef = outcomeRef("codex", "metadata-thread", plan.checkpointCommit);
+    const proposalRef = "refs/worktree/workbench/threads/metadata-thread/checkpoint-proposals/synthetic-completed";
+    const previousOutcomeRef = outcomeRef("metadata-thread", activeCheckpoint);
     const outcome: ArcOutcome = {
       committedSha: oldHead,
       proposalId: proposalMetadata.proposalId,
-      sourceCheckpoint: plan.checkpointCommit,
+      sourceCheckpoint: activeCheckpoint,
       status: "partial",
-      successorCheckpoint: plan.checkpointCommit,
+      successorCheckpoint: activeCheckpoint,
       version: 1,
     };
     const outcomeBlob = await repository.writeBlob(`${JSON.stringify(outcome)}\n`);
@@ -231,7 +227,7 @@ export const HISTORY_GLOBAL_REMAP_READY_FIXTURE = {
       "legacy-11111111",
     );
     return {
-      activePlanCheckpoint: plan.checkpointCommit,
+      activePlanCheckpoint: activeCheckpoint,
       brokenRefRelativePath,
       checkpointPlanCheckpoint: checkpointPlan.checkpointCommit,
       previousOutcomeRef,
@@ -239,7 +235,7 @@ export const HISTORY_GLOBAL_REMAP_READY_FIXTURE = {
       target,
     };
   },
-  revision: 1,
+  revision: 2,
 } satisfies GitTestFixtureSpec<{
   activePlanCheckpoint: string;
   brokenRefRelativePath: string;

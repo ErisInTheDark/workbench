@@ -23,7 +23,7 @@ function clientKnowing(known: ReadonlyMap<string, typeof parentProject>) {
 }
 
 const childRoute = createLogicalExistingThreadRoute(logicalId,
-  { kind: "subagent", harness: "codex", parentThreadId: parentId, threadId: childId }, null);
+  { kind: "subagent", parentThreadId: parentId, threadId: childId }, null);
 
 test("a shown subagent's context is its own, while root facts stay with its parent", () => {
   const client = clientKnowing(new Map([[parentId, parentProject], [childId, childProject]]));
@@ -43,7 +43,7 @@ test("the parent stands in until the subagent's owner lands", () => {
 test("a root thread's route follows the root", () => {
   const client = clientKnowing(new Map([[parentId, parentProject], [childId, childProject]]));
   const resolved = resolveWorkbenchRouteContext(client, createLogicalExistingThreadRoute(logicalId,
-    { kind: "provider", harness: "codex", threadId: parentId }, null), null);
+    { kind: "provider", threadId: parentId }, null), null);
   assert.equal(resolved.threadContext?.project.id, parentProject);
   assert.equal(resolved.rootContext?.project.id, parentProject);
 });

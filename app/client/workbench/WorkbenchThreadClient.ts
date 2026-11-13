@@ -27,7 +27,7 @@ import WorkbenchTranscriptClient from "./database/transcript/WorkbenchTranscript
 import LifecycleScope from "./state/LifecycleScope";
 import ThreadDocumentStore from "./state/ThreadDocumentStore";
 import ThreadObservationController, { getThreadObservationKey } from "./thread/ThreadObservationController";
-import ThreadTextPresentationController from "./thread/ThreadTextPresentationController";
+import ThreadTextPresentationController, { sqliteThreadTextSource } from "./thread/ThreadTextPresentationController";
 import { createThreadDocumentKeyForThread } from "./thread/thread-document-keys";
 import ThreadTranscriptProjectionController from "./transcript/ThreadTranscriptProjectionController";
 import { INITIAL_TRANSCRIPT_ITEM_CREDIT } from "../components/workbench/thread-view/thread-progressive-window-policy";
@@ -77,7 +77,7 @@ interface WorkbenchThreadClient {
   listModels: (harness: WorkbenchHarness, options?: WorkbenchListModelsOptions) => Promise<WorkbenchModelOption[]>;
   subscribeModelUpdates: (listener: (harness: WorkbenchHarness) => void) => () => void;
   /** Selects an existing thread once its family observation admits it; the view's store loads its content. */
-  openThread: (threadId: string, options: { harness?: WorkbenchHarness; project: WorkbenchThreadProject; isCurrent?: () => boolean }) => Promise<WorkbenchThreadOpenOutcome>;
+  openThread: (threadId: string, options: { project: WorkbenchThreadProject; isCurrent?: () => boolean }) => Promise<WorkbenchThreadOpenOutcome>;
   requestWorkbench: <TResponse>(method: string, params: unknown) => Promise<TResponse>;
   acceptSourceGeneration: (generation: number) => void;
   setCurrentThreadAgent: (threadId: string, agentPath: string | null) => void;
@@ -240,7 +240,7 @@ function WorkbenchThreadClient(
           reject(new Error("Thread opening was cancelled."));
           return;
         }
-        const entry = observed.observation?.entries.find(candidate => candidate.entryKind !== "draft" && candidate.identity.threadId === target.threadId);
+        const entry = observed.observation?.entries.find(candidate => candidate.entryKind !== "draft" && candidate.threadId === target.threadId);
         if (observed.status === "failed" || observed.status === "absent" || (observed.status === "ready" && !entry)) {
           stop();
           reject(new Error(observed.error || "This thread is no longer available."));
@@ -256,27 +256,23 @@ function WorkbenchThreadClient(
 
   async function openThread(
     threadId: string,
-    { harness, project, isCurrent = () => true }: { harness?: WorkbenchHarness; project: WorkbenchThreadProject; isCurrent?: () => boolean },
+    { project, isCurrent = () => true }: { project: WorkbenchThreadProject; isCurrent?: () => boolean },
   ): Promise<WorkbenchThreadOpenOutcome> {
     const revision = ++selectionRevision;
     const current = () => !disposed && revision === selectionRevision && isCurrent();
     const failure = (error: unknown, fallback: string) => ({ kind: "failure", message: error instanceof Error ? error.message : fallback }) as const;
     if (options.resolveThreadIdentity) {
       try {
-        const identity = await options.resolveThreadIdentity({ threadId: ThreadReferenceSchema.parse(threadId), harness, projectId: project.id });
+        const identity = await options.resolveThreadIdentity({ threadId: ThreadReferenceSchema.parse(threadId), projectId: project.id });
         if (!current()) return SUPERSEDED;
         if (!identity) throw new Error("Thread identity has not been observed in this project.");
         threadId = identity.threadId;
-        harness = identity.harness;
       } catch (error) {
         return current() ? failure(error, "Thread identity lookup failed.") : SUPERSEDED;
       }
     }
     if (!current()) return SUPERSEDED;
-    const target: ProviderTarget = {
-      kind: "provider", threadId: ThreadReferenceSchema.parse(threadId),
-      harness: harness ?? threads.find(thread => thread.id === threadId)?.harness ?? defaultProviderKey,
-    };
+    const target: ProviderTarget = { kind: "provider", threadId: ThreadReferenceSchema.parse(threadId) };
     selectObservation({ projectId: project.id, target });
     try {
       // The thread view reads its own store; opening only waits for the thread to be admitted.
@@ -370,14 +366,14 @@ function WorkbenchThreadClient(
   }
 
   function installThreadStateSources({ activeProjectSnapshot }: { activeProjectSnapshot: WorkbenchThreadSidebarRowSnapshot | null }) {
-    const prior = new Map(threads.map(thread => [`${thread.harness}:${thread.id}`, thread]));
+    const prior = new Map(threads.map(thread => [thread.id, thread]));
     threads = (activeProjectSnapshot?.entries ?? []).flatMap((entry): ThreadSummary[] => {
       if (entry.entryKind !== "thread") return [];
       const activitySeconds = Math.trunc(entry.activityAt / 1000);
       return [{
         agentNickname: null, agentRole: null, cwd: "", path: null, source: "workbench",
-        createdAt: prior.get(`${entry.identity.harness}:${entry.identity.threadId}`)?.createdAt ?? activitySeconds,
-        harness: entry.identity.harness, id: entry.identity.threadId, name: entry.title, preview: entry.title,
+        createdAt: prior.get(entry.threadId)?.createdAt ?? activitySeconds,
+        harness: entry.provider, id: entry.threadId, name: entry.title, preview: entry.title,
         status: entry.lifecycle.kind === "working" ? "active" : "idle", updatedAt: activitySeconds,
       }];
     });
@@ -413,10 +409,10 @@ function WorkbenchThreadClient(
             });
             return { controller: projection, stopAvailability: transcripts.onAvailabilityChange(available => projection.setAvailable(available)) };
           },
-          presentText: (harness, update, canonicalText) => {
+          presentText: (update, canonicalText) => {
             const key = {
               field: update.field, index: update.index, itemId: update.itemId, threadId: update.threadId, turnId: update.turnId,
-              source: { kind: "sqlite" as const, sourceKey: `${harness}:${update.threadId}` },
+              source: sqliteThreadTextSource(update.threadId),
             };
             textPresentation.acceptDelta({ key, canonicalText, delta: update.append ? update.text : canonicalText });
           },
@@ -429,8 +425,8 @@ function WorkbenchThreadClient(
           subscribeRateLimits: listener => subscribe(listener),
           projectRootPath: () => options.projectRootPathFor?.(projectId) ?? null,
           readGitArcProposal: async input => await daemon.git.arc.proposal.read(input),
-          compareGitArcClaims: async ({ cwd, harness, threadId }, signal) => {
-            const comparison = await daemon.git.arc.compare({ cwd, harness, refs: [], roots: [], threadId }, { signal });
+          compareGitArcClaims: async ({ cwd, threadId }, signal) => {
+            const comparison = await daemon.git.arc.compare({ cwd, refs: [], roots: [], threadId }, { signal });
             return { changeCount: comparison.changes.length, hasUncommittedChanges: Boolean(comparison.hasUncommittedChanges) };
           },
           subscribeGitArcProposalRefresh: listener => {

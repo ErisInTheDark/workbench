@@ -357,13 +357,11 @@ export function isWorkbenchThreadTargetSelected(
   currentTarget: WorkbenchThreadRouteTarget | null,
 ) {
   if (!currentTarget) return false;
-  if (target.kind === "provider" && currentTarget.kind === "subagent") return target.threadId === currentTarget.parentThreadId
-    && (!target.harness || !currentTarget.harness || target.harness === currentTarget.harness);
+  if (target.kind === "provider" && currentTarget.kind === "subagent") return target.threadId === currentTarget.parentThreadId;
   if (currentTarget.kind !== target.kind) return false;
   if (target.kind === "new" && currentTarget.kind === "new") return target.folderId === currentTarget.folderId;
   if (target.kind === "draft" && currentTarget.kind === "draft") return target.draftId === currentTarget.draftId;
-  return target.kind === "provider" && currentTarget.kind === "provider" && target.threadId === currentTarget.threadId
-    && (!target.harness || !currentTarget.harness || target.harness === currentTarget.harness);
+  return target.kind === "provider" && currentTarget.kind === "provider" && target.threadId === currentTarget.threadId;
 }
 
 export function isWorkbenchRouteOwnerOfThread(

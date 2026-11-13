@@ -126,9 +126,9 @@ export default class WorkbenchTurnRuntimeFeature {
       readEvidence: async reference => {
         const entry = await lookup.entry(reference);
         if (!entry) return null;
-        const usage = await database.readThreadContextUsage(entry.identity.threadId);
+        const usage = await database.readThreadContextUsage(entry.threadId);
         return {
-          harness: WorkbenchHarnessSchema.parse(entry.identity.harness),
+          harness: WorkbenchHarnessSchema.parse(entry.provider),
           activityAt: entry.activityAt, contextTokens: usage?.tokenUsage?.last.inputTokens ?? null,
         };
       },
@@ -188,7 +188,7 @@ export default class WorkbenchTurnRuntimeFeature {
         const entry = await lookup.entry(threadId);
         const settings = entry?.profile?.settings;
         if (!entry || !settings?.model) return null;
-        const models = await providers().get(installedProvider(entry.identity.harness)).configuration.models.read();
+        const models = await providers().get(installedProvider(entry.provider)).configuration.models.read();
         const fullTokens = models.find(model => matchesWorkbenchModelOption(model, settings.model!))?.maxContextWindowTokens ?? null;
         return fullTokens ? { fullTokens, selectedTokens: settings.contextWindowTokens ?? null } : null;
       },
@@ -211,7 +211,7 @@ export default class WorkbenchTurnRuntimeFeature {
         const entry = await lookup.requireThreadState().controller.getCanonicalThreadEntry(
           ProjectIdSchema.parse(thread.project_id), WorkbenchThreadIdSchema.parse(thread.id),
         );
-        let harness = (entry && entry.entryKind !== "draft" ? entry.identity.harness : null) ?? provenance;
+        let harness: string | null = (entry && entry.entryKind !== "draft" ? entry.provider : null) ?? provenance;
         if (!harness) harness = (await lookup.identity(thread.id))?.bindings[0]?.harness ?? null;
         if (!harness) throw new Error("Canonical transcript has no stored execution provenance.");
         return { entry, harness: WorkbenchHarnessSchema.parse(harness) };
@@ -246,12 +246,12 @@ export default class WorkbenchTurnRuntimeFeature {
       },
       interrupt: async (harness, threadId) => { await lookup.provider(harness).threads.interrupt(threadId); },
       admitHiddenTurn: async (harness, turn) => await providers().admitHiddenTurn(installedProvider(harness), turn),
-      reportFailed: async (projectId, harness, threadId) => await lookup.requireThreadState().controller.reportRecoveryFailed(projectId, harness, threadId),
+      reportFailed: async (projectId, _harness, threadId) => await lookup.requireThreadState().controller.reportRecoveryFailed(projectId, threadId),
       log,
     });
     const continuations = this.continuations;
-    const autoResumeThread = (entry: { identity: { harness: string; threadId: WorkbenchThreadId }; lifecycle: WorkbenchThreadLifecycle }) => ({
-      harness: WorkbenchHarnessSchema.parse(entry.identity.harness), threadId: entry.identity.threadId, lifecycle: entry.lifecycle,
+    const autoResumeThread = (entry: { provider: string; threadId: WorkbenchThreadId; lifecycle: WorkbenchThreadLifecycle }) => ({
+      harness: WorkbenchHarnessSchema.parse(entry.provider), threadId: entry.threadId, lifecycle: entry.lifecycle,
     });
     this.autoResume = new WorkbenchThreadAutoResumeController({
       readSettings: () => ports.settings.readThreadAutoResume(),
@@ -269,7 +269,7 @@ export default class WorkbenchTurnRuntimeFeature {
         const identity = await lookup.identity(thread.threadId);
         if (!identity) return null;
         const applied = await lookup.requireThreadState().controller.readComposerProfileSnapshot({
-          kind: "thread", harness: thread.harness, projectId: identity.projectId, threadId: thread.threadId,
+          kind: "thread", projectId: identity.projectId, threadId: thread.threadId,
         });
         return applied?.settings.model.trim() || null;
       },
@@ -277,7 +277,7 @@ export default class WorkbenchTurnRuntimeFeature {
       readTurnStatuses: async threadId => (await transcriptReader.readPage({ threadId, cursor: null })).thread.turnHistory.flatMap(turn => turn.status ?? []),
       setResumeAt: async (thread, turnId, resumeAt) => {
         const identity = await lookup.identity(thread.threadId);
-        if (identity) await lookup.requireThreadState().controller.reportAutoResume(identity.projectId, thread.harness, thread.threadId, turnId, resumeAt);
+        if (identity) await lookup.requireThreadState().controller.reportAutoResume(identity.projectId, thread.threadId, turnId, resumeAt);
       },
       resume: async ({ harness, threadId }, turnId, { whenCompactionDue, onHeld, onFailed }) => {
         const steers = await ports.run("threadActions", actions => actions.undeliveredUserSteers(threadId, turnId), "auto resume steers");
@@ -303,7 +303,7 @@ export default class WorkbenchTurnRuntimeFeature {
         for (const { id } of data) {
           const { entries } = await lookup.requireThreadState().controller.getSnapshot(ProjectIdSchema.parse(id));
           for (const entry of entries) {
-            if (entry.entryKind !== "draft") threads.push({ threadId: entry.identity.threadId, lifecycle: entry.lifecycle });
+            if (entry.entryKind !== "draft") threads.push({ threadId: entry.threadId, lifecycle: entry.lifecycle });
           }
         }
         return threads;
@@ -317,27 +317,27 @@ export default class WorkbenchTurnRuntimeFeature {
       readMany: async entries => {
         if (!entries.length) return new Map();
         let facts: Awaited<ReturnType<typeof database.readThreadRuntimeFacts>>;
-        try { facts = await database.readThreadRuntimeFacts(entries.map(({ identity }) => identity.threadId)); }
+        try { facts = await database.readThreadRuntimeFacts(entries.map(({ threadId }) => threadId)); }
         catch (error) {
           log({ source: "THREAD", subject: "runtime facts read", status: "failed", detail: `${entries.length} thread(s)`, error });
           return new Map();
         }
-        const turnLive = await Promise.all(entries.map(async ({ identity }, index) => {
-          try { return await turnLiveness.observe(identity.threadId, identity.harness, facts[index]!.latestTurn); }
+        const turnLive = await Promise.all(entries.map(async ({ provider, threadId }, index) => {
+          try { return await turnLiveness.observe(threadId, provider, facts[index]!.latestTurn); }
           catch (error) {
-            log({ source: "THREAD", subject: `${identity.threadId} turn liveness read`, status: "failed", error });
+            log({ source: "THREAD", subject: `${threadId} turn liveness read`, status: "failed", error });
             return undefined;
           }
         }));
         const autoCompactCauses = await autoCompact.observeMany(entries.map((entry, index) => {
-          const harness = WorkbenchHarnessSchema.parse(entry.identity.harness);
+          const harness = WorkbenchHarnessSchema.parse(entry.provider);
           return {
-            target: { harness, threadId: entry.identity.threadId },
+            target: { harness, threadId: entry.threadId },
             evidence: { harness, activityAt: entry.activityAt, contextTokens: facts[index]!.tokenUsage?.last.inputTokens ?? null },
             runtime: { latestTurn: facts[index]!.latestTurn, status: threadPayloadStatus(entry), turnLive: turnLive[index] ?? false },
           };
         }));
-        return new Map(entries.map(({ identity: { threadId } }, index) => {
+        return new Map(entries.map(({ threadId }, index) => {
           const { addressedFeedback, goal, networkHistory, skills, todos, tokenUsage } = facts[index]!;
           const live = turnLive[index];
           return [threadId, {

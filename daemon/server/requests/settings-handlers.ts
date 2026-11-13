@@ -48,7 +48,7 @@ async function resolveProfileSlot(
   { owners }: DaemonRequestContext, slot: ReturnType<typeof WorkbenchComposerProfileSlotInputSchema.parse>,
 ): Promise<WorkbenchComposerProfileSlot> {
   if (slot.kind !== "thread") return slot;
-  const thread = await owners.threadIdentity.resolve({ threadId: slot.threadId, projectId: slot.projectId, harness: slot.harness });
+  const thread = await owners.threadIdentity.resolve({ threadId: slot.threadId, projectId: slot.projectId });
   if (!thread) throw new InvalidParamsError("Composer thread identity is unavailable.");
   return { ...slot, projectId: thread.projectId, threadId: thread.threadId };
 }

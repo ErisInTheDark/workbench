@@ -129,7 +129,7 @@ test("a real CRLF rewrite without autocrlf still blocks overlapping incoming wor
 
 test("failed ref publication restores the worktree and index to the original HEAD", async t => {
   const f = await fixture(t);
-  const checkpointRef = "refs/worktree/agents/claude/thread/checkpoints/1";
+  const checkpointRef = "refs/worktree/workbench/threads/thread/checkpoints/1";
   const checkpoint = await f.git("commit-tree", await f.git("rev-parse", "HEAD^{tree}"), "-p", f.local, "-m", "checkpoint");
   await f.git("update-ref", checkpointRef, checkpoint);
   const plan = await f.integration.prepare(f.incoming);

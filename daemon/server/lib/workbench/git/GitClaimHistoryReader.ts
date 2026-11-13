@@ -5,9 +5,10 @@
  */
 import path from "node:path";
 
-import type { WorkbenchHarness } from "workbench-shared/types";
 import {
   CHECKPOINT_METADATA_MARKER,
+  GIT_ARC_THREAD_REFS,
+  parseGitArcThreadRef,
   parseMarkedMetadata,
   type CheckpointMetadata,
 } from "workbench-shared/workbench/git/git-arc-storage";
@@ -23,11 +24,9 @@ export interface GitClaimHistoryDiscovery {
   unsupported: number;
 }
 
-function parseIdentity(ref: string): { harness: WorkbenchHarness; threadId: string } | null {
-  const canonical = /^refs\/worktree\/agents\/([a-z][a-z0-9_-]*)\/([^/]+)\/checkpoints\//u.exec(ref);
-  if (canonical) return { harness: canonical[1] as WorkbenchHarness, threadId: canonical[2]! };
-  const legacy = /^refs\/worktree\/agents\/([^/]+)\/checkpoints\//u.exec(ref);
-  return legacy ? { harness: "codex", threadId: legacy[1]! } : null;
+function parseOwner(ref: string) {
+  const parsed = parseGitArcThreadRef(ref);
+  return parsed?.rest.startsWith("checkpoints/") ? parsed.threadId : null;
 }
 
 function activeMetadata(message: string) {
@@ -59,7 +58,7 @@ export default class GitClaimHistoryReader {
   async discover(input: { projectId: string; rootId: string; workspaceRoot: string }): Promise<GitClaimHistoryDiscovery> {
     const repository = await WorkbenchGitRepository.tryOpen(input.workspaceRoot);
     if (!repository) return { candidates: [], unsupported: 0 };
-    const refs = await repository.listRefsWithValues("refs/worktree/agents");
+    const refs = await repository.listRefsWithValues(GIT_ARC_THREAD_REFS);
     const checkpointRefs = refs.filter(({ objectType, ref }) => objectType === "commit" && ref.includes("/checkpoints/"));
     const commits = await repository.readCommits(checkpointRefs.map(({ value }) => value));
     const candidates: WorkbenchGitClaimImportDiscovery[] = [];
@@ -67,7 +66,7 @@ export default class GitClaimHistoryReader {
     for (const entry of checkpointRefs) {
       await GitObjectReadSession.yieldSlice();
       const identity = commits.commits.get(entry.value);
-      const owner = parseIdentity(entry.ref);
+      const owner = parseOwner(entry.ref);
       if (!identity || !owner) {
         unsupported += 1;
         continue;
@@ -91,12 +90,11 @@ export default class GitClaimHistoryReader {
       candidates.push({
         checkpointCommit: entry.value,
         checkpointRef: entry.ref,
-        harness: owner.harness,
         observedAt,
         projectId: input.projectId,
         repositoryRoot: repository.root,
         rootId: input.rootId,
-        threadId: owner.threadId,
+        threadId: owner,
         workspaceRoot: path.resolve(input.workspaceRoot),
       });
     }

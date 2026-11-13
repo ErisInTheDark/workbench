@@ -6,8 +6,6 @@
  * - gitArcAdoptionHandlesStash/assertGitArcAdoptionStashChoice: classify and validate the source-stash move, leave or discard choice.
  * - default GitArcOwnershipTransferController: resolve plan-selected transfers and prepare atomic claim/stash ownership transfers, widening a recipient's inactive plan to cover incoming claims and optionally discarding the source stash; children inherit stack baselines (fast-forwarding from the releaser's lower layers), sealed proposals survive and selected transfers reject unsealed ones.
  */
-import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
-import type { GitArcHarness } from "workbench-shared/workbench/git/git-arc-storage";
 import type { GitArcInvalidatedProposal } from "workbench-shared/workbench/git/git-arc-receipts";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import { applyGitClaimChanges, assertSelectedLiveClaims } from "workbench-shared/workbench/git/git-arc-state";
@@ -26,9 +24,8 @@ import { passthroughGitArcThreadIdentityResolver, type GitArcThreadIdentityResol
 
 export interface GitArcAdoptionInput {
   cwd: string;
-  harness?: GitArcHarness;
   threadId: string;
-  source: { harness: GitArcHarness; threadId: string };
+  source: { threadId: string };
   /** Move only these live source claims; the source keeps its stash and remaining claims. */
   selectedPaths?: string[];
   /** Required when the source has saved stash unless it is discarded: true moves it; false leaves it. */
@@ -48,7 +45,7 @@ export interface GitArcSelectedTransferInput extends GitArcAdoptionInput {
   planEdit?: GitArcPlanTransferEdit;
 }
 
-export type GitArcPlanTransferInput = Pick<GitArcAdoptionInput, "cwd" | "harness" | "source" | "threadId"> & GitArcPlanTransferEdit;
+export type GitArcPlanTransferInput = Pick<GitArcAdoptionInput, "cwd" | "source" | "threadId"> & GitArcPlanTransferEdit;
 
 export interface GitArcAdoptionResult {
   checkpointCommit: string;
@@ -88,9 +85,9 @@ function liveArc(entry: GitArcRegistryEntry | null) {
     : entry?.phase === "active" ? entry : null;
 }
 
-async function readRecipientPlan(store: GitCheckpointStore, harness: GitArcHarness, threadId: string, entry: GitArcRegistryEntry | null) {
+async function readRecipientPlan(store: GitCheckpointStore, threadId: string, entry: GitArcRegistryEntry | null) {
   if (entry?.phase !== "plan" && !(entry?.phase === "stashed" && entry.retainedArc)) return null;
-  const plan = await store.readCheckpoint(harness, threadId, entry.checkpointCommit);
+  const plan = await store.readCheckpoint(threadId, entry.checkpointCommit);
   if (!plan.metadata || plan.metadata.kind !== "plan") throw new Error("The recipient's inactive plan checkpoint is invalid.");
   return { ...plan, metadata: plan.metadata };
 }
@@ -131,7 +128,7 @@ export default class GitArcOwnershipTransferController {
     const registry = new GitArcRegistry(repository, this.resolveThreadIdentity);
     const [target, origin] = await Promise.all([registry.find(caller), registry.find(source)]);
     const editsPlan = input.addPaths.length > 0 || input.removePaths.length > 0;
-    const plan = await readRecipientPlan(new GitCheckpointStore(repository, this.resolveThreadIdentity), caller.harness, caller.threadId, target);
+    const plan = await readRecipientPlan(new GitCheckpointStore(repository), caller.threadId, target);
     if (!plan) {
       if (editsPlan) throw new GitArcRejectionError({ reason: "missingInactivePlan" }, "Plan edits name a repository where the subagent has no inactive plan.");
       return null;
@@ -145,16 +142,14 @@ export default class GitArcOwnershipTransferController {
     return { editsPlan, selectedPaths: sourceLive.filter(value => scope.covers(value)) };
   }
 
-  private async resolveOwners(repository: WorkbenchGitRepository, input: Pick<GitArcAdoptionInput, "harness" | "source" | "threadId">) {
-    const harness = ProviderKeySchema.parse(input.harness ?? "codex");
-    const sourceHarness = ProviderKeySchema.parse(input.source.harness);
+  private async resolveOwners(repository: WorkbenchGitRepository, input: Pick<GitArcAdoptionInput, "source" | "threadId">) {
     const [callerIdentity, sourceIdentity] = await Promise.all([
-      this.resolveThreadIdentity({ harness, threadId: input.threadId, repositoryRoot: repository.root }),
-      this.resolveThreadIdentity({ harness: sourceHarness, threadId: input.source.threadId, repositoryRoot: repository.root }),
+      this.resolveThreadIdentity({ threadId: input.threadId, repositoryRoot: repository.root }),
+      this.resolveThreadIdentity({ threadId: input.source.threadId, repositoryRoot: repository.root }),
     ]);
     if (!callerIdentity || !sourceIdentity) throw new Error("Both claim transfer owners must have an admitted Git identity.");
-    const caller = { harness, threadId: callerIdentity.threadId };
-    const source = { harness: sourceHarness, threadId: sourceIdentity.threadId };
+    const caller = { threadId: callerIdentity.threadId };
+    const source = { threadId: sourceIdentity.threadId };
     if (caller.threadId === source.threadId) throw new Error("A thread cannot transfer Git ownership to itself.");
     return { caller, source };
   }
@@ -162,11 +157,9 @@ export default class GitArcOwnershipTransferController {
   private async prepareTransfer(input: GitArcAdoptionInput, selectedPaths: string[] | null, planEdit?: GitArcPlanTransferEdit) {
     const repository = await WorkbenchGitRepository.open(input.cwd);
     const { caller, source } = await this.resolveOwners(repository, input);
-    const { harness } = caller;
-    const sourceHarness = source.harness;
     const registry = new GitArcRegistry(repository, this.resolveThreadIdentity);
-    const store = new GitCheckpointStore(repository, this.resolveThreadIdentity);
-    const stashes = new GitArcClaimLossStore(repository, this.resolveThreadIdentity);
+    const store = new GitCheckpointStore(repository);
+    const stashes = new GitArcClaimLossStore(repository);
     const proposals = new GitArcProposalController(undefined, this.resolveThreadIdentity);
     const [target, origin] = await Promise.all([registry.find(caller), registry.find(source)]);
     const ownership = new GitArcClaimOwnershipController(repository, this.resolveThreadIdentity);
@@ -226,7 +219,7 @@ export default class GitArcOwnershipTransferController {
     for (const [identity, entry, arc, paths] of [[source, origin, sourceArc, sourceLive], [caller, target, callerArc, callerChanges ? existing : []]] as const) {
       if (!paths.length) continue;
       if (!arc) throw new Error("Live claims have no implementation baseline.");
-      const checkpoint = await store.readCheckpoint(identity.harness, identity.threadId, arc.checkpointCommit);
+      const checkpoint = await store.readCheckpoint(identity.threadId, arc.checkpointCommit);
       const scope = new Set(checkpoint.metadata?.scopePaths);
       if (!checkpoint.metadata || !["arc", "implement"].includes(checkpoint.metadata.kind)
         || paths.some(value => !scope.has(value))) {
@@ -242,7 +235,7 @@ export default class GitArcOwnershipTransferController {
     // Sealed proposals and every caller proposal are frozen snapshots that stay committable.
     const sourcePending = (sourceArc?.proposalIds ?? origin?.proposalIds ?? []).filter(id => !sourceSealed.has(id));
     if (selectedPaths) {
-      const covering = await proposals.proposalsCoveringPaths(repository, source.harness, source.threadId, sourcePending, incoming);
+      const covering = await proposals.proposalsCoveringPaths(repository, source.threadId, sourcePending, incoming);
       if (covering.length) {
         throw new GitArcRejectionError(
           { reason: "pathsInPendingProposal", paths: [...new Set(covering.flatMap(({ paths }) => paths))] },
@@ -251,7 +244,7 @@ export default class GitArcOwnershipTransferController {
       }
     }
     const claimedPaths = [...new Set([...existing, ...incoming])].sort();
-    const plan = await readRecipientPlan(store, harness, caller.threadId, target);
+    const plan = await readRecipientPlan(store, caller.threadId, target);
     if (planEdit && !plan) throw new GitArcRejectionError({ reason: "missingInactivePlan" }, "Plan edits need the recipient's inactive plan.");
     const planned = new GitArcPathSet(plan?.metadata.scopePaths ?? []);
     const widening = plan ? incoming.filter(value => !planned.covers(value)) : [];
@@ -264,7 +257,7 @@ export default class GitArcOwnershipTransferController {
     const updates: GitRefUpdate[] = [];
     const deletes: Array<{ oldValue?: string; ref: string }> = [];
     // Seeding from the old plan tree keeps existing paths' baselines, so edits never swallow the recipient's drift.
-    const nextPlan = plan && editedPlan ? await store.prepareCheckpoint(harness, caller.threadId,
+    const nextPlan = plan && editedPlan ? await store.prepareCheckpoint(caller.threadId,
       await (editedPlan.addPaths.length
         ? repository.writeScopedWorktreeTree(editedPlan.addPaths, plan.checkpointCommit)
         : repository.resolveTree(plan.checkpointCommit)),
@@ -282,11 +275,11 @@ export default class GitArcOwnershipTransferController {
     }
     let stashCheckpoint: Awaited<ReturnType<GitCheckpointStore["prepareCheckpoint"]>> | null = null;
     if (moveStash && sourceStash) {
-      const baseline = await store.readCheckpoint(source.harness, source.threadId, sourceStash.checkpointCommit);
+      const baseline = await store.readCheckpoint(source.threadId, sourceStash.checkpointCommit);
       if (!baseline.metadata || !["arc", "implement"].includes(baseline.metadata.kind)) {
         throw new Error("The source stash has no valid implementation checkpoint.");
       }
-      stashCheckpoint = await store.prepareCheckpoint(harness, caller.threadId,
+      stashCheckpoint = await store.prepareCheckpoint(caller.threadId,
         await repository.resolveTree(baseline.checkpointCommit), baseline.parent, {
           amendedFrom: null, scopePaths: sourceStash.paths,
           intentName: sourceStash.intentName, intentDescription: sourceStash.intentDescription,
@@ -304,13 +297,13 @@ export default class GitArcOwnershipTransferController {
     }
     const intentName = callerArc?.intentName ?? target?.intentName ?? sourceArc?.intentName ?? sourceStash!.intentName;
     const intentDescription = callerArc?.intentDescription ?? target?.intentDescription ?? sourceArc?.intentDescription ?? sourceStash!.intentDescription;
-    const prepared = incoming.length ? await store.prepareCheckpoint(harness, caller.threadId,
+    const prepared = incoming.length ? await store.prepareCheckpoint(caller.threadId,
       await repository.resolveTree(head), head, {
         amendedFrom: existing.length ? callerArc!.checkpointCommit : callerStash?.checkpointCommit ?? null,
         intentName, intentDescription, kind: "arc", registryLifecycle: true, scopePaths: claimedPaths, version: 3,
       }) : null;
     if (prepared) updates.push(prepared.update);
-    const sourcePrepared = remaining.length ? await store.prepareCheckpoint(sourceHarness, source.threadId,
+    const sourcePrepared = remaining.length ? await store.prepareCheckpoint(source.threadId,
       await repository.resolveTree(head), head, {
         amendedFrom: sourceArc!.checkpointCommit,
         intentName: sourceArc!.intentName, intentDescription: sourceArc!.intentDescription,
@@ -375,8 +368,8 @@ export default class GitArcOwnershipTransferController {
     });
     updates.push(...invalidationUpdates);
     const checkpoint = prepared ?? stashCheckpoint ?? (target
-      ? await store.readCheckpoint(harness, caller.threadId, checkpointCommit)
-      : await store.readCheckpoint(sourceHarness, source.threadId, checkpointCommit));
+      ? await store.readCheckpoint(caller.threadId, checkpointCommit)
+      : await store.readCheckpoint(source.threadId, checkpointCommit));
     const result: GitArcAdoptionResult = {
       checkpointCommit: nextPlan?.checkpointCommit ?? plan?.checkpointCommit ?? checkpointCommit,
       checkpointRef: nextPlan?.checkpointRef ?? plan?.checkpointRef ?? checkpoint.checkpointRef,
@@ -388,9 +381,9 @@ export default class GitArcOwnershipTransferController {
       invalidatedProposals,
     };
     const sourcePlan = origin?.phase === "plan"
-      ? await store.readCheckpoint(sourceHarness, source.threadId, origin.checkpointCommit) : null;
+      ? await store.readCheckpoint(source.threadId, origin.checkpointCommit) : null;
     const sourceCheckpoint = sourcePlan ?? sourcePrepared ?? (origin
-        ? await store.readCheckpoint(sourceHarness, source.threadId, origin.checkpointCommit) : null);
+        ? await store.readCheckpoint(source.threadId, origin.checkpointCommit) : null);
     const sourceResult: GitArcReleaseResult = {
       checkpointCommit: origin?.phase === "plan" ? origin.checkpointCommit : sourceCheckpoint?.checkpointCommit ?? checkpointCommit,
       checkpointRef: sourceCheckpoint?.checkpointRef ?? checkpoint.checkpointRef,

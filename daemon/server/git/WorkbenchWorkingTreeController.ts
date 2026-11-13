@@ -22,7 +22,7 @@ type RepositoryPort = Pick<WorkbenchWorkingTreeRepository, "git" | "read" | "sum
 interface Options {
   resolveProject(projectId: string): Promise<{ roots: Array<{ id: string; name: string; rootPath: string }> }>;
   resolveIdentity: GitArcThreadIdentityResolver;
-  readOwner(threadId: string, harness: string): Promise<WorkingTreeRepository["owners"][number] | null>;
+  readOwner(threadId: string): Promise<WorkingTreeRepository["owners"][number] | null>;
   transitions: Pick<ReturnType<typeof createWorktreeGitTransitions>, "read" | "run">;
   openRepository?(cwd: string): Promise<RepositoryPort | null>;
   listClaims?(git: WorkbenchGitRepository): Promise<GitArcRegistryEntry[]>;
@@ -106,7 +106,7 @@ export default class WorkbenchWorkingTreeController {
     const owners: WorkingTreeRepository["owners"] = [];
     for (const id of ownerIds) {
       const { claim } = claims.find(({ claim }) => claim.threadId === id)!;
-      const owner = await this.options.readOwner(id, claim.harness);
+      const owner = await this.options.readOwner(id);
       if (owner) owners.push(owner);
     }
     return { ...snapshot, files, owners };

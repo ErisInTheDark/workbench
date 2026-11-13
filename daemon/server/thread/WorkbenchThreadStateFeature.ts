@@ -49,7 +49,7 @@ type GitArcPlanState = Omit<RepoGitArcPlanState, "threadId"> & { threadId: Workb
 
 function projectGitArc(state: GitArcLifecycleState | undefined) {
   if (!state) return null;
-  const { harness: _harness, reloadScopes: _reloadScopes, threadId: _threadId, ...gitArc } = state as typeof state & { reloadScopes?: unknown };
+  const { reloadScopes: _reloadScopes, threadId: _threadId, ...gitArc } = state as typeof state & { reloadScopes?: unknown };
   return WorkbenchGitArcLifecycleStateSchema.parse(gitArc);
 }
 
@@ -64,16 +64,15 @@ export interface WorkbenchThreadStateFeatureContext {
   database: WorkbenchThreadStateStoreDatabase & Pick<WorkbenchDatabaseController, "recordTurnProfile">;
   /** Keyed by project id: one root can belong to several projects, so a root path cannot name the project. */
   gitArcs: {
-    blocksThreadSettlement(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<boolean>;
-    findLifecycleState(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<GitArcLifecycleState | null>;
-    findPlanState(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<GitArcPlanState | null>;
+    blocksThreadSettlement(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<boolean>;
+    findLifecycleState(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<GitArcLifecycleState | null>;
+    findPlanState(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<GitArcPlanState | null>;
     listLifecycleStates(projectId: ProjectId): Promise<Array<GitArcLifecycleState>>;
     listPlanStates(projectId: ProjectId): Promise<Array<GitArcPlanState>>;
     pruneThreadHistories?(projectId: ProjectId, identities: ReadonlyArray<{
       durableProposalIds?: Array<{ proposalIds: string[]; rootId: string }>;
-      harness: WorkbenchHarness;
       threadId: WorkbenchThreadId;
-    }>): Promise<{ deferredIdentities: Array<{ harness: WorkbenchHarness; threadId: WorkbenchThreadId }> }>;
+    }>): Promise<{ deferredIdentities: Array<{ threadId: WorkbenchThreadId }> }>;
     readCommitTimes?(projectId: ProjectId, requests: ReadonlyArray<{ commitShas: string[]; rootId: string }>): Promise<ReadonlyMap<string, string>>;
   };
   getProjectCatalog(): WorkbenchProjectsPayload;
@@ -101,7 +100,7 @@ function asRecord(value: unknown) {
 
 function projectGitArcPlan(state: GitArcPlanState | RepoGitArcPlanState | undefined) {
   if (!state) return null;
-  const { harness: _harness, reloadScopes: _reloadScopes, threadId: _threadId, ...gitArcPlan } = state as typeof state & { reloadScopes?: unknown };
+  const { reloadScopes: _reloadScopes, threadId: _threadId, ...gitArcPlan } = state as typeof state & { reloadScopes?: unknown };
   return gitArcPlan;
 }
 
@@ -138,7 +137,7 @@ export function normalizeProviderSidebarEntry(harness: HarnessKind, value: unkno
   const orderAt = latestTurnStartedAt ?? normalizeOptionalTimestamp(record.recencyAt) ?? updatedAt;
   // Provider rows are display labels only; explicit titles are workbench-owned.
   return {
-    activityAt: updatedAt, entryKind: "thread", identity: { harness, threadId },
+    activityAt: updatedAt, entryKind: "thread", provider: harness, threadId,
     lifecycle: active
       ? { agent: { agentStatus: "working", ...(turnId ? { turnId } : {}) }, kind: "working", reason: "acceptedIntent", settled: false }
       : { kind: "completed", reason: "providerInactive", settled: true },
@@ -168,6 +167,7 @@ export default class WorkbenchThreadStateFeature {
   readonly controller: WorkbenchThreadStateController;
   private paginationQueue: Promise<unknown> = Promise.resolve();
   private readonly unsubscribeItemActivity: () => void;
+  private readonly unsubscribeIdentities: () => void;
 
   private provider(harness: WorkbenchHarness) {
     const key = installedProviderKeys.find(key => key === harness);
@@ -186,11 +186,12 @@ export default class WorkbenchThreadStateFeature {
       recordComposerProfileUsage: context.recordComposerProfileUsage,
       recordComposerModelUsage: context.recordComposerModelUsage,
       log: context.log,
-      publishAgentContext: async (harness, threadId, text) => {
-        const key = installedProviderKeys.find(key => key === harness);
-        if (key) await context.agentContext?.publish({ harness: key, threadId }, text);
+      publishAgentContext: async (threadId, text) => {
+        const harness = context.identities.threads.provider(threadId);
+        if (harness) await context.agentContext?.publish({ harness, threadId }, text);
       },
-      interruptQuestionnaire: (projectId, harness, threadId, questionnaire) => this.interruptQuestionnaire(projectId, harness, threadId, questionnaire),
+      threadProvider: threadId => context.identities.threads.provider(threadId),
+      interruptQuestionnaire: (projectId, threadId, questionnaire) => this.interruptQuestionnaire(projectId, threadId, questionnaire),
       getProjectCatalog: context.getProjectCatalog,
       ...(context.gitArcs.pruneThreadHistories || context.pruneThreadVis ? {
         pruneExpiredGitState: async (projectId, identities) => {
@@ -201,8 +202,8 @@ export default class WorkbenchThreadStateFeature {
           const project = await this.resolveReconcilableProject(projectId);
           if (!project) return [];
           const result = await context.gitArcs.pruneThreadHistories!(project.id, identities);
-          const deferred = new Set(result.deferredIdentities.map(({ harness, threadId }) => `${harness}:${threadId}`));
-          return identities.filter(({ harness, threadId }) => deferred.has(`${harness}:${threadId}`));
+          const deferred = new Set(result.deferredIdentities.map(({ threadId }) => threadId));
+          return identities.filter(({ threadId }) => deferred.has(threadId));
         },
       } : {}),
       ...(context.gitArcs.readCommitTimes ? {
@@ -212,23 +213,23 @@ export default class WorkbenchThreadStateFeature {
         },
       } : {}),
       reconcileProject: (projectId, signal, acceptProviderSnapshot, acceptGitArcSnapshot) => this.reconcileProject(projectId, signal, acceptProviderSnapshot, acceptGitArcSnapshot),
-      renameThread: async (projectId, harness, threadId, candidateTitle) => {
+      renameThread: async (projectId, threadId, candidateTitle) => {
         const title = normalizeThreadTitle(candidateTitle);
         if (!title) throw new Error("A non-empty thread title is required.");
-        const project = await context.resolveProjectById(projectId);
-        await this.setProviderThreadTitle(harness, threadId, title, project.rootPath);
+        await context.resolveProjectById(projectId);
+        await this.setProviderThreadTitle(threadId, title);
         return title;
       },
-      resolveGitArc: async (projectId, harness, threadId) => {
+      resolveGitArc: async (projectId, threadId) => {
         if (!this.projectCatalogued(projectId)) return null;
-        return projectGitArc(await context.gitArcs.findLifecycleState(projectId, harness, threadId) ?? undefined);
+        return projectGitArc(await context.gitArcs.findLifecycleState(projectId, threadId) ?? undefined);
       },
-      resolveGitArcPlan: async (projectId, harness, threadId) => {
+      resolveGitArcPlan: async (projectId, threadId) => {
         if (!this.projectCatalogued(projectId)) return null;
-        return projectGitArcPlan(await context.gitArcs.findPlanState(projectId, harness, threadId) ?? undefined);
+        return projectGitArcPlan(await context.gitArcs.findPlanState(projectId, threadId) ?? undefined);
       },
-      hasGitArcBlockingSettlement: async (projectId, harness, threadId) => (
-        this.projectCatalogued(projectId) && await context.gitArcs.blocksThreadSettlement(projectId, harness, threadId)
+      hasGitArcBlockingSettlement: async (projectId, threadId) => (
+        this.projectCatalogued(projectId) && await context.gitArcs.blocksThreadSettlement(projectId, threadId)
       ),
       ...(context.settlementHold ? { settlementHold: (threadId: WorkbenchThreadId) => context.settlementHold!(threadId) } : {}),
       runGitArcOwnershipTransition: async (threadId, operation) => await context.transitions.ownership([threadId], operation),
@@ -243,6 +244,11 @@ export default class WorkbenchThreadStateFeature {
           .filter(turnId => !context.isCompactionTurn?.(threadId, turnId)),
       );
     }) ?? (() => undefined);
+    this.unsubscribeIdentities = context.identities.threads.subscribe(threadId => {
+      void this.controller.refreshThreadProvider(threadId).catch(error => context.log?.({
+        source: "THREAD", subject: `${threadId} provider refresh`, status: "failed", error,
+      }));
+    });
   }
 
   async observeProviderNotification(harness: HarnessKind, facts: WorkbenchProviderObservation) {
@@ -252,42 +258,49 @@ export default class WorkbenchThreadStateFeature {
     if (mapped && eventTurnId && this.context.isCompactionTurn?.(mapped.threadId, eventTurnId)) return null;
     if (mapped) {
       const lifecycle = projectId
-        ? await this.controller.observeLifecycleInProject(projectId, harness, mapped.threadId, mapped.event)
-        : await this.controller.observeLifecycle(harness, mapped.threadId, mapped.event);
+        ? await this.controller.observeLifecycleInProject(projectId, mapped.threadId, mapped.event)
+        : await this.controller.observeLifecycle(mapped.threadId, mapped.event);
       observation = { ...mapped, lifecycle };
       if (mapped.event.kind !== "userInputDelivered") return observation;
     }
     if (displayLabel) {
-      await this.controller.observeDisplayLabel(harness, displayLabel.threadId, displayLabel.label, projectId);
+      await this.controller.observeDisplayLabel(displayLabel.threadId, displayLabel.label, projectId);
       return observation;
     }
-    if (turnStarted) await this.controller.observeTurnStarted(harness, turnStarted.threadId, turnStarted.startedAt, projectId);
+    if (turnStarted) await this.controller.observeTurnStarted(turnStarted.threadId, turnStarted.startedAt, projectId);
     return observation;
   }
 
-  private async setProviderThreadTitle(harness: WorkbenchHarness, threadId: string, title: string, cwd: string) {
-    await this.provider(harness).threads.rename(threadId, title);
+  /** The provider a thread runs on now, which receives its native commands. */
+  private threadProvider(threadId: WorkbenchThreadId) {
+    const harness = this.context.identities.threads.provider(threadId);
+    if (!harness) throw new Error("The thread has no provider session.");
+    return this.provider(harness);
   }
 
-  private async findPendingQuestionnaire(harness: WorkbenchHarness, threadId: string) {
-    const identity = await this.context.identities.threads.resolve({ harness, threadId: ThreadReferenceSchema.parse(threadId) });
+  private async setProviderThreadTitle(threadId: WorkbenchThreadId, title: string) {
+    await this.threadProvider(threadId).threads.rename(threadId, title);
+  }
+
+  private async findPendingQuestionnaire(threadId: string) {
+    const identity = await this.context.identities.threads.resolve({ threadId: ThreadReferenceSchema.parse(threadId) });
     if (!identity) return null;
-    const entry = await this.controller.getThreadEntry(identity.projectId, harness, identity.threadId);
+    const entry = await this.controller.getThreadEntry(identity.projectId, identity.threadId);
     return entry?.entryKind === "thread" && entry.pendingQuestionnaire
       ? { projectId: identity.projectId, entry, questionnaire: entry.pendingQuestionnaire } : null;
   }
 
-  private async interruptQuestionnaire(projectId: ProjectId, harness: WorkbenchHarness, threadId: string, questionnaire: WorkbenchDurableQuestionnaire) {
+  private async interruptQuestionnaire(projectId: ProjectId, threadId: string, questionnaire: WorkbenchDurableQuestionnaire) {
     // A pending question only exists beside needs-attention, so work accepted meanwhile clears it and fails this check.
     const isCurrent = async () => {
-      const current = await this.findPendingQuestionnaire(harness, threadId);
+      const current = await this.findPendingQuestionnaire(threadId);
       if (!current || current.projectId !== projectId) return false;
       return current.questionnaire.requestKey === questionnaire.requestKey
         && current.questionnaire.itemId === questionnaire.itemId;
     };
     if (!await isCurrent()) return false;
     try {
-      const provider = this.provider(harness);
+      const provider = this.threadProvider(WorkbenchThreadIdSchema.parse(threadId));
       const turn = await provider.threads.latestTurn(threadId);
       if (!await isCurrent()) return false;
       if (!provider.interactions) throw new Error("Questionnaire interruption is unavailable.");
@@ -346,7 +359,6 @@ export default class WorkbenchThreadStateFeature {
           return {
             id,
             result: {
-              harness: resolved.harness,
               threadId: resolved.thread.id,
               title: currentTitle,
             },
@@ -359,12 +371,7 @@ export default class WorkbenchThreadStateFeature {
           throw new Error("currentTitle must be exact non-empty text when supplied.");
         }
         if (title === currentTitle) {
-          return { id, result: {
-            changed: false,
-            harness: resolved.harness,
-            threadId: resolved.thread.id,
-            title,
-          } };
+          return { id, result: { changed: false, threadId: resolved.thread.id, title } };
         }
         const expectedCurrentTitle = typeof params.currentTitle === "string" ? params.currentTitle : null;
         if (expectedCurrentTitle !== (currentTitle || null)) {
@@ -372,9 +379,10 @@ export default class WorkbenchThreadStateFeature {
             ? `Thread title mismatch. Current title: ${JSON.stringify(currentTitle)}, maybe set by user. Retry with corrected current title if change required.`
             : "Thread title mismatch. No current title is set. Retry without currentTitle.");
         }
-        await this.setProviderThreadTitle(resolved.harness, resolved.thread.id, title, resolved.cwd);
-        await this.controller.setTitle(resolved.projectId, resolved.harness, resolved.thread.id, title);
-        return { id, result: { changed: true, harness: resolved.harness, threadId: resolved.thread.id, title } };
+        const threadId = WorkbenchThreadIdSchema.parse(resolved.thread.id);
+        await this.setProviderThreadTitle(threadId, title);
+        await this.controller.setTitle(resolved.projectId, threadId, title);
+        return { id, result: { changed: true, threadId: resolved.thread.id, title } };
       }
       if (request.method === "workbench/thread/resume") {
         if (!turnId) throw new Error("The managed thread has no current turn to resume.");
@@ -390,6 +398,7 @@ export default class WorkbenchThreadStateFeature {
 
   async dispose() {
     this.unsubscribeItemActivity();
+    this.unsubscribeIdentities();
     await this.controller.dispose();
   }
 
@@ -407,7 +416,7 @@ export default class WorkbenchThreadStateFeature {
     await this.controller.ensureProviderEntry(canonical.projectId, entry);
     return {
       cwd, projectId: canonical.projectId,
-      slot: { kind: "thread" as const, harness, projectId: canonical.projectId, threadId: canonical.threadId },
+      slot: { kind: "thread" as const, projectId: canonical.projectId, threadId: canonical.threadId },
     };
   }
 
@@ -423,7 +432,7 @@ export default class WorkbenchThreadStateFeature {
   }
 
   async readProviderProfile(harness: WorkbenchHarness, thread: ThreadPayload) {
-    return await this.readProfile(harness, await this.providerProfileTarget(harness, thread));
+    return await this.readProfile(await this.providerProfileTarget(harness, thread));
   }
 
   recordAppliedTurnProfile(threadId: string, turnId: string, selection: WorkbenchComposerProfileTargetSelection) {
@@ -434,18 +443,18 @@ export default class WorkbenchThreadStateFeature {
    * A known thread's applied profile from its canonical identity alone, for a fresh native session at `cwd`; reads no provider
    * thread, so a provider can call it while creating that session.
    */
-  async readKnownThreadProfile(harness: WorkbenchHarness, threadId: string, cwd: string) {
+  async readKnownThreadProfile(threadId: string, cwd: string) {
     const canonical = this.context.identities.threads.knownThread(ThreadReferenceSchema.parse(threadId));
-    return await this.readProfile(harness, {
+    return await this.readProfile({
       cwd, projectId: canonical.projectId,
-      slot: { kind: "thread" as const, harness, projectId: canonical.projectId, threadId: canonical.threadId },
+      slot: { kind: "thread" as const, projectId: canonical.projectId, threadId: canonical.threadId },
     });
   }
 
-  private async readProfile(harness: WorkbenchHarness, target: Awaited<ReturnType<WorkbenchThreadStateFeature["providerProfileTarget"]>>) {
+  private async readProfile(target: Awaited<ReturnType<WorkbenchThreadStateFeature["providerProfileTarget"]>>) {
     const selection = await this.controller.readComposerProfileSnapshot(target.slot);
     if (!selection) throw new Error("The thread has no available daemon composer profile.");
-    const entry = await this.controller.getThreadEntry(target.projectId, harness, target.slot.threadId);
+    const entry = await this.controller.getThreadEntry(target.projectId, target.slot.threadId);
     return { selection, subagentName: entry?.entryKind === "subagent" ? entry.name : null, cwd: target.cwd, projectId: target.projectId };
   }
 
@@ -520,27 +529,29 @@ export default class WorkbenchThreadStateFeature {
   async getProviderMcpState(thread: ThreadPayload) {
     const target = await this.providerProfileTarget(thread.harness, thread);
     return {
-      generation: await this.controller.getMcpGeneration(target.projectId, thread.harness, target.slot.threadId),
+      generation: await this.controller.getMcpGeneration(target.projectId, target.slot.threadId),
       projectId: target.projectId,
     };
   }
 
-  async setProviderMcpGeneration(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId, generation: string) {
-    await this.controller.setMcpGeneration(projectId, harness, threadId, generation);
+  async setProviderMcpGeneration(projectId: ProjectId, threadId: WorkbenchThreadId, generation: string) {
+    await this.controller.setMcpGeneration(projectId, threadId, generation);
   }
 
   async installSubagentRelationship(relationship: WorkbenchSubagentRelationship) {
     const project = await this.context.resolveProjectById(relationship.projectId);
-    const thread = await this.provider(relationship.harness).threads.read(relationship.threadId, { background: true });
+    const harness = this.context.identities.threads.provider(relationship.threadId);
+    if (!harness) throw new Error("The committed subagent thread has no provider session.");
+    const thread = await this.provider(harness).threads.read(relationship.threadId, { background: true });
     if (!thread || thread.id !== relationship.threadId) throw new Error("The committed subagent thread could not be read for lifecycle projection.");
-    const providerEntry = normalizeProviderSidebarEntry(relationship.harness, thread, this.context.identities.threads);
+    const providerEntry = normalizeProviderSidebarEntry(harness, thread, this.context.identities.threads);
     if (!providerEntry || providerEntry.entryKind === "draft") throw new Error("The committed subagent thread could not be normalized for lifecycle projection.");
     const projected = this.projectProviderEntries(
       relationship.projectId,
-      relationship.harness,
+      harness,
       [providerEntry],
       { subagents: [relationship] },
-    ).find((entry) => entry.entryKind === "subagent" && entry.identity.threadId === relationship.threadId);
+    ).find((entry) => entry.entryKind === "subagent" && entry.threadId === relationship.threadId);
     if (!projected || projected.entryKind !== "subagent") throw new Error("The committed subagent relationship could not be projected into thread state.");
     await this.context.transitions.run(project.rootPath, async () => {
       await this.controller.ensureProviderEntry(relationship.projectId, projected);
@@ -563,12 +574,10 @@ export default class WorkbenchThreadStateFeature {
       ]);
       return {
         arcs: gitArcs.map((state) => ({
-          harness: state.harness as WorkbenchHarness,
           state: projectGitArc(state)!,
           threadId: state.threadId,
         })),
         plans: gitArcPlans.map((state) => ({
-          harness: state.harness as WorkbenchHarness,
           state: projectGitArcPlan(state)!,
           threadId: state.threadId,
         })),
@@ -640,22 +649,23 @@ export default class WorkbenchThreadStateFeature {
     relationships: SubagentRelationshipList,
   ) {
     // A child in another folder or daemon is projected by its own folder's daemon, never into its parent's project.
-    const harnessRelationships = relationships.subagents.filter((relationship) => relationship.harness === harness && !relationship.location);
+    const harnessRelationships = relationships.subagents.filter((relationship) => !relationship.location
+      && this.context.identities.threads.provider(relationship.threadId) === harness);
     const relationshipKeys = new Set(harnessRelationships.map((relationship) => relationship.threadId));
     // Provider lists may ignore cwd filters. Admission, not the requested filter,
     // establishes which project may receive each row.
     const scopedEntries = providerEntries.filter(entry => entry.entryKind === "draft"
       ? entry.draft.projectId === projectId
-      : this.context.identities.threads.knownThread(entry.identity.threadId).projectId === projectId);
+      : this.context.identities.threads.knownThread(entry.threadId).projectId === projectId);
     const topLevelEntries = scopedEntries
-      .filter((entry) => entry.entryKind !== "thread" || !relationshipKeys.has(entry.identity.threadId));
-    const providerById = new Map(scopedEntries.filter((entry): entry is Extract<WorkbenchObservedThreadEntry, { entryKind: "thread" }> => entry.entryKind === "thread").map((entry) => [entry.identity.threadId, entry]));
+      .filter((entry) => entry.entryKind !== "thread" || !relationshipKeys.has(entry.threadId));
+    const providerById = new Map(scopedEntries.filter((entry): entry is Extract<WorkbenchObservedThreadEntry, { entryKind: "thread" }> => entry.entryKind === "thread").map((entry) => [entry.threadId, entry]));
     return [...topLevelEntries, ...harnessRelationships.map((relationship): WorkbenchObservedThreadEntry => {
       const provider = providerById.get(relationship.threadId);
       const lifecycle = normalizeSubagentProviderLifecycle(provider?.lifecycle);
       return {
         activityAt: provider?.activityAt ?? relationship.updatedAt, createdAt: relationship.createdAt, cwd: relationship.cwd,
-        directSubagentIndex: relationship.directSubagentIndex, entryKind: "subagent", identity: { harness, threadId: relationship.threadId },
+        directSubagentIndex: relationship.directSubagentIndex, entryKind: "subagent", provider: harness, threadId: relationship.threadId,
         lifecycle, name: relationship.name,
         parentThreadId: relationship.parentThreadId, pinned: false, profileId: relationship.profileId, profileName: relationship.profileName,
         ...(relationship.parent ? { parentDaemonId: relationship.parent.daemonId, parentHostname: relationship.parent.hostname } : {}),

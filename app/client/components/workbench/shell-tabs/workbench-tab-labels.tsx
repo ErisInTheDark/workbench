@@ -123,9 +123,9 @@ function ThreadTab({ frame, route }: WorkbenchTabKindProps) {
   const entry = thread?.summary.row ?? null;
   const shown = entry ? describeThreadEntry(entry, { facts: thread?.summary.facts }) : null;
   const title = entry?.title || draft?.title || (target?.kind === "new" ? "New thread" : "Thread");
-  const identity = entry?.identity ?? null;
-  const rename = identity && controls ? async (nextTitle: string) => await controls.setThreadTitle({
-    harness: identity.harness, threadId: identity.threadId, title: nextTitle,
+  const entryThreadId = entry?.threadId ?? null;
+  const rename = entryThreadId && controls ? async (nextTitle: string) => await controls.setThreadTitle({
+    threadId: entryThreadId, title: nextTitle,
   }) : null;
   const Icon = shown?.Icon ?? (draft?.launching ? WorkingThreadIcon : DraftThreadIcon);
   const iconClassName = shown?.statusClassName ?? (draft?.launching ? getWorkbenchThreadStatusClassName("working") : undefined);
@@ -141,8 +141,8 @@ function ThreadTab({ frame, route }: WorkbenchTabKindProps) {
         : title}
       onSelectedActivate={rename ? () => setRenaming(true) : undefined}
       project={location ? <TabProjectRow location={location} /> : null}
-      wrap={identity && projectId && !renaming ? (element: TooltipTrigger) => (
-        <WorkbenchThreadHoverTooltip thread={{ harness: identity.harness, projectId, threadId: identity.threadId }} title={title}>
+      wrap={entryThreadId && projectId && !renaming ? (element: TooltipTrigger) => (
+        <WorkbenchThreadHoverTooltip thread={{ projectId, threadId: entryThreadId }} title={title}>
           {element}
         </WorkbenchThreadHoverTooltip>
       ) : undefined}

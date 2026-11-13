@@ -7,7 +7,6 @@ import { test } from "node:test";
 import type { WorkbenchSubagentSummary } from "workbench-shared/types";
 import {
   getSubagentSummary,
-  getSubagentHarness,
   getSubagentThreadIds,
   getWorkbenchSubagentCommandTargetKey,
   filterSubagentsByParentThreadId,
@@ -39,7 +38,6 @@ const subagent: WorkbenchSubagentSummary = {
   createdAt: 1,
   cwd: "C:/workspace",
   directSubagentIndex: 0,
-  harness: "codex",
   lastActivityAt: 1,
   name: "Mimi",
   parentThreadId: fixtureIdentityValues.WorkbenchThreadId["parent"],
@@ -56,9 +54,6 @@ test("derives child identity exclusively from durable summaries", () => {
   assert.deepEqual(getSubagentThreadIds(summaries), ["child"]);
   assert.equal(getSubagentSummary(summaries, "child"), subagent);
   assert.equal(getSubagentSummary(summaries, "other"), null);
-  assert.equal(getSubagentHarness(summaries, "child", "codex"), "codex");
-  assert.equal(getSubagentHarness([{ ...subagent, harness: "opencode" }], "child", "codex"), "opencode");
-  assert.equal(getSubagentHarness(summaries, "other", "copilot"), "copilot");
   assert.deepEqual(
     filterSubagentThreadSummaries([
       { id: "parent" },

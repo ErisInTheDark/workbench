@@ -33,7 +33,7 @@ async function fixture(context: TestContext) {
     read: async () => ({ page: 1, pages: 1, rows: [] }),
   });
   const submit = (input: object) => controller.submit({
-    category: "bug", channel: "project", cwd: app, harness: "claude", report: "broken", threadId: "thread", title: "Broken", ...input,
+    category: "bug", channel: "project", cwd: app, report: "broken", threadId: "thread", title: "Broken", ...input,
   }, new AbortController().signal);
   return { library, recorded, resolved, submit };
 }

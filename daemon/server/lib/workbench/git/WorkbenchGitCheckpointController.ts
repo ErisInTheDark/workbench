@@ -16,7 +16,6 @@
  */
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
-import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import type {
   GitArcProposalCommitEntry,
   GitArcRestackEdits,
@@ -85,9 +84,7 @@ import {
   checkpointNamespace,
   type CheckpointKind,
   type CheckpointMetadata,
-  type GitArcHarness,
   type GitArcProposalStatus,
-  legacyCheckpointNamespace,
   normalizeCommit,
   normalizeThreadId,
   parseMarkedMetadata,
@@ -120,7 +117,6 @@ export interface GitArcInspectionSnapshot extends GitWorktreeSnapshot {
 
 interface ControllerInput {
   cwd: string;
-  harness?: GitArcHarness;
   threadId: string;
 }
 
@@ -208,43 +204,25 @@ async function resolveRepoRoot(cwd: string) {
   return (await WorkbenchGitRepository.open(cwd)).root;
 }
 
-function normalizeHarness(harness: string | undefined): GitArcHarness {
-  const parsed = ProviderKeySchema.safeParse(harness ?? "codex");
-  if (parsed.success) return parsed.data;
-  throw new Error("A valid checkpoint harness is required.");
+async function readArcOutcome(repository: WorkbenchGitRepository, threadId: string, sourceCheckpoint: string) {
+  return await new GitCheckpointStore(repository).readOutcome(threadId, sourceCheckpoint);
 }
 
-async function readArcOutcome(
-  repository: WorkbenchGitRepository,
-  harness: GitArcHarness,
-  threadId: string,
-  sourceCheckpoint: string,
-  resolveThreadIdentity: GitArcThreadIdentityResolver,
-) {
-  return await new GitCheckpointStore(repository, resolveThreadIdentity).readOutcome(harness, threadId, sourceCheckpoint);
+async function prepareArcOutcome(repository: WorkbenchGitRepository, threadId: string, outcome: ArcOutcome) {
+  return await new GitCheckpointStore(repository).prepareOutcome(threadId, outcome);
 }
 
-async function prepareArcOutcome(
-  repository: WorkbenchGitRepository,
-  harness: GitArcHarness,
-  threadId: string,
-  outcome: ArcOutcome,
-  resolveThreadIdentity: GitArcThreadIdentityResolver,
-) {
-  return await new GitCheckpointStore(repository, resolveThreadIdentity).prepareOutcome(harness, threadId, outcome);
+function checkpointRefName(repoRoot: string, threadId: string, commit: string) {
+  return new GitCheckpointStore(new WorkbenchGitRepository(repoRoot)).checkpointRefName(threadId, commit);
 }
 
-async function checkpointRefName(repoRoot: string, harness: GitArcHarness, threadId: string, commit: string, resolveThreadIdentity: GitArcThreadIdentityResolver) {
-  return await new GitCheckpointStore(new WorkbenchGitRepository(repoRoot), resolveThreadIdentity).checkpointRefName(harness, threadId, commit);
+async function readCheckpoint(repoRoot: string, threadId: string, rawCommit: string): Promise<ReadCheckpointResult> {
+  return await new GitCheckpointStore(new WorkbenchGitRepository(repoRoot)).readCheckpoint(threadId, rawCommit);
 }
 
-async function readCheckpoint(repoRoot: string, harness: GitArcHarness, threadId: string, rawCommit: string, resolveThreadIdentity: GitArcThreadIdentityResolver): Promise<ReadCheckpointResult> {
-  return await new GitCheckpointStore(new WorkbenchGitRepository(repoRoot), resolveThreadIdentity).readCheckpoint(harness, threadId, rawCommit);
-}
-
-async function readRestorableCheckpoint(repoRoot: string, harness: GitArcHarness, threadId: string, rawCommit: string, resolveThreadIdentity: GitArcThreadIdentityResolver) {
+async function readRestorableCheckpoint(repoRoot: string, threadId: string, rawCommit: string) {
   const repository = new WorkbenchGitRepository(repoRoot);
-  const checkpoint = await readCheckpoint(repoRoot, harness, threadId, rawCommit, resolveThreadIdentity);
+  const checkpoint = await readCheckpoint(repoRoot, threadId, rawCommit);
   const currentHead = await repository.headOrNull();
   if (checkpoint.parent !== currentHead) throw new Error("Checkpoint parent differs from current HEAD. Ask the user before overriding.");
   return checkpoint;
@@ -279,17 +257,17 @@ export default class WorkbenchGitCheckpointController {
       findClaimCollisions: async (identity, paths) => await this.findEditClaimCollisions(identity, paths),
       releaseClaims: async input => await this.removeFromArc(input),
     };
-    this.editSessions = new GitArcEditSessionController(this.editArcPort, resolveThreadIdentity);
+    this.editSessions = new GitArcEditSessionController(this.editArcPort);
   }
 
   /** The worktree as one owner builds it; hold the repository read gate around this only. */
   async readClaimView(input: ControllerInput & Pick<GitArcClaimViewInput, "holdOwn" | "signal" | "stackParentThreadId">) {
-    return await this.views.readClaimView({ ...input, harness: normalizeHarness(input.harness) });
+    return await this.views.readClaimView(input);
   }
 
   /** That view's held paths and baseline, without composing it; hold the repository read gate around this only. */
   async readHeldPaths(input: ControllerInput & Pick<GitArcClaimViewInput, "holdOwn" | "signal" | "stackParentThreadId">) {
-    return await this.views.readHeldPaths({ ...input, harness: normalizeHarness(input.harness) });
+    return await this.views.readHeldPaths(input);
   }
 
   /** Held paths' baseline bytes, outside any Git gate: the baseline tree is immutable. */
@@ -317,7 +295,7 @@ export default class WorkbenchGitCheckpointController {
   }
 
   private store(repository: WorkbenchGitRepository) {
-    return new GitCheckpointStore(repository, this.resolveThreadIdentity);
+    return new GitCheckpointStore(repository);
   }
 
   private stack(repository: WorkbenchGitRepository) {
@@ -331,7 +309,7 @@ export default class WorkbenchGitCheckpointController {
   ) {
     return await GitObjectReadSession.run(async () => {
       const repository = await WorkbenchGitRepository.open(input.cwd);
-      const identity = { harness: normalizeHarness(input.harness), threadId: input.threadId };
+      const identity = { threadId: input.threadId };
       return operation.action === "stack"
         ? await this.stack(repository).prepareStack(identity, operation, this.proposals.stackStatusResolver(repository))
         : await this.stack(repository).prepareUnstack(identity, operation.layerId);
@@ -342,7 +320,7 @@ export default class WorkbenchGitCheckpointController {
   async readTopStackLayer(input: ControllerInput) {
     return await GitObjectReadSession.run(async () => {
       const repository = await WorkbenchGitRepository.open(input.cwd);
-      return await this.stack(repository).topOwnLayer({ harness: normalizeHarness(input.harness), threadId: input.threadId });
+      return await this.stack(repository).topOwnLayer({ threadId: input.threadId });
     });
   }
 
@@ -366,7 +344,7 @@ export default class WorkbenchGitCheckpointController {
     return await GitObjectReadSession.run(async () => {
       const repository = await WorkbenchGitRepository.open(input.cwd);
       const { replacements: _replacements, ...result } = await new GitArcStackEditor(repository, this.resolveThreadIdentity).apply(
-        { harness: normalizeHarness(input.harness), threadId: input.threadId },
+        { threadId: input.threadId },
         { drop: input.drop ?? [], dryRun: input.dryRun ?? false, fold: input.fold ?? [], partial: input.partial ?? false, strip: input.strip ?? [] },
       );
       return result;
@@ -388,25 +366,23 @@ export default class WorkbenchGitCheckpointController {
   async findPlanClaimCollisions({
     checkpointCommit: requestedCommit,
     cwd,
-    harness: rawHarness,
     threadId,
   }: ControllerInput & { checkpointCommit?: string }): Promise<GitArcPlanClaimCollisionResult> {
     return await GitObjectReadSession.run(async () => {
       const repository = await WorkbenchGitRepository.open(cwd);
-      const harness = normalizeHarness(rawHarness);
       const registry = this.registry(repository);
-      const current = await registry.find({ harness, threadId });
+      const current = await registry.find({ threadId });
       const checkpointCommit = requestedCommit
         ?? (current?.phase === "plan" ? current.checkpointCommit : null);
       if (!checkpointCommit) throw new Error("This thread does not have an inactive Git arc plan.");
-      const checkpoint = await readCheckpoint(repository.root, harness, threadId, checkpointCommit, this.resolveThreadIdentity);
+      const checkpoint = await readCheckpoint(repository.root, threadId, checkpointCommit);
       if (!checkpoint.metadata || checkpoint.metadata.kind !== "plan" || !checkpoint.metadata.scopePaths.length) {
         throw new Error("The selected checkpoint is not an inactive Git arc plan.");
       }
       const scopePaths = (await partitionIgnoredGitArcPaths(repository, checkpoint.metadata.scopePaths)).paths;
       return {
         checkpointCommit: checkpoint.checkpointCommit,
-        collisions: findGitArcCollisions(await registry.list(), { harness, threadId }, scopePaths),
+        collisions: findGitArcCollisions(await registry.list(), { threadId }, scopePaths),
         repoRoot: repository.root,
         scopePaths,
       };
@@ -414,19 +390,18 @@ export default class WorkbenchGitCheckpointController {
   }
 
   private async requireActiveArc(
-    { cwd, harness: rawHarness, threadId }: ControllerInput,
+    { cwd, threadId }: ControllerInput,
     inspection?: GitArcInspectionSnapshot,
   ) {
     const repository = inspection?.repository ?? await WorkbenchGitRepository.open(cwd);
-    const harness = normalizeHarness(rawHarness);
     const registry = this.registry(repository);
     const active = inspection
       ? inspection.entries.find((entry) => (
-        entry.harness === harness && entry.threadId === normalizeThreadId(threadId)
+        entry.threadId === normalizeThreadId(threadId)
       )) ?? null
-      : await registry.find({ harness, threadId });
+      : await registry.find({ threadId });
     if (!active || active.phase !== "active") throw new Error("This thread does not own an active Git arc.");
-    const checkpoint = await readCheckpoint(repository.root, harness, threadId, active.checkpointCommit, this.resolveThreadIdentity);
+    const checkpoint = await readCheckpoint(repository.root, threadId, active.checkpointCommit);
     const metadata = requireArcMetadata(checkpoint);
     if (
       metadata.scopePaths.length !== active.claimedPaths.length
@@ -434,7 +409,7 @@ export default class WorkbenchGitCheckpointController {
     ) {
       throw new Error("The active Git arc registry does not match its checkpoint claim set.");
     }
-    return { active, checkpoint, harness, metadata, registry, repository };
+    return { active, checkpoint, metadata, registry, repository };
   }
 
   private async requireMutableActiveArc(input: ControllerInput) {
@@ -443,17 +418,15 @@ export default class WorkbenchGitCheckpointController {
       checkpointCommit: activeArc.active.checkpointCommit,
       cwd: activeArc.repository.root,
       repository: activeArc.repository,
-      harness: activeArc.harness,
       threadId: input.threadId,
     });
     return activeArc;
   }
 
-  private async requireReleasableArc({ cwd, harness: rawHarness, threadId }: ControllerInput) {
+  private async requireReleasableArc({ cwd, threadId }: ControllerInput) {
     const repository = await WorkbenchGitRepository.open(cwd);
-    const harness = normalizeHarness(rawHarness);
     const registry = this.registry(repository);
-    const active = await registry.find({ harness, threadId });
+    const active = await registry.find({ threadId });
     const lifecycle = active?.phase === "plan"
       ? active.retainedArc
       : active?.phase === "resolved"
@@ -469,9 +442,9 @@ export default class WorkbenchGitCheckpointController {
     if (!active || !lifecycle || lifecycle.phase !== "active" || !lifecycle.claimedPaths.length) {
       throw new Error("This thread does not own any live Git arc claims.");
     }
-    const checkpoint = await readCheckpoint(repository.root, harness, threadId, lifecycle.checkpointCommit, this.resolveThreadIdentity);
+    const checkpoint = await readCheckpoint(repository.root, threadId, lifecycle.checkpointCommit);
     requireArcMetadata(checkpoint);
-    return { active, checkpoint, harness, lifecycle, registry, repository };
+    return { active, checkpoint, lifecycle, registry, repository };
   }
 
   private async partitionArcReleaseClaims(
@@ -541,7 +514,6 @@ export default class WorkbenchGitCheckpointController {
   private async finishArcRelease({
     active,
     checkpoint,
-    harness,
     lifecycle,
     registry,
     repository,
@@ -558,8 +530,8 @@ export default class WorkbenchGitCheckpointController {
       }
       : { ...active, activeClaimedPaths: [], claimedPaths: [], phase: "resolved" as const };
     const registryMutation = await registry.prepareSet(releasedEntry, active.checkpointCommit);
-    const previousOutcome = await readArcOutcome(repository, harness, threadId, checkpoint.checkpointCommit, this.resolveThreadIdentity);
-    const outcomeUpdate = await prepareArcOutcome(repository, harness, threadId, {
+    const previousOutcome = await readArcOutcome(repository, threadId, checkpoint.checkpointCommit);
+    const outcomeUpdate = await prepareArcOutcome(repository, threadId, {
       acceptedProposals: previousOutcome?.acceptedProposals ?? [],
       committedSha: previousOutcome?.committedSha ?? null,
       proposalId: previousOutcome?.proposalId ?? null,
@@ -567,7 +539,7 @@ export default class WorkbenchGitCheckpointController {
       status: "released",
       successorCheckpoint: null,
       version: 1,
-    }, this.resolveThreadIdentity);
+    });
     await repository.updateRefs([
       outcomeUpdate,
       ...registryMutation.updates,
@@ -587,7 +559,6 @@ export default class WorkbenchGitCheckpointController {
   private async createActiveSuccessor({
     active,
     activeClaimedPaths,
-    harness,
     metadata,
     parent,
     registry,
@@ -599,7 +570,6 @@ export default class WorkbenchGitCheckpointController {
   }: {
     active: GitArcRegistryEntry;
     activeClaimedPaths: string[];
-    harness: GitArcHarness;
     metadata: CheckpointMetadata;
     parent: string | null;
     registry: GitArcRegistry;
@@ -620,12 +590,11 @@ export default class WorkbenchGitCheckpointController {
       version: 3,
     };
     const checkpointCommit = await repository.createCommitFromTree(tree, parent, checkpointMessage(nextMetadata));
-    const checkpointRef = await checkpointRefName(repository.root, harness, threadId, checkpointCommit, this.resolveThreadIdentity);
+    const checkpointRef = checkpointRefName(repository.root, threadId, checkpointCommit);
     const registryMutation = await registry.prepareClaim({
       activeClaimedPaths,
       checkpointCommit,
       claimedPaths: scopePaths,
-      harness,
       intentDescription: active.intentDescription,
       intentName: nextMetadata.intentName ?? active.intentName,
       // Proposals are frozen snapshots validated at commit time, so edit sessions keep every one listed and committable.
@@ -635,14 +604,14 @@ export default class WorkbenchGitCheckpointController {
       phase: "active",
       threadId,
     }, { expectedCheckpointCommit: active.checkpointCommit });
-    const outcomeUpdate = await prepareArcOutcome(repository, harness, threadId, {
+    const outcomeUpdate = await prepareArcOutcome(repository, threadId, {
       committedSha: null,
       proposalId: active.proposalId ?? null,
       sourceCheckpoint: active.checkpointCommit,
       status: "continued",
       successorCheckpoint: checkpointCommit,
       version: 1,
-    }, this.resolveThreadIdentity);
+    });
     const publish = async () => await repository.updateRefs([
       { newValue: checkpointCommit, oldValue: null, ref: checkpointRef },
       outcomeUpdate,
@@ -669,7 +638,7 @@ export default class WorkbenchGitCheckpointController {
       return await Promise.all(entries.map(async (entry) => ({
         ...entry,
         proposalStatus: entry.proposalId
-          ? (await store.readProposal(normalizeHarness(entry.harness), entry.threadId, entry.proposalId)).metadata.status
+          ? (await store.readProposal(entry.threadId, entry.proposalId)).metadata.status
           : null,
       })));
     });
@@ -680,23 +649,22 @@ export default class WorkbenchGitCheckpointController {
       const repository = await WorkbenchGitRepository.tryOpen(cwd);
       if (!repository) return [];
       return (await this.registry(repository).list()).flatMap((entry) => {
-        return entry.claimedPaths.length ? [{ harness: entry.harness, threadId: entry.threadId }] : [];
+        return entry.claimedPaths.length ? [{ threadId: entry.threadId }] : [];
       });
     });
   }
 
-  async findActiveClaim({ cwd, harness: rawHarness, threadId }: ControllerInput): Promise<GitArcActiveClaim | null> {
+  async findActiveClaim({ cwd, threadId }: ControllerInput): Promise<GitArcActiveClaim | null> {
     return await GitObjectReadSession.run(async () => {
       const repository = await WorkbenchGitRepository.tryOpen(cwd);
       if (!repository) return null;
-      const harness = normalizeHarness(rawHarness);
       const store = this.store(repository);
-      const entry = await this.registry(repository).find({ harness, threadId });
+      const entry = await this.registry(repository).find({ threadId });
       if (!entry || entry.phase !== "active" || !entry.claimedPaths.length) return null;
       return {
         ...entry,
         proposalStatus: entry.proposalId
-          ? (await store.readProposal(harness, threadId, entry.proposalId)).metadata.status
+          ? (await store.readProposal(threadId, entry.proposalId)).metadata.status
           : null,
       };
     });
@@ -718,18 +686,16 @@ export default class WorkbenchGitCheckpointController {
     return await GitObjectReadSession.run(() => this.proposals.findLifecycleState(input));
   }
 
-  async hasLiveClaimsAtRepoRoot({ cwd, harness: rawHarness, threadId }: ControllerInput) {
+  async hasLiveClaimsAtRepoRoot({ cwd, threadId }: ControllerInput) {
     return await GitObjectReadSession.run(async () => {
-      const harness = normalizeHarness(rawHarness);
-      const entry = await this.registry(new WorkbenchGitRepository(cwd)).find({ harness, threadId });
+      const entry = await this.registry(new WorkbenchGitRepository(cwd)).find({ threadId });
       return Boolean(entry && getGitArcLiveClaimPaths(entry).length);
     });
   }
 
-  async blocksThreadSettlementAtRepoRoot({ cwd, harness: rawHarness, threadId }: ControllerInput) {
+  async blocksThreadSettlementAtRepoRoot({ cwd, threadId }: ControllerInput) {
     return await GitObjectReadSession.run(async () => {
-      const harness = normalizeHarness(rawHarness);
-      const entry = await this.registry(new WorkbenchGitRepository(cwd)).find({ harness, threadId });
+      const entry = await this.registry(new WorkbenchGitRepository(cwd)).find({ threadId });
       return Boolean(entry && (getGitArcLiveClaimPaths(entry).length || entry.phase === "stashed" || entry.savedStash));
     });
   }
@@ -742,16 +708,15 @@ export default class WorkbenchGitCheckpointController {
     return await GitObjectReadSession.run(() => this.plans.findPlanState(input));
   }
 
-  async releaseActiveClaim({ cwd, harness: rawHarness, threadId }: ControllerInput): Promise<void> {
+  async releaseActiveClaim({ cwd, threadId }: ControllerInput): Promise<void> {
     await GitObjectReadSession.run(async () => {
       const repository = await WorkbenchGitRepository.tryOpen(cwd);
       if (!repository) return;
-      const harness = normalizeHarness(rawHarness);
       const registry = this.registry(repository);
-      const active = await registry.find({ harness, threadId });
+      const active = await registry.find({ threadId });
       if (!active) return;
       const mutation = await registry.prepareRelease(
-        { harness, threadId },
+        { threadId },
         { expectedCheckpointCommit: active.checkpointCommit },
       );
       if (mutation) await repository.updateRefs(mutation.updates);
@@ -760,13 +725,13 @@ export default class WorkbenchGitCheckpointController {
 
   /** Releases clean claims; `disown` releases every claim, or only the selected `paths`, dirty or clean. */
   async releaseArc({
-    cwd, disown, harness: rawHarness, paths = [], threadId,
+    cwd, disown, paths = [], threadId,
   }: ControllerInput & { disown: boolean; paths?: string[] }): Promise<GitArcReleaseResult> {
     return await GitObjectReadSession.run(async () => {
       if (paths.length && !disown) {
         throw new Error("Selected release requires disown. Transfer selected claims to a subagent instead.");
       }
-      const releasable = await this.requireReleasableArc({ cwd, harness: rawHarness, threadId });
+      const releasable = await this.requireReleasableArc({ cwd, threadId });
       const ownership = await new GitArcClaimOwnershipController(
         releasable.repository,
         this.resolveThreadIdentity,
@@ -814,7 +779,6 @@ export default class WorkbenchGitCheckpointController {
       if (releasable.active.phase !== "plan") {
         const { kind: _kind, removedClaims, ...result } = await this.lifecycle.claims({
           cwd: releasable.repository.root,
-          harness: releasable.harness,
           threadId,
           inherit: true,
           removePaths: cleanClaims,
@@ -839,7 +803,6 @@ export default class WorkbenchGitCheckpointController {
       const { kind: _kind, removedClaims, ...result } = await this.lifecycle.claims({
         cwd: releasable.repository.root,
         disown: true,
-        harness: releasable.harness,
         inherit: true,
         removePaths: selected,
         threadId: releasable.threadId,
@@ -880,12 +843,11 @@ export default class WorkbenchGitCheckpointController {
   }
 
   async pruneThreadHistory({
-    cwd, durableProposalIds, harness: rawHarness, threadId,
+    cwd, durableProposalIds, threadId,
   }: ControllerInput & { durableProposalIds?: string[] }): Promise<GitArcRetentionResult> {
     return await GitObjectReadSession.run(() => new GitArcRetentionController(this.resolveThreadIdentity).pruneThread({
       cwd,
       durableProposalIds: durableProposalIds ?? [],
-      harness: normalizeHarness(rawHarness),
       threadId,
     }));
   }
@@ -904,24 +866,23 @@ export default class WorkbenchGitCheckpointController {
   }
 
   async canPruneThreadHistory({
-    cwd, durableProposalIds, harness: rawHarness, threadId,
+    cwd, durableProposalIds, threadId,
   }: ControllerInput & { durableProposalIds?: string[] }) {
     return await GitObjectReadSession.run(() => new GitArcRetentionController(this.resolveThreadIdentity).canPruneThread({
-      cwd, durableProposalIds: durableProposalIds ?? [], harness: normalizeHarness(rawHarness), threadId,
+      cwd, durableProposalIds: durableProposalIds ?? [], threadId,
     }));
   }
 
   async createPlan({
     adoptPaths,
     cwd,
-    harness: rawHarness,
     intentName,
     intentDescription = "",
     paths: rawPaths,
     stackParentThreadId,
     threadId,
   }: ControllerInput & { adoptPaths?: string[]; intentDescription?: string; intentName: string; paths: string[]; stackParentThreadId?: string | null }): Promise<GitCheckpointCreateResult | GitArcNoopResult> {
-    return await GitObjectReadSession.run(() => this.plans.createPlan({ adoptPaths, cwd, harness: rawHarness, intentDescription, intentName, paths: rawPaths, stackParentThreadId, threadId }));
+    return await GitObjectReadSession.run(() => this.plans.createPlan({ adoptPaths, cwd, intentDescription, intentName, paths: rawPaths, stackParentThreadId, threadId }));
   }
 
   async addToPlan(input: ControllerInput & { paths: string[] }) {
@@ -940,8 +901,8 @@ export default class WorkbenchGitCheckpointController {
     return await GitObjectReadSession.run(() => this.plans.createAndStartPlan(input));
   }
 
-  async startArc({ checkpointCommit, cwd, harness: rawHarness, threadId }: ControllerInput & { checkpointCommit?: string }): Promise<GitArcStartResult | GitArcNoopResult> {
-    return await GitObjectReadSession.run(() => this.plans.startArc({ checkpointCommit, cwd, harness: rawHarness, threadId }));
+  async startArc({ checkpointCommit, cwd, threadId }: ControllerInput & { checkpointCommit?: string }): Promise<GitArcStartResult | GitArcNoopResult> {
+    return await GitObjectReadSession.run(() => this.plans.startArc({ checkpointCommit, cwd, threadId }));
   }
 
   async continueArc(input: ControllerInput & { checkpointCommit?: string }) {
@@ -964,14 +925,12 @@ export default class WorkbenchGitCheckpointController {
     return await GitObjectReadSession.run(async () => {
       const inspection = existingInspection ?? await this.createInspectionSnapshot(input.cwd);
       const { repository, entries, head, tree } = inspection;
-      const harness = normalizeHarness(input.harness);
       const owner = await this.resolveThreadIdentity({
-        harness,
         repositoryRoot: repository.root,
         threadId: input.threadId,
       });
       const current = owner
-        ? entries.find(entry => entry.harness === harness && entry.threadId === normalizeThreadId(owner.threadId))
+        ? entries.find(entry => entry.threadId === normalizeThreadId(owner.threadId))
         : undefined;
       const ownership = current
         ? await new GitArcClaimOwnershipController(repository, this.resolveThreadIdentity).project(current, tree)
@@ -999,17 +958,15 @@ export default class WorkbenchGitCheckpointController {
       if (claims.length && current?.phase === "active") {
         const checkpoint = await readCheckpoint(
           repository.root,
-          harness,
           owner?.threadId ?? input.threadId,
           current.checkpointCommit,
-          this.resolveThreadIdentity,
         );
         const restoredFromStash = checkpoint.metadata?.restoredFromStash;
         let evidence = typeof restoredFromStash === "object" ? restoredFromStash : null;
         if (restoredFromStash === true) {
           // Older restored checkpoints kept no evidence; their stash snapshot may since be deleted or replaced.
-          const restored = await new GitArcClaimLossStore(repository, this.resolveThreadIdentity)
-            .read({ harness, threadId: owner?.threadId ?? input.threadId });
+          const restored = await new GitArcClaimLossStore(repository)
+            .read({ threadId: owner?.threadId ?? input.threadId });
           if (restored?.frozen) {
             evidence = { head: restored.head, paths: await repository.listChangedPaths(restored.head, restored.commit, restored.paths) };
           } else {
@@ -1042,7 +999,7 @@ export default class WorkbenchGitCheckpointController {
       }
       if (!claims.length && !savedPaths.length) {
         const lost = owner
-          ? await new GitArcClaimLossStore(repository, this.resolveThreadIdentity).read({ harness, threadId: owner.threadId })
+          ? await new GitArcClaimLossStore(repository).read({ threadId: owner.threadId })
           : null;
         if (lost) {
           const drift = await collectGitArcDrift({
@@ -1076,15 +1033,15 @@ export default class WorkbenchGitCheckpointController {
   }
 
   /** Live claims of the caller's active arc, or null when it has none. */
-  private async findOwnedArcClaimPaths({ cwd, harness, threadId }: ControllerInput) {
+  private async findOwnedArcClaimPaths({ cwd, threadId }: ControllerInput) {
     const repository = await WorkbenchGitRepository.open(cwd);
-    const active = await this.registry(repository).find({ harness: normalizeHarness(harness), threadId });
+    const active = await this.registry(repository).find({ threadId });
     return active?.phase === "active" ? getGitArcLiveClaimPaths(active) : null;
   }
 
-  private async findEditClaimCollisions({ cwd, harness, threadId }: ControllerInput, paths: string[]) {
+  private async findEditClaimCollisions({ cwd, threadId }: ControllerInput, paths: string[]) {
     const repository = await WorkbenchGitRepository.open(cwd);
-    return findGitArcCollisions(await this.registry(repository).list(), { harness: normalizeHarness(harness), threadId }, paths)
+    return findGitArcCollisions(await this.registry(repository).list(), { threadId }, paths)
       .map(({ entry, overlaps }) => ({
         owner: (entry.phase === "plan" && entry.retainedArc ? entry.retainedArc.intentName : entry.intentName) || entry.threadId,
         paths: [...new Set(overlaps.map(({ requestedPath }) => requestedPath))],
@@ -1096,12 +1053,12 @@ export default class WorkbenchGitCheckpointController {
    * Claims exact Git-visible edit paths in the caller's active arc. `write` changes the worktree inside successor
    * publication, so a failed publication leaves its rollback to the writer.
    */
-  private async claimArcEditPaths({ claimPaths, cwd, harness: rawHarness, threadId, write }: ControllerInput & {
+  private async claimArcEditPaths({ claimPaths, cwd, threadId, write }: ControllerInput & {
     claimPaths: string[];
     write: (publish: () => Promise<void>, additionalClaims: string[]) => Promise<void>;
   }) {
     return await GitObjectReadSession.run(async () => {
-      const { active, checkpoint, harness, metadata, registry, repository } = await this.requireMutableActiveArc({ cwd, harness: rawHarness, threadId });
+      const { active, checkpoint, metadata, registry, repository } = await this.requireMutableActiveArc({ cwd, threadId });
       const currentHead = await repository.headOrNull();
       const drift = await new GitArcStackController(repository, this.resolveThreadIdentity)
         .arcDrift(active, checkpoint, metadata.scopePaths, currentHead);
@@ -1124,20 +1081,20 @@ export default class WorkbenchGitCheckpointController {
         .sort((left, right) => left.localeCompare(right));
       const tree = await repository.writeTreeWithPathsFromSource(currentHead, checkpoint.checkpointCommit, metadata.scopePaths);
       return await this.createActiveSuccessor({
-        active, activeClaimedPaths, harness, metadata, parent: currentHead, registry, repository, scopePaths, threadId, tree,
+        active, activeClaimedPaths, metadata, parent: currentHead, registry, repository, scopePaths, threadId, tree,
         withPublish: async (publish) => await write(publish, additionalClaims),
       });
     });
   }
 
   private async compareActiveArc(
-    { cwd, harness: rawHarness, patches, paths: rawPaths, signal, threadId }: ControllerInput & {
+    { cwd, patches, paths: rawPaths, signal, threadId }: ControllerInput & {
       patches?: boolean; paths?: string[]; signal?: AbortSignal;
     },
     inspection: GitArcInspectionSnapshot,
   ): Promise<GitCheckpointCompareResult> {
-    const { active, checkpoint, harness, metadata, repository } = await this.requireActiveArc(
-      { cwd, harness: rawHarness, threadId },
+    const { active, checkpoint, metadata, repository } = await this.requireActiveArc(
+      { cwd, threadId },
       inspection,
     );
     const ownership = await new GitArcClaimOwnershipController(repository, this.resolveThreadIdentity)
@@ -1147,7 +1104,6 @@ export default class WorkbenchGitCheckpointController {
       checkpointCommit: checkpoint.checkpointCommit,
       checkpointParent: checkpoint.parent,
       cwd: repository.root,
-      harness,
       repository,
       threadId,
     });
@@ -1179,11 +1135,10 @@ export default class WorkbenchGitCheckpointController {
       const hasUncommittedChanges = async (paths: string[]) =>
         (await repository.listChangedPaths(inspection.head, inspection.tree, paths, signal)).length > 0;
       if (!input.ref) {
-        const current = inspection.entries.find((entry) => entry.harness === normalizeHarness(input.harness)
-          && entry.threadId === normalizeThreadId(input.threadId));
+        const current = inspection.entries.find((entry) => entry.threadId === normalizeThreadId(input.threadId));
         if (!current || !getGitArcLiveClaimPaths(current).length) {
-          const lost = await new GitArcClaimLossStore(repository, this.resolveThreadIdentity)
-            .read({ harness: normalizeHarness(input.harness), threadId: input.threadId });
+          const lost = await new GitArcClaimLossStore(repository)
+            .read({ threadId: input.threadId });
           if (lost) {
             const paths = input.paths?.length ? repository.normalizePaths(input.paths) : lost.paths;
             return {
@@ -1212,7 +1167,7 @@ export default class WorkbenchGitCheckpointController {
           if (input.paths?.length) {
             input = { ...input, ref: current.checkpointCommit };
           } else {
-            const checkpoint = await readCheckpoint(repository.root, normalizeHarness(input.harness), input.threadId, current.checkpointCommit, this.resolveThreadIdentity);
+            const checkpoint = await readCheckpoint(repository.root, input.threadId, current.checkpointCommit);
             return {
               checkpointCommit: checkpoint.checkpointCommit, checkpointRef: checkpoint.checkpointRef,
               phase: "resolved", changes: [], scopePaths: [], hasUncommittedChanges: false,
@@ -1222,8 +1177,7 @@ export default class WorkbenchGitCheckpointController {
         }
       }
       if (input.ref && !ARC_SHA.test(input.ref)) {
-        const harness = normalizeHarness(input.harness);
-        const proposal = await this.store(repository).readProposal(harness, input.threadId, input.ref);
+        const proposal = await this.store(repository).readProposal(input.threadId, input.ref);
         const paths = input.paths?.length ? repository.normalizePaths(input.paths) : repository.normalizePaths(proposal.metadata.paths);
         return {
           changes: await changesOf(proposal.proposalCommit, paths),
@@ -1237,12 +1191,11 @@ export default class WorkbenchGitCheckpointController {
       }
       if (input.ref) {
         const repoRoot = repository.root;
-        const harness = normalizeHarness(input.harness);
-        const checkpoint = await readCheckpoint(repoRoot, harness, input.threadId, input.ref, this.resolveThreadIdentity);
+        const checkpoint = await readCheckpoint(repoRoot, input.threadId, input.ref);
         const metadata = checkpoint.metadata;
         if (metadata?.kind === "arc") {
           const active = inspection.entries.find((entry) => (
-            entry.harness === harness && entry.threadId === normalizeThreadId(input.threadId)
+            entry.threadId === normalizeThreadId(input.threadId)
           ));
           if (active?.phase === "active" && active.checkpointCommit === checkpoint.checkpointCommit) return await this.compareActiveArc(input, inspection);
         }
@@ -1306,7 +1259,6 @@ export default class WorkbenchGitCheckpointController {
     description,
     freshDescription,
     freshTitle,
-    harness: rawHarness,
     paths: rawPaths,
     threadId,
     title,
@@ -1326,7 +1278,6 @@ export default class WorkbenchGitCheckpointController {
       description,
       freshDescription,
       freshTitle,
-      harness: rawHarness,
       paths: rawPaths,
       threadId,
       title,
@@ -1335,13 +1286,12 @@ export default class WorkbenchGitCheckpointController {
 
   async getProposal({
     cwd,
-    harness: rawHarness,
     includeNewer,
     includeUnclaimed,
     proposalId,
     threadId,
   }: ControllerInput & { includeNewer: boolean; includeUnclaimed?: boolean; proposalId: string }): Promise<GitCheckpointProposal> {
-    return await GitObjectReadSession.run(() => this.proposals.getProposal({ cwd, harness: rawHarness, includeNewer, includeUnclaimed, proposalId, threadId }));
+    return await GitObjectReadSession.run(() => this.proposals.getProposal({ cwd, includeNewer, includeUnclaimed, proposalId, threadId }));
   }
 
   async rescindProposal(input: ControllerInput & { proposalId: string }) {
@@ -1351,7 +1301,6 @@ export default class WorkbenchGitCheckpointController {
   async commitProposal({
     cwd,
     description,
-    harness: rawHarness,
     includeNewer,
     unclaimedSelection,
     mode,
@@ -1366,7 +1315,7 @@ export default class WorkbenchGitCheckpointController {
     proposalId: string;
     title: string;
   }): Promise<GitCheckpointProposal> {
-    return await GitObjectReadSession.run(() => this.proposals.commitProposal({ cwd, description, harness: rawHarness, includeNewer, unclaimedSelection, mode, proposalId, threadId, title }));
+    return await GitObjectReadSession.run(() => this.proposals.commitProposal({ cwd, description, includeNewer, unclaimedSelection, mode, proposalId, threadId, title }));
   }
 
   /** Lands proposals in order in one operation; the first failure stops the batch and is returned, not thrown. */
@@ -1394,13 +1343,13 @@ export default class WorkbenchGitCheckpointController {
     return new GitProcessDocumentStore(repository, this.resolveThreadIdentity);
   }
 
-  async admitProcessDocuments({ cwd, harness, paths, threadId }: { cwd: string; harness: string; paths: readonly string[]; threadId: string }) {
-    await this.processDocuments(new WorkbenchGitRepository(await resolveRepoRoot(cwd))).admit({ harness: normalizeHarness(harness), threadId }, paths);
+  async admitProcessDocuments({ cwd, paths, threadId }: { cwd: string; paths: readonly string[]; threadId: string }) {
+    await this.processDocuments(new WorkbenchGitRepository(await resolveRepoRoot(cwd))).admit({ threadId }, paths);
   }
 
-  async backupProcessDocuments({ cwd, harness, paths, threadId }: { cwd: string; harness: string; paths: readonly string[]; threadId: string }) {
+  async backupProcessDocuments({ cwd, paths, threadId }: { cwd: string; paths: readonly string[]; threadId: string }) {
     return await GitObjectReadSession.run(async () => (
-      await this.processDocuments(new WorkbenchGitRepository(await resolveRepoRoot(cwd))).backup({ harness: normalizeHarness(harness), threadId }, paths)
+      await this.processDocuments(new WorkbenchGitRepository(await resolveRepoRoot(cwd))).backup({ threadId }, paths)
     ));
   }
 
@@ -1409,34 +1358,32 @@ export default class WorkbenchGitCheckpointController {
     checkpointCommit,
     confirmRestore,
     cwd,
-    harness: rawHarness,
     paths: rawPaths,
     threadId,
   }: ControllerInput & { checkpointCommit?: string; confirmRestore?: boolean; paths?: string[] }): Promise<GitArcRestoreResult> {
     return await GitObjectReadSession.run(async () => {
       const repoRoot = await resolveRepoRoot(cwd);
-      const harness = normalizeHarness(rawHarness);
       const repository = new WorkbenchGitRepository(repoRoot);
       if (!checkpointCommit) {
         if (!rawPaths?.length || confirmRestore) throw new Error("Checkpoint restore requires a checkpoint ref.");
-        const active = await this.registry(repository).find({ harness, threadId });
+        const active = await this.registry(repository).find({ threadId });
         if (active?.phase !== "active") throw new Error("This thread does not own an active Git arc.");
         await this.requireRestorableClaims(repository, active, repository.normalizePaths(rawPaths));
-        return await this.restoreArc({ checkpointCommit: active.checkpointCommit, cwd: repoRoot, harness, paths: rawPaths, threadId });
+        return await this.restoreArc({ checkpointCommit: active.checkpointCommit, cwd: repoRoot, paths: rawPaths, threadId });
       }
       const backupRevision = parseProcessDocumentRevision(checkpointCommit);
       if (backupRevision !== null) {
         if (!rawPaths?.length) throw new Error("Process document restore needs paths.");
-        return await this.processDocuments(repository).restore({ harness, threadId }, backupRevision, rawPaths);
+        return await this.processDocuments(repository).restore({ threadId }, backupRevision, rawPaths);
       }
       if (!ARC_SHA.test(checkpointCommit)) {
         if (!rawPaths?.length || confirmRestore) {
           throw new GitArcRejectionError({ reason: "invalidRestoreRef" }, "A proposal ID ref needs paths, and accepts only files that proposal changed. For a full restore, pass an arc SHA.");
         }
-        return await this.restoreProposalVersion(repository, harness, threadId, checkpointCommit, rawPaths);
+        return await this.restoreProposalVersion(repository, threadId, checkpointCommit, rawPaths);
       }
       return await this.restoreArc({
-        checkpointCommit, ...(confirmRestore !== undefined ? { confirmRestore } : {}), cwd: repoRoot, harness, ...(rawPaths ? { paths: rawPaths } : {}), threadId,
+        checkpointCommit, ...(confirmRestore !== undefined ? { confirmRestore } : {}), cwd: repoRoot, ...(rawPaths ? { paths: rawPaths } : {}), threadId,
       });
     });
   }
@@ -1453,8 +1400,8 @@ export default class WorkbenchGitCheckpointController {
   }
 
   /** Outside its own paths a proposal's tree holds stale base content, so only the files it changed have a version to restore. */
-  private async restoreProposalVersion(repository: WorkbenchGitRepository, harness: GitArcHarness, threadId: string, proposalId: string, rawPaths: string[]): Promise<GitArcRestoreResult> {
-    const proposal = await this.store(repository).readProposal(harness, threadId, proposalId);
+  private async restoreProposalVersion(repository: WorkbenchGitRepository, threadId: string, proposalId: string, rawPaths: string[]): Promise<GitArcRestoreResult> {
+    const proposal = await this.store(repository).readProposal(threadId, proposalId);
     const paths = repository.normalizePaths(rawPaths);
     const proposalPaths = new GitArcPathSet(proposal.metadata.paths);
     const outside = paths.filter((filePath) => !proposalPaths.covers(filePath));
@@ -1464,7 +1411,7 @@ export default class WorkbenchGitCheckpointController {
         `These paths are not in proposal ${proposalId}: ${outside.join(", ")}. Omit ref to restore them to the current arc baseline.`,
       );
     }
-    await this.requireRestorableClaims(repository, await this.registry(repository).find({ harness, threadId }), paths);
+    await this.requireRestorableClaims(repository, await this.registry(repository).find({ threadId }), paths);
     return {
       checkpointCommit: proposal.proposalCommit,
       checkpointRef: proposal.proposalRef,
@@ -1492,31 +1439,28 @@ export default class WorkbenchGitCheckpointController {
     checkpointCommit,
     confirmRestore,
     cwd,
-    harness: rawHarness,
     paths: rawPaths,
     threadId,
   }: CheckpointInput & { confirmRestore?: boolean; paths?: string[] }): Promise<GitArcRestoreResult> {
     return await GitObjectReadSession.run(async () => {
       if (!rawPaths?.length && !confirmRestore) throw new Error("Checkpoint restore requires confirmation or selected paths.");
       const repoRoot = await resolveRepoRoot(cwd);
-      const harness = normalizeHarness(rawHarness);
       const repository = new WorkbenchGitRepository(repoRoot);
 
       if (!rawPaths?.length) {
         const registry = this.registry(repository);
-        const active = await registry.find({ harness, threadId });
+        const active = await registry.find({ threadId });
         const owningArc = active?.phase === "active" ? active : null;
         const checkpoint = owningArc
-          ? await readCheckpoint(repoRoot, harness, threadId, checkpointCommit, this.resolveThreadIdentity)
-          : await readRestorableCheckpoint(repoRoot, harness, threadId, checkpointCommit, this.resolveThreadIdentity);
+          ? await readCheckpoint(repoRoot, threadId, checkpointCommit)
+          : await readRestorableCheckpoint(repoRoot, threadId, checkpointCommit);
         if (owningArc && owningArc.checkpointCommit !== checkpoint.checkpointCommit) {
-          const activeCheckpoint = await readCheckpoint(repoRoot, harness, threadId, owningArc.checkpointCommit, this.resolveThreadIdentity);
+          const activeCheckpoint = await readCheckpoint(repoRoot, threadId, owningArc.checkpointCommit);
           if (activeCheckpoint.metadata?.amendedFrom === checkpoint.checkpointCommit) {
             return await this.restore({
               checkpointCommit: owningArc.checkpointCommit,
               confirmRestore: true,
               cwd: repoRoot,
-              harness,
               paths: owningArc.claimedPaths,
               threadId,
             });
@@ -1529,7 +1473,6 @@ export default class WorkbenchGitCheckpointController {
             checkpointCommit,
             confirmRestore: true,
             cwd: repoRoot,
-            harness,
             paths: owningArc.claimedPaths,
             threadId,
           });
@@ -1546,14 +1489,14 @@ export default class WorkbenchGitCheckpointController {
         }));
         if (scope) await repository.restorePaths(checkpoint.checkpointCommit, changedPaths.filter((filePath) => checkpointPaths.has(filePath)));
         else await repository.restoreWorktree(checkpoint.checkpointCommit);
-        const outcomeUpdate = await prepareArcOutcome(repository, harness, threadId, {
+        const outcomeUpdate = await prepareArcOutcome(repository, threadId, {
           committedSha: null,
           proposalId: null,
           sourceCheckpoint: checkpoint.checkpointCommit,
           status: "released",
           successorCheckpoint: null,
           version: 1,
-        }, this.resolveThreadIdentity);
+        });
         await repository.updateRefs([outcomeUpdate]);
         return {
           checkpointCommit: checkpoint.checkpointCommit,
@@ -1566,7 +1509,7 @@ export default class WorkbenchGitCheckpointController {
       }
 
       const releasingArc = confirmRestore
-        ? await this.requireActiveArc({ cwd: repoRoot, harness, threadId })
+        ? await this.requireActiveArc({ cwd: repoRoot, threadId })
         : null;
       if (releasingArc && releasingArc.checkpoint.checkpointCommit !== checkpointCommit) {
         if (releasingArc.metadata.amendedFrom !== checkpointCommit) {
@@ -1581,13 +1524,13 @@ export default class WorkbenchGitCheckpointController {
         throw new Error("Restore & unclaim must select the active arc's complete claimed file set.");
       }
       const checkpoint = releasingArc?.checkpoint
-        ?? await readCheckpoint(repoRoot, harness, threadId, checkpointCommit, this.resolveThreadIdentity);
+        ?? await readCheckpoint(repoRoot, threadId, checkpointCommit);
       const metadata = releasingArc?.metadata ?? checkpoint.metadata;
       if (!metadata?.scopePaths.length) throw new Error("This checkpoint does not contain a restorable file set.");
       // Full restore & unclaim abandons pending sealed layers too; selected restores keep sealed content intact.
       // Landed baseline tips are real history, so every restore measures from them.
       const stack = this.stack(repository);
-      const baselineTip = await stack.baselineTip(await this.registry(repository).find({ harness, threadId }), checkpoint);
+      const baselineTip = await stack.baselineTip(await this.registry(repository).find({ threadId }), checkpoint);
       const stackTip = releasingArc && baselineTip?.pending ? null : baselineTip?.commit ?? null;
       const restoreSource = stackTip
         ? await stack.sealedTree(checkpoint.checkpointCommit, stackTip)
@@ -1596,7 +1539,6 @@ export default class WorkbenchGitCheckpointController {
             checkpointCommit: checkpoint.checkpointCommit,
             checkpointParent: checkpoint.parent,
             cwd: repoRoot,
-            harness,
             ignoreStack: true,
             threadId,
           })
@@ -1620,7 +1562,6 @@ export default class WorkbenchGitCheckpointController {
       if (releasingArc) {
         const { updates: proposalUpdates } = await this.proposals.prepareUnavailableUpdates({
           cwd: releasingArc.repository.root,
-          harness,
           proposalIds: releasingArc.active.proposalIds ?? [],
           reason: "The active Git arc was restored and unclaimed without committing this proposal.",
           threadId,
@@ -1631,8 +1572,8 @@ export default class WorkbenchGitCheckpointController {
           phase: "resolved",
           stackTip: null,
         }, releasingArc.active.checkpointCommit);
-        const previousOutcome = await readArcOutcome(releasingArc.repository, harness, threadId, checkpoint.checkpointCommit, this.resolveThreadIdentity);
-        const outcomeUpdate = await prepareArcOutcome(releasingArc.repository, harness, threadId, {
+        const previousOutcome = await readArcOutcome(releasingArc.repository, threadId, checkpoint.checkpointCommit);
+        const outcomeUpdate = await prepareArcOutcome(releasingArc.repository, threadId, {
           acceptedProposals: previousOutcome?.acceptedProposals ?? [],
           committedSha: previousOutcome?.committedSha ?? null,
           proposalId: previousOutcome?.proposalId ?? null,
@@ -1640,7 +1581,7 @@ export default class WorkbenchGitCheckpointController {
           status: "released",
           successorCheckpoint: null,
           version: 1,
-        }, this.resolveThreadIdentity);
+        });
         await releasingArc.repository.updateRefs([
           ...proposalUpdates,
           outcomeUpdate,

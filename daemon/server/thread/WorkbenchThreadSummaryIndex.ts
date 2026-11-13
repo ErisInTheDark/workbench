@@ -106,7 +106,7 @@ export default class WorkbenchThreadSummaryIndex {
       const snapshot = this.ports.peekProject(projectId) ?? await this.ports.readProject(projectId);
       if (this.disposed) return entries;
       for (const entry of snapshot.entries) {
-        if (entry.entryKind !== "draft") entries.set(entry.identity.threadId, entry);
+        if (entry.entryKind !== "draft") entries.set(entry.threadId, entry);
       }
       return entries;
     });
@@ -160,5 +160,5 @@ export default class WorkbenchThreadSummaryIndex {
 }
 
 function findThread(snapshot: WorkbenchThreadSidebarSnapshot, threadId: string) {
-  return snapshot.entries.find((entry): entry is ThreadEntry => entry.entryKind !== "draft" && entry.identity.threadId === threadId) ?? null;
+  return snapshot.entries.find((entry): entry is ThreadEntry => entry.entryKind !== "draft" && entry.threadId === threadId) ?? null;
 }

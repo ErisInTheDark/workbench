@@ -14,7 +14,6 @@
  * - getWorkbenchSubagentCommandTargetKey: key an ID/name selector.
  * - resolveWorkbenchSubagentCommandTargets: resolve selectors; a reused name resolves to its unsettled holder for running
  *   commands, else to its newest namesake; ties stay unresolved.
- * - getSubagentHarness: resolve a child's harness with a fallback.
  * - filterSubagentsByParentThreadId: select a parent's children.
  * - filterSubagentThreadSummaries: exclude child IDs from thread summaries.
  * - getThreadAgentLabelParts: resolve metadata-first labels.
@@ -197,14 +196,6 @@ export function resolveWorkbenchSubagentCommandTargets(
       threadId: subagent?.threadId ?? (target.kind === "id" ? target.value : null),
     };
   });
-}
-
-export function getSubagentHarness(
-  subagents: readonly WorkbenchSubagentSummary[],
-  threadId: string,
-  fallbackHarness: WorkbenchSubagentSummary["harness"],
-) {
-  return getSubagentSummary(subagents, threadId)?.harness ?? fallbackHarness;
 }
 
 export function filterSubagentsByParentThreadId(

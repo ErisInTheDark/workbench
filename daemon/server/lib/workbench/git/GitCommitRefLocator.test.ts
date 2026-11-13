@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import GitCommitRefLocator from "./GitCommitRefLocator";
 
-const NAMESPACE = "refs/worktree/agents/codex/owner/checkpoints";
+const NAMESPACE = "refs/worktree/workbench/threads/owner/checkpoints";
 
 /** A fake ref store standing in for Git: scans list it, verifies read it, and both are counted. */
 function refStore(initial: Record<string, string>) {

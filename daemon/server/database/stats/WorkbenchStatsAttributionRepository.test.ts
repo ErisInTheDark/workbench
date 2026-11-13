@@ -60,8 +60,8 @@ test("model attribution falls through thread and project evidence, then forgets 
     database.prepare("UPDATE thread_turn_usage SET model = NULL, context_observed_at = NULL").run();
     database.prepare(`
       INSERT INTO workbench_thread_states (
-        thread_id, harness_id, thread_kind, title, provider_observed, activity_at
-      ) VALUES ('thread', 'codex', 'topLevel', 'thread', 1, 1)
+        thread_id, thread_kind, title, provider_observed, activity_at
+      ) VALUES ('thread', 'topLevel', 'thread', 1, 1)
     `).run();
     database.prepare(`
       INSERT INTO workbench_thread_profiles (

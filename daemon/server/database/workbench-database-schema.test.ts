@@ -112,6 +112,71 @@ test("upgrading moves schema 58 held steers out of the transcript and keeps deli
   } finally { database.close(); }
 });
 
+test("upgrading to thread-keyed identity drops stored providers and folds native claim owners into their one thread", () => {
+  const database = new Database(":memory:");
+  try {
+    database.pragma("foreign_keys = ON");
+    installWorkbenchDatabaseSchema(database, { targetVersion: databaseReleases.threadIdentityKeys.version - 1 });
+    database.exec(`
+      INSERT INTO workbench_projects(id) VALUES ('${testProjectIds.project}');
+      INSERT INTO workbench_harnesses(id) VALUES ('codex'), ('opencode');
+      INSERT INTO workbench_threads(id, project_id, project_root, title, transcript_content_version, created_at, updated_at, activity_at)
+      VALUES ('canon', '${testProjectIds.project}', '/repo', 'Canon', 3, 1, 2, 3),
+        ('twin-a', '${testProjectIds.project}', '/repo', 'Twin A', 3, 1, 2, 3),
+        ('twin-b', '${testProjectIds.project}', '/repo', 'Twin B', 3, 1, 2, 3);
+      INSERT INTO thread_turns(id, thread_id, turn_index, harness_id, native_location, native_thread_id, state, created_at)
+      VALUES ('t1', 'canon', 0, 'codex', '/repo', 'native-canon', 'completed', 1),
+        ('t2', 'twin-a', 0, 'codex', '/repo', 'native-shared', 'completed', 1),
+        ('t3', 'twin-b', 0, 'codex', '/other', 'native-shared', 'completed', 1);
+      INSERT INTO workbench_thread_legacy_aliases(alias, thread_id) VALUES ('legacy-canon', 'canon');
+      INSERT INTO workbench_thread_states(thread_id, thread_kind, harness_id, title, activity_at, provider_observed)
+      VALUES ('canon', 'topLevel', 'codex', 'Canon', 3, 1);
+      INSERT INTO workbench_thread_git_observations(id, thread_id, observation_kind, has_value) VALUES ('observation', 'canon', 'arc', 1);
+      INSERT INTO workbench_thread_git_entries(id, observation_id, observation_kind, has_value, entry_kind, entry_index,
+        checkpoint_commit, intent_name, intent_description, updated_at, phase, harness, thread_id, repo_root, root_id)
+      VALUES ('summary', 'observation', 'arc', 1, 'summary', 0, 'commit', 'intent', '', 'now', 'active', NULL, NULL, NULL, NULL),
+        ('member', 'observation', 'arc', 1, 'member', 0, 'commit', 'intent', '', 'now', 'active', 'codex', 'canon', '/repo', 'root');
+      INSERT INTO workbench_thread_vis_sessions(id, thread_id, harness, cwd, project_id, path, started_at)
+      VALUES ('vis', 'canon', 'codex', '/repo', '${testProjectIds.project}', 'mockup.md', 1);
+      INSERT INTO git_claim_thread_file_days(project_id, root_id, harness_id, thread_id, claimed_path, claimed_day)
+      VALUES ('${testProjectIds.project}', 'root', 'codex', 'native-canon', 'a.ts', 1),
+        ('${testProjectIds.project}', 'root', 'codex', 'canon', 'a.ts', 1),
+        ('${testProjectIds.project}', 'root', 'codex', 'legacy-canon', 'a.ts', 2),
+        ('${testProjectIds.project}', 'root', 'codex', 'native-shared', 'a.ts', 1),
+        ('${testProjectIds.project}', 'root', 'opencode', 'native-canon', 'a.ts', 1);
+      INSERT INTO git_claim_sessions(project_id, root_id, harness_id, thread_id, claimed_path, claimed_at, released_at)
+      VALUES ('${testProjectIds.project}', 'root', 'codex', 'native-canon', 'a.ts', 1, NULL),
+        ('${testProjectIds.project}', 'root', 'codex', 'canon', 'a.ts', 2, NULL),
+        ('${testProjectIds.project}', 'root', 'codex', 'native-canon', 'b.ts', 1, 5);
+      INSERT INTO git_claim_imports(project_id, root_id, repository_root, workspace_root, checkpoint_ref, checkpoint_commit,
+        thread_id, observed_at, state, updated_at, harness_id)
+      VALUES ('${testProjectIds.project}', 'root', '/repo', '/repo', 'ref', 'commit', 'native-canon', 1, 'completed', 2, 'codex');
+    `);
+    installWorkbenchDatabaseSchema(database);
+    const columns = (table: string) => (database.pragma(`table_info(${table})`) as Array<{ name: string }>).map(({ name }) => name);
+    for (const [table, column] of [
+      ["workbench_thread_states", "harness_id"], ["workbench_subagent_relationship_metadata", "harness_id"],
+      ["workbench_thread_git_entries", "harness"], ["workbench_thread_vis_sessions", "harness"],
+      ["git_claim_sessions", "harness_id"], ["git_claim_thread_file_days", "harness_id"], ["git_claim_imports", "harness_id"],
+    ] as const) assert.equal(columns(table).includes(column), false, `${table}.${column}`);
+    assert.deepEqual(database.prepare("SELECT thread_id, title FROM workbench_thread_states").all(), [{ thread_id: "canon", title: "Canon" }]);
+    assert.deepEqual(database.prepare("SELECT id, thread_id FROM workbench_thread_git_entries ORDER BY id").all(),
+      [{ id: "member", thread_id: "canon" }, { id: "summary", thread_id: null }]);
+    assert.deepEqual(database.prepare("SELECT id, thread_id, path FROM workbench_thread_vis_sessions").all(), [{ id: "vis", thread_id: "canon", path: "mockup.md" }]);
+    // A native owner one thread admits becomes that thread and collapses into its rows; an ambiguous or unbound one stays as stored.
+    assert.deepEqual(database.prepare("SELECT thread_id, claimed_day FROM git_claim_thread_file_days ORDER BY thread_id, claimed_day").all(), [
+      { thread_id: "canon", claimed_day: 1 }, { thread_id: "canon", claimed_day: 2 },
+      { thread_id: "native-canon", claimed_day: 1 }, { thread_id: "native-shared", claimed_day: 1 },
+    ]);
+    assert.deepEqual(database.prepare("SELECT thread_id, claimed_path, released_at FROM git_claim_sessions ORDER BY claimed_path").all(), [
+      { thread_id: "canon", claimed_path: "a.ts", released_at: null }, { thread_id: "canon", claimed_path: "b.ts", released_at: 5 },
+    ]);
+    assert.deepEqual(database.prepare("SELECT checkpoint_ref, thread_id, state FROM git_claim_imports").all(),
+      [{ checkpoint_ref: "ref", thread_id: "native-canon", state: "completed" }]);
+    assert.deepEqual(database.pragma("foreign_key_check"), []);
+  } finally { database.close(); }
+});
+
 test("project overrides require a retained project owner", () => {
   const database = new Database(":memory:");
   try {

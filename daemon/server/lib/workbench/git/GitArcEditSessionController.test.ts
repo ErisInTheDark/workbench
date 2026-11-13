@@ -39,8 +39,8 @@ async function setup(context: TestContext, arcPort?: (port: GitArcEditArcPort) =
   const checkpoints = new WorkbenchGitCheckpointController();
   const port = arcPort ? arcPort(checkpoints.editArcPort) : checkpoints.editArcPort;
   // Operations run in-process: the worker only moves them off the event loop.
-  const sessions = new GitArcEditSessionController(port, undefined, new GitArcEditPlanner(async input => runGitArcEditOperations(input)));
-  const owner = { cwd: root, harness: "codex" as const, threadId: "edit-thread" };
+  const sessions = new GitArcEditSessionController(port, new GitArcEditPlanner(async input => runGitArcEditOperations(input)));
+  const owner = { cwd: root, threadId: "edit-thread" };
   const read = async (file: string) => await fs.readFile(path.join(root, file), "utf8");
   return { checkpoints, owner, read, registry: new GitArcRegistry(await WorkbenchGitRepository.open(root)), root, sessions };
 }
@@ -77,7 +77,7 @@ editTest("previews write nothing, apply moves and rewrites references under clai
   await assert.rejects(fs.access(path.join(root, "src/components")), "emptied source folders are pruned");
   assert.match(await read("src/app.tsx"), /from "\.\/ui\/Widget"/u);
   assert.equal(await read("docs/notes.md"), "See [widget](../src/ui/Widget.tsx).\n");
-  assert.deepEqual((await registry.find({ harness: "codex", threadId: "edit-thread" }))?.claimedPaths,
+  assert.deepEqual((await registry.find({ threadId: "edit-thread" }))?.claimedPaths,
     ["docs/notes.md", "src/app.tsx", "src/components/Widget.tsx", "src/ui/Widget.tsx"]);
 
   await assert.rejects(sessions.start({ checkPending: noPending, owner, operations: operations([{ kind: "replace", pattern: "a", replacement: "b" }]) }), /is applied/u);
@@ -90,7 +90,7 @@ editTest("sibling claims block apply while unclaimed dirt and pending proposal p
   const { owner, read, registry, root, sessions } = await setup(context);
   await registry.claim({
     checkpointCommit: await (await WorkbenchGitRepository.open(root)).currentHead(),
-    claimedPaths: ["src/lib/helper.ts"], harness: "opencode", intentDescription: "", intentName: "helper work",
+    claimedPaths: ["src/lib/helper.ts"], intentDescription: "", intentName: "helper work",
     proposalId: null, threadId: "sibling",
   });
   const replaceWidget = operations([{ kind: "replace", pattern: String.raw`\bWidget\b`, replacement: "Gadget", roots: ["src"] }]);
@@ -163,7 +163,7 @@ editTest("revert reverse-applies onto current files, keeping later edits and mar
   assert.match(await read("src/lib/helper.ts"), /^<<<<<<< /mu);
   assert.equal(await read("src/components/Widget.tsx"), "export default function Widget() {\n  return null;\n}\n");
   assert.equal(reverted.releasedCount, 1, "only session claims that ended clean are released");
-  assert.deepEqual((await registry.find({ harness: "codex", threadId: "edit-thread" }))?.claimedPaths,
+  assert.deepEqual((await registry.find({ threadId: "edit-thread" }))?.claimedPaths,
     ["docs/notes.md", "src/app.tsx", "src/lib/helper.ts"]);
 });
 
@@ -182,7 +182,7 @@ editTest("ignored-only sessions apply and revert without an arc or claims", asyn
   assert.deepEqual(preview.files.map(({ ignored, path: filePath }) => ({ ignored, path: filePath })), [{ ignored: true, path: ".local/config.json" }]);
   assert.equal((await sessions.tryApply({ checkPending: noPending, owner })).kind, "applied");
   assert.equal(await read(".local/config.json"), "{\"host\":\"new\"}\n");
-  assert.equal(await registry.find({ harness: "codex", threadId: "loose-thread" }), null);
+  assert.equal(await registry.find({ threadId: "loose-thread" }), null);
   await sessions.revert({ checkPending: noPending, owner });
   assert.equal(await read(".local/config.json"), "{\"host\":\"old\"}\n");
 });

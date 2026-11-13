@@ -18,7 +18,7 @@ import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thr
 import { WorkbenchThreadStateRequestSchema } from "../lib/workbench/commands/thread-state-command-definition";
 import type { WorkbenchThreadWorkflow } from "../thread/WorkbenchThreadWorkflowReader";
 
-interface WorkbenchThreadStateCaller { cwd: string; harness: string; threadId: string }
+interface WorkbenchThreadStateCaller { cwd: string; threadId: string }
 
 export interface WorkbenchThreadStateCommandPorts {
   resolveCaller(caller: WorkbenchThreadStateCaller, signal: AbortSignal): Promise<{ threadId: string }>;

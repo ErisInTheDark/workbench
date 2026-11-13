@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchThreadIdentityController: expose database-owned identity, resolve Git arc owners, index admitted native bindings
+ * - default WorkbenchThreadIdentityController: expose database-owned identity and each thread's running provider, resolve Git arc owners, index admitted native bindings
  *   under merge relocations, report and settle sessions that must move, and reread threads whose stored ownership changed.
  */
 import NativeLocationRelocations from "../database/thread-identity/native-location-relocations";
@@ -21,9 +21,7 @@ import type {
   WorkbenchTurnIdentityMetadata,
   WorkbenchTurnIdentityRecord,
 } from "../database/thread-identity/workbench-thread-identity-types";
-import type { GitArcResolvedThreadIdentity } from "../lib/workbench/git/git-arc-thread-identity";
-import type { WorkbenchHarness } from "workbench-shared/types";
-import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
+import { installedProviderKeys, type WorkbenchProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 
 export default class WorkbenchThreadIdentityController {
   private disposed = false;
@@ -137,24 +135,6 @@ export default class WorkbenchThreadIdentityController {
     return record ? this.remember(record) : null;
   }
 
-  async resolveGitArcThreadIdentity(input: {
-    harness: WorkbenchHarness;
-    projectId: string;
-    repositoryRoot: string;
-    threadId: string;
-  }): Promise<GitArcResolvedThreadIdentity | null> {
-    const identity = await this.resolve({
-      harness: input.harness,
-      projectId: ProjectIdSchema.parse(input.projectId),
-      threadId: ThreadReferenceSchema.parse(input.threadId),
-    });
-    if (!identity) return null;
-    const binding = this.gitArcBindings(identity, input.repositoryRoot).find(candidate => (
-      candidate.harness === input.harness
-    ));
-    return binding ? { nativeThreadId: binding.nativeThreadId, threadId: identity.threadId } : null;
-  }
-
   async reserveReplacementBinding(input: WorkbenchThreadReplacementBinding) {
     this.assertActive();
     if (!this.database.reserveReplacementBinding) throw new Error("Replacement binding reservation is unavailable.");
@@ -171,31 +151,27 @@ export default class WorkbenchThreadIdentityController {
     return this.remember(record);
   }
 
+  /** The thread owning Git arc state at `repositoryRoot`: any of its provider sessions must be bound there, whichever runs now. */
   async resolveGitArcThreadOwner(input: {
     projectId: string;
     repositoryRoot: string;
     threadId: string;
-  }): Promise<(GitArcResolvedThreadIdentity & { harness: WorkbenchHarness }) | null> {
+  }): Promise<{ threadId: WorkbenchThreadId } | null> {
     const identity = await this.resolve({
       projectId: ProjectIdSchema.parse(input.projectId),
       threadId: ThreadReferenceSchema.parse(input.threadId),
     });
     if (!identity) return null;
-    const bindings = [...new Map(this.gitArcBindings(identity, input.repositoryRoot)
-      .map(binding => [binding.harness, binding]))
-      .values()];
-    if (bindings.length > 1) throw new Error("The managed thread has multiple Git arc bindings for this repository.");
-    const binding = bindings[0];
-    return binding ? {
-      harness: WorkbenchHarnessSchema.parse(binding.harness),
-      nativeThreadId: binding.nativeThreadId,
-      threadId: identity.threadId,
-    } : null;
+    const location = this.relocations.key(input.repositoryRoot);
+    return identity.bindings.some(binding => this.relocations.key(binding.nativeLocation) === location)
+      ? { threadId: identity.threadId }
+      : null;
   }
 
-  private gitArcBindings(identity: WorkbenchThreadIdentityRecord, repositoryRoot: string) {
-    const location = this.relocations.key(repositoryRoot);
-    return identity.bindings.filter(candidate => this.relocations.key(candidate.nativeLocation) === location);
+  /** The installed provider the thread runs on now: its latest binding's. Null before the thread has any session. */
+  provider(threadId: WorkbenchThreadId | ThreadReference): WorkbenchProviderKey | null {
+    const harness = this.findThread(threadId)?.bindings[0]?.harness;
+    return installedProviderKeys.find(key => key === harness) ?? null;
   }
 
   async observeTurn(input: WorkbenchTurnIdentityMetadata) {

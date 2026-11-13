@@ -14,7 +14,7 @@ const fixtureIdentityValues = {
   },
 };
 
-const target = { kind: "provider" as const, harness: "codex" as const, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") };
+const target = { kind: "provider" as const, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") };
 
 function fixture(releaseRequest: () => Promise<unknown> = async () => ({ accepted: true })) {
   const opens: Array<{ projectId: string; subscriptionId: string; target: typeof target; view: ThreadObservationView; version: 2; resolve: (value: object) => Promise<void>; reject: (error: Error) => Promise<void> }> = [];
@@ -45,7 +45,7 @@ function fixture(releaseRequest: () => Promise<unknown> = async () => ({ accepte
     return {
       projectId: fixtureIdentitySchemas.ProjectIdSchema.parse(open.projectId), subscriptionId: open.subscriptionId, target: open.target,
       entries: present ? [{
-        activityAt: 1, title: "Thread", entryKind: "thread", identity: { harness: "codex", threadId: open.target.threadId },
+        activityAt: 1, title: "Thread", entryKind: "thread", provider: "codex", threadId: open.target.threadId,
         metadata: { archived: false, pinned: true, snoozed: false },
         lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
       }] : [],
@@ -101,7 +101,7 @@ test("an invalid observation target does not masquerade as an older protocol", a
 
 test("a child on another provider opens its real family and shares the root lease", async () => {
   const { owner, opens } = fixture();
-  const childTarget = { kind: "subagent" as const, harness: "opencode" as const, parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"), threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child") };
+  const childTarget = { kind: "subagent" as const, parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"), threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child") };
   const child = owner.acquire("project", childTarget);
   const root = owner.acquire("project", target);
   assert.equal(opens.length, 1);

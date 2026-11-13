@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchDaemonEndpoint: validated loopback publication of the running local daemon.
- * - DaemonGitArcIdentity: harness and thread a Git arc request acts as.
+ * - DaemonGitArcIdentity: the thread a Git arc request acts as; the daemon reads its provider from the thread.
  * - DaemonGitArcRequest: one Git arc action body, without identity.
  * - DaemonGitArcRequestOptions: environment, fetch and cancellation boundaries.
  * - daemonGitArcIdentity: the invoking agent thread's Git arc identity, or null outside agent threads.
@@ -16,7 +16,8 @@ export interface WorkbenchDaemonEndpoint {
 }
 
 export interface DaemonGitArcIdentity {
-  harness: string;
+  /** Only for daemons that predate thread-keyed owners; current daemons ignore it. */
+  harness?: string;
   threadId: string;
 }
 

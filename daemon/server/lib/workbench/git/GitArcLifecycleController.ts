@@ -4,7 +4,7 @@
  */
 import { applyGitClaimChanges, type GitArcClaimChanges, type GitArcMutationResult, type GitArcScopeState } from "workbench-shared/workbench/git/git-arc-state";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
-import type { CheckpointMetadata, GitArcHarness } from "workbench-shared/workbench/git/git-arc-storage";
+import type { CheckpointMetadata } from "workbench-shared/workbench/git/git-arc-storage";
 import GitArcRegistry, { findGitArcCollisions, getGitArcLiveClaimPaths, GitArcCollisionError } from "./GitArcRegistry";
 import GitArcProposalController from "./GitArcProposalController";
 import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
@@ -21,7 +21,6 @@ import {
 
 interface Identity {
   cwd: string;
-  harness?: GitArcHarness;
   threadId: string;
 }
 
@@ -59,10 +58,9 @@ export default class GitArcLifecycleController {
 
   async scope(input: Identity): Promise<GitArcScopeState | null> {
     const repository = await WorkbenchGitRepository.open(input.cwd);
-    const harness = input.harness ?? "codex";
-    const current = await new GitArcRegistry(repository, this.resolveThreadIdentity).find({ harness, threadId: input.threadId });
+    const current = await new GitArcRegistry(repository, this.resolveThreadIdentity).find({ threadId: input.threadId });
     if (!current) return null;
-    const checkpoint = await new GitCheckpointStore(repository, this.resolveThreadIdentity).readCheckpoint(harness, input.threadId, current.checkpointCommit);
+    const checkpoint = await new GitCheckpointStore(repository).readCheckpoint(input.threadId, current.checkpointCommit);
     const live = (await new GitArcClaimOwnershipController(repository, this.resolveThreadIdentity).project(current)).activeClaims;
     const savedPaths = current.savedStash?.paths ?? (current.phase === "stashed" ? current.claimedPaths : []);
     return {
@@ -100,10 +98,9 @@ export default class GitArcLifecycleController {
     request?: ClaimChangeRequest,
   ): Promise<GitArcMutationResult> {
     const repository = await WorkbenchGitRepository.open(input.cwd);
-    const harness = input.harness ?? "codex";
     const registry = new GitArcRegistry(repository, this.resolveThreadIdentity);
-    const store = new GitCheckpointStore(repository, this.resolveThreadIdentity);
-    const current = await registry.find({ harness, threadId: input.threadId });
+    const store = new GitCheckpointStore(repository);
+    const current = await registry.find({ threadId: input.threadId });
     if (!current) throw new GitArcRejectionError({ reason: "missingActiveArc" }, "This thread does not own an active Git arc.");
     if (current.phase === "stashed") throw new Error("This Git arc is stashed. Unstash it before continuing or editing claims.");
     if (request?.kind === "add") {
@@ -119,23 +116,23 @@ export default class GitArcLifecycleController {
       ? { inherit: true, addPaths: request.paths }
       : request?.changes;
     if (current.phase === "plan") throw new GitArcRejectionError({ reason: "inactiveArcRequiresStart" }, "Activate the inactive plan before editing active claims.");
-    const checkpoint = await store.readCheckpoint(harness, input.threadId, current.checkpointCommit);
+    const checkpoint = await store.readCheckpoint(input.threadId, current.checkpointCommit);
     const metadata = checkpoint.metadata;
     if (!metadata || (metadata.kind !== "arc" && metadata.kind !== "implement")) {
       throw new GitArcRejectionError({ reason: "notImplementationArc" }, "The registered lifecycle is not an implementation arc.");
     }
     if (input.checkpointCommit && input.checkpointCommit !== current.checkpointCommit) {
-      const selected = await store.readCheckpoint(harness, input.threadId, input.checkpointCommit);
+      const selected = await store.readCheckpoint(input.threadId, input.checkpointCommit);
       let ancestor = checkpoint;
       while (ancestor.checkpointCommit !== selected.checkpointCommit && ancestor.metadata?.amendedFrom) {
-        ancestor = await store.readCheckpoint(harness, input.threadId, ancestor.metadata.amendedFrom);
+        ancestor = await store.readCheckpoint(input.threadId, ancestor.metadata.amendedFrom);
       }
       if (ancestor.checkpointCommit !== selected.checkpointCommit) {
         throw new GitArcRejectionError({ reason: "wrongLifecycleRef" }, "The selected ref does not lead to this thread's registered lifecycle.");
       }
     }
     const acceptedProposals = await this.proposals.readAcceptedOutcomes({
-      ...input, harness, checkpointCommit: checkpoint.checkpointCommit, checkpoint, repository,
+      ...input, checkpointCommit: checkpoint.checkpointCommit, checkpoint, repository,
     });
     const ownershipController = new GitArcClaimOwnershipController(repository, this.resolveThreadIdentity);
     const ownership = await ownershipController.project(current);
@@ -153,7 +150,7 @@ export default class GitArcLifecycleController {
       .sort((left, right) => left.localeCompare(right));
     const skippedIgnoredPaths = [...new Set([...additions.skippedIgnoredPaths, ...adoptions.skippedIgnoredPaths])];
     const entries = await registry.list();
-    const collisions = findGitArcCollisions(entries, { harness, threadId: input.threadId }, scopePaths);
+    const collisions = findGitArcCollisions(entries, { threadId: input.threadId }, scopePaths);
     if (collisions.length) throw new GitArcCollisionError(collisions);
     const existingClaims = new GitArcPathSet(existing);
     const nextClaims = new GitArcPathSet(activeClaimedPaths);
@@ -189,7 +186,7 @@ export default class GitArcLifecycleController {
       throw new GitArcRejectionError({ reason: "baselineChanged", paths: movement.changedPaths }, `Retained paths no longer match the arc baseline: ${movement.changedPaths.join(", ")}`);
     }
     if (!changes && metadata.priorProposalId && metadata.amendedFrom) {
-      const transition = await store.readOutcome(harness, input.threadId, metadata.amendedFrom);
+      const transition = await store.readOutcome(input.threadId, metadata.amendedFrom);
       if (transition?.status === "partial" && transition.successorCheckpoint === checkpoint.checkpointCommit
         && head === checkpoint.parent) return result;
     }
@@ -230,14 +227,14 @@ export default class GitArcLifecycleController {
     };
     // The movement check proved every retained path already matches HEAD.
     const tree = headIdentity?.identity.tree ?? await repository.resolveTree(null);
-    const prepared = scopePaths.length ? await store.prepareCheckpoint(harness, input.threadId, tree, head, nextMetadata) : null;
+    const prepared = scopePaths.length ? await store.prepareCheckpoint(input.threadId, tree, head, nextMetadata) : null;
     const checkpointCommit = prepared?.checkpointCommit ?? checkpoint.checkpointCommit;
     // Proposals are frozen snapshots validated at commit time, so continuing keeps every one listed and committable.
     const registryMutation = await registry.prepareClaim({
       ...current, activeClaimedPaths, checkpointCommit, claimedPaths: scopePaths, phase,
       retainedArc: undefined,
     }, { expectedCheckpointCommit: current.checkpointCommit });
-    const outcomeUpdate = await store.prepareOutcome(harness, input.threadId, {
+    const outcomeUpdate = await store.prepareOutcome(input.threadId, {
       acceptedProposals,
       committedSha: acceptedProposals.at(-1)?.headSha ?? null,
       proposalId: current.proposalId ?? null,

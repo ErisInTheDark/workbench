@@ -25,6 +25,7 @@ test("subagent disposal drains admitted requests and rejects new admission", asy
     identities: {
       resolve: async () => { throw new Error("Profiles do not resolve thread identities."); },
       knownThread: () => { throw new Error("Profiles do not resolve thread identities."); },
+      provider: () => { throw new Error("Profiles do not resolve thread providers."); },
     },
     publicThreadId: async () => { throw new Error("Profiles do not publish thread identities."); },
     profileStore: {
@@ -65,7 +66,7 @@ test("subagent disposal drains admitted requests and rejects new admission", asy
 test("promotion ends the relationship only for children whose thread actually became top-level", async () => {
   const parentThreadId = identitySchemas.WorkbenchThreadIdSchema.parse("parent");
   const child = (name: string): WorkbenchSubagentRelationship => ({
-    createdAt: 1, updatedAt: 1, cwd: "C:/repo", directSubagentIndex: 0, harness: "codex", name, parentThreadId, projectId,
+    createdAt: 1, updatedAt: 1, cwd: "C:/repo", directSubagentIndex: 0, name, parentThreadId, projectId,
     threadId: identitySchemas.WorkbenchThreadIdSchema.parse(name), profileId: "profile", profileName: "profile", title: name,
   });
   const children = [child("mira"), child("settled")];
@@ -76,6 +77,7 @@ test("promotion ends the relationship only for children whose thread actually be
     onRelationshipCommitted: async () => {},
     identities: {
       knownThread: (threadId: string) => ({ threadId }) as never,
+      provider: () => "codex" as const,
       resolve: async ({ threadId }: { threadId: string }) => ({ threadId }) as never,
     },
     publicThreadId: async threadId => identitySchemas.WorkbenchThreadIdSchema.parse(threadId),
@@ -110,7 +112,7 @@ test("taking back a promoted child relinks it under its parent and tells the par
   const parentThreadId = identitySchemas.WorkbenchThreadIdSchema.parse("parent");
   const childThreadId = identitySchemas.WorkbenchThreadIdSchema.parse("mira");
   const sibling = (name: string, threadId: string): WorkbenchSubagentRelationship => ({
-    createdAt: 1, updatedAt: 1, cwd: "C:/repo", directSubagentIndex: 0, harness: "codex", name, parentThreadId, projectId,
+    createdAt: 1, updatedAt: 1, cwd: "C:/repo", directSubagentIndex: 0, name, parentThreadId, projectId,
     threadId: identitySchemas.WorkbenchThreadIdSchema.parse(threadId), profileId: "profile", profileName: "profile", title: name,
   });
   let relationships: WorkbenchSubagentRelationship[] = [];
@@ -128,6 +130,7 @@ test("taking back a promoted child relinks it under its parent and tells the par
     onRelationshipCommitted: async record => { committed.push(record.threadId); },
     identities: {
       knownThread: (threadId: string) => ({ threadId }) as never,
+      provider: () => "codex" as const,
       resolve: async ({ threadId }: { threadId: string }) => ({ threadId, projectId, bindings: [{ harness: "codex" }] }) as never,
     },
     publicThreadId: async threadId => identitySchemas.WorkbenchThreadIdSchema.parse(threadId),
@@ -144,7 +147,7 @@ test("taking back a promoted child relinks it under its parent and tells the par
       ...noShellPolicy,
     },
     threadState: {
-      getEntry: async (_project: string, _harness: string, threadId: string) => entries[threadId] ?? null,
+      getEntry: async (_project: string, threadId: string) => entries[threadId] ?? null,
     } as never,
   });
   const topLevel = { entryKind: "thread", title: "Fix tooltip z-order", lifecycle: { settled: false }, metadata: { archived: false } };
@@ -208,7 +211,7 @@ function crossTakeBackFixture(options: { childProjectId: string | null; family?:
     } },
   }) as never;
   const threadState = {
-    getEntry: async (_project: string, _harness: string, threadId: string) => entries[threadId] ?? null,
+    getEntry: async (_project: string, threadId: string) => entries[threadId] ?? null,
     mutate: async () => ({ accepted: true }),
     subscribe: () => () => {},
   } as never;
@@ -247,6 +250,7 @@ function crossTakeBackFixture(options: { childProjectId: string | null; family?:
     onRelationshipCommitted: async () => { throw new Error("Cross-folder children install on their own side."); },
     identities: {
       knownThread: (threadId: string) => ({ threadId }) as never,
+      provider: (threadId: string) => located(threadId)?.harness ?? null,
       resolve: async ({ threadId }: { threadId: string }) => {
         const found = located(threadId);
         return found ? { threadId, projectId: found.projectId, bindings: [{ harness: found.harness }] } as never : null;
@@ -270,13 +274,13 @@ test("taking back a child promoted from another folder of this daemon rebuilds t
   const f = crossTakeBackFixture({ childProjectId: "kitsui" });
   try {
     await f.takeBack();
-    assert.deepEqual(f.installed.map(({ threadId, parentThreadId, projectId: project, harness, cwd, directSubagentIndex, parent, profileName }) =>
-      ({ threadId, parentThreadId, project, harness, cwd, directSubagentIndex, parent, profileName })), [{
-      threadId: "rowan", parentThreadId: "parent", project: "kitsui", harness: "claude", cwd: "C:/kitsui", directSubagentIndex: 3,
+    assert.deepEqual(f.installed.map(({ threadId, parentThreadId, projectId: project, cwd, directSubagentIndex, parent, profileName }) =>
+      ({ threadId, parentThreadId, project, cwd, directSubagentIndex, parent, profileName })), [{
+      threadId: "rowan", parentThreadId: "parent", project: "kitsui", cwd: "C:/kitsui", directSubagentIndex: 3,
       parent: { daemonId: f.self, hostname: "tower" }, profileName: "Builder",
     }]);
-    assert.deepEqual(f.replaced.map(({ threadId, harness, cwd, title, location }) => ({ threadId, harness, cwd, title, location })), [{
-      threadId: "rowan", harness: "claude", cwd: "C:/kitsui", title: "Build derived state runtime",
+    assert.deepEqual(f.replaced.map(({ threadId, cwd, title, location }) => ({ threadId, cwd, title, location })), [{
+      threadId: "rowan", cwd: "C:/kitsui", title: "Build derived state runtime",
       location: { daemonId: f.self, hostname: "tower", projectId: "kitsui", settledAt: null },
     }]);
     assert.deepEqual(f.rosters, ["rowan"]);
@@ -318,7 +322,7 @@ test("Git adoption names resolve only an unsettled unlocked direct child", async
   const childThreadId = identitySchemas.WorkbenchThreadIdSchema.parse("child");
   const relationship: WorkbenchSubagentRelationship = {
     createdAt: 1, updatedAt: 1, cwd: "C:/repo", directSubagentIndex: 0,
-    harness: "codex", name: "mira", parentThreadId, projectId, threadId: childThreadId,
+    name: "mira", parentThreadId, projectId, threadId: childThreadId,
     profileId: "profile", profileName: "profile", title: "Child",
   };
   let settled = false;
@@ -329,6 +333,7 @@ test("Git adoption names resolve only an unsettled unlocked direct child", async
     onRelationshipCommitted: async () => {},
     identities: {
       knownThread: (threadId: string) => ({ threadId }) as never,
+      provider: () => "codex" as const,
       resolve: async () => null,
     },
     publicThreadId: async threadId => identitySchemas.WorkbenchThreadIdSchema.parse(threadId),
@@ -359,7 +364,7 @@ test("Git adoption names resolve only an unsettled unlocked direct child", async
     const select = (parent = parentThreadId) => controller.resolveGitArcPeer({
       cwd: "C:/repo", parentThreadId: parent, name: "mira",
     });
-    assert.deepEqual(await select(), { harness: "codex", threadId: childThreadId });
+    assert.deepEqual(await select(), { threadId: childThreadId });
     await assert.rejects(select(identitySchemas.WorkbenchThreadIdSchema.parse("other")), /not found|owned/i);
     settled = true;
     await assert.rejects(select(), /not found/i);
@@ -372,7 +377,7 @@ test("Git adoption names resolve only an unsettled unlocked direct child", async
 test("the list asks only for unsettled children's live facts, and settle lanes never ask", async () => {
   const parentThreadId = identitySchemas.WorkbenchThreadIdSchema.parse("parent");
   const child = (name: string): WorkbenchSubagentRelationship => ({
-    createdAt: 1, updatedAt: 1, cwd: "C:/repo", directSubagentIndex: 0, harness: "codex", name, parentThreadId,
+    createdAt: 1, updatedAt: 1, cwd: "C:/repo", directSubagentIndex: 0, name, parentThreadId,
     profileId: "profile", profileName: "profile", projectId, threadId: identitySchemas.WorkbenchThreadIdSchema.parse(name), title: "Inspect code",
   });
   const activityReads: string[] = [];
@@ -382,6 +387,7 @@ test("the list asks only for unsettled children's live facts, and settle lanes n
     onRelationshipCommitted: async () => {},
     identities: {
       knownThread: (threadId: string) => ({ threadId }) as never,
+      provider: () => "codex" as const,
       resolve: async ({ threadId }: { threadId: string }) => ({
         threadId, projectId, projectRoot: "C:/repo",
         bindings: [{ harness: "codex" }],
@@ -398,7 +404,7 @@ test("the list asks only for unsettled children's live facts, and settle lanes n
       ...noShellPolicy,
     } as never,
     threadState: {
-      getEntry: async (_projectId: string, _harness: string, threadId: string) => ({
+      getEntry: async (_projectId: string, threadId: string) => ({
         entryKind: "subagent", pinned: false, activityAt: 5,
         lifecycle: { kind: "completed", reason: "agentCompleted", settled: threadId === "done" },
       }) as never,

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import Database from "better-sqlite3";
-import { getProjectQualifiedThreadDisplayKey } from "workbench-shared/workbench/thread/thread-display-layout";
+import { getProjectQualifiedThreadDisplayKey, getThreadDisplayThreadKey } from "workbench-shared/workbench/thread/thread-display-layout";
 import { createWorkbenchProjectThreadSummary, type WorkbenchThreadDraft, type WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import { projectWorkbenchThreadStateEntry, type WorkbenchThreadStateRecord } from "../../thread/workbench-thread-state-record";
 import { installWorkbenchDatabaseSchema } from "../workbench-database-schema";
@@ -53,7 +53,7 @@ test("agent completion intent round-trips without completing working or pending-
       ];
       for (const lifecycle of lifecycles) {
         repository.writeRecords([{
-          entryKind: "thread", identity: { harness: "codex", threadId }, title: "Intent", activityAt: 1,
+          entryKind: "thread", provider: "codex", threadId, title: "Intent", activityAt: 1,
           lifecycle, metadata: { archived: false, pinned: false, snoozed: false },
           profile: null, providerObserved: true, settledAt: null, gitHistoryCleanedAt: null,
           mcpGeneration: null,
@@ -71,7 +71,7 @@ test("navigation summaries preserve lifecycle counts", () => {
     assert.ok(pinned && stopped && working);
     const repository = new WorkbenchThreadStateRelationalRepository(database);
     const records: WorkbenchThreadStateRecord[] = [pinned, stopped, working].map((threadId, index) => ({
-      entryKind: "thread", identity: { harness: "codex", threadId }, title: `Thread ${index}`, activityAt: index + 1,
+      entryKind: "thread", provider: "codex", threadId, title: `Thread ${index}`, activityAt: index + 1,
       lifecycle: index === 2
         ? { kind: "working", reason: "acceptedIntent", agent: { agentStatus: "working" }, settled: false }
         : { kind: "stopped", reason: "userMarkedStopped", settled: false },
@@ -90,7 +90,7 @@ test("navigation summaries preserve lifecycle counts", () => {
     assert.deepEqual(navigation, expected);
     assert.equal(navigation.counts.working, 1);
     assert.equal(navigation.counts.stopped, 2);
-    assert.equal(navigation.unsettledThreads.find(entry => entry.identity.threadId === pinned)?.title, "Renamed 0");
+    assert.equal(navigation.unsettledThreads.find(entry => entry.threadId === pinned)?.title, "Renamed 0");
   } finally { database.close(); }
 });
 
@@ -117,7 +117,7 @@ test("working recovery selection includes only unsettled threads from its provid
     ] as const;
     repository.writeRecords(records.map(([threadId, harness, isSettled]) => ({
       entryKind: "thread" as const,
-      identity: { harness, threadId },
+      provider: harness, threadId,
       title: "Stored thread", activityAt: 1,
       lifecycle: isSettled
         ? { kind: "completed" as const, reason: "userCompleted" as const, settled: true }
@@ -126,7 +126,7 @@ test("working recovery selection includes only unsettled threads from its provid
       profile: null, providerObserved: true, settledAt: null, gitHistoryCleanedAt: null, mcpGeneration: null,
     })));
     assert.deepEqual(
-      new Set(repository.readRecords({ selection: "working", harness: "opencode" }).map(record => record.identity.threadId)),
+      new Set(repository.readRecords({ selection: "working", provider: "opencode" }).map(record => record.threadId)),
       new Set([wanted, otherProject]),
     );
   } finally { database.close(); }
@@ -141,7 +141,7 @@ test("full hydration query growth is per batch rather than per thread", () => {
     const ids = seedIdentities(database, "project", ...Array.from({ length: 40 }, (_, index) => `thread-${index}`));
     const repository = new WorkbenchThreadStateRelationalRepository(database);
     repository.writeRecords(ids.map(threadId => ({
-      entryKind: "thread", identity: { harness: "codex", threadId }, title: "Stored thread", activityAt: 1,
+      entryKind: "thread", provider: "codex", threadId, title: "Stored thread", activityAt: 1,
       lifecycle: { kind: "stopped", reason: "userMarkedStopped", settled: false },
       metadata: { archived: false, pinned: false, snoozed: false },
       profile: null, providerObserved: true, settledAt: null, gitHistoryCleanedAt: null, mcpGeneration: null,
@@ -257,7 +257,7 @@ test("current lifecycle storage permits thread-owned turnless states", () => {
     assert.ok(threadId);
     const repository = new WorkbenchThreadStateRelationalRepository(database);
     const record: WorkbenchThreadStateRecord = {
-      entryKind: "thread", identity: { harness: "codex", threadId }, title: "Keep this title", activityAt: 7,
+      entryKind: "thread", provider: "codex", threadId, title: "Keep this title", activityAt: 7,
       lifecycle: { kind: "working", reason: "acceptedIntent", agent: { agentStatus: "working" }, settled: false },
       metadata: { archived: false, pinned: true, snoozed: false },
       profile: null, providerObserved: true, settledAt: null, gitHistoryCleanedAt: null, mcpGeneration: null,
@@ -289,7 +289,7 @@ test("relational batches roll back invalid references and preserve valid draft p
     const projectOwner = { kind: "project" as const, projectId: fixtureIdentityValues.ProjectId.project };
     const pinnedOwner = { kind: "pinned" as const };
     const draftKey = `draft:${draft.draftId}`;
-    const threadKey = `codex:${threadId}`;
+    const threadKey = getThreadDisplayThreadKey(threadId!);
     const position = { above: [], below: [] };
     const projectOrder = { pinned: { [draftKey]: position } };
     const pinnedOrder = { pinned: { [getProjectQualifiedThreadDisplayKey(fixtureIdentityValues.ProjectId["project"], fixtureIdentitySchemas.ThreadDisplayKeySchema.parse(draftKey))]: position } };
@@ -303,7 +303,7 @@ test("relational batches roll back invalid references and preserve valid draft p
     });
     assert.deepEqual(repository.readDrafts(fixtureIdentityValues.ProjectId["project"]), [{ draft, pinned: true, snoozed: false }]);
     const record: WorkbenchThreadStateRecord = {
-      entryKind: "thread", identity: { harness: "codex", threadId: threadId! }, title: "promoted", activityAt: 1,
+      entryKind: "thread", provider: "codex", threadId: threadId!, title: "promoted", activityAt: 1,
       lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
       metadata: { archived: false, pinned: false, snoozed: false },
       profile: { kind: "custom", settings: draft.composerSettings },
@@ -350,7 +350,7 @@ test("the git startup cache retains compact summaries while live stack facts nev
   try {
     const [threadId] = seedIdentities(database, "project", "arc");
     const record = (title: string, summaryTitle: string): WorkbenchThreadStateRecord => ({
-      entryKind: "thread", identity: { harness: "codex", threadId: threadId! }, title, activityAt: 1,
+      entryKind: "thread", provider: "codex", threadId: threadId!, title, activityAt: 1,
       lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
       metadata: { archived: false, pinned: false, snoozed: false },
       providerObserved: true, settledAt: null, gitHistoryCleanedAt: null, mcpGeneration: null,
@@ -400,7 +400,7 @@ test("permanent commit history is promoted on write but only read per thread, ne
   try {
     const [threadId] = seedIdentities(database, "project", "arc");
     const record = (title: string): WorkbenchThreadStateRecord => ({
-      entryKind: "thread", identity: { harness: "codex", threadId: threadId! }, title, activityAt: 1,
+      entryKind: "thread", provider: "codex", threadId: threadId!, title, activityAt: 1,
       lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
       metadata: { archived: false, pinned: false, snoozed: false },
       providerObserved: true, settledAt: null, gitHistoryCleanedAt: null, mcpGeneration: null,
@@ -447,11 +447,11 @@ test("only a promotion turns a subagent's stored state top-level, for local and 
     const lifecycle = { kind: "needsAttention", reason: "noActiveTurn", settled: false } as const;
     const internal = { profile: null, providerObserved: true, settledAt: null, gitHistoryCleanedAt: null, mcpGeneration: null };
     const top = (threadId: string, title: string): WorkbenchThreadStateRecord => ({
-      entryKind: "thread", identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId) },
+      entryKind: "thread", provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
       title, activityAt: 1, lifecycle, metadata: { archived: false, pinned: false, snoozed: false }, ...internal,
     });
     const child = (threadId: string, parent: Record<string, string>): WorkbenchThreadStateRecord => ({
-      entryKind: "subagent", identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId) },
+      entryKind: "subagent", provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
       title: threadId, activityAt: 1, lifecycle, createdAt: 1, updatedAt: 1, cwd: "C:/project", directSubagentIndex: 0,
       name: threadId, parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(parent.threadId!), pinned: true,
       profileId: "default", profileName: "Default", projectId: testProjectIds.project, ...internal,
@@ -467,7 +467,7 @@ test("only a promotion turns a subagent's stored state top-level, for local and 
       promotedThreadIds: [localId!, remoteId!],
     });
     const kinds = repository.readRecords({ selection: "threads", threadIds: [localId!, remoteId!] })
-      .map(record => [record.identity.threadId, record.entryKind] as const);
+      .map(record => [record.threadId, record.entryKind] as const);
     assert.deepEqual(new Map(kinds), new Map([[localId, "thread"], [remoteId, "thread"]]));
     assert.deepEqual(database.prepare(`SELECT COUNT(*) AS count FROM workbench_subagent_thread_states`).get(), { count: 0 });
     assert.deepEqual(database.prepare(`SELECT COUNT(*) AS count FROM workbench_remote_subagent_thread_states`).get(), { count: 0 });
@@ -480,7 +480,7 @@ test("affected-record writes preserve unchanged caches and roll back an entire f
   try {
     const [firstId, secondId, thirdId] = seedIdentities(database, "project", "first", "second", "third");
     const record = (threadId: string, title: string): WorkbenchThreadStateRecord => ({
-      entryKind: "thread", identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId) }, title, activityAt: 1,
+      entryKind: "thread", provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId), title, activityAt: 1,
       lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
       metadata: { archived: false, pinned: false, snoozed: false },
       providerObserved: true, settledAt: null, gitHistoryCleanedAt: null, mcpGeneration: null,
@@ -534,7 +534,7 @@ test("a thread error persists with its failed turn and disappears when the lifec
       VALUES (?, ?, 0, 'codex', 'C:/project', 'failed', 'failed', 1)`).run(turnId, threadId);
     const repository = new WorkbenchThreadStateRelationalRepository(database);
     const record = (lifecycle: WorkbenchThreadLifecycle): WorkbenchThreadStateRecord => ({
-      entryKind: "thread", identity: { harness: "codex", threadId: threadId! }, title: "Failed", activityAt: 1, lifecycle,
+      entryKind: "thread", provider: "codex", threadId: threadId!, title: "Failed", activityAt: 1, lifecycle,
       metadata: { archived: false, pinned: false, snoozed: false },
       profile: null, providerObserved: true, settledAt: null, gitHistoryCleanedAt: null, mcpGeneration: null,
     });
@@ -567,8 +567,8 @@ test("live reads retain parent-status inputs without decoding settled history", 
     for (const [index, threadId] of [live!, settled!, archived!, later!, child!].entries()) {
       const isSettled = threadId !== live && threadId !== child;
       database.prepare(`
-        INSERT INTO workbench_thread_states(thread_id, thread_kind, harness_id, title, activity_at, provider_observed)
-        VALUES (?, ?, 'codex', ?, ?, 1)
+        INSERT INTO workbench_thread_states(thread_id, thread_kind, title, activity_at, provider_observed)
+        VALUES (?, ?, ?, ?, 1)
       `).run(threadId, threadId === child ? "subagent" : "topLevel", threadId, index + 1);
       database.prepare(`
         INSERT INTO workbench_thread_lifecycle(thread_id, lifecycle_kind, reason, settled, updated_at) VALUES (?, ?, ?, ?, 1)
@@ -593,11 +593,11 @@ test("live reads retain parent-status inputs without decoding settled history", 
       VALUES ('incomplete-archive-observation', ?, 'arc', 1)
     `).run(archived);
     const repository = new WorkbenchThreadStateRelationalRepository(database);
-    assert.deepEqual(new Set(repository.readRecords({ selection: "live", projectId: fixtureIdentityValues.ProjectId["project"] }).map(record => record.identity.threadId)), new Set([live, child]));
-    assert.deepEqual(repository.readRecords({ selection: "children", parentThreadId: live! }).map(record => record.identity.threadId), [child]);
+    assert.deepEqual(new Set(repository.readRecords({ selection: "live", projectId: fixtureIdentityValues.ProjectId["project"] }).map(record => record.threadId)), new Set([live, child]));
+    assert.deepEqual(repository.readRecords({ selection: "children", parentThreadId: live! }).map(record => record.threadId), [child]);
     assert.deepEqual(repository.readRecords({ selection: "threads", projectId: fixtureIdentityValues.ProjectId["other"], threadIds: [live!] }), []);
     assert.equal(repository.readNextArchiveEligibility(), 2);
-    assert.deepEqual(repository.readArchiveEligible(2).map(({ record }) => record.identity.threadId), [settled]);
+    assert.deepEqual(repository.readArchiveEligible(2).map(({ record }) => record.threadId), [settled]);
     database.prepare("UPDATE workbench_thread_retention SET settled_at = 10 WHERE thread_id = ?").run(settled);
     assert.equal(repository.readNextArchiveEligibility(), 4, "settling after the last item restarts the archive clock, so a later settled thread comes due first");
     assert.deepEqual(repository.readArchiveEligible(2), []);
@@ -607,7 +607,7 @@ test("live reads retain parent-status inputs without decoding settled history", 
     database.prepare("DELETE FROM workbench_thread_git_observations WHERE thread_id = ?").run(archived);
     assert.equal(repository.readRecords({ selection: "project", projectId: fixtureIdentityValues.ProjectId["project"] }).length, 5);
     database.prepare("UPDATE workbench_thread_lifecycle SET lifecycle_kind = 'completed', reason = 'providerInactive', settled = 1 WHERE thread_id = ?").run(live);
-    assert.deepEqual(new Set(repository.readRecords({ selection: "live", projectId: fixtureIdentityValues.ProjectId["project"] }).map(record => record.identity.threadId)), new Set([live, child]));
+    assert.deepEqual(new Set(repository.readRecords({ selection: "live", projectId: fixtureIdentityValues.ProjectId["project"] }).map(record => record.threadId)), new Set([live, child]));
     database.prepare("UPDATE workbench_thread_lifecycle SET lifecycle_kind = 'completed', reason = 'providerInactive', settled = 1 WHERE thread_id = ?").run(child);
     assert.deepEqual(repository.readRecords({ selection: "live", projectId: fixtureIdentityValues.ProjectId["project"] }), []);
   } finally { database.close(); }

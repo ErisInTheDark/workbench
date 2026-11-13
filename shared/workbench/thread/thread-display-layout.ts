@@ -7,7 +7,6 @@
  */
 
 import { z } from "zod";
-import type { ProviderKey } from "../provider/provider-key.ts";
 import {
   ProjectIdSchema, ProjectThreadDisplayKeySchema, ThreadDisplayKeySchema,
   type DraftId, type FolderId, type ProjectId, type ThreadDisplayKey, type WorkbenchThreadId,
@@ -17,24 +16,30 @@ export const THREAD_DISPLAY_LAYOUT_SECTIONS = ["pinned", "snoozed", "settled"] a
 export type ThreadDisplayLayoutSection = typeof THREAD_DISPLAY_LAYOUT_SECTIONS[number];
 
 const ThreadDisplayPositionSchema = z.object({
-  above: z.array(z.string().min(1)),
-  below: z.array(z.string().min(1)),
+  above: z.array(z.lazy(() => CanonicalThreadDisplayKeySchema)),
+  below: z.array(z.lazy(() => CanonicalThreadDisplayKeySchema)),
 }).strict();
 
 export const ThreadDisplayFolderSchema = z.object({
   folderId: z.uuid().brand<"FolderId">(),
   section: z.enum(THREAD_DISPLAY_LAYOUT_SECTIONS),
-  threadKeys: z.array(z.string().min(1)).min(1),
+  threadKeys: z.array(z.lazy(() => CanonicalThreadDisplayKeySchema)).min(1),
   title: z.string().trim().min(1).max(80),
 }).strict();
 export type ThreadDisplayFolder = z.infer<typeof ThreadDisplayFolderSchema>;
 
+const positions = z.preprocess(
+  value => value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).map(([key, position]) => [canonicalThreadDisplayKey(key), position]))
+    : value,
+  z.record(z.string().min(1), ThreadDisplayPositionSchema),
+);
 export const ThreadDisplayLayoutSchema = z.object({
   folders: z.array(ThreadDisplayFolderSchema).optional(),
-  pinned: z.record(z.string().min(1), ThreadDisplayPositionSchema).optional(),
-  settled: z.record(z.string().min(1), ThreadDisplayPositionSchema).optional(),
-  settledPinned: z.record(z.string().min(1), ThreadDisplayPositionSchema).optional(),
-  snoozed: z.record(z.string().min(1), ThreadDisplayPositionSchema).optional(),
+  pinned: positions.optional(),
+  settled: positions.optional(),
+  settledPinned: positions.optional(),
+  snoozed: positions.optional(),
 }).strict();
 export type ThreadDisplayLayout = z.infer<typeof ThreadDisplayLayoutSchema>;
 
@@ -51,13 +56,37 @@ export function getThreadDisplayFolderKey(folderId: FolderId) {
   return ThreadDisplayKeySchema.parse(`folder:${folderId}`);
 }
 
-export function getThreadDisplayThreadKey(harness: ProviderKey, threadId: WorkbenchThreadId) {
-  return ThreadDisplayKeySchema.parse(`${harness}:${threadId}`);
+export function getThreadDisplayThreadKey(threadId: WorkbenchThreadId) {
+  return ThreadDisplayKeySchema.parse(`thread:${threadId}`);
 }
 
 export function getThreadDisplayDraftKey(draftId: DraftId) {
   return ThreadDisplayKeySchema.parse(`draft:${draftId}`);
 }
+
+const LEGACY_THREAD_DISPLAY_KEY = /^(?!(?:thread|draft|folder):)[a-z][a-z0-9-]*:(?=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$)/u;
+
+/**
+ * Servers that predate thread-keyed identity key threads `<provider>:<id>`, plainly or as the encoded tail of a
+ * qualified key; read either as `thread:<id>`. Drop once no server predates thread-keyed identity.
+ */
+export function canonicalThreadDisplayKey(key: string): string {
+  if (LEGACY_THREAD_DISPLAY_KEY.test(key)) return key.replace(LEGACY_THREAD_DISPLAY_KEY, "thread:");
+  const separator = key.lastIndexOf("/");
+  if (separator <= 0) return key;
+  const encoded = key.slice(separator + 1);
+  let tail: string;
+  try { tail = decodeURIComponent(encoded); } catch { return key; }
+  const canonical = canonicalThreadDisplayKey(tail);
+  if (canonical === tail) return key;
+  return `${key.slice(0, separator + 1)}${encoded === tail ? canonical : encodeURIComponent(canonical)}`;
+}
+
+/** A display key as written, read in its canonical thread-keyed form. */
+export const CanonicalThreadDisplayKeySchema = z.preprocess(
+  value => typeof value === "string" ? canonicalThreadDisplayKey(value) : value,
+  z.string().min(1),
+);
 
 export function getProjectQualifiedThreadDisplayKey(projectId: string, threadKey: ThreadDisplayKey) {
   return ProjectThreadDisplayKeySchema.parse(`${encodeURIComponent(projectId)}/${encodeURIComponent(threadKey)}`);

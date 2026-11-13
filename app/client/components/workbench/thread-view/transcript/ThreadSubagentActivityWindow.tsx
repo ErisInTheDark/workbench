@@ -54,7 +54,7 @@ export default function ThreadSubagentActivityWindow (props: SubagentActivityPro
 function LiveThreadSubagentActivityWindow ({ fallbackThread, subagent }: SubagentActivityProps & { subagent: NonNullable<SubagentActivityProps["subagent"]> }) {
   const project = useProject.contextual();
   const live = useThread(project?.id ?? "", {
-    harness: subagent.harness, kind: "subagent", parentThreadId: subagent.parentThreadId, threadId: subagent.threadId,
+    kind: "subagent", parentThreadId: subagent.parentThreadId, threadId: subagent.threadId,
   }, "view");
   const { turns } = useTranscript.turns(live.store);
   const thread = useMemo(() => live.head && turns.length ? { ...live.head, turns } : fallbackThread, [live.head, fallbackThread, turns]);

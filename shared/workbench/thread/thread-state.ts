@@ -30,6 +30,8 @@
  * - WorkbenchLifecycleEvent/getWorkbenchLifecycleTurnId: lifecycle inputs, including provider failure text, and owning turn identity.
  * - getWorkbenchAutoResumeCause: why auto resume may continue a lifecycle, if it may.
  * - WorkbenchThreadTargetSchema/WorkbenchThreadTarget: canonical blank, draft, provider, and parent-owned subagent identity.
+ * - fromLegacyThreadIdentity: read an older daemon's `identity: { harness, threadId }` as a thread id and its provider.
+ * - withoutLegacyProvider: read an older sender's provider-stamped item or thread request as thread-keyed.
  * - WorkbenchThreadRouteTargetSchema/WorkbenchThreadRouteTarget: parsed route references or already-resolved targets.
  * - WorkbenchComposerProfileSlotSchema: strict target slot contract.
  * - WorkbenchComposerSettingsSchema/WorkbenchComposerProfileSelectionSchema and state types: re-export composer profile contracts.
@@ -92,15 +94,15 @@ export const WorkbenchThreadPrioritySchema = z.enum(["pinned", "main", "snoozed"
 export type WorkbenchThreadPriority = z.infer<typeof WorkbenchThreadPrioritySchema>;
 
 export const WorkbenchComposerProfileSlotSchema = z.discriminatedUnion("kind", [
-  z.object({ draftId: DraftIdSchema, harness: WorkbenchHarnessSchema, kind: z.literal("draft"), projectId: ProjectIdSchema }).strict(),
+  z.object({ draftId: DraftIdSchema, kind: z.literal("draft"), projectId: ProjectIdSchema }).strict(),
   z.object({ kind: z.literal("new-thread"), projectId: ProjectIdSchema }).strict(),
-  z.object({ harness: WorkbenchHarnessSchema, kind: z.literal("thread"), projectId: ProjectIdSchema, threadId: WorkbenchThreadIdSchema }).strict(),
+  z.object({ kind: z.literal("thread"), projectId: ProjectIdSchema, threadId: WorkbenchThreadIdSchema }).strict(),
 ]);
-export const WorkbenchComposerProfileSlotInputSchema = z.discriminatedUnion("kind", [
+export const WorkbenchComposerProfileSlotInputSchema = z.preprocess(withoutLegacyProvider, z.discriminatedUnion("kind", [
   WorkbenchComposerProfileSlotSchema.options[0],
   WorkbenchComposerProfileSlotSchema.options[1],
   WorkbenchComposerProfileSlotSchema.options[2].extend({ threadId: ThreadReferenceSchema }),
-]);
+]));
 
 type JsonPrimitive = null | boolean | number | string;
 interface JsonArray extends Array<JsonValue> {}
@@ -116,15 +118,43 @@ const JsonValueSchema: z.ZodType<JsonValue> = z.lazy(() => z.union([
 ]));
 
 const CanonicalUuidSchema = z.uuid();
-const ThreadIdentitySchema = z.object({
-  harness: WorkbenchHarnessSchema,
-  threadId: WorkbenchThreadIdSchema,
-}).strict();
-export const WorkbenchThreadWaitTargetSchema = z.object({
-  identity: ThreadIdentitySchema,
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Daemons that keyed threads by provider sent `identity: { harness, threadId }`; it reads as the thread id and its provider. */
+export function fromLegacyThreadIdentity(value: unknown) {
+  if (!isRecord(value) || !isRecord(value.identity) || "threadId" in value) return value;
+  const { identity, ...rest } = value;
+  return { ...rest, threadId: identity.threadId, ...(identity.harness === undefined ? {} : { provider: identity.harness }) };
+}
+
+/**
+ * Those daemons also stamped Git arc members and claim matches with a provider, which names no thread. Clients and
+ * packages still send `identity: { harness, threadId }` or a bare `harness` on thread requests while older daemons run.
+ */
+export function withoutLegacyProvider(value: unknown) {
+  if (!isRecord(value) || !("harness" in value || (isRecord(value.identity) && !("threadId" in value)))) return value;
+  const { harness: _harness, ...rest } = value;
+  if (!isRecord(rest.identity) || "threadId" in rest) return rest;
+  const { identity, ...request } = rest;
+  return { ...request, threadId: identity.threadId };
+}
+
+/** The provider a thread runs on now, from its running provider session; shown and dispatched to, never part of its identity. */
+const ThreadProviderSchema = WorkbenchHarnessSchema;
+
+export const WorkbenchThreadWaitTargetSchema = z.preprocess(value => {
+  const legacy = fromLegacyThreadIdentity(value);
+  if (!isRecord(legacy)) return legacy;
+  const { provider: _provider, ...target } = legacy;
+  return target;
+}, z.object({
   projectId: ProjectIdSchema,
+  threadId: WorkbenchThreadIdSchema,
   title: z.string(),
-}).strict();
+}).strict());
 export type WorkbenchThreadWaitTarget = z.infer<typeof WorkbenchThreadWaitTargetSchema>;
 const DefaultedWaitTargetsSchema = z.array(WorkbenchThreadWaitTargetSchema).optional()
   .overwrite(value => value ?? []);
@@ -132,8 +162,8 @@ const DefaultedWaitTargetsSchema = z.array(WorkbenchThreadWaitTargetSchema).opti
 export const WorkbenchThreadTargetSchema = z.discriminatedUnion("kind", [
   z.object({ folderId: CanonicalUuidSchema.brand<"FolderId">().optional(), kind: z.literal("new") }).strict(),
   z.object({ draftId: CanonicalUuidSchema.brand<"DraftId">(), kind: z.literal("draft") }).strict(),
-  z.object({ harness: WorkbenchHarnessSchema.optional(), kind: z.literal("provider"), threadId: WorkbenchThreadIdSchema }).strict(),
-  z.object({ harness: WorkbenchHarnessSchema.optional(), kind: z.literal("subagent"), parentThreadId: WorkbenchThreadIdSchema, threadId: WorkbenchThreadIdSchema }).strict(),
+  z.object({ kind: z.literal("provider"), threadId: WorkbenchThreadIdSchema }).strict(),
+  z.object({ kind: z.literal("subagent"), parentThreadId: WorkbenchThreadIdSchema, threadId: WorkbenchThreadIdSchema }).strict(),
 ]);
 export type WorkbenchThreadTarget = z.infer<typeof WorkbenchThreadTargetSchema>;
 export const WorkbenchThreadRouteTargetSchema = z.discriminatedUnion("kind", [
@@ -144,8 +174,8 @@ export const WorkbenchThreadRouteTargetSchema = z.discriminatedUnion("kind", [
 ]);
 export type WorkbenchThreadRouteTarget =
   | Extract<WorkbenchThreadTarget, { kind: "new" | "draft" }>
-  | { kind: "provider"; harness?: WorkbenchHarnessId; threadId: WorkbenchThreadTargetId }
-  | { kind: "subagent"; harness?: WorkbenchHarnessId; parentThreadId: WorkbenchThreadTargetId; threadId: WorkbenchThreadTargetId };
+  | { kind: "provider"; threadId: WorkbenchThreadTargetId }
+  | { kind: "subagent"; parentThreadId: WorkbenchThreadTargetId; threadId: WorkbenchThreadTargetId };
 
 type WorkbenchThreadTargetId = Extract<WorkbenchThreadTarget, { kind: "provider" }>["threadId"]
   | Extract<z.infer<typeof WorkbenchThreadRouteTargetSchema>, { kind: "provider" }>["threadId"];
@@ -378,7 +408,6 @@ const workbenchGitArcMemberState = {
   stackLayers: WorkbenchGitArcStackLayersSchema,
   stashedPaths: z.array(z.string().min(1)).default([]).optional(),
   checkpointCommit: z.string().regex(/^[a-f0-9]{40,64}$/u),
-  harness: z.string().min(1),
   intentDescription: z.string(),
   intentName: z.string().min(1),
   proposals: z.array(WorkbenchGitArcProposalStateSchema),
@@ -419,7 +448,7 @@ const workbenchGitArcLifecycleState = {
   checkpointCommit: z.string().regex(/^[a-f0-9]{40,64}$/u),
   intentDescription: z.string(),
   intentName: z.string().min(1),
-  members: z.array(WorkbenchGitArcMemberStateSchema).min(1).optional(),
+  members: z.array(z.preprocess(withoutLegacyProvider, WorkbenchGitArcMemberStateSchema)).min(1).optional(),
   proposals: z.array(WorkbenchGitArcProposalStateSchema),
   updatedAt: z.string().min(1),
 };
@@ -453,9 +482,8 @@ export const WorkbenchGitArcPlanStateSchema = z.object({
   checkpointCommit: z.string().regex(/^[a-f0-9]{40,64}$/u),
   intentDescription: z.string(),
   intentName: z.string().min(1),
-  members: z.array(z.object({
+  members: z.array(z.preprocess(withoutLegacyProvider, z.object({
     checkpointCommit: z.string().regex(/^[a-f0-9]{40,64}$/u),
-    harness: z.string().min(1),
     intentDescription: z.string(),
     intentName: z.string().min(1),
     repoRoot: z.string().min(1),
@@ -464,7 +492,7 @@ export const WorkbenchGitArcPlanStateSchema = z.object({
     scopePaths: z.array(z.string().min(1)),
     threadId: z.string().min(1),
     updatedAt: z.string().min(1),
-  }).strict()).min(1).optional(),
+  }).strict())).min(1).optional(),
   scopePaths: z.array(z.string().min(1)),
   updatedAt: z.string().min(1),
 }).strict();
@@ -662,7 +690,8 @@ const TopLevelEntrySchema = SidebarCommonSchema.extend({
   gitCommitHistory: WorkbenchThreadGitCommitHistorySchema.optional(),
   /** Derived from accepted history on read and latched from live committed proposals; never stored. */
   hasAcceptedCommits: z.literal(true).optional(),
-  identity: ThreadIdentitySchema,
+  provider: ThreadProviderSchema,
+  threadId: WorkbenchThreadIdSchema,
   /** The app draft launch that created this thread, while the daemon remembers it; that draft lists in its place until accepted. */
   launchId: CanonicalUuidSchema.optional(),
   lifecycle: WorkbenchThreadLifecycleSchema,
@@ -683,7 +712,6 @@ const SubagentEntryBaseSchema = SidebarCommonSchema.extend({
   gitArc: WorkbenchGitArcLifecycleStateSchema.nullable().optional(),
   gitArcPlan: WorkbenchGitArcPlanStateSchema.nullable().optional(),
   gitCommitHistory: WorkbenchThreadGitCommitHistorySchema.optional(),
-  identity: ThreadIdentitySchema,
   lifecycle: WorkbenchThreadLifecycleSchema,
   name: z.string().trim().min(1),
   parentThreadId: WorkbenchThreadIdSchema,
@@ -695,7 +723,9 @@ const SubagentEntryBaseSchema = SidebarCommonSchema.extend({
   profileName: z.string(),
   projectId: z.string().min(1).brand<"ProjectId">(),
   pendingQuestionnaire: WorkbenchDurableQuestionnaireSchema.nullable().optional(),
+  provider: ThreadProviderSchema,
   questionnaireHistory: z.array(WorkbenchQuestionnaireHistoryEntrySchema).optional(),
+  threadId: WorkbenchThreadIdSchema,
   updatedAt: z.number().int().nonnegative(),
   waitingFor: z.enum(["subagents", "other"]).optional(),
 }).strict();
@@ -712,9 +742,9 @@ export const WorkbenchThreadSidebarEntryVariants = {
   draft: DraftEntrySchema, thread: TopLevelEntrySchema, subagent: SubagentEntryBaseSchema, refineSubagent,
 };
 
-export const WorkbenchThreadSidebarEntrySchema = z.discriminatedUnion("entryKind", [
+export const WorkbenchThreadSidebarEntrySchema = z.preprocess(fromLegacyThreadIdentity, z.discriminatedUnion("entryKind", [
   DraftEntrySchema, TopLevelEntrySchema.transform(settleWorkbenchQuestionnaireWait), SubagentEntrySchema,
-]);
+]));
 export type WorkbenchThreadSidebarEntry = z.infer<typeof WorkbenchThreadSidebarEntrySchema>;
 export type WorkbenchTopLevelThreadSidebarEntry = Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }>;
 
@@ -747,12 +777,13 @@ export type WorkbenchProjectThreadSummaryCounts = z.infer<typeof WorkbenchProjec
 
 const WorkbenchProjectThreadSummaryStatusSchema = z.enum(["completed", "needsAttention", "needsAttentionActive", "proposedCommit", "stopped", "waiting", "working"]);
 
-export const WorkbenchProjectThreadSummaryEntrySchema = z.object({
+export const WorkbenchProjectThreadSummaryEntrySchema = z.preprocess(fromLegacyThreadIdentity, z.object({
   activityAt: z.number().int().nonnegative(),
-  identity: ThreadIdentitySchema,
+  provider: ThreadProviderSchema,
   status: WorkbenchProjectThreadSummaryStatusSchema,
+  threadId: WorkbenchThreadIdSchema,
   title: z.string(),
-}).strict();
+}).strict());
 export type WorkbenchProjectThreadSummaryEntry = z.infer<typeof WorkbenchProjectThreadSummaryEntrySchema>;
 
 const PinnedMetadataSchema = z.object({
@@ -796,10 +827,11 @@ const PinnedTopLevelSummaryEntrySchema = SidebarCommonSchema.extend({
   entryKind: z.literal("thread"),
   gitArc: WorkbenchSidebarGitArcSchema.nullable().optional(),
   hasAcceptedCommits: z.literal(true).optional(),
-  identity: ThreadIdentitySchema,
   lifecycle: WorkbenchThreadLifecycleSchema,
   metadata: PinnedMetadataSchema,
+  provider: ThreadProviderSchema,
   status: WorkbenchProjectThreadSummaryStatusSchema,
+  threadId: WorkbenchThreadIdSchema,
   waitingFor: z.enum(["subagents", "other"]).optional(),
   waitingOnThreads: DefaultedWaitTargetsSchema,
 }).strict();
@@ -833,9 +865,9 @@ export const WorkbenchHomeThreadDisplayOrderSnapshotSchema = z.object({
 }).strict();
 export type WorkbenchHomeThreadDisplayOrderSnapshot = z.infer<typeof WorkbenchHomeThreadDisplayOrderSnapshotSchema>;
 
-const observedClaimMatches = z.array(z.object({
-  harness: z.string().min(1), threadId: WorkbenchThreadIdSchema, paths: z.array(z.string().min(1)),
-}).strict());
+const observedClaimMatches = z.array(z.preprocess(withoutLegacyProvider, z.object({
+  threadId: WorkbenchThreadIdSchema, paths: z.array(z.string().min(1)),
+}).strict()));
 const observedClaimScope = z.object({ active: observedClaimMatches, planned: observedClaimMatches }).strict().nullable();
 /** Null scopes mean the thread has no plan, or no stash. */
 export const WorkbenchObservedClaimIntersectionsSchema = z.object({ plan: observedClaimScope, stashed: observedClaimScope }).strict();
@@ -856,7 +888,7 @@ export const WorkbenchThreadObservationSnapshotSchema = z.object({
   /** The root's children on other daemons; the app merges their entries in from their own daemons. */
   remoteSubagents: z.array(z.object({ daemonId: DaemonIdSchema, threadId: WorkbenchThreadIdSchema }).strict()).optional(),
   subscriptionId: CanonicalUuidSchema,
-  target: WorkbenchObservedThreadTargetSchema,
+  target: z.preprocess(withoutLegacyProvider, WorkbenchObservedThreadTargetSchema),
   updateKind: z.literal("threadObservation"),
   version: z.literal(2),
 }).strict().superRefine((observation, context) => {
@@ -864,8 +896,7 @@ export const WorkbenchThreadObservationSnapshotSchema = z.object({
   const rootId = observation.target.kind === "subagent" ? observation.target.parentThreadId : observation.target.threadId;
   const roots = observation.entries.filter(entry => entry.entryKind === "thread");
   const root = roots[0];
-  if (roots.length !== 1 || root?.identity.threadId !== rootId
-    || (observation.target.kind === "provider" && observation.target.harness && root.identity.harness !== observation.target.harness)) {
+  if (roots.length !== 1 || root?.threadId !== rootId) {
     context.addIssue({ code: "custom", message: "Observation must contain its requested root.", path: ["entries"] });
   }
   const identities = new Set<string>();
@@ -874,13 +905,11 @@ export const WorkbenchThreadObservationSnapshotSchema = z.object({
       context.addIssue({ code: "custom", message: "Entry does not belong to the observed family.", path: ["entries", index] });
       continue;
     }
-    const key = `${entry.identity.harness}\0${entry.identity.threadId}`;
-    if (identities.has(key)) context.addIssue({ code: "custom", message: "Duplicate observed thread identity.", path: ["entries", index] });
-    identities.add(key);
+    if (identities.has(entry.threadId)) context.addIssue({ code: "custom", message: "Duplicate observed thread identity.", path: ["entries", index] });
+    identities.add(entry.threadId);
   }
   if (observation.target.kind === "subagent" && !observation.entries.some(entry => entry.entryKind === "subagent"
-    && entry.identity.threadId === observation.target.threadId
-    && (!observation.target.harness || entry.identity.harness === observation.target.harness))) {
+    && entry.threadId === observation.target.threadId)) {
     context.addIssue({ code: "custom", message: "Observation must contain its requested subagent.", path: ["entries"] });
   }
 });
@@ -899,28 +928,28 @@ export const WorkbenchThreadStateMutationResultSchema = z.object({
 export type WorkbenchThreadStateMutationResult = z.infer<typeof WorkbenchThreadStateMutationResultSchema>;
 
 export const WorkbenchThreadTitleMutationResultSchema = z.object({
-  identity: ThreadIdentitySchema,
   ok: z.literal(true),
+  threadId: WorkbenchThreadIdSchema,
   title: z.string().trim().min(1),
 }).strict();
 export type WorkbenchThreadTitleMutationResult = z.infer<typeof WorkbenchThreadTitleMutationResultSchema>;
 
 const ProjectRequestBase = z.object({ projectId: ProjectIdSchema }).strict();
-export const WorkbenchThreadStateRequestSchema = z.discriminatedUnion("method", [
-  ProjectRequestBase.extend({ identity: ThreadIdentitySchema, method: z.literal("workbench/thread-state/title/set"), title: z.string().trim().min(1) }),
-  ProjectRequestBase.extend({ identity: ThreadIdentitySchema, method: z.literal("workbench/thread-state/title/dismiss"), title: z.string().trim().min(1) }),
+export const WorkbenchThreadStateRequestSchema = z.preprocess(withoutLegacyProvider, z.discriminatedUnion("method", [
+  ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/title/set"), title: z.string().trim().min(1) }),
+  ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/title/dismiss"), title: z.string().trim().min(1) }),
   /** Locks a subagent; sidebar-thread pins are app-owned and never reach daemons. */
-  ProjectRequestBase.extend({ identity: ThreadIdentitySchema, method: z.literal("workbench/thread-state/pin/set"), pinned: z.boolean() }),
-  ProjectRequestBase.extend({ identity: ThreadIdentitySchema, method: z.literal("workbench/thread-state/settle") }),
-  ProjectRequestBase.extend({ identity: ThreadIdentitySchema, method: z.literal("workbench/thread-state/restore") }),
-  ProjectRequestBase.extend({ identity: ThreadIdentitySchema, method: z.literal("workbench/thread-state/status/set"), status: z.enum(["needsAttention", "completed", "stopped"]) }),
+  ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/pin/set"), pinned: z.boolean() }),
+  ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/settle") }),
+  ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/restore") }),
+  ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/status/set"), status: z.enum(["needsAttention", "completed", "stopped"]) }),
   /** Mark stopped and dismiss the pending questionnaire, which must be the one `requestKey` names. */
-  ProjectRequestBase.extend({ identity: ThreadIdentitySchema, method: z.literal("workbench/thread-state/stop"), requestKey: z.string().min(1).optional() }),
+  ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/stop"), requestKey: z.string().min(1).optional() }),
   /** Interrupt the turn holding this questionnaire and keep waiting on it. */
-  ProjectRequestBase.extend({ identity: ThreadIdentitySchema, method: z.literal("workbench/thread-state/questionnaire/hold"), requestKey: z.string().min(1) }),
-  ProjectRequestBase.extend({ entry: WorkbenchQuestionnaireHistoryEntrySchema, identity: ThreadIdentitySchema, method: z.literal("workbench/thread-state/questionnaire/resolve") }),
-  ProjectRequestBase.extend({ archived: z.boolean(), identity: ThreadIdentitySchema, method: z.literal("workbench/thread-state/archive/set") }),
-]);
+  ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/questionnaire/hold"), requestKey: z.string().min(1) }),
+  ProjectRequestBase.extend({ entry: WorkbenchQuestionnaireHistoryEntrySchema, threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/questionnaire/resolve") }),
+  ProjectRequestBase.extend({ archived: z.boolean(), threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/archive/set") }),
+]));
 export type WorkbenchThreadStateRequest = z.infer<typeof WorkbenchThreadStateRequestSchema>;
 
 export type WorkbenchThreadSidebarGroup = "pinned" | "main" | "snoozed" | "settled" | "archived" | "hidden";
@@ -1028,23 +1057,16 @@ function orderWorkbenchTopLevelThreadEntries<Entry extends SidebarRow>(entries: 
 /** Needs full entries, so it runs on the daemon: rows carry only claim counts. */
 export function getWorkbenchThreadClaimIntersections(
   entries: readonly WorkbenchThreadSidebarEntry[],
-  identity: { harness: WorkbenchHarnessId; threadId: string },
+  threadId: string,
   scope: "plan" | "stashed",
 ): WorkbenchThreadClaimIntersections<TopLevelSidebarEntry> {
-  const owner = entries.find((entry): entry is TopLevelSidebarEntry => (
-    entry.entryKind === "thread"
-    && entry.identity.harness === identity.harness
-    && entry.identity.threadId === identity.threadId
-  ));
+  const owner = entries.find((entry): entry is TopLevelSidebarEntry => entry.entryKind === "thread" && entry.threadId === threadId);
   const scopePaths = scope === "stashed"
     ? owner?.gitArc?.stashedPaths ?? []
     : owner?.gitArcPlan?.scopePaths ?? [];
   if (!scopePaths.length) return EMPTY_WORKBENCH_THREAD_CLAIM_INTERSECTIONS;
   const scopeIndex = new GitArcPathSet(scopePaths);
-  const candidates = entries.filter((entry): entry is TopLevelSidebarEntry => (
-    entry.entryKind === "thread"
-    && (entry.identity.harness !== identity.harness || entry.identity.threadId !== identity.threadId)
-  ));
+  const candidates = entries.filter((entry): entry is TopLevelSidebarEntry => entry.entryKind === "thread" && entry.threadId !== threadId);
   const intersect = (selectPaths: (entry: TopLevelSidebarEntry) => readonly string[]) => (
     orderWorkbenchTopLevelThreadEntries(candidates).flatMap((entry) => {
       const paths = [...new Set(selectPaths(entry).flatMap((candidatePath) => (
@@ -1061,14 +1083,14 @@ export function getWorkbenchThreadClaimIntersections(
   };
 }
 
-/** A thread's plan and stash intersections by identity, for its thread observation; other threads' paths never reach rows. */
+/** A thread's plan and stash intersections, for its thread observation; other threads' paths never reach rows. */
 export function projectWorkbenchThreadClaimIntersections(
   entries: readonly WorkbenchThreadSidebarEntry[],
-  identity: { harness: WorkbenchHarnessId; threadId: string },
+  threadId: string,
 ): WorkbenchObservedClaimIntersections {
   const scoped = (scope: "plan" | "stashed") => {
-    const found = getWorkbenchThreadClaimIntersections(entries, identity, scope);
-    const ids = ({ entry, paths }: (typeof found.activeEntries)[number]) => ({ harness: entry.identity.harness, threadId: entry.identity.threadId, paths });
+    const found = getWorkbenchThreadClaimIntersections(entries, threadId, scope);
+    const ids = ({ entry, paths }: (typeof found.activeEntries)[number]) => ({ threadId: entry.threadId, paths });
     return found.hasScope ? { active: found.activeEntries.map(ids), planned: found.plannedEntries.map(ids) } : null;
   };
   return { plan: scoped("plan"), stashed: scoped("stashed") };
@@ -1277,7 +1299,7 @@ export function getWorkbenchProjectThreadSummaryStatus(
         ? entry.metadata.snoozed ? "needsAttention" : "needsAttentionActive"
         : entry.lifecycle.kind === "stopped"
           ? "stopped"
-          : (proposedThreadIds?.has(entry.identity.threadId)
+          : (proposedThreadIds?.has(entry.threadId)
             ?? entry.gitArc?.proposals.some(({ status: proposalStatus }) => proposalStatus === "proposed"))
             ? "proposedCommit"
             : "completed";
@@ -1295,10 +1317,11 @@ export function createWorkbenchPinnedThreadSummaryEntry(
     entryKind: "thread",
     ...(entry.gitArc !== undefined ? { gitArc: entry.gitArc && projectWorkbenchSidebarGitArc(entry.gitArc) } : {}),
     ...(entry.hasAcceptedCommits ? { hasAcceptedCommits: true as const } : {}),
-    identity: entry.identity,
     lifecycle: entry.lifecycle,
     metadata: { archived: false, pinned: true, snoozed: false },
+    provider: entry.provider,
     status,
+    threadId: entry.threadId,
     title: entry.title,
     ...(entry.waitingFor ? { waitingFor: entry.waitingFor } : {}),
     ...(entry.waitingOnThreads?.length ? { waitingOnThreads: entry.waitingOnThreads } : {}),
@@ -1327,8 +1350,9 @@ export function createWorkbenchProjectThreadSummary(
     counts[status] += 1;
     unsettledThreads.push({
       activityAt: entry.activityAt,
-      identity: entry.identity,
+      provider: entry.provider,
       status,
+      threadId: entry.threadId,
       title: entry.title,
     });
   }

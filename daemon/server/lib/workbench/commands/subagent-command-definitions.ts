@@ -205,10 +205,10 @@ const settle = defineWorkbenchAgentCommand({
     const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--handover"], repeatable: ["--id", "--name"] });
     return { names: flags.repeated("--name"), threadIds: flags.repeated("--id"), handover: flags.has("--handover") };
   },
-  buildRequest(input, { callerHarness, callerThreadId, cwd }) {
+  buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/subagents", {
       action: "settle", callerThreadId: requireCallerThreadId(callerThreadId), cwd, ...targetsBody(input),
-      ...(input.handover ? { handover: true, callerHarness } : {}),
+      ...(input.handover ? { handover: true } : {}),
     }, "subagent-settle");
   },
 });

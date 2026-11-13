@@ -40,11 +40,11 @@ function LoadedWorkbenchThreadButton({ fallback, label, relation = "self", threa
   const entry = thread.summary.row;
   const projectId = thread.location.projectId;
   const route = createThreadRoute(projectId, entry.entryKind === "subagent"
-    ? { harness: entry.identity.harness, kind: "subagent", parentThreadId: entry.parentThreadId, threadId: entry.identity.threadId }
-    : { harness: entry.identity.harness, kind: "provider", threadId: entry.identity.threadId });
+    ? { kind: "subagent", parentThreadId: entry.parentThreadId, threadId: entry.threadId }
+    : { kind: "provider", threadId: entry.threadId });
   if (label) {
     return (
-      <WorkbenchThreadHoverTooltip thread={{ harness: entry.identity.harness, projectId, threadId: entry.identity.threadId }} title={entry.title}>
+      <WorkbenchThreadHoverTooltip thread={{ projectId, threadId: entry.threadId }} title={entry.title}>
         <a className="rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft" data-thread-button="label" href={projectHref(route)}>
           {label}
         </a>

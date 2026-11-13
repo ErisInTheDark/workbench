@@ -28,7 +28,7 @@ async function fixture(context: TestContext) {
   const start = (thread: string, file: string, at = 1, build: ThreadVisStoredBuild = { kind: "caller" }) => store.execute({
     kind: "start",
     session: {
-      sessionId: randomUUID(), threadId: thread, harness: "claude", cwd: temporary.path, projectId: testProjectIds.fixture,
+      sessionId: randomUUID(), threadId: thread, cwd: temporary.path, projectId: testProjectIds.fixture,
       path: file, build, startedAt: at,
     },
     snapshot: { capturedAt: at, document: `<p>${file} start</p>`, failure: null },

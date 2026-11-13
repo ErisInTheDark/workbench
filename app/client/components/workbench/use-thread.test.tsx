@@ -46,7 +46,7 @@ const entry: Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }> = {
     scopePaths: ["app/next.tsx"],
     updatedAt: "2026-09-03T00:00:00.000Z",
   },
-  identity: { harness: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] },
+  provider: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"],
   lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
   metadata: { archived: false, pinned: false, snoozed: false },
   title: "Thread",
@@ -102,7 +102,7 @@ const client = {
 } satisfies WorkbenchClientController;
 
 function ThreadStateProbe({ projectId }: { projectId: string }) {
-  const selected = useThread.sidebarEntry(fixtureIdentitySchemas.ProjectIdSchema.parse(projectId), "codex", "thread");
+  const selected = useThread.sidebarEntry(fixtureIdentitySchemas.ProjectIdSchema.parse(projectId), "thread");
   return (
     <output>
       {selected
@@ -141,7 +141,7 @@ test("arc selectors read the owner's source, not a selected sidebar with the sam
   };
   const blocker = {
     ...entry,
-    identity: { ...entry.identity, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("blocker") },
+    threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("blocker"),
     gitArc: { ...entry.gitArc!, claimedPaths: ["app/next.tsx"] },
   };
   const source = { ...projectSnapshot, entries: [entry, blocker] };
@@ -157,7 +157,7 @@ test("arc selectors read the owner's source, not a selected sidebar with the sam
       // The thread observation names intersecting threads; the hook resolves them through the owner's source rows.
       getThreadStore: (projectId, target) => new ThreadStore(projectId, target, publish => {
         publish({ summary: { ...EMPTY_THREAD_STORE_STATE.summary, status: "ready", entry,
-          claimIntersections: projectWorkbenchThreadClaimIntersections(source.entries, entry.identity) } });
+          claimIntersections: projectWorkbenchThreadClaimIntersections(source.entries, entry.threadId) } });
         return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {} };
       }),
       threadOwnerFor: () => ({ ...location, hostname: "local", rootPath: "/repo", displayPath: "repo" }) },
@@ -169,16 +169,16 @@ test("arc selectors read the owner's source, not a selected sidebar with the sam
   };
   function Probe() {
     result = {
-      intersections: useThread.claimIntersections("thread", "codex", "plan"),
-      collisions: useThread.collisions("thread", [{ harness: "codex", threadId: "blocker" }]),
-      arcEntry: useThread.arc("thread", "codex"),
+      intersections: useThread.claimIntersections("thread", "plan"),
+      collisions: useThread.collisions("thread", [{ threadId: "blocker" }]),
+      arcEntry: useThread.arc("thread"),
     };
     return null;
   }
   renderToStaticMarkup(createElement(WorkbenchClientProvider, { client: ownerClient, children: createElement(Probe) }));
-  assert.deepEqual(result.intersections.intersections.activeEntries.map(item => item.entry.identity.threadId), ["blocker"]);
-  assert.deepEqual(result.collisions.entries.map(item => item.identity.threadId), ["blocker"]);
-  assert.equal(result.arcEntry?.identity.threadId, "thread");
+  assert.deepEqual(result.intersections.intersections.activeEntries.map(item => item.entry.threadId), ["blocker"]);
+  assert.deepEqual(result.collisions.entries.map(item => item.threadId), ["blocker"]);
+  assert.equal(result.arcEntry?.threadId, "thread");
 });
 
 test("title history actions target their project and preserve rejection", async () => {
@@ -189,7 +189,7 @@ test("title history actions target their project and preserve rejection", async 
   } as WorkbenchClientController["controls"];
   let history!: ReturnType<typeof useThread.titleHistory>;
   function Probe() {
-    history = useThread.titleHistory(fixtureIdentitySchemas.ProjectIdSchema.parse("project"), "codex", fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"));
+    history = useThread.titleHistory(fixtureIdentitySchemas.ProjectIdSchema.parse("project"), fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"));
     return null;
   }
   renderToStaticMarkup(createElement(WorkbenchClientProvider, {
@@ -197,12 +197,12 @@ test("title history actions target their project and preserve rejection", async 
     children: createElement(Probe),
   }));
   await history.reapply("old");
-  assert.deepEqual(calls, [{ projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), harness: "codex", threadId: "thread", title: "old" }]);
+  assert.deepEqual(calls, [{ projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), threadId: "thread", title: "old" }]);
   await assert.rejects(history.dismiss("old"));
   assert.deepEqual(calls[1], {
     method: "workbench/thread-state/title/dismiss",
     projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
-    identity: { harness: "codex", threadId: "thread" },
+    threadId: "thread",
     title: "old",
   });
   renderToStaticMarkup(createElement(WorkbenchClientProvider, { client, children: createElement(Probe) }));
@@ -215,13 +215,13 @@ test("title-history previews cannot poison parent and sibling navigation, even b
     const projectId = fixtureIdentitySchemas.ProjectIdSchema.parse("project");
     const parentId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("parent");
     const parent: Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }> = {
-      activityAt: 1, entryKind: "thread", title: "Parent", identity: { harness: "codex", threadId: parentId },
+      activityAt: 1, entryKind: "thread", title: "Parent", provider: "codex", threadId: parentId,
       metadata: { archived: false, pinned: false, snoozed: false },
       lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
     };
     const children = ["first", "second"].map((id, directSubagentIndex): Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }> => ({
       activityAt: 1, entryKind: "subagent", title: id,
-      identity: { harness: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(id) },
+      provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(id),
       createdAt: 1, updatedAt: 1, cwd: "C:/repo", directSubagentIndex, name: id,
       parentThreadId: parentId, pinned: false, profileId: "worker", profileName: "Worker", projectId,
       lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
@@ -244,7 +244,7 @@ test("title-history previews cannot poison parent and sibling navigation, even b
     const summaries = new ThreadSummaryStore({ observe: () => { throw new Error("Static rendering does not subscribe."); } });
     let available = !pending;
     t.mock.method(summaries, "get", (id: string) => {
-      const entry = available ? family.find(entry => entry.identity.threadId === id) : null;
+      const entry = available ? family.find(entry => entry.threadId === id) : null;
       return entry ? {
         location: { daemonId: fixtureIdentitySchemas.DaemonIdSchema.parse("11111111-1111-4111-8111-111111111111"), projectId },
         logicalProjectId: null, summary: createThreadSummary(entry, {}),
@@ -254,7 +254,7 @@ test("title-history previews cannot poison parent and sibling navigation, even b
       ...client, mounted: { ...client.mounted, getThreadStore: renderer.getThreadStore, threadSummaries: summaries },
     };
     function Preview({ threadId }: { threadId: typeof parentId }) {
-      useThread.titleHistory(projectId, "codex", threadId);
+      useThread.titleHistory(projectId, threadId);
       return null;
     }
     const preview = (threadId: typeof parentId) => renderToStaticMarkup(createElement(WorkbenchClientProvider, {
@@ -263,21 +263,21 @@ test("title-history previews cannot poison parent and sibling navigation, even b
     const project = { id: projectId, name: "repo", rootPath: "C:/repo", roots: [] };
     let release = () => {};
     try {
-      assert.deepEqual(await renderer.openThread(parentId, { project, harness: "codex" }), { kind: "opened" });
-      for (const entry of family) preview(entry.identity.threadId);
+      assert.deepEqual(await renderer.openThread(parentId, { project }), { kind: "opened" });
+      for (const entry of family) preview(entry.threadId);
       available = true;
       for (const selected of [parent, children[0]!, parent, children[1]!, children[0]!, children[0]!, parent]) {
-        preview(selected.identity.threadId);
+        preview(selected.threadId);
         release();
         const target = selected.entryKind === "subagent"
-          ? { kind: "subagent" as const, parentThreadId: parentId, ...selected.identity }
-          : { kind: "provider" as const, ...selected.identity };
+          ? { kind: "subagent" as const, parentThreadId: parentId, threadId: selected.threadId }
+          : { kind: "provider" as const, threadId: selected.threadId };
         const store = renderer.getThreadStore(projectId, target);
         release = store.acquire("summary");
         await Promise.resolve();
         assert.equal(store.getSlice("summary").error, null);
         assert.equal(store.getSlice("summary").status, "ready");
-        assert.equal(store.getSlice("summary").head?.id, selected.identity.threadId);
+        assert.equal(store.getSlice("summary").head?.id, selected.threadId);
       }
     } finally {
       release();

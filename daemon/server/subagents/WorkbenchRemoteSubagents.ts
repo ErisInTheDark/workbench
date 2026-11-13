@@ -104,7 +104,7 @@ export default class WorkbenchRemoteSubagents {
     resolveThread(threadId: WorkbenchThreadId): Promise<{ projectId: ProjectId; harness: WorkbenchHarness } | null>;
     installChild(relationship: WorkbenchSubagentRelationship): Promise<void>;
     threadState: {
-      getEntry(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<WorkbenchThreadSidebarEntry | null>;
+      getEntry(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<WorkbenchThreadSidebarEntry | null>;
       mutate(request: WorkbenchThreadStateRequest): Promise<{ accepted: boolean }>;
       subscribe(listener: (projectId: string, entry: WorkbenchThreadSidebarEntry) => void): () => void;
     };
@@ -125,8 +125,8 @@ export default class WorkbenchRemoteSubagents {
     this.#stops.push(ports.threadState.subscribe((_projectId, entry) => {
       if (entry.entryKind !== "subagent" || !entry.parentDaemonId) return;
       const key = `${entry.lifecycle.kind}:${entry.lifecycle.settled}:${entry.pinned}`;
-      if (reported.get(entry.identity.threadId) === key) return;
-      reported.set(entry.identity.threadId, key);
+      if (reported.get(entry.threadId) === key) return;
+      reported.set(entry.threadId, key);
       this.notifyParent(entry);
     }));
     if (ports.gitWaits) this.#stops.push(ports.gitWaits.subscribe(threadId => {
@@ -141,13 +141,13 @@ export default class WorkbenchRemoteSubagents {
   private async reportClaimWaitChange(threadId: WorkbenchThreadId) {
     const resolved = await this.ports.resolveThread(threadId);
     if (!resolved) return;
-    const entry = await this.ports.threadState.getEntry(resolved.projectId, resolved.harness, threadId);
+    const entry = await this.ports.threadState.getEntry(resolved.projectId, threadId);
     if (entry?.entryKind === "subagent") this.notifyParent(entry);
   }
 
   private notifyParent(entry: Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }>) {
     if (!entry.parentDaemonId || this.#notices.signal.aborted) return;
-    void this.ports.network.family({ threadId: entry.identity.threadId, title: entry.title }, entry.parentDaemonId,
+    void this.ports.network.family({ threadId: entry.threadId, title: entry.title }, entry.parentDaemonId,
       { kind: "childChanged" }, AbortSignal.any([this.#notices.signal, AbortSignal.timeout(60_000)])).catch(error => {
       if (!this.#notices.signal.aborted) this.ports.log({
         source: "SUBAGENT", subject: "remote parent child-change notice", status: "failed", error,
@@ -186,7 +186,7 @@ export default class WorkbenchRemoteSubagents {
     const now = Date.now();
     const reservationId = randomUUID();
     const reservation = await this.ports.store.reserve({
-      createdAt: now, cwd: target.rootPath, harness: profile.harness, name: input.name, parentThreadId: caller.threadId,
+      createdAt: now, cwd: target.rootPath, name: input.name, parentThreadId: caller.threadId,
       profileId: profile.id, profileName: profile.name, projectId: caller.projectId, reservationId, title: input.title, updatedAt: now,
     });
     let childId: WorkbenchThreadId | null = null;
@@ -199,11 +199,11 @@ export default class WorkbenchRemoteSubagents {
           directSubagentIndex: reservation.directSubagentIndex, siblings: await this.roster(caller),
         },
       }, signal);
-      const child = created.data as { threadId: WorkbenchThreadId; cwd: string; harness: WorkbenchHarness };
+      const child = created.data as { threadId: WorkbenchThreadId; cwd: string };
       childId = WorkbenchThreadIdSchema.parse(child.threadId);
       const { reservationId: _reservation, ...metadata } = reservation;
       await this.ports.store.replace(caller.threadId, reservationId, {
-        ...metadata, threadId: childId, harness: child.harness, cwd: child.cwd, updatedAt: Date.now(),
+        ...metadata, threadId: childId, cwd: child.cwd, updatedAt: Date.now(),
         location: { daemonId: target.daemonId, hostname: target.hostname, projectId: target.projectId, settledAt: null },
       });
     } catch (error) {
@@ -309,7 +309,7 @@ export default class WorkbenchRemoteSubagents {
    * The user takes back a thread the caller promoted from another folder or daemon, rebuilding the record pair `create`
    * makes. A child on this daemon is adopted directly; one elsewhere is asked over the relay. Returns its host when remote.
    */
-  async takeBack(caller: RemoteSubagentCaller & { harness: WorkbenchHarness }, input: { threadId: WorkbenchThreadId; name: string },
+  async takeBack(caller: RemoteSubagentCaller, input: { threadId: WorkbenchThreadId; name: string },
     signal: AbortSignal) {
     const self = this.ports.network.self();
     if (!self) throw new Error("Agent networking is unavailable on this daemon.");
@@ -317,9 +317,9 @@ export default class WorkbenchRemoteSubagents {
     const host = local ? self : await this.ports.network.resolveThread(input.threadId, signal);
     const now = Date.now();
     const reservationId = randomUUID();
-    // Folder, harness and profile stay the parent's until the child's daemon reports its own.
+    // Folder and profile stay the parent's until the child's daemon reports its own.
     const reservation = await this.ports.store.reserve({
-      createdAt: now, cwd: caller.cwd, harness: caller.harness, name: input.name, parentThreadId: caller.threadId,
+      createdAt: now, cwd: caller.cwd, name: input.name, parentThreadId: caller.threadId,
       profileId: "", profileName: "", projectId: caller.projectId, reservationId, title: "", updatedAt: now,
     });
     try {
@@ -332,7 +332,7 @@ export default class WorkbenchRemoteSubagents {
         : conformRemote(RemoteTakenBackChildSchema, (await this.ports.network.family(caller, host.daemonId, call, signal)).data, "the taken-back thread");
       const { reservationId: _reservation, ...metadata } = reservation;
       await this.ports.store.replace(caller.threadId, reservationId, {
-        ...metadata, threadId: input.threadId, harness: child.harness, cwd: child.cwd, title: child.title,
+        ...metadata, threadId: input.threadId, cwd: child.cwd, title: child.title,
         profileId: child.profileId, profileName: child.profileName, updatedAt: Date.now(),
         location: { daemonId: host.daemonId, hostname: host.hostname, projectId: child.projectId, settledAt: null },
       });
@@ -410,7 +410,7 @@ export default class WorkbenchRemoteSubagents {
     const threadId = await this.ports.publicThreadId(ThreadReferenceSchema.parse(start.id), project.id);
     const now = Date.now();
     await this.ports.installChild({
-      threadId, parentThreadId: caller.threadId, projectId: project.id, harness: profile.harness, cwd: project.rootPath,
+      threadId, parentThreadId: caller.threadId, projectId: project.id, cwd: project.rootPath,
       name: call.name, title: call.title, profileId: profile.id, profileName: profile.name,
       directSubagentIndex: call.directSubagentIndex, createdAt: now, updatedAt: now,
       parent: { daemonId: caller.daemonId, hostname: caller.hostname },
@@ -424,13 +424,13 @@ export default class WorkbenchRemoteSubagents {
         userVisibleSimpleVersion: call.userVisibleSimpleVersion,
       },
     });
-    return { threadId, cwd: project.rootPath, harness: profile.harness };
+    return { threadId, cwd: project.rootPath };
   }
 
   async readChildren(threadIds: readonly WorkbenchThreadId[]): Promise<RemoteChildRow[]> {
     return await Promise.all(threadIds.map(async threadId => {
       const resolved = await this.ports.resolveThread(threadId);
-      const entry = resolved ? await this.ports.threadState.getEntry(resolved.projectId, resolved.harness, threadId) : null;
+      const entry = resolved ? await this.ports.threadState.getEntry(resolved.projectId, threadId) : null;
       if (!resolved || entry?.entryKind !== "subagent") throw new Error(`Subagent ${threadId} is not on this daemon.`);
       const working = entry.lifecycle.kind === "working";
       const pending = entry.lifecycle.kind === "needsAttention" && entry.lifecycle.reason === "pendingInput"
@@ -479,7 +479,7 @@ export default class WorkbenchRemoteSubagents {
     const resolved = await this.ports.resolveThread(threadId);
     if (!resolved) throw new Error(`Subagent ${threadId} is not on this daemon.`);
     const { accepted } = await this.ports.threadState.mutate({
-      identity: { harness: resolved.harness, threadId }, method: "workbench/thread-state/settle", projectId: resolved.projectId,
+      threadId, method: "workbench/thread-state/settle", projectId: resolved.projectId,
     });
     if (!accepted) throw new Error("It must be Completed or Stopped, with no live Git claims, required todos or addressed feedback, to settle.");
     return "Settled.";
@@ -509,17 +509,17 @@ export default class WorkbenchRemoteSubagents {
     call: Extract<RemoteCall, { kind: "childTakeBack" }>): Promise<RemoteTakenBackChild> {
     const resolved = await this.ports.resolveThread(call.threadId);
     if (!resolved) throw new Error(`${call.name} is not on this daemon.`);
-    const entry = await this.ports.threadState.getEntry(resolved.projectId, resolved.harness, call.threadId);
+    const entry = await this.ports.threadState.getEntry(resolved.projectId, call.threadId);
     const { title, profileId, profileName } = await adoptablePromotedThread(entry, call.name, this.ports.profiles);
     const project = await this.ports.resolveProject(resolved.projectId);
     const now = Date.now();
     await this.ports.installChild({
-      threadId: call.threadId, parentThreadId: parent.threadId, projectId: project.id, harness: resolved.harness, cwd: project.rootPath,
+      threadId: call.threadId, parentThreadId: parent.threadId, projectId: project.id, cwd: project.rootPath,
       name: call.name, title, profileId, profileName, directSubagentIndex: call.directSubagentIndex, createdAt: now, updatedAt: now,
       parent: { daemonId: parent.daemonId, hostname: parent.hostname },
     });
     await this.ports.store.writeRoster(call.threadId, call.siblings);
-    return { projectId: project.id, cwd: project.rootPath, harness: resolved.harness, title, profileId, profileName };
+    return { projectId: project.id, cwd: project.rootPath, title, profileId, profileName };
   }
 
   approvalsOf(threadId: WorkbenchThreadId) {

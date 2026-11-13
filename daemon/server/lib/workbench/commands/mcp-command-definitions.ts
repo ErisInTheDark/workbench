@@ -8,7 +8,6 @@
  */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import { McpServerNameSchema, McpServerToolNameSchema, McpServerUrlSchema } from "workbench-shared/workbench/mcp/mcp-server-settings";
 import { WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import { WorkbenchAgentCommandFlags, WorkbenchCommandArgumentError, preservePowerShellTrailingPaths } from "./workbench-agent-command-arguments";
@@ -29,14 +28,14 @@ const reason = z.string().trim().min(1).max(1000);
 const link = z.string().trim().min(1).max(8000);
 const fileName = z.string().trim().min(1).max(200);
 const keepName = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u, "Use 1-64 letters, digits, - or _.");
-const caller = { cwd: z.string().trim().min(1), harness: ProviderKeySchema, threadId: z.string().trim().min(1) };
+const caller = { cwd: z.string().trim().min(1), threadId: z.string().trim().min(1) };
 /** Unmanaged callers have no thread, so they see global servers only. */
-const optionalCaller = { cwd: caller.cwd.optional(), harness: caller.harness.optional(), threadId: caller.threadId.optional() };
+const optionalCaller = { cwd: caller.cwd.optional(), threadId: caller.threadId.optional() };
 const requestKey = z.string().refine(value => value.startsWith(WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX));
 
 /** The managed caller's identity when there is one; project and thread servers need it, global servers do not. */
 function optionalManagedBody(context: Parameters<typeof managedWorkbenchAgentCommandBody>[0]) {
-  return context.callerThreadId && ProviderKeySchema.safeParse(context.callerHarness).success ? managedWorkbenchAgentCommandBody(context) : {};
+  return context.callerThreadId ? managedWorkbenchAgentCommandBody(context) : {};
 }
 
 export const WorkbenchMcpRequestSchema = z.discriminatedUnion("action", [

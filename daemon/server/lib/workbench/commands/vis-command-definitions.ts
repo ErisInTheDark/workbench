@@ -5,12 +5,11 @@
  *   its tools stay out of every thread's preloaded MCP list and the /vis and skill-extensions skills teach them when needed.
  */
 import { z } from "zod";
-import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import { WorkbenchAgentCommandFlags, WorkbenchCommandArgumentError, preservePowerShellTrailingPaths } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
 
 const visPath = z.string().trim().min(1).max(1_000);
-const caller = { cwd: z.string().trim().min(1), harness: ProviderKeySchema, threadId: z.string().trim().min(1) };
+const caller = { cwd: z.string().trim().min(1), threadId: z.string().trim().min(1) };
 const visProject = z.string().trim().min(1).max(1_000);
 type VisAction = "start" | "end" | "read" | "snapshot" | "screenshot";
 const markup = z.string().trim().min(1).max(16_000);

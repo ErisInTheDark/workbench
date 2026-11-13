@@ -50,7 +50,7 @@ import type { ProjectLocationReference } from "workbench-shared/workbench/projec
 function targetForEntry(entry: ThreadListEntry): Extract<WorkbenchThreadTarget, { kind: "draft" | "provider" }> {
   return entry.entryKind === "draft"
     ? { draftId: isPinnedDraftSummaryEntry(entry) ? entry.draftId : entry.draft.draftId, kind: "draft" }
-    : { harness: entry.identity.harness, kind: "provider", threadId: entry.identity.threadId };
+    : { kind: "provider", threadId: entry.threadId };
 }
 
 function copyIdItem(identifier: string): WorkbenchContextMenuDefinition["items"][number] {
@@ -86,7 +86,7 @@ interface WorkbenchThreadSidebarActionsValue {
   onProjectFolderDrop: (payload: WorkbenchThreadRowDragPayload, targetProjectId: ProjectId, targetKey: ThreadDisplayKey, section: WorkbenchThreadDisplaySection, destinationFolderId: string | null) => void;
   onPinnedFolderDrop: (payload: WorkbenchThreadRowDragPayload, targetProjectId: ProjectId, targetKey: ThreadDisplayKey, destinationFolderId: string | null) => void;
   onSetPriority: (payload: WorkbenchThreadRowDragPayload, priority: WorkbenchThreadPriority) => void;
-  onSnoozeUntil: (payload: WorkbenchThreadRowDragPayload, targetProjectId: ProjectId, targetIdentity: { harness: WorkbenchHarness; threadId: WorkbenchThreadId }) => void;
+  onSnoozeUntil: (payload: WorkbenchThreadRowDragPayload, targetProjectId: ProjectId, targetIdentity: { threadId: WorkbenchThreadId }) => void;
   onHomeMove: (sourceKey: string, section: WorkbenchThreadDisplaySection, destinationFolderKey: string | null, beforeKey: string | null) => void;
   onPinnedMove: (sourceKey: string, destinationFolderId: string | null, beforeKey: string | null) => void;
   onRenamePinnedFolder: (folderId: string, title: string) => Promise<string>;
@@ -126,10 +126,10 @@ function WorkbenchThreadSidebarActionsProvider({
   const qualifiedForEntry = useCallback((entry: ThreadListEntry) => {
     const id = entry.entryKind === "draft"
       ? isPinnedDraftSummaryEntry(entry) ? entry.draftId : entry.draft.draftId
-      : entry.identity.threadId;
+      : entry.threadId;
     const matches = readRows().filter(row => row.entry.entryKind === "draft"
       ? entry.entryKind === "draft" && row.entry.draft.draftId === id
-      : entry.entryKind !== "draft" && row.entry.identity.threadId === id);
+      : entry.entryKind !== "draft" && row.entry.threadId === id);
     if (matches.length > 1) {
       console.error("Thread UUID has conflicting visible rows.");
       return null;
@@ -168,7 +168,7 @@ function WorkbenchThreadSidebarActionsProvider({
       }
       return;
     }
-    const identity = entry.identity;
+    const { threadId } = entry;
     const intent = method === "pin/set"
         ? { kind: "pin" as const, pinned: Boolean(value) }
         : method === "snooze/set"
@@ -179,9 +179,9 @@ function WorkbenchThreadSidebarActionsProvider({
               ? { kind: "status" as const, status: value === "needsAttention" ? "needsAttention" as const
                 : value === "stopped" ? "stopped" as const : "completed" as const }
               : { kind: method === "restore" ? "restore" as const : "settle" as const };
-    const accepted = await controls.threadAction(identity.threadId, intent);
+    const accepted = await controls.threadAction(threadId, intent);
     if (method === "settle" && accepted) {
-      onThreadSettled({ harness: identity.harness, kind: "provider", threadId: identity.threadId }, ownerProjectId);
+      onThreadSettled({ kind: "provider", threadId }, ownerProjectId);
     }
   }, [controls, onThreadSettled]);
 
@@ -202,7 +202,7 @@ function WorkbenchThreadSidebarActionsProvider({
     folderScope?: "pinned" | "project", source?: ProjectLocationReference,
     logicalProjectId?: string): WorkbenchContextMenuDefinition => {
     const thread = !source && entry.entryKind === "thread" && ownerProjectId === projectId
-      ? runtime?.getSnapshot().threads.find(candidate => candidate.id === entry.identity.threadId) ?? null : null;
+      ? runtime?.getSnapshot().threads.find(candidate => candidate.id === entry.threadId) ?? null : null;
     const threadFolders = sidebarStore?.getListing?.().folders;
     const target = targetForEntry(entry);
     const draftId = target.kind === "draft" ? target.draftId : null;
@@ -214,7 +214,7 @@ function WorkbenchThreadSidebarActionsProvider({
       && row.location.daemonId === source.daemonId && row.location.projectId === source.projectId
       && (target.kind === "draft" ? row.entry.entryKind === "draft"
         && row.entry.draft.draftId === target.draftId
-        : row.entry.entryKind !== "draft" && row.entry.identity.threadId === target.threadId)) : null;
+        : row.entry.entryKind !== "draft" && row.entry.threadId === target.threadId)) : null;
     const pinned = isPinnedDraftSummaryEntry(entry) ? true : entry.entryKind === "subagent" ? entry.pinned : entry.metadata.pinned;
     const group = isPinnedDraftSummaryEntry(entry) ? "pinned" : getThreadSidebarGroup(entry);
     const terminal = entry.entryKind !== "draft" && (entry.lifecycle.kind === "completed" || entry.lifecycle.kind === "stopped");
@@ -337,7 +337,7 @@ function WorkbenchThreadSidebarActionsProvider({
             runDragMutation(
               () => {
                 if (!stopEntry) throw new Error("The thread's current sidebar state is unavailable.");
-                return controls.threadAction(entry.identity.threadId, getThreadStopIntent(stopEntry));
+                return controls.threadAction(entry.threadId, getThreadStopIntent(stopEntry));
               },
               "Unable to stop owning thread",
             );
@@ -384,7 +384,7 @@ function WorkbenchThreadSidebarActionsProvider({
 
     // The row that opened this menu leases its summary, so its settlement holds are known here.
     const facts = entry.entryKind === "draft" ? undefined
-      : client.mounted?.threadSummaries?.get(entry.identity.threadId)?.summary.facts;
+      : client.mounted?.threadSummaries?.get(entry.threadId)?.summary.facts;
     if (group === "archived" || (entry.entryKind !== "draft" && isWorkbenchThreadSettlementAvailable(entry, facts))) {
       items.push({ id: "conclude-separator", kind: "separator" }, {
         controls: group === "archived" ? [{

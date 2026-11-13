@@ -10,7 +10,7 @@ import { WorkbenchFileRemovalExecutionRequestSchema } from "../lib/workbench/com
 import { describePendingProposalDenial, type WorkbenchFileClaimCheckResult } from "../lib/workbench/file-claim-check";
 
 export type WorkbenchFileRemovalClaimCheck = (
-  request: { cwd: string; harness: string; threadId: string; paths: string[] },
+  request: { cwd: string; threadId: string; paths: string[] },
   signal: AbortSignal,
 ) => Promise<WorkbenchFileClaimCheckResult>;
 
@@ -79,7 +79,7 @@ export default class WorkbenchFileRemovalController {
 
     signal.throwIfAborted();
     const claims = await this.checkClaims({
-      cwd, harness: request.harness, threadId: request.threadId, paths: resolved.map(({ absolute }) => absolute),
+      cwd, threadId: request.threadId, paths: resolved.map(({ absolute }) => absolute),
     }, signal);
     if (!claims.allowed) {
       return text(400, [claims.modeDenial ? `${claims.modeDenial} Nothing was deleted.` : claims.uncoveredPaths.length
