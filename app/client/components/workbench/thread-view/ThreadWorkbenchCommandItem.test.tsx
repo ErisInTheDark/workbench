@@ -85,7 +85,7 @@ test("an opened feedback call shows the report stored under its acknowledged id"
   assert.equal(html.match(/Stored report title/gu)?.length, 1);
   assert.match(html, /Stored report text\./u);
   assert.match(html, /gpt-5\.6/u);
-  assert.match(html, />Delete</u);
+  assert.match(html, />Archive</u);
   assert.match(html, />Resolve</u);
   assert.doesNotMatch(html, /Recorded wb\/bug feedback|&quot;channel&quot;/u);
 });

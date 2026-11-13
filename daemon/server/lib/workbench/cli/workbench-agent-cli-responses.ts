@@ -18,10 +18,13 @@ export interface WorkbenchAgentCliAdaptedResponse {
 }
 
 export function adaptWorkbenchAgentCliResponse({
+  formatTool = id => `\`${id}\``,
   httpOk,
   request,
   text,
 }: {
+  /** One Workbench tool as this caller invokes it, for outputs that point at another tool; bare ids by default. */
+  formatTool?: (id: string) => string;
   httpOk: boolean;
   request: WorkbenchAgentCliRequest;
   text: string;
@@ -70,7 +73,7 @@ export function adaptWorkbenchAgentCliResponse({
       return succeeded(readString(payload, "threadId") || "");
     case "subagent-list": {
       const subagents = Array.isArray(payload?.subagents) ? payload.subagents.filter(isRecord) as unknown as WorkbenchSubagentSummary[] : [];
-      return succeeded(renderSubagentListOutput(subagents, request.body?.settled === true, readString(payload, "nextCursor") || null));
+      return succeeded(renderSubagentListOutput(subagents, request.body?.settled === true, readString(payload, "nextCursor") || null, { formatTool }));
     }
     case "subagent-settle": {
       const settled = Array.isArray(payload?.settled) ? payload.settled.filter(isRecord).flatMap((entry) => {

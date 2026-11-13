@@ -2,15 +2,17 @@
 
 /*
  * Exports:
- * - default WorkbenchStatsFeedback: agent friction reports for the selected projects, open or recently resolved, defaulting to open unowned reports,
- *   searchable with painted matches, filterable by ownership and category, ordered by importance or recency, and selectable for deletion,
- *   resolving, reopening, or addressing in a new thread.
+ * - default WorkbenchStatsFeedback: agent friction reports for the selected projects, open or recently resolved or archived, defaulting to open
+ *   unowned reports, searchable with painted matches, filterable by ownership and category, ordered by importance or recency, and selectable
+ *   for archiving, resolving, reopening, or addressing in a new thread.
  */
 import { useContext, useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   WORKBENCH_FEEDBACK_CATEGORIES,
   type WorkbenchFeedbackCategory,
+  type WorkbenchFeedbackItem,
   type WorkbenchFeedbackSort,
+  type WorkbenchFeedbackState,
 } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
 import WorkbenchRelativeTime from "../../WorkbenchRelativeTime";
 import RadioRow from "../../../ui/RadioRow";
@@ -22,7 +24,7 @@ import useStats from "../use-stats";
 import Skeleton, { statsReloadingClassName, statsRevealClassName } from "../../../ui/Skeleton";
 import WorkbenchStatsFeedbackReport, { WorkbenchFeedbackReportSkeleton } from "./WorkbenchStatsFeedbackReport";
 import WorkbenchStatsFeedbackSelectionBar from "./WorkbenchStatsFeedbackSelectionBar";
-import { deleteFeedbackReports, setFeedbackReportsResolved } from "./feedback-report-mutations";
+import { setFeedbackReportsState } from "./feedback-report-mutations";
 import Draggable from "../../drag/Draggable";
 import { WORKBENCH_THREAD_COMPOSER_DROP_TARGET_ID } from "../../../../workbench/layout/workbench-drag";
 import {
@@ -34,14 +36,19 @@ import {
   countFeedbackCategories,
   selectFeedbackItems,
   type FeedbackOwnershipFilter,
-  type FeedbackStatus,
 } from "./stats-feedback-presentation";
+
+/** Each closed list's time and wording; both keep reports for the same retention window. */
+const CLOSED_PRESENTATION = {
+  resolved: { at: (item: WorkbenchFeedbackItem) => item.resolvedAt, latest: "latest resolved", empty: "Nothing resolved in the last 7 days." },
+  archived: { at: (item: WorkbenchFeedbackItem) => item.archivedAt, latest: "latest archived", empty: "Nothing archived in the last 7 days." },
+} as const;
 
 export default function WorkbenchStatsFeedback() {
   const { addressFeedback: onAddress, localProject, projectName, scope } = useStats();
   const { data: stats, loading } = useStats.feedback();
   const workspace = useContext(WorkbenchWorkspaceContext);
-  const [status, setStatus] = useState<FeedbackStatus>("open");
+  const [status, setStatus] = useState<WorkbenchFeedbackState>("open");
   const [sort, setSort] = useState<WorkbenchFeedbackSort>("importance");
   const [categories, setCategories] = useState<ReadonlySet<WorkbenchFeedbackCategory>>(new Set());
   const [ownership, setOwnership] = useState<FeedbackOwnershipFilter>("unowned");
@@ -53,7 +60,7 @@ export default function WorkbenchStatsFeedback() {
   const [actionError, setActionError] = useState("");
   const feedback = stats?.feedback ?? null;
   const open = status === "open";
-  const items = (open ? feedback?.items : feedback?.resolved) ?? [];
+  const items = (status === "open" ? feedback?.items : status === "resolved" ? feedback?.resolved : feedback?.archived) ?? [];
   const attached = scope.attachedDaemonId;
   const keyOf = (item: { daemonId?: string | null; id: number }) => `${item.daemonId ?? ""}:${item.id}`;
   // Selection follows the published reports, so deleted, moved or out-of-period reports simply stop counting.
@@ -97,7 +104,7 @@ export default function WorkbenchStatsFeedback() {
     modelName: modelName(item.harness, item.model),
     projectName: projectName(feedbackAuthorProjectId(item), item.daemonId),
   })])), [items, modelName, projectName]);
-  // Resolved reports keep their latest-resolution order and ignore ownership; a resolved report no longer needs an owner.
+  // Closed reports keep their latest-closure order and ignore ownership; a closed report no longer needs an owner.
   const { searched, visible } = useMemo(
     () => selectFeedbackItems(items, {
       categories, ownership: open ? ownership : "all", search, sort: open ? sort : null,
@@ -106,8 +113,10 @@ export default function WorkbenchStatsFeedback() {
   );
   const categoryCounts = useMemo(() => countFeedbackCategories(searched), [searched]);
   useSearchHighlight(results, searchQuery);
-  const newest = items.reduce((latest, item) => Math.max(latest, open ? item.createdAt : item.resolvedAt ?? 0), 0);
+  const closed = status === "open" ? null : CLOSED_PRESENTATION[status];
+  const newest = items.reduce((latest, item) => Math.max(latest, closed ? closed.at(item) ?? 0 : item.createdAt), 0);
   const resolvedCount = feedback?.resolved.length ?? 0;
+  const archivedCount = feedback?.archived.length ?? 0;
   const toggle = (category: WorkbenchFeedbackCategory) => setCategories((current) => {
     const next = new Set(current);
     if (!next.delete(category)) next.add(category);
@@ -128,15 +137,15 @@ export default function WorkbenchStatsFeedback() {
     })));
     setSelectedKeys(new Set());
   };
-  const reportCount = open ? feedback?.total ?? 0 : resolvedCount;
+  const reportCount = status === "open" ? feedback?.total ?? 0 : status === "resolved" ? resolvedCount : archivedCount;
   return (
     <section aria-busy={loading} aria-labelledby="feedback-heading" className={`space-y-3 [--hue-chroma:60%] ${statsReloadingClassName(loading && Boolean(stats))}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h2 className="m-0 text-[1rem] font-semibold text-text" id="feedback-heading">Agent feedback</h2>
         {reportCount ? (
           <span className={`text-[0.72rem] text-fg/muted ${statsRevealClassName}`}>
-            {reportCount} {open ? "open" : "resolved"} {reportCount === 1 ? "report" : "reports"}
-            {newest ? <> · {open ? "newest" : "latest resolved"} <WorkbenchRelativeTime timestampMs={newest} /></> : null}
+            {reportCount} {status} {reportCount === 1 ? "report" : "reports"}
+            {newest ? <> · {closed?.latest ?? "newest"} <WorkbenchRelativeTime timestampMs={newest} /></> : null}
           </span>
         ) : null}
       </div>
@@ -145,7 +154,7 @@ export default function WorkbenchStatsFeedback() {
           <div className="flex gap-1">{[0, 1, 2, 3].map((index) => <Skeleton className="h-6 w-20 rounded-full" key={index} />)}</div>
           {[0, 1, 2].map((index) => <WorkbenchFeedbackReportSkeleton index={index} key={index} />)}
         </div>
-      ) : !feedback.total && !resolvedCount ? (
+      ) : !feedback.total && !resolvedCount && !archivedCount ? (
         <p className={`m-0 py-1 text-[0.8rem] text-fg/muted ${statsRevealClassName}`}>No agent feedback in this period.</p>
       ) : (
         <>
@@ -167,6 +176,7 @@ export default function WorkbenchStatsFeedback() {
               options={[
                 { label: `Open ${feedback.total}`, title: "Reports still waiting to be handled", value: "open" },
                 { label: `Resolved ${resolvedCount}`, title: "Reports resolved in the last 7 days; they are deleted after that", value: "resolved" },
+                { label: `Archived ${archivedCount}`, title: "Reports set aside unresolved in the last 7 days; they are deleted after that", value: "archived" },
               ]}
               value={status}
             />
@@ -261,7 +271,7 @@ export default function WorkbenchStatsFeedback() {
                 {searching && !searched.length
                   ? <span>No reports match <q className="font-semibold text-text">{searchQuery.trim()}</q>.</span>
                   : !items.length
-                    ? <span>{open ? "No open feedback in this period." : "Nothing resolved in the last 7 days."}</span>
+                    ? <span>{closed?.empty ?? "No open feedback in this period."}</span>
                     : <span>No feedback matches these filters.</span>}
                 {searching ? (
                   <button
@@ -293,10 +303,9 @@ export default function WorkbenchStatsFeedback() {
         busy={busy}
         error={actionError}
         onAddress={address}
-        onDelete={() => void mutateSelected((reports) => deleteFeedbackReports(workspace!, reports), "Unable to delete the selected feedback.")}
-        onResolve={(resolved) => void mutateSelected(
-          (reports) => setFeedbackReportsResolved(workspace!, reports, resolved),
-          resolved ? "Unable to resolve the selected feedback." : "Unable to reopen the selected feedback.",
+        onSetState={(next) => void mutateSelected(
+          (reports) => setFeedbackReportsState(workspace!, reports, next),
+          `Unable to mark the selected feedback ${next}.`,
         )}
         selection={selected.length ? { counts: countFeedbackCategories(selected), total: selected.length } : null}
         status={status}

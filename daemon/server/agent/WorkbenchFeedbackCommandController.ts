@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchFeedbackCaller: the cwd-owned project, managed thread, and applied model settings behind one submission.
  * - default WorkbenchFeedbackCommandController: validate agent feedback, record it against the project it is about with its author's
- *   settings, and render paged reads for local and relayed callers.
+ *   settings, mark reports open, resolved or archived, and render paged reads, each row led by its id, for local and relayed callers.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -13,8 +13,9 @@ import type {
   WorkbenchFeedbackReadRequest,
   WorkbenchFeedbackReadResponse,
   WorkbenchFeedbackRecord,
+  WorkbenchFeedbackState,
 } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
-import { WorkbenchFeedbackSubmitRequestSchema } from "../lib/workbench/commands/feedback-command-definition";
+import { WorkbenchFeedbackMarkRequestSchema, WorkbenchFeedbackSubmitRequestSchema } from "../lib/workbench/commands/feedback-command-definition";
 import { WorkbenchFeedbackStatsExecutionRequestSchema } from "../lib/workbench/commands/stats-command-definitions";
 
 export interface WorkbenchFeedbackCaller {
@@ -42,7 +43,19 @@ export default class WorkbenchFeedbackCommandController {
     projectName(projectId: string): string | null;
     record(entry: WorkbenchFeedbackRecord): Promise<number>;
     read(request: WorkbenchFeedbackReadRequest): Promise<WorkbenchFeedbackReadResponse>;
+    setState(ids: readonly number[], state: WorkbenchFeedbackState): Promise<number>;
   }) {}
+
+  async mark(input: object, signal: AbortSignal) {
+    const parsed = WorkbenchFeedbackMarkRequestSchema.safeParse(input);
+    if (!parsed.success) return invalid(parsed.error.issues);
+    signal.throwIfAborted();
+    const ids = [...new Set(parsed.data.ids)];
+    const changed = await this.options.setState(ids, parsed.data.as);
+    const unchanged = ids.length - changed;
+    const note = unchanged ? ` ${unchanged} already ${parsed.data.as} or not on this machine.` : "";
+    return new Response(`Marked ${changed} of ${ids.length} feedback ${ids.length === 1 ? "report" : "reports"} ${parsed.data.as}.${note}\n`, { headers: TEXT_HEADERS });
+  }
 
   async submit(input: object, signal: AbortSignal) {
     const parsed = WorkbenchFeedbackSubmitRequestSchema.safeParse(input);
@@ -113,7 +126,7 @@ export default class WorkbenchFeedbackCommandController {
       const thread = row.threadId ?? "[thread removed]";
       const project = allProjects ? `  ${oneLine(this.options.projectName(row.projectId) ?? row.projectId, 120)}` : "";
       lines.push(
-        `${String(Math.round(row.importance * 100)).padStart(3)}  ${formatTime(row.createdAt)}  ${row.channel}/${row.category}  ${author}${project}  ${oneLine(row.title, 120)}  ${thread}`,
+        `#${row.id}  ${String(Math.round(row.importance * 100)).padStart(3)}  ${formatTime(row.createdAt)}  ${row.channel}/${row.category}  ${author}${project}  ${oneLine(row.title, 120)}  ${thread}`,
         `     ${oneLine(row.report)}`,
       );
     }

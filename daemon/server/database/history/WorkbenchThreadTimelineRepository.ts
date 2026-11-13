@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - ThreadTimelineWindow: the time bounds one timeline read honours.
- * - ThreadActivity: what a thread is doing now, for the live subagent list.
+ * - ThreadActivity/ThreadActivityCall: what a thread is doing now, including each unfinished call, for the live subagent list.
  * - default WorkbenchThreadTimelineRepository: one bounded classified read of a thread's recent work, one turn's classified items, and live activity facts.
  */
 import type Database from "better-sqlite3";
@@ -42,11 +42,22 @@ export interface ThreadActivity {
   compactions: number;
   /** Epoch ms of the newest applied edit; null when the thread never edited. */
   lastEditAt: number | null;
-  /** Command the thread's live shell is running; null when none is. */
-  runningCommand: string | null;
-  /** Epoch ms that command started; null when none runs. */
-  runningSince: number | null;
+  /** Unfinished calls of the thread's live turns, oldest first. */
+  runningCalls: ThreadActivityCall[];
 }
+
+export interface ThreadActivityCall {
+  /** The transcript item, as transcript reads name it. */
+  itemId: string;
+  kind: "shell" | "tool";
+  /** A shell's command, or the tool's name (a deferred Workbench call's target). */
+  label: string;
+  /** Epoch ms the call started. */
+  since: number;
+}
+
+/** Calls an activity read lists; a thread rarely runs more at once. */
+const RUNNING_CALL_LIMIT = 10;
 
 /** Newest items this read analyses, so a long thread still explains its end. */
 const ITEM_BOUND = 4_000;
@@ -268,20 +279,24 @@ export default class WorkbenchThreadTimelineRepository {
    * left in progress never reads as current work.
    */
   readActivity(threadId: string): ThreadActivity {
-    const empty: ThreadActivity = { compactions: 0, lastEditAt: null, runningCommand: null, runningSince: null };
+    const empty: ThreadActivity = { compactions: 0, lastEditAt: null, runningCalls: [] };
     if (!this.database.prepare("SELECT 1 FROM workbench_threads WHERE id = ?").get(threadId)) return empty;
     const compactions = (this.database.prepare(
       "SELECT COUNT(*) AS count FROM thread_items WHERE thread_id = ? AND type = 'contextCompaction'",
     ).get(threadId) as { count: number }).count;
     const running = this.database.prepare(`
-      SELECT p.command, COALESCE(tl.started_at, tl.first_seen_at, i.created_at) AS since
+      SELECT i.public_id, p.command, tool.tool_name, callable.arguments_json,
+        COALESCE(tl.started_at, tl.first_seen_at, i.created_at) AS since
       FROM thread_items i
       JOIN thread_turns tr ON tr.id = i.turn_id
-      JOIN thread_operation_process_sources p ON p.item_id = i.id
+      LEFT JOIN thread_operation_process_sources p ON p.item_id = i.id AND p.state = 'inProgress'
+      LEFT JOIN thread_operation_tool_sources tool ON tool.item_id = i.id AND tool.state = 'inProgress'
+      LEFT JOIN thread_operation_callable_tool_sources callable ON callable.item_id = i.id
       LEFT JOIN thread_item_timelines tl ON tl.item_id = i.id
-      WHERE i.thread_id = @threadId AND p.state = 'inProgress' AND tr.state IN ('admitted', 'inProgress')
-      ORDER BY tr.turn_index DESC, i.item_position DESC LIMIT 1`).get({ threadId }) as
-      { command: string; since: number } | undefined;
+      WHERE i.thread_id = @threadId AND tr.state IN ('admitted', 'inProgress') AND (p.item_id IS NOT NULL OR tool.item_id IS NOT NULL)
+      ORDER BY since, tr.turn_index, i.item_position LIMIT @limit`).all({ threadId, limit: RUNNING_CALL_LIMIT }) as Array<{
+      arguments_json: string | null; command: string | null; public_id: string; since: number; tool_name: string | null;
+    }>;
     // Edits are matched in SQL so a long run of reads can never push the newest edit out of a scanned page.
     const edit = this.database.prepare(`
       SELECT MAX(COALESCE(tl.completed_at, tl.last_seen_at, i.created_at)) AS at
@@ -292,8 +307,12 @@ export default class WorkbenchThreadTimelineRepository {
     return {
       compactions,
       lastEditAt: edit.at,
-      runningCommand: running?.command ?? null,
-      runningSince: running?.since ?? null,
+      runningCalls: running.map((row): ThreadActivityCall => row.command !== null
+        ? { itemId: row.public_id, kind: "shell", label: row.command, since: row.since }
+        : {
+          itemId: row.public_id, kind: "tool", since: row.since,
+          label: readWorkbenchDeferredCall(row.tool_name ?? "", parseArguments(row.arguments_json))?.tool ?? row.tool_name ?? "",
+        }),
     };
   }
 

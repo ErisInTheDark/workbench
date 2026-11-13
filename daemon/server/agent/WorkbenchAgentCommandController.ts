@@ -11,6 +11,7 @@ import {
   type WorkbenchAgentCliRequest,
 } from "../lib/workbench/cli/workbench-agent-cli-commands";
 import { adaptWorkbenchAgentCliResponse } from "../lib/workbench/cli/workbench-agent-cli-responses";
+import { formatWorkbenchCliTool } from "../lib/workbench/commands/workbench-agent-command-registry";
 import type { WorkbenchHarness, WorkbenchLocalCapabilitySettings, WorkbenchReloadDirtSnapshot } from "workbench-shared/types";
 import type { DaemonReloadScopeDescriptor } from "workbench-shared/workbench/daemon-reload";
 import type { JsonRpcRequest, JsonRpcResponse } from "../bridge-types";
@@ -53,6 +54,7 @@ interface WorkbenchAgentDirectPort {
   executeToolStats?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeRunStats?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeFeedbackSubmit?: (body: object, signal: AbortSignal) => Promise<Response>;
+  executeFeedbackMark?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeTodoRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeThreadStateRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeCompactionRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
@@ -326,7 +328,7 @@ export default class WorkbenchAgentCommandController {
       async () => await this.dispatchRequest(request, signal),
       async (response) => response.ok
         ? null
-        : adaptWorkbenchAgentCliResponse({ httpOk: false, request, text: await response.clone().text() }).stderr,
+        : adaptWorkbenchAgentCliResponse({ formatTool: formatWorkbenchCliTool, httpOk: false, request, text: await response.clone().text() }).stderr,
     );
   }
 
@@ -514,6 +516,10 @@ export default class WorkbenchAgentCommandController {
       if (!this.direct.executeFeedbackSubmit) throw new Error("Agent feedback is not configured.");
       return await this.direct.executeFeedbackSubmit(request.body, signal);
     }
+    if (request.path === "/internal/feedback/mark" && request.body) {
+      if (!this.direct.executeFeedbackMark) throw new Error("Agent feedback is not configured.");
+      return await this.direct.executeFeedbackMark(request.body, signal);
+    }
     if (request.path === "/internal/test/live-scenario" && request.body) {
       if (!this.liveScenarios) throw new Error("Live scenario testing is not configured.");
       return await this.liveScenarios.execute(request.body, signal);
@@ -674,7 +680,7 @@ export default class WorkbenchAgentCommandController {
       return;
     }
     const text = await upstream.text();
-    const adapted = adaptWorkbenchAgentCliResponse({ httpOk: upstream.ok, request, text });
+    const adapted = adaptWorkbenchAgentCliResponse({ formatTool: formatWorkbenchCliTool, httpOk: upstream.ok, request, text });
     sendText(response, adapted.exitCode === 0 ? 200 : 400, adapted.exitCode === 0 ? adapted.stdout : adapted.stderr);
   }
 }

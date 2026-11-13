@@ -340,7 +340,7 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
       if (await step("collectOrphanAsset", digest, createdBefore)) expiredAssets += 1;
     }
     const expiredProposalCaches = await step("evictProposalCaches", proposalCacheCutoff);
-    const expiredResolvedFeedback = await step("expireResolvedFeedback", cutoffs.expiredAt);
+    const expiredClosedFeedback = await step("expireClosedFeedback", cutoffs.expiredAt);
     let fullCompaction = false;
     let reclaimedPages = 0;
     for (;;) {
@@ -350,11 +350,11 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
       if (!reclamation.remainingFreePages || !reclamation.reclaimedPages) break;
     }
     const result = {
-      ...expiry, expiredAssets, expiredProposalCaches, expiredResolvedFeedback, fullCompaction, reclaimedPages,
+      ...expiry, expiredAssets, expiredProposalCaches, expiredClosedFeedback, fullCompaction, reclaimedPages,
     };
     this.#report({
       source: "database", operation: "retention", phase: "completed", level: "info",
-      detail: `${result.expiredResults} results, ${result.expiredTurns} turns, ${result.expiredAssets} assets, ${result.expiredProposalCaches} proposal caches, ${result.expiredResolvedFeedback} resolved feedback reports, ${result.reclaimedPages} pages`,
+      detail: `${result.expiredResults} results, ${result.expiredTurns} turns, ${result.expiredAssets} assets, ${result.expiredProposalCaches} proposal caches, ${result.expiredClosedFeedback} resolved or archived feedback reports, ${result.reclaimedPages} pages`,
       elapsedMs: performance.now() - startedAt, progress: null,
     });
     return result;

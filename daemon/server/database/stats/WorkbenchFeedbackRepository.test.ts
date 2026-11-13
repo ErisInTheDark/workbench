@@ -1,5 +1,6 @@
 /*
- * No exports. Tests protect feedback scope, cross-project authorship, windows, filters, ordering, paging, single-report reads, resolution and its retention, and thread-independent retention.
+ * No exports. Tests protect feedback scope, cross-project authorship, windows, filters, ordering, paging, single-report reads, resolution,
+ * archiving and their shared retention, and thread-independent retention.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -58,7 +59,7 @@ test("schema migration gives retained feedback a reload-compatible placeholder t
   }
 });
 
-test("one report reads by id exactly as the stats summary lists it, whatever its age, and not once deleted", () => {
+test("one report reads by id exactly as the stats summary lists it, whatever its age, and not once retention removes it", () => {
   const { database, repository } = setup();
   try {
     const workbench = testProjectIds.project;
@@ -66,10 +67,13 @@ test("one report reads by id exactly as the stats summary lists it, whatever its
     repository.record(report({ category: "bug" }), now - day);
     const listed = repository.summary(null, 0, now + day, workbench).items.find((item) => item.id === id);
     assert.deepEqual(repository.report(id, workbench), {
-      counts: [{ category: "waste", count: 1 }], items: [listed], ownership: [], resolved: [], total: 1, workbenchProjectId: workbench,
+      archived: [], counts: [{ category: "waste", count: 1 }], items: [listed], ownership: [], resolved: [], total: 1, workbenchProjectId: workbench,
     });
-    repository.delete([id]);
-    assert.deepEqual(repository.report(id, workbench), { counts: [], items: [], ownership: [], resolved: [], total: 0, workbenchProjectId: workbench });
+    repository.setState([id], "archived", now - 8 * day);
+    repository.expireClosed(now);
+    assert.deepEqual(repository.report(id, workbench), {
+      archived: [], counts: [], items: [], ownership: [], resolved: [], total: 0, workbenchProjectId: workbench,
+    });
   } finally {
     database.close();
   }
@@ -150,14 +154,26 @@ test("agent reads filter by channel and category and page within bounds", () => 
   }
 });
 
-test("deleting feedback removes only the given reports", () => {
+test("archived reports leave open reads without counting as resolved, move between closures, and reopen", () => {
   const { database, repository } = setup();
   try {
-    const kept = repository.record(report(), now).id;
-    const removed = [repository.record(report(), now).id, repository.record(report({ category: "bug" }), now).id];
-    assert.equal(repository.delete([...removed, 999]), 2);
-    assert.deepEqual(repository.summary(null, 0, now + 1, testProjectIds.project).items.map(({ id }) => id), [kept]);
-    assert.equal(repository.delete([]), 0);
+    const open = repository.record(report(), now).id;
+    const archived = repository.record(report({ category: "bug" }), now).id;
+    assert.equal(repository.setState([archived, 999], "archived", now - day), 1);
+    assert.equal(repository.setState([archived], "archived", now), 0, "re-archiving keeps the first time");
+    const summary = repository.summary(null, 0, now + 1, testProjectIds.project, now);
+    assert.deepEqual(summary.items.map(({ id }) => id), [open]);
+    assert.deepEqual(summary.resolved, [], "archiving is not resolving");
+    assert.deepEqual(summary.archived.map(({ id, archivedAt, resolvedAt }) => [id, archivedAt, resolvedAt]), [[archived, now - day, null]]);
+    const agentRows = repository.read({ category: null, channel: null, page: 1, projectIds: null, range: "all", sort: "newest" }, now).rows;
+    assert.deepEqual(agentRows.map(({ id }) => id), [open]);
+
+    assert.equal(repository.setState([archived], "resolved", now), 1);
+    const moved = repository.summary(null, 0, now + 1, testProjectIds.project, now);
+    assert.deepEqual([moved.archived, moved.resolved.map(({ id, archivedAt }) => [id, archivedAt])], [[], [[archived, null]]]);
+    assert.equal(repository.setState([archived], "open", now), 1);
+    assert.deepEqual(repository.summary(null, 0, now + 1, testProjectIds.project, now).items.map(({ id }) => id).sort(), [open, archived].sort());
+    assert.equal(repository.setState([], "archived", now), 0);
   } finally {
     database.close();
   }
@@ -169,8 +185,8 @@ test("resolved reports leave the open summary and agent reads, list by latest re
     const open = repository.record(report(), now - day).id;
     const old = repository.record(report({ category: "bug" }), now - 90 * day).id;
     const recent = repository.record(report(), now - 2 * day).id;
-    assert.equal(repository.setResolved([old], true, now - 3 * day), 1);
-    assert.equal(repository.setResolved([recent, old], true, now - day), 1, "re-resolving keeps the first resolution");
+    assert.equal(repository.setState([old], "resolved", now - 3 * day), 1);
+    assert.equal(repository.setState([recent, old], "resolved", now - day), 1, "re-resolving keeps the first resolution");
 
     const summary = repository.summary([testProjectIds.project], now - 7 * day, now + 1, testProjectIds.project, now);
     assert.deepEqual([summary.total, summary.items.map(({ id }) => id)], [1, [open]]);
@@ -179,7 +195,7 @@ test("resolved reports leave the open summary and agent reads, list by latest re
     const agentRows = repository.read({ category: null, channel: null, page: 1, projectIds: null, range: "all", sort: "newest" }, now).rows;
     assert.deepEqual(agentRows.map(({ id }) => id), [open]);
 
-    assert.equal(repository.setResolved([recent], false, now), 1);
+    assert.equal(repository.setState([recent], "open", now), 1);
     const reopened = repository.summary([testProjectIds.project], now - 7 * day, now + 1, testProjectIds.project, now);
     assert.deepEqual(reopened.items.map(({ id, resolvedAt }) => [id, resolvedAt]).sort(), [[open, null], [recent, null]].sort());
     assert.deepEqual(reopened.resolved.map(({ id }) => id), [old]);
@@ -188,20 +204,27 @@ test("resolved reports leave the open summary and agent reads, list by latest re
   }
 });
 
-test("resolved reports disappear once their resolution leaves the retention window, and retention deletes them", () => {
+test("resolved and archived reports disappear once they leave the retention window, and retention deletes them", () => {
   const { database, repository } = setup();
   try {
     const project = report({ channel: "project" });
     const kept = repository.record(project, now - 30 * day).id;
     const expired = repository.record(project, now - 30 * day).id;
+    const archivedKept = repository.record(project, now - 30 * day).id;
+    const archivedExpired = repository.record(project, now - 30 * day).id;
     const open = repository.record(project, now - 30 * day).id;
-    repository.setResolved([kept], true, now - 6 * day);
-    repository.setResolved([expired], true, now - 8 * day);
+    repository.setState([kept], "resolved", now - 6 * day);
+    repository.setState([expired], "resolved", now - 8 * day);
+    repository.setState([archivedKept], "archived", now - 6 * day);
+    repository.setState([archivedExpired], "archived", now - 8 * day);
 
-    assert.deepEqual(repository.summary(null, 0, now + 1, null, now).resolved.map(({ id }) => id), [kept]);
-    assert.equal(repository.expireResolved(now), 1);
+    const summary = repository.summary(null, 0, now + 1, null, now);
+    assert.deepEqual([summary.resolved.map(({ id }) => id), summary.archived.map(({ id }) => id)], [[kept], [archivedKept]]);
+    assert.equal(repository.expireClosed(now), 2);
     assert.equal(repository.report(expired).total, 0);
+    assert.equal(repository.report(archivedExpired).total, 0);
     assert.equal(repository.report(kept).items[0]?.resolvedAt, now - 6 * day);
+    assert.equal(repository.report(archivedKept).items[0]?.archivedAt, now - 6 * day);
     assert.equal(repository.report(open).total, 1);
   } finally {
     database.close();

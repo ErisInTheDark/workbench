@@ -179,7 +179,7 @@ function reportSnapshot(
   const data = section?.value?.data;
   const location = ownerData?.phase === "current" ? ownerData.location : null;
   if (data?.section === "feedback" && location) {
-    const item = data.feedback.items.find(({ id }) => id === feedbackId) ?? data.feedback.resolved.find(({ id }) => id === feedbackId);
+    const item = [...data.feedback.items, ...data.feedback.resolved, ...data.feedback.archived].find(({ id }) => id === feedbackId);
     return item
       ? { status: "ready", item, daemonId: item.daemonId ?? location.daemonId, workbenchProjectId: data.feedback.workbenchProjectId }
       : { status: "deleted" };

@@ -964,9 +964,8 @@ export interface WorkbenchSubagentActivityFacts {
   compactions: number;
   lastEditAt: number | null;
   mode: string | null;
-  runningCommand: string | null;
-  /** When `runningCommand` started, epoch ms. */
-  runningSince: number | null;
+  /** Unfinished calls of the child's live turns, oldest first; `since` is epoch ms, `itemId` its transcript item. */
+  runningCalls: Array<{ itemId: string; kind: "shell" | "tool"; label: string; since: number }>;
 }
 
 /** A child's live facts, or why its own daemon could not report them. */

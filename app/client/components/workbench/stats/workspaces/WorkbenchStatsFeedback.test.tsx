@@ -11,10 +11,12 @@ test("feedback defaults to open unowned reports and offers the all-reports view"
   const unowned = testFeedbackItem({ id: 1, owned: false, title: "Unowned report" });
   const owned = testFeedbackItem({ id: 2, owned: true, title: "Owned report" });
   const resolved = testFeedbackItem({ id: 3, resolvedAt: 5_000, title: "Resolved report" });
+  const archived = testFeedbackItem({ id: 4, archivedAt: 5_000, title: "Archived report" });
   const html = renderWithStats(createElement(WorkbenchStatsFeedback), {
     feedback: {
       ...EMPTY_WORKBENCH_STATS_SECTIONS.feedback,
       feedback: {
+        archived: [archived],
         counts: [{ category: "bug", count: 2 }],
         items: [unowned, owned],
         ownership: [],
@@ -29,6 +31,7 @@ test("feedback defaults to open unowned reports and offers the all-reports view"
   assert.match(html, /Unowned report/u);
   assert.doesNotMatch(html, /Owned report/u);
   assert.doesNotMatch(html, /Resolved report/u);
+  assert.doesNotMatch(html, /Archived report/u);
   assert.match(html, />Unowned</u);
   assert.match(html, />All</u);
 });

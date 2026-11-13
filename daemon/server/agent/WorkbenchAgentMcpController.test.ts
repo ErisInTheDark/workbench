@@ -167,8 +167,9 @@ test("results of tools nested in provider code mode reach the script whole, whil
   const client = await connectClient(server.url);
   try {
     const shell = await client.callTool({ name: "shell", arguments: { command: "test" } });
-    assert.ok(responseText(shell).includes(big));
     assert.equal((shell.structuredContent as { stdout: string }).stdout, big);
+    assert.ok(!responseText(shell).includes(big), "a script reads the structured streams, so the text never repeats them");
+    assert.match(responseText(shell), /Exit code: 1/u);
     const rg = await client.callTool({ name: "rg", arguments: { args: ["x"] } });
     assert.ok(responseText(rg).includes(big));
 

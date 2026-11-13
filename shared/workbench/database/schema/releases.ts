@@ -129,6 +129,7 @@ const databaseReleases = Object.freeze({
   mcpServerRegistrations: release(119, "42405746b28d9c36e4f529a03fdc56ed2e0655ae0b4b0660d2dd2f67eef84f7a"),
   mcpEvents: release(120, "6650d8bdd7ec205102a3327da7a0569587117f6e5224ee1bb50f70f02a6df618"),
   mcpEventsRetiredTables: release(121, "8630b116d8d11f8aca1915b27ebedfa998ed507bcb31238d6a6855c5f9c446a8"),
+  feedbackArchive: release(122, "3d41b4f01dca704f3ac243ea89f0738586713924d03aca72169867995080b006"),
 });
 
 export default databaseReleases;

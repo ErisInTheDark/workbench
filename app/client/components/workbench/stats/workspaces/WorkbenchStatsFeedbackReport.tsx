@@ -19,7 +19,7 @@ import MarkdownRender from "../../../ui/MarkdownRender";
 import ContextualProjectProvider from "../../ContextualProjectProvider";
 import WorkbenchRelativeTime from "../../WorkbenchRelativeTime";
 import WorkbenchThreadButton from "../../WorkbenchThreadButton";
-import { CheckIcon, FlameIcon, HarnessIcon } from "../../workbench-icons";
+import { ArchiveIcon, CheckIcon, FlameIcon, HarnessIcon } from "../../workbench-icons";
 import { feedbackImportanceTone } from "./stats-feedback-presentation";
 import WorkbenchStatsFeedbackTag from "./WorkbenchStatsFeedbackTag";
 import { statsThreadIdentity } from "../stats-thread-identity";
@@ -164,6 +164,10 @@ export function WorkbenchFeedbackReportBody({ actions, clamp, heading = true, it
         {item.resolvedAt !== null ? (
           <span className="inline-flex shrink-0 items-center gap-1 text-hue-150">
             <CheckIcon size={12} />resolved <WorkbenchRelativeTime timestampMs={item.resolvedAt} />
+          </span>
+        ) : item.archivedAt !== null ? (
+          <span className="inline-flex shrink-0 items-center gap-1">
+            <ArchiveIcon size={12} />archived <WorkbenchRelativeTime timestampMs={item.archivedAt} />
           </span>
         ) : null}
         {showThread ? (

@@ -30,7 +30,9 @@ untrusted notice on every delivery is backed here: how far to act on them is a p
 </docs>
 
 <docs tools="feedback">
-File Workbench tooling/instruction issues via <tool id="feedback" /> (`wb`); project issues use `project`, with `path` for another local project.
+<!-- Feedback is the user's queue of agent friction; an agent settling reports on its own judgement would hide them from the
+user's triage, so marking follows the user's call. -->
+File Workbench tooling/instruction issues via <tool id="feedback" /> (`wb`); project issues use `project`, with `path` for another local project. Mark reports resolved, archived or open with <tool id="feedback_mark" /> only as the user directs.
 </docs>
 
 <docs tools="todo">

@@ -136,6 +136,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       projectName: (projectId) => projectCatalog.getCurrentSnapshot().data.find(({ id }) => id === projectId)?.name ?? null,
       record: async (entry) => await stats.recordFeedback(entry),
       read: async (request) => await stats.readFeedback(request),
+      setState: async (ids, state) => await stats.setFeedbackState(ids, state),
     });
     const questionnaires = build.get("questionnaires");
     const network = build.get("network");
@@ -476,6 +477,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       executeToolStats: async (body, signal) => await toolStats.execute(body, signal),
       executeRunStats: async (body, signal) => await runStats.execute(body, signal),
       executeFeedbackSubmit: async (body, signal) => await feedback.submit(body, signal),
+      executeFeedbackMark: async (body, signal) => await feedback.mark(body, signal),
       executeThreadStateRequest: async (body, signal) => await threadStateCommand.execute(body, signal),
       executeCompactionRequest: async (body, signal) => {
         const parsed = WorkbenchCompactionRequestSchema.safeParse(body);

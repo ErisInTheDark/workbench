@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchAgentMcpControllerOptions: inject trusted identity resolution, caller audience, cancellation, wait deadlines, hosted-shell approval, subagent shell policy caps, and command execution ports.
- * - default WorkbenchAgentMcpController: one MCP generation's short steps (list, call, finish) for typed wb tools, served through the thin ingress, including any Workbench tool found and run at its current schema on server `wb` of `mcp_tools`/`mcp_call`, with its result kept on request, per-caller audience gates, wait timeouts with non-error timed-out results, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled except where a code-mode script reads them whole, plus the served tool specs for prompt-cost accounting and their per-audience content fingerprint for prefix staleness.
+ * - default WorkbenchAgentMcpController: one MCP generation's short steps (list, call, finish) for typed wb tools, served through the thin ingress, including any Workbench tool found and run at its current schema on server `wb` of `mcp_tools`/`mcp_call`, with its result kept on request, per-caller audience gates, wait timeouts with non-error timed-out results, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled except where a code-mode script reads them whole (its shell results naming their structured streams instead of repeating them), plus the served tool specs for prompt-cost accounting and their per-audience content fingerprint for prefix staleness.
  */
 import { createHash } from "node:crypto";
 import type http from "node:http";
@@ -17,6 +17,7 @@ import {
 import { ErrorCode, McpError, type CallToolResult, type Tool } from "@modelcontextprotocol/sdk/types.js";
 
 import { z } from "zod";
+import type { WorkbenchHarness } from "workbench-shared/types";
 import { readWorkbenchDeferredCall, WORKBENCH_MCP_SERVER_NAME } from "workbench-shared/workbench/mcp/mcp-server-settings";
 import { spillToolResult } from "./workbench-tool-output-spill";
 import {
@@ -35,7 +36,9 @@ import {
   type WorkbenchAgentCommandDefinition,
   type WorkbenchAgentCommandRequest,
 } from "../lib/workbench/commands/workbench-agent-command-definition";
-import { listWorkbenchInstructionTools, type WorkbenchInstructionTool } from "../lib/workbench/instructions/instruction-tool-reference";
+import {
+  formatWorkbenchToolReference, listWorkbenchInstructionTools, type WorkbenchInstructionTool,
+} from "../lib/workbench/instructions/instruction-tool-reference";
 import { WORKBENCH_CODE_MODE_TOOL_META as CODE_MODE_META } from "workbench-shared/workbench/commands/workbench-tool-audience";
 import {
   describeWorkbenchCommandRefusal,
@@ -158,6 +161,13 @@ function isLoopbackAddress(address: string | undefined) {
 /** McpServer's tool error shape: tool failures, unknown tools and invalid input all answer as error results. */
 function toolError(error: unknown): CallToolResult {
   return { content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true };
+}
+
+/** A code-mode script gets the shell's streams as structured content, so its text says where they are instead of repeating them. */
+function withoutRepeatedShellOutput(result: CallToolResult): CallToolResult {
+  const structured = result.structuredContent as { exitCode?: unknown; stdout?: unknown } | undefined;
+  if (typeof structured?.stdout !== "string" || result.isError) return result;
+  return { ...result, content: [{ type: "text", text: `Exit code: ${String(structured.exitCode)}. Output is in structuredContent stdout and stderr.` }] };
 }
 
 function textResult(text: string): CallToolResult {
@@ -456,12 +466,14 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     scope: WorkbenchMcpScope, calledName: string, toolName: string, whole: CallToolResult, threadId: () => Promise<string>, signal: AbortSignal,
   ): Promise<CallToolResult> {
     const description = await this.tools(scope.provider).describe();
-    const fullOutput = (description.nestsCodeModeTools && this.servedInCodeMode(calledName))
+    const scripted = Boolean(description.nestsCodeModeTools) && this.servedInCodeMode(calledName);
+    const fullOutput = scripted
       || this.listCommands().some(candidate => candidate.mcpFullOutput && getWorkbenchAgentCommandToolName(candidate) === toolName);
     const result = fullOutput ? whole : await spillToolResult(whole, {
       save: async text => await this.spillToolOutput(await threadId(), text),
       signal,
     });
+    if (scripted && CODE_MODE_SHELL_TOOLS.has(toolName)) return withoutRepeatedShellOutput(result);
     if (toolName === WORKBENCH_SHELL_MCP_TOOL_NAME || result.structuredContent === undefined) return result;
     if (!description.modelReadsStructuredContent) return result;
     const { structuredContent: _transcriptOnly, ...text } = result;
@@ -689,7 +701,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     } else {
       const definition = this.listCommands().find(candidate => getWorkbenchAgentCommandToolName(candidate) === call.toolName);
       result = "response" in outcome
-        ? await this.commandResult(call.request, outcome.response)
+        ? await this.commandResult(call.request, outcome.response, scope.provider)
         : this.commandFailure(definition, "error" in outcome ? outcome.error : new Error("The command finished without a response."), call.signal);
     }
     // Only rows learn these: a shell row that it yielded, which the transcript cannot record itself, and a wait row
@@ -1040,7 +1052,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     try {
       const upstream = await this.executeCommand(prepared.request, prepared.signal);
       if (prepared.signal.aborted) throw prepared.signal.reason;
-      return await this.commandResult(prepared.request, upstream);
+      return await this.commandResult(prepared.request, upstream, prepared.harness);
     } catch (error) {
       return this.commandFailure(definition, error, prepared.signal);
     } finally {
@@ -1061,7 +1073,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     /** The call's transcript item, which the user stops a stoppable command by. */
     transcript: WorkbenchToolTranscriptReference | null = null,
   ): Promise<
-    | { kind: "ready"; request: WorkbenchAgentCommandRequest; signal: AbortSignal; unregister: () => void }
+    | { kind: "ready"; harness: WorkbenchHarness; request: WorkbenchAgentCommandRequest; signal: AbortSignal; unregister: () => void }
     | { kind: "result"; result: CallToolResult; unregister?: () => void }
   > {
     let unregister: (() => void) | undefined;
@@ -1100,15 +1112,17 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       ) {
         registration.markDrainIndependent();
       }
-      return { kind: "ready", request, signal, unregister };
+      return { kind: "ready", harness: caller.harness, request, signal, unregister };
     } catch (error) {
       return { kind: "result", unregister, result: this.commandFailure(definition, error, signal) };
     }
   }
 
-  private async commandResult(request: WorkbenchAgentCommandRequest, upstream: Response): Promise<CallToolResult> {
+  private async commandResult(request: WorkbenchAgentCommandRequest, upstream: Response, harness: WorkbenchHarness): Promise<CallToolResult> {
     const text = await upstream.text();
-    const adapted = adaptWorkbenchAgentCliResponse({ httpOk: upstream.ok, request, text });
+    const tools = this.listInstructionTools();
+    const formatTool = (id: string) => formatWorkbenchToolReference(id, null, harness, tools) ?? `\`${id}\``;
+    const adapted = adaptWorkbenchAgentCliResponse({ formatTool, httpOk: upstream.ok, request, text });
     const success = adapted.exitCode === 0;
     return {
       content: [{ type: "text" as const, text: success ? adapted.stdout : adapted.stderr }],

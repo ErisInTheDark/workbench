@@ -91,8 +91,8 @@ export const maintenanceRequests = {
   evictProposalCaches: defineDatabaseRequest({
     run: ({ proposalDiffs }, cutoff: number) => proposalDiffs.evictOlderThan(cutoff),
   }),
-  expireResolvedFeedback: defineDatabaseRequest({
-    run: ({ database }, now: number) => new WorkbenchFeedbackRepository(database).expireResolved(now),
+  expireClosedFeedback: defineDatabaseRequest({
+    run: ({ database }, now: number) => new WorkbenchFeedbackRepository(database).expireClosed(now),
   }),
   reclaimDatabasePages: defineDatabaseRequest({
     run: (context, maxPages: number) => reclaimDatabasePages(context, maxPages),

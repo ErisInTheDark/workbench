@@ -25,7 +25,7 @@ import type { WorkbenchClaimRenameRead } from "./WorkbenchClaimRenameController.
 import WorkbenchStatsObservation, { type WorkbenchStatsInvalidation, type WorkbenchStatsObservationState } from "./WorkbenchStatsObservation.ts";
 import type { WorkbenchClaimStatsRequest, WorkbenchClaimStatsResponse } from "workbench-shared/workbench/stats/workbench-stats-claims-contract";
 import type {
-  WorkbenchFeedbackReadRequest, WorkbenchFeedbackReadResponse, WorkbenchFeedbackRecord,
+  WorkbenchFeedbackReadRequest, WorkbenchFeedbackReadResponse, WorkbenchFeedbackRecord, WorkbenchFeedbackState,
 } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
 
 export interface WorkbenchStatsControllerOptions {
@@ -45,8 +45,7 @@ export interface WorkbenchStatsControllerOptions {
     readStatsClaimedRoots(projectIds: readonly string[] | null, range: WorkbenchStatsRange | "all", now?: number): Promise<WorkbenchClaimedRoot[]>;
     readClaimStats(request: WorkbenchClaimStatsRequest, now?: number, renames?: readonly WorkbenchGitClaimRename[]): Promise<WorkbenchClaimStatsResponse>;
     readFeedback(request: WorkbenchFeedbackReadRequest): Promise<WorkbenchFeedbackReadResponse>;
-    deleteFeedback(ids: readonly number[]): Promise<number>;
-    resolveFeedback(ids: readonly number[], resolved: boolean): Promise<number>;
+    setFeedbackState(ids: readonly number[], state: WorkbenchFeedbackState): Promise<number>;
     recordFeedback(entry: WorkbenchFeedbackRecord): Promise<number>;
     recordStatsClaimSnapshot(snapshot: WorkbenchGitClaimSnapshot): Promise<void>;
     recordStatsRateLimits(observation: WorkbenchRateLimitObservation): Promise<void>;
@@ -341,16 +340,9 @@ export default class WorkbenchStatsController {
     return id;
   }
 
-  async deleteFeedback(ids: readonly number[]) {
+  async setFeedbackState(ids: readonly number[], state: WorkbenchFeedbackState) {
     if (!this.active) throw new Error("Stats controller is disposed.");
-    const deleted = await this.options.database.deleteFeedback(ids);
-    this.invalidate("feedback");
-    return deleted;
-  }
-
-  async resolveFeedback(ids: readonly number[], resolved: boolean) {
-    if (!this.active) throw new Error("Stats controller is disposed.");
-    const changed = await this.options.database.resolveFeedback(ids, resolved);
+    const changed = await this.options.database.setFeedbackState(ids, state);
     this.invalidate("feedback");
     return changed;
   }

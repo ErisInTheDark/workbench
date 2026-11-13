@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - default ThreadFeedbackCommandItem: a wb feedback call as a card: "Reported", its category, title and importance on the
- *   line, opening into the stored report with the stats view's actions for it: delete (hold), resolve and address here, or
- *   address in a new thread while Shift is held; reopen once resolved.
+ *   line, opening into the stored report with the stats view's actions for it: archive, resolve and address here, or address in a
+ *   new thread while Shift is held; reopen once resolved or archived.
  */
 "use client";
 
@@ -15,7 +15,8 @@ import { WorkbenchFeedbackAddressingContext } from "../address-feedback-context"
 import { FEEDBACK_TEXT_TONE_CLASS_NAME } from "../feedback-presentation";
 import useStats from "../stats/use-stats";
 import type { StatsFeedbackReportSnapshot } from "../stats/WorkbenchStatsStore";
-import { deleteFeedbackReports, setFeedbackReportsResolved } from "../stats/workspaces/feedback-report-mutations";
+import { workbenchFeedbackState } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
+import { setFeedbackReportsState } from "../stats/workspaces/feedback-report-mutations";
 import { feedbackAuthorProjectId, feedbackOwnerProjectId, feedbackReference } from "../stats/workspaces/stats-feedback-presentation";
 import {
   WorkbenchFeedbackImportance,
@@ -23,14 +24,13 @@ import {
   WorkbenchFeedbackReportDisplay,
   WorkbenchFeedbackReportSkeleton,
 } from "../stats/workspaces/WorkbenchStatsFeedbackReport";
+import WorkbenchStatsFeedbackStateButtons from "../stats/workspaces/WorkbenchStatsFeedbackStateButtons";
 import WorkbenchStatsFeedbackTag from "../stats/workspaces/WorkbenchStatsFeedbackTag";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import WorkbenchWorkspaceContext from "../WorkbenchWorkspaceContext";
-import { BinIcon, BotIcon, CheckIcon, MegaphoneIcon, Undo2Icon } from "../workbench-icons";
+import { BotIcon, MegaphoneIcon } from "../workbench-icons";
 import { stepLabel, stepLabels } from "./thread-step";
 import ThreadCard from "./ThreadCard";
-
-const DELETE_HOLD_MS = 1_000;
 
 type Ready = Extract<StatsFeedbackReportSnapshot, { status: "ready" }>;
 
@@ -87,41 +87,18 @@ function ReportActions({ modelName, report }: { modelName: string | null; report
       </PrimaryButton>
     </span>
   );
-  const mutate = (run: (client: NonNullable<typeof workspace>) => Promise<void>, fallback: string) => {
-    if (workspace) void act(() => run(workspace), fallback);
-  };
   return (
     <>
       {error ? <span className="min-w-0 truncate text-danger" role="alert">{error}</span> : null}
-      <PrimaryButton
+      <WorkbenchStatsFeedbackStateButtons
         disabled={busy || !workspace}
-        holdToConfirmMs={DELETE_HOLD_MS}
-        onClick={() => mutate(client => deleteFeedbackReports(client, stored), "Unable to delete the feedback.")}
-        shape="compact"
-        tone="danger"
+        onSet={(state) => {
+          if (workspace) void act(() => setFeedbackReportsState(workspace, stored, state), `Unable to mark the feedback ${state}.`);
+        }}
+        state={workbenchFeedbackState(item)}
       >
-        <BinIcon className="mr-1.5" size={14} />Delete
-      </PrimaryButton>
-      {item.resolvedAt === null ? (
-        <>
-          <PrimaryButton
-            disabled={busy || !workspace}
-            onClick={() => mutate(client => setFeedbackReportsResolved(client, stored, true), "Unable to resolve the feedback.")}
-            shape="compact"
-          >
-            <CheckIcon className="mr-1.5" size={14} />Resolve
-          </PrimaryButton>
-          {addressBlocked ? <Tooltip content={addressBlocked} placement="top">{address}</Tooltip> : address}
-        </>
-      ) : (
-        <PrimaryButton
-          disabled={busy || !workspace}
-          onClick={() => mutate(client => setFeedbackReportsResolved(client, stored, false), "Unable to reopen the feedback.")}
-          shape="compact"
-        >
-          <Undo2Icon className="mr-1.5" size={14} />Reopen
-        </PrimaryButton>
-      )}
+        {addressBlocked ? <Tooltip content={addressBlocked} placement="top">{address}</Tooltip> : address}
+      </WorkbenchStatsFeedbackStateButtons>
     </>
   );
 }

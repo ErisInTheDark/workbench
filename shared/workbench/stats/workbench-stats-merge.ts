@@ -248,6 +248,9 @@ function mergeFeedback(sources: readonly StatsMergeSource<Section<"feedback">>[]
       resolved: located(({ resolved }) => resolved)
         .sort((left, right) => (right.resolvedAt ?? 0) - (left.resolvedAt ?? 0) || right.createdAt - left.createdAt)
         .slice(0, WORKBENCH_STATS_FEEDBACK_ITEM_LIMIT),
+      archived: located(({ archived }) => archived)
+        .sort((left, right) => (right.archivedAt ?? 0) - (left.archivedAt ?? 0) || right.createdAt - left.createdAt)
+        .slice(0, WORKBENCH_STATS_FEEDBACK_ITEM_LIMIT),
       total: sum(sources, ({ data }) => data.feedback.total),
       workbenchProjectId: frame.feedback.workbenchProjectId ?? sources.find(({ data }) => data.feedback.workbenchProjectId)?.data.feedback.workbenchProjectId ?? null,
     },

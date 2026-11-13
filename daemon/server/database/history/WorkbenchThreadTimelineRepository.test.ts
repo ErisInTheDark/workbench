@@ -338,7 +338,7 @@ test("a denied edit attempt is not an applied edit, so it never becomes the last
   } finally { db.close(); }
 });
 
-test("activity reports a live command, the newest edit and compactions", () => {
+test("activity reports a live turn's running calls, the newest edit and compactions", () => {
   const { addTurn, call, compaction, db, shell } = fixture();
   try {
     addTurn("settled", 0, "completed");
@@ -347,9 +347,14 @@ test("activity reports a live command, the newest edit and compactions", () => {
     shell(2, "live", 0, 200, { state: "inProgress", durationMs: 0 });
     call(3, "live", 1, 300, "Edit", { args: { file_path: "C:/project/a.ts" }, completedAt: 400, namespace: "claude" });
     compaction(4, "live", 2, 500);
+    call(5, "live", 3, 600, "mcp_call", { server: "wb", state: "inProgress", args: { server: "wb", tool: "git_arc_wait", arguments: {} } });
+    call(6, "live", 4, 700, "subagent_wait", { server: "wb", state: "inProgress" });
     const activity = new WorkbenchThreadTimelineRepository(db).readActivity("thread");
-    assert.equal(activity.runningCommand, "pnpm test", "a live turn's command is current work");
-    assert.equal(activity.runningSince, 200);
+    assert.deepEqual(activity.runningCalls, [
+      { itemId: itemPublicId(2), kind: "shell", label: "pnpm test", since: 200 },
+      { itemId: itemPublicId(5), kind: "tool", label: "git_arc_wait", since: 600 },
+      { itemId: itemPublicId(6), kind: "tool", label: "subagent_wait", since: 700 },
+    ], "a live turn's unfinished calls are current work, deferred calls named by their target");
     assert.equal(activity.lastEditAt, 400);
     assert.equal(activity.compactions, 1);
   } finally { db.close(); }
@@ -373,9 +378,7 @@ test("activity never reports a command a settled turn left in progress", () => {
   try {
     addTurn("settled", 0, "completed");
     shell(1, "settled", 0, 100, { state: "inProgress", durationMs: 0 });
-    const activity = new WorkbenchThreadTimelineRepository(db).readActivity("thread");
-    assert.equal(activity.runningCommand, null);
-    assert.equal(activity.runningSince, null);
+    assert.deepEqual(new WorkbenchThreadTimelineRepository(db).readActivity("thread").runningCalls, []);
   } finally { db.close(); }
 });
 
@@ -383,7 +386,7 @@ test("activity for an unknown thread is empty rather than a failure", () => {
   const { db } = fixture();
   try {
     assert.deepEqual(new WorkbenchThreadTimelineRepository(db).readActivity("missing"), {
-      compactions: 0, lastEditAt: null, runningCommand: null, runningSince: null,
+      compactions: 0, lastEditAt: null, runningCalls: [],
     });
     assert.equal(new WorkbenchThreadTimelineRepository(db).read("missing", { since: null, until: null }), null);
   } finally { db.close(); }

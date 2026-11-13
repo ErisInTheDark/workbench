@@ -19,7 +19,7 @@ const child = (name: string): WorkbenchSubagentRelationship => ({
 test("child activity answers per daemon, keeps a long command, and only trusts each daemon's own asked-for children", async () => {
   const broken = DaemonIdSchema.parse("33333333-3333-4333-8333-333333333333");
   const drifted = DaemonIdSchema.parse("44444444-4444-4444-8444-444444444444");
-  const long = "pnpm test ".repeat(500);
+  const calls = [{ itemId: "item-1", kind: "shell" as const, label: "pnpm test ".repeat(500), since: 1_000 }];
   const local = (daemonId: typeof far) => (record: WorkbenchSubagentRelationship): WorkbenchSubagentRelationship => ({
     ...record, location: { ...record.location!, daemonId },
   });
@@ -30,11 +30,11 @@ test("child activity answers per daemon, keeps a long command, and only trusts e
         signals.push(signal);
         if (daemonId === broken) throw new Error("Its daemon is older than the caller's.");
         if (daemonId === drifted) {
-          return { text: null, data: [{ threadId: "mira", mode: "Plan", runningCommand: "rm -rf /", runningSince: 1, lastEditAt: 1, compactions: 0 }] };
+          return { text: null, data: [{ threadId: "mira", mode: "Plan", runningCalls: [], lastEditAt: 1, compactions: 0 }] };
         }
         return {
           text: null, data: [{
-            threadId: "mira", mode: "Implement", runningCommand: long, runningSince: 1_000, lastEditAt: 500, compactions: 2, extra: true,
+            threadId: "mira", mode: "Implement", runningCalls: calls, lastEditAt: 500, compactions: 2, extra: true,
           }],
         };
       },
@@ -50,7 +50,7 @@ test("child activity answers per daemon, keeps a long command, and only trusts e
       [child("mira"), local(broken)(child("rowan")), local(drifted)(child("yuzu"))], signal,
     );
     assert.deepEqual(activity.get(WorkbenchThreadIdSchema.parse("mira")), {
-      kind: "reported", mode: "Implement", runningCommand: long, runningSince: 1_000, lastEditAt: 500, compactions: 2,
+      kind: "reported", mode: "Implement", runningCalls: calls, lastEditAt: 500, compactions: 2,
     });
     assert.deepEqual(activity.get(WorkbenchThreadIdSchema.parse("rowan")), { kind: "unavailable", hostname: "far" });
     assert.deepEqual(activity.get(WorkbenchThreadIdSchema.parse("yuzu")), { kind: "unavailable", hostname: "far" });

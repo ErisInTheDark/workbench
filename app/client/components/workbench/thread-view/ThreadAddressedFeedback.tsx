@@ -13,7 +13,7 @@ import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbenc
 import IconButton from "../../ui/IconButton";
 import PrimaryButton from "../../ui/PrimaryButton";
 import Tooltip from "../../ui/Tooltip";
-import { setFeedbackReportsResolved } from "../stats/workspaces/feedback-report-mutations";
+import { setFeedbackReportsState } from "../stats/workspaces/feedback-report-mutations";
 import { WorkbenchFeedbackReportDisplay } from "../stats/workspaces/WorkbenchStatsFeedbackReport";
 import WorkbenchStatsFeedbackTag from "../stats/workspaces/WorkbenchStatsFeedbackTag";
 import WorkbenchWorkspaceContext from "../WorkbenchWorkspaceContext";
@@ -41,7 +41,7 @@ export default function ThreadAddressedFeedback ({ feedback, onDetach, selection
     setError("");
     try {
       // Resolve first: a failed detach then leaves resolved reports still listed, never open reports silently dropped.
-      if (resolve) await setFeedbackReportsResolved(workspace!, reports, true);
+      if (resolve) await setFeedbackReportsState(workspace!, reports, "resolved");
       await onDetach(reports);
       selection.deselect(reports);
     } catch (failure) {

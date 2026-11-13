@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - listWorkbenchAgentCommands: assemble canonical typed wb commands with reload definitions from the active topology catalog.
+ * - formatWorkbenchCliTool: one tool as a `wb` command line names it.
  * - listWorkbenchAgentCodeModeToolNames: list the explicit default-deny subset safe for nested Code Mode calls.
  */
 import { WORKBENCH_BROWSE_COMMANDS } from "./browse-command-definitions";
@@ -73,6 +74,11 @@ export function listWorkbenchAgentCommands(
     ...WORKBENCH_AGENT_COMMANDS,
     ...createWorkbenchReloadCommands(catalog, access),
   ];
+}
+
+export function formatWorkbenchCliTool(id: string) {
+  const definition = WORKBENCH_AGENT_COMMANDS.find(candidate => getWorkbenchAgentCommandToolName(candidate) === id);
+  return definition ? `\`wb ${definition.words.join(" ")}\`` : `\`${id}\``;
 }
 
 export function listWorkbenchAgentCodeModeToolNames() {

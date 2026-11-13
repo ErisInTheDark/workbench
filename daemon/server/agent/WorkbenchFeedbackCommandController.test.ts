@@ -1,4 +1,4 @@
-/* No production exports. Tests protect which project a feedback submission is recorded against. */
+/* No production exports. Tests protect which project a feedback submission is recorded against, and how marking reports answers. */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -31,12 +31,27 @@ async function fixture(context: TestContext) {
     projectName: () => null,
     record: async (entry) => recorded.push(entry),
     read: async () => ({ page: 1, pages: 1, rows: [] }),
+    setState: async (ids, state) => {
+      marked.push({ ids: [...ids], state });
+      return ids.filter(id => id < 100).length;
+    },
   });
+  const marked: Array<{ ids: number[]; state: string }> = [];
   const submit = (input: object) => controller.submit({
     category: "bug", channel: "project", cwd: app, report: "broken", threadId: "thread", title: "Broken", ...input,
   }, new AbortController().signal);
-  return { library, recorded, resolved, submit };
+  const mark = (input: object) => controller.mark({ cwd: app, ...input }, new AbortController().signal);
+  return { library, mark, marked, recorded, resolved, submit };
 }
+
+test("marking settles each named report once and says how many did not change", async (context) => {
+  const { mark, marked } = await fixture(context);
+  const response = await mark({ as: "archived", ids: [7, 7, 404] });
+  assert.equal(response.status, 200);
+  assert.deepEqual(marked, [{ ids: [7, 404], state: "archived" }]);
+  assert.match(await response.text(), /1 of 2[^]*1 already archived or not on this machine/u);
+  assert.equal((await mark({ as: "deleted", ids: [7] })).status, 400, "deletion is not a feedback state");
+});
 
 test("project feedback defaults to the caller's project", async (context) => {
   const { recorded, submit } = await fixture(context);

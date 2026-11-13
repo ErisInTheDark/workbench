@@ -256,8 +256,7 @@ export default class WorkbenchRemoteSubagents {
         for (const row of conformRemote(RemoteChildActivitySchema.array(), outcome.data, "child activity")) {
           if (!group.some(record => record.threadId === row.threadId)) continue;
           activity.set(row.threadId, {
-            kind: "reported", compactions: row.compactions, lastEditAt: row.lastEditAt, mode: row.mode,
-            runningCommand: row.runningCommand, runningSince: row.runningSince,
+            kind: "reported", compactions: row.compactions, lastEditAt: row.lastEditAt, mode: row.mode, runningCalls: row.runningCalls,
           });
         }
       } catch (error) {

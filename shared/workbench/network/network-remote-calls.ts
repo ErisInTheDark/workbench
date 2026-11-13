@@ -149,8 +149,12 @@ export type RemoteChildApproval = z.infer<typeof RemoteChildApprovalSchema>;
 export const RemoteChildActivitySchema = z.object({
   threadId: WorkbenchThreadIdSchema,
   mode: z.string().max(4000).nullable(),
-  runningCommand: z.string().max(200_000).nullable(),
-  runningSince: z.number().int().nonnegative().nullable(),
+  runningCalls: z.array(z.object({
+    itemId: z.string().min(1).max(200),
+    kind: z.enum(["shell", "tool"]),
+    label: z.string().max(200_000),
+    since: z.number().int().nonnegative(),
+  }).strict()).max(10),
   lastEditAt: z.number().int().nonnegative().nullable(),
   compactions: z.number().int().nonnegative(),
 }).strict();

@@ -9,7 +9,7 @@ import WorkbenchDatabaseRetentionController from "./WorkbenchDatabaseRetentionCo
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 const passResult = {
-  expiredResults: 0, expiredTurns: 0, expiredAssets: 0, expiredProposalCaches: 0, expiredResolvedFeedback: 0,
+  expiredResults: 0, expiredTurns: 0, expiredAssets: 0, expiredProposalCaches: 0, expiredClosedFeedback: 0,
   fullCompaction: false, reclaimedPages: 0,
 };
 
@@ -52,7 +52,7 @@ test("retention delegates live observation sampling for each expiry dispatch", a
     runRetention: async (_cutoffs, _cacheCutoff, _signal, readObservedThreadIds) => {
       protections.push(readObservedThreadIds?.() ?? []);
       return {
-        expiredResults: 0, expiredTurns: 0, expiredAssets: 0, expiredProposalCaches: 0, expiredResolvedFeedback: 0,
+        expiredResults: 0, expiredTurns: 0, expiredAssets: 0, expiredProposalCaches: 0, expiredClosedFeedback: 0,
         fullCompaction: false, reclaimedPages: 0,
       };
     },
@@ -98,7 +98,7 @@ test("retention starts immediately, uses exact clocks, and never overlaps", asyn
     expiredTurns: number;
     expiredAssets: number;
     expiredProposalCaches: number;
-    expiredResolvedFeedback: number;
+    expiredClosedFeedback: number;
     fullCompaction: boolean;
     reclaimedPages: number;
   }>();
@@ -131,7 +131,7 @@ test("retention starts immediately, uses exact clocks, and never overlaps", asyn
   assert.equal(calls.length, 1);
 
   first.resolve({
-    expiredResults: 0, expiredTurns: 0, expiredAssets: 0, expiredProposalCaches: 0, expiredResolvedFeedback: 0,
+    expiredResults: 0, expiredTurns: 0, expiredAssets: 0, expiredProposalCaches: 0, expiredClosedFeedback: 0,
     fullCompaction: false, reclaimedPages: 0,
   });
   await controller.run();

@@ -5,7 +5,8 @@
  * - renderSubagentWaitResultOutput: identify which child triggered a multiplexed wait while preserving singular output.
  * - SubagentSettleHandover/SubagentLanes/SubagentSettleReceipt: what a settle moved to the parent, every child's outcome, and the lanes left.
  * - countSubagentLanes: per profile, how many unsettled children work now, and which are not working.
- * - renderSubagentListOutput/renderSubagentSettleOutput: render relationship lists, unsettled rows' live activity, and per-child settlement receipts with their lanes.
+ * - renderSubagentListOutput/renderSubagentSettleOutput: render relationship lists, unsettled rows' live activity with calls running over two
+ *   minutes by transcript item, and per-child settlement receipts with their lanes.
  * - renderSubagentClaimWait: group a child's blocked paths by their owning agent.
  */
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
@@ -100,20 +101,33 @@ export function renderSubagentWaitResultOutput({
   return [`Subagent ${name} (${threadId}) ${status}.`, output].filter(Boolean).join("\n\n");
 }
 
+/** Shorter calls are ordinary work; longer ones may be hung, so the parent gets their transcript items. */
+const LONG_CALL_MS = 2 * 60_000;
+const COMMAND_CHARS = 64;
+
+type ReportedActivity = Extract<WorkbenchSubagentActivity, { kind: "reported" }>;
+
+function longCalls(activity: WorkbenchSubagentActivity | undefined, now: number) {
+  return activity?.kind === "reported" ? activity.runningCalls.filter(call => now - call.since >= LONG_CALL_MS) : [];
+}
+
+function describeCall(call: ReportedActivity["runningCalls"][number], now: number) {
+  const label = call.kind === "shell" ? `shell "${clipCommand(call.label)}"` : call.label;
+  return `- ${label} for ${formatDuration(now - call.since)} (item ${call.itemId})`;
+}
+
 function renderActivity(activity: WorkbenchSubagentActivity | undefined, now: number) {
   if (!activity) return [];
   if (activity.kind === "unavailable") return [`Activity: unavailable from ${activity.hostname}`];
+  const calls = longCalls(activity, now);
   return [
     `Mode: ${activity.mode ?? "none"}`,
-    activity.runningCommand === null || activity.runningSince === null
-      ? "Running: no shell command"
-      : `Running: shell "${clipCommand(activity.runningCommand)}" for ${formatDuration(now - activity.runningSince)}`,
+    ...calls.length ? ["Running over 2m:", ...calls.map(call => describeCall(call, now))] : ["Running over 2m: nothing"],
     `Last edit: ${activity.lastEditAt === null ? "none" : `${formatDuration(now - activity.lastEditAt)} ago`}`,
     `Compactions: ${activity.compactions}`,
   ];
 }
 
-const COMMAND_CHARS = 160;
 const CLAIM_OWNERS = 10;
 const CLAIM_PATHS = 5;
 const CLAIM_PATH_CHARS = 500;
@@ -141,7 +155,11 @@ export function renderSubagentListOutput(
   subagents: readonly WorkbenchSubagentSummary[],
   settled: boolean,
   nextCursor: string | null,
-  now = Date.now(),
+  { formatTool, now = Date.now() }: {
+    /** One Workbench tool as the caller invokes it. */
+    formatTool: (id: string) => string;
+    now?: number;
+  },
 ) {
   if (!subagents.length) return settled ? "No settled subagents." : "No unsettled subagents.";
   const names = new Map(subagents.map(child => [child.threadId, child.name]));
@@ -161,6 +179,9 @@ export function renderSubagentListOutput(
   });
   const hints = [] as string[];
   if (!settled && subagents.some((subagent) => subagent.pinned)) hints.push("locked: this subagent is user-owned and may send you follow-up messages");
+  if (!settled && subagents.some(subagent => longCalls(subagent.activity, now).length)) {
+    hints.push(`running over 2m: inspect a call with ${formatTool("transcript_show")}, passing the child's thread id and the call's item id`);
+  }
   if (settled) hints.push("in order to resume a settled thread, use `--id <id>` instead of `--name <name>`");
   if (settled && nextCursor) hints.push(`Next cursor: ${nextCursor}`);
   return [...rows, ...hints].join("\n\n");

@@ -2,7 +2,7 @@
  * Exports:
  * - FEEDBACK_CATEGORY_PRESENTATION: label and hue for each feedback category.
  * - feedbackImportanceTone: text colour class for an importance between 0 and 1.
- * - FeedbackOwnershipFilter/FeedbackStatus/selectFeedbackItems: the reports a viewer sees for ownership, search, category, and sort filters.
+ * - FeedbackOwnershipFilter/selectFeedbackItems: the reports a viewer sees for ownership, search, category, and sort filters.
  * - feedbackSearchText: folded text a search matches one report against.
  * - feedbackOwnerProjectId/feedbackAddressProjectId: the project a report, or a whole selection, is addressed in.
  * - feedbackAuthorProjectId: the project a report was filed from.
@@ -18,8 +18,6 @@ import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbenc
 import { TextSearch } from "../../../../workbench/search/text-search";
 
 export type FeedbackOwnershipFilter = "unowned" | "all";
-/** Open reports, or reports resolved within the retention window. */
-export type FeedbackStatus = "open" | "resolved";
 
 /** Hue utilities are listed whole so Tailwind can see them. */
 export const FEEDBACK_CATEGORY_PRESENTATION: Readonly<Record<WorkbenchFeedbackCategory, {

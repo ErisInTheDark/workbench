@@ -5,7 +5,9 @@
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { WorkbenchClaimStatsRequest } from "workbench-shared/workbench/stats/workbench-stats-claims-contract";
 import type { WorkbenchStatsImportProgress, WorkbenchStatsRange, WorkbenchStatsReadRequest } from "workbench-shared/workbench/stats/workbench-stats-contract";
-import type { WorkbenchFeedbackReadRequest, WorkbenchFeedbackRecord } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
+import type {
+  WorkbenchFeedbackReadRequest, WorkbenchFeedbackRecord, WorkbenchFeedbackState,
+} from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
 import type { WorkbenchGitClaimRename, WorkbenchGitClaimSnapshot } from "../../stats/git-claim-observation.ts";
 import WorkbenchClaimStatsRepository from "../stats/WorkbenchClaimStatsRepository.ts";
 import WorkbenchFeedbackRepository from "../stats/WorkbenchFeedbackRepository.ts";
@@ -50,11 +52,10 @@ export const statsRequests = {
   recordFeedback: defineDatabaseRequest({
     run: ({ database }, entry: WorkbenchFeedbackRecord, now: number = Date.now()) => new WorkbenchFeedbackRepository(database).record(entry, now).id,
   }),
-  deleteFeedback: defineDatabaseRequest({
-    run: ({ database }, ids: readonly number[]) => new WorkbenchFeedbackRepository(database).delete(ids),
-  }),
-  resolveFeedback: defineDatabaseRequest({
-    run: ({ database }, ids: readonly number[], resolved: boolean, now: number = Date.now()) => new WorkbenchFeedbackRepository(database).setResolved(ids, resolved, now),
+  setFeedbackState: defineDatabaseRequest({
+    run: ({ database }, ids: readonly number[], state: WorkbenchFeedbackState, now: number = Date.now()) => (
+      new WorkbenchFeedbackRepository(database).setState(ids, state, now)
+    ),
   }),
   readFeedback: defineDatabaseRequest({
     read: "stats",

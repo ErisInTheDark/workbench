@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - agentFeedbackSchemaHistory: agent-submitted friction reports with the caller's model and effort.
+ * - agentFeedbackSchemaHistory: agent-submitted friction reports with the caller's model and effort, and when each was resolved or archived.
  */
 import { check, defineTable, enumText, evolveTable, index, integer, sql, text } from "workbench-shared/database/schema/schema-definition";
 import { addColumns, createTable, defineSubsystemHistory, defineTableHistory, tableVersion } from "workbench-shared/database/schema/schema-history";
@@ -27,7 +27,9 @@ const titledFeedback = evolveTable(feedbackV1, {
   add: { title: text().notNull().default("Feedback report") },
 });
 // Null while open; retention deletes resolved reports once they age out of the resolved view.
-const feedback = evolveTable(titledFeedback, { add: { resolved_at: integer().nonNegative() } });
+const resolvedFeedback = evolveTable(titledFeedback, { add: { resolved_at: integer().nonNegative() } });
+// Archived reports are set aside without being resolved; at most one of the two stamps is set, and retention treats both alike.
+const feedback = evolveTable(resolvedFeedback, { add: { archived_at: integer().nonNegative() } });
 
 export const agentFeedbackSchemaHistory = defineSubsystemHistory([defineTableHistory({
   current: feedback,
@@ -40,8 +42,13 @@ export const agentFeedbackSchemaHistory = defineSubsystemHistory([defineTableHis
     }),
     tableVersion({
       schemaVersion: releases.feedbackResolution.version,
+      table: resolvedFeedback,
+      migration: addColumns({ from: titledFeedback, to: resolvedFeedback, columns: ["resolved_at"] }),
+    }),
+    tableVersion({
+      schemaVersion: releases.feedbackArchive.version,
       table: feedback,
-      migration: addColumns({ from: titledFeedback, to: feedback, columns: ["resolved_at"] }),
+      migration: addColumns({ from: resolvedFeedback, to: feedback, columns: ["archived_at"] }),
     }),
   ],
 })]);

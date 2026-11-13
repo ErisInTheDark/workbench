@@ -28,6 +28,7 @@ import {
   WorkbenchStatsImportProgressSchema,
   type WorkbenchStatsImportProgress,
 } from "../stats/workbench-stats-contract.ts";
+import type { WorkbenchFeedbackState } from "../stats/workbench-stats-feedback-contract.ts";
 
 export interface WorkbenchDaemonRequestOptions {
   /** Aborting cancels the request upstream where the transport supports it. */
@@ -345,8 +346,7 @@ class WorkbenchDaemonClient {
   readonly stats = {
     startImport: () => this.request("stats/import/start", {}),
     refreshRateLimits: () => this.request("stats/rate-limits/refresh", {}),
-    deleteFeedback: (ids: number[]) => this.request("stats/feedback/delete", { ids }),
-    resolveFeedback: (ids: number[], resolved: boolean) => this.request("stats/feedback/resolve", { ids, resolved }),
+    setFeedbackState: (ids: number[], state: WorkbenchFeedbackState) => this.request("stats/feedback/state", { ids, state }),
   };
 
   readonly git = {

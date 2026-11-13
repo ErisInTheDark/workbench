@@ -1,6 +1,6 @@
 /*
- * No production exports. Tests subagent questionnaire, approval, turn and wait output, empty questionnaire responses, and the lanes
- * a settle reports.
+ * No production exports. Tests subagent questionnaire, approval, turn and wait output, empty questionnaire responses, the lanes
+ * a settle reports, and the long-running calls a live list names.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -13,6 +13,7 @@ import { buildWorkbenchApprovalPresentation } from "../approval-presentation.ts"
 import {
   countSubagentLanes,
   createEmptySubagentQuestionnaireResponse,
+  renderSubagentListOutput,
   renderSubagentQuestionnaireOutput,
   renderSubagentSettleOutput,
   renderSubagentTurnOutput,
@@ -134,6 +135,29 @@ test("lanes count working children per profile, most first, and name the unsettl
   const receipt = renderSubagentSettleOutput({ settled: [{ name: "Yuzu", threadId: "child-1" }], blocked: [], lanes });
   for (const fact of ["Yuzu", "2 ds41f", "1 Opus", "Aspen", "Lost"]) assert.ok(receipt.includes(fact), fact);
   assert.match(renderSubagentSettleOutput({ settled: [], blocked: [], lanes: { unreadable: "daemon offline" } }), /daemon offline/u);
+});
+
+test("the live list names only calls running two minutes or more, by item, and says once how to inspect them", () => {
+  const now = 1_000_000;
+  const longCommand = `pnpm test -- ${"daemon/server/some/very/long/path.test.ts ".repeat(20)}`;
+  const child = (name: string, runningCalls: Array<{ itemId: string; kind: "shell" | "tool"; label: string; since: number }>): WorkbenchSubagentSummary => ({
+    createdAt: 1, cwd: ".", directSubagentIndex: 0, name, parentThreadId: WorkbenchThreadIdSchema.parse("parent"),
+    profileId: "p", profileName: "p", projectId: testProjectIds.project, threadId: WorkbenchThreadIdSchema.parse(name), title: name,
+    updatedAt: 1, activityStatus: "active", lastActivityAt: 1, lifecycle: { kind: "working", settled: false } as never,
+    activity: { kind: "reported", compactions: 0, lastEditAt: null, mode: "Implement", runningCalls },
+  });
+  const output = renderSubagentListOutput([
+    child("Posy", [{ itemId: "item-shell", kind: "shell", label: longCommand, since: now - 6 * 60_000 }]),
+    child("Hazel", [
+      { itemId: "item-fresh", kind: "shell", label: "pnpm typecheck", since: now - 30_000 },
+      { itemId: "item-wait", kind: "tool", label: "git_arc_wait", since: now - 3 * 60_000 },
+    ]),
+  ], false, null, { now, formatTool: id => `[${id}]` });
+  for (const fact of ["item-shell", "item-wait", "git_arc_wait", longCommand.slice(0, 64)]) assert.ok(output.includes(fact), fact);
+  assert.ok(!output.includes(longCommand), "a long command is never repeated whole");
+  assert.ok(!output.includes("item-fresh"), "a call under two minutes is ordinary work");
+  assert.equal(output.split("[transcript_show]").length - 1, 1, "the inspection hint appears once, not per call");
+  assert.ok(!renderSubagentListOutput([child("Basil", [])], false, null, { now, formatTool: id => `[${id}]` }).includes("[transcript_show]"));
 });
 
 test("identifies multiplexed wait results while preserving singular output", () => {

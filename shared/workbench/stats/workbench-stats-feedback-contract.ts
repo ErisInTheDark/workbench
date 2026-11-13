@@ -6,9 +6,10 @@
  * - WorkbenchFeedbackTitleSchema: bounded single-line report title.
  * - WorkbenchFeedbackReportSchema: bounded agent report text.
  * - WORKBENCH_FEEDBACK_SORTS/WorkbenchFeedbackSort: importance-first or newest-first ordering.
- * - WorkbenchFeedbackItemSchema/WorkbenchFeedbackItem: one report with its author, computed importance, merged thread ownership, and resolution time.
- * - WORKBENCH_RESOLVED_FEEDBACK_RETENTION_MS: how long a resolved report stays readable before retention deletes it.
- * - WorkbenchStatsFeedbackSchema/WorkbenchStatsFeedback/EMPTY_WORKBENCH_STATS_FEEDBACK/WORKBENCH_STATS_FEEDBACK_ITEM_LIMIT: the stats view's open and recently resolved feedback with cross-daemon ownership evidence; wb reports belong to the Workbench project.
+ * - WorkbenchFeedbackItemSchema/WorkbenchFeedbackItem: one report with its author, computed importance, merged thread ownership, and resolution or archive time.
+ * - WORKBENCH_FEEDBACK_STATES/WorkbenchFeedbackStateSchema/WorkbenchFeedbackState/workbenchFeedbackState: open, resolved, or archived (set aside unresolved).
+ * - WORKBENCH_RESOLVED_FEEDBACK_RETENTION_MS: how long a resolved or archived report stays readable before retention deletes it.
+ * - WorkbenchStatsFeedbackSchema/WorkbenchStatsFeedback/EMPTY_WORKBENCH_STATS_FEEDBACK/WORKBENCH_STATS_FEEDBACK_ITEM_LIMIT: the stats view's open, recently resolved and recently archived feedback with cross-daemon ownership evidence; wb reports belong to the Workbench project.
  * - WorkbenchFeedbackRecord: trusted feedback write, stored against the project it is about.
  * - WorkbenchFeedbackReadRequest/WorkbenchFeedbackReadResponse/WORKBENCH_FEEDBACK_PAGE_SIZE: paged agent read.
  */
@@ -53,8 +54,10 @@ export const WorkbenchFeedbackItemSchema = z.object({
   projectId: z.string().min(1),
   reasoningEffort: z.string().max(50).nullable(),
   report: z.string().max(4_000),
-  /** When the report was resolved; null while it is open. */
+  /** When the report was resolved; null while it is open or archived. */
   resolvedAt: z.number().finite().nonnegative().nullable().default(null),
+  /** When the report was archived, set aside unresolved; null while it is open or resolved. */
+  archivedAt: z.number().finite().nonnegative().nullable().default(null),
   /** False when the author's model is missing from the trust registry and scored at its median. */
   scored: z.boolean(),
   /** Null once the authoring thread is gone. */
@@ -65,6 +68,14 @@ export const WorkbenchFeedbackItemSchema = z.object({
   title: z.string().max(500).nullable().transform((value) => value?.trim().slice(0, 120) || WORKBENCH_FEEDBACK_TITLE_FALLBACK),
 }).strict();
 export type WorkbenchFeedbackItem = z.infer<typeof WorkbenchFeedbackItemSchema>;
+
+export const WORKBENCH_FEEDBACK_STATES = ["open", "resolved", "archived"] as const;
+export const WorkbenchFeedbackStateSchema = z.enum(WORKBENCH_FEEDBACK_STATES);
+export type WorkbenchFeedbackState = z.infer<typeof WorkbenchFeedbackStateSchema>;
+
+export function workbenchFeedbackState(item: Pick<WorkbenchFeedbackItem, "archivedAt" | "resolvedAt">): WorkbenchFeedbackState {
+  return item.resolvedAt !== null ? "resolved" : item.archivedAt !== null ? "archived" : "open";
+}
 
 export const WORKBENCH_RESOLVED_FEEDBACK_RETENTION_MS = 7 * 86_400_000;
 
@@ -78,6 +89,8 @@ export const WorkbenchStatsFeedbackSchema = z.object({
   ownership: z.array(z.object({ daemonId: z.string().min(1), id: count }).strict()).default([]),
   /** Reports resolved within the retention window, in scope whatever the period, latest resolution first. */
   resolved: z.array(WorkbenchFeedbackItemSchema).max(WORKBENCH_STATS_FEEDBACK_ITEM_LIMIT).default([]),
+  /** Reports archived within the retention window, like `resolved`, latest archive first. */
+  archived: z.array(WorkbenchFeedbackItemSchema).max(WORKBENCH_STATS_FEEDBACK_ITEM_LIMIT).default([]),
   /** Open reports in scope and period. */
   total: count,
   /** The project wb reports belong to, so viewers can name reports filed elsewhere. */
@@ -85,7 +98,7 @@ export const WorkbenchStatsFeedbackSchema = z.object({
 }).strict();
 export type WorkbenchStatsFeedback = z.infer<typeof WorkbenchStatsFeedbackSchema>;
 export const EMPTY_WORKBENCH_STATS_FEEDBACK: WorkbenchStatsFeedback = {
-  counts: [], items: [], ownership: [], resolved: [], total: 0, workbenchProjectId: null,
+  archived: [], counts: [], items: [], ownership: [], resolved: [], total: 0, workbenchProjectId: null,
 };
 
 export interface WorkbenchFeedbackRecord {
