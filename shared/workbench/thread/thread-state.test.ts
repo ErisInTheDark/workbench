@@ -48,6 +48,17 @@ test("thread status applies without a turn and remains until new work is accepte
   }
 });
 
+test("a listening thread's statusless turn end leaves it completed, never needing attention; set statuses still win", () => {
+  const turnId = fixtureIdentityValues.WorkbenchTurnId.turn;
+  const working = reduceWorkbenchThreadLifecycle(null, { kind: "acceptedIntent", turnId });
+  const ended = { kind: "turnCompleted", turnId, status: "completed" } as const;
+  assert.deepEqual(reduceWorkbenchThreadLifecycle(working, { ...ended, listening: true }).kind, "completed");
+  assert.deepEqual(reduceWorkbenchThreadLifecycle(working, ended), { kind: "needsAttention", reason: "noActiveTurn", settled: false });
+  const blocked = reduceWorkbenchThreadLifecycle(working, { kind: "agentStatus", status: "blocked", turnId });
+  assert.equal(reduceWorkbenchThreadLifecycle(blocked, { ...ended, listening: true }).kind, "needsAttention");
+  assert.equal(reduceWorkbenchThreadLifecycle(working, { ...ended, status: "interrupted", listening: true }).kind, "needsAttention");
+});
+
 test("thread input is resolved by question identity rather than turn identity", () => {
   const state = reduceWorkbenchThreadLifecycle(null, { kind: "pendingInput", requestKey: "question" });
   assert.equal(WorkbenchThreadLifecycleSchema.safeParse(state).success, true);

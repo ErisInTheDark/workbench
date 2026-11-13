@@ -79,6 +79,7 @@
  * - ClipboardListIcon: thread todo glyph.
  * - BugIcon/MegaphoneIcon: failed-update-issue and feedback reference glyphs.
  * - NetworkIcon: a thread's reach into other daemons, and threads networked beyond this app.
+ * - CalendarClockIcon: MCP event subscriptions and the events they deliver.
  * - GitArcIcon: select the glyph for a Git arc action.
  * - GitArcProposalIcon: commit proposal with its message summary.
  * - GitArcStackIcon/GitArcUnstackIcon: lucide layers and layers-arrow-up glyphs for sealing and reopening stack layers.
@@ -1223,6 +1224,13 @@ export function NetworkIcon(props: IconProps) {
   return <SvgIcon {...props}>
     <rect x="16" y="16" width="6" height="6" rx="1" /><rect x="2" y="16" width="6" height="6" rx="1" />
     <rect x="9" y="2" width="6" height="6" rx="1" /><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" /><path d="M12 12V8" />
+  </SvgIcon>;
+}
+
+export function CalendarClockIcon(props: IconProps) {
+  return <SvgIcon {...props}>
+    <path d="M16 14v2.2l1.6 1" /><path d="M16 2v3" /><path d="M21 7.338V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h2.338" />
+    <path d="M3 9h5.859" /><path d="M8 2v3" /><circle cx="16" cy="16" r="6" />
   </SvgIcon>;
 }
 

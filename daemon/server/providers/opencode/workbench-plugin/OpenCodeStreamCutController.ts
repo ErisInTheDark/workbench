@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - OpenCodeEndTurnOutcome: whether an end turn request armed the next response's cut, or why it was refused.
- * - default OpenCodeStreamCutController: end managed model responses early, at open reasoning for a pending steer, before bare text so an unfinished agent retries through the commentary tool, or at the first frame after the agent asked to end its turn; tracks whether each execution set its task status.
+ * - default OpenCodeStreamCutController: end managed model responses early, at open reasoning for a pending steer, before bare text so an unfinished agent retries through the commentary tool, or at the first frame after the agent asked to end its turn; tracks whether each execution set its task status, and which sessions
+ *   subscribed to MCP events, which may end turns without one.
  */
 import type { SessionHttpResponse } from "@opencode/plugin/promise/session";
 import OpenCodeSseTap, { type OpenCodeSseTapDecision } from "./OpenCodeSseTap";
@@ -40,6 +41,11 @@ export default class OpenCodeStreamCutController {
   private readonly strikes = new Map<string, number>();
   /** Sessions whose current execution set its task completed or blocked, so ending the turn is legal. */
   private readonly taskStatus = new Set<string>();
+  /**
+   * Sessions that subscribed to MCP events: their turns may end without a status, since the daemon decides whether a bare end
+   * leaves the thread waiting for events. Kept across executions; memory only, so an OpenCode restart forgets it.
+   */
+  private readonly listeningSessions = new Set<string>();
   /** Sessions whose agent ended its turn; their next primary response is cut empty. */
   private readonly ending = new Set<string>();
   private readonly live = new Map<string, Set<LiveResponse>>();
@@ -108,8 +114,14 @@ export default class OpenCodeStreamCutController {
     if (!this.disposed) this.taskStatus.add(sessionID);
   }
 
+  /** The agent subscribed to MCP events in this session. */
+  listening(sessionID: string) {
+    if (!this.disposed) this.listeningSessions.add(sessionID);
+  }
+
+  /** Whether the agent may end its turn: it set a task status, or it listens for MCP events. */
   hasTaskStatus(sessionID: string) {
-    return this.taskStatus.has(sessionID);
+    return this.taskStatus.has(sessionID) || this.listeningSessions.has(sessionID);
   }
 
   /**
@@ -118,7 +130,7 @@ export default class OpenCodeStreamCutController {
    */
   endTurn(sessionID: string): OpenCodeEndTurnOutcome {
     if (this.disposed) return "unavailable";
-    if (!this.taskStatus.has(sessionID)) return "status-missing";
+    if (!this.hasTaskStatus(sessionID)) return "status-missing";
     if (this.pending.get(sessionID)?.size) return "steer-pending";
     this.ending.add(sessionID);
     return "ending";
@@ -140,6 +152,7 @@ export default class OpenCodeStreamCutController {
     this.served.clear();
     this.strikes.clear();
     this.taskStatus.clear();
+    this.listeningSessions.clear();
     this.ending.clear();
   }
 
@@ -176,7 +189,7 @@ export default class OpenCodeStreamCutController {
    * ending in text is wrong and send it back to the commentary tool forever.
    */
   private cutsBareText(sessionID: string) {
-    return !this.disposed && !this.taskStatus.has(sessionID) && (this.strikes.get(sessionID) ?? 0) < BARE_TEXT_CUT_LIMIT;
+    return !this.disposed && !this.hasTaskStatus(sessionID) && (this.strikes.get(sessionID) ?? 0) < BARE_TEXT_CUT_LIMIT;
   }
 
   private async evaluate(response: LiveResponse) {

@@ -51,6 +51,20 @@ test("an idle snooze wakes on new work, even when the whole turn finished while 
   assert.equal(ThreadSnooze.isWakeDue(snooze, row(completed("t1", true))), true);
 });
 
+test("a listening thread stays snoozed while it works on events or waits for them, and wakes on anything else", () => {
+  const listening = { listening: true } as const;
+  const snooze = snoozeOf(row(working("t1"), listening));
+  for (const lifecycle of [working("t1"), completed("t1"), working("t2"), completed("t2")]) {
+    assert.equal(ThreadSnooze.isWakeDue(snooze, row(lifecycle, listening)), false);
+  }
+  assert.equal(ThreadSnooze.isWakeDue(snooze, row({ kind: "needsAttention", reason: "agentBlocked", settled: false, agent: { agentStatus: "blocked" } }, listening)), true);
+  assert.equal(ThreadSnooze.isWakeDue(snooze, row({ kind: "needsAttention", reason: "pendingInput", requestKey: "q", settled: false }, listening)), true);
+  assert.equal(ThreadSnooze.isWakeDue(snooze, row(completed("t2"))), true, "listening ended");
+  assert.equal(ThreadSnooze.isWakeDue(snooze, row(completed("t2", true), listening)), true);
+  assert.equal(ThreadSnooze.isWakeDue(snooze, row(completed("t2"), { ...listening, ...claims })), true, "idle claims still wake");
+  assert.equal(ThreadSnooze.isTargetReady(row(completed("t2"), listening)), false, "a listening thread is never finished");
+});
+
 const question = { itemId: "743c92b1-b79c-49d4-98a4-5b402bf6de6f", requestKey: "q", turnId: null, request: {
   id: "q", title: "Choose", summary: "", submitLabel: "Send",
   questions: [{ id: "c", header: "c", question: "Go?", options: [], allowOther: true, isSecret: false }],

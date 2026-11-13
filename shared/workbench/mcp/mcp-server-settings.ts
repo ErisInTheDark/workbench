@@ -190,6 +190,8 @@ export const McpServerSettingsUpdateSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("setEvents"), id, events: z.array(McpEventNameSchema).max(1000) }).strict(),
   /** Remove every thread's subscriptions to the server's events. */
   z.object({ action: z.literal("clearSubscriptions"), id }).strict(),
+  /** Remove one thread subscription, from that thread's status row. */
+  z.object({ action: z.literal("removeSubscription"), subscription: z.uuid() }).strict(),
   z.object({ action: z.literal("refresh"), id }).strict(),
   z.object({ action: z.literal("signOut"), id }).strict(),
   z.object({

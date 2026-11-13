@@ -11,7 +11,7 @@
  * - WorkbenchShellQueueEntrySchema/WorkbenchShellQueueEntry: one live wb shell's expensive-queue timing.
  * - WorkbenchShellOutputEntrySchema/WorkbenchShellOutputEntry: one running wb shell's newest output.
  * - WorkbenchBackgroundShellSchema/WorkbenchBackgroundShell: one running wb shell whose call already answered, with its command.
- * - ThreadRuntimeSchema/ThreadRuntime/ThreadRuntimeRecordSchema: per-thread live facts (token usage, auto-compaction, turn liveness, pending approval, shell queue, shell output, background shells, goal, skills, todos, addressed feedback, network history) on thread observations.
+ * - ThreadRuntimeSchema/ThreadRuntime/ThreadRuntimeRecordSchema: per-thread live facts (token usage, auto-compaction, turn liveness, pending approval, shell queue, shell output, background shells, goal, skills, todos, addressed feedback, network history, event subscriptions) on thread observations.
  * - WorkbenchThreadSidebarEntry/WorkbenchTopLevelThreadSidebarEntry/WorkbenchThreadSidebarGroup: row variants and display groups.
  * - WorkbenchThreadSidebarEntryVariants: unrefined entry variant schemas for derived row contracts, plus the subagent refinement they reapply.
  * - settleWorkbenchQuestionnaireWait/withWorkbenchThreadLifecycle: repair entries so a questionnaire exists only with its pendingInput wait, and move lifecycles under that rule.
@@ -72,6 +72,7 @@ import { ProviderKeySchema as WorkbenchHarnessSchema } from "../provider/provide
 import { DaemonIdSchema, DraftIdSchema, ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema, type ProjectId, type WorkbenchTurnId } from "../identity.ts";
 import { NetworkHistoryEntrySchema } from "../network/network-access.ts";
 import { WorkbenchPermissionSubjectSchema } from "./thread-permission-subject.ts";
+import { WorkbenchThreadEventSubscriptionSchema } from "./thread-event-subscription.ts";
 
 import GitArcPathSet from "../git/GitArcPathSet.ts";
 import { GitArcChangeTotalsSchema } from "../git/git-arc-change-totals.ts";
@@ -605,6 +606,8 @@ export const ThreadRuntimeSchema = z.object({
   addressedFeedback: z.array(WorkbenchThreadAddressedFeedbackSchema).optional(),
   /** Remote threads, folders and feedback sources the user approved for this thread, including revoked ones. */
   networkHistory: z.array(NetworkHistoryEntrySchema).optional(),
+  /** MCP event subscriptions the thread holds; absent from daemons that predate them. */
+  eventSubscriptions: z.array(WorkbenchThreadEventSubscriptionSchema).optional(),
 });
 export type ThreadRuntime =z.infer<typeof ThreadRuntimeSchema>;
 export const ThreadRuntimeRecordSchema = z.record(z.string().min(1), ThreadRuntimeSchema);
@@ -666,6 +669,8 @@ const ArchivedMetadataSchema = z.object({ archived: z.literal(true), pinned: z.l
 const TopLevelMetadataSchema = z.union([VisibleMetadataSchema, ArchivedMetadataSchema]);
 
 const SidebarCommonSchema = z.object({ activityAt: z.number().int().nonnegative(), title: z.string() }).strict();
+/** Live projection of what an idle-looking thread waits on: subagents, MCP events, or another long wait. */
+const WorkbenchThreadWaitingForSchema = z.enum(["subagents", "events", "other"]);
 const DraftEntrySchema = SidebarCommonSchema.extend({
   draft: WorkbenchThreadDraftSchema,
   entryKind: z.literal("draft"),
@@ -689,7 +694,9 @@ const TopLevelEntrySchema = SidebarCommonSchema.extend({
   orderAt: z.number().int().nonnegative().optional(),
   pendingQuestionnaire: WorkbenchDurableQuestionnaireSchema.nullable().optional(),
   questionnaireHistory: z.array(WorkbenchQuestionnaireHistoryEntrySchema).optional(),
-  waitingFor: z.enum(["subagents", "other"]).optional(),
+  waitingFor: WorkbenchThreadWaitingForSchema.optional(),
+  /** Live projection: the thread holds MCP event subscriptions, so events start its turns. */
+  listening: z.literal(true).optional(),
   waitingOnThreads: DefaultedWaitTargetsSchema,
 }).strict();
 const SubagentEntryBaseSchema = SidebarCommonSchema.extend({
@@ -717,7 +724,7 @@ const SubagentEntryBaseSchema = SidebarCommonSchema.extend({
   questionnaireHistory: z.array(WorkbenchQuestionnaireHistoryEntrySchema).optional(),
   threadId: WorkbenchThreadIdSchema,
   updatedAt: z.number().int().nonnegative(),
-  waitingFor: z.enum(["subagents", "other"]).optional(),
+  waitingFor: WorkbenchThreadWaitingForSchema.optional(),
 }).strict();
 const refineSubagent = (value: { lifecycle?: { settled: boolean }; pinned?: boolean }, context: z.RefinementCtx) => {
   if (value.lifecycle?.settled && value.pinned) context.addIssue({ code: "custom", message: "Settled subagents cannot remain locked." });
@@ -822,7 +829,7 @@ const PinnedTopLevelSummaryEntrySchema = SidebarCommonSchema.extend({
   provider: ThreadProviderSchema,
   status: WorkbenchProjectThreadSummaryStatusSchema,
   threadId: WorkbenchThreadIdSchema,
-  waitingFor: z.enum(["subagents", "other"]).optional(),
+  waitingFor: WorkbenchThreadWaitingForSchema.optional(),
   waitingOnThreads: DefaultedWaitTargetsSchema,
 }).strict();
 export const WorkbenchPinnedThreadSummaryEntrySchema = z.discriminatedUnion("entryKind", [
@@ -1096,6 +1103,8 @@ export type WorkbenchLifecycleEvent =
     kind: "turnCompleted"; status: "completed" | "interrupted" | "failed"; turnId: WorkbenchTurnId; error?: string;
     /** The provider's own word that this failure hit a usage limit; auto resume attributes it, the lifecycle ignores it. */
     usageLimit?: { resumeAt: number | null };
+    /** The thread holds MCP event subscriptions: ending without a status leaves it waiting for events, as a subagent's completes. */
+    listening?: true;
   }
   /** Auto resume attributed this failed turn to a usage limit (a time), or gave up on it (null). */
   | { kind: "autoResumeScheduled"; turnId: WorkbenchTurnId; resumeAt: number | null }
@@ -1215,7 +1224,7 @@ export function reduceWorkbenchThreadLifecycle(
           ? { agent: { agentStatus: "completed", turnId: event.turnId }, kind: "completed", reason: "agentCompleted", settled: false }
           : { agent: { agentStatus: "blocked", turnId: event.turnId }, kind: "needsAttention", reason: "agentBlocked", settled: false };
       }
-      return entryKind === "subagent"
+      return entryKind === "subagent" || event.listening
         ? { agent: { agentStatus: "completed", turnId: event.turnId }, kind: "completed", reason: "agentCompleted", settled: false }
         : { kind: "needsAttention", reason: "noActiveTurn", settled: false };
     }

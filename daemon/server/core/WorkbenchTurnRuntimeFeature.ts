@@ -255,6 +255,7 @@ export default class WorkbenchTurnRuntimeFeature {
     });
     this.autoResume = new WorkbenchThreadAutoResumeController({
       readSettings: () => ports.settings.readThreadAutoResume(),
+      listening: threadId => lookup.requireThreadState().controller.isThreadListening(threadId),
       listThreads: async () => {
         const { data } = await ports.projectCatalog.readCatalog();
         const snapshots = await Promise.all(data.map(({ id }) => lookup.requireThreadState().controller.getSnapshot(ProjectIdSchema.parse(id))));
@@ -338,7 +339,7 @@ export default class WorkbenchTurnRuntimeFeature {
           };
         }));
         return new Map(entries.map(({ threadId }, index) => {
-          const { addressedFeedback, goal, networkHistory, skills, todos, tokenUsage } = facts[index]!;
+          const { addressedFeedback, eventSubscriptions, goal, networkHistory, skills, todos, tokenUsage } = facts[index]!;
           const live = turnLive[index];
           return [threadId, {
             tokenUsage, autoCompactCause: autoCompactCauses.get(threadId) ?? null,
@@ -347,7 +348,7 @@ export default class WorkbenchTurnRuntimeFeature {
             shellQueue: ports.shells.readShellQueue(WorkbenchThreadIdSchema.parse(threadId)),
             shellOutput: ports.shells.readShellOutput(WorkbenchThreadIdSchema.parse(threadId)),
             backgroundShells: ports.shells.readYieldedShells(WorkbenchThreadIdSchema.parse(threadId)),
-            goal, skills, todos, addressedFeedback, networkHistory,
+            goal, skills, todos, addressedFeedback, networkHistory, eventSubscriptions,
           }];
         }));
       },

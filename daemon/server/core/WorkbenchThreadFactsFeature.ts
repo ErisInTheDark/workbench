@@ -91,6 +91,8 @@ export default class WorkbenchThreadFactsFeature {
     /** Built after this feature, read at call time. */
     providers: () => WorkbenchProviderDispatcher;
     keptResults: () => Pick<McpDownloadStore, "readKept">;
+    /** Notices of MCP event subscriptions the user removed; built after this feature, hence lazy. */
+    eventRemovals: () => WorkbenchAgentContextSource | null;
     harnesses: () => WorkbenchHarnessController;
     /** Builds (and pins) the skill bodies this feature delivers. */
     threadInstructions: Pick<WorkbenchThreadInstructionBuilder, "skills">;
@@ -345,8 +347,12 @@ export default class WorkbenchThreadFactsFeature {
         }] : [];
       },
     };
+    const eventRemovals: WorkbenchAgentContextSource = {
+      id: "mcp-event-removals",
+      collect: async (thread, trigger, signal) => await ports.eventRemovals()?.collect(thread, trigger, signal) ?? [],
+    };
     const agentContext: WorkbenchAgentContextController = this.agentContext = new WorkbenchAgentContextController({
-      sources: [skills.contextSource, goals.contextSource, compactionHandoff],
+      sources: [skills.contextSource, goals.contextSource, compactionHandoff, eventRemovals],
       inject: async (thread, text, signal) => {
         if (!lease.isCurrent()) throw new Error("Agent context generation has retired.");
         return await providers().get(thread.harness).context?.inject({ threadId: thread.threadId, text }, signal) ?? "unsupported";

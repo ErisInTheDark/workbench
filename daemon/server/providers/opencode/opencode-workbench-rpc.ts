@@ -13,6 +13,7 @@
  * - OPENCODE_COMMENTARY_TOOL_NAME: direct companion tool whose `text` input is the agent's exact user-visible commentary.
  * - OPENCODE_END_TURN_TOOL_NAME: direct companion tool that ends a managed turn; its `wbex_` name keeps it managed-only and unrecorded.
  * - isOpenCodeTaskStatusCall: whether a succeeded companion call set the task status, so the agent may end its turn.
+ * - isOpenCodeEventSubscribeCall: whether a succeeded companion call subscribed to MCP events, so later turns may end without a status.
  */
 import { z } from "zod";
 import { ToolPatchPreviewFileSchema } from "workbench-shared/workbench/thread/tool-patch-preview";
@@ -26,6 +27,13 @@ export const OPENCODE_END_TURN_TOOL_NAME = `${OPENCODE_WORKBENCH_DIRECT_NAMESPAC
 /** Workbench resumes a turn that ends before a thread_state call setting a status succeeds. */
 export function isOpenCodeTaskStatusCall(name: string, input: unknown) {
   return name === "thread_state" && !!input && typeof input === "object" && "status" in input && input.status !== undefined;
+}
+
+/** A thread that subscribed to MCP events may end turns without a status; deferred, so it usually runs through `mcp_call` on `wb`. */
+export function isOpenCodeEventSubscribeCall(name: string, input: unknown) {
+  if (name === "mcp_subscribe") return true;
+  const call = input && typeof input === "object" ? input as Record<string, unknown> : null;
+  return name === "mcp_call" && call?.server === "wb" && call.tool === "mcp_subscribe";
 }
 
 /** Direct tools surface as `<namespace>_<name>`; Workbench records every wb call itself. */

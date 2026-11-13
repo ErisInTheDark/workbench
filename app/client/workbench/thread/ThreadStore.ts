@@ -27,6 +27,7 @@ import type { WorkbenchThreadSkill } from "workbench-shared/workbench/thread/thr
 import type { WorkbenchThreadTodo } from "workbench-shared/workbench/thread/thread-todo";
 import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbench/thread/thread-addressed-feedback";
 import type { NetworkHistoryEntry } from "workbench-shared/workbench/network/network-access";
+import type { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
 import type {
   WorkbenchBackgroundShell, WorkbenchObservedClaimIntersections, WorkbenchShellOutputEntry, WorkbenchShellQueueEntry,
   WorkbenchThreadSidebarEntry, WorkbenchThreadRouteTarget,
@@ -69,6 +70,8 @@ interface ThreadHeadFields {
   addressedFeedback?: readonly WorkbenchThreadAddressedFeedback[];
   /** Remote threads, folders and feedback the user let this thread reach, including revoked ones. */
   networkHistory?: readonly NetworkHistoryEntry[];
+  /** MCP event subscriptions whose events start this thread's turns. */
+  eventSubscriptions?: readonly WorkbenchThreadEventSubscription[];
   /** Live wb shells that waited in the expensive queue; drafts and older daemons have none. */
   shellQueue?: readonly WorkbenchShellQueueEntry[];
   /** Running wb shells whose call already answered, with their commands; drafts and older daemons have none. */

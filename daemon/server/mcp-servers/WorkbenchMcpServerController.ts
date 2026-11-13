@@ -11,8 +11,9 @@
  *   environment variables, OAuth sign-ins, cli servers agents added and per-turn thread servers agents connected, each with the user's
  *   approval; owns their live (meta-tool unwrapped) connections, recent raw traffic and connection lifetimes (project release, turn end,
  *   reload, held open by event subscriptions); answers settings reads/updates, stdio environment reads/updates, sign-in steps and agent
- *   tool listing, enable/connect/register requests, event listing and subscribe/unsubscribe requests, calls, requests to open or
- *   download links a server sent, and `wb debug mcp`.
+ *   tool listing, enable/connect/register requests, event listing and subscribe/unsubscribe requests, user subscription removals
+ *   (noticed at the thread's next input), each thread's subscriptions for its views, calls, requests to open or download links a
+ *   server sent, and `wb debug mcp`.
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
@@ -37,6 +38,7 @@ import {
 } from "../lib/workbench/database/schema/mcp-server-schema";
 import { deriveProjectStoreKey, openProjectStoreValue, sealProjectStoreValue } from "../store/project-store-crypto";
 import WebSocketTrafficBuffer, { type WebSocketTrafficQuery } from "workbench-shared/process/WebSocketTrafficBuffer";
+import { logProcess } from "workbench-shared/process/process-log";
 import McpServerConnection, {
   type McpServerConnectionPort, type McpServerEndpoint, type McpServerLaunch, type McpServerTool, type McpServerTrafficFrame,
 } from "./McpServerConnection";
@@ -49,6 +51,7 @@ import WrappedMcpConnection from "./WrappedMcpConnection";
 import { formatMcpPackageArgs, parseMcpCliCommand } from "workbench-shared/workbench/mcp/mcp-package-command";
 import type { McpToolRequestDecision } from "workbench-shared/workbench/mcp/mcp-tool-request";
 import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
+import type { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
 import McpServerEvents, { canonicalMcpEventArguments, type McpServerEventsOptions } from "./McpServerEvents";
 import { formatMcpEventListing } from "./mcp-event-listing";
 
@@ -69,7 +72,7 @@ export interface WorkbenchMcpServerOptions {
   /** Installs and launches npm-packaged stdio servers; absent where they are not offered. */
   packages?: Pick<McpPackageInstaller, "state" | "install" | "launch" | "remove">;
   /** Delivers MCP events to subscribed threads; absent where events are not offered. */
-  events?: Pick<McpServerEventsOptions, "deliver" | "present" | "isLive" | "wait">;
+  events?: Pick<McpServerEventsOptions, "deliver" | "present" | "isLive" | "wait" | "changed">;
   user?: () => string;
   homeDirectory?: () => string;
   now?: () => number;
@@ -243,6 +246,22 @@ export default class WorkbenchMcpServerController {
     await this.#events?.removeThread(threadId);
   }
 
+  /** The thread's event subscriptions as its views show them, oldest first. */
+  async threadSubscriptions(threadId: string): Promise<WorkbenchThreadEventSubscription[]> {
+    const subscriptions = await this.#events?.list({ threadId }) ?? [];
+    if (!subscriptions.length) return [];
+    const names = new Map((await this.#servers()).map(server => [server.id, server.name]));
+    return subscriptions.map(subscription => ({
+      id: subscription.id, server: names.get(subscription.serverId) ?? "mcp", event: subscription.event,
+      arguments: subscription.arguments, maxPerHour: subscription.maxPerHour,
+    }));
+  }
+
+  /** User removal notices for the thread's next input; null where events are not offered. */
+  get eventsContextSource() {
+    return this.#events?.contextSource ?? null;
+  }
+
   /** Recent raw JSON-RPC traffic with every server, labelled `<server> <method|result|error>`, for `wb debug mcp`. */
   traffic(query: WebSocketTrafficQuery) {
     return this.#traffic.query(query);
@@ -346,11 +365,15 @@ export default class WorkbenchMcpServerController {
       await this.#insert(randomUUID(), uniqueName(fallbackName(source), servers.map(server => server.name)), source, scope);
       return await this.read({ configuredOnly: true });
     }
+    if (update.action === "removeSubscription") {
+      await this.#events?.removeByUser({ subscriptionId: update.subscription });
+      return await this.read({ configuredOnly: true });
+    }
     const server = servers.find(candidate => candidate.id === update.id);
     if (!server) throw new Error("That MCP server no longer exists.");
     switch (update.action) {
       case "remove":
-        await this.#events?.removeServer(server.id);
+        await this.#events?.removeByUser({ serverId: server.id });
         await this.options.database.executeTransaction([deleteRows(mcpServers, { id: server.id })]);
         await this.#disconnect(server.id);
         if (server.source.kind === "npm") await this.#packages().remove(server.id);
@@ -382,7 +405,7 @@ export default class WorkbenchMcpServerController {
         break;
       }
       case "clearSubscriptions":
-        await this.#events?.removeServer(server.id);
+        await this.#events?.removeByUser({ serverId: server.id });
         break;
       case "refresh":
         await this.#disconnect(server.id);
@@ -770,6 +793,8 @@ export default class WorkbenchMcpServerController {
     caller: McpServerCaller,
     ask: McpPermissionAsk,
     signal: AbortSignal,
+    /** Records an always-allowed subscription as an approved decision, since nobody was asked. */
+    noteAllowed?: (subject: WorkbenchPermissionSubject) => Promise<void>,
   ) {
     const { server, port, owner, folderProjectId } = await this.#eventServer(input.server, caller);
     const types = await port.list(signal);
@@ -779,11 +804,13 @@ export default class WorkbenchMcpServerController {
     const delivery = type.delivery.includes("push") ? "push" : type.delivery.includes("poll") ? "poll" : null;
     if (!delivery) throw new Error(`${server.name} offers ${type.name} only by webhook, which Workbench does not support.`);
     const label = `${server.name}/${type.name}`;
-    if (!server.allowedEvents.includes(type.name)) {
-      const decision = await ask({
-        kind: "mcpSubscription", server: server.name, event: type.name, description: type.description,
-        arguments: canonicalMcpEventArguments(input.arguments), maxPerHour: input.maxPerHour,
-      });
+    const subject: WorkbenchPermissionSubject = {
+      kind: "mcpSubscription", server: server.name, event: type.name, description: type.description,
+      arguments: canonicalMcpEventArguments(input.arguments), maxPerHour: input.maxPerHour,
+    };
+    const allowed = server.allowedEvents.includes(type.name);
+    if (!allowed) {
+      const decision = await ask(subject);
       if (decision === "deny") return `The user did not subscribe this thread to ${label}.\n`;
       // Re-read so a choice made in settings while the user decided is kept.
       const current = (await this.#servers()).find(candidate => candidate.id === server.id);
@@ -797,6 +824,11 @@ export default class WorkbenchMcpServerController {
       serverId: server.id, folderProjectId, event: type.name, delivery, threadId: caller.threadId,
       arguments: input.arguments, maxPerHour: input.maxPerHour,
     });
+    if (allowed) {
+      await noteAllowed?.(subject).catch((error: unknown) => logProcess({
+        source: "MCP", subject: "always-allowed subscription record", status: "failed", detail: label, error,
+      }));
+    }
     const limit = `up to ${input.maxPerHour} event${input.maxPerHour === 1 ? "" : "s"} an hour`;
     return renewed
       ? `This thread was already subscribed to ${label} with these arguments; it now takes ${limit}.\n`

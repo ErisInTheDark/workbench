@@ -6,7 +6,8 @@
  * - WorkbenchThreadGitArcSnapshot: project Git arc projection.
  * - WorkbenchThreadClaimContext: thread-owned claim context.
  * - WorkbenchObservedLifecycleEvent: identity-owned provider lifecycle input.
- * - default WorkbenchThreadStateController: coordinate admission, provider observation, cross-project operations, publication, owned project stores, project-merge absorption, and on-demand accepted-commit refs and details.
+ * - default WorkbenchThreadStateController: coordinate admission, provider observation, cross-project operations, publication (with live
+ *   long-wait and MCP-event listening projections), owned project stores, project-merge absorption, and on-demand accepted-commit refs and details.
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { createHash } from "node:crypto";
@@ -294,6 +295,8 @@ export default class WorkbenchThreadStateController {
   private readonly subscribers = new Set<(projectId: ProjectId, entry: WorkbenchThreadSidebarEntry) => void>();
   private readonly projectSubscribers = new Set<(projectId: ProjectId) => void>();
   private readonly waitingByThreadKey = new Map<string, "subagents" | "other">();
+  /** Threads holding MCP event subscriptions, by display key; projected as `listening`, and as waiting for events while idle. */
+  private readonly listeningThreadKeys = new Set<string>();
   /** Bumped with every `waitingByThreadKey` write; natural orders embed waiting flags. */
   private waitingVersion = 0;
   /** Entries are replaced, never mutated, so an order stays valid until the entries or waiting flags are written. */
@@ -451,6 +454,22 @@ export default class WorkbenchThreadStateController {
   async handleRequest(connectionId: string, input: WorkbenchThreadStateRequest | object) {
     this.assertActive();
     return await this.handleRequestOwned(connectionId, input);
+  }
+
+  /** Whether the thread holds MCP event subscriptions, so events start its turns. */
+  isThreadListening(threadId: WorkbenchThreadId) {
+    return this.listeningThreadKeys.has(getThreadDisplayThreadKey(threadId));
+  }
+
+  setThreadListening(threadId: WorkbenchThreadId, listening: boolean) {
+    const key = getThreadDisplayThreadKey(threadId);
+    if (this.listeningThreadKeys.has(key) === listening) return;
+    if (listening) this.listeningThreadKeys.add(key);
+    else this.listeningThreadKeys.delete(key);
+    this.waitingVersion++;
+    for (const [projectId, state] of this.projects) {
+      if (state.entries.has(key)) this.publish(projectId, state);
+    }
   }
 
   setThreadWaitState(threadId: WorkbenchThreadId, toolNames: readonly string[]) {
@@ -893,7 +912,9 @@ export default class WorkbenchThreadStateController {
         && existing.pendingQuestionnaire?.requestKey === questionnaireMutation.requestKey;
       const shouldSetQuestionnaire = questionnaireMutation?.kind === "set"
         && !areDeeplyEqual(existing.pendingQuestionnaire, questionnaireMutation.questionnaire);
-      const reducedLifecycle = reduceWorkbenchThreadLifecycle(existing.lifecycle, validatedEvent, existing.entryKind);
+      const listened = validatedEvent.kind === "turnCompleted" && existing.entryKind === "thread" && this.listeningThreadKeys.has(key)
+        ? { ...validatedEvent, listening: true as const } : validatedEvent;
+      const reducedLifecycle = reduceWorkbenchThreadLifecycle(existing.lifecycle, listened, existing.entryKind);
       const keepsQuestionnaire = existing.pendingQuestionnaire && !shouldClearQuestionnaire && questionnaireMutation?.kind !== "set";
       // Acceptance may arrive after the same turn publishes its question. Only a different sidebar turn
       // replaces that wait; a subagent's question ends only when its parent's message settles it.
@@ -1399,6 +1420,7 @@ export default class WorkbenchThreadStateController {
     this.active = false;
     this.projectSubscribers.clear();
     this.waitingByThreadKey.clear();
+    this.listeningThreadKeys.clear();
     this.waitingVersion++;
     for (const state of this.projects.values()) {
       state.generation += 1;
@@ -1769,8 +1791,12 @@ export default class WorkbenchThreadStateController {
     const entries = [...state.entries.values()].flatMap((entry): WorkbenchThreadSidebarEntry[] => {
       const projected = projectWorkbenchThreadStateEntry(entry);
       if (!projected || projected.entryKind === "draft") return projected ? [projected] : [];
-      const waitingFor = this.waitingByThreadKey.get(entryKey(projected));
-      return [waitingFor ? { ...projected, waitingFor } : projected];
+      const key = entryKey(projected);
+      const listening = projected.entryKind === "thread" && this.listeningThreadKeys.has(key);
+      // A long wait inside a turn says more than listening; idle, a listening thread waits for its next event.
+      const waitingFor = this.waitingByThreadKey.get(key)
+        ?? (listening && !isWorkbenchThreadStatusProviderOwned(projected.lifecycle) ? "events" : undefined);
+      return [{ ...projected, ...waitingFor ? { waitingFor } : {}, ...listening ? { listening: true as const } : {} }];
     });
     const order: NaturalOrder = {
       entriesVersion: state.entriesVersion,

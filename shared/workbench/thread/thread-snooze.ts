@@ -39,20 +39,30 @@ function capture(row: ThreadRow, questionnaireKey: string | null = null): Thread
 
 /**
  * Derived from current facts rather than events, so a wake missed while the app was closed still fires on reconnect.
- * Leaving the basis lifecycle covers turn ends, new turns, stop and user status changes.
+ * Leaving the basis lifecycle covers turn ends, new turns, stop and user status changes; a listening thread's working and completed turns
+ * don't count as leaving.
  */
 function isWakeDue(snooze: ThreadSnooze, row: Row) {
   if (row.entryKind !== "thread" || row.metadata.archived || row.lifecycle.settled) return true;
   const { basis } = snooze;
   if (basis.questionnaireKey !== null) return row.pendingQuestionnaire?.requestKey !== basis.questionnaireKey;
+  const idleClaims = !snooze.targets.length && row.lifecycle.kind !== "working" && getWorkbenchGitArcClaimCounts(row.gitArc).claimed > 0;
+  // A listening thread is on duty: event turns starting and ending are its normal rhythm, not news for its user.
+  if (isListening(row) && (row.lifecycle.kind === "working" || row.lifecycle.kind === "completed")) return idleClaims;
   if (row.lifecycle.kind !== basis.lifecycleKind) return true;
   const turnId = getWorkbenchLifecycleTurnId(row.lifecycle);
   if (turnId !== null && turnId !== basis.turnId) return true;
-  return !snooze.targets.length && row.lifecycle.kind !== "working" && getWorkbenchGitArcClaimCounts(row.gitArc).claimed > 0;
+  return idleClaims;
 }
 
+function isListening(row: Row) {
+  return row.entryKind === "thread" && row.listening === true;
+}
+
+/** A listening thread never finishes while it listens. */
 function isTargetReady(row: Row) {
-  return row.entryKind === "thread" && row.lifecycle.kind === "completed" && !getWorkbenchGitArcClaimCounts(row.gitArc).claimed;
+  return row.entryKind === "thread" && row.lifecycle.kind === "completed" && !isListening(row)
+    && !getWorkbenchGitArcClaimCounts(row.gitArc).claimed;
 }
 
 /** The key of the durable questionnaire this thread waits on; live approvals have none. */

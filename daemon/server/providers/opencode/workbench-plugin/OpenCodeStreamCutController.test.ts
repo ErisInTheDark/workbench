@@ -269,6 +269,15 @@ test("ending a turn needs a task status and yields to a pending or later steer",
   assert.equal(owner.endTurn("managed"), "unavailable");
 });
 
+test("a session that subscribed to MCP events may end its turns without a status, across executions", () => {
+  const { owner } = controller();
+  owner.listening("managed");
+  assert.equal(owner.endTurn("managed"), "ending");
+  owner.settleSession("managed");
+  assert.equal(owner.endTurn("managed"), "ending", "listening outlives the execution that subscribed");
+  assert.equal(owner.endTurn("other"), "status-missing");
+});
+
 test("an ending that meets an unsupported wire is dropped with a warning instead of chopping a later response", async () => {
   const { owner, warnings } = controller();
   owner.taskStatusSet("managed");

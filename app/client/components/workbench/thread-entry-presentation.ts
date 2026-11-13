@@ -46,7 +46,8 @@ export function isLaunchingDraftEntry(entry: ThreadListEntry) {
 export function describeThreadWait(entry: ThreadListEntry, facts: ThreadSummaryFacts = {}) {
   const compacting = entry.entryKind !== "draft" && Boolean(facts.compacting);
   const waiting = entry.entryKind !== "draft" && (Boolean(entry.waitingFor) || compacting);
-  return { compacting, label: compacting ? "Compacting" : "Waiting", waiting };
+  const forEvents = !compacting && entry.entryKind !== "draft" && entry.waitingFor === "events";
+  return { compacting, label: compacting ? "Compacting" : forEvents ? "Waiting for events" : "Waiting", waiting };
 }
 
 /** `hasTooltipDetails` says whether the caller adds attention details, which name the tooltip status "Needs attention". */

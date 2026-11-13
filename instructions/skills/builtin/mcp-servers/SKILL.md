@@ -29,3 +29,4 @@ Workbench speaks draft ext-events (modelcontextprotocol/ext-events), push and po
 - Cursors: return replayable ones (such as source message ids); Workbench resends last cursor on reconnect, so a cursor lets server replay events missed during reloads. `cursor: null` = no replay. Same `eventId` twice is dropped.
 - `truncated: true` tells threads events may be missing.
 - Event text reaches agents untrusted; filter senders server-side (such as an allowlist of who may ping a bot).
+- Users see and remove a thread's subscriptions from its status row; the agent hears of a removal at its next input.

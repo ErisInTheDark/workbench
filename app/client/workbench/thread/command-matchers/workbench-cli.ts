@@ -534,10 +534,16 @@ export const WORKBENCH_CLI_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
     match: ({ skillMcpMatchers, stage, summaryParts }) => {
       if (summaryParts.length) return null;
       const normalized = stage.text.trim();
-      const action = /^wb(?:\.cmd)?\s+mcp\s+(tools|request|call|authorize|connect|register|download)(?=\s|$)/iu.exec(normalized)?.[1]?.toLowerCase();
+      const action = /^wb(?:\.cmd)?\s+mcp\s+(tools|request|call|authorize|connect|register|download|events|subscribe|unsubscribe)(?=\s|$)/iu
+        .exec(normalized)?.[1]?.toLowerCase();
       if (!action) return null;
-      if (action === "authorize" || action === "connect" || action === "register") {
+      if (action === "authorize" || action === "connect" || action === "register" || action === "subscribe") {
         return getWorkbenchCommandRendering(`mcp_${action}`, {})?.result ?? null;
+      }
+      if (action === "events" || action === "unsubscribe") {
+        const server = readFlagValue(normalized, "server");
+        const event = readFlagValue(normalized, "event");
+        return getWorkbenchCommandRendering(`mcp_${action}`, { ...server ? { server } : {}, ...event ? { event } : {} })?.result ?? null;
       }
       if (action === "download") {
         const name = readFlagValue(normalized, "name");

@@ -19,7 +19,7 @@ import { renderCreateTable } from "workbench-shared/database/schema/schema-defin
 import {
   mcpServerAuth, mcpServerCommands, mcpServerHttp, mcpServerLaunchArgs, mcpServerLaunchEnv, mcpServerOAuthClients, mcpServerOAuthPending,
   mcpServerOAuthTokens, mcpServerPackages, mcpServerProjects, mcpServers, mcpServerAllowed, mcpThreadServers,
-  mcpEventSubscriptions, mcpEventFeeds, mcpEventReceipts,
+  mcpEventSubscriptions, mcpEventFeeds, mcpEventReceipts, mcpEventRemovalNotices,
 } from "../lib/workbench/database/schema/mcp-server-schema";
 import type {
   McpEventRequest, McpEventStreamListener, McpServerConnectionPort, McpServerEndpoint, McpServerEventsPort, McpServerLaunch, McpServerTool,
@@ -103,7 +103,7 @@ function setup(servers: Record<string, FakeServer>) {
   const tables = Object.fromEntries([
     mcpServers, mcpServerHttp, mcpServerPackages, mcpServerCommands, mcpServerLaunchArgs, mcpServerLaunchEnv, mcpServerProjects,
     mcpServerAllowed, mcpServerAuth, mcpServerOAuthClients, mcpServerOAuthTokens, mcpServerOAuthPending, mcpThreadServers,
-    mcpEventSubscriptions, mcpEventFeeds, mcpEventReceipts,
+    mcpEventSubscriptions, mcpEventFeeds, mcpEventReceipts, mcpEventRemovalNotices,
   ].map(table => [table.name, table] as const));
   for (const table of Object.values(tables)) database.exec(renderCreateTable(table));
   const port: WorkbenchMcpServerOptions["database"] = {
@@ -1105,9 +1105,11 @@ test("an event subscription asks unless always allowed, holds its project server
   });
   const caller = inProject("thread-a", "project-a");
   /** Subscribe, letting the server accept a new stream the way it would. */
+  const noted: unknown[] = [];
   const subscribe = async (args: Record<string, unknown>, ask: McpPermissionAsk) => {
     const before = streams.length;
-    const pending = owner.subscribe({ server: "discord", event: "message.mention", arguments: args, maxPerHour: 3 }, caller, ask, signal());
+    const pending = owner.subscribe({ server: "discord", event: "message.mention", arguments: args, maxPerHour: 3 }, caller, ask, signal(),
+      async subject => { noted.push(subject); });
     for (let round = 0; round < 20 && streams.length === before; round += 1) await settle();
     streams.at(-1)?.listener.active({ cursor: null, truncated: false });
     return await pending;
@@ -1125,7 +1127,9 @@ test("an event subscription asks unless always allowed, holds its project server
       kind: "mcpSubscription", server: "discord", event: "message.mention", description: "Pings", arguments: "{\"channel\":\"1\"}", maxPerHour: 3,
     });
     const never: McpPermissionAsk = async () => { throw new Error("asked"); };
+    assert.deepEqual(noted, [], "an asked subscription leaves the user's own decision card");
     assert.match(await subscribe({ channel: "2" }, never), /^Subscribed this thread/u, "an always-allowed event subscribes without asking");
+    assert.deepEqual(noted, [{ ...asked.at(-1) as object, arguments: "{\"channel\":\"2\"}" }], "and records the decision nobody was asked for");
     await assert.rejects(owner.subscribe({ server: "discord", event: "hook", arguments: {}, maxPerHour: 3 }, caller, never, signal()), /only by webhook/u);
     assert.deepEqual((await owner.read({ configuredOnly: true })).servers[0]?.events, { allowed: ["message.mention"], subscriptions: 2, failure: null });
     assert.match(await owner.listEvents({ server: "discord" }, caller, signal()), /message\.mention \(always allowed\)[\s\S]*hook \(webhook only[\s\S]*\{"channel":"1"\}/u);

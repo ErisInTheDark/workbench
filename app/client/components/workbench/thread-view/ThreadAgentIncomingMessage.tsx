@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default ThreadAgentIncomingMessage: render a cross-agent message attributed by a sender thread button, with shared steer delivery decoration, undelivered controls and right alignment.
+ * - default ThreadAgentIncomingMessage: render a cross-agent message or MCP server events attributed by a sender thread button (or plain
+ *   name when no thread sent it), with shared steer delivery decoration, undelivered controls and right alignment.
  */
 "use client";
 
@@ -14,6 +15,7 @@ import ThreadBubbleCopyButton from "./ThreadBubbleCopyButton";
 import ThreadSteerDecoration, { type ThreadSteerState } from "./ThreadSteerDecoration";
 
 export default function ThreadAgentIncomingMessage ({
+  action = "sent a message",
   children,
   name,
   senderThreadId,
@@ -22,6 +24,8 @@ export default function ThreadAgentIncomingMessage ({
   steerState,
   timestamp,
 }: {
+  /** What the sender did, after its name. */
+  action?: string;
   children: ReactNode;
   name: string;
   senderThreadId?: string | null;
@@ -47,7 +51,7 @@ export default function ThreadAgentIncomingMessage ({
                 threadId={senderThreadId}
               />
             ) : <ThreadAgentName subagent={subagent} thread={{ agentNickname: name, agentRole: null }} />}
-            <span>sent a message</span>
+            <span>{action}</span>
           </p>
           {children}
         </ThreadSteerDecoration>

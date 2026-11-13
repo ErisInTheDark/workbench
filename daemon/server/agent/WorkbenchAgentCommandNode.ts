@@ -10,7 +10,9 @@ import { WorkbenchCompactionRequestSchema } from "../lib/workbench/commands/comp
 import { WorkbenchStoreCommandRequestSchema } from "../lib/workbench/commands/store-command-definitions";
 import { WorkbenchTodoRequestSchema } from "../lib/workbench/commands/todo-command-definitions";
 import { WorkbenchMcpRequestSchema, workbenchMcpFailure } from "../lib/workbench/commands/mcp-command-definitions";
-import { mcpToolRequestDecision, mcpToolRequestQuestions } from "workbench-shared/workbench/mcp/mcp-tool-request";
+import { mcpToolRequestDecision, mcpToolRequestQuestions, mcpToolRequestResponse } from "workbench-shared/workbench/mcp/mcp-tool-request";
+import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
+import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import type { McpPermissionAsk } from "../mcp-servers/WorkbenchMcpServerController";
 import { WorkbenchVisRequestSchema } from "../lib/workbench/commands/vis-command-definitions";
 import { formatVisControls, formatVisSessionResult, parseVisProject } from "workbench-shared/workbench/vis/vis-contract";
@@ -37,9 +39,9 @@ import { projectWorkbenchTranscriptItems } from "workbench-shared/workbench/data
 import WorkbenchFileRemovalController from "../project/WorkbenchFileRemovalController";
 import WorkbenchTranscriptCommandController from "../transcript/WorkbenchTranscriptCommandController";
 import WorkbenchShellAuditController from "../transcript/WorkbenchShellAuditController";
-import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
+import { getWorkbenchLifecycleTurnId, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchHarness } from "workbench-shared/types";
-import { ThreadReferenceSchema, TurnReferenceSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
+import { ThreadReferenceSchema, TurnReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import WorkbenchSkillController from "./WorkbenchSkillController";
 import { WorkbenchSkillExecutionRequestSchema } from "../lib/workbench/commands/skill-command-definition";
@@ -568,7 +570,28 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           }
           if (request.action === "subscribe") {
             const resolved = await resolveCaller(request);
-            return new Response(await mcpServers.subscribe(request, resolved.mcp, asker(resolved, request, "subscribe"), signal), { headers });
+            // Nobody is asked about an always-allowed event, so its transcript gets the approved decision card an answer would leave.
+            const noteAllowed = async (permission: WorkbenchPermissionSubject) => {
+              const { identity } = resolved;
+              const entry = await threadState.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId);
+              const turnId = entry && entry.entryKind !== "draft" ? getWorkbenchLifecycleTurnId(entry.lifecycle) : null;
+              if (!turnId) return;
+              const resolvedAt = Date.now();
+              await transcript.record([{
+                kind: "questionnaire", observedAt: resolvedAt,
+                entry: {
+                  itemId: randomUUID(), requestKey: request.requestKey, turnId: WorkbenchTurnIdSchema.parse(turnId),
+                  request: buildWorkbenchQuestionnaireRequest({
+                    id: request.requestKey, questions: mcpToolRequestQuestions(request.reason, "subscribe"), permission,
+                  }),
+                  response: mcpToolRequestResponse("always"), resolvedAt, threadId: identity.threadId,
+                  insertAfterItemId: null, insertAfterItemIndex: null,
+                },
+              }], { source: "workbench" });
+            };
+            return new Response(
+              await mcpServers.subscribe(request, resolved.mcp, asker(resolved, request, "subscribe"), signal, noteAllowed), { headers },
+            );
           }
           if (request.action === "unsubscribe") {
             return new Response(await mcpServers.unsubscribe(request, (await resolveCaller(request)).mcp), { headers });

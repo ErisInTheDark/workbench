@@ -8,7 +8,9 @@ import test from "node:test";
 import Database from "better-sqlite3";
 import { compileWorkbenchDatabaseStatement, type WorkbenchDatabaseRow } from "workbench-shared/database/workbench-database-statements";
 import { renderCreateTable } from "workbench-shared/database/schema/schema-definition";
-import { mcpEventFeeds, mcpEventReceipts, mcpEventSubscriptions, mcpServers } from "../lib/workbench/database/schema/mcp-server-schema";
+import {
+  mcpEventFeeds, mcpEventReceipts, mcpEventRemovalNotices, mcpEventSubscriptions, mcpServers,
+} from "../lib/workbench/database/schema/mcp-server-schema";
 import McpServerEvents, { type McpServerEventsOptions } from "./McpServerEvents";
 import { McpEventSubscriptionTerminatedError, type McpEventRequest, type McpEventStreamListener, type McpServerEventsPort } from "./McpServerConnection";
 
@@ -17,7 +19,8 @@ const settle = async () => { for (let round = 0; round < 30; round += 1) await n
 function setup(options: Partial<McpServerEventsOptions> & { beforeWrite?: () => Promise<void> } = {}) {
   const database = new Database(":memory:");
   database.pragma("foreign_keys = ON");
-  const tables = Object.fromEntries([mcpServers, mcpEventSubscriptions, mcpEventFeeds, mcpEventReceipts].map(table => [table.name, table] as const));
+  const tables = Object.fromEntries([mcpServers, mcpEventSubscriptions, mcpEventFeeds, mcpEventReceipts, mcpEventRemovalNotices]
+    .map(table => [table.name, table] as const));
   for (const table of Object.values(tables)) database.exec(renderCreateTable(table));
   database.prepare("INSERT INTO mcp_servers (id, name, transport, allow_all, created_at) VALUES ('discord-id', 'discord', 'cli', 0, 1)").run();
   const port: McpServerEventsOptions["database"] = {
@@ -104,6 +107,38 @@ test("threads subscribing with equal arguments share one feed, each hears an eve
     assert.deepEqual(fixture.delivered.map(entry => entry.threadId).sort(), ["t1", "t2"]);
     assert.match(fixture.delivered[0]!.message, /1 event from discord[\s\S]*"m1"[\s\S]*"text":"hi"/u);
     assert.equal(fixture.database.prepare("SELECT cursor FROM mcp_event_feeds").all().length, 2);
+  } finally {
+    await events.dispose();
+    fixture.close();
+  }
+});
+
+test("a user removal never wakes its thread: the notice waits for the thread's next input and goes once admitted", async () => {
+  const changed: string[][] = [];
+  const fixture = setup({ changed: threadIds => { changed.push([...threadIds]); } });
+  const events = fixture.create();
+  const target = { harness: "codex", threadId: "t1" } as never;
+  const collect = () => events.contextSource.collect(target, "input" as never, new AbortController().signal);
+  try {
+    const { subscription } = await subscribe(fixture, events, "t1", { channel: "1" });
+    await subscribe(fixture, events, "t2", { channel: "1" });
+    assert.equal(await events.removeByUser({ subscriptionId: subscription.id }), 1);
+    await settle();
+    assert.deepEqual(fixture.delivered, []);
+    assert.equal(fixture.streams[0]!.signal.aborted, false, "t2 still listens on the shared feed");
+    assert.equal(await events.listening("t1"), false);
+    assert.deepEqual(changed.at(-1), ["t1"]);
+
+    const [notice] = await collect();
+    assert.match(notice!.text, /removed[\s\S]*discord message\.mention \{"channel":"1"\}/u);
+    assert.equal((await collect()).length, 1, "an input that was not admitted leaves the notice for the next one");
+    await notice!.admitted?.();
+    assert.deepEqual(await collect(), []);
+
+    assert.equal(await events.removeByUser({ serverId: "discord-id" }), 1, "the settings kill switch is a user removal too");
+    assert.equal(fixture.streams[0]!.signal.aborted, true, "the feed stops with its last subscription");
+    assert.equal((await events.contextSource.collect({ harness: "codex", threadId: "t2" } as never, "input" as never, new AbortController().signal)).length, 1);
+    assert.deepEqual(fixture.delivered, []);
   } finally {
     await events.dispose();
     fixture.close();

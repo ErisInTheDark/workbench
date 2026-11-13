@@ -22,7 +22,7 @@ import {
 } from "workbench-shared/workbench/thread/thread-state";
 
 type WorkbenchProviderSidebarEntry = Exclude<WorkbenchThreadSidebarEntry, { entryKind: "draft" }>;
-type WithoutProjections<TValue> = TValue extends unknown ? Omit<TValue, "waitingFor" | "waitingOnThreads" | "previousTitles"> : never;
+type WithoutProjections<TValue> = TValue extends unknown ? Omit<TValue, "waitingFor" | "waitingOnThreads" | "listening" | "previousTitles"> : never;
 type WorkbenchProviderThreadEntry = WithoutProjections<WorkbenchProviderSidebarEntry>;
 
 export type WorkbenchThreadStateRecord = WorkbenchProviderThreadEntry & {
@@ -154,13 +154,13 @@ export function safeParseWorkbenchThreadStateEntry(value: unknown):
   | { data: WorkbenchThreadStateEntry; success: true }
   | { error: unknown; success: false } {
   const publicCandidate = value && typeof value === "object" && !Array.isArray(value)
-    ? (({ titleHistory: _titleHistory, gitHistoryCleanedAt: _gitHistoryCleanedAt, mcpGeneration: _mcpGeneration, profile: _profile, providerObserved: _providerObserved, settledAt: _settledAt, snoozedUntil: _snoozedUntil, waitingFor: _waitingFor, waitingOnThreads: _waitingOnThreads, ...candidate }) => candidate)(value as Record<string, unknown>)
+    ? (({ titleHistory: _titleHistory, gitHistoryCleanedAt: _gitHistoryCleanedAt, mcpGeneration: _mcpGeneration, profile: _profile, providerObserved: _providerObserved, settledAt: _settledAt, snoozedUntil: _snoozedUntil, waitingFor: _waitingFor, waitingOnThreads: _waitingOnThreads, listening: _listening, ...candidate }) => candidate)(value as Record<string, unknown>)
     : value;
   const parsed = WorkbenchThreadSidebarEntrySchema.safeParse(publicCandidate);
   if (!parsed.success) return { error: parsed.error, success: false };
   if (parsed.data.entryKind === "draft") return { data: parsed.data, success: true };
   if (parsed.data.entryKind === "thread") {
-    const { previousTitles: _previousTitles, waitingFor: _waitingFor, waitingOnThreads: _waitingOnThreads, ...persistent } = parsed.data;
+    const { previousTitles: _previousTitles, waitingFor: _waitingFor, waitingOnThreads: _waitingOnThreads, listening: _listening, ...persistent } = parsed.data;
     // A live acceptance outlives its arc only in memory until the next project read finds it in permanent history.
     const accepted = persistent.gitArc?.proposals.some(({ status }) => status === "committed");
     return {
@@ -183,7 +183,7 @@ export function conformStoredWorkbenchThreadStateRecord(
   projectId: ProjectId,
 ): StoredWorkbenchThreadStateRecordConformance {
   const publicCandidate = value && typeof value === "object" && !Array.isArray(value)
-    ? (({ titleHistory: _titleHistory, gitHistoryCleanedAt: _gitHistoryCleanedAt, mcpGeneration: _mcpGeneration, profile: _profile, providerObserved: _providerObserved, settledAt: _settledAt, snoozedUntil: _snoozedUntil, waitingFor: _waitingFor, waitingOnThreads: _waitingOnThreads, ...candidate }) => candidate)(fromLegacyThreadIdentity(value) as Record<string, unknown>)
+    ? (({ titleHistory: _titleHistory, gitHistoryCleanedAt: _gitHistoryCleanedAt, mcpGeneration: _mcpGeneration, profile: _profile, providerObserved: _providerObserved, settledAt: _settledAt, snoozedUntil: _snoozedUntil, waitingFor: _waitingFor, waitingOnThreads: _waitingOnThreads, listening: _listening, ...candidate }) => candidate)(fromLegacyThreadIdentity(value) as Record<string, unknown>)
     : value;
   const locator = StoredRecordLocatorSchema.safeParse(publicCandidate);
   if (!locator.success) return { error: locator.error, success: false };
@@ -197,7 +197,7 @@ export function conformStoredWorkbenchThreadStateRecord(
     return { error: new z.ZodError([{ code: "custom", message: "A stored provider record cannot be a draft.", path: ["entryKind"] }]), success: false };
   }
   const persistent = conformed.data.entryKind === "thread"
-    ? (({ previousTitles: _previousTitles, waitingFor: _waitingFor, waitingOnThreads: _waitingOnThreads, ...record }) => record)(conformed.data)
+    ? (({ previousTitles: _previousTitles, waitingFor: _waitingFor, waitingOnThreads: _waitingOnThreads, listening: _listening, ...record }) => record)(conformed.data)
     : (({ previousTitles: _previousTitles, waitingFor: _waitingFor, ...record }) => record)(conformed.data);
   // A running acceptance belongs to the daemon process that ran it; a stored one is a crash leftover.
   const gitArc = persistent.gitArc?.acceptance

@@ -22,9 +22,11 @@ import Tooltip from "../../ui/Tooltip";
 import WorkbenchRelativeTime from "../WorkbenchRelativeTime";
 import ThreadNetworkPanel from "./ThreadNetworkPill";
 import type { NetworkHistoryEntry } from "workbench-shared/workbench/network/network-access";
+import { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
 import { useThread } from "../use-thread";
+import ThreadEventSubscriptionPanel from "./ThreadEventSubscriptionPanel";
 import {
-  CheckCheckIcon, ClipboardListIcon, FlagFilledIcon, FlagIcon, GitArcIcon, GitArcProposalIcon, MegaphoneIcon, NetworkIcon, SlashIcon,
+  CalendarClockIcon, CheckCheckIcon, ClipboardListIcon, FlagFilledIcon, FlagIcon, GitArcIcon, GitArcProposalIcon, MegaphoneIcon, NetworkIcon, SlashIcon,
   WallpaperIcon,
 } from "../workbench-icons";
 import { GitArcClaimIcon, GitArcUnclaimIcon } from "./GitArcIcon";
@@ -69,6 +71,7 @@ export default function ThreadStatusArea({
   gitCommitHistory,
   liveVerb,
   network = null,
+  events = null,
   skills,
   threadId,
   threadLifecycle,
@@ -78,6 +81,11 @@ export default function ThreadStatusArea({
 }: {
   /** Remote targets the user let this thread reach; absent for drafts. */
   network?: { history: readonly NetworkHistoryEntry[]; onRevoke(entry: NetworkHistoryEntry): Promise<void> } | null;
+  /** MCP event subscriptions the thread holds; absent for drafts. */
+  events?: {
+    subscriptions: readonly WorkbenchThreadEventSubscription[];
+    onRemove(subscription: WorkbenchThreadEventSubscription): Promise<void>;
+  } | null;
   gitArc: Omit<ThreadGitArcWorkProps, "threadId"> | null;
   gitCommitHistory?: WorkbenchThreadGitCommitHistory;
   liveVerb: string | null;
@@ -148,6 +156,9 @@ export default function ThreadStatusArea({
   const visUpdatedAt = vis ? getVisSessionsUpdatedAt(vis.sessions) : 0;
   const visRendering = vis?.sessions.some(({ rendering }) => rendering) ?? false;
 
+  const subscriptions = events?.subscriptions ?? [];
+  const listeningSummary = WorkbenchThreadEventSubscription.summary(subscriptions);
+
   const activeNetworkCount = network?.history.filter(entry => entry.revokedAt === null).length ?? 0;
   const activeNetwork = activeNetworkCount ? network : null;
   const panels: ThreadStatusPanel[] = [
@@ -195,6 +206,12 @@ export default function ThreadStatusArea({
       label: `Network access to ${activeNetworkCount} remote targets`,
       render: () => <ThreadNetworkPanel history={activeNetwork.history} onRevoke={activeNetwork.onRevoke} />,
       segments: [{ key: "network", content: <><NetworkIcon size={14} />{count(activeNetworkCount)}</> }],
+    }] : []),
+    ...(subscriptions.length ? [{
+      id: "events",
+      label: `${subscriptions.length} event subscriptions`,
+      render: () => <ThreadEventSubscriptionPanel onRemove={events!.onRemove} subscriptions={subscriptions} />,
+      segments: [{ key: "events", content: <><CalendarClockIcon size={14} />{count(subscriptions.length)}</> }],
     }] : []),
     ...(todos ? [{
       id: "todos",
@@ -259,6 +276,21 @@ export default function ThreadStatusArea({
           </Tooltip>
         ),
         panel: "arc",
+      } : !liveVerb && listeningSummary ? {
+        content: (
+          <Tooltip
+            content={<ThreadEventSubscriptionPanel subscriptions={subscriptions} />}
+            interactive
+            placement="top"
+            surfaceClassName="!px-0 !py-0 !backdrop-blur-none !bg-[var(--app-bg-solid)]"
+          >
+            <span className="flex min-w-0 items-center gap-2" data-thread-listening-status="true">
+              <CalendarClockIcon className="shrink-0" size={16} />
+              <span className="truncate">{listeningSummary}</span>
+            </span>
+          </Tooltip>
+        ),
+        panel: "events",
       } : null}
       liveVerb={liveVerb}
       panels={panels}

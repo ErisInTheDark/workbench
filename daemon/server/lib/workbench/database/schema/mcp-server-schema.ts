@@ -10,6 +10,7 @@
  * - mcpServerAllowed: individually allowed tools, and events agents subscribe to without asking, per server.
  * - mcpEventSubscriptions/mcpEventFeeds/mcpEventReceipts: threads' standing event subscriptions, each upstream feed's cursor, and
  *   received events from storage until delivery (kept a day after for dedupe).
+ * - mcpEventRemovalNotices: subscriptions the user removed, until their thread's next input reports it.
  * - mcpServerAuth: optional per-server credential header, sealed per device and user.
  * - mcpServerOAuthClients/mcpServerOAuthTokens/mcpServerOAuthPending: OAuth sign-in registration, sealed tokens and started sign-ins awaiting their callback.
  * - mcpDownloads: files agents downloaded from server links, owned by the downloading thread until it settles.
@@ -222,7 +223,18 @@ const eventReceipts = defineTable("mcp_event_receipts", {
   received_at: integer().notNull().nonNegative(),
 }, table => ({ constraints: [primaryKey([table.subscription_id, table.event_id])] }));
 
+/** A subscription the user removed, kept until its thread's next input says so; removal itself never wakes the thread. */
+const eventRemovalNotices = defineTable("mcp_event_removal_notices", {
+  id: text().primaryKey(),
+  thread_id: text().notNull(),
+  server_name: text().notNull(),
+  event_name: text().notNull(),
+  arguments: text().notNull(),
+  created_at: integer().notNull().nonNegative(),
+});
+
 const eventSubscriptionHistory = created(eventSubscriptions, releases.mcpEvents.version);
+const eventRemovalNoticeHistory = created(eventRemovalNotices, releases.mcpEventRemovalNotices.version);
 const eventFeedHistory = created(eventFeeds, releases.mcpEvents.version);
 const eventReceiptHistory = created(eventReceipts, releases.mcpEvents.version);
 const authHistory = defineTableHistory({
@@ -298,6 +310,7 @@ export const mcpServerAllowed = allowedHistory.current;
 export const mcpEventSubscriptions = eventSubscriptionHistory.current;
 export const mcpEventFeeds = eventFeedHistory.current;
 export const mcpEventReceipts = eventReceiptHistory.current;
+export const mcpEventRemovalNotices = eventRemovalNoticeHistory.current;
 export const mcpServerAuth = authHistory.current;
 export const mcpServerOAuthClients = oauthClientHistory.current;
 export const mcpServerOAuthTokens = oauthTokenHistory.current;
@@ -309,5 +322,5 @@ export const mcpDownloads = downloadHistory.current;
 export const mcpServerSchemaHistory = defineSubsystemHistory([
   httpHistory, commandHistory, launchArgsHistory, launchEnvHistory, projectHistory, packageHistory, packageArgsHistory, packageEnvHistory,
   serverHistory, allowedHistory, toolHistory, authHistory, oauthClientHistory, oauthTokenHistory, oauthPendingHistory, downloadHistory,
-  threadServerHistory, eventSubscriptionHistory, eventFeedHistory, eventReceiptHistory,
+  threadServerHistory, eventSubscriptionHistory, eventFeedHistory, eventReceiptHistory, eventRemovalNoticeHistory,
 ]);

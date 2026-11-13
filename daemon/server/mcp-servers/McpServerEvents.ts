@@ -7,7 +7,8 @@
  * - default McpServerEvents: owner of MCP event subscriptions: runs one feed per distinct server, folder, event and arguments and fans
  *   its events out to every subscribed thread; stores each event before delivery, drops repeats, batches a thread's pending events into
  *   one untrusted message per server, removes subscriptions over their hourly limit or ended by their server, and on start resumes
- *   feeds from their cursors, delivers what was pending and drops what a crash interrupted mid-delivery.
+ *   feeds from their cursors, delivers what was pending and drops what a crash interrupted mid-delivery. User removals never wake a
+ *   thread: they leave notices its next input carries, through `contextSource`.
  */
 import { randomUUID } from "node:crypto";
 import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
@@ -16,7 +17,10 @@ import {
   type WorkbenchDatabaseMutation, type WorkbenchDatabaseQuery, type WorkbenchDatabaseRow,
 } from "workbench-shared/database/workbench-database-statements";
 import type { SelectRow } from "workbench-shared/database/schema/schema-definition";
-import { mcpEventFeeds, mcpEventReceipts, mcpEventSubscriptions } from "../lib/workbench/database/schema/mcp-server-schema";
+import {
+  mcpEventFeeds, mcpEventReceipts, mcpEventRemovalNotices, mcpEventSubscriptions,
+} from "../lib/workbench/database/schema/mcp-server-schema";
+import type { WorkbenchAgentContextSource } from "../agent/WorkbenchAgentContextController";
 import McpEventFeed, { type McpEventFeedBatch, type McpEventFeedOptions } from "./McpEventFeed";
 import type { McpServerEventsPort } from "./McpServerConnection";
 
@@ -57,6 +61,8 @@ export interface McpServerEventsOptions {
   present(threadId: string, text: string): Promise<string>;
   /** Whether the thread still exists unsettled; subscriptions of any other thread are removed. */
   isLive(threadId: string): Promise<boolean>;
+  /** These threads' subscriptions changed, so their views and listening state follow. */
+  changed?(threadIds: readonly string[]): void;
   log?: ProcessLogPort;
   now?: () => number;
   /** Feed timing, for tests. */
@@ -128,8 +134,58 @@ export default class McpServerEvents {
         serverId: row.server_id, folderProjectId: row.folder_project_id, event: row.event_name, arguments: row.arguments, delivery: row.delivery,
       }, cursors.get(row.feed_key) ?? null, true);
     }
-    for (const threadId of new Set(subscriptions.map(row => row.thread_id))) this.#schedule(threadId, []);
+    const threads = [...new Set(subscriptions.map(row => row.thread_id))];
+    for (const threadId of threads) this.#schedule(threadId, []);
+    if (threads.length) this.options.changed?.(threads);
   }
+
+  /** Whether the thread holds any subscription, so events start its turns. */
+  async listening(threadId: string) {
+    return (await this.options.database.query(selectRows(mcpEventSubscriptions, { where: { thread_id: threadId }, limit: 1 }))).length > 0;
+  }
+
+  /**
+   * The user removed subscriptions: one by id, or all of a server's. Nothing wakes their threads; each learns of it at its next
+   * input through `contextSource`. Returns how many went.
+   */
+  async removeByUser(selector: { subscriptionId: string } | { serverId: string }) {
+    const removed = "serverId" in selector
+      ? await this.list({ serverId: selector.serverId })
+      : (await this.options.database.query(selectRows(mcpEventSubscriptions, { where: { id: selector.subscriptionId } }))).map(subscriptionOf);
+    if (!removed.length) return 0;
+    const names = new Map<string, string>();
+    for (const serverId of new Set(removed.map(subscription => subscription.serverId))) {
+      names.set(serverId, await this.options.serverName(serverId) ?? "mcp");
+    }
+    await this.#remove(removed, {
+      notices: removed.map(subscription => insertRow(mcpEventRemovalNotices, {
+        id: randomUUID(), thread_id: subscription.threadId, server_name: names.get(subscription.serverId)!, event_name: subscription.event,
+        arguments: subscription.arguments, created_at: this.#now(),
+      })),
+    });
+    return removed.length;
+  }
+
+  /** Removal notices join the thread's next input, and go once it was admitted. */
+  readonly contextSource: WorkbenchAgentContextSource = {
+    id: "mcp-event-removals",
+    collect: async target => {
+      const notices = await this.options.database.query(selectRows(mcpEventRemovalNotices, {
+        where: { thread_id: target.threadId }, orderBy: [{ column: "created_at" }],
+      }));
+      if (!notices.length) return [];
+      const lines = notices.map(notice => `- ${notice.server_name} ${describe({ event: notice.event_name, arguments: notice.arguments })}`);
+      return [{
+        text: [
+          "Notice: The user removed these MCP event subscriptions of this thread; their events no longer start your turns. Do not subscribe to them again unless the user asks.",
+          ...lines,
+        ].join("\n"),
+        admitted: async () => {
+          await this.options.database.executeTransaction(notices.map(notice => deleteRows(mcpEventRemovalNotices, { id: notice.id })));
+        },
+      }];
+    },
+  };
 
   /** Subscriptions a thread holds, every subscription to one server, or every subscription. */
   async list(filter: { threadId: string } | { serverId: string } | { all: true }) {
@@ -148,6 +204,7 @@ export default class McpServerEvents {
     const [existing] = await this.options.database.query(selectRows(mcpEventSubscriptions, { where: { thread_id: input.threadId, feed_key: key } }));
     if (existing) {
       await this.options.database.executeTransaction([updateRows(mcpEventSubscriptions, { max_per_hour: input.maxPerHour }, { id: existing.id })]);
+      this.options.changed?.([input.threadId]);
       return { subscription: { ...subscriptionOf(existing), maxPerHour: input.maxPerHour }, renewed: true };
     }
     const live = this.#feeds.get(key) ?? this.#open(key, target, null, false);
@@ -160,6 +217,7 @@ export default class McpServerEvents {
         created_at: this.#now(),
       };
       await this.options.database.executeTransaction([insertRow(mcpEventSubscriptions, row)]);
+      this.options.changed?.([input.threadId]);
       return { subscription: subscriptionOf(row), renewed: false };
     } catch (error) {
       if (this.#feeds.get(key) === live && live.joining === 1) {
@@ -185,13 +243,7 @@ export default class McpServerEvents {
   /** A thread settled or was deleted: its subscriptions and undelivered events go. */
   async removeThread(threadId: string) {
     await this.#remove(await this.list({ threadId }));
-  }
-
-  /** A server was removed, or the user cleared its subscriptions. */
-  async removeServer(serverId: string) {
-    const removed = await this.list({ serverId });
-    await this.#remove(removed);
-    return removed.length;
+    await this.options.database.executeTransaction([deleteRows(mcpEventRemovalNotices, { thread_id: threadId })]);
   }
 
   /** Whether a live feed needs this server's connection in this folder kept open. */
@@ -304,10 +356,17 @@ export default class McpServerEvents {
   }
 
   /** Delete subscriptions, stopping feeds no one subscribes to any more; `afterDelivery` lets their threads' queued deliveries run first. */
-  async #remove(subscriptions: readonly McpEventSubscription[], { afterDelivery = false } = {}) {
+  async #remove(
+    subscriptions: readonly McpEventSubscription[],
+    { afterDelivery = false, notices = [] }: { afterDelivery?: boolean; notices?: readonly WorkbenchDatabaseMutation[] } = {},
+  ) {
     if (!subscriptions.length) return;
-    if (afterDelivery) await Promise.all([...new Set(subscriptions.map(subscription => subscription.threadId))].map(threadId => this.#lanes.get(threadId)));
-    await this.options.database.executeTransaction(subscriptions.map(subscription => deleteRows(mcpEventSubscriptions, { id: subscription.id })));
+    const threads = [...new Set(subscriptions.map(subscription => subscription.threadId))];
+    if (afterDelivery) await Promise.all(threads.map(threadId => this.#lanes.get(threadId)));
+    await this.options.database.executeTransaction([
+      ...subscriptions.map(subscription => deleteRows(mcpEventSubscriptions, { id: subscription.id })), ...notices,
+    ]);
+    this.options.changed?.(threads);
     const keys = new Set(subscriptions.map(subscription => feedKey(subscription)));
     for (const key of keys) {
       const [still] = await this.options.database.query(selectRows(mcpEventSubscriptions, { where: { feed_key: key }, limit: 1 }));

@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - VisWorldInput: a declarative fake workspace for vis mockups: devices, projects with folders per device, git facts,
- *   sidebar threads and stats sections.
+ *   sidebar threads (including snoozed and event-listening ones) and stats sections.
  * - VisWorldPayload: one observation payload as the app server would publish it, minus its subscription envelope.
  * - default VisWorld: resolve an input into stable ids, answer workspace queries and daemon commands with schema-shaped
  *   payloads, and name folders and daemons for the vis file. Wrap real components in VisProviders to feed them.
@@ -51,7 +51,10 @@ export interface VisWorldInput {
     status?: "working" | "needsAttention" | "completed";
     minutesAgo?: number;
     pinned?: boolean;
+    snoozed?: boolean;
     claimedPaths?: string[];
+    /** Holds MCP event subscriptions; reads as waiting for events unless working. */
+    listening?: boolean;
   }>;
   /** The answer to each stats section, whatever its scope, range or filters. */
   stats?: { [Section in WorkbenchStatsSection]?: WorkbenchStatsSectionData<Section> };
@@ -137,7 +140,8 @@ export default class VisWorld {
       const row = WorkbenchThreadSidebarThreadRowSchema.parse({
         activityAt: now - (thread.minutesAgo ?? 1) * 60_000, entryKind: "thread", title: thread.title,
         provider: "codex", threadId, lifecycle: LIFECYCLES[thread.status ?? "completed"],
-        metadata: { archived: false, pinned: Boolean(thread.pinned), snoozed: false },
+        metadata: { archived: false, pinned: Boolean(thread.pinned), snoozed: Boolean(thread.snoozed) },
+        ...(thread.listening ? { listening: true, ...thread.status === "working" ? {} : { waitingFor: "events" } } : {}),
         ...(thread.claimedPaths?.length ? { gitArc: {
           phase: "active", checkpointCommit: sha(`${thread.id}/checkpoint`), claimCount: thread.claimedPaths.length, proposals: [],
         } } : {}),

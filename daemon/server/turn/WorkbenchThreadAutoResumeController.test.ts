@@ -33,6 +33,8 @@ function harness(options: {
   enabled?: boolean; expiredCache?: ThreadAutoResumeSettings["expiredCache"]; cacheExpiresAt?: number; dueCause?: ThreadAutoCompactCause;
   /** Each thread's applied model; threads run on OpenCode when any model is given. */
   models?: Record<string, string>;
+  /** Threads holding MCP event subscriptions. */
+  listening?: readonly string[];
 }) {
   let now = START;
   const threads = new Map(Object.entries(options.threads).map(([id, lifecycle]) => [id, { lifecycle }]));
@@ -51,6 +53,7 @@ function harness(options: {
   };
   const controller = new WorkbenchThreadAutoResumeController({
     readSettings: async () => ({ enabled: options.enabled ?? true, expiredCache: state.expiredCache }),
+    listening: id => options.listening?.includes(id) ?? false,
     listThreads: async () => [...threads.keys()].map(id => read(id)!),
     readThread: async id => {
       if (state.readThreadFailure) throw state.readThreadFailure;
@@ -285,6 +288,24 @@ test("turning the setting off leaves armed threads alone", async () => {
   await run.controller.start();
   await run.advance(MINUTE);
   assert.deepEqual(run.resumed, []);
+});
+
+test("a thread listening for MCP events resumes and compacts whatever the settings say; others keep them", async () => {
+  const run = harness({ threads: { a: interrupted, b: interrupted }, enabled: false, listening: ["a"] });
+  await run.controller.start();
+  await run.advance(MINUTE);
+  assert.deepEqual(run.resumed, ["a"]);
+
+  const cold = harness({ threads: { a: interrupted, b: interrupted }, expiredCache: "wait", dueCause: "noCache", listening: ["a"] });
+  await cold.controller.start();
+  await cold.advance(MINUTE);
+  assert.deepEqual([cold.resumed, cold.held], [["a"], ["b"]]);
+
+  const limited = harness({ threads: { a: failed(), b: failed() }, enabled: false, limits: capped(START + MINUTE), listening: ["a"] });
+  limited.fail("a");
+  limited.fail("b");
+  await limited.advance(5 * MINUTE);
+  assert.deepEqual(limited.resumed, ["a"]);
 });
 
 test("repeated endings give up: a crash loop stops, and so does a limit that never lifts", async () => {

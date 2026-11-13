@@ -123,6 +123,13 @@ export default function ThreadViewStatus ({
             await workspace.revokeNetworkTarget({ threadId, entryId: target.id, target: target.target });
           },
         } : null}
+        events={entry && !isDraftThreadView && active.head?.eventSubscriptions?.length ? {
+          subscriptions: active.head.eventSubscriptions,
+          onRemove: async subscription => {
+            if (!daemon) throw new Error("Workbench is not connected.");
+            await daemon.mcpServers.update({ action: "removeSubscription", subscription: subscription.id });
+          },
+        } : null}
         vis={!isDraftThreadView && vis?.sessions.length ? { sessions: vis.sessions, ...visActions } : null}
         todos={entry && !isDraftThreadView ? {
           goalSet: Boolean(active.head?.goal),

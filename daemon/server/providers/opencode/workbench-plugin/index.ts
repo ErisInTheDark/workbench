@@ -18,6 +18,7 @@ import { resolveOpenCodeProviderCredential } from "./quota/provider-credential";
 import {
   isOpenCodeWorkbenchToolName,
   OPENCODE_COMMENTARY_TOOL_NAME,
+  isOpenCodeEventSubscribeCall,
   isOpenCodeTaskStatusCall,
   openCodeWorkbenchRpc,
 } from "../opencode-workbench-rpc";
@@ -68,7 +69,10 @@ export function createOpenCodeWorkbenchPlugin(
       const tools = new OpenCodeCompanionToolsController({
         ...options,
         isManagedSession,
-        succeeded: (sessionID, name, input) => { if (isOpenCodeTaskStatusCall(name, input)) cuts.taskStatusSet(sessionID); },
+        succeeded: (sessionID, name, input) => {
+          if (isOpenCodeTaskStatusCall(name, input)) cuts.taskStatusSet(sessionID);
+          if (isOpenCodeEventSubscribeCall(name, input)) cuts.listening(sessionID);
+        },
       });
       await tools.load().catch(async error => {
         try { await tools.dispose(); }

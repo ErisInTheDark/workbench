@@ -4,7 +4,8 @@
  * - countEndedAlike: how many of a thread's latest turns in a row ended this way.
  * - default WorkbenchThreadAutoResumeController: own when threads auto resume: attribute failed turns to usage limits by the provider's
  *   word or the cap of the quota the thread's model spends, wait for that quota, spread resumes out, re-gate that quota's threads when
- *   one fails on the limit again, and apply the expired-cache setting. The thread's lifecycle is the durable arm, so this only holds
+ *   one fails on the limit again, and apply the user's settings, except to threads listening for MCP events, which always resume and
+ *   compact. The thread's lifecycle is the durable arm, so this only holds
  *   timing, rebuilt each generation.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -50,6 +51,7 @@ const RETRY_MAX_MS = 3_600_000;
 const MAX_TIMER_MS = 300_000;
 /** How many latest turns in a row may end this way, the original turn included, before auto resume stops trying. */
 const GIVE_UP_AFTER: Record<Cause, number> = { usageLimit: 7, interrupted: 4 };
+const LISTENING_SETTINGS: ThreadAutoResumeSettings = Object.freeze({ enabled: true, expiredCache: "compact" });
 
 export function countEndedAlike(statuses: readonly string[], status: "failed" | "interrupted") {
   const last = statuses.findLastIndex(candidate => candidate !== status);
@@ -70,6 +72,8 @@ export default class WorkbenchThreadAutoResumeController {
 
   constructor(private readonly ports: {
     readSettings(): Promise<ThreadAutoResumeSettings>;
+    /** Whether the thread holds MCP event subscriptions, which makes it unattended by design. */
+    listening(threadId: WorkbenchThreadId): boolean;
     listThreads(): Promise<AutoResumeThread[]>;
     readThread(threadId: WorkbenchThreadId): Promise<AutoResumeThread | null>;
     /** Null when the provider cannot say right now. */
@@ -141,6 +145,11 @@ export default class WorkbenchThreadAutoResumeController {
     this.tracked.clear();
   }
 
+  /** A listening thread waits on events, not on its user, so it always resumes and compacts whatever the user's settings say. */
+  private settingsFor(threadId: WorkbenchThreadId, settings: ThreadAutoResumeSettings): ThreadAutoResumeSettings {
+    return this.ports.listening(threadId) ? LISTENING_SETTINGS : settings;
+  }
+
   private resumeAt({ lifecycle }: AutoResumeThread) {
     return "resumeAt" in lifecycle ? lifecycle.resumeAt ?? null : null;
   }
@@ -164,7 +173,7 @@ export default class WorkbenchThreadAutoResumeController {
   private async arm(
     threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, status: "failed" | "interrupted", signal: { resumeAt: number | null } | undefined,
   ) {
-    const settings = await this.ports.readSettings();
+    const settings = this.settingsFor(threadId, await this.ports.readSettings());
     if (!settings.enabled) return;
     const thread = await this.ports.readThread(threadId);
     // A held question keeps its lifecycle through a turn's end, so that thread never reads as armed or failed here.
@@ -228,9 +237,10 @@ export default class WorkbenchThreadAutoResumeController {
   }
 
   private async pass() {
-    const settings = await this.ports.readSettings();
+    const shared = await this.ports.readSettings();
     for (const tracked of [...this.tracked.values()].sort((left, right) => left.dueAt - right.dueAt)) {
       if (this.retired) return;
+      const settings = this.settingsFor(tracked.threadId, shared);
       const thread = await this.ports.readThread(tracked.threadId);
       const cause = thread && getWorkbenchAutoResumeCause(thread.lifecycle);
       const turnId = thread && getWorkbenchLifecycleTurnId(thread.lifecycle);

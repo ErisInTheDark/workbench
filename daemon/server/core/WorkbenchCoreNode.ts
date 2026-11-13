@@ -186,6 +186,7 @@ function createWorkbenchCoreFeature(
     providers: () => providers,
     harnesses: () => harnesses,
     keptResults: () => mcpDownloads,
+    eventRemovals: () => mcpServers.eventsContextSource,
     publishRuntime: (threadId, change) => turns.publish(threadId, change),
     setSummaryFacts,
     threadInstructions,
@@ -360,6 +361,13 @@ function createWorkbenchCoreFeature(
       deliver: async (threadId, input) => await messages.sendEvents({ threadId: WorkbenchThreadIdSchema.parse(threadId), ...input }),
       present: async (threadId, text) => await spillText(text, { save: async body => await mcpDownloads.spill(threadId, body) }),
       isLive: async threadId => (await lookup.entry(threadId))?.lifecycle.settled === false,
+      changed: threadIds => {
+        void Promise.all(threadIds.map(async threadId => {
+          const eventSubscriptions = await mcpServers.threadSubscriptions(threadId);
+          turns.publish(threadId, { eventSubscriptions });
+          threadStateController.setThreadListening(WorkbenchThreadIdSchema.parse(threadId), eventSubscriptions.length > 0);
+        })).catch((error: unknown) => logProcess({ source: "MCP", subject: "event subscription publication", status: "failed", error }));
+      },
     },
   });
   const stopForgettingSettledSubscriptions = threadStateController.subscribe((_projectId, entry) => {

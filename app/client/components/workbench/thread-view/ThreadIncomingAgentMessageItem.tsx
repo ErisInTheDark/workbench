@@ -31,8 +31,10 @@ export default function ThreadIncomingAgentMessageItem({
   const [first] = messages;
   return (
     <ThreadAgentIncomingMessage
+      action={first.senderServer ? "reported events" : "sent a message"}
       name={first.senderName}
-      senderThreadId={first.senderThreadId}
+      // An MCP server's events name no thread to open.
+      senderThreadId={first.senderServer ? null : first.senderThreadId}
       steerActions={steerActions}
       steerState={steerState}
       subagent={subagent}
