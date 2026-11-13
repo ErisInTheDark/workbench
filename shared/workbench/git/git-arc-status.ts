@@ -45,7 +45,10 @@ export const GitArcStatusSchema = z.object({
   /** Listed proposals that can no longer be committed, with why; absent means none. */
   unavailable: z.array(z.object({ proposalId: text, title: z.string(), reason: text }).strict()).optional(),
   dirtyClaims: filePaths,
+  /** Claims matching both the arc baseline and HEAD: release frees these. */
   cleanClaims: filePaths,
+  /** Claims matching the arc baseline but holding unlanded stack-layer content, kept until that layer commits; absent means none. */
+  stackedClaims: filePaths.optional(),
   /** Pending sealed-proposal guards, emitted only when explicitly requested. */
   baselineClaims: filePaths.optional(),
   stashedClaims: filePaths,
@@ -55,7 +58,8 @@ export const GitArcStatusSchema = z.object({
 }).strict();
 export type GitArcStatus = z.infer<typeof GitArcStatusSchema>;
 export const GitArcStatusPresentationSchema = GitArcStatusSchema.extend({
-  dirtyClaims: summary, cleanClaims: summary, baselineClaims: summary.optional(), stashedClaims: summary, unclaimedDirt: summary,
+  dirtyClaims: summary, cleanClaims: summary, stackedClaims: summary.optional(), baselineClaims: summary.optional(), stashedClaims: summary,
+  unclaimedDirt: summary,
   stacked: z.union([stackLayers, z.number().int().nonnegative()]).optional(),
   recovery: z.array(recovery.extend({ paths: summary })),
 });
@@ -71,6 +75,7 @@ export function projectGitArcStatus(input: GitArcStatus, full: readonly GitArcSt
     ...(input.stacked ? { stacked: compact(input.stacked, full.includes("layers")) } : {}),
     dirtyClaims: compact(input.dirtyClaims, full.includes("dirty")),
     cleanClaims: compact(input.cleanClaims, full.includes("clean")),
+    ...(input.stackedClaims?.length ? { stackedClaims: compact(input.stackedClaims, full.includes("clean")) } : {}),
     ...(full.includes("baseline") && baselineClaims ? { baselineClaims: compact(baselineClaims, true) } : {}),
     stashedClaims: compact(input.stashedClaims),
     unclaimedDirt: compact(input.unclaimedDirt, full.includes("unclaimed-dirt")),
@@ -139,6 +144,7 @@ export function formatGitArcStatus(input: GitArcStatus, full: readonly GitArcSta
   for (const [label, paths, selector] of [
     ["Dirty claims", status.dirtyClaims, "dirty"],
     ["Clean claims", status.cleanClaims, "clean"],
+    ["Stacked claims", status.stackedClaims ?? [], "clean"],
     ["Unclaimed dirt", status.unclaimedDirt, "unclaimed-dirt"],
   ] as const) if (paths.length) lines.push(`${label}: ${summarize(paths, full.includes(selector))}`);
   if (full.includes("baseline") && status.baselineClaims?.length) {
@@ -194,7 +200,7 @@ export function parseGitArcStatus(output: string) {
         result.recovery.push(evidence);
         evidence = undefined;
       }
-      if (["Stacked layers", "Proposals pending", "Proposals accepted", "Proposals unavailable", "Dirty claims", "Clean claims", "Baseline claims", "Stashed claims", "Unclaimed dirt", "Claim-loss baseline unavailable", "Arc stashed"].includes(label)) {
+      if (["Stacked layers", "Proposals pending", "Proposals accepted", "Proposals unavailable", "Dirty claims", "Clean claims", "Stacked claims", "Baseline claims", "Stashed claims", "Unclaimed dirt", "Claim-loss baseline unavailable", "Arc stashed"].includes(label)) {
         if (seen.has(label)) throw new Error("Duplicate status group.");
         seen.add(label);
       }
@@ -227,6 +233,7 @@ export function parseGitArcStatus(output: string) {
           break;
         case "Dirty claims": result.dirtyClaims = parseSummary(value); break;
         case "Clean claims": result.cleanClaims = parseSummary(value); break;
+        case "Stacked claims": result.stackedClaims = parseSummary(value); break;
         case "Baseline claims": result.baselineClaims = parseSummary(value); break;
         case "Stashed claims": result.stashedClaims = parseSummary(value); break;
         case "Arc stashed":

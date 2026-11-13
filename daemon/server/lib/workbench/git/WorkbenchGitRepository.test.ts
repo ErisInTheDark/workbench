@@ -187,6 +187,26 @@ test("checkout bytes match a real checkout of the tree, whose own attributes out
   assert.equal(bytes.get("a.dirty")!.toString(), "one\ntwo\n", "another thread's uncommitted attributes change nothing");
 });
 
+test("restoring a committed file with mixed line endings under autocrlf leaves it clean", async context => {
+  const root = await initialiseRepository(context, "sha1", "files");
+  if (!root) return;
+  const mixed = Buffer.from("one\r\ntwo\r\nthree\n");
+  await fs.writeFile(path.join(root, "mixed.ts"), mixed);
+  // Committed byte for byte, as a checkout without autocrlf once did; machine-wide autocrlf would normalise it.
+  await git(root, ["-c", "core.autocrlf=false", "add", "mixed.ts"]);
+  await git(root, ["commit", "--quiet", "-m", "mixed"]);
+  await git(root, ["config", "core.autocrlf", "true"]);
+  // An editor that normalises every line ending, as the reported churn did.
+  await fs.writeFile(path.join(root, "mixed.ts"), "one\r\ntwo\r\nthree\r\n");
+  const repository = await WorkbenchGitRepository.open(root);
+  const head = await repository.currentHead();
+  const changed = async () => await repository.listChangedPaths(head, await repository.writeScopedWorktreeTree(["mixed.ts"], head), ["mixed.ts"]);
+  assert.deepEqual(await changed(), ["mixed.ts"], "a rewritten line ending is a real byte change, as git status says");
+  await repository.restorePaths(head, ["mixed.ts"]);
+  assert.deepEqual(await fs.readFile(path.join(root, "mixed.ts")), mixed, "restore writes the committed bytes back");
+  assert.deepEqual(await changed(), []);
+});
+
 test("checkout bytes keep symlink targets unfiltered and omit what holds no file bytes", async context => {
   const root = await initialiseRepository(context, "sha1", "files");
   if (!root) return;

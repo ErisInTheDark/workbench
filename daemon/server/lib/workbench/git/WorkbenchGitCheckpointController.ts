@@ -447,6 +447,7 @@ export default class WorkbenchGitCheckpointController {
     return { active, checkpoint, lifecycle, registry, repository };
   }
 
+  /** Measured from HEAD: a claim holding unlanded stack-layer content guards it, so only claims matching HEAD release. */
   private async partitionArcReleaseClaims(
     repository: WorkbenchGitRepository,
     paths: string[],
@@ -946,10 +947,15 @@ export default class WorkbenchGitCheckpointController {
         lifecycle?.proposalIds ?? (current?.proposalId ? [current.proposalId] : []), repository, inspection);
       const proposed = new Set(proposedPaths);
       const unproposedWork = new GitArcPathSet(work.filter(file => !proposed.has(file)));
+      // Claims matching the sealed baseline but not HEAD guard unlanded layer content, which release must keep.
+      const unlanded = new GitArcPathSet(baseline ? dirt : []);
+      const matching = claims.filter(claim => !workPaths.overlaps(claim));
+      const stackedClaims = matching.filter(claim => unlanded.overlaps(claim));
       const status: GitArcStatus = {
         ...proposals,
         dirtyClaims: claims.filter(claim => unproposedWork.overlaps(claim)),
-        cleanClaims: claims.filter(claim => !workPaths.overlaps(claim)),
+        cleanClaims: matching.filter(claim => !unlanded.overlaps(claim)),
+        ...(stackedClaims.length ? { stackedClaims } : {}),
         baselineClaims: ownership.baselineClaims,
         stashedClaims: savedPaths,
         unclaimedDirt: listGitArcUnclaimedPaths(repository, dirt, entries),
@@ -1176,11 +1182,16 @@ export default class WorkbenchGitCheckpointController {
           }
         }
       }
+      // A proposal ref reads that proposal's own changes, as its card shows them, never the worktree's drift since.
       if (input.ref && !ARC_SHA.test(input.ref)) {
         const proposal = await this.store(repository).readProposal(input.threadId, input.ref);
-        const paths = input.paths?.length ? repository.normalizePaths(input.paths) : repository.normalizePaths(proposal.metadata.paths);
+        const own = await this.proposals.getProposal({
+          cwd: repository.root, includeNewer: false, proposalId: proposal.metadata.proposalId, threadId: input.threadId,
+        });
+        const selected = input.paths?.length ? new GitArcPathSet(repository.normalizePaths(input.paths)) : null;
+        const changes = own.changes.filter(change => !selected || selected.covers(change.path));
         return {
-          changes: await changesOf(proposal.proposalCommit, paths),
+          changes: input.patches ? changes : changes.map(change => ({ ...change, diff: "" })),
           checkpointCommit: proposal.proposalCommit,
           checkpointRef: proposal.proposalRef,
           intentName: null,

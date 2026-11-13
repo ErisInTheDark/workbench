@@ -22,6 +22,17 @@ test("compact status preserves counts separately from expanded and ambiguous lit
   assert.equal(expanded.data.unclaimedDirt, 6);
 });
 
+test("stacked claims round trip apart from clean claims, compact or expanded with them", () => {
+  const stackedClaims = Array.from({ length: 6 }, (_, index) => `sealed/${index}.ts`);
+  const input = { ...empty, cleanClaims: ["free.ts"], stackedClaims };
+  const compact = parseGitArcStatus(formatGitArcStatus(input));
+  assert.ok(compact.success);
+  assert.deepEqual(compact.data.cleanClaims, ["free.ts"]);
+  assert.equal(compact.data.stackedClaims, 6);
+  assert.deepEqual(parseGitArcStatus(formatGitArcStatus(input, ["clean"])).data?.stackedClaims, stackedClaims);
+  assert.equal("stackedClaims" in projectGitArcStatus(empty), false);
+});
+
 test("an empty status says so and parses back to empty", () => {
   const output = formatGitArcStatus(empty);
   assert.notEqual(output, "", "agents read silence as unknown ownership");

@@ -1467,6 +1467,46 @@ test("selected disown narrows the retained claims beneath an inactive plan", asy
   assert.deepEqual(scope?.claimedPaths, ["two.txt"]);
 });
 
+async function startSealedLayer(context: TestContext, threadId: string, paths: string[]) {
+  const fixture = await fixtureCache.copy(CONTROLLER_BASE_FIXTURE);
+  context.after(() => fixture.dispose());
+  const controller = new WorkbenchGitCheckpointController();
+  const identity = { cwd: fixture.root, threadId };
+  await controller.createAndStartPlan({ ...identity, intentName: "stack one", paths });
+  await fs.writeFile(path.join(fixture.root, "one.txt"), "sealed one\n");
+  const sealed = await controller.createProposal({ ...identity, paths: ["one.txt"], title: "seal one", description: "" });
+  await controller.stackArc({ ...identity, title: "layer" });
+  return { controller, identity, sealed };
+}
+
+test("status counts only releasable claims as clean, apart from claims holding unlanded stack content", async (context) => {
+  const { controller, identity } = await startSealedLayer(context, "release-thread", ["one.txt", "two.txt"]);
+  // Re-claiming a sealed path, as adopting a child's work does, makes it active while it still matches the sealed tip.
+  await controller.addToArc({ ...identity, paths: ["one.txt"] });
+  const before = await controller.readStatus(identity);
+  assert.deepEqual(before.cleanClaims, ["two.txt"], "clean means release frees it");
+  assert.deepEqual(before.stackedClaims, ["one.txt"]);
+  const released = await controller.releaseArc({ ...identity, disown: false });
+  assert.deepEqual(released.releasedClaims, ["two.txt"], "exactly what status called clean is released");
+  const after = await controller.readStatus(identity);
+  assert.deepEqual(after.cleanClaims, []);
+  assert.deepEqual(after.stackedClaims, ["one.txt"]);
+});
+
+test("a proposal ref diffs that proposal's own changes, whatever came after it", async (context) => {
+  const { controller, identity, sealed } = await startSealedLayer(context, "review-thread", ["one.txt", "two.txt"]);
+  await fs.writeFile(path.join(identity.cwd, "two.txt"), "later two\n");
+  const later = await controller.createProposal({ ...identity, paths: ["two.txt"], title: "later two", description: "" });
+  await fs.writeFile(path.join(identity.cwd, "one.txt"), "edited after sealing\n");
+  const lower = await controller.diff({ ...identity, ref: sealed.proposalId });
+  assert.deepEqual(lower.changes.map(change => change.path), ["one.txt"]);
+  assert.match(lower.diff, /-one\n\+sealed one/u);
+  assert.doesNotMatch(lower.diff, /edited after sealing|later two/u);
+  const upper = await controller.compare({ ...identity, ref: later.proposalId });
+  assert.deepEqual(upper.changes.map(change => change.path), ["two.txt"]);
+  await assert.rejects(controller.compare({ ...identity, ref: "no-such-proposal" }), /not found/iu);
+});
+
 const controllerCaseGroups: Array<{
   name: string;
   keys: Array<keyof ControllerFixtureState>;

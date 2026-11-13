@@ -200,8 +200,9 @@ export function renderGitArcResponse(request: WorkbenchAgentCliRequest, payload:
   }
   if (action === "release" && request.body?.action === "arcRelease" && request.body.disown !== true && claimedPaths.length) {
     lines.push(
-      "These dirty paths remain claimed:",
-      ...claimedPaths.map(escapeGitArcValue),
+      "These claims remain, dirty or holding unlanded stack-layer content:",
+      ...claimedPaths.slice(0, RETAINED_NOTICE_LIMIT).map(escapeGitArcValue),
+      ...(claimedPaths.length > RETAINED_NOTICE_LIMIT ? [`+${claimedPaths.length - RETAINED_NOTICE_LIMIT} more`] : []),
       "Set disown, optionally with paths, to release dirty claims.",
     );
   }

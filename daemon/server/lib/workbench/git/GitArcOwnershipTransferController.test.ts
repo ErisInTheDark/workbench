@@ -572,8 +572,8 @@ test("stacking keeps a parent's proposal committable through a plan-selected rel
   await controller.startArc({ cwd, threadId: "child" });
   assert.deepEqual((await controller.readScope({ cwd, threadId: "child" }))?.claimedPaths, ["one.txt"]);
   const inherited = await controller.readStatus({ cwd, threadId: "child" });
-  assert.deepEqual([inherited.dirtyClaims, inherited.cleanClaims], [[], ["one.txt"]],
-    "sealed parent content the child inherits is its baseline, not its work");
+  assert.deepEqual([inherited.dirtyClaims, inherited.cleanClaims, inherited.stackedClaims], [[], [], ["one.txt"]],
+    "sealed parent content the child inherits is its baseline, not its work, and its claim guards that unlanded content");
   await fs.writeFile(path.join(cwd, "one.txt"), "child edit\n");
   const edited = await controller.readStatus({ cwd, threadId: "child" });
   assert.deepEqual([edited.dirtyClaims, edited.cleanClaims], [["one.txt"], []]);

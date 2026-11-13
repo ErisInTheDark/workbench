@@ -1904,7 +1904,7 @@ test("adapts semantic text, useful JSON, native documents, and plain errors", ()
     releasedClaims: ["src/clean.ts"],
     scopePaths: [],
   }, { action: "arcRelease", disown: false });
-  assert.doesNotMatch(cleanReleaseResponse.stdout, /remain claimed|Set disown/u);
+  assert.doesNotMatch(cleanReleaseResponse.stdout, /claims remain|Set disown/u);
   const partialReleaseResponse = adapt("git-arc-release", {
     checkpointCommit: planRef,
     intentName: "Release clean work",
@@ -1914,8 +1914,14 @@ test("adapts semantic text, useful JSON, native documents, and plain errors", ()
   }, { action: "arcRelease", disown: false });
   assert.match(
     partialReleaseResponse.stdout,
-    /These dirty paths remain claimed:\nsrc\/dirty\.ts\n"odd\\nname\.ts"\nSet disown/u,
+    /claims remain[^\n]*:\nsrc\/dirty\.ts\n"odd\\nname\.ts"\nSet disown/u,
   );
+  const crowded = adapt("git-arc-release", {
+    checkpointCommit: planRef, intentName: "Release clean work", phase: "active", releasedClaims: ["src/clean.ts"],
+    scopePaths: Array.from({ length: 25 }, (_, index) => `kept/${index}.ts`),
+  }, { action: "arcRelease", disown: false });
+  assert.ok(!crowded.stdout.includes("kept/24.ts"), "a big kept set is counted, never listed whole");
+  assert.match(crowded.stdout, /\+15 more/u);
   assert.deepEqual(parseGitArcReceipt(partialReleaseResponse.stdout)?.removedClaims, ["src/clean.ts"]);
   assert.equal(parseGitArcReceipt(partialReleaseResponse.stdout)?.plannedPathCount, undefined);
   const transferred = adapt("git-arc-release", {

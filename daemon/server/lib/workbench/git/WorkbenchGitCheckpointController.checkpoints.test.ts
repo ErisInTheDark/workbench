@@ -321,7 +321,8 @@ checkpointTest("plans snapshot claimed work and their checked proposals feed con
   assert.equal(proposalComparison.proposalId, proposal.proposalId);
   assert.deepEqual(proposalComparison.changes.map((change) => change.path), ["selected.txt"]);
   assert.equal(proposalDiff.proposalId, proposal.proposalId);
-  assert.match(proposalDiff.diff, /after proposal/u);
+  assert.match(proposalDiff.diff, /\+implementation/u, "a proposal ref reads that proposal's own patch");
+  assert.doesNotMatch(proposalDiff.diff, /after proposal/u, "edits made after proposing are not the proposal's");
   await write(repoRoot, "unrelated.txt", "unrelated checkpoint\n");
   await checkContinuation(repoRoot, threadId, refreshedCheckpoint.checkpointCommit, proposal.proposalId);
 });
