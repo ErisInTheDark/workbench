@@ -30,7 +30,7 @@ async function withRepository(files: Record<string, string | Buffer>, body: (roo
 }
 
 async function search(controller: WorkbenchRipgrepController, cwd: string, args: string[], signal = new AbortController().signal) {
-  const response = await controller.execute({ args, cwd, harness: "codex" }, signal);
+  const response = await controller.execute({ args, cwd }, signal);
   return { status: response.status, text: await response.text() };
 }
 

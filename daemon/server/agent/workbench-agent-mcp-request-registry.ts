@@ -11,7 +11,8 @@
  * - WorkbenchAgentMcpRequestRegistry: own MCP request cancellation, steer interruption of waits and shell yield windows (including those
  *   attaching while a message is undelivered), user stops of shells and stoppable calls, shell queue skips, agent stops of yielded shells, yielded shells running on until collected or their turn ends, provider tool batches
  *   and serial call turns, wait, shell-queue and windowed live shell output and yield observation, reload-safe command re-entry, the current MCP
- *   tool generation, the exec node's shell runner, and shell policy caps with the stops a subagent's parent has yet to hear about.
+ *   tool generation, the exec node's shell runner, and shell policy caps on shells and on calls that run none, with the stops a subagent's
+ *   parent has yet to hear about.
  * - getProcessWorkbenchAgentMcpRequestRegistry: access reload-stable process state through current module methods.
  * - isWorkbenchAgentMcpSteerInterruption: identify expected steer cancellation across module generations.
  * - isWorkbenchAgentMcpCallStop: identify a deliberate stop of one shell command or stoppable call, by its user, its agent or its turn ending, across module generations.
@@ -62,7 +63,7 @@ interface WorkbenchAgentMcpRequestEntry {
   shellItemReferences?: readonly string[];
   /** Transcript references the user stops this request by: a shell's item, or a stoppable command's once its item exists. */
   stopReferences?: readonly string[];
-  /** The command that shell item runs, so its waits can name it without the row. */
+  /** The command that shell item runs, so its waits can name it without the row; or a policy-capped call's command text. */
   shellCommand?: string;
   /** Set once the shell waits for an expensive slot; kept after admission so the run timer starts there. */
   shellQueue?: { admittedAt: number | null; queuedAt: number; skip: AbortController };
@@ -75,6 +76,8 @@ interface WorkbenchAgentMcpRequestEntry {
   background?: { shellId: string; discard: boolean };
   /** The parent's shell policy rule capping how long this subagent's command may run. */
   shellLimit?: WorkbenchAgentMcpShellLimit;
+  /** Cancels the cap timer of a policy-capped call; shells are capped by their runner instead. */
+  cancelShellLimit?: () => void;
   /** A `yield_ms` shell's call before it yields; a steer aborts it so the call answers now while the command runs on. */
   yieldWindow?: AbortController;
   /** The provider's call id ordering this call in its tool batch. */
@@ -423,6 +426,18 @@ export class WorkbenchAgentMcpRequestRegistry {
     }
     if (entry.yieldWindow) this.replayUndeliveredMessages(entry);
     return {
+      /**
+       * Caps a call that runs no shell by its thread's shell policy, stopping it as its runner stops a capped shell. A
+       * call re-entering after reload keeps its first cap, so the cap runs from the original call.
+       */
+      capByShellPolicy: (limit: WorkbenchAgentMcpShellLimit, command: string) => {
+        if (entry.shellLimit) return;
+        entry.shellLimit = limit;
+        entry.shellCommand = command;
+        entry.cancelShellLimit = this.schedule(() => {
+          if (!entry.controller.signal.aborted) entry.controller.abort(this.recordShellPolicyStop(entry));
+        }, limit.limitMs);
+      },
       earlyYield: entry.yieldWindow?.signal,
       markDrainIndependent: () => { entry.drainIndependent = true; },
       /** Lets the user stop this request from the transcript item these references name. */
@@ -453,6 +468,8 @@ export class WorkbenchAgentMcpRequestRegistry {
   }
 
   private removeEntry(clientScope: WorkbenchAgentMcpClientScope, key: WorkbenchAgentMcpRequestId, entry: WorkbenchAgentMcpRequestEntry) {
+    entry.cancelShellLimit?.();
+    entry.cancelShellLimit = undefined;
     const requests = this.state.requestsByClient.get(clientScope);
     if (!requests || requests.get(key) !== entry) return;
     requests.delete(key);

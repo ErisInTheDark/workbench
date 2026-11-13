@@ -1744,6 +1744,50 @@ test("a user-stopped shell answers only the stop sentence, found through its Cod
   assert.deepEqual(errors, [], "an expected stop is not logged as a failure");
 });
 
+test("a subagent's rg call ends at its parent's shell policy cap, matched as its CLI form, and is reported to that parent", async () => {
+  const caps: Array<{ fire: () => void; delayMs: number }> = [];
+  const requestRegistry = new WorkbenchAgentMcpRequestRegistry(undefined, Date.now, (fire, delayMs) => {
+    caps.push({ fire, delayMs });
+    return () => undefined;
+  });
+  const threadId = WorkbenchThreadIdSchema.parse("child");
+  const matched: string[] = [];
+  const searching = deferred<void>();
+  const reason = "Stopped by your parent's shell policy after 30s (rule: pattern /wb rg/).";
+  const controller = new WorkbenchAgentMcpController({
+    tools: () => ({
+      caller: async () => ({ harness: "claude", threadId, cwd: process.cwd() }),
+      describe: async () => ({ shellDescription: "test" }),
+      patchClaims: async () => "",
+    }),
+    daemonOrigin: "http://127.0.0.1:4500", requestRegistry,
+    readShellLimit: async (_threadId, command) => {
+      matched.push(command);
+      return { limitMs: 30_000, label: "pattern /wb rg/", reason };
+    },
+    executeCommand: async (_request, signal) => await new Promise<Response>((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      searching.resolve();
+    }),
+  });
+  const scope = { clientScope: "client", projectLocal: false, provider: "claude", subagent: true };
+  try {
+    const step = controller.call(scope, {
+      arguments: { args: ["needle", "src"] }, meta: {}, name: "rg", requestId: 1, signal: new AbortController().signal,
+    });
+    await searching.promise;
+    assert.deepEqual(matched, ["wb rg -- needle src"]);
+    assert.deepEqual(caps.map(cap => cap.delayMs), [30_000]);
+    caps[0]!.fire();
+    const finished = await step;
+    assert.ok(finished.kind === "result");
+    assert.deepEqual(finished.result, { content: [{ type: "text", text: reason }], isError: true });
+    assert.deepEqual(requestRegistry.takeShellPolicyStops(threadId), [{ command: "wb rg -- needle src", limitMs: 30_000, label: "pattern /wb rg/" }]);
+  } finally {
+    requestRegistry.dispose();
+  }
+});
+
 test("parallel shells are offered only to a provider that names its calls and an ingress that orders the rest", async () => {
   const describe = (namesCalls: boolean) => new WorkbenchAgentMcpController({
     tools: () => ({

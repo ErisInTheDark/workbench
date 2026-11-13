@@ -99,6 +99,41 @@ test("a policy-capped shell's limit stops it as a call stop and is reported to i
   }
 });
 
+test("a policy-capped call stops at its cap and is reported once, while one ending first is never stopped", () => {
+  const timers = new Map<number, { fire: () => void; cancelled: boolean }>();
+  const registry = new WorkbenchAgentMcpRequestRegistry(undefined, Date.now, (fire, delayMs) => {
+    const timer = { fire, cancelled: false };
+    timers.set(delayMs, timer);
+    return () => { timer.cancelled = true; };
+  });
+  const owner = {};
+  const threadId = WorkbenchThreadIdSchema.parse("child");
+  const limit = (limitMs: number) => ({ limitMs, label: "pattern /wb rg/", reason: `Stopped by your parent's shell policy after ${limitMs}ms.` });
+  const slow = registry.register("client-1", 1, { owner, toolName: "rg" });
+  const quick = registry.register("client-1", 2, { owner, toolName: "rg" });
+  try {
+    for (const [registration, limitMs] of [[slow, 30_000], [quick, 60_000]] as const) {
+      registration.setWorkbenchThreadId(threadId);
+      registration.capByShellPolicy(limit(limitMs), "wb rg -- needle src");
+    }
+    slow.capByShellPolicy(limit(1_000), "wb rg -- needle src");
+    assert.equal(timers.has(1_000), false, "a re-entered call keeps its first cap");
+
+    timers.get(30_000)!.fire();
+    assert.ok(isWorkbenchAgentMcpCallStop(slow.signal.reason));
+    assert.equal((slow.signal.reason as Error).message, limit(30_000).reason);
+    assert.deepEqual(registry.takeShellPolicyStops(threadId), [{ command: "wb rg -- needle src", limitMs: 30_000, label: "pattern /wb rg/" }]);
+
+    quick.unregister();
+    assert.equal(timers.get(60_000)!.cancelled, true, "a finished call's cap is cancelled");
+    assert.equal(quick.signal.aborted, false);
+    assert.deepEqual(registry.takeShellPolicyStops(threadId), []);
+  } finally {
+    slow.unregister();
+    quick.unregister();
+  }
+});
+
 test("a stoppable call stops by its transcript item once it names one, and only in its own thread", () => {
   const registry = new WorkbenchAgentMcpRequestRegistry(undefined, () => 5_000);
   const owner = {};

@@ -27,7 +27,7 @@ function claimsCovering(cwd: string, claimed: readonly string[]): WorkbenchFileR
 }
 
 async function remove(controller: WorkbenchFileRemovalController, cwd: string, paths: string[], recursive = false) {
-  const response = await controller.execute({ cwd, harness: "claude", paths, recursive, threadId: "wb-thread" }, new AbortController().signal);
+  const response = await controller.execute({ cwd, paths, recursive, threadId: "wb-thread" }, new AbortController().signal);
   return { ok: response.ok, text: await response.text() };
 }
 

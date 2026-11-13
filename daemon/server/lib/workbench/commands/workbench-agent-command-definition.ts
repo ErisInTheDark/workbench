@@ -147,6 +147,11 @@ export interface WorkbenchAgentCommandDefinition {
   mcpWaitTimeout?: false;
   /** The user may stop a running call from its transcript row, as they can a running shell. */
   mcpUserStoppable?: boolean;
+  /**
+   * Its MCP calls run under a subagent's shell policy, matched as this command text; its CLI form needs none, since the
+   * shell running it is already capped.
+   */
+  mcpShellPolicyCommand?: (input: object) => string;
   /** Its behaviour follows one cwd, so MCP callers, who cannot `cd`, may name it as `workdir`. */
   mcpWorkdir?: true;
   /** Tool ids its MCP result reveals in full, once per agent context, because calling it means the agent needs them next. */
@@ -174,6 +179,7 @@ interface TypedWorkbenchAgentCommandDefinition<TSchema extends z.ZodType<object>
   mcpSteerInterruptible?: boolean;
   mcpWaitTimeout?: false;
   mcpUserStoppable?: boolean;
+  mcpShellPolicyCommand?: (input: z.output<TSchema>) => string;
   mcpWorkdir?: true;
   mcpRevealsTools?: readonly string[];
   parseCliArgs(args: string[]): z.input<TSchema>;
@@ -209,6 +215,7 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
     });
     return request;
   };
+  const shellPolicyCommand = definition.mcpShellPolicyCommand;
   return {
     aliases: definition.aliases,
     audience: definition.audience,
@@ -227,6 +234,9 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
     mcpSteerInterruptible: definition.mcpSteerInterruptible,
     mcpWaitTimeout: definition.mcpWaitTimeout,
     mcpUserStoppable: definition.mcpUserStoppable,
+    ...(shellPolicyCommand
+      ? { mcpShellPolicyCommand: (input: object) => shellPolicyCommand(definition.inputSchema.parse(input)) }
+      : {}),
     mcpWorkdir: definition.mcpWorkdir,
     mcpRevealsTools: definition.mcpRevealsTools,
     usage: definition.usage,

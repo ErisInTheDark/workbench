@@ -29,7 +29,7 @@ test("live provider tests admit only explicit modes and the exact scenario", asy
     assert.equal(parsed.kind, "request");
     if (parsed.kind !== "request") continue;
     assert.deepEqual(parsed.request, {
-      body: { cwd: context.cwd, file, providers },
+      body: { cwd: context.cwd, callerThreadId: context.callerThreadId, file, providers },
       method: "POST",
       path: "/internal/test/live-scenario",
       responseKind: "native",
@@ -37,7 +37,9 @@ test("live provider tests admit only explicit modes and the exact scenario", asy
   }
 
   const cold = await parseWorkbenchAgentCliCommand(["test", "live", "--codex=fake", "--compaction=cold", "--", file], context);
-  assert.deepEqual(cold.kind === "request" ? cold.request.body : null, { cwd: context.cwd, file, providers: { codex: "fake" }, compaction: "cold" });
+  assert.deepEqual(cold.kind === "request" ? cold.request.body : null, {
+    cwd: context.cwd, callerThreadId: context.callerThreadId, file, providers: { codex: "fake" }, compaction: "cold",
+  });
 
   for (const args of [
     ["test", "live", "--opencode=paid"],
@@ -59,7 +61,7 @@ test("modeless scenarios take no provider modes, and provider journeys still req
     const parsed = await parseWorkbenchAgentCliCommand(["test", "live", "--", file], context);
     assert.equal(parsed.kind, "request");
     if (parsed.kind === "request") {
-      assert.deepEqual(parsed.request.body, { cwd: context.cwd, file });
+      assert.deepEqual(parsed.request.body, { cwd: context.cwd, callerThreadId: context.callerThreadId, file });
       assert.equal(parsed.request.path, "/internal/test/live-scenario");
     }
   }

@@ -1097,6 +1097,11 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       const denial = refusal ? describeWorkbenchCommandRefusal(refusal, toolName, caller.harness) : await this.readModeToolDenial(caller.threadId, toolName, input);
       if (denial) return { kind: "result", unregister, result: { isError: true, content: [{ type: "text" as const, text: denial }] } };
       const { input: commandInput, cwd } = await resolveWorkbenchMcpWorkdir(definition, input, caller.cwd);
+      if (definition.mcpShellPolicyCommand) {
+        const command = definition.mcpShellPolicyCommand(commandInput);
+        const limit = await this.readShellLimit(caller.threadId, command);
+        if (limit) registration.capByShellPolicy(limit, command);
+      }
       if (signal.aborted) throw signal.reason;
       const request = await definition.buildRequestFromJson(commandInput, {
         callerHarness: caller.harness,

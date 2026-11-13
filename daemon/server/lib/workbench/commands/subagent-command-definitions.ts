@@ -270,7 +270,7 @@ const approval = defineWorkbenchAgentCommand({
 });
 
 const shellPolicy = defineWorkbenchAgentCommand({
-  description: "Show, replace or clear (rules: []) the shell policy capping how long your children's commands run; your own commands are never capped. The most specific matching rule caps each command: profile and pattern, then pattern, then profile, then the rule with neither. A child's own timeout_ms can only shorten its cap. Applies to current and future children.",
+  description: "Show, replace or clear (rules: []) the shell policy capping how long your children's commands and rg searches run; patterns see an rg search as `wb rg -- <args>`. Your own are never capped. The most specific matching rule caps each command: profile and pattern, then pattern, then profile, then the rule with neither. A child's own timeout_ms can only shorten its cap. Applies to current and future children.",
   helpGroups: ["subagent"],
   mcpDeferred: true,
   words: ["subagent", "shell", "policy"],

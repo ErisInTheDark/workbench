@@ -22,6 +22,7 @@ const ripgrep = defineWorkbenchAgentCommand({
   effects: { idempotent: true, readOnly: true },
   helpGroups: ["rg"],
   mcpCodeModeEligible: true,
+  mcpShellPolicyCommand: input => `wb rg -- ${input.args.join(" ")}`,
   words: ["rg"],
   usage: "wb rg -- <rg args>",
   inputSchema: z.object({ args: ripgrepArguments }).strict(),
