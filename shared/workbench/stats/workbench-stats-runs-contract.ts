@@ -7,7 +7,7 @@
  * - StatsRunFiguresSchema/StatsRunFigures: what a set of finished runs typically took, cost and looked like.
  * - StatsRunEffortSchema/StatsRunEffort: the figures of one model's runs at one effort.
  * - StatsRunModelSchema/StatsRunModel: finished runs of one provider's model, whatever source served it: all of them, and per effort.
- * - WorkbenchStatsRunsSchema/WorkbenchStatsRuns: comparison across models of finished threads that went through the full workflow loop.
+ * - WorkbenchStatsRunsSchema/WorkbenchStatsRuns: comparison across models of finished full workflow loops, each loop of a thread its own run.
  */
 import { z } from "zod";
 import { ProviderKeySchema as harness } from "../provider/provider-key.ts";

@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchRunStatsRepository: read finished threads' recorded turn work and usage in scope, subagents included,
- *   price them on read, and summarise them per model and effort.
+ * - default WorkbenchRunStatsRepository: read threads' recorded turn work and usage in scope, subagents included, price
+ *   them on read, and summarise their finished workflow loops per model and effort.
  */
 import type Database from "better-sqlite3";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -10,7 +10,7 @@ import {
   WORKBENCH_STATS_USAGE_DATA_VERSION, cumulativeUsage, usageDelta,
   type WorkbenchCumulativeTokenUsage, type WorkbenchCumulativeUsageColumns,
 } from "workbench-shared/workbench/stats/workbench-stats-usage";
-import { summariseRuns, type RunThread, type RunTurn } from "../../stats/run-summary.ts";
+import { summariseRuns, type RunPeriod, type RunThread, type RunTurn } from "../../stats/run-summary.ts";
 import { estimateUsageCost } from "../../stats/token-cost.ts";
 import { TURN_WORK_VERSION } from "./WorkbenchTurnWorkRepository.ts";
 
@@ -32,8 +32,7 @@ type TurnRow = { [Key in keyof WorkbenchCumulativeUsageColumns]: number | null }
 export default class WorkbenchRunStatsRepository {
   constructor(private readonly database: Database.Database) {}
 
-  /** `period.endedAt` is exclusive. A thread belongs to the period its last turn ended in. */
-  read(projectIds: readonly string[] | null, period: { startedAt: number; endedAt: number }): WorkbenchStatsRuns {
+  read(projectIds: readonly string[] | null, period: RunPeriod): WorkbenchStatsRuns {
     const rows = this.database.prepare(`
       SELECT turn.thread_id, turn.id turn_id, turn.turn_index, turn.harness_id,
         COALESCE(turn.ended_at, turn.started_at, turn.created_at) ended_at,
@@ -42,7 +41,6 @@ export default class WorkbenchRunStatsRepository {
         usage.cumulative_reasoning_output_tokens, usage.cumulative_total_tokens,
         attribution.model attribution_model, profile.model profile_model, profile.reasoning_effort, work.user_inputs
       FROM workbench_threads thread
-      JOIN workbench_thread_lifecycle lifecycle ON lifecycle.thread_id = thread.id AND lifecycle.agent_status = 'completed'
       JOIN thread_turns turn ON turn.thread_id = thread.id
       LEFT JOIN thread_turn_usage usage ON usage.turn_id = turn.id AND usage.usage_data_version = @version
       LEFT JOIN thread_usage_model_attributions attribution ON attribution.turn_id = turn.id
@@ -65,19 +63,20 @@ export default class WorkbenchRunStatsRepository {
       if (turns) turns.push(row);
       else byThread.set(row.thread_id, [row]);
     }
-    // A thread with a turn that expired unrecorded would read shorter than it was, so it is no run.
-    const finished = [...byThread.values()].filter((turns) => {
-      const endedAt = turns.at(-1)!.ended_at;
-      return endedAt >= period.startedAt && endedAt < period.endedAt && turns.every((turn) => turn.user_inputs !== null);
+    // Trailing unrecorded turns are still running, so only the loop they belong to is unfinished. An earlier one expired
+    // unrecorded, which leaves the modes every later turn carries unknown, so its thread has no runs.
+    const recorded = [...byThread.values()].flatMap((turns) => {
+      const kept = turns.slice(0, turns.findLastIndex((turn) => turn.user_inputs !== null) + 1);
+      return kept.length && kept.every((turn) => turn.user_inputs !== null) ? [kept] : [];
     });
-    const segments = this.#segments(finished.flat().map((turn) => turn.turn_id));
-    return summariseRuns(finished.map((turns): RunThread => {
+    const segments = this.#segments(recorded.flat().map((turn) => turn.turn_id));
+    return summariseRuns(recorded.map((turns): RunThread => {
       let previous: WorkbenchCumulativeTokenUsage | undefined;
       return {
         turns: turns.map((turn): RunTurn => {
           const model = turn.model || turn.attribution_model || turn.profile_model;
           const identity = { provider: turn.harness_id, model, effort: turn.reasoning_effort };
-          const work = { userInputs: turn.user_inputs ?? 0, segments: segments.get(turn.turn_id) ?? [] };
+          const work = { userInputs: turn.user_inputs ?? 0, endedAt: turn.ended_at, segments: segments.get(turn.turn_id) ?? [] };
           if (turn.cumulative_total_tokens === null) return { ...identity, ...work, costUsd: 0 };
           const cumulative = cumulativeUsage({
             cumulative_cache_write_input_tokens: turn.cumulative_cache_write_input_tokens ?? 0,
@@ -99,7 +98,7 @@ export default class WorkbenchRunStatsRepository {
           return { ...identity, ...work, costUsd: estimate?.totalUsd ?? null };
         }),
       };
-    }));
+    }), period);
   }
 
   #segments(turnIds: readonly string[]) {

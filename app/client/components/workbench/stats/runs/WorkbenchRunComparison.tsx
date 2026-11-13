@@ -63,7 +63,7 @@ export default function WorkbenchRunComparison() {
           </div>
         </div>
       ) : (
-        <p className={`m-0 py-1 text-[0.8rem] text-fg/muted ${statsRevealClassName}`}>No thread finished a full run in this period.</p>
+        <p className={`m-0 py-1 text-[0.8rem] text-fg/muted ${statsRevealClassName}`}>No full workflow loop finished in this period.</p>
       )}
     </section>
   );

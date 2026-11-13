@@ -1,6 +1,6 @@
 /*
  * No production exports. Tests protect cumulative token arithmetic/filtering, distinct claimants, pricing attribution, nullable rate
- * windows, and per-account limit history.
+ * windows, per-account limit history, and which threads' recorded turns runs are read from.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -712,7 +712,7 @@ test("project scope reads exactly the selected projects and breaks usage down by
   } finally { database.close(); }
 });
 
-test("runs are completed full-loop threads, subagents included, whose every turn has work recorded under the current rule", () => {
+test("runs are full loops of any thread, subagents included, whose turns have work recorded under the current rule, a running turn aside", () => {
   const database = createDatabase();
   try {
     const now = Date.UTC(2026, 8, 4, 12);
@@ -739,9 +739,15 @@ test("runs are completed full-loop threads, subagents included, whose every turn
     finish("stale", "topLevel", "completed");
     database.prepare("DELETE FROM thread_turn_work WHERE turn_id = 'unrecorded'").run();
     database.prepare("UPDATE thread_turn_work SET work_version = 1 WHERE turn_id = 'stale'").run();
+    new WorkbenchTranscriptRepository(database).settle([{
+      createdAt: now, durationMs: null, endedAt: null, harnessId: "codex", kind: "turn", nativeLocation: "C:/project",
+      nativeThreadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse("done"), nativeTurnId: fixtureIdentitySchemas.NativeTurnIdSchema.parse("done-next"),
+      startedAt: now, state: "inProgress", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("done"),
+      turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("done-next"), turnIndex: 1,
+    }]);
     const result = new WorkbenchStatsRepository(database).read({ projectIds: [testProjectIds.project], range: "7d", section: "runs" }, now);
     assert.equal(WorkbenchStatsResponseSchema.safeParse(result).success, true);
-    assert.deepEqual(result.runs.models.map(({ all, model, provider }) => [provider, model, all.runs]), [["codex", "gpt-5.4", 2]]);
+    assert.deepEqual(result.runs.models.map(({ all, model, provider }) => [provider, model, all.runs]), [["codex", "gpt-5.4", 3]]);
     assert.equal(result.runs.models[0]!.all.costUsd?.median, priced("gpt-5.4", "codex", 200_000, 0));
     assert.equal(new WorkbenchStatsRepository(database).read({ projectIds: [], range: "7d", section: "runs" }, now).runs.models.length, 0);
   } finally { database.close(); }

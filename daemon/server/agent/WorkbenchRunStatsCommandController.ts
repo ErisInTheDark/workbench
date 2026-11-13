@@ -40,7 +40,7 @@ export default class WorkbenchRunStatsCommandController {
 
     const total = models.reduce((sum, model) => sum + model.all.runs, 0);
     const lines = [
-      `${range} · ${project ? project.name : "all projects"} · ${total.toLocaleString("en-US")} finished runs (completed threads that went through Inspect, Brief, Implement and Review; subagents included)`,
+      `${range} · ${project ? project.name : "all projects"} · ${total.toLocaleString("en-US")} finished runs (workflow loops through Inspect, Brief, Implement and Review; a thread runs once per loop; subagents included)`,
       "Medians per model over all its runs, then per effort. Work excludes waits; cost is plan-scaled on subscription harnesses.",
       "",
       " Runs  Work  (range)          Cost  Steers  Model / effort · phases",
@@ -49,7 +49,7 @@ export default class WorkbenchRunStatsCommandController {
       lines.push(row(model.all, `${model.provider} ${model.model ?? "unrecorded model"}`));
       for (const effort of model.efforts) lines.push(row(effort, `  ${effort.effort}`));
     }
-    if (!models.length) lines.push("No thread finished a full run in this period.");
+    if (!models.length) lines.push("No full workflow loop finished in this period.");
     return new Response(`${lines.join("\n")}\n`);
   }
 }

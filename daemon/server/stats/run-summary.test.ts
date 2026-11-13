@@ -1,28 +1,29 @@
 /*
- * No production exports. Node tests protect how finished threads become run figures: which threads are runs at all, the
- * model and effort a thread joins, all-effort figures counted over every run, carried modes, phases that add up to the
- * typical run, cost following work time, what makes a thread unpriced, and which runs each shape counts.
+ * No production exports. Node tests protect how threads become run figures: where one workflow loop ends and the next
+ * begins, which loops are runs at all, the period a run belongs to, the model and effort a run joins, all-effort figures
+ * counted over every run, carried modes, phases that add up to the typical run, cost following work time, what makes a
+ * run unpriced, and which runs each shape counts.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { summariseRuns, type RunThread, type RunTurn } from "./run-summary.ts";
+import { summariseRuns as summariseRunsIn, type RunThread, type RunTurn } from "./run-summary.ts";
 
 const MINUTE = 60_000;
 const LOOP = ["Inspect", "Brief", "Implement", "Review"];
+const ALWAYS = { startedAt: -Infinity, endedAt: Infinity };
+const summariseRuns = (threads: readonly RunThread[]) => summariseRunsIn(threads, ALWAYS);
 const turn = (fact: Partial<RunTurn> & Pick<RunTurn, "segments">): RunTurn => ({
-  provider: "claude", model: "opus", effort: "medium", costUsd: 0, userInputs: 0, ...fact,
+  provider: "claude", model: "opus", effort: "medium", costUsd: 0, userInputs: 0, endedAt: 0, ...fact,
 });
-/** The turns, then a workless pass through whichever loop modes they skipped, so the thread is a full loop. */
+const loopTurn = (fact: Partial<RunTurn> = {}) => turn({ segments: LOOP.map((mode) => ({ mode, workMs: MINUTE })), ...fact });
+/** A workless pass through whichever loop modes the turns skip, then the turns, then Review, so the thread is one full loop. */
 function looped(...turns: RunTurn[]): RunThread {
   const seen = new Set(turns.flatMap(({ segments }) => segments.map(({ mode }) => mode?.toLowerCase())));
-  const last = turns.at(-1)!;
-  return {
-    turns: [...turns, {
-      ...last, costUsd: 0, userInputs: 0,
-      segments: LOOP.filter((mode) => !seen.has(mode.toLowerCase())).map((mode) => ({ mode, workMs: 0 })),
-    }],
-  };
+  const workless = (modes: readonly string[]): RunTurn => ({
+    ...turns[0]!, costUsd: 0, userInputs: 0, segments: modes.map((mode) => ({ mode, workMs: 0 })),
+  });
+  return { turns: [workless(LOOP.slice(0, -1).filter((mode) => !seen.has(mode.toLowerCase()))), ...turns, workless(["Review"])] };
 }
 const run = (minutes: number, fact: Partial<RunTurn> = {}) => looped(turn({ segments: [{ mode: "Implement", workMs: minutes * MINUTE }], ...fact }));
 const worked = (phases: ReadonlyArray<{ mode: string; workMs: number }>) => phases.filter(({ workMs }) => workMs > 0).map(({ mode, workMs }) => [mode, workMs]);
@@ -30,7 +31,7 @@ const close = (actual: number | null | undefined, expected: number) => assert.ok
   typeof actual === "number" && Math.abs(actual - expected) <= 1e-6, `${actual} is not ${expected}`,
 );
 
-test("only a thread that passed through Inspect, Brief, Implement and Review is a run, however the modes are spelled", () => {
+test("only a loop that passed through Inspect, Brief, Implement and Review is a run, however the modes are spelled", () => {
   const through = (...modes: string[]) => ({ turns: [turn({ segments: modes.map((mode) => ({ mode, workMs: MINUTE })) })] });
   const { models } = summariseRuns([
     through("Inspect", "Brief", "Implement", "Review"),
@@ -48,6 +49,48 @@ test("a mode passed through without measurable work still completes the loop", (
   assert.equal(models[0]?.all.runs, 1);
 });
 
+test("every loop of a thread is its own run", () => {
+  const [model] = summariseRuns([{ turns: [loopTurn({ userInputs: 1 }), loopTurn({ userInputs: 1 }), loopTurn({ userInputs: 1 })] }]).models;
+  assert.deepEqual([model!.all.runs, model!.all.workMs.median, model!.all.steers], [3, 4 * MINUTE, 0]);
+});
+
+test("a loop spanning turns is one run, and a turn opening in Review starts the next loop with its opening work", () => {
+  const { models } = summariseRuns([{ turns: [
+    turn({ userInputs: 1, segments: [{ mode: "Inspect", workMs: MINUTE }, { mode: "Brief", workMs: MINUTE }] }),
+    turn({ userInputs: 1, segments: [{ mode: null, workMs: MINUTE }, { mode: "Implement", workMs: MINUTE }, { mode: "Review", workMs: MINUTE }] }),
+    turn({
+      model: "sonnet", userInputs: 1,
+      segments: [{ mode: null, workMs: 2 * MINUTE }, ...LOOP.map((mode) => ({ mode, workMs: MINUTE }))],
+    }),
+  ] }]);
+  assert.deepEqual(models.map(({ model, all }) => [model, all.runs, all.workMs.median, all.steers]), [
+    ["opus", 1, 5 * MINUTE, 1], ["sonnet", 1, 6 * MINUTE, 0],
+  ]);
+  const phases = models[1]!.all.phases;
+  assert.deepEqual(phases.map(({ mode }) => mode), LOOP);
+  close(phases[0]!.workMs, 3 * MINUTE);
+});
+
+test("work reopened after Review within one turn starts the next loop", () => {
+  const segments = [...LOOP, ...LOOP].map((mode) => ({ mode, workMs: MINUTE }));
+  assert.equal(summariseRuns([{ turns: [turn({ userInputs: 2, segments })] }]).models[0]?.all.runs, 2);
+});
+
+test("a turn answered without leaving Review stays with its loop, and a loop short of Review is still running", () => {
+  const [model] = summariseRuns([{ turns: [
+    loopTurn({ userInputs: 1 }),
+    turn({ userInputs: 1, segments: [{ mode: null, workMs: MINUTE }] }),
+    turn({ userInputs: 1, segments: [{ mode: "Inspect", workMs: MINUTE }, { mode: "Brief", workMs: MINUTE }, { mode: "Implement", workMs: MINUTE }] }),
+  ] }]).models;
+  assert.deepEqual([model!.all.runs, model!.all.workMs.median, model!.all.steers], [1, 5 * MINUTE, 1]);
+});
+
+test("a run belongs to the period its last turn ended in", () => {
+  const thread = { turns: [loopTurn({ endedAt: 10 }), loopTurn({ endedAt: 20 })] };
+  assert.equal(summariseRunsIn([thread], { startedAt: 15, endedAt: 25 }).models[0]?.all.runs, 1);
+  assert.equal(summariseRunsIn([thread], { startedAt: 0, endedAt: 20 }).models[0]?.all.runs, 1);
+});
+
 test("one model reached through two sources is one model, with the runs of both", () => {
   const { models } = summariseRuns([
     run(10, { provider: "opencode", model: "opencode-go/deepseek-flash", effort: "high" }),
@@ -56,7 +99,7 @@ test("one model reached through two sources is one model, with the runs of both"
   assert.deepEqual(models.map(({ all, model }) => [model, all.runs, all.workMs.median]), [["deepseek-flash", 2, 20 * MINUTE]]);
 });
 
-test("a thread joins the model that did most of its work, at that model's main effort, with its whole work time", () => {
+test("a run joins the model that did most of its work, at that model's main effort, with its whole work time", () => {
   const { models } = summariseRuns([looped(
     turn({ model: "sonnet", segments: [{ mode: "Inspect", workMs: 25 * MINUTE }] }),
     turn({ model: "opus", effort: "low", segments: [{ mode: "Implement", workMs: 10 * MINUTE }] }),
@@ -123,7 +166,7 @@ test("a turn's cost follows its work time across the modes it passed through", (
   close(model!.all.phases.find(({ mode }) => mode === "Review")!.costUsd, 2.5);
 });
 
-test("a thread with an unpriced turn has no cost, and runs of only such threads show none", () => {
+test("a run with an unpriced turn has no cost, and a model with only such runs shows none", () => {
   const [model] = summariseRuns([looped(
     turn({ costUsd: 3, segments: [{ mode: "Inspect", workMs: MINUTE }] }),
     turn({ costUsd: null, segments: [{ mode: "Implement", workMs: MINUTE }] }),
@@ -146,6 +189,6 @@ test("steers are the user inputs after the opening message", () => {
   assert.equal(model!.all.steers, 3);
 });
 
-test("a thread with no measured work is no run", () => {
+test("a loop with no measured work is no run", () => {
   assert.deepEqual(summariseRuns([looped(turn({ segments: [{ mode: "Inspect", workMs: 0 }] }))]).models, []);
 });
