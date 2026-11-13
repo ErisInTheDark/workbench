@@ -32,7 +32,8 @@ const compactionSchema = z.enum(["warm", "cold"]);
 const threadScenario = z.object({ file: z.literal(THREAD_SCENARIO), providers: providersSchema, compaction: compactionSchema.optional() });
 const modelessScenario = z.object({ file: z.enum(MODELESS_SCENARIOS) });
 const isModelessScenario = (file: string): file is typeof MODELESS_SCENARIOS[number] => (MODELESS_SCENARIOS as readonly string[]).includes(file);
-const cwd = { cwd: z.string().trim().min(1) };
+/** The caller's thread lets the scenario read other threads' held paths through that caller's arc tree. */
+const cwd = { cwd: z.string().trim().min(1), callerThreadId: z.string().trim().min(1).nullish() };
 
 /** One flat object, since a union cannot list as an MCP tool input; per-scenario rules move into the refinement. */
 const scenarioSchema = z.object({
@@ -93,8 +94,8 @@ const liveScenario = defineWorkbenchAgentCommand({
     }
     return threadScenario.parse({ file, providers, ...compaction === undefined ? {} : { compaction } });
   },
-  buildRequest(input, { cwd }) {
-    return postWorkbenchAgentCommand("/internal/test/live-scenario", { cwd, ...input });
+  buildRequest(input, { callerThreadId, cwd }) {
+    return postWorkbenchAgentCommand("/internal/test/live-scenario", { cwd, callerThreadId, ...input });
   },
 });
 

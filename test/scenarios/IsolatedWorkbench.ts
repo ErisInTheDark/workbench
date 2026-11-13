@@ -4,8 +4,8 @@
  * - IsolatedWorkbenchProcessEvent: typed child output or structured daemon diagnostics.
  * - IsolatedWorkbenchPeerDaemon: another isolated installation's daemon, as one app reaches it over loopback.
  * - IsolatedWorkbenchSignalCleanup: settle registered scenario cleanup before a signalled test process exits.
- * - default IsolatedWorkbench: boot current source with private storage, install provider runtimes, reach other isolated daemons, and own
- *   its socket/process cleanup.
+ * - default IsolatedWorkbench: boot current source (other threads' held paths as the caller's arc tree holds them) with private storage,
+ *   install provider runtimes, reach other isolated daemons, and own its socket/process cleanup.
  * - removeIsolatedWorkbenchWorkspace: clean one validated stopped workspace.
  * - stopIsolatedWorkbenchProcesses: retire fixture processes while collecting every stop result.
  * - CLAUDE_NATIVE_INSTRUCTION_SENTINEL: catch native CLAUDE.md leakage into managed prompts.
@@ -29,6 +29,7 @@ export const CLAUDE_NATIVE_INSTRUCTION_SENTINEL = "NATIVE_CLAUDE_INSTRUCTION_FOR
 export const WORKBENCH_INSTRUCTION_SENTINEL = "WORKBENCH_MANAGED_INSTRUCTION_REQUIRED";
 import Database from "better-sqlite3";
 import { createSpawnOptions } from "../../daemon/server/process-helpers";
+import { readArcTreeCopyView } from "../arc-tree-copies";
 import IsolatedWorkbenchProcess from "./IsolatedWorkbenchProcess";
 import WorkbenchAppRpcClient from "../../app/client/workbench/app/WorkbenchAppRpcClient";
 import WorkbenchWorkspaceClient from "../../app/client/workbench/app/WorkbenchWorkspaceClient";
@@ -337,15 +338,23 @@ export default class IsolatedWorkbench {
     const project = path.join(root, "projects", "fixture");
     await fs.mkdir(project, { recursive: true });
     const ignored = new Set(["node_modules", ".workbench", ".git", ".next", "dist", "target", ".env.local"]);
-    for (const directory of ["app", "daemon", "shared", "instructions", "package", "scripts"]) {
+    const directories = ["app", "daemon", "shared", "instructions", "package", "scripts"];
+    const files = ["package.json", "wb", ".gitignore"];
+    const arcTree = readArcTreeCopyView();
+    for (const directory of directories) {
       signal.throwIfAborted();
       await fs.cp(path.join(source, directory), path.join(project, directory), {
-        recursive: true, filter: (file) => !ignored.has(path.basename(file)),
+        recursive: true, filter: (file) => !ignored.has(path.basename(file)) && !arcTree?.lacks(file),
       });
     }
-    await fs.copyFile(path.join(source, "package.json"), path.join(project, "package.json"));
-    await fs.copyFile(path.join(source, "wb"), path.join(project, "wb"));
-    await fs.copyFile(path.join(source, ".gitignore"), path.join(project, ".gitignore"));
+    for (const file of files) await fs.copyFile(path.join(source, file), path.join(project, file));
+    await arcTree?.overlay({
+      source, destination: project,
+      copied: relative => {
+        const parts = relative.split(path.sep);
+        return parts.length === 1 ? files.includes(relative) : directories.includes(parts[0]!) && !parts.some(part => ignored.has(part));
+      },
+    });
     await fs.mkdir(path.join(project, ".workbench"), { recursive: true });
     await fs.copyFile(path.join(source, "test/scenarios/isolated-shutdown.mjs"), path.join(project, ".workbench/isolated-shutdown.mjs"));
     await fs.symlink(path.join(source, "node_modules"), path.join(project, "node_modules"), "junction");

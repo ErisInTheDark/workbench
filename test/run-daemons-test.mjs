@@ -3,7 +3,6 @@
  */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawn } from "node:child_process";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const file = "test/scenarios/daemons.scenario.test.ts";
@@ -13,15 +12,10 @@ if (args.length && (args.length !== 1 || args[0] !== file)) {
   process.exitCode = 1;
 } else {
   process.chdir(path.join(root, "daemon"));
-  const { default: ProjectTestRunner } = await import("./ProjectTestRunner.ts");
+  const { default: runScenario } = await import("./scenario-runner.ts");
   console.log("Two isolated daemons behind one app, with fake Codex turns.");
   // Fifteen minutes for two installations and their scripted turns, with the remaining minute reserved for cleanup.
-  const result = await new ProjectTestRunner(root, {
-    testConcurrency: 1, testTimeoutMs: 960_000,
-    fileTimeoutMs: 960_000,
-    spawnProcess: (command, args, options) => spawn(command,
-      args.map((arg) => arg.startsWith("--test-reporter=") ? "--test-reporter=spec" : arg), options),
-  }).run([file]);
+  const result = await runScenario(root, file, { testTimeoutMs: 960_000, fileTimeoutMs: 960_000 });
   if (result.signal !== null) process.kill(process.pid, result.signal);
   else process.exitCode = result.exitCode ?? 1;
 }

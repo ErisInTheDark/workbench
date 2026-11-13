@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - WorkbenchAgentCommandLiveScenarioControllerOptions: inject filesystem, process and retirement boundaries.
- * - default WorkbenchAgentCommandLiveScenarioController: run allowlisted live scenarios one at a time in arrival order, streaming
- *   each run's output (saying at once when it must wait) and ending it with its exit line.
+ * - default WorkbenchAgentCommandLiveScenarioController: run allowlisted live scenarios one at a time in arrival order, as their caller
+ *   (so they read through its arc tree), streaming each run's output (saying at once when it must wait) and ending it with its exit line.
  */
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { realpath } from "node:fs/promises";
@@ -139,7 +139,10 @@ export default class WorkbenchAgentCommandLiveScenarioController {
       ...providers,
       request.file,
     ], {
-      ...createSpawnOptions(root, { ...process.env, ...environment }, true),
+      // The caller's identity lets the scenario runner read other threads' held paths through that caller's arc tree.
+      ...createSpawnOptions(root, {
+        ...process.env, ...environment, ...request.callerThreadId ? { WORKBENCH_THREAD_ID: request.callerThreadId } : {},
+      }, true),
       stdio: ["ignore", "pipe", "pipe"],
     });
     const capture = (chunk: Buffer | string) => write(chunk);

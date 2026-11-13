@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WorkbenchBootstrapCommand from "../../package/WorkbenchBootstrapCommand.mjs";
 import resolveWorkbenchDataRoot from "../../package/workbench-data-root.mjs";
+import { readArcTreeCopyView } from "../arc-tree-copies";
 
 export interface InstallSandboxOptions {
   source?: string;
@@ -220,7 +221,7 @@ export default class InstallSandbox {
   }
 
   private async snapshot(source: string) {
-    // Copy tracked and unignored files so uncommitted installer changes are what gets installed.
+    // Copy tracked and unignored files so uncommitted installer changes are what gets installed; other threads' held paths come from the caller's arc tree.
     const files = (await this.run("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: source }))
       .split("\0").filter(Boolean);
     const queue = [...new Set(files)];
@@ -237,6 +238,7 @@ export default class InstallSandbox {
         await fs.copyFile(from, to);
       }
     }));
+    await readArcTreeCopyView()?.overlay({ source, destination: this.repository });
     const git = (...args: string[]) => this.run("git", ["-c", "user.name=wb install sandbox", "-c", "user.email=sandbox@localhost",
       "-c", "core.autocrlf=false", ...args], { cwd: this.repository });
     await git("init", "-q", "-b", "main");
