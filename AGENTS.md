@@ -81,3 +81,9 @@ also available:
 - `wb stats` diagnostics for claim, feedback, and tool-usage
 - `wb debug socket` inspection of recent daemon/app WebSocket frames and exact payloads
 - `wb debug cpu` profiles the live daemon in-process; use it, never attach an external inspector
+
+## Scheduled cleanups
+
+Items wait until their date (compare env date). Once due, remind user once per thread; never start them unprompted. Delete an item when done.
+
+- 2026-12-13: drop de-harness transition compat; first ask whether every daemon and app runs thread-keyed identity. Code: `addLegacyProviders`, `legacyThreadProvider`, `withLegacyDisplayKeys`, `fromLegacyThreadIdentity`, `withoutLegacyProvider`, `fromLegacyThreadMemberRef`, `LEGACY_THREAD_DISPLAY_KEY`, package `daemonGitArcIdentity` harness. Keep `git-arc-failures` legacy receipt reads: transcripts persist.
