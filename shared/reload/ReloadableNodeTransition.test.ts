@@ -63,6 +63,47 @@ test("failed diagnostics cannot prevent forced retirement", async () => {
   transition.finish();
 });
 
+test("finishing logs one timeline of slow steps with their reported sub-phases, forced drains included", async () => {
+  let now = 0;
+  const logs: string[] = [];
+  const deadline = signal();
+  const pending = signal();
+  const transition = new ReloadableNodeTransition(
+    { cancel() {}, expired: deadline.promise }, 30_000, () => "", (entry) => { logs.push(formatProcessLog(entry)); }, () => now,
+  );
+  await transition.step("load graph", () => { now += 7_000; });
+  await transition.step("server:core: detach", () => { now += 20; });
+  const draining = transition.drain("feature graph: drain", () => pending.promise, () => undefined);
+  now += 30_000;
+  deadline.resolve();
+  await draining;
+  await transition.step("server:database: start", (report) => {
+    now += 400;
+    report("worker");
+    now += 41_000;
+    report("readers");
+    now += 60;
+    report("thread identities");
+    now += 6_700;
+  });
+  pending.resolve();
+  logs.length = 0;
+  transition.finish();
+  transition.finish();
+  assert.deepEqual(logs.map(line => line.replace(/\u001b\[[0-9;]*m/gu, "")), [
+    " RELOAD timeline ok in 85.2s (load graph 7.0s; feature graph: drain 30.0s forced; server:database: start 48.2s [worker 41.0s, thread identities 6.7s])",
+  ]);
+});
+
+test("a failed reload still logs its timeline as failed", async () => {
+  const logs: string[] = [];
+  const transition = new ReloadableNodeTransition(
+    { cancel() {}, expired: new Promise(() => undefined) }, 30_000, () => "", (entry) => { logs.push(formatProcessLog(entry)); }, () => 0,
+  );
+  transition.finish({ failed: true });
+  assert.deepEqual(logs.map(line => line.replace(/\u001b\[[0-9;]*m/gu, "")), [" RELOAD timeline failed in 0ms"]);
+});
+
 test("a finished phase reporter cannot replace the current blocked operation", async () => {
   const deadline = signal();
   const pending = signal();

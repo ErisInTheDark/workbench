@@ -4,10 +4,12 @@
  * - TransitionLeaseDeadlockError: waiting for a lease would close a wait cycle among leases.
  * - TransitionLeaseHandoff: live lock table and flow context passed to the next reload generation (shape changes must stay additive).
  * - TransitionLeaseSnapshot: per-key holders and waiters with kind, age and acquisition site (caller frames, past lease plumbing), for diagnostics.
- * - default WorkbenchThreadTransitionCoordinator: deadlock-free, async-context-aware shared reads and exclusive writes by stable keys across reload generations.
+ * - default WorkbenchThreadTransitionCoordinator: deadlock-free, async-context-aware shared reads and exclusive writes by stable keys across reload generations;
+ *   each wait is billed to the waiting operation's usage.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
+import operationUsage from "../lib/operation-usage";
 
 type LeaseKind = "read" | "write";
 
@@ -209,12 +211,16 @@ export default class WorkbenchThreadTransitionCoordinator {
   private acquire(key: string, kind: LeaseKind, parent: LeaseScope | null) {
     const state = this.state(key);
     const site = captureSite();
+    // Grants run in the releasing flow's context, so the wait is billed to the operations captured here.
+    const usage = operationUsage.capture();
     return new Promise<LeaseScope>((resolve, reject) => {
       const waiter: LeaseWaiter = {
         key, kind, parent, site, since: this.now(),
         grant: () => {
           waiter.cancelWarning();
-          const scope: LeaseScope = { key, kind, parent, site, since: this.now(), released: false };
+          const grantedAt = this.now();
+          if (grantedAt > waiter.since) usage.leaseWait(grantedAt - waiter.since);
+          const scope: LeaseScope = { key, kind, parent, site, since: grantedAt, released: false };
           state.holders.add(scope);
           resolve(scope);
         },

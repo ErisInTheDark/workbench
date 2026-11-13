@@ -36,6 +36,7 @@ import path from "node:path";
 
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import { logProcess } from "workbench-shared/process/process-log";
+import operationUsage from "../../operation-usage";
 import WorkbenchTemporaryDirectory from "../WorkbenchTemporaryDirectory";
 import GitCommitRefLocator from "./GitCommitRefLocator";
 import GitIndexLock from "./GitIndexLock";
@@ -818,6 +819,10 @@ export default class WorkbenchGitRepository {
   }
 
   async writeWorktreeTree(baseTreeish: string | null = "HEAD", signal?: AbortSignal) {
+    return await operationUsage.snapshot(async () => await this.snapshotWorktreeTree(baseTreeish, signal));
+  }
+
+  private async snapshotWorktreeTree(baseTreeish: string | null, signal?: AbortSignal) {
     if (this.machine) {
       return await this.withTemporaryIndex(async (indexPath) => {
         const env = { ...process.env, GIT_INDEX_FILE: indexPath };
@@ -1014,12 +1019,12 @@ export default class WorkbenchGitRepository {
   }
 
   async writeScopedWorktreeTree(paths: string[], baseTreeish: string | null = "HEAD", signal?: AbortSignal) {
-    return await this.withTemporaryIndex(async (indexPath) => {
+    return await operationUsage.snapshot(async () => await this.withTemporaryIndex(async (indexPath) => {
       const env = { ...process.env, GIT_INDEX_FILE: indexPath };
       await this.seedTemporaryIndex(indexPath, baseTreeish, env, signal);
       await this.stageScopedPaths(paths, env, signal);
       return (await this.run(["write-tree"], env, signal)).trim();
-    });
+    }));
   }
 
   /**

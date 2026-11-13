@@ -32,9 +32,38 @@ test("logs repeated pending warnings and one successful completion", async () =>
   assert.deepEqual(lines, [
     " CLI wb git arc compare pending after 2.0s",
     " CLI wb git arc compare pending after 4.0s",
-    " CLI wb git arc compare ok in 4.0s",
+    " CLI wb git arc compare ok in 4.0s (git: none)",
   ]);
   assert.equal(callback, null);
+});
+
+test("slow command lines carry their usage breakdown, fast ones do not", async () => {
+  let now = 0;
+  const lines: string[] = [];
+  const logger = new WorkbenchAgentCommandLogger({
+    cancel: () => {},
+    now: () => now,
+    schedule: () => 1 as never,
+    track: (label, operation) => ({
+      usage: { label, git: { runs: 412, runningMs: 95_100, queuedMs: 70_300 }, leaseMs: 12_900, snapshots: { count: 0, ms: 0 } },
+      completion: operation(),
+    }),
+    writeLine: (line) => { lines.push(...line.replace(/\u001b\[[0-9;]*m/gu, "").split("\n")); },
+  });
+
+  await logger.run("wb git arc status", new AbortController().signal, async () => { now += 166_900; return "done"; });
+  await logger.run("wb git arc compare", new AbortController().signal, async () => { now += 1_999; return "done"; });
+  await assert.rejects(logger.run("wb git plan claims", new AbortController().signal, async () => {
+    now += 2_000;
+    throw new Error("drift");
+  }), /drift/u);
+
+  assert.deepEqual(lines, [
+    " CLI wb git arc status ok in 166.9s (git: 412 runs, 95.1s running, 70.3s queued; lease 12.9s)",
+    " CLI wb git arc compare ok in 2.0s",
+    " CLI wb git plan claims error in 2.0s (git: 412 runs, 95.1s running, 70.3s queued; lease 12.9s)",
+    " CLI wb git plan claims drift",
+  ]);
 });
 
 test("omits pending warnings for arc waits while preserving completion logs", async () => {

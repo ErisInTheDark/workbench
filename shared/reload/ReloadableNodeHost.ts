@@ -430,9 +430,11 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
         () => this.describeNodes([
           ...this.nodes.values(),
           ...Array.from(this.retirements).flatMap((retirement) => retirement.nodes),
-        ], "Pending reload work"),
+        ], "Old work still in flight"),
         this.log,
+        this.now,
       );
+      let failed = true;
       try {
         const fresh = await transition.step("load graph", () => {
           const loaded = this.loader.reload();
@@ -449,8 +451,9 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
           : this.selectDependants(scopes, fresh.definitions);
         await this.retryRollbacks(selected, fresh.definitions, transition);
         if (selected.size) await this.replaceGraph(fresh.definitions, fresh.topology, selected, transition, fresh.processPaths);
+        failed = false;
       } finally {
-        transition.finish();
+        transition.finish({ failed });
         this.reportRetention();
       }
     });
@@ -1170,7 +1173,7 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
       if (!settled) {
         this.log({
           source: "RELOAD", subject: "retired node cleanup", status: "pending", elapsedMs: this.runtimeDrainTimeoutMs,
-          detail: this.describeNodes(nodes, "still running"),
+          detail: this.describeNodes(nodes, "Still running"),
         });
       }
     });
@@ -1230,6 +1233,6 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
       if (node.disposalPhase) pending.push(`${node.definition.id}: ${node.disposalPhase}`);
       for (const context of node.instance.listRuntimeDrainPending?.() ?? []) pending.push(`${node.definition.id}: ${boundedLabel(context.label)} (${Math.max(0, context.ageMs)}ms runtime context)`);
     }
-    return `${prefix}. ${pending.length ? `Pending: ${pending.join(", ")}.` : "No additional pending-work details."}`;
+    return `${prefix}: ${pending.length ? pending.join(", ") : "no details"}.`;
   }
 }

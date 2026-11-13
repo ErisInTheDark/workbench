@@ -46,8 +46,13 @@ import {
   WorkbenchDatabaseDiagnosticEventSchema,
   type WorkbenchDatabaseDiagnosticEvent,
 } from "workbench-shared/database/workbench-database-diagnostic";
+import { formatLogDuration } from "workbench-shared/process/process-log";
 
 if (!parentPort) throw new Error("Workbench database worker requires a parent port");
+
+/** A writer startup at least this slow reports one diagnostic naming its steps that took at least the smaller bound. */
+const STARTUP_REPORT_MS = 2_000;
+const STARTUP_STEP_REPORT_MS = 500;
 
 type WorkerRole = "writer" | "reader" | "search";
 
@@ -306,6 +311,16 @@ parentPort.on("message", async (request: WorkbenchDatabaseRequest) => {
     return;
   }
   if (request.type === "initialize") {
+    const startedAt = performance.now();
+    const slowSteps: string[] = [];
+    const timed = async <T>(label: string, step: () => Promise<T> | T) => {
+      const stepStartedAt = performance.now();
+      try { return await step(); }
+      finally {
+        const elapsedMs = performance.now() - stepStartedAt;
+        if (elapsedMs >= STARTUP_STEP_REPORT_MS) slowSteps.push(`${label} ${formatLogDuration(elapsedMs)}`);
+      }
+    };
     try {
       if (database) throw new Error("Workbench database is already initialized");
       validateWorkbenchDatabaseReleases();
@@ -318,43 +333,53 @@ parentPort.on("message", async (request: WorkbenchDatabaseRequest) => {
         });
         checkpointRetained = true;
       };
-      await recoverWorkbenchDatabase(request.databasePath, workbenchDatabaseSchema, acknowledgeCheckpoint);
-      database = new Database(request.databasePath);
-      database.pragma("foreign_keys = ON");
-      database.pragma("journal_mode = WAL");
-      const connection = database;
+      await timed("recovery check", () => recoverWorkbenchDatabase(request.databasePath, workbenchDatabaseSchema, acknowledgeCheckpoint));
+      const connection = await timed("open", () => {
+        const opened = new Database(request.databasePath);
+        opened.pragma("foreign_keys = ON");
+        opened.pragma("journal_mode = WAL");
+        return opened;
+      });
+      database = connection;
       const installedVersion = connection.pragma("user_version", { simple: true }) as number;
       if (installedVersion !== 0 && installedVersion < 33) {
         throw new Error("Workbench requires a current migrated database (schema 33 or later).");
       }
       let projects: WorkbenchProjectStartup | undefined;
       if (installedVersion === 0) {
-        await migrateWorkbenchDatabase(database, workbenchDatabaseSchema, {
+        await timed("schema install", () => migrateWorkbenchDatabase(connection, workbenchDatabaseSchema, {
           beforeMigration: acknowledgeCheckpoint, diagnosticEvent: postDiagnostic,
-        });
+        }));
       } else if (installedVersion < databaseReleases.stableProjectPreparation.version) {
-        await migrateWorkbenchDatabase(database, workbenchDatabaseSchema, {
+        await timed("project preparation migration", () => migrateWorkbenchDatabase(connection, workbenchDatabaseSchema, {
           beforeMigration: acknowledgeCheckpoint,
           diagnosticEvent: postDiagnostic,
           targetVersion: databaseReleases.stableProjectPreparation.version,
-        });
+        }));
       }
-      await new WorkbenchProjectIdentityMigration(connection).run(request.projects?.discovery, acknowledgeCheckpoint);
-      await migrateWorkbenchDatabase(database, workbenchDatabaseSchema, {
+      await timed("identity migration", () => new WorkbenchProjectIdentityMigration(connection).run(request.projects?.discovery, acknowledgeCheckpoint));
+      await timed("schema migration", () => migrateWorkbenchDatabase(connection, workbenchDatabaseSchema, {
         beforeMigration: acknowledgeCheckpoint, diagnosticEvent: postDiagnostic,
-      });
-      new WorkbenchProjectIdentityMigration(connection).repairHistoricalOwners();
-      await new WorkbenchTranscriptTimestampRepair(connection).run(acknowledgeCheckpoint);
+      }));
+      await timed("owner repair", () => new WorkbenchProjectIdentityMigration(connection).repairHistoricalOwners());
+      await timed("timestamp repair", () => new WorkbenchTranscriptTimestampRepair(connection).run(acknowledgeCheckpoint));
       // Serving writes always enforce foreign keys; only checkpointed restore,
       // migration and repair steps rewrite data outside that guarantee.
-      if (checkpointRetained) new WorkbenchThreadStateIntegrity(connection).verify();
-      await new WorkbenchExternalStorageMigration(connection, path.dirname(request.databasePath)).run();
+      if (checkpointRetained) await timed("integrity", () => new WorkbenchThreadStateIntegrity(connection).verify());
+      await timed("external storage", () => new WorkbenchExternalStorageMigration(connection, path.dirname(request.databasePath)).run());
       if (request.projects) {
         const { discovery } = request.projects;
-        const repository = new WorkbenchProjectRepository(connection);
-        projects = repository.reconcile(discovery);
+        projects = await timed("project reconcile", () => new WorkbenchProjectRepository(connection).reconcile(discovery));
       }
-      initializeRepositories("writer");
+      await timed("repositories", () => initializeRepositories("writer"));
+      const elapsedMs = performance.now() - startedAt;
+      // Installing a new database is expected to take a while; only reopening one is worth explaining.
+      if (installedVersion !== 0 && elapsedMs >= STARTUP_REPORT_MS) {
+        postDiagnostic({
+          source: "database", operation: "startup", phase: "completed", level: "info",
+          detail: slowSteps.join(", "), elapsedMs, progress: null,
+        });
+      }
       post({ id: request.id, type: "ready", inventory: inventory(), projects });
     } catch (error) {
       postFatalFailure(request, error, "Workbench database initialization failed.");

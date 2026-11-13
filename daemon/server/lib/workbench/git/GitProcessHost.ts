@@ -5,8 +5,9 @@
  * - GitProcessRunOptions/GitProcessResult: one buffered git command and its output.
  * - GitWorkerProcess: a streaming git process whose spawning and I/O happen off the event loop.
  * - GitProcessWorkerRequest/GitProcessWorkerEvent: the worker message protocol.
- * - default GitProcessHost: run every git subprocess from one worker thread with bounded concurrency, reporting slow runs once opted in;
- *   `background` marks sweeps whose runs yield to foreground ones; `gitProcesses` is the daemon's host.
+ * - default GitProcessHost: run every git subprocess from one worker thread with bounded concurrency, billing each run to the operations
+ *   that queued it and reporting slow runs once opted in; `background` marks sweeps whose runs yield to foreground ones;
+ *   `gitProcesses` is the daemon's host.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { EventEmitter } from "node:events";
@@ -15,6 +16,7 @@ import { PassThrough } from "node:stream";
 import { SHARE_ENV, Worker } from "node:worker_threads";
 
 import { formatLogDuration, logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
+import operationUsage, { type OperationUsageRecorder } from "../../operation-usage";
 
 /** Differences from the daemon's environment; `null` removes a variable. Most commands send none. */
 export type GitProcessEnvironmentDelta = Record<string, string | null>;
@@ -86,6 +88,8 @@ export class GitWorkerProcess extends EventEmitter {
 
 interface Queued {
   background: boolean;
+  /** Captured when queued: the pump starts commands from whichever run just finished, in that run's context. */
+  usage: OperationUsageRecorder;
   queuedAt: number;
   options: GitProcessRunOptions;
   resolve: (result: GitProcessResult) => void;
@@ -126,6 +130,7 @@ export default class GitProcessHost {
   readonly #streams = new Map<number, GitWorkerProcess>();
   readonly #concurrency: number;
   readonly #createWorker: () => Worker;
+  readonly #now: () => number;
   #worker: Worker | null = null;
   #idleTimer: NodeJS.Timeout | null = null;
   #nextId = 0;
@@ -133,20 +138,27 @@ export default class GitProcessHost {
   #reportSlowRun: ProcessLogPort | null = null;
 
   // SHARE_ENV keeps the worker's environment the daemon's own, so commands only send their differences.
-  constructor({ concurrency = DEFAULT_CONCURRENCY, createWorker = () => new Worker(WORKER_URL, { env: SHARE_ENV }) }: {
+  constructor({
+    concurrency = DEFAULT_CONCURRENCY,
+    createWorker = () => new Worker(WORKER_URL, { env: SHARE_ENV }),
+    now = () => performance.now(),
+  }: {
     concurrency?: number;
     createWorker?: () => Worker;
+    now?: () => number;
   } = {}) {
     this.#concurrency = concurrency;
     this.#createWorker = createWorker;
+    this.#now = now;
   }
 
   /** Runs one git command to completion; rejects like `execFile` when it exits unsuccessfully. */
   run(options: GitProcessRunOptions): Promise<GitProcessResult> {
     if (options.signal?.aborted) return Promise.reject(abortError(options.signal));
     const background = this.#background.getStore() ?? false;
+    const usage = operationUsage.capture();
     return new Promise((resolve, reject) => {
-      this.#queue.push({ background, queuedAt: performance.now(), options, resolve, reject });
+      this.#queue.push({ background, usage, queuedAt: this.#now(), options, resolve, reject });
       this.#pump();
     });
   }
@@ -216,10 +228,10 @@ export default class GitProcessHost {
     }
   }
 
-  async #start({ background, queuedAt, options, resolve, reject }: Queued) {
+  async #start({ background, usage, queuedAt, options, resolve, reject }: Queued) {
     const worker = this.#ensureWorker();
     const id = ++this.#nextId;
-    const startedAt = performance.now();
+    const startedAt = this.#now();
     const onAbort = () => worker.postMessage({ kind: "kill", id } satisfies GitProcessWorkerRequest);
     options.signal?.addEventListener("abort", onAbort, { once: true });
     const event = await new Promise<GitProcessWorkerEvent>(settle => {
@@ -232,14 +244,21 @@ export default class GitProcessHost {
     this.#runs.delete(id);
     options.signal?.removeEventListener("abort", onAbort);
     const command = maskUrlCredentials(`git ${options.args.join(" ")}`).slice(0, 300);
-    const elapsedMs = performance.now() - (background ? startedAt : queuedAt);
+    const endedAt = this.#now();
+    usage.gitRun(endedAt - startedAt, startedAt - queuedAt);
+    const elapsedMs = endedAt - (background ? startedAt : queuedAt);
     if (this.#reportSlowRun && elapsedMs >= SLOW_RUN_MS) {
       const answered = event.kind === "result" && !event.overflow && event.code !== null
         && (event.code === 0 || (options.answerExitCodes?.includes(event.code) ?? false));
       this.#reportSlowRun({
         source: "GIT", subject: command.slice(0, 160), elapsedMs,
         status: options.signal?.aborted ? "aborted" : answered ? "slow" : "failed",
-        detail: `${background ? "background; " : ""}queued ${formatLogDuration(startedAt - queuedAt)}; ${path.basename(options.cwd)}`,
+        detail: [
+          ...background ? ["background"] : [],
+          `queued ${formatLogDuration(startedAt - queuedAt)}`,
+          path.basename(options.cwd),
+          ...usage.label ? [`op ${usage.label}`] : [],
+        ].join("; "),
       });
     }
     if (options.signal?.aborted) {

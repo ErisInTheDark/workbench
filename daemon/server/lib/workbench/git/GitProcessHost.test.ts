@@ -1,5 +1,6 @@
 /*
- * No exports. Protect the git process host: bounded concurrency, background work yielding to foreground, execFile-compatible failures with masked URL
+ * No exports. Protect the git process host: bounded concurrency, background work yielding to foreground, runs billed to the operations that
+ * queued them, execFile-compatible failures with masked URL
  * credentials, abort kills, streaming
  * relays, worker loss, a real worker round trip, and real commands finishing while another process holds their pipes.
  */
@@ -8,6 +9,7 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import { SHARE_ENV, Worker } from "node:worker_threads";
 import GitProcessHost, { GitProcessError, type GitProcessWorkerEvent, type GitProcessWorkerRequest } from "./GitProcessHost";
+import operationUsage from "../../operation-usage";
 
 class FakeWorker extends EventEmitter {
   readonly requests: GitProcessWorkerRequest[] = [];
@@ -59,6 +61,35 @@ test("background commands leave the last free slot to foreground commands queued
   assert.deepEqual(worker.runs().map(run => run.args[1] ?? run.args[0]), ["1", "2", "read", "3"]);
   for (const run of worker.runs().slice(1)) if (run.args[0] === "sweep") worker.reply(ok(run.id));
   await Promise.all(background);
+});
+
+test("runs bill the operations that queued them, even when another operation's run finishing starts them", async () => {
+  let clock = 0;
+  const worker = new FakeWorker();
+  const git = new GitProcessHost({ concurrency: 1, createWorker: () => worker as unknown as Worker, now: () => clock });
+  let inner = null as ReturnType<typeof operationUsage.track<string>> | null;
+  const first = operationUsage.track("first", async () => {
+    await git.runText({ args: ["a1"], cwd: "." });
+    inner = operationUsage.track("inner", () => git.background(() => git.runText({ args: ["a2"], cwd: "." })));
+    return await inner.completion;
+  });
+  const second = operationUsage.track("second", () => git.runText({ args: ["b1"], cwd: "." }));
+  await flush();
+  clock = 100;
+  worker.reply(ok(worker.runs()[0]!.id));
+  await flush();
+  assert.deepEqual(worker.runs().map(run => run.args[0]), ["a1", "b1"]);
+  clock = 300;
+  worker.reply(ok(worker.runs()[1]!.id, "b"));
+  await flush();
+  assert.deepEqual(worker.runs().map(run => run.args[0]), ["a1", "b1", "a2"]);
+  clock = 350;
+  worker.reply(ok(worker.runs()[2]!.id, "a"));
+  assert.equal(await first.completion, "a");
+  assert.equal(await second.completion, "b");
+  assert.deepEqual(first.usage.git, { runs: 2, runningMs: 150, queuedMs: 200 });
+  assert.deepEqual(inner!.usage.git, { runs: 1, runningMs: 50, queuedMs: 200 });
+  assert.deepEqual(second.usage.git, { runs: 1, runningMs: 200, queuedMs: 100 });
 });
 
 test("unsuccessful exits reject with execFile-shaped details", async () => {

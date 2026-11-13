@@ -1,13 +1,14 @@
 /*
  * Exports:
  * - WorkbenchAgentCommandLogOutcome: terminal command timing outcomes.
- * - WorkbenchAgentCommandLoggerOptions: injectable clock and logging ports.
+ * - WorkbenchAgentCommandLoggerOptions: injectable clock, usage tracking and logging ports.
  * - WorkbenchAgentCommandFailureReader: maps a command result to its failure reason, or null when it succeeded.
- * - default WorkbenchAgentCommandLogger: own pending warnings, terminal timing logs and failure reasons for CLI/MCP commands.
+ * - default WorkbenchAgentCommandLogger: own pending warnings, terminal timing logs, slow commands' usage breakdown and failure reasons for CLI/MCP commands.
  */
 
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import { isWorkbenchAgentMcpRuntimeReloadInterruption } from "../lib/workbench/commands/workbench-agent-command-definition";
+import operationUsage, { SLOW_OPERATION_MS, type OperationUsage } from "../lib/operation-usage";
 
 const DEFAULT_PENDING_THRESHOLD_MS = 2_000;
 const PENDING_WARNING_INTERVAL_MS = 2_000;
@@ -26,8 +27,11 @@ export interface WorkbenchAgentCommandLoggerOptions {
   now?: () => number;
   pendingThresholdMs?: number;
   schedule?: (callback: () => void, delayMs: number) => Timer;
+  track?: UsageTracker;
   writeLine?: (line: string) => void;
 }
+
+type UsageTracker = <T>(label: string, operation: () => Promise<T>) => { usage: OperationUsage; completion: Promise<T> };
 
 function describeError(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -38,6 +42,7 @@ export default class WorkbenchAgentCommandLogger {
   private readonly now: NonNullable<WorkbenchAgentCommandLoggerOptions["now"]>;
   private readonly pendingThresholdMs: number;
   private readonly schedule: NonNullable<WorkbenchAgentCommandLoggerOptions["schedule"]>;
+  private readonly track: UsageTracker;
   private readonly writeLine: NonNullable<WorkbenchAgentCommandLoggerOptions["writeLine"]>;
 
   constructor({
@@ -45,12 +50,14 @@ export default class WorkbenchAgentCommandLogger {
     now = Date.now,
     pendingThresholdMs = DEFAULT_PENDING_THRESHOLD_MS,
     schedule = setTimeout,
+    track = (label, operation) => operationUsage.track(label, operation),
     writeLine = (line) => process.stdout.write(`${line}\n`),
   }: WorkbenchAgentCommandLoggerOptions = {}) {
     this.cancel = cancel;
     this.now = now;
     this.pendingThresholdMs = pendingThresholdMs;
     this.schedule = schedule;
+    this.track = track;
     this.writeLine = writeLine;
   }
 
@@ -72,8 +79,10 @@ export default class WorkbenchAgentCommandLogger {
     }
     let outcome: WorkbenchAgentCommandLogOutcome = "error";
     let failure: string | null = null;
+    const settle = async () => await operation();
+    const tracked = omitted ? { usage: null, completion: settle() } : this.track(label, settle);
     try {
-      const value = await operation();
+      const value = await tracked.completion;
       const reloadInterrupted = isWorkbenchAgentMcpRuntimeReloadInterruption(signal.reason);
       if (signal.aborted && !reloadInterrupted) {
         outcome = "cancelled";
@@ -96,8 +105,11 @@ export default class WorkbenchAgentCommandLogger {
         )
       ) {
         const reason = failure?.trimEnd();
+        const elapsedMs = this.now() - startedAt;
         this.writeLine(formatProcessLog({
-          source: "CLI", subject: label, status: outcome, elapsedMs: this.now() - startedAt, ...reason ? { error: reason } : {},
+          source: "CLI", subject: label, status: outcome, elapsedMs,
+          ...tracked.usage && elapsedMs >= SLOW_OPERATION_MS ? { detail: operationUsage.describe(tracked.usage) } : {},
+          ...reason ? { error: reason } : {},
         }));
       }
     }

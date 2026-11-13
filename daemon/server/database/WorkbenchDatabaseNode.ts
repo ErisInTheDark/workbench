@@ -124,27 +124,23 @@ export default ReloadableNode.define<
       },
       hasPendingWork: () => retention.hasPendingWork(),
       registrations: { database, commandApprovals, threadIdentity, transcriptIdentity, transcript },
-      start: async (_reportPhase, signal) => {
+      start: async (reportPhase, signal) => {
         signal?.throwIfAborted();
         await mkdir(dirname(databasePath), { recursive: true });
         signal?.throwIfAborted();
         const databaseStartedAt = performance.now();
-        const startupDiagnostics = process.env.WORKBENCH_STARTUP_DIAGNOSTICS === "1";
         const readinessPulse = setInterval(() => {
           logProcess({ source: "DB", subject: "database open", status: "pending", elapsedMs: performance.now() - databaseStartedAt });
         }, 30_000);
         readinessPulse.unref();
-        if (startupDiagnostics) logProcess({ source: "DB", subject: "database open", status: "pending", detail: "verifying retained state" });
-        try { await transcript.start(); }
-        finally { clearInterval(readinessPulse); }
-        if (startupDiagnostics) {
-          logProcess({ source: "DB", subject: "database open", status: "ok", elapsedMs: performance.now() - databaseStartedAt, detail: "transcript ready" });
-        }
+        try {
+          await database.start(reportPhase);
+          await transcript.start();
+        } finally { clearInterval(readinessPulse); }
         signal?.throwIfAborted();
-        const identitiesStartedAt = performance.now();
+        reportPhase?.("thread identities");
         await threadIdentity.start();
         signal?.throwIfAborted();
-        if (startupDiagnostics) logProcess({ source: "DB", subject: "thread identities", status: "ready", elapsedMs: performance.now() - identitiesStartedAt });
       },
       detachForReload: () => shutdown(),
       dispose: shutdown,

@@ -4,7 +4,7 @@
  * - WorkbenchGitArcLifecycleState: public lifecycle with canonical owner and member identities.
  * - WorkbenchGitArcPlanState: public plan with canonical owner and member identities.
  * - default WorkbenchGitArcFeature: own Git arc dispatch, canonical identity ingress and registry owner resolution, nested
- *   worktree and machine roots, machine claim approval, proposal diff lifecycle, and observable mutation-driven waits. Thread-state
+ *   worktree and machine roots, machine claim approval, proposal diff lifecycle, slow-operation usage lines, and observable mutation-driven waits. Thread-state
  *   reads name their project by id; cwd requests resolve shared roots toward the acting thread's project.
  */
 import type http from "node:http";
@@ -14,6 +14,7 @@ import { pipeline } from "node:stream/promises";
 import { ARC_HELD_FRAME_TYPE, encodeArcHeldFrame } from "../../../package/arc-held-wire.mjs";
 import { comparablePath } from "../lib/comparable-path";
 import { logProcess } from "workbench-shared/process/process-log";
+import operationUsage, { SLOW_OPERATION_MS } from "../lib/operation-usage";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import type { WorkbenchApprovalDecision, WorkbenchApprovalSubject } from "workbench-shared/workbench/provider/provider-approval";
 import { isDaemonWorkspacePath } from "../lib/daemon-workspace-paths";
@@ -596,8 +597,34 @@ export default class WorkbenchGitArcFeature {
     }
   }
 
-  /** `invocation` is the original agent call a reload replays; approvals this request opens belong to it. */
+  /**
+   * The one entry for CLI and websocket arc operations; a slow one logs where its time went.
+   * `invocation` is the original agent call a reload replays; approvals this request opens belong to it.
+   */
   async executeRequest(input: object, signal?: AbortSignal, invocation?: AbortSignal) {
+    const action = Reflect.get(input, "action");
+    const cwd = Reflect.get(input, "cwd");
+    const label = `arc ${typeof action === "string" ? action : "unknown"}`;
+    const startedAt = performance.now();
+    const { usage, completion } = operationUsage.track(label, async () => await this.dispatchRequest(input, signal, invocation));
+    let ok = false;
+    try {
+      const response = await completion;
+      ok = response.ok;
+      return response;
+    } finally {
+      const elapsedMs = performance.now() - startedAt;
+      // Waits block by design; their time says nothing about arc cost.
+      if (elapsedMs >= SLOW_OPERATION_MS && action !== "arcWait") {
+        logProcess({
+          source: "GIT", subject: label, status: ok ? "ok" : "error", elapsedMs,
+          detail: [operationUsage.describe(usage), ...typeof cwd === "string" ? [`repo ${path.basename(cwd)}`] : []].join("; "),
+        });
+      }
+    }
+  }
+
+  private async dispatchRequest(input: object, signal?: AbortSignal, invocation?: AbortSignal) {
     // Packages and clients keep sending a provider while older daemons still need it; the thread id alone decides here.
     const parsed = GitCheckpointRequestSchema.safeParse(withoutLegacyProvider(input));
     if (!parsed.success) return failureResponse(createGitArcFailureFromError("unknown", parsed.error));

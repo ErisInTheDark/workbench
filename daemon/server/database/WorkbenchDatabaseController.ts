@@ -170,13 +170,15 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
     throw new WorkbenchDatabaseFailure(`Workbench database is not ready: ${this.#state}`);
   }
 
-  start(): Promise<WorkbenchDatabaseInventory> {
+  /** Starts once; the first caller's `reportPhase` hears each startup stage, later callers share that start. */
+  start(reportPhase?: (phase: string) => void): Promise<WorkbenchDatabaseInventory> {
     if (this.#failure) return Promise.reject(this.#failure);
     if (this.#state === "closed") return Promise.reject(new WorkbenchDatabaseFailure("Workbench database is closed"));
-    if (this.#suspension) return this.#suspension.admission.then(() => this.start());
+    if (this.#suspension) return this.#suspension.admission.then(() => this.start(reportPhase));
     this.#startPromise ??= (async () => {
       let projects: WorkbenchProjectPreparation | undefined;
       if (this.#prepareProjects) {
+        reportPhase?.("project discovery");
         const preparation = new AbortController();
         this.#preparation = preparation;
         try {
@@ -184,11 +186,13 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
           preparation.signal.throwIfAborted();
         } finally { this.#preparation = null; }
       }
+      reportPhase?.("worker");
       const response = await this.#request({
         type: "initialize", databasePath: this.#databasePath, acknowledgeMigration: !!this.#beforeMigration, projects,
       });
       if (response.type !== "ready") throw new WorkbenchDatabaseFailure(`Unexpected database startup response: ${response.type}`);
       this.#initialProjects = response.projects ?? null;
+      reportPhase?.("readers");
       await Promise.all([this.#openReaders(), this.#openSearch()]);
       this.#state = "ready";
       return response.inventory;

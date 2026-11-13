@@ -1,9 +1,10 @@
-/* No production exports. Tests protect keyed transition serialization, cross-key concurrency, failure recovery, queue cleanup, reentrancy, and deadlock refusal. */
+/* No production exports. Tests protect keyed transition serialization, cross-key concurrency, failure recovery, queue cleanup, reentrancy, deadlock refusal, and lease waits billed to the waiter. */
 import assert from "node:assert/strict";
 import type { ProcessLogEntry } from "workbench-shared/process/process-log";
 import test from "node:test";
 
 import { createWorktreeGitTransitions } from "../git/worktree-git-transitions";
+import operationUsage from "../lib/operation-usage";
 import WorkbenchThreadTransitionCoordinator, {
   TransitionLeaseDeadlockError,
   TransitionLeaseUpgradeError,
@@ -138,6 +139,22 @@ test("worktree case aliases serialize on Windows and remain independent on Linux
       await Promise.all([held, alias]);
     }
   }
+});
+
+test("a lease wait bills the waiting operation, not the holder whose release grants it", async () => {
+  let now = 0;
+  const coordinator = new WorkbenchThreadTransitionCoordinator({ now: () => now });
+  const held = gate();
+  const holding = operationUsage.track("holder", async () => await coordinator.run("repo", async () => await held.promise));
+  await settle();
+  const waiting = operationUsage.track("waiter", async () => await coordinator.run("repo", async () => "done"));
+  await settle();
+  now = 12_900;
+  held.open();
+  assert.equal(await waiting.completion, "done");
+  await holding.completion;
+  assert.equal(waiting.usage.leaseMs, 12_900);
+  assert.equal(holding.usage.leaseMs, 0);
 });
 
 test("continues a transition queue after a failed operation", async () => {
