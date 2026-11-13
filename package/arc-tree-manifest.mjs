@@ -4,9 +4,11 @@
  * - ARC_TREE_MANIFEST_ENV: environment variable naming the manifest Node processes preload.
  * - arcTreePathKey: comparable key for an absolute path on this platform's file system.
  * - writeArcTreeManifest: write (or reuse) a content-addressed arc-held frame for ./arc-tree-preload.mjs and prune stale ones.
- * - readArcTreeManifest: a manifest's shipped bytes (null where the arc tree lacks the path) and its disk-verified paths.
+ * - readArcTreeManifest: a manifest's shipped bytes (null where the arc tree lacks the path) and its disk-verified paths,
+ *   each with the daemon target that fetches its baseline.
  * A manifest carries only bytes that differed from disk; held paths whose disk bytes matched the baseline travel as
- * digests, which the preload checks against disk before using it.
+ * digests, which the preload checks against disk before using it, with the loading caller's daemon target to fetch
+ * their baselines once disk stops matching.
  */
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -14,7 +16,7 @@ import path from "node:path";
 import { decodeArcHeldFrame, encodeArcHeldFrame } from "./arc-held-wire.mjs";
 
 export const ARC_TREE_MANIFEST_ENV = "WORKBENCH_ARC_OVERLAY_MANIFEST";
-const MANIFEST_VERSION = 2;
+const MANIFEST_VERSION = 3;
 const MANIFEST_SUFFIX = ".wbheld";
 /** Published manifests and the temporary files writes leave behind when killed; nothing else in the directory. */
 const MANIFEST_FILE = /^[0-9a-f]{64}\.wbheld(?:\.\d+\.[0-9a-f-]{36}\.tmp)?$/u;
@@ -30,10 +32,15 @@ export function arcTreePathKey(target) {
 /**
  * @typedef {{ digest: string; repoRoot: string; baseline: string; relative: string }} VerifiedPath
  * @param {string} directory
- * @param {{ files: ReadonlyMap<string, Buffer | null>; verified: ReadonlyMap<string, VerifiedPath> }} view absolute paths
+ * @param {{
+ *   files: ReadonlyMap<string, Buffer | null>;
+ *   verified: ReadonlyMap<string, VerifiedPath>;
+ *   daemon?: import("./arc-tree-fetch.mjs").DaemonTarget | null;
+ * }} view absolute paths; `daemon` is required when any path is verified
  * @returns {Promise<string>} the manifest file
  */
-export async function writeArcTreeManifest(directory, { files, verified }) {
+export async function writeArcTreeManifest(directory, { files, verified, daemon = null }) {
+  if (verified.size && !daemon) throw new Error("Disk-verified arc tree paths need a daemon target to fetch their baselines.");
   /** @type {Array<{ repoRoot: string; baseline: string }>} */
   const repositories = [];
   const indexes = new Map();
@@ -47,6 +54,7 @@ export async function writeArcTreeManifest(directory, { files, verified }) {
   const chunks = encodeArcHeldFrame({
     version: MANIFEST_VERSION,
     verified: checks,
+    daemon: verified.size ? daemon : null,
     repositories,
     files: [...files].flatMap(([target, contents]) => verified.has(target) ? [] : [{ repository: -1, path: target, contents }]),
   });
@@ -90,13 +98,15 @@ async function pruneManifests(/** @type {string} */ directory, /** @type {string
 }
 
 /**
+ * @typedef {VerifiedPath & { daemon: import("./arc-tree-fetch.mjs").DaemonTarget }} FetchableVerifiedPath
  * @param {string} file
- * @returns {{ held: Map<string, Buffer | null>; verified: Map<string, VerifiedPath> }}
+ * @returns {{ held: Map<string, Buffer | null>; verified: Map<string, FetchableVerifiedPath> }}
  */
 export function readArcTreeManifest(file) {
   const frame = decodeArcHeldFrame(fs.readFileSync(file));
   const { header } = frame;
   const repositories = Array.isArray(frame.repositories) ? frame.repositories : null;
+  const daemon = isDaemonTarget(header.daemon) ? header.daemon : null;
   if (header.version !== MANIFEST_VERSION || !repositories || !Array.isArray(header.verified)) {
     throw new Error(`Arc tree manifest ${file} is invalid.`);
   }
@@ -104,16 +114,24 @@ export function readArcTreeManifest(file) {
   const now = new Date();
   try { fs.utimesSync(file, now, now); } catch { /* read-only caches still serve */ }
   const held = new Map(frame.files.map(({ path: target, contents }) => [arcTreePathKey(String(target)), contents]));
-  /** @type {Map<string, VerifiedPath>} */
+  /** @type {Map<string, FetchableVerifiedPath>} */
   const verified = new Map();
   for (const check of header.verified) {
     const [repository, target, relative, digest] = Array.isArray(check) ? check : [];
     const owner = repositories[repository];
-    if (typeof target !== "string" || typeof relative !== "string" || typeof digest !== "string"
+    if (!daemon || typeof target !== "string" || typeof relative !== "string" || typeof digest !== "string"
       || !owner || typeof owner.repoRoot !== "string" || typeof owner.baseline !== "string") {
       throw new Error(`Arc tree manifest ${file} is invalid.`);
     }
-    verified.set(arcTreePathKey(target), { digest, repoRoot: owner.repoRoot, baseline: owner.baseline, relative });
+    verified.set(arcTreePathKey(target), { digest, repoRoot: owner.repoRoot, baseline: owner.baseline, relative, daemon });
   }
   return { held, verified };
+}
+
+/** @param {unknown} value @returns {value is import("./arc-tree-fetch.mjs").DaemonTarget} */
+function isDaemonTarget(value) {
+  if (!value || typeof value !== "object") return false;
+  const { dataRoot, identity } = /** @type {{ dataRoot?: unknown; identity?: { threadId?: unknown; harness?: unknown } | null }} */ (value);
+  return typeof dataRoot === "string" && !!dataRoot && typeof identity?.threadId === "string" && !!identity.threadId
+    && (identity.harness === undefined || typeof identity.harness === "string");
 }

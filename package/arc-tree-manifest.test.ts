@@ -14,6 +14,7 @@ test("a view writes one manifest that later runs reuse, carrying differing bytes
   const view = {
     files: new Map<string, Buffer | null>([[target("changed.txt"), Buffer.from("baseline")], [target("gone.txt"), null], [target("same.txt"), Buffer.from("same")]]),
     verified: new Map([[target("same.txt"), { digest: "d".repeat(64), repoRoot: path.join(temporary.path, "repo"), baseline: "a".repeat(40), relative: "same.txt" }]]),
+    daemon: { dataRoot: path.join(temporary.path, "data"), identity: { threadId: "caller" } },
   };
   await fs.mkdir(path.join(directory, "manifest-old"), { recursive: true });
   await fs.writeFile(path.join(directory, "manifest-old", "manifest.json"), "{}");

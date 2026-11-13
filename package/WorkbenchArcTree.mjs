@@ -5,15 +5,16 @@
  *   Loads by hashing held files on disk and receiving only the baseline bytes that differ, as an arc-held frame; it
  *   holds the exact disk bytes it hashed for the rest, so a sibling's later edit never shows through. Older daemons
  *   get the whole-contents JSON request. Warns when held bytes differ from disk. Falls back to the plain filesystem
- *   outside agent threads or when the daemon view fails.
+ *   outside agent threads or when the daemon view fails. Node children fetch baselines as the loading caller, whatever
+ *   identity and data root their own environment carries.
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { requestArcHeldFrame } from "./arc-tree-fetch.mjs";
+import { daemonTargetOf, requestArcHeldFrame } from "./arc-tree-fetch.mjs";
 import { ARC_TREE_MANIFEST_ENV, arcTreePathKey, writeArcTreeManifest } from "./arc-tree-manifest.mjs";
-import { daemonGitArcIdentity, requestDaemonGitArc } from "./workbench-daemon.mjs";
+import { requestDaemonGitArc } from "./workbench-daemon.mjs";
 
 const TREE_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 
@@ -175,13 +176,16 @@ export default class WorkbenchArcTree {
   #manifest = null;
   /** Held paths whose disk bytes matched the baseline when hashed: their digest, repository and baseline tree. */
   #verified;
+  /** The loading caller's daemon data root and identity, which fetch verified paths' baselines. */
+  #daemon;
 
-  constructor(source, cwd, files, repositories, verified = new Map()) {
+  constructor(source, cwd, files, repositories, verified = new Map(), daemon = null) {
     this.source = source;
     this.cwd = cwd;
     this.files = files;
     this.repositories = repositories;
     this.#verified = verified;
+    this.#daemon = daemon;
     this.#held = new Map([...files].map(([target, content]) => [arcTreePathKey(target), content]));
   }
 
@@ -189,7 +193,8 @@ export default class WorkbenchArcTree {
     const root = path.resolve(cwd);
     const warn = notify ?? (() => {});
     signal?.throwIfAborted();
-    if (!daemonGitArcIdentity(env)) return new WorkbenchArcTree("filesystem", root, new Map(), []);
+    const daemon = daemonTargetOf(env);
+    if (!daemon) return new WorkbenchArcTree("filesystem", root, new Map(), []);
     const request = { root, holdOwn, env, fetch, signal, warn };
     let view;
     try {
@@ -210,7 +215,7 @@ export default class WorkbenchArcTree {
       const mixing = describeMixing(files, repositories, differing);
       if (mixing) notify(mixing);
     }
-    return new WorkbenchArcTree("arc", root, files, repositories, verified);
+    return new WorkbenchArcTree("arc", root, files, repositories, verified, daemon);
   }
 
   static fromFiles(cwd, files, repositories = []) {
@@ -243,7 +248,7 @@ export default class WorkbenchArcTree {
   async nodeEnvironment({ env = process.env, directory } = {}) {
     if (this.isEmpty) return {};
     const parent = path.resolve(this.cwd, directory ?? path.join("node_modules", ".cache", "wb-arc-tree"));
-    this.#manifest ??= writeArcTreeManifest(parent, { files: this.files, verified: this.#verified });
+    this.#manifest ??= writeArcTreeManifest(parent, { files: this.files, verified: this.#verified, daemon: this.#daemon });
     let file;
     try {
       file = await this.#manifest;

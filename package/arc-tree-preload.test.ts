@@ -45,10 +45,10 @@ test("a disk-verified held path reads disk while it still matches, and the basel
   await fs.writeFile(path.join(root, "kept.txt"), "baseline kept");
   const baseline: Record<string, string> = { "edited.txt": "baseline edited", "kept.txt": "baseline kept" };
   const repository = { baseline: "a".repeat(40), head: null, held: [{ threadId: "other", paths: Object.keys(baseline) }], repoRoot: root };
-  const treeReads: string[][] = [];
+  const treeReads: Array<{ paths: string[]; threadId: string }> = [];
   const server = http.createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString()) as { action: string; paths: string[] };
-    treeReads.push(body.paths);
+    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString()) as { paths: string[]; threadId: string };
+    treeReads.push({ paths: body.paths, threadId: body.threadId });
     response.setHeader("Content-Type", ARC_HELD_FRAME_TYPE);
     response.end(Buffer.concat(encodeArcHeldFrame({
       repositories: [], files: body.paths.map(relative => ({ repository: 0, path: relative, contents: Buffer.from(baseline[relative]!) })),
@@ -73,10 +73,13 @@ test("a disk-verified held path reads disk while it still matches, and the basel
   await fs.writeFile(probe, `import fs from "node:fs";
 const [directory] = process.argv.slice(2);
 console.log(JSON.stringify(["edited.txt", "kept.txt"].map(name => fs.readFileSync(directory + "/" + name, "utf8"))));`);
-  const { stderr, stdout } = await promisify(execFile)(process.execPath, [probe, root], { env: { ...process.env, ...env, ...environment } });
+  // Test processes carry no agent identity and may point the data root elsewhere; the fetch must still reach the caller's daemon as the caller.
+  const { WORKBENCH_THREAD_ID: _thread, CODEX_THREAD_ID: _codex, WORKBENCH_HARNESS: _harness, ...ambient } = process.env;
+  const childEnv = { ...ambient, ...environment, WORKBENCH_DATA_ROOT: path.join(temporary.path, "elsewhere") };
+  const { stderr, stdout } = await promisify(execFile)(process.execPath, [probe, root], { env: childEnv });
   assert.equal(stderr, "");
   assert.deepEqual(JSON.parse(stdout), ["baseline edited", "baseline kept"], "a child never sees a sibling's edit to a held path");
-  assert.deepEqual(treeReads, [["edited.txt"]], "only the edited path is fetched; a still-matching one reads from disk");
+  assert.deepEqual(treeReads, [{ paths: ["edited.txt"], threadId: "caller" }], "only the edited path is fetched, as the loading caller; a still-matching one reads from disk");
 });
 
 test("node processes and their node children read held paths from the arc tree", async t => {

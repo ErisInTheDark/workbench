@@ -3,7 +3,8 @@
  * No exports. Node `--import` preload, plain JavaScript so it loads before any TypeScript loader exists: answer reads of
  * other threads' held paths from the arc tree manifest, and make paths the caller's arc tree lacks look absent.
  * Held paths whose disk bytes matched the baseline are read from disk and used only when they still hash to it; a
- * sibling's later or partial edit instead fetches the baseline bytes from the daemon, so a live edit never shows through.
+ * sibling's later or partial edit instead fetches the baseline bytes from the daemon, as the manifest's loading caller,
+ * so a live edit never shows through.
  * Node's module resolver stats files internally, so it still finds hidden files; reading them then fails as missing.
  */
 import { spawnSync } from "node:child_process";
@@ -23,11 +24,15 @@ import { ARC_TREE_MANIFEST_ENV, arcTreePathKey, readArcTreeManifest } from "./ar
 const PRELOAD_OPTION = `--import ${import.meta.url}`;
 const FETCH_SCRIPT = fileURLToPath(new URL("./arc-tree-fetch.mjs", import.meta.url));
 
-/** One held path's bytes in its immutable baseline tree, through the daemon; throws rather than ever falling back to disk. */
-function fetchBaseline(/** @type {string} */ target, /** @type {import("./arc-tree-manifest.mjs").VerifiedPath} */ { repoRoot, baseline, relative }) {
+/**
+ * One held path's bytes in its immutable baseline tree, through the daemon; throws rather than ever falling back to disk.
+ * @param {string} target
+ * @param {import("./arc-tree-manifest.mjs").FetchableVerifiedPath} check
+ */
+function fetchBaseline(target, { repoRoot, baseline, relative, daemon }) {
   const { status, stdout, stderr } = spawnSync(process.execPath, [FETCH_SCRIPT], {
     env: { ...process.env, [ARC_TREE_MANIFEST_ENV]: "", NODE_OPTIONS: (process.env.NODE_OPTIONS ?? "").replace(PRELOAD_OPTION, "").trim() },
-    input: JSON.stringify({ repoRoot, tree: baseline, paths: [relative] }),
+    input: JSON.stringify({ repoRoot, tree: baseline, paths: [relative], daemon }),
     maxBuffer: 1024 * 1024 * 1024,
   });
   const file = status === 0 ? decodeArcHeldFrame(stdout).files[0] : null;
