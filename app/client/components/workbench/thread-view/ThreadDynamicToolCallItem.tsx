@@ -36,7 +36,7 @@ import { ThreadCommandSummary } from "./thread-view-primitives";
 import ThreadUserInputRequest from "./ThreadUserInputRequest";
 import { ThreadPermissionDecisionCard, type ThreadPermissionRequestSubject } from "./ThreadPermissionRequest";
 import { isMcpToolRequestApproved } from "workbench-shared/workbench/mcp/mcp-tool-request";
-import { NetworkTargetSchema } from "workbench-shared/workbench/network/network-access";
+import { WorkbenchPermissionSubjectSchema } from "workbench-shared/workbench/thread/thread-permission-subject";
 import { formatDynamicToolInvocation, formatToolCallOutput } from "./format-thread-tool-call";
 import { humanizeThreadLabel } from "./thread-view-formatters";
 import { useThreadItemLiveDuration } from "./use-thread-live-duration";
@@ -118,33 +118,12 @@ function parseQuestionnaireRequest (value: unknown, requestId: string) {
   } satisfies WorkbenchUserInputRequest;
 }
 
-/** What an MCP enable, sign-in, connect or register request or a network prompt was about, when this questionnaire was one. */
+/** What a permission request was about, when this questionnaire was one. */
 function parseMcpRequestSubject (value: unknown): ThreadPermissionRequestSubject | null {
-  const request = asRecord(value);
-  const network = NetworkTargetSchema.safeParse(asRecord(request?.networkAccess)?.target);
+  const permission = WorkbenchPermissionSubjectSchema.safeParse(asRecord(value)?.permission);
+  if (!permission.success) return null;
   // An answered prompt shows what was decided; reachability only gated the live approval.
-  if (network.success) return { kind: "network", target: network.data, reachable: true };
-  const tool = asRecord(request?.mcpTool);
-  const toolServer = asString(tool?.server);
-  const toolName = asString(tool?.tool);
-  if (tool && toolServer && toolName) {
-    return { kind: "tool", tool: { server: toolServer, tool: toolName, title: asString(tool.title), description: asString(tool.description) ?? "" } };
-  }
-  const connection = asRecord(request?.mcpConnection);
-  const connectionServer = asString(connection?.server);
-  const connectionUrl = asString(connection?.url);
-  if (connectionServer && connectionUrl) return { kind: "connection", connection: { server: connectionServer, url: connectionUrl } };
-  const registration = asRecord(request?.mcpRegistration);
-  const registrationServer = asString(registration?.server);
-  const commandLine = asString(registration?.commandLine);
-  const scope = registration?.scope;
-  if (registrationServer && commandLine && (scope === "project" || scope === "global")) {
-    return { kind: "registration", registration: { server: registrationServer, commandLine, scope } };
-  }
-  const authorization = asRecord(request?.mcpAuthorization);
-  const server = asString(authorization?.server);
-  const host = asString(authorization?.host);
-  return server && host ? { kind: "authorization", authorization: { server, host } } : null;
+  return permission.data.kind === "network" ? { ...permission.data, reachable: true } : permission.data;
 }
 
 function parseQuestionnaireResponse (item: DynamicToolCallItem) {

@@ -17,7 +17,7 @@
 - Thread activity time advances only when the canonical transcript admits a new thread item, to that item's observed time. Providers and lifecycle transitions never set it.
 - A dependent-snooze source owns its target set; targets may live on any daemon. Target readiness removes one membership. Only an empty set wakes the source. Unreachable targets keep waiting.
 - A thread has one live turn: admitting a turn settles earlier unsettled turns, and their undelivered agent-message steers resend into the new turn.
-- Agent messages never compact a sidebar thread or start a turn over its held questionnaire: when compaction is due or a questionnaire's turn is not live they are held pending and the send succeeds; a completed thread needs attention; the holds steer its next running turn.
+- Agent messages never compact a sidebar thread or start a turn over its held questionnaire: when compaction is due or a questionnaire's turn is not live they are held pending and the send succeeds; a completed thread needs attention; the holds steer its next running turn. MCP events follow the same rules except that a due compaction runs before they are delivered.
 - Before a thread first enters a declared mode, only thread_state, recall and messaging tools run. After a completed compaction, edits and entering checklist-gated modes wait until the compaction checklist is filed.
 - A thread's mode and process documents are its latest successful setting however old; the workflow ledger window narrows only proofs, messages and other gate history.
 - After a successful settle, `subagent_wait` is refused until the declared coordination checklist is answered after it; not-applicable never resolves an item.

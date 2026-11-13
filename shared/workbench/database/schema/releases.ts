@@ -127,6 +127,8 @@ const databaseReleases = Object.freeze({
   turnWorkVersion: release(117, "0325adf8019a1ed5bf892741dd79e8cc571f2f14cb23aef292d51a482b473b4a"),
   threadIdentityKeys: release(118, "8ad2877f55599c97bf34ac8c50bf7cd00a874e1704559c83a469ba4119394bb2"),
   mcpServerRegistrations: release(119, "42405746b28d9c36e4f529a03fdc56ed2e0655ae0b4b0660d2dd2f67eef84f7a"),
+  mcpEvents: release(120, "6650d8bdd7ec205102a3327da7a0569587117f6e5224ee1bb50f70f02a6df618"),
+  mcpEventsRetiredTables: release(121, "8630b116d8d11f8aca1915b27ebedfa998ed507bcb31238d6a6855c5f9c446a8"),
 });
 
 export default databaseReleases;

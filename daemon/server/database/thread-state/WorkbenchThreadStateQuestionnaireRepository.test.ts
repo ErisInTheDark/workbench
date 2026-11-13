@@ -10,6 +10,8 @@ import WorkbenchTranscriptIdentityRepository from "../transcript/WorkbenchTransc
 import WorkbenchThreadStateQuestionnaireRepository, { type WorkbenchThreadQuestionnaires } from "./WorkbenchThreadStateQuestionnaireRepository";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
+import releases from "workbench-shared/workbench/database/schema/releases";
+import { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 
 const fixtureIdentityValues = {
   NativeThreadId: {
@@ -23,10 +25,10 @@ const fixtureIdentityValues = {
   },
 };
 
-function fixture() {
+function fixture(targetVersion?: number) {
   const database = new Database(":memory:");
   database.pragma("foreign_keys = ON");
-  installWorkbenchDatabaseSchema(database);
+  installWorkbenchDatabaseSchema(database, targetVersion === undefined ? {} : { targetVersion });
   const identities = new WorkbenchThreadIdentityRepository(database);
   const { threadId } = identities.observe({
     native: { harness: "codex", nativeLocation: "C:/project", nativeThreadId: fixtureIdentityValues.NativeThreadId["thread"] },
@@ -59,7 +61,7 @@ function fixture() {
       response: { answers: { empty: { answers: [] }, ordered: { answers: ["second", "first"] } } },
     }],
   };
-  return { database, threadId, value, repository: new WorkbenchThreadStateQuestionnaireRepository(database) };
+  return { database, threadId, turnId, value, repository: new WorkbenchThreadStateQuestionnaireRepository(database) };
 }
 
 test("questionnaires preserve empty versus missing answers and source anchors without materialised items", () => {
@@ -78,19 +80,29 @@ test("questionnaires preserve empty versus missing answers and source anchors wi
   }
 });
 
-test("an MCP tool enable request keeps its tool context, pending and answered, and only on that questionnaire", () => {
+const TOWER = "8f1d4c52-6a0e-4d3b-9b7e-2c5f0a1e9d34";
+const SUBJECTS: readonly WorkbenchPermissionSubject[] = [
+  { kind: "mcpTool", server: "pd-connect", tool: "google_drive-trash-file", title: null, description: "Move a file to the **trash**." },
+  { kind: "mcpConnection", server: "scratch", url: "http://127.0.0.1:4100/mcp" },
+  { kind: "mcpRegistration", server: "sim", commandLine: "node \"tools/sim server.mjs\"", scope: "global" },
+  { kind: "mcpSubscription", server: "discord", event: "message.mention", description: "Pings", arguments: "{\"channel\":\"1\"}", maxPerHour: 3 },
+  { kind: "network", target: { kind: "feedback", daemonId: fixtureIdentitySchemas.DaemonIdSchema.parse(TOWER), hostname: "tower", projectId: null, rootPath: null } },
+];
+
+test("every permission subject keeps its context, pending and answered, and only on its own questionnaire", () => {
   const { database, threadId, value, repository } = fixture();
   try {
-    const mcpTool = { server: "pd-connect", tool: "google_drive-trash-file", title: "Trash File", description: "Move a file to the **trash**." };
-    const enable = { ...value.history[0]!.request, mcpTool };
-    const stored = {
-      pending: { ...value.pending!, request: enable },
-      history: [value.history[0]!, { ...value.history[0]!, requestKey: "enabled", request: { ...enable, mcpTool: { ...mcpTool, title: null } } }],
-    };
-    repository.replace(threadId, stored);
-    assert.deepEqual(repository.read(threadId), stored);
-    repository.replace(threadId, { pending: null, history: [] });
-    assert.deepEqual(database.prepare("SELECT * FROM workbench_thread_questionnaire_mcp_tools").all(), []);
+    for (const permission of SUBJECTS) {
+      const asked = { ...value.history[0]!.request, permission };
+      const stored = {
+        pending: { ...value.pending!, request: asked },
+        history: [value.history[0]!, { ...value.history[0]!, requestKey: "decided", request: asked }],
+      };
+      repository.replace(threadId, stored);
+      assert.deepEqual(repository.read(threadId), stored, permission.kind);
+      repository.replace(threadId, { pending: null, history: [] });
+      assert.deepEqual(database.prepare("SELECT * FROM workbench_thread_questionnaire_permissions").all(), [], permission.kind);
+    }
   } finally {
     database.close();
   }
@@ -99,36 +111,49 @@ test("an MCP tool enable request keeps its tool context, pending and answered, a
 test("a sign-in request keeps its link only while pending; answered history keeps the server and host", () => {
   const { database, threadId, value, repository } = fixture();
   try {
-    const link = { server: "eris", host: "accounts.example.test", url: "https://accounts.example.test/auth?state=one-time" };
-    const pending = { ...value.pending!, request: { ...value.pending!.request, mcpAuthorization: link } };
-    const answered = { ...value.history[0]!, request: { ...value.history[0]!.request, mcpAuthorization: link } };
+    const link = { kind: "mcpAuthorization" as const, server: "eris", host: "accounts.example.test", url: "https://accounts.example.test/auth?state=one-time" };
+    const pending = { ...value.pending!, request: { ...value.pending!.request, permission: link } };
+    const answered = { ...value.history[0]!, request: { ...value.history[0]!.request, permission: link } };
     repository.replace(threadId, { pending, history: [answered] });
     const read = repository.read(threadId);
     assert.deepEqual(read.pending, pending);
-    assert.deepEqual(read.history[0]?.request.mcpAuthorization, { server: "eris", host: "accounts.example.test" });
-    assert.equal(JSON.stringify(database.prepare("SELECT * FROM workbench_thread_questionnaire_mcp_authorizations").all()).match(/state=one-time/gu)?.length, 1);
-    repository.replace(threadId, { pending: null, history: [] });
-    assert.deepEqual(database.prepare("SELECT * FROM workbench_thread_questionnaire_mcp_authorizations").all(), []);
+    assert.deepEqual(read.history[0]?.request.permission, { kind: "mcpAuthorization", server: "eris", host: "accounts.example.test" });
+    assert.equal(JSON.stringify(database.prepare("SELECT * FROM workbench_thread_questionnaire_permissions").all()).match(/state=one-time/gu)?.length, 1);
   } finally {
     database.close();
   }
 });
 
-test("connect and register requests keep the server they name, pending and answered", () => {
-  const { database, threadId, value, repository } = fixture();
+test("upgrading moves every kind's stored context into the permission table, unchanged when read", () => {
+  const { database, threadId, turnId } = fixture(releases.mcpEvents.version - 1);
   try {
-    const connect = { ...value.history[0]!.request, mcpConnection: { server: "scratch", url: "http://127.0.0.1:4100/mcp" } };
-    const register = {
-      ...value.history[0]!.request, mcpRegistration: { server: "sim", commandLine: "node \"tools/sim server.mjs\"", scope: "global" as const },
-    };
-    const stored = {
-      pending: { ...value.pending!, request: register },
-      history: [{ ...value.history[0]!, request: connect }, { ...value.history[0]!, requestKey: "registered", request: register }],
-    };
-    repository.replace(threadId, stored);
-    assert.deepEqual(repository.read(threadId), stored);
-    repository.replace(threadId, { pending: null, history: [] });
-    assert.deepEqual(database.prepare("SELECT * FROM workbench_thread_questionnaire_mcp_registrations").all(), []);
+    const questionnaire = database.prepare(`
+      INSERT INTO workbench_thread_questionnaires(id, thread_id, state, turn_id, request_key, request_id, title, summary, submit_label, resolved_at, history_index)
+      VALUES (?, '${threadId}', 'answered', '${turnId}', ?, 'r', 'title', '', 'Submit', 1, ?)
+    `);
+    const target = { kind: "feedback", daemonId: TOWER, hostname: "tower", projectId: null, rootPath: null };
+    const rows = [
+      ["tool", "INSERT INTO workbench_thread_questionnaire_mcp_tools VALUES ('tool', 'docs', 'search', NULL, 'Find pages.')"],
+      ["link", "INSERT INTO workbench_thread_questionnaire_mcp_authorizations VALUES ('link', 'eris', 'accounts.example.test', NULL)"],
+      ["connect", "INSERT INTO workbench_thread_questionnaire_mcp_connections VALUES ('connect', 'scratch', 'http://127.0.0.1:4100/mcp')"],
+      ["register", "INSERT INTO workbench_thread_questionnaire_mcp_registrations VALUES ('register', 'sim', 'sim-bin', 'project')"],
+      ["network", `INSERT INTO workbench_thread_questionnaire_network_access VALUES ('network', '${JSON.stringify(target)}')`],
+    ] as const;
+    rows.forEach(([id, insert], index) => {
+      questionnaire.run(id, id, index);
+      database.prepare(insert).run();
+    });
+    installWorkbenchDatabaseSchema(database);
+    const subjects = Object.fromEntries((database.prepare("SELECT * FROM workbench_thread_questionnaire_permissions").all() as { questionnaire_id: string; subject: string }[])
+      .map(row => [row.questionnaire_id, WorkbenchPermissionSubject.read(row.subject)]));
+    assert.deepEqual(subjects, {
+      tool: { kind: "mcpTool", server: "docs", tool: "search", title: null, description: "Find pages." },
+      link: { kind: "mcpAuthorization", server: "eris", host: "accounts.example.test" },
+      connect: { kind: "mcpConnection", server: "scratch", url: "http://127.0.0.1:4100/mcp" },
+      register: { kind: "mcpRegistration", server: "sim", commandLine: "sim-bin", scope: "project" },
+      network: { kind: "network", target },
+    });
+    assert.equal(database.prepare("SELECT name FROM sqlite_schema WHERE name = 'workbench_thread_questionnaire_mcp_tools'").get(), undefined);
   } finally {
     database.close();
   }

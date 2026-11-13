@@ -1,6 +1,8 @@
 /*
  * Exports:
- * - WorkbenchMcpServerOptions: database, device identity, connection factory, project folder lookup, download and npm package install ports.
+ * - WorkbenchMcpServerOptions: database, device identity, connection factory, project folder lookup, download, npm package install and
+ *   event delivery ports.
+ * - McpPermissionAsk: asks the user about one permission subject and returns their decision.
  * - McpServerCaller: the managed thread an agent operation comes from: its id, working directory and daemon project.
  * - McpServerCallOutcome: agent-facing text of one forwarded call and whether it failed.
  * - MCP_CALLER_META_KEY: the `_meta` key carrying the calling thread to project-scoped servers.
@@ -8,8 +10,9 @@
  *   npm packages or local cli commands; global or scoped to one project) with their allow rules, sealed header credentials and stdio
  *   environment variables, OAuth sign-ins, cli servers agents added and per-turn thread servers agents connected, each with the user's
  *   approval; owns their live (meta-tool unwrapped) connections, recent raw traffic and connection lifetimes (project release, turn end,
- *   reload); answers settings reads/updates, stdio environment reads/updates, sign-in steps and agent tool listing, enable/connect/register requests, calls,
- *   requests to open or download links a server sent, and `wb debug mcp`.
+ *   reload, held open by event subscriptions); answers settings reads/updates, stdio environment reads/updates, sign-in steps and agent
+ *   tool listing, enable/connect/register requests, event listing and subscribe/unsubscribe requests, calls, requests to open or
+ *   download links a server sent, and `wb debug mcp`.
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
@@ -29,8 +32,8 @@ import {
   type WorkbenchDatabaseMutation, type WorkbenchDatabaseQuery, type WorkbenchDatabaseRow,
 } from "workbench-shared/database/workbench-database-statements";
 import {
-  mcpServerAuth, mcpServerCommands, mcpServerHttp, mcpServerLaunchArgs, mcpServerLaunchEnv, mcpServerOAuthClients, mcpServerOAuthPending,
-  mcpServerOAuthTokens, mcpServerPackages, mcpServerProjects, mcpServers, mcpServerTools, mcpThreadServers,
+  mcpServerAllowed, mcpServerAuth, mcpServerCommands, mcpServerHttp, mcpServerLaunchArgs, mcpServerLaunchEnv, mcpServerOAuthClients,
+  mcpServerOAuthPending, mcpServerOAuthTokens, mcpServerPackages, mcpServerProjects, mcpServers, mcpThreadServers,
 } from "../lib/workbench/database/schema/mcp-server-schema";
 import { deriveProjectStoreKey, openProjectStoreValue, sealProjectStoreValue } from "../store/project-store-crypto";
 import WebSocketTrafficBuffer, { type WebSocketTrafficQuery } from "workbench-shared/process/WebSocketTrafficBuffer";
@@ -44,7 +47,10 @@ import type McpDownloadStore from "./McpDownloadStore";
 import type McpPackageInstaller from "./McpPackageInstaller";
 import WrappedMcpConnection from "./WrappedMcpConnection";
 import { formatMcpPackageArgs, parseMcpCliCommand } from "workbench-shared/workbench/mcp/mcp-package-command";
-import type { WorkbenchUserInputMcpRegistrationContext } from "workbench-shared/types";
+import type { McpToolRequestDecision } from "workbench-shared/workbench/mcp/mcp-tool-request";
+import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
+import McpServerEvents, { canonicalMcpEventArguments, type McpServerEventsOptions } from "./McpServerEvents";
+import { formatMcpEventListing } from "./mcp-event-listing";
 
 export interface WorkbenchMcpServerOptions {
   database: {
@@ -62,10 +68,15 @@ export interface WorkbenchMcpServerOptions {
   downloads?: Pick<McpDownloadStore, "download" | "keep" | "spill">;
   /** Installs and launches npm-packaged stdio servers; absent where they are not offered. */
   packages?: Pick<McpPackageInstaller, "state" | "install" | "launch" | "remove">;
+  /** Delivers MCP events to subscribed threads; absent where events are not offered. */
+  events?: Pick<McpServerEventsOptions, "deliver" | "present" | "isLive" | "wait">;
   user?: () => string;
   homeDirectory?: () => string;
   now?: () => number;
 }
+
+/** Ask the user about one permission subject; only subscriptions can be answered `always`. */
+export type McpPermissionAsk = (subject: WorkbenchPermissionSubject) => Promise<McpToolRequestDecision>;
 
 export interface McpServerCaller {
   threadId: string;
@@ -92,6 +103,8 @@ interface StoredServer {
   folderProjectId?: string;
   allowAll: boolean;
   allowedTools: string[];
+  /** Events agents subscribe to without asking. */
+  allowedEvents: string[];
   /** `value` is null when the credential was sealed on another device or OS user. */
   header: { name: string; value: string | null } | null;
   /** Redirect URI of the registered OAuth client, and whether tokens are stored. */
@@ -196,8 +209,39 @@ export default class WorkbenchMcpServerController {
   readonly #sentLinks = new Map<string, string[]>();
   /** When a thread last started working in each folder (daemon project); settings checks run cli servers from the newest. Memory only. */
   readonly #folderActivity = new Map<string, number>();
+  readonly #events: McpServerEvents | null;
 
-  constructor(private readonly options: WorkbenchMcpServerOptions) {}
+  constructor(private readonly options: WorkbenchMcpServerOptions) {
+    const events = options.events;
+    this.#events = events ? new McpServerEvents({
+      ...events,
+      database: options.database,
+      ...options.now ? { now: options.now } : {},
+      events: async (serverId, folderProjectId) => {
+        const server = (await this.#servers()).find(candidate => candidate.id === serverId);
+        if (!server) throw new Error("The MCP server was removed.");
+        const port = this.#connection({ ...server, ...folderProjectId ? { folderProjectId } : {} }).events;
+        if (!port) throw new Error(`${server.name} cannot carry MCP events.`);
+        return port;
+      },
+      serverName: async serverId => (await this.#servers()).find(server => server.id === serverId)?.name ?? null,
+    }) : null;
+  }
+
+  /** Resume stored event subscriptions; call once the daemon can deliver messages. */
+  async startEvents() {
+    await this.#events?.start();
+  }
+
+  /** Whether event subscriptions hold connections open, which keeps the daemon awake. */
+  holdsConnections() {
+    return this.#events?.holdsAny() ?? false;
+  }
+
+  /** A thread settled or was deleted: its event subscriptions go. */
+  async forgetThread(threadId: string) {
+    await this.#events?.removeThread(threadId);
+  }
 
   /** Recent raw JSON-RPC traffic with every server, labelled `<server> <method|result|error>`, for `wb debug mcp`. */
   traffic(query: WebSocketTrafficQuery) {
@@ -214,6 +258,7 @@ export default class WorkbenchMcpServerController {
     const sources = params.configuredOnly || !servers.some(server => server.source.kind === "npm")
       ? new Map<string, McpServerSource>()
       : new Map((await this.#servers()).map(server => [server.id, server.source]));
+    const subscriptions = await this.#events?.list({ all: true }) ?? [];
     return { servers: servers.map((server, index): McpServerSnapshot => {
       const catalog = catalogs[index]!;
       return {
@@ -221,6 +266,11 @@ export default class WorkbenchMcpServerController {
         projectId: server.scope.kind === "project" ? server.scope.projectId : null,
         allowAll: server.allowAll, allowedTools: server.allowedTools,
         auth: server.header ? { kind: "header", header: server.header.name } : server.oauth.signedIn ? { kind: "oauth" } : null,
+        events: {
+          allowed: server.allowedEvents,
+          subscriptions: subscriptions.filter(subscription => subscription.serverId === server.id).length,
+          failure: this.#events?.failure(server.id)?.slice(0, 300) ?? null,
+        },
         catalog: catalog.status === "ready"
           ? {
             status: "ready", tools: catalog.tools.map(tool => ({ name: tool.name, title: tool.title ?? null, description: tool.description })),
@@ -300,6 +350,7 @@ export default class WorkbenchMcpServerController {
     if (!server) throw new Error("That MCP server no longer exists.");
     switch (update.action) {
       case "remove":
+        await this.#events?.removeServer(server.id);
         await this.options.database.executeTransaction([deleteRows(mcpServers, { id: server.id })]);
         await this.#disconnect(server.id);
         if (server.source.kind === "npm") await this.#packages().remove(server.id);
@@ -321,10 +372,17 @@ export default class WorkbenchMcpServerController {
         await this.options.database.executeTransaction([updateRows(mcpServers, { allow_all: update.allowAll ? 1 : 0 }, { id: server.id })]);
         break;
       case "setTools":
+      case "setEvents": {
+        const kind = update.action === "setTools" ? "tool" : "event";
+        const names = update.action === "setTools" ? update.tools : update.events;
         await this.options.database.executeTransaction([
-          deleteRows(mcpServerTools, { server_id: server.id }),
-          ...[...new Set(update.tools)].map(tool => insertRow(mcpServerTools, { server_id: server.id, tool_name: tool })),
+          deleteRows(mcpServerAllowed, { server_id: server.id, kind }),
+          ...[...new Set(names)].map(name => insertRow(mcpServerAllowed, { server_id: server.id, kind, name })),
         ]);
+        break;
+      }
+      case "clearSubscriptions":
+        await this.#events?.removeServer(server.id);
         break;
       case "refresh":
         await this.#disconnect(server.id);
@@ -360,7 +418,7 @@ export default class WorkbenchMcpServerController {
     const id = randomUUID();
     const source: McpServerSource = { kind: "http", url };
     const probe = this.#connection({
-      id, name: "", source, scope, allowAll: false, allowedTools: [], header: null, oauth: { redirectUri: null, signedIn: false },
+      id, name: "", source, scope, allowAll: false, allowedTools: [], allowedEvents: [], header: null, oauth: { redirectUri: null, signedIn: false },
     });
     const reported = await probe.serverName().catch(() => null);
     // Read after the probe: another add may have claimed a name meanwhile.
@@ -550,7 +608,7 @@ export default class WorkbenchMcpServerController {
   async requestTool(
     input: { server: string; tool: string; reason: string },
     caller: McpServerCaller | null,
-    ask: (mcpTool: { server: string; tool: string; title: string | null; description: string }) => Promise<boolean>,
+    ask: McpPermissionAsk,
     signal: AbortSignal,
   ) {
     const server = await this.#named(input.server, caller);
@@ -560,13 +618,13 @@ export default class WorkbenchMcpServerController {
     if (catalog.status === "error") throw new Error(`${input.server} is unavailable: ${catalog.detail}`);
     const tool = await this.#offered(server, input.tool, signal);
     if (!tool) throw new Error(`${input.server} does not offer a tool named ${input.tool}.`);
-    const enabled = await ask({ server: server.name, tool: tool.name, title: tool.title ?? null, description: tool.description });
-    if (!enabled) return `The user did not enable ${input.server}/${input.tool}.\n`;
+    const decision = await ask({ kind: "mcpTool", server: server.name, tool: tool.name, title: tool.title ?? null, description: tool.description });
+    if (decision === "deny") return `The user did not enable ${input.server}/${input.tool}.\n`;
     // Re-read so picks made while the user decided are kept.
     const current = (await this.#servers()).find(candidate => candidate.id === server.id);
     if (!current) throw new Error(`${input.server} was removed while waiting for the user.`);
     if (!this.#allows(current, tool.name)) {
-      await this.options.database.executeTransaction([insertRow(mcpServerTools, { server_id: current.id, tool_name: tool.name })]);
+      await this.options.database.executeTransaction([insertRow(mcpServerAllowed, { server_id: current.id, kind: "tool", name: tool.name })]);
     }
     return `Enabled ${input.server}/${input.tool}. Call it with mcp_call.\n`;
   }
@@ -638,7 +696,7 @@ export default class WorkbenchMcpServerController {
   async connectThreadServer(
     input: { name: string; url: string },
     caller: McpServerCaller,
-    ask: (mcpConnection: { server: string; url: string }) => Promise<boolean>,
+    ask: McpPermissionAsk,
     signal: AbortSignal,
   ) {
     const name = McpServerNameSchema.parse(input.name);
@@ -647,7 +705,7 @@ export default class WorkbenchMcpServerController {
     if ((await this.#visible(caller)).some(server => server.name === name)) {
       throw new Error(`An MCP server named ${name} is already available to this thread. Pick another name.`);
     }
-    if (!await ask({ server: name, url })) return `The user did not connect ${name}.\n`;
+    if (await ask({ kind: "mcpConnection", server: name, url }) === "deny") return `The user did not connect ${name}.\n`;
     await this.options.database.executeTransaction([
       insertRow(mcpThreadServers, { thread_id: caller.threadId, name, url, created_at: this.#now() }),
     ]);
@@ -664,7 +722,7 @@ export default class WorkbenchMcpServerController {
   async registerServer(
     input: { name: string; command: string; global?: boolean | undefined },
     caller: McpServerCaller,
-    ask: (mcpRegistration: WorkbenchUserInputMcpRegistrationContext) => Promise<boolean>,
+    ask: McpPermissionAsk,
     signal: AbortSignal,
   ) {
     const name = McpServerNameSchema.parse(input.name);
@@ -681,7 +739,8 @@ export default class WorkbenchMcpServerController {
     };
     await assertFree();
     const commandLine = formatMcpPackageArgs([source.command, ...source.args]);
-    if (!await ask({ server: name, commandLine, scope: scope.kind === "global" ? "global" : "project" })) return `The user did not add ${name}.\n`;
+    const asked = await ask({ kind: "mcpRegistration", server: name, commandLine, scope: scope.kind === "global" ? "global" : "project" });
+    if (asked === "deny") return `The user did not add ${name}.\n`;
     // Another add may have claimed the name while the user decided.
     await assertFree();
     await this.#insert(randomUUID(), name, source, scope, true);
@@ -691,6 +750,78 @@ export default class WorkbenchMcpServerController {
       ? `It did not start (${catalog.detail}); fix it, then restart it with wb/mcp_reload.`
       : catalogStatus(catalog);
     return `Added ${name} ${where}, with every tool enabled. ${status} List its tools with mcp_tools and call them with mcp_call.\n`;
+  }
+
+  /** Event types a server offers, which ones agents may subscribe to without asking, and the caller's subscriptions to it. */
+  async listEvents(input: { server: string }, caller: McpServerCaller, signal: AbortSignal) {
+    const { server, port, owner } = await this.#eventServer(input.server, caller);
+    const types = await port.list(signal);
+    if (!types) throw new Error(`${server.name} offers no MCP events.`);
+    const subscriptions = (await owner.list({ threadId: caller.threadId })).filter(subscription => subscription.serverId === server.id);
+    return formatMcpEventListing({ server: server.name, types, allowed: server.allowedEvents, subscriptions });
+  }
+
+  /**
+   * Subscribe the caller's thread to one event with these arguments, asking the user first unless they always allow that event; the
+   * server must accept the subscription before it is stored. Push delivery is preferred over poll; webhook-only events are refused.
+   */
+  async subscribe(
+    input: { server: string; event: string; arguments: Record<string, unknown>; maxPerHour: number },
+    caller: McpServerCaller,
+    ask: McpPermissionAsk,
+    signal: AbortSignal,
+  ) {
+    const { server, port, owner, folderProjectId } = await this.#eventServer(input.server, caller);
+    const types = await port.list(signal);
+    if (!types) throw new Error(`${server.name} offers no MCP events.`);
+    const type = types.find(candidate => candidate.name === input.event);
+    if (!type) throw new Error(`${server.name} offers no event named ${input.event}. List them with mcp_events.`);
+    const delivery = type.delivery.includes("push") ? "push" : type.delivery.includes("poll") ? "poll" : null;
+    if (!delivery) throw new Error(`${server.name} offers ${type.name} only by webhook, which Workbench does not support.`);
+    const label = `${server.name}/${type.name}`;
+    if (!server.allowedEvents.includes(type.name)) {
+      const decision = await ask({
+        kind: "mcpSubscription", server: server.name, event: type.name, description: type.description,
+        arguments: canonicalMcpEventArguments(input.arguments), maxPerHour: input.maxPerHour,
+      });
+      if (decision === "deny") return `The user did not subscribe this thread to ${label}.\n`;
+      // Re-read so a choice made in settings while the user decided is kept.
+      const current = (await this.#servers()).find(candidate => candidate.id === server.id);
+      if (!current) throw new Error(`${server.name} was removed while waiting for the user.`);
+      if (decision === "always" && !current.allowedEvents.includes(type.name)) {
+        await this.options.database.executeTransaction([insertRow(mcpServerAllowed, { server_id: server.id, kind: "event", name: type.name })]);
+      }
+    }
+    signal.throwIfAborted();
+    const { renewed } = await owner.subscribe({
+      serverId: server.id, folderProjectId, event: type.name, delivery, threadId: caller.threadId,
+      arguments: input.arguments, maxPerHour: input.maxPerHour,
+    });
+    const limit = `up to ${input.maxPerHour} event${input.maxPerHour === 1 ? "" : "s"} an hour`;
+    return renewed
+      ? `This thread was already subscribed to ${label} with these arguments; it now takes ${limit}.\n`
+      : `Subscribed this thread to ${label} by ${delivery}, ${limit}. Each batch of events starts or steers this thread as an untrusted message from ${server.name}; more than the limit removes the subscription. Remove it with mcp_unsubscribe.\n`;
+  }
+
+  /** Remove the caller's subscriptions to a server: all of them, one event's, or one event with exactly these arguments. */
+  async unsubscribe(input: { server: string; event?: string | undefined; arguments?: Record<string, unknown> | undefined }, caller: McpServerCaller) {
+    const { server, owner } = await this.#eventServer(input.server, caller);
+    const removed = await owner.unsubscribe({ threadId: caller.threadId, serverId: server.id, event: input.event, arguments: input.arguments });
+    return removed.length
+      ? `Removed ${removed.length} subscription${removed.length === 1 ? "" : "s"} to ${server.name}.\n`
+      : `This thread had no matching subscription to ${server.name}.\n`;
+  }
+
+  /** A server the user added, which events can reach; thread servers live only for one turn. */
+  async #eventServer(name: string, caller: McpServerCaller) {
+    const owner = this.#events;
+    if (!owner) throw new Error("MCP events are not available here.");
+    const server = await this.#named(name, caller);
+    if (server.scope.kind === "thread") throw new Error(`${name} was connected for this turn only; only servers the user added deliver events.`);
+    if (server.header && server.header.value === null) throw new Error(UNREADABLE_CREDENTIAL);
+    const port = this.#connection(server).events;
+    if (!port) throw new Error(`${name} cannot carry MCP events.`);
+    return { server, port, owner, folderProjectId: this.#launchFolder(server) };
   }
 
   /** Drop a server's connection so its next use relaunches its process or reconnects; only servers the caller sees. */
@@ -725,6 +856,8 @@ export default class WorkbenchMcpServerController {
     const identity = await this.#identity(projectId);
     for (const [key, entry] of this.#connections) {
       if (entry.scope.kind !== "project") continue;
+      // An event subscription keeps its server listening while its thread idles.
+      if (this.#events?.holds(entry.serverId, entry.folderProjectId)) continue;
       const released = entry.folderProjectId !== null
         ? entry.folderProjectId === projectId
         : entry.scope.projectId === projectId || (identity !== null && await this.#identity(entry.scope.projectId) === identity);
@@ -760,16 +893,17 @@ export default class WorkbenchMcpServerController {
   async authorizeLink(
     input: { server: string; url: string; reason: string },
     caller: McpServerCaller | null,
-    ask: (mcpAuthorization: { server: string; url: string; host: string }) => Promise<boolean>,
+    ask: McpPermissionAsk,
   ) {
     const { server, url: link } = await this.#sentLink(input.server, input.url, caller);
-    const done = await ask({ server: server.name, url: link, host: new URL(link).host });
+    const done = await ask({ kind: "mcpAuthorization", server: server.name, url: link, host: new URL(link).host }) !== "deny";
     return done
       ? `The user says they finished signing in to ${server.name}. Retry the call.\n`
       : `The user did not sign in to ${server.name}.\n`;
   }
 
   async dispose() {
+    await this.#events?.dispose();
     const connections = [...this.#connections.values()];
     this.#connections.clear();
     const closed = await Promise.allSettled(connections.map(entry => entry.connection.close()));
@@ -814,7 +948,7 @@ export default class WorkbenchMcpServerController {
   #threadServer(row: { thread_id: string; name: string; url: string }): StoredServer {
     return {
       id: threadServerId(row.thread_id, row.name), name: row.name, source: { kind: "http", url: row.url },
-      scope: { kind: "thread", threadId: row.thread_id }, allowAll: true, allowedTools: [], header: null,
+      scope: { kind: "thread", threadId: row.thread_id }, allowAll: true, allowedTools: [], allowedEvents: [], header: null,
       oauth: { redirectUri: null, signedIn: false },
     };
   }
@@ -984,14 +1118,14 @@ export default class WorkbenchMcpServerController {
 
   async #servers(): Promise<StoredServer[]> {
     const database = this.options.database;
-    const [servers, urls, packages, commands, args, projects, tools, headers, clients, tokens] = await Promise.all([
+    const [servers, urls, packages, commands, args, projects, allowed, headers, clients, tokens] = await Promise.all([
       database.query(selectRows(mcpServers, { orderBy: [{ column: "created_at" }] })),
       database.query(selectRows(mcpServerHttp)),
       database.query(selectRows(mcpServerPackages)),
       database.query(selectRows(mcpServerCommands)),
       database.query(selectRows(mcpServerLaunchArgs, { orderBy: [{ column: "position" }] })),
       database.query(selectRows(mcpServerProjects)),
-      database.query(selectRows(mcpServerTools, { orderBy: [{ column: "tool_name" }] })),
+      database.query(selectRows(mcpServerAllowed, { orderBy: [{ column: "name" }] })),
       database.query(selectRows(mcpServerAuth)),
       database.query(selectRows(mcpServerOAuthClients)),
       database.query(selectRows(mcpServerOAuthTokens)),
@@ -1012,7 +1146,8 @@ export default class WorkbenchMcpServerController {
       return [{
         id: server.id, name: server.name, source, scope: projectId ? { kind: "project", projectId } : { kind: "global" },
         allowAll: server.allow_all === 1,
-        allowedTools: tools.filter(row => row.server_id === server.id).map(row => row.tool_name),
+        allowedTools: allowed.filter(row => row.server_id === server.id && row.kind === "tool").map(row => row.name),
+        allowedEvents: allowed.filter(row => row.server_id === server.id && row.kind === "event").map(row => row.name),
         header: header && key ? {
           name: header.header_name,
           value: openProjectStoreValue(key, SECRET_SCOPE, credentialKey(server.id, header.header_name), header),

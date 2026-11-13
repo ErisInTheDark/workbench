@@ -3,7 +3,8 @@
  * forwarded), link requests and downloads limited to links the server sent, credential sealing, OAuth sign-in over real transport,
  * per-server failure isolation, settings validation, npm servers' background install, version pinning, arguments, sealed
  * environment, kept install failures and install removal, project-scoped visibility and caller identity, stdio launch folders,
- * project release and reload, approved per-turn thread servers, and approved agent-registered cli servers.
+ * project release and reload, approved per-turn thread servers, approved agent-registered cli servers, and event subscriptions:
+ * asked unless always allowed, webhook-only events refused, project servers held open, and cleared by the user.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -17,13 +18,18 @@ import { compileWorkbenchDatabaseStatement, type WorkbenchDatabaseRow } from "wo
 import { renderCreateTable } from "workbench-shared/database/schema/schema-definition";
 import {
   mcpServerAuth, mcpServerCommands, mcpServerHttp, mcpServerLaunchArgs, mcpServerLaunchEnv, mcpServerOAuthClients, mcpServerOAuthPending,
-  mcpServerOAuthTokens, mcpServerPackages, mcpServerProjects, mcpServers, mcpServerTools, mcpThreadServers,
+  mcpServerOAuthTokens, mcpServerPackages, mcpServerProjects, mcpServers, mcpServerAllowed, mcpThreadServers,
+  mcpEventSubscriptions, mcpEventFeeds, mcpEventReceipts,
 } from "../lib/workbench/database/schema/mcp-server-schema";
-import type { McpServerConnectionPort, McpServerEndpoint, McpServerLaunch, McpServerTool } from "./McpServerConnection";
+import type {
+  McpEventRequest, McpEventStreamListener, McpServerConnectionPort, McpServerEndpoint, McpServerEventsPort, McpServerLaunch, McpServerTool,
+} from "./McpServerConnection";
 import type { McpPackageSource, McpPackageState } from "./McpPackageInstaller";
-import WorkbenchMcpServerController, { type WorkbenchMcpServerOptions } from "./WorkbenchMcpServerController";
+import WorkbenchMcpServerController, { type McpPermissionAsk, type WorkbenchMcpServerOptions } from "./WorkbenchMcpServerController";
 
 const tool = (name: string, description = `${name} tool`): McpServerTool => ({ name, description, inputSchema: { type: "object" } });
+const approve = async () => "approve" as const;
+const decide = (yes: boolean) => yes ? "approve" as const : "deny" as const;
 
 class FakeServer {
   tools: McpServerTool[] = [];
@@ -37,12 +43,15 @@ class FakeServer {
   result: CallToolResult | null = null;
   respond: ((name: string, args: Record<string, unknown>) => CallToolResult) | null = null;
   closed = 0;
+  /** The events extension, when this server speaks it. */
+  events: McpServerEventsPort | undefined;
 
   constructor(public reportedName: string | null = null) {}
 
   connect(endpoint: McpServerEndpoint): McpServerConnectionPort {
     this.endpoints.push(endpoint);
     return {
+      ...this.events ? { events: this.events } : {},
       listTools: async () => {
         if (this.failure) throw this.failure;
         return this.tools;
@@ -69,10 +78,20 @@ function launched(endpoint: Extract<McpServerEndpoint, { transport: "stdio" }>, 
     server.launches.push(launch);
     return server.connect(endpoint);
   });
+  const events = async () => {
+    const connected = (await port).events;
+    if (!connected) throw new Error("no events");
+    return connected;
+  };
   return {
     listTools: async () => (await port).listTools(),
     serverName: async () => (await port).serverName(),
     callTool: async (name, args, signal, meta) => (await port).callTool(name, args, signal, meta),
+    events: {
+      list: async signal => (await events()).list(signal),
+      poll: async (request, signal) => (await events()).poll(request, signal),
+      stream: async (request, listener, signal) => (await events()).stream(request, listener, signal),
+    },
     close: async () => { await (await port.catch(() => null))?.close(); },
   };
 }
@@ -83,7 +102,8 @@ function setup(servers: Record<string, FakeServer>) {
   database.pragma("foreign_keys = ON");
   const tables = Object.fromEntries([
     mcpServers, mcpServerHttp, mcpServerPackages, mcpServerCommands, mcpServerLaunchArgs, mcpServerLaunchEnv, mcpServerProjects,
-    mcpServerTools, mcpServerAuth, mcpServerOAuthClients, mcpServerOAuthTokens, mcpServerOAuthPending, mcpThreadServers,
+    mcpServerAllowed, mcpServerAuth, mcpServerOAuthClients, mcpServerOAuthTokens, mcpServerOAuthPending, mcpThreadServers,
+    mcpEventSubscriptions, mcpEventFeeds, mcpEventReceipts,
   ].map(table => [table.name, table] as const));
   for (const table of Object.values(tables)) database.exec(renderCreateTable(table));
   const port: WorkbenchMcpServerOptions["database"] = {
@@ -419,7 +439,7 @@ test("invalid settings store nothing; removal closes the connection and drops ev
     await owner.update({ action: "setTools", id: server!.id, tools: ["SEARCH"] });
     await owner.update({ action: "remove", id: server!.id });
     assert.equal(drive.closed > 0, true);
-    for (const table of ["mcp_servers", "mcp_server_tools", "mcp_server_auth"]) {
+    for (const table of ["mcp_servers", "mcp_server_allowed", "mcp_server_auth"]) {
       assert.equal((database.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count, 0);
     }
   } finally { close(); }
@@ -456,9 +476,10 @@ test("an enable request asks only for offered disabled tools, and enables on the
     const { servers: [server] } = await owner.update({ action: "add", url: "https://docs.example/mcp" });
     await owner.update({ action: "setTools", id: server!.id, tools: ["SEARCH_FILES"] });
     const asked: string[] = [];
-    const answer = (enable: boolean) => async (mcpTool: { server: string; tool: string; description: string }) => {
-      asked.push(`${mcpTool.server}/${mcpTool.tool}: ${mcpTool.description}`);
-      return enable;
+    const answer = (enable: boolean): McpPermissionAsk => async subject => {
+      assert.equal(subject.kind, "mcpTool");
+      if (subject.kind === "mcpTool") asked.push(`${subject.server}/${subject.tool}: ${subject.description}`);
+      return decide(enable);
     };
     const request = (tool: string, enable = true) => owner.requestTool({ server: "docs", tool, reason: "Needed" }, null, answer(enable), signal());
 
@@ -485,9 +506,10 @@ test("a link request asks only about links the server itself sent, and tells the
     const { servers: [server] } = await owner.update({ action: "add", url: "https://docs.example/mcp" });
     await owner.update({ action: "setTools", id: server!.id, tools: ["SEARCH"] });
     const asked: string[] = [];
-    const answer = (done: boolean) => async (link: { server: string; url: string; host: string }) => {
-      asked.push(`${link.server} ${link.host} ${link.url}`);
-      return done;
+    const answer = (done: boolean): McpPermissionAsk => async subject => {
+      assert.equal(subject.kind, "mcpAuthorization");
+      if (subject.kind === "mcpAuthorization") asked.push(`${subject.server} ${subject.host} ${subject.url}`);
+      return decide(done);
     };
     const authorize = (url: string, done = true) => owner.authorizeLink({ server: "docs", url, reason: "Sign in to search" }, null, answer(done));
 
@@ -639,8 +661,8 @@ test("a Composio server is unwrapped: meta tools hidden, inner tools searched, e
     assert.match(await owner.listTools({ query: "export a google doc", includeDisabled: true }, null, signal()), /^composio\/GOOGLEDRIVE_DOWNLOAD_FILE$/mu);
 
     await assert.rejects(owner.call({ server: "composio", tool: "GOOGLEDRIVE_DOWNLOAD_FILE", arguments: {} }, null, signal()), /not enabled/u);
-    await assert.rejects(owner.requestTool({ server: "composio", tool: "NOPE", reason: "r" }, null, async () => true, signal()), /does not offer/u);
-    assert.match(await owner.requestTool({ server: "composio", tool: "GOOGLEDRIVE_DOWNLOAD_FILE", reason: "r" }, null, async () => true, signal()), /^Enabled/u);
+    await assert.rejects(owner.requestTool({ server: "composio", tool: "NOPE", reason: "r" }, null, approve, signal()), /does not offer/u);
+    assert.match(await owner.requestTool({ server: "composio", tool: "GOOGLEDRIVE_DOWNLOAD_FILE", reason: "r" }, null, approve, signal()), /^Enabled/u);
     const catalog = (await owner.read()).servers[0]!.catalog;
     assert.ok(catalog.status === "ready" && catalog.search === true);
     assert.deepEqual(catalog.tools.map(entry => entry.name), ["GOOGLEDRIVE_DOWNLOAD_FILE"], "settings list the enabled inner tools");
@@ -996,16 +1018,16 @@ test("a thread server connects only after approval, serves only its thread with 
   const url = "http://scratch.local:4100/mcp";
   try {
     await owner.update({ action: "add", url: "https://drive.example/mcp" });
-    await assert.rejects(owner.connectThreadServer({ name: "drive", url }, caller, async () => true, signal()), /already available/u);
+    await assert.rejects(owner.connectThreadServer({ name: "drive", url }, caller, approve, signal()), /already available/u);
 
     const asked: unknown[] = [];
-    assert.match(await owner.connectThreadServer({ name: "scratch", url }, caller, async context => { asked.push(context); return false; }, signal()),
+    assert.match(await owner.connectThreadServer({ name: "scratch", url }, caller, async context => { asked.push(context); return "deny"; }, signal()),
       /did not connect/u);
-    assert.deepEqual(asked, [{ server: "scratch", url }]);
+    assert.deepEqual(asked, [{ kind: "mcpConnection", server: "scratch", url }]);
     assert.equal(scratch.endpoints.length, 0, "nothing connects before the user approves");
     await assert.rejects(owner.call({ server: "scratch", tool: "probe", arguments: {} }, caller, signal()), /No MCP server is named scratch/u);
 
-    assert.match(await owner.connectThreadServer({ name: "scratch", url }, caller, async () => true, signal()), /offers 1 tool/u);
+    assert.match(await owner.connectThreadServer({ name: "scratch", url }, caller, approve, signal()), /offers 1 tool/u);
     const endpoint = scratch.endpoints.at(-1);
     assert.ok(endpoint?.transport === "http" && endpoint.maxResponseBytes !== undefined && endpoint.authProvider === undefined);
     assert.equal((await owner.call({ server: "scratch", tool: "probe", arguments: {} }, caller, signal())).isError, false, "approved servers allow all tools");
@@ -1037,12 +1059,12 @@ test("an agent's cli server is added only after approval, as the user would add 
 
     const asked: unknown[] = [];
     assert.match(await owner.registerServer({ name: "sim", command: "sim-bin --mode 'two words'" }, caller,
-      async context => { asked.push(context); return false; }, signal()), /did not add/u);
-    assert.deepEqual(asked, [{ server: "sim", commandLine: "sim-bin --mode \"two words\"", scope: "project" }]);
+      async context => { asked.push(context); return "deny"; }, signal()), /did not add/u);
+    assert.deepEqual(asked, [{ kind: "mcpRegistration", server: "sim", commandLine: "sim-bin --mode \"two words\"", scope: "project" }]);
     assert.equal((await owner.read({ configuredOnly: true })).servers.some(server => server.name === "sim"), false);
     assert.equal(sim.launches.length, 0, "nothing runs before the user approves");
 
-    assert.match(await owner.registerServer({ name: "sim", command: "sim-bin --mode 'two words'" }, caller, async () => true, signal()),
+    assert.match(await owner.registerServer({ name: "sim", command: "sim-bin --mode 'two words'" }, caller, approve, signal()),
       /offers 1 tool/u);
     const added = (await owner.read({ configuredOnly: true })).servers.find(server => server.name === "sim")!;
     assert.deepEqual([added.projectId, added.source, added.allowAll], ["project-a", { kind: "cli", command: "sim-bin", args: ["--mode", "two words"] }, true]);
@@ -1050,15 +1072,75 @@ test("an agent's cli server is added only after approval, as the user would add 
     assert.equal(sim.launches.at(-1)?.cwd, "/projects/project-a");
     await assert.rejects(owner.call({ server: "sim", tool: "step", arguments: {} }, inProject("thread-b", "project-b"), signal()), /No MCP server/u);
 
-    await owner.registerServer({ name: "everywhere", command: "sim-bin", global: true }, caller, async () => true, signal());
+    await owner.registerServer({ name: "everywhere", command: "sim-bin", global: true }, caller, approve, signal());
     assert.match(await owner.listTools({}, null, signal()), /everywhere/u);
     await assert.rejects(
       owner.registerServer({ name: "late", command: "sim-bin" }, caller, async () => {
         await owner.update({ action: "addCommand", command: "late", args: [] });
-        return true;
+        return "approve";
       }, signal()),
       /already exists/u, "a name taken while the user decided is refused rather than duplicated",
     );
+  } finally { await owner.dispose(); close(); }
+});
+
+test("an event subscription asks unless always allowed, holds its project server open, and the user can end them all", async () => {
+  const discord = new FakeServer("discord");
+  const streams: { request: McpEventRequest; listener: McpEventStreamListener; signal: AbortSignal }[] = [];
+  discord.events = {
+    list: async () => [
+      { name: "message.mention", description: "Pings", delivery: ["push"], inputSchema: {}, payloadSchema: {} },
+      { name: "hook", description: "", delivery: ["webhook"], inputSchema: {}, payloadSchema: {} },
+    ],
+    poll: async () => { throw new Error("push only"); },
+    stream: (request, listener, signal) => new Promise<void>(resolve => {
+      signal.addEventListener("abort", () => resolve(), { once: true });
+      streams.push({ request, listener, signal });
+    }),
+  };
+  const { create, close } = setup({ "discord-bot": discord });
+  const owner = create({
+    resolveProject: projects,
+    events: { deliver: async () => undefined, present: async (_threadId, text) => text, isLive: async () => true, wait: () => new Promise(() => undefined) },
+  });
+  const caller = inProject("thread-a", "project-a");
+  /** Subscribe, letting the server accept a new stream the way it would. */
+  const subscribe = async (args: Record<string, unknown>, ask: McpPermissionAsk) => {
+    const before = streams.length;
+    const pending = owner.subscribe({ server: "discord", event: "message.mention", arguments: args, maxPerHour: 3 }, caller, ask, signal());
+    for (let round = 0; round < 20 && streams.length === before; round += 1) await settle();
+    streams.at(-1)?.listener.active({ cursor: null, truncated: false });
+    return await pending;
+  };
+  try {
+    const { servers: [server] } = await owner.update({ action: "addCommand", command: "discord-bot", args: [], projectId: "project-a" });
+    await owner.update({ action: "rename", id: server!.id, name: "discord" });
+    const asked: unknown[] = [];
+    assert.match(await owner.subscribe({ server: "discord", event: "message.mention", arguments: {}, maxPerHour: 3 }, caller,
+      async subject => { asked.push(subject); return "deny"; }, signal()), /did not subscribe/u);
+    assert.equal(streams.length, 0, "nothing subscribes before the user agrees");
+
+    assert.match(await subscribe({ channel: "1" }, async subject => { asked.push(subject); return "always"; }), /^Subscribed this thread/u);
+    assert.deepEqual(asked.at(-1), {
+      kind: "mcpSubscription", server: "discord", event: "message.mention", description: "Pings", arguments: "{\"channel\":\"1\"}", maxPerHour: 3,
+    });
+    const never: McpPermissionAsk = async () => { throw new Error("asked"); };
+    assert.match(await subscribe({ channel: "2" }, never), /^Subscribed this thread/u, "an always-allowed event subscribes without asking");
+    await assert.rejects(owner.subscribe({ server: "discord", event: "hook", arguments: {}, maxPerHour: 3 }, caller, never, signal()), /only by webhook/u);
+    assert.deepEqual((await owner.read({ configuredOnly: true })).servers[0]?.events, { allowed: ["message.mention"], subscriptions: 2, failure: null });
+    assert.match(await owner.listEvents({ server: "discord" }, caller, signal()), /message\.mention \(always allowed\)[\s\S]*hook \(webhook only[\s\S]*\{"channel":"1"\}/u);
+
+    await owner.releaseProject("project-a");
+    await settle();
+    assert.equal(discord.closed, 0, "a subscribed server keeps listening while its threads idle");
+    assert.equal(owner.holdsConnections(), true);
+
+    await owner.update({ action: "clearSubscriptions", id: server!.id });
+    assert.equal(streams.every(stream => stream.signal.aborted), true);
+    assert.equal(owner.holdsConnections(), false);
+    await owner.releaseProject("project-a");
+    await settle();
+    assert.equal(discord.closed, 1);
   } finally { await owner.dispose(); close(); }
 });
 
@@ -1071,8 +1153,8 @@ test("a sweep forgets thread servers of threads no longer working and keeps work
   const working = inProject("thread-a", "project-a");
   const ended = inProject("thread-b", "project-a");
   try {
-    await owner.connectThreadServer({ name: "scratch", url }, working, async () => true, signal());
-    await owner.connectThreadServer({ name: "scratch", url }, ended, async () => true, signal());
+    await owner.connectThreadServer({ name: "scratch", url }, working, approve, signal());
+    await owner.connectThreadServer({ name: "scratch", url }, ended, approve, signal());
     await owner.sweepThreadServers(new Set(["thread-a"]));
     assert.match(await owner.listTools({}, working, signal()), /scratch/u);
     assert.equal((await owner.listTools({}, ended, signal())).includes("scratch"), false);

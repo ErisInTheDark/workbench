@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WrappedMcpConnection: presents a connection's own tools, or, when its tool list belongs to a known meta-tool
- *   wrapper, hides the meta tools and serves the inner tools through that wrapper's session.
+ *   wrapper, hides the meta tools and serves the inner tools through that wrapper's session; events pass through unchanged.
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { McpServerConnectionPort, McpServerTool } from "./McpServerConnection";
@@ -40,6 +40,11 @@ export default class WrappedMcpConnection implements McpServerConnectionPort {
 
   serverName() {
     return this.inner.serverName();
+  }
+
+  /** Events are the server's own, wrapped or not: wrappers only rename tools. */
+  get events() {
+    return this.inner.events;
   }
 
   close() {

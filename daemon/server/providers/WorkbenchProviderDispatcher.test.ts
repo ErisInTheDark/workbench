@@ -46,33 +46,41 @@ function trackIn(owner: WorkbenchMessageWaitController) {
   };
 }
 
-test("an agent message to a sidebar thread awaiting a questionnaire answer is held inside admission instead of starting a turn", async () => {
+test("hold policies: `user` holds for a due compaction or awaited questionnaire, `questionnaire` compacts first and holds only for the questionnaire", async () => {
   const threadId = WorkbenchThreadIdSchema.parse("questionnaire-thread");
-  const send = async ({ awaiting, holdForUser }: { awaiting: boolean; holdForUser: boolean }) => {
+  const send = async ({ awaiting = false, due = false, hold }: { awaiting?: boolean; due?: boolean; hold?: "user" | "questionnaire" }) => {
     const effects: string[] = [];
     let inAdmission = false;
     const provider = { threads: {
       messageAgent: async () => { effects.push("provider"); return { kind: "started", turnId: "turn" }; },
     } } as unknown as WorkbenchProvider;
     const dispatcher = new WorkbenchProviderDispatcher(async (_definition, operation) => operation(provider), {
-      messageAdmission: async (_thread, _provider, admit) => {
+      // A due compaction takes the run options' hold when one is given, and otherwise compacts before admitting.
+      messageAdmission: async (_thread, _provider, admit, options) => {
         inAdmission = true;
-        try { return await admit(); } finally { inAdmission = false; }
+        try {
+          if (due && options?.hold) return await options.hold();
+          if (due) effects.push("compact");
+          return await admit();
+        } finally { inAdmission = false; }
       },
       awaitsQuestionnaireAnswer: async () => { assert.equal(inAdmission, true); return awaiting; },
       holdAgentMessage: async () => { effects.push("hold"); },
       onMessageAdmitted: () => { effects.push("admitted"); },
     });
     const result = await dispatcher.get("claude").threads.messageAgent({
-      threadId, cwd: "C:/repo", message: { senderThreadId: "sender", senderName: "clover", message: "hello" },
-      ...(holdForUser ? { holdForUser } : {}),
+      threadId, cwd: "C:/repo", message: { senderThreadId: "sender", senderName: "clover", message: "hello" }, ...hold ? { hold } : {},
     });
     return { kind: result.kind, effects };
   };
 
-  assert.deepEqual(await send({ awaiting: true, holdForUser: true }), { kind: "held", effects: ["hold"] });
-  assert.deepEqual(await send({ awaiting: false, holdForUser: true }), { kind: "started", effects: ["provider", "admitted"] });
-  assert.deepEqual(await send({ awaiting: true, holdForUser: false }), { kind: "started", effects: ["provider", "admitted"] },
+  assert.deepEqual(await send({ awaiting: true, hold: "user" }), { kind: "held", effects: ["hold"] });
+  assert.deepEqual(await send({ hold: "user" }), { kind: "started", effects: ["provider", "admitted"] });
+  assert.deepEqual(await send({ due: true, hold: "user" }), { kind: "held", effects: ["hold"] });
+  assert.deepEqual(await send({ due: true, hold: "questionnaire" }), { kind: "started", effects: ["compact", "provider", "admitted"] },
+    "an MCP event reaches a due thread after compacting it");
+  assert.deepEqual(await send({ awaiting: true, hold: "questionnaire" }), { kind: "held", effects: ["hold"] });
+  assert.deepEqual(await send({ awaiting: true }), { kind: "started", effects: ["provider", "admitted"] },
     "a subagent's question ends only when its parent's message settles it");
 });
 

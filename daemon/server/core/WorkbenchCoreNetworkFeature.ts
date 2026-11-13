@@ -47,7 +47,7 @@ export default class WorkbenchCoreNetworkFeature {
     const access = this.access = new WorkbenchNetworkAccessController({
       relay: this.relay,
       prompt: (caller, target, reason, signal) => ports.questionnaires().request({
-        callerThreadId: caller.threadId, cwd: caller.cwd, questions: NetworkAccessDecision.questions(reason), networkAccess: { target },
+        callerThreadId: caller.threadId, cwd: caller.cwd, questions: NetworkAccessDecision.questions(reason), permission: { kind: "network", target },
       }, signal),
       recordApproval: (threadId, target) => ports.history.record(threadId, target),
     });

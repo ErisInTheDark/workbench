@@ -4,10 +4,13 @@
  * - McpServerLaunch: command, arguments, directory and extra environment of a local stdio server process.
  * - McpServerEndpoint: one user-added MCP server's HTTP url and auth, or stdio launch, plus an optional traffic recorder.
  * - McpServerTool: one offered tool with its input schema.
- * - McpServerConnectionPort: the catalogue/call/close surface the server controller depends on.
+ * - McpEventRequest/McpEventStreamListener/McpServerEventsPort: one events-extension subscription, what its push stream reports, and
+ *   the list/poll/stream surface of a server's events.
+ * - McpEventSubscriptionTerminatedError: the server ended a subscription for good.
+ * - McpServerConnectionPort: the catalogue/call/events/close surface the server controller depends on.
  * - boundedFetch: `fetch` whose response bodies fail past a byte limit.
  * - stderrReason: the reason a stopped local server gave on stderr, reading JSON log records and skipping stack frames.
- * - default McpServerConnection: SDK client for one server over streamable HTTP (authenticated by a header or OAuth) or a stdio child process whose stderr explains its failures; caches the catalogue until the server reports a change (or for 30 s when it never promised to), reconnects after transport failure and reports a needed sign-in as McpServerSignInRequiredError.
+ * - default McpServerConnection: SDK client for one server over streamable HTTP (authenticated by a header or OAuth) or a stdio child process whose stderr explains its failures; caches the catalogue until the server reports a change (or for 30 s when it never promised to), reconnects after transport failure, reports a needed sign-in as McpServerSignInRequiredError, and speaks the events extension's list, poll and push stream.
  */
 import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -21,6 +24,13 @@ import {
   CallToolResultSchema, ErrorCode, McpError, ToolListChangedNotificationSchema,
   type CallToolResult, type JSONRPCMessage, type MessageExtraInfo,
 } from "@modelcontextprotocol/sdk/types.js";
+import { randomUUID } from "node:crypto";
+import type { z } from "zod";
+import {
+  MCP_EVENTS_LIST, MCP_EVENTS_POLL, MCP_EVENTS_STREAM, MCP_EVENTS_SUBSCRIPTION_META, McpEventOccurrenceSchema,
+  McpEventsListResultSchema, McpEventsPollResultSchema, McpEventStreamNotificationSchemas, McpEventsStreamResultSchema,
+  type McpEventOccurrence, type McpEventType,
+} from "./mcp-events-protocol";
 
 export interface McpServerTrafficFrame {
   direction: "in" | "out";
@@ -63,6 +73,37 @@ export interface McpServerTool {
   inputSchema: Record<string, unknown>;
 }
 
+/** One subscription as the events extension names it: an event type, its arguments, and where delivery resumes (null: from now). */
+export interface McpEventRequest {
+  name: string;
+  arguments: Record<string, unknown>;
+  cursor: string | null;
+}
+
+export interface McpEventStreamListener {
+  /** The stream is live from `cursor`; `truncated` means events between the asked cursor and this one were skipped. */
+  active(state: { cursor: string | null; truncated: boolean }): void;
+  event(occurrence: McpEventOccurrence): void;
+  /** The server is alive and has checked up to `cursor`. */
+  heartbeat(cursor: string | null): void;
+  /** A recoverable failure the server retries itself, such as one upstream fetch. */
+  error(message: string): void;
+}
+
+/** The server ended a subscription for good, such as when access was revoked or the event type removed. */
+export class McpEventSubscriptionTerminatedError extends Error {}
+
+export interface McpServerEventsPort {
+  /** Event types the server offers, or null when it does not speak the events extension. */
+  list(signal?: AbortSignal): Promise<McpEventType[] | null>;
+  poll(request: McpEventRequest, signal: AbortSignal): Promise<z.infer<typeof McpEventsPollResultSchema>>;
+  /**
+   * Hold an `events/stream` open until the server ends it (resolves), the signal aborts (resolves), the server terminates the
+   * subscription (McpEventSubscriptionTerminatedError) or the transport fails.
+   */
+  stream(request: McpEventRequest, listener: McpEventStreamListener, signal: AbortSignal): Promise<void>;
+}
+
 export interface McpServerConnectionPort {
   /** Tools the server lists directly; a search-based (wrapped) server lists none and answers `wrapped` instead. */
   listTools(signal?: AbortSignal): Promise<McpServerTool[]>;
@@ -72,10 +113,17 @@ export interface McpServerConnectionPort {
   serverName(): Promise<string | null>;
   /** `meta` travels as the request's `_meta`, such as the calling thread a project-scoped server needs. */
   callTool(name: string, args: Record<string, unknown>, signal: AbortSignal, meta?: Record<string, unknown>): Promise<CallToolResult>;
+  /** The events extension; absent where a connection cannot carry it. */
+  readonly events?: McpServerEventsPort;
   close(): Promise<void>;
 }
 
 const CATALOGUE_TIMEOUT_MS = 20_000;
+// Node's largest timer: a stream has no request deadline, since its feed's heartbeat watchdog owns its liveness.
+const STREAM_TIMEOUT_MS = 2_147_483_647;
+/** Tags an outgoing `events/stream` request so its JSON-RPC id, which push notifications name, can be learned as it is sent. */
+const STREAM_TAG_META = "workbench/stream";
+const NO_EVENTS = "This server offers no MCP events.";
 // Matches the direct wb tool ceiling; connection waits such as Composio's can legitimately run for minutes.
 const CALL_TIMEOUT_MS = 30 * 60_000;
 const MAX_CATALOGUE_PAGES = 50;
@@ -87,22 +135,33 @@ function trafficLabel(message: JSONRPCMessage) {
   return "error" in message ? "error" : "result";
 }
 
-/** Taps both directions; `onmessage` is intercepted by accessor because the client assigns it during `connect`, before `initialize` answers. */
-function recordTraffic(transport: Transport, record: (frame: McpServerTrafficFrame) => void) {
+/** Sees both directions; `onmessage` is intercepted by accessor because the client assigns it during `connect`, before `initialize` answers. */
+function observeTraffic(transport: Transport, observe: (direction: "in" | "out", message: JSONRPCMessage) => void) {
   const send = transport.send.bind(transport);
   transport.send = (message, options) => {
-    record({ direction: "out", label: trafficLabel(message), payload: JSON.stringify(message) });
+    observe("out", message);
     return send(message, options);
   };
   let receive: Transport["onmessage"];
   Object.defineProperty(transport, "onmessage", {
     configurable: true,
     get: () => receive && ((message: JSONRPCMessage, extra?: MessageExtraInfo) => {
-      record({ direction: "in", label: trafficLabel(message), payload: JSON.stringify(message) });
+      observe("in", message);
       receive!(message, extra);
     }),
     set: (handler: Transport["onmessage"]) => { receive = handler; },
   });
+}
+
+function record(value: unknown) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+/** The SDK's capability schema strips extension keys, so the events capability is read from the raw `initialize` reply. */
+function offersEvents(message: JSONRPCMessage) {
+  const result = "result" in message ? record(message.result) : null;
+  if (!result || typeof result.protocolVersion !== "string") return null;
+  return record(record(result.capabilities)?.events) !== null;
 }
 
 /**
@@ -186,6 +245,23 @@ export default class McpServerConnection implements McpServerConnectionPort {
   #toolsReadAt: number | null = null;
   /** Why the session was last closed for an oversized response; it explains the failures that close caused. */
   #overflow: Error | null = null;
+  /** Whether the current session's server declared the events extension. */
+  #offersEvents = false;
+  /** Open `events/stream` requests by JSON-RPC id, which every push notification names. */
+  readonly #streams = new Map<string, McpEventStreamListener & { terminated(error: McpEventSubscriptionTerminatedError): void }>();
+  /** Streams being sent, by their tag, waiting to learn their JSON-RPC id. */
+  readonly #sendingStreams = new Map<string, (id: string) => void>();
+
+  readonly events: McpServerEventsPort = {
+    list: signal => this.#use(async client => this.#offersEvents ? await this.#readEvents(client, signal) : null),
+    poll: (request, signal) => this.#use(async client => {
+      if (!this.#offersEvents) throw new Error(NO_EVENTS);
+      return await client.request({ method: MCP_EVENTS_POLL, params: { ...request } }, McpEventsPollResultSchema, {
+        signal, timeout: CATALOGUE_TIMEOUT_MS,
+      });
+    }),
+    stream: (request, listener, signal) => this.#stream(request, listener, signal),
+  };
 
   constructor(private readonly endpoint: McpServerEndpoint, private readonly options: { now?: () => number } = {}) {}
 
@@ -224,6 +300,63 @@ export default class McpServerConnection implements McpServerConnectionPort {
     this.#client = null;
     this.#tools = null;
     if (client) await client.then(value => value.close(), () => undefined);
+  }
+
+  async #readEvents(client: Client, signal?: AbortSignal) {
+    const events: McpEventType[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_CATALOGUE_PAGES; page += 1) {
+      const result = await client.request({ method: MCP_EVENTS_LIST, params: cursor ? { cursor } : {} }, McpEventsListResultSchema, {
+        signal, timeout: CATALOGUE_TIMEOUT_MS,
+      });
+      events.push(...result.events);
+      cursor = result.nextCursor;
+      if (!cursor) return events;
+    }
+    throw new Error(`The server's event list exceeded ${MAX_CATALOGUE_PAGES} pages.`);
+  }
+
+  /**
+   * Ending the stream ourselves (abort) or the server terminating the subscription is a normal outcome for the session, so it is
+   * settled inside `#use` and never closes the shared session the way a transport failure does.
+   */
+  async #stream(request: McpEventRequest, listener: McpEventStreamListener, signal: AbortSignal) {
+    const ended = new AbortController();
+    const stop = () => ended.abort(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    let terminated: McpEventSubscriptionTerminatedError | null = null;
+    const tag = randomUUID();
+    let id: string | null = null;
+    try {
+      await this.#use(async client => {
+        if (!this.#offersEvents) throw new Error(NO_EVENTS);
+        this.#sendingStreams.set(tag, assigned => {
+          id = assigned;
+          this.#streams.set(assigned, {
+            ...listener,
+            terminated: error => { terminated = error; ended.abort(error); },
+          });
+        });
+        try {
+          await client.request({
+            method: MCP_EVENTS_STREAM, params: { ...request, _meta: { [STREAM_TAG_META]: tag } },
+          }, McpEventsStreamResultSchema, { signal: ended.signal, timeout: STREAM_TIMEOUT_MS });
+        } catch (error) {
+          if (!ended.signal.aborted) throw error;
+        }
+      });
+    } finally {
+      signal.removeEventListener("abort", stop);
+      this.#sendingStreams.delete(tag);
+      if (id !== null) this.#streams.delete(id);
+    }
+    if (terminated) throw terminated;
+  }
+
+  /** Hands one push notification to the stream its `_meta` names; notifications of streams already ended are dropped. */
+  #route(meta: Record<string, unknown>, deliver: (stream: McpEventStreamListener & { terminated(error: McpEventSubscriptionTerminatedError): void }) => void) {
+    const stream = this.#streams.get(String(meta[MCP_EVENTS_SUBSCRIPTION_META]));
+    if (stream) deliver(stream);
   }
 
   async #readCatalogue(client: Client, signal?: AbortSignal) {
@@ -269,8 +402,33 @@ export default class McpServerConnection implements McpServerConnectionPort {
   async #connect() {
     const client = new Client({ name: "workbench", version: "1.0.0" }, { capabilities: {} });
     client.setNotificationHandler(ToolListChangedNotificationSchema, () => { this.#tools = null; });
-    const transport = await this.#transport();
-    if (this.endpoint.record) recordTraffic(transport, this.endpoint.record);
+    const notifications = McpEventStreamNotificationSchemas;
+    client.setNotificationHandler(notifications.active, ({ params }) => this.#route(params._meta, stream => {
+      stream.active({ cursor: params.cursor, truncated: params.truncated });
+    }));
+    client.setNotificationHandler(notifications.event, ({ params }) => this.#route(params._meta, stream => {
+      // Checked here rather than by the handler's schema, so one malformed event drops alone.
+      const occurrence = McpEventOccurrenceSchema.safeParse(params);
+      if (occurrence.success) stream.event(occurrence.data);
+    }));
+    client.setNotificationHandler(notifications.heartbeat, ({ params }) => this.#route(params._meta, stream => stream.heartbeat(params.cursor)));
+    client.setNotificationHandler(notifications.error, ({ params }) => this.#route(params._meta, stream => stream.error(params.error.message)));
+    client.setNotificationHandler(notifications.terminated, ({ params }) => this.#route(params._meta, stream => {
+      stream.terminated(new McpEventSubscriptionTerminatedError(`The server ended the subscription: ${params.error.message} (${params.error.code})`));
+    }));    const transport = await this.#transport();
+    this.#offersEvents = false;
+    const recordFrame = this.endpoint.record;
+    observeTraffic(transport, (direction, message) => {
+      recordFrame?.({ direction, label: trafficLabel(message), payload: JSON.stringify(message) });
+      if (direction === "in") {
+        const offered = offersEvents(message);
+        if (offered !== null) this.#offersEvents = offered;
+        return;
+      }
+      if (!("method" in message) || message.method !== MCP_EVENTS_STREAM || !("id" in message)) return;
+      const tag = record(record(message.params)?._meta)?.[STREAM_TAG_META];
+      if (typeof tag === "string") this.#sendingStreams.get(tag)?.(String(message.id));
+    });
     try {
       await client.connect(transport, { timeout: CATALOGUE_TIMEOUT_MS });
     } catch (error) {

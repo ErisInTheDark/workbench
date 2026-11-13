@@ -7,7 +7,8 @@
  * - WorkbenchProviderHandleOptions: post-admission hooks, agent-message tracking, rendering and holds, instruction selection, native relocation and shared message admission policy.
  * - default WorkbenchProviderHandle: forward operations through the current definition lease, move a merged thread's native session
  *   before its next turn, supply thread instruction selections, admit compaction-queue deliveries and the hidden compaction turn inside
- *   their compaction's admission, hold agent messages for the user instead of compacting or dropping their held questionnaire, and wake
+ *   their compaction's admission, hold agent messages for the user instead of compacting (MCP events compact instead) or dropping their
+ *   held questionnaire, and wake
  *   waits after accepted steers.
  */
 import { randomUUID } from "node:crypto";
@@ -208,10 +209,10 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
     latestTurn: threadId => this.run(providerRegistrations[this.key], provider => provider.threads.latestTurn(threadId), `${this.key}: threads.latestTurn`),
     admitTurn: (threadId, turnReference) => this.run(providerRegistrations[this.key], provider => provider.threads.admitTurn(threadId, turnReference), `${this.key}: threads.admitTurn`),
     submit: input => this.submitUserMessage(input, { skipAutoCompact: input.skipAutoCompact, expectAutoCompact: input.expectAutoCompact }),
-    messageAgent: async ({ holdForUser, ...sent }) => {
+    messageAgent: async ({ hold: policy, ...sent }) => {
       const message = await this.options.renderAgentMessage?.(this.key, sent.threadId, sent.message, sent.context) ?? sent.message;
       const input = { ...sent, message };
-      const hold = holdForUser && this.options.holdAgentMessage;
+      const hold = policy && this.options.holdAgentMessage;
       const holdMessage = hold
         ? async (): Promise<WorkbenchAgentMessageResult> => { await hold(input.threadId, input.message); return { kind: "held" }; }
         : undefined;
@@ -224,7 +225,7 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
           async () => holdMessage && await this.options.awaitsQuestionnaireAnswer?.(input.threadId)
             ? await holdMessage()
             : await this.withSelection(input.threadId, input.context, context => provider.threads.messageAgent({ ...input, ...(context ? { context } : {}) })),
-          holdMessage ? { hold: holdMessage } : undefined,
+          holdMessage && policy === "user" ? { hold: holdMessage } : undefined,
         ), `${this.key}: threads.messageAgent`);
         steered = result.kind === "steered";
       } finally {

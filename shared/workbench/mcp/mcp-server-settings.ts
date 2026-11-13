@@ -11,10 +11,10 @@
  * - McpServerEnvNameSchema: one environment variable name of a stdio server's process.
  * - McpServerEnv{ReadParams,Snapshot,Update,UpdateResult}Schema and types: read (values included) and transactional changes of a stdio server's sealed environment.
  * - McpServerAuthHeaderSchema: custom request header name carrying a server's sealed credential.
- * - McpServerToolNameSchema: one tool name a server offers.
+ * - McpServerToolNameSchema/McpEventNameSchema: one tool or MCP event name a server offers.
  * - McpServerSettingsReadParamsSchema/McpServerSettingsReadParams: saved-only or targeted live settings reads.
- * - McpServerSettingsSnapshotSchema/McpServerSettingsSnapshot/McpServerSnapshot: configured servers, their project scope, allow rules and live catalogues; credential values are never included.
- * - McpServerSettingsUpdateSchema/McpServerSettingsUpdate: one server add (by URL, npm package or command, globally or for one project), removal, rename, stdio arguments, credential, allow-rule, refresh or sign-out change.
+ * - McpServerSettingsSnapshotSchema/McpServerSettingsSnapshot/McpServerSnapshot: configured servers, their project scope, allow rules, event subscriptions and live catalogues; credential values are never included.
+ * - McpServerSettingsUpdateSchema/McpServerSettingsUpdate: one server add (by URL, npm package or command, globally or for one project), removal, rename, stdio arguments, credential, allow-rule, always-allowed events, subscription clearing, refresh or sign-out change.
  * - McpServerSignInStart{Params,Result}Schema/McpServerSignInStart{Params,Result}: begin OAuth sign-in and receive its authorization URL.
  * - McpServerSignInFinish{Params,Result}Schema/McpServerSignInFinish{Params,Result}: finish the provider's callback and report its outcome.
  */
@@ -107,6 +107,7 @@ export const McpServerAuthHeaderSchema = z.string().trim().max(64)
   .refine(value => !RESERVED_HEADERS.has(value.toLowerCase()), "That header is reserved by the MCP transport.");
 
 export const McpServerToolNameSchema = z.string().min(1).max(256);
+export const McpEventNameSchema = z.string().min(1).max(256);
 
 const credential = z.object({
   header: McpServerAuthHeaderSchema,
@@ -147,6 +148,12 @@ const server = z.object({
     z.object({ kind: z.literal("header"), header: McpServerAuthHeaderSchema }).strict(),
     z.object({ kind: z.literal("oauth") }).strict(),
   ]).nullable(),
+  /** MCP events: ones agents subscribe to without asking, how many thread subscriptions stand, and a retrying feed's last failure. */
+  events: z.object({
+    allowed: z.array(McpEventNameSchema),
+    subscriptions: z.number().int().nonnegative(),
+    failure: z.string().max(300).nullable(),
+  }).strict(),
   catalog,
 }).strict();
 export type McpServerSnapshot = z.infer<typeof server>;
@@ -179,6 +186,10 @@ export const McpServerSettingsUpdateSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("setAuth"), id, auth: credential.nullable() }).strict(),
   z.object({ action: z.literal("setAllowAll"), id, allowAll: z.boolean() }).strict(),
   z.object({ action: z.literal("setTools"), id, tools: z.array(McpServerToolNameSchema).max(1000) }).strict(),
+  /** Events agents may subscribe to without asking. */
+  z.object({ action: z.literal("setEvents"), id, events: z.array(McpEventNameSchema).max(1000) }).strict(),
+  /** Remove every thread's subscriptions to the server's events. */
+  z.object({ action: z.literal("clearSubscriptions"), id }).strict(),
   z.object({ action: z.literal("refresh"), id }).strict(),
   z.object({ action: z.literal("signOut"), id }).strict(),
   z.object({

@@ -42,6 +42,8 @@ export const PROJECT_REFERENCES: readonly ProjectReference[] = [
   { table: "command_approval_rules", column: "project_id", retire: "keep", merge: "move" },
   { table: "workbench_project_store_entries", column: "project_id", retire: "keep", merge: "merge" },
   { table: "mcp_server_projects", column: "project_id", retire: "keep", merge: "move" },
+  // A subscription's folder is where its stdio server runs and part of its feed's identity; agents subscribe again from the new folder.
+  { table: "mcp_event_subscriptions", column: "folder_project_id", retire: "delete", merge: "delete" },
   { table: "workbench_network_inbound_grants", column: "target_project_id", retire: "keep", merge: "move" },
   { table: "workbench_remote_subagent_relationships", column: "child_project_id", retire: "keep", merge: "keep" },
   { table: "workbench_browse_sessions", column: "project_id", retire: "delete", merge: "delete" },

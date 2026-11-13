@@ -2,13 +2,17 @@
  * Exports:
  * - workbenchMcpFailure: a failed `/internal/mcp` reply in the Workbench error envelope, so tool text survives unwrapping whole.
  * - WorkbenchMcpRequestSchema: validate one `mcp tools` listing, `mcp request` enable request, `mcp call` forwarding request, `mcp connect`
- *   thread server request, `mcp register` cli server request, `mcp reload` restart, `mcp authorize` link request or `mcp download` link download.
+ *   thread server request, `mcp register` cli server request, `mcp reload` restart, `mcp authorize` link request, `mcp download` link
+ *   download, `mcp events` listing, or `mcp subscribe`/`mcp unsubscribe` event subscription change.
  * - WORKBENCH_MCP_COMMANDS: `wb mcp tools`, `wb mcp request`, `wb mcp call`, and deferred `wb mcp authorize`, `wb mcp download`,
- *   `wb mcp connect`, `wb mcp register` and `wb mcp reload`, the only agent route to MCP server tools, shared by CLI and MCP.
+ *   `wb mcp connect`, `wb mcp register`, `wb mcp reload`, `wb mcp events`, `wb mcp subscribe` and `wb mcp unsubscribe`, the only agent
+ *   route to MCP server tools and events, shared by CLI and MCP.
  */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { McpServerNameSchema, McpServerToolNameSchema, McpServerUrlSchema } from "workbench-shared/workbench/mcp/mcp-server-settings";
+import {
+  McpEventNameSchema, McpServerNameSchema, McpServerToolNameSchema, McpServerUrlSchema,
+} from "workbench-shared/workbench/mcp/mcp-server-settings";
 import { WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import { WorkbenchAgentCommandFlags, WorkbenchCommandArgumentError, preservePowerShellTrailingPaths } from "./workbench-agent-command-arguments";
 import {
@@ -34,9 +38,29 @@ const caller = { cwd: z.string().trim().min(1), threadId: z.string().trim().min(
 const optionalCaller = { cwd: caller.cwd.optional(), threadId: caller.threadId.optional() };
 const requestKey = z.string().refine(value => value.startsWith(WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX));
 
+const eventName = McpEventNameSchema;
+const maxPerHour = z.number().int().min(1).max(10_000);
+const DEFAULT_MAX_EVENTS_PER_HOUR = 3;
+
 /** The managed caller's identity when there is one; project and thread servers need it, global servers do not. */
 function optionalManagedBody(context: Parameters<typeof managedWorkbenchAgentCommandBody>[0]) {
   return context.callerThreadId ? managedWorkbenchAgentCommandBody(context) : {};
+}
+
+/** `--arguments-json` as a JSON object, or null when absent. */
+function argumentsFlag(flags: WorkbenchAgentCommandFlags) {
+  const raw = flags.optional("--arguments-json");
+  if (raw === null) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { parsed = null; }
+  const input = toolArguments.safeParse(parsed);
+  if (!input.success) throw new WorkbenchCommandArgumentError("unexpectedArgument", "--arguments-json", "--arguments-json must be a JSON object.");
+  return input.data;
+}
+
+/** A JSON round trip turns arbitrary validated input into transportable JSON values. */
+function jsonArguments(value: Record<string, unknown>) {
+  return JSON.parse(JSON.stringify(value)) as { [key: string]: JsonValue };
 }
 
 export const WorkbenchMcpRequestSchema = z.discriminatedUnion("action", [
@@ -58,6 +82,14 @@ export const WorkbenchMcpRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("reload"), server: McpServerNameSchema, ...optionalCaller }).strict(),
   z.object({ action: z.literal("download"), server: McpServerNameSchema, url: link, name: fileName.optional(), ...caller }).strict(),
   z.object({ action: z.literal("authorize"), server: McpServerNameSchema, url: link, reason, ...caller, requestKey }).strict(),
+  z.object({ action: z.literal("events"), server: McpServerNameSchema, ...caller }).strict(),
+  z.object({
+    action: z.literal("subscribe"), server: McpServerNameSchema, event: eventName, arguments: toolArguments, maxPerHour, reason,
+    ...caller, requestKey,
+  }).strict(),
+  z.object({
+    action: z.literal("unsubscribe"), server: McpServerNameSchema, event: eventName.optional(), arguments: toolArguments.optional(), ...caller,
+  }).strict(),
 ]);
 
 const mcpTools = defineWorkbenchAgentCommand({
@@ -136,25 +168,14 @@ const mcpCall = defineWorkbenchAgentCommand({
       values: ["--server", "--tool", "--arguments-json", "--keep"], boolean: ["--keep-only"], leadingDashValues: ["--arguments-json"],
     });
     const keep = flags.optional("--keep");
-    const raw = flags.optional("--arguments-json");
-    let parsed: unknown = {};
-    if (raw !== null) {
-      try { parsed = JSON.parse(raw); } catch {
-        throw new WorkbenchCommandArgumentError("unexpectedArgument", "--arguments-json", "--arguments-json must be a JSON object.");
-      }
-    }
-    const input = toolArguments.safeParse(parsed);
-    if (!input.success) throw new WorkbenchCommandArgumentError("unexpectedArgument", "--arguments-json", "--arguments-json must be a JSON object.");
     return {
-      server: flags.required("--server"), tool: flags.required("--tool"), arguments: input.data,
+      server: flags.required("--server"), tool: flags.required("--tool"), arguments: argumentsFlag(flags) ?? {},
       ...keep !== null ? { keep } : {}, ...flags.has("--keep-only") ? { keepOnly: true } : {},
     };
   },
   buildRequest(input, context) {
-    // A JSON round trip turns arbitrary validated input into transportable JSON values.
-    const args = JSON.parse(JSON.stringify(input.arguments)) as { [key: string]: JsonValue };
     return postWorkbenchAgentCommand("/internal/mcp", {
-      action: "call", server: input.server, tool: input.tool, arguments: args,
+      action: "call", server: input.server, tool: input.tool, arguments: jsonArguments(input.arguments),
       ...input.keep ? { keep: input.keep } : {}, ...input.keepOnly ? { keepOnly: true } : {}, ...optionalManagedBody(context),
     });
   },
@@ -289,4 +310,91 @@ const mcpDownload = defineWorkbenchAgentCommand({
   },
 });
 
-export const WORKBENCH_MCP_COMMANDS = [mcpTools, mcpRequest, mcpCall, mcpAuthorize, mcpDownload, mcpConnect, mcpRegister, mcpReload] as const;
+const mcpEvents = defineWorkbenchAgentCommand({
+  words: ["mcp", "events"],
+  usage: "wb mcp events --server <name>",
+  description: "List the MCP events a user-added server offers, with each one's delivery modes and argument schema, which ones are always allowed, and this thread's subscriptions to that server.",
+  effects: { readOnly: true, openWorld: true },
+  helpGroups: ["mcp"],
+  mcpDeferred: true,
+  mcpCodeModeEligible: true,
+  inputSchema: z.object({ server: McpServerNameSchema.describe("MCP server name, as listed by mcp_tools.") }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { values: ["--server"] });
+    return { server: flags.required("--server") };
+  },
+  buildRequest(input, context) {
+    return postWorkbenchAgentCommand("/internal/mcp", { action: "events", server: input.server, ...managedWorkbenchAgentCommandBody(context) });
+  },
+});
+
+const mcpSubscribe = defineWorkbenchAgentCommand({
+  words: ["mcp", "subscribe"],
+  usage: "wb mcp subscribe --server <name> --event <name> [--arguments-json <json>] [--max-per-hour <n>] --reason <text>",
+  description: "Subscribe this thread to one MCP event a user-added server offers, asking the user first unless they always allow it, and wait for their answer. Each batch of events then starts or steers this thread as an untrusted message, until mcp_unsubscribe, the thread settles, or more than maxPerHour events arrive in an hour, which removes the subscription.",
+  effects: { readOnly: false, openWorld: true },
+  helpGroups: ["mcp"],
+  mcpDeferred: true,
+  mcpCodeModeEligible: true,
+  mcpRuntimeDrainPolicy: "preserve-across-reload",
+  inputSchema: z.object({
+    server: McpServerNameSchema.describe("MCP server name, as listed by mcp_tools."),
+    event: eventName.describe("Event name, as listed by mcp_events."),
+    arguments: toolArguments.default({}).describe("Subscription arguments matching the event's argument schema, such as a channel to watch."),
+    maxPerHour: maxPerHour.default(DEFAULT_MAX_EVENTS_PER_HOUR)
+      .describe("Most events an hour this subscription may deliver; set it from how often the event should fire."),
+    reason: reason.describe("What the subscription is for, shown to the user."),
+  }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, {
+      values: ["--server", "--event", "--arguments-json", "--max-per-hour", "--reason"], leadingDashValues: ["--arguments-json"],
+    });
+    const limit = flags.optional("--max-per-hour");
+    const parsedLimit = limit === null ? null : maxPerHour.safeParse(Number(limit));
+    if (parsedLimit && !parsedLimit.success) {
+      throw new WorkbenchCommandArgumentError("unexpectedArgument", "--max-per-hour", "--max-per-hour must be a whole number from 1 to 10000.");
+    }
+    return {
+      server: flags.required("--server"), event: flags.required("--event"), arguments: argumentsFlag(flags) ?? {},
+      maxPerHour: parsedLimit?.data ?? DEFAULT_MAX_EVENTS_PER_HOUR, reason: flags.required("--reason"),
+    };
+  },
+  buildRequest(input, context) {
+    return postWorkbenchAgentCommand("/internal/mcp", {
+      action: "subscribe", server: input.server, event: input.event, arguments: jsonArguments(input.arguments),
+      maxPerHour: input.maxPerHour, reason: input.reason, ...managedWorkbenchAgentCommandBody(context),
+      requestKey: `${WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX}${randomUUID()}`,
+    });
+  },
+});
+
+const mcpUnsubscribe = defineWorkbenchAgentCommand({
+  words: ["mcp", "unsubscribe"],
+  usage: "wb mcp unsubscribe --server <name> [--event <name> [--arguments-json <json>]]",
+  description: "Remove this thread's MCP event subscriptions to a server: all of them, one event's, or one event with exactly these arguments.",
+  effects: { readOnly: false },
+  helpGroups: ["mcp"],
+  mcpDeferred: true,
+  mcpCodeModeEligible: true,
+  inputSchema: z.object({
+    server: McpServerNameSchema.describe("MCP server name, as listed by mcp_tools."),
+    event: eventName.optional().describe("Only this event's subscriptions."),
+    arguments: toolArguments.optional().describe("With event, only the subscription with exactly these arguments."),
+  }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { values: ["--server", "--event", "--arguments-json"], leadingDashValues: ["--arguments-json"] });
+    const event = flags.optional("--event");
+    const parsed = argumentsFlag(flags);
+    return { server: flags.required("--server"), ...event !== null ? { event } : {}, ...parsed ? { arguments: parsed } : {} };
+  },
+  buildRequest(input, context) {
+    return postWorkbenchAgentCommand("/internal/mcp", {
+      action: "unsubscribe", server: input.server, ...input.event ? { event: input.event } : {},
+      ...input.arguments ? { arguments: jsonArguments(input.arguments) } : {}, ...managedWorkbenchAgentCommandBody(context),
+    });
+  },
+});
+
+export const WORKBENCH_MCP_COMMANDS = [
+  mcpTools, mcpRequest, mcpCall, mcpAuthorize, mcpDownload, mcpConnect, mcpRegister, mcpReload, mcpEvents, mcpSubscribe, mcpUnsubscribe,
+] as const;

@@ -1,11 +1,11 @@
 /*
  * Exports:
  * - McpToolCard: recessed card naming one MCP server tool, with its markdown description clamped to three lines until expanded.
- * - ThreadPermissionRequestSubject: what a pending permission request asks about: an MCP enable (tool), sign-in (server link),
- *   connect (server URL) or register (cli command line and scope), or a network target on another daemon or folder.
- * - ThreadPermissionRequestPanel: the composer's pending permission request; Approve and Deny (Shift: Stop) render into the composer's
- *   action slot. Network requests show the target as the app draws it and what each side gets instead of the agent's reason;
- *   approval stays disabled when this app cannot reach the target's daemon. Register requests warn that the command runs unsandboxed.
+ * - ThreadPermissionRequestSubject: a pending permission subject, with network targets marked by whether this app reaches their daemon.
+ * - ThreadPermissionRequestPanel: the composer's pending permission request; Approve, Always (event subscriptions only) and Deny
+ *   (Shift: Stop) render into the composer's action slot. Network requests show the target as the app draws it and what each side gets
+ *   instead of the agent's reason; approval stays disabled when this app cannot reach the target's daemon. Register requests warn that
+ *   the command runs unsandboxed.
  * - ThreadPermissionDecisionCard: the transcript's record of an answered permission request.
  * - ThreadMcpDownloadCard: the transcript's record of an `mcp_download`: status and server, then the file name and source URL.
  */
@@ -13,39 +13,37 @@
 
 import { useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type {
-  WorkbenchUserInputMcpAuthorizationContext, WorkbenchUserInputMcpConnectionContext, WorkbenchUserInputMcpRegistrationContext,
-  WorkbenchUserInputMcpToolContext,
-} from "workbench-shared/types";
 import type { NetworkTarget } from "workbench-shared/workbench/network/network-access";
+import type { McpToolRequestDecision } from "workbench-shared/workbench/mcp/mcp-tool-request";
+import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import { mcpToolLabel } from "../../../workbench/mcp-tool-label";
 import { openCenteredMcpSignInPopup } from "../../../workbench/mcp-sign-in-popup";
 import MarkdownRender from "../../ui/MarkdownRender";
 import PrimaryButton from "../../ui/PrimaryButton";
 import {
-  BookBookmarkIcon, BotIcon, CheckIcon, ChevronDownIcon, DownloadIcon, HomeIcon, KeyRoundIcon, LockIcon, MegaphoneIcon, NetworkIcon,
-  ProjectIcon, SendHorizontalIcon, ShieldAlertIcon, SquareIcon, TerminalIcon, XIcon, type IconProps,
+  BookBookmarkIcon, BotIcon, CheckCheckIcon, CheckIcon, ChevronDownIcon, DownloadIcon, HomeIcon, KeyRoundIcon, LockIcon, MegaphoneIcon,
+  NetworkIcon, ProjectIcon, SendHorizontalIcon, ShieldAlertIcon, SquareIcon, TerminalIcon, XIcon, ZapIcon, type IconProps,
 } from "../workbench-icons";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import NetworkTargetDisplay from "./NetworkTargetDisplay";
 
+type Subject<Kind extends WorkbenchPermissionSubject["kind"]> = Extract<WorkbenchPermissionSubject, { kind: Kind }>;
+
 export type ThreadPermissionRequestSubject =
-  | { kind: "tool"; tool: WorkbenchUserInputMcpToolContext }
-  | { kind: "authorization"; authorization: WorkbenchUserInputMcpAuthorizationContext }
-  | { kind: "connection"; connection: WorkbenchUserInputMcpConnectionContext }
-  | { kind: "registration"; registration: WorkbenchUserInputMcpRegistrationContext }
+  | Exclude<WorkbenchPermissionSubject, { kind: "network" }>
   /** `reachable` is false when this app cannot reach the target's daemon, so it cannot write the grant there. */
-  | { kind: "network"; target: NetworkTarget; reachable: boolean };
+  | (Subject<"network"> & { reachable: boolean });
 
 const PANEL_TITLES = {
-  tool: "Enable MCP tool", authorization: "Sign in to MCP server", connection: "Connect MCP server", registration: "Add MCP server",
-  network: "Allow agent network access",
+  mcpTool: "Enable MCP tool", mcpAuthorization: "Sign in to MCP server", mcpConnection: "Connect MCP server",
+  mcpRegistration: "Add MCP server", mcpSubscription: "Subscribe to MCP event", network: "Allow agent network access",
 } as const;
 const DECISION_LABELS = {
-  tool: { approved: "Enabled MCP tool", denied: "Denied MCP tool" },
-  authorization: { approved: "Signed in to MCP server", denied: "Skipped MCP server sign-in" },
-  connection: { approved: "Connected MCP server", denied: "Denied MCP server" },
-  registration: { approved: "Added MCP server", denied: "Didn't add MCP server" },
+  mcpTool: { approved: "Enabled MCP tool", denied: "Denied MCP tool" },
+  mcpAuthorization: { approved: "Signed in to MCP server", denied: "Skipped MCP server sign-in" },
+  mcpConnection: { approved: "Connected MCP server", denied: "Denied MCP server" },
+  mcpRegistration: { approved: "Added MCP server", denied: "Didn't add MCP server" },
+  mcpSubscription: { approved: "Subscribed to MCP event", denied: "Denied MCP event" },
   network: { approved: "Allowed network access", denied: "Denied network access" },
 } as const;
 const UNREACHABLE_NETWORK_TARGET = "You don't have access to the daemon this agent wants to network with. Either gain access or approve this prompt from another device.";
@@ -85,7 +83,7 @@ function NetworkTargetCard({ target, rounded = true, compact = false }: { target
 }
 
 /** The server an agent asks to connect for its turn, by name and the URL it serves at. */
-function McpConnectionCard({ connection, rounded = true }: { connection: WorkbenchUserInputMcpConnectionContext; rounded?: boolean }) {
+function McpConnectionCard({ connection, rounded = true }: { connection: Subject<"mcpConnection">; rounded?: boolean }) {
   return <div className={`flex min-w-0 flex-wrap items-baseline gap-x-2 bg-recess px-3.5 py-3 ${rounded ? "rounded-[0.9rem]" : ""}`}>
     <span className="text-base font-semibold text-text">{connection.server}</span>
     <code className="break-all text-[0.8rem] text-fg/muted">{connection.url}</code>
@@ -98,7 +96,7 @@ const REGISTRATION_SCOPES = {
 } as const;
 
 /** The cli server an agent asks to add for good: its name, which projects get it, and the exact command line it runs. */
-function McpRegistrationCard({ registration, rounded = true }: { registration: WorkbenchUserInputMcpRegistrationContext; rounded?: boolean }) {
+function McpRegistrationCard({ registration, rounded = true }: { registration: Subject<"mcpRegistration">; rounded?: boolean }) {
   const scope = REGISTRATION_SCOPES[registration.scope];
   return <div className={`flex flex-col gap-2 bg-recess px-3.5 py-3 ${rounded ? "rounded-[0.9rem]" : ""}`}>
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -114,15 +112,38 @@ function McpRegistrationCard({ registration, rounded = true }: { registration: W
   </div>;
 }
 
-function SubjectCard({ subject, rounded, onOpen }: { subject: ThreadPermissionRequestSubject; rounded?: boolean; onOpen?: (() => void) | undefined }) {
-  if (subject.kind === "tool") return <McpToolCard tool={subject.tool} rounded={rounded} />;
-  if (subject.kind === "connection") return <McpConnectionCard connection={subject.connection} rounded={rounded} />;
-  if (subject.kind === "registration") return <McpRegistrationCard registration={subject.registration} rounded={rounded} />;
-  if (subject.kind === "network") return <NetworkTargetCard compact={rounded === false} target={subject.target} rounded={rounded} />;
-  return <McpAuthorizationCard authorization={subject.authorization} rounded={rounded} onOpen={onOpen} />;
+/** The event an agent asks to subscribe its thread to: server and event, the arguments it filters by, and its hourly limit. */
+function McpSubscriptionCard({ subscription, rounded = true }: { subscription: Subject<"mcpSubscription">; rounded?: boolean }) {
+  return <div className={`flex flex-col gap-2 bg-recess px-3.5 py-3 ${rounded ? "rounded-[0.9rem]" : ""}`}>
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+        <span className="break-all text-base font-semibold text-text">{subscription.event}</span>
+        <code className="break-all text-[0.8rem] text-fg/muted">{subscription.server}</code>
+      </span>
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-fg/6 px-2 py-0.5 text-[0.78rem] text-text">
+        <ZapIcon className="text-fg/72" size={12} />up to {subscription.maxPerHour}/hour
+      </span>
+    </div>
+    {subscription.description ? <p className="m-0 text-sm text-fg/muted">{subscription.description}</p> : null}
+    {subscription.arguments !== "{}" ? <code className={`
+      min-w-0 whitespace-pre-wrap rounded-[0.6rem] bg-fg/4 px-2.5 py-2 font-mono text-[0.8rem] leading-[1.55] text-text
+      [overflow-wrap:anywhere]
+    `}>{subscription.arguments}</code> : null}
+  </div>;
 }
 
-export function McpToolCard({ tool, rounded = true }: { tool: WorkbenchUserInputMcpToolContext; rounded?: boolean }) {
+function SubjectCard({ subject, rounded, onOpen }: { subject: ThreadPermissionRequestSubject; rounded?: boolean; onOpen?: (() => void) | undefined }) {
+  switch (subject.kind) {
+    case "mcpTool": return <McpToolCard tool={subject} rounded={rounded} />;
+    case "mcpConnection": return <McpConnectionCard connection={subject} rounded={rounded} />;
+    case "mcpRegistration": return <McpRegistrationCard registration={subject} rounded={rounded} />;
+    case "mcpSubscription": return <McpSubscriptionCard subscription={subject} rounded={rounded} />;
+    case "network": return <NetworkTargetCard compact={rounded === false} target={subject.target} rounded={rounded} />;
+    case "mcpAuthorization": return <McpAuthorizationCard authorization={subject} rounded={rounded} onOpen={onOpen} />;
+  }
+}
+
+export function McpToolCard({ tool, rounded = true }: { tool: Subject<"mcpTool">; rounded?: boolean }) {
   const description = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [clamped, setClamped] = useState(false);
@@ -154,7 +175,7 @@ export function McpToolCard({ tool, rounded = true }: { tool: WorkbenchUserInput
 
 /** The server and where its link points; pending requests also offer to open the link. */
 function McpAuthorizationCard({ authorization, rounded = true, onOpen }: {
-  authorization: WorkbenchUserInputMcpAuthorizationContext;
+  authorization: Subject<"mcpAuthorization">;
   rounded?: boolean;
   onOpen?: () => void;
 }) {
@@ -174,18 +195,19 @@ export function ThreadPermissionRequestPanel({ subject, reason, actionTarget, on
   reason: string;
   /** The composer's action slot, where Send normally sits. */
   actionTarget: HTMLElement | null;
-  onDecide: (approved: boolean) => Promise<void>;
+  /** `always` is offered only for event subscriptions. */
+  onDecide: (decision: McpToolRequestDecision) => Promise<void>;
   /** The composer's stop action, offered in place of Deny while Shift is held; null when the turn cannot be stopped. */
   stop: { run: () => void; pending: boolean; disabled: boolean; label: string } | null;
 }) {
-  const [deciding, setDeciding] = useState<"approve" | "deny" | null>(null);
+  const [deciding, setDeciding] = useState<McpToolRequestDecision | null>(null);
   const [error, setError] = useState("");
   const shift = useNonTextInputShiftKey({ allowWhileTextInputFocused: true });
-  const decide = async (approved: boolean) => {
+  const decide = async (decision: McpToolRequestDecision) => {
     if (deciding) return;
-    setDeciding(approved ? "approve" : "deny");
+    setDeciding(decision);
     setError("");
-    try { await onDecide(approved); }
+    try { await onDecide(decision); }
     catch (failure) { setError(failure instanceof Error ? failure.message : "The answer could not be sent."); }
     finally { setDeciding(null); }
   };
@@ -201,18 +223,22 @@ export function ThreadPermissionRequestPanel({ subject, reason, actionTarget, on
   const unreachable = subject.kind === "network" && !subject.reachable;
   const actions: ReactNode = <>
     <PrimaryButton type="button" shape="circle" aria-label="Approve" title={unreachable ? UNREACHABLE_NETWORK_TARGET : "Approve"}
-      disabled={Boolean(deciding) || unreachable} pendingHalo={deciding === "approve"} onClick={() => { void decide(true); }}>
+      disabled={Boolean(deciding) || unreachable} pendingHalo={deciding === "approve"} onClick={() => { void decide("approve"); }}>
       <CheckIcon size={20} />
     </PrimaryButton>
+    {subject.kind === "mcpSubscription" ? <PrimaryButton type="button" shape="circle" aria-label="Always allow this event"
+      title="Always allow this event" disabled={Boolean(deciding)} pendingHalo={deciding === "always"} onClick={() => { void decide("always"); }}>
+      <CheckCheckIcon size={20} />
+    </PrimaryButton> : null}
     {shift && stop
       ? <PrimaryButton type="button" shape="circle" aria-label={stop.label} title={stop.label} disabled={stop.disabled}
         pendingHalo={stop.pending} onClick={stop.run}><SquareIcon size={18} /></PrimaryButton>
       : <PrimaryButton type="button" shape="circle" aria-label="Deny" title={stop ? "Deny (hold Shift to stop)" : "Deny"}
-        disabled={Boolean(deciding)} pendingHalo={deciding === "deny"} onClick={() => { void decide(false); }}>
+        disabled={Boolean(deciding)} pendingHalo={deciding === "deny"} onClick={() => { void decide("deny"); }}>
         <XIcon size={20} />
       </PrimaryButton>}
   </>;
-  const url = subject.kind === "authorization" ? subject.authorization.url : undefined;
+  const url = subject.kind === "mcpAuthorization" ? subject.url : undefined;
   const network = subject.kind === "network" ? subject.target : null;
   return <div className="flex flex-col gap-3 px-1 py-1">
     <h3 className="m-0 flex items-center gap-2 text-[1.02em] font-semibold leading-[1.35] text-text">
@@ -225,7 +251,11 @@ export function ThreadPermissionRequestPanel({ subject, reason, actionTarget, on
     {network?.kind === "thread" && network.daemonProject ? <p className="m-0 flex items-start gap-1.5 px-1 text-sm text-danger">
       <ShieldAlertIcon className="mt-0.5 shrink-0" size={14} />This thread can run commands outside the sandbox on {network.hostname}.
     </p> : null}
-    {subject.kind === "registration" ? <p className="m-0 flex items-start gap-1.5 px-1 text-sm text-danger">
+    {subject.kind === "mcpSubscription" ? <p className="m-0 flex items-start gap-1.5 px-1 text-sm text-fg/muted">
+      <ZapIcon className="mt-0.5 shrink-0" size={14} />
+      <span>Each event starts or steers this thread, marked untrusted. Remove subscriptions any time in Settings &gt; Agents &gt; MCP servers.</span>
+    </p> : null}
+    {subject.kind === "mcpRegistration" ? <p className="m-0 flex items-start gap-1.5 px-1 text-sm text-danger">
       <ShieldAlertIcon className="mt-0.5 shrink-0" size={14} />
       <span>Runs outside the sandbox as you whenever agents use it, with every tool enabled. Remove it any time in Settings &gt; Agents &gt; MCP servers.</span>
     </p> : null}

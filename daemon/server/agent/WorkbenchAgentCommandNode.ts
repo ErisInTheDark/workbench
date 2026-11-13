@@ -10,7 +10,8 @@ import { WorkbenchCompactionRequestSchema } from "../lib/workbench/commands/comp
 import { WorkbenchStoreCommandRequestSchema } from "../lib/workbench/commands/store-command-definitions";
 import { WorkbenchTodoRequestSchema } from "../lib/workbench/commands/todo-command-definitions";
 import { WorkbenchMcpRequestSchema, workbenchMcpFailure } from "../lib/workbench/commands/mcp-command-definitions";
-import { isMcpToolRequestApproved, mcpToolRequestQuestions } from "workbench-shared/workbench/mcp/mcp-tool-request";
+import { mcpToolRequestDecision, mcpToolRequestQuestions } from "workbench-shared/workbench/mcp/mcp-tool-request";
+import type { McpPermissionAsk } from "../mcp-servers/WorkbenchMcpServerController";
 import { WorkbenchVisRequestSchema } from "../lib/workbench/commands/vis-command-definitions";
 import { formatVisControls, formatVisSessionResult, parseVisProject } from "workbench-shared/workbench/vis/vis-contract";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
@@ -524,38 +525,33 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         /** Unmanaged callers have no thread and see global servers only. */
         const optionalCaller = async () => request.threadId && request.cwd
           ? (await resolveCaller({ threadId: request.threadId, cwd: request.cwd })).mcp : null;
+        /** Asks the calling thread's user about one permission subject, as a questionnaire of this kind. */
+        const asker = (
+          resolved: Awaited<ReturnType<typeof resolveCaller>>,
+          permissionRequest: { cwd: string; requestKey: string; reason: string },
+          kind?: Parameters<typeof mcpToolRequestQuestions>[1],
+        ): McpPermissionAsk => async permission => mcpToolRequestDecision(await questionnaires.request({
+          callerThreadId: resolved.identity.threadId, cwd: permissionRequest.cwd, requestKey: permissionRequest.requestKey, permission,
+          questions: mcpToolRequestQuestions(permissionRequest.reason, kind),
+        }, signal));
         try {
           if (request.action === "tools") return new Response(await mcpServers.listTools(request, await optionalCaller(), signal), { headers });
           if (request.action === "reload") return new Response(await mcpServers.reload(request, await optionalCaller()), { headers });
           if (request.action === "connect") {
             const resolved = await resolveCaller(request);
             const text = await mcpServers.connectThreadServer({ name: request.server, url: request.url }, resolved.mcp,
-              async mcpConnection => isMcpToolRequestApproved(await questionnaires.request({
-                callerThreadId: resolved.identity.threadId, cwd: request.cwd, requestKey: request.requestKey, mcpConnection,
-                questions: mcpToolRequestQuestions(request.reason, "connect"),
-              }, signal)), signal);
+              asker(resolved, request, "connect"), signal);
             return new Response(text, { headers });
           }
           if (request.action === "register") {
             const resolved = await resolveCaller(request);
             const text = await mcpServers.registerServer({ name: request.server, command: request.command, global: request.global }, resolved.mcp,
-              async mcpRegistration => isMcpToolRequestApproved(await questionnaires.request({
-                callerThreadId: resolved.identity.threadId, cwd: request.cwd, requestKey: request.requestKey, mcpRegistration,
-                questions: mcpToolRequestQuestions(request.reason, "register"),
-              }, signal)), signal);
+              asker(resolved, request, "register"), signal);
             return new Response(text, { headers });
           }
           if (request.action === "request") {
             const resolved = await resolveCaller(request);
-            const { identity } = resolved;
-            const text = await mcpServers.requestTool(request, resolved.mcp, async mcpTool => {
-              const response = await questionnaires.request({
-                callerThreadId: identity.threadId, cwd: request.cwd, requestKey: request.requestKey, mcpTool,
-                questions: mcpToolRequestQuestions(request.reason),
-              }, signal);
-              return isMcpToolRequestApproved(response);
-            }, signal);
-            return new Response(text, { headers });
+            return new Response(await mcpServers.requestTool(request, resolved.mcp, asker(resolved, request), signal), { headers });
           }
           if (request.action === "download") {
             const resolved = await resolveCaller(request);
@@ -563,12 +559,17 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           }
           if (request.action === "authorize") {
             const resolved = await resolveCaller(request);
-            const { identity } = resolved;
-            const text = await mcpServers.authorizeLink(request, resolved.mcp, async mcpAuthorization => isMcpToolRequestApproved(await questionnaires.request({
-              callerThreadId: identity.threadId, cwd: request.cwd, requestKey: request.requestKey, mcpAuthorization,
-              questions: mcpToolRequestQuestions(request.reason, "authorize"),
-            }, signal)));
-            return new Response(text, { headers });
+            return new Response(await mcpServers.authorizeLink(request, resolved.mcp, asker(resolved, request, "authorize")), { headers });
+          }
+          if (request.action === "events") {
+            return new Response(await mcpServers.listEvents(request, (await resolveCaller(request)).mcp, signal), { headers });
+          }
+          if (request.action === "subscribe") {
+            const resolved = await resolveCaller(request);
+            return new Response(await mcpServers.subscribe(request, resolved.mcp, asker(resolved, request, "subscribe"), signal), { headers });
+          }
+          if (request.action === "unsubscribe") {
+            return new Response(await mcpServers.unsubscribe(request, (await resolveCaller(request)).mcp), { headers });
           }
           const outcome = await mcpServers.call(request, await optionalCaller(), signal);
           return outcome.isError ? workbenchMcpFailure(outcome.text, 422) : new Response(outcome.text, { headers });

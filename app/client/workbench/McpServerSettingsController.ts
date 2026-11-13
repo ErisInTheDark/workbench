@@ -17,7 +17,7 @@ export function isUnchecked(catalog: McpServerSettingsSnapshot["servers"][number
 
 type Update = McpServerSettingsUpdate;
 /** Changes that leave a server's connection as it was, so its checked catalogue still holds. */
-const KEEPS_CONNECTION = new Set<Update["action"]>(["setAllowAll", "setTools", "rename"]);
+const KEEPS_CONNECTION = new Set<Update["action"]>(["setAllowAll", "setTools", "setEvents", "clearSubscriptions", "rename"]);
 
 /**
  * The snapshot after a change: the daemon answers without contacting servers, so every server it reports as pending keeps the

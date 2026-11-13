@@ -137,7 +137,7 @@ function fixture({
         await onDelivery?.();
         await deliveryGate;
         if (rejectDelivery) throw new Error("delivery rejected");
-        if (compactionDue && input.holdForUser) return { kind: "held" };
+        if (compactionDue && input.hold === "user") return { kind: "held" };
         return { kind: threads.get(input.threadId)?.status === "active" ? "steered" : "started", turnId: `delivered-${input.threadId}` };
       },
       rename: unused, list: unused, submit: unused, replaceSession: unused, interrupt: unused, isTurnLive: unused, materialize: unused,
@@ -482,12 +482,12 @@ test("messages to a user's sidebar thread hold instead of compacting it, and rep
     callerThreadId: "child", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message: "Review ready.", parent: true,
   }), { held: true });
   const held = due.calls[0]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
-  assert.equal(held.holdForUser, true);
+  assert.equal(held.hold, "user");
   assert.deepEqual(await due.controller.send({
     callerThreadId: "reviewer", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message: "Continue.", name: "luna",
   }), {});
   const child = due.calls[1]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
-  assert.equal(child.holdForUser, undefined);
+  assert.equal(child.hold, undefined);
   await due.controller.dispose();
 
   const idle = fixture();
@@ -503,8 +503,19 @@ test("queue notices follow the same hold policy: sidebar threads hold, subagents
   await controller.sendNotice({ ...notice, threadId: identitySchemas.WorkbenchThreadIdSchema.parse("reviewer") });
   await controller.sendNotice({ ...notice, threadId: identitySchemas.WorkbenchThreadIdSchema.parse("child") });
   const [sidebar, child] = calls.map(call => call.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0]);
-  assert.equal(sidebar?.holdForUser, true);
-  assert.equal(child?.holdForUser, undefined);
+  assert.equal(sidebar?.hold, "user");
+  assert.equal(child?.hold, undefined);
+  await controller.dispose();
+});
+
+test("MCP events reach a due sidebar thread instead of waiting for its user, attributed to their server and marked untrusted", async () => {
+  const { calls, controller } = fixture({ compactionDue: true });
+  await controller.sendEvents({
+    threadId: identitySchemas.WorkbenchThreadIdSchema.parse("reviewer"), server: "discord", message: "1 event from discord:", userVisibleSimpleVersion: "Ping.",
+  });
+  const [sent] = calls.map(call => call.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0]);
+  assert.equal(sent?.hold, "questionnaire");
+  assert.equal(sent?.message.senderServer, "discord");
   await controller.dispose();
 });
 

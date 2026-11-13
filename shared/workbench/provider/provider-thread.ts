@@ -60,8 +60,11 @@ export interface WorkbenchAgentMessageInput {
   cwd: string;
   message: WorkbenchAgentMessage;
   context?: WorkbenchMessageContext;
-  /** Workbench admission policy, never seen by providers: a due compaction or a questionnaire awaiting its answer holds the message instead of running. */
-  holdForUser?: boolean;
+  /**
+   * Workbench admission policy, never seen by providers: `user` holds the message for a due compaction or a questionnaire awaiting its
+   * answer; `questionnaire` holds it only for the questionnaire, compacting first when due. Absent, nothing holds it.
+   */
+  hold?: "user" | "questionnaire";
 }
 export interface WorkbenchProviderThreads {
   reconcile(input: WorkbenchProviderTranscriptReconcile, signal: AbortSignal): Promise<WorkbenchThreadReconcileResult>;

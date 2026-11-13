@@ -20,8 +20,7 @@ import type { WorkbenchFileChangeItem } from "../../thread/workbench-file-change
 import { withWorkbenchInputState } from "../../thread/thread-input-item.ts";
 import type { WorkbenchToolOutput } from "../../thread/thread-tool-output.ts";
 import type { WorkbenchTranscriptSnapshot } from "./workbench-transcript-contract.ts";
-import { NetworkTargetSchema } from "../../network/network-access.ts";
-import { conformToZodSchema } from "../../zod-schema-conformer.ts";
+import { WorkbenchPermissionSubject } from "../../thread/thread-permission-subject.ts";
 
 export interface WorkbenchProjectedInteractionItem {
   errorText: string | null;
@@ -130,13 +129,6 @@ function parseJson(value: string, table: string, itemId?: string): JsonValue {
   } catch {
     return fail("invalidJson", table, itemId);
   }
-}
-
-/** A corrupt stored network target drops only the network context, leaving an ordinary answered questionnaire. */
-function readNetworkTarget(value: string) {
-  let parsed: unknown = null;
-  try { parsed = JSON.parse(value); } catch { /* conformed to null below */ }
-  return conformToZodSchema(NetworkTargetSchema.nullable(), parsed, null).data;
 }
 
 function one<Row>(
@@ -449,28 +441,16 @@ function interactionItem(
     })()
     : undefined;
   if (type === "questionnaire" && approvalContext.length) fail("unexpectedRow", "threadApprovalCommandContexts", itemId);
-  const mcpToolRows = indexes.interactionMcpTools.get(itemId) ?? [];
-  const mcpTool = mcpToolRows.length ? one(mcpToolRows, "threadInteractionMcpTools", itemId) : null;
-  const mcpAuthorizationRows = indexes.interactionMcpAuthorizations.get(itemId) ?? [];
-  const mcpAuthorization = mcpAuthorizationRows.length ? one(mcpAuthorizationRows, "threadInteractionMcpAuthorizations", itemId) : null;
-  const mcpConnectionRows = indexes.interactionMcpConnections.get(itemId) ?? [];
-  const mcpConnection = mcpConnectionRows.length ? one(mcpConnectionRows, "threadInteractionMcpConnections", itemId) : null;
-  const mcpRegistrationRows = indexes.interactionMcpRegistrations.get(itemId) ?? [];
-  const mcpRegistration = mcpRegistrationRows.length ? one(mcpRegistrationRows, "threadInteractionMcpRegistrations", itemId) : null;
-  const networkAccessRows = indexes.interactionNetworkAccess.get(itemId) ?? [];
-  const networkTarget = networkAccessRows.length ? readNetworkTarget(one(networkAccessRows, "threadInteractionNetworkAccess", itemId).target) : null;
+  const permissionRows = indexes.interactionPermissions.get(itemId) ?? [];
+  // A subject that no longer conforms drops only itself, leaving an ordinary answered questionnaire.
+  const permission = permissionRows.length
+    ? WorkbenchPermissionSubject.read(one(permissionRows, "threadInteractionPermissions", itemId).subject) : null;
   return {
     errorText: owner.error_text,
     id: itemId,
     request: {
       ...(approval ? { approval } : {}),
-      ...(networkTarget ? { networkAccess: { target: networkTarget } } : {}),
-      ...(mcpTool ? { mcpTool: { server: mcpTool.server, tool: mcpTool.tool, title: mcpTool.title, description: mcpTool.description } } : {}),
-      ...(mcpAuthorization ? { mcpAuthorization: { server: mcpAuthorization.server, host: mcpAuthorization.host } } : {}),
-      ...(mcpConnection ? { mcpConnection: { server: mcpConnection.server, url: mcpConnection.url } } : {}),
-      ...(mcpRegistration ? {
-        mcpRegistration: { server: mcpRegistration.server, commandLine: mcpRegistration.command_line, scope: mcpRegistration.scope },
-      } : {}),
+      ...(permission ? { permission } : {}),
       id: owner.request_id,
       questions,
       submitLabel: owner.submit_label,
@@ -602,11 +582,7 @@ function createIndexes(rows: Rows, sourceIdsByItemId: ReadonlyMap<number, string
   return {
     approvalActions: byItem(rows.threadApprovalCommandActions, sourceIdsByItemId),
     approvalContexts: byItem(rows.threadApprovalCommandContexts, sourceIdsByItemId),
-    interactionMcpTools: byItem(rows.threadInteractionMcpTools ?? [], sourceIdsByItemId),
-    interactionMcpAuthorizations: byItem(rows.threadInteractionMcpAuthorizations ?? [], sourceIdsByItemId),
-    interactionMcpConnections: byItem(rows.threadInteractionMcpConnections ?? [], sourceIdsByItemId),
-    interactionMcpRegistrations: byItem(rows.threadInteractionMcpRegistrations ?? [], sourceIdsByItemId),
-    interactionNetworkAccess: byItem(rows.threadInteractionNetworkAccess ?? [], sourceIdsByItemId),
+    interactionPermissions: byItem(rows.threadInteractionPermissions ?? [], sourceIdsByItemId),
     assistantMessages: byItem(rows.threadItemAssistantMessages, sourceIdsByItemId),
     callableSources: byItem(rows.threadOperationCallableToolSources, sourceIdsByItemId),
     collaborationReceivers: byItem(rows.threadCollaborationReceivers, sourceIdsByItemId),

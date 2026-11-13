@@ -1,7 +1,8 @@
 /*
  * No production exports. Tests protect the real streamable-HTTP edge: the credential header reaches the server,
  * calls are forwarded with their _meta, oversized responses fail, recorded traffic holds the exact replies, and a refused credential is reported plainly instead of as a raw transport error;
- * and the real stdio edge: launch arguments and environment reach the process, and a crashed process is explained by the reason on its stderr, including JSON logs.
+ * and the real stdio edge: launch arguments and environment reach the process, and a crashed process is explained by the reason on its stderr, including JSON logs;
+ * and the events extension: declared capability, listing, polling, push streams routed by request id, and server termination.
  */
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -11,7 +12,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import McpServerConnection, { stderrReason } from "./McpServerConnection";
+import McpServerConnection, { McpEventSubscriptionTerminatedError, stderrReason } from "./McpServerConnection";
 
 const KEY = "consumer-key";
 
@@ -217,6 +218,128 @@ test("a stopped server's reason is its error log record or error line, never its
   const uncaught = "file:///C:/x/index.js:3\n  throw new Error('bad org');\n  ^\n\nError: bad org\n    at main (file:///C:/x/index.js:3:9)\n\nNode.js v26.9.0\n";
   assert.match(stderrReason(uncaught, false), /Error: bad org$/u);
   assert.equal(stderrReason("level\":\"error\",\"message\":\"cut off\"}\nready to serve\n", true), "ready to serve");
+});
+
+/** Items as they arrive, and promises for the first one matching a test, so a test waits on events instead of time. */
+class Inbox<Item> {
+  readonly items: Item[] = [];
+  readonly #waiting: { matches: (item: Item) => boolean; resolve: (item: Item) => void }[] = [];
+
+  push = (item: Item) => {
+    this.items.push(item);
+    for (const waiter of this.#waiting.filter(entry => entry.matches(item))) {
+      this.#waiting.splice(this.#waiting.indexOf(waiter), 1);
+      waiter.resolve(item);
+    }
+  };
+
+  next(matches: (item: Item) => boolean) {
+    const found = this.items.find(matches);
+    return found !== undefined ? Promise.resolve(found) : new Promise<Item>(resolve => this.#waiting.push({ matches, resolve }));
+  }
+}
+
+/**
+ * A stdio server speaking the events extension: `message.mention` streams one malformed and one good event per channel, channel
+ * `ended` is terminated by the server, and cancelling a stream announces itself as an event on every stream still open.
+ */
+function eventsServer() {
+  const zod = JSON.stringify(require.resolve("zod"));
+  return stdioServer(`
+    const { Server } = require(${JSON.stringify(require.resolve("@modelcontextprotocol/sdk/server/index.js"))});
+    const { z } = require(${zod});
+    const server = new Server({ name: "events", version: "1.0.0" }, { capabilities: { events: {} } });
+    const method = name => z.object({ method: z.literal(name), params: z.object({}).passthrough().optional() });
+    server.setRequestHandler(method("events/list"), async () => ({ events: [
+      { name: "message.mention", description: "Pings", delivery: ["push", "poll"], inputSchema: { type: "object" } },
+      { name: "hook.only", delivery: ["webhook"] },
+    ] }));
+    server.setRequestHandler(method("events/poll"), async request => ({
+      events: [{ eventId: "p1", name: "message.mention", timestamp: "t", data: { from: request.params.cursor } }], cursor: "after-p1", nextPollMs: 5,
+    }));
+    const open = new Set();
+    server.setRequestHandler(method("events/stream"), async (request, extra) => {
+      const channel = request.params.arguments.channel;
+      const send = (name, params) => extra.sendNotification({ method: name, params: { ...params, _meta: { "io.modelcontextprotocol/subscriptionId": extra.requestId } } });
+      await send("notifications/events/active", { cursor: "c0", truncated: false });
+      if (channel === "ended") {
+        await send("notifications/events/terminated", { error: { code: -32024, message: "Forbidden" } });
+        return {};
+      }
+      await send("notifications/events/event", { name: "message.mention", timestamp: "t", data: {} });
+      await send("notifications/events/event", { eventId: channel + "-1", name: "message.mention", timestamp: "t", data: { channel }, cursor: channel + "-c1" });
+      open.add(send);
+      await new Promise(resolve => extra.signal.addEventListener("abort", resolve));
+      open.delete(send);
+      for (const other of open) await other("notifications/events/event", { eventId: channel + "-cancelled", name: "message.mention", timestamp: "t", data: {} });
+      return {};
+    });
+    void server.connect(new StdioServerTransport());`);
+}
+
+function streamInbox() {
+  const events = new Inbox<string>();
+  const actives: { cursor: string | null; truncated: boolean }[] = [];
+  return {
+    events, actives,
+    listener: {
+      active: (state: { cursor: string | null; truncated: boolean }) => { actives.push(state); },
+      event: (occurrence: { eventId: string }) => events.push(occurrence.eventId),
+      heartbeat: () => undefined,
+      error: () => undefined,
+    },
+  };
+}
+
+test("a server declaring the events extension lists and polls its events; one without it offers none", async () => {
+  const connection = eventsServer();
+  const plain = await startChangingServer(false);
+  const without = new McpServerConnection({ transport: "http", url: plain.url, headers: {} });
+  try {
+    const types = await connection.events.list();
+    assert.deepEqual(types?.map(type => [type.name, type.delivery]), [["message.mention", ["push", "poll"]], ["hook.only", ["webhook"]]]);
+    const polled = await connection.events.poll({ name: "message.mention", arguments: {}, cursor: "from-here" }, new AbortController().signal);
+    assert.deepEqual([polled.events[0]?.data, polled.cursor, polled.nextPollMs], [{ from: "from-here" }, "after-p1", 5]);
+    assert.equal(await without.events.list(), null);
+  } finally {
+    await connection.close();
+    await without.close();
+    await plain.close();
+  }
+});
+
+test("concurrent streams receive only their own events, a malformed event drops alone, and ending one leaves the session serving", async () => {
+  const connection = eventsServer();
+  const a = streamInbox();
+  const b = streamInbox();
+  const stopA = new AbortController();
+  try {
+    const streamA = connection.events.stream({ name: "message.mention", arguments: { channel: "a" }, cursor: null }, a.listener, stopA.signal);
+    const streamB = connection.events.stream({ name: "message.mention", arguments: { channel: "b" }, cursor: null }, b.listener, new AbortController().signal);
+    await Promise.all([a.events.next(id => id === "a-1"), b.events.next(id => id === "b-1")]);
+    assert.deepEqual(a.events.items, ["a-1"]);
+    assert.deepEqual(a.actives, [{ cursor: "c0", truncated: false }]);
+    stopA.abort();
+    await streamA;
+    await b.events.next(id => id === "a-cancelled");
+    assert.deepEqual(a.events.items, ["a-1"], "an ended stream hears nothing more");
+    assert.equal((await connection.events.list())?.length, 2, "the shared session still serves");
+    void streamB.catch(() => undefined);
+  } finally {
+    await connection.close();
+  }
+});
+
+test("a subscription the server terminates rejects as terminated", async () => {
+  const connection = eventsServer();
+  try {
+    await assert.rejects(
+      connection.events.stream({ name: "message.mention", arguments: { channel: "ended" }, cursor: null }, streamInbox().listener, new AbortController().signal),
+      (error: unknown) => error instanceof McpEventSubscriptionTerminatedError && /Forbidden/u.test(error.message),
+    );
+  } finally {
+    await connection.close();
+  }
 });
 
 test("a refused credential is reported as such, and a failed connection is not reused", async () => {

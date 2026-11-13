@@ -12,6 +12,7 @@
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { resolveQuestionnaireHistoryItemId } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import { resolveSteerTranscriptSourceId } from "workbench-shared/workbench/thread/thread-steer-history";
+import { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 export { resolveSteerTranscriptSourceId } from "workbench-shared/workbench/thread/thread-steer-history";
 import type {
   WorkbenchQuestionnaireHistoryEntry,
@@ -162,35 +163,11 @@ export function transformQuestionnaireEntry(
       }));
     }
   }
-  const mcpTool = entry.request.mcpTool;
-  if (mcpTool) {
-    mutations.push(upsertRow(interactionTables.threadInteractionMcpTools, {
-      item_id: itemId, server: mcpTool.server, tool: mcpTool.tool, title: mcpTool.title ?? null, description: mcpTool.description,
-    }, { conflictColumns: ["item_id"], updateColumns: ["server", "tool", "title", "description"] }));
-  }
-  const mcpAuthorization = entry.request.mcpAuthorization;
-  if (mcpAuthorization) {
-    mutations.push(upsertRow(interactionTables.threadInteractionMcpAuthorizations, {
-      item_id: itemId, server: mcpAuthorization.server, host: mcpAuthorization.host,
-    }, { conflictColumns: ["item_id"], updateColumns: ["server", "host"] }));
-  }
-  const mcpConnection = entry.request.mcpConnection;
-  if (mcpConnection) {
-    mutations.push(upsertRow(interactionTables.threadInteractionMcpConnections, {
-      item_id: itemId, server: mcpConnection.server, url: mcpConnection.url,
-    }, { conflictColumns: ["item_id"], updateColumns: ["server", "url"] }));
-  }
-  const mcpRegistration = entry.request.mcpRegistration;
-  if (mcpRegistration) {
-    mutations.push(upsertRow(interactionTables.threadInteractionMcpRegistrations, {
-      item_id: itemId, server: mcpRegistration.server, command_line: mcpRegistration.commandLine, scope: mcpRegistration.scope,
-    }, { conflictColumns: ["item_id"], updateColumns: ["server", "command_line", "scope"] }));
-  }
-  const networkAccess = entry.request.networkAccess;
-  if (networkAccess) {
-    mutations.push(upsertRow(interactionTables.threadInteractionNetworkAccess, {
-      item_id: itemId, target: JSON.stringify(networkAccess.target),
-    }, { conflictColumns: ["item_id"], updateColumns: ["target"] }));
+  const permission = entry.request.permission;
+  if (permission) {
+    mutations.push(upsertRow(interactionTables.threadInteractionPermissions, {
+      item_id: itemId, subject: JSON.stringify(WorkbenchPermissionSubject.answered(permission)),
+    }, { conflictColumns: ["item_id"], updateColumns: ["subject"] }));
   }
   if (command) {
     mutations.push(upsertRow(interactionTables.threadApprovalCommandContexts, {
@@ -224,11 +201,7 @@ export function transformQuestionnaireEntry(
       deleteRows(interactionTables.threadInteractionOptions, { item_id: itemId }),
       deleteRows(interactionTables.threadInteractionQuestions, { item_id: itemId }),
       deleteRows(interactionTables.threadApprovalCommandActions, { item_id: itemId }),
-      deleteRows(interactionTables.threadInteractionMcpTools, { item_id: itemId }),
-      deleteRows(interactionTables.threadInteractionMcpAuthorizations, { item_id: itemId }),
-      deleteRows(interactionTables.threadInteractionMcpConnections, { item_id: itemId }),
-      deleteRows(interactionTables.threadInteractionMcpRegistrations, { item_id: itemId }),
-      deleteRows(interactionTables.threadInteractionNetworkAccess, { item_id: itemId }),
+      deleteRows(interactionTables.threadInteractionPermissions, { item_id: itemId }),
     ],
     mutations,
   };

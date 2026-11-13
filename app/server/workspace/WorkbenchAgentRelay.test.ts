@@ -101,7 +101,7 @@ test("a call for a daemon this app does not reach is refused before anything is 
 
 test("approval writes the target's grant and the reply grant before answering the prompt", async () => {
   const log: string[] = [];
-  const pending = { requestKey: "key", request: { networkAccess: { target } } };
+  const pending = { requestKey: "key", request: { permission: { kind: "network", target } } };
   const sources = [source(originId, "home", log, pending), source(targetId, "tower", log)];
   await relay(sources).approve(threadId, "key");
   assert.deepEqual(log, ["tower:grant:thread", "home:grant:message", "home:respond"]);
@@ -145,7 +145,7 @@ test("daemon projects stay out of reach", async () => {
 
 test("approval refuses a prompt that is no longer pending and writes nothing", async () => {
   const log: string[] = [];
-  const sources = [source(originId, "home", log, { requestKey: "other", request: { networkAccess: { target } } }), source(targetId, "tower", log)];
+  const sources = [source(originId, "home", log, { requestKey: "other", request: { permission: { kind: "network", target } } }), source(targetId, "tower", log)];
   await assert.rejects(relay(sources).approve(threadId, "key"), /no longer pending/u);
   assert.deepEqual(log, []);
 });

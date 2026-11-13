@@ -2489,11 +2489,7 @@ export default class WorkbenchTranscriptRepository {
       threadInteractionAnswers: itemRows(interactionTables.threadInteractionAnswers),
       threadApprovalCommandContexts: itemRows(interactionTables.threadApprovalCommandContexts),
       threadApprovalCommandActions: itemRows(interactionTables.threadApprovalCommandActions),
-      threadInteractionMcpTools: itemRows(interactionTables.threadInteractionMcpTools),
-      threadInteractionMcpAuthorizations: itemRows(interactionTables.threadInteractionMcpAuthorizations),
-      threadInteractionMcpConnections: itemRows(interactionTables.threadInteractionMcpConnections),
-      threadInteractionMcpRegistrations: itemRows(interactionTables.threadInteractionMcpRegistrations),
-      threadInteractionNetworkAccess: itemRows(interactionTables.threadInteractionNetworkAccess),
+      threadInteractionPermissions: itemRows(interactionTables.threadInteractionPermissions),
       threadBrowseEntries,
       transcriptAssetRefs,
       transcriptAssets: this.#all(selectRows(evidenceTables.transcriptAssets, {

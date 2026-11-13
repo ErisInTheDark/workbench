@@ -98,7 +98,8 @@ export default class WorkbenchAgentRelay {
     return await this.options.threads.withThread(threadId, async (source, owner) => {
       const summary = (await this.summaries([owner.identity.threadId]))[owner.identity.threadId];
       const pending = summary?.summary.row.pendingQuestionnaire;
-      const target = pending?.requestKey === requestKey ? pending.request.networkAccess?.target : undefined;
+      const permission = pending?.requestKey === requestKey ? pending.request.permission : undefined;
+      const target = permission?.kind === "network" ? permission.target : undefined;
       if (!summary || !pending || !target) throw new Error("That network prompt is no longer pending.");
       const targetSource = this.options.sources.get(target.daemonId);
       if (!targetSource || targetSource.getSnapshot().connection === "revoked") {

@@ -3,8 +3,8 @@
  * - WorkbenchThreadMessageControllerOptions: provider, identity, project, relationship, thread-state and shell policy stop ports.
  * - default WorkbenchThreadMessageController: own message admission (including messages to and from threads on other daemons and the
  *   shell policy stops a child's message to its parent carries), Workbench
- *   notices, sender lookup, message waits and their undelivered mail, parent questionnaire settlement, holding messages for users whose
- *   sidebar thread is due to compact or awaits a questionnaire answer, and reload drain.
+ *   notices, MCP server event deliveries, sender lookup, message waits and their undelivered mail, parent questionnaire settlement,
+ *   holding messages for users whose sidebar thread is due to compact or awaits a questionnaire answer, and reload drain.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type {
@@ -178,7 +178,31 @@ export default class WorkbenchThreadMessageController {
           senderThreadId: input.senderThreadId,
           userVisibleSimpleVersion: input.userVisibleSimpleVersion,
         },
-        ...(entry?.entryKind === "thread" ? { holdForUser: true } : {}),
+        ...(entry?.entryKind === "thread" ? { hold: "user" as const } : {}),
+      });
+    })();
+    this.requests.add(operation);
+    return operation.finally(() => this.requests.delete(operation));
+  }
+
+  /**
+   * Deliver events a user's MCP server reported, attributed to that server and marked untrusted. Unlike agent messages they compact a
+   * due sidebar thread instead of waiting for its user, since an unattended thread would otherwise never hear them; a questionnaire
+   * awaiting its answer still holds them. Rejects when nothing admitted or held the message, so the caller keeps its receipts.
+   */
+  sendEvents(input: { threadId: WorkbenchThreadId; server: string; message: string; userVisibleSimpleVersion: string }) {
+    if (!this.active) return Promise.reject(new Error("Thread message controller is draining for runtime reload."));
+    const operation = (async () => {
+      const target = await this.resolveThread(input.threadId, "MCP event target");
+      const entry = await this.options.threadState.getEntry(target.projectId, target.threadId);
+      await this.options.provider(target.harness).threads.messageAgent({
+        cwd: target.thread.cwd,
+        threadId: target.threadId,
+        message: {
+          message: input.message, senderName: input.server, senderThreadId: `mcp:${input.server}`, senderServer: input.server,
+          userVisibleSimpleVersion: input.userVisibleSimpleVersion,
+        },
+        ...(entry?.entryKind === "thread" ? { hold: "questionnaire" as const } : {}),
       });
     })();
     this.requests.add(operation);
@@ -373,7 +397,7 @@ export default class WorkbenchThreadMessageController {
     const admitted = await provider.threads.messageAgent({
       ...input,
       ...(directChild && !active ? { context: buildSubagentPromptContext(directChild.name, request.workbenchOrigin) } : {}),
-      ...(entry?.entryKind === "thread" ? { holdForUser: true } : {}),
+      ...(entry?.entryKind === "thread" ? { hold: "user" as const } : {}),
     });
     if (admitted.kind === "held") return { held: true };
     if (question) {

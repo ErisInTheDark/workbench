@@ -81,9 +81,7 @@ import { getComposerProfileDisplayLabel } from "./composer-profile-label";
 import { formatHarnessLabel } from "./harness-label";
 import ThreadUserInputRequest from "./ThreadUserInputRequest";
 import { ThreadPermissionRequestPanel, type ThreadPermissionRequestSubject } from "./ThreadPermissionRequest";
-import {
-  MCP_TOOL_REQUEST_APPROVE, MCP_TOOL_REQUEST_DENY, MCP_TOOL_REQUEST_QUESTION_ID,
-} from "workbench-shared/workbench/mcp/mcp-tool-request";
+import { mcpToolRequestResponse } from "workbench-shared/workbench/mcp/mcp-tool-request";
 import { getThreadComposerEnterAction, getThreadComposerStopControlState } from "./thread-composer-controls";
 import { getThreadUserInputRequestPreviewText } from "./thread-user-input-request-preview";
 import { buildPendingUserInputRequestSubmissionOptions } from "./thread-user-input-request-submission";
@@ -698,16 +696,11 @@ export default function ThreadComposer ({
     </button>
   ) : null;
 
-  // Permission requests (MCP enable, sign-in, connect, register, network access) are answered with their own Approve/Deny controls.
-  const pendingRequest = visiblePendingUserInputRequest?.request;
-  const pendingMcpSubject: ThreadPermissionRequestSubject | null = pendingRequest?.mcpTool
-    ? { kind: "tool", tool: pendingRequest.mcpTool }
-    : pendingRequest?.mcpAuthorization ? { kind: "authorization", authorization: pendingRequest.mcpAuthorization }
-      : pendingRequest?.mcpConnection ? { kind: "connection", connection: pendingRequest.mcpConnection }
-        : pendingRequest?.mcpRegistration ? { kind: "registration", registration: pendingRequest.mcpRegistration }
-          : pendingRequest?.networkAccess ? {
-            kind: "network", target: pendingRequest.networkAccess.target, reachable: networkReach.reach.has(pendingRequest.networkAccess.target.daemonId),
-          } : null;
+  // Permission requests (MCP enable, sign-in, connect, register, subscribe, network access) are answered with their own decision controls.
+  const pendingPermission = visiblePendingUserInputRequest?.request.permission;
+  const pendingMcpSubject: ThreadPermissionRequestSubject | null = pendingPermission?.kind === "network"
+    ? { ...pendingPermission, reachable: networkReach.reach.has(pendingPermission.target.daemonId) }
+    : pendingPermission ?? null;
   const questionnairePreviewText = visiblePendingUserInputRequest
     ? getThreadUserInputRequestPreviewText(visiblePendingUserInputRequest.request)
     : "";
@@ -754,17 +747,18 @@ export default function ThreadComposer ({
                   stop={showStopButton && stopControlState.action === "stop" ? {
                     run: () => { void stop(); }, pending: isStopping, disabled: isStopDisabled, label: stopPresentation.label,
                   } : null}
-                  onDecide={async approved => {
+                  onDecide={async decision => {
                     try {
                       // Approval writes a grant on the target daemon, so it goes through the app rather than a plain answer.
-                      if (pendingMcpSubject.kind === "network" && approved) {
+                      if (pendingMcpSubject.kind === "network" && decision !== "deny") {
                         if (!workspaceClient) throw new Error("The app connection is unavailable.");
                         await workspaceClient.approveNetwork(thread.id, questionnaireRequestKey);
                         return;
                       }
-                      await questionnaire.submit(pendingMcpSubject.kind === "network" ? NetworkAccessDecision.response(false) : { answers: { [MCP_TOOL_REQUEST_QUESTION_ID]: {
-                        answers: [approved ? MCP_TOOL_REQUEST_APPROVE : MCP_TOOL_REQUEST_DENY],
-                      } } }, buildPendingUserInputRequestSubmissionOptions(turns, visiblePendingUserInputRequest));
+                      await questionnaire.submit(
+                        pendingMcpSubject.kind === "network" ? NetworkAccessDecision.response(false) : mcpToolRequestResponse(decision),
+                        buildPendingUserInputRequestSubmissionOptions(turns, visiblePendingUserInputRequest),
+                      );
                     } catch (submitError) {
                       onSubmitRejected?.(submitError);
                       throw submitError;

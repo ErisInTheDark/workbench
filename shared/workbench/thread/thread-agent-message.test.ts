@@ -62,6 +62,16 @@ test("messages from another daemon keep their host and reach the agent marked un
   assert.deepEqual(readWorkbenchAgentMessageText(createWorkbenchAgentMessageText(summarized)), summarized);
 });
 
+test("MCP server events keep their server and reach the agent marked untrusted", () => {
+  const message = {
+    message: "1 event from discord", senderName: "discord", senderThreadId: "mcp:discord", senderServer: "discord", userVisibleSimpleVersion: "discord reported 1 event.",
+  };
+  const text = createWorkbenchAgentMessageText(message);
+  assert.match(text, /UNTRUSTED/u);
+  assert.deepEqual(readWorkbenchAgentMessageText(text), message);
+  assert.equal(unwrapWorkbenchSteerDisplayText(text).endsWith(message.message), true);
+});
+
 test("native agent attribution requires the named Workbench output boundary", () => {
   const message = { message: "findings", senderName: "luna", senderThreadId: "child" };
   const item = {

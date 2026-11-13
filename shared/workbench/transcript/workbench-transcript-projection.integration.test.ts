@@ -9,6 +9,7 @@ import Database from "better-sqlite3";
 
 import { projectWorkbenchTranscriptItems } from "workbench-shared/workbench/database/transcript/workbench-transcript-item-projection";
 import type { WorkbenchFileChangeItem } from "workbench-shared/workbench/thread/workbench-file-change";
+import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import { projectWorkbenchTranscript } from "workbench-shared/workbench/transcript/workbench-transcript-projection";
 import type {
   WorkbenchTranscriptAtomicObservation,
@@ -401,51 +402,43 @@ test("projection preserves distinct questionnaire items with one reused provider
   }
 });
 
-test("answered MCP tool enable requests keep their tool through the transcript", () => {
+test("answered permission requests keep what they were about through the transcript", () => {
   const { database, repository } = createRepository();
-  const request = {
-    id: "request-mcp",
-    mcpTool: { server: "pd-connect", tool: "google_drive-search-files", title: "Search Files", description: "Search **Drive** files." },
-    questions: [{
-      allowOther: false,
-      header: "Enable",
-      id: "decision",
-      isSecret: false,
-      options: [{ description: "", label: "Approve" }, { description: "", label: "Deny" }],
-      question: "To find your Ongoing folder.",
-    }],
-    submitLabel: "Submit",
-    summary: "Enable MCP tool",
-    title: "Enable MCP tool",
+  const question = {
+    allowOther: false, header: "MCP", id: "decision", isSecret: false,
+    options: [{ description: "", label: "Approve" }, { description: "", label: "Deny" }],
+    question: "To run the simulator.",
   };
+  const permissions: WorkbenchPermissionSubject[] = [
+    { kind: "mcpTool", server: "pd-connect", tool: "google_drive-search-files", title: "Search Files", description: "Search **Drive** files." },
+    { kind: "mcpConnection", server: "scratch", url: "http://127.0.0.1:4100/mcp" },
+    { kind: "mcpRegistration", server: "sim", commandLine: "node tools/sim.mjs --headless", scope: "project" },
+    { kind: "mcpSubscription", server: "discord", event: "message.mention", description: "Pings", arguments: "{}", maxPerHour: 3 },
+  ];
+  const requests = permissions.map(permission => ({
+    id: `request-${permission.kind}`, permission, questions: [question], submitLabel: "Submit", summary: "", title: "",
+  }));
   try {
     repository.settle([canonicalWindow([
       thread(),
       turn("turn-1", 0),
-      {
+      ...requests.map((request, index) => ({
         entry: {
-          insertAfterItemId: null,
-          insertAfterItemIndex: null,
-          itemId: "mcp-request",
-          request,
-          requestKey: "mcp-key",
-          resolvedAt: 2_000,
+          insertAfterItemId: null, insertAfterItemIndex: null, itemId: request.id, request, requestKey: `${request.id}-key`, resolvedAt: 2_000 + index,
           response: { answers: { decision: { answers: ["Approve"] } } },
-          threadId: fixtureIdentityValues.WorkbenchThreadId.thread,
-          turnId: fixtureIdentityValues.WorkbenchTurnId["turn-1"],
+          threadId: fixtureIdentityValues.WorkbenchThreadId.thread, turnId: fixtureIdentityValues.WorkbenchTurnId["turn-1"],
         },
-        kind: "questionnaire",
-        observedAt: 2_000,
-      },
+        kind: "questionnaire" as const,
+        observedAt: 2_000 + index,
+      })),
     ], ["turn-1"])]);
     const snapshot = repository.read({ threadId: "thread", turnLimit: 1 });
     assert.ok(snapshot);
     const result = projectWorkbenchTranscript(snapshot);
     assert.equal(result.success, true);
     if (!result.success) return;
-    const interaction = result.data.turns.flatMap(({ items }) => items).find(({ type }) => type === "questionnaire");
-    assert.ok(interaction?.type === "questionnaire");
-    assert.deepEqual(interaction.request, request);
+    const interactions = result.data.turns.flatMap(({ items }) => items).flatMap(item => item.type === "questionnaire" ? [item.request] : []);
+    assert.deepEqual(interactions, requests);
   } finally {
     database.close();
   }
@@ -455,7 +448,7 @@ test("answered MCP sign-in requests keep their server and host, never the one-ti
   const { database, repository } = createRepository();
   const request = {
     id: "request-sign-in",
-    mcpAuthorization: { server: "eris", host: "accounts.example.test", url: "https://accounts.example.test/auth?state=one-time" },
+    permission: { kind: "mcpAuthorization" as const, server: "eris", host: "accounts.example.test", url: "https://accounts.example.test/auth?state=one-time" },
     questions: [{
       allowOther: false, header: "MCP sign-in", id: "decision", isSecret: false,
       options: [{ description: "", label: "Approve" }, { description: "", label: "Deny" }],
@@ -485,47 +478,7 @@ test("answered MCP sign-in requests keep their server and host, never the one-ti
     if (!result.success) return;
     const interaction = result.data.turns.flatMap(({ items }) => items).find(({ type }) => type === "questionnaire");
     assert.ok(interaction?.type === "questionnaire");
-    assert.deepEqual(interaction.request.mcpAuthorization, { server: "eris", host: "accounts.example.test" });
-  } finally {
-    database.close();
-  }
-});
-
-test("answered MCP connect and register requests keep the server they named through the transcript", () => {
-  const { database, repository } = createRepository();
-  const question = {
-    allowOther: false, header: "MCP server", id: "decision", isSecret: false,
-    options: [{ description: "", label: "Approve" }, { description: "", label: "Deny" }],
-    question: "To run the simulator.",
-  };
-  const requests = [
-    { id: "request-connect", mcpConnection: { server: "scratch", url: "http://127.0.0.1:4100/mcp" }, questions: [question], submitLabel: "Submit", summary: "", title: "" },
-    {
-      id: "request-register", mcpRegistration: { server: "sim", commandLine: "node tools/sim.mjs --headless", scope: "project" as const },
-      questions: [question], submitLabel: "Submit", summary: "", title: "",
-    },
-  ];
-  try {
-    repository.settle([canonicalWindow([
-      thread(),
-      turn("turn-1", 0),
-      ...requests.map((request, index) => ({
-        entry: {
-          insertAfterItemId: null, insertAfterItemIndex: null, itemId: request.id, request, requestKey: `${request.id}-key`, resolvedAt: 2_000 + index,
-          response: { answers: { decision: { answers: ["Approve"] } } },
-          threadId: fixtureIdentityValues.WorkbenchThreadId.thread, turnId: fixtureIdentityValues.WorkbenchTurnId["turn-1"],
-        },
-        kind: "questionnaire" as const,
-        observedAt: 2_000 + index,
-      })),
-    ], ["turn-1"])]);
-    const snapshot = repository.read({ threadId: "thread", turnLimit: 1 });
-    assert.ok(snapshot);
-    const result = projectWorkbenchTranscript(snapshot);
-    assert.equal(result.success, true);
-    if (!result.success) return;
-    const interactions = result.data.turns.flatMap(({ items }) => items).flatMap(item => item.type === "questionnaire" ? [item.request] : []);
-    assert.deepEqual(interactions, requests);
+    assert.deepEqual(interaction.request.permission, { kind: "mcpAuthorization", server: "eris", host: "accounts.example.test" });
   } finally {
     database.close();
   }

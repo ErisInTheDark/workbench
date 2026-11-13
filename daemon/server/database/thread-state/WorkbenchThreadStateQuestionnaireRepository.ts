@@ -1,13 +1,12 @@
 /*
  * Exports:
- * - default WorkbenchThreadStateQuestionnaireRepository: persist one thread's canonical questionnaire source facts, including MCP tool enable,
- *   sign-in link, server connect, server register and network access context.
+ * - default WorkbenchThreadStateQuestionnaireRepository: persist one thread's canonical questionnaire source facts, including the permission
+ *   subject a permission request asks about; answered history drops a one-time sign-in link.
  * - WorkbenchThreadQuestionnaires: pending request and ordered answered history.
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
-import { NetworkTargetSchema } from "workbench-shared/workbench/network/network-access";
-import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
+import { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import {
   WorkbenchDurableQuestionnaireSchema, WorkbenchQuestionnaireHistoryEntrySchema,
   type WorkbenchDurableQuestionnaire, type WorkbenchQuestionnaireHistoryEntryState,
@@ -42,29 +41,13 @@ type QuestionRow = {
 type OptionRow = { questionnaire_id: string; question_index: number; option_index: number; label: string; description: string };
 type AnswerGroupRow = { questionnaire_id: string; question_id: string };
 type AnswerRow = { questionnaire_id: string; question_id: string; answer_index: number; answer: string };
-type McpToolRow = { questionnaire_id: string; server: string; tool: string; title: string | null; description: string };
-type McpAuthorizationRow = { questionnaire_id: string; server: string; host: string; url: string | null };
-type McpConnectionRow = { questionnaire_id: string; server: string; url: string };
-type McpRegistrationRow = { questionnaire_id: string; server: string; command_line: string; scope: "project" | "global" };
-type NetworkAccessRow = { questionnaire_id: string; target: string };
+type PermissionRow = { questionnaire_id: string; subject: string };
 interface QuestionnaireBatch {
   questions: Map<string, QuestionRow[]>;
   options: Map<string, OptionRow[]>;
-  mcpTools: Map<string, McpToolRow>;
-  mcpAuthorizations: Map<string, McpAuthorizationRow>;
-  mcpConnections: Map<string, McpConnectionRow>;
-  mcpRegistrations: Map<string, McpRegistrationRow>;
-  networkAccess: Map<string, NetworkAccessRow>;
+  permissions: Map<string, PermissionRow>;
   groups: Map<string, AnswerGroupRow[]>;
   answers: Map<string, AnswerRow[]>;
-}
-
-/** A corrupt stored target drops only the network context, leaving an ordinary questionnaire. */
-function readNetworkTarget(row: NetworkAccessRow | undefined) {
-  if (!row) return null;
-  let value: unknown = null;
-  try { value = JSON.parse(row.target); } catch { /* conformed to null below */ }
-  return conformToZodSchema(NetworkTargetSchema.nullable(), value, null).data;
 }
 
 export default class WorkbenchThreadStateQuestionnaireRepository {
@@ -91,24 +74,12 @@ export default class WorkbenchThreadStateQuestionnaireRepository {
         .all(...ids) as AnswerGroupRow[];
       const answers = this.database.prepare(`SELECT * FROM workbench_thread_questionnaire_answers WHERE questionnaire_id IN (${selection}) ORDER BY question_id, answer_index`)
         .all(...ids) as AnswerRow[];
-      const mcpTools = this.database.prepare(`SELECT * FROM workbench_thread_questionnaire_mcp_tools WHERE questionnaire_id IN (${selection})`)
-        .all(...ids) as McpToolRow[];
-      const mcpAuthorizations = this.database.prepare(`SELECT * FROM workbench_thread_questionnaire_mcp_authorizations WHERE questionnaire_id IN (${selection})`)
-        .all(...ids) as McpAuthorizationRow[];
-      const mcpConnections = this.database.prepare(`SELECT * FROM workbench_thread_questionnaire_mcp_connections WHERE questionnaire_id IN (${selection})`)
-        .all(...ids) as McpConnectionRow[];
-      const mcpRegistrations = this.database.prepare(`SELECT * FROM workbench_thread_questionnaire_mcp_registrations WHERE questionnaire_id IN (${selection})`)
-        .all(...ids) as McpRegistrationRow[];
-      const networkAccess = this.database.prepare(`SELECT * FROM workbench_thread_questionnaire_network_access WHERE questionnaire_id IN (${selection})`)
-        .all(...ids) as NetworkAccessRow[];
+      const permissions = this.database.prepare(`SELECT * FROM workbench_thread_questionnaire_permissions WHERE questionnaire_id IN (${selection})`)
+        .all(...ids) as PermissionRow[];
       const batch: QuestionnaireBatch = {
-        networkAccess: new Map(networkAccess.map(row => [row.questionnaire_id, row])),
         questions: Map.groupBy(questions, row => row.questionnaire_id),
         options: Map.groupBy(options, row => row.questionnaire_id),
-        mcpTools: new Map(mcpTools.map(row => [row.questionnaire_id, row])),
-        mcpAuthorizations: new Map(mcpAuthorizations.map(row => [row.questionnaire_id, row])),
-        mcpConnections: new Map(mcpConnections.map(row => [row.questionnaire_id, row])),
-        mcpRegistrations: new Map(mcpRegistrations.map(row => [row.questionnaire_id, row])),
+        permissions: new Map(permissions.map(row => [row.questionnaire_id, row])),
         groups: Map.groupBy(groups, row => row.questionnaire_id),
         answers: Map.groupBy(answers, row => row.questionnaire_id),
       };
@@ -176,35 +147,10 @@ export default class WorkbenchThreadStateQuestionnaireRepository {
       INSERT INTO workbench_thread_questionnaire_options(questionnaire_id, question_index, option_index, label, description)
       VALUES (?, ?, ?, ?, ?)
     `);
-    const mcpTool = entry.request.mcpTool;
-    if (mcpTool) {
-      this.database.prepare(`
-        INSERT INTO workbench_thread_questionnaire_mcp_tools(questionnaire_id, server, tool, title, description) VALUES (?, ?, ?, ?, ?)
-      `).run(id, mcpTool.server, mcpTool.tool, mcpTool.title, mcpTool.description);
-    }
-    const mcpAuthorization = entry.request.mcpAuthorization;
-    if (mcpAuthorization) {
-      // The link is often one-time OAuth state; answered history keeps only where it pointed.
-      this.database.prepare(`
-        INSERT INTO workbench_thread_questionnaire_mcp_authorizations(questionnaire_id, server, host, url) VALUES (?, ?, ?, ?)
-      `).run(id, mcpAuthorization.server, mcpAuthorization.host, answered ? null : mcpAuthorization.url ?? null);
-    }
-    const mcpConnection = entry.request.mcpConnection;
-    if (mcpConnection) {
-      this.database.prepare(`
-        INSERT INTO workbench_thread_questionnaire_mcp_connections(questionnaire_id, server, url) VALUES (?, ?, ?)
-      `).run(id, mcpConnection.server, mcpConnection.url);
-    }
-    const mcpRegistration = entry.request.mcpRegistration;
-    if (mcpRegistration) {
-      this.database.prepare(`
-        INSERT INTO workbench_thread_questionnaire_mcp_registrations(questionnaire_id, server, command_line, scope) VALUES (?, ?, ?, ?)
-      `).run(id, mcpRegistration.server, mcpRegistration.commandLine, mcpRegistration.scope);
-    }
-    const networkAccess = entry.request.networkAccess;
-    if (networkAccess) {
-      this.database.prepare("INSERT INTO workbench_thread_questionnaire_network_access(questionnaire_id, target) VALUES (?, ?)")
-        .run(id, JSON.stringify(networkAccess.target));
+    const permission = entry.request.permission;
+    if (permission) {
+      this.database.prepare("INSERT INTO workbench_thread_questionnaire_permissions(questionnaire_id, subject) VALUES (?, ?)")
+        .run(id, JSON.stringify(answered ? WorkbenchPermissionSubject.answered(permission) : permission));
     }
     entry.request.questions.forEach((question, questionIndex) => {
       questionStatement.run(id, questionIndex, question.id, question.header, question.question, Number(question.allowOther), Number(question.isSecret));
@@ -230,22 +176,11 @@ export default class WorkbenchThreadStateQuestionnaireRepository {
   private readRequest(row: QuestionnaireRow, batch: QuestionnaireBatch): WorkbenchDurableQuestionnaire["request"] {
     const questions = batch.questions.get(row.id) ?? [];
     const options = batch.options.get(row.id) ?? [];
-    const mcpTool = batch.mcpTools.get(row.id);
-    const mcpAuthorization = batch.mcpAuthorizations.get(row.id);
-    const mcpConnection = batch.mcpConnections.get(row.id);
-    const mcpRegistration = batch.mcpRegistrations.get(row.id);
-    const networkTarget = readNetworkTarget(batch.networkAccess.get(row.id));
+    // A subject that no longer conforms drops only itself, leaving an ordinary questionnaire.
+    const permission = WorkbenchPermissionSubject.read(batch.permissions.get(row.id)?.subject);
     return {
       id: row.request_id, title: row.title, summary: row.summary, submitLabel: row.submit_label,
-      ...(networkTarget ? { networkAccess: { target: networkTarget } } : {}),
-      ...(mcpTool ? { mcpTool: { server: mcpTool.server, tool: mcpTool.tool, title: mcpTool.title, description: mcpTool.description } } : {}),
-      ...(mcpAuthorization ? { mcpAuthorization: {
-        server: mcpAuthorization.server, host: mcpAuthorization.host, ...(mcpAuthorization.url ? { url: mcpAuthorization.url } : {}),
-      } } : {}),
-      ...(mcpConnection ? { mcpConnection: { server: mcpConnection.server, url: mcpConnection.url } } : {}),
-      ...(mcpRegistration ? {
-        mcpRegistration: { server: mcpRegistration.server, commandLine: mcpRegistration.command_line, scope: mcpRegistration.scope },
-      } : {}),
+      ...(permission ? { permission } : {}),
       questions: questions.map((question, questionIndex) => {
         if (question.question_index !== questionIndex) throw new Error("Questionnaire has incomplete question ordering.");
         return {

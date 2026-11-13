@@ -7,14 +7,17 @@
  * - mcpServerLaunchArgs/mcpServerLaunchEnv: ordered arguments and sealed environment variables of each stdio (npm or cli) server.
  * - mcpServerProjects: the daemon project a project-scoped server belongs to.
  * - mcpThreadServers: server URLs agents connected for their current turn, with the user's approval.
- * - mcpServerTools: individually allowed tools per server.
+ * - mcpServerAllowed: individually allowed tools, and events agents subscribe to without asking, per server.
+ * - mcpEventSubscriptions/mcpEventFeeds/mcpEventReceipts: threads' standing event subscriptions, each upstream feed's cursor, and
+ *   received events from storage until delivery (kept a day after for dedupe).
  * - mcpServerAuth: optional per-server credential header, sealed per device and user.
  * - mcpServerOAuthClients/mcpServerOAuthTokens/mcpServerOAuthPending: OAuth sign-in registration, sealed tokens and started sign-ins awaiting their callback.
  * - mcpDownloads: files agents downloaded from server links, owned by the downloading thread until it settles.
  * - mcpServerSchemaHistory: MCP server settings and download schema.
  */
 import {
-  blob, booleanInteger, defineTable, enumText, evolveTable, integer, primaryKey, text, type SelectRow, type SqlFragment, type TableDefinition,
+  blob, booleanInteger, defineTable, enumText, evolveTable, integer, primaryKey, text, unique,
+  type SelectRow, type SqlFragment, type TableDefinition,
 } from "workbench-shared/database/schema/schema-definition";
 import {
   createTable, defineSubsystemHistory, defineTableHistory, rebuildTable, retireTableHistory, sqlData, tableVersion,
@@ -153,19 +156,75 @@ const packageEnvHistory = retireTableHistory(defineTableHistory({
   current: packageEnv,
   versions: [tableVersion({ schemaVersion: releases.mcpServerPackageEnv.version, table: packageEnv, migration: createTable(packageEnv) })],
 }), releases.mcpProjectServers.version);
-const created = <Table extends TableDefinition>(table: Table) => defineTableHistory({
+const created = <Table extends TableDefinition>(table: Table, schemaVersion: number = releases.mcpProjectServers.version) => defineTableHistory({
   current: table,
-  versions: [tableVersion({ schemaVersion: releases.mcpProjectServers.version, table, migration: createTable(table) })],
+  versions: [tableVersion({ schemaVersion, table, migration: createTable(table) })],
 });
 const commandHistory = created(commands);
 const launchArgsHistory = created(launchArgs);
 const launchEnvHistory = created(launchEnv);
 const projectHistory = created(projects);
 const threadServerHistory = created(threadServers);
-const toolHistory = defineTableHistory({
+// Tool picks move to the allowed table, which every allow kind shares, before this table retires.
+const toolHistory = retireTableHistory(defineTableHistory({
   current: tools,
-  versions: [tableVersion({ schemaVersion: releases.mcpServers.version, table: tools, migration: createTable(tools) })],
+  versions: [
+    tableVersion({ schemaVersion: releases.mcpServers.version, table: tools, migration: createTable(tools) }),
+    tableVersion({
+      schemaVersion: releases.mcpEvents.version, table: tools,
+      migration: sqlData(["INSERT INTO mcp_server_allowed (server_id, kind, name) SELECT server_id, 'tool', tool_name FROM mcp_server_tools"]),
+    }),
+  ],
+}), releases.mcpEventsRetiredTables.version);
+
+/** A tool agents may call, or an event agents may subscribe to without asking, on one server. */
+const allowed = defineTable("mcp_server_allowed", {
+  server_id: text().notNull().references(servers.name, "id", { onDelete: "CASCADE" }),
+  kind: enumText("tool", "event").notNull(),
+  name: text().notNull(),
+}, table => ({ constraints: [primaryKey([table.server_id, table.kind, table.name])] }));
+const allowedHistory = created(allowed, releases.mcpEvents.version);
+
+/**
+ * A thread's standing subscription to one server event with its canonical arguments JSON; `feed_key` names the upstream feed it shares
+ * with every subscription of the same server, folder, event and arguments.
+ */
+const eventSubscriptions = defineTable("mcp_event_subscriptions", {
+  id: text().primaryKey(),
+  server_id: text().notNull().references(servers.name, "id", { onDelete: "CASCADE" }),
+  folder_project_id: text(),
+  thread_id: text().notNull(),
+  event_name: text().notNull(),
+  arguments: text().notNull(),
+  feed_key: text().notNull(),
+  delivery: enumText("push", "poll").notNull(),
+  max_per_hour: integer().notNull().nonNegative(),
+  created_at: integer().notNull().nonNegative(),
+}, table => ({ constraints: [unique([table.thread_id, table.feed_key])] }));
+
+/** How far one upstream feed has delivered: the last cursor its server sent, null when it never sent one. */
+const eventFeeds = defineTable("mcp_event_feeds", {
+  feed_key: text().primaryKey(),
+  cursor: text(),
+  updated_at: integer().notNull().nonNegative(),
 });
+
+/**
+ * One event received for one subscription: `pending` until sent to its thread, `dispatching` while sent, then `delivered`, which
+ * stays a day to drop repeats a reconnect replays.
+ */
+const eventReceipts = defineTable("mcp_event_receipts", {
+  subscription_id: text().notNull().references(eventSubscriptions.name, "id", { onDelete: "CASCADE" }),
+  event_id: text().notNull(),
+  state: enumText("pending", "dispatching", "delivered").notNull(),
+  occurred_at: text().notNull(),
+  data: text().notNull(),
+  received_at: integer().notNull().nonNegative(),
+}, table => ({ constraints: [primaryKey([table.subscription_id, table.event_id])] }));
+
+const eventSubscriptionHistory = created(eventSubscriptions, releases.mcpEvents.version);
+const eventFeedHistory = created(eventFeeds, releases.mcpEvents.version);
+const eventReceiptHistory = created(eventReceipts, releases.mcpEvents.version);
 const authHistory = defineTableHistory({
   current: auth,
   versions: [tableVersion({ schemaVersion: releases.mcpServers.version, table: auth, migration: createTable(auth) })],
@@ -235,15 +294,20 @@ export const mcpServerLaunchArgs = launchArgsHistory.current;
 export const mcpServerLaunchEnv = launchEnvHistory.current;
 export const mcpServerProjects = projectHistory.current;
 export const mcpThreadServers = threadServerHistory.current;
-export const mcpServerTools = toolHistory.current;
+export const mcpServerAllowed = allowedHistory.current;
+export const mcpEventSubscriptions = eventSubscriptionHistory.current;
+export const mcpEventFeeds = eventFeedHistory.current;
+export const mcpEventReceipts = eventReceiptHistory.current;
 export const mcpServerAuth = authHistory.current;
 export const mcpServerOAuthClients = oauthClientHistory.current;
 export const mcpServerOAuthTokens = oauthTokenHistory.current;
 export const mcpServerOAuthPending = oauthPendingHistory.current;
 export const mcpDownloads = downloadHistory.current;
-// Within one release, operations run in this order: transport tables exist before the server rebuild copies into them (102), and the
-// launch tables exist before the package table's copy into them, which runs before the retired package tables drop (104).
+// Within one release, operations run in this order: transport tables exist before the server rebuild copies into them (102), the
+// launch tables exist before the package table's copy into them, which runs before the retired package tables drop (104), and the
+// allowed table exists before the tool table copies into it (120).
 export const mcpServerSchemaHistory = defineSubsystemHistory([
   httpHistory, commandHistory, launchArgsHistory, launchEnvHistory, projectHistory, packageHistory, packageArgsHistory, packageEnvHistory,
-  serverHistory, toolHistory, authHistory, oauthClientHistory, oauthTokenHistory, oauthPendingHistory, downloadHistory, threadServerHistory,
+  serverHistory, allowedHistory, toolHistory, authHistory, oauthClientHistory, oauthTokenHistory, oauthPendingHistory, downloadHistory,
+  threadServerHistory, eventSubscriptionHistory, eventFeedHistory, eventReceiptHistory,
 ]);

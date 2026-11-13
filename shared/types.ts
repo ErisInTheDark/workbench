@@ -131,10 +131,6 @@
  * - WorkbenchApprovalFilesContext: every path a file write or machine claim approval grants.
  * - WorkbenchApprovalReviewContext: the auto-approve reviewer's verdict or failure that left a request for the person.
  * - WorkbenchUserInputApprovalContext: approval request context.
- * - WorkbenchUserInputMcpToolContext: MCP tool an enable request is about.
- * - WorkbenchUserInputMcpAuthorizationContext: server link a sign-in request asks the user to open.
- * - WorkbenchUserInputMcpConnectionContext: server URL an agent asks to connect for its turn.
- * - WorkbenchUserInputMcpRegistrationContext: cli server command line an agent asks to add for good, and its scope.
  * - WorkbenchUserInputRequest: questionnaire request contract.
  * - WorkbenchUserInputAnswer: questionnaire answer contract.
  * - WorkbenchUserInputResponse: questionnaire response contract.
@@ -1163,47 +1159,14 @@ export interface WorkbenchUserInputApprovalContext {
   review?: WorkbenchApprovalReviewContext;
 }
 
-/** The MCP server tool an agent asks the user to enable. */
-export interface WorkbenchUserInputMcpToolContext {
-  server: string;
-  tool: string;
-  title: string | null;
-  description: string;
-}
-
-/** A link an MCP server sent that an agent asks the user to open, such as its sign-in page. */
-export interface WorkbenchUserInputMcpAuthorizationContext {
-  server: string;
-  host: string;
-  /** Present while pending; answered history keeps only the host, never the one-time link. */
-  url?: string | undefined;
-}
-
-/** An MCP server URL an agent asks to use for the rest of its turn. */
-export interface WorkbenchUserInputMcpConnectionContext {
-  server: string;
-  url: string;
-}
-
-/** A cli MCP server an agent asks to add for good: the command line that starts it, and which threads see it. */
-export interface WorkbenchUserInputMcpRegistrationContext {
-  server: string;
-  commandLine: string;
-  /** `project`: the asking thread's project, run from its folder; `global`: every project, run from home. */
-  scope: "project" | "global";
-}
-
 export interface WorkbenchUserInputRequest {
   id: string;
   title: string;
   summary: string;
   submitLabel: string;
   approval?: WorkbenchUserInputApprovalContext;
-  mcpTool?: WorkbenchUserInputMcpToolContext | undefined;
-  mcpAuthorization?: WorkbenchUserInputMcpAuthorizationContext | undefined;
-  mcpConnection?: WorkbenchUserInputMcpConnectionContext | undefined;
-  mcpRegistration?: WorkbenchUserInputMcpRegistrationContext | undefined;
-  networkAccess?: import("./workbench/network/network-access.ts").WorkbenchUserInputNetworkAccessContext | undefined;
+  /** What a permission questionnaire asks about; absent for ordinary questionnaires. */
+  permission?: import("./workbench/thread/thread-permission-subject.ts").WorkbenchPermissionSubject | undefined;
   questions: WorkbenchUserInputQuestion[];
 }
 

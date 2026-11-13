@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - defineThreadQuestionnaireSchema: preserve questionnaire source facts, including the MCP tool an enable request is about and the server link a sign-in request opens, the server a connect or register request names, and the target a network prompt reaches, outside transcript materialisation.
+ * - defineThreadQuestionnaireSchema: preserve questionnaire source facts, including what a permission request asks about, outside transcript materialisation.
  */
 import {
   booleanInteger, check, defineTable, enumText, foreignKey, index, integer, literal,
@@ -9,6 +9,7 @@ import {
 import {
   createTable, defineSubsystemHistory, defineTableHistory, tableVersion,
 } from "workbench-shared/database/schema/schema-history";
+import { foldedIntoPermissions, permissionSubjectCopies } from "workbench-shared/workbench/database/schema/interaction-schema";
 import releases from "workbench-shared/workbench/database/schema/releases";
 
 export function defineThreadQuestionnaireSchema(schemaVersion: number) {
@@ -177,15 +178,28 @@ export function defineThreadQuestionnaireSchema(schemaVersion: number) {
     })],
   });
 
+  /** What a permission questionnaire asks about, as a `WorkbenchPermissionSubject` JSON conformed on read. */
+  const permissionTable = defineTable("workbench_thread_questionnaire_permissions", {
+    questionnaire_id: text().primaryKey().references("workbench_thread_questionnaires", "id", { onDelete: "CASCADE" }),
+    subject: text().notNull(),
+  });
+  const permissions = defineTableHistory({
+    current: permissionTable,
+    versions: [tableVersion({ schemaVersion: releases.mcpEvents.version, table: permissionTable, migration: createTable(permissionTable) })],
+  });
+  const copies = permissionSubjectCopies("workbench_thread_questionnaire", "questionnaire_id", { authorizationUrl: true });
+
   return {
     tables: {
       questionnaires: questionnaires.current, questions: questions.current, options: options.current,
-      answerGroups: answerGroups.current, answers: answers.current, mcpTools: mcpTools.current,
-      mcpAuthorizations: mcpAuthorizations.current, mcpConnections: mcpConnections.current, mcpRegistrations: mcpRegistrations.current,
-      networkAccess: networkAccess.current,
+      answerGroups: answerGroups.current, answers: answers.current, permissions: permissions.current,
     },
+    // The permission table exists before each kind's table copies into it.
     history: defineSubsystemHistory([
-      questionnaires, questions, options, answerGroups, answers, mcpTools, mcpAuthorizations, mcpConnections, mcpRegistrations, networkAccess,
+      questionnaires, questions, options, answerGroups, answers, permissions,
+      foldedIntoPermissions(mcpTools, copies.mcpTools), foldedIntoPermissions(mcpAuthorizations, copies.mcpAuthorizations),
+      foldedIntoPermissions(mcpConnections, copies.mcpConnections), foldedIntoPermissions(mcpRegistrations, copies.mcpRegistrations),
+      foldedIntoPermissions(networkAccess, copies.networkAccess),
     ]),
   };
 }

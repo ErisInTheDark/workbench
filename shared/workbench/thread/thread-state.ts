@@ -70,7 +70,8 @@ import { WorkbenchThreadAddressedFeedbackSchema } from "./thread-addressed-feedb
 import { WorkbenchThreadSkillSchema } from "./thread-skill-state.ts";
 import { ProviderKeySchema as WorkbenchHarnessSchema } from "../provider/provider-key.ts";
 import { DaemonIdSchema, DraftIdSchema, ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema, type ProjectId, type WorkbenchTurnId } from "../identity.ts";
-import { NetworkHistoryEntrySchema, WorkbenchUserInputNetworkAccessContextSchema } from "../network/network-access.ts";
+import { NetworkHistoryEntrySchema } from "../network/network-access.ts";
+import { WorkbenchPermissionSubjectSchema } from "./thread-permission-subject.ts";
 
 import GitArcPathSet from "../git/GitArcPathSet.ts";
 import { GitArcChangeTotalsSchema } from "../git/git-arc-change-totals.ts";
@@ -512,22 +513,7 @@ const WorkbenchUserInputQuestionSchema = z.object({
 }).strict();
 const WorkbenchUserInputRequestSchema = z.object({
   id: z.string().min(1),
-  /** The MCP server tool an enable request is about. */
-  mcpTool: z.object({
-    server: z.string().min(1), tool: z.string().min(1), title: z.string().nullable(), description: z.string(),
-  }).strict().optional(),
-  /** The server link a sign-in request asks the user to open. */
-  mcpAuthorization: z.object({
-    server: z.string().min(1), host: z.string().min(1), url: z.string().url().optional(),
-  }).strict().optional(),
-  /** The server URL an agent asks to connect for its turn. */
-  mcpConnection: z.object({ server: z.string().min(1), url: z.string().url() }).strict().optional(),
-  /** The cli server command line an agent asks to add for good. */
-  mcpRegistration: z.object({
-    server: z.string().min(1), commandLine: z.string().min(1), scope: z.enum(["project", "global"]),
-  }).strict().optional(),
-  /** The remote thread, folder or feedback source a network prompt asks to reach. */
-  networkAccess: WorkbenchUserInputNetworkAccessContextSchema.optional(),
+  permission: WorkbenchPermissionSubjectSchema.optional(),
   questions: z.array(WorkbenchUserInputQuestionSchema).min(1),
   submitLabel: z.string(),
   summary: z.string(),

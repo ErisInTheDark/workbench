@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import type { WorkbenchComposerProfile, WorkbenchComposerProfileTargetSelection } from "../../shared/types";
+import type { WorkbenchComposerProfile, WorkbenchComposerProfileTargetSelection, WorkbenchUserInputRequest } from "../../shared/types";
 import { WorkspaceThreadActionResultSchema } from "../../shared/workbench/workspace/workspace-commands";
 import IsolatedWorkbench from "./IsolatedWorkbench";
 import FakeThreadModelServer, { type FakeThreadAction } from "./FakeThreadModelServer";
@@ -18,6 +18,11 @@ import ProviderThreadJourney from "./ProviderThreadJourney";
 import { fakeCodexTool, SCENARIO_COMPLETION } from "./provider-boundary-journey";
 
 const STALL_MS = 120_000;
+
+/** The kind of remote target a network prompt names, or null when it is not a network prompt. */
+function networkTargetKind(request: WorkbenchUserInputRequest) {
+  return request.permission?.kind === "network" ? request.permission.target.kind : null;
+}
 
 /** The installed Codex model cache names a model the fake endpoint answers for. */
 async function codexProfile(): Promise<WorkbenchComposerProfile> {
@@ -201,7 +206,7 @@ test("threads on two daemons network only through the app relay and the target's
     const tId = await a.launchDraft(projectA.id, selection(profile), "Message U.");
     const tJourney = await follow("T (A)", a, projectA.id, tId);
     const prompt = await tJourney.pending("decision");
-    assert.equal(prompt.request.networkAccess?.target.kind, "thread", "The prompt must name the remote thread it reaches");
+    assert.equal(networkTargetKind(prompt.request), "thread", "The prompt must name the remote thread it reaches");
 
     mark("approval writes B's grant; U receives T's message marked untrusted and replies without a prompt");
     fakeB.enqueue(turn({ incoming: ["UNTRUSTED", "hello from T"], text: "U read T's message." }));
@@ -230,7 +235,7 @@ test("threads on two daemons network only through the app relay and the target's
     fakeA.enqueue(turn({ steps: [fakeCodexTool("thread_recall", { threadId: u })], text: "Denied as expected." }));
     const again = await tJourney.submit("Recall U again.");
     const retry = await tJourney.pending("decision");
-    assert.equal(retry.request.networkAccess?.target.kind, "thread");
+    assert.equal(networkTargetKind(retry.request), "thread");
     assert.equal((await tJourney.answer(retry, "decision", "Deny")).ok, true);
     await tJourney.waitTurn(again);
     await drained(fakes, signal);
@@ -272,7 +277,7 @@ test("threads on two daemons network only through the app relay and the target's
     ]);
     const orchestration = await tJourney.submit("Orchestrate children across daemons.");
     const folderPrompt = await tJourney.pending("decision");
-    assert.equal(folderPrompt.request.networkAccess?.target.kind, "folder", "The prompt must name the folder it reaches");
+    assert.equal(networkTargetKind(folderPrompt.request), "folder", "The prompt must name the folder it reaches");
     await a.workspace.approveNetwork(tId, folderPrompt.requestKey);
     const bea = await createdSubagent(tJourney, 0, signal, fakes);
     assert.ok((await toolResult(tJourney, "subagent_profiles")).includes(profile.name), "T must list B's profiles");
@@ -309,7 +314,7 @@ test("threads on two daemons network only through the app relay and the target's
     const strangerId = await a.launchDraft(projectA.id, selection(profile), "Message Bea.");
     const stranger = await follow("stranger (A)", a, projectA.id, strangerId);
     const strangerPrompt = await stranger.pending("decision");
-    assert.equal(strangerPrompt.request.networkAccess?.target.kind, "thread", "A stranger needs its own grant to reach Bea");
+    assert.equal(networkTargetKind(strangerPrompt.request), "thread", "A stranger needs its own grant to reach Bea");
     assert.equal((await stranger.answer(strangerPrompt, "decision", "Deny")).ok, true);
     await settled(fakes, stranger, "Refused as expected.");
     assert.ok(!JSON.stringify(await beaJourney.durable()).includes("forged"), "Bea must not receive a message from outside its family");

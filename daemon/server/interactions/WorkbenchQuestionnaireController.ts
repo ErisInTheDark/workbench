@@ -11,11 +11,8 @@ import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchDurableQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
 import { WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
-import type {
-  WorkbenchPendingUserInputRequest, WorkbenchUserInputMcpAuthorizationContext, WorkbenchUserInputMcpConnectionContext,
-  WorkbenchUserInputMcpRegistrationContext, WorkbenchUserInputMcpToolContext, WorkbenchUserInputResponse,
-} from "workbench-shared/types";
-import type { WorkbenchUserInputNetworkAccessContext } from "workbench-shared/workbench/network/network-access";
+import type { WorkbenchPendingUserInputRequest, WorkbenchUserInputResponse } from "workbench-shared/types";
+import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import type { WorkbenchRequestUserInputCommandInput } from "../lib/workbench/commands/questionnaire-command-definition";
 import type { WorkbenchThreadId, WorkbenchTurnId, ProjectId } from "workbench-shared/workbench/identity";
 
@@ -108,16 +105,8 @@ export default class WorkbenchQuestionnaireController {
 
   async request(input: Omit<WorkbenchRequestUserInputCommandInput, "callerThreadId"> & {
     callerThreadId: WorkbenchThreadId;
-    /** The MCP server tool this request asks the user to enable. */
-    mcpTool?: WorkbenchUserInputMcpToolContext;
-    /** The server link this request asks the user to open. */
-    mcpAuthorization?: WorkbenchUserInputMcpAuthorizationContext;
-    /** The server URL this request asks the user to connect for the agent's turn. */
-    mcpConnection?: WorkbenchUserInputMcpConnectionContext;
-    /** The cli server this request asks the user to add for good. */
-    mcpRegistration?: WorkbenchUserInputMcpRegistrationContext;
-    /** The remote thread, folder or feedback source this request asks the user to let the thread reach. */
-    networkAccess?: WorkbenchUserInputNetworkAccessContext;
+    /** What this permission request asks the user to allow. */
+    permission?: WorkbenchPermissionSubject;
   }, signal: AbortSignal): Promise<WorkbenchUserInputResponse> {
     this.assertActive();
     signal.throwIfAborted();
@@ -137,10 +126,7 @@ export default class WorkbenchQuestionnaireController {
     const restored = pendingQuestionnaire?.requestKey === requestKey ? pendingQuestionnaire : null;
     const questionnaire: WorkbenchQuestionnaire = {
       itemId: restored?.itemId ?? randomUUID(),
-      request: buildWorkbenchQuestionnaireRequest({
-        id: requestKey, questions: input.questions, mcpTool: input.mcpTool, mcpAuthorization: input.mcpAuthorization,
-        mcpConnection: input.mcpConnection, mcpRegistration: input.mcpRegistration, networkAccess: input.networkAccess,
-      }),
+      request: buildWorkbenchQuestionnaireRequest({ id: requestKey, questions: input.questions, permission: input.permission }),
       requestKey,
       turnId: restored?.turnId ?? turnId,
     };

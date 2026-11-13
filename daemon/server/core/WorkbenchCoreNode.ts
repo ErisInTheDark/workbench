@@ -49,6 +49,7 @@ import WorkbenchMcpServerController from "../mcp-servers/WorkbenchMcpServerContr
 import McpDownloadStore from "../mcp-servers/McpDownloadStore";
 import McpPackageInstaller from "../mcp-servers/McpPackageInstaller";
 import McpProjectServerLifetime from "../mcp-servers/McpProjectServerLifetime";
+import { spillText } from "../agent/workbench-tool-output-spill";
 import { logProcess } from "workbench-shared/process/process-log";
 import WorkbenchNativeFileController from "../project/WorkbenchNativeFileController";
 import type { WorkbenchMessageWaitHandoff } from "../agent/WorkbenchMessageWaitController";
@@ -355,6 +356,16 @@ function createWorkbenchCoreFeature(
       const location = projectCatalog.getFacts().locations?.data.find(entry => entry.project.id === project.id);
       return { id: project.id, rootPath: project.rootPath, identityKey: location?.identityKey ?? null };
     },
+    events: {
+      deliver: async (threadId, input) => await messages.sendEvents({ threadId: WorkbenchThreadIdSchema.parse(threadId), ...input }),
+      present: async (threadId, text) => await spillText(text, { save: async body => await mcpDownloads.spill(threadId, body) }),
+      isLive: async threadId => (await lookup.entry(threadId))?.lifecycle.settled === false,
+    },
+  });
+  const stopForgettingSettledSubscriptions = threadStateController.subscribe((_projectId, entry) => {
+    if (entry.entryKind === "draft" || !entry.lifecycle.settled) return;
+    void mcpServers.forgetThread(entry.threadId).catch((error: unknown) =>
+      logProcess({ source: "MCP", subject: "settled thread event subscriptions", status: "failed", error }));
   });
   const readWorkingThreads = async () => {
     const records = await database.readThreadStateRecords({ selection: "working" });
@@ -526,7 +537,9 @@ function createWorkbenchCoreFeature(
   return new WorkbenchCoreFeature({
     hasPendingWork: () => admission.hasPendingWork() || compaction.hasPendingWork()
       || autoCompact.hasPendingWork() || autoResume.hasPendingWork() || threadHandoffs.hasPendingWork()
-      || launches.hasPendingWork() || stats.hasPendingWork() || transcriptReconciliation.hasPendingWork(),
+      || launches.hasPendingWork() || stats.hasPendingWork() || transcriptReconciliation.hasPendingWork()
+      // MCP event subscriptions listen for events; a sleeping daemon would miss them.
+      || mcpServers.holdsConnections(),
     captureReloadState: (): WorkbenchCoreReloadState => ({
       projectStartup: projectCatalog.captureReloadState(),
       approvals: approvals.captureReloadState(),
@@ -562,6 +575,8 @@ function createWorkbenchCoreFeature(
       void readWorkingThreads()
         .then(working => mcpServers.sweepThreadServers(new Set(working.map(thread => thread.threadId))))
         .catch((error: unknown) => logProcess({ source: "MCP", subject: "thread server sweep", status: "failed", error }));
+      void mcpServers.startEvents()
+        .catch((error: unknown) => logProcess({ source: "MCP", subject: "event subscriptions resume", status: "failed", error }));
       if (!initialCatalog) return;
       stats.start();
       browseSessionCleanup.start();
@@ -596,6 +611,7 @@ function createWorkbenchCoreFeature(
       unsubscribeAgentMessageDelivery();
       busyThreads.dispose();
       mcpProjectServers.dispose();
+      stopForgettingSettledSubscriptions();
       summaries.dispose();
       facts.disposeVis();
       continuations.dispose();

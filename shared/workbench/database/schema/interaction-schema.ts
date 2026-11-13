@@ -9,11 +9,9 @@
  * threadInteractionAnswers: current ordered settled answer table. Keywords: database, schema, questionnaire.
  * threadApprovalCommandContexts: current approval command context table. Keywords: database, schema, approval.
  * threadApprovalCommandActions: current ordered approval command action table. Keywords: database, schema, approval.
- * threadInteractionMcpTools: MCP server tool an answered enable request was about. Keywords: database, schema, mcp.
- * threadInteractionMcpAuthorizations: server and link host an answered sign-in request pointed at. Keywords: database, schema, mcp.
- * threadInteractionMcpConnections: server name and URL an answered connect request named. Keywords: database, schema, mcp.
- * threadInteractionMcpRegistrations: server name, command line and scope an answered register request named. Keywords: database, schema, mcp.
- * threadInteractionNetworkAccess: remote target an answered network prompt named. Keywords: database, schema, network.
+ * permissionSubjectCopies: migration statements copying one store's per-kind permission tables into its permission subject table.
+ * foldedIntoPermissions: a per-kind permission table's history ending in that copy and its retirement.
+ * threadInteractionPermissions: what an answered permission request (MCP tool, sign-in, connect, register, subscribe or network) was about.
  * interactionTables: current interaction table inventory. Keywords: database, schema, interaction.
  * InteractionSchemaRows: selected row types for current interaction tables. Keywords: database, schema, types.
  * interactionSchemaHistory: private interaction table histories. Keywords: database, schema, history.
@@ -36,7 +34,9 @@ import {
   type SelectRow,
   type TableDefinition,
 } from "../../../database/schema/schema-definition.ts";
-import { addColumns, createTable, defineSubsystemHistory, defineTableHistory, tableVersion } from "../../../database/schema/schema-history.ts";
+import {
+  addColumns, createTable, defineSubsystemHistory, defineTableHistory, retireTableHistory, sqlData, tableVersion, type TableHistory,
+} from "../../../database/schema/schema-history.ts";
 
 function initialHistory<Table extends TableDefinition>(table: Table) {
   return defineTableHistory({
@@ -229,7 +229,6 @@ const threadInteractionMcpToolsHistory = defineTableHistory({
   })],
   current: threadInteractionMcpToolsV1,
 });
-export const threadInteractionMcpTools = threadInteractionMcpToolsHistory.current;
 
 /** Where an answered MCP sign-in request pointed; the one-time link itself is never kept. */
 const threadInteractionMcpAuthorizationsV1 = defineTable("thread_interaction_mcp_authorizations", {
@@ -245,7 +244,6 @@ const threadInteractionMcpAuthorizationsHistory = defineTableHistory({
   })],
   current: threadInteractionMcpAuthorizationsV1,
 });
-export const threadInteractionMcpAuthorizations = threadInteractionMcpAuthorizationsHistory.current;
 
 /** The server URL an answered MCP connect request named. */
 const threadInteractionMcpConnectionsV1 = defineTable("thread_interaction_mcp_connections", {
@@ -261,7 +259,6 @@ const threadInteractionMcpConnectionsHistory = defineTableHistory({
   })],
   current: threadInteractionMcpConnectionsV1,
 });
-export const threadInteractionMcpConnections = threadInteractionMcpConnectionsHistory.current;
 
 /** The cli server command line and scope an answered MCP register request named. */
 const threadInteractionMcpRegistrationsV1 = defineTable("thread_interaction_mcp_registrations", {
@@ -278,7 +275,6 @@ const threadInteractionMcpRegistrationsHistory = defineTableHistory({
   })],
   current: threadInteractionMcpRegistrationsV1,
 });
-export const threadInteractionMcpRegistrations = threadInteractionMcpRegistrationsHistory.current;
 
 /** The remote thread, folder or feedback an answered network prompt named, as a `NetworkTarget` JSON conformed on read. */
 const threadInteractionNetworkAccessV1 = defineTable("thread_interaction_network_access", {
@@ -293,7 +289,49 @@ const threadInteractionNetworkAccessHistory = defineTableHistory({
   })],
   current: threadInteractionNetworkAccessV1,
 });
-export const threadInteractionNetworkAccess = threadInteractionNetworkAccessHistory.current;
+
+/**
+ * Statements copying one store's per-kind permission tables (`<prefix>_mcp_tools` and so on, keyed by `key`) into its
+ * `<prefix>_permissions` subject JSON; answered history never kept the one-time sign-in link, so only pending stores copy `url`.
+ */
+export function permissionSubjectCopies(prefix: string, key: string, { authorizationUrl }: { authorizationUrl: boolean }) {
+  const into = `INSERT INTO ${prefix}_permissions (${key}, subject)`;
+  const authorization = "json_object('kind', 'mcpAuthorization', 'server', server, 'host', host)";
+  return {
+    mcpTools: `${into} SELECT ${key}, json_object('kind', 'mcpTool', 'server', server, 'tool', tool, 'title', title, 'description', description) FROM ${prefix}_mcp_tools`,
+    mcpAuthorizations: authorizationUrl
+      ? `${into} SELECT ${key}, CASE WHEN url IS NULL THEN ${authorization} ELSE json_insert(${authorization}, '$.url', url) END FROM ${prefix}_mcp_authorizations`
+      : `${into} SELECT ${key}, ${authorization} FROM ${prefix}_mcp_authorizations`,
+    mcpConnections: `${into} SELECT ${key}, json_object('kind', 'mcpConnection', 'server', server, 'url', url) FROM ${prefix}_mcp_connections`,
+    mcpRegistrations: `${into} SELECT ${key}, json_object('kind', 'mcpRegistration', 'server', server, 'commandLine', command_line, 'scope', scope) FROM ${prefix}_mcp_registrations`,
+    networkAccess: `${into} SELECT ${key}, json_object('kind', 'network', 'target', json(target)) FROM ${prefix}_network_access`,
+  };
+}
+
+/**
+ * A per-kind permission table copying its rows into its store's permission table, which must already exist in this release, and
+ * retiring in the next.
+ */
+export function foldedIntoPermissions(history: TableHistory, copy: string) {
+  return retireTableHistory(defineTableHistory({
+    current: history.current,
+    versions: [...history.versions, tableVersion({ schemaVersion: databaseReleases.mcpEvents.version, table: history.current, migration: sqlData([copy]) })],
+  }), databaseReleases.mcpEventsRetiredTables.version);
+}
+
+/** What an answered permission request was about, as a `WorkbenchPermissionSubject` JSON conformed on read. */
+const threadInteractionPermissionsV1 = defineTable("thread_interaction_permissions", {
+  item_id: integer().primaryKey().references("thread_item_interactions", "item_id", { onDelete: "CASCADE" }),
+  subject: text().notNull(),
+});
+const threadInteractionPermissionsHistory = defineTableHistory({
+  versions: [tableVersion({
+    schemaVersion: databaseReleases.mcpEvents.version, table: threadInteractionPermissionsV1, migration: createTable(threadInteractionPermissionsV1),
+  })],
+  current: threadInteractionPermissionsV1,
+});
+export const threadInteractionPermissions = threadInteractionPermissionsHistory.current;
+const interactionCopies = permissionSubjectCopies("thread_interaction", "item_id", { authorizationUrl: false });
 
 export const interactionTables = Object.freeze({
   threadItemWebSearches,
@@ -305,11 +343,7 @@ export const interactionTables = Object.freeze({
   threadInteractionAnswers,
   threadApprovalCommandContexts,
   threadApprovalCommandActions,
-  threadInteractionMcpTools,
-  threadInteractionMcpAuthorizations,
-  threadInteractionMcpConnections,
-  threadInteractionMcpRegistrations,
-  threadInteractionNetworkAccess,
+  threadInteractionPermissions,
 });
 
 export type InteractionSchemaRows = {
@@ -326,9 +360,11 @@ export const interactionSchemaHistory = defineSubsystemHistory([
   threadInteractionAnswersHistory,
   threadApprovalCommandContextsHistory,
   threadApprovalCommandActionsHistory,
-  threadInteractionMcpToolsHistory,
-  threadInteractionMcpAuthorizationsHistory,
-  threadInteractionMcpConnectionsHistory,
-  threadInteractionMcpRegistrationsHistory,
-  threadInteractionNetworkAccessHistory,
+  // Exists before each kind's table copies into it.
+  threadInteractionPermissionsHistory,
+  foldedIntoPermissions(threadInteractionMcpToolsHistory, interactionCopies.mcpTools),
+  foldedIntoPermissions(threadInteractionMcpAuthorizationsHistory, interactionCopies.mcpAuthorizations),
+  foldedIntoPermissions(threadInteractionMcpConnectionsHistory, interactionCopies.mcpConnections),
+  foldedIntoPermissions(threadInteractionMcpRegistrationsHistory, interactionCopies.mcpRegistrations),
+  foldedIntoPermissions(threadInteractionNetworkAccessHistory, interactionCopies.networkAccess),
 ]);

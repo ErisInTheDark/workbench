@@ -1,34 +1,57 @@
 /*
  * Exports:
- * - MCP_TOOL_REQUEST_QUESTION_ID/MCP_TOOL_REQUEST_APPROVE/MCP_TOOL_REQUEST_DENY: the fixed decision an MCP tool enable request carries.
- * - mcpToolRequestQuestions: the questionnaire questions an enable, sign-in, connect or register request is stored as.
- * - isMcpToolRequestApproved: whether a response approves the request; anything else denies it.
+ * - MCP_TOOL_REQUEST_QUESTION_ID/MCP_TOOL_REQUEST_APPROVE/MCP_TOOL_REQUEST_ALWAYS/MCP_TOOL_REQUEST_DENY: the fixed decision an MCP
+ *   permission request carries; only subscribe requests offer Always.
+ * - McpToolRequestDecision: approve once, always (subscribe only) or deny.
+ * - mcpToolRequestQuestions: the questionnaire questions an enable, sign-in, connect, register or subscribe request is stored as.
+ * - mcpToolRequestResponse: the response a decision answers with.
+ * - mcpToolRequestDecision: the decision a response carries; anything unrecognised denies.
+ * - isMcpToolRequestApproved: whether a response approves the request, once or always.
  */
 import type { WorkbenchUserInputResponse } from "../../types.ts";
 
 export const MCP_TOOL_REQUEST_QUESTION_ID = "decision";
 export const MCP_TOOL_REQUEST_APPROVE = "Approve";
+export const MCP_TOOL_REQUEST_ALWAYS = "Always allow";
 export const MCP_TOOL_REQUEST_DENY = "Deny";
+
+export type McpToolRequestDecision = "approve" | "always" | "deny";
 
 const DECISIONS = {
   enable: { header: "MCP tool", approve: "Let agents call this tool.", deny: "Keep this tool disabled." },
   authorize: { header: "MCP sign-in", approve: "I finished; the agent retries.", deny: "I did not sign in." },
   connect: { header: "MCP server", approve: "Let this thread use the server until its turn ends.", deny: "Don't connect." },
   register: { header: "MCP server", approve: "Add the server with every tool enabled; it stays until removed.", deny: "Don't add it." },
+  subscribe: {
+    header: "MCP event", approve: "Subscribe this thread with these arguments.", deny: "Don't subscribe.",
+    always: "Subscribe now, and let agents subscribe to this event without asking.",
+  },
 } as const;
 
 export function mcpToolRequestQuestions(reason: string, kind: keyof typeof DECISIONS = "enable") {
-  const decision = DECISIONS[kind];
+  const decision: { header: string; approve: string; deny: string; always?: string } = DECISIONS[kind];
   return [{
     id: MCP_TOOL_REQUEST_QUESTION_ID, header: decision.header, question: reason,
     options: [
       { label: MCP_TOOL_REQUEST_APPROVE, description: decision.approve },
+      ...decision.always ? [{ label: MCP_TOOL_REQUEST_ALWAYS, description: decision.always }] : [],
       { label: MCP_TOOL_REQUEST_DENY, description: decision.deny },
     ],
   }];
 }
 
-export function isMcpToolRequestApproved(response: WorkbenchUserInputResponse | null | undefined) {
+const LABELS = { approve: MCP_TOOL_REQUEST_APPROVE, always: MCP_TOOL_REQUEST_ALWAYS, deny: MCP_TOOL_REQUEST_DENY } as const;
+
+export function mcpToolRequestResponse(decision: McpToolRequestDecision): WorkbenchUserInputResponse {
+  return { answers: { [MCP_TOOL_REQUEST_QUESTION_ID]: { answers: [LABELS[decision]] } } };
+}
+
+export function mcpToolRequestDecision(response: WorkbenchUserInputResponse | null | undefined): McpToolRequestDecision {
   const answers = response?.answers[MCP_TOOL_REQUEST_QUESTION_ID]?.answers ?? [];
-  return answers.length === 1 && answers[0] === MCP_TOOL_REQUEST_APPROVE;
+  if (answers.length !== 1) return "deny";
+  return answers[0] === MCP_TOOL_REQUEST_APPROVE ? "approve" : answers[0] === MCP_TOOL_REQUEST_ALWAYS ? "always" : "deny";
+}
+
+export function isMcpToolRequestApproved(response: WorkbenchUserInputResponse | null | undefined) {
+  return mcpToolRequestDecision(response) !== "deny";
 }

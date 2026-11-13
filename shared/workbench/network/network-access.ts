@@ -2,7 +2,6 @@
  * Exports:
  * - NetworkTargetSchema/NetworkTarget: one remote thread, folder or feedback source an agent asks to network with, labelled for prompts.
  * - NetworkHistoryEntrySchema/NetworkHistoryEntry: a requesting thread's approved target, kept after revocation for presentation.
- * - WorkbenchUserInputNetworkAccessContextSchema/WorkbenchUserInputNetworkAccessContext: the questionnaire attachment of a network prompt.
  * - NetworkAccessDecision: the approve/deny questionnaire a network prompt is stored as, and reading or writing its answer.
  * - ThreadNetworkAccess: which daemons a thread is networked with and whether an app's reach can open it.
  */
@@ -37,8 +36,6 @@ export const NetworkHistoryEntrySchema = z.object({
 }).strict();
 export type NetworkHistoryEntry = z.infer<typeof NetworkHistoryEntrySchema>;
 
-export const WorkbenchUserInputNetworkAccessContextSchema = z.object({ target: NetworkTargetSchema }).strict();
-export type WorkbenchUserInputNetworkAccessContext = z.infer<typeof WorkbenchUserInputNetworkAccessContextSchema>;
 
 const NETWORK_ACCESS_QUESTION_ID = "decision";
 const NETWORK_ACCESS_APPROVE = "Approve";
