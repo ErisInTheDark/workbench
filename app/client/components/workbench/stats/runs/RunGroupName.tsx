@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - default RunGroupName: a model in its hue, with a drag menu choosing whose figures show: all of its runs, or one effort's.
+ *   A model with a single effort names it without a choice.
  */
 import type { StatsRunModel } from "workbench-shared/workbench/stats/workbench-stats-runs-contract";
 import PressDragMenu from "../../../ui/PressDragMenu";
@@ -8,6 +9,7 @@ import { statsModelName, statsModelSource } from "../stats-formatters";
 import { statsModelHueStyle } from "../usage/stats-model-colours";
 
 const ALL = "average";
+const PILL = "shrink-0 rounded-full bg-fg/7 px-1.5 py-px text-[0.68rem] font-medium text-fg/muted";
 
 export default function RunGroupName({ effort, hue, model, onEffort }: {
   /** Null shows all of the model's runs. */
@@ -26,7 +28,9 @@ export default function RunGroupName({ effort, hue, model, onEffort }: {
         style={statsModelHueStyle(hue)}
       />
       <span className="min-w-0 truncate font-medium text-text">{name}</span>
-      {model.efforts.length ? (
+      {model.efforts.length === 1 ? (
+        <span className={PILL} title="Reasoning effort">{model.efforts[0]!.effort}</span>
+      ) : model.efforts.length ? (
         <PressDragMenu
           align="start"
           heading="Reasoning effort"
@@ -41,7 +45,7 @@ export default function RunGroupName({ effort, hue, model, onEffort }: {
           label={`Reasoning effort shown for ${name}: ${effort ?? ALL}`}
           onSelect={(id) => onEffort(model.efforts.some((entry) => entry.effort === id) ? id : null)}
           triggerAppearance="plain"
-          triggerClassName="shrink-0 rounded-full bg-fg/7 px-1.5 py-px text-[0.68rem] font-medium text-fg/muted hover:bg-fg/12 hover:text-text"
+          triggerClassName={`${PILL} hover:bg-fg/12 hover:text-text`}
         >
           {effort ?? ALL}
         </PressDragMenu>

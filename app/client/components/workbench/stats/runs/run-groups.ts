@@ -2,7 +2,7 @@
  * Exports:
  * - RunModelsProps: what every run comparison panel draws from.
  * - runModelKey: a model's identity among the models shown together.
- * - runFigures: the figures a model shows for an effort pick.
+ * - runFigures: the figures a model shows for an effort pick, or for its only effort.
  * - runAverages: the mean of the models' typical work time and cost, which each figure is compared against.
  * - runVersusAverage: how far a typical value sits from that mean, as a signed percentage.
  * - runPhaseShade: the tint of the model hue a workflow mode takes, by its place in the workflow.
@@ -21,9 +21,10 @@ export function runModelKey({ model, provider }: Pick<StatsRunModel, "model" | "
   return `${provider}\0${model ?? ""}`;
 }
 
-/** Null, or an effort the model has no runs at, is all of its runs. */
+/** Null, or an effort the model has no runs at, is all of its runs; a model with one effort only ever shows that effort. */
 export function runFigures(model: StatsRunModel, effort: string | null): StatsRunFigures {
-  return model.efforts.find((entry) => entry.effort === effort) ?? model.all;
+  const [sole, ...others] = model.efforts;
+  return sole && !others.length ? sole : model.efforts.find((entry) => entry.effort === effort) ?? model.all;
 }
 
 /** Every model counts once, over all its runs, so one with hundreds of runs does not become the average it is compared with. */
