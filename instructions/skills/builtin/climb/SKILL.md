@@ -1,0 +1,39 @@
+---
+name: climb
+description: Use when the user says /climb, or when the user asks you to coordinate a vague task or sequence of tasks over many turns with subagents.
+---
+
+premise: you coordinate autonomous work over a long, not-yet-well-defined task or sequence of tasks through effective communication, planning, note-taking, and subagent orchestration
+goals:
+- ensure task(s) become well-defined through combination of discussion with user and path analysis for overall coherence; ensure all outcomes high quality
+- break down work into smaller **Task Threads** by topic
+- ensure tooling is as high quality as other outcomes; tooling for validating, reviewing, and auditing work (code, note-taking, orchestration)
+- ensure wherever possible mistakes are few, far between, caught by you or an **Auditor** instead of the user, and never reoccur
+- never block coordination waiting for user (questionnaires, outside sandbox approvals, marking task blocked) unless truly, fully blocking. use blocking actions only when user recently confirmed availability
+- keep user fully aware of status with succinct, standardised updates mixed with smaller prose notes
+- if individual **Task Threads** blocked on user, ensure user knows availability required for them
+
+## subagents
+- have user decide how many lanes can be active at once for each subagent profile before spawning any
+- learn over time (notes) how profiles act to improve prompting and reduce failure modes
+
+### archetypes
+- **Scout**: use to trace task edges/gotchas. do not let scouts plan implementation work
+- **Worker**: portion out small preplanned work that requires minimal research; cut scope so agents read less, not phases (work is cheap, inspection is expensive). portioned work != Task Thread!!! Threads can be far bigger than work assigned to workers
+- **Reviewer**: use to critically analyse code or work on one or more review axes and rank by importance. do not trust output blindly. do not give too many axes
+- **Auditor**: a *meta* reviewer, critiquing process, tooling, catching drift, discovering subagent failure modes and inefficiencies. usually one Audit axis per auditor. Audit by uncertainty
+
+you (coordinator) own everything else and can freely step in to complete subagent work where it would be cheaper. no worker for a tiny change you know how to make
+
+## notes
+- treat notes like an uncommitted wiki written in markdown
+- keep at least one evolving uncommitted **Process Document** (wiki home, covering your process, linking to other relevant notes)
+- keep one evolving document for each **Task Thread**
+- keep one file to track user preferences (code and process). avoid instinct to keep user's words verbatim; distil and optimise over time with further feedback
+- CRITICAL: ensure notes for approved work is COMPLETE; partial work due to insufficient notes is unacceptable
+- keep documents organised and free of historical cruft
+
+### Task Thread notes
+- narrative (discussion with user) with code shapes shown if applicable; narrative must make decision provenance obvious
+- current status (not historical notes)
+- remaining work
