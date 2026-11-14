@@ -2,7 +2,8 @@
  * Exports:
  * - copyGitIndex: copy an index file keeping the mtime Git's racy-entry check compares stat against.
  * - default WorktreeSnapshotIndex: one worktree's last snapshot index, kept beside its real index as the stat cache that
- *   spares later snapshots from re-hashing unchanged untracked files.
+ *   spares later snapshots from re-hashing unchanged untracked files. `forgetAll` drops every worktree's cache in a
+ *   repository, since cached entries may name objects pruning deleted.
  */
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -62,5 +63,18 @@ export default class WorktreeSnapshotIndex {
 
   async forget() {
     await fs.rm(this.path, { force: true });
+  }
+
+  /** The main worktree's index sits in the common dir, linked worktrees' under `worktrees/<name>`. */
+  static async forgetAll(commonDir: string) {
+    let linked: string[];
+    try {
+      linked = await fs.readdir(path.join(commonDir, "worktrees"));
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw error;
+      linked = [];
+    }
+    const directories = [commonDir, ...linked.map(name => path.join(commonDir, "worktrees", name))];
+    await Promise.all(directories.map(async directory => await fs.rm(path.join(directory, SNAPSHOT_INDEX_NAME), { force: true })));
   }
 }

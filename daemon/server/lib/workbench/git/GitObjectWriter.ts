@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default GitObjectWriter: write loose Git objects and commits in-process; returns null where Git itself must decide.
+ * - default GitObjectWriter: write loose Git objects and commits in-process, freshening ones already present; returns null
+ *   where Git itself must decide.
  * - GitCommitActorOverrides: optional author/committer fields applied over Git's default identity.
  * - formatGitRawDate: Git's raw date form with the local offset, e.g. `1759633402 +1300`.
  * - parseGitRawDate: epoch milliseconds of a Git raw date.
@@ -101,7 +102,7 @@ export default class GitObjectWriter {
     const id = createHash(format).update(framed).digest("hex");
     const directory = path.join(objectsDirectory, id.slice(0, 2));
     const target = path.join(directory, id.slice(2));
-    if (await exists(target)) return id;
+    if (await freshen(target)) return id;
     await fs.mkdir(directory, { recursive: true });
     // Same protocol as Git: a private temporary file renamed into place, so readers never see partial objects. The flush
     // before rename keeps a crash from leaving a zero-filled object behind a ref that names it.
@@ -192,12 +193,28 @@ export default class GitObjectWriter {
   }
 }
 
+function isMissing(error: unknown) {
+  return Boolean(error && typeof error === "object" && "code" in error && error.code === "ENOENT");
+}
+
 async function exists(file: string) {
   try {
     await fs.access(file);
     return true;
   } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return false;
+    if (isMissing(error)) return false;
+    throw error;
+  }
+}
+
+/** Like Git, rewriting an existing object marks it recent, so object maintenance cannot delete what was just named. */
+async function freshen(file: string) {
+  try {
+    const now = new Date();
+    await fs.utimes(file, now, now);
+    return true;
+  } catch (error) {
+    if (isMissing(error)) return false;
     throw error;
   }
 }

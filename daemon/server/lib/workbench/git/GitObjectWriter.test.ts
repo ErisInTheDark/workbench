@@ -1,8 +1,11 @@
 /*
- * No production exports. Equivalence wards: in-process objects must be byte-identical to Git's own, in SHA-1 and SHA-256 stores.
+ * No production exports. Equivalence wards: in-process objects must be byte-identical to Git's own, in SHA-1 and SHA-256 stores;
+ * rewriting an existing object freshens it, as Git does, so maintenance never deletes a newly named old object.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
+import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
@@ -57,3 +60,17 @@ for (const format of ["sha1", "sha256"] as const) {
     await git(["fsck", "--strict", "--no-dangling"]);
   });
 }
+
+test("rewriting an object that already exists marks it recent again", async (context) => {
+  const { directory, git, writer } = await repository("sha1");
+  context.after(() => directory.dispose());
+  const blob = await writer.writeObject("blob", Buffer.from("named again\n", "utf8"));
+  const file = path.join(directory.path, ".git", "objects", blob.slice(0, 2), blob.slice(2));
+  const old = new Date(Date.now() - 2 * 24 * 60 * 60_000);
+  await fs.utimes(file, old, old);
+
+  assert.equal(await writer.writeObject("blob", Buffer.from("named again\n", "utf8")), blob);
+
+  assert.ok(Date.now() - (await fs.stat(file)).mtimeMs < 60_000);
+  assert.equal(await git(["cat-file", "-p", blob]), "named again");
+});
