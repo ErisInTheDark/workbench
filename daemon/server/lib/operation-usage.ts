@@ -43,26 +43,38 @@ function context() {
   return storage;
 }
 
+/**
+ * Usages are shared process-wide across reloads, so one created by an older generation's code can lack parts a newer
+ * generation records into; missing parts start at zero instead of crashing whoever records.
+ */
+function complete(usage: OperationUsage) {
+  usage.git ??= { runs: 0, runningMs: 0, queuedMs: 0 };
+  usage.leaseMs ??= 0;
+  usage.snapshots ??= { count: 0, ms: 0 };
+  usage.objects ??= { count: 0, ms: 0 };
+  return usage;
+}
+
 const recorder = (usages: readonly OperationUsage[]): OperationUsageRecorder => ({
   label: usages.at(-1)?.label ?? null,
   gitRun: (runningMs, queuedMs) => {
-    for (const usage of usages) {
-      usage.git.runs += 1;
-      usage.git.runningMs += runningMs;
-      usage.git.queuedMs += queuedMs;
+    for (const { git } of usages.map(complete)) {
+      git.runs += 1;
+      git.runningMs += runningMs;
+      git.queuedMs += queuedMs;
     }
   },
-  leaseWait: (ms) => { for (const usage of usages) usage.leaseMs += ms; },
+  leaseWait: (ms) => { for (const usage of usages.map(complete)) usage.leaseMs += ms; },
   snapshot: (ms) => {
-    for (const usage of usages) {
-      usage.snapshots.count += 1;
-      usage.snapshots.ms += ms;
+    for (const { snapshots } of usages.map(complete)) {
+      snapshots.count += 1;
+      snapshots.ms += ms;
     }
   },
   objectRead: (count, ms) => {
-    for (const usage of usages) {
-      usage.objects.count += count;
-      usage.objects.ms += ms;
+    for (const { objects } of usages.map(complete)) {
+      objects.count += count;
+      objects.ms += ms;
     }
   },
 });
@@ -94,7 +106,8 @@ const operationUsage = {
   },
 
   /** `git: 31 runs, 3.1s running, 0.8s queued; lease 12.9s; snapshots: 1 in 1.4s; objects: 1240 in 8.2s`, leaving out parts that took nothing. */
-  describe({ git, leaseMs, snapshots, objects }: OperationUsage) {
+  describe(usage: OperationUsage) {
+    const { git, leaseMs, snapshots, objects } = complete(usage);
     return [
       git.runs
         ? `git: ${git.runs} ${git.runs === 1 ? "run" : "runs"}, ${formatLogDuration(git.runningMs)} running, ${formatLogDuration(git.queuedMs)} queued`
