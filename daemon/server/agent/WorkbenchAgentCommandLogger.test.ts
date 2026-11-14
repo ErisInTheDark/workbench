@@ -45,7 +45,7 @@ test("slow command lines carry their usage breakdown, fast ones do not", async (
     now: () => now,
     schedule: () => 1 as never,
     track: (label, operation) => ({
-      usage: { label, git: { runs: 412, runningMs: 95_100, queuedMs: 70_300 }, leaseMs: 12_900, snapshots: { count: 0, ms: 0 }, objects: { count: 0, ms: 0 } },
+      usage: { label, git: { runs: 412, runningMs: 95_100, queuedMs: 70_300 }, leaseMs: 12_900, snapshots: { count: 0, ms: 0 }, objects: { count: 0, ms: 0 }, spawns: {} },
       completion: operation(),
     }),
     writeLine: (line) => { lines.push(...line.replace(/\u001b\[[0-9;]*m/gu, "").split("\n")); },

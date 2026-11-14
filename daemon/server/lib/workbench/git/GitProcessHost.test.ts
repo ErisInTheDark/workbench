@@ -1,6 +1,6 @@
 /*
  * No exports. Protect the git process host: bounded concurrency, background work yielding to foreground, runs billed to the operations that
- * queued them, execFile-compatible failures with masked URL
+ * queued them, spawns counted by subcommand, execFile-compatible failures with masked URL
  * credentials, abort kills, streaming
  * relays, worker loss, a real worker round trip, and real commands finishing while another process holds their pipes.
  */
@@ -90,6 +90,22 @@ test("runs bill the operations that queued them, even when another operation's r
   assert.deepEqual(first.usage.git, { runs: 2, runningMs: 150, queuedMs: 200 });
   assert.deepEqual(inner!.usage.git, { runs: 1, runningMs: 50, queuedMs: 200 });
   assert.deepEqual(second.usage.git, { runs: 1, runningMs: 200, queuedMs: 100 });
+});
+
+test("operations count the processes they spawn by subcommand, runs and streams alike", async () => {
+  const { worker, host: git } = host(2);
+  const tracked = operationUsage.track("spawning", async () => {
+    git.open({ args: ["cat-file", "--batch-command"], cwd: "." });
+    const runs = [
+      git.runText({ args: ["-c", "core.quotePath=false", "--git-dir=/g", "status"], cwd: "." }),
+      git.runText({ args: ["-C", "/repo", "status"], cwd: "." }),
+    ];
+    await flush();
+    for (const run of worker.runs()) worker.reply(ok(run.id));
+    await Promise.all(runs);
+  });
+  await tracked.completion;
+  assert.deepEqual(tracked.usage.spawns, { "cat-file": 1, status: 2 });
 });
 
 test("unsuccessful exits reject with execFile-shaped details", async () => {

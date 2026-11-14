@@ -5,6 +5,7 @@
  * - GitProcessRunOptions/GitProcessResult: one buffered git command and its output.
  * - GitWorkerProcess: a streaming git process whose spawning and I/O happen off the event loop.
  * - GitProcessWorkerRequest/GitProcessWorkerEvent: the worker message protocol.
+ * - gitSubcommand: the subcommand an argument list runs, naming spawns in operation usage.
  * - default GitProcessHost: run every git subprocess from one worker thread with bounded concurrency, billing each run to the operations
  *   that queued it and reporting slow runs once opted in; `background` marks sweeps whose runs yield to foreground ones;
  *   `gitProcesses` is the daemon's host.
@@ -107,6 +108,16 @@ const SLOW_RUN_MS = 1_000;
 const IDLE_SHUTDOWN_MS = 30_000;
 const WORKER_URL = new URL("./git-process-worker-bootstrap.mjs", import.meta.url);
 
+/** The subcommand `args` run, past global options such as `-c key=value` and `--git-dir=…`. */
+export function gitSubcommand(args: readonly string[]) {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    if (arg === "-c" || arg === "-C") index++;
+    else if (!arg.startsWith("-")) return arg;
+  }
+  return "git";
+}
+
 /** Sends only what differs from the daemon environment instead of cloning the whole environment per command. */
 function environmentDelta(env: NodeJS.ProcessEnv | undefined): GitProcessEnvironmentDelta {
   if (!env || env === process.env) return {};
@@ -182,6 +193,7 @@ export default class GitProcessHost {
 
   /** Starts a long-lived streaming git process; it does not take a concurrency slot. */
   open({ args, cwd, env = process.env }: { args: string[]; cwd: string; env?: NodeJS.ProcessEnv }): GitWorkerProcess {
+    operationUsage.capture().gitSpawn(gitSubcommand(args));
     const worker = this.#ensureWorker();
     const id = ++this.#nextId;
     const child = new GitWorkerProcess(() => worker.postMessage({ kind: "kill", id } satisfies GitProcessWorkerRequest));
@@ -246,6 +258,7 @@ export default class GitProcessHost {
     const command = maskUrlCredentials(`git ${options.args.join(" ")}`).slice(0, 300);
     const endedAt = this.#now();
     usage.gitRun(endedAt - startedAt, startedAt - queuedAt);
+    usage.gitSpawn(gitSubcommand(options.args));
     const elapsedMs = endedAt - (background ? startedAt : queuedAt);
     if (this.#reportSlowRun && elapsedMs >= SLOW_RUN_MS) {
       const answered = event.kind === "result" && !event.overflow && event.code !== null
