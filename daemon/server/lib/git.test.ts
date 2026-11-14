@@ -1,6 +1,7 @@
 /*
  * No production exports. Protect read-only origin parsing without checkout trust, Git-directory classification,
- * lock-free explorer change reads with bounded untracked line counts, and owned exact-path `info/exclude` blocks.
+ * lock-free explorer change reads with bounded untracked line counts and remembered tracked counts that follow edits and
+ * HEAD, and owned exact-path `info/exclude` blocks.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -15,6 +16,12 @@ import {
 
 const execute = promisify(execFile);
 const readerPath = path.join(__dirname, "git.ts");
+
+async function gitInput(root: string, args: string[], input: string) {
+  const child = execute("git", ["-C", root, ...args], { windowsHide: true });
+  child.child.stdin!.end(input);
+  return (await child).stdout.trim();
+}
 
 async function isGitIgnored(root: string, relativePath: string) {
   try {
@@ -170,6 +177,39 @@ test("explorer changes report real edits without writing the shared index", asyn
     const later = new Date(Date.now() + 2 * 60 * 60 * 1000);
     await fs.utimes(path.join(root, "untracked.txt"), later, later);
     assert.deepEqual((await getGitChanges(root))["untracked.txt"], { additions: 1, deletions: 0 });
+  } finally { await temporary.dispose(); }
+});
+
+test("remembered tracked counts follow each file's edits and HEAD", async () => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-git-tracked-counts-");
+  const root = temporary.path;
+  const file = path.join(root, "a.txt");
+  const git = async (...args: string[]) => await execute("git", ["-C", root, "-c", "user.name=fixture", "-c", "user.email=fixture@example.test", ...args], { windowsHide: true });
+  // Edits dated in the past, since edits from the last moments are never remembered.
+  const hourAgo = new Date(Date.now() - 60 * 60_000);
+  const halfHourAgo = new Date(Date.now() - 30 * 60_000);
+  const edit = async (content: string, at: Date) => {
+    await fs.writeFile(file, content);
+    await fs.utimes(file, at, at);
+  };
+  try {
+    await git("init", "-q");
+    await fs.writeFile(file, "one\n");
+    await git("add", ".");
+    await git("commit", "-qm", "first");
+
+    await edit("one\ntwo\n", hourAgo);
+    assert.deepEqual(await getGitChanges(root), { "a.txt": { additions: 1, deletions: 0 } });
+
+    await edit("uno\ndos\n", halfHourAgo);
+    assert.deepEqual(await getGitChanges(root), { "a.txt": { additions: 2, deletions: 1 } });
+
+    // HEAD moves under an untouched file: only HEAD tells the remembered counts apart from the new ones.
+    const uno = await gitInput(root, ["hash-object", "-w", "--stdin"], "uno\n");
+    const tree = await gitInput(root, ["mktree"], `100644 blob ${uno}\ta.txt\n`);
+    const second = await gitInput(root, ["-c", "user.name=fixture", "-c", "user.email=fixture@example.test", "commit-tree", tree, "-p", "HEAD", "-m", "second"], "");
+    await git("update-ref", "HEAD", second);
+    assert.deepEqual(await getGitChanges(root), { "a.txt": { additions: 1, deletions: 0 } });
   } finally { await temporary.dispose(); }
 });
 

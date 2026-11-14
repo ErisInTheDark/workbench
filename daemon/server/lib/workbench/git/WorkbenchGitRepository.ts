@@ -13,7 +13,8 @@
  * listWorktreeChangedPaths reuses the real index's stat cache so clean files are not re-hashed;
  * readCommitRef finds a commit's ref through GitCommitRefLocator, which every ref writer here keeps current;
  * allAncestors checks containment in one walk; classifyHeadMovement's ancestry check and listTreePaths' listing of a
- * full object id are remembered across operations, and commit parses are shared per cached object; worktree snapshots
+ * full object id are remembered across operations, and commit parses are shared per cached object; worktree snapshots,
+ * scoped ones too (reset to the base outside their scopes),
  * seed temporary indexes from the previous snapshot's index (worktree-snapshot-index, reconciled to the base) or else
  * the real index, so only changed files, untracked ones
  * included, are re-hashed, retry staging while another writer rewrites a file mid-read (worktree-indexing-retry),
@@ -1019,12 +1020,55 @@ export default class WorkbenchGitRepository {
   }
 
   async writeScopedWorktreeTree(paths: string[], baseTreeish: string | null = "HEAD", signal?: AbortSignal) {
-    return await operationUsage.snapshot(async () => await this.withTemporaryIndex(async (indexPath) => {
-      const env = { ...process.env, GIT_INDEX_FILE: indexPath };
-      await this.seedTemporaryIndex(indexPath, baseTreeish, env, signal);
-      await this.stageScopedPaths(paths, env, signal);
-      return (await this.run(["write-tree"], env, signal)).trim();
-    }));
+    return await operationUsage.snapshot(async () => {
+      if (!this.machine) {
+        const cache = new WorktreeSnapshotIndex(await realIndexPath(this));
+        try {
+          const cached = await this.withTemporaryIndex(async (indexPath) => (
+            await cache.seed(indexPath) ? await this.stageScopedFromCache(paths, baseTreeish, indexPath, signal) : null
+          ));
+          if (cached) return cached;
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          logProcess({
+            source: "GIT", subject: `${path.basename(this.root)} scoped snapshot stat cache`, status: "unavailable", detail: "snapshotting from the real index", error,
+          });
+        }
+      }
+      return await this.withTemporaryIndex(async (indexPath) => {
+        const env = { ...process.env, GIT_INDEX_FILE: indexPath };
+        await this.seedTemporaryIndex(indexPath, baseTreeish, env, signal);
+        await this.stageScopedPaths(paths, env, signal);
+        return (await this.run(["write-tree"], env, signal)).trim();
+      });
+    });
+  }
+
+  /**
+   * A scoped snapshot staged from the full snapshot's stat cache, so dirty files that have not changed since are not
+   * re-hashed; seeding from the real index cannot spare them, since `read-tree --reset` keeps stat only for entries
+   * matching the base. Outside the scopes every entry returns to `base`, then the cache is reconciled as a full snapshot's is.
+   */
+  private async stageScopedFromCache(paths: readonly string[], baseTreeish: string | null, indexPath: string, signal?: AbortSignal) {
+    const env = { ...process.env, GIT_INDEX_FILE: indexPath };
+    const base = await this.contentBase(baseTreeish);
+    const differing = parseNullPaths(await this.run(["diff-index", "--cached", "--name-only", "--no-renames", "-z", base], env, signal));
+    const inside = new Set(filterPathsByScopes(differing, paths));
+    const outside = differing.filter(filePath => !inside.has(filePath));
+    if (outside.length) {
+      const entries = await this.trees.entriesAt(await this.resolveTree(base), outside);
+      const removed = outside.filter(filePath => !entries.get(filePath));
+      const restored = outside.flatMap(filePath => {
+        const entry = entries.get(filePath);
+        return entry ? [`${entry.mode} ${entry.id}\t${filePath}`] : [];
+      });
+      // Removals first, so a base file never collides with a cached directory of the same name.
+      if (removed.length) await this.runWithInput(["update-index", "-z", "--force-remove", "--stdin"], `${removed.join("\0")}\0`, env, signal);
+      if (restored.length) await this.runWithInput(["update-index", "-z", "--index-info"], `${restored.join("\0")}\0`, env, signal);
+    }
+    await this.stageScopedPaths(paths, env, signal);
+    await this.reconcileSnapshotIndex(base, env, signal);
+    return (await this.run(["write-tree"], env, signal)).trim();
   }
 
   /**

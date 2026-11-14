@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - getGitChanges: summarise tracked and untracked project changes for the explorer without writing the index.
+ * - getGitChanges: summarise tracked and untracked project changes for the explorer without writing the index, re-diffing
+ *   only files that changed since the last read.
  * - getHeadFileContent: read a tracked file from HEAD when available.
  * - listGitVisibleFiles: list tracked and non-ignored untracked paths, optionally narrowed by Git pathspecs.
  * - listGitTrackedFiles: list every path Git tracks in its index under a folder; empty outside a repository.
@@ -60,6 +61,15 @@ const UNTRACKED_COUNT_CONCURRENCY = 16;
 /** Counts by absolute path, kept while size and mtime match, so polls of an unchanged worktree only stat each file. */
 const untrackedCounts = new Map<string, { size: number; mtimeMs: number; lines: number }>();
 const UNTRACKED_COUNT_LIMIT = 50_000;
+/** Tracked counts by absolute path, kept while HEAD and the file's size and mtime match; null means Git listed no counts. */
+const trackedCounts = new Map<string, { key: string; counts: ChangeSummary | null }>();
+const TRACKED_COUNT_LIMIT = 50_000;
+/** An edit this recent can share its mtime with a later one, so its counts are never cached (Git's racy-entry rule). */
+const RACY_EDIT_MS = 2_000;
+/** Past this many files to re-diff, one whole-worktree diff beats pathspec batches. */
+const MAX_PATHSPEC_DIFF_FILES = 500;
+/** Keeps each diff's argument list well under Windows' command-line limit. */
+const PATHSPEC_ARGUMENT_BUDGET = 24_000;
 
 /** Positional, so the earlier head read leaves nothing to rewind. */
 async function readWhole(handle: FileHandle, size: number) {
@@ -360,46 +370,112 @@ function isVisibleGitPath(filePath: string) {
   return filePath && !filePath.split("/").some((segment) => ignoredNames.has(segment));
 }
 
+async function readHeadCommit(rootDir: string) {
+  try {
+    return (await runGit(rootDir, ["rev-parse", "--verify", "-q", "HEAD"])).stdout.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** What a tracked file's counts depend on; null when it cannot be told, so the counts are never cached. */
+async function trackedSignature(absolutePath: string, head: string | null) {
+  try {
+    const { size, mtimeMs } = await fs.lstat(absolutePath);
+    return { key: `${head}:${size}:${mtimeMs}`, mtimeMs };
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    return code === "ENOENT" || code === "ENOTDIR" ? { key: `${head}:missing`, mtimeMs: 0 } : null;
+  }
+}
+
 /**
  * Porcelain `git diff` refreshes stat info by taking the real index lock whenever it meets stat-dirty files, and
- * GIT_OPTIONAL_LOCKS does not stop it. So counts come from a non-refreshing diff, which also lists stat-only files,
- * while lock-free `status` supplies the real changed and untracked sets.
+ * GIT_OPTIONAL_LOCKS does not stop it. So counts come from a non-refreshing diff, which also lists stat-only files.
+ * Renames stay off to match the `status` that lists changed paths.
+ */
+async function diffCounts(rootDir: string, head: string | null, paths: readonly string[]) {
+  // Unquoted paths so non-ASCII names match the NUL-separated status set.
+  const args = ["-c", "diff.autoRefreshIndex=false", "-c", "core.quotePath=false", "diff", "--numstat", "--no-renames", ...head ? [head] : [], "--"];
+  const batches: string[][] = [];
+  if (paths.length > MAX_PATHSPEC_DIFF_FILES) batches.push([]);
+  else {
+    let current: string[] = [];
+    let size = 0;
+    for (const pathspec of paths.map(filePath => `:(literal)${filePath}`)) {
+      if (current.length && size + pathspec.length + 1 > PATHSPEC_ARGUMENT_BUDGET) {
+        batches.push(current);
+        current = [];
+        size = 0;
+      }
+      current.push(pathspec);
+      size += pathspec.length + 1;
+    }
+    if (current.length) batches.push(current);
+  }
+  const counts = new Map<string, ChangeSummary>();
+  for (const output of await Promise.all(batches.map(async batch => (await runGit(rootDir, [...args, ...batch])).stdout))) {
+    for (const line of output.split(/\r?\n/)) {
+      const parts = line.split("\t");
+      if (parts.length < 3) continue;
+      counts.set(normalizeDiffPath(parts.slice(2).join("\t")), {
+        additions: Number.parseInt(parts[0]!, 10) || 0, deletions: Number.parseInt(parts[1]!, 10) || 0,
+      });
+    }
+  }
+  return counts;
+}
+
+/**
+ * Lock-free `status` supplies the real changed and untracked sets each poll; tracked counts are re-diffed only for
+ * files whose HEAD, size or mtime moved since the last poll, so a large dirty worktree is not re-diffed every time.
  */
 export async function getGitChanges(rootDir: string): Promise<Record<string, ChangeSummary>> {
   const changes = new Map<string, ChangeSummary>();
-  // Unquoted paths so non-ASCII names match the NUL-separated status set.
-  const diffArgs = [
-    "-c", "diff.autoRefreshIndex=false", "-c", "core.quotePath=false", "diff", "--numstat",
-    ...await hasHeadCommit(rootDir) ? ["HEAD"] : [], "--",
-  ];
-
-  let changedPaths: Set<string>;
+  const changedPaths: string[] = [];
   const untrackedPaths: string[] = [];
-  let numstat: string;
+  let head: string | null;
   try {
-    const [status, diff] = await Promise.all([
+    const [status, headCommit] = await Promise.all([
       runGit(rootDir, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]),
-      runGit(rootDir, diffArgs),
+      readHeadCommit(rootDir),
     ]);
-    changedPaths = new Set();
+    head = headCommit;
     for (const entry of status.stdout.split("\0")) {
       if (entry.length < 4) continue;
       const filePath = entry.slice(3);
       if (entry.startsWith("?? ")) untrackedPaths.push(filePath);
-      else changedPaths.add(filePath);
+      else changedPaths.push(filePath);
     }
-    numstat = diff.stdout;
   } catch {
     return {};
   }
 
-  for (const line of numstat.split(/\r?\n/)) {
-    const parts = line.split("\t");
-    if (parts.length < 3) continue;
-    const filePath = normalizeDiffPath(parts.slice(2).join("\t"));
-    if (!changedPaths.has(filePath) || !isVisibleGitPath(filePath)) continue;
-    mergeChange(changes, filePath, Number.parseInt(parts[0], 10) || 0, Number.parseInt(parts[1], 10) || 0);
+  const visibleTracked = changedPaths.filter(isVisibleGitPath).sort((left, right) => left.localeCompare(right));
+  const readAt = Date.now();
+  const signatures = await Promise.all(visibleTracked.map(async filePath => await trackedSignature(path.resolve(rootDir, filePath), head)));
+  const misses = visibleTracked.filter((filePath, index) => {
+    const signature = signatures[index];
+    return !signature || trackedCounts.get(path.resolve(rootDir, filePath))?.key !== signature.key;
+  });
+  let fresh: Map<string, ChangeSummary>;
+  try {
+    fresh = misses.length ? await diffCounts(rootDir, head, misses) : new Map();
+  } catch {
+    return {};
   }
+  visibleTracked.forEach((filePath, index) => {
+    const absolutePath = path.resolve(rootDir, filePath);
+    const signature = signatures[index];
+    const cached = trackedCounts.get(absolutePath);
+    const counts = signature && cached?.key === signature.key ? cached.counts : fresh.get(filePath) ?? null;
+    if (signature && cached?.key !== signature.key && signature.mtimeMs < readAt - RACY_EDIT_MS) {
+      trackedCounts.delete(absolutePath);
+      trackedCounts.set(absolutePath, { key: signature.key, counts });
+      if (trackedCounts.size > TRACKED_COUNT_LIMIT) trackedCounts.delete(trackedCounts.keys().next().value!);
+    }
+    if (counts) mergeChange(changes, filePath, counts.additions, counts.deletions);
+  });
 
   const visibleUntracked = untrackedPaths.filter(isVisibleGitPath);
   const counts = new Array<number>(visibleUntracked.length);

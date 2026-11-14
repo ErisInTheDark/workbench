@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests cover atomic index/ref publication, object/ref-format compatibility, object framing, combined file changes, direct worktree dirt, large path/ref selections, machine worktrees never walking untracked machine files while still seeing files inside nested repositories, change listing reusing the real index's stat cache, snapshots reusing the previous snapshot's stat cache while matching fresh snapshots, and checkout bytes following the tree's own attributes.
+ * No production exports. Tests cover atomic index/ref publication, object/ref-format compatibility, object framing, combined file changes, direct worktree dirt, large path/ref selections, machine worktrees never walking untracked machine files while still seeing files inside nested repositories, change listing reusing the real index's stat cache, snapshots, scoped ones too, reusing the previous snapshot's stat cache while matching fresh snapshots, and checkout bytes following the tree's own attributes.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -145,6 +145,58 @@ test("worktree snapshots skip re-hashing unchanged untracked files, yet always e
   await git(root, ["commit", "--quiet", "-m", "move head"]);
   await write("after.txt", "after the head moved\n");
   assert.ok((await snapshotPaths()).includes("after.txt"));
+});
+
+test("scoped snapshots skip re-hashing unchanged dirty files, yet always equal a scoped snapshot taken without the cache", async context => {
+  const root = await initialiseRepository(context, "sha1", "files");
+  if (!root) return;
+  const hashed = path.join(path.dirname(root), "hashed.log");
+  await git(root, ["config", "filter.spy.clean", `echo %f >> "${hashed.replaceAll("\\", "/")}"; cat`]);
+  const write = async (name: string, content: string) => {
+    await fs.mkdir(path.dirname(path.join(root, name)), { recursive: true });
+    await fs.writeFile(path.join(root, name), content, "utf8");
+  };
+  await write(".gitattributes", "*.spy filter=spy\n");
+  await write(".gitignore", "*.ignored\n");
+  for (const name of ["in/edited.spy", "in/deleted.spy", "out/edited.spy"]) await write(name, "base\n");
+  await git(root, ["add", "-A"]);
+  await git(root, ["commit", "--quiet", "-m", "older"]);
+  const older = (await git(root, ["rev-parse", "HEAD"])).trim();
+  await write("in/edited.spy", "next\n");
+  await git(root, ["commit", "--quiet", "-am", "head"]);
+  const head = (await git(root, ["rev-parse", "HEAD"])).trim();
+
+  await write("in/edited.spy", "dirty\n");
+  await write("in/new.spy", "new\n");
+  await fs.rm(path.join(root, "in/deleted.spy"));
+  await write("out/edited.spy", "outside dirt\n");
+  await write("out/new.spy", "outside new\n");
+  // Files older than the cache write are not racily clean, so the stat cache is trusted deterministically.
+  const past = new Date(Date.now() - 3_600_000);
+  for (const name of ["in/edited.spy", "in/new.spy", "out/edited.spy", "out/new.spy"]) await fs.utimes(path.join(root, name), past, past);
+  const repository = await WorkbenchGitRepository.open(root);
+  const cache = new WorktreeSnapshotIndex(path.join(root, ".git", "index"));
+  const scope = ["in"];
+  const scopedPaths = async (base: string) => {
+    const cached = await repository.writeScopedWorktreeTree(scope, base);
+    await cache.forget();
+    assert.equal(cached, await repository.writeScopedWorktreeTree(scope, base), "the cached scoped snapshot differs from a fresh one");
+    await repository.writeWorktreeSnapshot();
+    return await repository.listTreePaths(cached);
+  };
+
+  await repository.writeWorktreeSnapshot();
+  await fs.rm(hashed, { force: true });
+  await repository.writeScopedWorktreeTree(scope, head);
+  assert.equal(await fs.readFile(hashed, "utf8").catch(() => ""), "", "an unchanged dirty file was hashed again");
+
+  const paths = await scopedPaths(head);
+  assert.ok(paths.includes("in/new.spy") && !paths.includes("in/deleted.spy"));
+  assert.ok(!paths.includes("out/new.spy"), "dirt outside the scope leaked into the snapshot");
+  await scopedPaths(older);
+
+  await write(".gitignore", "*.ignored\nin/new.spy\n");
+  assert.ok(!(await scopedPaths(head)).includes("in/new.spy"), "a newly ignored file stayed in the scoped snapshot");
 });
 
 test("checkout bytes match a real checkout of the tree, whose own attributes outrank the worktree's", async context => {
