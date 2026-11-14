@@ -263,6 +263,8 @@ const UNDECLARED_BATCH_GRACE_MS = 5_000;
 const STEER_INTERRUPTION_KEY = Symbol.for("workbench.agentMcpSteerInterruption.v1");
 /** Yielded shells keep running under this client scope once their call has answered. */
 const BACKGROUND_CLIENT_SCOPE = "background-shells";
+/** Message waits answer agent messages themselves; shell time is command work, never a wait on other agents. */
+const AGENT_MESSAGE_IGNORED_TOOLS = ["message_wait", "shell", "shell_wait", "shell_stop"] as const;
 
 /** Agents only receive input once their call returns; a Code mode cell retrying the wait in place never would. */
 function describeSteerInterruption(source: string) {
@@ -1120,10 +1122,12 @@ export class WorkbenchAgentMcpRequestRegistry {
     return interrupted + this.interruptQueuedWaits(workbenchThreadId, reason, excludedToolNames);
   }
 
-  /** A message admitted for the thread interrupts its waits; message waits answer agent messages themselves. */
+  /** A message admitted for the thread interrupts its waits; an agent message skips `AGENT_MESSAGE_IGNORED_TOOLS`. */
   interruptForSteer(threadId: WorkbenchThreadId, senderThreadId?: string) {
     return senderThreadId
-      ? this.interruptThreadWaits(threadId, describeSteerInterruption(`an agent message from thread ${senderThreadId}`), ["message_wait"])
+      ? this.interruptThreadWaits(
+        threadId, describeSteerInterruption(`an agent message from thread ${senderThreadId}`), AGENT_MESSAGE_IGNORED_TOOLS,
+      )
       : this.interruptThreadWaits(threadId);
   }
 

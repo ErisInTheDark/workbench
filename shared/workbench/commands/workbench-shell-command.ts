@@ -34,7 +34,7 @@ export const WorkbenchParallelShellInputFields = {
 
 /** Added to the shell input only for providers whose agents cannot leave a running call. */
 export const WorkbenchYieldShellInputFields = {
-  yield_ms: z.number().int().positive().optional().describe("Return after this many milliseconds, or sooner on a steer, if the command still runs; it keeps running until your turn ends. Collect it with shell_wait, or end it early with shell_stop."),
+  yield_ms: z.number().int().positive().optional().describe("Return after this many milliseconds, or sooner on a user steer, if the command still runs; it keeps running until your turn ends. Collect it with shell_wait, or end it early with shell_stop."),
 };
 
 /** The shell input a provider accepts, from its parallel and yield support. */

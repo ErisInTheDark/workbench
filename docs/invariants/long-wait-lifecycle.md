@@ -3,5 +3,5 @@
 - `subagent_wait` requires `yield_ms`; yielding ends only that wait, never child work. Its original deadline survives scoped reloads.
 - Message waits return a selected sender's undelivered message even if it was admitted before the wait attached. Otherwise another sender's undelivered message interrupts them, whenever admitted.
 - Steer-interruptible waits attaching while their thread holds an undelivered steer or agent message are interrupted at once, as if it just arrived. A message its model saw before admission returned is never undelivered.
-- A steer ends a shell's `yield_ms` window early; the command runs on for `shell_wait`. Plain shells and admitted commands are never steer-interrupted. Batch calls held behind an admitted `yield_ms` shell never mark their thread waiting; a queued one still does.
+- A user steer ends a shell's `yield_ms` window early (the command runs on for `shell_wait`), cancels a queued shell, and interrupts `shell_wait`/`shell_stop`; agent messages never touch shell calls. Plain shells and admitted commands are never steer-interrupted. Batch calls held behind an admitted `yield_ms` shell never mark their thread waiting; a queued one still does.
 - `request_user_input` also survives user steers and turns ending due to process interruption virtually.

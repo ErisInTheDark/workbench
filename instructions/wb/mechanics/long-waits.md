@@ -1,6 +1,6 @@
 <docs tools="request_user_input message_wait subagent_wait subagent_queue git_arc_wait">
 <!-- Prevent agents from restarting a lifecycle wait, polling it, or treating a Code cell yield as completion. -->
-<!-- Subagent waits own a required yield window across CLI and providers; the call ends, not the children. Other steer-interruptible waits offer Claude/OpenCode MCP-layer `timeoutMs`; Codex cells yield instead. Re-calling an answered wait is safe: waits re-read state, undelivered messages persist, queue places survive. Polling with short windows burns turns, so it stays forbidden. Shell `yield_ms` answers while the command runs on, early on a steer so the steer is never held behind the window; its turn ending stops it, so agents must collect it with `shell_wait` within the turn. -->
+<!-- Subagent waits own a required yield window across CLI and providers; the call ends, not the children. Other steer-interruptible waits offer Claude/OpenCode MCP-layer `timeoutMs`; Codex cells yield instead. Re-calling an answered wait is safe: waits re-read state, undelivered messages persist, queue places survive. Polling with short windows burns turns, so it stays forbidden. Shell `yield_ms` answers while the command runs on, early on a user steer so the steer is never held behind the window (agent messages wait, so sibling chatter cannot fragment a long command into many yields); its turn ending stops it, so agents must collect it with `shell_wait` within the turn. -->
 ## Workbench Long Waits
 
 <harness:codex>

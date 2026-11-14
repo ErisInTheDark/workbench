@@ -421,6 +421,46 @@ test("a steer ends a yielding shell's window without stopping its command, unles
   registry.stopBackgroundShells(threadId);
 });
 
+test("agent messages leave every shell wait alone; user steers still end them", () => {
+  const registry = new WorkbenchAgentMcpRequestRegistry();
+  const owner = {};
+  const threadId = WorkbenchThreadIdSchema.parse("thread");
+  const yielding = registry.register("client-1", 1, {
+    owner, toolName: "shell", yields: true, shellItem: { threadId, references: ["yielding"] },
+  });
+  const queued = registry.register("client-1", 2, { owner, toolName: "shell", shellItem: { threadId, references: ["queued"] } });
+  queued.shellQueue!.queued(0);
+  const shellWait = registry.register("client-1", 3, { owner, toolName: "shell_wait", steerInterruptible: true });
+  shellWait.setWorkbenchThreadId(threadId);
+  const subagentWait = registry.register("client-1", 4, { owner, toolName: "subagent_wait", steerInterruptible: true });
+  subagentWait.setWorkbenchThreadId(threadId);
+
+  assert.equal(registry.interruptForSteer(threadId, "sender"), 1, "only the coordination wait hears the agent message");
+  assert.equal(subagentWait.signal.aborted, true);
+  assert.equal(yielding.earlyYield?.aborted, false, "the yield window runs on");
+  assert.equal(queued.signal.aborted, false, "the queued shell keeps its place");
+  assert.equal(shellWait.signal.aborted, false);
+
+  registry.interruptForSteer(threadId);
+  assert.equal(yielding.earlyYield?.aborted, true, "a user steer still yields the shell");
+  assert.ok(isWorkbenchAgentMcpSteerInterruption(shellWait.signal.reason));
+  queued.unregister();
+  shellWait.unregister();
+  subagentWait.unregister();
+  yielding.unregister();
+});
+
+test("a yielding shell starting while only an agent message is undelivered keeps its window", async () => {
+  const registry = new WorkbenchAgentMcpRequestRegistry();
+  const owner = {};
+  const threadId = WorkbenchThreadIdSchema.parse("thread");
+  registry.activateUndeliveredMessages(owner, async () => [{ senderThreadId: "sender" }]);
+  const shell = registry.register("client-1", 1, { owner, toolName: "shell", yields: true, shellItem: { threadId, references: ["item-1"] } });
+  await settle();
+  assert.equal(shell.earlyYield?.aborted, false);
+  shell.unregister();
+});
+
 test("a yielding shell starting while a steer is undelivered yields at once", async () => {
   const registry = new WorkbenchAgentMcpRequestRegistry();
   const owner = {};
