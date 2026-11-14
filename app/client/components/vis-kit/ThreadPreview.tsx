@@ -11,6 +11,7 @@ import type { JsonValue } from "workbench-shared/workbench/thread/workbench-thre
 import ThreadTextPresentationController from "../../workbench/thread/ThreadTextPresentationController";
 import ThreadTextPresentationContext from "../workbench/ThreadTextPresentationContext";
 import { createThreadRenderFixture } from "../workbench/thread-view/thread-render-lab-input";
+import { ThreadComponentFrame } from "../workbench/thread-view/ThreadComponentTree";
 import ThreadItemActionsContext, { readOnlyThreadItemActions } from "../workbench/thread-view/ThreadItemActionsContext";
 import ThreadRenderLabBoundary from "../workbench/thread-view/ThreadRenderLabBoundary";
 import ThreadRenderSurface from "../workbench/thread-view/ThreadRenderSurface";
@@ -48,9 +49,7 @@ export default function ThreadPreview({ components = {}, items, matchers = [] }:
         ? <span className="text-danger" title={`${component} isn't in ThreadPreview's components.`}>{fallback}</span>
         : <><Problem>{`${component} isn't in ThreadPreview's components.`}</Problem>{fallback}</>;
     }
-    return inline
-      ? <span className="inline-flex min-w-0 items-center align-middle" data-wb-component="true">{createElement(Component, props)}</span>
-      : <div data-wb-component="true">{createElement(Component, props)}</div>;
+    return <ThreadComponentFrame inline={inline ?? false}>{createElement(Component, props)}</ThreadComponentFrame>;
   }, [components]);
   return (
     <ThreadTextPresentationContext value={text}>

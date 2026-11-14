@@ -1,5 +1,6 @@
 /*
  * Exports:
+ * - ThreadComponentFrame: the box a skill component draws in, a block or inline in a line at its own width.
  * - default ThreadComponentTree: draw one rendered skill-component tree, as a block or inline in a line, falling back to
  *   given content if drawing throws.
  */
@@ -20,19 +21,27 @@ function ComponentTree({ tree, options }: { tree: ThreadComponentNode; options?:
   return renderThreadComponentNode(tree, options);
 }
 
+export function ThreadComponentFrame({ children, inline }: {
+  children: ReactNode;
+  /** Flows within a line of text at its own width, as a component drawn inside a call's summary. */
+  inline: boolean;
+}) {
+  return inline
+    ? <span className="inline-flex shrink-0 items-center align-middle" data-wb-component="true">{children}</span>
+    : <div data-wb-component="true">{children}</div>;
+}
+
 export default function ThreadComponentTree({ fallback, inline = false, options, tree }: {
   fallback: ReactNode;
-  /** Flows within a line of text, as a component drawn inside a call's summary. */
   inline?: boolean;
   options?: ThreadRenderOptions;
   tree: ThreadComponentNode;
 }) {
-  const Wrapper = inline ? "span" : "div";
   return (
     <RenderBoundary fallback={fallback}>
-      <Wrapper className={inline ? "inline-flex min-w-0 items-center align-middle" : undefined} data-wb-component="true">
+      <ThreadComponentFrame inline={inline}>
         <ComponentTree tree={tree} options={options} />
-      </Wrapper>
+      </ThreadComponentFrame>
     </RenderBoundary>
   );
 }
