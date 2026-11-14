@@ -1,12 +1,13 @@
 /*
  * No production exports. Regression wards cover stream framing, concurrent readers, deterministic failure cleanup,
- * detached queue work and cross-operation reuse of found objects.
+ * detached queue work, cross-operation reuse of found objects, and billing reads to the operation that made them.
  */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
 import test from "node:test";
 
+import operationUsage from "../../operation-usage";
 import GitObjectReadSession, { type GitObjectReadProcess } from "./GitObjectReadSession";
 import { gitProcesses } from "./GitProcessHost";
 
@@ -49,6 +50,18 @@ test("work resumed after its starting operation closed reads only through a deta
   await assert.rejects(inherited, /read scope is closed/u);
   const [head] = await detached as Awaited<ReturnType<typeof GitObjectReadSession.read>>;
   assert.equal(head?.type, "commit");
+});
+
+test("object reads bill the tracked operation that made them, and remembered objects bill nothing", async () => {
+  const [head] = await GitObjectReadSession.read(process.cwd(), ["HEAD"], "info");
+  const commit = head!.objectId;
+  const { usage, completion } = operationUsage.track("reads", async () => {
+    await GitObjectReadSession.read(process.cwd(), [`${commit}^{tree}`], "info");
+    await GitObjectReadSession.read(process.cwd(), [commit], "info");
+    await GitObjectReadSession.read(process.cwd(), [commit], "info");
+  });
+  await completion;
+  assert.equal(usage.objects.count, 2);
 });
 
 test("interleaved reads preserve split byte framing, missing objects and identity-only replies", async () => {

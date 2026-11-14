@@ -6,12 +6,13 @@
  * - GitObjectReadProcess: injectable process boundary for protocol/lifecycle tests.
  * Notable members: yieldSlice lets loops whose size grows with ref count hand the event loop back between bounded slices;
  * detached runs queue-owned work in a fresh scope independent of the request that started it; read answers full-id
- * reads of already found objects from GitImmutableObjects.
+ * reads of already found objects from GitImmutableObjects and bills the rest to the current tracked operations.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { logProcess } from "workbench-shared/process/process-log";
 import type { Readable, Writable } from "node:stream";
 import { setImmediate as nextTurn } from "node:timers/promises";
+import operationUsage from "../../operation-usage";
 import GitImmutableObjects, { isFullGitObjectId } from "./GitImmutableObjects";
 import { gitProcesses } from "./GitProcessHost";
 import { machineGitEnvironment } from "./machine-git-worktrees";
@@ -175,7 +176,10 @@ export default class GitObjectReadSession {
         reader = new GitObjectReadSession(root);
         scope.readers.set(root, reader);
       }
+      const recording = operationUsage.capture();
+      const startedAt = performance.now();
       const read = await reader.read(misses.map(({ expression }) => expression), mode);
+      recording.objectRead(misses.length, performance.now() - startedAt);
       misses.forEach(({ expression, index }, position) => {
         const object = read[position] ?? null;
         results[index] = object;

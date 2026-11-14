@@ -238,7 +238,8 @@ async function quarantineCorrupt(repository: WorkbenchGitRepository, commonDir: 
 /** Moves loose objects into a sweep pack; the loose copies go only once the pack holds them. */
 async function sweep(repository: WorkbenchGitRepository, commonDir: string, packDir: string, batch: readonly LooseObject[]) {
   const pack = async (objects: readonly LooseObject[]) => {
-    await repository.runWithInput(["pack-objects", "-q", path.join(packDir, SWEEP_PACK_PREFIX)], `${objects.map(object => object.id).join("\n")}\n`);
+    // No delta search: sweep packs only hold objects until expiry, which delta-packs the keepers.
+    await repository.runWithInput(["pack-objects", "-q", "--window=0", path.join(packDir, SWEEP_PACK_PREFIX)], `${objects.map(object => object.id).join("\n")}\n`);
   };
   let packed = batch;
   try {

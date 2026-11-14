@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - OperationUsage: where one tracked operation's time went: git runs, lease waits and worktree snapshots.
+ * - OperationUsage: where one tracked operation's time went: git runs, lease waits, worktree snapshots and object reads.
  * - OperationUsageRecorder: adds measured time to the usages of the context that created it.
  * - SLOW_OPERATION_MS: operations at least this slow log their usage.
  * - default operationUsage: track operations, capture recorders where waits start, and describe a usage for log lines.
@@ -13,6 +13,8 @@ export interface OperationUsage {
   git: { runs: number; runningMs: number; queuedMs: number };
   leaseMs: number;
   snapshots: { count: number; ms: number };
+  /** Object reads through long-lived `cat-file` streams, which take no git slot and so never count as runs. */
+  objects: { count: number; ms: number };
 }
 
 export interface OperationUsageRecorder {
@@ -21,6 +23,7 @@ export interface OperationUsageRecorder {
   gitRun(runningMs: number, queuedMs: number): void;
   leaseWait(ms: number): void;
   snapshot(ms: number): void;
+  objectRead(count: number, ms: number): void;
 }
 
 export const SLOW_OPERATION_MS = 2_000;
@@ -56,6 +59,12 @@ const recorder = (usages: readonly OperationUsage[]): OperationUsageRecorder => 
       usage.snapshots.ms += ms;
     }
   },
+  objectRead: (count, ms) => {
+    for (const usage of usages) {
+      usage.objects.count += count;
+      usage.objects.ms += ms;
+    }
+  },
 });
 
 const operationUsage = {
@@ -64,7 +73,9 @@ const operationUsage = {
    * `usage` keeps growing until the operation's own work settles, so read it after `completion`.
    */
   track<T>(label: string, operation: () => Promise<T>): { usage: OperationUsage; completion: Promise<T> } {
-    const usage: OperationUsage = { label, git: { runs: 0, runningMs: 0, queuedMs: 0 }, leaseMs: 0, snapshots: { count: 0, ms: 0 } };
+    const usage: OperationUsage = {
+      label, git: { runs: 0, runningMs: 0, queuedMs: 0 }, leaseMs: 0, snapshots: { count: 0, ms: 0 }, objects: { count: 0, ms: 0 },
+    };
     const storage = context();
     return { usage, completion: storage.run([...storage.getStore() ?? [], usage], operation) };
   },
@@ -82,14 +93,15 @@ const operationUsage = {
     finally { recording.snapshot(performance.now() - startedAt); }
   },
 
-  /** `git: 31 runs, 3.1s running, 0.8s queued; lease 12.9s; snapshots: 1 in 1.4s`, leaving out parts that took nothing. */
-  describe({ git, leaseMs, snapshots }: OperationUsage) {
+  /** `git: 31 runs, 3.1s running, 0.8s queued; lease 12.9s; snapshots: 1 in 1.4s; objects: 1240 in 8.2s`, leaving out parts that took nothing. */
+  describe({ git, leaseMs, snapshots, objects }: OperationUsage) {
     return [
       git.runs
         ? `git: ${git.runs} ${git.runs === 1 ? "run" : "runs"}, ${formatLogDuration(git.runningMs)} running, ${formatLogDuration(git.queuedMs)} queued`
         : "git: none",
       ...leaseMs > 0 ? [`lease ${formatLogDuration(leaseMs)}`] : [],
       ...snapshots.count ? [`snapshots: ${snapshots.count} in ${formatLogDuration(snapshots.ms)}`] : [],
+      ...objects.count ? [`objects: ${objects.count} in ${formatLogDuration(objects.ms)}`] : [],
     ].join("; ");
   },
 };
