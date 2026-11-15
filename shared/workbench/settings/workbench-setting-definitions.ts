@@ -91,11 +91,11 @@ export type WorkbenchSettingDefinition<K extends WorkbenchSettingKey = Workbench
 
 export const WORKBENCH_SETTING_DEFINITIONS: { [K in WorkbenchSettingKey]: WorkbenchSettingDefinition<K> } = {
   gitPeerSyncMode: {
-    description: "Default for Pull and Send, across devices and from upstream. Hold Shift to use the other mode once.",
+    description: "Default for Pull, across devices and from upstream. Hold Shift to use the other mode once.",
     key: "gitPeerSyncMode", label: "Git sync", type: "select",
     options: [
-      { label: "Merge", value: "merge", description: "Preserve both histories. Divergent work adds a merge commit on the receiving side." },
-      { label: "Rebase", value: "rebase", description: "Replay unpublished work onto incoming commits (on its owning device for cross-device sync). Published work is never rewritten." },
+      { label: "Merge", value: "merge", description: "Preserve both histories. Divergent work adds a merge commit here." },
+      { label: "Rebase", value: "rebase", description: "Replay unpublished local work onto incoming commits. Published work is never rewritten." },
     ],
   },
   composerSpellCheck: { description: "Controls spellcheck in thread composers and questionnaire text answers.", key: "composerSpellCheck", label: "Composer spellcheck", type: "boolean" },

@@ -9,7 +9,7 @@
  */
 import { z } from "zod";
 import { ProjectIdSchema } from "../identity";
-import { GitBranchNameSchema, GitPeerAddressSchema, GitPeerTransferSchema } from "./git-peer-contracts";
+import { GitBranchNameSchema, GitPeerAddressSchema, GitPeerPullModeSchema } from "./git-peer-contracts";
 
 const sha = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u);
 export const GIT_HISTORY_MAX_LIMIT = 2_000;
@@ -49,5 +49,5 @@ export const GitPushResultSchema = z.object({ branch: GitBranchNameSchema, upstr
 export type GitPushResult = z.infer<typeof GitPushResultSchema>;
 
 /** `rebase` replays unpublished local commits onto the upstream; `fastForward` refuses once the branch has diverged. */
-export const GitPullRequestSchema = z.object({ projectId: ProjectIdSchema, mode: GitPeerTransferSchema.shape.mode }).strict();
+export const GitPullRequestSchema = z.object({ projectId: ProjectIdSchema, mode: GitPeerPullModeSchema }).strict();
 export type GitPullRequest = z.infer<typeof GitPullRequestSchema>;

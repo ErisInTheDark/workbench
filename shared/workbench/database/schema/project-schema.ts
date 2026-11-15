@@ -118,6 +118,25 @@ const daemonProjects = defineTable("workbench_projects", {
 /** When a complete discovery last failed to find the project; retained startup catalogues skip it until rediscovered. */
 const presenceProjects = evolveTable(daemonProjects, { add: { missing_since: integer().nonNegative() } });
 
+/** Repositories sharing a `workbench.identity` are keyed `portable://<uuid>`. */
+const portableProjects = defineTable("workbench_projects", presenceProjects.columns, table => ({
+  constraints: [
+    ...projectConstraints(table),
+    check(sql`${table.id} IN (${literal("workbench-library")}, ${literal("daemon")}) OR (
+      length(${table.id}) = 36 AND substr(${table.id}, 9, 1) = '-' AND substr(${table.id}, 14, 1) = '-'
+      AND substr(${table.id}, 19, 1) = '-' AND substr(${table.id}, 24, 1) = '-'
+      AND length(replace(${table.id}, '-', '')) = 32
+      AND replace(${table.id}, '-', '') NOT GLOB '*[^0-9a-f]*'
+    )`),
+    check(sql`${table.kind} = ${literal("historical")} OR ${table.identity_key} IS NOT NULL`),
+    check(sql`${table.identity_key} IS NULL OR ${table.identity_key} IN (${literal("workbench-library")}, ${literal("daemon")})
+      OR ${table.identity_key} GLOB ${literal("remote://?*")}
+      OR ${table.identity_key} GLOB ${literal("local://?*")}
+      OR ${table.identity_key} GLOB ${literal("workspace://?*")}
+      OR ${table.identity_key} GLOB ${literal("portable://?*")}`),
+  ],
+}));
+
 const roots = defineTable("workbench_project_roots", {
   project_id: text().notNull().references("workbench_projects", "id"),
   root_id: text().notNull(),
@@ -147,7 +166,7 @@ function initial<Table extends TableDefinition>(table: Table) {
 }
 
 const projectsHistory = defineTableHistory({
-  current: presenceProjects,
+  current: portableProjects,
   versions: [
     ...initial(projects).versions,
     tableVersion({
@@ -182,6 +201,11 @@ const projectsHistory = defineTableHistory({
       schemaVersion: databaseReleases.projectPresence.version,
       table: presenceProjects,
       migration: addColumns({ from: daemonProjects, to: presenceProjects, columns: ["missing_since"] }),
+    }),
+    tableVersion({
+      schemaVersion: databaseReleases.portableProjectIdentity.version,
+      table: portableProjects,
+      migration: rebuildTable({ from: presenceProjects, to: portableProjects }),
     }),
   ],
 });

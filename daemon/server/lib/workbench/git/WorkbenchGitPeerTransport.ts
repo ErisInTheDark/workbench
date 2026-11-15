@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchGitPeerTransport: one checkout's side of a peer transfer: list held commits, stream a bundle of a
- *   branch's new commits, receive a bundle into the peer's tracking ref, and preview directional peer commits.
+ *   branch's new commits (or any revisions), receive a bundle into the peer's tracking ref (or fetch any refspecs from
+ *   one), and preview directional peer commits.
  * - GitPeerMissingBranchError: the sender has no branch of the requested name.
  */
 import { spawn } from "node:child_process";
@@ -75,7 +76,12 @@ export default class WorkbenchGitPeerTransport {
     for (const commit of haves) if (await this.hasCommit(commit)) known.push(commit);
     const fresh = Number((await this.repository.run(["rev-list", "--count", tip, ...known.length ? ["--not", ...known] : []])).trim());
     if (!fresh) return { tip, bundle: null, done: Promise.resolve() };
-    const child = spawn("git", ["bundle", "create", "--quiet", "-", `refs/heads/${branch}`, ...known.length ? ["--not", ...known] : []], {
+    return { tip, ...this.streamBundle([`refs/heads/${branch}`, ...known.length ? ["--not", ...known] : []], signal) };
+  }
+
+  /** Streams `git bundle create` over `revArgs`; the caller consumes or destroys `bundle`, and `done` settles with Git's exit. */
+  streamBundle(revArgs: readonly string[], signal: AbortSignal) {
+    const child = spawn("git", ["bundle", "create", "--quiet", "-", ...revArgs], {
       cwd: this.repository.root, env: GIT_ENV, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, signal,
     });
     const stderr: Buffer[] = [];
@@ -85,7 +91,26 @@ export default class WorkbenchGitPeerTransport {
       child.once("close", code => code === 0 ? resolve()
         : reject(new Error(`git bundle create failed${stderr.length ? `: ${stderrText(stderr)}` : ` with exit ${code}`}.`)));
     });
-    return { tip, bundle: child.stdout, done };
+    return { bundle: child.stdout, done };
+  }
+
+  /**
+   * Spools a streamed bundle inside the repository's Git storage, verifies it, then fetches `refspecs` from it.
+   * `updateHead` lets a fresh clone fill the branch its unborn HEAD names.
+   */
+  async fetchBundle(body: Readable, refspecs: readonly string[], signal: AbortSignal, { updateHead = false } = {}) {
+    const commonDir = path.resolve(this.repository.root, (await this.repository.run(["rev-parse", "--git-common-dir"])).trim());
+    const spoolDirectory = path.join(commonDir, "workbench-peer");
+    await fs.promises.mkdir(spoolDirectory, { recursive: true });
+    const spool = path.join(spoolDirectory, `${randomUUID()}.bundle`);
+    try {
+      await pipeline(body, fs.createWriteStream(spool), { signal });
+      await this.repository.run(["bundle", "verify", "--quiet", spool], GIT_ENV, signal);
+      await this.repository.run(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--quiet", "--no-tags",
+        "--no-write-fetch-head", ...updateHead ? ["--update-head-ok"] : [], spool, ...refspecs], GIT_ENV, signal);
+    } finally {
+      await fs.promises.rm(spool, { force: true });
+    }
   }
 
   /**
@@ -101,18 +126,7 @@ export default class WorkbenchGitPeerTransport {
         await this.repository.run(["update-ref", ref, tip]);
         return tip;
       }
-      const commonDir = path.resolve(this.repository.root, (await this.repository.run(["rev-parse", "--git-common-dir"])).trim());
-      const spoolDirectory = path.join(commonDir, "workbench-peer");
-      await fs.promises.mkdir(spoolDirectory, { recursive: true });
-      const spool = path.join(spoolDirectory, `${randomUUID()}.bundle`);
-      try {
-        await pipeline(body, fs.createWriteStream(spool), { signal });
-        await this.repository.run(["bundle", "verify", "--quiet", spool], GIT_ENV, signal);
-        await this.repository.run(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--quiet", "--no-tags",
-          "--no-write-fetch-head", spool, `+refs/heads/${branch}:${ref}`], GIT_ENV, signal);
-      } finally {
-        await fs.promises.rm(spool, { force: true });
-      }
+      await this.fetchBundle(body, [`+refs/heads/${branch}:${ref}`], signal);
       const received = await this.ref(ref);
       if (received !== tip) throw new Error("The received bundle does not carry the announced branch tip.");
       return tip;

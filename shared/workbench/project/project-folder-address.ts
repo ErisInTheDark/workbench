@@ -2,7 +2,7 @@
  * Exports:
  * - ProjectFolderOption: one selectable daemon folder (location facts plus owning project identity); `byRecentLaunch` orders folders newest thread launch first.
  * - ProjectFolderAddress: per-daemon shortest folder suffixes, url-address derivation and resolution over a folder universe,
- *   agents' `<host>[:<folder>]` addresses, and display paths with or without their daemon.
+ *   agents' `<host>[:<folder>]` addresses, display paths with or without their daemon, and the checkout a worktree shares.
  * - projectFolderOptions: build the folder universe from logical and plain project facts.
  */
 import type { WorkbenchLogicalProject, WorkbenchProjectOption } from "../../types.ts";
@@ -160,6 +160,13 @@ export namespace ProjectFolderAddress {
     const unqualified = path.startsWith(prefix) ? path.slice(prefix.length) : path;
     if (!showDaemon) return unqualified.startsWith("/") ? unqualified.slice(1) : unqualified;
     return /^(?:\/|[A-Za-z]:\/)/u.test(unqualified) ? `${prefix}${unqualified}` : `${prefix}/${unqualified}`;
+  }
+
+  /** The checkout a folder belongs to: a Workbench worktree's main checkout, else the folder itself, normalised for comparison. */
+  export function checkoutRoot(rootPath: string) {
+    const parts = normalizedPath(rootPath).split("/");
+    const worktree = parts.length >= 3 && parts.at(-3) === ".workbench" && parts.at(-2) === "worktrees";
+    return worktree ? parts.slice(0, -3).join("/") : parts.join("/");
   }
 
   /** Splits an agent's `<host>[:<folder>]` at its first colon; the folder may hold colons of its own, such as a drive letter. */

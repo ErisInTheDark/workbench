@@ -8,8 +8,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import {
-  GitPeerTransferResultSchema, type GitPeerAddress, type GitPeerStatus, type WorkspaceGitPeers, type GitPeerTransfer,
-  type GitPeerTransferResult,
+  GitPeerTransferResultSchema, type GitPeerAddress, type GitPeerPullMode, type GitPeerStatus, type WorkspaceGitPeers,
+  type GitPeerTransfer, type GitPeerTransferResult,
 } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
@@ -19,8 +19,9 @@ import type { WorkspaceQueryHandle } from "../app/WorkbenchWorkspaceClient";
 /** Partial/uncertain completion survives passive updates until the next explicit action. */
 export interface WorkbenchGitPeerOutcome {
   peer: GitPeerStatus;
-  action: "pull" | "send";
-  mode: GitPeerTransfer["mode"];
+  action: GitPeerTransfer["action"];
+  /** A push always fast-forwards. */
+  mode: GitPeerPullMode;
   location: GitPeerAddress | null;
   progress: Extract<GitPeerTransferResult, { kind: "blocked" }>["progress"] | "complete";
   reason: string;
@@ -30,7 +31,7 @@ export interface WorkbenchGitPeerOutcome {
 /** A push or pull against the folder's upstream that needs reporting; it stays until the next upstream action. */
 export interface WorkbenchGitUpstreamOutcome {
   action: "push" | "pull";
-  mode: GitPeerTransfer["mode"] | null;
+  mode: GitPeerPullMode | null;
   /** `blocked`: the pull stopped short and an agent can finish it with `wb git integrate`. `warning`: it landed with notes. */
   kind: "failed" | "blocked" | "warning";
   reason: string;
@@ -39,10 +40,10 @@ export interface WorkbenchGitUpstreamOutcome {
 
 export interface WorkbenchGitPeerSnapshot {
   data: WorkspaceGitPeers | null;
-  busy: { peerKey: string; action: "pull" | "send"; mode: GitPeerTransfer["mode"] } | null;
+  busy: { peerKey: string; action: GitPeerTransfer["action"]; mode: GitPeerPullMode } | null;
   outcome: WorkbenchGitPeerOutcome | null;
   /** One push or pull against the upstream runs at a time. */
-  upstreamBusy: { action: "push" | "pull"; mode: GitPeerTransfer["mode"] | null } | null;
+  upstreamBusy: { action: "push" | "pull"; mode: GitPeerPullMode | null } | null;
   upstreamOutcome: WorkbenchGitUpstreamOutcome | null;
 }
 
@@ -95,14 +96,17 @@ export default class WorkbenchGitPeerState {
     return () => { this.listeners.delete(listener); };
   };
 
-  async transfer(action: "pull" | "send", peer: GitPeerStatus, mode: GitPeerTransfer["mode"]) {
+  /** Pull integrates the peer's commits here with `mode`; push fast-forwards the peer to this folder. */
+  async transfer(peer: GitPeerStatus, request: { action: "pull"; mode: GitPeerPullMode } | { action: "push" }) {
     if (this.snapshot.busy) return;
+    const { action } = request;
+    const mode = request.action === "pull" ? request.mode : "fastForward";
     this.publish({ ...this.snapshot, busy: { peerKey: peerKey(peer), action, mode }, outcome: null });
     let outcome: WorkbenchGitPeerOutcome | null = null;
     try {
       const conformed = conformToZodSchema(GitPeerTransferResultSchema.nullable(), await this.workspace.rpc.requestRaw({
         method: "workspace/git/peer",
-        params: { action, location: this.location, peer: { daemonId: peer.daemonId, projectId: peer.projectId }, mode },
+        params: { ...request, location: this.location, peer: { daemonId: peer.daemonId, projectId: peer.projectId } },
       }), null);
       if (conformed.repairedPaths.length) {
         console.warn(`Conformed peer transfer result: ${conformed.repairedPaths.map(path => path.join(".")).join(", ").slice(0, 512)}`);
@@ -110,10 +114,8 @@ export default class WorkbenchGitPeerState {
       const result = conformed.data;
       if (!result) throw new Error("The app returned an invalid peer transfer result.");
       if (result.kind === "blocked") {
-        const affected = peerKey(result.location) === peerKey(peer) ? peer.hostname : "Selected folder";
-        const prefix = result.progress === "senderUpdated"
-          ? `${action === "pull" ? peer.hostname : "Selected folder"} updated; transfer still needs finishing. `
-          : result.progress === "uncertain" ? "A device may already have updated; refresh and retry. " : "";
+        const affected = peerKey(result.location) === peerKey(peer) ? peer.hostname : "This folder";
+        const prefix = result.progress === "uncertain" ? "It may already have updated; refresh and retry. " : "";
         outcome = { peer, action, mode, conflicts: result.conflicts, location: result.location,
           progress: result.progress, reason: `${prefix}${affected}: ${result.reason}` };
       } else if (result.kind === "applied" && result.warnings.length) {
@@ -122,7 +124,7 @@ export default class WorkbenchGitPeerState {
       }
     } catch (error) {
       outcome = { peer, action, mode, conflicts: [], location: null, progress: "uncertain",
-        reason: `Transfer interrupted; a device may already have updated. Refresh and retry. ${error instanceof Error ? error.message : ""}` };
+        reason: `Transfer interrupted; ${action === "pull" ? "this folder" : peer.hostname} may already have updated. Refresh and retry. ${error instanceof Error ? error.message : ""}` };
     }
     this.publish({ ...this.snapshot, busy: null, outcome });
     this.retire();
@@ -137,7 +139,7 @@ export default class WorkbenchGitPeerState {
   }
 
   /** Fetch the upstream, then integrate it; counts update from the ref watcher, only problems are reported. */
-  async pull(mode: GitPeerTransfer["mode"]) {
+  async pull(mode: GitPeerPullMode) {
     await this.upstream("pull", mode, async daemon => {
       const result = await daemon.request("git/pull", { projectId: this.location.projectId, mode });
       if (result.kind === "blocked") {
@@ -148,7 +150,7 @@ export default class WorkbenchGitPeerState {
     });
   }
 
-  private async upstream(action: "push" | "pull", mode: GitPeerTransfer["mode"] | null,
+  private async upstream(action: "push" | "pull", mode: GitPeerPullMode | null,
     run: (daemon: ReturnType<WorkbenchWorkspaceClient["daemon"]>) => Promise<Omit<WorkbenchGitUpstreamOutcome, "action" | "mode"> | null>) {
     if (this.snapshot.upstreamBusy) return;
     this.publish({ ...this.snapshot, upstreamBusy: { action, mode }, upstreamOutcome: null });

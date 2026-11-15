@@ -104,8 +104,10 @@ test("old route shapes and the old tab query still open and rewrite to the tab l
   }
 });
 
-test("new project view round-trips through its href with and without a project selection", () => {
-  for (const route of [createNewProjectRoute(), withProjectSelection(createNewProjectRoute(), ["alpha", "beta"])]) {
+test("new project views, plain or copying a folder to a device, round-trip through their hrefs with and without a project selection", () => {
+  const copy = createNewProjectRoute({ folderAddress: ["desk", "+wb-old"], device: "studio-pc" });
+  for (const route of [createNewProjectRoute(), withProjectSelection(createNewProjectRoute(), ["alpha", "beta"]), copy,
+    withProjectSelection(copy, ["alpha"])]) {
     const parsed = parseWorkbenchRouteFromPath(createWorkbenchHref(route));
     assert.equal(parsed.view, "new-project");
     assert.equal(isSameWorkbenchRoute(parsed, route), true);

@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - remoteProjectKey: derive repository identity from a supported origin URL.
+ * - portableProjectKey: derive identity from a repository's `workbench.identity`.
  * - localProjectKey: derive local identity from an absolute canonical path.
  * - workspaceProjectKey: derive workspace identity from its distinct member identities.
  */
@@ -33,6 +34,11 @@ export function remoteProjectKey(origin: string): ProjectIdentityKey {
     ? `${url.protocol}//${url.hostname}:${url.port}`
     : url.hostname;
   return ProjectIdentityKeySchema.parse(`remote://${authority}/${repository}`);
+}
+
+/** A repository's `workbench.identity`, shared by every Workbench copy of it, so copies group without a network origin. */
+export function portableProjectKey(identity: string): ProjectIdentityKey {
+  return ProjectIdentityKeySchema.parse(`portable://${identity.toLowerCase()}`);
 }
 
 export function localProjectKey(canonicalPath: string, platform: NodeJS.Platform = process.platform): ProjectIdentityKey {

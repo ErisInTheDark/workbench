@@ -1,46 +1,46 @@
 /*
  * Exports:
- * - default WorkbenchGitSyncCard: a folder's sync card: branch menu, upstream push and pull, and pull and send for each
- *   peer device, each row shown only while it has something to move, with ask-agent prompts for blocked transfers.
+ * - default WorkbenchGitSyncCard: a folder's sync card: branch menu, a Copy to device entry, then its upstream and every
+ *   other connected folder of its project as remotes, each with its one next step (Pull while it holds commits this
+ *   folder lacks, else a fast-forward Push), with ask-agent prompts for blocked transfers.
  * - WorkbenchGitAskAgent: hands a blocked transfer's prompt to a new agent draft in the folder's project.
  */
 "use client";
 import type { PresentationDraftReference } from "workbench-shared/state/workbench-presentation-state";
-import type { GitPeerTransfer } from "workbench-shared/workbench/git/git-peer-contracts";
+import type { GitPeerPullMode, GitPeerStatus } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { useGitPeerState, type WorkbenchGitPeerOutcome, type WorkbenchGitUpstreamOutcome } from "../../../workbench/git/WorkbenchGitPeerState";
 import PrimaryButton from "../../ui/PrimaryButton";
 import Tooltip from "../../ui/Tooltip";
+import { displayFolderPath } from "../new-project/folder-picker-state";
 import { useWorkbenchClientController } from "../workbench-client-context";
-import { ArrowUpIcon, BotIcon, GitFastForwardIcon, GitMergeIcon, GitRebaseIcon } from "../workbench-icons";
+import { ArrowUpIcon, BotIcon, CopyIcon, GitFastForwardIcon, GitMergeIcon, GitRebaseIcon } from "../workbench-icons";
 import { useWorkbenchWorkspace } from "../WorkbenchWorkspaceContext";
 import WorkbenchGitBranchMenu from "./WorkbenchGitBranchMenu";
+import WorkbenchGitCopyMenu from "./WorkbenchGitCopyMenu";
 import WorkbenchGitPeerTransferButton from "./WorkbenchGitPeerTransferButton";
 import WorkbenchGitSyncButton from "./WorkbenchGitSyncButton";
 
 const SYNC_ROW = "flex min-h-8 items-center gap-2 px-1 text-[0.84rem] leading-5";
 const BUTTON = "!shrink-0 [&>span:first-of-type]:!inset-[3px]";
+const COPY_TRIGGER = "shrink-0 gap-1 rounded-full bg-fg/8 px-2 py-0.5 text-[0.76rem] text-fg/muted enabled:hover:bg-fg/12 enabled:hover:text-text";
 export type WorkbenchGitAskAgent = (projectId: string, references: readonly PresentationDraftReference[]) => void;
 
+function conflictText(conflicts: readonly string[]) {
+  return conflicts.length ? `\n\nConflicting files:\n\n${conflicts.map(file => `- \`${file}\``).join("\n")}` : "";
+}
+
 function blockedPrompt(outcome: WorkbenchGitPeerOutcome, branch: string | null) {
-  const direction = outcome.action === "pull" ? `Pulling \`${branch ?? "the branch"}\` from ${outcome.peer.hostname} (\`${outcome.peer.rootPath}\`)`
-    : `Sending \`${branch ?? "the branch"}\` to ${outcome.peer.hostname} (\`${outcome.peer.rootPath}\`)`;
-  const conflicts = outcome.conflicts.length
-    ? `\n\nConflicting files:\n\n${outcome.conflicts.map(file => `- \`${file}\``).join("\n")}` : "";
-  const guidance = outcome.mode === "merge"
-    ? "The selected mode preserves both histories. Inspect current ancestry before proposing a merge on the receiving device."
-    : "The selected mode rebases incoming commits on their owning (sending) device, then fast-forwards the receiver. Do not replay published receiving-device commits.";
-  const affected = !outcome.location ? "uncertain; inspect both devices"
-    : outcome.location.daemonId === outcome.peer.daemonId && outcome.location.projectId === outcome.peer.projectId
-      ? `${outcome.peer.hostname}:${outcome.peer.rootPath}` : "the selected folder";
-  return `${direction} using ${outcome.mode} needs attention: ${outcome.reason}${conflicts}\n\nAffected location: ${affected}. ${guidance} Completion state: ${outcome.progress}. Inspect both sides before further integration; preserve local work on both sides. \`wb git --help\` lists manual integration steps.`;
+  const remote = `${outcome.peer.hostname} (\`${outcome.peer.rootPath}\`)`;
+  const direction = outcome.action === "pull" ? `Pulling \`${branch ?? "the branch"}\` from ${remote} using ${outcome.mode}`
+    : `Pushing \`${branch ?? "the branch"}\` to ${remote}`;
+  const affected = outcome.action === "pull" ? "this folder" : remote;
+  return `${direction} needs attention: ${outcome.reason}${conflictText(outcome.conflicts)}\n\nOther folders are remotes: a pull changes only this folder, and a push only fast-forwards ${remote}. Affected: ${affected}; completion state: ${outcome.progress}. Preserve local work on both sides and never rewrite published commits. \`wb git integrate --help\` lists the integration steps.`;
 }
 
 function upstreamBlockedPrompt(outcome: WorkbenchGitUpstreamOutcome, branch: string | null, upstream: string) {
-  const conflicts = outcome.conflicts.length
-    ? `\n\nConflicting files:\n\n${outcome.conflicts.map(file => `- \`${file}\``).join("\n")}` : "";
   const mode = outcome.mode === "fastForward" ? "fast-forward" : outcome.mode ?? "the default mode";
-  return `Pulling \`${upstream}\` into \`${branch ?? "the branch"}\` using ${mode} needs attention: ${outcome.reason}${conflicts}\n\nInspect the branch and \`${upstream}\` before integrating; preserve local work and never rewrite published commits. \`wb git integrate --help\` lists the integration steps.`;
+  return `Pulling \`${upstream}\` into \`${branch ?? "the branch"}\` using ${mode} needs attention: ${outcome.reason}${conflictText(outcome.conflicts)}\n\nInspect the branch and \`${upstream}\` before integrating; preserve local work and never rewrite published commits. \`wb git integrate --help\` lists the integration steps.`;
 }
 
 function ConflictList({ paths }: { paths: readonly string[] }) {
@@ -51,7 +51,7 @@ function ConflictList({ paths }: { paths: readonly string[] }) {
 }
 
 function UpstreamPullTooltip({ mode, upstream, remote, unavailable }: {
-  mode: GitPeerTransfer["mode"]; upstream: string; remote: string; unavailable: string | null;
+  mode: GitPeerPullMode; upstream: string; remote: string; unavailable: string | null;
 }) {
   const Icon = mode === "fastForward" ? GitFastForwardIcon : mode === "merge" ? GitMergeIcon : GitRebaseIcon;
   return <div className="max-w-80">
@@ -63,12 +63,19 @@ function UpstreamPullTooltip({ mode, upstream, remote, unavailable }: {
   </div>;
 }
 
-const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+/** Why a reachable peer cannot sync, shown on its label; null while it can. */
+function peerProblem(peer: GitPeerStatus) {
+  if (peer.state === "unsupported") return `Update Workbench on ${peer.hostname} to sync`;
+  if (peer.state === "failed") return `Can't read ${peer.hostname}${peer.failure ? `: ${peer.failure}` : ""}`;
+  return null;
+}
 
-export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit }: {
+export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, onCopy }: {
   location: ProjectLocationReference;
   onAskAgent: WorkbenchGitAskAgent;
   openGit(folder: ProjectLocationReference): void;
+  /** Opens a new project tab copying this folder onto the device of that hostname. */
+  onCopy(device: string): void;
 }) {
   const { state, snapshot } = useGitPeerState(useWorkbenchWorkspace(), location);
   const client = useWorkbenchClientController();
@@ -84,33 +91,44 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit }: 
     return client.mounted?.projectNavigator.folderOptions().find(folder => folder.target.daemonId === location.daemonId
       && folder.rootPath.replace(/\\/gu, "/").replace(/\/+$/u, "").toLowerCase() === key)?.target ?? null;
   };
+  const label = (text: string, detail: string, tone: string) => <Tooltip interactive content={<span className="break-all">{detail}</span>}>
+    <span className={`min-w-0 flex-1 truncate ${tone}`}>{text}</span>
+  </Tooltip>;
+  const outcomeRow = (outcome: WorkbenchGitPeerOutcome) => <div className={`${SYNC_ROW} flex-wrap`}>
+    <Tooltip interactive enabled={outcome.conflicts.length > 0} content={<ConflictList paths={outcome.conflicts} />}>
+      <span className="min-w-0 flex-1 text-[0.8rem] text-text" role="status">{outcome.reason}</span>
+    </Tooltip>
+    {outcome.progress !== "complete" ? <PrimaryButton className={BUTTON} shape="compact" tone="attention"
+      onClick={() => onAskAgent(location.projectId, [{ kind: "updateIssue", text: blockedPrompt(outcome, data.branch) }])}>
+      <BotIcon className="mr-1" size={14} />Ask agent
+    </PrimaryButton> : null}
+  </div>;
+  // Disconnected devices stay out of view, as everywhere in Workbench.
+  const peers = data.peers.filter(peer => peer.state !== "offline");
   return (
     <div className="mb-2 space-y-1 rounded-[0.9rem] border border-fg-alpha/16 bg-fg/3 p-2">
-      <div className="min-w-0 px-1 text-[0.8rem] text-fg/muted">
-        <WorkbenchGitBranchMenu location={location} current={data.branch}
-          openFolder={worktree => { const folder = folderAt(worktree); if (folder) openGit(folder); }}
-          openWorktree={openGit} />
+      <div className="flex min-w-0 items-start gap-2 px-1 text-[0.8rem] text-fg/muted">
+        <div className="min-w-0 flex-1">
+          <WorkbenchGitBranchMenu location={location} current={data.branch}
+            openFolder={worktree => { const folder = folderAt(worktree); if (folder) openGit(folder); }}
+            openWorktree={openGit} />
+        </div>
+        <WorkbenchGitCopyMenu location={location} onCopy={onCopy} align="end" triggerClassName={COPY_TRIGGER}>
+          <CopyIcon size={12} className="shrink-0" />Copy to
+        </WorkbenchGitCopyMenu>
       </div>
-      {upstream?.ahead || pushing ? (
-        <div className={SYNC_ROW}>
-          <span className="min-w-0 flex-1 truncate text-text">{plural(upstream?.ahead ?? 0, "commit")} not on {remote}</span>
-          <PrimaryButton className={BUTTON} disabled={snapshot.upstreamBusy !== null} onClick={() => void state.push()}
-            pendingHalo={pushing} shape="compact">
-            <ArrowUpIcon className="mr-1" size={14} />Push {upstream?.ahead ?? ""}
-          </PrimaryButton>
-        </div>
-      ) : null}
-      {upstream && (upstream.behind || pulling) ? (
-        <div className={SYNC_ROW}>
-          <span className="min-w-0 flex-1 truncate text-text">
-            {pulling ? `Pulling from ${remote}...` : `${plural(upstream.behind, "new commit")} on ${remote}`}
-          </span>
-          <WorkbenchGitSyncButton className={BUTTON} location={location} verb="Pull" menuId={`git-upstream-pull-${location.daemonId}-${location.projectId}`}
-            fastForward={upstream.ahead === 0} busyMode={pulling ? snapshot.upstreamBusy?.mode ?? null : null}
-            disabled={snapshot.upstreamBusy !== null} onTransfer={mode => void state.pull(mode)}
-            tooltip={(mode, unavailable) => <UpstreamPullTooltip mode={mode} upstream={upstream.name} remote={remote} unavailable={unavailable} />} />
-        </div>
-      ) : null}
+      {upstream ? <div className={SYNC_ROW}>
+        {label(remote, upstream.name, "text-text")}
+        {upstream.behind || pulling ? <WorkbenchGitSyncButton className={BUTTON} location={location}
+          menuId={`git-upstream-pull-${location.daemonId}-${location.projectId}`}
+          fastForward={upstream.ahead === 0} busyMode={pulling ? snapshot.upstreamBusy?.mode ?? null : null}
+          disabled={snapshot.upstreamBusy !== null} onTransfer={mode => void state.pull(mode)}
+          tooltip={(mode, unavailable) => <UpstreamPullTooltip mode={mode} upstream={upstream.name} remote={remote} unavailable={unavailable} />} />
+          : upstream.ahead || pushing ? <PrimaryButton className={BUTTON} disabled={snapshot.upstreamBusy !== null}
+            onClick={() => void state.push()} pendingHalo={pushing} shape="compact">
+            <ArrowUpIcon className="mr-1" size={14} />Push {upstream.ahead || ""}
+          </PrimaryButton> : null}
+      </div> : null}
       {upstreamOutcome ? (
         <div className={`${SYNC_ROW} flex-wrap`}>
           <Tooltip interactive enabled={upstreamOutcome.conflicts.length > 0} content={<ConflictList paths={upstreamOutcome.conflicts} />}>
@@ -125,49 +143,17 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit }: 
           </PrimaryButton> : null}
         </div>
       ) : null}
-      {data.peers.map(peer => {
+      {peers.map(peer => {
         const key = `${peer.daemonId}/${peer.projectId}`;
-        const outcome = snapshot.outcome && `${snapshot.outcome.peer.daemonId}/${snapshot.outcome.peer.projectId}` === key
-          ? snapshot.outcome : null;
-        if (!outcome && (peer.state === "unsupported" || peer.state === "failed")) {
-          return <Tooltip key={key} interactive content={peer.failure} enabled={Boolean(peer.failure)}>
-            <p className={`${SYNC_ROW} m-0 text-fg/muted`}>
-              {peer.state === "unsupported" ? `Update Workbench on ${peer.hostname} to sync` : `Can't read ${peer.hostname}`}
-            </p>
-          </Tooltip>;
-        }
-        const busy = snapshot.busy?.peerKey === key;
-        if (!outcome && !busy && (peer.state !== "current" || !peer.behind && !peer.ahead)) return null;
-        return <div key={key} className="space-y-1">
-          {peer.behind || busy && snapshot.busy?.action === "pull" ? (
-            <div className={SYNC_ROW}>
-              <Tooltip interactive content={<span className="break-all">{peer.rootPath}</span>}>
-                <span className="min-w-0 flex-1 truncate text-text">
-                  {busy ? `Syncing with ${peer.hostname}...` : `${peer.behind} new on ${peer.hostname}`}
-                </span>
-              </Tooltip>
-              <WorkbenchGitPeerTransferButton className={BUTTON} location={location} peer={peer} action="pull" />
-            </div>
-          ) : null}
-          {peer.ahead ? (
-            <div className={SYNC_ROW}>
-              <Tooltip interactive content={<span className="break-all">{peer.rootPath}</span>}>
-                <span className="min-w-0 flex-1 truncate text-fg/muted">{peer.ahead} not on {peer.hostname} yet</span>
-              </Tooltip>
-              <WorkbenchGitPeerTransferButton className={BUTTON} location={location} peer={peer} action="send" showCount />
-            </div>
-          ) : null}
-          {outcome ? <div className={`${SYNC_ROW} flex-wrap`}>
-            <Tooltip interactive enabled={outcome.conflicts.length > 0} content={<ConflictList paths={outcome.conflicts} />}>
-              <span className="min-w-0 flex-1 text-[0.8rem] text-text" role="status">{outcome.reason}</span>
-            </Tooltip>
-            {outcome.progress !== "complete" ? <PrimaryButton className={BUTTON} shape="compact" tone="attention"
-              onClick={() => onAskAgent(location.projectId, [{ kind: "updateIssue", text: blockedPrompt(outcome, data.branch) }])}>
-              <BotIcon className="mr-1" size={14} />Ask agent
-            </PrimaryButton> : null}
-          </div> : null}
+        const problem = peerProblem(peer);
+        const busy = snapshot.busy?.peerKey === key ? snapshot.busy.action : null;
+        const action = busy ?? (peer.state !== "current" ? null : peer.behind ? "pull" : peer.ahead ? "push" : null);
+        return <div key={key} className={SYNC_ROW}>
+          {label(`${peer.hostname}:${displayFolderPath(peer.rootPath)}`, problem ?? `${peer.hostname}:${peer.rootPath}`, "text-fg/muted")}
+          {action ? <WorkbenchGitPeerTransferButton className={BUTTON} location={location} peer={peer} action={action} /> : null}
         </div>;
       })}
+      {snapshot.outcome ? outcomeRow(snapshot.outcome) : null}
     </div>
   );
 }

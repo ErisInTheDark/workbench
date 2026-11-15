@@ -2,7 +2,7 @@
  * Exports:
  * - default WorkbenchGitHistoryList: a folder's HEAD history, newest first, growing as it scrolls; each row opens its commit
  *   in a git tab, hovers a commit card and right-clicks a commit menu. An accent bar and arrow mark commits not on the
- *   upstream, and a send glyph marks commits a peer lacks.
+ *   upstream, and a send glyph marks commits not pushed to a peer folder.
  */
 "use client";
 

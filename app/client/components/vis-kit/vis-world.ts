@@ -14,6 +14,7 @@ import {
   DaemonIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema, WorkbenchThreadIdSchema,
   type DaemonId, type LogicalProjectId, type ProjectId,
 } from "workbench-shared/workbench/identity";
+import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import type { WorkbenchProjectOption } from "workbench-shared/types";
 import type { WorkbenchStatsSection, WorkbenchStatsSectionData } from "workbench-shared/workbench/stats/workbench-stats-contract";
@@ -345,9 +346,11 @@ export default class VisWorld {
     return backward ? { ahead: backward.behind ?? 0, behind: backward.ahead } : { ahead: 0, behind: 0 };
   }
 
-  /** Same-project folders on other daemons, as the app's peer sync reports them. */
+  /** The project's other folders on any daemon except worktrees of this checkout, as the app's peer sync reports them. */
   private peers(folder: Folder): GitPeerStatus[] {
-    return this.folders.filter(other => other.logicalProjectId === folder.logicalProjectId && other.daemon.id !== folder.daemon.id)
+    const checkout = ProjectFolderAddress.checkoutRoot(folder.input.path);
+    return this.folders.filter(other => other.logicalProjectId === folder.logicalProjectId && other !== folder
+      && (other.daemon.id !== folder.daemon.id || ProjectFolderAddress.checkoutRoot(other.input.path) !== checkout))
       .map(other => {
         const base = { daemonId: other.daemon.id, projectId: other.projectId, hostname: other.daemon.hostname,
           rootPath: other.input.path, failure: null };

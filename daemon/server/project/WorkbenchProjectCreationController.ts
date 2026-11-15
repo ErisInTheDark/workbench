@@ -1,7 +1,9 @@
 /*
  * Exports:
  * - WorkbenchProjectCreationControllerOptions: injected catalogue, repository initialisation, and platform.
- * - default WorkbenchProjectCreationController: list folders for the new-project picker and create template-seeded Git projects inside discovery roots.
+ * - ProjectPlacement/PlacementCheck: a requested parent and name, and where it lands or why it cannot.
+ * - default WorkbenchProjectCreationController: list folders for the new-project picker, check placements inside discovery
+ *   roots, and create Git projects there, template-seeded or filled by a caller (such as a clone).
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -57,6 +59,19 @@ function samePath(left: string, right: string) {
   return isPathWithinRoot(left, right) && isPathWithinRoot(right, left);
 }
 
+async function exists(folderPath: string) {
+  try {
+    await fs.lstat(folderPath);
+    return true;
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return false;
+    throw error;
+  }
+}
+
+export type ProjectPlacement = Pick<ProjectCreateRequest, "parentPath" | "name">;
+export type PlacementCheck = Extract<ProjectCreateResult, { accepted: false }> | { accepted: true; projectPath: string };
+
 export default class WorkbenchProjectCreationController {
   private readonly catalog: WorkbenchProjectCreationControllerOptions["catalog"];
   private readonly initRepository: (rootDir: string) => Promise<void>;
@@ -101,6 +116,14 @@ export default class WorkbenchProjectCreationController {
   }
 
   async create({ parentPath, name, template }: ProjectCreateRequest): Promise<ProjectCreateResult> {
+    return await this.createWith({ parentPath, name }, async projectPath => {
+      await PROJECT_TEMPLATES[template](projectPath, name);
+      await this.initRepository(projectPath);
+    });
+  }
+
+  /** Where a new project folder would go, or why it cannot; nothing is written. */
+  async checkPlacement({ parentPath, name }: ProjectPlacement): Promise<PlacementCheck> {
     if (validateProjectFolderName(name)) return { accepted: false, reason: "invalid-name" };
     if (!path.isAbsolute(parentPath)) return { accepted: false, reason: "parent-missing" };
     let parent: string;
@@ -121,8 +144,16 @@ export default class WorkbenchProjectCreationController {
       if (await resolveGitDirectory(current) !== null) return { accepted: false, reason: "inside-project" };
       if (samePath(current, root) || path.dirname(current) === current) break;
     }
-
     const projectPath = path.join(parent, name);
+    if (await exists(projectPath)) return { accepted: false, reason: "exists" };
+    return { accepted: true, projectPath };
+  }
+
+  /** Creates the placed folder, lets `populate` fill it as a repository, then discovers it; any failure removes the folder. */
+  async createWith(placement: ProjectPlacement, populate: (projectPath: string) => Promise<void>): Promise<ProjectCreateResult> {
+    const checked = await this.checkPlacement(placement);
+    if (!checked.accepted) return checked;
+    const { projectPath } = checked;
     try {
       await fs.mkdir(projectPath);
     } catch (error) {
@@ -130,8 +161,7 @@ export default class WorkbenchProjectCreationController {
       throw error;
     }
     try {
-      await PROJECT_TEMPLATES[template](projectPath, name);
-      await this.initRepository(projectPath);
+      await populate(projectPath);
     } catch (error) {
       try {
         await fs.rm(projectPath, { recursive: true, force: true });

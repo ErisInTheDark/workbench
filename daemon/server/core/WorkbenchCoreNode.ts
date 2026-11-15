@@ -246,8 +246,9 @@ function createWorkbenchCoreFeature(
   const profileStore = new WorkbenchComposerProfileStore(database);
   const modelUsage = new WorkbenchModelUsageStore(database);
   const voiceSettings = new VoiceSettingsStore(database);
+  const projectCreation = new WorkbenchProjectCreationController({ catalog: projectCatalog });
   const git = new WorkbenchCoreGitFeature({
-    database, transcript, identities: threadIdentity, projectCatalog, transitions: worktreeGitTransitions, agentContext, threadWorkflow,
+    database, transcript, identities: threadIdentity, projectCatalog, projectCreation, transitions: worktreeGitTransitions, agentContext, threadWorkflow,
     threadState: () => threadState,
     publishThreadState: operation => run("threadState", operation, "Git arc publication"),
     subagents: () => collaboration.subagents,
@@ -501,7 +502,7 @@ function createWorkbenchCoreFeature(
       setComposerProfileTarget: async (slot, selection) => await threadStateController.setComposerProfileTarget(slot, selection),
     },
     projects: projectCatalog,
-    projectCreation: new WorkbenchProjectCreationController({ catalog: projectCatalog }),
+    projectCreation,
     projectSnapshot,
     questionnaireResponses,
     search,

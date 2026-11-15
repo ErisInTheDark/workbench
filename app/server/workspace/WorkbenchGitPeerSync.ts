@@ -1,22 +1,24 @@
 /*
  * Exports:
- * - default WorkbenchGitPeerSync: own each observed folder's upstream position and peers (its logical project's other visible
- *   folders on other daemons), fetch a peer's branch whenever its HEAD moves, run Pull and Send between a folder and one
- *   peer, and fetch a named peer for a daemon's agent.
+ * - default WorkbenchGitPeerSync: own each observed folder's upstream position and peers (its logical project's other
+ *   folders on any daemon, worktrees of its own checkout aside), fetch a peer's branch whenever its HEAD moves, Pull from
+ *   and fast-forward Push to one peer as a remote, clone a folder into a new project folder on any daemon, and fetch a
+ *   named peer for a daemon's agent.
  * - WorkbenchGitPeersFact: observed peer rows and freshness.
  */
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type {
-  GitBranchPosition, GitPeerAddress, GitPeerFetchOutcome, GitPeerFetchQuestion, GitPeerStatus,
+  GitBranchPosition, GitPeerAddress, GitPeerClone, GitPeerFetchOutcome, GitPeerFetchQuestion, GitPeerStatus,
   GitPeerTransfer, WorkspaceGitPeers, GitPeerTransferResult,
 } from "workbench-shared/workbench/git/git-peer-contracts";
+import type { ProjectCreateResult } from "workbench-shared/workbench/project/project-creation";
 import type { WorkspaceSourcePhase } from "workbench-shared/workbench/workspace/workspace-observation";
 import type { DaemonId } from "workbench-shared/workbench/identity";
 import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
 import type WorkbenchDaemonSource from "./WorkbenchDaemonSource";
 import type WorkbenchWorkspaceController from "./WorkbenchWorkspaceController";
-import { GitPeerUnsupportedError, type GitPeerLocation } from "./WorkbenchGitPeerRelay";
+import { GIT_PEER_UNSUPPORTED, type GitPeerLocation } from "./WorkbenchGitPeerRelay";
 import type WorkbenchGitPeerRelay from "./WorkbenchGitPeerRelay";
 
 type Observation = ReturnType<WorkbenchDaemonSource["observe"]>;
@@ -68,7 +70,7 @@ export default class WorkbenchGitPeerSync {
       subscribe(listener: () => void): () => void;
     };
     workspace: Pick<WorkbenchWorkspaceController, "getSnapshot" | "subscribe">;
-    relay: Pick<WorkbenchGitPeerRelay, "fetch" | "inspect" | "integrate">;
+    relay: Pick<WorkbenchGitPeerRelay, "fetch" | "inspect" | "integrate" | "clone">;
     log: ProcessLogPort;
   }) {}
 
@@ -102,73 +104,46 @@ export default class WorkbenchGitPeerSync {
     };
   }
 
-  /** Pull brings the peer's commits into the folder; Send has the peer pull from the folder. Both sides learn the result. */
+  /**
+   * Peers behave as remotes. Pull integrates the peer's branch into the folder alone; Push fast-forwards the peer to the
+   * folder and refuses while the peer holds commits the folder lacks. Only the receiving checkout ever changes.
+   */
   async transfer(input: GitPeerTransfer): Promise<GitPeerTransferResult> {
     if (this.closed) throw new Error("Peer sync is reloading.");
     const location = { daemonId: input.location.daemonId, projectId: input.location.projectId };
+    const peer = { daemonId: input.peer.daemonId, projectId: input.peer.projectId };
     const entry = this.entries.get(peerKey(location));
     const branch = entry?.fact.data?.branch;
     if (!entry || !branch) throw new Error("This folder's branch is not known yet.");
-    if (!entry.peers.some(peer => peerKey(peer) === peerKey(input.peer))) throw new Error("That folder is not a visible peer of this one.");
-    const [receiver, sender] = input.action === "pull" ? [location, input.peer] : [input.peer, location];
+    const known = entry.peers.find(candidate => peerKey(candidate) === peerKey(peer));
+    if (!known) throw new Error("That folder is not a visible peer of this one.");
+    const [receiver, sender] = input.action === "pull" ? [location, peer] : [peer, location];
     const keys = [peerKey(receiver), peerKey(sender)];
     if (keys.some(key => this.transfers.has(key))) throw new Error("A transfer involving one of these folders is already running.");
     for (const key of keys) this.transfers.add(key);
-    let affected = receiver;
     let progress: Extract<GitPeerTransferResult, { kind: "blocked" }>["progress"] = "none";
     const warnings: string[] = [];
     const blocked = (reason: string, conflicts: string[] = []): GitPeerTransferResult =>
-      ({ kind: "blocked", location: affected, progress, reason: [reason, ...warnings].join(" ").slice(0, 1024), conflicts });
+      ({ kind: "blocked", location: receiver, progress, reason: [reason, ...warnings].join(" ").slice(0, 1024), conflicts });
     const checkOpen = () => { if (this.closed) throw new Error("Peer sync reloaded; refresh and retry to finish."); };
     try {
       const incoming = await this.relay.fetch(sender, receiver, branch);
       checkOpen();
       const destination = await this.relay.inspect(receiver, sender, branch);
-      if (destination.incoming !== incoming) return blocked("The sending branch changed during inspection; refresh and try again.");
+      if (destination.incoming !== incoming) return blocked("The incoming branch changed during inspection; refresh and try again.");
       if (!destination.behind) return { kind: "current" };
-      if (input.mode === "fastForward" && destination.ahead) {
-        return blocked("Branches have diverged; choose merge or rebase.");
+      const mode = input.action === "push" ? "fastForward" : input.mode;
+      if (destination.ahead && input.action === "push") {
+        return blocked(`Pull first: ${known.hostname}:${known.rootPath} has ${destination.ahead} commit${destination.ahead === 1 ? "" : "s"} this folder lacks.`);
       }
-
-      affected = sender;
-      const sent = await this.relay.fetch(receiver, sender, branch);
+      if (destination.ahead && mode === "fastForward") return blocked("Branches have diverged; choose merge or rebase.");
       checkOpen();
-      const source = await this.relay.inspect(sender, receiver, branch);
-      if (sent !== destination.head || source.head !== incoming || source.incoming !== sent) {
-        return blocked("A branch changed during inspection; refresh and try again.");
-      }
-
-      let target = incoming;
-      if (input.mode === "rebase" && destination.ahead) {
-        checkOpen();
-        progress = "uncertain";
-        const replay = await this.relay.integrate(sender, receiver, branch, {
-          mode: "replay", expectedHead: source.head, incoming: destination.head,
-        });
-        if (replay.kind === "blocked") {
-          progress = "none";
-          return blocked(replay.reason ?? "Incoming commits cannot be rebased.", replay.conflicts);
-        }
-        if (replay.kind === "current") throw new Error("The sending branch changed unexpectedly; refresh and retry.");
-        progress = "senderUpdated";
-        warnings.push(...replay.warnings);
-        target = replay.toSha;
-        affected = receiver;
-        checkOpen();
-        if (await this.relay.fetch(sender, receiver, branch) !== target) {
-          return blocked("The sender updated, then gained more commits; refresh and retry to finish.");
-        }
-      }
-
-      affected = receiver;
-      checkOpen();
-      const priorProgress = progress;
       progress = "uncertain";
       const result = await this.relay.integrate(receiver, sender, branch, {
-        mode: input.mode === "merge" ? "merge" : "fastForward", expectedHead: destination.head, incoming: target,
+        mode: mode === "rebase" ? "replay" : mode, expectedHead: destination.head, incoming,
       });
       if (result.kind === "blocked") {
-        progress = priorProgress;
+        progress = "none";
         return blocked(result.reason ?? "Incoming work needs resolution.", result.conflicts);
       }
       if (result.kind === "current") return { kind: "current" };
@@ -179,11 +154,28 @@ export default class WorkbenchGitPeerSync {
       } catch (error) {
         warnings.push(bounded(`Work integrated, but the peer tracking ref could not be refreshed: ${bounded(error)}`));
       }
-      return { kind: "applied", mode: input.mode, fromSha: destination.head, toSha: result.toSha, warnings };
+      return { kind: "applied", mode, fromSha: destination.head, toSha: result.toSha, warnings };
     } catch (error) {
       return blocked(bounded(error));
     } finally {
       for (const key of keys) this.transfers.delete(key);
+    }
+  }
+
+  /** Clones a visible folder into a new project folder on any daemon; a folder mid-transfer waits for it to finish. */
+  async clone(input: GitPeerClone): Promise<ProjectCreateResult> {
+    if (this.closed) throw new Error("Peer sync is reloading.");
+    const source = { daemonId: input.source.daemonId, projectId: input.source.projectId };
+    const known = this.options.workspace.getSnapshot().projects.some(project => project.locations.some(item =>
+      item.target.daemonId === source.daemonId && item.target.projectId === source.projectId));
+    if (!known) throw new Error("That folder is not in this workspace.");
+    const key = peerKey(source);
+    if (this.transfers.has(key)) throw new Error("That folder is already pulling or pushing; try again when it finishes.");
+    this.transfers.add(key);
+    try {
+      return await this.relay.clone(source, input.destination);
+    } finally {
+      this.transfers.delete(key);
     }
   }
 
@@ -217,10 +209,14 @@ export default class WorkbenchGitPeerSync {
     if (this.entries.get(peerKey(entry.location)) === entry) this.entries.delete(peerKey(entry.location));
   }
 
+  /** The logical project's other folders, on any daemon, except worktrees sharing this folder's checkout. */
   private findPeers(location: GitPeerLocation): Peer[] {
-    const project = this.options.workspace.getSnapshot().projects.find(candidate => candidate.locations.some(item =>
-      item.target.daemonId === location.daemonId && item.target.projectId === location.projectId));
-    return (project?.locations ?? []).filter(item => item.daemonId !== location.daemonId).map(item => ({
+    const same = (item: { target: GitPeerLocation }) =>
+      item.target.daemonId === location.daemonId && item.target.projectId === location.projectId;
+    const project = this.options.workspace.getSnapshot().projects.find(candidate => candidate.locations.some(same));
+    const checkout = ProjectFolderAddress.checkoutRoot(project?.locations.find(same)?.rootPath ?? "");
+    return (project?.locations ?? []).filter(item => !same(item)
+      && (item.daemonId !== location.daemonId || ProjectFolderAddress.checkoutRoot(item.rootPath) !== checkout)).map(item => ({
       daemonId: item.target.daemonId, projectId: item.target.projectId, hostname: item.hostname, rootPath: item.rootPath,
       observed: item.project !== null,
     }));
@@ -308,7 +304,7 @@ export default class WorkbenchGitPeerSync {
     const attempt: FetchAttempt = { head, failure: null };
     entry.attempts.set(key, attempt);
     void this.relay.fetch({ daemonId: peer.daemonId, projectId: peer.projectId }, entry.location, branch).catch(error => {
-      const unsupported = error instanceof GitPeerUnsupportedError;
+      const unsupported = error instanceof Error && error.name === GIT_PEER_UNSUPPORTED;
       attempt.failure = { unsupported, message: bounded(error) };
       if (!unsupported) this.options.log({ source: "GIT", subject: `peer fetch from ${peer.hostname}`, status: "failed", error: attempt.failure.message });
       if (entry.attempts.get(key) === attempt) this.project(entry);

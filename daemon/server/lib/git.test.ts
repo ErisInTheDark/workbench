@@ -112,6 +112,7 @@ test("origin parsing does not require trusting a checkout owned by another ident
     ], { env, windowsHide: true });
     assert.deepEqual(JSON.parse(result.stdout), {
       origin: "https://example.test/owner/repo.git",
+      identity: null,
       linkedWorktree: false,
       commonGitDirectory: await fs.realpath(path.join(root, ".git")),
     });
@@ -126,18 +127,23 @@ test("local config parsing preserves Git syntax, separate directories, absent or
   try {
     await execute("git", ["init", "-q", `--separate-git-dir=${metadata}`, checkout], { windowsHide: true });
     const commonGitDirectory = await fs.realpath(metadata);
-    assert.deepEqual(await readGitProjectMetadata(checkout), { origin: null, linkedWorktree: false, commonGitDirectory });
+    const bare = { origin: null, identity: null, linkedWorktree: false, commonGitDirectory };
+    assert.deepEqual(await readGitProjectMetadata(checkout), bare);
     const config = path.join(metadata, "config");
     const original = await fs.readFile(config, "utf8");
     await fs.writeFile(path.join(metadata, "included"), '[remote "origin"]\nurl = https://wrong.test/repo\n');
     await fs.writeFile(config, `${original}\n[include]\npath = included\n[remote "origin"]\nurl = "https://example.test/owner/repo.git" # retained syntax\n`);
-    assert.deepEqual(await readGitProjectMetadata(checkout), { origin: "https://example.test/owner/repo.git", linkedWorktree: false, commonGitDirectory });
+    assert.deepEqual(await readGitProjectMetadata(checkout), { ...bare, origin: "https://example.test/owner/repo.git" });
     await fs.writeFile(config, `${original}\n[include]\npath = included\n`);
-    assert.deepEqual(await readGitProjectMetadata(checkout), { origin: null, linkedWorktree: false, commonGitDirectory });
+    assert.deepEqual(await readGitProjectMetadata(checkout), bare);
+    await fs.writeFile(config, `${original}\n[workbench]\nidentity = 0F5C2A4E-1B2C-4D3E-8F90-123456789ABC\n`);
+    assert.deepEqual(await readGitProjectMetadata(checkout), { ...bare, identity: "0f5c2a4e-1b2c-4d3e-8f90-123456789abc" });
+    await fs.writeFile(config, `${original}\n[workbench]\nidentity = not-a-uuid\n`);
+    await assert.rejects(readGitProjectMetadata(checkout), /workbench\.identity/u);
     await fs.writeFile(config, "[broken");
     await assert.rejects(readGitProjectMetadata(checkout));
     await fs.rename(config, path.join(metadata, "saved-config"));
-    assert.deepEqual(await readGitProjectMetadata(checkout), { origin: null, linkedWorktree: false, commonGitDirectory });
+    assert.deepEqual(await readGitProjectMetadata(checkout), bare);
   } finally { await temporary.dispose(); }
 });
 

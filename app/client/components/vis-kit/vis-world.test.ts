@@ -1,4 +1,4 @@
-/* No production exports. Protect that every vis world payload passes the real observation conformance untouched, and that peer rows follow the declared sync. */
+/* No production exports. Protect that every vis world payload passes the real observation conformance untouched, and that peer rows follow the declared sync and device pairing. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkingTreeReadSchema } from "workbench-shared/workbench/git/working-tree-contracts";
@@ -74,4 +74,18 @@ test("peer rows mirror declared sync, asleep devices and other branches from bot
   const fromLaptop = byPath("laptop:/git/wb");
   assert.deepEqual([fromLaptop["desk:/git/wb"]?.ahead, fromLaptop["desk:/git/wb"]?.behind], [1, 2]);
   assert.equal(peers("desk:/notes").length, 0);
+  assert.equal(fromLaptop["laptop:/scratch/wb-old"]?.state, "otherBranch", "another checkout on the same device is a peer");
+});
+
+test("same-device checkouts pair while worktrees of one checkout do not", () => {
+  const paired = new VisWorld({
+    daemons: [{ id: "desk" }],
+    projects: [{ name: "wb", folders: [
+      { daemon: "desk", path: "/git/wb" }, { daemon: "desk", path: "/work/wb-2" }, { daemon: "desk", path: "/git/wb/.workbench/worktrees/fix" },
+    ] }],
+    sync: [{ from: "desk:/git/wb", to: "desk:/work/wb-2", ahead: 3 }],
+  });
+  const payload = paired.observe({ kind: "gitPeers", location: paired.location("desk:/git/wb") });
+  const peers = payload?.kind === "gitPeers" ? payload.data?.peers ?? [] : [];
+  assert.deepEqual(peers.map(peer => [peer.rootPath, peer.state, peer.ahead]), [["/work/wb-2", "current", 3]]);
 });

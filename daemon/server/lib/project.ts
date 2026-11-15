@@ -24,7 +24,7 @@ import type { WorkbenchProjectDiscovery } from "../database/project/workbench-pr
 import { getGitChanges, isLinkedGitWorktree, listGitTrackedFiles, readGitProjectMetadata, readRegisteredGitWorktrees, resolveGitDirectory } from "./git";
 import { appRoot, projectRoot } from "./project-root";
 import { normalizeRelativePath, safeResolveProjectPath } from "./project-paths";
-import { localProjectKey, remoteProjectKey, workspaceProjectKey } from "./workbench/project/project-identity";
+import { localProjectKey, portableProjectKey, remoteProjectKey, workspaceProjectKey } from "./workbench/project/project-identity";
 import { projectLocationKey } from "./workbench/project/project-location-discovery";
 import { ProjectIdentityKeySchema, type ProjectIdentityKey } from "workbench-shared/workbench/identity";
 import type { ProjectSnapshot, TreeNode, WorkbenchProjectOption, WorkbenchProjectRoot } from "workbench-shared/types";
@@ -645,8 +645,10 @@ export async function discoverProjectIdentities(
       signal?.throwIfAborted();
       try {
         const metadata = await readGitProjectMetadata(rootPath, signal);
-        const identityKey = metadata?.origin ? remoteProjectKey(metadata.origin)
-          : localProjectKey(metadata?.commonGitDirectory ?? rootPath);
+        // A portable identity is sticky: publishing one copy to an origin must not split it from its siblings.
+        const identityKey = metadata?.identity ? portableProjectKey(metadata.identity)
+          : metadata?.origin ? remoteProjectKey(metadata.origin)
+            : localProjectKey(metadata?.commonGitDirectory ?? rootPath);
         classifications.set(key, { identityKey, excluded: false });
       } catch (error) {
         signal?.throwIfAborted();

@@ -135,6 +135,7 @@ const databaseReleases = Object.freeze({
   mcpWorkbenchEvents: release(125, "cb4f9503d8cfad732e9b785bdc2d2e89df5ea4babccbe4f77892770a11e9b8d6"),
   proposalSizeHistory: release(126, "d6fc8adc8331a00670455cd23e64dca5ae43e95f614c100c02abc6bc61cd3b05"),
   turnEdits: release(127, "1f259b482b7d79c897848380c8bf247dd05bf2df98f659c42f42cf9b098a0ca9"),
+  portableProjectIdentity: release(128, "983d09bbf48e38dfac6bc0609f59343a0ce36357e3f5b23a945ee334e936aacf"),
 });
 
 export default databaseReleases;

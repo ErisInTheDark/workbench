@@ -1,4 +1,4 @@
-/* Exports: none; tests protect peer HTTP conformance and rejection of unpinned mutations. */
+/* Exports: none; tests protect peer HTTP conformance, rejection of unpinned mutations, and clone refusals before any bundle byte. */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import { createServer } from "node:http";
@@ -18,6 +18,8 @@ test("peer HTTP inputs repair additive drift and isolated haves without inventin
     transitions: {
       run: async <TValue>(_root: string, operation: () => Promise<TValue>) => await operation(),
     },
+    creation: { checkPlacement: async () => assert.fail("no clone here"), createWith: async () => assert.fail("no clone here") },
+    rediscover: async () => undefined,
     log: entry => warnings.push(formatProcessLog(entry)),
   });
   const server = createServer((request, response) => void controller.handleHttpRequest(request, response));
@@ -77,4 +79,38 @@ test("peer HTTP inputs repair additive drift and isolated haves without inventin
   assert.ok(warnings.some(message => message.includes("futurePeerField") && message.includes("futureRequestField")));
   assert.ok(warnings.some(message => message.includes("haves.1")));
   assert.ok(warnings.some(message => message.includes("future")));
+});
+
+test("a refused clone placement answers before reading any of the bundle", async context => {
+  const controller = new WorkbenchGitPeerController({
+    resolveRoot: async () => null,
+    transitions: { run: async <TValue>(_root: string, operation: () => Promise<TValue>) => await operation() },
+    creation: {
+      checkPlacement: async () => ({ accepted: false, reason: "exists" }),
+      createWith: async () => assert.fail("A refused placement must not create anything."),
+    },
+    rediscover: async () => undefined,
+    log: entry => assert.fail(formatProcessLog(entry)),
+  });
+  const server = createServer((request, response) => void controller.handleHttpRequest(request, response));
+  context.after(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const manifest = Buffer.from(JSON.stringify({
+    identity: null, origin: "https://example.test/owner/repo.git", objectFormat: "sha1",
+    head: { branch: "main", commit: tip }, upstream: "main",
+  })).toString("base64url");
+  // The bundle never ends, so the answer can only arrive if the receiver decided without reading it.
+  const body = new ReadableStream<Uint8Array>({ start: controller => controller.enqueue(new Uint8Array(16)) });
+  const cancel = new AbortController();
+  context.after(() => cancel.abort());
+  const response = await fetch(`http://127.0.0.1:${address.port}/daemon/git-peer/clone/receive?${new URLSearchParams({
+    parentPath: "/projects", name: "taken", manifest,
+  })}`, { method: "POST", body, duplex: "half", signal: cancel.signal } as RequestInit);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { accepted: false, reason: "exists" });
 });

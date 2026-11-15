@@ -18,6 +18,9 @@ const daemonRequire = createRequire(import.meta.url);
 const { default: WorkbenchGitPeerController } = daemonRequire(
   "../../../daemon/server/git/WorkbenchGitPeerController",
 ) as typeof import("../../../daemon/server/git/WorkbenchGitPeerController");
+const { default: WorkbenchProjectCreationController } = daemonRequire(
+  "../../../daemon/server/project/WorkbenchProjectCreationController",
+) as typeof import("../../../daemon/server/project/WorkbenchProjectCreationController");
 const { default: GitTestFixtureCache } = daemonRequire(
   "../../../daemon/server/lib/workbench/git/GitTestFixtureCache.ts",
 ) as typeof import("../../../daemon/server/lib/workbench/git/GitTestFixtureCache");
@@ -27,13 +30,16 @@ const server = DaemonIdSchema.parse("00000000-0000-4000-8000-000000000002");
 const own = { daemonId: desktop, projectId: ProjectIdSchema.parse("desktop-checkout") };
 const peer = { daemonId: server, projectId: ProjectIdSchema.parse("server-checkout") };
 
-function location(target: GitPeerLocation, hostname: string) {
-  return { target, daemonId: target.daemonId, hostname, name: "workbench", rootPath: `/${hostname}/workbench`,
+function location(target: GitPeerLocation, hostname: string, rootPath = `/${hostname}/workbench`) {
+  return { target, daemonId: target.daemonId, hostname, name: "workbench", rootPath,
     project: { id: target.projectId, kind: "git" as const, lastCommitTimeMs: null, name: "workbench", relativePath: "",
-      rootPath: `/${hostname}/workbench`, roots: [] } };
+      rootPath, roots: [] } };
 }
 
-function harness(transferRelay?: ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"]) {
+const desktopCopy = { daemonId: desktop, projectId: ProjectIdSchema.parse("desktop-copy") };
+type TransferPort = Omit<ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"], "clone">;
+
+function harness(transferRelay?: ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"], sameDevice = false) {
   const positions = new Map<string, GitBranchPosition>();
   const listeners = new Set<() => void>();
   const fetches: Array<{ sender: GitPeerLocation; receiver: GitPeerLocation; settle(error?: Error): void }> = [];
@@ -41,9 +47,10 @@ function harness(transferRelay?: ConstructorParameters<typeof WorkbenchGitPeerSy
     projects: [{
       id: LogicalProjectIdSchema.parse("00000000-0000-4000-8000-0000000000aa"), matchKey: "remote://example.com/workbench",
       label: "workbench",
-      // A second folder on the observed folder's own daemon never counts as a peer.
-      locations: [location(own, "desktop"), location({ daemonId: desktop, projectId: ProjectIdSchema.parse("desktop-worktree") }, "desktop"),
-        location(peer, "server")],
+      // A worktree shares its checkout's repository, so it never counts as a peer.
+      locations: [location(own, "desktop"),
+        location({ daemonId: desktop, projectId: ProjectIdSchema.parse("desktop-worktree") }, "desktop", "/desktop/workbench/.workbench/worktrees/fix"),
+        location(peer, "server"), ...sameDevice ? [location(desktopCopy, "desktop", "/desktop/workbench-copy")] : []],
     }],
     observedProjects: [], summaries: {}, sources: [], catalogues: [], navigation: [],
   };
@@ -74,6 +81,7 @@ function harness(transferRelay?: ConstructorParameters<typeof WorkbenchGitPeerSy
       }),
       integrate: async () => ({ kind: "current" }),
       inspect: async () => ({ head: sha("a"), incoming: sha("b"), ahead: 1, behind: 1 }),
+      clone: async () => ({ accepted: false, reason: "exists" }),
     },
     log: () => undefined,
   });
@@ -104,10 +112,16 @@ async function checkouts(t: test.TestContext) {
     return git(id, "rev-parse", "HEAD");
   };
   const origins = new Map<DaemonId, string>();
+  const projectsRoot = await fs.realpath(await fs.mkdtemp(path.join(fixture.bundleRoot, "projects-")));
+  const rediscovered: string[] = [];
   for (const [id, root] of roots) {
     const controller = new WorkbenchGitPeerController({
       resolveRoot: async () => root,
       transitions: { run: async <T>(_root: string, operation: () => Promise<T>) => operation() },
+      creation: new WorkbenchProjectCreationController({ catalog: {
+        readDiscoverySettings: async () => ({ paths: [projectsRoot] }), discoverCreatedProject: async () => null,
+      } }),
+      rediscover: async rootPath => { rediscovered.push(rootPath); },
       log: entry => assert.fail(entry.subject),
     });
     const http = createServer((request, response) => {
@@ -132,15 +146,32 @@ async function checkouts(t: test.TestContext) {
       generation: 1, failure: null }),
   }) } });
   t.after(() => relay.dispose());
-  const observe = (port: ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"] = relay) => {
-    const h = harness(port);
+  const observe = (port: TransferPort = relay) => {
+    const h = harness({
+      fetch: (...args) => port.fetch(...args), inspect: (...args) => port.inspect(...args),
+      integrate: (...args) => port.integrate(...args), clone: (...args) => relay.clone(...args),
+    });
     h.sync.observe(own, () => undefined);
     h.emit(own, { branch: "main", head: local, peers: [{ ...peer, tip: incoming, ahead: 1, behind: 1 }] });
     t.after(() => h.sync.dispose());
     return h.sync;
   };
-  return { roots, git, write, commit, local, incoming, relay, observe };
+  return { roots, git, write, commit, local, incoming, relay, observe, projectsRoot, rediscovered, execute };
 }
+
+test("a clone streams a folder through the app into a new project on another daemon, sharing one identity", async t => {
+  const f = await checkouts(t);
+  const result = await f.observe().clone({ source: own, destination: { daemonId: server, parentPath: f.projectsRoot, name: "copy" } });
+  const copy = path.join(f.projectsRoot, "copy");
+  assert.deepEqual(result, { accepted: true, path: copy, projectId: null });
+  const git = async (cwd: string, ...args: string[]) => (await f.execute("git", args, { cwd, windowsHide: true })).stdout.trim();
+  assert.equal(await git(copy, "rev-parse", "HEAD"), f.local);
+  const identity = await f.git(desktop, "config", "--get", "workbench.identity");
+  assert.equal(await git(copy, "config", "--get", "workbench.identity"), identity);
+  assert.deepEqual(f.rediscovered, [f.roots.get(desktop)]);
+  const taken = await f.observe().clone({ source: own, destination: { daemonId: server, parentPath: f.projectsRoot, name: "copy" } });
+  assert.deepEqual(taken, { accepted: false, reason: "exists" });
+});
 
 test("fast-forward pulls refuse divergence without changing either checkout", async t => {
   const f = await checkouts(t);
@@ -170,84 +201,88 @@ test("fast-forward pulls advance only the receiver to the existing sender commit
   const result = await f.observe().transfer(GitPeerTransferSchema.parse({
     action: "pull", location: own, peer, mode: "fastForward",
   }));
-  assert.equal(result.kind, "applied");
+  assert.equal(result.kind, "applied", result.kind === "blocked" ? result.reason : undefined);
   assert.equal(await f.git(desktop, "rev-parse", "HEAD"), incoming);
   assert.equal(await f.git(server, "rev-parse", "HEAD"), incoming);
 });
 
-test("rebase pulls rewrite only the sender and fast-forward the published receiver", async t => {
+/** Relays every call while recording which daemon each integration mutated. */
+function recording(f: Awaited<ReturnType<typeof checkouts>>, after?: (receiver: GitPeerLocation) => Promise<void>) {
+  const integrated: DaemonId[] = [];
+  const port: TransferPort = {
+    fetch: f.relay.fetch.bind(f.relay),
+    inspect: f.relay.inspect.bind(f.relay),
+    integrate: async (...args) => {
+      integrated.push(args[0].daemonId);
+      const result = await f.relay.integrate(...args);
+      await after?.(args[0]);
+      return result;
+    },
+  };
+  return { integrated, port };
+}
+
+test("rebase pulls replay only this folder's unpublished commits and never move the peer", async t => {
   const f = await checkouts(t);
+  await f.git(desktop, "update-ref", "-d", "refs/remotes/published/main");
   const checkpointRef = "refs/worktree/workbench/threads/source/checkpoints/1";
-  const checkpoint = await f.git(server, "commit-tree", await f.git(server, "rev-parse", "HEAD^{tree}"),
-    "-p", f.incoming, "-m", "source checkpoint");
-  await f.git(server, "update-ref", checkpointRef, checkpoint);
-  const result = await f.observe().transfer({ action: "pull", location: own, peer, mode: "rebase" });
+  const checkpoint = await f.git(desktop, "commit-tree", await f.git(desktop, "rev-parse", "HEAD^{tree}"),
+    "-p", f.local, "-m", "source checkpoint");
+  await f.git(desktop, "update-ref", checkpointRef, checkpoint);
+  const { integrated, port } = recording(f);
+  const result = await f.observe(port).transfer({ action: "pull", location: own, peer, mode: "rebase" });
   assert.equal(result.kind, "applied");
+  assert.deepEqual(integrated, [desktop]);
   const head = await f.git(desktop, "rev-parse", "HEAD");
-  assert.equal(head, await f.git(server, "rev-parse", "HEAD"));
-  assert.equal(await f.git(desktop, "rev-parse", "HEAD^"), f.local);
-  assert.notEqual(head, f.incoming);
-  assert.equal(await f.git(desktop, "rev-parse", "refs/remotes/published/main"), f.local);
-  assert.equal(await f.git(desktop, "show", "HEAD:incoming.txt"), "incoming");
-  assert.equal(await f.git(server, "show", "HEAD:local.txt"), "local");
-  assert.equal(await f.git(server, "rev-parse", `${checkpointRef}^`), head);
-  assert.equal(await f.git(desktop, "for-each-ref", "--format=%(refname)", "refs/worktree/workbench/threads"), "");
+  assert.equal(await f.git(desktop, "rev-parse", "HEAD^"), f.incoming);
+  assert.equal(await f.git(desktop, "show", "HEAD:local.txt"), "local");
+  assert.equal(await f.git(desktop, "rev-parse", `${checkpointRef}^`), head);
+  assert.equal(await f.git(server, "rev-parse", "HEAD"), f.incoming);
 });
 
-test("merge pulls preserve published commits on both devices without moving the sender", async t => {
+test("rebase pulls refuse to rewrite published local commits without moving either checkout", async t => {
   const f = await checkouts(t);
-  await f.git(server, "update-ref", "refs/remotes/published/main", f.incoming);
-  const result = await f.observe().transfer({ action: "pull", location: own, peer, mode: "merge" });
+  const result = await f.observe().transfer({ action: "pull", location: own, peer, mode: "rebase" });
+  assert.equal(result.kind, "blocked");
+  assert.deepEqual(result.kind === "blocked" && result.location, own);
+  assert.equal(await f.git(desktop, "rev-parse", "HEAD"), f.local);
+  assert.equal(await f.git(server, "rev-parse", "HEAD"), f.incoming);
+});
+
+test("merge pulls join both histories here without moving the peer", async t => {
+  const f = await checkouts(t);
+  const { integrated, port } = recording(f);
+  const result = await f.observe(port).transfer({ action: "pull", location: own, peer, mode: "merge" });
   assert.equal(result.kind, "applied");
+  assert.deepEqual(integrated, [desktop]);
   assert.deepEqual((await f.git(desktop, "rev-parse", "HEAD^1", "HEAD^2")).split(/\r?\n/u), [f.local, f.incoming]);
   assert.equal(await f.git(server, "rev-parse", "HEAD"), f.incoming);
 });
 
-test("published incoming commits refuse rebase on their owner without moving either checkout", async t => {
+test("pushes fast-forward a peer holding nothing new", async t => {
   const f = await checkouts(t);
-  await f.git(server, "update-ref", "refs/remotes/published/main", f.incoming);
-  const result = await f.observe().transfer({ action: "pull", location: own, peer, mode: "rebase" });
+  await f.git(server, "fetch", f.roots.get(desktop)!, "main");
+  await f.git(server, "reset", "--hard", `${f.local}^`);
+  const { integrated, port } = recording(f);
+  const result = await f.observe(port).transfer({ action: "push", location: own, peer });
+  assert.equal(result.kind, "applied");
+  assert.deepEqual(integrated, [server]);
+  assert.equal(await f.git(server, "rev-parse", "HEAD"), f.local);
+  assert.equal(await f.git(desktop, "rev-parse", "HEAD"), f.local);
+});
+
+test("pushes to a peer holding commits this folder lacks ask to pull first and change nothing", async t => {
+  const f = await checkouts(t);
+  const { integrated, port } = recording(f);
+  const result = await f.observe(port).transfer({ action: "push", location: own, peer });
   assert.equal(result.kind, "blocked");
-  assert.deepEqual(result.kind === "blocked" && result.location, peer);
+  assert.match(result.kind === "blocked" ? result.reason : "", /^Pull first/u);
+  assert.deepEqual(integrated, []);
   assert.equal(await f.git(server, "rev-parse", "HEAD"), f.incoming);
   assert.equal(await f.git(desktop, "rev-parse", "HEAD"), f.local);
 });
 
-test("a receiver blocked after sender rebase retains both worktrees and retry completes without another rewrite", async t => {
-  const f = await checkouts(t);
-  const sync = f.observe({
-    fetch: f.relay.fetch.bind(f.relay),
-    inspect: f.relay.inspect.bind(f.relay),
-    integrate: async (...args) => {
-      const result = await f.relay.integrate(...args);
-      if (args[0].daemonId === server && result.kind === "applied") await f.write(desktop, "incoming.txt", "unsaved\n");
-      return result;
-    },
-  });
-  const result = await sync.transfer({ action: "pull", location: own, peer, mode: "rebase" });
-  assert.equal(result.kind, "blocked");
-  assert.equal(result.kind === "blocked" && result.progress, "senderUpdated");
-  const rebased = await f.git(server, "rev-parse", "HEAD");
-  assert.equal(await f.git(server, "rev-parse", "HEAD^"), f.local);
-  assert.equal(await f.git(desktop, "rev-parse", "HEAD"), f.local);
-  assert.equal(await fs.readFile(path.join(f.roots.get(desktop)!, "incoming.txt"), "utf8"), "unsaved\n");
-  await fs.unlink(path.join(f.roots.get(desktop)!, "incoming.txt"));
-  assert.equal((await sync.transfer({ action: "pull", location: own, peer, mode: "rebase" })).kind, "applied");
-  assert.equal(await f.git(server, "rev-parse", "HEAD"), rebased);
-  assert.equal(await f.git(desktop, "rev-parse", "HEAD"), rebased);
-});
-
-test("rebase send replays this device's unpublished work onto the receiving peer", async t => {
-  const f = await checkouts(t);
-  await f.git(desktop, "update-ref", "-d", "refs/remotes/published/main");
-  await f.git(server, "update-ref", "refs/remotes/published/main", f.incoming);
-  const result = await f.observe().transfer({ action: "send", location: own, peer, mode: "rebase" });
-  assert.equal(result.kind, "applied");
-  assert.equal(await f.git(server, "rev-parse", "HEAD"), await f.git(desktop, "rev-parse", "HEAD"));
-  assert.equal(await f.git(server, "rev-parse", "HEAD^"), f.incoming);
-});
-
-test("a lost sender acknowledgement is uncertain and retry converges from actual ancestry", async t => {
+test("a lost integration acknowledgement is uncertain and retry converges from actual ancestry", async t => {
   const f = await checkouts(t);
   let drop = true;
   const sync = f.observe({
@@ -255,59 +290,40 @@ test("a lost sender acknowledgement is uncertain and retry converges from actual
     inspect: f.relay.inspect.bind(f.relay),
     integrate: async (...args) => {
       const result = await f.relay.integrate(...args);
-      if (drop && args[0].daemonId === server && result.kind === "applied") {
+      if (drop && result.kind === "applied") {
         drop = false;
         throw new Error("Connection closed after apply.");
       }
       return result;
     },
   });
-  const result = await sync.transfer({ action: "pull", location: own, peer, mode: "rebase" });
+  const result = await sync.transfer({ action: "pull", location: own, peer, mode: "merge" });
   assert.equal(result.kind, "blocked");
   assert.equal(result.kind === "blocked" && result.progress, "uncertain");
-  const rebased = await f.git(server, "rev-parse", "HEAD");
-  assert.notEqual(rebased, f.incoming);
-  assert.equal(await f.git(desktop, "rev-parse", "HEAD"), f.local);
-  assert.equal((await sync.transfer({ action: "pull", location: own, peer, mode: "rebase" })).kind, "applied");
-  assert.equal(await f.git(desktop, "rev-parse", "HEAD"), rebased);
+  const merged = await f.git(desktop, "rev-parse", "HEAD");
+  assert.notEqual(merged, f.local);
+  assert.equal((await sync.transfer({ action: "pull", location: own, peer, mode: "merge" })).kind, "current");
+  assert.equal(await f.git(desktop, "rev-parse", "HEAD"), merged);
 });
 
-test("concurrent receiver commits are not rewritten after the sender has rebased", async t => {
+test("an older peer is detected before either branch is changed", async t => {
   const f = await checkouts(t);
-  let concurrent = "";
-  const sync = f.observe({
-    fetch: f.relay.fetch.bind(f.relay),
-    inspect: f.relay.inspect.bind(f.relay),
-    integrate: async (...args) => {
-      const result = await f.relay.integrate(...args);
-      if (args[0].daemonId === server && result.kind === "applied") {
-        concurrent = await f.commit(desktop, "concurrent.txt", "concurrent\n");
-      }
-      return result;
-    },
-  });
-  const result = await sync.transfer({ action: "pull", location: own, peer, mode: "rebase" });
-  assert.equal(result.kind, "blocked");
-  assert.equal(result.kind === "blocked" && result.progress, "senderUpdated");
-  assert.equal(await f.git(desktop, "rev-parse", "HEAD"), concurrent);
-  assert.equal(await f.git(server, "rev-parse", "HEAD^"), f.local);
-});
-
-test("an older sender is detected before either branch is changed", async t => {
-  const f = await checkouts(t);
+  await f.git(server, "fetch", f.roots.get(desktop)!, "main");
+  await f.git(server, "reset", "--hard", `${f.local}^`);
+  const base = await f.git(server, "rev-parse", "HEAD");
   const sync = f.observe({
     fetch: f.relay.fetch.bind(f.relay),
     inspect: async (...args) => {
-      if (args[0].daemonId === server) throw new GitPeerUnsupportedError("Update the sender.");
+      if (args[0].daemonId === server) throw new GitPeerUnsupportedError("Update the peer.");
       return f.relay.inspect(...args);
     },
     integrate: async () => assert.fail("No mutation before both daemons support guarded integration."),
   });
-  const result = await sync.transfer({ action: "pull", location: own, peer, mode: "rebase" });
+  const result = await sync.transfer({ action: "push", location: own, peer });
   assert.equal(result.kind, "blocked");
   assert.equal(result.kind === "blocked" && result.progress, "none");
   assert.equal(await f.git(desktop, "rev-parse", "HEAD"), f.local);
-  assert.equal(await f.git(server, "rev-parse", "HEAD"), f.incoming);
+  assert.equal(await f.git(server, "rev-parse", "HEAD"), base);
 });
 
 test("peers are the other daemons' visible folders, fetched once per peer HEAD even when a fetch fails", async () => {
@@ -334,6 +350,14 @@ test("peers are the other daemons' visible folders, fetched once per peer HEAD e
   emit(own, { branch: "main", head: sha("a"), peers: [{ ...peer, tip: sha("c"), ahead: 1, behind: 2 }] });
   assert.deepEqual(handle.read().data?.peers.map(({ state, ahead, behind }) => ({ state, ahead, behind })),
     [{ state: "current", ahead: 1, behind: 2 }]);
+  handle.release();
+});
+
+test("another checkout on the same daemon is a peer, while worktrees of this checkout are not", () => {
+  const { sync, emit } = harness(undefined, true);
+  const handle = sync.observe(own, () => undefined);
+  emit(own, { branch: "main", head: sha("a"), peers: [] });
+  assert.deepEqual(handle.read().data?.peers.map(item => item.projectId), [peer.projectId, desktopCopy.projectId]);
   handle.release();
 });
 

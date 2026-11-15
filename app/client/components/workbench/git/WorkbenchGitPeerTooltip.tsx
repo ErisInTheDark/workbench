@@ -2,7 +2,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { GitPeerAddress, GitPeerTransfer } from "workbench-shared/workbench/git/git-peer-contracts";
+import type { GitPeerAddress, GitPeerPullMode, GitPeerTransfer } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import useWorkspaceObservation from "../../../workbench/app/use-workspace-observation";
 import Disclosure from "../../ui/Disclosure";
@@ -15,8 +15,8 @@ export default function WorkbenchGitPeerTooltip({ location, peer, hostname, bran
   peer: GitPeerAddress;
   hostname: string;
   branch: string | null;
-  action: "pull" | "send";
-  mode: GitPeerTransfer["mode"];
+  action: GitPeerTransfer["action"];
+  mode: GitPeerPullMode;
   unavailable: string | null;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -24,7 +24,7 @@ export default function WorkbenchGitPeerTooltip({ location, peer, hostname, bran
     kind: "gitPeerCommits" as const,
     location: { daemonId: location.daemonId, projectId: location.projectId },
     peer: { daemonId: peer.daemonId, projectId: peer.projectId },
-    branch, action, all: false,
+    branch, action: action === "pull" ? "pull" as const : "send" as const, all: false,
   } : null, [location.daemonId, location.projectId, peer.daemonId, peer.projectId, branch, action, unavailable]);
   const workspace = useWorkbenchWorkspace();
   const snapshot = useWorkspaceObservation(workspace, query);

@@ -1,13 +1,15 @@
 /*
  * Exports:
- * - default WorkbenchFolderPicker: InputList-styled folder explorer over daemon git roots, with a drive browser for adding a projects root.
+ * - default WorkbenchFolderPicker: InputList-styled folder explorer over connected daemons' git roots (optionally one
+ *   daemon's), with a drive browser for adding a projects root.
  */
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode } from "react";
 
 import type { DaemonId } from "workbench-shared/workbench/identity";
 import type { ProjectFolderList } from "workbench-shared/workbench/project/project-creation";
+import { useConnectedDevices } from "../../../workbench/network/use-connected-devices";
 import PrimaryButton from "../../ui/PrimaryButton";
 import { useWorkbenchClientController } from "../workbench-client-context";
 import { BackArrowIcon, FolderClosedIcon, FolderGit2Icon, PlusIcon } from "../workbench-icons";
@@ -16,8 +18,6 @@ import { displayFolderPath, FolderPickerState, type FolderPickerAction, type Fol
 
 type Listing = { key: string; phase: "loading" } | { key: string; phase: "ready"; value: ProjectFolderList }
   | { key: string; phase: "failed"; error: string };
-const NO_DAEMONS: readonly never[] = [];
-const noSubscription = (_listener: () => void) => () => {};
 type DaemonRoots = { daemonId: DaemonId; hostname: string; roots: string[] | null; error: string | null };
 type Row = {
   key: string;
@@ -40,14 +40,16 @@ function Message ({ children, tone = "muted" }: { children: ReactNode; tone?: "m
   `}>{children}</p>;
 }
 
-export default function WorkbenchFolderPicker ({ dispatch, state }: {
+export default function WorkbenchFolderPicker ({ dispatch, state, daemonId }: {
   dispatch: Dispatch<FolderPickerAction>;
   state: FolderPickerState;
+  /** Offers only this device's roots, such as the one a copy goes to. */
+  daemonId?: DaemonId;
 }) {
   const mounted = useWorkbenchClientController().mounted;
-  const presentation = mounted?.presentationClient ?? null;
-  const daemons = useSyncExternalStore(presentation?.subscribe ?? noSubscription,
-    () => presentation?.snapshot().data?.daemons ?? NO_DAEMONS, () => NO_DAEMONS);
+  const connected = useConnectedDevices();
+  const daemons = useMemo(() => connected.filter(device => !daemonId || device.daemonId === daemonId)
+    .map(device => ({ id: device.daemonId, hostname: device.hostname })), [connected, daemonId]);
   const daemonKey = daemons.map(daemon => `${daemon.id}:${daemon.hostname}`).join("\0");
   const [rootsRevision, setRootsRevision] = useState(0);
   const [roots, setRoots] = useState<DaemonRoots[] | null>(null);

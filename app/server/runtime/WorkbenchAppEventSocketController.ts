@@ -166,7 +166,7 @@ export default class WorkbenchAppEventSocketController {
     workspaceThreads?: WorkbenchWorkspaceThreads;
     threadPlacements?: WorkbenchThreadPlacementController;
     workspaceDrafts?: WorkbenchWorkspaceDrafts;
-    gitPeers?: Pick<WorkbenchGitPeerSync, "observe" | "transfer">;
+    gitPeers?: Pick<WorkbenchGitPeerSync, "observe" | "transfer" | "clone">;
     agentRelay?: Pick<import("../workspace/WorkbenchAgentRelay").default, "approve" | "revoke" | "reach">;
     /** Records every browser frame for `wb socket spy`. */
     traffic?: Pick<WebSocketTrafficBuffer, "record">;
@@ -404,6 +404,10 @@ export default class WorkbenchAppEventSocketController {
         if (input.method === "workspace/git/peer") {
           if (!this.options.gitPeers) throw new Error("Peer sync is unavailable.");
           return await this.options.gitPeers.transfer(input.params);
+        }
+        if (input.method === "workspace/git/clone") {
+          if (!this.options.gitPeers) throw new Error("Peer sync is unavailable.");
+          return await this.options.gitPeers.clone(input.params);
         }
         if (input.method === "workspace/network/approve") {
           if (!this.options.agentRelay) throw new Error("Agent networking is unavailable.");

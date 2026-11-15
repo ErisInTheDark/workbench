@@ -256,6 +256,35 @@ test("pinned checkouts are catalogued outside discovery folders exactly once", a
   assert.equal(warning.mock.callCount(), 1, "A broken pinned root must be reported, not silently dropped");
 });
 
+test("a portable identity groups copies across paths, beats a later origin, and is catalogued", async (context) => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-project-portable-");
+  const originalWorkbenchLibraryRoot = process.env.WORKBENCH_LIBRARY_ROOT;
+  context.after(async () => {
+    if (originalWorkbenchLibraryRoot === undefined) delete process.env.WORKBENCH_LIBRARY_ROOT;
+    else process.env.WORKBENCH_LIBRARY_ROOT = originalWorkbenchLibraryRoot;
+    await temporary.dispose();
+  });
+  process.env.WORKBENCH_LIBRARY_ROOT ??= path.join(temporary.path, "library");
+  const { discoverProjectIdentities } = await import("./project");
+  const discoveryFolder = path.join(temporary.path, "projects");
+  const identity = "0f5c2a4e-1b2c-4d3e-8f90-123456789abc";
+  const copies = [path.join(discoveryFolder, "wb"), path.join(discoveryFolder, "wb-2")];
+  for (const root of copies) {
+    await fs.mkdir(root, { recursive: true });
+    await git("init", "--quiet", root);
+    await git("-C", root, "config", "workbench.identity", identity);
+  }
+  await git("-C", copies[1]!, "config", "remote.origin.url", "https://example.test/owner/wb.git");
+  const discovered = await discoverProjectIdentities([discoveryFolder]);
+  assert.deepEqual(discovered.data.filter(project => project.kind === "git").map(project => project.identityKey),
+    [`portable://${identity}`, `portable://${identity}`]);
+  const database = new Database(":memory:");
+  context.after(() => database.close());
+  installWorkbenchDatabaseSchema(database);
+  const catalogued = new WorkbenchProjectRepository(database).reconcile(discovered).catalog;
+  assert.equal(catalogued.filter(record => record.project.kind === "git").length, 2);
+});
+
 test("project trees mark exactly the files Git does not track as untracked", async (context) => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-project-untracked-");
   const originalWorkbenchLibraryRoot = process.env.WORKBENCH_LIBRARY_ROOT;

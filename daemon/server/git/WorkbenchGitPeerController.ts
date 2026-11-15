@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchGitPeerController: own this daemon's side of app-relayed peer transfers: held commits, branch bundles,
- *   received bundles, inspected ancestry and expected-tip integration of a peer's branch.
+ *   received bundles, inspected ancestry, expected-tip integration of a peer's branch, and both sides of a folder clone.
  */
 import type http from "node:http";
 import { requestDisconnectAbort } from "workbench-shared/http/request-disconnect-abort";
@@ -9,13 +9,16 @@ import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import {
-  GIT_PEER_NO_BUNDLE_HEADER, GIT_PEER_ROUTES, GIT_PEER_TIP_HEADER, GitBranchNameSchema, GitPeerBundleRequestSchema, GitPeerHavesRequestSchema, GitPeerIntegrateRequestSchema,
-  GitPeerReceiveQuerySchema, type GitPeerAddress, type GitPeerIntegrationResult, type GitPeerApplyOptions,
-  type GitPeerIntegrationSnapshot,
+  GIT_PEER_CLONE_MANIFEST_HEADER, GIT_PEER_NO_BUNDLE_HEADER, GIT_PEER_ROUTES, GIT_PEER_TIP_HEADER, GitBranchNameSchema,
+  GitPeerBundleRequestSchema, GitPeerCloneBundleRequestSchema, GitPeerCloneManifestSchema, GitPeerCloneReceiveQuerySchema,
+  GitPeerHavesRequestSchema, GitPeerIntegrateRequestSchema, GitPeerReceiveQuerySchema, type GitPeerAddress,
+  type GitPeerIntegrationResult, type GitPeerApplyOptions, type GitPeerIntegrationSnapshot,
 } from "workbench-shared/workbench/git/git-peer-contracts";
 import { DaemonIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import WorkbenchGitIntegration from "../lib/workbench/git/WorkbenchGitIntegration";
+import WorkbenchGitPeerClone, { GIT_PEER_CLONE_REFUSED } from "../lib/workbench/git/WorkbenchGitPeerClone";
+import type WorkbenchProjectCreationController from "../project/WorkbenchProjectCreationController";
 import WorkbenchGitPeerTransport, { GitPeerMissingBranchError } from "../lib/workbench/git/WorkbenchGitPeerTransport";
 import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
 import type { createWorktreeGitTransitions } from "./worktree-git-transitions";
@@ -28,6 +31,7 @@ const INVALID_TIP = "0".repeat(40);
 const INVALID_PEER = { daemonId: INVALID_DAEMON_ID, projectId: INVALID_PROJECT_ID };
 const INVALID_HAVES_REQUEST = { projectId: INVALID_PROJECT_ID, peer: INVALID_PEER, branch: INVALID_BRANCH };
 const INVALID_BUNDLE_REQUEST = { projectId: INVALID_PROJECT_ID, branch: INVALID_BRANCH, haves: [] };
+const INVALID_CLONE_QUERY = { parentPath: "/", name: "__invalid_peer_request__", manifest: "__invalid_peer_request__" };
 const INVALID_RECEIVE_QUERY = {
   projectId: INVALID_PROJECT_ID,
   peerDaemonId: INVALID_DAEMON_ID,
@@ -73,6 +77,14 @@ function parse<Schema extends z.ZodType>(
   return conformed.data;
 }
 
+function readManifest(encoded: string) {
+  try {
+    return GitPeerCloneManifestSchema.parse(JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")));
+  } catch {
+    throw new RequestError(400, "Clone manifest is invalid.");
+  }
+}
+
 function sendJson(response: http.ServerResponse, status: number, payload: object) {
   if (response.destroyed || response.writableEnded) return;
   response.writeHead(status, { "Cache-Control": "no-store", "Content-Type": "application/json; charset=utf-8" });
@@ -87,6 +99,10 @@ export default class WorkbenchGitPeerController {
   constructor(private readonly options: {
     resolveRoot(projectId: string): Promise<string | null>;
     transitions: Pick<ReturnType<typeof createWorktreeGitTransitions>, "run">;
+    /** Places and fills a cloned folder as a new project. */
+    creation: Pick<WorkbenchProjectCreationController, "checkPlacement" | "createWith">;
+    /** Re-runs discovery so a folder whose identity changed is re-keyed. */
+    rediscover(rootPath: string): Promise<unknown>;
     log: ProcessLogPort;
   }) {}
 
@@ -137,6 +153,42 @@ export default class WorkbenchGitPeerController {
           sendJson(response, 200, await this.integrate(body.projectId, body.peer, body.branch, body));
           return;
         }
+        case GIT_PEER_ROUTES.cloneBundle: {
+          const body = parse(GitPeerCloneBundleRequestSchema, await readJson(request),
+            { projectId: INVALID_PROJECT_ID }, "clone bundle", this.options.log);
+          const repository = await this.repository(body.projectId);
+          const { manifest, identified, bundle, done } = await WorkbenchGitPeerClone.open(repository, cancellation.signal);
+          response.writeHead(200, {
+            "Cache-Control": "no-store", "Content-Type": "application/x-git-bundle",
+            [GIT_PEER_CLONE_MANIFEST_HEADER]: Buffer.from(JSON.stringify(manifest)).toString("base64url"),
+          });
+          try {
+            await Promise.all([pipeline(bundle, response), done]);
+          } catch (error) {
+            if (!cancellation.signal.aborted) this.options.log({ source: "GIT", subject: "peer clone bundle", status: "failed", error });
+            response.destroy();
+          } finally {
+            // The sender just gained its portable identity; rediscovery re-keys it to match the copy.
+            if (identified) await this.options.rediscover(repository.root).catch((error: unknown) =>
+              this.options.log({ source: "GIT", subject: "peer clone identity", status: "failed", error }));
+          }
+          return;
+        }
+        case GIT_PEER_ROUTES.cloneReceive: {
+          const query = parse(GitPeerCloneReceiveQuerySchema, Object.fromEntries(url.searchParams),
+            INVALID_CLONE_QUERY, "clone receive", this.options.log);
+          const manifest = readManifest(query.manifest);
+          const placement = { parentPath: query.parentPath, name: query.name };
+          const checked = await this.options.creation.checkPlacement(placement);
+          // A refused placement answers before any bundle byte is read, so the relay stops the sender at once.
+          if (!checked.accepted) {
+            sendJson(response, 200, checked);
+            return;
+          }
+          sendJson(response, 200, await this.options.creation.createWith(placement,
+            projectPath => WorkbenchGitPeerClone.populate(projectPath, manifest, request, cancellation.signal)));
+          return;
+        }
         case GIT_PEER_ROUTES.inspect: {
           const body = parse(GitPeerHavesRequestSchema, await readJson(request),
             INVALID_HAVES_REQUEST, "inspect integration", this.options.log);
@@ -150,7 +202,8 @@ export default class WorkbenchGitPeerController {
       }
     } catch (error) {
       if (cancellation.signal.aborted) return;
-      const status = error instanceof RequestError ? error.status : error instanceof GitPeerMissingBranchError ? 409 : 500;
+      const status = error instanceof RequestError ? error.status
+        : error instanceof GitPeerMissingBranchError || error instanceof Error && error.name === GIT_PEER_CLONE_REFUSED ? 409 : 500;
       if (status === 500) this.options.log({ source: "GIT", subject: `peer ${url.pathname}`, status: "failed", error });
       if (response.headersSent) response.destroy();
       else sendJson(response, status, { error: bounded(error) });

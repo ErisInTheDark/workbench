@@ -1,10 +1,10 @@
 /*
  * Exports:
- * - default WorkbenchProjectNavigation: maintain current project addresses, resolve routes, hrefs, tab destinations, and live thread owners, and notify subscribers when addresses change.
+ * - default WorkbenchProjectNavigation: maintain current project addresses, resolve routes, hrefs, tab destinations (including folder copies), and live thread owners, and notify subscribers when addresses change.
  */
 import type { WorkbenchLogicalProject, WorkbenchProjectAlias, WorkbenchProjectOption } from "workbench-shared/types";
 import {
-  createHomeRoute, createInvalidWorkbenchRoute, createProjectRoute, createProjectSelectionRoute, createWorkbenchHref,
+  createHomeRoute, createInvalidWorkbenchRoute, createNewProjectRoute, createProjectRoute, createProjectSelectionRoute, createWorkbenchHref,
   formatWorkbenchTab, parseWorkbenchRouteFromLocation, withProjectSelection, withFileTabs, WORKBENCH_ROUTE_MARKER,
   type WorkbenchRoute,
 } from "workbench-shared/workbench/navigation/workbench-route";
@@ -196,6 +196,16 @@ export default class WorkbenchProjectNavigation {
       view: "git",
       gitTarget: { folderAddress: address.length ? address : null, object, path },
     });
+  }
+
+  /** A new project tab copying `location` onto the device named `device`. */
+  copyRoute(location: ProjectLocationReference, device: string): WorkbenchRoute {
+    return createNewProjectRoute({ folderAddress: ProjectFolderAddress.forFolder(this.folders, location), device });
+  }
+
+  /** The folder a copying new project tab names; null when the route copies nothing or its folder is gone. */
+  copySourceFor(route: WorkbenchRoute): ProjectFolderOption | null {
+    return route.newProjectCopy ? ProjectFolderAddress.resolve(this.folders, route.newProjectCopy.folderAddress) : null;
   }
 
   /** Daemon workspaces belong to their daemon identity; repository folders match their owner's address. */

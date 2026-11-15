@@ -9,7 +9,7 @@
  * - resolveGitDirectory: resolve ordinary and file-backed Git metadata directories.
  * - isLinkedGitWorktree: distinguish shared worktree metadata from independent Git directories.
  * - readRegisteredGitWorktrees: list concrete worktrees registered by one repository, from Git's metadata files.
- * - readGitProjectMetadata: read local origin identity and worktree classification without network access or a subprocess.
+ * - readGitProjectMetadata: read origin, portable `workbench.identity` and worktree classification without network access or a subprocess.
  * - readGitConfigValue: read one value from Git config text the way `git config --no-includes --get` does.
  * - initGitRepository: create an empty Git repository in an existing folder.
  * - syncGitInfoExclude: replace one owner's block of exact root-anchored paths in the repository's `info/exclude`, keeping other lines.
@@ -266,6 +266,8 @@ export async function readRegisteredGitWorktrees(rootDir: string, signal?: Abort
   return worktrees;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
 /** One value from Git config text with `--no-includes` semantics; the last assignment wins, like `git config --get`. */
 export function readGitConfigValue(text: string, section: string, subsection: string | null, key: string) {
   let inSection = false;
@@ -328,6 +330,8 @@ export async function isLinkedGitWorktree(rootDir: string) {
 
 export async function readGitProjectMetadata(rootDir: string, signal?: AbortSignal): Promise<{
   origin: string | null;
+  /** `workbench.identity`: a portable project identity every Workbench copy of the repository shares. */
+  identity: string | null;
   linkedWorktree: boolean;
   commonGitDirectory: string;
 } | null> {
@@ -338,8 +342,11 @@ export async function readGitProjectMetadata(rootDir: string, signal?: AbortSign
   const linkedWorktree = await hasSharedGitDirectory(gitDirectory);
   const config = await readOptionalFile(path.join(sharedDirectory, "config"));
   signal?.throwIfAborted();
+  const identityValue = config === null ? null : readGitConfigValue(config, "workbench", null, "identity")?.trim().toLowerCase() ?? null;
+  if (identityValue !== null && !UUID.test(identityValue)) throw new Error("Git workbench.identity is not a UUID.");
+  const identity = identityValue;
   let origin = config === null ? null : readGitConfigValue(config, "remote", "origin", "url")?.trim() ?? null;
-  if (origin === null) return { origin: null, linkedWorktree, commonGitDirectory: sharedDirectory };
+  if (origin === null) return { origin: null, identity, linkedWorktree, commonGitDirectory: sharedDirectory };
   if (!origin) throw new Error("Git origin is empty.");
   if (!origin.includes("://") && origin.includes("::")) {
     throw new Error("Git origin uses an unsupported remote helper.");
@@ -354,7 +361,7 @@ export async function readGitProjectMetadata(rootDir: string, signal?: AbortSign
     }
     origin = pathToFileURL(location).href;
   }
-  return { origin, linkedWorktree, commonGitDirectory: sharedDirectory };
+  return { origin, identity, linkedWorktree, commonGitDirectory: sharedDirectory };
 }
 
 async function hasHeadCommit(rootDir: string) {

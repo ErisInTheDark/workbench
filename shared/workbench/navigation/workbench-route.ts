@@ -66,6 +66,8 @@ export interface WorkbenchRoute {
   gitTarget?: WorkbenchGitTarget;
   /** Sidebar folder selection from the `*` url slot. Absent means inherit; null means explicitly no folder. */
   folderAddress?: string[] | null;
+  /** A new project tab started as a copy of the folder at `folderAddress`, placed on the device named `device`. */
+  newProjectCopy?: { folderAddress: readonly string[]; device: string };
   projectId: ProjectId | "";
   selectedProjectIds: readonly string[] | null;
   /** Stats view tab; absent means usage. */
@@ -392,8 +394,8 @@ export function createSettingsRoute(projectId: string): WorkbenchRoute {
   };
 }
 
-export function createNewProjectRoute(): WorkbenchRoute {
-  return { ...createSettingsRoute(""), view: "new-project" };
+export function createNewProjectRoute(copy?: WorkbenchRoute["newProjectCopy"]): WorkbenchRoute {
+  return { ...createSettingsRoute(""), view: "new-project", ...copy ? { newProjectCopy: copy } : {} };
 }
 
 export function createStatsRoute(projectId: string | null = null, tab: WorkbenchStatsTab = "usage"): WorkbenchRoute {
@@ -533,6 +535,13 @@ function parseTabSegments(rawSegments: string[]): WorkbenchRoute {
   }
   if (mode === "settings" && !rest.length) return createSettingsRoute("");
   if (mode === "new-project" && !rest.length) return createNewProjectRoute();
+  if (mode === "new-project") {
+    const marker = rest.indexOf(WORKBENCH_FOLDER_MARKER);
+    const device = rest[marker + 1];
+    return marker > 0 && device && marker + 2 === rest.length
+      ? createNewProjectRoute({ folderAddress: rest.slice(0, marker), device })
+      : createInvalidWorkbenchRoute("New project copies name a folder, then the device to copy it to.");
+  }
   if (mode === "git" && !rest.length) return { ...createGitRoute(""), selectedProjectIds: null };
   if (mode === "git") {
     const gitTarget = WorkbenchGitTarget.parse(rest, WORKBENCH_FOLDER_MARKER);
@@ -859,6 +868,10 @@ export function formatWorkbenchTab(route: WorkbenchRoute): string | undefined {
     return `${route.fileIndex ? "index" : "file"}/${folder?.length ? `${folder.map(encodeRouteSegment).join("/")}/${WORKBENCH_FOLDER_MARKER}/` : ""}${encodeWorkbenchRoutePath(route.filePath)}`;
   }
   if (route.view === "git" && route.gitTarget) return `git/${WorkbenchGitTarget.format(route.gitTarget, WORKBENCH_FOLDER_MARKER)}`;
+  if (route.view === "new-project" && route.newProjectCopy) {
+    const { folderAddress, device } = route.newProjectCopy;
+    return `new-project/${folderAddress.map(encodeRouteSegment).join("/")}/${WORKBENCH_FOLDER_MARKER}/${encodeRouteSegment(device)}`;
+  }
   if (route.view === "settings" || route.view === "new-project" || route.view === "git") return route.view;
   if (route.view === "stats") return route.statsTab && route.statsTab !== "usage" ? `stats/${route.statsTab}` : "stats";
   return undefined;
@@ -906,6 +919,7 @@ export function isSameWorkbenchRoute(left: WorkbenchRoute, right: WorkbenchRoute
     && areDeeplyEqual(left.fileTabs ?? null, right.fileTabs ?? null)
     && (left.fileTabIndex ?? 0) === (right.fileTabIndex ?? 0)
     && areDeeplyEqual(left.gitTarget ?? null, right.gitTarget ?? null)
+    && areDeeplyEqual(left.newProjectCopy ?? null, right.newProjectCopy ?? null)
     && left.threadId === right.threadId
     && (left.statsTab ?? "usage") === (right.statsTab ?? "usage")
     && left.threadOwnerProjectId === right.threadOwnerProjectId

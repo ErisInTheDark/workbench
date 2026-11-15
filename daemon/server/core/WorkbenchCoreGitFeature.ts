@@ -23,6 +23,7 @@ import WorkbenchGitArcFeature from "../git/WorkbenchGitArcFeature";
 import WorkbenchGitCheckoutController from "../git/WorkbenchGitCheckoutController";
 import WorkbenchGitPeerController from "../git/WorkbenchGitPeerController";
 import type WorkbenchProjectCatalogController from "../project/WorkbenchProjectCatalogController";
+import type WorkbenchProjectCreationController from "../project/WorkbenchProjectCreationController";
 import type WorkbenchSubagentFeature from "../subagents/WorkbenchSubagentFeature";
 import WorkbenchThreadGitFeature from "../thread/WorkbenchThreadGitFeature";
 import type WorkbenchThreadStateFeature from "../thread/WorkbenchThreadStateFeature";
@@ -44,6 +45,8 @@ export default class WorkbenchCoreGitFeature {
     transcript: Pick<WorkbenchCoreTranscript, "read">;
     identities: DaemonRuntimeObjects["threadIdentity"];
     projectCatalog: WorkbenchProjectCatalogController;
+    /** The installation's one creation owner, which also places folders cloned from peers. */
+    projectCreation: Pick<WorkbenchProjectCreationController, "checkPlacement" | "createWith">;
     transitions: ReturnType<typeof createWorktreeGitTransitions>;
     agentContext: Pick<WorkbenchAgentContextController, "publish">;
     threadWorkflow: Pick<WorkbenchThreadWorkflowReader, "readEditDenial">;
@@ -156,7 +159,10 @@ export default class WorkbenchCoreGitFeature {
       transitions,
     });
     const resolveCheckoutRoot = async (projectId: string) => (await projectCatalog.resolveProjectById(projectId)).rootPath;
-    this.gitPeer = new WorkbenchGitPeerController({ resolveRoot: resolveCheckoutRoot, transitions, log });
+    this.gitPeer = new WorkbenchGitPeerController({
+      resolveRoot: resolveCheckoutRoot, transitions, creation: ports.projectCreation, log,
+      rediscover: async rootPath => await projectCatalog.discoverCreatedProject(rootPath),
+    });
     // The installation updater already fetches the running checkout on its own schedule.
     const branchPositions = new WorkbenchBranchPositionController({
       resolveRoot: resolveCheckoutRoot, backgroundFetchedElsewhere: [projectRoot], log,

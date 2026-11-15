@@ -1,8 +1,8 @@
-/* Exports: none; tests protect joined peer fetches, tip-only receives and older-daemon detection. */
+/* Exports: none; tests protect joined peer fetches, tip-only receives, older-daemon detection and clone streaming. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DaemonIdSchema, ProjectIdSchema, type DaemonId } from "workbench-shared/workbench/identity";
-import { GIT_PEER_NO_BUNDLE_HEADER, GIT_PEER_TIP_HEADER } from "workbench-shared/workbench/git/git-peer-contracts";
+import { GIT_PEER_CLONE_MANIFEST_HEADER, GIT_PEER_NO_BUNDLE_HEADER, GIT_PEER_TIP_HEADER } from "workbench-shared/workbench/git/git-peer-contracts";
 import WorkbenchGitPeerRelay, { GitPeerUnsupportedError } from "./WorkbenchGitPeerRelay";
 
 const desktop = DaemonIdSchema.parse("00000000-0000-4000-8000-000000000001");
@@ -57,6 +57,30 @@ test("concurrent fetches of one branch join, and a sender with nothing new recor
 test("a daemon without peer routes is reported as needing an update", async () => {
   const { instance } = relay(() => new Response(null, { status: 404 }));
   await assert.rejects(instance.fetch(sender, receiver, "main"), GitPeerUnsupportedError);
+});
+
+test("a clone streams the sender's bundle and manifest into the receiver, and a refusal ends the sender's stream", async () => {
+  let senderCancelled = false;
+  const { instance, calls, retained } = relay(async (url, init) => {
+    if (url.pathname.endsWith("/clone/bundle")) {
+      const body = new ReadableStream<Uint8Array>({
+        start: controller => controller.enqueue(new Uint8Array([1, 2, 3])),
+        cancel: () => { senderCancelled = true; },
+      });
+      return new Response(body, { headers: { [GIT_PEER_CLONE_MANIFEST_HEADER]: "manifest" } });
+    }
+    assert.ok(init.body instanceof ReadableStream);
+    return Response.json({ accepted: false, reason: "exists" });
+  });
+  const result = await instance.clone(sender, { daemonId: desktop, parentPath: "/projects", name: "workbench" });
+  assert.deepEqual(result, { accepted: false, reason: "exists" });
+  const receive = calls[1]!;
+  assert.equal(receive.url.origin, "http://desktop.test");
+  assert.equal(receive.url.pathname, "/daemon/git-peer/clone/receive");
+  assert.deepEqual(Object.fromEntries([...receive.url.searchParams].filter(([key]) => key !== "wb-daemon")),
+    { parentPath: "/projects", name: "workbench", manifest: "manifest" });
+  assert.equal(senderCancelled, true);
+  assert.deepEqual(retained, []);
 });
 
 test("inspection rejects missing ancestry rather than inventing mutation inputs", async t => {

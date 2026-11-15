@@ -1,38 +1,50 @@
-/* Exports: default WorkbenchGitPeerTransferButton: Pull/Send with one peer device's folder, previewing its commits on hover. */
+/*
+ * Exports: default WorkbenchGitPeerTransferButton: Pull from, or fast-forward Push to, one peer folder treated as a remote,
+ * previewing the commits that would move on hover.
+ */
 "use client";
 
 import type { GitPeerAddress } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { useGitPeerState } from "../../../workbench/git/WorkbenchGitPeerState";
+import PrimaryButton from "../../ui/PrimaryButton";
+import Tooltip from "../../ui/Tooltip";
+import { ArrowUpIcon } from "../workbench-icons";
 import { useWorkbenchWorkspace } from "../WorkbenchWorkspaceContext";
 import WorkbenchGitPeerTooltip from "./WorkbenchGitPeerTooltip";
 import WorkbenchGitSyncButton from "./WorkbenchGitSyncButton";
 
-export default function WorkbenchGitPeerTransferButton({ location, peer: address, action, showCount = false, className }: {
+export default function WorkbenchGitPeerTransferButton({ location, peer: address, action, className }: {
   location: ProjectLocationReference;
   peer: GitPeerAddress;
-  action: "pull" | "send";
-  showCount?: boolean;
+  action: "pull" | "push";
   className?: string;
 }) {
   const { state, snapshot } = useGitPeerState(useWorkbenchWorkspace(), location);
   const peer = snapshot.data?.peers.find(item => item.daemonId === address.daemonId && item.projectId === address.projectId);
-  const busy = snapshot.busy?.peerKey === `${address.daemonId}/${address.projectId}` && snapshot.busy.action === action
+  const running = snapshot.busy?.peerKey === `${address.daemonId}/${address.projectId}` && snapshot.busy.action === action
     ? snapshot.busy.mode : null;
   const current = peer?.state === "current" ? peer : null;
-  const fastForward = Boolean(current && (action === "pull"
-    ? current.ahead === 0 && current.behind > 0
-    : current.behind === 0 && current.ahead > 0));
-  const count = peer ? action === "pull" ? peer.behind : peer.ahead : 0;
-  return <WorkbenchGitSyncButton
-    location={location} verb={action === "pull" ? "Pull" : "Send"} className={className}
-    fastForward={fastForward} busyMode={busy} disabled={!state || !current || snapshot.busy !== null}
-    menuId={`git-peer-${action}-${address.daemonId}-${address.projectId}`}
-    count={showCount ? count : null}
-    onTransfer={mode => { if (state && current) void state.transfer(action, current, mode); }}
-    tooltip={(mode, unavailable) => <WorkbenchGitPeerTooltip
-      key={`${location.daemonId}/${location.projectId}/${address.daemonId}/${address.projectId}/${snapshot.data?.branch}/${action}`}
-      location={location} peer={address} hostname={peer?.hostname ?? "peer"} branch={snapshot.data?.branch ?? null}
-      action={action} mode={mode} unavailable={unavailable ?? (!current ? "Device unavailable" : null)} />}
-  />;
+  const disabled = !state || !current || snapshot.busy !== null;
+  const preview = (mode: Parameters<typeof WorkbenchGitPeerTooltip>[0]["mode"], unavailable: string | null) => <WorkbenchGitPeerTooltip
+    key={`${location.daemonId}/${location.projectId}/${address.daemonId}/${address.projectId}/${snapshot.data?.branch}/${action}`}
+    location={location} peer={address} hostname={peer?.hostname ?? "peer"} branch={snapshot.data?.branch ?? null}
+    action={action} mode={mode} unavailable={unavailable ?? (!current ? "Device unavailable" : null)} />;
+  if (action === "pull") {
+    return <WorkbenchGitSyncButton
+      location={location} className={className}
+      fastForward={Boolean(current && current.ahead === 0 && current.behind > 0)} busyMode={running} disabled={disabled}
+      menuId={`git-peer-pull-${address.daemonId}-${address.projectId}`}
+      onTransfer={mode => { if (state && current) void state.transfer(current, { action: "pull", mode }); }}
+      tooltip={preview}
+    />;
+  }
+  return <Tooltip placement="top" interactive content={preview("fastForward", null)}>
+    <span className="inline-flex shrink-0">
+      <PrimaryButton shape="compact" className={className} disabled={disabled} pendingHalo={running !== null}
+        onClick={() => { if (state && current) void state.transfer(current, { action: "push" }); }}>
+        <ArrowUpIcon size={14} className="mr-1 shrink-0" />Push {current?.ahead ?? ""}
+      </PrimaryButton>
+    </span>
+  </Tooltip>;
 }

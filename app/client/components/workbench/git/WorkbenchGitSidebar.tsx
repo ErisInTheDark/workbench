@@ -86,7 +86,8 @@ export default function WorkbenchGitSidebar({ location, route, onAskAgent }: {
   return (
     <WorkbenchOperationsContext.Provider value={daemon}>
       <section className="shrink-0 pb-3 pl-2">
-        <WorkbenchGitSyncCard location={location} onAskAgent={onAskAgent} openGit={openGit} />
+        <WorkbenchGitSyncCard location={location} onAskAgent={onAskAgent} openGit={openGit}
+          onCopy={device => navigate(navigator.copyRoute(location, device), { tab: "durable" })} />
         <UnclaimedRow active={object?.kind === "changes"} href={templates?.changes} />
         <ObjectRows location={location} object={object} open={openObject} commitHref={commitHref} stashHref={stashHref} peers={peers} />
       </section>

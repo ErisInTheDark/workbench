@@ -58,7 +58,7 @@ export default function WorkbenchGitObjectTooltip({ location, object, subject, a
     </div>
     {unpushed || unsent ? <div className="flex flex-wrap gap-3 text-[0.76rem] text-accent">
       {unpushed ? <span className="inline-flex items-center gap-1"><ArrowUpIcon size={12} />Not on upstream</span> : null}
-      {unsent ? <span className="inline-flex items-center gap-1"><SendHorizontalIcon size={12} />Missing on a device</span> : null}
+      {unsent ? <span className="inline-flex items-center gap-1"><SendHorizontalIcon size={12} />Not pushed to a device</span> : null}
     </div> : null}
   </div>;
 }

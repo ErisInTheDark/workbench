@@ -1,9 +1,9 @@
-/* Exports: default WorkbenchGitSyncButton: preference-aware Pull/Send control choosing fast-forward, the default sync mode, the other one on Shift, or either from its context menu. */
+/* Exports: default WorkbenchGitSyncButton: preference-aware Pull control choosing fast-forward, the default sync mode, the other one on Shift, or either from its context menu. */
 "use client";
 
 import type { MouseEvent, ReactNode } from "react";
 import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
-import type { GitPeerSyncMode, GitPeerTransfer } from "workbench-shared/workbench/git/git-peer-contracts";
+import type { GitPeerPullMode, GitPeerSyncMode } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import PrimaryButton from "../../ui/PrimaryButton";
 import Tooltip from "../../ui/Tooltip";
@@ -13,13 +13,12 @@ import { useSettings } from "../use-settings";
 import { useWorkbenchClientState } from "../workbench-client-state-context";
 import { GitFastForwardIcon, GitMergeIcon, GitRebaseIcon } from "../workbench-icons";
 
-type SyncMode = GitPeerTransfer["mode"];
+type SyncMode = GitPeerPullMode;
 
 export default function WorkbenchGitSyncButton({
-  location, verb, fastForward, busyMode, disabled, menuId, count = null, className, tooltip, onTransfer,
+  location, fastForward, busyMode, disabled, menuId, count = null, className, tooltip, onTransfer,
 }: {
   location: ProjectLocationReference;
-  verb: "Pull" | "Send";
   /** Nothing local would be rewritten or merged, so the mode choice does not apply. */
   fastForward: boolean;
   /** The mode of this button's transfer while it runs. */
@@ -50,9 +49,9 @@ export default function WorkbenchGitSyncButton({
     const bounds = event.currentTarget.getBoundingClientRect();
     menu.openContextMenu({ x: bounds.left, y: bounds.bottom, menu: {
       id: menuId,
-      label: `${verb} mode`,
+      label: "Pull mode",
       items: (["merge", "rebase"] as const).map(mode => ({
-        id: mode, label: `${verb} with ${mode}`, onSelect: () => transfer(mode),
+        id: mode, label: `Pull with ${mode}`, onSelect: () => transfer(mode),
       })),
     } });
   };
@@ -63,7 +62,7 @@ export default function WorkbenchGitSyncButton({
         onContextMenu={openMenu}
         onClick={event => transfer(fastForward ? "fastForward" : event.shiftKey ? alternate : defaultMode)}>
         <Icon size={14} className="mr-1.5 shrink-0" />
-        {verb}{count !== null ? ` ${count}` : ""}{selected !== "fastForward" ? ` · ${selected}` : ""}
+        Pull{count !== null ? ` ${count}` : ""}{selected !== "fastForward" ? ` · ${selected}` : ""}
       </PrimaryButton>
     </span>
   </Tooltip>;

@@ -1,14 +1,15 @@
 /*
  * Exports:
  * - GitBranchNameSchema: a branch name safe to place under `refs/heads/` and peer tracking refs.
- * - GitPeerAddressSchema/GitPeerAddress: one folder on another daemon sharing a folder's logical project.
+ * - GitPeerAddressSchema/GitPeerAddress: another folder, on any daemon, sharing a folder's logical project.
  * - GitPeerCommitsRequestSchema/GitPeerCommitsRequest: directional preview or full-history demand.
  * - GitPeerCommitSchema/GitPeerCommitsSchema/GitPeerCommits: transferable commit subjects from captured branch tips.
  * - GitUpstreamSchema/GitUpstream: a branch's upstream name and counts against it.
  * - GitBranchPositionSchema/GitBranchPosition: a checkout's branch, HEAD, upstream and counts against each requested peer's tracking ref.
  * - GitPeerStatusSchema/GitPeerStatus, WorkspaceGitPeersSchema/WorkspaceGitPeers: the app's upstream and peer rows for one folder.
- * - GitPeerTransferSchema/GitPeerTransfer: a browser Pull or Send, including fast-forward-only intent.
- * - GitPeerSyncModeSchema/GitPeerSyncMode: user-selected merge or sender-side rebase policy.
+ * - GitPeerTransferSchema/GitPeerTransfer: a browser Pull (with its integration mode) or fast-forward Push.
+ * - GitPeerPullModeSchema/GitPeerPullMode: how a pull integrates: fast-forward only, merge or local rebase.
+ * - GitPeerSyncModeSchema/GitPeerSyncMode: user-selected merge or local-rebase pull policy.
  * - GitPeerTransferResultSchema/GitPeerTransferResult: complete or device-specific interrupted transfer.
  * - GitPeerIntegrationSnapshotSchema/GitPeerIntegrationSnapshot: inspected receiver and incoming tips with ancestry counts.
  * - GitPeerApplyOptions: pinned tips and local integration mode for one guarded mutation.
@@ -17,6 +18,9 @@
  *   and the marker for a receive without a bundle.
  * - GitPeerHavesRequestSchema, GitPeerBundleRequestSchema, GitPeerReceiveQuerySchema, GitPeerIntegrateRequestSchema,
  *   GitPeerHavesResultSchema, GitPeerReceiveResultSchema: daemon HTTP bodies for one app-relayed transfer.
+ * - GIT_PEER_CLONE_MANIFEST_HEADER, GitPeerCloneManifestSchema/GitPeerCloneManifest, GitPeerCloneBundleRequestSchema,
+ *   GitPeerCloneReceiveQuerySchema: daemon HTTP shapes for one app-relayed clone.
+ * - GitPeerCloneSchema/GitPeerClone: a browser request to clone a folder into a new project folder on any daemon.
  * - GitPeerFetchQuestionSchema/GitPeerFetchQuestion, GitPeerFetchOutcomeSchema/GitPeerFetchOutcome: a daemon's relayed
  *   request to fetch a named peer's branch for `wb git integrate`, and its answer.
  */
@@ -37,6 +41,7 @@ export const GitBranchNameSchema = z.string().min(1).max(255)
 export const GitPeerAddressSchema = z.object({ daemonId: DaemonIdSchema, projectId: ProjectIdSchema }).strict();
 export type GitPeerAddress = z.infer<typeof GitPeerAddressSchema>;
 
+/** Previews keep `send` for commits the peer lacks: daemons of every version answer it. */
 export const GitPeerCommitsRequestSchema = z.object({
   peer: GitPeerAddressSchema,
   branch: GitBranchNameSchema,
@@ -105,15 +110,18 @@ export type WorkspaceGitPeers = z.infer<typeof WorkspaceGitPeersSchema>;
 
 export const GitPeerSyncModeSchema = z.enum(["merge", "rebase"]);
 export type GitPeerSyncMode = z.infer<typeof GitPeerSyncModeSchema>;
-const transferMode = GitPeerSyncModeSchema.or(z.literal("fastForward"));
+export const GitPeerPullModeSchema = GitPeerSyncModeSchema.or(z.literal("fastForward"));
+export type GitPeerPullMode = z.infer<typeof GitPeerPullModeSchema>;
+const transferMode = GitPeerPullModeSchema;
 
-/** `pull` brings the peer's commits into `location`; `send` has the peer pull from `location`. */
-export const GitPeerTransferSchema = z.object({
-  action: z.enum(["pull", "send"]),
-  location: ProjectLocationReferenceSchema,
-  peer: GitPeerAddressSchema,
-  mode: transferMode,
-}).strict();
+/**
+ * A peer folder is a remote: `pull` integrates its commits into `location` alone; `push` fast-forwards the peer to
+ * `location` and refuses while the peer holds commits `location` lacks.
+ */
+export const GitPeerTransferSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("pull"), location: ProjectLocationReferenceSchema, peer: GitPeerAddressSchema, mode: transferMode }).strict(),
+  z.object({ action: z.literal("push"), location: ProjectLocationReferenceSchema, peer: GitPeerAddressSchema }).strict(),
+]);
 export type GitPeerTransfer = z.infer<typeof GitPeerTransferSchema>;
 
 export const GitPeerIntegrationResultSchema = z.discriminatedUnion("kind", [
@@ -139,7 +147,7 @@ export const GitPeerTransferResultSchema = z.discriminatedUnion("kind", [
   }).strict(),
   z.object({
     kind: z.literal("blocked"), location: GitPeerAddressSchema,
-    progress: z.enum(["none", "senderUpdated", "uncertain"]),
+    progress: z.enum(["none", "uncertain"]),
     reason: z.string().max(1024), conflicts: z.array(z.string()),
   }).strict(),
 ]);
@@ -151,8 +159,36 @@ export const GIT_PEER_ROUTES = {
   receive: "/daemon/git-peer/receive",
   inspect: "/daemon/git-peer/integration/inspect",
   integrate: "/daemon/git-peer/integration/apply",
+  cloneBundle: "/daemon/git-peer/clone/bundle",
+  cloneReceive: "/daemon/git-peer/clone/receive",
 } as const;
 export const GIT_PEER_TIP_HEADER = "x-workbench-git-tip";
+/** Carries a clone bundle's manifest as base64url JSON beside its body. */
+export const GIT_PEER_CLONE_MANIFEST_HEADER = "x-workbench-git-clone";
+
+/** What a clone receiver recreates beside the bundle's refs: its project identity, origin, object format and checkout. */
+export const GitPeerCloneManifestSchema = z.object({
+  /** The sender's `workbench.identity`; every Workbench copy of an origin-less repository carries one. */
+  identity: z.uuid().nullable(),
+  /** A network origin URL; local and `file:` origins stay home. */
+  origin: z.string().min(1).max(2048).nullable(),
+  objectFormat: z.enum(["sha1", "sha256"]),
+  head: z.object({ branch: GitBranchNameSchema.nullable(), commit: sha }).strict(),
+  /** The checked-out branch's upstream branch on origin, such as `main`. */
+  upstream: GitBranchNameSchema.nullable(),
+}).strict();
+export type GitPeerCloneManifest = z.infer<typeof GitPeerCloneManifestSchema>;
+export const GitPeerCloneBundleRequestSchema = z.object({ projectId: ProjectIdSchema }).strict();
+/** The bundle streams as the request body. */
+export const GitPeerCloneReceiveQuerySchema = z.object({
+  parentPath: z.string().min(1).max(4096), name: z.string().min(1).max(255), manifest: z.string().min(1).max(8192),
+}).strict();
+/** A browser request to clone one folder into a new project folder on any daemon. */
+export const GitPeerCloneSchema = z.object({
+  source: GitPeerAddressSchema,
+  destination: z.object({ daemonId: DaemonIdSchema, parentPath: z.string().min(1).max(4096), name: z.string().min(1).max(255) }).strict(),
+}).strict();
+export type GitPeerClone = z.infer<typeof GitPeerCloneSchema>;
 /** Marks a receive that records a tip the receiver already holds, so no bundle body follows. */
 export const GIT_PEER_NO_BUNDLE_HEADER = "x-workbench-git-no-bundle";
 

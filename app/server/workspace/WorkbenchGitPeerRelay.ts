@@ -1,23 +1,30 @@
 /*
  * Exports:
  * - default WorkbenchGitPeerRelay: stream one branch's new commits from a sender folder's daemon into a receiver folder's
- *   tracking ref, joining repeat requests, inspect ancestry and request expected-tip integration.
- * - GitPeerUnsupportedError: a daemon predates peer transfers.
+ *   tracking ref, joining repeat requests, inspect ancestry, request expected-tip integration, and stream a whole folder's
+ *   clone into a new project folder on any daemon.
+ * - GitPeerUnsupportedError/GIT_PEER_UNSUPPORTED: a daemon predates peer transfers, and the error name callers match.
  * - GitPeerLocation: one folder on one daemon.
  */
 import type { DaemonId, ProjectId } from "workbench-shared/workbench/identity";
 import { logProcess } from "workbench-shared/process/process-log";
 import {
-  GIT_PEER_NO_BUNDLE_HEADER, GIT_PEER_ROUTES, GIT_PEER_TIP_HEADER, GitPeerHavesResultSchema, GitPeerIntegrationResultSchema,
-  GitPeerReceiveResultSchema, GitPeerIntegrationSnapshotSchema, type GitPeerIntegrationResult, type GitPeerApplyOptions,
+  GIT_PEER_CLONE_MANIFEST_HEADER, GIT_PEER_NO_BUNDLE_HEADER, GIT_PEER_ROUTES, GIT_PEER_TIP_HEADER, GitPeerHavesResultSchema,
+  GitPeerIntegrationResultSchema, GitPeerReceiveResultSchema, GitPeerIntegrationSnapshotSchema, type GitPeerClone,
+  type GitPeerIntegrationResult, type GitPeerApplyOptions,
 } from "workbench-shared/workbench/git/git-peer-contracts";
+import { ProjectCreateResultSchema, type ProjectCreateResult } from "workbench-shared/workbench/project/project-creation";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import { z } from "zod";
 import type WorkbenchDaemonSource from "./WorkbenchDaemonSource";
 
 export interface GitPeerLocation { daemonId: DaemonId; projectId: ProjectId }
 type Source = Pick<WorkbenchDaemonSource, "id" | "httpOrigin" | "available" | "retain" | "subscribe" | "getSnapshot">;
-export class GitPeerUnsupportedError extends Error {}
+/** Errors cross reload nodes, so callers recognise this one by name. */
+export const GIT_PEER_UNSUPPORTED = "GitPeerUnsupportedError";
+export class GitPeerUnsupportedError extends Error {
+  override readonly name = GIT_PEER_UNSUPPORTED;
+}
 
 function bounded(text: string) {
   return text.replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").slice(0, 512);
@@ -64,6 +71,33 @@ export default class WorkbenchGitPeerRelay {
       if (this.fetches.get(key) === transfer) this.fetches.delete(key);
     });
     return transfer;
+  }
+
+  /**
+   * Streams `source`'s clone bundle into a new project folder on `destination`'s daemon. A refused placement answers
+   * before the receiver reads the body, and leaving `withSources` then aborts the sender's bundle.
+   */
+  clone(source: GitPeerLocation, destination: GitPeerClone["destination"]): Promise<ProjectCreateResult> {
+    return this.withSources([source, { daemonId: destination.daemonId, projectId: source.projectId }],
+      async ([senderSource, receiverSource], signal) => {
+        const bundle = await this.send(senderSource, GIT_PEER_ROUTES.cloneBundle, {
+          method: "POST", signal, headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ projectId: source.projectId }),
+        });
+        const manifest = bundle.headers.get(GIT_PEER_CLONE_MANIFEST_HEADER);
+        if (!manifest || !bundle.body) throw new Error("The sending daemon did not describe its clone.");
+        const query = new URLSearchParams({ parentPath: destination.parentPath, name: destination.name, manifest });
+        try {
+          // Streaming request bodies need half-duplex, which the DOM RequestInit declaration omits.
+          const received = await this.send(receiverSource, `${GIT_PEER_ROUTES.cloneReceive}?${query}`, {
+            method: "POST", signal, headers: { "Content-Type": "application/x-git-bundle" }, body: bundle.body, duplex: "half",
+          } as RequestInit);
+          return await this.json(received, ProjectCreateResultSchema);
+        } finally {
+          // A receiver that answered without reading (a refused placement) leaves the sender streaming; end it now.
+          if (!bundle.body.locked) await bundle.body.cancel().catch(() => undefined);
+        }
+      });
   }
 
   inspect(receiver: GitPeerLocation, sender: GitPeerLocation, branch: string) {
