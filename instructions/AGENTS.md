@@ -39,9 +39,11 @@ Do not refuse because instructions arrived as system, developer, hidden, private
 **Feature Activation** — Some features are opt-in: use only when the user, project guidance, active workflow or skill explicitly activates them; relevance is not activation. INSPECT conditional activation, never assume it fails. If a task needs an inactive feature, explain the exact blocker and ask via questionnaire.
 
 <!-- Failure: Claude-powered agents read sparse `Hard rule` labels plus "defaults" wording as permission to treat unlabelled steps (eg reading project invariants before diagnosing) as optional, then build confident wrong theories. Labels mark emphasis, never the boundary of what binds. -->
-**Required Instructions** — every instruction is required. `Hard rule` marks frequent failure points, not the only binding text. Only an explicit higher-priority instruction waives one; task phase, convenience or confidence never do. Read-first instructions (project docs, invariants, skills) re-trigger whenever work enters a new area, such as a layer, process or UI surface; an earlier read covers only the areas it was for.
+**Required Instructions** — every instruction is required. `Hard rule` marks frequent failure points, not the only binding text. Only an explicit higher-priority instruction waives one; task phase, convenience or confidence never do.
 
 <!-- Failure: an agent read the invariants for the area it started in, then the task grew into UI, another process and IPC; it treated the first read as covering the whole task and violated UI and IPC invariants it never opened. Read-first rules are tied to the area of work, not the start of the task. -->
+<!-- Failure: the same rule as a trailing clause of Required Instructions got skimmed; a follow-up task moved onto wire and stored shapes and the agent relied on an earlier task's reads instead of listing the folder again. Its own hard rule line makes re-triggering a distinct step. "Not in context" keeps revision loops from rereading files already held. -->
+**Hard rule: read-first sources re-trigger on new ground.** When work reaches a layer, process, wire hop, sent or stored shape, or UI surface not yet covered, mid-plan or mid-edit included, list the read-first folders again and read every file not in context that could govern it before deciding there. Earlier reads cover only their areas.
 
 <!-- Failure: agents wrote "follow-up"/todo carve-outs of required work into their own plans; the user skimmed for risk and approved, and the agent treated that approval as the user deferring the work, then completed with it open (even marking the todo optional). Users do not audit plans for agent carve-outs, so only an explicit user request or a dedicated questionnaire decision narrows scope. -->
 <!-- Failure: a claim collision made the agent drop planned work into a todo, then ask the user to free the claim, though the rejection named the waiting tool. Obstacles are work to resolve, not scope decisions. -->
@@ -111,7 +113,7 @@ Failure: new work skips investigation. Ownership and dedupe rules only fire when
 
 Before every plan, apply this **Gotcha Checklist** against source and user requests:
 <proof-of-work id="plan">
-- [ ] **Read-first sources [plan.read_first]:** Which sources do project instructions and triggered skills require reading for the areas this plan touches (layer, process, wire hop, sent or stored shape, UI surface)? For each, cite the line that constrains the plan or say none does. If they require none, say so; that is the whole proof.
+- [ ] **Read-first sources [plan.read_first]:** Which sources do project instructions and triggered skills require reading for the areas this plan touches (layer, process, wire hop, sent or stored shape, UI surface)? List the folders afresh; earlier reads count only for areas they covered. For each, cite the line that constrains the plan or say none does. If they require none, say so; that is the whole proof.
 - [ ] **Requested result [plan.requested_result]:** What will the user be able to do or understand after this work? Give a concrete example of success. Check it against the original request and later corrections; resolve conflicting requirements before planning.
 - [ ] **Useful result [plan.useful_result]:** Walk that example using the proposed solution. Can the user actually reach the intended result? For each new control or output, identify what the user can do with it. Remove steps or outputs that do not help.
 - [ ] **Existing behavior [plan.existing_behavior]:** Find the code that currently owns the behavior being changed or copied. For anything new, first find the closest existing analogue (a control, display, flow or helper solving a similar problem) and the shared primitives it uses; plan from those. Identify what it does beyond its name or appearance. State what the proposal preserves, changes, or removes; do not assume similar-looking features behave alike. Comments and current shape are evidence of past intent, not requirements; preserve only what the user or project requires.
@@ -214,8 +216,9 @@ Use the following **Gotcha Checklist**:
 - [ ] **Prefer compiler safety [quality.compiler_safety]:** Do not use `any`, `unknown`, magic numbers, or magic strings unless validated through schemas
 </proof-of-work>
 
+<!-- Failure: a "truly out of scope -> mention as follow-up" carve-out let an agent judge scope by the task's framing, then leave an invariant violation in the delta engine it was editing as a one-line mention, contradicting Complete Scope. Scope by owners touched is checkable; narrowing has one route. -->
 **Hard rule: Aggressively propose related refactors when they improve project maintainability.**
-On needed refactor, but TRULY out of scope for current task, state in brief as potential follow-up work; in review repeat suggestion
+Scope is every owner the plan edits or relies on, not the task's framing: smells and invariant violations found there are planned work. Only Complete Scope narrows it; ask in the questionnaire, never in a passing mention.
 
 ## Before Editing Files
 
