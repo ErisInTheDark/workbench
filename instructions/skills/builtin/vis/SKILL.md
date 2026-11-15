@@ -45,7 +45,10 @@ After a pick, agents also reverted silently, so users read mockup edits as throw
 why makes the judgement visible. -->
 - **Hard rule: proposed UI lives in its real owner.** New or changed UI (a transcript card, a menu item, a row control) is an edit to the component owning that surface, shown through the real surface (`ThreadPreview`, project providers). The vis file only mounts surfaces and feeds fake data; assembling lookalikes there is redrawing. Alternatives stay tabs: each is a variant the owner reads from a mockup-only seam (Workbench: `useVisVariant`), never collapsed into one design. Mockup edits are real work, not scaffolding: after the pick, keep the picked design, renderability fixes and mockup tooling; remove unpicked variants and product surfaces nothing will wire; record deferred ones as todos. Tell the user what you kept and removed, and why. Same for components unusable in a mockup (prop drilling, context only one parent provides): fix the real component.
 - Use only interaction kinds the product already has; never invent dialogs, popovers or flows it lacks.
-- Editing real components needs the user's agreement to iterate on them, once: their instruction to do so, the `auto` skill, or one questionnaire. On it, enter the workflow's implementation mode and iterate: show renders, never plans or briefs. It ends with the mockup stage; later work needs normal approval.
+<!-- Agents treated mockup component edits as exploratory scaffolding and skipped the frontend skills those files trigger.
+After the user picked, agents also closed the task: they entered review and proposed the mockup edits as a commit, as
+if the mockup were the deliverable. The pick is input to the real build, so it routes back to inspection and a brief. -->
+- Editing real components needs the user's agreement to iterate on them, once: their instruction to do so, the `auto` skill, or one questionnaire. On it, enter the workflow's implementation mode and iterate: show renders, never plans or briefs. Those edits follow every rule real edits do, including skills their files trigger. The agreement ends at the pick: then enter the workflow's inspection mode and brief building the picked design for real, mockup edits included. A pick never closes the task; never propose mockup edits alone.
 - Style with Tailwind classes; both contexts compile them. Theme tokens: `text-text`, `text-fg/muted`, `bg-fg/5`, `border-fg/10`; support light and dark.
 - Frame height follows page content: no viewport-height sizing (`h-screen`, `min-h-screen`, `100vh`). Leave page background transparent.
 - `.html`/`.svg`: add `<link rel="workbench-css">` in `<head>` for project CSS.
@@ -69,11 +72,13 @@ naming them stops the improvising. -->
 <!-- Agents also split one design into independent tab sets (layout × entry × destination) whose combinations
 contradicted each other, left per-story tab sets unlinked so each section showed a different design, and repeated the
 same resting preview under every story with only the caption changed. Users could not compare anything. -->
+<!-- Asked for more experiments, agents also shipped rounds whose options were the same rows with new labels, headings or
+order; users saw nothing to choose between. -->
 **Hard rule: alternatives are always tabs, one full-size preview at a time.**
 
 - One thing, 2-5 alternatives: one `Options` set. Previews real, not placeholder boxes.
 - Several similar things, each with alternatives: list the things one after another down the page, each with its own `Options`. Same designs judged across things (stories, screens, states): give those `Options` one shared `id`, so picking a design anywhere switches every section. Never grid alternatives side by side; never make the things themselves tabs.
-- Each option is one complete design. Never split a design into separate tab sets whose combinations can conflict.
+- Each option is one complete design that changes what the user sees or does; relabelled or reordered copies of one design are one option. Never split a design into separate tab sets whose combinations can conflict.
 - Each section shows a distinct real state of its thing, reached through fake data, route or the user's own interaction. Same preview with another caption is a failure; drop sections that would not differ.
 - Outer tabs (an `Options` around the page) only for genuinely separate mockups or states (empty, error, held key).
 - Tell user in chat what differs between options.
