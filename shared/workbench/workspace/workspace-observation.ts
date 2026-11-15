@@ -577,8 +577,8 @@ export const WorkspaceObservationDeltaSchema = z.object({
 }).strict();
 export type WorkspaceObservationDelta = z.infer<typeof WorkspaceObservationDeltaSchema>;
 
-// A busy arc lists hundreds of claimed paths and proposals, once at the top and again per member; they decompose so
-// one claim or proposal change ships only itself. Inner items stay loose: every patch revalidates the whole entry.
+// A busy arc lists thousands of claimed paths and hundreds of proposals; they decompose so one claim or proposal change
+// ships only itself. Inner items stay loose: every arc patch revalidates the whole entry.
 const pathList = observationShape.keyed((path: string) => path, z.string().min(1));
 const gitArcProposals = observationShape.keyed(
   (proposal: { proposalId: string; rootId?: string }) => `${proposal.rootId ?? ""}/${proposal.proposalId}`, z.json());
@@ -586,6 +586,8 @@ const gitArcProposals = observationShape.keyed(
 const gitArcMemberKey = (member: { threadId: string; rootId: string }) => `${member.threadId}:${member.rootId}`;
 const gitArcShape = observationShape.object({ fields: {
   claimedPaths: pathList, stashedPaths: pathList, proposals: gitArcProposals,
+  memberRefs: observationShape.keyed(gitArcMemberKey, z.json()),
+  // Older daemons still patch whole members; their deltas must apply to the wire value they diffed.
   members: observationShape.keyed(gitArcMemberKey, z.json(), {
     fields: { claimedPaths: pathList, stashedPaths: pathList, proposals: gitArcProposals },
   }),
@@ -595,7 +597,8 @@ const gitArcPlanShape = observationShape.object({ fields: {
   members: observationShape.keyed(gitArcMemberKey, z.json(), { fields: { scopePaths: pathList } }),
 } });
 const entryFields = { gitArc: gitArcShape, gitArcPlan: gitArcPlanShape };
-const entryShape: ObservationShape = { fields: entryFields };
+// A row tick re-reads the entry without its arc; only arc changes conform the arc again.
+const entryShape: ObservationShape = { fields: entryFields, retained: ["gitArc", "gitArcPlan"] };
 // Thread-state revision counters bump on background passes with no visible change; they ride along only with real changes.
 const sidebarRowsShape = observationShape.object({
   schema: WorkbenchThreadSidebarRowSnapshotSchema, incidental: ["revision"],

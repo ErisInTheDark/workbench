@@ -286,7 +286,7 @@ test("app deltas update the exact retained value and a gap re-observes instead o
   assert.match(warnings.join("\n"), /runtime observation resync/u);
 });
 
-test("snapshot repairs preserve sibling rows but a lossy delta retains its base and requests a fresh value", async context => {
+test("repairs preserve sibling rows and a lossy delta drops only its unreadable scope without re-observing", async context => {
   const warnings: string[] = [];
   context.mock.method(console, "warn", (message: string) => warnings.push(message));
   const fixture = createWorkspaceClientFixture();
@@ -311,16 +311,21 @@ test("snapshot repairs preserve sibling rows but a lossy delta retains its base 
   }) }));
   assert.equal(handle.getSnapshot().value?.revision, 2);
   assert.deepEqual(handle.getSnapshot().value?.data?.reloadDirt.dirtyScopes, [scope]);
-  const accepted = handle.getSnapshot().value;
   const offset = socket.sent.length;
   socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({
     kind: "workspaceDelta", delta: { ...address, baseRevision: 2, revision: 3, delta: {
-      set: { data: { ...runtime.data, reloadDirt: { ...runtime.data.reloadDirt, dirtyScopes: [{ ...scope, scope: 3 }] } } },
+      set: { data: { ...runtime.data, reloadDirt: { ...runtime.data.reloadDirt, dirtyScopes: [scope, { ...scope, scope: 3 }] } } },
     } },
   }) }));
-  assert.equal(handle.getSnapshot().value, accepted);
-  const reobserved = await socket.request("workspace/observe", offset);
-  assert.equal(reobserved.params.subscriptionId, request.params.subscriptionId);
+  assert.equal(handle.getSnapshot().value?.revision, 3);
+  assert.deepEqual(handle.getSnapshot().value?.data?.reloadDirt.dirtyScopes, [scope]);
+  socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({
+    kind: "workspaceDelta", delta: { ...address, baseRevision: 3, revision: 4, delta: {
+      objects: { data: { objects: { reloadDirt: { set: { error: "reload failed" } } } } },
+    } },
+  }) }));
+  assert.equal(handle.getSnapshot().value?.data?.reloadDirt.error, "reload failed", "later deltas still apply onto the sender's value");
+  assert.ok(!socket.sent.slice(offset).some(message => message.method === "workspace/observe"), "no full value is re-requested");
   assert.ok(warnings.some(message => message.includes("dirtyScopes")));
   assert.ok(!warnings.join("\n").includes("private-value"));
 });
@@ -360,7 +365,6 @@ test("app-state observations return conformed tables rather than the original pr
   assert.equal(handle.getSnapshot().value?.data?.revision, 5);
   assert.equal(Object.hasOwn(handle.getSnapshot().value?.data ?? {}, "future"), false);
   assert.equal(socket.sent.length, offset);
-  const beforeLoss = handle.getSnapshot().value;
   socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({
     kind: "workspaceDelta", delta: {
       subscriptionId: request.params.subscriptionId, generation: request.params.generation,
@@ -369,9 +373,11 @@ test("app-state observations return conformed tables rather than the original pr
         rows: { ...data.rows, globalPreferences: [{ key: "future-preference", revision: 6 }] } } } },
     },
   }) }));
-  assert.equal(handle.getSnapshot().value, beforeLoss, "dropping an unknown preference row requires a fresh baseline");
-  const reopened = await socket.request("workspace/observe", offset);
-  assert.equal(reopened.params.subscriptionId, request.params.subscriptionId);
+  const lossy = handle.getSnapshot().value;
+  assert.equal(lossy?.revision, 3, "an unreadable row drops alone; a fresh value would drop it again");
+  assert.equal(lossy?.kind === "appState" ? lossy.data?.rows.globalPreferences.length : null, 0);
+  assert.equal(socket.sent.length, offset);
+  assert.ok(warnings.some(message => message.includes("left out")));
 });
 
 test("replaced interest ignores a delayed acknowledgement and cancels its waiter", async context => {

@@ -64,6 +64,28 @@ test("agent completion intent round-trips without completing working or pending-
   } finally { database.close(); }
 });
 
+test("an undecodable thread is left out of reads, never removed by the rewrite that follows them", () => {
+  const database = openDatabase();
+  try {
+    const [broken, intact] = seedIdentities(database, "project", "broken", "intact");
+    assert.ok(broken && intact);
+    const warnings: string[] = [];
+    const repository = new WorkbenchThreadStateRelationalRepository(database, undefined, detail => warnings.push(detail));
+    repository.writeRecords([broken, intact].map(threadId => ({
+      entryKind: "thread" as const, provider: "codex" as const, threadId, title: threadId, activityAt: 1,
+      lifecycle: { kind: "stopped" as const, reason: "userMarkedStopped" as const, settled: false as const },
+      metadata: { archived: false as const, pinned: false, snoozed: false },
+      profile: null, providerObserved: true, settledAt: null, gitHistoryCleanedAt: null, mcpGeneration: null,
+    })));
+    database.prepare("DELETE FROM workbench_top_level_thread_states WHERE thread_id = ?").run(broken);
+    const document = repository.readProject(testProjectIds.project);
+    assert.deepEqual(document.records.map(record => record.threadId), [intact]);
+    assert.match(warnings.join("\n"), new RegExp(`${broken}.*incomplete`, "u"));
+    repository.writeProject(testProjectIds.project, document);
+    assert.ok(database.prepare("SELECT 1 FROM workbench_thread_states WHERE thread_id = ?").get(broken), "the unreadable thread's state survives");
+  } finally { database.close(); }
+});
+
 test("navigation summaries preserve lifecycle counts", () => {
   const database = openDatabase();
   try {
@@ -592,7 +614,8 @@ test("live reads retain parent-status inputs without decoding settled history", 
       INSERT INTO workbench_thread_git_observations(id, thread_id, observation_kind, has_value)
       VALUES ('incomplete-archive-observation', ?, 'arc', 1)
     `).run(archived);
-    const repository = new WorkbenchThreadStateRelationalRepository(database);
+    const warnings: string[] = [];
+    const repository = new WorkbenchThreadStateRelationalRepository(database, undefined, detail => warnings.push(detail));
     assert.deepEqual(new Set(repository.readRecords({ selection: "live", projectId: fixtureIdentityValues.ProjectId["project"] }).map(record => record.threadId)), new Set([live, child]));
     assert.deepEqual(repository.readRecords({ selection: "children", parentThreadId: live! }).map(record => record.threadId), [child]);
     assert.deepEqual(repository.readRecords({ selection: "threads", projectId: fixtureIdentityValues.ProjectId["other"], threadIds: [live!] }), []);
@@ -603,7 +626,9 @@ test("live reads retain parent-status inputs without decoding settled history", 
     assert.deepEqual(repository.readArchiveEligible(2), []);
     database.prepare("UPDATE workbench_thread_retention SET settled_at = 2 WHERE thread_id = ?").run(settled);
     assert.equal(repository.readProjectActivity(fixtureIdentityValues.ProjectId["project"]), 5);
-    assert.throws(() => repository.readRecords({ selection: "threads", threadIds: [archived!] }), /unique summary/);
+    const [incomplete] = repository.readRecords({ selection: "threads", threadIds: [archived!] });
+    assert.equal(incomplete?.gitArc, undefined, "an incomplete cached arc reads as absent");
+    assert.match(warnings.join("\n"), /unique summary/);
     database.prepare("DELETE FROM workbench_thread_git_observations WHERE thread_id = ?").run(archived);
     assert.equal(repository.readRecords({ selection: "project", projectId: fixtureIdentityValues.ProjectId["project"] }).length, 5);
     database.prepare("UPDATE workbench_thread_lifecycle SET lifecycle_kind = 'completed', reason = 'providerInactive', settled = 1 WHERE thread_id = ?").run(live);

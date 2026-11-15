@@ -69,7 +69,7 @@ function fixture(transcriptReservoir?: WorkbenchTranscriptReservoir) {
   return { source, descriptor, created: created.promise, warnings, expireLingering };
 }
 
-test("daemon response and push repairs preserve valid sibling peers and isolate lossy deltas", async context => {
+test("daemon response, push and delta repairs preserve valid sibling peers without resubscribing", async context => {
   const f = fixture();
   context.after(() => f.source.dispose());
   const ready = Promise.withResolvers<void>();
@@ -105,11 +105,13 @@ test("daemon response and push repairs preserve valid sibling peers and isolate 
   socket.notify({ method: "workspace/delta", params: {
     subscriptionId: request.params.subscriptionId, generation: request.params.generation,
     kind: "branchPosition", baseRevision: 2, revision: 3,
-    delta: { set: { position: { branch: "main", head: null, peers: [{ ...peer, ahead: "bad" }] } } },
+    delta: { set: { position: { branch: "main", head: null, peers: [peer, { ...peer, ahead: "bad" }] } } },
   } });
-  assert.equal(handle.getSnapshot().value, accepted);
-  const reopened = await socket.request("workspace/observe", offset);
-  assert.equal(reopened.params.subscriptionId, request.params.subscriptionId);
+  const lossy = handle.getSnapshot().value;
+  assert.ok(lossy?.kind === "branchPosition");
+  assert.equal(lossy.revision, 3);
+  assert.deepEqual(lossy.position?.peers, [peer], "only the unreadable peer is dropped");
+  assert.ok(!socket.sent.slice(offset).some(message => message.method === "workspace/observe"), "a lossy delta does not resubscribe");
   assert.ok(f.warnings.some(message => message.includes("position.peers")));
   assert.ok(!f.warnings.join("\n").includes("private-value"));
 });

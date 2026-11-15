@@ -2,7 +2,7 @@
  * Exports:
  * - default WorkbenchThreadStateGitRepository: own permanent accepted commits (promoted from live arcs, replaced by their
  *   accepted amends, read per thread on demand in full or as refs, timed, looked up by sha, existence read per project) and the
- *   replaceable Git observation cache.
+ *   replaceable Git observation cache, where arcs keep member refs and an unreadable observation reads as absent.
  * - WorkbenchThreadGitObservations: independently absent, null or populated arc and plan cache.
  * - WorkbenchThreadGitCommitTime: one Git-learned time for a permanent commit stored without one.
  */
@@ -11,7 +11,7 @@ import type Database from "better-sqlite3";
 import {
   WorkbenchGitArcLifecycleStateSchema, WorkbenchGitArcPlanStateSchema,
   WorkbenchThreadGitCommitSchema,
-  type WorkbenchGitArcLifecycleState, type WorkbenchGitArcPlanState, type WorkbenchGitArcProposalSummary,
+  type WorkbenchGitArcLifecycleState, type WorkbenchGitArcMemberRef, type WorkbenchGitArcPlanState, type WorkbenchGitArcProposalSummary,
   type WorkbenchThreadGitCommit, type WorkbenchThreadGitCommitRef,
 } from "workbench-shared/workbench/thread/thread-state";
 
@@ -41,8 +41,15 @@ type GitEntry = {
   repo_root: string | null;
   root_id: string | null;
 };
-type ArcMember = NonNullable<WorkbenchGitArcLifecycleState["members"]>[number];
+type ArcMember = WorkbenchGitArcMemberRef;
 type PlanMember = NonNullable<WorkbenchGitArcPlanState["members"]>[number];
+type GitEntryBase = Pick<WorkbenchGitArcPlanState, "checkpointCommit" | "intentDescription" | "intentName" | "updatedAt">;
+type GitEntryFacts = {
+  phase: WorkbenchGitArcLifecycleState["phase"] | null;
+  paths: readonly string[];
+  proposals: WorkbenchGitArcLifecycleState["proposals"];
+  member?: ArcMember | PlanMember;
+};
 type GitObservationRow = { id: string; thread_id: string; observation_kind: ObservationKind; has_value: 0 | 1 };
 type GitPathRow = { entry_id: string; path_index: number; path: string };
 type GitRootRow = { entry_id: string; root_index: number; root_id: string };
@@ -83,7 +90,7 @@ interface GitReadBatch {
 }
 
 export default class WorkbenchThreadStateGitRepository {
-  constructor(private readonly database: Database.Database) {}
+  constructor(private readonly database: Database.Database, private readonly warn: (detail: string) => void = console.warn) {}
 
   read(threadId: string): WorkbenchThreadGitObservations {
     return this.readMany([threadId]).get(threadId)!;
@@ -194,45 +201,54 @@ export default class WorkbenchThreadStateGitRepository {
     `).all(storedProjectId, commitSha) as Array<{ thread_id: string }>).map(({ thread_id }) => thread_id);
   }
 
+  /** An unreadable cached observation reads as absent, which the next live observation replaces; its siblings still load. */
   private decode(observations: readonly GitObservationRow[], batch: GitReadBatch): WorkbenchThreadGitObservations {
     const result: WorkbenchThreadGitObservations = {};
     for (const observation of observations) {
-      if (!observation.has_value) {
-        if (observation.observation_kind === "arc") result.gitArc = null;
-        else result.gitArcPlan = null;
-        continue;
-      }
-      const entries = batch.entries.get(observation.id) ?? [];
-      const summaries = entries.filter((entry) => entry.entry_kind === "summary");
-      if (summaries.length !== 1) throw new Error("Git observation has no unique summary.");
-      const summary = summaries[0]!;
-      const members = entries.filter((entry) => entry.entry_kind === "member");
-      this.requireOrdered(members.map((entry) => entry.entry_index));
-      if (observation.observation_kind === "arc") {
-        result.gitArc = WorkbenchGitArcLifecycleStateSchema.parse({
-          ...this.readBase(summary),
-          ...this.readArcPaths(summary, batch),
-          proposals: this.readProposals(summary.id, batch),
-          ...(members.length ? {
-            members: members.map((entry) => ({
-              ...this.readBase(entry), ...this.readMember(entry, batch), ...this.readArcPaths(entry, batch),
-              proposals: this.readProposals(entry.id, batch),
-            })),
-          } : {}),
-        });
-      } else {
-        result.gitArcPlan = WorkbenchGitArcPlanStateSchema.parse({
-          ...this.readBase(summary),
-          scopePaths: this.readPaths(summary.id, batch),
-          ...(members.length ? {
-            members: members.map((entry) => ({
-              ...this.readBase(entry), ...this.readMember(entry, batch), scopePaths: this.readPaths(entry.id, batch),
-            })),
-          } : {}),
-        });
+      try {
+        if (observation.observation_kind === "arc") result.gitArc = observation.has_value ? this.decodeArc(observation, batch) : null;
+        else result.gitArcPlan = observation.has_value ? this.decodePlan(observation, batch) : null;
+      } catch (error) {
+        this.warn(`Git ${observation.observation_kind} cache of thread ${observation.thread_id} is unreadable: ${
+          error instanceof Error ? error.message.slice(0, 200) : "invalid"}`);
       }
     }
     return result;
+  }
+
+  private decodeEntries(observation: GitObservationRow, batch: GitReadBatch) {
+    const entries = batch.entries.get(observation.id) ?? [];
+    const summaries = entries.filter((entry) => entry.entry_kind === "summary");
+    if (summaries.length !== 1) throw new Error("Git observation has no unique summary.");
+    const members = entries.filter((entry) => entry.entry_kind === "member");
+    this.requireOrdered(members.map((entry) => entry.entry_index));
+    return { summary: summaries[0]!, members };
+  }
+
+  // Caches written before arcs carried member refs also hold member paths and proposals; refs ignore them.
+  private decodeArc(observation: GitObservationRow, batch: GitReadBatch) {
+    const { summary, members } = this.decodeEntries(observation, batch);
+    return WorkbenchGitArcLifecycleStateSchema.parse({
+      ...this.readBase(summary),
+      ...this.readArcPaths(summary, batch),
+      proposals: this.readProposals(summary.id, batch),
+      ...(members.length ? {
+        memberRefs: members.map((entry) => ({ ...this.readBase(entry), ...this.readMember(entry, batch), phase: entry.phase })),
+      } : {}),
+    });
+  }
+
+  private decodePlan(observation: GitObservationRow, batch: GitReadBatch) {
+    const { summary, members } = this.decodeEntries(observation, batch);
+    return WorkbenchGitArcPlanStateSchema.parse({
+      ...this.readBase(summary),
+      scopePaths: this.readPaths(summary.id, batch),
+      ...(members.length ? {
+        members: members.map((entry) => ({
+          ...this.readBase(entry), ...this.readMember(entry, batch), scopePaths: this.readPaths(entry.id, batch),
+        })),
+      } : {}),
+    });
   }
 
   /**
@@ -259,10 +275,8 @@ export default class WorkbenchThreadStateGitRepository {
       const arc = value.gitArc;
       result.gitArc = arc === null ? null : WorkbenchGitArcLifecycleStateSchema.parse({
         ...base(arc), ...arcPaths(arc), proposals: proposals(arc.proposals),
-        ...(arc.members?.length ? {
-          members: arc.members.map((entry) => ({
-            ...base(entry), ...member(entry), ...arcPaths(entry), proposals: proposals(entry.proposals),
-          })),
+        ...(arc.memberRefs?.length ? {
+          memberRefs: arc.memberRefs.map((entry) => ({ ...base(entry), ...member(entry), phase: entry.phase })),
         } : {}),
       });
     }
@@ -371,17 +385,23 @@ export default class WorkbenchThreadStateGitRepository {
       VALUES (?, ?, ?, ?) ON CONFLICT(thread_id, observation_kind) DO UPDATE SET has_value = excluded.has_value
     `).run(id, threadId, kind, value === null ? 0 : 1);
     if (value === null) return;
-    this.writeEntry(id, kind, value, 0);
-    value.members?.forEach((member, memberIndex) => this.writeEntry(id, kind, member, memberIndex, member));
+    if ("claimedPaths" in value) {
+      const paths = value.phase === "stashed" ? value.stashedPaths ?? [] : value.claimedPaths;
+      this.writeEntry(id, kind, value, 0, { phase: value.phase, paths, proposals: value.proposals });
+      value.memberRefs?.forEach((member, memberIndex) => this.writeEntry(id, kind, member, memberIndex, {
+        phase: member.phase, paths: [], proposals: [], member,
+      }));
+    } else {
+      this.writeEntry(id, kind, value, 0, { phase: null, paths: value.scopePaths, proposals: [] });
+      value.members?.forEach((member, memberIndex) => this.writeEntry(id, kind, member, memberIndex, {
+        phase: null, paths: member.scopePaths, proposals: [], member,
+      }));
+    }
   }
 
-  private writeEntry(
-    observationId: string, kind: ObservationKind,
-    value: WorkbenchGitArcLifecycleState | WorkbenchGitArcPlanState | ArcMember | PlanMember,
-    index: number, member?: ArcMember | PlanMember,
-  ) {
+  private writeEntry(observationId: string, kind: ObservationKind, value: GitEntryBase, index: number, facts: GitEntryFacts) {
     const id = randomUUID();
-    const arc = "claimedPaths" in value;
+    const { member } = facts;
     this.database.prepare(`
       INSERT INTO workbench_thread_git_entries(
         id, observation_id, observation_kind, has_value, entry_kind, entry_index,
@@ -390,17 +410,14 @@ export default class WorkbenchThreadStateGitRepository {
     `).run(
       id, observationId, kind, member ? "member" : "summary", index,
       value.checkpointCommit, value.intentName, value.intentDescription, value.updatedAt,
-      arc ? value.phase : null, member?.threadId ?? null,
+      facts.phase, member?.threadId ?? null,
       member?.repoRoot ?? null, member?.rootId ?? null,
     );
     const insertPath = this.database.prepare(`
       INSERT INTO workbench_thread_git_paths(entry_id, path_index, path) VALUES (?, ?, ?)
     `);
-    const paths = arc
-      ? value.phase === "stashed" ? value.stashedPaths : value.claimedPaths
-      : value.scopePaths;
-    paths.forEach((path, pathIndex) => insertPath.run(id, pathIndex, path));
-    if (arc) {
+    facts.paths.forEach((path, pathIndex) => insertPath.run(id, pathIndex, path));
+    if (facts.proposals.length) {
       const insertProposal = this.database.prepare(`
         INSERT INTO workbench_thread_git_proposals(
           entry_id, observation_kind, proposal_index, proposal_id, root_id, status,
@@ -409,7 +426,7 @@ export default class WorkbenchThreadStateGitRepository {
         )
         VALUES (?, 'arc', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
-      value.proposals.forEach((proposal, proposalIndex) => {
+      facts.proposals.forEach((proposal, proposalIndex) => {
         const summary = proposal.summary;
         const totals = summary?.totals ?? null;
         insertProposal.run(

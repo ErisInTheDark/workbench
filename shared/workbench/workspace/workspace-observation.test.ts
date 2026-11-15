@@ -3,12 +3,18 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyObservationDelta, diffObservationValue } from "./observation-patch";
+import {
+  applyObservationDelta, diffObservationValue, observationWire, type ObservationDelta, type ObservationShape,
+} from "./observation-patch";
 import { observationDeltaCause } from "./observation-delta-cause";
 import {
   DaemonWorkspaceObservationSchema, DaemonWorkspaceQuerySchema, WorkspaceObservationSchema, WorkspaceQuerySchema,
   daemonObservationShape, workspaceObservationShape, type WorkspaceObservation,
 } from "./workspace-observation";
+
+/** A receiver following a sender's deltas from the value it last read. */
+const follow = <Value extends object>(value: Value, delta: ObservationDelta, shape: ObservationShape) =>
+  applyObservationDelta({ wire: observationWire(value), view: value }, delta, shape).view;
 
 const threadId = "00000001-0000-4000-8000-000000000000";
 const gitArc = (claimedPaths: string[], proposals: Array<{ proposalId: string; status: "proposed" }>) => ({
@@ -40,7 +46,7 @@ test("file deltas retain unchanged HEAD content at both observation hops", () =>
   for (const shape of [daemonObservationShape("projectFile"), workspaceObservationShape("projectFile")]) {
     const delta = diffObservationValue(first, next, shape)!;
     assert.ok(!JSON.stringify(delta).includes(first.data.headContent));
-    assert.deepEqual(applyObservationDelta(first, delta, shape), next);
+    assert.deepEqual(follow(first, delta, shape), next);
   }
 });
 
@@ -54,7 +60,7 @@ test("peer commit updates preserve unchanged rows at both observation hops", () 
       commits: [{ commit: "c".repeat(40), subject: "new" }, ...first.data.commits] } };
     const delta = diffObservationValue(first, next, shape)!;
     assert.ok(!JSON.stringify(delta).includes("unchanged"));
-    assert.deepEqual(applyObservationDelta(first, delta, shape), next);
+    assert.deepEqual(follow(first, delta, shape), next);
   }
 });
 const member = (activityAt: number) => ({
@@ -81,7 +87,7 @@ test("a member's activity tick ships that member's changed field, not the member
   const updates = delta.objects?.data?.collections?.members?.update ?? [];
   assert.equal(updates.length, 1);
   assert.deepEqual(updates[0]?.delta, { set: { activityAt: 20_000 } });
-  assert.deepEqual(applyObservationDelta(membership(10_000), delta, shape), membership(20_000));
+  assert.deepEqual(follow(membership(10_000), delta, shape), membership(20_000));
 });
 
 test("an unsettled thread's activity tick in project summaries ships only its timestamps, so logs read it as a heartbeat", () => {
@@ -104,7 +110,7 @@ test("a git arc change on a summarised thread ships only the changed claims and 
   const delta = diffObservationValue(before, after, shape)!;
   const shipped = JSON.stringify(delta);
   assert.ok(!shipped.includes("\"title\"") && !shipped.includes("\"a.ts\""), "unchanged row fields and claims stay home");
-  assert.deepEqual(applyObservationDelta(before, delta, shape), after);
+  assert.deepEqual(follow(before, delta, shape), after);
 });
 
 test("one root's claim change in a multi-root arc ships only that member's claim, not every member", () => {
@@ -141,7 +147,7 @@ test("a draft edit ships that draft's changed fields, not the whole presentation
   const after = presentation("typing more", 3);
   const delta = diffObservationValue(before, after, shape)!;
   assert.ok(!JSON.stringify(delta).includes("an untouched draft"), JSON.stringify(delta).slice(0, 300));
-  assert.deepEqual(applyObservationDelta(before, delta, shape), after);
+  assert.deepEqual(follow(before, delta, shape), after);
 });
 
 test("each resolved startup project drops one pending id instead of resending the pending list", () => {
@@ -157,7 +163,7 @@ test("each resolved startup project drops one pending id instead of resending th
   const delta = diffObservationValue(placement(1), placement(2), shape)!;
   assert.deepEqual(delta.collections?.pendingProjectIds, { remove: ["p2"] });
   assert.equal(delta.set, undefined);
-  assert.deepEqual(applyObservationDelta(placement(1), delta, shape), placement(2));
+  assert.deepEqual(follow(placement(1), delta, shape), placement(2));
 });
 
 test("sidebar row protocol v2 is explicit while legacy rows conform compacting to false", () => {
@@ -198,7 +204,7 @@ test("project tree updates ship changed counts and touched nodes, not the whole 
     },
   });
   const before = tree(false);
-  const applied = applyObservationDelta(before, delta, shape);
+  const applied = follow(before, delta, shape);
   assert.deepEqual(applied, tree(true));
   assert.equal(applied.data?.snapshot.tree[0], before.data?.snapshot.tree[0], "untouched nodes keep their identity");
 });

@@ -29,21 +29,11 @@ test("finds one commit owner across permanent history and live proposal evidence
   };
   assert.deepEqual(findCommitThreadId([
     { gitArc: arc, threadId: "thread-one" },
-    {
-      gitArc: {
-        ...arc,
-        members: [{
-          ...arc, repoRoot: "C:/Git/Project", rootId: "root",
-          rootIds: ["root"], threadId: "thread-two",
-        }],
-        proposals: [],
-      },
-      threadId: "thread-two",
-    },
+    { gitArc: arc, threadId: "thread-two" },
   ], commit), { kind: "ambiguous", threadIds: ["thread-one", "thread-two"] });
   assert.deepEqual(findCommitThreadId([
     { gitArc: arc, threadId: "thread-one" },
-    { gitArc: { ...arc, members: [{ ...arc, repoRoot: "C:/Git/Project", rootId: "root", rootIds: ["root"], threadId: "thread-one" }] }, threadId: "thread-one" },
+    { gitArc: arc, threadId: "thread-one" },
   ], commit), { kind: "found", threadId: "thread-one" });
   assert.deepEqual(findCommitThreadId(
     [{ gitArc: arc, threadId: "thread-one" }],

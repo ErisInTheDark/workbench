@@ -33,7 +33,9 @@ function fixture() {
     `).run(threadId, nativeThreadId);
     return threadId;
   });
-  return { database, threadId: threadIds[0]!, otherThreadId: threadIds[1]!, repository: new WorkbenchThreadStateGitRepository(database) };
+  const warnings: string[] = [];
+  const repository = new WorkbenchThreadStateGitRepository(database, detail => warnings.push(detail));
+  return { database, threadId: threadIds[0]!, otherThreadId: threadIds[1]!, repository, warnings };
 }
 
 function observations(): WorkbenchThreadGitObservations {
@@ -70,7 +72,7 @@ function observations(): WorkbenchThreadGitObservations {
           },
         },
       ],
-      members: [{ ...member, phase: "active", claimedPaths: ["member.ts"], stashedPaths: [], proposals: [] }],
+      memberRefs: [{ ...member, phase: "active" }],
     },
     gitArcPlan: {
       ...common, scopePaths: [],
@@ -111,12 +113,7 @@ test("stashed Git observations preserve retained paths without restoring live cl
         claimedPaths: [],
         phase: "stashed",
         stashedPaths: ["z.ts", "a.ts"],
-        members: active.members?.map((member) => ({
-          ...member,
-          claimedPaths: [],
-          phase: "stashed",
-          stashedPaths: member.claimedPaths,
-        })),
+        memberRefs: active.memberRefs?.map((member) => ({ ...member, phase: "stashed" as const })),
       },
     };
     repository.replace(threadId, stashed);
@@ -286,25 +283,53 @@ test("failed Git cache replacement restores both observations and the caller tra
   }
 });
 
-test("Git cache readback rejects incomplete value-bearing observations", () => {
-  const { database, repository, threadId } = fixture();
+test("an incomplete cached observation reads as absent while its sibling observation and other threads still load", () => {
+  const { database, repository, threadId, otherThreadId, warnings } = fixture();
   try {
-    repository.replace(threadId, observations());
+    const value = observations();
+    repository.replace(threadId, value);
+    repository.replace(otherThreadId, value);
     database.prepare(`
       DELETE FROM workbench_thread_git_paths WHERE entry_id IN (
         SELECT entry.id FROM workbench_thread_git_entries entry
         JOIN workbench_thread_git_observations observation ON observation.id = entry.observation_id
-        WHERE observation.thread_id = ? AND entry.entry_kind = 'summary'
+        WHERE observation.thread_id = ? AND entry.entry_kind = 'summary' AND observation.observation_kind = 'arc'
       ) AND path_index = 0
     `).run(threadId);
-    assert.throws(() => repository.read(threadId), /incomplete ordered facts/);
-    repository.replace(threadId, observations());
+    assert.deepEqual(repository.readMany([threadId, otherThreadId]), new Map([
+      [threadId, { gitArcPlan: value.gitArcPlan }],
+      [otherThreadId, value],
+    ]));
+    assert.match(warnings.join("\n"), /incomplete ordered facts/);
+    repository.replace(threadId, value);
     database.prepare(`
       DELETE FROM workbench_thread_git_entries WHERE observation_id IN (
-        SELECT id FROM workbench_thread_git_observations WHERE thread_id = ?
+        SELECT id FROM workbench_thread_git_observations WHERE thread_id = ? AND observation_kind = 'plan'
       ) AND entry_kind = 'summary'
     `).run(threadId);
-    assert.throws(() => repository.read(threadId), /unique summary/);
+    assert.deepEqual(repository.read(threadId), { gitArc: value.gitArc });
+    assert.match(warnings.join("\n"), /unique summary/);
+  } finally {
+    database.close();
+  }
+});
+
+test("a cache written with whole members reads back as member refs", () => {
+  const { database, repository, threadId } = fixture();
+  try {
+    const value = observations();
+    repository.replace(threadId, value);
+    const memberEntry = database.prepare(`
+      SELECT entry.id FROM workbench_thread_git_entries entry
+      JOIN workbench_thread_git_observations observation ON observation.id = entry.observation_id
+      WHERE observation.thread_id = ? AND observation.observation_kind = 'arc' AND entry.entry_kind = 'member'
+    `).get(threadId) as { id: string };
+    database.prepare("INSERT INTO workbench_thread_git_paths(entry_id, path_index, path) VALUES (?, 0, 'member.ts')").run(memberEntry.id);
+    database.prepare(`
+      INSERT INTO workbench_thread_git_proposals(entry_id, observation_kind, proposal_index, proposal_id, root_id, status)
+      VALUES (?, 'arc', 0, 'member-proposal', 'root-b', 'proposed')
+    `).run(memberEntry.id);
+    assert.deepEqual(repository.read(threadId), value);
   } finally {
     database.close();
   }

@@ -6,6 +6,8 @@ import test from "node:test";
 import { getWorkbenchAutoResumeCause, getWorkbenchThreadGitCommitHistory, isWorkbenchSidebarThreadCompletionAvailable, withWorkbenchThreadLifecycle, WorkbenchPinnedThreadSummaryEntrySchema, WorkbenchThreadObservationSnapshotSchema, WorkbenchThreadSidebarEntrySchema } from "./thread-state.ts";
 import { countDraftPromptTokens, createDraftTitle, createWorkbenchPinnedThreadSummaryEntry, createWorkbenchProjectThreadSummary, projectWorkbenchThreadClaimIntersections, getThreadSidebarGroup, getWorkbenchThreadClaimIntersections, gitArcPreventsThreadSettlement, groupWorkbenchThreadSidebarEntries, hasUnarchivedSidebarWork, isWorkbenchThreadSettlementAvailable, isWorkbenchThreadStatusProviderOwned, normalizeWorkbenchTimestampMs, reduceWorkbenchThreadLifecycle, resolveWorkbenchThreadTitle, WorkbenchDurableQuestionnaireSchema, WorkbenchGitArcLifecycleStateSchema, WorkbenchGitArcPlanStateSchema, WorkbenchThreadDraftSchema, WorkbenchThreadLifecycleSchema, WorkbenchThreadStateMutationResultSchema, WorkbenchThreadStateRequestSchema, type WorkbenchThreadSidebarEntry } from "./thread-state.ts";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
+import { z } from "zod";
+import { conformToZodSchema } from "../zod-schema-conformer.ts";
 
 const fixtureIdentityValues = {
   DraftId: {
@@ -186,6 +188,29 @@ test("live claims prevent thread settlement while proposals do not", () => {
   assert.equal(gitArcPreventsThreadSettlement(stashed), true);
   assert.equal(gitArcPreventsThreadSettlement({ ...resolved, proposals: [{ proposalId: "pending", status: "proposed" }] }), false);
   assert.equal(gitArcPreventsThreadSettlement({ ...resolved, proposals: [{ proposalId: "accepted", status: "committed" }] }), false);
+});
+
+test("whole legacy arc members read as member refs, and readers that predate refs repair them away without discarding", () => {
+  const arc = {
+    checkpointCommit: "a".repeat(40), claimedPaths: ["owned.ts"], intentDescription: "", intentName: "arc",
+    phase: "active" as const, proposals: [{ proposalId: "pending", status: "proposed" as const }], updatedAt: "2026-08-23T00:00:00.000Z",
+  };
+  const ref = {
+    checkpointCommit: "b".repeat(40), intentDescription: "", intentName: "arc", phase: "active" as const, repoRoot: "C:/repo",
+    rootId: "root", rootIds: ["root"], threadId: "thread", updatedAt: "2026-08-23T00:00:00.000Z",
+  };
+  const legacy = { ...arc, members: [{ ...ref, harness: "codex", claimedPaths: ["owned.ts"], stashedPaths: [], proposals: arc.proposals }] };
+  const read = WorkbenchGitArcLifecycleStateSchema.parse(legacy);
+  assert.deepEqual(read, { ...arc, stashedPaths: [], memberRefs: [ref] });
+  // An older reader's arc schema: strict, with optional whole members and no member refs.
+  const olderReader = z.object({
+    checkpointCommit: z.string(), claimedPaths: z.array(z.string()), intentDescription: z.string(), intentName: z.string(),
+    members: z.array(z.json()).min(1).optional(), phase: z.literal("active"), proposals: z.array(z.json()), updatedAt: z.string(),
+  }).strict();
+  const older = conformToZodSchema(olderReader, read);
+  assert.ok(older.success);
+  assert.deepEqual(older.discardedPaths, []);
+  assert.deepEqual(older.data, arc);
 });
 
 test("current Git arc schemas reject retired reload scopes", () => {

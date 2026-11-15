@@ -4,7 +4,10 @@
  * - ObservationShape/ObservationShapeNode: declare an observation's validated fields, nested objects, records and keyed collections.
  * - observationShape: helpers that build shape nodes (`object`, `record`, `keyed`).
  * - diffObservationValue: smallest structured delta from one value to the next; null when nothing changed.
- * - applyObservationDelta: apply non-lossy conformed fields/items, reporting repairs and rejecting invalid operations.
+ * - ObservationWire/HeldObservation/ObservationConformance: a received value's exact wire form, its conformed view, and what reading it repaired or discarded.
+ * - observationWire: the wire value of a received observation its conformance accepted.
+ * - applyObservationDelta: apply a delta to the wire value and re-read the view along touched paths; throws only when it does not fit.
+ * - applyObservationWire: apply a delta to a wire value alone.
  * - describeObservationDelta: bounded log summary naming collections, keys and changed fields, never values.
  * - observationDeltaSubjects: the thread/project ids a delta is about and its changed field names, for subject-grouped logs.
  * - measureObservationDelta: count changed items so senders can name oversized updates.
@@ -59,6 +62,11 @@ export type ObservationShape = {
    * only when another field of the same object changed, so a counter bump alone publishes nothing.
    */
   incidental?: readonly string[];
+  /**
+   * Heavy optional fields of a keyed item: an item update that leaves one untouched keeps its previous reading by
+   * identity instead of conforming it again with the rest of the item.
+   */
+  retained?: readonly string[];
 };
 export type ObservationShapeNode =
   | { kind: "object"; shape: ObservationShape }
@@ -200,63 +208,57 @@ function orderMoves(base: readonly string[], target: readonly string[]) {
   return target.flatMap((itemKey, index) => stable.has(index) ? [] : [{ key: itemKey, after: target[index - 1] ?? null }]);
 }
 
-export function applyObservationDelta<Value extends object>(value: Value, delta: ObservationDelta, shape: ObservationShape = {},
-  onRepair?: (paths: PropertyKey[][]) => void): Value {
-  const repairedPaths: PropertyKey[][] = [];
-  const next = applyFields(value as Fields, delta, shape, "value", repairedPaths) as Value;
-  if (repairedPaths.length) onRepair?.(repairedPaths);
-  return next;
+/** Exactly what the sender holds: deltas apply structurally onto it, so it cannot drift from what the sender diffed. */
+export type ObservationWire = { readonly [field: string]: unknown };
+/** A received observation: its exact wire value, and the conformed view readers use. */
+export type HeldObservation<View> = { wire: ObservationWire; view: View };
+export type ObservationConformance = { repairedPaths: PropertyKey[][]; discardedPaths: PropertyKey[][] };
+type KeyedNode = Extract<ObservationShapeNode, { kind: "keyed" }>;
+
+/** The wire value of a received observation its conformance already accepted. */
+export function observationWire(value: unknown): ObservationWire {
+  if (!isFields(value)) throw new Error("An observation's wire value must be an object.");
+  return value as ObservationWire;
 }
 
-function validateField(shape: ObservationShape, field: string, value: unknown, path: string, repairs: PropertyKey[][]) {
-  if (!shape.schema) return value;
-  const fieldSchema = shape.schema.shape[field];
-  if (!fieldSchema) throw new Error(`Observation delta sets unknown field ${path}.${field}.`);
-  return parseItem(fieldSchema, value, `${path}.${field}`, repairs);
+/**
+ * Applies `delta` to the wire value, then re-reads the view only along the paths it touched: a field, item or record
+ * value that no longer conforms is reported and left out (an item) or kept at its last reading (a field), while the
+ * wire keeps it, so a later valid change reads it again. Throws only when the delta does not fit the wire value.
+ */
+export function applyObservationDelta<View extends object>(held: HeldObservation<View>, delta: ObservationDelta,
+  shape: ObservationShape = {}, onConform?: (report: ObservationConformance) => void): HeldObservation<View> {
+  const wire = applyObservationWire(held.wire, delta, shape);
+  const report: ObservationConformance = { repairedPaths: [], discardedPaths: [] };
+  const view = deriveFields(held.view, wire, delta, shape, "value", report) as View;
+  if (report.repairedPaths.length || report.discardedPaths.length) onConform?.(report);
+  return { wire, view };
 }
 
-function applyFields(target: Fields, delta: ObservationDelta, shape: FieldShape, path: string, repairs: PropertyKey[][]): Fields {
+/** Applies `delta` to a wire value alone, for holders that read the whole result themselves. */
+export function applyObservationWire(wire: ObservationWire, delta: ObservationDelta, shape: ObservationShape = {}): ObservationWire {
+  return applyWireFields(wire, delta, shape, "value") as ObservationWire;
+}
+
+function applyWireFields(target: Fields, delta: ObservationDelta, shape: FieldShape, path: string): Fields {
   const next: Fields = { ...target };
-  for (const field of delta.unset ?? []) {
-    if (shape.schema && !shape.schema.shape[field]) throw new Error(`Observation delta unsets unknown field ${path}.${field}.`);
-    delete next[field];
-  }
-  for (const [field, value] of Object.entries(delta.set ?? {})) {
-    const node = fieldNode(shape, field);
-    next[field] = node?.kind === "record" && isFields(value)
-      ? Object.fromEntries(Object.entries(value).map(([recordKey, item]) => [recordKey, parseItem(node.value, item, `${path}.${field}.${recordKey}`, repairs)]))
-      : validateField(shape, field, value, path, repairs);
-  }
+  for (const field of delta.unset ?? []) delete next[field];
+  for (const [field, value] of Object.entries(delta.set ?? {})) next[field] = value;
   for (const [field, nested] of Object.entries(delta.objects ?? {})) {
     const node = fieldNode(shape, field);
     const current = next[field];
-    if (!node || node.kind === "keyed") throw new Error(`Observation delta patches unknown object ${path}.${field}.`);
-    if (!isFields(current)) throw new Error(`Observation delta patches missing object ${path}.${field}.`);
-    if (node.kind === "record") {
-      const record = applyFields(current, nested, recordShape(node), `${path}.${field}`, repairs);
-      for (const recordKey of [...Object.keys(nested.set ?? {}), ...Object.keys(nested.objects ?? {})]) {
-        record[recordKey] = parseItem(node.value, record[recordKey], `${path}.${field}.${recordKey}`, repairs);
-      }
-      next[field] = record;
-    } else {
-      const applied = applyFields(current, nested, node.shape, `${path}.${field}`, repairs);
-      next[field] = node.shape.validate ? parseItem(node.shape.validate, applied, `${path}.${field}`, repairs) : applied;
-    }
+    if (node?.kind === "keyed" || !isFields(current)) throw new Error(`Observation delta patches missing object ${path}.${field}.`);
+    // A field this reader does not decompose still patches field by field.
+    const nestedShape = node?.kind === "object" ? node.shape : node?.kind === "record" ? recordShape(node) : {};
+    next[field] = applyWireFields(current, nested, nestedShape, `${path}.${field}`);
   }
   for (const [field, keyed] of Object.entries(delta.collections ?? {})) {
     const node = fieldNode(shape, field);
     const current = next[field];
     if (node?.kind !== "keyed" || !Array.isArray(current)) throw new Error(`Observation delta patches unknown collection ${path}.${field}.`);
-    next[field] = applyKeyed(current, keyed, node, `${path}.${field}`, repairs);
+    next[field] = applyWireKeyed(current, keyed, node, `${path}.${field}`);
   }
   return next;
-}
-
-function parseItem(schema: z.ZodType, item: unknown, path: string, repairs: PropertyKey[][]) {
-  const parsed = conformToZodSchema(schema, item);
-  if (!parsed.success || parsed.discardedPaths.length) throw new Error(`Observation delta carried an invalid item in ${path}.`);
-  repairs.push(...parsed.repairedPaths.map(repair => [path, ...repair]));
-  return parsed.data;
 }
 
 /**
@@ -269,35 +271,52 @@ function legacyKeyCandidates(itemKey: string) {
   return [itemKey.replace(LEGACY_PROVIDER_THREAD_KEY, "$1thread:"), itemKey.replace(LEGACY_PROVIDER_THREAD_KEY, "$1")];
 }
 
-function applyKeyed(items: readonly unknown[], delta: KeyedDelta, node: Extract<ObservationShapeNode, { kind: "keyed" }>, path: string,
-  repairs: PropertyKey[][]) {
+function keyResolver(items: ReadonlyMap<string, unknown>) {
+  return (itemKey: string) => items.has(itemKey) ? itemKey
+    : legacyKeyCandidates(itemKey).find(candidate => items.has(candidate)) ?? itemKey;
+}
+
+/** A wire item's key as this reader names it; an item whose key fields drifted is named by its conformed reading. */
+function wireKey(node: KeyedNode, item: unknown): string | null {
   const keyOf = node.key as (item: unknown) => string;
-  const byKey = new Map(items.map(item => [keyOf(item), item]));
-  const order = items.map(keyOf);
-  const known = (itemKey: string) => byKey.has(itemKey) ? itemKey
-    : legacyKeyCandidates(itemKey).find(candidate => byKey.has(candidate)) ?? itemKey;
+  try {
+    return keyOf(item);
+  } catch {
+    const parsed = conformToZodSchema(node.item, item);
+    return parsed.success ? keyOf(parsed.data) : null;
+  }
+}
+
+/** Unreadable items keep their place under a key no delta can name. */
+const unkeyed = (index: number) => `\u0000${index}`;
+
+function keyWireItems(node: KeyedNode, items: readonly unknown[]): Array<[string, unknown]> {
+  return items.map((item, index) => [wireKey(node, item) ?? unkeyed(index), item]);
+}
+
+function applyWireKeyed(items: readonly unknown[], delta: KeyedDelta, node: KeyedNode, path: string) {
+  const keyed = keyWireItems(node, items);
+  const byKey = new Map(keyed);
+  const known = keyResolver(byKey);
   const removed = new Set((delta.remove ?? []).map(known));
   for (const itemKey of removed) if (!byKey.delete(itemKey)) throw new Error(`Observation delta removes missing ${path} item.`);
   for (const { key: sentKey, delta: itemDelta } of delta.update ?? []) {
     const itemKey = known(sentKey);
     const current = byKey.get(itemKey);
     if (!isFields(current)) throw new Error(`Observation delta updates missing ${path} item.`);
-    const shape = node.shape ?? {};
-    const merged = applyFields(current, itemDelta, shape, path, repairs);
-    byKey.set(itemKey, parseItem(node.item, merged, path, repairs));
+    byKey.set(itemKey, applyWireFields(current, itemDelta, node.shape ?? {}, path));
   }
   const added: string[] = [];
   for (const { key: sentKey, item } of delta.add ?? []) {
-    const parsed = parseItem(node.item, item, path, repairs);
-    const itemKey = keyOf(parsed);
+    const itemKey = wireKey(node, item) ?? sentKey;
     if (itemKey !== sentKey && !legacyKeyCandidates(sentKey).includes(itemKey)) {
       throw new Error(`Observation delta added a ${path} item under the wrong key.`);
     }
     if (byKey.has(itemKey)) throw new Error(`Observation delta adds a duplicate ${path} item.`);
-    byKey.set(itemKey, parsed);
+    byKey.set(itemKey, item);
     added.push(itemKey);
   }
-  const sequence = [...order.filter(itemKey => byKey.has(itemKey) && !added.includes(itemKey)), ...added];
+  const sequence = [...keyed.map(([itemKey]) => itemKey).filter(itemKey => byKey.has(itemKey) && !added.includes(itemKey)), ...added];
   for (const { key: sentKey, after: sentAfter = null } of delta.move ?? []) {
     const itemKey = known(sentKey);
     const after = sentAfter === null ? null : known(sentAfter);
@@ -307,6 +326,113 @@ function applyKeyed(items: readonly unknown[], delta: KeyedDelta, node: Extract<
     sequence.splice(after === null ? 0 : sequence.indexOf(after) + 1, 0, itemKey);
   }
   return sequence.map(itemKey => byKey.get(itemKey));
+}
+
+function conformNode(schema: z.ZodType, value: unknown, path: string, report: ObservationConformance): { value: unknown } | null {
+  const parsed = conformToZodSchema(schema, value);
+  report.repairedPaths.push(...parsed.repairedPaths.map(repair => [path, ...repair]));
+  if (!parsed.success) {
+    report.discardedPaths.push([path]);
+    return null;
+  }
+  report.discardedPaths.push(...parsed.discardedPaths.map(discard => [path, ...discard]));
+  return { value: parsed.data };
+}
+
+/** The view of one object after `delta`: untouched fields keep their identity, touched ones are read from `wire`. */
+function deriveFields(view: unknown, wire: Fields, delta: ObservationDelta, shape: FieldShape, path: string,
+  report: ObservationConformance): unknown {
+  if (shape.validate) return conformNode(shape.validate, wire, path, report)?.value ?? view;
+  if (!isFields(view)) return shape.schema ? conformNode(shape.schema, wire, path, report)?.value : wire;
+  const next: Fields = { ...view };
+  for (const field of delta.unset ?? []) delete next[field];
+  const touched = new Set([...Object.keys(delta.set ?? {}), ...Object.keys(delta.objects ?? {}), ...Object.keys(delta.collections ?? {})]);
+  for (const field of touched) {
+    const read = deriveField(next[field], wire[field], field, delta, shape, `${path}.${field}`, report);
+    if (read === undefined) delete next[field];
+    else next[field] = read;
+  }
+  return next;
+}
+
+function deriveField(previous: unknown, wire: unknown, field: string, delta: ObservationDelta, shape: FieldShape, path: string,
+  report: ObservationConformance): unknown {
+  if (wire === undefined) return undefined;
+  const node = fieldNode(shape, field);
+  const nested = delta.objects?.[field];
+  const keyed = delta.collections?.[field];
+  if (node?.kind === "keyed" && keyed && Array.isArray(wire)) return deriveKeyed(previous, wire, keyed, node, path, report);
+  if (node?.kind === "record" && isFields(wire)) return deriveRecord(previous, wire, nested, node, path, report);
+  if (node?.kind === "object" && nested && isFields(wire)) return deriveFields(previous, wire, nested, node.shape, path, report);
+  // Set whole, or patched inside a value this reader does not decompose: the object's schema reads the field whole.
+  if (!shape.schema) return wire;
+  const fieldSchema = shape.schema.shape[field];
+  if (!fieldSchema) {
+    report.repairedPaths.push([path]);
+    return undefined;
+  }
+  const read = conformNode(fieldSchema, wire, path, report);
+  return read ? read.value : previous;
+}
+
+function deriveRecord(previous: unknown, wire: Fields, delta: ObservationDelta | undefined,
+  node: Extract<ObservationShapeNode, { kind: "record" }>, path: string, report: ObservationConformance): Fields {
+  const read = (recordKey: string) => conformNode(node.value, wire[recordKey], `${path}.${recordKey}`, report);
+  if (!delta || !isFields(previous)) {
+    return Object.fromEntries(Object.keys(wire).flatMap(recordKey => {
+      const value = read(recordKey);
+      return value ? [[recordKey, value.value]] : [];
+    }));
+  }
+  const next: Fields = { ...previous };
+  for (const recordKey of delta.unset ?? []) delete next[recordKey];
+  for (const recordKey of [...Object.keys(delta.set ?? {}), ...Object.keys(delta.objects ?? {})]) {
+    const value = read(recordKey);
+    if (value) next[recordKey] = value.value;
+  }
+  return next;
+}
+
+const touches = (delta: ObservationDelta, field: string) => (delta.set !== undefined && field in delta.set)
+  || Boolean(delta.unset?.includes(field) || delta.objects?.[field] || delta.collections?.[field]);
+
+/** Reads one wire item; retained fields its delta left alone keep their previous reading instead of being re-read. */
+function readItem(node: KeyedNode, item: unknown, previous: unknown, delta: ObservationDelta | null, path: string,
+  report: ObservationConformance): unknown {
+  if (item === undefined) return undefined;
+  const kept = delta && isFields(previous) && isFields(item)
+    ? (node.shape?.retained ?? []).filter(field => previous[field] !== undefined && !touches(delta, field)) : [];
+  const input = kept.length && isFields(item) ? Object.fromEntries(Object.entries(item).filter(([field]) => !kept.includes(field))) : item;
+  const read = conformNode(node.item, input, path, report);
+  if (!read) return undefined;
+  if (!kept.length || !isFields(read.value) || !isFields(previous)) return read.value;
+  return { ...read.value, ...Object.fromEntries(kept.map(field => [field, previous[field]])) };
+}
+
+function deriveKeyed(previous: unknown, wire: readonly unknown[], delta: KeyedDelta, node: KeyedNode, path: string,
+  report: ObservationConformance): unknown[] {
+  if (!Array.isArray(previous)) {
+    return wire.flatMap(item => {
+      const read = readItem(node, item, undefined, null, path, report);
+      return read === undefined ? [] : [read];
+    });
+  }
+  const keyOf = node.key as (item: unknown) => string;
+  const viewByKey = new Map(previous.map(item => [keyOf(item), item]));
+  const viewKey = keyResolver(viewByKey);
+  const keyed = keyWireItems(node, wire);
+  const wireByKey = new Map(keyed);
+  const wireKeyOf = keyResolver(wireByKey);
+  const reads = new Map<string, unknown>();
+  for (const { key: sentKey, delta: itemDelta } of delta.update ?? []) {
+    const itemKey = wireKeyOf(sentKey);
+    reads.set(itemKey, readItem(node, wireByKey.get(itemKey), viewByKey.get(viewKey(itemKey)), itemDelta, path, report));
+  }
+  for (const { key: sentKey, item } of delta.add ?? []) reads.set(wireKeyOf(sentKey), readItem(node, item, undefined, null, path, report));
+  return keyed.flatMap(([itemKey]) => {
+    const read = reads.has(itemKey) ? reads.get(itemKey) : viewByKey.get(viewKey(itemKey));
+    return read === undefined ? [] : [read];
+  });
 }
 
 const shortKey = (value: string) => {

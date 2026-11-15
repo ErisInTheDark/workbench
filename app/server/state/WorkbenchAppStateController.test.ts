@@ -496,7 +496,7 @@ test("one draft write publishes as one keyed row and acknowledges without daemon
     const shape = workspaceObservationShape("appState");
     const delta = diffObservationValue(before, after, shape);
     assert.ok(delta);
-    assert.deepEqual(applyObservationDelta(before, delta, shape), after);
+    assert.deepEqual(applyObservationDelta({ wire: before, view: before }, delta, shape).view, after);
     assert.ok(measureObservationDelta(delta) < 1_000, `one edited draft must not resend the other 49 (${measureObservationDelta(delta)}B)`);
   } finally { await fixture.controller.close(); }
 });

@@ -28,7 +28,9 @@ import {
 } from "workbench-shared/workbench/workspace/workspace-observation";
 import {
   applyDaemonWorkspaceObservationDelta, conformDaemonWorkspaceObservation, conformWorkspaceObservationDelta, describeObservationRepairs,
+  type HeldDaemonWorkspaceObservation,
 } from "workbench-shared/workbench/workspace/workspace-observation-conformance";
+import { observationWire } from "workbench-shared/workbench/workspace/observation-patch";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import {
   RELAY_PRESENCE_METHOD, RELAY_REQUEST_METHOD, RELAY_RESULT_METHOD, RelayRequestNotificationSchema,
@@ -83,9 +85,9 @@ interface Interest {
   subscriptionId: string;
   query: DaemonWorkspaceQuery;
   listeners: Map<object, () => void>;
-  /** Exactly what the daemon holds; deltas apply only onto this revision. */
-  raw: DaemonWorkspaceObservation | null;
-  /** `raw` with lean rows and pending data retained, as observers read it. */
+  /** Exactly what the daemon holds and its conformed reading; deltas apply only onto this revision. */
+  held: HeldDaemonWorkspaceObservation | null;
+  /** The held view with lean rows and pending data retained, as observers read it. */
   value: DaemonWorkspaceObservation | null;
   /** Deltas that arrived before the first value they build on. */
   early: WorkspaceObservationDelta[];
@@ -216,7 +218,7 @@ export default class WorkbenchDaemonSource {
           }
           return;
         }
-        this.accept(parsed.data);
+        this.accept({ wire: observationWire(notification.params), view: parsed.data });
       }),
     ];
   }
@@ -269,7 +271,7 @@ export default class WorkbenchDaemonSource {
     this.descriptor = descriptor;
     if (!descriptor.access) {
       for (const interest of this.interests.values()) {
-        interest.raw = null;
+        interest.held = null;
         interest.value = null;
         interest.failure = "This app no longer has access to the daemon.";
       }
@@ -289,7 +291,7 @@ export default class WorkbenchDaemonSource {
     let interest = this.findInterest(query);
     const created = !interest;
     if (!interest) {
-      interest = { subscriptionId: randomUUID(), query, listeners: new Map(), raw: null, value: null, early: [], failure: null,
+      interest = { subscriptionId: randomUUID(), query, listeners: new Map(), held: null, value: null, early: [], failure: null,
         cancellation: new AbortController(), cancelLinger: null };
       this.interests.set(interest.subscriptionId, interest);
     }
@@ -668,7 +670,7 @@ export default class WorkbenchDaemonSource {
       });
     this.interests.delete(previous);
     interest.subscriptionId = randomUUID();
-    interest.raw = null;
+    interest.held = null;
     interest.early = [];
     this.interests.set(interest.subscriptionId, interest);
     this.openInterest(interest);
@@ -688,7 +690,7 @@ export default class WorkbenchDaemonSource {
     const generation = this.socket.getSnapshot().generation;
     interest.failure = null;
     const query = this.wireQuery(interest.query, generation);
-    void this.request<DaemonWorkspaceObservation>(WORKSPACE_OBSERVE_METHOD, {
+    void this.request<unknown>(WORKSPACE_OBSERVE_METHOD, {
       subscriptionId: interest.subscriptionId, generation, query,
     }, {}, { signal: interest.cancellation.signal }).then(value => {
       if (this.disposed || this.interests.get(interest.subscriptionId) !== interest
@@ -700,7 +702,7 @@ export default class WorkbenchDaemonSource {
       if (!parsed.success) {
         throw new Error("The daemon returned an invalid observation.");
       }
-      this.accept(parsed.data);
+      this.accept({ wire: observationWire(value), view: parsed.data });
     }).catch(error => {
       if (this.disposed || this.interests.get(interest.subscriptionId) !== interest
         || generation !== this.socket.getSnapshot().generation) return;
@@ -720,7 +722,8 @@ export default class WorkbenchDaemonSource {
     });
   }
 
-  private accept(value: DaemonWorkspaceObservation) {
+  private accept(held: HeldDaemonWorkspaceObservation) {
+    const value = held.view;
     const interest = this.interests.get(value.subscriptionId);
     if (!interest || !this.available || value.generation !== this.socket.getSnapshot().generation) return;
     if (value.kind !== interest.query.kind) {
@@ -729,13 +732,14 @@ export default class WorkbenchDaemonSource {
       this.publishInterest(interest);
       return;
     }
-    if (interest.raw?.generation === value.generation && interest.raw.revision >= value.revision) return;
-    interest.raw = value;
+    const current = interest.held?.view;
+    if (current?.generation === value.generation && current.revision >= value.revision) return;
+    interest.held = held;
     interest.value = this.retainPendingData(interest.value, value);
     interest.failure = null;
     for (const delta of interest.early.splice(0)) this.applyDelta(interest, delta);
     // A replayed delta already published its newer value through `accept`.
-    if (interest.raw === value || !interest.raw) this.publishInterest(interest);
+    if (interest.held === held || !interest.held) this.publishInterest(interest);
   }
 
   private receiveDelta(params: unknown) {
@@ -759,34 +763,37 @@ export default class WorkbenchDaemonSource {
   }
 
   private applyDelta(interest: Interest, delta: WorkspaceObservationDelta) {
-    const raw = interest.raw;
+    const held = interest.held;
     // A delta can overtake the observe response that carries its base; hold a few until that value lands.
-    if (!raw) {
+    if (!held) {
       if (interest.early.length < MAX_EARLY_DELTAS) interest.early.push(delta);
       else this.resync(interest, "too many deltas arrived before the first value");
       return;
     }
-    if (delta.generation === raw.generation && delta.revision <= raw.revision) return;
-    if (raw.generation !== delta.generation || raw.kind !== delta.kind || raw.revision !== delta.baseRevision) {
-      this.resync(interest, `delta for revision ${delta.baseRevision} does not follow revision ${raw?.revision ?? "none"}`);
+    const base = held.view;
+    if (delta.generation === base.generation && delta.revision <= base.revision) return;
+    if (base.generation !== delta.generation || base.kind !== delta.kind || base.revision !== delta.baseRevision) {
+      this.resync(interest, `delta for revision ${delta.baseRevision} does not follow revision ${base.revision}`);
       return;
     }
-    let next: DaemonWorkspaceObservation;
+    let applied: HeldDaemonWorkspaceObservation;
     try {
-      next = { ...applyDaemonWorkspaceObservationDelta(raw, delta.delta,
-        paths => this.options.log({ source: "WS", subject: `daemon ${raw.kind} delta`, status: "repaired", detail: describeObservationRepairs(paths) })),
-      revision: delta.revision };
+      applied = applyDaemonWorkspaceObservationDelta(held, delta.delta, ({ repairedPaths, discardedPaths }) => {
+        const subject = `daemon ${base.kind} delta`;
+        if (repairedPaths.length) this.options.log({ source: "WS", subject, status: "repaired", detail: describeObservationRepairs(repairedPaths) });
+        if (discardedPaths.length) this.options.log({ source: "WS", subject, status: "invalid", detail: `left out ${describeObservationRepairs(discardedPaths)}` });
+      });
     } catch (error) {
       this.resync(interest, bounded(error));
       return;
     }
-    this.accept(next);
+    this.accept({ wire: { ...applied.wire, revision: delta.revision }, view: { ...applied.view, revision: delta.revision } });
   }
 
-  /** A delta that cannot apply means this copy diverged; re-observing returns the daemon's current full value. */
+  /** A delta that does not fit means this copy diverged; re-observing returns the daemon's current full value. */
   private resync(interest: Interest, reason: string) {
     this.options.log({ source: "WS", subject: `daemon ${interest.query.kind} observation`, status: "stale", detail: `resync: ${reason}` });
-    interest.raw = null;
+    interest.held = null;
     if (this.available) this.openInterest(interest);
   }
 

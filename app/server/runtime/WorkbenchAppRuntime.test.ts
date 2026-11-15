@@ -62,7 +62,8 @@ async function observeWorkspace(socket: WebSocket, id: number, query: WorkspaceQ
     } else if (frame.kind === "workspaceDelta" && value) {
       const delta = WorkspaceObservationDeltaSchema.parse(frame.delta);
       if (delta.subscriptionId !== subscriptionId) return false;
-      value = { ...applyObservationDelta(value, delta.delta, workspaceObservationShape(value.kind)), revision: delta.revision };
+      const held = { wire: value, view: value };
+      value = { ...applyObservationDelta(held, delta.delta, workspaceObservationShape(value.kind)).view, revision: delta.revision };
     }
     return value !== null && (value.phase === "current" || value.phase === "failed");
   });
@@ -390,7 +391,8 @@ test("reloads the database with a fresh repository constructor and no process re
       if (frame.kind !== "workspaceDelta") return false;
       const delta = WorkspaceObservationDeltaSchema.parse(frame.delta);
       if (delta.subscriptionId !== initial.subscriptionId) return false;
-      noticed = { ...applyObservationDelta(noticed, delta.delta, workspaceObservationShape(noticed.kind)), revision: delta.revision };
+      const held = { wire: noticed, view: noticed };
+      noticed = { ...applyObservationDelta(held, delta.delta, workspaceObservationShape(noticed.kind)).view, revision: delta.revision };
       return noticed.kind === "appState" && (noticed.data?.revision ?? 0) > state.revision;
     });
     const savedDraft = nextSocketFrame(appSocket, frame => frame.id === 4);

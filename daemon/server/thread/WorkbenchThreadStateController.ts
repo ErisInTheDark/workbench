@@ -211,7 +211,8 @@ export interface WorkbenchThreadStateControllerOptions {
     acceptProviderSnapshot: (harness: WorkbenchHarnessId, entries: WorkbenchObservedThreadEntry[], options: { complete: boolean }) => Promise<void>,
     acceptGitArcSnapshot: (snapshot: WorkbenchThreadGitArcSnapshot) => Promise<void>,
   ) => Promise<WorkbenchThreadReconciliationFailure[]>;
-  resolveGitArc: (projectId: ProjectId, threadId: WorkbenchThreadId) => Promise<WorkbenchGitArcLifecycleState | LegacyGitArcClaim | null>;
+  /** Undefined when the thread's arc is unreadable: unknown, so the entry keeps its last arc rather than reading as having none. */
+  resolveGitArc: (projectId: ProjectId, threadId: WorkbenchThreadId) => Promise<WorkbenchGitArcLifecycleState | LegacyGitArcClaim | null | undefined>;
   resolveGitArcPlan: (projectId: ProjectId, threadId: WorkbenchThreadId) => Promise<WorkbenchGitArcPlanState | null>;
   /** Exclusive Git ownership of one thread, shared with claim transfers into or out of it. */
   runGitArcOwnershipTransition: <TValue>(threadId: WorkbenchThreadId, operation: () => Promise<TValue>) => Promise<TValue>;
@@ -228,6 +229,8 @@ export interface WorkbenchThreadReconciliationFailure {
 export interface WorkbenchThreadGitArcSnapshot {
   arcs: Array<{ state: WorkbenchGitArcLifecycleState; threadId: WorkbenchThreadId }>;
   plans: Array<{ state: WorkbenchGitArcPlanState; threadId: WorkbenchThreadId }>;
+  /** Threads whose arc could not be read; they keep their last arc instead of reading as having none. */
+  unreadableArcThreadIds?: WorkbenchThreadId[];
 }
 
 export interface WorkbenchThreadClaimContext {
@@ -1434,7 +1437,7 @@ export default class WorkbenchThreadStateController {
         this.options.resolveGitArc(projectId, threadId),
         this.options.resolveGitArcPlan(projectId, threadId),
       ]);
-      const gitArc = normalizeResolvedGitArc(resolvedGitArc);
+      const gitArc = resolvedGitArc === undefined ? entry.gitArc : normalizeResolvedGitArc(resolvedGitArc);
       const next = parseWorkbenchThreadStateEntry({ ...entry, gitArc, gitArcPlan });
       if (next.entryKind === "draft") return null;
       if (areDeeplyEqual(entry, next)) return next;
@@ -2053,18 +2056,26 @@ export default class WorkbenchThreadStateController {
   private installGitArcSnapshot(state: ProjectState, snapshot: WorkbenchThreadGitArcSnapshot) {
     const arcs = new Map<string, WorkbenchGitArcLifecycleState>(snapshot.arcs.map(({ state: gitArc, threadId }) => [threadId, gitArc]));
     const plans = new Map<string, WorkbenchGitArcPlanState>(snapshot.plans.map(({ state: gitArcPlan, threadId }) => [threadId, gitArcPlan]));
+    const unreadable = new Set<string>(snapshot.unreadableArcThreadIds ?? []);
     let changed = false;
     for (const [key, entry] of state.entries) {
       if (entry.entryKind === "draft") continue;
-      const observedGitArc = arcs.get(entry.threadId) ?? null;
-      const next = parseWorkbenchThreadStateEntry({
-        ...entry,
-        gitArc: observedGitArc,
-        gitArcPlan: plans.get(entry.threadId) ?? null,
-        lifecycle: gitArcPreventsThreadSettlement(observedGitArc) && entry.lifecycle.settled
-          ? { ...entry.lifecycle, settled: false as const }
-          : entry.lifecycle,
-      });
+      const observedGitArc = unreadable.has(entry.threadId) ? entry.gitArc ?? null : arcs.get(entry.threadId) ?? null;
+      let next: ReturnType<typeof parseWorkbenchThreadStateEntry>;
+      // One entry that cannot take its observed arc keeps its previous state; the rest of the project still installs.
+      try {
+        next = parseWorkbenchThreadStateEntry({
+          ...entry,
+          gitArc: observedGitArc,
+          gitArcPlan: plans.get(entry.threadId) ?? null,
+          lifecycle: gitArcPreventsThreadSettlement(observedGitArc) && entry.lifecycle.settled
+            ? { ...entry.lifecycle, settled: false as const }
+            : entry.lifecycle,
+        });
+      } catch (error) {
+        this.options.log?.({ source: "THREAD", subject: `${entry.threadId} git arc`, status: "invalid", detail: "kept its previous arc", error });
+        continue;
+      }
       if (next.entryKind === "draft" || areDeeplyEqual(entry, next)) continue;
       state.entries.set(key, next);
       changed = true;

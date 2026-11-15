@@ -2,7 +2,8 @@
  * Exports:
  * - WorkbenchHarnessSchema/WorkbenchHarnessId: stored provider identities, independent of installation.
  * - WorkbenchThreadDraft/WorkbenchThreadLifecycle/WorkbenchGitArcPlanState: draft, lifecycle, and inactive-plan types.
- * - WorkbenchGitArcLifecycleStateSchema/WorkbenchGitArcLifecycleState: active, stashed, and resolved Git work.
+ * - WorkbenchGitArcLifecycleStateSchema/WorkbenchGitArcLifecycleState: active, stashed, and resolved Git work; whole legacy members read as member refs.
+ * - WorkbenchGitArcMemberRefSchema/WorkbenchGitArcMemberRef: one repository root's part of an arc, by reference.
  * - WorkbenchSidebarGitArcSchema/WorkbenchSidebarGitArc: the lean Git work sidebar rows and pinned summaries carry.
  * - WorkbenchGitArcProposalState/WorkbenchGitArcProposalSummary: one observed lifecycle proposal and its Git-derived message and totals.
  * - WorkbenchDurableQuestionnaire/WorkbenchQuestionnaireHistoryEntryState: saved pending and answered questions.
@@ -406,38 +407,34 @@ const WorkbenchGitArcStackLayersSchema = z.array(z.object({
   title: z.string().min(1),
 }).strict()).optional();
 
-const workbenchGitArcMemberState = {
-  stackLayers: WorkbenchGitArcStackLayersSchema,
-  stashedPaths: z.array(z.string().min(1)).default([]).optional(),
+/** One repository root's part of an arc, by reference: its paths, proposals and layers live on the arc once. */
+export const WorkbenchGitArcMemberRefSchema = z.object({
   checkpointCommit: z.string().regex(/^[a-f0-9]{40,64}$/u),
   intentDescription: z.string(),
   intentName: z.string().min(1),
-  proposals: z.array(WorkbenchGitArcProposalStateSchema),
+  phase: z.enum(["active", "stashed", "resolved"]),
   repoRoot: z.string().min(1),
   rootId: z.string().min(1),
   rootIds: z.array(z.string().min(1)).min(1),
   threadId: z.string().min(1),
   updatedAt: z.string().min(1),
-};
+}).strict();
+export type WorkbenchGitArcMemberRef = z.infer<typeof WorkbenchGitArcMemberRefSchema>;
+const memberRefFields = Object.keys(WorkbenchGitArcMemberRefSchema.shape);
 
-const WorkbenchGitArcMemberStateSchema = z.discriminatedUnion("phase", [
-  z.object({
-    ...workbenchGitArcMemberState,
-    claimedPaths: z.array(z.string().min(1)).min(1),
-    phase: z.literal("active"),
-  }).strict(),
-  z.object({
-    ...workbenchGitArcMemberState,
-    claimedPaths: z.array(z.string().min(1)).length(0),
-    phase: z.literal("stashed"),
-    stashedPaths: z.array(z.string().min(1)).min(1),
-  }).strict(),
-  z.object({
-    ...workbenchGitArcMemberState,
-    claimedPaths: z.array(z.string().min(1)).length(0),
-    phase: z.literal("resolved"),
-  }).strict(),
-]);
+/**
+ * Older daemons, stored arcs and the arc controller's aggregate list whole `members`, each repeating the arc's paths
+ * and proposals; readers keep only each member's refs.
+ */
+function withGitArcMemberRefs(value: unknown) {
+  if (!isRecord(value) || !("members" in value)) return value;
+  const { members, ...arc } = value;
+  if (arc.memberRefs !== undefined || !Array.isArray(members)) return arc;
+  return { ...arc, memberRefs: members.map((member: unknown) => {
+    const read = withoutLegacyProvider(member);
+    return isRecord(read) ? Object.fromEntries(memberRefFields.filter(field => field in read).map(field => [field, read[field]])) : read;
+  }) };
+}
 
 const workbenchGitArcLifecycleState = {
   /** A running batched acceptance: the proposal landing now and those still queued, in order. Absent when idle; never persisted. */
@@ -450,12 +447,12 @@ const workbenchGitArcLifecycleState = {
   checkpointCommit: z.string().regex(/^[a-f0-9]{40,64}$/u),
   intentDescription: z.string(),
   intentName: z.string().min(1),
-  members: z.array(z.preprocess(withoutLegacyProvider, WorkbenchGitArcMemberStateSchema)).min(1).optional(),
+  memberRefs: z.array(WorkbenchGitArcMemberRefSchema).min(1).optional(),
   proposals: z.array(WorkbenchGitArcProposalStateSchema),
   updatedAt: z.string().min(1),
 };
 
-export const WorkbenchGitArcLifecycleStateSchema = z.discriminatedUnion("phase", [
+export const WorkbenchGitArcLifecycleStateSchema = z.preprocess(withGitArcMemberRefs, z.discriminatedUnion("phase", [
   z.object({
     ...workbenchGitArcLifecycleState,
     claimedPaths: z.array(z.string().min(1)).min(1),
@@ -472,7 +469,7 @@ export const WorkbenchGitArcLifecycleStateSchema = z.discriminatedUnion("phase",
     claimedPaths: z.array(z.string().min(1)).length(0),
     phase: z.literal("resolved"),
   }).strict(),
-]);
+]));
 export type WorkbenchGitArcLifecycleState = z.infer<typeof WorkbenchGitArcLifecycleStateSchema>;
 
 export function gitArcPreventsThreadSettlement<Arc extends WorkbenchGitArcClaimFacts & { phase: string }>(gitArc: Arc | null | undefined) {

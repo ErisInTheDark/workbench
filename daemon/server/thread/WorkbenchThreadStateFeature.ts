@@ -10,6 +10,8 @@ import type { ThreadPayload, WorkbenchComposerProfileStorePayload, WorkbenchComp
 import { getWorkbenchLifecycleTurnId, normalizeWorkbenchTimestampMs, resolveWorkbenchThreadTitle, WorkbenchGitArcLifecycleStateSchema, type WorkbenchDurableQuestionnaire, type WorkbenchGitArcLifecycleState, type WorkbenchThreadLifecycle, type WorkbenchThreadSettlementHold } from "workbench-shared/workbench/thread/thread-state";
 import { currentThreadTitleName } from "workbench-shared/workbench/thread/thread-title-history";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
+import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
+import { describeObservationRepairs } from "workbench-shared/workbench/workspace/workspace-observation-conformance";
 import type { HarnessKind, JsonRpcRequest, JsonRpcResponse } from "../bridge-types";
 import { normalizeThreadTitle } from "../lib/thread-bootstrap";
 import type { GitArcLifecycleState as RepoGitArcLifecycleState, GitArcPlanState as RepoGitArcPlanState } from "../lib/workbench/git/WorkbenchGitCheckpointController";
@@ -49,10 +51,20 @@ type GitArcLifecycleState = Omit<RepoGitArcLifecycleState, "proposals" | "thread
 };
 type GitArcPlanState = Omit<RepoGitArcPlanState, "threadId"> & { threadId: WorkbenchThreadId };
 
-function projectGitArc(state: GitArcLifecycleState | undefined) {
+/**
+ * One arc's published state. An arc this reader cannot conform is undefined (unknown), never null (no arc): a thread
+ * holding live claims must not read as free to settle.
+ */
+function projectGitArc(state: GitArcLifecycleState | undefined, log: ProcessLogPort | undefined) {
   if (!state) return null;
-  const { reloadScopes: _reloadScopes, threadId: _threadId, ...gitArc } = state as typeof state & { reloadScopes?: unknown };
-  return WorkbenchGitArcLifecycleStateSchema.parse(gitArc);
+  const { reloadScopes: _reloadScopes, threadId, ...gitArc } = state as typeof state & { reloadScopes?: unknown };
+  const read = conformToZodSchema(WorkbenchGitArcLifecycleStateSchema, gitArc);
+  const lost = read.success ? read.discardedPaths : [...read.discardedPaths, []];
+  if (read.repairedPaths.length || lost.length) {
+    log?.({ source: "THREAD", subject: `${threadId} git arc`, status: read.success ? "repaired" : "invalid",
+      detail: describeObservationRepairs([...lost, ...read.repairedPaths]) });
+  }
+  return read.success ? read.data : undefined;
 }
 
 export interface WorkbenchThreadStateFeatureContext {
@@ -238,7 +250,7 @@ export default class WorkbenchThreadStateFeature {
       },
       resolveGitArc: async (projectId, threadId) => {
         if (!this.projectCatalogued(projectId)) return null;
-        return projectGitArc(await context.gitArcs.findLifecycleState(projectId, threadId) ?? undefined);
+        return projectGitArc(await context.gitArcs.findLifecycleState(projectId, threadId) ?? undefined, context.log);
       },
       resolveGitArcPlan: async (projectId, threadId) => {
         if (!this.projectCatalogued(projectId)) return null;
@@ -588,15 +600,20 @@ export default class WorkbenchThreadStateFeature {
         this.context.gitArcs.listLifecycleStates(project.id),
         this.context.gitArcs.listPlanStates(project.id),
       ]);
+      const arcs: WorkbenchThreadGitArcSnapshot["arcs"] = [];
+      const unreadableArcThreadIds: WorkbenchThreadId[] = [];
+      for (const state of gitArcs) {
+        const projected = projectGitArc(state, this.context.log);
+        if (projected) arcs.push({ state: projected, threadId: state.threadId });
+        else unreadableArcThreadIds.push(state.threadId);
+      }
       return {
-        arcs: gitArcs.map((state) => ({
-          state: projectGitArc(state)!,
-          threadId: state.threadId,
-        })),
+        arcs,
         plans: gitArcPlans.map((state) => ({
           state: projectGitArcPlan(state)!,
           threadId: state.threadId,
         })),
+        ...(unreadableArcThreadIds.length ? { unreadableArcThreadIds } : {}),
       };
     };
     await this.context.transitions.run(project.rootPath, async () => {

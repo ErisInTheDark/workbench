@@ -140,11 +140,7 @@ export function findCommitThreadId(
 ): CommitThreadLookup {
   const owners = new Set<string>(durableOwners);
   for (const record of records) {
-    if (record.gitArc) {
-      for (const arc of [record.gitArc, ...record.gitArc.members ?? []]) {
-        if (arc.proposals.some(proposal => proposal.summary?.committedSha === commitSha)) owners.add(record.threadId);
-      }
-    }
+    if (record.gitArc?.proposals.some(proposal => proposal.summary?.committedSha === commitSha)) owners.add(record.threadId);
   }
   const threadIds = [...owners].sort((left, right) => left.localeCompare(right));
   if (!threadIds.length) return { kind: "missing" };

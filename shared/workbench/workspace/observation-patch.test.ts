@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
 import {
-  applyObservationDelta, describeObservationDelta, diffObservationValue, observationDeltaSubjects, observationShape,
-  type ObservationShape,
+  applyObservationDelta, describeObservationDelta, diffObservationValue, observationDeltaSubjects, observationShape, observationWire,
+  type HeldObservation, type ObservationConformance, type ObservationDelta, type ObservationShape,
 } from "./observation-patch";
 
 const Row = z.object({ id: z.string(), title: z.string(), activityAt: z.number(), tags: z.array(z.string()).optional() }).strict();
@@ -30,6 +30,18 @@ const value = (projectRows: Row[]): Value => ({
   phase: "current", projects: [{ projectId: "p1", phase: "current", rows: projectRows }], summaries: { p1: { count: 1 } },
 });
 
+const held = <View extends object>(view: View): HeldObservation<View> => ({ wire: observationWire(view), view });
+/** A receiver following a sender's deltas from the value it last read. */
+const follow = <View extends object>(view: View, delta: ObservationDelta, followed: ObservationShape) =>
+  applyObservationDelta(held(view), delta, followed).view;
+const conforming = () => {
+  const report: ObservationConformance = { repairedPaths: [], discardedPaths: [] };
+  return { report, onConform: (next: ObservationConformance) => {
+    report.repairedPaths.push(...next.repairedPaths);
+    report.discardedPaths.push(...next.discardedPaths);
+  } };
+};
+
 test("applying a delta reproduces the next value across adds, removals, reorders, nested and record changes", () => {
   const before = value(rows(6));
   const [a, b, c, d, e, f] = before.projects[0]!.rows as [Row, Row, Row, Row, Row, Row];
@@ -44,7 +56,7 @@ test("applying a delta reproduces the next value across adds, removals, reorders
   void b; void d;
   const delta = diffObservationValue(before, after, shape);
   assert.ok(delta);
-  assert.deepEqual(applyObservationDelta(before, delta, shape), after);
+  assert.deepEqual(follow(before, delta, shape), after);
   assert.equal(diffObservationValue(after, structuredClone(after), shape), null);
 });
 
@@ -54,12 +66,12 @@ test("one changed field in a 1,000-row collection costs one small field update",
   const after: Value = { ...before, projects: [{ ...before.projects[0]!, rows: changed }] };
   const delta = diffObservationValue(before, after, shape)!;
   assert.ok(JSON.stringify(delta).length < 200, JSON.stringify(delta));
-  assert.deepEqual(applyObservationDelta(before, delta, shape), after);
+  assert.deepEqual(follow(before, delta, shape), after);
   // Reordering one row to the front is one move, not a resend of the order.
   const reordered: Value = { ...before, projects: [{ ...before.projects[0]!, rows: [changed[500]!, ...changed.filter((_, index) => index !== 500)] }] };
   const moved = diffObservationValue(before, reordered, shape)!;
   assert.ok(JSON.stringify(moved).length < 300, JSON.stringify(moved));
-  assert.deepEqual(applyObservationDelta(before, moved, shape), reordered);
+  assert.deepEqual(follow(before, moved, shape), reordered);
 });
 
 test("a bookkeeping counter alone produces no delta but rides along with a real change", () => {
@@ -67,10 +79,10 @@ test("a bookkeeping counter alone produces no delta but rides along with a real 
   const countedShape: ObservationShape = { schema: Counted, incidental: ["revision"] };
   assert.equal(diffObservationValue({ revision: 1, title: "a" }, { revision: 2, title: "a" }, countedShape), null);
   const delta = diffObservationValue({ revision: 1, title: "a" }, { revision: 3, title: "b" }, countedShape)!;
-  assert.deepEqual(applyObservationDelta({ revision: 1, title: "a" }, delta, countedShape), { revision: 3, title: "b" });
+  assert.deepEqual(follow({ revision: 1, title: "a" }, delta, countedShape), { revision: 3, title: "b" });
 });
 
-test("objects validated as a whole apply keyed changes and reject invalid results", () => {
+test("objects validated as a whole apply keyed changes and keep their last reading when the result is unreadable", () => {
   const Catalogue = z.object({ data: z.array(z.object({ id: z.string(), name: z.string() }).strict()), rootPath: z.string() })
     .strict().transform(value => value);
   const shape: ObservationShape = { fields: { catalogue: observationShape.object({
@@ -80,32 +92,72 @@ test("objects validated as a whole apply keyed changes and reject invalid result
   const after = { catalogue: { data: [{ id: "a", name: "A" }, { id: "b", name: "renamed" }], rootPath: "/" } };
   const delta = diffObservationValue(before, after, shape)!;
   assert.ok(JSON.stringify(delta).length < 120);
-  assert.deepEqual(applyObservationDelta(before, delta, shape), after);
-  assert.throws(() => applyObservationDelta(before, { objects: { catalogue: { set: { rootPath: 7 } } } }, shape), /invalid item/u);
+  assert.deepEqual(follow(before, delta, shape), after);
+  const { report, onConform } = conforming();
+  const drifted = applyObservationDelta(held(before), { objects: { catalogue: { set: { rootPath: 7 } } } }, shape, onConform);
+  assert.equal(drifted.view.catalogue, before.catalogue);
+  assert.deepEqual(drifted.wire.catalogue, { ...before.catalogue, rootPath: 7 });
+  assert.ok(report.discardedPaths.length);
 });
 
-test("deltas that set invalid items or unknown fields are rejected", () => {
+test("data this reader cannot read stays in the wire value and out of the view, and a later valid change reads it again", () => {
   const before = value(rows(2));
-  assert.throws(() => applyObservationDelta(before, { set: { surprise: 1 } }, shape), /unknown field/);
-  assert.throws(() => applyObservationDelta(before, { collections: { projects: { update: [{ key: "p1", delta: {
+  const { report, onConform } = conforming();
+  const surprised = applyObservationDelta(held(before), { set: { surprise: 1 } }, shape, onConform);
+  assert.deepEqual(surprised.view, before);
+  assert.equal(surprised.wire.surprise, 1);
+  assert.ok(report.repairedPaths.some(path => path.at(-1) === "value.surprise"));
+  const unreadable = applyObservationDelta(held(before), { collections: { projects: { update: [{ key: "p1", delta: {
     collections: { rows: { add: [{ key: "x", item: { id: "x", title: 3, activityAt: 1 } }] } },
-  } }] } } }, shape), /invalid item/);
-  assert.throws(() => applyObservationDelta(before, { collections: { projects: { remove: ["missing"] } } }, shape), /missing/);
+  } }] } } }, shape, onConform);
+  assert.deepEqual(unreadable.view.projects[0]?.rows.map(row => row.id), before.projects[0]?.rows.map(row => row.id));
+  assert.ok(report.discardedPaths.length);
+  const fixed = applyObservationDelta(unreadable, { collections: { projects: { update: [{ key: "p1", delta: {
+    collections: { rows: { update: [{ key: "x", delta: { set: { title: "readable" } } }] } },
+  } }] } } }, shape);
+  assert.deepEqual(fixed.view.projects[0]?.rows.at(-1), { id: "x", title: "readable", activityAt: 1 });
+  assert.throws(() => applyObservationDelta(held(before), { collections: { projects: { remove: ["missing"] } } }, shape), /missing/);
+  assert.throws(() => applyObservationDelta(held(before), { objects: { phase: { set: { nested: 1 } } } }, shape), /missing object/);
 });
 
-test("delta item drift is repaired without accepting discarded edits", () => {
+test("delta item drift is repaired and discarded data is reported, never thrown", () => {
   const before = value([]);
-  const repairs: PropertyKey[][] = [];
+  const { report, onConform } = conforming();
   const delta = { collections: { projects: { update: [{ key: "p1", delta: {
     collections: { rows: { add: [{ key: "a", item: { id: "a", title: "kept", activityAt: 1, future: true } }] } },
   } }] } } };
-  const after = applyObservationDelta(before, delta, shape, paths => repairs.push(...paths));
+  const after = applyObservationDelta(held(before), delta, shape, onConform).view;
   assert.deepEqual(after.projects[0]?.rows, [{ id: "a", title: "kept", activityAt: 1 }]);
-  assert.ok(repairs.some(path => path.at(-1) === "future"));
-  assert.throws(() => applyObservationDelta(before, { collections: { projects: { update: [{ key: "p1", delta: {
-    set: { rows: [{ id: "a", title: "kept", activityAt: 1, tags: ["valid", 4] }] },
-  } }] } } }, shape), /invalid/u);
+  assert.ok(report.repairedPaths.some(path => path.at(-1) === "future"));
+  const tags = ["valid", 4];
+  const lossy = applyObservationDelta(held(before), { collections: { projects: { update: [{ key: "p1", delta: {
+    set: { rows: [{ id: "a", title: "kept", activityAt: 1, tags }] },
+  } }] } } }, shape, onConform);
+  assert.ok(report.discardedPaths.length);
+  assert.ok(!JSON.stringify(lossy.view).includes("4"), "the unreadable tag never reaches the view");
   assert.deepEqual(before.projects[0]?.rows, []);
+});
+
+test("an item update re-reads retained fields only when the update touches them", () => {
+  let heavyReads = 0;
+  const Heavy = z.object({ paths: z.array(z.string()) }).strict().refine(() => { heavyReads += 1; return true; });
+  const Item = z.object({ id: z.string(), title: z.string(), heavy: Heavy.optional() }).strict();
+  const retainedShape: ObservationShape = { fields: {
+    items: observationShape.keyed((item: { id: string }) => item.id, Item, { retained: ["heavy"] }),
+  } };
+  const before = { items: [{ id: "a", title: "a", heavy: { paths: ["x.ts"] } }] };
+  heavyReads = 0;
+  const renamed = applyObservationDelta(held(before), { collections: { items: { update: [{ key: "a", delta: { set: { title: "b" } } }] } } },
+    retainedShape);
+  assert.equal(heavyReads, 0, "an untouched retained field is not conformed again");
+  assert.equal(renamed.view.items[0]?.heavy, before.items[0]!.heavy);
+  assert.equal(renamed.view.items[0]?.title, "b");
+  const { report, onConform } = conforming();
+  const broken = applyObservationDelta(renamed, { collections: { items: { update: [{ key: "a", delta: {
+    objects: { heavy: { set: { paths: [4] } } },
+  } }] } } }, retainedShape, onConform);
+  assert.ok(report.discardedPaths.length, "a touched retained field is conformed again");
+  assert.ok(!JSON.stringify(broken.view).includes("4"));
 });
 
 test("summaries name collections, keys and changed fields without values", () => {

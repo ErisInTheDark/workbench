@@ -87,7 +87,9 @@ function initializeRepositories(nextRole: WorkerRole) {
   threadIdentityRepository = new WorkbenchThreadIdentityRepository(database);
   transcriptIdentityRepository = new WorkbenchTranscriptIdentityRepository(database);
   transcriptRepository = new WorkbenchTranscriptRepository(database, threadIdentityRepository);
-  threadStateRepository = new WorkbenchThreadStateRelationalRepository(database, threadIdentityRepository);
+  threadStateRepository = new WorkbenchThreadStateRelationalRepository(database, threadIdentityRepository, detail => postDiagnostic({
+    source: "database", operation: "thread state read", phase: "warning", level: "warn", detail, elapsedMs: null, progress: null,
+  }));
   historyChanges = writer ? new WorkbenchHistoryChangeLog(database) : null;
   searchDocumentRepository = writer ? new WorkbenchSearchDocumentRepository(database) : null;
   historyIndex = role === "search" ? new WorkbenchHistoryIndex(database) : null;

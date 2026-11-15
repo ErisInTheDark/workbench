@@ -12,8 +12,9 @@ import {
   type WorkspaceSourcePhase, type WorkspaceTranscriptState,
 } from "workbench-shared/workbench/workspace/workspace-observation";
 import {
-  applyWorkspaceObservationDelta, conformWorkspaceObservation, describeObservationRepairs,
+  applyWorkspaceObservationDelta, conformWorkspaceObservation, describeObservationRepairs, type HeldWorkspaceObservation,
 } from "workbench-shared/workbench/workspace/workspace-observation-conformance";
+import { observationWire, type ObservationConformance } from "workbench-shared/workbench/workspace/observation-patch";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import reportClientSchemaError from "workbench-shared/workbench/report-client-schema-error";
 import { WorkbenchRpcRequestInterruptedError } from "workbench-shared/workbench/WorkbenchRpcSocketClient";
@@ -80,8 +81,8 @@ interface Interest {
   query: WorkspaceQuery;
   cancellation: AbortController;
   listeners: Map<object, { callbacks: Set<() => void>; cancellation: AbortController }>;
-  /** Exactly what the app holds; deltas apply only onto this revision. */
-  raw: WorkspaceObservation | null;
+  /** Exactly what the app holds and its conformed reading; deltas apply only onto this revision. */
+  held: HeldWorkspaceObservation | null;
   /** Deltas that arrived before the first value they build on. */
   early: WorkspaceObservationDelta[];
   snapshot: WorkspaceQuerySnapshot;
@@ -99,6 +100,11 @@ function threadViewQuery(threadId: string, view?: { settledSince: number; focusT
 }
 /** How long a released query stays subscribed, so re-keyed views and quick returns re-attach to the held value. */
 const RELEASED_QUERY_GRACE_MS = 5_000;
+
+function warnConformance(kind: WorkspaceObservation["kind"], { repairedPaths, discardedPaths }: ObservationConformance) {
+  if (repairedPaths.length) console.warn(`Workspace ${kind} delta repaired: ${describeObservationRepairs(repairedPaths)}`);
+  if (discardedPaths.length) console.warn(`Workspace ${kind} delta left out unreadable data: ${describeObservationRepairs(discardedPaths)}`);
+}
 
 function lingerFor(expire: () => void) {
   const timer = setTimeout(expire, RELEASED_QUERY_GRACE_MS);
@@ -387,7 +393,7 @@ export default class WorkbenchWorkspaceClient {
     const created = !interest;
     if (!interest) {
       interest = { id: crypto.randomUUID(), query: parsed, cancellation: new AbortController(),
-        listeners: new Map(), raw: null, early: [], snapshot: { phase: "pending", failure: null, value: null }, cancelLinger: null };
+        listeners: new Map(), held: null, early: [], snapshot: { phase: "pending", failure: null, value: null }, cancelLinger: null };
       this.interests.set(interest.id, interest);
     }
     interest.cancelLinger?.();
@@ -517,7 +523,7 @@ export default class WorkbenchWorkspaceClient {
         .catch(release => { if (!(release instanceof WorkbenchRpcRequestInterruptedError)) this.warn("Workspace release failed", release); });
       this.interests.delete(interest.id);
       interest.id = crypto.randomUUID();
-      interest.raw = null;
+      interest.held = null;
       interest.early = [];
       this.interests.set(interest.id, interest);
       this.open(interest);
@@ -537,7 +543,7 @@ export default class WorkbenchWorkspaceClient {
       if (!parsed.success) {
         throw new Error("Workspace query response was invalid.");
       }
-      this.accept(parsed.data);
+      this.accept({ wire: observationWire(result), view: parsed.data });
     }, error => {
       if (!this.active(interest) || generation !== this.rpc.getSnapshot().generation) return;
       if (error instanceof WorkbenchRpcRequestInterruptedError) return;
@@ -551,7 +557,8 @@ export default class WorkbenchWorkspaceClient {
     });
   }
 
-  private accept(value: WorkspaceObservation) {
+  private accept(held: HeldWorkspaceObservation) {
+    let value = held.view;
     const interest = this.interests.get(value.subscriptionId);
     if (!interest || !this.rpc.connected || value.generation !== this.rpc.getSnapshot().generation) return;
     if (value.kind !== interest.query.kind) {
@@ -559,8 +566,9 @@ export default class WorkbenchWorkspaceClient {
       this.rejectObservation(value.subscriptionId, value.generation);
       return;
     }
-    if (interest.raw?.generation === value.generation && interest.raw.revision >= value.revision) return;
-    interest.raw = value;
+    const current = interest.held?.view;
+    if (current?.generation === value.generation && current.revision >= value.revision) return;
+    interest.held = held;
     const previous = interest.snapshot.value;
     if (previous?.kind === value.kind && value.phase !== "current") {
       if (value.kind === "thread" && previous.kind === "thread" && !value.data) value = { ...value, data: previous.data };
@@ -572,10 +580,9 @@ export default class WorkbenchWorkspaceClient {
       else if (value.kind === "daemonRuntime" && previous.kind === "daemonRuntime" && !value.data) value = { ...value, data: previous.data };
       else if (value.kind === "network" && previous.kind === "network" && !value.data) value = { ...value, data: previous.data };
     }
-    const raw = interest.raw;
     for (const delta of interest.early.splice(0)) this.applyDelta(interest, delta);
     // A replayed delta already published its newer value through `accept`.
-    if (interest.raw === raw || !interest.raw) this.publish(interest, { phase: value.phase, failure: value.failure, value });
+    if (interest.held === held || !interest.held) this.publish(interest, { phase: value.phase, failure: value.failure, value });
   }
 
   private acceptDelta(delta: WorkspaceObservationDelta) {
@@ -585,33 +592,33 @@ export default class WorkbenchWorkspaceClient {
   }
 
   private applyDelta(interest: Interest, delta: WorkspaceObservationDelta) {
-    const raw = interest.raw;
+    const held = interest.held;
     // A delta can overtake the observe response that carries its base; hold a few until that value lands.
-    if (!raw) {
+    if (!held) {
       if (interest.early.length < MAX_EARLY_DELTAS) interest.early.push(delta);
       else this.resync(interest, "too many deltas arrived before the first value");
       return;
     }
-    if (delta.generation === raw.generation && delta.revision <= raw.revision) return;
-    if (raw.generation !== delta.generation || raw.kind !== delta.kind || raw.revision !== delta.baseRevision) {
-      this.resync(interest, `delta for revision ${delta.baseRevision} does not follow revision ${raw?.revision ?? "none"}`);
+    const base = held.view;
+    if (delta.generation === base.generation && delta.revision <= base.revision) return;
+    if (base.generation !== delta.generation || base.kind !== delta.kind || base.revision !== delta.baseRevision) {
+      this.resync(interest, `delta for revision ${delta.baseRevision} does not follow revision ${base.revision}`);
       return;
     }
-    let next: WorkspaceObservation;
+    let applied: HeldWorkspaceObservation;
     try {
-      next = { ...applyWorkspaceObservationDelta(raw, delta.delta,
-        paths => console.warn(`Workspace ${raw.kind} delta repaired: ${describeObservationRepairs(paths)}`)), revision: delta.revision };
+      applied = applyWorkspaceObservationDelta(held, delta.delta, report => warnConformance(base.kind, report));
     } catch (error) {
       this.resync(interest, error instanceof Error ? error.message.slice(0, 300) : "invalid delta");
       return;
     }
-    this.accept(next);
+    this.accept({ wire: { ...applied.wire, revision: delta.revision }, view: { ...applied.view, revision: delta.revision } });
   }
 
-  /** A delta that cannot apply means this copy diverged; re-observing returns the app's current full value. */
+  /** A delta that does not fit means this copy diverged; re-observing returns the app's current full value. */
   private resync(interest: Interest, reason: string) {
     console.warn(`Workspace ${interest.query.kind} observation resync: ${reason}`);
-    interest.raw = null;
+    interest.held = null;
     if (this.rpc.connected) this.open(interest);
   }
 

@@ -63,7 +63,7 @@ export default function ThreadGitArcWork ({
   const [activeAction, setActiveAction] = useState<ClaimAction | null>(null);
   const [conflictedPaths, setConflictedPaths] = useState<string[]>([]);
   const [actionFailure, setActionFailure] = useState<GitArcFailure | null>(null);
-  const memberRefs = claim?.members?.filter(member => member.claimedPaths.length)
+  const memberRefs = claim?.memberRefs?.filter(member => member.phase === "active")
     .map(({ checkpointCommit, rootId }) => ({ ref: checkpointCommit, rootId })) ?? [];
   const stashWouldReplace = Boolean(claim?.stashedPaths?.length);
   const comparesClaim = !running && phase === "active" && Boolean(claim?.claimedPaths.length);

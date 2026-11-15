@@ -8,7 +8,9 @@ import type { DaemonWorkspaceObservation, DaemonWorkspaceQuery } from "workbench
 import type { WorkbenchThreadSidebarSnapshot } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadIdentityRecord } from "../database/thread-identity/workbench-thread-identity-types";
 import WorkbenchWorkspaceObservationController, { type DaemonObservationChange } from "./WorkbenchWorkspaceObservationController";
-import { applyObservationDelta, describeObservationDelta } from "workbench-shared/workbench/workspace/observation-patch";
+import {
+  applyObservationDelta, describeObservationDelta, observationWire, type ObservationDelta, type ObservationShape,
+} from "workbench-shared/workbench/workspace/observation-patch";
 import { daemonObservationShape } from "workbench-shared/workbench/workspace/workspace-observation";
 import { WorkbenchQuestionnaireHistoryEntrySchema, type WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
 import type { InstallationUpdate } from "workbench-shared/workbench/installation-update";
@@ -18,6 +20,10 @@ import type { ProjectFileFact } from "../project/WorkbenchProjectFileController"
 
 type Client = { id: string };
 type Owners = ConstructorParameters<typeof WorkbenchWorkspaceObservationController<Client>>[0];
+/** A receiver following published deltas from the value it last read. */
+const follow = <View extends object>(view: View, delta: ObservationDelta, shape: ObservationShape) =>
+  applyObservationDelta({ wire: observationWire(view), view }, delta, shape).view;
+
 const a = ProjectIdSchema.parse("a");
 const b = ProjectIdSchema.parse("b");
 const threadId = WorkbenchThreadIdSchema.parse("10000000-0000-4000-8000-000000000001");
@@ -158,7 +164,7 @@ test("installation changes publish typed deltas only to update observers and rel
   const pushed = f.updates[0]!;
   assert.equal(pushed.value.kind, "update");
   assert.ok(pushed.change);
-  assert.deepEqual(applyObservationDelta(initial, pushed.change.delta, daemonObservationShape("update")), {
+  assert.deepEqual(follow(initial, pushed.change.delta, daemonObservationShape("update")), {
     ...pushed.value, revision: initial.revision,
   });
   f.owner.dispose();
@@ -192,7 +198,7 @@ test("one thread tick in a 1,000-row project publishes one small delta that name
   assert.ok(update?.change, "Every change after the first value is a delta");
   assert.ok(JSON.stringify(update.change.delta).length < 2_048, JSON.stringify(update.change.delta).slice(0, 300));
   assert.match(describeObservationDelta(update.change.delta), /00000500: activityAt/u);
-  assert.deepEqual({ ...applyObservationDelta(first, update.change.delta, daemonObservationShape("projectThreads")), revision: update.value.revision },
+  assert.deepEqual({ ...follow(first, update.change.delta, daemonObservationShape("projectThreads")), revision: update.value.revision },
     update.value);
 });
 
@@ -408,7 +414,7 @@ test("real summary reads publish one cold project batch while another project re
   let applied = opened;
   for (const update of f.updates) {
     assert.ok(update.change);
-    applied = { ...applyObservationDelta(applied, update.change.delta, daemonObservationShape("threadSummaries")),
+    applied = { ...follow(applied, update.change.delta, daemonObservationShape("threadSummaries")),
       revision: update.value.revision } as DaemonWorkspaceObservation;
   }
   assert.deepEqual(applied, complete);

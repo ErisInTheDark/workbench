@@ -2356,6 +2356,46 @@ test("Git arc acceptance progress publishes transiently without resolving or per
   await controller.dispose();
 });
 
+test("an unreadable arc keeps the thread's last arc, so live claims never read as released", async () => {
+  const gitArc: WorkbenchGitArcLifecycleState = {
+    checkpointCommit: "a".repeat(40), claimedPaths: ["owned.ts"], intentDescription: "", intentName: "Claims",
+    phase: "active" as const, proposals: [], stashedPaths: [], updatedAt: new Date(0).toISOString(),
+  };
+  let resolved: WorkbenchGitArcLifecycleState | undefined = gitArc;
+  let unreadableSnapshot = false;
+  const controller = new WorkbenchThreadStateController({
+    getProjectCatalog: projectCatalog,
+    reconcileProject: async (_projectId, _signal, _acceptProviderSnapshot, acceptGitArcSnapshot) => {
+      if (unreadableSnapshot) await acceptGitArcSnapshot({ arcs: [], plans: [], unreadableArcThreadIds: [fixtureThreadIds["thread"]] });
+      return [];
+    },
+    resolveGitArc: async () => resolved,
+    storageRoot: "unreadable-git-arc",
+    threadStateStore: new MemoryThreadStatePersistence(),
+  });
+  await controller.ensureProviderEntry(fixtureProjectIds["project"], {
+    activityAt: 1, entryKind: "thread", provider: "codex", threadId: fixtureThreadIds["thread"],
+    lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
+    metadata: { archived: false, pinned: false, snoozed: false }, title: "Claims",
+  });
+  const arcOf = async () => {
+    const entry = (await controller.getSnapshot(fixtureProjectIds["project"])).entries.find(
+      candidate => candidate.entryKind !== "draft" && candidate.threadId === fixtureThreadIds["thread"],
+    );
+    return entry?.entryKind === "thread" ? entry.gitArc : null;
+  };
+  await controller.refreshGitArcState(fixtureProjectIds["project"], fixtureThreadIds["thread"]);
+  assert.deepEqual(await arcOf(), gitArc);
+  resolved = undefined;
+  await controller.refreshGitArcState(fixtureProjectIds["project"], fixtureThreadIds["thread"]);
+  assert.deepEqual(await arcOf(), gitArc, "an unreadable refresh keeps the last arc");
+  unreadableSnapshot = true;
+  await controller.refresh(fixtureProjectIds["project"]);
+  await waitFor(async () => (await controller.getSnapshot(fixtureProjectIds["project"])).freshness === "fresh", "Refresh did not finish.");
+  assert.deepEqual(await arcOf(), gitArc, "an unreadable project snapshot keeps the last arc");
+  await controller.dispose();
+});
+
 test("legacy settled thread metadata receives a fresh persisted retention grace window", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-thread-v2-mcp-");
   const root = temporary.path;

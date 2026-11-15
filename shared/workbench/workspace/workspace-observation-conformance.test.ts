@@ -3,7 +3,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { diffObservationValue } from "./observation-patch";
+import { diffObservationValue, observationWire } from "./observation-patch";
 import { WorkspaceObservationSchema, workspaceObservationShape, type WorkspaceObservation } from "./workspace-observation";
 import { applyWorkspaceObservationDelta } from "./workspace-observation-conformance";
 
@@ -29,23 +29,39 @@ const thread = (activityAt: number, turnLive: boolean) => WorkspaceObservationSc
   runtime: { [root]: { tokenUsage: null, turnLive }, [sibling]: { tokenUsage: null, skills: [] } },
 }) as ThreadObservation;
 
+const held = (view: ThreadObservation) => ({ wire: observationWire(view), view });
+const arcOf = (observation: ThreadObservation) => {
+  const entry = observation.data?.entries[0];
+  return entry && "gitArc" in entry ? entry.gitArc : undefined;
+};
+
 test("a thread tick conforms only what changed, so untouched parts of a held observation keep their identity", () => {
   const before = thread(1, false);
   const after = thread(2, true);
   const delta = diffObservationValue(before, after, workspaceObservationShape("thread"))!;
-  const applied = applyWorkspaceObservationDelta(before, delta) as ThreadObservation;
+  const applied = applyWorkspaceObservationDelta(held(before), delta).view as ThreadObservation;
   assert.deepEqual(applied, after);
   assert.equal(applied.runtime[sibling], before.runtime[sibling], "an untouched thread's runtime is not rebuilt");
   assert.equal(applied.data?.remoteSubagents, before.data?.remoteSubagents, "untouched observation fields are not rebuilt");
+  assert.ok(arcOf(before));
+  assert.equal(arcOf(applied), arcOf(before), "an entry tick keeps its untouched arc instead of conforming it again");
 });
 
-test("an invalid changed field still rejects the delta instead of slipping past the skipped whole pass", () => {
+test("an unreadable changed field is reported and kept out of the view instead of failing the observation", () => {
   const before = thread(1, false);
-  assert.throws(() => applyWorkspaceObservationDelta(before, { objects: { runtime: { objects: { [root]: { set: { turnLive: "yes" } } } } } }));
+  const discarded: PropertyKey[][] = [];
+  const runtime = applyWorkspaceObservationDelta(held(before), { objects: { runtime: { objects: { [root]: { set: { turnLive: "yes" } } } } } },
+    report => discarded.push(...report.discardedPaths));
+  assert.notEqual((runtime.view as ThreadObservation).runtime[root]?.turnLive, "yes");
+  assert.equal(runtime.wire.runtime && JSON.stringify(runtime.wire.runtime).includes("\"yes\""), true, "the wire keeps what the sender holds");
+  assert.ok(discarded.length);
   const tick = diffObservationValue(before, thread(2, false), workspaceObservationShape("thread"))!;
   const entryKey = tick.objects?.data?.collections?.entries?.update?.[0]?.key;
   assert.ok(entryKey);
-  assert.throws(() => applyWorkspaceObservationDelta(before, { objects: { data: { collections: { entries: {
+  const entry = applyWorkspaceObservationDelta(held(before), { objects: { data: { collections: { entries: {
     update: [{ key: entryKey, delta: { set: { activityAt: -1 } } }],
-  } } } } }));
+  } } } } }, report => discarded.push(...report.discardedPaths));
+  assert.ok(!(entry.view as ThreadObservation).data?.entries.some(item => item.activityAt === -1));
+  const recovered = applyWorkspaceObservationDelta(entry, tick).view as ThreadObservation;
+  assert.equal(recovered.data?.entries[0]?.activityAt, 2, "a later valid change reads the entry again");
 });

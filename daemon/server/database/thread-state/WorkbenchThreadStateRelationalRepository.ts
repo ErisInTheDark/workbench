@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchThreadStateRelationalRepository: own scoped relational reads and affected-fact writes.
+ * - default WorkbenchThreadStateRelationalRepository: own scoped relational reads, which leave out (never remove) a thread they
+ *   cannot decode, and affected-fact writes.
  */
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -114,10 +115,12 @@ export default class WorkbenchThreadStateRelationalRepository {
   constructor(
     database: Database.Database,
     private readonly threadIdentity = new WorkbenchThreadIdentityRepository(database),
+    /** Names stored facts reads leave out because they cannot be decoded. */
+    private readonly warn: (detail: string) => void = console.warn,
   ) {
     this.database = database;
     this.projects = new WorkbenchProjectRepository(database);
-    this.git = new WorkbenchThreadStateGitRepository(database);
+    this.git = new WorkbenchThreadStateGitRepository(database, warn);
     this.questionnaires = new WorkbenchThreadStateQuestionnaireRepository(database);
     this.layouts = new WorkbenchThreadStateLayoutRepository(database, {
       resolveThread: (projectId, threadId, nativeHarness) => {
@@ -209,11 +212,13 @@ export default class WorkbenchThreadStateRelationalRepository {
       }
       if (document.drafts.some(draft => this.projects.resolveStoredReference(draft.projectId) !== projectId)) throw new Error("Draft belongs to another project.");
       const retainedThreads = new Set(document.records.map(record => record.threadId));
-      const removedThreads = (this.database.prepare(`
+      const absentThreads = (this.database.prepare(`
         SELECT state.thread_id FROM workbench_thread_states state
         JOIN workbench_threads thread ON thread.id = state.thread_id WHERE thread.project_id = ?
       `).all(projectId) as Array<{ thread_id: WorkbenchThreadId }>)
         .filter(row => !retainedThreads.has(row.thread_id)).map(row => row.thread_id);
+      // Reads leave out threads they cannot decode, so a document lacking one never removes it.
+      const removedThreads = this.readRecords({ selection: "threads", threadIds: absentThreads }).map(record => record.threadId);
       const retainedDrafts = new Set(document.drafts.map(draft => draft.draftId));
       const removedDrafts = (this.database.prepare("SELECT draft_id FROM workbench_thread_drafts WHERE project_id = ?")
         .all(projectId) as Array<{ draft_id: DraftId }>)
@@ -497,7 +502,8 @@ export default class WorkbenchThreadStateRelationalRepository {
         AND MAX(state.activity_at, COALESCE(retention.settled_at, 0)) <= ?
       ORDER BY MAX(state.activity_at, COALESCE(retention.settled_at, 0)), state.thread_id
     `).all(activeBefore) as ThreadStateRow[];
-    return this.hydrate(rows).map((record, index) => ({ projectId: rows[index]!.project_id, record }));
+    const projects = new Map(rows.map(row => [row.thread_id, row.project_id]));
+    return this.hydrate(rows).map(record => ({ projectId: projects.get(record.threadId)!, record }));
   }
 
   writeRecords(records: readonly WorkbenchThreadStateRecord[], promoted: ReadonlySet<string> = new Set()) {
@@ -641,12 +647,20 @@ export default class WorkbenchThreadStateRelationalRepository {
       const detailedIds = navigationOnly ? [] : ids;
       const questionnaires = this.questionnaires.readMany(detailedIds, navigationOnly);
       const git = this.git.readMany(detailedIds);
-      for (const row of batch) result.push(this.decodeThreadState(row, {
-        profile: profilesByThread.get(row.thread_id),
-        titles: titlesByThread.get(row.thread_id) ?? [],
-        questionnaires: questionnaires.get(row.thread_id) ?? { pending: null, history: [] },
-        git: git.get(row.thread_id) ?? {},
-      }));
+      for (const row of batch) {
+        // One thread's undecodable state leaves out only that thread; writes keep its rows until it is replaced.
+        try {
+          result.push(this.decodeThreadState(row, {
+            profile: profilesByThread.get(row.thread_id),
+            titles: titlesByThread.get(row.thread_id) ?? [],
+            questionnaires: questionnaires.get(row.thread_id) ?? { pending: null, history: [] },
+            git: git.get(row.thread_id) ?? {},
+          }));
+        } catch (error) {
+          this.warn(`Thread state ${row.thread_id} is unreadable and was left out: ${
+            error instanceof Error ? error.message.slice(0, 200) : "invalid"}`);
+        }
+      }
     }
     return result;
   }
