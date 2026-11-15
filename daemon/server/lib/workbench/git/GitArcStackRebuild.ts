@@ -310,14 +310,11 @@ export default class GitArcStackRebuild {
     index: number;
     proposalId: string;
   }) {
-    const result = await this.repository.mergeWorktreeTrees(base, ours, theirs, { favorCurrent });
+    const result = await this.repository.mergeWorktreeTrees(base, ours, theirs, { favorCurrent, renames: false });
     const conflicted = result.conflictedPaths;
     if (!conflicted.length && !result.unsupportedConflictTypes.length) return result.tree;
-    if (this.input.revise) throw this.conflict(proposalId, conflicted);
+    if (this.input.revise || !conflicted.length) throw this.conflict(proposalId, conflicted);
     const unresolved = this.retract(index, conflicted, direct);
-    if (result.unsupportedConflictTypes.length && (unresolved.length || !conflicted.length)) {
-      throw this.conflict(proposalId, unresolved.length ? unresolved : conflicted);
-    }
     if (unresolved.length) this.pass.conflicts.set(proposalId, [...this.pass.conflicts.get(proposalId) ?? [], ...unresolved]);
     // Keeping the lower file is what stripping or retracting it does, so the report holds for the next pass.
     return (await this.repository.writeTreeWithPathSources(result.tree, [{ paths: conflicted, source: ours }])).tree;

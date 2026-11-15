@@ -1322,12 +1322,15 @@ export default class WorkbenchGitRepository {
     return merged.tree;
   }
 
-  /** `favorCurrent` resolves overlapping text hunks to `current` while still taking `stashed`'s other hunks. */
+  /**
+   * `favorCurrent` resolves overlapping text hunks to `current` while still taking `stashed`'s other hunks. `renames: false`
+   * merges each path on its own, without file or directory rename detection.
+   */
   async mergeWorktreeTrees(
     baseTreeish: string | null,
     currentTreeish: string | null,
     stashedTreeish: string,
-    { favorCurrent = false }: { favorCurrent?: boolean } = {},
+    { favorCurrent = false, renames = true }: { favorCurrent?: boolean; renames?: boolean } = {},
   ): Promise<GitWorktreeMergeResult> {
     const [base, current, stashed] = await Promise.all([
       this.resolveTree(baseTreeish),
@@ -1335,7 +1338,8 @@ export default class WorkbenchGitRepository {
       this.resolveTree(stashedTreeish),
     ]);
     const result = await this.runWithInputResult([
-      "merge-tree", "--write-tree", "--name-only", "--messages", "-z", ...favorCurrent ? ["-Xours"] : [], `--merge-base=${base}`, current, stashed,
+      "merge-tree", "--write-tree", "--name-only", "--messages", "-z", ...favorCurrent ? ["-Xours"] : [], ...renames ? [] : ["-Xno-renames"],
+      `--merge-base=${base}`, current, stashed,
     ], "", { ...process.env, LC_ALL: "C" }, [0, 1]);
     const fields = result.stdout.split("\0");
     const tree = fields.shift()?.trim() ?? "";

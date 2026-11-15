@@ -5,7 +5,7 @@
  * - CONTROLLER_OPERATIONS_FIXTURE: shared prepared histories for the controller battery.
  * - ControllerFixtureState: branch paths and prepared checkpoint/proposal identities.
  * - STACK_OPERATIONS_FIXTURE/StackFixtureState: prepared stack layer branches and their proposal identities.
- * - STACK_EDITOR_FIXTURE/StackEditorFixtureState: stacks whose layers share files, seal one proposal twice, or span folds across conflicting layers, for revision and restack rebuilds.
+ * - STACK_EDITOR_FIXTURE/StackEditorFixtureState: stacks whose layers share files, seal one proposal twice, span folds across conflicting layers, or move a folder under a fold, for revision and restack rebuilds.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -343,7 +343,7 @@ export const STACK_EDITOR_FIXTURE = {
     message: "base",
   }],
   name: "stack-editor-states",
-  revision: 4,
+  revision: 5,
   prepare: async ({ bundleRoot, repositoryRoot }) => {
     const controller = new WorkbenchGitCheckpointController();
     const fork = async (name: string) => {
@@ -449,8 +449,30 @@ export const STACK_EDITOR_FIXTURE = {
       return { extra, middle, root: relative(cwd), sibling, source, target };
     };
 
+    // moved: layer one `target` adds old/a-c.txt, layer two `move` moves them to new/, layer three `source` adds new/d.txt.
+    // Below the move, old/ looks like new/ renamed, so rename detection would relocate source's file to old/d.txt.
+    const moved = await fork("moved");
+    const movedFiles = ["a", "b", "c"];
+    await controller.createAndStartPlan({
+      cwd: moved, threadId: "owner", intentName: "moved",
+      paths: ["target.txt", "new/d.txt", ...movedFiles.flatMap(name => [`old/${name}.txt`, `new/${name}.txt`])],
+    });
+    const movedContent = (name: string) => Array.from({ length: 8 }, (_, index) => `${name} line ${index}`).join("\n") + "\n";
+    for (const name of movedFiles) await write(moved, `old/${name}.txt`, movedContent(name));
+    await write(moved, "target.txt", "target\n");
+    const movedTarget = await propose(moved, ["target.txt", ...movedFiles.map(name => `old/${name}.txt`)], "target");
+    await controller.stackArc({ cwd: moved, threadId: "owner", title: "one" });
+    await fs.rm(path.join(moved, "old"), { recursive: true });
+    for (const name of movedFiles) await write(moved, `new/${name}.txt`, movedContent(name));
+    await propose(moved, movedFiles.flatMap(name => [`old/${name}.txt`, `new/${name}.txt`]), "move");
+    await controller.stackArc({ cwd: moved, threadId: "owner", title: "two" });
+    await write(moved, "new/d.txt", movedContent("d"));
+    const movedSource = await propose(moved, ["new/d.txt"], "source");
+    await controller.stackArc({ cwd: moved, threadId: "owner", title: "three" });
+
     const relative = (root: string) => path.relative(bundleRoot, root);
     return {
+      moved: { root: relative(moved), source: movedSource, target: movedTarget },
       spanDown: await spanStack("span-down"),
       spanUp: await spanStack("span-up"),
       spanUpPartial: await spanStack("span-up-partial"),

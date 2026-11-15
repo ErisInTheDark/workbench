@@ -59,12 +59,14 @@ test("revising a lower proposal keeps upper layers' edits to the same file in th
 test("restack rejections leave every Workbench ref unchanged", async () => {
   const { cwd, refs, state } = branch("mod");
   const before = await refs();
-  const rejects = async (edits: Parameters<typeof controller.restackArc>[0], reason: string) => {
-    await assert.rejects(controller.restackArc(edits), (error) => error instanceof GitArcRejectionError && error.rejection.reason === reason);
+  const rejects = async (edits: Parameters<typeof controller.restackArc>[0], reason: string, named?: string) => {
+    await assert.rejects(controller.restackArc(edits), (error) => (
+      error instanceof GitArcRejectionError && error.rejection.reason === reason && (!named || error.message.includes(named))
+    ));
     assert.deepEqual(await refs(), before, reason);
   };
-  // The feature layer still edits a file only the dropped layer created.
-  await rejects({ cwd, threadId: "owner", drop: [state.mod] }, "restackConflict");
+  // The feature layer still edits a file only the dropped layer created; that modify/delete joins the full report.
+  await rejects({ cwd, threadId: "owner", drop: [state.mod] }, "restackConflict", `${state.feature}=mod/a.txt`);
   await rejects({ cwd, threadId: "owner", drop: [state.mod], strip: [{ proposalId: state.feature, paths: ["doc.txt", "feature.txt", "mod"] }] }, "proposalEmptied");
   // Folding the mod up past the feature layer leaves the feature editing a file that no longer exists.
   await rejects({ cwd, threadId: "owner", fold: [{ proposalId: state.mod, into: state.removal }] }, "restackConflict");
@@ -134,6 +136,18 @@ test("a partial upward fold keeps files later layers built on at the source", as
   assert.ok(folded?.status === "split");
   assert.deepEqual(folded.kept, ["span.txt"]);
   assert.deepEqual(await tipFiles(SPAN_FILES), tipBefore);
+});
+
+test("folding below a folder move keeps the source's files on their own paths", async () => {
+  const { cwd, state, tipFiles } = branch("moved");
+  const files = ["new/a.txt", "new/d.txt", "old/a.txt", "old/d.txt", "target.txt"];
+  const tipBefore = await tipFiles(files);
+  const result = await controller.restackArc({ cwd, threadId: "owner", fold: [{ proposalId: state.source, into: state.target }] });
+  const folded = result.proposals.find(({ proposalId }) => proposalId === state.source);
+  assert.ok(folded?.status === "superseded");
+  const moved = await new GitCheckpointStore(await WorkbenchGitRepository.open(cwd)).readProposal("owner", folded.replacementId);
+  assert.ok(moved.metadata.paths.includes("new/d.txt") && !moved.metadata.paths.includes("old/d.txt"));
+  assert.deepEqual(await tipFiles(files), tipBefore);
 });
 
 test("a restack conflict names everything in the way, and exactly those strips and drops clear it", async () => {
