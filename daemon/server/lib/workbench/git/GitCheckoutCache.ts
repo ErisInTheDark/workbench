@@ -70,12 +70,15 @@ export default class GitCheckoutCache {
     ]);
     const found = new Map<string, { digest: string; bytes: Buffer | null }>();
     const missing: Array<{ relative: string; key: string }> = [];
+    // Bytes this read returns; evicting them for its own misses would make every repeat of an oversized read miss again.
+    const kept = new Set<string>();
     for (const relative of paths) {
       const entry = entries.get(relative);
       if (!entry) continue;
       const key = `${repository.root}\0${attributes}\0${entry.mode}\0${entry.id}\0${relative}`;
       const digest = touch(this.#digests, key);
       const cached = bytes ? touch(this.#bytes, key) : undefined;
+      if (cached) kept.add(key);
       if (digest && (!bytes || cached)) found.set(relative, { digest, bytes: cached ?? null });
       else missing.push({ relative, key });
     }
@@ -88,7 +91,7 @@ export default class GitCheckoutCache {
         // Entries without file bytes (submodules) read as absent.
         if (!content) continue;
         const digest = checkoutDigest(content);
-        this.remember(key, digest, content);
+        this.remember(key, digest, content, kept);
         found.set(relative, { digest, bytes: bytes ? content : null });
       }
     }
@@ -112,7 +115,8 @@ export default class GitCheckoutCache {
     return await key;
   }
 
-  private remember(key: string, digest: string, content: Buffer) {
+  /** Bytes that only fit by evicting `kept` (the current read's own) stay uncached, so that read keeps what it has. */
+  private remember(key: string, digest: string, content: Buffer, kept: Set<string>) {
     this.#digests.delete(key);
     this.#digests.set(key, digest);
     while (this.#digests.size > this.maxDigests) this.#digests.delete(this.#digests.keys().next().value!);
@@ -122,13 +126,15 @@ export default class GitCheckoutCache {
       this.#bytes.delete(key);
     }
     if (content.length > this.budgetBytes) return;
-    // Batch reads hand out views of one large output buffer; a cached view would keep all of it alive.
-    this.#bytes.set(key, Buffer.copyBytesFrom(content));
-    this.#byteTotal += content.length;
     for (const [oldest, evicted] of this.#bytes) {
-      if (this.#byteTotal <= this.budgetBytes) break;
+      if (this.#byteTotal + content.length <= this.budgetBytes || kept.has(oldest)) break;
       this.#bytes.delete(oldest);
       this.#byteTotal -= evicted.length;
     }
+    if (this.#byteTotal + content.length > this.budgetBytes) return;
+    // Batch reads hand out views of one large output buffer; a cached view would keep all of it alive.
+    this.#bytes.set(key, Buffer.copyBytesFrom(content));
+    this.#byteTotal += content.length;
+    kept.add(key);
   }
 }

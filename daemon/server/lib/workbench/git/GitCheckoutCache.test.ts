@@ -1,4 +1,7 @@
-/* No exports. Protect checkout cache reuse: immutable blobs hit across trees, digests outlive evicted bytes, attributes split entries. */
+/*
+ * No exports. Protect checkout cache reuse: immutable blobs hit across trees, digests outlive evicted bytes, attributes
+ * split entries, and a read larger than the budget keeps what fits instead of evicting its own bytes.
+ */
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -43,4 +46,15 @@ test("blobs a new tree shares hit, digests outlive evicted bytes, and attribute 
   await cache.readDigests(fake, "third", ["a.txt"]);
   assert.deepEqual(reads.at(-1), ["a.txt"], "a tree with other attributes never reuses filtered bytes");
   assert.ok(cache.sizeBytes <= 20);
+});
+
+test("a repeated read larger than the byte budget keeps rereading only what never fit", async () => {
+  const files = { "a.txt": "aaaa", "b.txt": "bbbb", "c.txt": "cccc", "d.txt": "dddd" };
+  const { fake, reads } = repository({ tree: files });
+  // Two 16-byte files fit.
+  const cache = new GitCheckoutCache(40);
+  const paths = Object.keys(files);
+  for (let round = 0; round < 3; round++) await cache.readBytes(fake, "tree", paths);
+  assert.deepEqual(reads, [paths, ["c.txt", "d.txt"], ["c.txt", "d.txt"]]);
+  assert.ok(cache.sizeBytes <= 40);
 });
