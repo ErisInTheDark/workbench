@@ -3,7 +3,8 @@
  * - GitArcLegacyOwnerResolver: map one provider-keyed arc owner, as its refs named it, to its canonical thread at a repository.
  * - GitArcStorageConversion: what one repository's conversion moved, kept and pruned.
  * - default GitArcStorageLayout: convert each repository's provider-keyed arc refs and registry to thread-keyed storage once,
- *   atomically, before its first gated Git transition in this process (across reloads), deleting what no admitted thread owns.
+ *   atomically, before its first gated Git transition in this process (across reloads), deleting what no admitted thread owns;
+ *   once the state tree is enabled, then cut it over to the state tree (GitArcStateConversion) in the same lease.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import {
@@ -13,6 +14,10 @@ import {
 } from "workbench-shared/workbench/git/git-arc-storage";
 import { normalizePathKey } from "../../comparable-path";
 import { GIT_ARC_REGISTRY_VERSION, REGISTRY_REF } from "./GitArcRegistry";
+import GitObjectReadSession from "./GitObjectReadSession";
+import GitArcStateConversion from "./arc-state/GitArcStateConversion";
+import { GIT_ARC_STATE_LAYOUT_VERSION, GIT_ARC_STATE_REF } from "./arc-state/git-arc-state-paths";
+import { gitArcStateEnabled, withLegacyGitArcStorage } from "./arc-state/git-arc-state-switch";
 import WorkbenchGitRepository, { type GitRefUpdate } from "./WorkbenchGitRepository";
 import { readGitRepositoryProcessState } from "./git-repository-process-state";
 
@@ -83,24 +88,51 @@ export default class GitArcStorageLayout {
 
   constructor(private readonly resolveOwner: GitArcLegacyOwnerResolver, private readonly platform: NodeJS.Platform = process.platform) {}
 
-  /** Converts the worktree's repository once per process, inside `exclusive`, the repository's own transition lease. */
+  /**
+   * Converts the worktree's repository once per process, inside `exclusive`, the repository's own transition lease: the
+   * provider-keyed conversion, then, when the state tree is on, its cutover. The cutover has its own once-key, so a reload
+   * that turns the state tree on still cuts over repositories an earlier generation already checked; a failed cutover
+   * fails the caller (and the next caller retries), since state-tree reads of an unconverted repository would see no arcs.
+   */
   async ensure(worktreePath: string, exclusive: (operation: () => Promise<void>) => Promise<void>) {
     const repository = await WorkbenchGitRepository.tryOpen(worktreePath);
     if (!repository) return;
-    const key = `${GIT_ARC_REGISTRY_VERSION}\0${normalizePathKey(repository.root, this.platform)}`;
+    const root = normalizePathKey(repository.root, this.platform);
+    await this.#once(`${GIT_ARC_REGISTRY_VERSION}\0${root}`, exclusive, `arc storage conversion ${repository.root}`, false, async () => {
+      const result = await GitArcStorageLayout.convert(repository, this.resolveOwner);
+      if (!result.converted) return;
+      logProcess({
+        source: "GIT", subject: `arc storage conversion ${repository.root}`, status: "ok",
+        detail: `moved ${result.movedRefs} refs, kept ${result.keptRefs} shadowed, pruned ${result.prunedRefs} unowned refs`
+          + ` and ${result.prunedRegistryEntries} registry entries`,
+      });
+    });
+    if (!gitArcStateEnabled()) return;
+    const subject = `arc state cutover ${repository.root}`;
+    await this.#once(`state-v${GIT_ARC_STATE_LAYOUT_VERSION}\0${root}`, exclusive, subject, true, async () => {
+      const startedAt = performance.now();
+      const cutover = await GitObjectReadSession.run(async () => await GitArcStateConversion.convert(repository));
+      if (!cutover.converted) return;
+      logProcess({
+        source: "GIT", subject, status: "ok", elapsedMs: performance.now() - startedAt,
+        detail: `${cutover.threads} threads verified, ${cutover.deletedRefs} legacy refs archived and deleted`,
+      });
+    });
+  }
+
+  async #once(
+    key: string,
+    exclusive: (operation: () => Promise<void>) => Promise<void>,
+    subject: string,
+    failClosed: boolean,
+    operation: () => Promise<void>,
+  ) {
     let pending = this.ensured.get(key);
     if (!pending) {
-      const attempt: Promise<void> = exclusive(async () => {
-        const result = await GitArcStorageLayout.convert(repository, this.resolveOwner);
-        if (!result.converted) return;
-        logProcess({
-          source: "GIT", subject: `arc storage conversion ${repository.root}`, status: "ok",
-          detail: `moved ${result.movedRefs} refs, kept ${result.keptRefs} shadowed, pruned ${result.prunedRefs} unowned refs`
-            + ` and ${result.prunedRegistryEntries} registry entries`,
-        });
-      }).catch((error: unknown) => {
+      const attempt: Promise<void> = exclusive(operation).catch((error: unknown) => {
         if (this.ensured.get(key) === attempt) this.ensured.delete(key);
-        logProcess({ source: "GIT", subject: `arc storage conversion ${repository.root}`, status: "failed", error });
+        logProcess({ source: "GIT", subject, status: "failed", error });
+        if (failClosed) throw error;
       });
       pending = attempt;
       this.ensured.set(key, pending);
@@ -113,9 +145,15 @@ export default class GitArcStorageLayout {
    * all in one ref transaction.
    */
   static async convert(repository: WorkbenchGitRepository, resolveOwner: GitArcLegacyOwnerResolver): Promise<GitArcStorageConversion> {
+    return await withLegacyGitArcStorage(async () => await this.#convert(repository, resolveOwner));
+  }
+
+  static async #convert(repository: WorkbenchGitRepository, resolveOwner: GitArcLegacyOwnerResolver): Promise<GitArcStorageConversion> {
+    const unchanged = { converted: false, keptRefs: 0, movedRefs: 0, prunedRefs: 0, prunedRegistryEntries: 0 };
+    // A cut-over repository's registry is a tombstone that only looks provider-keyed, to stop legacy readers.
+    if (await repository.readRef(GIT_ARC_STATE_REF)) return unchanged;
     const stored = await repository.readBlobAtRef(REGISTRY_REF);
     const registry = readRegistry(stored?.contents ?? null);
-    const unchanged = { converted: false, keptRefs: 0, movedRefs: 0, prunedRefs: 0, prunedRegistryEntries: 0 };
     if (registry.version === GIT_ARC_REGISTRY_VERSION) return unchanged;
     const legacy = (await repository.listRefsWithValues(LEGACY_GIT_ARC_AGENT_REFS)).flatMap(entry => parseLegacyRef(entry) ?? []);
     if (!stored && !legacy.length) return unchanged;

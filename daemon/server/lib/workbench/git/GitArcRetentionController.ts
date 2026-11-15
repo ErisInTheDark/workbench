@@ -1,12 +1,18 @@
 /*
  * Exports:
- * - default GitArcRetentionController: expire one resolved thread's refs only after rechecking all actionable work.
+ * - default GitArcRetentionController: expire one resolved thread's refs (with Git arc state on, its state node, cutting
+ *   the state's history) only after rechecking all actionable work; and drop live threads' durably committed proposals
+ *   that nothing still names.
  * - GitArcRetentionResult: exact thread-namespace cleanup result.
  */
 import GitArcRegistry, { getGitArcLiveClaimPaths } from "./GitArcRegistry";
 import GitArcStackController from "./GitArcStackController";
 import GitCheckpointStore from "./GitCheckpointStore";
+import GitObjectReadSession from "./GitObjectReadSession";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
+import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
+import { parseVirtualArcRef } from "./arc-state/git-arc-state-refs";
+import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
 import {
   checkpointNamespace,
   LEGACY_GIT_ARC_AGENT_REFS,
@@ -53,6 +59,19 @@ export default class GitArcRetentionController {
     durableProposalIds: readonly string[];
     threadId: string;
   }): Promise<GitArcRetentionResult> {
+    // One read scope, so the registry release and the thread's removal stage one state.
+    return await GitObjectReadSession.run(async () => await this.#pruneThread({ cwd, durableProposalIds, threadId }));
+  }
+
+  async #pruneThread({
+    cwd,
+    durableProposalIds,
+    threadId,
+  }: {
+    cwd: string;
+    durableProposalIds: readonly string[];
+    threadId: string;
+  }): Promise<GitArcRetentionResult> {
     const repository = await WorkbenchGitRepository.tryOpen(cwd);
     if (!repository) return { prunedRefCount: 0, registryEntryRemoved: false };
     const identity = await this.resolveThreadIdentity({ repositoryRoot: repository.root, threadId });
@@ -75,14 +94,57 @@ export default class GitArcRetentionController {
       { threadId },
       entry ? { expectedCheckpointCommit: entry.checkpointCommit } : undefined,
     );
-    await repository.updateRefs(
-      registryMutation?.updates ?? [],
-      refs.map(({ ref, value }) => ({ oldValue: value, ref })),
-    );
+    if (gitArcStateEnabled()) {
+      // One subtree removal instead of one edit per ref; the expiry also starts the state's history afresh.
+      const transaction = await GitArcStateTransaction.forOperation(repository);
+      await transaction.deleteThread(storageId);
+      transaction.cutHistory();
+      await repository.updateRefs([], refs.filter(({ ref }) => !parseVirtualArcRef(ref)).map(({ ref, value }) => ({ oldValue: value, ref })));
+    } else {
+      await repository.updateRefs(
+        registryMutation?.updates ?? [],
+        refs.map(({ ref, value }) => ({ oldValue: value, ref })),
+      );
+    }
     return {
       prunedRefCount: refs.length,
       registryEntryRemoved: Boolean(registryMutation?.updates.length),
     };
+  }
+
+  /**
+   * With Git arc state on, drops a live thread's committed proposals whose commits SQLite already holds durably, so the
+   * state keeps only proposals that can still change. Anything a lifecycle, saved stash or sealed layer still names stays.
+   * Returns how many were dropped.
+   */
+  async pruneLandedProposals({ cwd, durableProposalIds, threadId }: {
+    cwd: string; durableProposalIds: readonly string[]; threadId: string;
+  }): Promise<number> {
+    if (!gitArcStateEnabled() || !durableProposalIds.length) return 0;
+    return await GitObjectReadSession.run(async () => {
+      const repository = await WorkbenchGitRepository.tryOpen(cwd);
+      if (!repository) return 0;
+      const identity = await this.resolveThreadIdentity({ repositoryRoot: repository.root, threadId });
+      if (!identity) return 0;
+      const entry = await new GitArcRegistry(repository, this.resolveThreadIdentity).find({ threadId });
+      const named = new Set([
+        ...entry?.proposalIds ?? [],
+        ...entry?.retainedArc?.proposalIds ?? [],
+        ...entry?.savedStash?.proposalIds ?? [],
+        ...await new GitArcStackController(repository, this.resolveThreadIdentity).sealedProposalIds(entry),
+      ]);
+      const storageId = normalizeThreadId(identity.threadId);
+      const transaction = await GitArcStateTransaction.forOperation(repository);
+      let pruned = 0;
+      for (const proposalId of new Set(durableProposalIds)) {
+        if (named.has(proposalId)) continue;
+        if ((await transaction.view.proposal(storageId, proposalId))?.metadata.status !== "committed") continue;
+        await transaction.deleteProposal(storageId, proposalId);
+        pruned += 1;
+      }
+      if (pruned) await repository.updateRefs([]);
+      return pruned;
+    });
   }
 
   private async hasDurableCommitCoverage(

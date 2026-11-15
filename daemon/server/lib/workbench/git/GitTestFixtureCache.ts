@@ -12,6 +12,8 @@ import { promisify } from "node:util";
 
 import { projectRoot } from "../../project-root";
 import WorkbenchTemporaryDirectory from "../WorkbenchTemporaryDirectory";
+import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
+import { GIT_ARC_STATE_LAYOUT_VERSION } from "./arc-state/git-arc-state-paths";
 import {
   describeGitTestFixture,
   GIT_TEST_FIXTURE_MANIFEST_ENV,
@@ -53,7 +55,8 @@ export default class GitTestFixtureCache {
   private readonly temporaryRootPath: string;
 
   constructor(options: { root?: string; temporaryRootPath?: string } = {}) {
-    this.root = options.root ?? path.join(projectRoot, ".workbench", "test-fixtures", "git");
+    // Suites run on the Git arc state tree build their own fixtures; legacy-storage bundles would never convert there.
+    this.root = options.root ?? path.join(projectRoot, ".workbench", "test-fixtures", gitArcStateEnabled() ? `git-arc-state-v${GIT_ARC_STATE_LAYOUT_VERSION}` : "git");
     this.temporaryRootPath = options.temporaryRootPath ?? WorkbenchTemporaryDirectory.rootPath;
   }
 

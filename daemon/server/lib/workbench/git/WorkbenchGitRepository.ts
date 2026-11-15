@@ -47,6 +47,13 @@ import { isFullGitObjectId } from "./GitImmutableObjects";
 import GitObjectReadSession from "./GitObjectReadSession";
 import GitObjectWriter from "./GitObjectWriter";
 import { gitProcesses, GitProcessError } from "./GitProcessHost";
+import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
+import type GitArcStateTree from "./arc-state/GitArcStateTree";
+import { GIT_ARC_STATE_REF } from "./arc-state/git-arc-state-paths";
+import {
+  isVirtualArcNamespace, listVirtualArcRefs, parseVirtualArcRef, readVirtualArcRef, stageVirtualArcRefs,
+} from "./arc-state/git-arc-state-refs";
+import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
 import readGitRef, { readGitSymbolicRef } from "./git-ref-files";
 import gitRepositoryFacts from "./git-repository-facts";
 import { readGitRepositoryProcessState } from "./git-repository-process-state";
@@ -618,10 +625,25 @@ export default class WorkbenchGitRepository {
   }
 
   async refsPointingAt(commit: string, ...namespaces: string[]) {
-    const output = await this.run([
-      "for-each-ref", "--format=%(refname)", "--points-at", commit, ...namespaces,
-    ]);
-    return output.split(/\r?\n/u).map((value) => value.trim()).filter(Boolean);
+    const real = this.realRefNamespaces(namespaces);
+    const output = real.length ? await this.run(["for-each-ref", "--format=%(refname)", "--points-at", commit, ...real]) : "";
+    const virtual = (await Promise.all(namespaces.map(async namespace => await this.virtualRefsPointingAt(namespace, commit)))).flat();
+    return [...output.split(/\r?\n/u).map((value) => value.trim()).filter(Boolean), ...virtual];
+  }
+
+  /** Namespaces Git's ref store can hold: a converted repository keeps nothing under the thread namespaces there. */
+  private realRefNamespaces(namespaces: readonly string[]) {
+    return gitArcStateEnabled() ? namespaces.filter(namespace => !isVirtualArcNamespace(namespace)) : [...namespaces];
+  }
+
+  /** A thread's timeline holds checkpoints by commit, so whether one names `commit` is a single lookup, not a listing. */
+  private async virtualRefsPointingAt(namespace: string, commit: string) {
+    if (!gitArcStateEnabled() || !isVirtualArcNamespace(namespace)) return [];
+    if (namespace.endsWith("/checkpoints")) {
+      const ref = `${namespace}/${commit}`;
+      return await this.readRef(ref) === commit ? [ref] : [];
+    }
+    return (await this.virtualRefs(namespace)).filter(({ value }) => value === commit).map(({ ref }) => ref);
   }
 
   async listRefsContaining(commit: string, namespace: string) {
@@ -630,14 +652,30 @@ export default class WorkbenchGitRepository {
   }
 
   async listRefs(namespace: string) {
-    const output = await this.run(["for-each-ref", "--format=%(refname)", namespace]);
-    return output.split(/\r?\n/u).map((value) => value.trim()).filter(Boolean);
+    const output = this.realRefNamespaces([namespace]).length ? await this.run(["for-each-ref", "--format=%(refname)", namespace]) : "";
+    return [
+      ...output.split(/\r?\n/u).map((value) => value.trim()).filter(Boolean),
+      ...(await this.virtualRefs(namespace)).map(({ ref }) => ref),
+    ];
   }
 
   /** The object a ref names, or null when it is absent (a ref naming a missing object reads as absent too). */
-  async readRef(ref: string) {
+  async readRef(ref: string): Promise<string | null> {
+    const view = await this.arcStateView(ref);
+    if (view) return await readVirtualArcRef(view, ref);
     const [object] = await GitObjectReadSession.read(this.root, [ref], "info");
     return object?.objectId ?? null;
+  }
+
+  /** The operation's Git arc state when the state tree is on and `ref` is a virtual arc ref, else null. */
+  private async arcStateView(ref: string): Promise<GitArcStateTree | null> {
+    return gitArcStateEnabled() && parseVirtualArcRef(ref) ? (await GitArcStateTransaction.forOperation(this)).view : null;
+  }
+
+  /** Virtual arc refs `namespace` covers, when the state tree is on. */
+  private async virtualRefs(namespace: string) {
+    if (!gitArcStateEnabled() || !isVirtualArcNamespace(namespace)) return [];
+    return await listVirtualArcRefs((await GitArcStateTransaction.forOperation(this)).view, namespace);
   }
 
   async writeBlob(contents: string) {
@@ -655,6 +693,10 @@ export default class WorkbenchGitRepository {
   }
 
   async updateRef(ref: string, newValue: string, oldValue?: string | null) {
+    if (gitArcStateEnabled() && parseVirtualArcRef(ref)) {
+      await GitObjectReadSession.run(async () => await this.updateRefs([{ newValue, oldValue, ref }]));
+      return;
+    }
     const expected = oldValue === null ? await this.zeroObjectId() : oldValue;
     try {
       await this.run(["update-ref", ref, newValue, ...(expected !== undefined ? [expected] : [])]);
@@ -665,6 +707,10 @@ export default class WorkbenchGitRepository {
   }
 
   async deleteRef(ref: string, oldValue?: string) {
+    if (gitArcStateEnabled() && parseVirtualArcRef(ref)) {
+      await GitObjectReadSession.run(async () => await this.updateRefs([], [{ oldValue, ref }]));
+      return;
+    }
     try {
       await this.run(["update-ref", "-d", ref, ...(oldValue !== undefined ? [oldValue] : [])]);
       GitCommitRefLocator.observe(this.root, [], [{ ref }]);
@@ -673,11 +719,37 @@ export default class WorkbenchGitRepository {
     }
   }
 
+  /**
+   * One ref transaction; the operation's staged Git arc state publishes in it too. Returns the updates applied, the
+   * staged state's included, so callers can compensate them.
+   */
   async updateRefs(
-    updates: GitRefUpdate[],
+    requested: GitRefUpdate[],
     deletes: Array<{ oldValue?: string; ref: string }> = [],
     options: { expectedStateGeneration?: string | null } = {},
-  ) {
+  ): Promise<GitRefUpdate[]> {
+    // Staged state lives in the read scope, so a caller outside one still stages and publishes in the same scope.
+    return gitArcStateEnabled()
+      ? await GitObjectReadSession.run(async () => await this.#publishRefs(requested, deletes, options))
+      : await this.#publishRefs(requested, deletes, options);
+  }
+
+  async #publishRefs(
+    requested: GitRefUpdate[],
+    deletes: Array<{ oldValue?: string; ref: string }>,
+    options: { expectedStateGeneration?: string | null },
+  ): Promise<GitRefUpdate[]> {
+    let real = { deletes, updates: requested };
+    // Owners list successive snapshots of one transaction in staging order, so the last is the most complete.
+    const preparedState = gitArcStateEnabled() ? requested.findLast(({ ref }) => ref === GIT_ARC_STATE_REF) : undefined;
+    if (preparedState) await GitArcStateTransaction.adopt(this, preparedState);
+    if (gitArcStateEnabled() &&[...requested, ...deletes].some(({ ref }) => parseVirtualArcRef(ref))) {
+      real = await stageVirtualArcRefs(this.root, await GitArcStateTransaction.forOperation(this), requested, deletes);
+    }
+    deletes = real.deletes;
+    const staged = await GitArcStateTransaction.stagedUpdate(this);
+    // Owners report the staged update as of their own staging; the latest one publishes, exactly once.
+    const updates = staged ? [...real.updates.filter(({ ref }) => ref !== staged.ref), staged] : real.updates;
     const updatesGeneration = updates.some(({ ref }) => ref === GIT_STATE_GENERATION_REF);
     const deletesGeneration = deletes.some(({ ref }) => ref === GIT_STATE_GENERATION_REF);
     const advancesGeneration = !updatesGeneration && !deletesGeneration && (updates.length > 0 || deletes.length > 0);
@@ -710,6 +782,7 @@ export default class WorkbenchGitRepository {
       // Even a rejected transaction may race other writers, so ref-derived memos never outlive a publication attempt.
       GitObjectReadSession.forget(this.refMemoPrefix());
     }
+    return updates;
   }
 
   /** Memo keys for facts derived from this repository's refs; ref publication invalidates them. */
@@ -1307,6 +1380,13 @@ export default class WorkbenchGitRepository {
   }
 
   private async readRefsWithValues(namespaces: readonly string[]) {
+    const virtual = (await Promise.all(namespaces.map(async namespace => await this.virtualRefs(namespace)))).flat();
+    // No namespace lists every ref.
+    const real = this.realRefNamespaces(namespaces);
+    return [...real.length || !namespaces.length ? await this.readRealRefsWithValues(real) : [], ...virtual];
+  }
+
+  private async readRealRefsWithValues(namespaces: readonly string[]) {
     const output = await this.runWithInput(
       ["for-each-ref", "--stdin", "--format=%(refname)%00%(objectname)"],
       namespaces.length ? `${namespaces.join("\n")}\n` : "",
@@ -1646,7 +1726,15 @@ export default class WorkbenchGitRepository {
     if (requested.some((value) => !value.trim() || /[\r\n]/u.test(value))) {
       throw new Error("A valid Git object expression is required.");
     }
-    const results = await GitObjectReadSession.read(this.root, requested);
+    // Virtual arc refs resolve from the state tree; an absent one reads as missing, as an absent ref does.
+    const expressions = await Promise.all(requested.map(async expression => {
+      const view = await this.arcStateView(expression);
+      return view ? await readVirtualArcRef(view, expression) : expression;
+    }));
+    const resolved = expressions.map((expression, index) => expression ?? requested[index]!);
+    const present = await GitObjectReadSession.read(this.root, resolved.filter((_, index) => expressions[index] !== null));
+    let next = 0;
+    const results = expressions.map(expression => expression === null ? null : present[next++] ?? null);
     results.forEach((object, index) => {
       objects.set(requested[index]!, object ? {
         contents: object.contents!, objectId: object.objectId, type: object.type,

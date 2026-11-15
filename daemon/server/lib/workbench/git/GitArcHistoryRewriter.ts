@@ -4,10 +4,13 @@
  * - GitArcHistoryRewritePlan: prepared ref updates, deletes, commit aliases and bounded warnings.
  * - GitArcHistoryRewriteOptions: refs excluded from remapping, and whether settled proposal states stay frozen.
  * - remapGitArcClaimLossHead: preserve frozen stash bases and remap ordinary loss boundaries.
- * - COMMIT_REWRITE_MAP_REF: durable commit alias ref.
+ * - COMMIT_REWRITE_MAP_REF: durable commit alias ref; with Git arc state on, aliases live in its rewrites trie instead.
  */
 import GitArcRegistry, { REGISTRY_REF } from "./GitArcRegistry";
 import GitObjectReadSession from "./GitObjectReadSession";
+import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
+import { GIT_ARC_STATE_REF } from "./arc-state/git-arc-state-paths";
+import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import { GitArcClaimLossSchema } from "workbench-shared/workbench/git/git-arc-status";
 import WorkbenchGitRepository, { type GitCommitIdentity, type GitRefUpdate } from "./WorkbenchGitRepository";
@@ -67,6 +70,16 @@ export default class GitArcHistoryRewriter {
   constructor(private readonly repository: WorkbenchGitRepository) {}
 
   async resolveAlias(commit: string) {
+    if (gitArcStateEnabled()) {
+      const view = await GitObjectReadSession.run(async () => (await GitArcStateTransaction.forOperation(this.repository)).view);
+      let current = commit;
+      const seen = new Set<string>();
+      for (let next = await view.alias(current); next && !seen.has(current); next = await view.alias(current)) {
+        seen.add(current);
+        current = next;
+      }
+      return current;
+    }
     const resolved = await this.repository.readBlobAtRef(COMMIT_REWRITE_MAP_REF);
     if (!resolved) return commit;
     const aliases = JSON.parse(resolved.contents) as Record<string, string>;
@@ -79,9 +92,17 @@ export default class GitArcHistoryRewriter {
     return current;
   }
 
+  /** Prepares inside the caller's read scope (or one of its own), where the registry and aliases stage one state. */
   async prepare(
     branchCommits: ReadonlyMap<string, string>,
     options: GitArcHistoryRewriteOptions = {},
+  ): Promise<GitArcHistoryRewritePlan> {
+    return await GitObjectReadSession.run(async () => await this.#prepare(branchCommits, options));
+  }
+
+  async #prepare(
+    branchCommits: ReadonlyMap<string, string>,
+    options: GitArcHistoryRewriteOptions,
   ): Promise<GitArcHistoryRewritePlan> {
     const commits = new Map(branchCommits);
     const updates: GitRefUpdate[] = [];
@@ -333,6 +354,16 @@ export default class GitArcHistoryRewriter {
       : await new GitArcRegistry(this.repository).prepareCommitRemap(commits);
     if (registryUpdate) updates.push(registryUpdate);
 
+    if (gitArcStateEnabled()) {
+      // Aliases chain (old -> rewritten -> rewritten again), so a rewrite stages only its own commits.
+      const transaction = await GitArcStateTransaction.forOperation(this.repository);
+      for (const [oldCommit, next] of commits) if (oldCommit !== next) await transaction.setAlias(oldCommit, next);
+      // The registry reported an earlier snapshot of this same transaction; only its latest publishes.
+      const stateUpdate = await transaction.commit("arc state");
+      const latest = updates.filter(({ ref }) => ref !== GIT_ARC_STATE_REF);
+      if (stateUpdate) latest.push(stateUpdate);
+      return { commits, deletes, updates: latest, warnings };
+    }
     const priorMapObject = await this.repository.readBlobAtRef(COMMIT_REWRITE_MAP_REF);
     const priorMapBlob = priorMapObject?.blob ?? null;
     const priorMap = priorMapObject ? JSON.parse(priorMapObject.contents) as Record<string, string> : {};

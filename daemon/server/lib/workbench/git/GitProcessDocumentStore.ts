@@ -79,8 +79,10 @@ export default class GitProcessDocumentStore {
   async restore({ threadId }: GitArcIdentity, revision: number, paths: readonly string[]) {
     const relativePaths = this.relative(paths);
     const ref = threadStorageRef(threadId, "process-documents");
-    if (!await this.repository.readRef(ref)) throw new Error("This thread has no process document backups here.");
-    const commit = await this.repository.run(["rev-parse", "-q", "--verify", `${ref}~${revision}^{commit}`]).then(output => output.trim())
+    const tip = await this.repository.readRef(ref);
+    if (!tip) throw new Error("This thread has no process document backups here.");
+    // From the tip's id: with Git arc state on, the backup ref is not one Git can resolve.
+    const commit = await this.repository.run(["rev-parse", "-q", "--verify", `${tip}~${revision}^{commit}`]).then(output => output.trim())
       .catch(() => { throw new Error(`This thread has no process document backup ${revision} before its latest.`); });
     if (!this.repository.machine) {
       const ignored = new Set(await this.repository.listIgnoredPaths(relativePaths));

@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
+import { GIT_ARC_THREAD_REFS } from "workbench-shared/workbench/git/git-arc-storage";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
 import WorkbenchGitIntegrationSession, { type WorkbenchGitIntegrationClaim } from "./WorkbenchGitIntegrationSession";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
@@ -92,11 +93,11 @@ test("a resolved replay of accepted proposals applies and carries the resolution
   await fs.writeFile(path.join(f.root, ".workbench", "integrate", "thread-a", "shared.txt"), "both\n");
   await f.session.resolve();
   await f.session.apply();
-  const proposalRef = (await f.git("for-each-ref", "--format=%(refname)", "refs/worktree/workbench/threads"))
-    .split("\n").find(ref => ref.endsWith(`/checkpoint-proposals/${conflicting}`));
-  assert.ok(proposalRef);
-  assert.equal(await f.git("rev-parse", `${proposalRef}^{tree}`), await f.git("rev-parse", "HEAD^{tree}"));
-  assert.match(await f.git("log", "-1", "--format=%B", proposalRef), new RegExp(await f.git("rev-parse", "HEAD"), "u"));
+  const proposalCommit = (await (await WorkbenchGitRepository.open(f.root)).listRefsWithValues(GIT_ARC_THREAD_REFS))
+    .find(({ ref }) => ref.endsWith(`/checkpoint-proposals/${conflicting}`))?.value;
+  assert.ok(proposalCommit);
+  assert.equal(await f.git("rev-parse", `${proposalCommit}^{tree}`), await f.git("rev-parse", "HEAD^{tree}"));
+  assert.match(await f.git("log", "-1", "--format=%B", proposalCommit), new RegExp(await f.git("rev-parse", "HEAD"), "u"));
 });
 
 test("only the caller's own dirty claimed files carry; other owners and unclaimed dirt block", async t => {

@@ -26,6 +26,7 @@ import GitArcAcceptanceProgress, { type GitArcAcceptance } from "./GitArcAccepta
 
 import WorkbenchGitCheckpointController, { type GitArcDurableProposalReader } from "../lib/workbench/git/WorkbenchGitCheckpointController";
 import GitObjectReadSession from "../lib/workbench/git/GitObjectReadSession";
+import { gitArcStateEnabled } from "../lib/workbench/git/arc-state/git-arc-state-switch";
 import GitClaimHistoryReader from "../lib/workbench/git/GitClaimHistoryReader";
 import { GitArcAcceptedProposalsError } from "../lib/workbench/git/GitArcProposalController";
 import {
@@ -496,6 +497,22 @@ export default class WorkbenchGitArcFeature {
 
   async listReloadScopeClaims(_cwd: string) {
     return [];
+  }
+
+  /** Live threads' landed proposals leave arc state; only the state tree stores them per proposal, so legacy storage skips this. */
+  async pruneLandedProposals(projectId: ProjectId, identities: ReadonlyArray<{
+    durableProposalIds: Array<{ proposalIds: string[]; rootId: string }>;
+    threadId: WorkbenchThreadId;
+  }>) {
+    if (!gitArcStateEnabled() || !identities.length) return;
+    const project = await this.resolveProjectById(projectId);
+    const owners = (await Promise.all(identities.map(async ({ durableProposalIds, threadId }) => {
+      const identity = await this.options.identities.resolveGitArcThreadOwner({
+        projectId: project.project.id, repositoryRoot: project.cwd, threadId,
+      });
+      return identity ? [{ durableProposalIds, threadId: identity.threadId }] : [];
+    }))).flat();
+    if (owners.length) await this.workspaceController.pruneLandedProposals(project, owners);
   }
 
   async pruneThreadHistories(projectId: ProjectId, identities: ReadonlyArray<{

@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default GitObjectWriter: write loose Git objects and commits in-process, freshening ones already present; returns null
- *   where Git itself must decide.
+ * - default GitObjectWriter: write loose Git objects and commits in-process (bookkeeping commits by a fixed actor, with no
+ *   identity lookup), freshening ones already present; returns null where Git itself must decide.
  * - GitCommitActorOverrides: optional author/committer fields applied over Git's default identity.
  * - formatGitRawDate: Git's raw date form with the local offset, e.g. `1759633402 +1300`.
  * - parseGitRawDate: epoch milliseconds of a Git raw date.
@@ -65,8 +65,30 @@ function parseIdent(value: string | undefined): Actor | null {
   return match ? { name: match[1]!, email: match[2]!, date: match[3]! } : null;
 }
 
+/** Object files open at once, process-wide: one large tree rewrite writes thousands of objects concurrently. */
+const OBJECT_WRITE_SLOTS = 32;
+let objectWrites = 0;
+const waitingWrites: Array<() => void> = [];
+
+async function withWriteSlot<T>(write: () => Promise<T>): Promise<T> {
+  // A finishing write hands its slot straight to the next waiter, so the count never overshoots.
+  if (objectWrites >= OBJECT_WRITE_SLOTS) await new Promise<void>(resolve => waitingWrites.push(resolve));
+  else objectWrites += 1;
+  try {
+    return await write();
+  } finally {
+    const next = waitingWrites.shift();
+    if (next) next();
+    else objectWrites -= 1;
+  }
+}
+
 export default class GitObjectWriter {
-  constructor(private readonly root: string) {}
+  /**
+   * `durable: false` skips each object's flush, for a bulk writer that packs (and so flushes) everything it wrote before
+   * any ref names it.
+   */
+  constructor(private readonly root: string, private readonly options: { durable?: boolean } = {}) {}
 
   private env() {
     return { ...process.env, ...machineGitEnvironment(this.root) };
@@ -87,23 +109,25 @@ export default class GitObjectWriter {
     // Same protocol as Git: a private temporary file renamed into place, so readers never see partial objects. The flush
     // before rename keeps a crash from leaving a zero-filled object behind a ref that names it.
     const temporary = path.join(directory, `tmp_obj_${randomUUID()}`);
-    try {
-      const file = await fs.open(temporary, "wx", 0o444);
+    await withWriteSlot(async () => {
       try {
-        await file.writeFile(await deflate(framed));
-        await file.sync();
+        const file = await fs.open(temporary, "wx", 0o444);
+        try {
+          await file.writeFile(await deflate(framed));
+          if (this.options.durable !== false) await file.sync();
+        } finally {
+          await file.close();
+        }
+        try {
+          await fs.rename(temporary, target);
+        } catch (error) {
+          // A concurrent writer of the identical object already put it in place.
+          if (!await exists(target)) throw error;
+        }
       } finally {
-        await file.close();
+        await fs.rm(temporary, { force: true });
       }
-      try {
-        await fs.rename(temporary, target);
-      } catch (error) {
-        // A concurrent writer of the identical object already put it in place.
-        if (!await exists(target)) throw error;
-      }
-    } finally {
-      await fs.rm(temporary, { force: true });
-    }
+    });
     return id;
   }
 
@@ -120,8 +144,24 @@ export default class GitObjectWriter {
     const author = this.actor(identity.author, identity.authorDateFromEnvironment, overrides.authorName, overrides.authorEmail, overrides.authorDate);
     const committer = this.actor(identity.committer, identity.committerDateFromEnvironment, overrides.committerName, overrides.committerEmail, overrides.committerDate);
     if (!author || !committer) return null;
+    return await this.writeCommitBy(tree, parents, message, author, committer);
+  }
+
+  /**
+   * A commit by a fixed actor, for Workbench's own bookkeeping commits whose authorship nobody reads, so it needs no
+   * `git var`; null when Git must decide, as for writeCommit.
+   */
+  async writeBookkeepingCommit(tree: string, parents: string[], message: string, actor: { email: string; name: string }) {
+    const length = await this.objectIdLength();
+    if ([tree, ...parents].some(id => id.length !== length || !/^[a-f0-9]+$/u.test(id)) || new Set(parents).size !== parents.length) return null;
+    const signed = { ...actor, date: formatGitRawDate(new Date()) };
+    if (!storesVerbatim(signed.name) || !storesVerbatim(signed.email)) return null;
+    return await this.writeCommitBy(tree, parents, message, signed, signed);
+  }
+
+  private async writeCommitBy(tree: string, parents: string[], message: string, author: Actor, committer: Actor) {
     // Git refuses commits whose tree or parents are missing or mistyped; let it report those itself.
-    const objects = await GitObjectReadSession.read(this.root, ids, "info");
+    const objects = await GitObjectReadSession.read(this.root, [tree, ...parents], "info");
     if (objects[0]?.type !== "tree" || objects.slice(1).some(object => object?.type !== "commit")) return null;
     const header = [
       `tree ${tree}`,

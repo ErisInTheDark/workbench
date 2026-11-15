@@ -15,6 +15,7 @@ import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rej
 import { replaceCoAuthorTrailers } from "./git-commit-trailers";
 import WorkbenchGitRepository, { GIT_STATE_GENERATION_REF, type GitCommitIdentity, type GitRefUpdate } from "./WorkbenchGitRepository";
 import type { GitArcHistoryRewritePlan } from "./GitArcHistoryRewriter";
+import { GIT_ARC_STATE_REF } from "./arc-state/git-arc-state-paths";
 
 export type WorkbenchGitIdentityOverride = Partial<Pick<
   GitCommitIdentity,
@@ -223,7 +224,8 @@ export default class WorkbenchGitHistoryRewriter {
     const updatesByRef = new Map<string, (typeof plannedUpdates)[number]>();
     for (const update of plannedUpdates) {
       const existing = updatesByRef.get(update.ref);
-      if (existing && (existing.newValue !== update.newValue || existing.oldValue !== update.oldValue)) {
+      // State-tree updates are successive snapshots of one staged transaction; the publication keeps the latest.
+      if (existing && update.ref !== GIT_ARC_STATE_REF && (existing.newValue !== update.newValue || existing.oldValue !== update.oldValue)) {
         throw new Error(`Commit rewrite prepared contradictory updates for ${update.ref}.`);
       }
       updatesByRef.set(update.ref, update);

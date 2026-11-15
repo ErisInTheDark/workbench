@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
+import { checkpointNamespace } from "workbench-shared/workbench/git/git-arc-storage";
 import WorkbenchGitIntegration from "./WorkbenchGitIntegration";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 
@@ -129,13 +130,14 @@ test("a real CRLF rewrite without autocrlf still blocks overlapping incoming wor
 
 test("failed ref publication restores the worktree and index to the original HEAD", async t => {
   const f = await fixture(t);
-  const checkpointRef = "refs/worktree/workbench/threads/thread/checkpoints/1";
+  const repository = new WorkbenchGitRepository(f.root);
   const checkpoint = await f.git("commit-tree", await f.git("rev-parse", "HEAD^{tree}"), "-p", f.local, "-m", "checkpoint");
-  await f.git("update-ref", checkpointRef, checkpoint);
+  const checkpointRef = `${checkpointNamespace("thread")}/${checkpoint}`;
+  await repository.updateRef(checkpointRef, checkpoint);
   const plan = await f.integration.prepare(f.incoming);
   assert.equal(plan.kind, "replay");
   // A concurrent writer moves a remapped ref, so the atomic publication's expected old value no longer matches.
-  await f.git("update-ref", checkpointRef, f.local);
+  await repository.updateRef(checkpointRef, f.local, checkpoint);
   await assert.rejects(f.integration.apply(plan));
   assert.equal(await f.git("rev-parse", "HEAD"), f.local);
   assert.equal(await f.status(), "");

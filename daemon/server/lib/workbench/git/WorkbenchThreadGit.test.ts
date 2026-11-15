@@ -61,7 +61,7 @@ class RacingGitRepository extends WorkbenchGitRepository {
         ref: this.competingRef,
       }]);
     }
-    await super.updateRefs(updates, deletes, options);
+    return await super.updateRefs(updates, deletes, options);
   }
 }
 

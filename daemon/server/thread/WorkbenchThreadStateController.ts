@@ -188,6 +188,11 @@ export interface WorkbenchThreadStateControllerOptions {
       threadId: WorkbenchThreadId;
     }>,
   ) => Promise<ReadonlyArray<{ threadId: WorkbenchThreadId }> | void>;
+  /** Drops live threads' arc proposals whose commits these durable rows (older than the retention window) already hold. */
+  pruneLandedGitProposals?: (
+    projectId: ProjectId,
+    identities: Array<{ durableProposalIds: Array<{ proposalIds: string[]; rootId: string }>; threadId: WorkbenchThreadId }>,
+  ) => Promise<void>;
   /** The thread's running provider, from its identity binding; null when it has none. */
   threadProvider: (threadId: WorkbenchThreadId) => WorkbenchHarnessId | null;
   /**
@@ -594,6 +599,31 @@ export default class WorkbenchThreadStateController {
         durableProposalIds: [...byRoot].map(([rootId, commits]) => ({ proposalIds: commits.map(({ sourceProposalId }) => sourceProposalId), rootId })),
       } : record;
     });
+  }
+
+  /** Prunes live threads' landed arc proposals once their durable commit rows are past the retention window. */
+  private async pruneLandedGitProposals(projectId: ProjectId, state: ProjectState) {
+    const prune = this.options.pruneLandedGitProposals;
+    if (!prune) return null;
+    try {
+      const live = [...state.entries.values()].flatMap(entry => (
+        entry.entryKind !== "draft" && entry.gitArc && entry.gitArc.phase !== "resolved" ? [entry.threadId] : []
+      ));
+      if (!live.length) return null;
+      const cutoff = this.now() - WorkbenchThreadStateController.RESOLVED_GIT_RETENTION_MS;
+      const identities = (await this.options.threadStateStore.readGitCommits(live)).flatMap(({ commits, threadId }) => {
+        const landed = commits.filter(({ committedAt }) => committedAt !== undefined && Date.parse(committedAt) < cutoff);
+        const byRoot = Map.groupBy(landed, ({ rootId }) => rootId);
+        return byRoot.size
+          ? [{ durableProposalIds: [...byRoot].map(([rootId, rows]) => ({ proposalIds: rows.map(({ sourceProposalId }) => sourceProposalId), rootId })), threadId }]
+          : [];
+      });
+      if (identities.length) await prune(projectId, identities);
+      return null;
+    } catch (error) {
+      this.options.log?.({ source: "THREAD", subject: `project ${projectId} landed proposal retention`, status: "failed", error });
+      return `git-landed-retention: ${sanitizeError(error)}`;
+    }
   }
 
   /** Prunes expired threads' Git history and marks the cleaned ones; returns a bounded failure, if any. */
@@ -1856,7 +1886,8 @@ export default class WorkbenchThreadStateController {
     const startEntries = new Map(state.entries);
     const reconcilePromise = (async () => {
       try {
-        const retentionFailure = await this.pruneExpiredGitHistory(projectId, state);
+        const retentionFailure = await this.pruneExpiredGitHistory(projectId, state)
+          ?? (this.options.pruneLandedGitProposals ? await this.pruneLandedGitProposals(projectId, state) : null);
         const failures = await this.options.reconcileProject(projectId, abort.signal, async (harness, entries, options) => {
           if (!this.active || generation !== state.generation) return;
           const previousEntries = new Map(state.entries);

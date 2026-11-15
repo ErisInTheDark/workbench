@@ -1976,8 +1976,8 @@ export default class GitArcProposalController {
     const scope = new Set(metadata.scopePaths);
     const claimsMatch = active.phase === "plan"
       ? arc.claimedPaths.every((claimedPath) => scope.has(claimedPath))
-      : metadata.scopePaths.length === arc.claimedPaths.length
-        && metadata.scopePaths.every((scopePath, index) => scopePath === arc.claimedPaths[index]);
+      // As sets: stored order is the writer's, and the state tree keeps claims as a trie.
+      : metadata.scopePaths.length === new Set(arc.claimedPaths).size && arc.claimedPaths.every(claimedPath => scope.has(claimedPath));
     if (!claimsMatch) {
       throw new Error("The Git arc registry does not match its checkpoint claim set.");
     }

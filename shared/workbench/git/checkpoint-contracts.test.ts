@@ -19,6 +19,9 @@ import { readGitArcValidationRejection } from "workbench-shared/workbench/git/gi
 const require = createRequire(import.meta.url);
 const { default: GitArcRegistry, GIT_ARC_REGISTRY_VERSION } = require("../../../daemon/server/lib/workbench/git/GitArcRegistry") as typeof import("../../../daemon/server/lib/workbench/git/GitArcRegistry");
 const { default: WorkbenchGitCheckpointController } = require("../../../daemon/server/lib/workbench/git/WorkbenchGitCheckpointController") as typeof import("../../../daemon/server/lib/workbench/git/WorkbenchGitCheckpointController");
+const { setGitArcStateEnabled } = require("../../../daemon/server/lib/workbench/git/arc-state/git-arc-state-switch") as typeof import("../../../daemon/server/lib/workbench/git/arc-state/git-arc-state-switch");
+// Registry rows here live in the legacy registry blob of a stub repository.
+setGitArcStateEnabled(false);
 
 function registryFromState(entries: object[]) {
   let nextBlob = 0;

@@ -364,7 +364,7 @@ export default class GitArcPlanController {
     const guardPaths = [...new Set([...claimPaths, ...plan.baselineClaims])]
       .sort((left, right) => left.localeCompare(right));
 
-    const collisions = findGitArcCollisions(await registry.list(), { threadId: input.threadId }, guardPaths);
+    const collisions = await registry.collisions({ threadId: input.threadId }, guardPaths);
     if (collisions.length) throw new GitArcCollisionError(collisions);
     const permittedDirty = new GitArcPathSet([...plan.adoptPaths, ...(retainedArc?.claimedPaths ?? [])]);
     const unexplained = plan.dirtyPaths.filter((candidate) => !permittedDirty.covers(candidate));
@@ -438,8 +438,7 @@ export default class GitArcPlanController {
       if (!paths.length && partitioned.skippedIgnoredPaths.length) {
         return createGitArcNoopResult(repository, partitioned.skippedIgnoredPaths);
       }
-      const registryEntries = await registry.list();
-      const collisions = findGitArcCollisions(registryEntries, { threadId: input.threadId }, paths);
+      const collisions = await registry.collisions({ threadId: input.threadId }, paths);
       if (collisions.length) throw new GitArcCollisionError(collisions);
       const currentTree = await repository.writeScopedWorktreeTree(paths);
       const changes = await repository.buildFileChanges(plan.checkpointCommit, currentTree, paths);
@@ -451,7 +450,7 @@ export default class GitArcPlanController {
           planBaseCommit: plan.parent,
           planCheckpointCommit: plan.checkpointCommit,
           planPaths: paths,
-          registryEntries,
+          registryEntries: await registry.list(),
           repository,
           snapshotDrift: changes.map(({ path }) => path),
           threadId: input.threadId,
@@ -491,8 +490,7 @@ export default class GitArcPlanController {
     const adoptedPaths = metadata.adoptedPaths?.length
       ? (await partitionIgnoredGitArcPaths(repository, metadata.adoptedPaths)).paths
       : [];
-    const registryEntries = await registry.list();
-    const collisions = findGitArcCollisions(registryEntries, { threadId: input.threadId }, paths);
+    const collisions = await registry.collisions({ threadId: input.threadId }, paths);
     if (collisions.length) throw new GitArcCollisionError(collisions);
     const headIdentity = await repository.readHead();
     const head = headIdentity?.commit ?? null;
@@ -506,7 +504,7 @@ export default class GitArcPlanController {
         planBaseCommit: plan.parent,
         planCheckpointCommit: plan.checkpointCommit,
         planPaths: paths,
-        registryEntries,
+        registryEntries: await registry.list(),
         repository,
         snapshotDrift,
         threadId: input.threadId,

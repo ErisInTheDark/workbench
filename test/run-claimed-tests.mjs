@@ -11,6 +11,8 @@ try {
   if (result.signal !== null) process.kill(process.pid, result.signal);
   else process.exitCode = result.exitCode ?? 1;
 } catch (error) {
-  console.error(error instanceof Error ? error.message : error);
+  // Rejections explain themselves; a programming error is only findable from where it was thrown.
+  const programming = error instanceof TypeError || error instanceof ReferenceError || error instanceof RangeError;
+  console.error(error instanceof Error ? (programming ? error.stack : error.message) : error);
   process.exitCode = 1;
 }

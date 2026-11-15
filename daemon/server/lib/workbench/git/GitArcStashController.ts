@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import type { GitArcStashResult } from "./WorkbenchGitCheckpointController";
 import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
-import GitArcRegistry, { findGitArcCollisions, GitArcCollisionError, type GitArcPreparedOperation } from "./GitArcRegistry";
+import GitArcRegistry, { GitArcCollisionError, type GitArcPreparedOperation } from "./GitArcRegistry";
 import GitCheckpointStore from "./GitCheckpointStore";
 import GitArcClaimLossStore from "./GitArcClaimLossStore";
 import GitArcStackController from "./GitArcStackController";
@@ -122,7 +122,7 @@ export default class GitArcStashController {
         }
         const dirty = await repository.listWorktreeChangedPaths(head, paths);
         if (dirty.length) throw new Error(`Stashed paths contain current worktree changes: ${dirty.join(", ")}`);
-        const collisions = findGitArcCollisions(await registry.list(), identity, paths);
+        const collisions = await registry.collisions(identity, paths);
         if (collisions.length) throw new GitArcCollisionError(collisions);
         const combined = [...new Set([...live, ...paths])].sort((left, right) => left.localeCompare(right));
         const pendingPlan = current?.phase === "plan" || current?.phase === "stashed" && current.retainedArc

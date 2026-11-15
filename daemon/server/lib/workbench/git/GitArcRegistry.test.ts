@@ -9,7 +9,11 @@ import GitArcRegistry, {
   type GitArcRegistryEntry,
 } from "./GitArcRegistry";
 import type WorkbenchGitRepository from "./WorkbenchGitRepository";
+import { setGitArcStateEnabled } from "./arc-state/git-arc-state-switch";
 import type { GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
+
+// Rows here live in the legacy registry blob of a stub repository; the state-tree registry has its own ward.
+setGitArcStateEnabled(false);
 
 function entry(threadId: string, claimedPaths: string[]): GitArcRegistryEntry {
   return {

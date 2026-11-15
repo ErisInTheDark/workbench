@@ -3,7 +3,8 @@
  * - GitArcClaimViewInput: owner and hold-own choice for a build view.
  * - GitArcHeldContentsInput: an immutable baseline's held paths, optionally with the caller's disk digests.
  * - default GitArcClaimViewController: write the worktree as one owner builds it (every file of other live owners' claims
- *   at HEAD plus the sealed layers the caller builds on, written through one index); list just those held paths
+ *   at HEAD plus the sealed layers the caller builds on, written through one index, reused while its inputs' object
+ *   ids are unchanged once Git arc state is on); list just those held paths
  *   and the baseline holding their view bytes without walking the worktree; read those bytes as a checkout writes
  *   them from the shared checkout cache, only where they differ from the caller's disk when it sends digests; and
  *   mirror selected paths of a view into an ignored directory, checking out only files whose content differs and
@@ -24,6 +25,8 @@ import GitCheckoutCache from "./GitCheckoutCache";
 import GitObjectReadSession from "./GitObjectReadSession";
 import WorkbenchGitRepository, { GIT_SYMLINK_MODE } from "./WorkbenchGitRepository";
 import { passthroughGitArcThreadIdentityResolver, type GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
+import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
+import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
 
 export interface GitArcClaimViewInput {
   cwd: string;
@@ -48,6 +51,17 @@ export interface GitArcHeldContentsInput {
 interface WantedFile {
   blob: string;
   mode: string;
+}
+
+type ComposedView = Awaited<ReturnType<WorkbenchGitRepository["writeTreeWithPathSources"]>>;
+/** Recent composed views by their inputs' object ids; immutable, so entries never go stale, only old. */
+const COMPOSED_VIEW_LIMIT = 32;
+const composedViews = new Map<string, ComposedView>();
+
+function rememberComposedView(key: string, view: ComposedView) {
+  composedViews.delete(key);
+  composedViews.set(key, view);
+  if (composedViews.size > COMPOSED_VIEW_LIMIT) composedViews.delete(composedViews.keys().next().value!);
 }
 
 /**
@@ -141,9 +155,19 @@ export default class GitArcClaimViewController {
         this.readOwners(repository, input),
       ]);
       input.signal?.throwIfAborted();
-      const { changedPaths, tree } = await repository.writeTreeWithPathSources(
+      const compose = async () => await repository.writeTreeWithPathSources(
         snapshot.tree, owners.map(({ claimed }) => ({ paths: claimed, source: baseline })),
       );
+      // The composed tree is a pure function of the snapshot, every owner's claims (the state tree) and the baseline, so
+      // repeated views of an unchanged worktree reuse it instead of rewriting every held path.
+      const state = gitArcStateEnabled() ? (await GitArcStateTransaction.forOperation(repository)).view.tree : null;
+      const key = state ? [repository.root, snapshot.tree, state, baseline, normalizeThreadId(input.threadId), Boolean(input.holdOwn)].join("\0") : null;
+      const cached = key ? composedViews.get(key) : undefined;
+      // Unreferenced trees expire under object maintenance, so a reused tree must still exist.
+      const reusable = cached && (await GitObjectReadSession.read(repository.root, [cached.tree], "info"))[0];
+      const composed = reusable ? cached : await compose();
+      if (key) rememberComposedView(key, composed);
+      const { changedPaths, tree } = composed;
       const held = await this.heldFiles(repository, baseline, owners, changedPaths.flat());
       return { head: snapshot.head, held, repoRoot: repository.root, tree };
     });

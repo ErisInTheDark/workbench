@@ -10,3 +10,4 @@
 - Do not use the old system as a runtime fallback after replacement.
 - When one invariant requires an atomic ownership change, prove the full boundary before moving it.
 - Do not turn temporary shadow state into permanent architecture.
+- Exception: Git arc storage replaces by hard per-repository cutover. New code converts each repository on first touch in three steps (write the replacement from live legacy state, verify semantic equivalence, delete legacy storage behind a short-lived recovery archive) and never reads legacy storage afterwards.

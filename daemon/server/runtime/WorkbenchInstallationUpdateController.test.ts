@@ -7,6 +7,8 @@ import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
+import { checkpointNamespace } from "workbench-shared/workbench/git/git-arc-storage";
+import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
 import WorkbenchInstallationUpdateController from "./WorkbenchInstallationUpdateController";
 import WorkbenchThreadTransitionCoordinator from "../turn/WorkbenchThreadTransitionCoordinator";
 import { createWorktreeGitTransitions } from "../git/worktree-git-transitions";
@@ -94,15 +96,17 @@ test("divergent clean checkout rebases and preserves its local commit on upstrea
 test("divergent pull re-parents Workbench checkpoint refs onto the replayed commit", async t => {
   const f = await fixture(t);
   const local = await f.commit(f.local, "local.txt", "local\n", "local work");
-  const checkpointRef = "refs/worktree/workbench/threads/thread/checkpoints/1";
   const tree = await f.git(f.local, "rev-parse", "HEAD^{tree}");
   const checkpoint = await f.git(f.local, "commit-tree", tree, "-p", local, "-m", "checkpoint");
-  await f.git(f.local, "update-ref", checkpointRef, checkpoint);
+  const repository = await WorkbenchGitRepository.open(f.local);
+  await repository.updateRef(`${checkpointNamespace("thread")}/${checkpoint}`, checkpoint);
   await f.incoming("remote.txt", "remote\n");
   assert.equal((await f.controller.check()).state, "available");
   const result = await f.controller.pull();
   assert.notEqual(result.toSha, local);
-  assert.equal(await f.git(f.local, "rev-parse", `${checkpointRef}^`), result.toSha);
+  const [remapped] = await repository.listRefsWithValues(checkpointNamespace("thread"));
+  assert.ok(remapped);
+  assert.equal(await f.git(f.local, "rev-parse", `${remapped.value}^`), result.toSha);
 });
 
 test("divergent pull leaves unrelated staged and unstaged work exactly in place", async t => {

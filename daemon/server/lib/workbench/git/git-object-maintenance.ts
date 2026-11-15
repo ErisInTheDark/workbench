@@ -25,6 +25,7 @@ import { gitProcesses } from "./GitProcessHost";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import gitRepositoryFacts from "./git-repository-facts";
 import WorktreeSnapshotIndex from "./worktree-snapshot-index";
+import { GIT_ARC_GITLINK_ROOT_REFS, GIT_ARC_LEGACY_ARCHIVE_REF } from "./arc-state/git-arc-state-paths";
 
 /** Its mtime is when the repository is next due, so cadence survives reloads and restarts. */
 const STAMP_FILE = "workbench-object-maintenance";
@@ -37,6 +38,8 @@ const QUIET_AFTER_LOAD_MS = 10 * 60_000;
 const PROJECT_GRACE_MS = 24 * 60 * 60_000;
 /** Machine snapshots hold whole files from the machine, so their garbage leaves sooner. */
 const MACHINE_GRACE_MS = 60 * 60_000;
+/** How long a cutover keeps legacy Git arc storage recoverable. */
+const LEGACY_ARCHIVE_LIFETIME_MS = 3 * 24 * 60 * 60_000;
 /** Loose objects packed per run: measured at about 1.2ms each, so about 3s of one background Git process. */
 const SWEEP_BATCH = 2_500;
 /** While a backlog drains, each batch waits at least this multiple of its own runtime before the next. */
@@ -160,20 +163,47 @@ function objectIds(text: string, idLength: number) {
 
 /**
  * Everything that must survive besides what `--all --reflog --indexed-objects` already reaches: every worktree's own
- * `refs/worktree/*` (Git's reachability ignores other worktrees' ones) and every object ID Workbench state names in text:
+ * `refs/worktree/*` (Git's reachability ignores other worktrees' ones), every commit the arc state tree gitlinks, and
+ * every object ID Workbench state names in text:
  * blob-valued state refs such as the arc registry and commit rewrite map, and message lineage of Workbench commits.
  * Anything merely shaped like an ID counts, so a new state format cannot fall outside it.
  */
-async function namedRoots(repository: WorkbenchGitRepository, commonDir: string, idLength: number) {
+async function worktreeGitDirs(commonDir: string) {
   const linked = await readdirOrEmpty(path.join(commonDir, "worktrees"));
-  const gitDirs = [commonDir, ...linked.map(name => path.join(commonDir, "worktrees", name))];
+  return [commonDir, ...linked.map(name => path.join(commonDir, "worktrees", name))];
+}
+
+/** Each worktree's cutover recovery archive past its lifetime loses its ref, so later sweeps collect legacy storage. */
+async function expireLegacyArchives(repository: WorkbenchGitRepository, commonDir: string, now: number) {
+  for (const gitDir of await worktreeGitDirs(commonDir)) {
+    const listing = await repository.run([
+      `--git-dir=${gitDir}`, "for-each-ref", "--format=%(objectname) %(committerdate:unix)", GIT_ARC_LEGACY_ARCHIVE_REF,
+    ]);
+    const [id, seconds] = listing.trim().split(" ");
+    if (!id || Number(seconds) * 1000 > now - LEGACY_ARCHIVE_LIFETIME_MS) continue;
+    await repository.run([`--git-dir=${gitDir}`, "update-ref", "-d", GIT_ARC_LEGACY_ARCHIVE_REF, id]);
+  }
+}
+
+async function namedRoots(repository: WorkbenchGitRepository, commonDir: string, idLength: number) {
+  const gitDirs = await worktreeGitDirs(commonDir);
   const listings = await Promise.all(gitDirs.map(async gitDir => (
-    await repository.run([`--git-dir=${gitDir}`, "for-each-ref", "--format=%(objectname) %(objecttype)", "refs/worktree/", "refs/workbench/"])
+    await repository.run([`--git-dir=${gitDir}`, "for-each-ref", "--format=%(objectname) %(objecttype) %(refname)", "refs/worktree/", "refs/workbench/"])
   )));
   const tips = new Map<string, string>();
+  const gitlinkHolders = new Set<string>();
   for (const line of listings.join("\n").split(/\r?\n/u)) {
-    const [id, type] = line.trim().split(" ");
-    if (id && type) tips.set(id, type);
+    const [id, type, ref] = line.trim().split(" ");
+    if (!id || !type) continue;
+    tips.set(id, type);
+    if (type === "commit" && ref && GIT_ARC_GITLINK_ROOT_REFS.includes(ref)) gitlinkHolders.add(id);
+  }
+  // Arc state names checkpoints, proposals and stack tips by gitlink, which Git's reachability never follows.
+  for (const holder of gitlinkHolders) {
+    for (const line of (await repository.run(["ls-tree", "-r", holder])).split(/\r?\n/u)) {
+      const [mode, type, id] = line.split(/\s+/u);
+      if (mode === "160000" && type === "commit" && id) tips.set(id, "commit");
+    }
   }
   const ofType = (type: string) => [...tips].filter(([, tipType]) => tipType === type).map(([id]) => id);
   const blobs = ofType("blob");
@@ -283,6 +313,7 @@ async function maintain(repository: WorkbenchGitRepository, commonDir: string, n
   const startedAt = performance.now();
   const objectsDir = path.join(commonDir, "objects");
   const staleBefore = now - (repository.machine ? MACHINE_GRACE_MS : PROJECT_GRACE_MS);
+  await expireLegacyArchives(repository, commonDir, now);
   const loose = await listLoose(objectsDir, staleBefore);
   const batch = loose.slice(0, sweepBatch);
   const packed = batch.length ? await sweep(repository, commonDir, path.join(objectsDir, "pack"), batch) : 0;

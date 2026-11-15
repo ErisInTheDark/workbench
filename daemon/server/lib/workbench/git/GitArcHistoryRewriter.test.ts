@@ -8,7 +8,8 @@ import test from "node:test";
 import { threadStorageRef } from "workbench-shared/workbench/git/git-arc-storage";
 
 import GitArcHistoryRewriter, { remapGitArcClaimLossHead } from "./GitArcHistoryRewriter";
-import GitArcRegistry, { REGISTRY_REF } from "./GitArcRegistry";
+import GitArcRegistry from "./GitArcRegistry";
+import GitObjectReadSession from "./GitObjectReadSession";
 import GitProcessDocumentStore from "./GitProcessDocumentStore";
 import GitTestFixtureCache from "./GitTestFixtureCache";
 import { CONTROLLER_BASE_FIXTURE } from "./GitArcControllerTestFixtures";
@@ -73,15 +74,14 @@ test("history replacement remaps the caller checkpoint but keeps adopted frozen 
   const next = await repository.createCommitFromTree(
     await repository.writeScopedWorktreeTree(["unrelated.txt"], previous), previous, "replacement base",
   );
-  const rewrite = await new GitArcHistoryRewriter(repository).prepare(new Map([[previous, next]]));
+  const rewrite = await GitObjectReadSession.run(async () => {
+    const prepared = await new GitArcHistoryRewriter(repository).prepare(new Map([[previous, next]]));
+    await repository.updateRefs(prepared.updates, prepared.deletes);
+    return prepared;
+  });
   assert.equal(rewrite.updates.some(update => update.ref === stashRef), false);
   assert.equal(await repository.readRef(stashRef), frozen);
-  const registryUpdate = rewrite.updates.find(update => update.ref === REGISTRY_REF);
-  assert.ok(registryUpdate);
-  const state = JSON.parse(await repository.readBlob(registryUpdate.newValue)) as {
-    entries: Array<{ threadId: string; savedStash?: { checkpointCommit: string } }>;
-  };
-  const preserved = state.entries.find(entry => entry.threadId === "parent")?.savedStash;
+  const preserved = (await new GitArcRegistry(repository).find({ threadId: "parent" }))?.savedStash;
   assert.equal(preserved?.checkpointCommit,
     rewrite.commits.get(owner.savedStash.checkpointCommit) ?? owner.savedStash.checkpointCommit);
 });

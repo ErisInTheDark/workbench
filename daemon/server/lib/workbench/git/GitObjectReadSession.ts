@@ -4,7 +4,8 @@
  *   disposal.
  * - GitObjectReadScope: a shared scope that separate steps of one long operation re-enter until its owner closes it.
  * Notable members: yieldSlice lets loops whose size grows with ref count hand the event loop back between bounded slices;
- * detached runs queue-owned work in a fresh scope independent of the request that started it; read answers full-id
+ * detached runs queue-owned work in a fresh scope independent of the request that started it; peek reads a memo without
+ * computing it; read answers full-id
  * reads of already found objects from GitImmutableObjects and bills the rest to the current tracked operations.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -114,6 +115,12 @@ export default class GitObjectReadSession {
       entry.catch(() => { if (scope.memos.get(key) === entry) scope.memos.delete(key); });
     }
     return await entry;
+  }
+
+  /** The current operation's memo under `key` if something already computed it; never computes. */
+  static peek<T>(key: string): Promise<T> | undefined {
+    const scope = scopes.getStore();
+    return scope && !scope.closed ? scope.memos.get(key) as Promise<T> | undefined : undefined;
   }
 
   /** Drops the current operation's memos whose keys start with `prefix`, after the facts behind them changed. */

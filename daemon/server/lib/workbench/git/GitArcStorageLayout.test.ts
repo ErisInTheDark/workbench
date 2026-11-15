@@ -10,7 +10,12 @@ import GitTestFixtureCache from "./GitTestFixtureCache";
 import { CONTROLLER_BASE_FIXTURE } from "./GitArcControllerTestFixtures";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
+import GitArcStateConversion from "./arc-state/GitArcStateConversion";
+import { GIT_ARC_STATE_REF } from "./arc-state/git-arc-state-paths";
+import { setGitArcStateEnabled } from "./arc-state/git-arc-state-switch";
 
+// Provider-keyed layouts predate the state tree; their conversion runs on legacy storage.
+setGitArcStateEnabled(false);
 const fixtures = new GitTestFixtureCache();
 const canonical = "thread-canonical";
 const nativeOwner = "thread-native-owner";
@@ -137,6 +142,42 @@ test("a failed conversion is logged and retried by the next transition, then nev
   assert.deepEqual(await controller.readStatus(identity), status);
   await layout.ensure(fixture.root, exclusive);
   assert.equal(leases, 2);
+});
+
+test("a repository checked before the state tree turned on still cuts over, and a failed cutover fails its caller", async context => {
+  const fixture = await fixtures.copyFresh(CONTROLLER_BASE_FIXTURE);
+  context.after(fixture.dispose);
+  const identity = { cwd: fixture.root, threadId: canonical };
+  await new WorkbenchGitCheckpointController().createAndStartPlan({ ...identity, intentName: "cut over", paths: ["two.txt"] });
+  context.mock.method(console, "info", () => {});
+  const failures: string[] = [];
+  context.mock.method(console, "error", (line: string) => { failures.push(line); });
+  let leases = 0;
+  const exclusive = async (operation: () => Promise<void>) => { leases += 1; await operation(); };
+  const layout = new GitArcStorageLayout(resolveOwner);
+  const repository = await WorkbenchGitRepository.open(fixture.root);
+  await layout.ensure(fixture.root, exclusive);
+  assert.equal(await repository.readRef(GIT_ARC_STATE_REF), null);
+
+  const convert = GitArcStateConversion.convert;
+  let attempts = 0;
+  context.mock.method(GitArcStateConversion, "convert", async (target: WorkbenchGitRepository) => {
+    attempts += 1;
+    if (attempts === 1) throw new Error("cutover interrupted");
+    return await convert.call(GitArcStateConversion, target);
+  });
+  setGitArcStateEnabled(true);
+  try {
+    await assert.rejects(layout.ensure(fixture.root, exclusive), /cutover interrupted/u);
+    assert.match(failures.join("\n"), /cutover interrupted/u);
+    await layout.ensure(fixture.root, exclusive);
+    assert.ok(await repository.readRef(GIT_ARC_STATE_REF));
+    assert.equal((await new WorkbenchGitCheckpointController().findActiveClaim(identity))?.phase, "active");
+    await layout.ensure(fixture.root, exclusive);
+    assert.deepEqual([leases, attempts], [3, 2]);
+  } finally {
+    setGitArcStateEnabled(false);
+  }
 });
 
 test("a reloaded layout does not check a repository this process already checked", async context => {

@@ -8,8 +8,9 @@ import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { promisify } from "node:util";
 
+import { GIT_ARC_THREAD_REFS } from "workbench-shared/workbench/git/git-arc-storage";
 import WorkbenchTemporaryDirectory from "../WorkbenchTemporaryDirectory";
-import GitArcHistoryRewriter, { COMMIT_REWRITE_MAP_REF } from "./GitArcHistoryRewriter";
+import GitArcHistoryRewriter from "./GitArcHistoryRewriter";
 import GitObjectReadSession from "./GitObjectReadSession";
 import GitTestFixtureCache from "./GitTestFixtureCache";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
@@ -276,8 +277,8 @@ test("checkout bytes keep symlink targets unfiltered and omit what holds no file
   assert.deepEqual([...bytes.keys()], ["link"]);
 });
 
-test("Git arc ref publication supports admitted object formats and ref backends", async context => {
-  for (const format of repositoryFormats) await context.test(`${format.object} with ${format.refs}`, async context => {
+for (const format of repositoryFormats) {
+  test(`Git arc ref publication supports ${format.object} objects with ${format.refs} refs`, async context => {
     const root = await initialiseRepository(context, format.object, format.refs);
     if (!root) return;
 
@@ -309,14 +310,15 @@ test("Git arc ref publication supports admitted object formats and ref backends"
     await repository.updateRefs(rewrite.updates, rewrite.deletes);
 
     const expectedLength = format.object === "sha1" ? 40 : 64;
-    const refs = await repository.listRefsWithValues("refs/worktree");
-    assert.ok(refs.some(({ ref }) => ref.includes("/checkpoints/")));
-    assert.ok(refs.some(({ ref }) => ref.includes("/checkpoint-proposals/")));
-    assert.ok(await repository.readRef(COMMIT_REWRITE_MAP_REF));
+    const threadRefs = await repository.listRefsWithValues(GIT_ARC_THREAD_REFS);
+    assert.ok(threadRefs.some(({ ref }) => ref.includes("/checkpoints/")));
+    assert.ok(threadRefs.some(({ ref }) => ref.includes("/checkpoint-proposals/")));
+    assert.equal(await new GitArcHistoryRewriter(repository).resolveAlias(previous!), replacement);
+    const refs = [...threadRefs, ...await repository.listRefsWithValues("refs/worktree")];
     assert.ok(refs.every(({ value }) => value.length === expectedLength));
     await git(root, ["fsck", "--strict"]);
   });
-});
+}
 
 test("first-parent ranges and commit messages read history exactly", async context => {
   const root = await initialiseRepository(context, "sha1", "files");

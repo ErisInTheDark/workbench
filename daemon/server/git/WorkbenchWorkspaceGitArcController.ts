@@ -505,6 +505,24 @@ export default class WorkbenchWorkspaceGitArcController {
     return values.flatMap(({ result }) => result ? [result] : []);
   }
 
+  /** Drops each repository's landed proposals for live threads, from the durable proposal ids its own roots hold. */
+  async pruneLandedProposals(
+    project: AgentEndpointProjectResolution,
+    identities: ReadonlyArray<{ durableProposalIds: Array<{ proposalIds: string[]; rootId: string }>; threadId: string }>,
+  ) {
+    const members = await this.resolveRepoMembers(project);
+    for (const identity of identities) {
+      for (const member of members) {
+        const proposalIds = identity.durableProposalIds
+          .filter(({ rootId }) => member.roots.some(root => root.id === rootId))
+          .flatMap(({ proposalIds: ids }) => ids);
+        if (proposalIds.length) {
+          await this.local.pruneLandedProposals({ cwd: member.repoRoot, durableProposalIds: proposalIds, threadId: identity.threadId });
+        }
+      }
+    }
+  }
+
   async pruneThreadHistories(
     project: AgentEndpointProjectResolution,
     identities: ReadonlyArray<{

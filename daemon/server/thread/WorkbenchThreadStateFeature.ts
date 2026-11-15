@@ -14,6 +14,7 @@ import type { HarnessKind, JsonRpcRequest, JsonRpcResponse } from "../bridge-typ
 import { normalizeThreadTitle } from "../lib/thread-bootstrap";
 import type { GitArcLifecycleState as RepoGitArcLifecycleState, GitArcPlanState as RepoGitArcPlanState } from "../lib/workbench/git/WorkbenchGitCheckpointController";
 import { gitProcesses } from "../lib/workbench/git/GitProcessHost";
+import { gitArcStateEnabled } from "../lib/workbench/git/arc-state/git-arc-state-switch";
 
 import {
     ProjectIdSchema, ThreadReferenceSchema, TurnReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema,
@@ -74,6 +75,10 @@ export interface WorkbenchThreadStateFeatureContext {
       durableProposalIds?: Array<{ proposalIds: string[]; rootId: string }>;
       threadId: WorkbenchThreadId;
     }>): Promise<{ deferredIdentities: Array<{ threadId: WorkbenchThreadId }> }>;
+    pruneLandedProposals?(projectId: ProjectId, identities: ReadonlyArray<{
+      durableProposalIds: Array<{ proposalIds: string[]; rootId: string }>;
+      threadId: WorkbenchThreadId;
+    }>): Promise<void>;
     readCommitTimes?(projectId: ProjectId, requests: ReadonlyArray<{ commitShas: string[]; rootId: string }>): Promise<ReadonlyMap<string, string>>;
   };
   getProjectCatalog(): WorkbenchProjectsPayload;
@@ -205,6 +210,13 @@ export default class WorkbenchThreadStateFeature {
           const result = await context.gitArcs.pruneThreadHistories!(project.id, identities);
           const deferred = new Set(result.deferredIdentities.map(({ threadId }) => threadId));
           return identities.filter(({ threadId }) => deferred.has(threadId));
+        }),
+      } : {}),
+      // Only state-tree storage holds landed proposals per node; legacy storage never pays the durable-row reads.
+      ...(context.gitArcs.pruneLandedProposals && gitArcStateEnabled() ? {
+        pruneLandedGitProposals: async (projectId, identities) => await gitProcesses.background(async () => {
+          const project = await this.resolveReconcilableProject(projectId);
+          if (project) await context.gitArcs.pruneLandedProposals!(project.id, identities);
         }),
       } : {}),
       ...(context.gitArcs.readCommitTimes ? {

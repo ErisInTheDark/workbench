@@ -17,6 +17,10 @@ import GitArcProposalController from "./GitArcProposalController";
 import { COMMIT_REWRITE_MAP_REF } from "./GitArcHistoryRewriter";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import type { GitBlobBatch, GitCommitBatch, GitCommitIdentity } from "./WorkbenchGitRepository";
+import { setGitArcStateEnabled } from "./arc-state/git-arc-state-switch";
+
+// The stub repositories here answer legacy refs and the legacy alias blob.
+setGitArcStateEnabled(false);
 
 function proposalMetadata(
   proposalId: string,

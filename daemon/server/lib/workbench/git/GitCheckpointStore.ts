@@ -11,6 +11,7 @@ import GitObjectReadSession from "./GitObjectReadSession";
 import WorkbenchGitRepository, { type GitCommitIdentity, type GitRefUpdate } from "./WorkbenchGitRepository";
 import GitArcHistoryRewriter from "./GitArcHistoryRewriter";
 import { parseGitRawDate } from "./GitObjectWriter";
+import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import {
   type ArcOutcome,
@@ -277,7 +278,14 @@ export default class GitCheckpointStore {
       const namespaces = [...new Set(requests.filter(request => request.proposalIds.length)
         .map(request => proposalNamespace(request.threadId)))];
       if (!namespaces.length) return requests.map(() => []);
-      const refs = await this.repository.listRefsWithValues(...namespaces);
+      // The state tree answers each requested proposal directly; listing a namespace would read every proposal it holds.
+      const refs = gitArcStateEnabled()
+        ? (await Promise.all(requests.flatMap(({ proposalIds, threadId }) => [...new Set(proposalIds)].map(async proposalId => {
+          const ref = `${proposalNamespace(threadId)}/${proposalId}`;
+          const value = await this.repository.readRef(ref);
+          return value ? [{ ref, value }] : [];
+        })))).flat()
+        : await this.repository.listRefsWithValues(...namespaces);
       const byRef = new Map(refs.map((entry) => [entry.ref, entry]));
       const selections = requests.map(({ proposalIds, threadId }) => [...new Set(proposalIds)].map((proposalId) => ({
         entry: byRef.get(`${proposalNamespace(threadId)}/${proposalId}`) ?? null,

@@ -18,13 +18,20 @@
  */
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import { logProcess } from "workbench-shared/process/process-log";
-import { GitArcSavedStashSchema, type GitArcSavedStash } from "workbench-shared/workbench/git/git-arc-storage";
+import { GitArcSavedStashSchema, normalizeThreadId, type GitArcSavedStash } from "workbench-shared/workbench/git/git-arc-storage";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import type { DaemonReloadScope } from "workbench-shared/types";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import { z } from "zod";
 import WorkbenchGitRepository, { type GitRefUpdate, type GitWorktreeSnapshot } from "./WorkbenchGitRepository";
 import GitArcClaimLossStore from "./GitArcClaimLossStore";
+import GitObjectReadSession from "./GitObjectReadSession";
+import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
+import { GIT_ARC_STATE_REF } from "./arc-state/git-arc-state-paths";
+import {
+  readGitArcStateRegistryRow, readGitArcStateRegistryRows, stageGitArcStateRegistryRows,
+} from "./arc-state/git-arc-state-registry-rows";
+import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
 import {
   passthroughGitArcThreadIdentityResolver,
   type GitArcThreadIdentityResolver,
@@ -32,6 +39,20 @@ import {
 
 export const REGISTRY_REF = "refs/worktree/workbench/active-arcs";
 export const GIT_ARC_REGISTRY_VERSION = 2;
+
+/**
+ * Owners report the state update as of their own staging, but the operation publishes its latest one, built on the same
+ * base. Compensation therefore reverts whatever published on that base, and refuses if another state followed.
+ */
+async function publishedStateUpdate(repository: WorkbenchGitRepository, reported: GitRefUpdate): Promise<GitRefUpdate> {
+  const current = await repository.readRef(GIT_ARC_STATE_REF);
+  if (!current || current === reported.newValue) return reported;
+  const [parent] = (await repository.readCommit(current)).parents;
+  if ((parent ?? null) !== (reported.oldValue ?? null)) {
+    throw new Error("Git arc state changed after this operation published, so it cannot be compensated.");
+  }
+  return { ...reported, newValue: current };
+}
 
 export interface GitArcIdentity {
   threadId: string;
@@ -334,7 +355,8 @@ export default class GitArcRegistry {
   ) {
     const restored: GitRefUpdate[] = [];
     const removed: Array<{ oldValue: string; ref: string }> = [];
-    for (const update of updates) {
+    for (const reported of updates) {
+      const update = reported.ref === GIT_ARC_STATE_REF ? await publishedStateUpdate(repository, reported) : reported;
       if (update.oldValue === undefined) throw new Error("Cannot compensate an unguarded Git ref update.");
       if (update.oldValue === null) removed.push({ ref: update.ref, oldValue: update.newValue });
       else restored.push({ ref: update.ref, newValue: update.oldValue, oldValue: update.newValue });
@@ -351,10 +373,38 @@ export default class GitArcRegistry {
     private readonly resolveThreadIdentity: GitArcThreadIdentityResolver = passthroughGitArcThreadIdentityResolver,
   ) {}
 
-  private async readStored() {
+  /**
+   * Legacy storage keeps one registry blob; the state tree keeps rows as tries, read through the operation's transaction
+   * so a later step sees an earlier one's staged rows. `blob` is the legacy blob, or null in the state tree.
+   */
+  private async readStored(only?: GitArcIdentity | readonly GitArcIdentity[]): Promise<{ blob: string | null; state: GitArcRegistryState }> {
+    if (gitArcStateEnabled()) {
+      const view = (await GitArcStateTransaction.forOperation(this.repository)).view;
+      if (only) {
+        // A change to some threads needs only their rows; publishing diffs rows, so the others stay untouched.
+        const identities = Array.isArray(only) ? only : [only as GitArcIdentity];
+        const ids = new Set((await Promise.all(identities.map(async identity => await this.resolveIdentity(identity))))
+          .flatMap(resolved => resolved ? [normalizeThreadId(resolved.threadId)] : []));
+        const rows = await Promise.all([...ids].map(async threadId => await readGitArcStateRegistryRow(view, threadId)));
+        return { blob: null, state: { entries: rows.flatMap(row => row ? [row] : []), version: GIT_ARC_REGISTRY_VERSION } };
+      }
+      return { blob: null, state: { entries: await readGitArcStateRegistryRows(view), version: GIT_ARC_REGISTRY_VERSION } };
+    }
     const resolved = await this.repository.readBlobAtRef(REGISTRY_REF);
     if (!resolved) return { blob: null, state: { entries: [], version: GIT_ARC_REGISTRY_VERSION } satisfies GitArcRegistryState };
     return { blob: resolved.blob, state: parseState(resolved.contents) };
+  }
+
+  /** Publishes `next` stored rows: a new legacy blob, or the rows' changes staged into the operation's state transaction. */
+  private async publish(blob: string | null, before: GitArcRegistryState, next: GitArcRegistryState): Promise<GitRefUpdate> {
+    if (!gitArcStateEnabled()) {
+      return { newValue: await this.repository.writeBlob(serializeState(next)), oldValue: blob, ref: REGISTRY_REF };
+    }
+    const transaction = await GitArcStateTransaction.forOperation(this.repository);
+    await stageGitArcStateRegistryRows(transaction, before.entries, next.entries);
+    const update = await transaction.commit("arc registry");
+    if (!update) throw new Error("Git arc registry publication staged no change.");
+    return update;
   }
 
   private async resolveIdentity(identity: GitArcIdentity) {
@@ -405,8 +455,15 @@ export default class GitArcRegistry {
   async find(identity: GitArcIdentity) {
     const resolved = await this.resolveIdentity(identity);
     if (!resolved) return null;
-    const { state } = await this.read();
     const key = identityKey({ ...identity, threadId: resolved.threadId });
+    if (gitArcStateEnabled()) {
+      // Rows live under their canonical thread id, so one subtree answers without rebuilding every row.
+      const view = (await GitArcStateTransaction.forOperation(this.repository)).view;
+      const row = await readGitArcStateRegistryRow(view, normalizeThreadId(resolved.threadId));
+      const [candidate] = row ? await this.resolveEntries([row]) : [];
+      return candidate && identityKey(candidate.resolved) === key ? candidate.resolved : null;
+    }
+    const { state } = await this.read();
     return state.entries.find((entry) => identityKey(entry) === key) ?? null;
   }
 
@@ -414,17 +471,78 @@ export default class GitArcRegistry {
     return (await this.read()).state.entries;
   }
 
+  /**
+   * Other threads' live claims overlapping `requestedPaths`. With Git arc state on, the holder index answers per requested
+   * path, so the cost follows the request, never every thread's claims.
+   */
+  async collisions(
+    identity: GitArcIdentity,
+    requestedPaths: readonly string[],
+    /** Threads whose claims the caller checks itself, such as every side of a transfer. */
+    alsoExcluding: readonly GitArcIdentity[] = [],
+  ): Promise<GitArcCollision[]> {
+    if (!gitArcStateEnabled()) return findGitArcCollisions(await this.list(), identity, requestedPaths);
+    const excluded = new Set((await Promise.all([identity, ...alsoExcluding].map(async candidate => await this.resolveIdentity(candidate))))
+      .flatMap(resolved => resolved ? [normalizeThreadId(resolved.threadId)] : []));
+    const view = (await GitArcStateTransaction.forOperation(this.repository)).view;
+    const overlaps = new Map<string, Array<{ claimedPath: string; requestedPath: string }>>();
+    for (const requestedPath of requestedPaths) {
+      for (const { holders, path: claimedPath } of await view.overlappingHolders(requestedPath)) {
+        for (const holder of holders) {
+          if (excluded.has(holder)) continue;
+          const found = overlaps.get(holder);
+          if (found) found.push({ claimedPath, requestedPath });
+          else overlaps.set(holder, [{ claimedPath, requestedPath }]);
+        }
+      }
+    }
+    const collisions: GitArcCollision[] = [];
+    for (const [holder, found] of [...overlaps].sort(([left], [right]) => left.localeCompare(right))) {
+      const row = await readGitArcStateRegistryRow(view, holder);
+      const [candidate] = row ? await this.resolveEntries([row]) : [];
+      if (!candidate) continue;
+      found.sort((left, right) => left.claimedPath.localeCompare(right.claimedPath) || left.requestedPath.localeCompare(right.requestedPath));
+      collisions.push({ entry: candidate.resolved, overlaps: found });
+    }
+    return collisions;
+  }
+
+  /** Changed paths no live claim overlaps; with Git arc state on, the holder index answers per path. */
+  async unclaimedPaths(changedPaths: readonly string[], excludedPaths: readonly string[] = []) {
+    if (!gitArcStateEnabled()) return listGitArcUnclaimedPaths(this.repository, changedPaths, await this.list(), excludedPaths);
+    if (this.repository.machine) return [];
+    const excluded = new GitArcPathSet(excludedPaths);
+    const view = (await GitArcStateTransaction.forOperation(this.repository)).view;
+    const unclaimed: string[] = [];
+    for (const candidate of changedPaths) {
+      if (!excluded.overlaps(candidate) && !(await view.overlappingHolders(candidate)).length) unclaimed.push(candidate);
+    }
+    return unclaimed;
+  }
+
+  /** What thread state transitions gate on; with Git arc state on, read from the entry's counters without its paths. */
+  async gatingFacts(identity: GitArcIdentity): Promise<{ liveClaims: number; saved: boolean } | null> {
+    if (gitArcStateEnabled()) {
+      const resolved = await this.resolveIdentity(identity);
+      if (!resolved) return null;
+      const entry = await (await GitArcStateTransaction.forOperation(this.repository)).view.entry(normalizeThreadId(resolved.threadId));
+      return entry ? { liveClaims: entry.counts.active + entry.counts.guard, saved: entry.phase === "stashed" || Boolean(entry.savedStash) } : null;
+    }
+    const entry = await this.find(identity);
+    return entry ? { liveClaims: getGitArcLiveClaimPaths(entry).length, saved: entry.phase === "stashed" || Boolean(entry.savedStash) } : null;
+  }
+
   async prepareCommitRemap(commits: ReadonlyMap<string, string>) {
     const { blob, state } = await this.readStored();
-    if (!blob) return null;
+    if (!blob && !gitArcStateEnabled()) return null;
     const remapped = remapState(state, commits);
     if (areDeeplyEqual(remapped, state)) return null;
-    const nextBlob = await this.repository.writeBlob(serializeState(remapped));
-    return { newValue: nextBlob, oldValue: blob, ref: REGISTRY_REF };
+    return await this.publish(blob, state, remapped);
   }
 
   async prepareOwners(replacements: readonly GitArcOwnerReplacement[]): Promise<GitArcRegistryMutation> {
-    const { blob, state } = await this.readStored();
+    const involved = replacements.map(({ identity }) => identity);
+    const { blob, state } = await this.readStored(involved);
     const resolved = await this.resolveEntries(state.entries);
     const changes = await Promise.all(replacements.map(async replacement => {
       const identity = await this.resolveIdentity(replacement.identity);
@@ -456,11 +574,15 @@ export default class GitArcRegistry {
     ];
     for (const change of changes) {
       if (!change.next) continue;
-      const collisions = findGitArcCollisions(canonical, change.next, getGitArcLiveClaimPaths(change.next));
+      const paths = getGitArcLiveClaimPaths(change.next);
+      // With only the involved rows read, the holder index answers for every other thread.
+      const collisions = [
+        ...findGitArcCollisions(canonical, change.next, paths),
+        ...gitArcStateEnabled() ? await this.collisions(change.next, paths, involved) : [],
+      ];
       if (collisions.length) throw new GitArcCollisionError(collisions);
     }
-    const nextBlob = await this.repository.writeBlob(serializeState({ ...state, entries }));
-    const updates: GitRefUpdate[] = [{ ref: REGISTRY_REF, newValue: nextBlob, oldValue: blob }];
+    const updates: GitRefUpdate[] = [await this.publish(blob, state, { ...state, entries })];
     for (const change of changes) {
       const previous = change.current ? getGitArcLiveClaimPaths(change.current) : [];
       if (change.current && previous.length && (!change.next || !getGitArcLiveClaimPaths(change.next).length)) {
@@ -474,7 +596,8 @@ export default class GitArcRegistry {
     entry: Omit<GitArcRegistryEntry, "updatedAt">,
     options?: GitArcRegistryReplaceOptions,
   ): Promise<GitArcRegistryMutation> {
-    const { blob, state: storedState } = await this.readStored();
+    // Commit remaps rewrite every row, so only a plain claim reads its own row alone.
+    const { blob, state: storedState } = await this.readStored(options?.commitRemaps ? undefined : entry);
     const resolvedInput = await this.resolveIdentity(entry);
     if (!resolvedInput) throw new Error("The Git arc owner identity is unavailable.");
     const canonicalEntry = { ...entry, threadId: resolvedInput.threadId };
@@ -494,11 +617,9 @@ export default class GitArcRegistry {
       }
       throw new Error("This thread already owns a different active Git arc.");
     }
-    const collisions = findGitArcCollisions(
-      resolvedEntries.map(candidate => candidate.resolved),
-      canonicalEntry,
-      getGitArcLiveClaimPaths(canonicalEntry),
-    );
+    const collisions = gitArcStateEnabled() && !options?.commitRemaps
+      ? await this.collisions(canonicalEntry, getGitArcLiveClaimPaths(canonicalEntry))
+      : findGitArcCollisions(resolvedEntries.map(candidate => candidate.resolved), canonicalEntry, getGitArcLiveClaimPaths(canonicalEntry));
     if (collisions.length) throw new GitArcCollisionError(collisions);
     const proposalIds = canonicalEntry.proposalIds ?? (canonicalEntry.proposalId ? [canonicalEntry.proposalId] : []);
     const { reloadScopes: _inputReloadScopes, ...storedEntry } = canonicalEntry;
@@ -522,14 +643,13 @@ export default class GitArcRegistry {
       entries: entries.flatMap(raw => canonicalRows.get(raw) ?? []),
       version: GIT_ARC_REGISTRY_VERSION,
     } satisfies GitArcRegistryState;
-    const nextBlob = await this.repository.writeBlob(serializeState({ ...state, entries }));
     return await this.prepareMutation(nextState,
-      { newValue: nextBlob, oldValue: blob, ref: REGISTRY_REF },
+      await this.publish(blob, storedState, { ...state, entries }),
       current, nextEntry, options?.claimLossSnapshot);
   }
 
   async prepareRelease(identity: GitArcIdentity, options?: GitArcRegistryReplaceOptions): Promise<GitArcRegistryMutation | null> {
-    const { blob, state: storedState } = await this.readStored();
+    const { blob, state: storedState } = await this.readStored(options?.commitRemaps ? undefined : identity);
     const resolvedInput = await this.resolveIdentity(identity);
     if (!resolvedInput) return null;
     const key = identityKey({ ...identity, threadId: resolvedInput.threadId });
@@ -541,7 +661,7 @@ export default class GitArcRegistry {
         throw new Error("This thread's active Git arc changed before the registry update completed.");
       }
     }
-    if (!blob || !current) return null;
+    if ((!blob && !gitArcStateEnabled()) || !current) return null;
     if (current.savedStash) throw new Error("Git arc ownership cannot be released while adopted saved work remains.");
     const ownedRaw = new Set(
       resolvedStoredEntries.filter(candidate => identityKey(candidate.resolved) === key).map(candidate => candidate.raw),
@@ -554,13 +674,16 @@ export default class GitArcRegistry {
       entries: resolvedStoredEntries.filter(candidate => !ownedRaw.has(candidate.raw)).map(candidate => candidate.resolved),
       version: GIT_ARC_REGISTRY_VERSION,
     }, options?.commitRemaps);
-    const nextBlob = await this.repository.writeBlob(serializeState(stored));
-    return await this.prepareMutation(nextState, { newValue: nextBlob, oldValue: blob, ref: REGISTRY_REF }, current, null);
+    return await this.prepareMutation(nextState, await this.publish(blob, storedState, stored), current, null);
   }
 
+  // Prepare and publish share one read scope, so every owner staging into the state tree lands in one transaction.
   async claim(entry: Omit<GitArcRegistryEntry, "updatedAt">) {
-    const mutation = await this.prepareClaim(entry);
-    if (mutation.updates.length) await this.repository.updateRefs(mutation.updates);
+    const mutation = await GitObjectReadSession.run(async () => {
+      const prepared = await this.prepareClaim(entry);
+      if (prepared.updates.length) await this.repository.updateRefs(prepared.updates);
+      return prepared;
+    });
     const resolved = await this.resolveIdentity(entry);
     return mutation.nextState.entries.find(candidate => (
       resolved && identityKey(candidate) === identityKey({ ...entry, threadId: resolved.threadId })
@@ -568,8 +691,11 @@ export default class GitArcRegistry {
   }
 
   async set(entry: Omit<GitArcRegistryEntry, "updatedAt">, expectedCheckpointCommit?: string) {
-    const mutation = await this.prepareSet(entry, expectedCheckpointCommit);
-    if (mutation.updates.length) await this.repository.updateRefs(mutation.updates);
+    const mutation = await GitObjectReadSession.run(async () => {
+      const prepared = await this.prepareSet(entry, expectedCheckpointCommit);
+      if (prepared.updates.length) await this.repository.updateRefs(prepared.updates);
+      return prepared;
+    });
     const resolved = await this.resolveIdentity(entry);
     return mutation.nextState.entries.find(candidate => (
       resolved && identityKey(candidate) === identityKey({ ...entry, threadId: resolved.threadId })
@@ -581,7 +707,9 @@ export default class GitArcRegistry {
     expectedCheckpointCommit?: string,
     options?: Pick<GitArcRegistryReplaceOptions, "claimLossSnapshot" | "detachStackTips" | "followStackTip">,
   ): Promise<GitArcRegistryMutation> {
-    const { blob, state: storedState } = await this.readStored();
+    // Stack tip follows and detaches touch other threads' rows; otherwise only this row changes.
+    const touchesOthers = Boolean(options?.detachStackTips?.length || options?.followStackTip?.identities.length);
+    const { blob, state: storedState } = await this.readStored(touchesOthers ? undefined : entry);
     const detached = await this.withStackTips(storedState, options?.detachStackTips ?? [], null);
     const state = await this.withStackTips(detached, options?.followStackTip?.identities ?? [], options?.followStackTip?.tip ?? null);
     const resolvedInput = await this.resolveIdentity(entry);
@@ -611,7 +739,7 @@ export default class GitArcRegistry {
     const ownedRaw = new Set(owned.map(candidate => candidate.raw));
     const entries = [...state.entries.filter(candidate => !ownedRaw.has(candidate)), nextEntry]
       .sort((left, right) => identityKey(left).localeCompare(identityKey(right)));
-    const nextBlob = await this.repository.writeBlob(serializeState({ ...state, entries }));
+    const update = await this.publish(blob, storedState, { ...state, entries });
     const canonicalRows = new Map(resolvedEntries.map(candidate => [candidate.raw, candidate.resolved]));
     canonicalRows.set(nextEntry, nextEntry);
     const nextState = {
@@ -620,7 +748,7 @@ export default class GitArcRegistry {
     } satisfies GitArcRegistryState;
     return await this.prepareMutation(
       nextState,
-      { newValue: nextBlob, oldValue: blob, ref: REGISTRY_REF },
+      update,
       current,
       nextEntry,
       options?.claimLossSnapshot,
@@ -628,7 +756,9 @@ export default class GitArcRegistry {
   }
 
   async release(identity: GitArcIdentity) {
-    const mutation = await this.prepareRelease(identity);
-    if (mutation) await this.repository.updateRefs(mutation.updates);
+    await GitObjectReadSession.run(async () => {
+      const mutation = await this.prepareRelease(identity);
+      if (mutation) await this.repository.updateRefs(mutation.updates);
+    });
   }
 }

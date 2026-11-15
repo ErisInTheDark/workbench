@@ -147,6 +147,36 @@ test("expiry keeps commits Workbench state names only in text", async context =>
   for (const id of [...inRegistry, ...inRewrites, ...inLineage]) assert.equal(await present(git, id), true);
 });
 
+test("expiry keeps commits only the arc state tree gitlinks, with their history and named lineage", async context => {
+  const { root, linked, git, gitDir } = await project(context);
+  const linkedGit = gitAt(["-C", linked]);
+  const parent = await unreferencedCommit(git, "parent");
+  const inLineage = await unreferencedCommit(git, "amended");
+  const checkpoint = await git(["commit-tree", parent[1], "-p", parent[2], "-m", `checkpoint\n\namendedFrom: ${inLineage[2]}`]);
+  const stateTree = await git(["mktree"], `160000 commit ${checkpoint}\tcheckpoint\n`);
+  const state = await git(["commit-tree", stateTree, "-m", "arc state"]);
+  await linkedGit(["update-ref", "refs/worktree/workbench/state", state]);
+
+  await sweepThenExpire(root, gitDir);
+
+  for (const id of [checkpoint, ...parent, ...inLineage]) assert.equal(await present(git, id), true);
+});
+
+test("a cutover's recovery archive keeps legacy storage recoverable for three days, then lets it go", async context => {
+  const { root, linked, git } = await project(context);
+  const linkedGit = gitAt(["-C", linked]);
+  const legacy = await unreferencedCommit(git, "legacy checkpoint");
+  const archive = await git(["commit-tree", await git(["mktree"], `160000 commit ${legacy[2]}\tcheckpoint\n`), "-m", "archive"]);
+  await linkedGit(["update-ref", "refs/worktree/workbench/legacy-archive", archive]);
+  const archived = async () => (await linkedGit(["for-each-ref", "refs/worktree/workbench/legacy-archive"])).trim() !== "";
+  const now = Date.now();
+
+  await maintainGitObjectsIfDue(root, { now: now + 2 * DAY_MS });
+  assert.equal(await archived(), true);
+  await maintainGitObjectsIfDue(root, { now: now + 4 * DAY_MS });
+  assert.equal(await archived(), false);
+});
+
 test("expiry keeps old objects a recent object points at, as git prune does", async context => {
   const { root, git, gitDir } = await project(context);
   const oldBlob = await git(["hash-object", "-w", "--stdin"], "reused content\n");

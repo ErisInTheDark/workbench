@@ -31,7 +31,6 @@ import { assertSelectedLiveClaims, type GitArcClaimChanges, type GitArcPlanningD
 import GitArcLifecycleController from "./GitArcLifecycleController";
 import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
 import GitArcRegistry, {
-  findGitArcCollisions,
   getGitArcLiveClaimPaths,
   listGitArcUnclaimedPaths,
   GitArcCollisionError,
@@ -39,6 +38,7 @@ import GitArcRegistry, {
   type GitArcRegistryEntry,
 } from "./GitArcRegistry";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
+import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
 import { createGitArcDiffPage, type GitArcDiffPage } from "workbench-shared/workbench/git/git-arc-diff-pages";
 import GitArcEditSessionController, { type GitArcEditArcPort } from "./GitArcEditSessionController";
 import { expandGitArcClaimPaths } from "./git-arc-claim-expansion";
@@ -354,13 +354,25 @@ export default class WorkbenchGitCheckpointController {
   async createInspectionSnapshot(cwd: string, signal?: AbortSignal): Promise<GitArcInspectionSnapshot> {
     return await GitObjectReadSession.run(async () => {
       const repository = await WorkbenchGitRepository.open(cwd);
+      // The state tree answers per thread and per path (inspectionEntry, inspectionUnclaimed), so it lists no rows.
       const [snapshot, entries] = await Promise.all([
         repository.writeWorktreeSnapshot(signal),
-        this.registry(repository).list(),
+        gitArcStateEnabled() ? Promise.resolve([]) : this.registry(repository).list(),
       ]);
       signal?.throwIfAborted();
       return { ...snapshot, entries, repository };
     });
+  }
+
+  private async inspectionEntry(inspection: GitArcInspectionSnapshot, threadId: string) {
+    if (gitArcStateEnabled()) return await this.registry(inspection.repository).find({ threadId }) ?? undefined;
+    return inspection.entries.find(entry => entry.threadId === normalizeThreadId(threadId));
+  }
+
+  private async inspectionUnclaimed(inspection: GitArcInspectionSnapshot, changedPaths: readonly string[]) {
+    return gitArcStateEnabled()
+      ? await this.registry(inspection.repository).unclaimedPaths(changedPaths)
+      : listGitArcUnclaimedPaths(inspection.repository, changedPaths, inspection.entries);
   }
 
   async findPlanClaimCollisions({
@@ -382,7 +394,7 @@ export default class WorkbenchGitCheckpointController {
       const scopePaths = (await partitionIgnoredGitArcPaths(repository, checkpoint.metadata.scopePaths)).paths;
       return {
         checkpointCommit: checkpoint.checkpointCommit,
-        collisions: findGitArcCollisions(await registry.list(), { threadId }, scopePaths),
+        collisions: await registry.collisions({ threadId }, scopePaths),
         repoRoot: repository.root,
         scopePaths,
       };
@@ -395,18 +407,13 @@ export default class WorkbenchGitCheckpointController {
   ) {
     const repository = inspection?.repository ?? await WorkbenchGitRepository.open(cwd);
     const registry = this.registry(repository);
-    const active = inspection
-      ? inspection.entries.find((entry) => (
-        entry.threadId === normalizeThreadId(threadId)
-      )) ?? null
-      : await registry.find({ threadId });
+    const active = inspection ? await this.inspectionEntry(inspection, threadId) ?? null : await registry.find({ threadId });
     if (!active || active.phase !== "active") throw new Error("This thread does not own an active Git arc.");
     const checkpoint = await readCheckpoint(repository.root, threadId, active.checkpointCommit);
     const metadata = requireArcMetadata(checkpoint);
-    if (
-      metadata.scopePaths.length !== active.claimedPaths.length
-      || metadata.scopePaths.some((scopePath, index) => scopePath !== active.claimedPaths[index])
-    ) {
+    // Claim sets compare as sets: stored order is the writer's, and the state tree keeps claims as a trie.
+    const claimed = new Set(active.claimedPaths);
+    if (metadata.scopePaths.length !== claimed.size || metadata.scopePaths.some(scopePath => !claimed.has(scopePath))) {
       throw new Error("The active Git arc registry does not match its checkpoint claim set.");
     }
     return { active, checkpoint, metadata, registry, repository };
@@ -613,11 +620,13 @@ export default class WorkbenchGitCheckpointController {
       successorCheckpoint: checkpointCommit,
       version: 1,
     });
-    const publish = async () => await repository.updateRefs([
-      { newValue: checkpointCommit, oldValue: null, ref: checkpointRef },
-      outcomeUpdate,
-      ...registryMutation.updates,
-    ]);
+    const publish = async () => {
+      await repository.updateRefs([
+        { newValue: checkpointCommit, oldValue: null, ref: checkpointRef },
+        outcomeUpdate,
+        ...registryMutation.updates,
+      ]);
+    };
     if (withPublish) await withPublish(publish);
     else await publish();
     return {
@@ -689,15 +698,15 @@ export default class WorkbenchGitCheckpointController {
 
   async hasLiveClaimsAtRepoRoot({ cwd, threadId }: ControllerInput) {
     return await GitObjectReadSession.run(async () => {
-      const entry = await this.registry(new WorkbenchGitRepository(cwd)).find({ threadId });
-      return Boolean(entry && getGitArcLiveClaimPaths(entry).length);
+      const facts = await this.registry(new WorkbenchGitRepository(cwd)).gatingFacts({ threadId });
+      return Boolean(facts?.liveClaims);
     });
   }
 
   async blocksThreadSettlementAtRepoRoot({ cwd, threadId }: ControllerInput) {
     return await GitObjectReadSession.run(async () => {
-      const entry = await this.registry(new WorkbenchGitRepository(cwd)).find({ threadId });
-      return Boolean(entry && (getGitArcLiveClaimPaths(entry).length || entry.phase === "stashed" || entry.savedStash));
+      const facts = await this.registry(new WorkbenchGitRepository(cwd)).gatingFacts({ threadId });
+      return Boolean(facts && (facts.liveClaims || facts.saved));
     });
   }
 
@@ -853,6 +862,10 @@ export default class WorkbenchGitCheckpointController {
     }));
   }
 
+  async pruneLandedProposals({ cwd, durableProposalIds, threadId }: ControllerInput & { durableProposalIds: string[] }) {
+    return await new GitArcRetentionController(this.resolveThreadIdentity).pruneLandedProposals({ cwd, durableProposalIds, threadId });
+  }
+
   /** ISO committer times by sha, through one object stream; missing or malformed commits are omitted. */
   async readCommitTimes({ commits, cwd }: { commits: readonly string[]; cwd: string }) {
     const times = new Map<string, string>();
@@ -925,14 +938,12 @@ export default class WorkbenchGitCheckpointController {
   async readStatus(input: ControllerInput, existingInspection?: GitArcInspectionSnapshot): Promise<GitArcStatus> {
     return await GitObjectReadSession.run(async () => {
       const inspection = existingInspection ?? await this.createInspectionSnapshot(input.cwd);
-      const { repository, entries, head, tree } = inspection;
+      const { repository, head, tree } = inspection;
       const owner = await this.resolveThreadIdentity({
         repositoryRoot: repository.root,
         threadId: input.threadId,
       });
-      const current = owner
-        ? entries.find(entry => entry.threadId === normalizeThreadId(owner.threadId))
-        : undefined;
+      const current = owner ? await this.inspectionEntry(inspection, owner.threadId) : undefined;
       const ownership = current
         ? await new GitArcClaimOwnershipController(repository, this.resolveThreadIdentity).project(current, tree)
         : { activeClaims: [], baselineClaims: [], guardClaims: [] };
@@ -958,7 +969,7 @@ export default class WorkbenchGitCheckpointController {
         ...(stackedClaims.length ? { stackedClaims } : {}),
         baselineClaims: ownership.baselineClaims,
         stashedClaims: savedPaths,
-        unclaimedDirt: listGitArcUnclaimedPaths(repository, dirt, entries),
+        unclaimedDirt: await this.inspectionUnclaimed(inspection, dirt),
         recovery: [], unavailableRecovery: [],
       };
       if (claims.length && current?.phase === "active") {
@@ -1047,7 +1058,7 @@ export default class WorkbenchGitCheckpointController {
 
   private async findEditClaimCollisions({ cwd, threadId }: ControllerInput, paths: string[]) {
     const repository = await WorkbenchGitRepository.open(cwd);
-    return findGitArcCollisions(await this.registry(repository).list(), { threadId }, paths)
+    return (await this.registry(repository).collisions({ threadId }, paths))
       .map(({ entry, overlaps }) => ({
         owner: (entry.phase === "plan" && entry.retainedArc ? entry.retainedArc.intentName : entry.intentName) || entry.threadId,
         paths: [...new Set(overlaps.map(({ requestedPath }) => requestedPath))],
@@ -1141,7 +1152,7 @@ export default class WorkbenchGitCheckpointController {
       const hasUncommittedChanges = async (paths: string[]) =>
         (await repository.listChangedPaths(inspection.head, inspection.tree, paths, signal)).length > 0;
       if (!input.ref) {
-        const current = inspection.entries.find((entry) => entry.threadId === normalizeThreadId(input.threadId));
+        const current = await this.inspectionEntry(inspection, input.threadId);
         if (!current || !getGitArcLiveClaimPaths(current).length) {
           const lost = await new GitArcClaimLossStore(repository)
             .read({ threadId: input.threadId });
@@ -1205,9 +1216,7 @@ export default class WorkbenchGitCheckpointController {
         const checkpoint = await readCheckpoint(repoRoot, input.threadId, input.ref);
         const metadata = checkpoint.metadata;
         if (metadata?.kind === "arc") {
-          const active = inspection.entries.find((entry) => (
-            entry.threadId === normalizeThreadId(input.threadId)
-          ));
+          const active = await this.inspectionEntry(inspection, input.threadId);
           if (active?.phase === "active" && active.checkpointCommit === checkpoint.checkpointCommit) return await this.compareActiveArc(input, inspection);
         }
         if (!metadata || (metadata.kind !== "plan" && metadata.kind !== "arc" && metadata.kind !== "implement")) {
@@ -1236,7 +1245,7 @@ export default class WorkbenchGitCheckpointController {
     return await GitObjectReadSession.run(async () => {
       const inspection = existingInspection ?? await this.createInspectionSnapshot(cwd, signal);
       const changedPaths = await inspection.repository.listAllChangedPaths(inspection.head, inspection.tree, signal);
-      const unclaimedPaths = listGitArcUnclaimedPaths(inspection.repository, changedPaths, inspection.entries);
+      const unclaimedPaths = await this.inspectionUnclaimed(inspection, changedPaths);
       signal?.throwIfAborted();
       return await inspection.repository.listPathsModifiedSince(unclaimedPaths, modifiedSince);
     });
@@ -1528,10 +1537,8 @@ export default class WorkbenchGitCheckpointController {
         }
       }
       const paths = repository.normalizePaths(rawPaths);
-      if (releasingArc && (
-        paths.length !== releasingArc.active.claimedPaths.length
-        || paths.some((filePath, index) => filePath !== releasingArc.active.claimedPaths[index])
-      )) {
+      const releasingPaths = new Set(releasingArc?.active.claimedPaths);
+      if (releasingArc && (paths.length !== releasingPaths.size || paths.some(filePath => !releasingPaths.has(filePath)))) {
         throw new Error("Restore & unclaim must select the active arc's complete claimed file set.");
       }
       const checkpoint = releasingArc?.checkpoint
