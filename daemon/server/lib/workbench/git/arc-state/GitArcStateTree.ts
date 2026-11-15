@@ -56,20 +56,30 @@ export default class GitArcStateTree {
   }
 
   readonly #trees: GitTreeObjects;
+  /** Entries by state path; the state is immutable, so paths sharing a prefix look each folder up once. */
+  readonly #nodes = new Map<string, Promise<GitTreeEntry | null>>();
 
   constructor(readonly root: string, readonly commit: string | null, readonly tree: string | null) {
     this.#trees = new GitTreeObjects(root, new GitObjectWriter(root));
   }
 
   /** The entry at `statePath`, reading only the trees along it. */
-  async node(statePath: string): Promise<GitTreeEntry | null> {
-    if (!this.tree) return null;
-    let current: GitTreeEntry | null = { id: this.tree, mode: TREE_MODE, name: "", nameBytes: Buffer.alloc(0) };
-    for (const name of statePath.split("/")) {
-      if (current?.mode !== TREE_MODE) return null;
-      current = (await this.#trees.readTree(current.id)).find(entry => entry.name === name) ?? null;
+  node(statePath: string): Promise<GitTreeEntry | null> {
+    let found = this.#nodes.get(statePath);
+    if (!found) {
+      found = this.#lookup(statePath);
+      this.#nodes.set(statePath, found);
+      found.catch(() => { this.#nodes.delete(statePath); });
     }
-    return current;
+    return found;
+  }
+
+  async #lookup(statePath: string): Promise<GitTreeEntry | null> {
+    if (!this.tree) return null;
+    const slash = statePath.lastIndexOf("/");
+    const parent = slash < 0 ? { id: this.tree, mode: TREE_MODE } : await this.node(statePath.slice(0, slash));
+    if (parent?.mode !== TREE_MODE) return null;
+    return (await this.#trees.readTreeIndex(parent.id)).get(statePath.slice(slash + 1)) ?? null;
   }
 
   async children(statePath: string) {

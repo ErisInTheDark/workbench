@@ -40,8 +40,11 @@ const PROJECT_GRACE_MS = 24 * 60 * 60_000;
 const MACHINE_GRACE_MS = 60 * 60_000;
 /** How long a cutover keeps legacy Git arc storage recoverable. */
 const LEGACY_ARCHIVE_LIFETIME_MS = 3 * 24 * 60 * 60_000;
-/** Loose objects packed per run: measured at about 1.2ms each, so about 3s of one background Git process. */
-const SWEEP_BATCH = 2_500;
+/**
+ * Loose objects packed per run, at about 1.2ms each: a minute of one background Git process. Each run first stats every
+ * loose object, so small batches cannot outpace a busy repository's backlog.
+ */
+const SWEEP_BATCH = 50_000;
 /** While a backlog drains, each batch waits at least this multiple of its own runtime before the next. */
 const DRAIN_COOLDOWN_FACTOR = 2;
 /** Git's own gc.autoPackLimit: past it, small packs merge geometrically and large ones are never rewritten. */

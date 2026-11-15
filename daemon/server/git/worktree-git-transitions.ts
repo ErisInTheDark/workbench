@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - WorktreeGitTransitionPreparation: work every worktree needs once before its first transition, run under its own lease.
- * - createWorktreeGitTransitions: adapt resolved worktree paths into canonical transition keys, plus per-thread Git ownership leases
- *   and preparation for reads outside the gate.
+ * - createWorktreeGitTransitions: adapt resolved worktree paths into canonical transition keys, plus per-thread Git ownership leases,
+ *   preparation for reads outside the gate, and a hook told of each worktree once its write lease ends.
  */
 import { normalizePathKey } from "../lib/comparable-path";
 import type WorkbenchThreadTransitionCoordinator from "../turn/WorkbenchThreadTransitionCoordinator";
@@ -16,7 +16,11 @@ export function createWorktreeGitTransitions(
   transitions: Pick<WorkbenchThreadTransitionCoordinator, "run" | "runMany">
     & Partial<Pick<WorkbenchThreadTransitionCoordinator, "read" | "readMany">>,
   platform: NodeJS.Platform = process.platform,
-  { prepare }: { prepare?: WorktreeGitTransitionPreparation } = {},
+  { afterWrite, prepare }: {
+    /** Every Git write runs under a worktree write lease, so this sees each one; it must not throw or wait. */
+    afterWrite?: (worktreePath: string) => void;
+    prepare?: WorktreeGitTransitionPreparation;
+  } = {},
 ) {
   const key = (worktreePath: string) => {
     const normalized = normalizePathKey(worktreePath.trim(), platform);
@@ -44,11 +48,19 @@ export function createWorktreeGitTransitions(
     },
     run: async <TValue>(worktreePath: string, operation: () => Promise<TValue>) => {
       await prepared([worktreePath]);
-      return await transitions.run(key(worktreePath), operation);
+      try {
+        return await transitions.run(key(worktreePath), operation);
+      } finally {
+        afterWrite?.(worktreePath);
+      }
     },
     runMany: async <TValue>(worktreePaths: readonly string[], operation: () => Promise<TValue>) => {
       await prepared(worktreePaths);
-      return await transitions.runMany(sortedKeys(worktreePaths), operation);
+      try {
+        return await transitions.runMany(sortedKeys(worktreePaths), operation);
+      } finally {
+        for (const worktreePath of new Set(worktreePaths)) afterWrite?.(worktreePath);
+      }
     },
     /** Finishes each worktree's preparation without taking a caller lease, for reads that run outside the Git gate. */
     prepare: async (worktreePaths: readonly string[]) => await prepared(worktreePaths),

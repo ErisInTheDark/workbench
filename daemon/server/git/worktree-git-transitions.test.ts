@@ -1,4 +1,7 @@
-/* Exports: none. Tests protect that worktree preparation finishes under each worktree's own lease before its caller's. */
+/*
+ * Exports: none. Tests protect that worktree preparation finishes under each worktree's own lease before its caller's, and
+ * that every write lease, failed ones included, reports its worktrees once it ends while reads report none.
+ */
 import assert from "node:assert/strict";
 import test from "node:test";
 import WorkbenchThreadTransitionCoordinator from "../turn/WorkbenchThreadTransitionCoordinator";
@@ -23,4 +26,19 @@ test("preparation waits for a worktree's current holder and finishes before the 
   release();
   await Promise.all([held, caller]);
   assert.deepEqual(events, ["held", "prepare /work/a", "prepare /work/b", "caller"]);
+});
+
+test("every write lease reports its worktrees after it ends, even when it fails; reads report none", async () => {
+  const events: string[] = [];
+  const transitions = createWorktreeGitTransitions(new WorkbenchThreadTransitionCoordinator(), "linux", {
+    afterWrite: worktreePath => { events.push(`after ${worktreePath}`); },
+  });
+  await transitions.read("/work/a", async () => { events.push("read"); });
+  await transitions.readMany(["/work/a"], async () => { events.push("read many"); });
+  await transitions.run("/work/a", async () => { events.push("write"); });
+  await assert.rejects(transitions.runMany(["/work/b", "/work/c", "/work/b"], async () => {
+    events.push("write many");
+    throw new Error("failed write");
+  }), /failed write/u);
+  assert.deepEqual(events, ["read", "read many", "write", "after /work/a", "write many", "after /work/b", "after /work/c"]);
 });

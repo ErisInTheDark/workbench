@@ -8,8 +8,7 @@
  * - WorkspaceGitArcPlanMemberState: planned repository plus root identity.
  * - WorkspaceGitArcPlanState: workspace plan projection.
  * - WorkspaceGitArcPlanClaimCollisionResult: project-qualified inactive member collision results.
- * Local mechanics: observe mutation claims while the Git transition remains held; write operations start due object
- * maintenance for every member without awaiting it; machine members reject unusable paths before gates and absorb unowned
+ * Local mechanics: observe mutation claims while the Git transition remains held; machine members reject unusable paths before gates and absorb unowned
  * requested paths into their baseline inside them; daemon scratch needs no claims;
  * unclaimed folders, machine folders included, are admitted by the present entries claim expansion would list, and folders
  * holding other roots need real claims.
@@ -58,7 +57,6 @@ import {
 import type { WorkbenchFileClaimCheckResult } from "../lib/workbench/file-claim-check";
 import { claimSnapshotsFor, isConfiguredMultiRoot, isNestedGitWorktreeRoot, qualifiesGitArcRoot } from "./nested-git-worktree-roots";
 import { isMachineGitArcRoot, machineArcDisplayPath, machineArcPathRejection } from "./machine-git-arc-roots";
-import { startGitObjectMaintenance } from "../lib/workbench/git/git-object-maintenance";
 import { comparablePath as comparable, isPathInside as isInside } from "../lib/comparable-path";
 import { isDaemonWorkspacePath } from "../lib/daemon-workspace-paths";
 
@@ -910,7 +908,6 @@ export default class WorkbenchWorkspaceGitArcController {
         return results;
       } finally {
         if (observation && mode === "write") await this.observeMemberClaims(selected, observation);
-        if (mode === "write") for (const member of selected) void startGitObjectMaintenance(member.repoRoot);
       }
     });
   }

@@ -68,6 +68,7 @@ import WorkbenchVoiceNode from "../voice/WorkbenchVoiceNode";
 import WorkbenchInstallationUpdateNode from "../runtime/WorkbenchInstallationUpdateNode";
 import { createWorktreeGitTransitions } from "../git/worktree-git-transitions";
 import GitArcStorageLayout from "../lib/workbench/git/GitArcStorageLayout";
+import { startGitObjectMaintenance } from "../lib/workbench/git/git-object-maintenance";
 import WorkbenchCoreGitFeature from "./WorkbenchCoreGitFeature";
 import WorkbenchCoreProjectsFeature from "./WorkbenchCoreProjectsFeature";
 import WorkbenchCoreStatsFeature from "./WorkbenchCoreStatsFeature";
@@ -129,6 +130,7 @@ function createWorkbenchCoreFeature(
   // The Git arc feature resolves owners at repository boundaries; it exists before any gated transition runs.
   const arcStorage = new GitArcStorageLayout(async input => await git.gitArc.resolveLegacyOwner(input));
   const worktreeGitTransitions = createWorktreeGitTransitions(threadTransitions, process.platform, {
+    afterWrite: worktreePath => void startGitObjectMaintenance(worktreePath),
     prepare: async (worktreePath, exclusive) => await arcStorage.ensure(worktreePath, exclusive),
   });
   let threadState: WorkbenchThreadStateFeature | null = null;

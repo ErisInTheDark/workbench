@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default GitTreeObjects: tree diffs and path surgery in-process, reading through the operation's object reader (parsing
- *   each cached tree once) and writing loose objects.
+ *   and name-indexing each cached tree once) and writing loose objects.
  * - GitTreeEntry: one raw tree entry; name bytes are kept so untouched entries re-serialise byte-for-byte.
  */
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
@@ -43,6 +43,7 @@ function entriesByName(entries: readonly GitTreeEntry[]) {
 
 /** Parsed entries per cached tree buffer; the buffer is shared through GitImmutableObjects, so its parse is too. */
 const parsedTrees = new WeakMap<Buffer, readonly GitTreeEntry[]>();
+const indexedTrees = new WeakMap<readonly GitTreeEntry[], ReadonlyMap<string, GitTreeEntry>>();
 
 function parseTree(id: string, bytes: Buffer): readonly GitTreeEntry[] {
   const idBytes = id.length / 2;
@@ -72,6 +73,21 @@ export default class GitTreeObjects {
   }
 
   async readTree(id: string): Promise<GitTreeEntry[]> {
+    return [...await this.#parsed(id)];
+  }
+
+  /** A tree's entries by name (first per name), built once per cached tree. */
+  async readTreeIndex(id: string): Promise<ReadonlyMap<string, GitTreeEntry>> {
+    const entries = await this.#parsed(id);
+    let index = indexedTrees.get(entries);
+    if (!index) {
+      index = entriesByName(entries);
+      indexedTrees.set(entries, index);
+    }
+    return index;
+  }
+
+  async #parsed(id: string) {
     const [object] = await GitObjectReadSession.read(this.root, [id]);
     if (!object || object.type !== "tree" || !object.contents) throw new Error(`Git object ${id} is not a tree.`);
     let entries = parsedTrees.get(object.contents);
@@ -79,7 +95,7 @@ export default class GitTreeObjects {
       entries = parseTree(id, object.contents);
       parsedTrees.set(object.contents, entries);
     }
-    return [...entries];
+    return entries;
   }
 
   async writeTree(entries: GitTreeEntry[]) {
