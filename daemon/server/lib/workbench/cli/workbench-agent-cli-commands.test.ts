@@ -235,6 +235,20 @@ test("bulk claim files and explicit stash choices preserve typed request semanti
   } : null, { paths: [], transferStash: true });
 });
 
+test("a restack edits file sends the same edits as inline arrays, keeping its flags", async () => {
+  const context = {
+    ...gitArcOptions, callerHarness: "codex" as const, cwd: temporaryDirectoryPath, knownToolIds: new Set<string>(), workbenchOrigin: null, workbenchRoot: false,
+  };
+  const edits = { drop: ["gone"], fold: [{ into: "target", proposalId: "source" }], strip: [{ paths: ["a.ts"], proposalId: "kept" }] };
+  await writeFile(path.join(temporaryDirectoryPath, "restack.json"), JSON.stringify(edits));
+  const definition = listWorkbenchAgentCommands().find(({ words }) => words.join(" ") === "git arc restack");
+  assert.ok(definition);
+  const fromFile = await definition.buildRequestFromJson({ dryRun: true, editsFile: "restack.json", partial: true }, context);
+  const inline = await definition.buildRequestFromJson({ ...edits, dryRun: true, partial: true }, context);
+  assert.deepEqual(fromFile.body, inline.body);
+  await assert.rejects(definition.buildRequestFromJson({ drop: ["other"], editsFile: "restack.json" }, context));
+});
+
 test("adoption requires exactly one source and preserves explicit stash choices", async () => {
   for (const [flag, source, stashFlag, transferStash] of [
     ["--thread", { kind: "thread", threadId: "source" }, "--leave-stash", false],

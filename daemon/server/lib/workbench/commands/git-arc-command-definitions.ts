@@ -17,7 +17,8 @@ import {
   defineWorkbenchAgentCommand,
   postWorkbenchAgentCommand,
 } from "./workbench-agent-command-definition";
-import { readCwdJsonFile, readGitClaimPathFile } from "./git-claim-path-file";
+import { readCwdJsonFile } from "./cwd-json-file";
+import { readGitClaimPathFile } from "./git-claim-path-file";
 
 const requiredText = z.string().trim().min(1);
 const paths = z.array(requiredText);
@@ -516,22 +517,31 @@ function splitPair(flag: string, value: string) {
   return [value.slice(0, separator), value.slice(separator + 1)] as const;
 }
 
+const restackEditsFileSchema = GitArcRestackEditsSchema.pick({ drop: true, fold: true, strip: true }).strict();
+
 const restack = defineWorkbenchAgentCommand({
   description: "Atomically drop pending proposals, strip paths from them, or fold one into another anywhere in the caller's own stack, rebasing later proposals by merge; the worktree is untouched and dropped or stripped paths return to active claims. Folds alone never change the stacked files.",
   helpGroups: ["git-arc"],
   words: ["git", "arc", "restack"],
-  usage: "wb git arc restack [--drop <proposal-id>]... [--strip <proposal-id>=<path>]... [--fold <proposal-id>=<into-proposal-id>]... [--partial] [--dry-run]",
+  usage: "wb git arc restack [--edits-file <cwd-json> | [--drop <proposal-id>]... [--strip <proposal-id>=<path>]... [--fold <proposal-id>=<into-proposal-id>]...] [--partial] [--dry-run]",
   inputSchema: GitArcRestackEditsSchema.extend({
     drop: GitArcRestackEditsSchema.shape.drop.describe("Proposals to remove; they become rescinded."),
     dryRun: GitArcRestackEditsSchema.shape.dryRun.describe("Report the outcomes without changing anything; new ids it reports are placeholders."),
+    editsFile: requiredText.optional().describe("JSON file relative to and inside the caller cwd, containing drop, strip and fold; replaces those inline arrays."),
     fold: GitArcRestackEditsSchema.shape.fold.describe("Merge each proposal's changes into `into`, in any layer of the own stack."),
     partial: GitArcRestackEditsSchema.shape.partial.describe(
       "Folds move what merges cleanly instead of rejecting; files (or, folding down, hunks) that conflict stay at the source as a residual proposal, reported as split or unmoved.",
     ),
     strip: GitArcRestackEditsSchema.shape.strip.describe("Path prefixes whose changes leave the proposal."),
-  }).strict().refine(({ drop, fold, strip }) => drop.length + fold.length + strip.length > 0, "Supply at least one drop, strip or fold."),
+  }).strict().superRefine(({ drop, editsFile, fold, strip }, context) => {
+    const inline = drop.length + fold.length + strip.length > 0;
+    if (editsFile && inline) context.addIssue({ code: "custom", message: "editsFile cannot be combined with inline drop, strip or fold." });
+    if (!editsFile && !inline) context.addIssue({ code: "custom", message: "Supply editsFile or at least one drop, strip or fold." });
+  }),
   parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--dry-run", "--partial"], repeatable: ["--drop", "--fold", "--strip"] });
+    const flags = new WorkbenchAgentCommandFlags(args, {
+      boolean: ["--dry-run", "--partial"], repeatable: ["--drop", "--fold", "--strip"], values: ["--edits-file"],
+    });
     const strip = new Map<string, string[]>();
     for (const value of flags.repeated("--strip")) {
       const [proposalId, stripPath] = splitPair("--strip", value);
@@ -540,6 +550,7 @@ const restack = defineWorkbenchAgentCommand({
     return {
       drop: flags.repeated("--drop"),
       dryRun: flags.has("--dry-run"),
+      editsFile: flags.optional("--edits-file") ?? undefined,
       fold: flags.repeated("--fold").map(value => {
         const [proposalId, into] = splitPair("--fold", value);
         return { into, proposalId };
@@ -548,10 +559,11 @@ const restack = defineWorkbenchAgentCommand({
       strip: [...strip].map(([proposalId, stripPaths]) => ({ paths: stripPaths, proposalId })),
     };
   },
-  buildRequest(input, { callerThreadId, cwd }) {
+  async buildRequest(input, { callerThreadId, cwd }) {
+    const { drop, fold, strip } = input.editsFile ? await readCwdJsonFile(cwd, input.editsFile, restackEditsFileSchema, "restack edits") : input;
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
       action: "arcRestack", ...baseBody(callerThreadId, cwd),
-      drop: input.drop, dryRun: input.dryRun, fold: input.fold, partial: input.partial, strip: input.strip,
+      drop, dryRun: input.dryRun, fold, partial: input.partial, strip,
     }, "git-arc-restack");
   },
 });
