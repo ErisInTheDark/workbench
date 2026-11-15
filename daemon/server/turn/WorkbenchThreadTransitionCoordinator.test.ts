@@ -339,3 +339,28 @@ test("a long wait is reported once with holder and waiter sites, and keeps waiti
   await holder;
   assert.equal(scheduled.length, 0, "A granted waiter cancels its report");
 });
+
+test("a long wait names each holder's tracked operation and what it has done so far", async () => {
+  const warnings: ProcessLogEntry[] = [];
+  const scheduled: Array<() => void> = [];
+  let now = 0;
+  const coordinator = new WorkbenchThreadTransitionCoordinator({
+    log: entry => { warnings.push(entry); },
+    schedule: callback => { scheduled.push(callback); return () => { scheduled.splice(scheduled.indexOf(callback), 1); }; },
+    now: () => now,
+  });
+  const held = gate();
+  const holding = operationUsage.track("arc arcHeld (thread holder01)", async () => await coordinator.read("repo", async () => {
+    operationUsage.capture().gitRun(1_500, 0);
+    await held.promise;
+  }));
+  await settle();
+  const waiter = coordinator.run("repo", async () => "granted");
+  await settle();
+  now = 61_000;
+  scheduled[0]!();
+  assert.match(warnings[0]!.trace!, /held read for 61s by arc arcHeld \(thread holder01\) \[git: 1 run[^\]]*\] at:/u);
+  held.open();
+  assert.equal(await waiter, "granted");
+  await holding.completion;
+});

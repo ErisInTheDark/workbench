@@ -4,6 +4,7 @@
  */
 import { defaultProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 import type http from "node:http";
+import { requestDisconnectAbort } from "workbench-shared/http/request-disconnect-abort";
 import type { NativeThreadId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 
 import {
@@ -130,16 +131,6 @@ function sendText(response: http.ServerResponse, status: number, text: string) {
   response.end(text);
 }
 
-function bindRequestAbort(request: http.IncomingMessage, response: http.ServerResponse) {
-  const controller = new AbortController();
-  const abort = () => controller.abort(new Error("Workbench agent command client disconnected."));
-  request.once("aborted", abort);
-  response.once("close", () => {
-    if (!response.writableEnded) abort();
-  });
-  return controller;
-}
-
 function waitForDelay(ms: number, signal: AbortSignal) {
   if (signal.aborted) return Promise.reject(signal.reason);
   return new Promise<void>((resolve, reject) => {
@@ -212,7 +203,7 @@ export default class WorkbenchAgentCommandController {
       sendText(response, 503, "Workbench agent commands are draining for reload.\n");
       return;
     }
-    const controller = bindRequestAbort(request, response);
+    const controller = requestDisconnectAbort(request, response, "Workbench agent command client disconnected.");
     const active = {
       completion: Promise.resolve(),
       controller,

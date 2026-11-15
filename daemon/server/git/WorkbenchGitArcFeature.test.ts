@@ -1,10 +1,13 @@
 /*
  * Exports:
- * - No production exports; feature tests prove repository-wide Git arc transition serialization, thread timestamp injection, card-read coalescing, typed failures including unmanaged repositories, nested worktree owner resolution, and machine claim approval.
+ * - No production exports; feature tests prove repository-wide Git arc transition serialization, thread timestamp injection, card-read coalescing, HTTP caller disconnect cancellation, typed failures including unmanaged repositories, nested worktree owner resolution, and machine claim approval.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, realpath } from "node:fs/promises";
+import { createServer, request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -548,41 +551,74 @@ for (const driftAfterRelease of [false, true]) test(`competing Git arc waits rev
   }
 });
 
-test("Git arc wait stops on caller cancellation and feature disposal", async () => {
-  const createBlocked = () => {
-    const feature = waitFeature();
-    let reportRead!: () => void;
-    const read = new Promise<void>((resolve) => { reportRead = resolve; });
-    (feature as unknown as { controller: { findPlanClaimCollisions: () => Promise<object> } }).controller.findPlanClaimCollisions = async () => {
-      reportRead();
-      return {
-        checkpointCommit: "a".repeat(40),
-        collisions: [{ entry: {
-          checkpointCommit: "b".repeat(40), claimedPaths: ["src/a.ts"], intentDescription: "",
-          intentName: "Sibling", threadId: "sibling", updatedAt: "2026-08-27T00:00:00.000Z",
-        }, overlaps: [{ claimedPath: "src/a.ts", requestedPath: "src/a.ts" }] }],
-        repoRoot: "C:/Git/Project",
-        scopePaths: ["src/a.ts"],
-      };
+/** A feature whose arc wait keeps seeing a sibling collision until cancelled; `read` settles once it first looks. */
+function blockedWaitFeature() {
+  const feature = waitFeature();
+  let reportRead!: () => void;
+  const read = new Promise<void>((resolve) => { reportRead = resolve; });
+  (feature as unknown as { controller: { findPlanClaimCollisions: () => Promise<object> } }).controller.findPlanClaimCollisions = async () => {
+    reportRead();
+    return {
+      checkpointCommit: "a".repeat(40),
+      collisions: [{ entry: {
+        checkpointCommit: "b".repeat(40), claimedPaths: ["src/a.ts"], intentDescription: "",
+        intentName: "Sibling", threadId: "sibling", updatedAt: "2026-08-27T00:00:00.000Z",
+      }, overlaps: [{ claimedPath: "src/a.ts", requestedPath: "src/a.ts" }] }],
+      repoRoot: "C:/Git/Project",
+      scopePaths: ["src/a.ts"],
     };
-    return { feature, read };
   };
-  const request = {
-    action: "arcWait", checkpointCommit: "a".repeat(40), cwd: "C:/Git/Project",
-    threadId: "thread-one",
-  };
-  const cancelled = createBlocked();
+  return { feature, read };
+}
+
+const BLOCKED_WAIT_REQUEST = {
+  action: "arcWait", checkpointCommit: "a".repeat(40), cwd: "C:/Git/Project",
+  threadId: "thread-one",
+};
+
+test("Git arc wait stops on caller cancellation and feature disposal", async () => {
+  const cancelled = blockedWaitFeature();
   const caller = new AbortController();
-  const cancelledResponse = cancelled.feature.executeRequest(request, caller.signal);
+  const cancelledResponse = cancelled.feature.executeRequest(BLOCKED_WAIT_REQUEST, caller.signal);
   await cancelled.read;
   caller.abort(new Error("steered"));
   assert.equal((await cancelledResponse).status, 400);
 
-  const disposed = createBlocked();
-  const disposedResponse = disposed.feature.executeRequest(request);
+  const disposed = blockedWaitFeature();
+  const disposedResponse = disposed.feature.executeRequest(BLOCKED_WAIT_REQUEST);
   await disposed.read;
   disposed.feature.dispose();
   assert.equal((await disposedResponse).status, 400);
+});
+
+test("an HTTP Git arc caller that disconnects cancels its operation", async () => {
+  const { feature, read } = blockedWaitFeature();
+  let received: AbortSignal | undefined;
+  const execute = feature.executeRequest.bind(feature);
+  feature.executeRequest = async (input, signal, invocation) => {
+    received = signal;
+    return await execute(input, signal, invocation);
+  };
+  const handled = Promise.withResolvers<void>();
+  const server = createServer((request, response) => { void feature.handleHttpRequest(request, response).then(handled.resolve); });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const client = httpRequest({
+      host: "127.0.0.1", port: (server.address() as AddressInfo).port, method: "POST", path: "/daemon/git-arc",
+      headers: { "Content-Type": "application/json" },
+    });
+    client.on("error", () => undefined);
+    client.end(JSON.stringify(BLOCKED_WAIT_REQUEST));
+    await read;
+    assert.ok(received, "HTTP ingress hands its operation a cancellation signal");
+    client.destroy();
+    if (!received.aborted) await once(received, "abort");
+    await handled.promise;
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 test("a blocked plan wait exposes current owners and clears its dependency on cancellation", async () => {

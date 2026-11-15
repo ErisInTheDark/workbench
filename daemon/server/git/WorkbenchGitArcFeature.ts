@@ -9,6 +9,7 @@
  */
 import type http from "node:http";
 import path from "node:path";
+import { requestDisconnectAbort } from "workbench-shared/http/request-disconnect-abort";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { ARC_HELD_FRAME_TYPE, encodeArcHeldFrame } from "../../../package/arc-held-wire.mjs";
@@ -582,11 +583,17 @@ export default class WorkbenchGitArcFeature {
   }
 
   async handleHttpRequest(request: http.IncomingMessage, response: http.ServerResponse) {
+    const { signal } = requestDisconnectAbort(request, response, "Git arc client disconnected.");
     try {
-      await sendResponse(response, await this.executeRequest(JSON.parse(await readBody(request)) as object));
+      const answer = await this.executeRequest(JSON.parse(await readBody(request)) as object, signal);
+      if (signal.aborted) {
+        await answer.body?.cancel();
+        return;
+      }
+      await sendResponse(response, answer);
     } catch (error) {
-      // A stream that failed part way (the caller left) has no response left to answer with.
-      if (response.headersSent) {
+      // A caller that left, or a stream that failed part way, has no response left to answer with.
+      if (signal.aborted || response.headersSent) {
         response.destroy();
         return;
       }
@@ -604,7 +611,10 @@ export default class WorkbenchGitArcFeature {
   async executeRequest(input: object, signal?: AbortSignal, invocation?: AbortSignal) {
     const action = Reflect.get(input, "action");
     const cwd = Reflect.get(input, "cwd");
-    const label = `arc ${typeof action === "string" ? action : "unknown"}`;
+    const threadId = Reflect.get(input, "threadId");
+    // Names the caller in every line this operation logs, including lease holders other operations wait on.
+    const caller = typeof threadId === "string" && threadId ? ` (thread ${threadId.split(":").at(-1)!.slice(0, 8)})` : "";
+    const label = `arc ${typeof action === "string" ? action : "unknown"}${caller}`;
     const startedAt = performance.now();
     const { usage, completion } = operationUsage.track(label, async () => await this.dispatchRequest(input, signal, invocation));
     let ok = false;

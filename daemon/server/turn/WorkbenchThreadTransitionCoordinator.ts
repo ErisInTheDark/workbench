@@ -3,13 +3,14 @@
  * - TransitionLeaseUpgradeError: a flow holding a read lease asked for a write lease on the same key.
  * - TransitionLeaseDeadlockError: waiting for a lease would close a wait cycle among leases.
  * - TransitionLeaseHandoff: live lock table and flow context passed to the next reload generation (shape changes must stay additive).
- * - TransitionLeaseSnapshot: per-key holders and waiters with kind, age and acquisition site (caller frames, past lease plumbing), for diagnostics.
+ * - TransitionLeaseSnapshot: per-key holders and waiters with kind, age and acquisition site (caller frames, past lease plumbing), plus each
+ *   holder's tracked operation, for diagnostics; long-wait reports also name holders' operations and their usage so far.
  * - default WorkbenchThreadTransitionCoordinator: deadlock-free, async-context-aware shared reads and exclusive writes by stable keys across reload generations;
  *   each wait is billed to the waiting operation's usage.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
-import operationUsage from "../lib/operation-usage";
+import operationUsage, { type OperationUsageRecorder } from "../lib/operation-usage";
 
 type LeaseKind = "read" | "write";
 
@@ -21,6 +22,8 @@ interface LeaseScope {
   readonly parent: LeaseScope | null;
   readonly site: string;
   readonly since: number;
+  /** The tracked operation holding it; absent on scopes an older generation granted. */
+  readonly operation?: OperationUsageRecorder;
   released: boolean;
 }
 
@@ -51,7 +54,7 @@ export interface TransitionLeaseHandoff {
 
 export interface TransitionLeaseSnapshot {
   key: string;
-  holders: Array<{ kind: LeaseKind; ageMs: number; site: string }>;
+  holders: Array<{ kind: LeaseKind; ageMs: number; site: string; operation?: string }>;
   waiters: Array<{ kind: LeaseKind; ageMs: number; site: string }>;
 }
 
@@ -87,6 +90,14 @@ function captureSite() {
   Error.stackTraceLimit = limit;
   const lines = stack.split("\n").slice(1).map(line => line.trim()).filter(line => !LEASE_PLUMBING_FRAME.test(line));
   return lines.slice(0, SITE_FRAMES).join("\n");
+}
+
+/** ` by <operation> [<usage so far>]` for holders granted inside a tracked operation, else nothing. */
+function describeHolder({ operation }: LeaseScope) {
+  const label = operation?.label;
+  if (!label) return "";
+  const usage = operation.describe?.();
+  return ` by ${label}${usage ? ` [${usage}]` : ""}`;
 }
 
 function conflicts(left: LeaseKind, right: LeaseKind) {
@@ -152,7 +163,10 @@ export default class WorkbenchThreadTransitionCoordinator {
     const now = this.now();
     return [...this.states].map(([key, state]) => ({
       key,
-      holders: [...state.holders].map(scope => ({ kind: scope.kind, ageMs: now - scope.since, site: scope.site })),
+      holders: [...state.holders].map(scope => ({
+        kind: scope.kind, ageMs: now - scope.since, site: scope.site,
+        ...scope.operation?.label ? { operation: scope.operation.label } : {},
+      })),
       waiters: state.queue.map(waiter => ({ kind: waiter.kind, ageMs: now - waiter.since, site: waiter.site })),
     }));
   }
@@ -220,7 +234,7 @@ export default class WorkbenchThreadTransitionCoordinator {
           waiter.cancelWarning();
           const grantedAt = this.now();
           if (grantedAt > waiter.since) usage.leaseWait(grantedAt - waiter.since);
-          const scope: LeaseScope = { key, kind, parent, site, since: grantedAt, released: false };
+          const scope: LeaseScope = { key, kind, parent, site, since: grantedAt, operation: usage, released: false };
           state.holders.add(scope);
           resolve(scope);
         },
@@ -314,7 +328,9 @@ export default class WorkbenchThreadTransitionCoordinator {
   private reportLongWait(waiter: LeaseWaiter) {
     const state = this.states.get(waiter.key);
     if (!state?.queue.includes(waiter)) return;
-    const holders = [...state.holders].map(holder => `held ${holder.kind} for ${Math.round((this.now() - holder.since) / 1000)}s at:\n${holder.site}`);
+    const holders = [...state.holders].map(holder => (
+      `held ${holder.kind} for ${Math.round((this.now() - holder.since) / 1000)}s${describeHolder(holder)} at:\n${holder.site}`
+    ));
     this.log({
       source: "LEASE", subject: `${waiter.kind} ${describeKey(waiter.key)}`, status: "waiting", elapsedMs: this.now() - waiter.since,
       detail: state.holders.size ? `${state.holders.size} holder(s)` : "no holders",

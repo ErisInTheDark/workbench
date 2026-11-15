@@ -4,6 +4,7 @@
  *   received bundles, inspected ancestry and expected-tip integration of a peer's branch.
  */
 import type http from "node:http";
+import { requestDisconnectAbort } from "workbench-shared/http/request-disconnect-abort";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
@@ -91,9 +92,7 @@ export default class WorkbenchGitPeerController {
 
   async handleHttpRequest(request: http.IncomingMessage, response: http.ServerResponse) {
     const url = new URL(request.url ?? "/", "http://localhost");
-    const cancellation = new AbortController();
-    const disconnected = () => { if (!response.writableFinished) cancellation.abort(); };
-    response.once("close", disconnected);
+    const cancellation = requestDisconnectAbort(request, response, "Peer Git client disconnected.");
     try {
       switch (url.pathname) {
         case GIT_PEER_ROUTES.haves: {
@@ -155,8 +154,6 @@ export default class WorkbenchGitPeerController {
       if (status === 500) this.options.log({ source: "GIT", subject: `peer ${url.pathname}`, status: "failed", error });
       if (response.headersSent) response.destroy();
       else sendJson(response, status, { error: bounded(error) });
-    } finally {
-      response.off("close", disconnected);
     }
   }
 

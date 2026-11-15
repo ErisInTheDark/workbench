@@ -2,7 +2,7 @@
  * Exports:
  * - OperationUsage: where one tracked operation's time went: git runs and the processes it spawned, lease waits, worktree
  *   snapshots and object reads.
- * - OperationUsageRecorder: adds measured time to the usages of the context that created it.
+ * - OperationUsageRecorder: adds measured time to the usages of the context that created it, and describes the innermost.
  * - SLOW_OPERATION_MS: operations at least this slow log their usage.
  * - default operationUsage: track operations, capture recorders where waits start, and describe a usage for log lines.
  */
@@ -23,6 +23,8 @@ export interface OperationUsage {
 export interface OperationUsageRecorder {
   /** The innermost tracked operation's label, for lines that name who caused them. */
   readonly label: string | null;
+  /** What the innermost tracked operation has spent so far, as `operationUsage.describe` words it. */
+  describe(): string | null;
   gitRun(runningMs: number, queuedMs: number): void;
   gitSpawn(command: string): void;
   leaseWait(ms: number): void;
@@ -64,11 +66,35 @@ function complete(usage: OperationUsage) {
   return usage;
 }
 
+/**
+ * `git: 31 runs, 3.1s running, 0.8s queued; spawned: add 4, write-tree 3, diff-index 1; lease 12.9s; snapshots: 1 in 1.4s;
+ * objects: 1240 in 8.2s`, leaving out parts that took nothing.
+ */
+function describeUsage(usage: OperationUsage) {
+  const { git, leaseMs, snapshots, objects, spawns } = complete(usage);
+  const spawned = Object.entries(spawns).sort(([leftName, left], [rightName, right]) => right - left || leftName.localeCompare(rightName));
+  const named = spawned.slice(0, NAMED_SPAWNS).map(([command, count]) => `${command} ${count}`);
+  const others = spawned.slice(NAMED_SPAWNS).reduce((total, [, count]) => total + count, 0);
+  return [
+    git.runs
+      ? `git: ${git.runs} ${git.runs === 1 ? "run" : "runs"}, ${formatLogDuration(git.runningMs)} running, ${formatLogDuration(git.queuedMs)} queued`
+      : "git: none",
+    ...named.length ? [`spawned: ${[...named, ...others ? [`${others} more`] : []].join(", ")}`] : [],
+    ...leaseMs > 0 ? [`lease ${formatLogDuration(leaseMs)}`] : [],
+    ...snapshots.count ? [`snapshots: ${snapshots.count} in ${formatLogDuration(snapshots.ms)}`] : [],
+    ...objects.count ? [`objects: ${objects.count} in ${formatLogDuration(objects.ms)}`] : [],
+  ].join("; ");
+}
+
 /** Object reads each usage has in flight, and since when; per generation, as only this generation's reads end here. */
 const readsInFlight = new WeakMap<OperationUsage, { active: number; since: number }>();
 
 const recorder = (usages: readonly OperationUsage[]): OperationUsageRecorder => ({
   label: usages.at(-1)?.label ?? null,
+  describe: () => {
+    const innermost = usages.at(-1);
+    return innermost ? describeUsage(innermost) : null;
+  },
   gitRun: (runningMs, queuedMs) => {
     for (const { git } of usages.map(complete)) {
       git.runs += 1;
@@ -132,25 +158,7 @@ const operationUsage = {
     finally { recording.snapshot(performance.now() - startedAt); }
   },
 
-  /**
-   * `git: 31 runs, 3.1s running, 0.8s queued; spawned: add 4, write-tree 3, diff-index 1; lease 12.9s; snapshots: 1 in 1.4s;
-   * objects: 1240 in 8.2s`, leaving out parts that took nothing.
-   */
-  describe(usage: OperationUsage) {
-    const { git, leaseMs, snapshots, objects, spawns } = complete(usage);
-    const spawned = Object.entries(spawns).sort(([leftName, left], [rightName, right]) => right - left || leftName.localeCompare(rightName));
-    const named = spawned.slice(0, NAMED_SPAWNS).map(([command, count]) => `${command} ${count}`);
-    const others = spawned.slice(NAMED_SPAWNS).reduce((total, [, count]) => total + count, 0);
-    return [
-      git.runs
-        ? `git: ${git.runs} ${git.runs === 1 ? "run" : "runs"}, ${formatLogDuration(git.runningMs)} running, ${formatLogDuration(git.queuedMs)} queued`
-        : "git: none",
-      ...named.length ? [`spawned: ${[...named, ...others ? [`${others} more`] : []].join(", ")}`] : [],
-      ...leaseMs > 0 ? [`lease ${formatLogDuration(leaseMs)}`] : [],
-      ...snapshots.count ? [`snapshots: ${snapshots.count} in ${formatLogDuration(snapshots.ms)}`] : [],
-      ...objects.count ? [`objects: ${objects.count} in ${formatLogDuration(objects.ms)}`] : [],
-    ].join("; ");
-  },
+  describe: describeUsage,
 };
 
 export default operationUsage;

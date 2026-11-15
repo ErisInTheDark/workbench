@@ -4,6 +4,7 @@
  * - WorkbenchBrowseIdentityPort: map declared public targets and native session results without touching browser payloads.
  */
 import type http from "node:http";
+import { requestDisconnectAbort } from "workbench-shared/http/request-disconnect-abort";
 import { logProcess } from "workbench-shared/process/process-log";
 import type { NativeThreadId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 
@@ -44,16 +45,6 @@ async function readRequestBody(request: http.IncomingMessage) {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
   return Buffer.concat(chunks);
-}
-
-function bindRequestAbort(request: http.IncomingMessage, response: http.ServerResponse) {
-  const controller = new AbortController();
-  const abort = () => controller.abort(new Error("Browse client disconnected."));
-  request.once("aborted", abort);
-  response.once("close", () => {
-    if (!response.writableEnded) abort();
-  });
-  return controller;
 }
 
 function waitForResponseDrain(response: http.ServerResponse, signal: AbortSignal) {
@@ -337,7 +328,7 @@ export default class WorkbenchBrowseController {
       sendHttpError(response, new Error("Browse controller is draining for reload."));
       return;
     }
-    const controller = bindRequestAbort(request, response);
+    const controller = requestDisconnectAbort(request, response, "Browse client disconnected.");
     const cancelled = () => sendHttpError(response, controller.signal.reason);
     controller.signal.addEventListener("abort", cancelled, { once: true });
     const completion = operation(controller.signal)
