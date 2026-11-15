@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - ThreadSkillExtensionsHandle/useThreadSkillExtensionsOwner: one thread's skill extensions owner following its active
- *   skills, and its matchers and css; no owner for drafts.
+ * - ThreadSkillExtensionsHandle/useThreadSkillExtensionsOwner: one thread's skill extensions owner following the active
+ *   skills on its observed head, and its matchers and css; no owner for drafts.
  * - useThreadSkillComponent: one component's render through the nearest thread's owner, held while shown.
  * - default ThreadSkillExtensions: share an owner with the transcript below it and mount its skills' stylesheet scoped to their
  *   component markup.
@@ -11,13 +11,13 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import SkillMcpMatcherRuntime from "workbench-shared/workbench/skills/SkillMcpMatcherRuntime";
-import useWorkspaceObservation from "../../../workbench/app/use-workspace-observation";
+import type { ThreadHead } from "../../../workbench/thread/ThreadStore";
 import loadQuickJS from "../../../workbench/skills/load-quickjs";
 import SkillComponentWorkerClient from "../../../workbench/skills/SkillComponentWorkerClient";
 import ThreadSkillExtensionsController, {
   type ThreadSkillComponentRequest, type ThreadSkillComponentState, type ThreadSkillExtensionsState,
 } from "../../../workbench/skills/ThreadSkillExtensionsController";
-import WorkbenchWorkspaceContext, { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
+import { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
 
 /** Every thread view's components render in one worker, each thread in its own session. */
 const componentWorker = new SkillComponentWorkerClient();
@@ -27,6 +27,7 @@ const ThreadSkillExtensionsContext = createContext<ThreadSkillExtensionsControll
 const NO_EXTENSIONS: ThreadSkillExtensionsState = { key: null, matchers: null, css: "", error: null };
 const PENDING: ThreadSkillComponentState = { status: "pending" };
 const UNAVAILABLE: ThreadSkillComponentState = { status: "failed", error: "Skill components are unavailable here." };
+const NO_SKILLS: NonNullable<ThreadHead["skills"]> = [];
 const noSubscription = () => () => {};
 const warn = (message: string) => { console.warn(message); };
 
@@ -35,14 +36,12 @@ export interface ThreadSkillExtensionsHandle {
   state: ThreadSkillExtensionsState;
 }
 
-export function useThreadSkillExtensionsOwner(threadId: string | null): ThreadSkillExtensionsHandle {
+/** `thread` is the head its thread store observed; null for drafts, and while its facts are unknown components wait. */
+export function useThreadSkillExtensionsOwner(thread: Pick<ThreadHead, "id" | "skills"> | null): ThreadSkillExtensionsHandle {
   const daemon = useWorkbenchDaemonClient();
-  const workspace = useContext(WorkbenchWorkspaceContext);
-  const query = useMemo(() => threadId ? { kind: "thread" as const, threadId: ThreadReferenceSchema.parse(threadId) } : null, [threadId]);
-  const observed = useWorkspaceObservation(workspace, query);
-  // Until the thread's facts arrive its skills are unknown, so components wait instead of failing for want of a skill.
-  const known = !workspace || observed.phase !== "pending";
-  const skills = threadId ? observed.value?.runtime[threadId]?.skills ?? [] : [];
+  const threadId = thread?.id ?? null;
+  const known = thread !== null;
+  const skills = thread?.skills ?? NO_SKILLS;
   const skillKey = JSON.stringify(skills.map(skill => [skill.path, skill.activatedAt]));
   const owner = useMemo(() => {
     if (!threadId) return null;

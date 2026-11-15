@@ -132,6 +132,7 @@ function WorkbenchThreadClient(
   const daemon = new WorkbenchDaemonClient({ request: requestWorkbench });
   const threadObservations = new ThreadObservationController({
     observe: (request, view, update) => workspace.observeThread(request, view, update),
+    settledSince: rootThreadId => workspace.threadViewAnchor(rootThreadId),
     retarget: (subscriptionId, view) => workspace.retargetThread(subscriptionId, view),
     release: subscriptionId => workspace.releaseThread(subscriptionId),
   });

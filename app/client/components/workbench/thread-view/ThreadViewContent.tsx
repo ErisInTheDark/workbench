@@ -153,7 +153,7 @@ export default memo(function ThreadViewContent ({
   const [workbenchSkills, reconcileRejectedSkills] = useWorkbenchSkillCatalogue(projectId, activeThread?.harness ?? thread.harness);
   const proofOfWorkChecklists = useProofOfWorkCatalogue(projectId);
   const workflowModes = useWorkflowModeCatalogue(projectId);
-  const skillExtensions = useThreadSkillExtensionsOwner(activeThread && !activeThread.isDraft ? activeThreadId : null);
+  const skillExtensions = useThreadSkillExtensionsOwner(activeThread && !activeThread.isDraft ? activeThread : null);
   const skillMcpMatchers = skillExtensions.state.matchers;
   const loadedTurns = activeThread?.isDraft || activeTranscriptProjection ? activeTurns.turns : EMPTY_TURNS;
   const isDraftThreadView = Boolean(activeThread?.isDraft);

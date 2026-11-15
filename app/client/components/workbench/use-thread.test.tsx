@@ -241,6 +241,7 @@ test("title-history previews cannot poison parent and sibling navigation, even b
       },
       retargetThread: () => {},
       releaseThread: async () => {},
+      threadViewAnchor: () => 0,
     } as unknown as WorkbenchWorkspaceClient;
     const renderer = WorkbenchThreadClient({ workspace });
     const summaries = new ThreadSummaryStore({ observe: () => { throw new Error("Static rendering does not subscribe."); } });

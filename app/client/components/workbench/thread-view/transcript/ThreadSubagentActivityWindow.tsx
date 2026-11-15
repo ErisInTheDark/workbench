@@ -67,7 +67,7 @@ function LiveThreadSubagentActivityWindow ({ fallbackThread, subagent }: Subagen
 
 /** The child's paths resolve against its own working directory, and its calls and components draw through its own active skills. */
 function ThreadSubagentActivityWindowBody ({ thread }: { thread: RelatedThread | undefined }) {
-  const skillExtensions = useThreadSkillExtensionsOwner(thread?.id ?? null);
+  const skillExtensions = useThreadSkillExtensionsOwner(thread ?? null);
   const styleScope = useId();
   return (
     <ContextualProjectProvider cwd={thread?.cwd} skillMcpMatchers={skillExtensions.state.matchers}>

@@ -3,7 +3,8 @@
  * - WorkspaceQuerySnapshot: stable received facts and app-connection-aware freshness.
  * - WorkspaceQueryHandle: caller-owned typed observation, retarget and release boundary.
  * - default WorkbenchWorkspaceClient: share typed query interests over the tab's single app connection, kept warm
- *   briefly after release, retargeting summary batches by id patch; approve network prompts and revoke approved network targets.
+ *   briefly after release, retargeting summary batches by id patch and anchoring re-keyed thread views onto warm ones;
+ *   approve network prompts and revoke approved network targets.
  */
 import {
   WorkspaceQuerySchema, diffThreadSummaryIds,
@@ -161,6 +162,18 @@ export default class WorkbenchWorkspaceClient {
   async releaseThread(subscriptionId: string) {
     this.threadObservations.get(subscriptionId)?.release();
     this.threadObservations.delete(subscriptionId);
+  }
+
+  /**
+   * Where a new view of a thread family starts listing settled subagents. A view still in its release grace hands
+   * over its anchor, so a re-keyed or remounted view re-attaches to that subscription instead of opening its own;
+   * live views keep theirs, since only a sole observer may retarget.
+   */
+  threadViewAnchor(threadId: string) {
+    const root = ThreadReferenceSchema.parse(threadId);
+    const lingering = [...this.interests.values()].flatMap(({ query, cancelLinger }) => cancelLinger
+      && query.kind === "thread" && query.threadId === root && query.settledSince !== undefined ? [query.settledSince] : []);
+    return lingering.length ? Math.min(...lingering) : Date.now();
   }
 
   /** Lists only the settled subagents the view admits, once the observation is open. */

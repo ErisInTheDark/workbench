@@ -109,7 +109,7 @@ async function renderDetails(
     await admission;
     return WorkbenchThreadObservationSnapshotSchema.parse({ ...params, entries: [observedEntry], error: null,
       freshness: options.disconnected ? "loading" : "fresh", revision: 1, version: 2, updateKind: "threadObservation" });
-  }, retarget: () => {}, release: async () => {} });
+  }, settledSince: () => 0, retarget: () => {}, release: async () => {} });
   let ready!: () => void;
   const loaded = new Promise<void>(resolve => { ready = resolve; });
   const key = getThreadObservationKey("project", { kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] });

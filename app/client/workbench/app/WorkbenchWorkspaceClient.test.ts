@@ -1,4 +1,4 @@
-/* No production exports. Protect partial queries, shared demand, stale-result fencing, connection-waiting requests and thread-command identity. */
+/* No production exports. Protect partial queries, shared demand, warm thread-view re-attachment, stale-result fencing, connection-waiting requests and thread-command identity. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { workspaceObservationShape } from "workbench-shared/workbench/workspace/workspace-observation";
@@ -203,6 +203,25 @@ test("a query re-observed during its release grace keeps the held value, and onl
   expire();
   expire();
   assert.deepEqual(socket.sent.slice(offset).map(item => item.method), ["workspace/release"]);
+});
+
+test("a re-keyed thread view anchors onto a warm view of its family and re-attaches instead of subscribing again", async context => {
+  const graces: Array<() => void> = [];
+  const fixture = createWorkspaceClientFixture({ linger: run => { graces.push(run); return () => {}; } });
+  context.after(() => fixture.dispose());
+  const socket = await fixture.open();
+  const threadId = ThreadReferenceSchema.parse("00000001-0000-4000-8000-000000000000");
+  const live = fixture.workspace.observe({ kind: "thread", threadId, settledSince: 100 });
+  assert.notEqual(fixture.workspace.threadViewAnchor(threadId), 100, "a live view keeps its anchor, since a shared view could not retarget");
+  live.release();
+  const anchor = fixture.workspace.threadViewAnchor(threadId);
+  assert.equal(anchor, 100);
+  const observes = socket.sent.filter(item => item.method === "workspace/observe").length;
+  const remounted = fixture.workspace.observe({ kind: "thread", threadId, settledSince: anchor });
+  assert.equal(socket.sent.filter(item => item.method === "workspace/observe").length, observes, "the remount re-attaches");
+  remounted.release();
+  for (const expire of graces.splice(0)) expire();
+  assert.notEqual(fixture.workspace.threadViewAnchor(threadId), 100, "an expired view lends nothing, so a later open starts fresh");
 });
 
 test("a summary batch retargets by id patch; a rejected patch resends the whole query, then a fresh subscription", async context => {

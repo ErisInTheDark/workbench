@@ -28,6 +28,8 @@ export interface ThreadObservationTransport {
   /** Resolves the first snapshot and hands every later one to `update`; the workspace owner has already conformed them. */
   observe: (request: { projectId: string; target: WorkbenchObservedThreadTarget; subscriptionId: string }, view: ThreadObservationView,
     update: (snapshot: WorkbenchThreadObservationSnapshot) => void) => Promise<WorkbenchThreadObservationSnapshot>;
+  /** When a newly acquired family view starts listing settled subagents; a warm view of the same root lends its anchor. */
+  settledSince: (rootThreadId: string) => number;
   /** Changes an open observation's view in place, so its current family stays shown until the new one lands. */
   retarget: (subscriptionId: string, view: ThreadObservationView) => void;
   release: (subscriptionId: string) => Promise<void>;
@@ -52,7 +54,7 @@ export default class ThreadObservationController {
   private readonly listeners = new Set<() => void>();
   private disposed = false;
 
-  constructor(private readonly transport: ThreadObservationTransport, private readonly now: () => number = Date.now) {}
+  constructor(private readonly transport: ThreadObservationTransport) {}
 
   getView(key: string): ThreadObservationView | null {
     return this.observations.get(key)?.view ?? null;
@@ -81,7 +83,10 @@ export default class ThreadObservationController {
         subscriptionId: null,
         state: { status: "loading", observation: null, error: null },
         // Settled subagents stay out until a tab strip reveals them; an opened subagent tab is always listed.
-        view: { settledSince: this.now(), ...(target.kind === "subagent" ? { focusThreadId: target.threadId } : {}) },
+        view: {
+          settledSince: this.transport.settledSince(target.kind === "subagent" ? target.parentThreadId : target.threadId),
+          ...(target.kind === "subagent" ? { focusThreadId: target.threadId } : {}),
+        },
       };
       this.observations.set(key, observation);
       void this.open(observation);

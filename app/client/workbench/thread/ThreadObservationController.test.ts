@@ -20,12 +20,14 @@ function fixture(releaseRequest: () => Promise<unknown> = async () => ({ accepte
   const opens: Array<{ projectId: string; subscriptionId: string; target: typeof target; view: ThreadObservationView; version: 2; resolve: (value: WorkbenchThreadObservationSnapshot) => Promise<void>; reject: (error: Error) => Promise<void> }> = [];
   const releases: string[] = [];
   const retargets: Array<{ subscriptionId: string; view: ThreadObservationView }> = [];
+  const anchors: string[] = [];
   const owner = new ThreadObservationController({
     release: async subscriptionId => {
       releases.push(subscriptionId);
       await releaseRequest();
     },
     retarget: (subscriptionId, view) => { retargets.push({ subscriptionId, view }); },
+    settledSince: root => { anchors.push(root); return 500; },
     observe: (params, view) => {
       let resolve!: (value: WorkbenchThreadObservationSnapshot) => void;
       let reject!: (error: Error) => void;
@@ -52,15 +54,16 @@ function fixture(releaseRequest: () => Promise<unknown> = async () => ({ accepte
       revision, version: open.version, updateKind: "threadObservation", freshness: "fresh", error: null,
     };
   }
-  return { owner, opens, releases, retargets, snapshot };
+  return { owner, opens, releases, retargets, anchors, snapshot };
 }
 
 test("a family opens without settled subagents and widens its view in place, always keeping an opened subagent tab", () => {
-  const { owner, opens, retargets } = fixture();
+  const { owner, opens, retargets, anchors } = fixture();
   const child = { ...target, kind: "subagent" as const, parentThreadId: target.threadId, threadId: fixtureIdentityValues.WorkbenchThreadId["child"] };
   const { key } = owner.acquire("project", child);
   assert.equal(opens[0]!.view.focusThreadId, "child", "the opened subagent tab stays listed however long ago it settled");
-  assert.ok(opens[0]!.view.settledSince > 0, "settled subagents start hidden");
+  assert.equal(opens[0]!.view.settledSince, 500, "settled subagents start hidden from the family's anchor");
+  assert.deepEqual(anchors, ["thread"], "the anchor is the family root's, so any view of the family can lend it");
   owner.setView(key, { settledSince: 1_000 });
   owner.setView(key, { settledSince: 1_000 });
   assert.deepEqual(retargets.map(({ view }) => view), [{ settledSince: 1_000, focusThreadId: "child" }], "an unchanged view never retargets");

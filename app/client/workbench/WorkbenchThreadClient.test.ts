@@ -62,6 +62,7 @@ function fakeWorkspace() {
       });
     }),
     releaseThread: async (subscriptionId: string) => { released.push(subscriptionId); },
+    threadViewAnchor: () => 0,
     observe: (query: { kind: string }) => {
       if (query.kind !== "accountLimits") throw new Error(`Unexpected ${query.kind} observation.`);
       return { getSnapshot: () => ({ phase: "current", failure: null, value: null }), release: () => {} };
