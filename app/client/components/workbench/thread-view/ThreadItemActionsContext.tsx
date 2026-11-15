@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - ThreadItemActions: user actions on transcript items of the viewed thread: resend or dismiss an undelivered steer, stop a running wb shell or stoppable call (such as mcp_call), start a queued shell now, or take back a child this thread promoted.
+ * - ThreadItemActions: user actions on transcript items of the viewed thread: resend or dismiss an undelivered steer, stop a running wb shell or other Workbench tool call, start a queued shell now, or take back a child this thread promoted.
  * - readOnlyThreadItemActions: actions for fixture transcripts (render lab, vis previews) that each report read-only.
  * - default ThreadItemActionsContext: provide those actions to transcript items; null where items are read-only.
  */

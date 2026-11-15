@@ -25,6 +25,7 @@
  * - getThreadCommandExecutionOutcome/getThreadCommandOutcomeDisplay: classify command lifecycle results and select completed or ongoing structured grammar.
  * - getThreadMcpToolCallOutcome/getThreadSubagentWaitMcpOutcome/isThreadMcpWaitInterruptedBySteer: classify wb MCP call lifecycles, counting a wait ended by an incoming message as completed.
  * - getWorkbenchMcpCommandDisplay/getWorkbenchMcpCommandRoute/getWorkbenchCommandRouteSummaryDisplay: map recorded wb MCP calls and resolved routes into summary or dedicated renderer operations.
+ * - isUserStoppableWorkbenchMcpCall: a running wb call the user can stop from its own row.
  * - ThreadCommandExecutionOutcome: semantic completed, ongoing, timeout, failure, or decline state for command summaries.
  */
 
@@ -119,6 +120,7 @@ import {
     getWorkbenchMcpCommandDisplay,
     getWorkbenchMcpCommandRoute,
     getWorkbenchMcpShellCommandItem,
+    isUserStoppableWorkbenchMcpCall,
     shouldUseWorkbenchMcpSpecializedRenderer,
 } from "./command-matchers/workbench-mcp";
 
@@ -184,7 +186,10 @@ export {
     parseGitCheckpointProposalId, parseWorkbenchFeedbackCommand, parseWorkbenchMessageCommand, parseWorkbenchSubagentCommand, parseWorkbenchTaskStatusCommand, parseWorkbenchTaskTitleCommand,
     parseWorkbenchThreadRecallCommand, parseWorkbenchTodoCommand, parseWorkbenchVisCommand, getWorkbenchThreadRecallSummaryDisplay
 };
-export { getWorkbenchMcpCommandDisplay, getWorkbenchMcpCommandRoute, getWorkbenchMcpShellCommandItem, shouldUseWorkbenchMcpSpecializedRenderer };
+export {
+  getWorkbenchMcpCommandDisplay, getWorkbenchMcpCommandRoute, getWorkbenchMcpShellCommandItem, isUserStoppableWorkbenchMcpCall,
+  shouldUseWorkbenchMcpSpecializedRenderer,
+};
 export { getWorkbenchCommandRouteSummaryDisplay, parseWorkbenchFeedbackId } from "./command-matchers/workbench-command-rendering";
 export type { WorkbenchCommandRoute, WorkbenchFeedbackOperation, WorkbenchSpecializedOperation, WorkbenchTodoOperation, WorkbenchVisOperation } from "./command-matchers/workbench-command-rendering";
 export type {

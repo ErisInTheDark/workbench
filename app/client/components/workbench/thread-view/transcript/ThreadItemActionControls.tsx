@@ -2,7 +2,7 @@
  * Exports:
  * - UndeliveredSteerActions: resend or dismiss every undelivered stored steer of one bubble, in order.
  * - ThreadShellStartNowAction: start a wb shell call waiting in the expensive queue now, without taking a slot.
- * - ThreadCallStopAction: stop a running wb shell or stoppable call such as mcp_call; the transcript then shows the agent's stopped result.
+ * - ThreadCallStopAction: stop a running wb shell or other Workbench tool call; the transcript then shows the agent's stopped result.
  * Keep runtime exports component-only for React Refresh.
  */
 "use client";

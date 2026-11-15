@@ -12,6 +12,7 @@
  *   the wait names when that row is out of view.
  * - readMcpTextContent: one MCP result content part's text.
  * - isWorkbenchFileRemoval/getWorkbenchFileRemovalChanges: present wb rm calls as file-change deletes.
+ * - isUserStoppableWorkbenchMcpCall: a running wb call the user can stop from its own row.
  */
 import type { JsonValue, ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { readWorkbenchDeferredCall } from "workbench-shared/workbench/mcp/mcp-server-settings";
@@ -19,6 +20,8 @@ import type { NativeFileChange } from "./native-file-changes";
 import {
   getWorkbenchShellAggregatedOutput,
   getWorkbenchShellInputSchema,
+  WORKBENCH_SHELL_MCP_TOOL_NAME,
+  WORKBENCH_SHELL_STOP_MCP_TOOL_NAME,
   WORKBENCH_SHELL_WAIT_MCP_TOOL_NAME,
   WorkbenchShellResultSchema,
 } from "workbench-shared/workbench/commands/workbench-shell-command";
@@ -73,6 +76,15 @@ const ShellCallInputSchema = getWorkbenchShellInputSchema({ parallel: false, yie
 
 function isWorkbenchMcpServer(server: string) {
   return server === "wb" || server === "wbex";
+}
+
+// Shell-family calls stop through the shell they run or collect, never by their own call.
+const SHELL_FAMILY_TOOLS: ReadonlySet<string> = new Set([
+  WORKBENCH_SHELL_MCP_TOOL_NAME, WORKBENCH_SHELL_WAIT_MCP_TOOL_NAME, WORKBENCH_SHELL_STOP_MCP_TOOL_NAME,
+]);
+
+export function isUserStoppableWorkbenchMcpCall(item: McpToolCallItem) {
+  return item.status === "inProgress" && isWorkbenchMcpServer(item.server) && !SHELL_FAMILY_TOOLS.has(item.tool);
 }
 
 /** One MCP result content part's text, or null when the part is not text. */

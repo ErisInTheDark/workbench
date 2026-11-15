@@ -1788,6 +1788,47 @@ test("a subagent's rg call ends at its parent's shell policy cap, matched as its
   }
 });
 
+test("the user stops a running Workbench tool from its row, whether called directly or through mcp_call on server wb", async () => {
+  let now = 0;
+  const requestRegistry = new WorkbenchAgentMcpRequestRegistry(undefined, () => now);
+  const threadId = WorkbenchThreadIdSchema.parse("thread");
+  let running = deferred<void>();
+  const controller = new WorkbenchAgentMcpController({
+    tools: () => ({
+      caller: async () => ({ harness: "claude", threadId, cwd: process.cwd() }),
+      describe: async () => ({ shellDescription: "test" }),
+      patchClaims: async () => "",
+    }),
+    daemonOrigin: "http://127.0.0.1:4500", requestRegistry,
+    executeCommand: async (_request, signal) => await new Promise<Response>((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      running.resolve();
+    }),
+  });
+  const scope = { clientScope: "client", projectLocal: false, provider: "claude", subagent: false };
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = [
+    { name: "rg", args: { args: ["needle"] } },
+    { name: "mcp_call", args: { server: "wb", tool: "rg", arguments: { args: ["needle"] } } },
+  ];
+  try {
+    for (const [index, { name, args }] of calls.entries()) {
+      running = deferred<void>();
+      const startedAt = now;
+      const step = controller.call(scope, {
+        arguments: args, meta: { callId: `call_${name}` }, name, requestId: index + 1, signal: new AbortController().signal,
+      });
+      await running.promise;
+      now = startedAt + 5_000;
+      assert.equal(requestRegistry.stopCall(threadId, [`call_${name}`]), true, name);
+      const stopped = await step;
+      assert.ok(stopped.kind === "result");
+      assert.deepEqual(stopped.result, { content: [{ type: "text", text: "The user stopped this call after 5s." }], isError: true }, name);
+    }
+  } finally {
+    requestRegistry.dispose();
+  }
+});
+
 test("parallel shells are offered only to a provider that names its calls and an ingress that orders the rest", async () => {
   const describe = (namesCalls: boolean) => new WorkbenchAgentMcpController({
     tools: () => ({
@@ -2106,6 +2147,22 @@ test("a timed wait ends with a non-error timed-out result, keeps timeoutMs out o
     assert.ok(untimed.kind === "detached");
     assert.equal(deadlines.length, 2, "a wait without timeoutMs gets no deadline");
     untimed.call.unregister();
+  } finally {
+    requestRegistry.dispose();
+  }
+});
+
+test("the user stops a running long wait from its row", async () => {
+  const { callTool, controller, recorded, requestRegistry, scope, threadId } = timedWaitController(false);
+  try {
+    const wait = await callTool("git_arc_wait", {});
+    assert.ok(wait.kind === "detached");
+    assert.equal(requestRegistry.stopCall(threadId, ["git_arc_wait"]), true);
+    const stopped = await controller.finish(scope, wait.call, { error: wait.call.signal.reason });
+    wait.call.unregister();
+    assert.equal(stopped.isError, true);
+    assert.match(responseText(stopped), /^The user stopped this call after /u);
+    assert.deepEqual(recorded.at(-1)?.content, stopped.content);
   } finally {
     requestRegistry.dispose();
   }

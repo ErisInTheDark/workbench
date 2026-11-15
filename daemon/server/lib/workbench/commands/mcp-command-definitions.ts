@@ -156,7 +156,6 @@ const mcpCall = defineWorkbenchAgentCommand({
   effects: { readOnly: false, openWorld: true },
   helpGroups: ["mcp"],
   mcpCodeModeEligible: true,
-  mcpUserStoppable: true,
   inputSchema: z.object({
     server: McpServerNameSchema.describe("MCP server name, as listed by mcp_tools."),
     tool: McpServerToolNameSchema.describe("Tool name on that server."),

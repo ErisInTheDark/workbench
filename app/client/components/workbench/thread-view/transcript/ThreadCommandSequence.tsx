@@ -3,7 +3,8 @@
  * - default ThreadCommandSequence: consecutive command-family items split into their render segments: recall, title, status,
  *   lifecycle and approval rows keep their own renderers, plain commands one row each.
  * - ThreadRegularCommandItem: one shell, MCP or native tool call through its renderer.
- * - ThreadMcpItem: one MCP call: Workbench calls through their specialized renderer, anything else as a tool row.
+ * - ThreadMcpItem: one MCP call: Workbench calls through their specialized renderer, anything else as a tool row; a running
+ *   Workbench call offers the user a stop.
  * Keep runtime exports component-only for React Refresh.
  */
 "use client";
@@ -15,11 +16,13 @@ import {
   getThreadCommandExecutionOutcome,
   getWorkbenchCommandRouteSummaryDisplay,
   getWorkbenchMcpCommandRoute,
+  isUserStoppableWorkbenchMcpCall,
   shouldUseWorkbenchMcpSpecializedRenderer,
 } from "../../../../workbench/thread/thread-command-matchers";
 import { ThreadItemApprovalsContext, useThreadItemApproval } from "../../../../workbench/thread/thread-item-approvals";
 import { useProject } from "../../use-projects";
 import { useTranscript } from "../../use-transcript";
+import ThreadBubbleCopyButton from "../ThreadBubbleCopyButton";
 import ThreadCommandDetailRows from "../ThreadCommandDetailRows";
 import ThreadContextCommandItem from "../ThreadContextCommandItem";
 import ThreadDynamicToolCallItem from "../ThreadDynamicToolCallItem";
@@ -37,13 +40,14 @@ import {
 import { getThreadSubagentWaitTiming } from "../thread-subagent-wait-groups";
 import { useThreadItemLiveDuration } from "../use-thread-live-duration";
 import ThreadCommandExecutionDetails from "./ThreadCommandExecutionDetails";
+import { ThreadCallStopAction } from "./ThreadItemActionControls";
 import ThreadRecallItem from "./ThreadRecallItem";
 import { getActiveItemStartedAtMs } from "./transcript-blocks";
 
 type McpItem = Extract<CommandSequenceItem, { type: "mcpToolCall" }>;
 type Timeline = readonly WorkbenchThreadItemTimelineEntry[] | undefined;
 
-/** One MCP call: Workbench calls through their specialized renderer, anything else as a tool row (Browse with its steps). */
+/** One MCP call: Workbench calls through their specialized renderer, anything else as a tool row (Browse with its steps); running Workbench calls offer a stop. */
 export function ThreadMcpItem ({ itemTimeline, item }: { item: McpItem; itemTimeline: Timeline }) {
   const transcript = useTranscript();
   const turn = useTranscript.turn();
@@ -54,25 +58,23 @@ export function ThreadMcpItem ({ itemTimeline, item }: { item: McpItem; itemTime
   const approval = useThreadItemApproval(item.id);
   const route = getWorkbenchMcpCommandRoute({ argumentsValue: item.arguments, context: project?.mcpMatcherContext, item, server: item.server, tool: item.tool });
   const isMcpFailure = item.status === "failed" || Boolean(item.error);
-  if (shouldUseWorkbenchMcpSpecializedRenderer(route, isMcpFailure) && route?.kind === "specialized" && (
+  const specialized = shouldUseWorkbenchMcpSpecializedRenderer(route, isMcpFailure) && route?.kind === "specialized" && (
     project?.cwd || route.operation.kind === "feedback" || route.operation.kind === "todo"
     || route.operation.kind === "gitArc" || route.operation.kind === "gitArcWait"
-  )) {
-    return (
-      <ThreadWorkbenchCommandItem
-        activeStartedAtMs={activeStartedAtMs}
-        item={item}
-        relatedThreadsById={transcript.relatedThreadsById}
-        renderRecallRecord={(record) => <ThreadRecallItem record={record} />}
-        renderSubagentActivity={({ subagent, thread }) => <SubagentActivity fallbackThread={thread} subagent={subagent} />}
-        route={route}
-        subagents={transcript.subagents}
-        threadId={transcript.threadId}
-      />
-    );
-  }
-  const browseSteps = getBrowseItemSteps(item, getWorkbenchCommandRouteSummaryDisplay(route), turn.browseResultEntries);
-  return (
+  ) ? route : null;
+  const browseSteps = specialized ? null : getBrowseItemSteps(item, getWorkbenchCommandRouteSummaryDisplay(route), turn.browseResultEntries);
+  const row = specialized ? (
+    <ThreadWorkbenchCommandItem
+      activeStartedAtMs={activeStartedAtMs}
+      item={item}
+      relatedThreadsById={transcript.relatedThreadsById}
+      renderRecallRecord={(record) => <ThreadRecallItem record={record} />}
+      renderSubagentActivity={({ subagent, thread }) => <SubagentActivity fallbackThread={thread} subagent={subagent} />}
+      route={specialized}
+      subagents={transcript.subagents}
+      threadId={transcript.threadId}
+    />
+  ) : (
     <ThreadMcpToolCallItem
       approval={approval}
       details={browseSteps?.length ? <ThreadCommandDetailRows rows={browseSteps} /> : undefined}
@@ -80,6 +82,13 @@ export function ThreadMcpItem ({ itemTimeline, item }: { item: McpItem; itemTime
       item={item}
       route={route}
     />
+  );
+  if (!isUserStoppableWorkbenchMcpCall(item)) return row;
+  return (
+    <div className="group/thread-bubble relative">
+      {row}
+      <ThreadBubbleCopyButton actions={<ThreadCallStopAction itemId={item.id} label="Stop call" />} markdown="" side="right" touchVisible />
+    </div>
   );
 }
 

@@ -649,7 +649,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       return { kind: "result", result: await this.finishTranscript(tools, started.reference, result) };
     }
     const prepared = await this.prepareCommand(
-      definition, input, call.meta, clientScope, call.requestId, registered.signal, tools, registered,
+      definition, input, call.meta, clientScope, call.requestId, registered.signal, tools, registered, started.reference,
     );
     if (prepared.kind === "result") {
       prepared.unregister?.();
@@ -1070,7 +1070,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     signal: AbortSignal,
     tools: WorkbenchProviderTools,
     registered?: WorkbenchAgentMcpRegisteredCommand,
-    /** The call's transcript item, which the user stops a stoppable command by. */
+    /** The call's transcript item, which the user stops the command by. */
     transcript: WorkbenchToolTranscriptReference | null = null,
   ): Promise<
     | { kind: "ready"; harness: WorkbenchHarness; request: WorkbenchAgentCommandRequest; signal: AbortSignal; unregister: () => void }
@@ -1086,7 +1086,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       const caller = await tools.caller(ProviderToolMetadataSchema.parse(meta ?? {}), signal, { clientScope });
       if (signal.aborted) throw signal.reason;
       registration.setWorkbenchThreadId(caller.threadId);
-      if (definition.mcpUserStoppable) registration.setStopReferences(this.itemReferences(transcript, meta));
+      registration.setStopReferences(this.itemReferences(transcript, meta));
       // Root status follows the thread's own cwd, never a `workdir`.
       const workbenchRoot = this.isWorkbenchRootCaller(caller);
       const refusal = await refuseWorkbenchCommandCaller(

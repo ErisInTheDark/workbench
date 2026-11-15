@@ -145,8 +145,6 @@ export interface WorkbenchAgentCommandDefinition {
   mcpSteerInterruptible?: boolean;
   /** The command owns its bounded wait; do not add an MCP-only deadline. */
   mcpWaitTimeout?: false;
-  /** The user may stop a running call from its transcript row, as they can a running shell. */
-  mcpUserStoppable?: boolean;
   /**
    * Its MCP calls run under a subagent's shell policy, matched as this command text; its CLI form needs none, since the
    * shell running it is already capped.
@@ -178,7 +176,6 @@ interface TypedWorkbenchAgentCommandDefinition<TSchema extends z.ZodType<object>
   mcpRuntimeDrainPolicy?: WorkbenchAgentMcpRuntimeDrainPolicy;
   mcpSteerInterruptible?: boolean;
   mcpWaitTimeout?: false;
-  mcpUserStoppable?: boolean;
   mcpShellPolicyCommand?: (input: z.output<TSchema>) => string;
   mcpWorkdir?: true;
   mcpRevealsTools?: readonly string[];
@@ -233,7 +230,6 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
     mcpRuntimeDrainPolicy: definition.mcpRuntimeDrainPolicy,
     mcpSteerInterruptible: definition.mcpSteerInterruptible,
     mcpWaitTimeout: definition.mcpWaitTimeout,
-    mcpUserStoppable: definition.mcpUserStoppable,
     ...(shellPolicyCommand
       ? { mcpShellPolicyCommand: (input: object) => shellPolicyCommand(definition.inputSchema.parse(input)) }
       : {}),
