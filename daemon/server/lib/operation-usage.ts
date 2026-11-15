@@ -14,9 +14,9 @@ export interface OperationUsage {
   git: { runs: number; runningMs: number; queuedMs: number };
   leaseMs: number;
   snapshots: { count: number; ms: number };
-  /** Object reads through long-lived `cat-file` streams, which take no git slot and so never count as runs. */
+  /** In-process object reads; `ms` is wall time while any of them was in flight, so overlapping reads count once. */
   objects: { count: number; ms: number };
-  /** Git processes started, runs and streams alike, by subcommand: on Windows each spawn costs a malware scan too. */
+  /** Git processes started, by subcommand: on Windows each spawn costs a malware scan too. */
   spawns: Record<string, number>;
 }
 
@@ -27,7 +27,8 @@ export interface OperationUsageRecorder {
   gitSpawn(command: string): void;
   leaseWait(ms: number): void;
   snapshot(ms: number): void;
-  objectRead(count: number, ms: number): void;
+  /** Starts reading `count` objects; call the returned function once they are read. */
+  objectReads(count: number, now?: number): (now?: number) => void;
 }
 
 /** Spawns a usage line names before folding the rest into a count. */
@@ -63,6 +64,9 @@ function complete(usage: OperationUsage) {
   return usage;
 }
 
+/** Object reads each usage has in flight, and since when; per generation, as only this generation's reads end here. */
+const readsInFlight = new WeakMap<OperationUsage, { active: number; since: number }>();
+
 const recorder = (usages: readonly OperationUsage[]): OperationUsageRecorder => ({
   label: usages.at(-1)?.label ?? null,
   gitRun: (runningMs, queuedMs) => {
@@ -80,11 +84,25 @@ const recorder = (usages: readonly OperationUsage[]): OperationUsageRecorder => 
       snapshots.ms += ms;
     }
   },
-  objectRead: (count, ms) => {
-    for (const { objects } of usages.map(complete)) {
-      objects.count += count;
-      objects.ms += ms;
+  objectReads: (count, startedAt = performance.now()) => {
+    const reading = usages.map(complete);
+    for (const usage of reading) {
+      usage.objects.count += count;
+      const flight = readsInFlight.get(usage);
+      if (flight?.active) flight.active += 1;
+      else readsInFlight.set(usage, { active: 1, since: startedAt });
     }
+    let finished = false;
+    return (endedAt = performance.now()) => {
+      if (finished) return;
+      finished = true;
+      for (const usage of reading) {
+        const flight = readsInFlight.get(usage);
+        if (!flight) continue;
+        flight.active -= 1;
+        if (!flight.active) usage.objects.ms += endedAt - flight.since;
+      }
+    };
   },
 });
 
@@ -115,7 +133,7 @@ const operationUsage = {
   },
 
   /**
-   * `git: 31 runs, 3.1s running, 0.8s queued; spawned: add 4, write-tree 3, cat-file 1; lease 12.9s; snapshots: 1 in 1.4s;
+   * `git: 31 runs, 3.1s running, 0.8s queued; spawned: add 4, write-tree 3, diff-index 1; lease 12.9s; snapshots: 1 in 1.4s;
    * objects: 1240 in 8.2s`, leaving out parts that took nothing.
    */
   describe(usage: OperationUsage) {

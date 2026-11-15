@@ -11,6 +11,7 @@ import path from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { GitPeerAddress, GitPeerCommits, GitPeerCommitsRequest } from "workbench-shared/workbench/git/git-peer-contracts";
+import GitObjectReadSession from "./GitObjectReadSession";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 
 export class GitPeerMissingBranchError extends Error {}
@@ -45,7 +46,9 @@ export default class WorkbenchGitPeerTransport {
   }
 
   private async hasCommit(commit: string) {
-    return await this.repository.succeeds(["cat-file", "-e", `${commit}^{commit}`]);
+    if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/iu.test(commit)) return false;
+    const [object] = await GitObjectReadSession.read(this.repository.root, [`${commit}^{commit}`], "info");
+    return object?.type === "commit";
   }
 
   private async validBranch(branch: string) {

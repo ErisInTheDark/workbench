@@ -1,13 +1,13 @@
 /*
  * No exports. Protect the git process host: bounded concurrency, background work yielding to foreground, runs billed to the operations that
  * queued them, spawns counted by subcommand, execFile-compatible failures with masked URL
- * credentials, abort kills, streaming
- * relays, worker loss, a real worker round trip, and real commands finishing while another process holds their pipes.
+ * credentials, abort kills, worker loss, a real worker round trip, and real commands finishing while another process holds
+ * their pipes, warned about only through an opted-in report.
  */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
-import { SHARE_ENV, Worker } from "node:worker_threads";
+import type { Worker } from "node:worker_threads";
 import GitProcessHost, { GitProcessError, type GitProcessWorkerEvent, type GitProcessWorkerRequest } from "./GitProcessHost";
 import operationUsage from "../../operation-usage";
 
@@ -92,10 +92,9 @@ test("runs bill the operations that queued them, even when another operation's r
   assert.deepEqual(second.usage.git, { runs: 1, runningMs: 200, queuedMs: 100 });
 });
 
-test("operations count the processes they spawn by subcommand, runs and streams alike", async () => {
+test("operations count the processes they spawn by subcommand, past global options", async () => {
   const { worker, host: git } = host(2);
   const tracked = operationUsage.track("spawning", async () => {
-    git.open({ args: ["cat-file", "--batch-command"], cwd: "." });
     const runs = [
       git.runText({ args: ["-c", "core.quotePath=false", "--git-dir=/g", "status"], cwd: "." }),
       git.runText({ args: ["-C", "/repo", "status"], cwd: "." }),
@@ -105,7 +104,7 @@ test("operations count the processes they spawn by subcommand, runs and streams 
     await Promise.all(runs);
   });
   await tracked.completion;
-  assert.deepEqual(tracked.usage.spawns, { "cat-file": 1, status: 2 });
+  assert.deepEqual(tracked.usage.spawns, { status: 2 });
 });
 
 test("unsuccessful exits reject with execFile-shaped details", async () => {
@@ -147,69 +146,37 @@ test("aborting a running command kills it and rejects", async () => {
   await assert.rejects(result);
 });
 
-test("streams relay data and close, and a lost worker fails what it was running", async () => {
+test("a lost worker fails what it was running", async () => {
   const { worker, host: git } = host();
-  const child = git.open({ args: ["cat-file", "--batch-command"], cwd: "." });
-  const open = worker.requests.find(request => request.kind === "open")!;
-  const received: string[] = [];
-  child.stdout.on("data", (chunk: Buffer) => received.push(chunk.toString()));
-  child.stdin.write("info HEAD\n");
-  await flush();
-  assert.ok(worker.requests.some(request => request.kind === "write"));
-  worker.reply({ kind: "stdout", id: open.id, data: new TextEncoder().encode("abc commit 1\n") });
-  await flush();
-  assert.deepEqual(received, ["abc commit 1\n"]);
-
-  const closed = new Promise<unknown>(resolve => child.once("close", resolve));
   const pending = git.run({ args: ["status"], cwd: "." });
   await flush();
-  const errors: unknown[] = [];
-  child.once("error", error => errors.push(error));
   const logged = console.error;
   console.error = () => {};
   try {
     worker.emit("exit", 1);
   } finally { console.error = logged; }
-  await closed;
-  assert.equal(errors.length, 1);
   await assert.rejects(pending, GitProcessError);
 });
 
-test("a real worker runs git and streams cat-file", async () => {
+test("a real worker runs git", async () => {
   const git = new GitProcessHost();
   try {
     assert.match(await git.runText({ args: ["--version"], cwd: process.cwd() }), /^git version /u);
-    const child = git.open({ args: ["cat-file", "--batch-command"], cwd: process.cwd() });
-    const output = new Promise<string>(resolve => child.stdout.once("data", (chunk: Buffer) => resolve(chunk.toString())));
-    child.stdin.write("info HEAD\n");
-    assert.match(await output, /^[0-9a-f]+ commit \d+\n/u);
-    const closed = new Promise(resolve => child.once("close", resolve));
-    child.stdin.end();
-    await closed;
   } finally {
     await git.dispose();
   }
 });
 
-test("commands finish from their exit when another process keeps their output pipe open", { timeout: 20_000 }, async () => {
+test("commands finish from their exit when another process keeps their output pipe open, reporting it only once opted in", { timeout: 20_000 }, async () => {
   // A backgrounded sleep inherits stdout like a handle leaked into a concurrently spawned process; it prints its pid.
   const hold = ["-c", "alias.hold=!sleep 600 & p=$!; cat /proc/$p/winpid 2>/dev/null || echo $p", "hold"];
   const holders: number[] = [];
-  const git = new GitProcessHost({
-    createWorker: () => {
-      const worker = new Worker(new URL("./git-process-worker-bootstrap.mjs", import.meta.url), { env: SHARE_ENV, stderr: true });
-      worker.stderr.resume();
-      return worker;
-    },
-  });
+  const git = new GitProcessHost();
+  const reported: unknown[] = [];
+  git.reportSlowRuns(entry => { if (entry.status === "warning") reported.push(entry); });
   try {
     holders.push(Number((await git.runText({ args: hold, cwd: process.cwd() })).trim()));
-    const child = git.open({ args: hold, cwd: process.cwd() });
-    let output = "";
-    child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString(); });
-    const code = await new Promise(resolve => child.once("close", resolve));
-    holders.push(Number(output.trim()));
-    assert.equal(code, 0);
+    assert.equal(reported.length, 1);
   } finally {
     for (const pid of holders) if (pid > 0) try { process.kill(pid); } catch { /* already gone */ }
     await git.dispose();

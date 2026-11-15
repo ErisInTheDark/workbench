@@ -6,7 +6,9 @@
  * - GIT_STATE_GENERATION_REF: per-worktree mutation generation ref.
  * - GIT_SYMLINK_MODE: a tree entry's mode for a symlink.
  * Notable members: normalizeCommitActor lets Git canonicalise actor dates; listFirstParentRange expands `base..tip`;
- * firstParentRange walks only from HEAD back to the amend target; currentHead and readCommitMessage read through the operation's object stream;
+ * firstParentRange walks only from HEAD back to the amend target; object and ref reads (currentHead, readCommitMessage,
+ * symbolicHead, readBlobAtRef's torn-or-absent check) run in-process through the operation's object store, and only
+ * resolveRevision hands user-typed revisions to Git's parser;
  * object writes, tree-to-tree path changes and writeTreeWithPathSources run in-process (GitObjectWriter/GitTreeObjects);
  * readCheckoutBytes reads selected tree entries through Git's checkout filters in one process (filtered-blob-batch),
  * and checkoutInto writes them into a directory through a temporary index, both under the tree's own attributes;
@@ -45,6 +47,8 @@ import { isFullGitObjectId } from "./GitImmutableObjects";
 import GitObjectReadSession from "./GitObjectReadSession";
 import GitObjectWriter from "./GitObjectWriter";
 import { gitProcesses, GitProcessError } from "./GitProcessHost";
+import readGitRef, { readGitSymbolicRef } from "./git-ref-files";
+import gitRepositoryFacts from "./git-repository-facts";
 import { readGitRepositoryProcessState } from "./git-repository-process-state";
 import GitTreeObjects, { type GitTreeEdit } from "./GitTreeObjects";
 import { FILTERED_BLOB_BATCH_ARGS, parseFilteredBlobBatch, planFilteredBlobBatch } from "./filtered-blob-batch";
@@ -59,10 +63,6 @@ import type { GitCheckpointFileChange } from "workbench-shared/workbench/git/che
 
 const GIT_MAX_BUFFER = 32 * 1024 * 1024;
 const COMMIT_PATTERN = /^[a-f0-9]{7,64}$/iu;
-/** `git show-ref --exists` exit codes: absent ref, usage error from Git without the flag, and unresolvable refs. */
-const SHOW_REF_ABSENT = 2;
-const SHOW_REF_UNSUPPORTED = 129;
-const SHOW_REF_UNREADABLE = [1, 128];
 export const GIT_STATE_GENERATION_REF = "refs/worktree/workbench/state-generation";
 
 /** Real index paths and repository roots never move while their repository exists, so one process resolves each once. */
@@ -507,13 +507,17 @@ export default class WorkbenchGitRepository {
 
   async symbolicHead() {
     // Arc operations move HEAD along its branch but never switch branches, so one read serves until refs are republished.
-    return await GitObjectReadSession.memo(`${this.refMemoPrefix()}head-name`, async () => {
-      try {
-        return (await this.run(["symbolic-ref", "-q", "HEAD"])).trim() || null;
-      } catch {
-        return null;
-      }
-    });
+    return await GitObjectReadSession.memo(`${this.refMemoPrefix()}head-name`, async () => (
+      await readGitSymbolicRef(await gitRepositoryFacts(this.root), "HEAD")
+    ));
+  }
+
+  /** Any revision a user typed (`main`, `HEAD~2`), through Git's own parser; null when it names no commit. */
+  async resolveRevision(revision: string) {
+    const { stdout, exitCode } = await this.runWithInputResult(
+      ["rev-parse", "--verify", "--quiet", "--end-of-options", `${revision}^{commit}`], "", process.env, [1],
+    );
+    return exitCode === 0 ? stdout.trim() || null : null;
   }
 
   async resolveCommit(commit: string) {
@@ -547,7 +551,8 @@ export default class WorkbenchGitRepository {
   async readBlobAtRef(ref: string): Promise<GitResolvedBlob | null> {
     const object = await this.readObject(ref);
     if (!object) {
-      if (await this.refIsAbsent(ref)) return null;
+      // The object read treats torn refs as missing; only a truly absent ref means empty state.
+      if ((await readGitRef(await gitRepositoryFacts(this.root), ref)).kind === "absent") return null;
       throw new Error(`Git ref ${ref} is unreadable (torn ref or missing object); Workbench will not treat its state as empty.`);
     }
     if (object.type !== "blob") throw new Error(`Git ref ${ref} does not resolve to a blob.`);
@@ -627,17 +632,6 @@ export default class WorkbenchGitRepository {
   async listRefs(namespace: string) {
     const output = await this.run(["for-each-ref", "--format=%(refname)", namespace]);
     return output.split(/\r?\n/u).map((value) => value.trim()).filter(Boolean);
-  }
-
-  /**
-   * `cat-file` reports torn and absent refs alike as missing; `show-ref --exists` exits 2 only for absent ones. Git
-   * before 2.43 lacks the flag, so its usage exit falls back to trusting the missing read.
-   */
-  private async refIsAbsent(ref: string) {
-    const { exitCode } = await this.runWithInputResult(["show-ref", "--exists", ref], "", process.env, [
-      SHOW_REF_ABSENT, SHOW_REF_UNSUPPORTED, ...SHOW_REF_UNREADABLE,
-    ]);
-    return exitCode === SHOW_REF_ABSENT || exitCode === SHOW_REF_UNSUPPORTED;
   }
 
   /** The object a ref names, or null when it is absent (a ref naming a missing object reads as absent too). */

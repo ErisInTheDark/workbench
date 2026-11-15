@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchWorkingTreeRepository: own snapshot-bound selection, previews and Git mutations.
+ * - default WorkbenchWorkingTreeRepository: own snapshot-bound selection, previews (blobs read in-process) and Git
+ *   mutations.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -11,8 +12,10 @@ import type {
 import type { GitObjectFile } from "workbench-shared/workbench/git/git-object-contracts";
 import { buildSelectedContent, describeWorkingTreeDiff } from "workbench-shared/workbench/git/working-tree-selection";
 import { WORKING_TREE_STASH_MESSAGE } from "workbench-shared/workbench/git/working-tree-message";
+import GitObjectReadSession from "./GitObjectReadSession";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import WorkbenchGitHistoryRewriter from "./WorkbenchGitHistoryRewriter";
+import gitRepositoryFacts from "./git-repository-facts";
 import { listTreeFileChanges } from "./git-tree-file-changes";
 
 const TEXT_LIMIT = 1_000_000;
@@ -52,10 +55,10 @@ export default class WorkbenchWorkingTreeRepository {
 
   private async blockedReason() {
     if ((await this.git.run(["ls-files", "--unmerged", "-z"])).length) return "Resolve index conflicts before changing Git history.";
+    const { gitDirectory } = await gitRepositoryFacts(this.git.root);
     for (const name of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]) {
-      const location = (await this.git.run(["rev-parse", "--git-path", name])).trim();
       try {
-        await fs.stat(path.resolve(this.git.root, location));
+        await fs.stat(path.join(gitDirectory, name));
         return "Finish the current merge, rebase or sequencer operation first.";
       } catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
@@ -64,13 +67,23 @@ export default class WorkbenchWorkingTreeRepository {
     return null;
   }
 
+  private async blob(blob: string, mode: "contents" | "info") {
+    const [object] = await GitObjectReadSession.read(this.git.root, [blob], mode);
+    if (object?.type !== "blob") throw new Error(`Git blob ${blob} is missing.`);
+    return object;
+  }
+
   private async blobSize(blob: string | null) {
-    return blob ? Number((await this.git.run(["cat-file", "-s", blob])).trim()) : 0;
+    return blob ? (await this.blob(blob, "info")).size : 0;
+  }
+
+  private async blobBytes(blob: string) {
+    return (await this.blob(blob, "contents")).contents!;
   }
 
   private async text(blob: string | null) {
     if (!blob) return "";
-    const bytes = await this.git.runBufferWithInput(["cat-file", "blob", blob], "");
+    const bytes = await this.blobBytes(blob);
     try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
     catch { throw new Error("File is not UTF-8 text. Use whole-file selection."); }
   }
@@ -101,7 +114,7 @@ export default class WorkbenchWorkingTreeRepository {
       || Math.max(await this.blobSize(file.baseBlob), await this.blobSize(file.blob)) > limit
       || (file.binary && encoding === "text")) return { ...result, unavailable: "This file cannot be previewed." };
     const read = async (blob: string | null) => !blob ? null : encoding === "text"
-      ? await this.text(blob) : (await this.git.runBufferWithInput(["cat-file", "blob", blob], "")).toString("base64");
+      ? await this.text(blob) : (await this.blobBytes(blob)).toString("base64");
     return { ...result, before: await read(file.baseBlob), after: await read(file.blob) };
   }
 

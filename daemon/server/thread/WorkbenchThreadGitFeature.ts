@@ -219,7 +219,8 @@ export default class WorkbenchThreadGitFeature {
         const selectionStore = this.options.selectionStore;
         const repository = await WorkbenchGitRepository.open(resolved.cwd);
         return await this.options.transitions.read(repository.root, async () => {
-          const resolvedCommit = await repository.readCommitAt(commitish);
+          const commit = await repository.resolveRevision(commitish);
+          const resolvedCommit = commit ? await repository.readCommitAt(commit) : null;
           if (!resolvedCommit) throw new Error(`Git commit is unavailable: ${commitish}`);
           const [document, durableOwners] = await Promise.all([
             selectionStore.readThreadStateProject(projectId),

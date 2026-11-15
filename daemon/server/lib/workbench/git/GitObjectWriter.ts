@@ -14,13 +14,12 @@ import zlib from "node:zlib";
 
 import GitObjectReadSession from "./GitObjectReadSession";
 import { gitProcesses } from "./GitProcessHost";
+import gitRepositoryFacts from "./git-repository-facts";
 import { machineGitEnvironment } from "./machine-git-worktrees";
 
 const deflate = promisify(zlib.deflate);
 
-type ObjectFormat = "sha1" | "sha256";
 type ObjectType = "blob" | "commit" | "tree";
-interface RepositoryFacts { format: ObjectFormat; objectsDirectory: string }
 interface Actor { date: string; email: string; name: string }
 interface DefaultIdentity { author: Actor; authorDateFromEnvironment: boolean; committer: Actor; committerDateFromEnvironment: boolean }
 
@@ -35,8 +34,6 @@ export interface GitCommitActorOverrides {
 
 const RAW_DATE = /^\d+ [+-]\d{4}$/u;
 const IDENT_LINE = /^(.*) <(.*)> (\d+ [+-]\d{4})$/u;
-// Per-process: an object store's location and hash format never change while the repository exists.
-const repositoryFacts = new Map<string, Promise<RepositoryFacts>>();
 
 export function formatGitRawDate(date: Date) {
   const offset = -date.getTimezoneOffset();
@@ -75,29 +72,12 @@ export default class GitObjectWriter {
     return { ...process.env, ...machineGitEnvironment(this.root) };
   }
 
-  private async facts() {
-    let facts = repositoryFacts.get(this.root);
-    if (!facts) {
-      facts = (async () => {
-        const stdout = await gitProcesses.runText({
-          args: ["rev-parse", "--git-path", "objects", "--show-object-format"], cwd: this.root, env: this.env(),
-        });
-        const [objects = "", format = ""] = stdout.split(/\r?\n/u).map(line => line.trim());
-        if (!objects || (format !== "sha1" && format !== "sha256")) throw new Error(`Unsupported Git object store (${format || "unknown format"}).`);
-        return { format, objectsDirectory: path.resolve(this.root, objects) } satisfies RepositoryFacts;
-      })();
-      repositoryFacts.set(this.root, facts);
-      facts.catch(() => { if (repositoryFacts.get(this.root) === facts) repositoryFacts.delete(this.root); });
-    }
-    return await facts;
-  }
-
   async objectIdLength() {
-    return (await this.facts()).format === "sha1" ? 40 : 64;
+    return (await gitRepositoryFacts(this.root)).idLength;
   }
 
   async writeObject(type: ObjectType, content: Buffer) {
-    const { format, objectsDirectory } = await this.facts();
+    const { format, objectsDirectory } = await gitRepositoryFacts(this.root);
     const framed = Buffer.concat([Buffer.from(`${type} ${content.length}\0`), content]);
     const id = createHash(format).update(framed).digest("hex");
     const directory = path.join(objectsDirectory, id.slice(0, 2));

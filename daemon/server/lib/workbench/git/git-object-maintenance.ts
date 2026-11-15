@@ -19,8 +19,11 @@ import { performance } from "node:perf_hooks";
 import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 
 import { comparablePath } from "../../comparable-path";
+import GitObjectReadSession from "./GitObjectReadSession";
+import GitPackIndex from "./GitPackIndex";
 import { gitProcesses } from "./GitProcessHost";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
+import gitRepositoryFacts from "./git-repository-facts";
 import WorktreeSnapshotIndex from "./worktree-snapshot-index";
 
 /** Its mtime is when the repository is next due, so cadence survives reloads and restarts. */
@@ -40,7 +43,6 @@ const SWEEP_BATCH = 2_500;
 const DRAIN_COOLDOWN_FACTOR = 2;
 /** Git's own gc.autoPackLimit: past it, small packs merge geometrically and large ones are never rewritten. */
 const PACK_LIMIT = 50;
-const PACK_INDEX_MAGIC = 0xff744f63;
 const PACK_SIDE_FILES = [".pack", ".rev", ".bitmap", ".mtimes", ".promisor"] as const;
 const FAN_OUT = /^[0-9a-f]{2}$/u;
 const TEMPORARY_OBJECT = /^tmp_obj_/u;
@@ -60,7 +62,6 @@ let quietUntil: number | null = null;
 let report: ProcessLogPort | null = null;
 let runner: Promise<void> = Promise.resolve();
 const queued = new Map<string, Promise<void>>();
-const commonDirs = new Map<string, Promise<string>>();
 
 function errorCode(error: unknown) {
   return error && typeof error === "object" && "code" in error ? error.code : undefined;
@@ -107,17 +108,6 @@ async function removeFile(file: string) {
     if (code === "EPERM" || code === "EBUSY") return false;
     throw error;
   }
-}
-
-function commonDirOf(repository: WorkbenchGitRepository) {
-  const key = comparablePath(repository.root);
-  let resolved = commonDirs.get(key);
-  if (!resolved) {
-    resolved = repository.run(["rev-parse", "--path-format=absolute", "--git-common-dir"]).then(output => path.resolve(output.trim()));
-    resolved.catch(() => commonDirs.delete(key));
-    commonDirs.set(key, resolved);
-  }
-  return resolved;
 }
 
 async function setNextDue(commonDir: string, at: number) {
@@ -168,18 +158,6 @@ function objectIds(text: string, idLength: number) {
   return text.match(new RegExp(`\\b[0-9a-f]{${idLength}}\\b`, "gu")) ?? [];
 }
 
-/** Object IDs a version 2 pack index lists, read without Git. */
-async function packIndexIds(file: string, idLength: number) {
-  const data = await fs.readFile(file);
-  if (data.readUInt32BE(0) !== PACK_INDEX_MAGIC || data.readUInt32BE(4) !== 2) throw new Error(`Unsupported pack index ${file}.`);
-  const fanOutEnd = 8 + 256 * 4;
-  const count = data.readUInt32BE(fanOutEnd - 4);
-  const bytes = idLength / 2;
-  const ids: string[] = [];
-  for (let offset = fanOutEnd; offset < fanOutEnd + count * bytes; offset += bytes) ids.push(data.toString("hex", offset, offset + bytes));
-  return ids;
-}
-
 /**
  * Everything that must survive besides what `--all --reflog --indexed-objects` already reaches: every worktree's own
  * `refs/worktree/*` (Git's reachability ignores other worktrees' ones) and every object ID Workbench state names in text:
@@ -201,14 +179,19 @@ async function namedRoots(repository: WorkbenchGitRepository, commonDir: string,
   const blobs = ofType("blob");
   const commits = ofType("commit");
   const named = new Set<string>();
-  if (blobs.length) for (const id of objectIds(await repository.runWithInput(["cat-file", "--batch"], `${blobs.join("\n")}\n`), idLength)) named.add(id);
+  const states = await readObjects(repository, blobs, "contents");
+  for (const state of states) for (const id of objectIds(state?.contents?.toString("utf8") ?? "", idLength)) named.add(id);
   if (commits.length) for (const id of objectIds(await repository.runWithInput(["log", "--format=%B", "--stdin"], `${commits.join("\n")}\n`), idLength)) named.add(id);
   for (const id of tips.keys()) named.delete(id);
-  const existing = named.size
-    ? (await repository.runWithInput(["cat-file", "--batch-check=%(objectname)"], `${[...named].join("\n")}\n`))
-      .split(/\r?\n/u).map(line => line.trim()).filter(line => line.length === idLength)
-    : [];
-  return [...tips.keys(), ...existing];
+  const candidates = [...named];
+  const found = await readObjects(repository, candidates, "info");
+  return [...tips.keys(), ...candidates.filter((_, index) => found[index])];
+}
+
+/** Read in a scope of their own, so pack files they open are closed again before anything here deletes packs. */
+async function readObjects(repository: WorkbenchGitRepository, ids: string[], mode: "contents" | "info") {
+  if (!ids.length) return [];
+  return await GitObjectReadSession.detached(async () => await GitObjectReadSession.read(repository.root, ids, mode));
 }
 
 async function reachableObjects(repository: WorkbenchGitRepository, roots: readonly string[]) {
@@ -219,11 +202,10 @@ async function reachableObjects(repository: WorkbenchGitRepository, roots: reado
   return new Set(output.split(/\r?\n/u).map(line => line.trim()).filter(Boolean));
 }
 
-/** Git reports an unreadable loose object as missing; such files are set aside so they cannot block every later sweep. */
+/** An unreadable loose object reads as missing; such files are set aside so they cannot block every later sweep. */
 async function quarantineCorrupt(repository: WorkbenchGitRepository, commonDir: string, objects: readonly LooseObject[]) {
-  const output = await repository.runWithInput(["cat-file", "--batch-check"], `${objects.map(object => object.id).join("\n")}\n`);
-  const corrupt = new Set(output.split(/\r?\n/u).filter(line => line.endsWith(" missing")).map(line => line.split(" ")[0]));
-  const quarantined = objects.filter(object => corrupt.has(object.id));
+  const found = await readObjects(repository, objects.map(object => object.id), "info");
+  const quarantined = objects.filter((_, index) => !found[index]);
   if (!quarantined.length) return [];
   const directory = path.join(commonDir, CORRUPT_DIRECTORY);
   await fs.mkdir(directory, { recursive: true });
@@ -275,14 +257,14 @@ async function expireSweepPacks(repository: WorkbenchGitRepository, commonDir: s
   const packs = await listSweepPacks(packDir);
   const expiring = packs.filter(pack => pack.mtimeMs < staleBefore);
   if (!expiring.length) return { expired: 0, kept: 0 };
-  const idLength = (await repository.run(["rev-parse", "--show-object-format"])).trim() === "sha256" ? 64 : 40;
+  const { idLength } = await gitRepositoryFacts(repository.root);
   const recent = [
-    ...(await Promise.all(packs.filter(pack => pack.mtimeMs >= staleBefore).map(pack => packIndexIds(`${pack.base}.idx`, idLength)))).flat(),
+    ...(await Promise.all(packs.filter(pack => pack.mtimeMs >= staleBefore).map(pack => GitPackIndex.listIds(`${pack.base}.idx`, idLength / 2)))).flat(),
     ...(await listLoose(objectsDir, staleBefore)).map(object => object.id),
   ];
   const reachable = await reachableObjects(repository, [...await namedRoots(repository, commonDir, idLength), ...recent]);
   const keep = new Set<string>();
-  for (const pack of expiring) for (const id of await packIndexIds(`${pack.base}.idx`, idLength)) if (reachable.has(id)) keep.add(id);
+  for (const pack of expiring) for (const id of await GitPackIndex.listIds(`${pack.base}.idx`, idLength / 2)) if (reachable.has(id)) keep.add(id);
   if (keep.size) await repository.runWithInput(["pack-objects", "-q", path.join(packDir, "pack")], `${[...keep].join("\n")}\n`);
   let expired = 0;
   for (const pack of expiring) {
@@ -326,7 +308,7 @@ export function maintainGitObjectsIfDue(root: string, options: GitObjectMaintena
   const fail = (error: unknown) => (report ?? logProcess)({ source: "GIT", subject: `${path.basename(root)} object maintenance`, status: "failed", error });
   return gitProcesses.background(async () => {
     const repository = new WorkbenchGitRepository(root);
-    const commonDir = await commonDirOf(repository);
+    const commonDir = (await gitRepositoryFacts(root)).commonDirectory;
     const key = comparablePath(commonDir);
     let run = queued.get(key);
     if (!run) {

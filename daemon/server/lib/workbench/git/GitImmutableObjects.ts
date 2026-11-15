@@ -2,9 +2,10 @@
  * Exports:
  * - GitImmutableObject: a found object's identity and, for commits and trees, its raw contents.
  * - default GitImmutableObjects: a process-wide, byte-bounded LRU of found Git objects by repository root and full
- *   object id, so repeated arc reads of the same commits and trees skip `cat-file` across operations.
+ *   object id, so repeated arc reads of the same commits and trees skip inflating them again across operations.
  * - isFullGitObjectId: whether an expression names one object by its full id rather than a ref or abbreviation.
  */
+import ByteBoundedCache from "../../byte-bounded-cache";
 
 export interface GitImmutableObject {
   objectId: string;
@@ -37,28 +38,27 @@ export default class GitImmutableObjects {
   /** Shared by every repository in the daemon; an object id names the same bytes wherever Git finds it. */
   static readonly shared = new GitImmutableObjects();
 
-  // Map iteration order is insertion order, so re-inserting on use makes the first key the least recently used.
-  readonly #entries = new Map<string, GitImmutableObject>();
-  #bytes = 0;
+  readonly #entries: ByteBoundedCache<GitImmutableObject>;
 
-  constructor(private readonly budgetBytes = DEFAULT_BUDGET_BYTES) {}
+  constructor(budgetBytes = DEFAULT_BUDGET_BYTES) {
+    this.#entries = new ByteBoundedCache(budgetBytes);
+  }
 
   get sizeBytes() {
-    return this.#bytes;
+    return this.#entries.bytes;
   }
 
   /** A cached object able to answer `mode`; info reads accept any entry, contents reads only entries holding contents. */
   get(root: string, objectId: string, mode: "contents" | "info"): GitImmutableObject | null {
     const entryKey = key(root, objectId);
-    const entry = this.#entries.get(entryKey);
+    const entry = this.#entries.peek(entryKey);
     if (!entry || (mode === "contents" && !entry.contents)) return null;
-    this.#entries.delete(entryKey);
-    this.#entries.set(entryKey, entry);
+    this.#entries.get(entryKey);
     return mode === "info" && entry.contents ? { ...entry, contents: null } : entry;
   }
 
   /**
-   * Remember an object Git found at its full id. Only presence is cached: a missing object may appear later, while a
+   * Remember an object found at its full id. Only presence is cached: a missing object may appear later, while a
    * found one keeps its bytes for as long as it exists.
    */
   remember(root: string, objectId: string, object: GitImmutableObject) {
@@ -66,20 +66,8 @@ export default class GitImmutableObjects {
     const keepContents = Boolean(object.contents) && CONTENT_TYPES.has(object.type) && object.size <= MAX_CACHED_OBJECT_BYTES;
     const entry: GitImmutableObject = { ...object, contents: keepContents ? object.contents : null };
     const entryKey = key(root, objectId);
-    const existing = this.#entries.get(entryKey);
     // An info-only read never downgrades an entry that already holds contents.
-    if (existing?.contents && !entry.contents) return;
-    if (existing) {
-      this.#bytes -= cost(existing);
-      this.#entries.delete(entryKey);
-    }
-    if (cost(entry) > this.budgetBytes) return;
-    this.#entries.set(entryKey, entry);
-    this.#bytes += cost(entry);
-    for (const [oldest, evicted] of this.#entries) {
-      if (this.#bytes <= this.budgetBytes) break;
-      this.#entries.delete(oldest);
-      this.#bytes -= cost(evicted);
-    }
+    if (this.#entries.peek(entryKey)?.contents && !entry.contents) return;
+    this.#entries.set(entryKey, entry, cost(entry));
   }
 }

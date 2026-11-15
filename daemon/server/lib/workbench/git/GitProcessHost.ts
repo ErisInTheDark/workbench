@@ -3,7 +3,6 @@
  * - GitProcessError: a git command that exited unsuccessfully, carrying exit code, signal and output like `execFile`,
  *   with URL credentials masked in its message and stderr so they are safe to surface; stdout stays exact command data.
  * - GitProcessRunOptions/GitProcessResult: one buffered git command and its output.
- * - GitWorkerProcess: a streaming git process whose spawning and I/O happen off the event loop.
  * - GitProcessWorkerRequest/GitProcessWorkerEvent: the worker message protocol.
  * - gitSubcommand: the subcommand an argument list runs, naming spawns in operation usage.
  * - default GitProcessHost: run every git subprocess from one worker thread with bounded concurrency, billing each run to the operations
@@ -11,9 +10,7 @@
  *   `gitProcesses` is the daemon's host.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { EventEmitter } from "node:events";
 import path from "node:path";
-import { PassThrough } from "node:stream";
 import { SHARE_ENV, Worker } from "node:worker_threads";
 
 import { formatLogDuration, logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
@@ -24,17 +21,13 @@ export type GitProcessEnvironmentDelta = Record<string, string | null>;
 
 export type GitProcessWorkerRequest =
   | { kind: "run"; id: number; args: string[]; cwd: string; env: GitProcessEnvironmentDelta; input: string | Uint8Array | null; maxBuffer: number }
-  | { kind: "open"; id: number; args: string[]; cwd: string; env: GitProcessEnvironmentDelta }
-  | { kind: "write"; id: number; data: string | Uint8Array }
-  | { kind: "end"; id: number }
   | { kind: "kill"; id: number };
 
 export type GitProcessWorkerEvent =
   | { kind: "result"; id: number; code: number | null; signal: NodeJS.Signals | null; overflow: boolean; stdout: Uint8Array; stderr: string }
   | { kind: "spawnError"; id: number; message: string }
-  | { kind: "stdout" | "stderr"; id: number; data: Uint8Array }
-  | { kind: "stdinError"; id: number; message: string }
-  | { kind: "close"; id: number; code: number | null; signal: NodeJS.Signals | null };
+  | { kind: "warning"; id: number; subject: string; detail: string };
+type RunOutcome = Exclude<GitProcessWorkerEvent, { kind: "warning" }>;
 
 export interface GitProcessRunOptions {
   args: string[];
@@ -68,22 +61,6 @@ export class GitProcessError extends Error {
     this.signal = details.signal ?? null;
     this.stdout = details.stdout ?? "";
     this.stderr = maskUrlCredentials(details.stderr ?? "");
-  }
-}
-
-/** The `ChildProcess` surface streaming callers use; data and lifecycle arrive from the worker. */
-export class GitWorkerProcess extends EventEmitter {
-  readonly stdin = new PassThrough();
-  readonly stdout = new PassThrough();
-  readonly stderr = new PassThrough();
-
-  constructor(private readonly onKill: () => void) {
-    super();
-  }
-
-  kill() {
-    this.onKill();
-    return true;
   }
 }
 
@@ -137,8 +114,7 @@ function abortError(signal: AbortSignal) {
 export default class GitProcessHost {
   readonly #queue: Queued[] = [];
   readonly #background = new AsyncLocalStorage<true>();
-  readonly #runs = new Map<number, { resolve: (event: GitProcessWorkerEvent) => void }>();
-  readonly #streams = new Map<number, GitWorkerProcess>();
+  readonly #runs = new Map<number, { resolve: (event: RunOutcome) => void }>();
   readonly #concurrency: number;
   readonly #createWorker: () => Worker;
   readonly #now: () => number;
@@ -182,28 +158,13 @@ export default class GitProcessHost {
     return this.#background.run(true, operation);
   }
 
-  /** Opts this host into one log line per run slower than SLOW_RUN_MS; tests leave it silent. */
+  /** Opts this host into one log line per run slower than SLOW_RUN_MS and per worker warning; tests leave it silent. */
   reportSlowRuns(report: ProcessLogPort) {
     this.#reportSlowRun = report;
   }
 
   async runText(options: GitProcessRunOptions) {
     return (await this.run(options)).stdout.toString("utf8");
-  }
-
-  /** Starts a long-lived streaming git process; it does not take a concurrency slot. */
-  open({ args, cwd, env = process.env }: { args: string[]; cwd: string; env?: NodeJS.ProcessEnv }): GitWorkerProcess {
-    operationUsage.capture().gitSpawn(gitSubcommand(args));
-    const worker = this.#ensureWorker();
-    const id = ++this.#nextId;
-    const child = new GitWorkerProcess(() => worker.postMessage({ kind: "kill", id } satisfies GitProcessWorkerRequest));
-    child.stdin.on("data", (data: Buffer | string) => worker.postMessage({
-      kind: "write", id, data: typeof data === "string" ? data : new Uint8Array(data),
-    } satisfies GitProcessWorkerRequest));
-    child.stdin.on("finish", () => worker.postMessage({ kind: "end", id } satisfies GitProcessWorkerRequest));
-    this.#streams.set(id, child);
-    worker.postMessage({ kind: "open", id, args, cwd, env: environmentDelta(env) } satisfies GitProcessWorkerRequest);
-    return child;
   }
 
   /** Stops the worker; queued and running commands fail, and the next use starts a fresh worker. */
@@ -214,7 +175,6 @@ export default class GitProcessHost {
     const failure = new Error("The git process host was disposed.");
     for (const queued of this.#queue.splice(0)) queued.reject(failure);
     for (const [id, run] of this.#runs) run.resolve({ kind: "spawnError", id, message: failure.message });
-    for (const [id, stream] of this.#streams) this.#closeStream(id, stream, null, null, failure);
     await worker?.terminate();
   }
 
@@ -246,7 +206,7 @@ export default class GitProcessHost {
     const startedAt = this.#now();
     const onAbort = () => worker.postMessage({ kind: "kill", id } satisfies GitProcessWorkerRequest);
     options.signal?.addEventListener("abort", onAbort, { once: true });
-    const event = await new Promise<GitProcessWorkerEvent>(settle => {
+    const event = await new Promise<RunOutcome>(settle => {
       this.#runs.set(id, { resolve: settle });
       worker.postMessage({
         kind: "run", id, args: options.args, cwd: options.cwd, env: environmentDelta(options.env),
@@ -282,7 +242,6 @@ export default class GitProcessHost {
       reject(new GitProcessError(`Failed to run ${command}: ${event.message}`, { code: null }));
       return;
     }
-    if (event.kind !== "result") throw new Error(`Unexpected git worker event ${event.kind}.`);
     const stdout = Buffer.from(event.stdout.buffer, event.stdout.byteOffset, event.stdout.byteLength);
     if (event.overflow) {
       reject(new GitProcessError(`${command} exceeded its output buffer.`, {
@@ -310,7 +269,6 @@ export default class GitProcessHost {
       this.#worker = null;
       logProcess({ source: "GIT", subject: "process worker", status: "lost", error });
       for (const [id, run] of this.#runs) run.resolve({ kind: "spawnError", id, message: error.message });
-      for (const [id, stream] of this.#streams) this.#closeStream(id, stream, null, null, error);
     };
     worker.on("error", lost);
     worker.on("exit", code => lost(new Error(`Git process worker exited with code ${code}.`)));
@@ -319,39 +277,15 @@ export default class GitProcessHost {
   }
 
   #receive(event: GitProcessWorkerEvent) {
-    const run = this.#runs.get(event.id);
-    if (run && (event.kind === "result" || event.kind === "spawnError")) {
-      run.resolve(event);
-      return;
-    }
-    const stream = this.#streams.get(event.id);
-    if (!stream) return;
-    if (event.kind === "stdout" || event.kind === "stderr") {
-      stream[event.kind].write(Buffer.from(event.data.buffer, event.data.byteOffset, event.data.byteLength));
-    } else if (event.kind === "stdinError") {
-      stream.stdin.emit("error", new Error(event.message));
-    } else if (event.kind === "spawnError") {
-      this.#closeStream(event.id, stream, null, null, new Error(event.message));
-    } else if (event.kind === "close") {
-      this.#closeStream(event.id, stream, event.code, event.signal);
-    }
-  }
-
-  #closeStream(id: number, stream: GitWorkerProcess, code: number | null, signal: NodeJS.Signals | null, error?: Error) {
-    if (!this.#streams.delete(id)) return;
-    if (error) stream.emit("error", error);
-    stream.stdout.end();
-    stream.stderr.end();
-    stream.emit("exit", code, signal);
-    stream.emit("close", code, signal);
-    this.#scheduleIdle();
+    if (event.kind === "warning") this.#reportSlowRun?.({ source: "GIT", subject: event.subject, status: "warning", detail: event.detail });
+    else this.#runs.get(event.id)?.resolve(event);
   }
 
   #scheduleIdle() {
-    if (this.#active || this.#queue.length || this.#streams.size || !this.#worker || this.#idleTimer) return;
+    if (this.#active || this.#queue.length || !this.#worker || this.#idleTimer) return;
     this.#idleTimer = setTimeout(() => {
       this.#idleTimer = null;
-      if (this.#active || this.#queue.length || this.#streams.size) return;
+      if (this.#active || this.#queue.length) return;
       const worker = this.#worker;
       this.#worker = null;
       void worker?.terminate();
