@@ -24,7 +24,9 @@ import WorkbenchContextMenuProvider from "./WorkbenchContextMenuProvider";
 import WorkbenchThreadTooltipDetails from "./WorkbenchThreadTooltipDetails";
 import { ObservedThreadGitArcIntersectionCard } from "./thread-view/ThreadGitArcIntersectionCard";
 import WorkbenchThreadReferenceList from "./WorkbenchThreadReferenceList";
-import { getWorkbenchThreadClaimIntersections, projectWorkbenchThreadClaimIntersections } from "workbench-shared/workbench/thread/thread-state";
+import {
+  WorkbenchThreadObservationSnapshotSchema, getWorkbenchThreadClaimIntersections, projectWorkbenchThreadClaimIntersections,
+} from "workbench-shared/workbench/thread/thread-state";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 
 const pendingFacts = { getSnapshot: () => ({ phase: "pending" as const, failure: null, value: null }), release: () => {} };
@@ -105,8 +107,8 @@ async function renderDetails(
   if (!options.observationPending) admit();
   const owner = new ThreadObservationController({ observe: async params => {
     await admission;
-    return { observation: { ...params, entries: [observedEntry], error: null, freshness: options.disconnected ? "loading" : "fresh",
-      revision: 1, version: 2, updateKind: "threadObservation" } };
+    return WorkbenchThreadObservationSnapshotSchema.parse({ ...params, entries: [observedEntry], error: null,
+      freshness: options.disconnected ? "loading" : "fresh", revision: 1, version: 2, updateKind: "threadObservation" });
   }, retarget: () => {}, release: async () => {} });
   let ready!: () => void;
   const loaded = new Promise<void>(resolve => { ready = resolve; });

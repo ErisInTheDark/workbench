@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { DraftIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
+import { WorkbenchThreadObservationSnapshotSchema } from "workbench-shared/workbench/thread/thread-state";
 import type WorkbenchWorkspaceClient from "./app/WorkbenchWorkspaceClient";
 import WorkbenchThreadClient, { type WorkbenchThreadProject } from "./WorkbenchThreadClient.ts";
 
@@ -55,9 +56,9 @@ function fakeWorkspace() {
     observeThread: (params: ObserveParams) => new Promise((resolve, reject) => {
       observations.push({
         params, reject,
-        resolve: entries => resolve({ observation: {
+        resolve: entries => resolve(WorkbenchThreadObservationSnapshotSchema.parse({
           ...params, entries, error: null, freshness: "fresh", revision: 1, version: 2, updateKind: "threadObservation",
-        } }),
+        })),
       });
     }),
     releaseThread: async (subscriptionId: string) => { released.push(subscriptionId); },

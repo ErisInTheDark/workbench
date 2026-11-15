@@ -8,7 +8,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import type { WorkbenchThreadSidebarStore } from "workbench-shared/types";
-import { projectWorkbenchThreadClaimIntersections, type WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
+import {
+  WorkbenchThreadObservationSnapshotSchema, projectWorkbenchThreadClaimIntersections, type WorkbenchThreadSidebarEntry,
+} from "workbench-shared/workbench/thread/thread-state";
 import WorkbenchClientProvider from "./WorkbenchClientProvider";
 import type { WorkbenchClientController } from "./workbench-client-context";
 import { useThread } from "./use-thread";
@@ -234,8 +236,8 @@ test("title-history previews cannot poison parent and sibling navigation, even b
       onThreadEvent: () => () => {},
       observeThread: async (request: Parameters<WorkbenchWorkspaceClient["observeThread"]>[0]) => {
         const root = request.target.kind === "subagent" ? request.target.parentThreadId : request.target.threadId;
-        return { observation: { ...request, entries: root === parentId ? family : [],
-          error: null, freshness: "fresh", revision: 1, version: 2, updateKind: "threadObservation" } };
+        return WorkbenchThreadObservationSnapshotSchema.parse({ ...request, entries: root === parentId ? family : [],
+          error: null, freshness: "fresh", revision: 1, version: 2, updateKind: "threadObservation" });
       },
       retargetThread: () => {},
       releaseThread: async () => {},

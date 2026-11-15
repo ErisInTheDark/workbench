@@ -21,14 +21,14 @@ import {
   type WebSocketTrafficQuery, type WebSocketTrafficResult,
 } from "workbench-shared/process/WebSocketTrafficBuffer";
 import {
-  DaemonWorkspaceQuerySchema, diffThreadSummaryIds,
-  daemonObservationShape, type ThreadSummariesPatch, type WorkspaceObservationDelta,
+  DaemonWorkspaceQuerySchema, diffThreadSummaryIds, type ThreadSummariesPatch, type WorkspaceObservationDelta,
   WORKSPACE_DELTA_METHOD, WORKSPACE_OBSERVE_METHOD, WORKSPACE_RELEASE_METHOD, WORKSPACE_RETARGET_METHOD, WORKSPACE_UPDATED_METHOD,
   type DaemonWorkspaceQuery, type DaemonWorkspaceObservation,
   type WorkspaceDaemonFact, type WorkspaceSourcePhase, type WorkspaceTranscriptState,
 } from "workbench-shared/workbench/workspace/workspace-observation";
-import { applyObservationDelta } from "workbench-shared/workbench/workspace/observation-patch";
-import { conformDaemonWorkspaceObservation, conformWorkspaceObservationDelta, describeObservationRepairs } from "workbench-shared/workbench/workspace/workspace-observation-conformance";
+import {
+  applyDaemonWorkspaceObservationDelta, conformDaemonWorkspaceObservation, conformWorkspaceObservationDelta, describeObservationRepairs,
+} from "workbench-shared/workbench/workspace/workspace-observation-conformance";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import {
   RELAY_PRESENCE_METHOD, RELAY_REQUEST_METHOD, RELAY_RESULT_METHOD, RelayRequestNotificationSchema,
@@ -773,11 +773,9 @@ export default class WorkbenchDaemonSource {
     }
     let next: DaemonWorkspaceObservation;
     try {
-      const applied = applyObservationDelta(raw, delta.delta, daemonObservationShape(raw.kind),
-        paths => this.options.log({ source: "WS", subject: `daemon ${raw.kind} delta`, status: "repaired", detail: describeObservationRepairs(paths) }));
-      const conformed = conformDaemonWorkspaceObservation(applied);
-      if (!conformed.success || conformed.discardedPaths.length) throw new Error("The daemon delta discarded invalid data.");
-      next = { ...conformed.data, revision: delta.revision };
+      next = { ...applyDaemonWorkspaceObservationDelta(raw, delta.delta,
+        paths => this.options.log({ source: "WS", subject: `daemon ${raw.kind} delta`, status: "repaired", detail: describeObservationRepairs(paths) })),
+      revision: delta.revision };
     } catch (error) {
       this.resync(interest, bounded(error));
       return;

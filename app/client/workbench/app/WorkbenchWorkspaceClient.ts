@@ -6,12 +6,13 @@
  *   briefly after release, retargeting summary batches by id patch; approve network prompts and revoke approved network targets.
  */
 import {
-  WorkspaceQuerySchema, diffThreadSummaryIds, workspaceObservationShape,
+  WorkspaceQuerySchema, diffThreadSummaryIds,
   type ThreadSummariesPatch, type WorkspaceQuery, type WorkspaceObservation, type WorkspaceObservationDelta,
   type WorkspaceSourcePhase, type WorkspaceTranscriptState,
 } from "workbench-shared/workbench/workspace/workspace-observation";
-import { applyObservationDelta } from "workbench-shared/workbench/workspace/observation-patch";
-import { conformWorkspaceObservation, describeObservationRepairs } from "workbench-shared/workbench/workspace/workspace-observation-conformance";
+import {
+  applyWorkspaceObservationDelta, conformWorkspaceObservation, describeObservationRepairs,
+} from "workbench-shared/workbench/workspace/workspace-observation-conformance";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import reportClientSchemaError from "workbench-shared/workbench/report-client-schema-error";
 import { WorkbenchRpcRequestInterruptedError } from "workbench-shared/workbench/WorkbenchRpcSocketClient";
@@ -32,7 +33,9 @@ import {
 import type WorkbenchSocketClient from "workbench-shared/workbench/WorkbenchSocketClient";
 import type { WorkbenchClientNotification } from "workbench-shared/workbench/WorkbenchSocketClient";
 import type { WorkbenchHarness, WorkbenchSendThreadMessageOptions } from "workbench-shared/types";
-import { WorkbenchHarnessSchema, type WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
+import {
+  WorkbenchHarnessSchema, type WorkbenchThreadObservationSnapshot, type WorkbenchThreadRouteTarget,
+} from "workbench-shared/workbench/thread/thread-state";
 import { ThreadReferenceSchema, type ThreadReference } from "workbench-shared/workbench/identity";
 import { defaultProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 
@@ -167,32 +170,35 @@ export default class WorkbenchWorkspaceClient {
     observation.retarget(threadViewQuery(observation.threadId, view));
   }
 
+  /** Resolves the family's first snapshot; `update` receives each later one. Snapshots are already conformed. */
   async observeThread(request: {
     projectId: string; subscriptionId: string;
     target: Exclude<WorkbenchThreadRouteTarget, { kind: "new" | "draft" }>;
-  }, view?: { settledSince: number; focusThreadId?: string }) {
+  }, view: { settledSince: number; focusThreadId?: string } | undefined,
+  update: (snapshot: WorkbenchThreadObservationSnapshot) => void): Promise<WorkbenchThreadObservationSnapshot> {
     this.threadObservations.get(request.subscriptionId)?.release();
     const threadId = request.target.kind === "subagent" ? request.target.parentThreadId : request.target.threadId;
     // Translate replacement query generations into the renderer's retained revision space.
     let revision = 0;
-    const projected = () => {
+    const projected = (): WorkbenchThreadObservationSnapshot | null => {
       const fact = observation.getSnapshot();
       const data = fact.value?.data;
       return data ? { ...data, runtime: fact.value?.runtime ?? {}, subscriptionId: request.subscriptionId, revision,
-        freshness: fact.phase === "current" ? data.freshness : "loading" as const,
-        error: fact.failure ?? data.error } : null;
+        freshness: fact.phase === "current" ? data.freshness : "loading",
+        error: fact.failure?.slice(0, 500) ?? data.error } : null;
     };
     const changed = () => {
       revision++;
       const value = projected();
-      if (value) this.notify({ method: "workbench/thread-state/updated", params: value });
+      if (value) update(value);
     };
     const observation = Object.assign(this.observe(threadViewQuery(threadId, view), changed), { threadId });
     this.threadObservations.set(request.subscriptionId, observation);
     try {
-      const value = await this.waitFor(observation);
-      if (!value.data) throw new Error(value.failure ?? "Thread observation is unavailable.");
-      return { observation: projected() };
+      await this.waitFor(observation);
+      const value = projected();
+      if (!value) throw new Error(observation.getSnapshot().failure ?? "Thread observation is unavailable.");
+      return value;
     } catch (error) {
       if (this.threadObservations.get(request.subscriptionId) === observation) {
         this.threadObservations.delete(request.subscriptionId);
@@ -580,11 +586,8 @@ export default class WorkbenchWorkspaceClient {
     }
     let next: WorkspaceObservation;
     try {
-      const applied = applyObservationDelta(raw, delta.delta, workspaceObservationShape(raw.kind),
-        paths => console.warn(`Workspace ${raw.kind} delta repaired: ${describeObservationRepairs(paths)}`));
-      const conformed = conformWorkspaceObservation(applied);
-      if (!conformed.success || conformed.discardedPaths.length) throw new Error("The workspace delta discarded invalid data.");
-      next = { ...conformed.data, revision: delta.revision };
+      next = { ...applyWorkspaceObservationDelta(raw, delta.delta,
+        paths => console.warn(`Workspace ${raw.kind} delta repaired: ${describeObservationRepairs(paths)}`)), revision: delta.revision };
     } catch (error) {
       this.resync(interest, error instanceof Error ? error.message.slice(0, 300) : "invalid delta");
       return;

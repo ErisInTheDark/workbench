@@ -131,17 +131,10 @@ function WorkbenchThreadClient(
 
   const daemon = new WorkbenchDaemonClient({ request: requestWorkbench });
   const threadObservations = new ThreadObservationController({
-    observe: (request, view) => workspace.observeThread(request, view),
+    observe: (request, view, update) => workspace.observeThread(request, view, update),
     retarget: (subscriptionId, view) => workspace.retargetThread(subscriptionId, view),
     release: subscriptionId => workspace.releaseThread(subscriptionId),
   });
-  lifecycle.addUnsubscribe(workspace.onWorkbenchNotification(notification => {
-    if (notification.method === "workbench/thread-state/updated"
-      && notification.params && typeof notification.params === "object"
-      && "updateKind" in notification.params && notification.params.updateKind === "threadObservation") {
-      threadObservations.accept(notification.params);
-    }
-  }));
 
   let transcriptConformanceReportFailureLogged = false;
   const transcripts = new WorkbenchTranscriptClient({

@@ -2,13 +2,11 @@
  * Exports:
  * - ThreadObservationState: explicit availability of one observed thread family.
  * - ThreadObservationView: which settled subagents a family observation lists, and its focused subagent.
- * - ThreadObservationTransport: workspace-owned acquisition, view retarget and release boundary.
+ * - ThreadObservationTransport: workspace-owned acquisition, conformed snapshot updates, view retarget and release boundary.
  * - getThreadObservationKey: stable project/root-family key.
  * - default ThreadObservationController: share consumer-owned observations, own their settled-subagent views and fence retired replies.
  */
-import { WorkbenchThreadObservationResultSchema, WorkbenchThreadObservationSnapshotSchema, type WorkbenchThreadRouteTarget, type WorkbenchThreadObservationSnapshot } from "workbench-shared/workbench/thread/thread-state";
-import reportClientSchemaError from "workbench-shared/workbench/report-client-schema-error";
-import { z } from "zod";
+import type { WorkbenchThreadRouteTarget, WorkbenchThreadObservationSnapshot } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchSubagentSummary } from "workbench-shared/types";
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
 
@@ -27,7 +25,9 @@ export interface ThreadObservationView {
 }
 
 export interface ThreadObservationTransport {
-  observe: (request: { projectId: string; target: WorkbenchObservedThreadTarget; subscriptionId: string }, view: ThreadObservationView) => Promise<unknown>;
+  /** Resolves the first snapshot and hands every later one to `update`; the workspace owner has already conformed them. */
+  observe: (request: { projectId: string; target: WorkbenchObservedThreadTarget; subscriptionId: string }, view: ThreadObservationView,
+    update: (snapshot: WorkbenchThreadObservationSnapshot) => void) => Promise<WorkbenchThreadObservationSnapshot>;
   /** Changes an open observation's view in place, so its current family stays shown until the new one lands. */
   retarget: (subscriptionId: string, view: ThreadObservationView) => void;
   release: (subscriptionId: string) => Promise<void>;
@@ -38,7 +38,6 @@ export function getThreadObservationKey(projectId: string, target: WorkbenchObse
 }
 
 const idle: ThreadObservationState = { status: "idle", observation: null, error: null };
-const SubscriptionEnvelopeSchema = z.object({ subscriptionId: z.uuid() }).strip();
 interface Observation {
   projectId: string;
   target: WorkbenchObservedThreadTarget;
@@ -132,18 +131,7 @@ export default class ThreadObservationController {
     }] : []) ?? [];
   }
 
-  accept(input: unknown) {
-    const parsed = WorkbenchThreadObservationSnapshotSchema.safeParse(input);
-    if (!parsed.success) {
-      reportClientSchemaError("Invalid live thread observation", parsed.error);
-      const envelope = SubscriptionEnvelopeSchema.safeParse(input);
-      const observation = envelope.success
-        ? [...this.observations.values()].find(record => record.subscriptionId === envelope.data.subscriptionId)
-        : null;
-      if (observation) this.fail(observation, "The server returned invalid live thread state.");
-      return;
-    }
-    const next = parsed.data;
+  accept(next: WorkbenchThreadObservationSnapshot) {
     const observation = [...this.observations.values()].find(record => record.subscriptionId === next.subscriptionId);
     if (observation) this.install(observation, next);
   }
@@ -167,16 +155,11 @@ export default class ThreadObservationController {
     observation.state = { ...observation.state, status: "loading", error: null };
     this.emit(observation);
     try {
-      const response = await this.transport.observe({
+      const snapshot = await this.transport.observe({
         projectId: observation.projectId, target: observation.target, subscriptionId,
-      }, observation.view);
+      }, observation.view, next => this.accept(next));
       if (!this.isCurrent(observation, subscriptionId)) return;
-      const parsed = WorkbenchThreadObservationResultSchema.safeParse(response);
-      if (!parsed.success) {
-        reportClientSchemaError("Invalid thread observation response", parsed.error);
-        throw new Error("The server returned invalid thread state.");
-      }
-      this.install(observation, parsed.data.observation);
+      this.install(observation, snapshot);
     } catch (error) {
       if (this.isCurrent(observation, subscriptionId)) this.fail(observation, error instanceof Error ? error.message : "Thread observation failed.");
     }

@@ -3,14 +3,18 @@
  * - conformWorkspaceObservation: repair app observations, returning conformed app-state payloads.
  * - conformDaemonWorkspaceObservation: repair daemon observations without inventing envelope identity.
  * - conformWorkspaceObservationDelta: reject patches whose conformance discarded operations.
+ * - applyWorkspaceObservationDelta: apply a conformed-per-node delta onto a held app observation, keeping untouched subtrees.
+ * - applyDaemonWorkspaceObservationDelta: the same onto a held daemon observation.
  * - describeObservationRepairs: bounded repair paths without payload values.
  */
 import { z } from "zod";
 import { conformWorkbenchClientStateResponse } from "../../state/workbench-client-state-conformance";
 import { conformToZodSchema, type ZodSchemaRepair } from "../zod-schema-conformer";
+import { applyObservationDelta, type ObservationDelta } from "./observation-patch";
 import {
   DaemonWorkspaceObservationSchema, WorkspaceObservationSchema, WorkspaceObservationDeltaSchema,
-  type WorkspaceObservation, type WorkspaceObservationDelta,
+  daemonObservationShape, workspaceObservationShape,
+  type DaemonWorkspaceObservation, type WorkspaceObservation, type WorkspaceObservationDelta,
 } from "./workspace-observation";
 
 const payload = z.looseObject({ kind: z.string(), data: z.unknown().optional() });
@@ -41,6 +45,27 @@ export function conformWorkspaceObservationDelta(value: unknown): ZodSchemaRepai
     success: false, repairedPaths: result.repairedPaths, discardedPaths: result.discardedPaths,
   };
   return result;
+}
+
+type RepairReport = (paths: PropertyKey[][]) => void;
+
+/**
+ * The kind's shape conforms every field, item and record value a delta changes, so the held value is never reparsed
+ * whole: a tick on a large observation costs its changed node, and untouched subtrees keep their identity for
+ * downstream equality checks. Throws when the delta cannot apply; the holder resyncs.
+ */
+export function applyWorkspaceObservationDelta(value: WorkspaceObservation, delta: ObservationDelta, onRepair?: RepairReport): WorkspaceObservation {
+  const applied = applyObservationDelta(value, delta, workspaceObservationShape(value.kind), onRepair);
+  if (applied.kind !== "appState") return applied;
+  // App state rows reference each other; only a whole pass finds rows a change orphaned.
+  const conformed = conformWorkspaceObservation(applied);
+  if (!conformed.success || conformed.discardedPaths.length) throw new Error("The workspace delta discarded invalid data.");
+  return conformed.data;
+}
+
+export function applyDaemonWorkspaceObservationDelta(value: DaemonWorkspaceObservation, delta: ObservationDelta,
+  onRepair?: RepairReport): DaemonWorkspaceObservation {
+  return applyObservationDelta(value, delta, daemonObservationShape(value.kind), onRepair);
 }
 
 export function describeObservationRepairs(paths: readonly PropertyKey[][]) {
