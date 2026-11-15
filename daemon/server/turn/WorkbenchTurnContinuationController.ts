@@ -106,14 +106,18 @@ export default class WorkbenchTurnContinuationController {
     }, { id: `refresh:${target.turnId}`, input: createWorkbenchThreadRecoveryInput() }, true);
   }
 
-  /** Continue a thread auto resume armed. Re-checked in the lane: a held question, stop or newer turn ends it. Throws only when not scheduled. */
+  /**
+   * Continue a thread auto resume armed. Re-checked in the lane: the lifecycle is the arm, so a held question, stop
+   * or newer user turn ends it; a newer ended turn that left it armed is the resume's own due compaction. Throws only when not scheduled.
+   */
   autoResume(harness: WorkbenchHarness, target: WorkbenchTurnContinuationTarget, resume: WorkbenchTurnAutoResume) {
     this.schedule("auto resume", harness, target, async (signal, threads) => {
       const current = await this.options.readLifecycle(harness, target.threadId);
       if (signal.aborted || !current || !getWorkbenchAutoResumeCause(current.lifecycle)
         || getWorkbenchLifecycleTurnId(current.lifecycle) !== target.turnId) return false;
+      // A turn admitted before its lifecycle publish landed is still live.
       const latest = await threads.latestTurn(target.threadId);
-      return latest?.id === target.turnId && !await threads.isTurnLive(target.threadId, target.turnId);
+      return latest !== null && !await threads.isTurnLive(target.threadId, latest.id);
     }, {
       id: `auto-resume:${target.turnId}`, input: resume.input ?? createWorkbenchThreadRecoveryInput(),
       whenCompactionDue: resume.whenCompactionDue, onStarted: resume.onStarted, onHeld: resume.onHeld, onFailed: resume.onFailed,

@@ -104,14 +104,14 @@ test("refresh yields to a message admitted after the interruption, but reports a
   assert.match(stuck.logs[0]!, /did not stop/u);
 });
 
-test("auto resume starts only over a still-armed lifecycle on its own ended turn, never over a held question", async () => {
+test("auto resume starts only over a still-armed lifecycle with no live turn, never over a held question", async () => {
   const armed: WorkbenchThreadLifecycle = { kind: "needsAttention", reason: "providerFailed", settled: false, turnId, error: "limit", resumeAt: 1 };
   const interrupted: WorkbenchThreadLifecycle = { kind: "needsAttention", reason: "interrupted", settled: false, turnId };
   const question: WorkbenchThreadLifecycle = { kind: "needsAttention", reason: "pendingInput", requestKey: "key", settled: false, turnId };
   const disarmed: WorkbenchThreadLifecycle = { kind: "needsAttention", reason: "providerFailed", settled: false, turnId, error: "limit" };
   for (const variant of [
     { lifecycle: () => question }, { lifecycle: () => disarmed }, { lifecycle: () => working },
-    { lifecycle: () => armed, latest: () => ({ id: "newer-turn", status: "completed" }) },
+    { lifecycle: () => armed, latest: () => ({ id: "user-turn", status: "inProgress" }), live: () => true },
     { lifecycle: () => armed, live: () => true },
   ]) {
     const { owner, events, failures, idle } = fixture(variant);
@@ -130,6 +130,16 @@ test("auto resume starts only over a still-armed lifecycle on its own ended turn
     assert.deepEqual(events, ["resume"]);
     assert.equal(started, 1);
   }
+});
+
+test("auto resume still starts after its due compaction left a newer ended turn that never moved the lifecycle", async () => {
+  const interrupted: WorkbenchThreadLifecycle = { kind: "needsAttention", reason: "interrupted", settled: false, turnId };
+  const { owner, events, idle } = fixture({ lifecycle: () => interrupted, latest: () => ({ id: "compaction-turn", status: "interrupted" }) });
+  let started = 0;
+  owner.autoResume("claude", { threadId, turnId }, { ...resumeOutcome, onStarted: async () => { started += 1; }, onFailed: () => assert.fail("not a failure") });
+  await idle();
+  assert.deepEqual(events, ["resume"]);
+  assert.equal(started, 1);
 });
 
 test("auto resume sends undelivered steers instead of the bare resume, and a failure keeps the thread armed", async () => {
