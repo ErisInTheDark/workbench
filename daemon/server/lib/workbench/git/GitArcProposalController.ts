@@ -702,6 +702,17 @@ export default class GitArcProposalController {
         }
         continue;
       }
+      // Rescinded and superseded are final and status shows neither, so long lifecycles never resolve them one by one.
+      if (summary?.status === "rescinded" || summary?.status === "superseded") continue;
+      // A sealed pending proposal is frozen in its layer until the layer lands, so its summary is its status row; a
+      // coordinator's stack can seal hundreds, which must not each pay a full resolution.
+      const sealingLayer = summary?.status === "proposed"
+        ? layers.find(({ layer: candidate }) => candidate.proposalIds.includes(proposalId))
+        : undefined;
+      if (summary && sealingLayer) {
+        stackedPending.set(sealingLayer.tipCommit, [...stackedPending.get(sealingLayer.tipCommit) ?? [], { proposalId, title: summary.title }]);
+        continue;
+      }
       const { proposal } = await resolveProposalState(this.resolveThreadIdentity, repository, input.threadId, proposalId, {
         includeNewer: false, persistTransitions: false, snapshot,
       });
