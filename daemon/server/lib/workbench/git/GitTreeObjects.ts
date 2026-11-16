@@ -53,12 +53,13 @@ function parseTree(id: string, bytes: Buffer): readonly GitTreeEntry[] {
     const space = bytes.indexOf(0x20, offset);
     const nul = bytes.indexOf(0, space + 1);
     if (space < 0 || nul < 0 || nul + 1 + idBytes > bytes.length) throw new Error(`Git tree ${id} is malformed.`);
+    // A view of the immutable tree bytes the entries already live beside, not a pooled copy per name.
     const nameBytes = bytes.subarray(space + 1, nul);
     entries.push(Object.freeze({
       id: bytes.subarray(nul + 1, nul + 1 + idBytes).toString("hex"),
       mode: bytes.subarray(offset, space).toString("ascii"),
       name: nameBytes.toString("utf8"),
-      nameBytes: Buffer.from(nameBytes),
+      nameBytes,
     }));
     offset = nul + 1 + idBytes;
   }

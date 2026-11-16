@@ -6,6 +6,7 @@
  * - GitArcClaimHolder: one claimed path and the threads holding it.
  */
 import type { ArcOutcome, ProposalMetadata } from "workbench-shared/workbench/git/git-arc-storage";
+import ownedBuffer from "../../../owned-buffer";
 import GitObjectReadSession from "../GitObjectReadSession";
 import GitObjectWriter from "../GitObjectWriter";
 import GitTreeObjects, { type GitTreeEntry } from "../GitTreeObjects";
@@ -227,8 +228,9 @@ export default class GitArcStateTree {
     const [object] = await GitObjectReadSession.read(this.root, [marker.id]);
     if (object?.type !== "blob" || !object.contents) throw new Error(`Git arc state ${where} marker is unreadable.`);
     if (markerContents.size >= MARKER_CACHE_LIMIT) markerContents.delete(markerContents.keys().next().value!);
-    markerContents.set(marker.id, object.contents);
-    return object.contents;
+    const contents = ownedBuffer(object.contents);
+    markerContents.set(marker.id, contents);
+    return contents;
   }
 
   /** Visits each marker at or beneath `start`, naming the repository path relative to `root`. */

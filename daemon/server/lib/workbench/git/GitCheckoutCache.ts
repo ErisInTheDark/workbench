@@ -8,6 +8,7 @@
  */
 import { createHash } from "node:crypto";
 
+import ownedBuffer from "../../owned-buffer";
 import type { GitTreeEdit } from "./GitTreeObjects";
 
 export interface GitCheckoutRepository {
@@ -133,7 +134,7 @@ export default class GitCheckoutCache {
     }
     if (this.#byteTotal + content.length > this.budgetBytes) return;
     // Batch reads hand out views of one large output buffer; a cached view would keep all of it alive.
-    this.#bytes.set(key, Buffer.copyBytesFrom(content));
+    this.#bytes.set(key, ownedBuffer(content));
     this.#byteTotal += content.length;
     kept.add(key);
   }

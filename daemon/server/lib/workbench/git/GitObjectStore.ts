@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 import zlib from "node:zlib";
 
 import ByteBoundedCache from "../../byte-bounded-cache";
+import ownedBuffer from "../../owned-buffer";
 import GitPackIndex from "./GitPackIndex";
 import { applyGitDelta, gitDeltaTargetSize } from "./git-delta";
 import readGitRef, { isGitRefName } from "./git-ref-files";
@@ -386,7 +387,9 @@ export default class GitObjectStore {
   }
 
   #rememberBase(pack: Pack, offset: number, object: ObjectData) {
-    if (object.data.length <= MAX_DELTA_BASE_BYTES) deltaBases.set(`${pack.packFile}\0${offset}`, object, object.data.length);
+    if (object.data.length <= MAX_DELTA_BASE_BYTES) {
+      deltaBases.set(`${pack.packFile}\0${offset}`, { type: object.type, data: ownedBuffer(object.data) }, object.data.length);
+    }
   }
 
   async #packedInfo(startPack: Pack, startOffset: number): Promise<ObjectInfo> {

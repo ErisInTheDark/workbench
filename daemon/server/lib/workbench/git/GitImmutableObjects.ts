@@ -2,10 +2,12 @@
  * Exports:
  * - GitImmutableObject: a found object's identity and, for commits and trees, its raw contents.
  * - default GitImmutableObjects: a process-wide, byte-bounded LRU of found Git objects by repository root and full
- *   object id, so repeated arc reads of the same commits and trees skip inflating them again across operations.
+ *   object id, so repeated arc reads of the same commits and trees skip inflating them again across operations; kept
+ *   contents own exactly their bytes, so the budget is what they really hold.
  * - isFullGitObjectId: whether an expression names one object by its full id rather than a ref or abbreviation.
  */
 import ByteBoundedCache from "../../byte-bounded-cache";
+import ownedBuffer from "../../owned-buffer";
 
 export interface GitImmutableObject {
   objectId: string;
@@ -64,7 +66,7 @@ export default class GitImmutableObjects {
   remember(root: string, objectId: string, object: GitImmutableObject) {
     if (!isFullGitObjectId(objectId) || object.objectId !== objectId) return;
     const keepContents = Boolean(object.contents) && CONTENT_TYPES.has(object.type) && object.size <= MAX_CACHED_OBJECT_BYTES;
-    const entry: GitImmutableObject = { ...object, contents: keepContents ? object.contents : null };
+    const entry: GitImmutableObject = { ...object, contents: keepContents ? ownedBuffer(object.contents!) : null };
     const entryKey = key(root, objectId);
     // An info-only read never downgrades an entry that already holds contents.
     if (this.#entries.peek(entryKey)?.contents && !entry.contents) return;
