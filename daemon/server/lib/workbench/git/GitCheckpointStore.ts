@@ -75,8 +75,12 @@ export class GitCheckpointMissingObjectError extends Error {
   }
 }
 
-/** Lineage steps read one by one (the start and its parent, where lineage outcomes answer) before one batched read. */
-const DEEP_LINEAGE_STEPS = 2;
+/**
+ * Lineage steps read one by one before switching to one batched read of the whole timeline. Transfers, proposals and
+ * seals between claim edits leave a dozen or more checkpoints above the last lineage outcome; the batch costs thousands
+ * of reads on a long timeline, so it is only for lineages that predate those outcomes.
+ */
+const DEEP_LINEAGE_STEPS = 64;
 
 function validateOutcome(value: Partial<ArcOutcome>, sourceCheckpoint: string) {
   if (

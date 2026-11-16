@@ -310,18 +310,19 @@ test("owned checkpoint metadata uses one repository lookup", async () => {
   assert.ok(repository.reads <= 1, `owned checkpoint needed ${repository.reads} reads`);
 });
 
-test("receipt history reads do not grow one repository round trip per ancestor", async (context) => {
-  const short = new HistoryRepository(4);
-  const long = new HistoryRepository(32);
+test("receipt history reads of long unmarked lineages do not grow one repository round trip per ancestor", async (context) => {
+  // Short walks read step by step; a lineage past that switches to one batched timeline read whatever its length.
+  const short = new HistoryRepository(100);
+  const long = new HistoryRepository(200);
   let repository = short;
   context.mock.method(WorkbenchGitRepository, "open", async () => repository);
   const controller = new GitArcProposalController();
   assert.deepEqual(await controller.readAcceptedOutcomes({
-    cwd: pathForHistory, threadId: "history", checkpointCommit: historyCommit(4),
+    cwd: pathForHistory, threadId: "history", checkpointCommit: historyCommit(100),
   }), []);
   repository = long;
   assert.deepEqual(await controller.readAcceptedOutcomes({
-    cwd: pathForHistory, threadId: "history", checkpointCommit: historyCommit(32),
+    cwd: pathForHistory, threadId: "history", checkpointCommit: historyCommit(200),
   }), []);
   assert.ok(long.reads <= short.reads + 2, `history reads grew from ${short.reads} to ${long.reads}`);
 });
