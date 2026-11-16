@@ -1,7 +1,8 @@
 /*
- * No exports. Worker-thread side of GitProcessHost: spawns git, returns its output, and kills it on request, so process
- * creation (synchronous CreateProcess on Windows) never runs on the daemon event loop. Children finish from their exit
- * once their output goes quiet, since another process can inherit a pipe handle and hold it open indefinitely.
+ * No exports. Worker-thread side of GitProcessHost: spawns git, returns its output (or streams it, for sessions fed
+ * through an open stdin), and kills it on request, so process creation (synchronous CreateProcess on Windows) never
+ * runs on the daemon event loop. Children finish from their exit once their output goes quiet, since another process can
+ * inherit a pipe handle and hold it open indefinitely.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { parentPort } from "node:worker_threads";
@@ -68,7 +69,8 @@ function environment(delta: GitProcessEnvironmentDelta) {
   return env;
 }
 
-function start(request: Extract<GitProcessWorkerRequest, { kind: "run" }>) {
+/** Runs a command to completion, or (`open`) keeps its stdin open and streams its stdout back as it arrives. */
+function start(request: Extract<GitProcessWorkerRequest, { kind: "open" | "run" }>) {
   let child: ChildProcessWithoutNullStreams;
   try {
     child = spawn("git", [...DURABLE_WRITES, ...request.args], {
@@ -85,6 +87,11 @@ function start(request: Extract<GitProcessWorkerRequest, { kind: "run" }>) {
   let size = 0;
   let overflow = false;
   child.stdout.on("data", (chunk: Buffer) => {
+    if (request.kind === "open") {
+      const data = bytes(chunk);
+      post({ kind: "chunk", id: request.id, data }, [data.buffer as ArrayBuffer]);
+      return;
+    }
     size += chunk.byteLength;
     if (size > request.maxBuffer) {
       overflow = true;
@@ -107,10 +114,12 @@ function start(request: Extract<GitProcessWorkerRequest, { kind: "run" }>) {
     }, [out.buffer as ArrayBuffer]);
   });
   child.stdin.on("error", () => { /* An early-exiting git closes stdin; its exit code reports the failure. */ });
-  child.stdin.end(request.input ?? undefined);
+  if (request.kind === "run") child.stdin.end(request.input ?? undefined);
 }
 
 port.on("message", (request: GitProcessWorkerRequest) => {
-  if (request.kind === "run") start(request);
+  if (request.kind === "run" || request.kind === "open") start(request);
+  else if (request.kind === "write") children.get(request.id)?.stdin.write(request.input);
+  else if (request.kind === "end") children.get(request.id)?.stdin.end();
   else if (request.kind === "kill") children.get(request.id)?.kill();
 });

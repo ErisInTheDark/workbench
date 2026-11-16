@@ -1,8 +1,8 @@
 /*
  * No exports. Protect the git process host: bounded concurrency, background work yielding to foreground, runs billed to the operations that
  * queued them, spawns counted by subcommand, execFile-compatible failures with masked URL
- * credentials, abort kills, worker loss, a real worker round trip, and real commands finishing while another process holds
- * their pipes, warned about only through an opted-in report.
+ * credentials, abort kills, worker loss, sessions streaming stdout while holding their slot, a real worker round trip, and
+ * real commands finishing while another process holds their pipes, warned about only through an opted-in report.
  */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
@@ -156,6 +156,27 @@ test("a lost worker fails what it was running", async () => {
     worker.emit("exit", 1);
   } finally { console.error = logged; }
   await assert.rejects(pending, GitProcessError);
+});
+
+test("a session streams stdout as it arrives and holds its slot until it exits", async () => {
+  const { worker, host: git } = host(1);
+  const session = await git.open({ args: ["merge-tree", "--stdin"], cwd: "." });
+  const waiting = git.runText({ args: ["status"], cwd: "." });
+  await flush();
+  const open = worker.requests.find(request => request.kind === "open")!;
+  session.write("line\n");
+  assert.deepEqual(worker.requests.at(-1), { kind: "write", id: open.id, input: "line\n" });
+  worker.reply({ kind: "chunk", id: open.id, data: new TextEncoder().encode("answer") });
+  assert.equal((await session.read())?.toString("utf8"), "answer");
+  assert.equal(worker.runs().length, 0, "the session keeps the only slot");
+  const closing = session.close();
+  assert.ok(worker.requests.some(request => request.kind === "end" && request.id === open.id));
+  worker.reply(ok(open.id));
+  await closing;
+  assert.equal(await session.read(), null);
+  await flush();
+  worker.reply(ok(worker.runs()[0]!.id, "next"));
+  assert.equal(await waiting, "next");
 });
 
 test("a real worker runs git", async () => {

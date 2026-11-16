@@ -10,6 +10,7 @@
  * symbolicHead, readBlobAtRef's torn-or-absent check) run in-process through the operation's object store, and only
  * resolveRevision hands user-typed revisions to Git's parser;
  * object writes, tree-to-tree path changes and writeTreeWithPathSources run in-process (GitObjectWriter/GitTreeObjects);
+ * openTreeMerges answers a chain of merges through one `merge-tree --stdin` process (GitMergeTreeSession);
  * readCheckoutBytes reads selected tree entries through Git's checkout filters in one process (filtered-blob-batch),
  * and checkoutInto writes them into a directory through a temporary index, both under the tree's own attributes;
  * listWorktreeChangedPaths reuses the real index's stat cache so clean files are not re-hashed;
@@ -59,6 +60,7 @@ import gitRepositoryFacts from "./git-repository-facts";
 import { readGitRepositoryProcessState } from "./git-repository-process-state";
 import GitTreeObjects, { type GitTreeEdit } from "./GitTreeObjects";
 import { FILTERED_BLOB_BATCH_ARGS, parseFilteredBlobBatch, planFilteredBlobBatch } from "./filtered-blob-batch";
+import GitMergeTreeSession, { mergeTreeArgs, parseMergeTreeOutput, type GitMergeTreeOptions } from "./GitMergeTreeSession";
 import parseGitFileChangeOutput, { parseGitChangeTotalsOutput } from "./git-file-change-output";
 import { BoundaryWalkLimitError, listBoundaryFiles, nestedRepositoryScopes } from "./machine-git-boundaries";
 import { isMachineGitWorktree, machineGitEnvironment, readMachineKnownPaths } from "./machine-git-worktrees";
@@ -142,6 +144,11 @@ function gitProcessLimit(): GitProcessLimit {
  */
 function processEnvironment(root: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, GIT_OPTIONAL_LOCKS: "0", ...machineGitEnvironment(root) };
+}
+
+/** Conflict messages are matched by their English text. */
+function mergeTreeEnvironment(): NodeJS.ProcessEnv {
+  return { ...process.env, LC_ALL: "C" };
 }
 
 function isStdoutCapacityError(error: unknown) {
@@ -1338,34 +1345,25 @@ export default class WorkbenchGitRepository {
       this.resolveTree(stashedTreeish),
     ]);
     const result = await this.runWithInputResult([
-      "merge-tree", "--write-tree", "--name-only", "--messages", "-z", ...favorCurrent ? ["-Xours"] : [], ...renames ? [] : ["-Xno-renames"],
-      `--merge-base=${base}`, current, stashed,
-    ], "", { ...process.env, LC_ALL: "C" }, [0, 1]);
-    const fields = result.stdout.split("\0");
-    const tree = fields.shift()?.trim() ?? "";
-    if (!COMMIT_PATTERN.test(tree)) throw new Error("Git did not return a merged worktree tree.");
-    if (result.exitCode === 0) return { conflictedPaths: [], tree, unsupportedConflictTypes: [] };
+      ...mergeTreeArgs({ favorCurrent, renames }), `--merge-base=${base}`, current, stashed,
+    ], "", mergeTreeEnvironment(), [0, 1]);
+    return parseMergeTreeOutput(result.stdout, result.exitCode === 0);
+  }
 
-    const conflictedPaths: string[] = [];
-    while (fields.length && fields[0]) conflictedPaths.push(fields.shift()!);
-    if (fields[0] === "") fields.shift();
-    const conflictTypes: string[] = [];
-    while (fields.length && fields[0]) {
-      const pathCount = Number(fields.shift());
-      if (!Number.isSafeInteger(pathCount) || pathCount < 0 || fields.length < pathCount + 2) {
-        throw new Error("Git returned invalid merge conflict metadata.");
-      }
-      fields.splice(0, pathCount);
-      const conflictType = fields.shift()!;
-      const message = fields.shift()!;
-      if (conflictType.startsWith("CONFLICT")) conflictTypes.push(conflictType);
-      if (message.includes("Cannot merge binary files:")) conflictTypes.push("CONFLICT (binary)");
-    }
-    const supported = new Set(["CONFLICT (content)", "CONFLICT (contents)", "CONFLICT (add/add)"]);
+  /**
+   * `mergeWorktreeTrees` with fixed options for a chain of merges, answered one at a time by one Git process; close it
+   * once done, since it holds a Git process slot until then.
+   */
+  async openTreeMerges(options: GitMergeTreeOptions) {
+    const session = await GitMergeTreeSession.open(this.root, processEnvironment(this.root, mergeTreeEnvironment()), options);
     return {
-      conflictedPaths: [...new Set(conflictedPaths)].sort((left, right) => left.localeCompare(right)),
-      tree,
-      unsupportedConflictTypes: [...new Set(conflictTypes.filter((type) => !supported.has(type)))].sort(),
+      merge: async (baseTreeish: string | null, currentTreeish: string | null, stashedTreeish: string) => {
+        const [base, current, stashed] = await Promise.all([
+          this.resolveTree(baseTreeish), this.resolveTree(currentTreeish), this.resolveTree(stashedTreeish),
+        ]);
+        return await session.merge(base, current, stashed);
+      },
+      close: async () => await session.close(),
     };
   }
 

@@ -5,9 +5,10 @@
  * - GitProcessRunOptions/GitProcessResult: one buffered git command and its output.
  * - GitProcessWorkerRequest/GitProcessWorkerEvent: the worker message protocol.
  * - gitSubcommand: the subcommand an argument list runs, naming spawns in operation usage.
+ * - GitProcessSession: one git process fed through its stdin, read as its stdout arrives.
  * - default GitProcessHost: run every git subprocess from one worker thread with bounded concurrency, billing each run to the operations
- *   that queued it and reporting slow runs once opted in; `background` marks sweeps whose runs yield to foreground ones;
- *   `gitProcesses` is the daemon's host.
+ *   that queued it and reporting slow runs once opted in; `open` starts a session holding a slot until it exits;
+ *   `background` marks sweeps whose runs yield to foreground ones; `gitProcesses` is the daemon's host.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import path from "node:path";
@@ -21,13 +22,47 @@ export type GitProcessEnvironmentDelta = Record<string, string | null>;
 
 export type GitProcessWorkerRequest =
   | { kind: "run"; id: number; args: string[]; cwd: string; env: GitProcessEnvironmentDelta; input: string | Uint8Array | null; maxBuffer: number }
+  | { kind: "open"; id: number; args: string[]; cwd: string; env: GitProcessEnvironmentDelta }
+  | { kind: "write"; id: number; input: string }
+  | { kind: "end"; id: number }
   | { kind: "kill"; id: number };
 
 export type GitProcessWorkerEvent =
   | { kind: "result"; id: number; code: number | null; signal: NodeJS.Signals | null; overflow: boolean; stdout: Uint8Array; stderr: string }
+  | { kind: "chunk"; id: number; data: Uint8Array }
   | { kind: "spawnError"; id: number; message: string }
   | { kind: "warning"; id: number; subject: string; detail: string };
-type RunOutcome = Exclude<GitProcessWorkerEvent, { kind: "warning" }>;
+type RunOutcome = Exclude<GitProcessWorkerEvent, { kind: "chunk" | "warning" }>;
+
+/** One git process fed through its stdin, for commands such as `merge-tree --stdin` that answer request by request. */
+export interface GitProcessSession {
+  write(input: string): void;
+  /** The next stdout bytes as they arrive, or null once stdout has ended. */
+  read(): Promise<Buffer | null>;
+  /** Ends stdin and waits for the process to exit; rejects like `run` when it exits unsuccessfully. */
+  close(): Promise<void>;
+}
+
+/** Stdout chunks in arrival order for one reader. */
+class ChunkQueue {
+  readonly #chunks: Array<Buffer | null> = [];
+  readonly #waiting: Array<(chunk: Buffer | null) => void> = [];
+  #ended = false;
+
+  push(chunk: Buffer | null) {
+    if (this.#ended) return;
+    if (chunk === null) this.#ended = true;
+    const reader = this.#waiting.shift();
+    if (reader) reader(chunk);
+    else this.#chunks.push(chunk);
+  }
+
+  async next(): Promise<Buffer | null> {
+    if (this.#chunks.length) return this.#chunks.shift()!;
+    if (this.#ended) return null;
+    return await new Promise(resolve => this.#waiting.push(resolve));
+  }
+}
 
 export interface GitProcessRunOptions {
   args: string[];
@@ -70,6 +105,8 @@ interface Queued {
   usage: OperationUsageRecorder;
   queuedAt: number;
   options: GitProcessRunOptions;
+  /** Set for sessions: called with the open session as soon as the process starts, before it exits. */
+  opened?: (session: GitProcessSession) => void;
   resolve: (result: GitProcessResult) => void;
   reject: (error: Error) => void;
 }
@@ -115,6 +152,7 @@ export default class GitProcessHost {
   readonly #queue: Queued[] = [];
   readonly #background = new AsyncLocalStorage<true>();
   readonly #runs = new Map<number, { resolve: (event: RunOutcome) => void }>();
+  readonly #streams = new Map<number, ChunkQueue>();
   readonly #concurrency: number;
   readonly #createWorker: () => Worker;
   readonly #now: () => number;
@@ -146,6 +184,20 @@ export default class GitProcessHost {
     const usage = operationUsage.capture();
     return new Promise((resolve, reject) => {
       this.#queue.push({ background, usage, queuedAt: this.#now(), options, resolve, reject });
+      this.#pump();
+    });
+  }
+
+  /**
+   * Starts one git process fed through its stdin. It holds a concurrency slot until it exits, so callers close it as
+   * soon as their requests are answered; aborting `signal` kills it.
+   */
+  open(options: Omit<GitProcessRunOptions, "input" | "maxBuffer">): Promise<GitProcessSession> {
+    if (options.signal?.aborted) return Promise.reject(abortError(options.signal));
+    const background = this.#background.getStore() ?? false;
+    const usage = operationUsage.capture();
+    return new Promise((opened, reject) => {
+      this.#queue.push({ background, usage, queuedAt: this.#now(), options, opened, resolve: () => {}, reject });
       this.#pump();
     });
   }
@@ -200,20 +252,42 @@ export default class GitProcessHost {
     }
   }
 
-  async #start({ background, usage, queuedAt, options, resolve, reject }: Queued) {
+  async #start({ background, usage, queuedAt, options, opened, resolve: resolveRun, reject: rejectRun }: Queued) {
     const worker = this.#ensureWorker();
     const id = ++this.#nextId;
     const startedAt = this.#now();
     const onAbort = () => worker.postMessage({ kind: "kill", id } satisfies GitProcessWorkerRequest);
     options.signal?.addEventListener("abort", onAbort, { once: true });
-    const event = await new Promise<RunOutcome>(settle => {
-      this.#runs.set(id, { resolve: settle });
+    const exited = new Promise<RunOutcome>(settle => { this.#runs.set(id, { resolve: settle }); });
+    let resolve = resolveRun;
+    let reject = rejectRun;
+    if (opened) {
+      const stream = new ChunkQueue();
+      this.#streams.set(id, stream);
+      const closed = Promise.withResolvers<void>();
+      // A session failing before anyone closes it still reports through close().
+      closed.promise.catch(() => {});
+      resolve = () => closed.resolve();
+      reject = error => closed.reject(error);
+      worker.postMessage({ kind: "open", id, args: options.args, cwd: options.cwd, env: environmentDelta(options.env) } satisfies GitProcessWorkerRequest);
+      opened({
+        write: input => worker.postMessage({ kind: "write", id, input } satisfies GitProcessWorkerRequest),
+        read: async () => await stream.next(),
+        close: async () => {
+          worker.postMessage({ kind: "end", id } satisfies GitProcessWorkerRequest);
+          await closed.promise;
+        },
+      });
+    } else {
       worker.postMessage({
         kind: "run", id, args: options.args, cwd: options.cwd, env: environmentDelta(options.env),
         input: options.input ?? null, maxBuffer: options.maxBuffer ?? DEFAULT_MAX_BUFFER,
       } satisfies GitProcessWorkerRequest);
-    });
+    }
+    const event = await exited;
     this.#runs.delete(id);
+    this.#streams.get(id)?.push(null);
+    this.#streams.delete(id);
     options.signal?.removeEventListener("abort", onAbort);
     const command = maskUrlCredentials(`git ${options.args.join(" ")}`).slice(0, 300);
     const endedAt = this.#now();
@@ -278,6 +352,7 @@ export default class GitProcessHost {
 
   #receive(event: GitProcessWorkerEvent) {
     if (event.kind === "warning") this.#reportSlowRun?.({ source: "GIT", subject: event.subject, status: "warning", detail: event.detail });
+    else if (event.kind === "chunk") this.#streams.get(event.id)?.push(Buffer.from(event.data.buffer, event.data.byteOffset, event.data.byteLength));
     else this.#runs.get(event.id)?.resolve(event);
   }
 

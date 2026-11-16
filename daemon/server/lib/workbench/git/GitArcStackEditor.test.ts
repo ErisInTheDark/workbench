@@ -2,8 +2,9 @@
  * Exports: none. Protect stack edits: revisions and restacks rebase later proposals by merge so layer tips keep every
  * proposal's work, publish atomically, never touch the worktree, return released paths to active claims, heal proposals
  * sealed twice, fold in either direction, keep partial folds' conflicting files at their source, write nothing on dry
- * runs, reject only when they would change a file another thread holds, and rebase proposals on files nothing beneath
- * them changed without a Git merge. Also covers unstack and retention of inherited stack tips.
+ * runs, reject only when they would change a file another thread holds, rebase proposals on files nothing beneath
+ * them changed without a Git merge, and answer the real merges through one Git process. Also covers unstack and
+ * retention of inherited stack tips.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -157,13 +158,16 @@ test("a restack conflict names everything in the way, and exactly those strips a
   const { first, only, second, third } = state;
   const files = ["shared.txt", "first.txt", "second.txt", "third.txt"];
   const [refsBefore, worktree] = [await refs(), await worktreeFiles(files)];
-  await assert.rejects(controller.restackArc({ cwd, threadId: "owner", drop: [first] }), (error) => {
+  const conflicting = operationUsage.track("conflicting restack", async () => await controller.restackArc({ cwd, threadId: "owner", drop: [first] }));
+  await assert.rejects(conflicting.completion, (error) => {
     assert.ok(error instanceof GitArcRejectionError);
     assert.deepEqual(error.rejection, { reason: "restackConflict", paths: ["shared.txt"], proposalId: second, title: "second" });
     for (const named of [`${second}=shared.txt`, `${third}=shared.txt`, `dropping: ${only}`]) assert.ok(error.message.includes(named), named);
     assert.ok(!error.message.includes(`${only}=`), "a proposal a strip would empty needs a drop, not a strip");
     return true;
   });
+  // Every later layer edits shared.txt, so each needs a real merge; one Git process answers them all.
+  assert.equal(conflicting.usage.spawns["merge-tree"], 1);
   assert.deepEqual(await refs(), refsBefore);
 
   const { usage, completion } = operationUsage.track("restack", async () => await controller.restackArc({

@@ -106,6 +106,25 @@ export function invalidRestack(message: string): never {
   throw new GitArcRejectionError({ reason: "invalidRestackTarget" }, message);
 }
 
+const COUNTING_CONCURRENCY = 2;
+
+/** Runs at most `limit` works at once, starting waiting ones in order. */
+function concurrencyLimit(limit: number) {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  return async <T>(work: () => Promise<T>): Promise<T> => {
+    if (active >= limit) await new Promise<void>(resolve => waiting.push(resolve));
+    else active += 1;
+    try {
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active -= 1;
+    }
+  };
+}
+
 const lowIndex = (fold: GitArcStackFold) => Math.min(fold.sourceIndex, fold.targetIndex);
 const highIndex = (fold: GitArcStackFold) => Math.max(fold.sourceIndex, fold.targetIndex);
 
@@ -117,6 +136,11 @@ export default class GitArcStackRebuild {
   };
   /** Files each fold moves this pass, by source id. */
   private readonly moving = new Map<string, ReadonlySet<string>>();
+  /** One `merge-tree --stdin` process per option set answers every merge of the pass. */
+  readonly #mergeSessions = new Map<boolean, ReturnType<WorkbenchGitRepository["openTreeMerges"]>>();
+  /** Change totals count beside later merges, a few at a time, so they never crowd out other threads' Git work. */
+  readonly #counting = concurrencyLimit(COUNTING_CONCURRENCY);
+  #closing: PromiseSettledResult<void>[] = [];
 
   constructor(
     private readonly repository: WorkbenchGitRepository,
@@ -132,60 +156,113 @@ export default class GitArcStackRebuild {
     }
   }
 
+  /**
+   * Layer trees build in stack order, since each rebases onto the tree below; a layer's commit waits only for its change
+   * totals and the commit below, so totals are counted alongside later layers' merges. The pass records each layer in
+   * stack order once its commit exists.
+   */
   async run(): Promise<GitArcStackPass> {
+    const pass = await this.#run().finally(async () => {
+      // Sessions close even when the pass fails; a failed close then fails only a pass that otherwise succeeded.
+      this.#closing = await Promise.allSettled([...this.#mergeSessions.values()].map(async session => await (await session).close()));
+    });
+    const failed = this.#closing.find((closed): closed is PromiseRejectedResult => closed.status === "rejected");
+    if (failed) throw failed.reason;
+    return pass;
+  }
+
+  async #run(): Promise<GitArcStackPass> {
     const { chain, groups, oldTop, startIndex } = this.input;
     const startLayer = groups[startIndex]!.layer;
-    let base = startLayer ? startLayer.parent : oldTop;
+    const startBase = startLayer ? startLayer.parent : oldTop;
+    let below: { commit: Promise<string | null>; tree: string } = { commit: Promise.resolve(startBase), tree: await this.repository.resolveTree(startBase) };
     let baseChanged = false;
+    const recordInOrder: Array<() => Promise<void>> = [];
     this.pass.topLayerTip = startLayer ? chain[startIndex - 1]?.tipCommit ?? null : this.input.stackTip;
     for (const { tipCommit } of chain.slice(0, startIndex)) this.pass.layerTips.add(tipCommit);
-    for (let index = startIndex; index < groups.length; index++) {
-      const group = groups[index]!;
-      const results: GroupResult[] = [];
-      for (const proposal of group.proposals) {
-        // Unsealed proposals rebase only when they built on the old top.
-        const rebases = baseChanged && (Boolean(group.layer) || proposal.metadata.baseCommit === oldTop);
-        const result = await this.rebuildProposal(proposal, index, base, rebases);
-        if (result) results.push(result);
+    try {
+      for (let index = startIndex; index < groups.length; index++) {
+        const group = groups[index]!;
+        const onto = below;
+        const results: GroupResult[] = [];
+        const rebased = new Set<GroupResult>();
+        for (const proposal of group.proposals) {
+          // Unsealed proposals rebase only when they built on the old top.
+          const rebases = baseChanged && (Boolean(group.layer) || proposal.metadata.baseCommit === oldTop);
+          const result = await this.rebuildProposal(proposal, index, onto.tree, rebases);
+          if (!result) continue;
+          results.push(result);
+          if (rebases) rebased.add(result);
+        }
+        this.claimFoldOverlaps(results, index);
+        for (const result of results) {
+          const { foldedIn: _foldedIn, ...rebuilt } = result;
+          this.pass.rebuilt.push(rebuilt);
+          // A rebased proposal built on the tree below; its stack base is that layer's commit once it exists.
+          if (rebased.has(result)) recordInOrder.push(async () => { rebuilt.base = await onto.commit; });
+        }
+        if (!group.layer) continue;
+        const layer = group.layer;
+        const stored = await this.store.readCheckpoint(layer.layer.threadId, layer.tipCommit);
+        const metadata = stored.metadata;
+        const stackLayer = metadata?.stackLayer;
+        if (!metadata || !stackLayer) throw new Error("The sealed proposal layer is unavailable.");
+        const recordReplaced = () => {
+          this.pass.layerDeletes.push({ oldValue: layer.tipCommit, ref: stored.checkpointRef });
+          this.pass.replacedLayerRefs.push(stored.checkpointRef);
+        };
+        baseChanged = true;
+        if (!results.length) {
+          recordInOrder.push(async () => {
+            recordReplaced();
+            const kept = await onto.commit;
+            if (kept) this.pass.layerCommits.set(layer.tipCommit, kept);
+          });
+          continue;
+        }
+        let tree = onto.tree;
+        for (const result of results) tree = await this.repository.writeTreeWithPathsFromSource(tree, result.tree, result.paths);
+        const counted = { base: layer.parent, proposals: stackLayer.proposals };
+        const totals = Promise.all(results.map(async (result): Promise<GitArcStackedProposal> => ({
+          changes: await this.keptChanges(counted, result, onto.tree)
+            ?? await this.#counting(async () => await this.repository.buildChangeTotals(onto.tree, result.tree, result.paths)),
+          ...this.messageOf(result.proposal),
+          proposalId: result.newId ?? result.proposal.metadata.proposalId,
+        })));
+        const layerTree = tree;
+        const built = (async () => {
+          const [proposals, parent, template] = await Promise.all([totals, onto.commit, this.repository.readCommit(layer.tipCommit)]);
+          const proposalIds = proposals.map(({ proposalId }) => proposalId);
+          const message = checkpointMessage({
+            ...metadata,
+            scopePaths: [...new Set(results.flatMap(({ paths }) => paths))].sort(),
+            stackLayer: { ...stackLayer, proposalIds, proposals },
+          } satisfies CheckpointMetadata);
+          return { commit: await this.repository.createCommitFromTree(layerTree, parent, message, template), proposalIds };
+        })();
+        // Awaited in order below, or abandoned when an earlier layer fails; neither may surface as unhandled.
+        totals.catch(() => {});
+        built.catch(() => {});
+        recordInOrder.push(async () => {
+          recordReplaced();
+          const { commit, proposalIds } = await built;
+          const nextRef = stored.checkpointRef.replace(/-[a-f0-9]{7,64}$/iu, `-${commit.slice(0, 8)}`);
+          this.pass.layerUpdates.push({ newValue: commit, oldValue: null, ref: nextRef });
+          this.pass.replacedLayerRefs.push(nextRef);
+          this.pass.layerCommits.set(layer.tipCommit, commit);
+          this.pass.layerTips.add(commit);
+          this.pass.resultLayers.push({ proposalIds, title: stackLayer.title });
+          this.pass.topLayerTip = commit;
+        });
+        const commit = built.then(({ commit: next }) => next);
+        commit.catch(() => {});
+        below = { commit, tree: layerTree };
       }
-      this.claimFoldOverlaps(results, index);
-      this.pass.rebuilt.push(...results.map(({ foldedIn: _foldedIn, ...result }) => result));
-      if (!group.layer) continue;
-      const stored = await this.store.readCheckpoint(group.layer.layer.threadId, group.layer.tipCommit);
-      if (!stored.metadata?.stackLayer) throw new Error("The sealed proposal layer is unavailable.");
-      this.pass.layerDeletes.push({ oldValue: group.layer.tipCommit, ref: stored.checkpointRef });
-      this.pass.replacedLayerRefs.push(stored.checkpointRef);
-      baseChanged = true;
-      if (!results.length) {
-        if (base) this.pass.layerCommits.set(group.layer.tipCommit, base);
-        continue;
-      }
-      let tree = await this.repository.resolveTree(base);
-      for (const result of results) tree = await this.repository.writeTreeWithPathsFromSource(tree, result.tree, result.paths);
-      const counted = { base: group.layer.parent, proposals: stored.metadata.stackLayer.proposals };
-      const layerBase = base;
-      const proposals = await Promise.all(results.map(async (result): Promise<GitArcStackedProposal> => ({
-        changes: await this.keptChanges(counted, result, layerBase)
-          ?? await this.repository.buildChangeTotals(layerBase, result.tree, result.paths),
-        ...this.messageOf(result.proposal),
-        proposalId: result.newId ?? result.proposal.metadata.proposalId,
-      })));
-      const proposalIds = proposals.map(({ proposalId }) => proposalId);
-      const metadata: CheckpointMetadata = {
-        ...stored.metadata,
-        scopePaths: [...new Set(results.flatMap(({ paths }) => paths))].sort(),
-        stackLayer: { ...stored.metadata.stackLayer, proposalIds, proposals },
-      };
-      const next = await this.repository.createCommitFromTree(tree, base, checkpointMessage(metadata), await this.repository.readCommit(group.layer.tipCommit));
-      const nextRef = stored.checkpointRef.replace(/-[a-f0-9]{7,64}$/iu, `-${next.slice(0, 8)}`);
-      this.pass.layerUpdates.push({ newValue: next, oldValue: null, ref: nextRef });
-      this.pass.replacedLayerRefs.push(nextRef);
-      this.pass.layerCommits.set(group.layer.tipCommit, next);
-      this.pass.layerTips.add(next);
-      this.pass.resultLayers.push({ proposalIds, title: stored.metadata.stackLayer.title });
-      base = next;
-      this.pass.topLayerTip = next;
+    } finally {
+      // Layer commits still in flight finish before the pass returns or rethrows, so nothing writes after it settles.
+      await Promise.allSettled([below.commit]);
     }
+    for (const record of recordInOrder) await record();
     return this.pass;
   }
 
@@ -337,7 +414,16 @@ export default class GitArcStackRebuild {
   }) {
     const disjoint = await this.disjointMerge(base, ours, theirs);
     if (disjoint) return disjoint;
-    const result = await this.repository.mergeWorktreeTrees(base, ours, theirs, { favorCurrent, renames: false });
+    let session = this.#mergeSessions.get(favorCurrent);
+    if (!session) {
+      session = this.repository.openTreeMerges({ favorCurrent, renames: false });
+      // A session that never opened has nothing to close; the merge awaiting it reports the failure.
+      this.#mergeSessions.set(favorCurrent, session.catch(error => {
+        this.#mergeSessions.delete(favorCurrent);
+        throw error;
+      }));
+    }
+    const result = await (await session).merge(base, ours, theirs);
     const conflicted = result.conflictedPaths;
     if (!conflicted.length && !result.unsupportedConflictTypes.length) return result.tree;
     if (this.input.revise || !conflicted.length) throw this.conflict(proposalId, conflicted);
