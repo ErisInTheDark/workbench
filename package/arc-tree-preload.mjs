@@ -6,14 +6,15 @@
  * sibling's later or partial edit instead fetches the baseline bytes from the daemon, as the manifest's loading caller,
  * so a live edit never shows through.
  * Node's module resolver stats files internally, so it still finds hidden files; reading them then fails as missing.
+ * Held files another thread deleted on disk still resolve and load as modules, so the caller's baseline stays whole.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import module, { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { decodeArcHeldFrame } from "./arc-held-wire.mjs";
 import { ARC_TREE_MANIFEST_ENV, arcTreePathKey, readArcTreeManifest } from "./arc-tree-manifest.mjs";
 
@@ -23,6 +24,8 @@ import { ARC_TREE_MANIFEST_ENV, arcTreePathKey, readArcTreeManifest } from "./ar
 
 const PRELOAD_OPTION = `--import ${import.meta.url}`;
 const FETCH_SCRIPT = fileURLToPath(new URL("./arc-tree-fetch.mjs", import.meta.url));
+/** What Node and TypeScript loaders try after an extensionless or `.js` specifier. */
+const MODULE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".json"];
 
 /**
  * One held path's bytes in its immutable baseline tree, through the daemon; throws rather than ever falling back to disk.
@@ -120,6 +123,7 @@ function install({ held: shipped, verified }) {
     readFileSync: /** @type {LooseFunction} */ (fs.readFileSync),
     readdir: /** @type {LooseFunction} */ (fs.readdir),
     readdirSync: /** @type {LooseFunction} */ (fs.readdirSync),
+    realpath: /** @type {LooseFunction} */ (fs.realpath),
     stat: /** @type {LooseFunction} */ (fs.stat),
     statSync: /** @type {LooseFunction} */ (fs.statSync),
   };
@@ -140,7 +144,39 @@ function install({ held: shipped, verified }) {
     return await promiseStat.call(promises, target, options);
   };
 
+  /**
+   * A held file the arc tree has but disk lacks: another thread deleted it, and the caller's baseline still needs it.
+   * @param {unknown} target
+   */
+  const heldOnlyHere = (target) => presence(target) === true && !original.existsSync(/** @type {fs.PathLike} */ (target));
+  /** @param {LooseFunction} realpath */
+  const realpathOf = (realpath) => (/** @type {unknown} */ target, /** @type {unknown[]} */ ...args) => (
+    heldOnlyHere(target) ? path.resolve(String(target instanceof URL ? fileURLToPath(target) : target)) : realpath(target, ...args)
+  );
+  const realpathSync = Object.assign(realpathOf(/** @type {LooseFunction} */ (fs.realpathSync)), {
+    native: realpathOf(/** @type {LooseFunction} */ (fs.realpathSync.native)),
+  });
+  /**
+   * The held-only file a module specifier names, trying the extensions and index files Node and TypeScript loaders would.
+   * @param {string} specifier @param {string | undefined} parentURL
+   */
+  const heldModule = (specifier, parentURL) => {
+    if (!specifier.startsWith(".") && !specifier.startsWith("file:") && !path.isAbsolute(specifier)) return null;
+    const parent = parentURL?.startsWith("file:") ? path.dirname(fileURLToPath(parentURL)) : process.cwd();
+    const base = specifier.startsWith("file:") ? fileURLToPath(specifier) : path.resolve(parent, specifier);
+    const stem = base.replace(/\.(?:c|m)?js$/u, "");
+    const candidates = [base, ...MODULE_EXTENSIONS.map(extension => `${stem}${extension}`), ...MODULE_EXTENSIONS.map(extension => path.join(base, `index${extension}`))];
+    const found = candidates.find(heldOnlyHere);
+    return found ? pathToFileURL(found).href : null;
+  };
+
   Object.assign(fs, {
+    realpathSync,
+    /** @param {unknown} target @param {unknown[]} args */
+    realpath(target, ...args) {
+      if (!heldOnlyHere(target)) return original.realpath.call(fs, target, ...args);
+      later(callbackOf(args), null, path.resolve(String(target instanceof URL ? fileURLToPath(target) : target)));
+    },
     /** @param {unknown} target @param {unknown} [options] */
     readFileSync(target, options) {
       const content = held(target);
@@ -163,7 +199,8 @@ function install({ held: shipped, verified }) {
     },
     /** @param {fs.PathLike} target */
     existsSync(target) {
-      return presence(target) === null ? false : original.existsSync(target);
+      const present = presence(target);
+      return present === null ? false : present === true || original.existsSync(target);
     },
     /** @param {fs.PathLike} target @param {number} [mode] */
     accessSync(target, mode) {
@@ -208,6 +245,27 @@ function install({ held: shipped, verified }) {
     },
   });
   syncBuiltinESMExports();
+  // Module resolution stats files where no fs patch reaches; a held-only file resolves here once Node finds nothing.
+  module.registerHooks?.({
+    resolve(specifier, context, nextResolve) {
+      try {
+        return nextResolve(specifier, context);
+      } catch (error) {
+        const url = heldModule(specifier, context.parentURL);
+        if (!url) throw error;
+        return { url, shortCircuit: true };
+      }
+    },
+    load(url, context, nextLoad) {
+      try {
+        return nextLoad(url, context);
+      } catch (error) {
+        const content = url.startsWith("file:") && heldOnlyHere(fileURLToPath(url)) ? held(fileURLToPath(url)) : null;
+        if (!content) throw error;
+        return { format: context.format ?? "commonjs", source: content, shortCircuit: true };
+      }
+    },
+  });
 }
 
 const manifest = process.env[ARC_TREE_MANIFEST_ENV];

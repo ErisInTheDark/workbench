@@ -241,10 +241,6 @@ export default class WorkbenchArcTree {
     return content === undefined ? fs.existsSync(resolved) : content !== null;
   }
 
-  get deletedOnDisk() {
-    return [...this.files].flatMap(([target, content]) => content !== null && !fs.existsSync(target) ? [target] : []);
-  }
-
   async nodeEnvironment({ env = process.env, directory } = {}) {
     if (this.isEmpty) return {};
     const parent = path.resolve(this.cwd, directory ?? path.join("node_modules", ".cache", "wb-arc-tree"));

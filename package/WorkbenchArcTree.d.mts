@@ -59,11 +59,9 @@ export default class WorkbenchArcTree implements AsyncDisposable {
   readFile(path: string): Promise<Buffer>;
   readFile(path: string, encoding: BufferEncoding): Promise<string>;
   exists(path: string): boolean;
-  /** Absolute held paths this tree has but disk lacks; in-process reads see them, Node children cannot. */
-  readonly deletedOnDisk: string[];
   /**
-   * Variables to merge into a Node child's environment so it and its Node descendants read this tree. Empty when
-   * nothing is held. Names a content-addressed manifest holding only bytes that differed from disk, written once per
+   * Variables to merge into a Node child's environment so it and its Node descendants read this tree, including held
+   * files another thread deleted on disk, which still read, resolve and load as modules. Empty when nothing is held. Names a content-addressed manifest holding only bytes that differed from disk, written once per
    * view and reused by later runs; children use a held path's disk bytes only while they still hash to the baseline.
    */
   nodeEnvironment(options?: WorkbenchArcTreeNodeEnvironmentOptions): Promise<Record<string, string>>;

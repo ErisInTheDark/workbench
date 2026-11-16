@@ -16,11 +16,17 @@ const PROBE = `
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 const [directory, role] = process.argv.slice(2);
 const at = name => path.join(directory, name);
 const outcome = run => { try { run(); return "ok"; } catch (error) { return error.code; } };
+const required = createRequire(at("probe.mjs"));
 console.log(JSON.stringify({
+  deletedRequire: required("./deleted-module"),
+  deletedImport: (await import(pathToFileURL(at("deleted-module.cjs")).href)).default,
+  deletedExists: fs.existsSync(at("deleted-module.cjs")),
   held: fs.readFileSync(at("held.txt"), "utf8"),
   heldPromise: await readFile(at("held.txt"), "utf8"),
   plain: fs.readFileSync(at("plain.txt"), "utf8"),
@@ -91,7 +97,12 @@ test("node processes and their node children read held paths from the arc tree",
   await fs.writeFile(path.join(root, "hidden.txt"), "another thread's new file");
   await fs.writeFile(path.join(root, "plain.txt"), "plain");
   await fs.writeFile(path.join(root, "probe.mjs"), PROBE);
-  await using tree = WorkbenchArcTree.fromFiles(root, new Map([["held.txt", Buffer.from("baseline")], ["hidden.txt", null]]));
+  // Another thread deleted this module on disk; the caller's baseline still has it, and its importers still need it.
+  await using tree = WorkbenchArcTree.fromFiles(root, new Map([
+    ["held.txt", Buffer.from("baseline")],
+    ["hidden.txt", null],
+    ["deleted-module.cjs", Buffer.from("module.exports = 'baseline module';")],
+  ]));
   const environment = await tree.nodeEnvironment({ directory: path.join(temporary.path, "manifests") });
 
   const { stderr, stdout } = await promisify(execFile)(process.execPath, [path.join(root, "probe.mjs"), root], {
@@ -99,6 +110,9 @@ test("node processes and their node children read held paths from the arc tree",
   });
   assert.equal(stderr, "", "the preload adds no warnings to processes callers watch");
   assert.deepEqual(JSON.parse(stdout), {
+    deletedRequire: "baseline module",
+    deletedImport: "baseline module",
+    deletedExists: true,
     held: "baseline",
     heldPromise: "baseline",
     plain: "plain",

@@ -75,8 +75,6 @@ export default class ClaimedProjectTestCommand {
   private async execute(root: string, env: NodeJS.ProcessEnv, output: (message: string) => void, files: string[]) {
     if (this.options.run) return await this.options.run(files);
     await using tree = await WorkbenchArcTree.load({ cwd: root, env, fetch: this.options.fetch, warn: output });
-    const deleted = tree.deletedOnDisk.map(target => path.relative(root, target).replaceAll("\\", "/"));
-    if (deleted.length) output(`arc tree: other threads deleted these files on disk, so tests can't see your baseline copies: ${deleted.join(", ")}`);
     const environment = await tree.nodeEnvironment({ env, directory: WorkbenchTemporaryDirectory.rootPath });
     const runner = new ProjectTestRunner(root, { environment });
     if (tree.isEmpty) return await runner.run(files);
