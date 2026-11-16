@@ -5,10 +5,29 @@
  *   whole process, so reload generations share it instead of each filling their own.
  */
 
-interface Store<T> {
-  // Map iteration order is insertion order, so re-inserting on use makes the first key the least recently used.
-  entries: Map<string, { value: T; bytes: number }>;
+interface Entry<T> {
+  key: string;
+  value: T;
   bytes: number;
+  older: Entry<T> | null;
+  newer: Entry<T> | null;
+}
+
+/**
+ * Recency is a linked list, so use and eviction are constant time. Evicting by iterating a Map from its start walked the
+ * holes every earlier delete left there, which grew with churn until one insert held the event loop for seconds.
+ */
+interface Store<T> {
+  entries: Map<string, Entry<T>>;
+  oldest: Entry<T> | null;
+  newest: Entry<T> | null;
+  bytes: number;
+}
+
+const STORE_VERSION = 2;
+
+function emptyStore<T>(): Store<T> {
+  return { entries: new Map(), oldest: null, newest: null, bytes: 0 };
 }
 
 export default class ByteBoundedCache<T> {
@@ -17,11 +36,15 @@ export default class ByteBoundedCache<T> {
    * strings), never objects or functions of reloadable code, since they outlive the generation that stored them.
    */
   static processWide<T>(name: string, budget: number) {
-    const key = Symbol.for(`workbench.byteBoundedCache.${name}.v1`);
+    const key = Symbol.for(`workbench.byteBoundedCache.${name}.v${STORE_VERSION}`);
     let store = Reflect.get(globalThis, key) as Store<T> | undefined;
     if (!store) {
-      store = { entries: new Map(), bytes: 0 };
+      store = emptyStore();
       Reflect.set(globalThis, key, store);
+      // An older generation's store shape is unreadable here; dropping its entries frees its budget.
+      const previous = Symbol.for(`workbench.byteBoundedCache.${name}.v${STORE_VERSION - 1}`);
+      (Reflect.get(globalThis, previous) as { entries?: Map<unknown, unknown> } | undefined)?.entries?.clear();
+      Reflect.deleteProperty(globalThis, previous);
     }
     return new ByteBoundedCache<T>(budget, store);
   }
@@ -29,7 +52,7 @@ export default class ByteBoundedCache<T> {
   readonly #store: Store<T>;
 
   constructor(private readonly budget: number, store?: Store<T>) {
-    this.#store = store ?? { entries: new Map(), bytes: 0 };
+    this.#store = store ?? emptyStore();
   }
 
   get bytes() {
@@ -39,8 +62,8 @@ export default class ByteBoundedCache<T> {
   get(key: string) {
     const entry = this.#store.entries.get(key);
     if (!entry) return undefined;
-    this.#store.entries.delete(key);
-    this.#store.entries.set(key, entry);
+    this.#unlink(entry);
+    this.#append(entry);
     return entry.value;
   }
 
@@ -51,20 +74,38 @@ export default class ByteBoundedCache<T> {
 
   delete(key: string) {
     const entry = this.#store.entries.get(key);
-    if (!entry) return;
-    this.#store.entries.delete(key);
-    this.#store.bytes -= entry.bytes;
+    if (entry) this.#remove(entry);
   }
 
   set(key: string, value: T, bytes: number) {
     this.delete(key);
     if (bytes > this.budget) return;
-    this.#store.entries.set(key, { value, bytes });
+    const entry: Entry<T> = { key, value, bytes, older: null, newer: null };
+    this.#store.entries.set(key, entry);
     this.#store.bytes += bytes;
-    for (const [oldest, entry] of this.#store.entries) {
-      if (this.#store.bytes <= this.budget) break;
-      this.#store.entries.delete(oldest);
-      this.#store.bytes -= entry.bytes;
-    }
+    this.#append(entry);
+    while (this.#store.bytes > this.budget && this.#store.oldest) this.#remove(this.#store.oldest);
+  }
+
+  #remove(entry: Entry<T>) {
+    this.#store.entries.delete(entry.key);
+    this.#store.bytes -= entry.bytes;
+    this.#unlink(entry);
+  }
+
+  #unlink(entry: Entry<T>) {
+    if (entry.older) entry.older.newer = entry.newer;
+    else this.#store.oldest = entry.newer;
+    if (entry.newer) entry.newer.older = entry.older;
+    else this.#store.newest = entry.older;
+    entry.older = null;
+    entry.newer = null;
+  }
+
+  #append(entry: Entry<T>) {
+    entry.older = this.#store.newest;
+    if (this.#store.newest) this.#store.newest.newer = entry;
+    else this.#store.oldest = entry;
+    this.#store.newest = entry;
   }
 }
