@@ -41,6 +41,7 @@ import { StringDecoder } from "node:string_decoder";
 
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import { logProcess } from "workbench-shared/process/process-log";
+import { yieldEventLoopSlice } from "../../event-loop-slice";
 import operationUsage from "../../operation-usage";
 import WorkbenchTemporaryDirectory from "../WorkbenchTemporaryDirectory";
 import GitCommitRefLocator from "./GitCommitRefLocator";
@@ -599,6 +600,8 @@ export default class WorkbenchGitRepository {
     const batch = await this.readObjects(commits);
     const result: GitCommitBatch = { commits: new Map(), errors: batch.errors };
     for (const [requestedCommit, object] of batch.objects) {
+      // Checkpoint messages run to tens of kilobytes each, so decoding a long history in one go holds the event loop.
+      await yieldEventLoopSlice();
       if (!object || object.type !== "commit") {
         result.errors.set(requestedCommit, object
           ? `Git object ${object.objectId} is not a commit.`
