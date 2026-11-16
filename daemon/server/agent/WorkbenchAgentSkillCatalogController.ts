@@ -89,9 +89,9 @@ export default class WorkbenchAgentSkillCatalogController {
     return await this.operations.readInstructionOverlays({ projectRoot: project && project.kind !== "workbench-library" ? project.root : null });
   }
 
-  /** The skills a message in this project can activate: the same list `readSkills` gives the composer. */
+  /** The skills a message in this project can activate: the same list `readSkills` gives the composer, which mirrored the library. */
   async readActivatableSkills(projectId: string) {
-    return await this.activeSkillSummaries(await this.readProjectSkills(projectId));
+    return await this.activeSkillSummaries(await this.readProjectSkills(projectId), { mirror: false });
   }
 
   private async readProjectSkills(projectId: string | null) {
@@ -99,8 +99,8 @@ export default class WorkbenchAgentSkillCatalogController {
     return project && project.kind !== "workbench-library" ? await this.operations.listProjectSkills(project.root) : EMPTY_PROJECT_SKILLS;
   }
 
-  private async activeSkillSummaries(projectSkills: WorkbenchProjectSkills) {
-    return (await this.operations.listActiveSkills(projectSkills))
+  private async activeSkillSummaries(projectSkills: WorkbenchProjectSkills, options?: { mirror: boolean }) {
+    return (await this.operations.listActiveSkills(projectSkills, undefined, options))
       .map(({ description, name, path, relativePath }) => ({ description, name, path, relativePath }));
   }
 }

@@ -1,18 +1,20 @@
 /*
- * Exports: none. Protect the loose object file bound: however many reads and writes start together, at most
- * OBJECT_FILE_SLOTS run at once, every one still runs, and a failing one frees its slot.
+ * Exports: none. Protect the bulk I/O lane: it leaves at least one pool thread free, and however much work starts
+ * together, at most BULK_IO_SLOTS run at once, every one still runs, and a failing one frees its slot.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { OBJECT_FILE_SLOTS, withObjectFileSlot } from "./git-object-file-slots";
+import { BULK_IO_SLOTS, withBulkIo } from "./bulk-io-lane";
 
-test("bulk object file work runs within the bound, all of it, even when some of it fails", async () => {
+test("bulk work runs within a lane narrower than the thread pool, all of it, even when some of it fails", async () => {
+  const pool = Number.parseInt(process.env.UV_THREADPOOL_SIZE ?? "", 10) || 4;
+  assert.ok(BULK_IO_SLOTS >= 1 && BULK_IO_SLOTS < Math.max(2, pool), `lane ${BULK_IO_SLOTS} must leave a thread of ${pool} free`);
   let running = 0;
   let peak = 0;
   const releases: Array<() => void> = [];
-  const total = OBJECT_FILE_SLOTS * 3;
-  const results = Array.from({ length: total }, async (_, index) => await withObjectFileSlot(async () => {
+  const total = BULK_IO_SLOTS * 5 + 3;
+  const results = Array.from({ length: total }, async (_, index) => await withBulkIo(async () => {
     running += 1;
     peak = Math.max(peak, running);
     await new Promise<void>(resolve => releases.push(resolve));
@@ -26,6 +28,6 @@ test("bulk object file work runs within the bound, all of it, even when some of 
     releases.splice(0).forEach(release => release());
   }
   const outcomes = await Promise.all(results);
-  assert.equal(peak, OBJECT_FILE_SLOTS);
+  assert.equal(peak, BULK_IO_SLOTS);
   assert.equal(outcomes.filter(outcome => outcome === "read").length, total - Math.ceil(total / 5));
 });

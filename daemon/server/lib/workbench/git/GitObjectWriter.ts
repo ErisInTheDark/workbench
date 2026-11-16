@@ -12,13 +12,15 @@ import path from "node:path";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 
+import { withBulkIo } from "../../bulk-io-lane";
 import GitObjectReadSession from "./GitObjectReadSession";
 import { gitProcesses } from "./GitProcessHost";
-import { withObjectFileSlot } from "./git-object-file-slots";
 import gitRepositoryFacts from "./git-repository-facts";
 import { machineGitEnvironment } from "./machine-git-worktrees";
 
 const deflate = promisify(zlib.deflate);
+/** Objects up to this size deflate on the main thread in microseconds, sparing a thread-pool round trip. */
+const SYNC_DEFLATE_BYTES = 16 * 1_024;
 
 type ObjectType = "blob" | "commit" | "tree";
 interface Actor { date: string; email: string; name: string }
@@ -92,23 +94,20 @@ export default class GitObjectWriter {
     // Same protocol as Git: a private temporary file renamed into place, so readers never see partial objects. The flush
     // before rename keeps a crash from leaving a zero-filled object behind a ref that names it.
     const temporary = path.join(directory, `tmp_obj_${randomUUID()}`);
-    await withObjectFileSlot(async () => {
+    await withBulkIo(async () => {
       try {
         const file = await fs.open(temporary, "wx", 0o444);
         try {
-          await file.writeFile(await deflate(framed));
+          await file.writeFile(framed.length <= SYNC_DEFLATE_BYTES ? zlib.deflateSync(framed) : await deflate(framed));
           if (this.options.durable !== false) await file.sync();
         } finally {
           await file.close();
         }
-        try {
-          await fs.rename(temporary, target);
-        } catch (error) {
-          // A concurrent writer of the identical object already put it in place.
-          if (!await exists(target)) throw error;
-        }
-      } finally {
+        await fs.rename(temporary, target);
+      } catch (error) {
         await fs.rm(temporary, { force: true });
+        // A concurrent writer of the identical object already put it in place.
+        if (!await exists(target)) throw error;
       }
     });
     return id;

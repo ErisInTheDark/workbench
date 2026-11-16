@@ -6,7 +6,8 @@
  * - stripWorkbenchInstructionFrontmatter: return body text without YAML metadata.
  * - ensureWorkbenchLibrary: create the library root as a Git repository with standard folders.
  * - isExcludedWorkbenchLibraryFile: test whether a library file is documentation or a template ignored by scanners.
- * - listWorkbenchLibrarySkills/listWorkbenchLibrarySkillDefinitions/listActiveWorkbenchSkillDefinitions: discover skills with source precedence.
+ * - listWorkbenchLibrarySkills/listWorkbenchLibrarySkillDefinitions/listActiveWorkbenchSkillDefinitions: discover skills with source precedence;
+ *   active skills can skip the instruction mirror.
  * - WorkbenchSkillLocation/locateWorkbenchSkill: every precedence layer's copy of one skill, for finding its editable source.
  * - listWorkbenchLibraryAgents/readWorkbenchLibraryAgentDefinition: discover and load library agent files.
  * - isAgentMarkdownFile/isAgentUserInvocable/getAgentNameFromFileName: agent file rules shared by library and project agents.
@@ -307,8 +308,24 @@ function applySkillShadowing(
   return activeSkills;
 }
 
-async function readWorkbenchUserSkillLayer(): Promise<WorkbenchSkillLayer> {
-  await ensureWorkbenchLibrary();
+let libraryPrepared: Promise<void> | null = null;
+
+/**
+ * `mirror: false` readers only need the library to exist once per process, not a fresh mirror of every instruction
+ * source: message submits check skill claims against it, and the mirror's few hundred file reads would queue behind
+ * any bulk Git work.
+ */
+async function prepareWorkbenchLibrary(mirror: boolean) {
+  if (mirror) return await ensureWorkbenchLibrary();
+  libraryPrepared ??= ensureWorkbenchLibrary().catch((error: unknown) => {
+    libraryPrepared = null;
+    throw error;
+  });
+  await libraryPrepared;
+}
+
+async function readWorkbenchUserSkillLayer(mirror = true): Promise<WorkbenchSkillLayer> {
+  await prepareWorkbenchLibrary(mirror);
   const layer = await readSkillLayer("user library", workbenchLibraryRoot, "skills", parseFrontmatterBlock);
   return {
     ...layer,
@@ -316,16 +333,16 @@ async function readWorkbenchUserSkillLayer(): Promise<WorkbenchSkillLayer> {
   };
 }
 
-async function readWorkbenchBuiltinSkillLayer(): Promise<WorkbenchSkillLayer> {
-  await ensureWorkbenchLibrary();
+async function readWorkbenchBuiltinSkillLayer(mirror = true): Promise<WorkbenchSkillLayer> {
+  await prepareWorkbenchLibrary(mirror);
   return await readSkillLayer("builtin", workbenchLibraryRoot, "skills/builtin", parseFrontmatterBlock);
 }
 
-async function listWorkbenchSkillLayers(projectSkills: WorkbenchProjectSkills, userHome: string) {
+async function listWorkbenchSkillLayers(projectSkills: WorkbenchProjectSkills, userHome: string, mirror = true) {
   const layers = await Promise.all([
-    readWorkbenchUserSkillLayer(),
+    readWorkbenchUserSkillLayer(mirror),
     readSkillLayer("user agents", userHome, ".agents/skills", parseFrontmatterBlock, true),
-    readWorkbenchBuiltinSkillLayer(),
+    readWorkbenchBuiltinSkillLayer(mirror),
   ]);
   return [...projectSkills.layers, ...layers];
 }
@@ -342,8 +359,9 @@ export async function listWorkbenchLibrarySkillDefinitions(): Promise<WorkbenchS
 export async function listActiveWorkbenchSkillDefinitions(
   projectSkills: WorkbenchProjectSkills = EMPTY_PROJECT_SKILLS,
   userHome = os.homedir(),
+  { mirror = true }: { mirror?: boolean } = {},
 ): Promise<WorkbenchSkillDefinition[]> {
-  return applySkillShadowing(await listWorkbenchSkillLayers(projectSkills, userHome), projectSkills.hiddenNames);
+  return applySkillShadowing(await listWorkbenchSkillLayers(projectSkills, userHome, mirror), projectSkills.hiddenNames);
 }
 
 export interface WorkbenchSkillLocation {

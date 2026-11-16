@@ -18,6 +18,7 @@ import { z } from "zod";
 import type { GitArcClaimView, GitArcHeldPaths } from "workbench-shared/workbench/git/checkpoint-contracts";
 import { normalizeThreadId } from "workbench-shared/workbench/git/git-arc-storage";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
+import { withBulkIo } from "../../bulk-io-lane";
 import createKeyedExclusive from "../../keyed-exclusive";
 import GitArcRegistry, { getGitArcLiveClaimPaths, type GitArcRegistryEntry } from "./GitArcRegistry";
 import GitArcStackController from "./GitArcStackController";
@@ -223,7 +224,7 @@ export default class GitArcClaimViewController {
     if (!claimed.length) return [];
     const known = new GitArcPathSet([...await repository.listTreePaths(baseline, claimed), ...changed ?? []]);
     const outside = claimed.filter(claim => !known.overlaps(claim));
-    const stats = await Promise.all(outside.map(async claim => await lstatOrNull(repository.resolvePath(claim))));
+    const stats = await Promise.all(outside.map(async claim => await withBulkIo(async () => await lstatOrNull(repository.resolvePath(claim)))));
     const present = stats.map(stat => stat !== null);
     // Folders (an empty one claimed by name) stay readable on disk; only files can be new.
     const existing = outside.filter((_claim, index) => stats[index] && !stats[index].isDirectory());

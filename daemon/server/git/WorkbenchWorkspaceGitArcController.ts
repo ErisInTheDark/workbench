@@ -58,6 +58,7 @@ import {
 import type { WorkbenchFileClaimCheckResult } from "../lib/workbench/file-claim-check";
 import { claimSnapshotsFor, isConfiguredMultiRoot, isNestedGitWorktreeRoot, qualifiesGitArcRoot } from "./nested-git-worktree-roots";
 import { isMachineGitArcRoot, machineArcDisplayPath, machineArcPathRejection } from "./machine-git-arc-roots";
+import { withBulkIo } from "../lib/bulk-io-lane";
 import { comparablePath as comparable, isPathInside as isInside } from "../lib/comparable-path";
 import { isDaemonWorkspacePath } from "../lib/daemon-workspace-paths";
 
@@ -425,7 +426,7 @@ export default class WorkbenchWorkspaceGitArcController {
       const scopes = repository.normalizePaths([candidate]);
       const filesUnder = await listGitArcScopeFiles(repository, scopes);
       const files = scopes.flatMap(filesUnder).map((file) => repository.resolvePath(file));
-      const present = await Promise.all(files.map(async (file) => await lstat(file).then(() => [file], () => [])));
+      const present = await Promise.all(files.map(async (file) => await withBulkIo(async () => await lstat(file).then(() => [file], () => []))));
       return [[candidate, present.flat()] as const];
     }));
     return new Map(listed.flat());

@@ -15,11 +15,11 @@ import path from "node:path";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 
+import { withBulkIo } from "../../bulk-io-lane";
 import ByteBoundedCache from "../../byte-bounded-cache";
 import ownedBuffer from "../../owned-buffer";
 import GitPackIndex from "./GitPackIndex";
 import { applyGitDelta, gitDeltaTargetSize } from "./git-delta";
-import { withObjectFileSlot } from "./git-object-file-slots";
 import readGitRef, { isGitRefName } from "./git-ref-files";
 import gitRepositoryFacts, { type GitRepositoryFacts } from "./git-repository-facts";
 
@@ -53,10 +53,17 @@ const MIN_ABBREVIATION = 4;
 const DELTA_BASE_BUDGET_BYTES = 64 * 1_024 * 1_024;
 const MAX_DELTA_BASE_BYTES = 8 * 1_024 * 1_024;
 const SYNC_INFLATE = { finishFlush: zlib.constants.Z_SYNC_FLUSH } as const;
-/** Reads up to this size (entry headers, small objects) skip the thread pool. */
-const SYNC_READ_BYTES = 16 * 1_024;
+/**
+ * Pack reads and inflates of up to this many bytes (entry headers, small objects) run synchronously: microseconds on the
+ * main thread, where a thread-pool round trip costs more and queues behind other work.
+ */
+const SYNC_BYTES = 16 * 1_024;
 
-const inflate = promisify(zlib.inflate);
+const inflateAsync = promisify(zlib.inflate);
+
+async function inflate(compressed: Buffer) {
+  return compressed.length <= SYNC_BYTES ? zlib.inflateSync(compressed) : await withBulkIo(async () => await inflateAsync(compressed));
+}
 
 function errorCode(error: unknown) {
   return error && typeof error === "object" && "code" in error ? error.code : undefined;
@@ -239,7 +246,7 @@ export default class GitObjectStore {
       const file = path.join(directory, id.slice(0, 2), id.slice(2));
       let compressed: Buffer;
       try {
-        compressed = await withObjectFileSlot(async () => {
+        compressed = await withBulkIo(async () => {
           if (mode === "contents") return await fs.readFile(file);
           const handle = await fs.open(file, "r");
           try {
@@ -291,21 +298,19 @@ export default class GitObjectStore {
   async #read(pack: Pack, start: number, end: number) {
     const { handle } = await this.#file(pack);
     const buffer = Buffer.allocUnsafe(end - start);
-    let filled = 0;
-    while (filled < buffer.length) {
-      const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, start + filled);
-      if (!bytesRead) throw new Error(`Git pack ${pack.packFile} ended inside an object.`);
-      filled += bytesRead;
-    }
+    await withBulkIo(async () => {
+      let filled = 0;
+      while (filled < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, start + filled);
+        if (!bytesRead) throw new Error(`Git pack ${pack.packFile} ended inside an object.`);
+        filled += bytesRead;
+      }
+    });
     return buffer;
   }
 
-  /**
-   * Header-sized reads run synchronously: each takes microseconds from the OS cache, while a thread-pool round trip
-   * costs far more and thousands of them queue behind each other.
-   */
   async #bytes(pack: Pack, start: number, end: number) {
-    if (end - start > SYNC_READ_BYTES) return await this.#read(pack, start, end);
+    if (end - start > SYNC_BYTES) return await this.#read(pack, start, end);
     const { handle } = await this.#file(pack);
     const buffer = Buffer.allocUnsafe(end - start);
     const bytesRead = readSync(handle.fd, buffer, 0, buffer.length, start);
