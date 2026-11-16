@@ -302,6 +302,36 @@ function streamedResponse(chunks: readonly Uint8Array[], contentType: string) {
   }), { headers: { "Content-Type": contentType } });
 }
 
+/**
+ * The `--contents` held view as JSON, one file per pull: encoding and serialising every held file in one go held the daemon's
+ * event loop for seconds on large arcs.
+ */
+function heldContentsJson(repositories: readonly { repository: GitArcHeldPathsResult["repositories"][number]; contents: ReadonlyMap<string, Buffer | null> }[]) {
+  const encoder = new TextEncoder();
+  function* parts() {
+    yield "{\"repositories\":[";
+    for (const [index, { repository, contents }] of repositories.entries()) {
+      const fields = JSON.stringify(Object.fromEntries(Object.entries(repository).filter(([key]) => key !== "contents")));
+      yield `${index ? "," : ""}${fields.slice(0, -1)}${fields.length > 2 ? "," : ""}"contents":{`;
+      let first = true;
+      for (const [relative, bytes] of contents) {
+        yield `${first ? "" : ","}${JSON.stringify(relative)}:${JSON.stringify(bytes?.toString("base64") ?? null)}`;
+        first = false;
+      }
+      yield "}}";
+    }
+    yield "]}";
+  }
+  const source = parts();
+  return new Response(new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const next = source.next();
+      if (next.done) controller.close();
+      else controller.enqueue(encoder.encode(next.value));
+    },
+  }), { headers: { "Content-Type": "application/json" } });
+}
+
 export default class WorkbenchGitArcFeature {
   readonly waits = new WorkbenchGitArcWaitController();
   private readonly claimHistory = new GitClaimHistoryReader();
@@ -1478,11 +1508,7 @@ export default class WorkbenchGitArcFeature {
         ...digests ? { diskDigests: digests } : {},
       }) };
     }));
-    if (!digestsByRoot) {
-      return Response.json({ repositories: repositories.map(({ repository, contents }) => ({
-        ...repository, contents: Object.fromEntries([...contents].map(([relative, bytes]) => [relative, bytes?.toString("base64") ?? null])),
-      })) } satisfies GitArcHeldPathsResult);
-    }
+    if (!digestsByRoot) return heldContentsJson(repositories);
     return streamedResponse(encodeArcHeldFrame({
       repositories: repositories.map(({ repository }) => repository),
       files: repositories.flatMap(({ contents }, index) => [...contents].map(([relative, bytes]) => ({ repository: index, path: relative, contents: bytes }))),

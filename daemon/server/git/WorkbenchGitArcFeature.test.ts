@@ -266,6 +266,27 @@ test("a caller's arc owner is its thread alone, whatever provider runs it or a s
   assert.deepEqual(owners, [threadId, threadId, threadId]);
 });
 
+test("held contents stream as the same JSON a single serialisation would give, every file's bytes included", async () => {
+  const feature = waitFeature();
+  const internal = feature as unknown as {
+    controller: {
+      readHeldPaths: () => Promise<object>;
+      readHeldContents: () => Promise<Map<string, Buffer | null>>;
+    };
+  };
+  const repository = { repoRoot: "C:/Git/Project", baseline: "b".repeat(40), held: [{ threadId: "other", paths: ["a \"quoted\".txt", "gone.txt", "ü.txt"] }] };
+  internal.controller.readHeldPaths = async () => repository;
+  internal.controller.readHeldContents = async () => new Map([
+    ["a \"quoted\".txt", Buffer.from("one\n")], ["gone.txt", null], ["ü.txt", Buffer.from([0, 255])],
+  ]);
+  const response = await feature.executeRequest({ action: "arcHeld", cwd: "C:/Git/Project", threadId: "thread", contents: true });
+  assert.equal(response.ok, true, await response.clone().text());
+  assert.deepEqual(await response.json(), { repositories: [{
+    ...repository,
+    contents: { "a \"quoted\".txt": Buffer.from("one\n").toString("base64"), "gone.txt": null, "ü.txt": Buffer.from([0, 255]).toString("base64") },
+  }] });
+});
+
 test("conflicted unstash passively informs the owner without changing the successful result", async () => {
   const admitted: Array<{ threadId: string; text: string }> = [];
   let admission: "admitted" | "failed" = "admitted";
