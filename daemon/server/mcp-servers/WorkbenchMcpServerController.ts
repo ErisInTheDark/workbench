@@ -992,13 +992,17 @@ export default class WorkbenchMcpServerController {
       : `The user did not sign in to ${server.name}.\n`;
   }
 
+  /**
+   * Feeds stop at once, but event deliveries can wait on their threads for as long as a reload drains; servers close without
+   * waiting for them, since a live server's pipes would keep this whole generation alive.
+   */
   async dispose() {
-    await this.#events?.dispose();
+    const events = this.#events?.dispose() ?? Promise.resolve();
     const connections = [...this.#connections.values()];
     this.#connections.clear();
-    const closed = await Promise.allSettled(connections.map(entry => entry.connection.close()));
+    const closed = await Promise.allSettled([events, ...connections.map(entry => entry.connection.close())]);
     const failures = closed.flatMap(result => result.status === "rejected" ? [result.reason] : []);
-    if (failures.length) throw new AggregateError(failures, "MCP server connections failed to close.");
+    if (failures.length) throw new AggregateError(failures, "MCP server disposal failed.");
   }
 
   #now() { return (this.options.now ?? Date.now)(); }

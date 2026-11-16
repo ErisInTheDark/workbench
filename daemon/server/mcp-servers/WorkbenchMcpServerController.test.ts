@@ -4,7 +4,8 @@
  * per-server failure isolation, settings validation, npm servers' background install, version pinning, arguments, sealed
  * environment, kept install failures and install removal, project-scoped visibility and caller identity, stdio launch folders,
  * project release and reload, approved per-turn thread servers, approved agent-registered cli servers, and event subscriptions:
- * asked unless always allowed, webhook-only events refused, project servers held open, and cleared by the user.
+ * asked unless always allowed, webhook-only events refused, project servers held open, and cleared by the user; disposal closes
+ * servers without waiting on event deliveries.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -1149,6 +1150,52 @@ test("an event subscription asks unless always allowed, holds its project server
     await settle();
     assert.equal(discord.closed, 1);
   } finally { await owner.dispose(); close(); }
+});
+
+test("disposal closes server connections while an event delivery is still waiting on its thread", async () => {
+  const discord = new FakeServer("discord");
+  const streams: McpEventStreamListener[] = [];
+  discord.events = {
+    list: async () => [{ name: "message.mention", description: "Pings", delivery: ["push"], inputSchema: {}, payloadSchema: {} }],
+    poll: async () => { throw new Error("push only"); },
+    stream: (_request, listener, signal) => new Promise<void>(resolve => {
+      signal.addEventListener("abort", () => resolve(), { once: true });
+      streams.push(listener);
+    }),
+  };
+  const { create, close } = setup({ "discord-bot": discord });
+  const delivered = Promise.withResolvers<void>();
+  const delivering: string[] = [];
+  const owner = create({
+    resolveProject: projects,
+    events: {
+      deliver: async threadId => { delivering.push(threadId); await delivered.promise; },
+      present: async (_threadId, text) => text, isLive: async () => true,
+      // Heartbeat waits never time out here; they end when their stream does.
+      wait: (_ms, until) => new Promise((_resolve, reject) => { until.addEventListener("abort", () => reject(until.reason), { once: true }); }),
+    },
+  });
+  let disposing: Promise<void> | null = null;
+  try {
+    const { servers: [server] } = await owner.update({ action: "addCommand", command: "discord-bot", args: [], projectId: "project-a" });
+    await owner.update({ action: "rename", id: server!.id, name: "discord" });
+    const subscribed = owner.subscribe({ server: "discord", event: "message.mention", arguments: {}, maxPerHour: 3 },
+      inProject("thread-a", "project-a"), async () => "approve", signal());
+    for (let round = 0; round < 20 && !streams.length; round += 1) await settle();
+    streams[0]!.active({ cursor: null, truncated: false });
+    await subscribed;
+    streams[0]!.event({ eventId: "m1", name: "message.mention", timestamp: "2026-11-13T00:00:00Z", data: {}, cursor: "after-m1" });
+    for (let round = 0; round < 20 && !delivering.length; round += 1) await settle();
+    assert.deepEqual(delivering, ["thread-a"]);
+
+    disposing = owner.dispose();
+    await settle();
+    assert.equal(discord.closed, 1, "a reload must not leave servers running until a delivery finishes");
+  } finally {
+    delivered.resolve();
+    await (disposing ?? owner.dispose());
+    close();
+  }
 });
 
 test("Workbench's own events subscribe as server wb: asked about with their stored arguments, always-allowable, and managed in settings", async () => {
