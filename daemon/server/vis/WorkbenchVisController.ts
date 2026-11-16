@@ -12,7 +12,6 @@
  *   and MCP matcher tests in throwaway pages.
  */
 import { randomUUID } from "node:crypto";
-import { watch as watchDirectory } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -29,6 +28,7 @@ import {
   type VisBuildContext, type VisCommandRunner,
 } from "./vis-project-command";
 import type WorkbenchVisBrowse from "./WorkbenchVisBrowse";
+import watchOffLoop from "../lib/off-loop-watch";
 import type { SkillMcpCall } from "workbench-shared/workbench/skills/skill-mcp-matcher-contract";
 
 export interface WorkbenchVisControllerOptions {
@@ -94,11 +94,9 @@ function message(error: unknown) {
 /** Directory watches survive editors that save by renaming a temporary file over the original. */
 function defaultWatch(file: string, onChange: () => void) {
   const name = path.basename(file);
-  const watcher = watchDirectory(path.dirname(file), (_event, changed) => {
-    if (!changed || changed.toString() === name) onChange();
-  });
-  watcher.on("error", () => onChange());
-  return () => watcher.close();
+  return watchOffLoop(path.dirname(file), { recursive: false }, changed => {
+    if (!changed || changed === name) onChange();
+  }, () => onChange()).close;
 }
 
 function isWithin(root: string, target: string) {

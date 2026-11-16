@@ -6,7 +6,7 @@
  *   observers and reads, and for watched trees only after a change or a slow resync), file deletion, change-only publication, the
  *   HTTP tree read, and disposal.
  */
-import { watch, type FSWatcher } from "node:fs";
+import watchOffLoop from "../lib/off-loop-watch";
 import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import type http from "node:http";
 
@@ -32,25 +32,19 @@ const DEFAULT_TREE_RESYNC_MS = 60_000;
 /** Calls `changed` when anything under the roots may have changed; returns a closer, or null when it cannot watch. */
 export type ProjectTreeWatch = (roots: readonly string[], changed: () => void) => (() => void) | null;
 
-/** Recursive platform watchers; Git's own files change on every status read, so they never mark the tree changed. */
+/** Recursive watchers off the event loop; Git's own files change on every status read, so they never mark the tree changed. */
 const watchProjectTree: ProjectTreeWatch = (roots, changed) => {
-  const watchers: FSWatcher[] = [];
-  const close = () => { for (const watcher of watchers.splice(0)) watcher.close(); };
-  try {
-    for (const root of roots) {
-      const watcher = watch(root, { recursive: true }, (_event, filename) => {
-        const name = filename === null ? null : String(filename).replaceAll("\\", "/");
-        if (name === ".git" || name?.startsWith(".git/")) return;
-        changed();
-      });
-      // A broken watcher can no longer vouch for the tree, so the poll walks again.
-      watcher.on("error", () => { close(); changed(); });
-      watchers.push(watcher);
-    }
-  } catch {
-    close();
-    return null;
-  }
+  const heard = (filename: string | null) => {
+    const name = filename === null ? null : filename.replaceAll("\\", "/");
+    if (name === ".git" || name?.startsWith(".git/")) return;
+    changed();
+  };
+  // A broken watch can no longer vouch for the tree, so the poll walks again.
+  const broke = () => { close(); changed(); };
+  const watches = roots.map(root => watchOffLoop(root, { recursive: true }, heard, broke));
+  const close = () => { for (const watch of watches.splice(0)) watch.close(); };
+  // Changes made before the worker started watching are only seen by a walk after it did.
+  void Promise.all(watches.map(watch => watch.ready)).then(changed);
   return close;
 };
 

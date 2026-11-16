@@ -4,9 +4,10 @@
  *   for changes.
  * - GitRefWatchDirectories: the per-worktree and common Git directories one watch spans.
  */
-import { watch } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+
+import watchOffLoop from "../../off-loop-watch";
 
 export interface GitRefWatchDirectories {
   gitDir: string;
@@ -16,7 +17,7 @@ export interface GitRefWatchDirectories {
 const ROOT_FILES = new Set(["HEAD", "index", "config", "packed-refs"]);
 const REF_FILES = new Set(["stash"]);
 
-/** Watches only small ref trees, never object storage or the checkout. Returns the stop function. */
+/** Watches only small ref trees, never object storage or the checkout, off the event loop. Returns the stop function. */
 export default async function watchGitRefs(
   { gitDir, commonDir }: GitRefWatchDirectories,
   refTrees: readonly ("heads" | "remotes")[],
@@ -24,12 +25,13 @@ export default async function watchGitRefs(
   warn: (error: Error) => void,
 ) {
   const stops: Array<() => void> = [];
+  const watching: Promise<void>[] = [];
   const attach = (directory: string, files: ReadonlySet<string> | null) => {
-    const watcher = watch(directory, { recursive: !files }, (_event, filename) => {
-      if (!files || !filename || files.has(filename.toString())) changed();
-    });
-    watcher.on("error", warn);
-    stops.push(() => watcher.close());
+    const watch = watchOffLoop(directory, { recursive: !files }, filename => {
+      if (!files || !filename || files.has(filename)) changed();
+    }, warn);
+    stops.push(watch.close);
+    watching.push(watch.ready);
   };
   try {
     for (const directory of new Set([gitDir, commonDir])) attach(directory, ROOT_FILES);
@@ -42,6 +44,8 @@ export default async function watchGitRefs(
       await fs.mkdir(directory, { recursive: true });
       attach(directory, null);
     }
+    // Changes from here on are seen, as with a watch started on this thread.
+    await Promise.all(watching);
   } catch (error) {
     for (const stop of stops) stop();
     throw error;
