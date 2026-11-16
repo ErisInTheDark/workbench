@@ -118,6 +118,8 @@ class ImmutableFacts<T> {
 const commitsOnlyOnBase = new ImmutableFacts<boolean>(512);
 /** Every path of a full-id tree-ish, by root; a listing of 10k paths is well under a megabyte. */
 const fullTreePaths = new ImmutableFacts<readonly string[]>(32);
+/** Every changed file's totals between two full-id trees, by root; a stack view and its apply count the same proposals. */
+const fullChangeTotals = new ImmutableFacts<ReturnType<typeof parseGitChangeTotalsOutput>>(2_048);
 
 type GitProcessLimit = <T>(work: () => Promise<T>) => Promise<T>;
 
@@ -1520,7 +1522,10 @@ export default class WorkbenchGitRepository {
     // Asking for every change needs no pathspecs, which spares Git matching thousands of them against both trees.
     if (changedPaths.length === allChanged.length) {
       try {
-        return sorted(await this.diffTotalsBatch(base, to, [], limit, signal));
+        const all = async () => sorted(await this.diffTotalsBatch(base, to, [], limit, signal));
+        return base && isFullGitObjectId(base) && isFullGitObjectId(to)
+          ? [...await fullChangeTotals.remember(`${this.root}\0${base}\0${to}`, all)]
+          : await all();
       } catch (error) {
         if (!isStdoutCapacityError(error)) throw error;
       }

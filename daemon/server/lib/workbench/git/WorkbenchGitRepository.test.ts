@@ -920,8 +920,10 @@ test("huge changed pathsets diff within the command-line budget through a few Gi
   let inFlight = 0;
   let peak = 0;
   let longestArguments = 0;
+  let totalsDiffs = 0;
   context.mock.method(repository, "run", async (...args: Parameters<typeof repository.run>) => {
     longestArguments = Math.max(longestArguments, args[0].reduce((total, value) => total + value.length + 1, 0));
+    if (args[0].includes("--numstat")) totalsDiffs += 1;
     inFlight += 1;
     peak = Math.max(peak, inFlight);
     try { return await run(...args); } finally { inFlight -= 1; }
@@ -936,6 +938,9 @@ test("huge changed pathsets diff within the command-line budget through a few Gi
   assert.ok(peak <= 4, `${peak} Git processes ran at once`);
   const totals = await repository.buildChangeTotals(head, tree, paths);
   assert.deepEqual(totals, paths.map(filePath => ({ additions: 1, deletions: 0, kind: "add", path: filePath })));
+  const countedOnce = totalsDiffs;
+  assert.deepEqual(await repository.buildChangeTotals(head, tree, paths), totals);
+  assert.equal(totalsDiffs, countedOnce, "the same two trees are counted once");
   const summaries = await repository.buildFileChangeSummaries(head, tree, ["huge"]);
   assert.deepEqual(summaries.map(({ diff, path: filePath }) => [filePath, diff]), paths.map(filePath => [filePath, ""]));
   assert.ok(longestArguments < 32 * 1024, `a Git invocation carried ${longestArguments} argument characters`);
