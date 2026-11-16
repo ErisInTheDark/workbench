@@ -4,6 +4,7 @@
  *   stat of a big path list) in a process-wide lane, so bulk work never queues ahead of everything else in the daemon.
  * - BULK_IO_SLOTS: the lane's width.
  */
+import operationUsage from "./operation-usage";
 
 /** libuv's default when `UV_THREADPOOL_SIZE` is unset or unusable, and its own upper clamp. */
 const DEFAULT_POOL_THREADS = 4;
@@ -21,18 +22,58 @@ function poolThreads() {
  */
 export const BULK_IO_SLOTS = Math.max(1, poolThreads() - 1);
 
+/** Work outside any tracked operation shares one turn. */
+const UNTRACKED = {};
+
 let held = 0;
-const waiting: Array<() => void> = [];
+/** Slots each operation holds right now. */
+const holding = new Map<object, number>();
+/** Waiters by the operation they belong to, oldest operation first. */
+const waiting = new Map<object, Array<() => void>>();
+
+function hold(owner: object, change: number) {
+  const count = (holding.get(owner) ?? 0) + change;
+  if (count) holding.set(owner, count);
+  else holding.delete(owner);
+}
+
+/**
+ * A freed slot goes to the waiting operation holding the fewest slots, so one walking thousands of objects cannot make
+ * another's few reads wait behind it.
+ */
+function nextWaiter() {
+  let chosen: object | null = null;
+  for (const owner of waiting.keys()) {
+    if (chosen === null || (holding.get(owner) ?? 0) < (holding.get(chosen) ?? 0)) chosen = owner;
+  }
+  if (chosen === null) return null;
+  const queue = waiting.get(chosen)!;
+  const next = queue.shift()!;
+  if (!queue.length) waiting.delete(chosen);
+  return { owner: chosen, next };
+}
 
 export async function withBulkIo<T>(work: () => Promise<T>): Promise<T> {
+  const owner = operationUsage.outermost() ?? UNTRACKED;
   // A finishing holder hands its slot straight to the next waiter, so the count never overshoots.
-  if (held >= BULK_IO_SLOTS) await new Promise<void>(resolve => waiting.push(resolve));
-  else held += 1;
+  if (held >= BULK_IO_SLOTS) {
+    await new Promise<void>(resolve => {
+      const queue = waiting.get(owner);
+      if (queue) queue.push(resolve);
+      else waiting.set(owner, [resolve]);
+    });
+  } else {
+    held += 1;
+    hold(owner, 1);
+  }
   try {
     return await work();
   } finally {
-    const next = waiting.shift();
-    if (next) next();
-    else held -= 1;
+    hold(owner, -1);
+    const waiter = nextWaiter();
+    if (waiter) {
+      hold(waiter.owner, 1);
+      waiter.next();
+    } else held -= 1;
   }
 }

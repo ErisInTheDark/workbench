@@ -4,7 +4,8 @@
  *   snapshots and object reads.
  * - OperationUsageRecorder: adds measured time to the usages of the context that created it, and describes the innermost.
  * - SLOW_OPERATION_MS: operations at least this slow log their usage.
- * - default operationUsage: track operations, capture recorders where waits start, and describe a usage for log lines.
+ * - default operationUsage: track operations, capture recorders where waits start, name the outermost operation, and
+ *   describe a usage for log lines.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { formatLogDuration } from "workbench-shared/process/process-log";
@@ -148,6 +149,11 @@ const operationUsage = {
   /** Binds the current operations; call where a wait starts, since whoever ends it may run in another operation's context. */
   capture(): OperationUsageRecorder {
     return recorder(context().getStore() ?? []);
+  },
+
+  /** The outermost tracked operation of the current context: the request or job that all of its work belongs to. */
+  outermost(): OperationUsage | null {
+    return context().getStore()?.[0] ?? null;
   },
 
   /** Records `operation` as one worktree snapshot of the current operations. */
