@@ -132,6 +132,15 @@ export function gitSubcommand(args: readonly string[]) {
   return "git";
 }
 
+/** Why a run failed, for its log line: Git's own last error line (usually the `fatal:` one) after the exit status. */
+function failureSummary(event: RunOutcome) {
+  if (event.kind === "spawnError") return event.message.slice(0, 200);
+  if (event.overflow) return "output overflowed its buffer";
+  const reason = event.stderr.split(/\r?\n/u).map(line => line.trim()).filter(Boolean).at(-1);
+  const exit = event.code === null ? `signal ${event.signal}` : `exit ${event.code}`;
+  return reason ? `${exit}: ${reason.slice(0, 200)}` : exit;
+}
+
 /** Sends only what differs from the daemon environment instead of cloning the whole environment per command. */
 function environmentDelta(env: NodeJS.ProcessEnv | undefined): GitProcessEnvironmentDelta {
   if (!env || env === process.env) return {};
@@ -301,6 +310,7 @@ export default class GitProcessHost {
         source: "GIT", subject: command.slice(0, 160), elapsedMs,
         status: options.signal?.aborted ? "aborted" : answered ? "slow" : "failed",
         detail: [
+          ...answered || options.signal?.aborted ? [] : [failureSummary(event)],
           ...background ? ["background"] : [],
           `queued ${formatLogDuration(startedAt - queuedAt)}`,
           path.basename(options.cwd),

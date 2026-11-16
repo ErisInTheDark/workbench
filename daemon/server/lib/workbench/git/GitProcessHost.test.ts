@@ -1,6 +1,6 @@
 /*
  * No exports. Protect the git process host: bounded concurrency, background work yielding to foreground, runs billed to the operations that
- * queued them, spawns counted by subcommand, execFile-compatible failures with masked URL
+ * queued them, spawns counted by subcommand, slow failures reported with Git's reason, execFile-compatible failures with masked URL
  * credentials, abort kills, worker loss, sessions streaming stdout while holding their slot, a real worker round trip, and
  * real commands finishing while another process holds their pipes, warned about only through an opted-in report.
  */
@@ -132,6 +132,21 @@ test("failures mask URL credentials in their message and stderr but keep stdout 
   assert.doesNotMatch(error.message, /secret|token/u);
   assert.equal(error.stderr, "fatal: unable to access 'https://***@example.invalid/x.git/'");
   assert.equal(error.stdout, "https://data:kept@example.invalid");
+});
+
+test("a slow failing run's report says why Git failed", async () => {
+  let clock = 0;
+  const worker = new FakeWorker();
+  const git = new GitProcessHost({ concurrency: 1, createWorker: () => worker as unknown as Worker, now: () => clock });
+  const reported: Array<{ detail?: string | null; status: string }> = [];
+  git.reportSlowRuns(entry => reported.push(entry));
+  const result = git.run({ args: ["pack-objects"], cwd: "." }).catch(() => null);
+  await flush();
+  clock = 2_000;
+  worker.reply({ ...ok(worker.runs()[0]!.id), code: 128, stderr: "error: inflate: data stream error\nfatal: loose object abc is corrupt\n" });
+  await result;
+  assert.equal(reported[0]?.status, "failed");
+  assert.match(reported[0]?.detail ?? "", /exit 128: fatal: loose object abc is corrupt/u);
 });
 
 test("aborting a running command kills it and rejects", async () => {
