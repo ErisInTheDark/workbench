@@ -70,11 +70,19 @@ export default class GitArcStateConversion {
     const [registry, state] = await Promise.all([repository.readBlobAtRef(REGISTRY_REF), repository.readRef(GIT_ARC_STATE_REF)]);
     const legacyRefs = await repository.listRefsWithValues(GIT_ARC_THREAD_REFS);
     const tombstoned = !registry || registry.contents === LEGACY_REGISTRY_TOMBSTONE;
-    if (state && tombstoned && !legacyRefs.length) return { converted: false, deletedRefs: 0, threads: 0 };
-    if (state) throw new Error("Git arc storage holds both legacy refs and a state tree; refusing to convert twice.");
+    const unchanged = { converted: false, deletedRefs: 0, threads: 0 };
+    if (state && tombstoned && !legacyRefs.length) return unchanged;
+    const rows = !registry || (state && tombstoned) ? [] : await new GitArcRegistry(repository).list();
+    if (state) {
+      // A cutover that found nothing writes no state, so a later operation can start one beside the empty registry.
+      if (legacyRefs.length || rows.length || await repository.readRef(COMMIT_REWRITE_MAP_REF)) {
+        throw new Error("Git arc storage holds both legacy refs and a state tree; refusing to convert twice.");
+      }
+      await repository.updateRefs([await this.#tombstone(repository, registry!.blob)], []);
+      return unchanged;
+    }
     const registryBlob = registry?.blob ?? null;
 
-    const rows = await new GitArcRegistry(repository).list();
     const store = new GitCheckpointStore(repository);
     // Tens of thousands of objects: written unflushed, then packed (one flush) before any ref names them.
     const transaction = await GitArcStateTransaction.begin(repository, { durable: false });
@@ -107,11 +115,15 @@ export default class GitArcStateConversion {
       ...await repository.readRef(COMMIT_REWRITE_MAP_REF).then(value => value ? [{ oldValue: value, ref: COMMIT_REWRITE_MAP_REF }] : []),
     ];
     const archive = await this.#archive(repository, [...deleted, ...registryBlob ? [{ oldValue: registryBlob, ref: REGISTRY_REF }] : []]);
-    const tombstone = { newValue: await repository.writeBlob(LEGACY_REGISTRY_TOMBSTONE), oldValue: registryBlob, ref: REGISTRY_REF };
+    const tombstone = await this.#tombstone(repository, registryBlob);
     await this.#pack(repository, [update.newValue, archive]);
     await repository.updateRefs([update, { newValue: archive, oldValue: null, ref: LEGACY_ARCHIVE_REF }, tombstone], deleted);
     await repository.run(["prune-packed", "-q"]);
     return { converted: true, deletedRefs: deleted.length + (registryBlob ? 1 : 0), threads: expected.size };
+  }
+
+  static async #tombstone(repository: WorkbenchGitRepository, registryBlob: string | null) {
+    return { newValue: await repository.writeBlob(LEGACY_REGISTRY_TOMBSTONE), oldValue: registryBlob, ref: REGISTRY_REF };
   }
 
   /**

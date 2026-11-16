@@ -27,6 +27,8 @@ import { threadStatePath } from "./git-arc-state-paths";
 import { setGitArcStateEnabled, withLegacyGitArcStorage as legacy } from "./git-arc-state-switch";
 
 const execFileAsync = promisify(execFile);
+/** Git knows the empty tree without storing it. */
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 setGitArcStateEnabled(true);
 
 /** Legacy arcs, as a daemon from before the cutover left them. */
@@ -113,6 +115,37 @@ test("stashed paths and an inactive plan over a retained arc convert without bec
   for (const row of before) assert.deepEqual(comparableGitArcRegistryRow(rows.get(row.threadId)!), comparableGitArcRegistryRow(row));
   assert.equal((await state.entry("other"))?.phase, "stashed");
   assert.deepEqual(await state.holders(["three.txt"]), new Map([["three.txt", []]]));
+});
+
+/** Points the state ref at an empty state commit, as an arc operation after a cutover that found nothing does. */
+async function writeEmptyState(repository: WorkbenchGitRepository) {
+  const git = async (...args: string[]) => (await execFileAsync("git", ["-C", repository.root, "-c", "user.name=Test", "-c", "user.email=test@localhost", ...args], { windowsHide: true })).stdout.trim();
+  const commit = await git("commit-tree", "-m", "arc state", EMPTY_TREE);
+  await git("update-ref", "refs/worktree/workbench/state", commit);
+}
+
+test("a state tree beside an empty legacy registry tombstones the registry instead of refusing", async (context) => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-arc-state-empty-");
+  context.after(async () => await temporary.dispose());
+  await execFileAsync("git", ["init", "-q", temporary.path], { windowsHide: true });
+  const repository = new WorkbenchGitRepository(temporary.path);
+  const empty = await repository.writeBlob(`${JSON.stringify({ entries: [], version: 2 })}\n`);
+  await repository.updateRef(REGISTRY_REF, empty);
+  await writeEmptyState(repository);
+
+  const result = await GitObjectReadSession.run(async () => await GitArcStateConversion.convert(repository));
+  assert.equal(result.converted, false);
+  assert.equal((await repository.readBlobAtRef(REGISTRY_REF))?.contents, LEGACY_REGISTRY_TOMBSTONE);
+});
+
+test("a state tree beside live legacy arcs still refuses to convert twice", async (context) => {
+  const { repository } = await legacyRepository(context);
+  const before = await legacy(async () => await repository.listRefsWithValues(GIT_ARC_THREAD_REFS));
+  const registry = await repository.readBlobAtRef(REGISTRY_REF);
+  await writeEmptyState(repository);
+  await assert.rejects(GitObjectReadSession.run(async () => await GitArcStateConversion.convert(repository)), /refusing to convert twice/u);
+  assert.deepEqual(await legacy(async () => await repository.listRefsWithValues(GIT_ARC_THREAD_REFS)), before);
+  assert.equal((await repository.readBlobAtRef(REGISTRY_REF))?.blob, registry?.blob);
 });
 
 test("a conversion that does not verify leaves the legacy storage untouched", async (context) => {
