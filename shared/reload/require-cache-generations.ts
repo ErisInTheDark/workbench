@@ -3,11 +3,71 @@
  * - collectRequireCacheSubtree: list the cached repository modules beneath one module, excluding node_modules.
  * - collectUnchangedModules: the part of a cached subtree that may stay cached: unchanged candidates whose repository imports all stay too.
  * - releaseRetiredModules: cut every surviving path to retired module generations so they can be collected.
+ * - rootLongLivedModules: load modules that outlive reloads under one permanent parent, since Node pins a module's first loader for life.
  * - readSourceSignatureSync: one source file's modification signature, for reloads that decide synchronously.
  * - createSourceTrackedModule: load one module subtree, reusing it until a source file changes, then swap in a fresh generation without leaking the old one.
  */
 import { statSync } from "node:fs";
 import fs from "node:fs/promises";
+import Module from "node:module";
+import path from "node:path";
+
+/** Node's CommonJS loader internals this file patches; every `require` goes through `_load`. */
+interface CommonJsLoader {
+  _load(request: string, parent: NodeModule | null | undefined, isMain: boolean): unknown;
+  _resolveFilename(request: string, parent: NodeModule | null | undefined, isMain: boolean): string;
+  _cache: Record<string, NodeModule | undefined>;
+}
+
+interface LongLivedModuleRoot {
+  readonly root: NodeModule;
+  readonly keeps: Set<(filename: string) => boolean>;
+}
+
+const LONG_LIVED_ROOT_KEY = Symbol.for("workbench.reload.longLivedModuleRoot.v1");
+const PACKAGE_PATH = /[\\/]node_modules[\\/]/u;
+
+/**
+ * Node privately records, for life, the module that first required each module, and that record also reaches the
+ * loader's original exports. A module outliving reloads (any package, or one `keep` accepts) first required by a
+ * reloadable module would so pin that module's whole generation; instead it loads beneath one permanent root, and the
+ * module that asked still lists it among its children. Installed once per process; later calls only add `keep` rules.
+ */
+export function rootLongLivedModules(keep?: (filename: string) => boolean) {
+  let state = Reflect.get(Module, LONG_LIVED_ROOT_KEY) as LongLivedModuleRoot | undefined;
+  if (!state) {
+    const loader = Module as unknown as CommonJsLoader;
+    const root = new Module("workbench:long-lived-modules") as NodeModule;
+    const installed: LongLivedModuleRoot = { root, keeps: new Set() };
+    const load = loader._load;
+    const longLived = (filename: string) => PACKAGE_PATH.test(filename) || [...installed.keeps].some(rule => rule(filename));
+    loader._load = function loadLongLivedBeneathRoot(this: unknown, request, parent, isMain) {
+      if (!parent || isMain || parent === root) return load.call(this, request, parent, isMain);
+      let filename: string;
+      try {
+        filename = loader._resolveFilename(request, parent, isMain);
+      } catch {
+        return load.call(this, request, parent, isMain);
+      }
+      // Builtins resolve to their names; everything else loads by the filename already resolved.
+      if (!path.isAbsolute(filename)) return load.call(this, request, parent, isMain);
+      if (loader._cache[filename] || !longLived(filename)) return load.call(this, filename, parent, isMain);
+      let exported: unknown;
+      try {
+        exported = load.call(this, filename, root, false);
+      } finally {
+        // The root's own children would keep every retired copy of a re-evaluated long-lived module.
+        root.children.length = 0;
+      }
+      const loaded = loader._cache[filename];
+      if (loaded && !parent.children.includes(loaded)) parent.children.push(loaded);
+      return exported;
+    };
+    Reflect.set(Module, LONG_LIVED_ROOT_KEY, installed);
+    state = installed;
+  }
+  if (keep) state.keeps.add(keep);
+}
 
 export function collectRequireCacheSubtree(loader: NodeRequire, moduleId: string, visited = new Set<string>()) {
   if (visited.has(moduleId)) return visited;
@@ -80,6 +140,7 @@ interface SourceTrackedGeneration<T> {
 
 /** `moduleId` must be resolved; `loader` is the parent module's require so its `children` stay repaired. */
 export function createSourceTrackedModule<T>(loader: NodeRequire, moduleId: string) {
+  rootLongLivedModules();
   let current: SourceTrackedGeneration<T> | null = null;
   let pending: Promise<T> | null = null;
   // Retired by a load that then failed; still reachable until a successful load can release them.

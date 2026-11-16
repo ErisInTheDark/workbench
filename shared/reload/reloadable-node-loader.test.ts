@@ -1,10 +1,15 @@
-/* No production exports. Protect retired reload generations from staying reachable, and unchanged shareable modules staying shared only while nothing beneath them changed. */
+/*
+ * No production exports. Protect retired reload generations from staying reachable, even through Node's private record
+ * of each module's first loader, and unchanged shareable modules staying shared only while nothing beneath them changed.
+ */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { createReloadableNodeModuleLoader, type ReloadModuleSharing } from "./reloadable-node-loader.ts";
 
 function reachableModules(root: NodeModule) {
@@ -81,6 +86,31 @@ test("a reload keeps unchanged shareable modules and re-evaluates a changed one 
 
   assert.deepEqual(names.filter(name => exportsOf(name) === before.get(name)), ["shared/contract.cjs"],
     "only the unchanged shareable module whose imports are all unchanged may stay");
+});
+
+setFlagsFromString("--expose-gc");
+const collectGarbage = runInNewContext("gc") as () => void;
+
+test("a module kept across reloads keeps no retired generation alive through the module that first loaded it", async context => {
+  const { directory, host, exportsOf } = moduleGraph(context, {
+    "shared/contract.cjs": "exports.value = {};\n",
+    "node_modules/pkg/index.cjs": "exports.ok = true;\n",
+    // The reloaded module is the first to require both long-lived modules.
+    "feature.cjs": "require('./shared/contract.cjs');\nrequire('./node_modules/pkg/index.cjs');\nexports.payload = { generation: 1 };\n",
+    "root.cjs": "require('./feature.cjs');\nexports.default = { roots: [] };\n",
+  });
+  const loader = createReloadableNodeModuleLoader<unknown, object, unknown>(host.require, "./root.cjs", undefined, sharedOnly(directory));
+  loader.load();
+  const contract = exportsOf("shared/contract.cjs");
+  const firstPayload = new WeakRef((exportsOf("feature.cjs") as { payload: object }).payload);
+
+  loader.reload();
+  assert.equal(exportsOf("shared/contract.cjs"), contract, "the unchanged shareable module stays");
+
+  await new Promise<void>(resolve => { setImmediate(resolve); });
+  collectGarbage();
+  await new Promise<void>(resolve => { setImmediate(resolve); });
+  assert.equal(firstPayload.deref(), undefined, "the retired generation's exports must be collectable");
 });
 
 test("a shareable source edited while a load runs is re-evaluated by the next reload", context => {

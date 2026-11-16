@@ -1,10 +1,15 @@
-/* No production exports. Protect source-tracked modules: reuse while unchanged, reload after edits, never leak retired generations. */
+/*
+ * No production exports. Protect source-tracked modules: reuse while unchanged, reload after edits, never leak retired
+ * generations, including through modules kept across reloads.
+ */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { createSourceTrackedModule } from "./require-cache-generations.ts";
 
 function reachableModules(root: NodeModule) {
@@ -59,4 +64,38 @@ test("source-tracked modules reload only after an edit and release the retired g
   assert.deepEqual(retired.map(module => path.basename(module.id)), [],
     "the owning module must only reach the current generation");
   assert.equal(host.module.children.filter(child => child.id === rootId).length, 1);
+});
+
+setFlagsFromString("--expose-gc");
+const collectGarbage = runInNewContext("gc") as () => void;
+
+test("a module kept across reloads does not keep the retired module that first loaded it", async context => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "workbench-first-loader-"));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  const write = (name: string, content: string, ageMs: number) => {
+    const file = path.join(directory, name);
+    writeFileSync(file, content);
+    const at = new Date(Date.now() - ageMs);
+    utimesSync(file, at, at);
+  };
+  write("feature.cjs", "exports.version = 1;\n", 60_000);
+  mkdirSync(path.join(directory, "node_modules", "pkg"), { recursive: true });
+  // Packages stay cached across reloads, so Node's private record of who first required this one outlives generation 1.
+  write(path.join("node_modules", "pkg", "index.cjs"), "exports.ok = true;\n", 60_000);
+  write("root.cjs", "require('./node_modules/pkg/index.cjs');\nexports.feature = require('./feature.cjs');\n", 60_000);
+  write("host.cjs", "module.exports = { require };\n", 60_000);
+  const host = createRequire(path.join(directory, "entry.cjs"))("./host.cjs") as { require: NodeRequire };
+  context.after(() => {
+    for (const id of Object.keys(host.require.cache)) if (id.startsWith(directory)) delete host.require.cache[id];
+  });
+  const tracked = createSourceTrackedModule<{ feature: { version: number } }>(host.require, host.require.resolve("./root.cjs"));
+
+  const firstFeature = new WeakRef((await tracked.load()).feature);
+  write("feature.cjs", "exports.version = 2;\n", 30_000);
+  assert.equal((await tracked.load()).feature.version, 2);
+
+  await new Promise<void>(resolve => { setImmediate(resolve); });
+  collectGarbage();
+  await new Promise<void>(resolve => { setImmediate(resolve); });
+  assert.equal(firstFeature.deref(), undefined, "the retired generation's exports must be collectable");
 });

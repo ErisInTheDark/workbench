@@ -7,7 +7,7 @@ import type { ReloadableNodeGraph } from "./ReloadableNode.ts";
 import type { ReloadableNodeModuleLoader } from "./ReloadableNodeHost.ts";
 import { discoverReloadGraphSources, type ReloadEntryImportResolver } from "./reload-source-discovery.ts";
 import {
-  collectRequireCacheSubtree, collectUnchangedModules, readSourceSignatureSync, releaseRetiredModules,
+  collectRequireCacheSubtree, collectUnchangedModules, readSourceSignatureSync, releaseRetiredModules, rootLongLivedModules,
 } from "./require-cache-generations.ts";
 
 export interface ReloadModuleSharing {
@@ -22,6 +22,7 @@ export function createReloadableNodeModuleLoader<TContext, TObjects extends obje
   sourceOptions?: { repoRoot: string; processModule?: NodeModule; resolveEntryImports?: ReloadEntryImportResolver },
   sharing?: ReloadModuleSharing,
 ): ReloadableNodeModuleLoader<TContext, TObjects, TNotification> {
+  rootLongLivedModules(sharing && (filename => sharing.shareable(filename)));
   /** Source signatures of the cached shareable modules as they were evaluated; a missing entry must re-evaluate. */
   const evaluated = new Map<string, string>();
   const loadGraph = () => {
