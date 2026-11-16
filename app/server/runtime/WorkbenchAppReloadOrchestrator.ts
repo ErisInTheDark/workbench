@@ -146,9 +146,28 @@ export default class WorkbenchAppReloadOrchestrator {
     };
   }
 
+  /** Logs how long each owner took, so a slow reload names the owner it waited on. */
   private async reloadAll(daemonId?: DaemonId, pulled?: InstallationPullResult, signal?: AbortSignal, remote = false) {
+    const startedAt = performance.now();
+    const phases: string[] = [];
+    const timed = async <Value>(label: string, work: () => Promise<Value>) => {
+      const at = performance.now();
+      try {
+        return await work();
+      } finally {
+        phases.push(`${label} ${((performance.now() - at) / 1_000).toFixed(1)}s`);
+      }
+    };
+    await this.reloadOwners(timed, daemonId, pulled, signal, remote);
+    this.ports.log({ source: "RELOAD", subject: "reload all", status: "ok", elapsedMs: performance.now() - startedAt, detail: phases.join(", ") });
+  }
+
+  private async reloadOwners(
+    timed: <Value>(label: string, work: () => Promise<Value>) => Promise<Value>,
+    daemonId?: DaemonId, pulled?: InstallationPullResult, signal?: AbortSignal, remote = false,
+  ) {
     this.phase("reloading");
-    const daemon = await this.ports.readDaemonDirt(daemonId, signal);
+    const daemon = await timed("daemon dirt", async () => await this.ports.readDaemonDirt(daemonId, signal));
     signal?.throwIfAborted();
     const app = remote ? [] : this.ports.readAppDirt().dirtyScopes;
     const scopes = [...app, ...daemon?.dirtyScopes ?? []].map(item => item.scope);
@@ -157,15 +176,15 @@ export default class WorkbenchAppReloadOrchestrator {
       installRestartsHost: scopes.includes("client:install") && await this.ports.installRestartsHost(),
     });
     signal?.throwIfAborted();
-    if (partition.server.length) await this.ports.reloadDaemon(partition.server, daemonId, signal);
+    if (partition.server.length) await timed("daemon", async () => { await this.ports.reloadDaemon(partition.server, daemonId, signal); });
     const host = partition.client.filter(scope => scope.startsWith("host:"));
-    if (host.length) await this.ports.reloadHost(host, signal);
+    if (host.length) await timed("host", async () => { await this.ports.reloadHost(host, signal); });
     signal?.throwIfAborted();
     const client = partition.client.filter(scope => scope.startsWith("client:"));
     if (!client.length) return;
     const admission = this.ports.admitClient(client, pulled?.lockfileChanged ? { installFromSha: pulled.fromSha } : undefined);
     if (client.includes("client:process") || client.includes("client:install")) this.phase("restarting");
-    await admission.start();
+    await timed("app", async () => { await admission.start(); });
   }
 
   private phase(phase: DeviceReloadOperation["phase"]) { this.publish({ ...this.state.operation, phase }); }

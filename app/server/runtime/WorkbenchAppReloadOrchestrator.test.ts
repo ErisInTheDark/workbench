@@ -34,7 +34,7 @@ function harness(overrides: Partial<WorkbenchAppReloadOrchestratorPorts> = {}) {
       cancel: () => {},
       start: async () => { events.push(`client:${scopes.join(",")}`); },
     }),
-    log: entry => { events.push(`warning:${plainProcessLog(entry)}`); },
+    log: entry => { if (entry.status !== "ok") events.push(`warning:${plainProcessLog(entry)}`); },
     ...overrides,
   };
   return { owner: new WorkbenchAppReloadOrchestrator(ports), events, ports, busy };
