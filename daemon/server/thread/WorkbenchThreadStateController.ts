@@ -1127,9 +1127,11 @@ export default class WorkbenchThreadStateController {
       insertAfterItemIndex: number | null;
       turnId: WorkbenchTurnId;
     }>,
+    mark: (phase: string) => void = () => undefined,
   ) {
     input = { ...input, projectId: this.canonicalProjectId(input.projectId) };
     const state = await this.getProject(input.projectId);
+    mark("state");
     const key = getThreadDisplayThreadKey(input.threadId);
     const candidate = state.entries.get(key);
     const questionnaire = candidate?.entryKind !== "draft" ? candidate?.pendingQuestionnaire : null;
@@ -1145,6 +1147,7 @@ export default class WorkbenchThreadStateController {
           || current.questionnaireHistory?.some(matches)) return null;
         return { lifecycle: current.lifecycle, questionnaire };
       });
+      mark("queue");
       if (!context) return null;
       // Admission mutates this thread's MCP state. Never hold its mutation queue
       // across delivery, or the global Codex command queue deadlocks behind it.
@@ -1159,6 +1162,7 @@ export default class WorkbenchThreadStateController {
         turnId: accepted.turnId,
       };
       return await this.enqueue(mutationKey, async () => {
+        mark("settle-queue");
         const current = state.entries.get(key);
         if (!current || current.entryKind === "draft") {
           throw new Error("The questionnaire response was delivered but its thread was removed before settlement.");
@@ -1185,8 +1189,10 @@ export default class WorkbenchThreadStateController {
         if (next.entryKind === "draft") throw new Error("Questionnaire completion cannot produce a draft entry.");
         state.entries.set(key, next);
         await this.persist(input.projectId, state, [key]);
+        mark("persist");
         this.publish(input.projectId, state, next);
         await this.publishWorkingTransition(current, next, true);
+        mark("working-transition");
         return { delivery: accepted.delivery, historyEntry };
       });
     });

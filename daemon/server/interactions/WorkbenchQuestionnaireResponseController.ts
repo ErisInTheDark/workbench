@@ -38,6 +38,7 @@ import type WorkbenchHarnessController from "../providers/WorkbenchHarnessContro
 import type WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { AutoCompactDueError } from "../turn/WorkbenchThreadAutoCompactController";
+import withSlowPhaseLog from "../lib/slow-phase-log";
 
 export interface WorkbenchQuestionnaireResponseStatePort {
   resolvePendingQuestionnaire<TDelivery>(
@@ -60,6 +61,8 @@ export interface WorkbenchQuestionnaireResponseStatePort {
       insertAfterItemIndex: number | null;
       turnId: WorkbenchTurnId;
     }>,
+    /** Called as each settlement step finishes, for slow-answer logs. */
+    mark?: (phase: string) => void,
   ): Promise<{ delivery: TDelivery; historyEntry: WorkbenchQuestionnaireHistoryEntryState } | null>;
 }
 
@@ -108,11 +111,18 @@ export default class WorkbenchQuestionnaireResponseController {
     return interactions;
   }
 
+  /** Answers keep the user's questionnaire card waiting, so slow ones log which phase held them. */
   async respond(request: WorkbenchQuestionnaireRespondRequest): Promise<WorkbenchQuestionnaireRespondResult> {
+    return await withSlowPhaseLog({ source: "THREAD", subject: `${request.threadId} questionnaire respond` },
+      mark => this.respondMarked(request, mark));
+  }
+
+  private async respondMarked(request: WorkbenchQuestionnaireRespondRequest, mark: (phase: string) => void): Promise<WorkbenchQuestionnaireRespondResult> {
     const identity = await this.options.harnesses.resolveThreadIdentity({
       threadId: WorkbenchThreadIdSchema.parse(request.threadId),
       projectId: ProjectIdSchema.parse(request.projectId),
     });
+    mark("identity");
     const binding = identity?.bindings[0];
     if (!identity || !binding) throw new Error("The questionnaire thread has no provider binding.");
     const input = { ...request, harness: binding.harness, threadId: identity.threadId, projectId: identity.projectId };
@@ -138,6 +148,7 @@ export default class WorkbenchQuestionnaireResponseController {
       threadId,
     }, async ({ lifecycle, questionnaire }) => {
       await this.checkSkillActivations(input, questionnaire.request);
+      mark("skills");
       const pendingInput = lifecycle.kind === "needsAttention"
         && lifecycle.reason === "pendingInput"
         && lifecycle.requestKey === input.requestKey;
@@ -145,6 +156,7 @@ export default class WorkbenchQuestionnaireResponseController {
         || lifecycle.kind === "completed"
         || (lifecycle.kind === "needsAttention" && lifecycle.reason === "agentBlocked");
       const live = liveLifecycle && await interactions.canDeliver(threadId, input.requestKey);
+      mark("waiter");
       const settle = <TDelivery>(delivery: TDelivery, acceptedTurnId: WorkbenchTurnId) => ({
         delivery,
         insertAfterItemId: null,
@@ -153,25 +165,30 @@ export default class WorkbenchQuestionnaireResponseController {
       });
       if (live && workbenchMcp) {
         const acceptedTurnId = await this.resolveLiveTurn(projectId, threadId);
+        mark("turn");
         await this.sendSupplementalInput(input, acceptedTurnId);
         const delivered = await interactions.deliver({
           requestKey: input.requestKey,
           response: input.response,
           threadId,
         });
+        mark("delivered");
         if (!delivered) throw new Error("The questionnaire waiter detached before delivery.");
         return settle({ route: "live" as const }, acceptedTurnId);
       }
       if (live) {
         const acceptedTurnId = await this.resolveLiveTurn(projectId, threadId);
+        mark("turn");
         await this.sendSupplementalInput(input, acceptedTurnId);
         const response = await this.sendProviderResponse(input, acceptedTurnId);
+        mark("delivered");
         const warning = response.warning;
         return settle({ route: "live" as const, ...(warning ? { warning } : {}) }, acceptedTurnId);
       }
       const accepted = await this.admitContinuation(input);
+      mark("admitted");
       return settle({ route: "admitted" as const, ...(accepted.warning ? { warning: accepted.warning } : {}) }, accepted.turnId);
-    }).catch((error: unknown) => {
+    }, mark).catch((error: unknown) => {
       if (error instanceof AutoCompactDueError) return "autoCompactDue" as const;
       throw error;
     });
@@ -185,6 +202,7 @@ export default class WorkbenchQuestionnaireResponseController {
     if (workbenchMcp) {
       try {
         const historyResponse = await interactions.record(resolved.historyEntry);
+        mark("record");
         warning = historyResponse.warning ?? warning;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

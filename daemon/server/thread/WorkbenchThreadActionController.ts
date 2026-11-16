@@ -45,6 +45,7 @@ import {
 } from "workbench-shared/workbench/thread/thread-agent-message";
 import { AGENT_HOLD_ENTRY_PREFIX } from "../database/transcript/workbench-transcript-types";
 import { findPromotedChild } from "workbench-shared/workbench/subagent/subagent-promotion";
+import withSlowPhaseLog from "../lib/slow-phase-log";
 
 export interface WorkbenchThreadActionOwners {
   components: Pick<import("../skills/WorkbenchComponentsController").default, "extensions" | "images" | "keep" | "kept" | "results">;
@@ -83,9 +84,6 @@ export interface WorkbenchThreadActionOwners {
   readSkills(threadId: string): Promise<readonly WorkbenchSkillSummary[]>;
   log: ProcessLogPort;
 }
-
-/** Submits slower than this log which phase waited, since the request line alone cannot name it. */
-const SLOW_SUBMIT_MS = 1_000;
 
 type ActionTarget = Awaited<ReturnType<WorkbenchThreadActionController["target"]>>;
 
@@ -312,25 +310,8 @@ export default class WorkbenchThreadActionController {
   }
 
   private async message(input: WorkbenchThreadMessage): Promise<WorkbenchThreadMessageSubmitResult> {
-    const started = performance.now();
-    let last = started;
-    const phases: string[] = [];
-    const mark = (phase: string) => {
-      const now = performance.now();
-      phases.push(`${phase} ${Math.round(now - last)}ms`);
-      last = now;
-    };
-    try {
-      return await this.submitMessage(input, mark);
-    } finally {
-      const total = Math.round(performance.now() - started);
-      if (total >= SLOW_SUBMIT_MS) {
-        this.owners.log({
-          source: "THREAD", subject: `${input.threadId} message submit`, status: "slow", elapsedMs: total,
-          detail: phases.join(", ") || "no phase finished",
-        });
-      }
-    }
+    return await withSlowPhaseLog({ source: "THREAD", subject: `${input.threadId} message submit`, log: this.owners.log },
+      mark => this.submitMessage(input, mark));
   }
 
   private async submitMessage(input: WorkbenchThreadMessage, mark: (phase: string) => void): Promise<WorkbenchThreadMessageSubmitResult> {

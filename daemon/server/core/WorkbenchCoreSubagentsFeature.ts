@@ -169,7 +169,7 @@ export default class WorkbenchCoreSubagentsFeature {
       resolveProjectFromCwd: async (cwd, options) => await projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, options),
       threadState: {
         getEntry: async (projectId, threadId) => await threadState.controller.getThreadEntry(projectId, threadId),
-        resolvePendingQuestionnaire: (input, deliver) => threadState.controller.resolvePendingQuestionnaire(input, deliver),
+        resolvePendingQuestionnaire: (input, deliver, mark) => threadState.controller.resolvePendingQuestionnaire(input, deliver, mark),
       },
       takeShellPolicyNote,
     }, ports.messageWaitHandoff);

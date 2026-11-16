@@ -6,6 +6,7 @@
  * - default ClaudeThreadOperations: own Claude admission, thread interruption, reload handoff (re-admitting adopted turn identities), context and native sessions, including relocating them.
  */
 import { logProcess } from "workbench-shared/process/process-log";
+import withSlowPhaseLog from "../../lib/slow-phase-log";
 import { deleteSession, getSessionInfo, listSessions, renameSession } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
 import { isSamePath } from "workbench-shared/same-path";
@@ -84,8 +85,6 @@ export interface ClaudeThreadOperationsOptions {
   /** Claude's real data root holding native session logs; defaults to the daemon user's root. */
   claudeDataRoot?: string;
 }
-
-const SLOW_SUBMIT_MS = 1_000;
 
 export default class ClaudeThreadOperations implements WorkbenchProviderThreads {
   private readonly live = new Map<WorkbenchThreadId, ClaudeLiveTurn>();
@@ -344,25 +343,8 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
 
   /** Slow submits keep the sender's composer locked; their log names which step waited. */
   async submit(input: Parameters<WorkbenchProviderThreads["submit"]>[0]) {
-    const started = performance.now();
-    let last = started;
-    const phases: string[] = [];
-    const mark = (phase: string) => {
-      const now = performance.now();
-      phases.push(`${phase} ${Math.round(now - last)}ms`);
-      last = now;
-    };
-    try {
-      return await this.submitTimed(input, mark);
-    } finally {
-      const total = Math.round(performance.now() - started);
-      if (total >= SLOW_SUBMIT_MS) {
-        logProcess({
-          source: "CLAUDE", subject: `thread ${input.threadId.slice(0, 8)} submit`, status: "slow", elapsedMs: total,
-          detail: phases.join(", ") || "no phase finished",
-        });
-      }
-    }
+    return await withSlowPhaseLog({ source: "CLAUDE", subject: `thread ${input.threadId.slice(0, 8)} submit` },
+      mark => this.submitTimed(input, mark));
   }
 
   private async submitTimed(input: Parameters<WorkbenchProviderThreads["submit"]>[0], mark: (phase: string) => void) {
