@@ -181,6 +181,9 @@ function rejection(message: string): never {
   throw new GitArcRejectionError({ reason: "invalidRestackTarget" }, message);
 }
 
+/** Each thread's running history operation by repository root and thread. */
+const sessionQueues = new Map<string, Promise<GitArcHistoryReport | string>>();
+
 export default class GitArcHistorySession {
   private readonly scratchRoot: string;
   private readonly trees: GitTreeObjects;
@@ -200,8 +203,22 @@ export default class GitArcHistorySession {
     this.store = new GitCheckpointStore(repository);
   }
 
-  /** A report for every operation but `diff`, which answers a unified diff. */
+  /**
+   * A report for every operation but `diff`, which answers a unified diff. Only apply and undo run under the repository
+   * lease, so one thread's operations queue here instead, never interleaving on its session record.
+   */
   async run(request: GitArcHistoryOperation): Promise<GitArcHistoryReport | string> {
+    const key = `${this.repository.root}\0${normalizeThreadId(this.identity.threadId)}`;
+    const queued = (sessionQueues.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => await this.perform(request));
+    sessionQueues.set(key, queued);
+    try {
+      return await queued;
+    } finally {
+      if (sessionQueues.get(key) === queued) sessionQueues.delete(key);
+    }
+  }
+
+  private async perform(request: GitArcHistoryOperation): Promise<GitArcHistoryReport | string> {
     return await GitObjectReadSession.run(async () => {
       switch (request.operation) {
         case "start": return await this.start(request.plan, request.from);

@@ -207,10 +207,17 @@ function responseOf(result: unknown) {
 }
 
 function mutatesGitArcState(request: GitCheckpointRequest) {
-  // History sessions write only their own git-dir record and unreferenced objects until apply or undo, but every
-  // operation but reading one takes the write lease so replays never interleave with arc writes.
-  if (request.action === "arcHistory") return request.operation !== "view" && request.operation !== "diff";
+  if (request.action === "arcHistory") return publishesHistory(request);
   return GIT_ARC_STATE_MUTATION_ACTIONS.has(request.action);
+}
+
+/**
+ * History sessions write only their own git-dir record and unreferenced objects until apply or undo publishes, and apply
+ * refuses a stack that moved since start; so only those two take the repository lease, and minutes-long replays never
+ * hold up every other thread's arc work.
+ */
+function publishesHistory(request: Extract<GitCheckpointRequest, { action: "arcHistory" }>) {
+  return request.operation === "apply" || request.operation === "undo";
 }
 
 function pendingProposalIds(status: GitArcStatus) {
@@ -802,6 +809,8 @@ export default class WorkbenchGitArcFeature {
                   })
                   : effectiveRequest.action === "proposalState"
                     ? await this.readProposalInBatch(project.cwd, async () => await this.dispatch(effectiveRequest))
+                    : effectiveRequest.action === "arcHistory"
+                    ? await this.dispatch(effectiveRequest)
                     : await this.readUnderGate(project.cwd, async () => await this.dispatch(effectiveRequest, modifiedSince ?? undefined, this.lifecycleSignal(signal), stackFamily));
             // Mirroring copies an immutable view tree into an ignored folder, so it runs after the Git gate is released.
             if (response.ok && effectiveRequest.action === "arcTree" && effectiveRequest.into) {
