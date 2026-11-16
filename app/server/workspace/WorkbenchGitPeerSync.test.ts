@@ -14,6 +14,7 @@ import {
   DaemonIdSchema, LogicalProjectIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema, type DaemonId,
 } from "workbench-shared/workbench/identity";
 import { GitPeerTransferSchema, type GitBranchPosition } from "workbench-shared/workbench/git/git-peer-contracts";
+import { checkpointNamespace } from "workbench-shared/workbench/git/git-arc-storage";
 import type { DaemonWorkspaceQuery, WorkspaceProjects } from "workbench-shared/workbench/workspace/workspace-observation";
 import WorkbenchGitPeerRelay, { GitPeerUnsupportedError, type GitPeerLocation } from "./WorkbenchGitPeerRelay";
 import WorkbenchGitPeerSync from "./WorkbenchGitPeerSync";
@@ -273,10 +274,11 @@ function recording(f: Awaited<ReturnType<typeof checkouts>>, after?: (receiver: 
 test("rebase pulls replay only this folder's unpublished commits and never move the peer", async t => {
   const f = await checkouts(t);
   await f.git(desktop, "update-ref", "-d", "refs/remotes/published/main");
-  const checkpointRef = "refs/worktree/workbench/threads/source/checkpoints/1";
+  const checkpoints = checkpointNamespace("source");
   const checkpoint = await f.git(desktop, "commit-tree", await f.git(desktop, "rev-parse", "HEAD^{tree}"),
     "-p", f.local, "-m", "source checkpoint");
-  await f.git(desktop, "update-ref", checkpointRef, checkpoint);
+  // Writing through the repository lands the checkpoint wherever arc storage keeps it, real ref or state tree.
+  await new WorkbenchGitRepository(f.roots.get(desktop)!).updateRef(`${checkpoints}/${checkpoint}`, checkpoint);
   const { integrated, port } = recording(f);
   const result = await f.observe(port).transfer({ action: "pull", location: own, peer, mode: "rebase" });
   assert.equal(result.kind, "applied");
@@ -284,7 +286,9 @@ test("rebase pulls replay only this folder's unpublished commits and never move 
   const head = await f.git(desktop, "rev-parse", "HEAD");
   assert.equal(await f.git(desktop, "rev-parse", "HEAD^"), f.incoming);
   assert.equal(await f.git(desktop, "show", "HEAD:local.txt"), "local");
-  assert.equal(await f.git(desktop, "rev-parse", `${checkpointRef}^`), head);
+  const remapped = await new WorkbenchGitRepository(f.roots.get(desktop)!).listRefsWithValues(checkpoints);
+  assert.equal(remapped.length, 1);
+  assert.equal(await f.git(desktop, "rev-parse", `${remapped[0]!.value}^`), head);
   assert.equal(await f.git(server, "rev-parse", "HEAD"), f.incoming);
 });
 
@@ -328,6 +332,55 @@ test("pushes to a peer holding commits this folder lacks ask to pull first and c
   assert.deepEqual(integrated, []);
   assert.equal(await f.git(server, "rev-parse", "HEAD"), f.incoming);
   assert.equal(await f.git(desktop, "rev-parse", "HEAD"), f.local);
+});
+
+test("pushes wait, before fetching anything, while the upstream or any other folder holds commits to pull", async t => {
+  const h = harness(undefined, true);
+  h.sync.observe(own, () => undefined);
+  t.after(() => h.sync.dispose());
+  const push = async () => {
+    await settled();
+    const result = await h.sync.transfer({ action: "push", location: own, peer });
+    return result.kind === "blocked" ? result.reason : result.kind;
+  };
+  h.emit(own, { branch: "main", head: sha("a"), upstream: { name: "origin/main", ahead: 3, behind: 2 }, peers: [] });
+  assert.equal(await push(), "Pull first: origin/main has 2 commits this folder lacks.");
+
+  // The copy's tip is already fetched here, so observing it starts no tracking fetch either.
+  h.emit(own, { branch: "main", head: sha("a"), upstream: { name: "origin/main", ahead: 3, behind: 0 },
+    peers: [{ ...desktopCopy, tip: sha("c"), ahead: 0, behind: 1 }] });
+  h.emit(desktopCopy, { branch: "main", head: sha("c"), peers: [] });
+  assert.equal(await push(), "Pull first: desktop:/desktop/workbench-copy has 1 commit this folder lacks.");
+  assert.deepEqual(h.fetches, []);
+});
+
+/** Leaves the server holding desktop's commit, then rewrites it on desktop as a rebase would. */
+async function rewrittenCopy(f: Awaited<ReturnType<typeof checkouts>>) {
+  await f.git(server, "fetch", f.roots.get(desktop)!, "main");
+  await f.git(server, "reset", "--hard", f.local);
+  await f.git(desktop, "commit", "--amend", "-m", "local, rebased");
+  return await f.git(desktop, "rev-parse", "HEAD");
+}
+
+test("force pushes replace a peer's rewritten copies with this folder's branch", async t => {
+  const f = await checkouts(t);
+  const rewritten = await rewrittenCopy(f);
+  const { integrated, port } = recording(f);
+  const result = await f.observe(port).transfer({ action: "push", location: own, peer, force: true });
+  assert.equal(result.kind, "applied", result.kind === "blocked" ? result.reason : undefined);
+  assert.deepEqual(integrated, [server]);
+  assert.equal(await f.git(server, "rev-parse", "HEAD"), rewritten);
+  assert.equal(await f.git(server, "status", "--porcelain"), "");
+});
+
+test("force pushes refuse a peer holding a commit this folder has no equivalent of, changing nothing", async t => {
+  const f = await checkouts(t);
+  await rewrittenCopy(f);
+  const serverHead = await f.commit(server, "server-only.txt", "made on the server");
+  const result = await f.observe().transfer({ action: "push", location: own, peer, force: true });
+  assert.equal(result.kind, "blocked");
+  assert.match(result.kind === "blocked" ? result.reason : "", /Pull first: this folder has 1 commit/u);
+  assert.equal(await f.git(server, "rev-parse", "HEAD"), serverHead);
 });
 
 test("a lost integration acknowledgement is uncertain and retry converges from actual ancestry", async t => {

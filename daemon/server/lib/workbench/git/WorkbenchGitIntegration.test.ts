@@ -1,4 +1,5 @@
-/* Exports: none; real Git tests protect integration ancestry, dirty work, line-ending-only stat dirt, published history and publication rollback. */
+/* Exports: none; real Git tests protect integration ancestry, dirty work, line-ending-only stat dirt, published history
+ * (device copies rewritable only by choice), equivalence-checked replacement and publication rollback. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFile } from "node:child_process";
@@ -53,6 +54,55 @@ test("local commits a peer daemon already holds are blocked even with no configu
   const plan = await f.integration.prepare(f.incoming);
   assert.equal(plan.kind, "blocked");
   assert.match(plan.kind === "blocked" ? plan.reason ?? "" : "", /refs\/remotes\/wb-peer\/main/u);
+});
+
+test("a chosen rebase rewrites commits only devices hold, but never a configured remote's", async t => {
+  const f = await fixture(t);
+  await f.git("update-ref", "refs/remotes/wb-peer/main", f.local);
+  const plan = await f.integration.prepare(f.incoming, "replay", { rewriteDeviceCopies: true });
+  assert.equal(plan.kind, "replay");
+  await f.integration.apply(plan);
+  assert.equal(await f.git("rev-parse", "HEAD^"), f.incoming);
+
+  await f.git("reset", "--hard", f.local);
+  await f.git("update-ref", "refs/remotes/origin/main", f.local);
+  assert.equal((await f.integration.prepare(f.incoming, "replay", { rewriteDeviceCopies: true })).kind, "blocked");
+});
+
+/** `rewritten`: the local commit replayed onto `incoming`, as another folder's rebase would leave it. */
+async function rebasedElsewhere(f: Awaited<ReturnType<typeof fixture>>) {
+  await f.git("checkout", "-q", "--detach", f.incoming);
+  await f.git("cherry-pick", f.local);
+  const rewritten = await f.git("rev-parse", "HEAD");
+  await f.git("checkout", "-q", "main");
+  return rewritten;
+}
+
+test("replacement drops only local commits the incoming branch carries equivalents of", async t => {
+  const f = await fixture(t);
+  const rewritten = await rebasedElsewhere(f);
+  const plan = await f.integration.prepare(rewritten, "replace");
+  assert.equal(plan.kind, "replace");
+  await f.integration.apply(plan);
+  assert.equal(await f.git("rev-parse", "HEAD"), rewritten);
+  assert.equal(await f.status(), "");
+});
+
+test("replacement refuses a local commit without an equivalent, and dirty overlap, changing nothing", async t => {
+  const f = await fixture(t);
+  const rewritten = await rebasedElsewhere(f);
+  await fs.writeFile(path.join(f.root, "incoming.txt"), "my unsaved work\n");
+  const dirty = await f.integration.prepare(rewritten, "replace");
+  assert.deepEqual(dirty.kind === "blocked" && dirty.conflicts, ["incoming.txt"]);
+  await fs.rm(path.join(f.root, "incoming.txt"));
+  await fs.writeFile(path.join(f.root, "here.txt"), "made only here\n");
+  await f.git("add", "here.txt");
+  await f.git("commit", "-m", "made only here");
+  const own = await f.git("rev-parse", "HEAD");
+  const plan = await f.integration.prepare(rewritten, "replace");
+  assert.equal(plan.kind, "blocked");
+  assert.match(plan.kind === "blocked" ? plan.reason ?? "" : "", /Pull first: this folder has 1 commit/u);
+  assert.equal(await f.git("rev-parse", "HEAD"), own);
 });
 
 test("merge preserves both published histories and unrelated staged and unstaged work", async t => {

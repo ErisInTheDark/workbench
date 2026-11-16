@@ -62,6 +62,15 @@ export default class WorkbenchGitRefs {
     return { ahead, behind };
   }
 
+  /** Like `counts`, but a peer's commits HEAD carries equivalents of (a rebase rewrote them) count as `replaced`. */
+  private async peerCounts(head: string | null, tip: string | null) {
+    const counts = await this.counts(head, tip);
+    if (!head || !tip || !counts.ahead || !counts.behind) return { ...counts, replaced: 0 };
+    const behind = Number((await this.repository.run(["rev-list", "--right-only", "--cherry-pick", "--count", `${head}...${tip}`])).trim());
+    if (!Number.isSafeInteger(behind)) throw new Error("Invalid peer equivalence count.");
+    return { ahead: counts.ahead, behind, replaced: counts.behind - behind };
+  }
+
   /** The branch's configured upstream (`origin/main`) and its tip; null without one. */
   private async upstream(branch: string | null) {
     if (!branch) return null;
@@ -80,7 +89,7 @@ export default class WorkbenchGitRefs {
     const counted = [];
     for (const peer of peers) {
       const tip = branch ? await this.ref(WorkbenchGitPeerTransport.trackingRef(peer, branch)) : null;
-      counted.push({ daemonId: peer.daemonId, projectId: peer.projectId, tip, ...await this.counts(head, tip) });
+      counted.push({ daemonId: peer.daemonId, projectId: peer.projectId, tip, ...await this.peerCounts(head, tip) });
     }
     return {
       branch, head, peers: counted,

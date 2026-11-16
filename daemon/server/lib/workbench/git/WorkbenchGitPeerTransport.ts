@@ -2,7 +2,8 @@
  * Exports:
  * - default WorkbenchGitPeerTransport: one checkout's side of a peer transfer: list held commits, stream a bundle of a
  *   branch's new commits, an arc transfer or any revisions, receive a bundle into the peer's tracking ref or an arc
- *   transfer's staging ref (or fetch any refspecs from one), and preview directional peer commits.
+ *   transfer's staging ref (or fetch any refspecs from one), preview directional peer commits, and tell peer tracking
+ *   refs from configured remotes.
  * - GitPeerMissingBranchError: the sender has no branch of the requested name.
  */
 import { spawn } from "node:child_process";
@@ -18,6 +19,7 @@ import WorkbenchGitRepository from "./WorkbenchGitRepository";
 export class GitPeerMissingBranchError extends Error {}
 
 const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" };
+const PEER_REF_PREFIX = "refs/remotes/wb-";
 
 function stderrText(chunks: readonly Buffer[]) {
   return Buffer.concat(chunks).toString("utf8").replace(/[\u0000-\u001f\u007f]/gu, " ").trim().slice(0, 512);
@@ -29,7 +31,12 @@ export default class WorkbenchGitPeerTransport {
   /** Peer refs live under one remote per peer folder, so two folders on one daemon never share a tracking ref. */
   static trackingRef(peer: GitPeerAddress, branch: string) {
     const folder = createHash("sha256").update(peer.projectId).digest("hex").slice(0, 8);
-    return `refs/remotes/wb-${peer.daemonId}-${folder}/${branch}`;
+    return `${PEER_REF_PREFIX}${peer.daemonId}-${folder}/${branch}`;
+  }
+
+  /** Whether `ref` tracks a peer folder rather than a configured remote. */
+  static isPeerRef(ref: string) {
+    return ref.startsWith(PEER_REF_PREFIX);
   }
 
   /** A received arc transfer waits beside the sender's tracking refs: foreign and immutable until a thread imports it. */

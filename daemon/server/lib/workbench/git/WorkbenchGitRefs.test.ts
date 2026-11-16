@@ -1,4 +1,5 @@
-/* Exports: none; real Git tests protect upstream counts, marked history, non-forced pushes, fetch failures that keep
+/* Exports: none; real Git tests protect upstream counts, peer counts that set rewritten copies apart, marked history,
+ * non-forced pushes, fetch failures that keep
  * git's reason, branch listings with their
  * occupying worktrees, stash listings, and commit/stash file sides including stashed untracked files. */
 import assert from "node:assert/strict";
@@ -8,6 +9,8 @@ import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
+import { DaemonIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
+import WorkbenchGitPeerTransport from "./WorkbenchGitPeerTransport";
 import WorkbenchGitRefs from "./WorkbenchGitRefs";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 
@@ -62,6 +65,23 @@ test("upstream counts, history marks and pushes follow the branch's real upstrea
   assert.deepEqual(await local.refs.push(), { branch: "main", upstream: "origin/main", pushed: 2 });
   assert.deepEqual((await local.refs.position([])).upstream, { name: "origin/main", ahead: 0, behind: 0 });
   assert.ok((await local.refs.history({ limit: 10, peers: [] })).commits.every(commit => !commit.unpushed));
+});
+
+test("a peer's copies of commits this branch rewrote count as replaced, not as commits to pull", async t => {
+  const temporary = await WorkbenchTemporaryDirectory.create("git-refs-");
+  t.after(() => temporary.dispose());
+  const local = await repository(path.join(temporary.path, "local"));
+  await local.commit("base.txt");
+  const copied = await local.commit("copied.txt");
+  const peerOnly = await local.commit("peer-only.txt");
+  await local.git("reset", "--hard", copied);
+  await local.git("commit", "--amend", "-m", "copied, rebased");
+  const peer = { daemonId: DaemonIdSchema.parse("00000000-0000-4000-8000-000000000002"), projectId: ProjectIdSchema.parse("peer") };
+  const position = async () => (await local.refs.position([peer])).peers[0];
+  await local.git("update-ref", WorkbenchGitPeerTransport.trackingRef(peer, "main"), copied);
+  assert.deepEqual(await position(), { ...peer, tip: copied, ahead: 1, behind: 0, replaced: 1 });
+  await local.git("update-ref", WorkbenchGitPeerTransport.trackingRef(peer, "main"), peerOnly);
+  assert.deepEqual(await position(), { ...peer, tip: peerOnly, ahead: 1, behind: 1, replaced: 1 });
 });
 
 test("a push never overwrites upstream commits this branch lacks", async t => {

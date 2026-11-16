@@ -6,8 +6,9 @@
  * - GitPeerCommitSchema/GitPeerCommitsSchema/GitPeerCommits: transferable commit subjects from captured branch tips.
  * - GitUpstreamSchema/GitUpstream: a branch's upstream name and counts against it.
  * - GitBranchPositionSchema/GitBranchPosition: a checkout's branch, HEAD, upstream and counts against each requested peer's tracking ref.
- * - GitPeerStatusSchema/GitPeerStatus, WorkspaceGitPeersSchema/WorkspaceGitPeers: the app's upstream and peer rows for one folder.
- * - GitPeerTransferSchema/GitPeerTransfer: a browser Pull (with its integration mode) or fast-forward Push.
+ * - GitPeerStatusSchema/GitPeerStatus, WorkspaceGitPeersSchema/WorkspaceGitPeers: the app's upstream and peer rows for one folder;
+ *   WorkspaceGitPeers.pullFirst names the remote every push waits on.
+ * - GitPeerTransferSchema/GitPeerTransfer: a browser Pull (with its integration mode), fast-forward Push or force Push.
  * - GitPeerPullModeSchema/GitPeerPullMode: how a pull integrates: fast-forward only, merge or local rebase.
  * - GitPeerSyncModeSchema/GitPeerSyncMode: user-selected merge or local-rebase pull policy.
  * - GitPeerTransferResultSchema/GitPeerTransferResult: complete or device-specific interrupted transfer.
@@ -81,8 +82,10 @@ export const GitBranchPositionSchema = z.object({
     tip: sha.nullable(),
     /** Commits the peer lacks. */
     ahead: count,
-    /** Commits this checkout lacks. */
+    /** Commits this checkout lacks, excluding those it carries equivalents of. */
     behind: count,
+    /** Peer commits this checkout carries equivalents of, such as copies a rebase rewrote; absent from older daemons. */
+    replaced: count.optional(),
   }).strict()),
 }).strict();
 export type GitBranchPosition = z.infer<typeof GitBranchPositionSchema>;
@@ -97,6 +100,8 @@ export const GitPeerStatusSchema = GitPeerAddressSchema.extend({
   state: z.enum(["pending", "current", "otherBranch", "offline", "unsupported", "failed"]),
   ahead: count,
   behind: count,
+  /** Peer commits this folder rewrote; only a force push replaces them. */
+  replaced: count,
   failure,
 }).strict();
 export type GitPeerStatus = z.infer<typeof GitPeerStatusSchema>;
@@ -108,6 +113,15 @@ export const WorkspaceGitPeersSchema = z.object({
 }).strict();
 export type WorkspaceGitPeers = z.infer<typeof WorkspaceGitPeersSchema>;
 
+export namespace WorkspaceGitPeers {
+  /** The first remote holding commits the folder lacks, upstream before peers; every push waits until it is pulled. */
+  export function pullFirst(peers: Pick<WorkspaceGitPeers, "upstream" | "peers">): { remote: string; behind: number } | null {
+    if (peers.upstream?.behind) return { remote: peers.upstream.name, behind: peers.upstream.behind };
+    const peer = peers.peers.find(candidate => candidate.state === "current" && candidate.behind > 0);
+    return peer ? { remote: `${peer.hostname}:${peer.rootPath}`, behind: peer.behind } : null;
+  }
+}
+
 export const GitPeerSyncModeSchema = z.enum(["merge", "rebase"]);
 export type GitPeerSyncMode = z.infer<typeof GitPeerSyncModeSchema>;
 export const GitPeerPullModeSchema = GitPeerSyncModeSchema.or(z.literal("fastForward"));
@@ -116,18 +130,24 @@ const transferMode = GitPeerPullModeSchema;
 
 /**
  * A peer folder is a remote: `pull` integrates its commits into `location` alone; `push` fast-forwards the peer to
- * `location` and refuses while the peer holds commits `location` lacks.
+ * `location` and refuses while any remote holds commits `location` lacks. A `force` push replaces the peer's branch
+ * instead, refusing while the peer holds any commit without an equivalent in `location`.
  */
 export const GitPeerTransferSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("pull"), location: ProjectLocationReferenceSchema, peer: GitPeerAddressSchema, mode: transferMode }).strict(),
-  z.object({ action: z.literal("push"), location: ProjectLocationReferenceSchema, peer: GitPeerAddressSchema }).strict(),
+  z.object({
+    action: z.literal("push"), location: ProjectLocationReferenceSchema, peer: GitPeerAddressSchema, force: z.boolean().optional(),
+  }).strict(),
 ]);
 export type GitPeerTransfer = z.infer<typeof GitPeerTransferSchema>;
+
+/** `replace` moves the branch to the incoming tip, dropping only commits the incoming history carries equivalents of. */
+const integrationMode = z.enum(["fastForward", "replay", "merge", "replace"]);
 
 export const GitPeerIntegrationResultSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("current") }).strict(),
   z.object({
-    kind: z.literal("applied"), mode: z.enum(["fastForward", "replay", "merge"]), fromSha: sha, toSha: sha,
+    kind: z.literal("applied"), mode: integrationMode, fromSha: sha, toSha: sha,
     warnings: z.array(z.string().max(512)),
   }).strict(),
   z.object({ kind: z.literal("blocked"), reason: failure, conflicts: z.array(z.string()) }).strict(),
@@ -142,7 +162,7 @@ export type GitPeerIntegrationSnapshot = z.infer<typeof GitPeerIntegrationSnapsh
 export const GitPeerTransferResultSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("current") }).strict(),
   z.object({
-    kind: z.literal("applied"), mode: transferMode, fromSha: sha, toSha: sha,
+    kind: z.literal("applied"), mode: transferMode.or(z.literal("replace")), fromSha: sha, toSha: sha,
     warnings: z.array(z.string().max(512)),
   }).strict(),
   z.object({
@@ -211,7 +231,7 @@ export const GitPeerReceiveResultSchema = z.object({ tip: sha }).strict();
 export const GitPeerIntegrateRequestSchema = GitPeerHavesRequestSchema.extend({
   expectedHead: sha,
   incoming: sha,
-  mode: z.enum(["fastForward", "replay", "merge"]),
+  mode: integrationMode,
 }).strict();
 export type GitPeerApplyOptions = Pick<z.infer<typeof GitPeerIntegrateRequestSchema>, "expectedHead" | "incoming" | "mode">;
 

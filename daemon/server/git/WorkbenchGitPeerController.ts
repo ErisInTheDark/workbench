@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchGitPeerController: own this daemon's side of app-relayed peer transfers: held commits, branch bundles,
- *   received bundles, inspected ancestry, expected-tip integration of a peer's branch, both sides of a folder clone, and
+ *   received bundles, inspected ancestry, expected-tip integration (or force-push replacement, refused over arc work) of a
+ *   peer's branch, both sides of a folder clone, and
  *   both sides of an arc transfer, staged only for sending threads this daemon granted the folder.
  */
 import type http from "node:http";
@@ -22,7 +23,9 @@ import {
   DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema, type DaemonId, type ProjectId, type WorkbenchThreadId,
 } from "workbench-shared/workbench/identity";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
+import GitArcRegistry, { getGitArcLiveClaimPaths } from "../lib/workbench/git/GitArcRegistry";
 import GitArcTransfer from "../lib/workbench/git/GitArcTransfer";
+import GitObjectReadSession from "../lib/workbench/git/GitObjectReadSession";
 import WorkbenchGitIntegration from "../lib/workbench/git/WorkbenchGitIntegration";
 import WorkbenchGitPeerClone, { GIT_PEER_CLONE_REFUSED } from "../lib/workbench/git/WorkbenchGitPeerClone";
 import type WorkbenchProjectCreationController from "../project/WorkbenchProjectCreationController";
@@ -51,6 +54,12 @@ const INVALID_RECEIVE_QUERY = {
 
 class RequestError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
+}
+
+async function hasArcWork(repository: WorkbenchGitRepository) {
+  const entries = await GitObjectReadSession.run(async () => await new GitArcRegistry(repository).list());
+  return entries.some(entry => entry.phase !== "resolved"
+    && (getGitArcLiveClaimPaths(entry).length || entry.savedStash || entry.stackTip || entry.proposalIds?.length));
 }
 
 async function readJson(request: http.IncomingMessage) {
@@ -284,8 +293,12 @@ export default class WorkbenchGitPeerController {
       if (snapshot.head !== input.expectedHead || snapshot.incoming !== input.incoming) {
         return { kind: "blocked", reason: "A branch changed after inspection; refresh and try again.", conflicts: [] };
       }
+      // A replacement drops commits that arc work may stand on, and nothing here could remap it.
+      if (input.mode === "replace" && await hasArcWork(repository)) {
+        return { kind: "blocked", reason: "A thread in this folder has Workbench arc work; land or move it before a force push.", conflicts: [] };
+      }
       const integration = new WorkbenchGitIntegration(repository);
-      const plan = await integration.prepare(input.incoming, input.mode);
+      const plan = await integration.prepare(input.incoming, input.mode, { rewriteDeviceCopies: input.mode === "replay" });
       if (plan.kind === "current") return { kind: "current" };
       if (plan.kind === "blocked") return { kind: "blocked", reason: plan.reason, conflicts: plan.conflicts.slice(0, 50) };
       const applied = await integration.apply(plan);

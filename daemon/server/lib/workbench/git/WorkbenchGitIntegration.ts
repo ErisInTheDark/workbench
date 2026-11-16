@@ -1,12 +1,14 @@
 /*
  * Exports:
- * - default WorkbenchGitIntegration: prepare fast-forward, merge or protected replay in memory and publish atomically
- *   with affected Workbench refs; report whether local commits may be replayed.
- * - WorkbenchGitIntegrationPlan: one prepared integration (current, fastForward, replay, merge or blocked) with its counts.
+ * - default WorkbenchGitIntegration: prepare fast-forward, merge, protected replay or equivalence-checked replacement in
+ *   memory and publish atomically with affected Workbench refs; report whether local commits may be replayed.
+ * - WorkbenchGitIntegrationPlan: one prepared integration (current, fastForward, replay, merge, replace or blocked) with its counts.
+ * - WorkbenchGitIntegrationOptions: whether a user-chosen rebase may rewrite commits only peer devices hold.
  * - listDirtyPaths: every dirty or untracked worktree path, rename sources included, ignoring content-identical stat dirt.
  */
 import GitArcHistoryRewriter, { type GitArcHistoryRewritePlan } from "./GitArcHistoryRewriter";
 import GitArcPublishState from "./GitArcPublishState";
+import WorkbenchGitPeerTransport from "./WorkbenchGitPeerTransport";
 import WorkbenchGitRepository, { GIT_STATE_GENERATION_REF, type GitCommitIdentity } from "./WorkbenchGitRepository";
 
 interface PlanFacts {
@@ -20,8 +22,11 @@ export type WorkbenchGitIntegrationPlan = PlanFacts & (
   | { kind: "current" }
   | { kind: "blocked"; conflicts: string[]; reason: string | null }
   | {
-    /** `merge` adds one merge commit over HEAD, so no existing commit is rewritten. */
-    kind: "fastForward" | "replay" | "merge";
+    /**
+     * `merge` adds one merge commit over HEAD, so no existing commit is rewritten. `replace` moves the branch to the
+     * incoming tip, dropping only local commits it carries equivalents of.
+     */
+    kind: "fastForward" | "replay" | "merge" | "replace";
     headRef: string;
     oldHead: string;
     newHead: string;
@@ -29,6 +34,11 @@ export type WorkbenchGitIntegrationPlan = PlanFacts & (
     arcPlan: GitArcHistoryRewritePlan | null;
   }
 );
+
+export interface WorkbenchGitIntegrationOptions {
+  /** The user chose this rebase, so commits only peer devices hold (`refs/remotes/wb-*`) may be rewritten. */
+  rewriteDeviceCopies?: boolean;
+}
 
 /** Every dirty or untracked path, rename sources included; worktree-only stat dirt with unchanged content is clean. */
 export async function listDirtyPaths(repository: WorkbenchGitRepository) {
@@ -61,7 +71,11 @@ export default class WorkbenchGitIntegration {
   constructor(private readonly repository: WorkbenchGitRepository) {}
 
   /** Reads and writes objects only: worktree, index, HEAD and refs stay untouched. */
-  async prepare(incoming: string, mode: "replay" | "merge" | "fastForward" = "replay"): Promise<WorkbenchGitIntegrationPlan> {
+  async prepare(
+    incoming: string,
+    mode: "replay" | "merge" | "fastForward" | "replace" = "replay",
+    options: WorkbenchGitIntegrationOptions = {},
+  ): Promise<WorkbenchGitIntegrationPlan> {
     const repository = this.repository;
     const target = await repository.resolveCommit(incoming);
     const headRef = await repository.symbolicHead();
@@ -69,8 +83,9 @@ export default class WorkbenchGitIntegration {
     const [ahead, behind] = (await repository.run(["rev-list", "--left-right", "--count", `${oldHead}...${target}`]))
       .trim().split(/\s+/u).map(Number);
     if (!Number.isInteger(ahead) || !Number.isInteger(behind)) throw new Error("Invalid integration commit counts.");
-    const incomingPaths = (await repository.run(["diff", "--name-only", "-z", `${oldHead}...${target}`]))
-      .split("\0").filter(Boolean);
+    // A replacement drops local commits too, so every file differing between the two tips changes.
+    const range = mode === "replace" ? [oldHead, target] : [`${oldHead}...${target}`];
+    const incomingPaths = (await repository.run(["diff", "--name-only", "-z", ...range])).split("\0").filter(Boolean);
     const facts: PlanFacts = { ahead: ahead!, behind: behind!, incomingPaths };
     if (!behind) return { ...facts, kind: "current" };
     const blocked = (conflicts: string[], reason: string | null = null): WorkbenchGitIntegrationPlan =>
@@ -84,6 +99,14 @@ export default class WorkbenchGitIntegration {
     const generation = await repository.readRef(GIT_STATE_GENERATION_REF);
     if (!ahead) return { ...facts, kind: "fastForward", headRef, oldHead, newHead: target, generation, arcPlan: null };
     if (mode === "fastForward") return blocked([], "The receiving branch has diverged; refresh and try again.");
+    if (mode === "replace") {
+      const unmatched = Number((await repository.run(["rev-list", "--right-only", "--cherry-pick", "--count", `${target}...${oldHead}`])).trim());
+      if (!Number.isSafeInteger(unmatched)) throw new Error("Invalid replacement equivalence count.");
+      if (unmatched) {
+        return blocked([], `Pull first: this folder has ${unmatched} commit${unmatched === 1 ? "" : "s"} the incoming branch carries no equivalent of.`);
+      }
+      return { ...facts, kind: "replace", headRef, oldHead, newHead: target, generation, arcPlan: null };
+    }
     if (mode === "merge") {
       const base = (await repository.run(["merge-base", oldHead, target])).trim();
       const merged = await repository.mergeWorktreeTrees(base, oldHead, target);
@@ -95,7 +118,7 @@ export default class WorkbenchGitIntegration {
       return { ...facts, kind: "merge", headRef, oldHead, newHead, generation, arcPlan: null };
     }
 
-    const replayable = await this.replayable(oldHead, target);
+    const replayable = await this.replayable(oldHead, target, options);
     if (replayable.kind === "blocked") return blocked([], replayable.reason);
     const commits = replayable.commits;
 
@@ -115,9 +138,10 @@ export default class WorkbenchGitIntegration {
 
   /**
    * Local first-parent commits since the merge base with `target`, oldest first, when replaying them is safe: no merges,
-   * no signatures and none held by any `refs/remotes` ref (a configured remote or a peer daemon).
+   * no signatures and none held by any `refs/remotes` ref (a configured remote or a peer daemon). With
+   * `rewriteDeviceCopies`, commits only peer devices hold may replay.
    */
-  async replayable(oldHead: string, target: string): Promise<
+  async replayable(oldHead: string, target: string, options: WorkbenchGitIntegrationOptions = {}): Promise<
     { kind: "replayable"; base: string; commits: Array<{ commit: string; metadata: GitCommitIdentity }> }
     | { kind: "blocked"; reason: string | null }
   > {
@@ -141,6 +165,9 @@ export default class WorkbenchGitIntegration {
     // Every later commit descends from the oldest, so an unpublished oldest commit proves the whole range unpublished.
     const published = await new GitArcPublishState(repository).classifyCommit(commits[0]!.commit, { refresh: false });
     if (published.kind === "pushed") {
+      if (options.rewriteDeviceCopies && published.refs.every(ref => WorkbenchGitPeerTransport.isPeerRef(ref))) {
+        return { kind: "replayable", base, commits };
+      }
       return { kind: "blocked", reason: `Local commits are already published on ${published.refs.join(", ")}; replaying would rewrite them.` };
     }
     if (published.kind !== "unpushed") return { kind: "blocked", reason: published.kind === "unknown" ? published.reason : null };
@@ -149,7 +176,7 @@ export default class WorkbenchGitIntegration {
 
   /** Publish a prepared fast-forward, replay or merge. Callers hold the worktree Git transition for prepare and apply. */
   async apply(plan: WorkbenchGitIntegrationPlan) {
-    if (plan.kind !== "fastForward" && plan.kind !== "replay" && plan.kind !== "merge") {
+    if (plan.kind !== "fastForward" && plan.kind !== "replay" && plan.kind !== "merge" && plan.kind !== "replace") {
       throw new Error("Integration plan has nothing to apply.");
     }
     const repository = this.repository;

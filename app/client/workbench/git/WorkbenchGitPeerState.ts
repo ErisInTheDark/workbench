@@ -96,8 +96,8 @@ export default class WorkbenchGitPeerState {
     return () => { this.listeners.delete(listener); };
   };
 
-  /** Pull integrates the peer's commits here with `mode`; push fast-forwards the peer to this folder. */
-  async transfer(peer: GitPeerStatus, request: { action: "pull"; mode: GitPeerPullMode } | { action: "push" }) {
+  /** Pull integrates the peer's commits here with `mode`; push fast-forwards the peer to this folder, or replaces it with `force`. */
+  async transfer(peer: GitPeerStatus, request: { action: "pull"; mode: GitPeerPullMode } | { action: "push"; force?: boolean }) {
     if (this.snapshot.busy) return;
     const { action } = request;
     const mode = request.action === "pull" ? request.mode : "fastForward";

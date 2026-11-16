@@ -353,7 +353,7 @@ export default class VisWorld {
       && (other.daemon.id !== folder.daemon.id || ProjectFolderAddress.checkoutRoot(other.input.path) !== checkout))
       .map(other => {
         const base = { daemonId: other.daemon.id, projectId: other.projectId, hostname: other.daemon.hostname,
-          rootPath: other.input.path, failure: null };
+          rootPath: other.input.path, replaced: 0, failure: null };
         if (other.daemon.asleep) return { ...base, state: "offline", ahead: 0, behind: 0 };
         if (this.branch(other) !== this.branch(folder)) return { ...base, state: "otherBranch", ahead: 0, behind: 0 };
         return { ...base, state: "current", ...this.relation(folder, other) };

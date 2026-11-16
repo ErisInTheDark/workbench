@@ -2,17 +2,19 @@
  * Exports:
  * - default WorkbenchGitSyncCard: a folder's sync card: branch menu, a Copy to device entry, then its upstream and every
  *   other connected folder of its project as remotes, each with its one next step (Pull while it holds commits this
- *   folder lacks, else a fast-forward Push), with ask-agent prompts for blocked transfers.
+ *   folder lacks, else a fast-forward Push once nothing anywhere waits to be pulled, or a Shift-revealed force Push over
+ *   rewritten copies), with ask-agent prompts for blocked transfers.
  * - WorkbenchGitAskAgent: hands a blocked transfer's prompt to a new agent draft in the folder's project.
  */
 "use client";
 import type { PresentationDraftReference } from "workbench-shared/state/workbench-presentation-state";
-import type { GitPeerPullMode, GitPeerStatus } from "workbench-shared/workbench/git/git-peer-contracts";
+import { WorkspaceGitPeers, type GitPeerPullMode, type GitPeerStatus } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { useGitPeerState, type WorkbenchGitPeerOutcome, type WorkbenchGitUpstreamOutcome } from "../../../workbench/git/WorkbenchGitPeerState";
 import PrimaryButton from "../../ui/PrimaryButton";
 import Tooltip from "../../ui/Tooltip";
 import { displayFolderPath } from "../new-project/folder-picker-state";
+import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import { useWorkbenchClientController } from "../workbench-client-context";
 import { ArrowUpIcon, BotIcon, CopyIcon, GitFastForwardIcon, GitMergeIcon, GitRebaseIcon } from "../workbench-icons";
 import { useWorkbenchWorkspace } from "../WorkbenchWorkspaceContext";
@@ -79,9 +81,11 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
 }) {
   const { state, snapshot } = useGitPeerState(useWorkbenchWorkspace(), location);
   const client = useWorkbenchClientController();
+  const shiftHeld = useNonTextInputShiftKey();
   const data = snapshot.data;
   if (!state || !data) return null;
   const upstream = data.upstream ?? null;
+  const waiting = WorkspaceGitPeers.pullFirst(data);
   const remote = upstream?.name.split("/")[0] ?? "upstream";
   const pushing = snapshot.upstreamBusy?.action === "push";
   const pulling = snapshot.upstreamBusy?.action === "pull";
@@ -124,7 +128,7 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
           fastForward={upstream.ahead === 0} busyMode={pulling ? snapshot.upstreamBusy?.mode ?? null : null}
           disabled={snapshot.upstreamBusy !== null} onTransfer={mode => void state.pull(mode)}
           tooltip={(mode, unavailable) => <UpstreamPullTooltip mode={mode} upstream={upstream.name} remote={remote} unavailable={unavailable} />} />
-          : upstream.ahead || pushing ? <PrimaryButton className={BUTTON} disabled={snapshot.upstreamBusy !== null}
+          : upstream.ahead && !waiting || pushing ? <PrimaryButton className={BUTTON} disabled={snapshot.upstreamBusy !== null}
             onClick={() => void state.push()} pendingHalo={pushing} shape="compact">
             <ArrowUpIcon className="mr-1" size={14} />Push {upstream.ahead || ""}
           </PrimaryButton> : null}
@@ -147,10 +151,17 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
         const key = `${peer.daemonId}/${peer.projectId}`;
         const problem = peerProblem(peer);
         const busy = snapshot.busy?.peerKey === key ? snapshot.busy.action : null;
-        const action = busy ?? (peer.state !== "current" ? null : peer.behind ? "pull" : peer.ahead ? "push" : null);
+        // Only rewritten copies separate this folder from the peer, so only a force push (revealed by Shift) moves it.
+        const force = peer.behind === 0 && peer.replaced > 0;
+        const action = busy ?? (peer.state !== "current" ? null
+          : peer.behind ? "pull"
+          : waiting ? null
+          : force ? shiftHeld ? "push" : null
+          : peer.ahead ? "push" : null);
         return <div key={key} className={SYNC_ROW}>
           {label(`${peer.hostname}:${displayFolderPath(peer.rootPath)}`, problem ?? `${peer.hostname}:${peer.rootPath}`, "text-fg/muted")}
-          {action ? <WorkbenchGitPeerTransferButton className={BUTTON} location={location} peer={peer} action={action} /> : null}
+          {action ? <WorkbenchGitPeerTransferButton className={BUTTON} location={location} peer={peer} action={action}
+            force={action === "push" && force} /> : null}
         </div>;
       })}
       {snapshot.outcome ? outcomeRow(snapshot.outcome) : null}

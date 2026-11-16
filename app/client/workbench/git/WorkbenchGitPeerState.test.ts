@@ -8,7 +8,7 @@ import WorkbenchGitPeerState from "./WorkbenchGitPeerState";
 const location = { daemonId: DaemonIdSchema.parse("00000000-0000-4000-8000-000000000001"), projectId: ProjectIdSchema.parse("own") };
 const peer = {
   daemonId: DaemonIdSchema.parse("00000000-0000-4000-8000-000000000002"), projectId: ProjectIdSchema.parse("peer"),
-  hostname: "nixos", rootPath: "/work", state: "current" as const, ahead: 1, behind: 1, failure: null,
+  hostname: "nixos", rootPath: "/work", state: "current" as const, ahead: 1, behind: 1, replaced: 0, failure: null,
 };
 
 test("an in-flight transfer captures its mode and ignores a repeated action", async t => {

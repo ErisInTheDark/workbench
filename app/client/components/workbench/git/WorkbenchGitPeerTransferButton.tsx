@@ -1,6 +1,6 @@
 /*
- * Exports: default WorkbenchGitPeerTransferButton: Pull from, or fast-forward Push to, one peer folder treated as a remote,
- * previewing the commits that would move on hover.
+ * Exports: default WorkbenchGitPeerTransferButton: Pull from, or fast-forward or force Push to, one peer folder treated as
+ * a remote, previewing the commits that would move on hover.
  */
 "use client";
 
@@ -14,10 +14,12 @@ import { useWorkbenchWorkspace } from "../WorkbenchWorkspaceContext";
 import WorkbenchGitPeerTooltip from "./WorkbenchGitPeerTooltip";
 import WorkbenchGitSyncButton from "./WorkbenchGitSyncButton";
 
-export default function WorkbenchGitPeerTransferButton({ location, peer: address, action, className }: {
+export default function WorkbenchGitPeerTransferButton({ location, peer: address, action, force = false, className }: {
   location: ProjectLocationReference;
   peer: GitPeerAddress;
   action: "pull" | "push";
+  /** Push replaces the peer's rewritten copies instead of fast-forwarding it. */
+  force?: boolean;
   className?: string;
 }) {
   const { state, snapshot } = useGitPeerState(useWorkbenchWorkspace(), location);
@@ -42,8 +44,8 @@ export default function WorkbenchGitPeerTransferButton({ location, peer: address
   return <Tooltip placement="top" interactive content={preview("fastForward", null)}>
     <span className="inline-flex shrink-0">
       <PrimaryButton shape="compact" className={className} disabled={disabled} pendingHalo={running !== null}
-        onClick={() => { if (state && current) void state.transfer(current, { action: "push" }); }}>
-        <ArrowUpIcon size={14} className="mr-1 shrink-0" />Push {current?.ahead ?? ""}
+        onClick={() => { if (state && current) void state.transfer(current, { action: "push", force }); }}>
+        <ArrowUpIcon size={14} className="mr-1 shrink-0" />{force ? "Force push" : "Push"} {current?.ahead ?? ""}
       </PrimaryButton>
     </span>
   </Tooltip>;

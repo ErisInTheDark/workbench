@@ -129,7 +129,7 @@ export default class WorkbenchGitCheckoutController {
           return { kind: "blocked", reason: "The checked-out branch changed; refresh and try again.", conflicts: [] };
         }
         const integration = new WorkbenchGitIntegration(git);
-        const plan = await integration.prepare(target.tip, request.mode === "rebase" ? "replay" : request.mode);
+        const plan = await integration.prepare(target.tip, request.mode === "rebase" ? "replay" : request.mode, { rewriteDeviceCopies: true });
         if (plan.kind === "current") return { kind: "current" };
         if (plan.kind === "blocked") return { kind: "blocked", reason: plan.reason, conflicts: plan.conflicts.slice(0, 50) };
         const applied = await integration.apply(plan);
