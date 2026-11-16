@@ -19,6 +19,7 @@ import ByteBoundedCache from "../../byte-bounded-cache";
 import ownedBuffer from "../../owned-buffer";
 import GitPackIndex from "./GitPackIndex";
 import { applyGitDelta, gitDeltaTargetSize } from "./git-delta";
+import { withObjectFileSlot } from "./git-object-file-slots";
 import readGitRef, { isGitRefName } from "./git-ref-files";
 import gitRepositoryFacts, { type GitRepositoryFacts } from "./git-repository-facts";
 
@@ -238,16 +239,16 @@ export default class GitObjectStore {
       const file = path.join(directory, id.slice(0, 2), id.slice(2));
       let compressed: Buffer;
       try {
-        if (mode === "contents") compressed = await fs.readFile(file);
-        else {
+        compressed = await withObjectFileSlot(async () => {
+          if (mode === "contents") return await fs.readFile(file);
           const handle = await fs.open(file, "r");
           try {
             const { buffer, bytesRead } = await handle.read(Buffer.alloc(HEADER_INFLATE_BYTES), 0, HEADER_INFLATE_BYTES, 0);
-            compressed = buffer.subarray(0, bytesRead);
+            return buffer.subarray(0, bytesRead);
           } finally {
             await handle.close();
           }
-        }
+        });
       } catch (error) {
         if (isMissing(error)) continue;
         throw error;

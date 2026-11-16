@@ -14,6 +14,7 @@ import zlib from "node:zlib";
 
 import GitObjectReadSession from "./GitObjectReadSession";
 import { gitProcesses } from "./GitProcessHost";
+import { withObjectFileSlot } from "./git-object-file-slots";
 import gitRepositoryFacts from "./git-repository-facts";
 import { machineGitEnvironment } from "./machine-git-worktrees";
 
@@ -65,24 +66,6 @@ function parseIdent(value: string | undefined): Actor | null {
   return match ? { name: match[1]!, email: match[2]!, date: match[3]! } : null;
 }
 
-/** Object files open at once, process-wide: one large tree rewrite writes thousands of objects concurrently. */
-const OBJECT_WRITE_SLOTS = 32;
-let objectWrites = 0;
-const waitingWrites: Array<() => void> = [];
-
-async function withWriteSlot<T>(write: () => Promise<T>): Promise<T> {
-  // A finishing write hands its slot straight to the next waiter, so the count never overshoots.
-  if (objectWrites >= OBJECT_WRITE_SLOTS) await new Promise<void>(resolve => waitingWrites.push(resolve));
-  else objectWrites += 1;
-  try {
-    return await write();
-  } finally {
-    const next = waitingWrites.shift();
-    if (next) next();
-    else objectWrites -= 1;
-  }
-}
-
 export default class GitObjectWriter {
   /**
    * `durable: false` skips each object's flush, for a bulk writer that packs (and so flushes) everything it wrote before
@@ -109,7 +92,7 @@ export default class GitObjectWriter {
     // Same protocol as Git: a private temporary file renamed into place, so readers never see partial objects. The flush
     // before rename keeps a crash from leaving a zero-filled object behind a ref that names it.
     const temporary = path.join(directory, `tmp_obj_${randomUUID()}`);
-    await withWriteSlot(async () => {
+    await withObjectFileSlot(async () => {
       try {
         const file = await fs.open(temporary, "wx", 0o444);
         try {
