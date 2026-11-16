@@ -214,7 +214,18 @@ async function namedRoots(repository: WorkbenchGitRepository, commonDir: string,
   const named = new Set<string>();
   const states = await readObjects(repository, blobs, "contents");
   for (const state of states) for (const id of objectIds(state?.contents?.toString("utf8") ?? "", idLength)) named.add(id);
-  if (commits.length) for (const id of objectIds(await repository.runWithInput(["log", "--format=%B", "--stdin"], `${commits.join("\n")}\n`), idLength)) named.add(id);
+  if (commits.length) {
+    // Message lineage can run to hundreds of megabytes; ids are read from each complete line as it streams.
+    let partial = "";
+    const scan = (text: string) => { for (const id of objectIds(text, idLength)) named.add(id); };
+    await repository.readTextWithInput(["log", "--format=%B", "--stdin"], `${commits.join("\n")}\n`, text => {
+      const lines = partial + text;
+      const end = lines.lastIndexOf("\n") + 1;
+      scan(lines.slice(0, end));
+      partial = lines.slice(end);
+    });
+    scan(partial);
+  }
   for (const id of tips.keys()) named.delete(id);
   const candidates = [...named];
   const found = await readObjects(repository, candidates, "info");

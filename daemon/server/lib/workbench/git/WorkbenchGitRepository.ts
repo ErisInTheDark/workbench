@@ -37,6 +37,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import { logProcess } from "workbench-shared/process/process-log";
@@ -399,6 +400,18 @@ export default class WorkbenchGitRepository {
 
   async runWithInput(args: string[], input: string, env: NodeJS.ProcessEnv = process.env, signal?: AbortSignal) {
     return (await this.runWithInputResult(args, input, env, [0], signal)).stdout;
+  }
+
+  /** Feeds `input` to a command and hands its stdout to `onText` as it arrives, so output of any size is never held whole. */
+  async readTextWithInput(args: string[], input: string, onText: (text: string) => void) {
+    const session = await gitProcesses.open({ args, cwd: this.root, env: processEnvironment(this.root, process.env) });
+    session.write(input);
+    const closed = session.close();
+    closed.catch(() => undefined);
+    const decoder = new StringDecoder("utf8");
+    for (let chunk = await session.read(); chunk; chunk = await session.read()) onText(decoder.write(chunk));
+    onText(decoder.end());
+    await closed;
   }
 
   async runBufferWithInput(
