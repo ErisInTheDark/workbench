@@ -3,23 +3,18 @@
  * - default GitArcStackEditor: rewrite an owner's pending proposals and the stack layers above the lowest edit in one ref
  *   transaction, rebasing later proposals by three-way merging their own changes and dropping higher copies of proposals
  *   sealed twice; partial folds rerun the rebuild until every conflicting file stays at its source, fold-only edits must
- *   leave the stacked files unchanged, and dry runs stop before writing refs. Never reads or writes the worktree.
+ *   leave the stacked files unchanged, and dry runs stop before writing refs; the rest publishes through
+ *   GitArcStackPublication. Never reads or writes the worktree.
  * - GitArcStackEdit: drops, strips, folds or one revision that a single rewrite applies together.
  * - GitArcStackEditResult: per-proposal outcomes, rewritten layers, stack tip and paths returned to active claims.
  */
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
-import { logProcess } from "workbench-shared/process/process-log";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import type { GitArcRestackOutcome } from "workbench-shared/workbench/git/git-arc-restack";
-import {
-  normalizeThreadId,
-  type ProposalMetadata,
-  remapProposalMetadata,
-} from "workbench-shared/workbench/git/git-arc-storage";
-import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
-import GitArcHistoryRewriter from "./GitArcHistoryRewriter";
-import GitArcRegistry, { getGitArcLiveClaimPaths, REGISTRY_REF, type GitArcRegistryEntry } from "./GitArcRegistry";
+import { normalizeThreadId, type ProposalMetadata } from "workbench-shared/workbench/git/git-arc-storage";
+import GitArcRegistry, { getGitArcLiveClaimPaths, type GitArcRegistryEntry } from "./GitArcRegistry";
 import GitArcStackController, { type GitArcStackLayer } from "./GitArcStackController";
+import GitArcStackPublication from "./GitArcStackPublication";
 import GitArcStackRebuild, {
   type GitArcStackFold,
   type GitArcStackGroup,
@@ -28,7 +23,6 @@ import GitArcStackRebuild, {
 } from "./GitArcStackRebuild";
 import GitCheckpointStore, { type StoredProposal } from "./GitCheckpointStore";
 import type WorkbenchGitRepository from "./WorkbenchGitRepository";
-import type { GitRefUpdate } from "./WorkbenchGitRepository";
 import { passthroughGitArcThreadIdentityResolver, type GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
 
 export interface GitArcStackEdit {
@@ -235,102 +229,28 @@ export default class GitArcStackEditor {
     const releasedClaims = [...new Set(pass.released)].filter(candidate => guards.covers(candidate)).sort();
     if (edit.dryRun) return { dryRun: true, layers: pass.resultLayers, proposals: outcomes, releasedClaims, replacements: new Map(), stackTip };
 
-    const ownProposals = await store.listProposals(identity.threadId);
-    const rewrite = pass.layerCommits.size
-      ? await new GitArcHistoryRewriter(this.repository).prepare(pass.layerCommits, {
-        excludeRefs: [
-          REGISTRY_REF,
-          ...pass.replacedLayerRefs,
-          ...ownProposals.filter(({ metadata }) => touched.has(metadata.proposalId)).map(({ proposalRef }) => proposalRef),
-        ],
-        freezeSettledProposals: true,
-      })
-      : { commits: new Map<string, string>(), deletes: [], updates: [], warnings: [] };
-    if (rewrite.warnings.length) logProcess({ source: "GIT", subject: "arc stack edit", status: "skipped", detail: rewrite.warnings.slice(0, 5).join("; ") });
-    const commits = rewrite.commits;
-
-    const proposalUpdates: GitRefUpdate[] = [];
-    const replacements = new Map<string, ProposalMetadata>();
-    const settle = async (proposal: StoredProposal, metadata: ProposalMetadata) => {
-      const { commit } = await store.createProposalCommit(proposal.tree, metadata, { previous: proposal });
-      proposalUpdates.push({ newValue: commit, oldValue: proposal.proposalCommit, ref: proposal.proposalRef });
-    };
-    for (const result of pass.rebuilt) {
-      const { proposal } = result;
-      const id = proposal.metadata.proposalId;
-      if (!touched.has(id)) continue;
-      const remapped = remapProposalMetadata(proposal.metadata, commits);
-      const { stackBase: _stackBase, ...withoutStackBase } = remapped;
-      const rebased: ProposalMetadata = {
-        ...withoutStackBase,
-        ...(result.base !== proposal.metadata.baseCommit ? { baseCommit: result.base, liveBaseCommit: result.base } : {}),
-        ...(result.base && pass.layerTips.has(result.base) ? { stackBase: result.base } : {}),
-        livePaths: result.livePaths,
-        paths: result.paths,
-      };
-      if (!result.newId) {
-        const { commit } = await store.createProposalCommit(result.tree, rebased);
-        proposalUpdates.push({ newValue: commit, oldValue: proposal.proposalCommit, ref: proposal.proposalRef });
-        continue;
-      }
-      const revision = revise?.proposalId === id ? revise : null;
-      const metadata: ProposalMetadata = {
-        ...rebased,
-        committedSha: null,
-        proposalId: result.newId,
-        status: "proposed",
-        supersededByProposalId: null,
-        supersededBySha: null,
-        unavailableReason: null,
-        ...(revision ? { description: revision.description, sourceCheckpoint: revision.sourceCheckpoint, title: revision.title } : {}),
-      };
-      const created = await store.createProposalCommit(result.tree, metadata);
-      proposalUpdates.push({ newValue: created.commit, oldValue: null, ref: await store.proposalRefName(identity.threadId, result.newId) });
-      replacements.set(result.newId, created.metadata);
-      await settle(proposal, { ...remapped, status: "superseded", supersededByProposalId: result.newId, supersededBySha: null, unavailableReason: null });
-    }
-    for (const id of drop) {
-      const proposal = byId.get(id)!;
-      await settle(proposal, { ...remapProposalMetadata(proposal.metadata, commits), status: "rescinded", unavailableReason: null });
-    }
-    for (const id of fullyMoved) {
-      const proposal = byId.get(id)!;
-      await settle(proposal, {
-        ...remapProposalMetadata(proposal.metadata, commits), status: "superseded", supersededByProposalId: targetIdOf(folds.get(id)!), supersededBySha: null, unavailableReason: null,
-      });
-    }
-
-    let nextEntry: GitArcRegistryEntry = {
-      ...entry,
-      checkpointCommit: commits.get(entry.checkpointCommit) ?? entry.checkpointCommit,
-      proposalId: proposalIds.at(-1) ?? null,
+    const { replacements } = await new GitArcStackPublication(this.repository, this.resolveThreadIdentity).publish({
+      entry,
+      identity,
+      layers: {
+        commits: pass.layerCommits, deletes: pass.layerDeletes, replacedRefs: pass.replacedLayerRefs, tips: pass.layerTips, updates: pass.layerUpdates,
+      },
+      mapProposalIds: mapIds,
       proposalIds,
+      rebuilt: pass.rebuilt.map(result => {
+        const revision = revise?.proposalId === result.proposal.metadata.proposalId ? revise : null;
+        return revision
+          ? { ...result, message: { description: revision.description, sourceCheckpoint: revision.sourceCheckpoint, title: revision.title } }
+          : result;
+      }),
+      releasedClaims,
+      retired: [
+        ...[...drop].map(id => ({ proposal: byId.get(id)!, status: "rescinded" as const })),
+        ...[...fullyMoved].map(id => ({ proposal: byId.get(id)!, status: "superseded" as const, supersededByProposalId: targetIdOf(folds.get(id)!) })),
+      ],
       stackTip,
-      ...(entry.retainedArc ? {
-        retainedArc: {
-          ...entry.retainedArc,
-          checkpointCommit: commits.get(entry.retainedArc.checkpointCommit) ?? entry.retainedArc.checkpointCommit,
-          proposalIds: mapIds(entry.retainedArc.proposalIds),
-        },
-      } : {}),
-      ...(entry.savedStash ? {
-        savedStash: {
-          ...entry.savedStash,
-          checkpointCommit: commits.get(entry.savedStash.checkpointCommit) ?? entry.savedStash.checkpointCommit,
-          proposalIds: mapIds(entry.savedStash.proposalIds),
-        },
-      } : {}),
-    };
-    if (releasedClaims.length) {
-      const ownership = new GitArcClaimOwnershipController(this.repository, this.resolveThreadIdentity);
-      nextEntry = ownership.withActiveClaims(nextEntry, [...new Set([...(await ownership.project(entry)).activeClaims, ...releasedClaims])]);
-    }
-    const { updatedAt: _updatedAt, ...claim } = nextEntry;
-    const registryMutation = await registry.prepareClaim(claim, { commitRemaps: commits, expectedCheckpointCommit: entry.checkpointCommit });
-    await this.repository.updateRefs(
-      [...pass.layerUpdates, ...rewrite.updates, ...registryMutation.updates, ...proposalUpdates],
-      [...pass.layerDeletes, ...rewrite.deletes],
-    );
+      touched,
+    });
     return { layers: pass.resultLayers, proposals: outcomes, releasedClaims, replacements, stackTip };
   }
 }

@@ -191,6 +191,8 @@ constraints:
 <docs tools="git_arc_unstack git_arc_restack">
 <!-- Failure: removing work from mid-stack meant unstacking every layer above, rescinding, then reviving from the worktree, which bakes later file states into lower proposals. Restack rebuilds from proposal trees instead. -->
 - Sealed proposals may be amended or reworded. <tool id="git_arc_restack" /> drops, strips paths from, or folds pending proposals anywhere in the own stack in one atomic call; for large batches, pass edits as `editsFile`, preview with `dryRun`, then apply with `partial`. <tool id="git_arc_unstack" /> reopens the top layer when nothing builds on it
+<!-- Failure: topic squashes of hundreds of proposals died on conflicts no single fold owned, one round trip per conflict, and agents gave up. History sessions replay a whole target shape with conflict strategies, so they always finish. -->
+- Reshape many proposals (topic squashes, reorders, splits) with a stack history session: `wb git arc history start --plan-file <json>`. On huge stacks use `onConflict: defer`, `*` partitions and `pinned` cards instead of hand merges; `rewind` or `replan`, never restart. Apply only after `view` shows the top tree check passing; `undo` reverts until anything builds on it
 </docs>
 <docs tools="git_arc_stack">
 - Amend proposals cannot build on a pending stack. Stash is unavailable while a stack is pending

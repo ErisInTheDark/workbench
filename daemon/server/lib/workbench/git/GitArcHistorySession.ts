@@ -1,0 +1,1030 @@
+/*
+ * Exports:
+ * - default GitArcHistorySession: one thread's resumable rewrite of its own sealed stack into the shape a plan names,
+ *   built in memory: each new proposal merges its sources' own changes onto the tree so far, pausing on conflicts in
+ *   self-ignoring scratch files, or settling a file by deferring or hoisting its change so the top tree stays identical;
+ *   remembers hand resolutions by their merge inputs; rewinds and replans keep every step whose inputs are unchanged;
+ *   applies atomically through GitArcStackPublication with an exact undo until anything builds on the result. Never
+ *   touches the worktree or index.
+ * - GitArcHistoryOperation: the operations a session answers.
+ * - gitArcHistoryOperation: the operation an `arcHistory` request names.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { z } from "zod";
+
+import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
+import type { GitCheckpointRequest } from "workbench-shared/workbench/git/checkpoint-contracts";
+import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
+import { GitArcHistoryPlanSchema, GitArcHistoryStrategySchema, type GitArcHistoryPlan, type GitArcHistoryStrategy } from "workbench-shared/workbench/git/git-arc-history";
+import type { GitArcStackedProposal } from "workbench-shared/workbench/git/git-arc-receipts";
+import { normalizeThreadId, type CheckpointMetadata } from "workbench-shared/workbench/git/git-arc-storage";
+import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
+import GitArcRegistry, { getGitArcLiveClaimPaths, type GitArcRegistryEntry } from "./GitArcRegistry";
+import GitArcStackController, { type GitArcStackLayer } from "./GitArcStackController";
+import GitArcStackPublication, { type GitArcStackPublishedProposal, type GitArcStackRetiredProposal } from "./GitArcStackPublication";
+import GitCheckpointStore, { type StoredProposal } from "./GitCheckpointStore";
+import GitObjectReadSession from "./GitObjectReadSession";
+import GitObjectWriter from "./GitObjectWriter";
+import GitTreeObjects, { type GitTreeEdit } from "./GitTreeObjects";
+import type WorkbenchGitRepository from "./WorkbenchGitRepository";
+import { hasGitConflictMarkers } from "./git-conflict-markers";
+import { passthroughGitArcThreadIdentityResolver, type GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
+import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
+import GitArcStateTree from "./arc-state/GitArcStateTree";
+import { GIT_ARC_STATE_REF, threadStatePath } from "./arc-state/git-arc-state-paths";
+import { readGitArcStateRegistryRow } from "./arc-state/git-arc-state-registry-rows";
+import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
+
+export type GitArcHistoryOperation =
+  | { operation: "start"; plan: GitArcHistoryPlan | null; from: string | null }
+  | { operation: "view" }
+  | { operation: "resolve"; strategies: ReadonlyArray<{ path: string; strategy: GitArcHistoryStrategy }>; forget: readonly string[] }
+  | { operation: "rewind"; step: number }
+  | { operation: "replan"; plan: GitArcHistoryPlan }
+  | { operation: "diff"; proposal: string }
+  | { operation: "apply" }
+  | { operation: "undo" }
+  | { operation: "end" };
+
+/** The session operation a history request names; the request schema guarantees each operation's fields. */
+export function gitArcHistoryOperation(input: Extract<GitCheckpointRequest, { action: "arcHistory" }>): GitArcHistoryOperation {
+  switch (input.operation) {
+    case "start": return { operation: "start", plan: input.plan ?? null, from: input.from ?? null };
+    case "resolve": return { operation: "resolve", strategies: input.strategies, forget: input.forget };
+    case "rewind": return { operation: "rewind", step: input.step! };
+    case "replan": return { operation: "replan", plan: input.plan! };
+    case "diff": return { operation: "diff", proposal: input.proposal! };
+    default: return { operation: input.operation };
+  }
+}
+
+const sha = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u);
+const EntrySchema = z.object({
+  layer: z.number().int().nonnegative(),
+  layerTitle: z.string(),
+  title: z.string(),
+  description: z.string(),
+  /** Source proposal ids in merge order; null takes `paths` straight from the old top. */
+  sources: z.array(z.string()).nullable(),
+  paths: z.array(z.string()).nullable(),
+  pinned: z.boolean(),
+}).strict();
+type Entry = z.infer<typeof EntrySchema>;
+const StepSchema = z.object({
+  input: z.string(),
+  tree: sha,
+  /** Files whose remaining change this step began carrying, with how. */
+  carriedFrom: z.record(z.string(), z.enum(["defer", "defer-whole"])),
+  /** Files this step wrote at their final content, absorbing what earlier steps carried. */
+  absorbed: z.array(z.string()),
+  reused: z.array(z.string()),
+}).strict();
+type Step = z.infer<typeof StepSchema>;
+const PendingSchema = z.object({
+  entry: z.number().int().nonnegative(),
+  /** Paused before running the entry (a rewind) rather than inside it. */
+  held: z.boolean(),
+  source: z.number().int().nonnegative(),
+  before: sha,
+  merged: sha,
+  conflicts: z.array(z.string()),
+  triples: z.record(z.string(), z.string()),
+  /** Why no strategy may settle these files, when a pinned proposal is in the way. */
+  reason: z.string().nullable(),
+}).strict();
+type Pending = z.infer<typeof PendingSchema>;
+const SessionSchema = z.object({
+  version: z.literal(1),
+  /** The owner's stack tip when the session started; apply refuses once it moved. */
+  stackTip: sha,
+  baseCommit: sha.nullable(),
+  baseTree: sha,
+  oldTop: sha,
+  oldTopTree: sha,
+  rangeTips: z.array(sha),
+  rangeIds: z.array(z.string()),
+  plan: GitArcHistoryPlanSchema,
+  entries: z.array(EntrySchema),
+  unplaced: z.array(z.string()),
+  strategies: z.record(z.string(), GitArcHistoryStrategySchema),
+  steps: z.array(StepSchema),
+  pending: PendingSchema.nullable(),
+}).strict();
+type Session = z.infer<typeof SessionSchema>;
+const ResolutionsSchema = z.record(z.string(), z.object({ id: sha.nullable(), mode: z.string() }).strict());
+type Resolutions = z.infer<typeof ResolutionsSchema>;
+const UndoSchema = z.object({
+  version: z.literal(1),
+  before: sha,
+  after: sha,
+  /** The owner first, then every thread whose tips the apply moved. */
+  threads: z.array(z.string()),
+  aliases: z.array(z.string()),
+  appliedTip: sha,
+}).strict();
+type Undo = z.infer<typeof UndoSchema>;
+
+interface BuiltProposal {
+  entry: number;
+  paths: string[];
+  tree: string;
+}
+interface BuiltLayer {
+  baseTree: string;
+  proposals: BuiltProposal[];
+  title: string;
+  tree: string;
+}
+
+const NO_BLOB = "-";
+
+type MergeTrees = (favorCurrent: boolean, base: string, ours: string, theirs: string) => Promise<{
+  conflictedPaths: string[]; tree: string; unsupportedConflictTypes: string[];
+}>;
+
+function digest(value: unknown) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function slug(threadId: string) {
+  return threadId.replace(/[^\w.-]/gu, "_");
+}
+
+function rejection(message: string): never {
+  throw new GitArcRejectionError({ reason: "invalidRestackTarget" }, message);
+}
+
+export default class GitArcHistorySession {
+  private readonly scratchRoot: string;
+  private readonly trees: GitTreeObjects;
+  private readonly store: GitCheckpointStore;
+  private readonly identity: { threadId: string };
+
+  constructor(
+    private readonly repository: WorkbenchGitRepository,
+    threadId: string,
+    private readonly resolveThreadIdentity: GitArcThreadIdentityResolver = passthroughGitArcThreadIdentityResolver,
+  ) {
+    this.identity = { threadId };
+    this.scratchRoot = path.join(repository.root, ".workbench", "arc-history", slug(threadId));
+    this.trees = new GitTreeObjects(repository.root, new GitObjectWriter(repository.root));
+    this.store = new GitCheckpointStore(repository);
+  }
+
+  async run(request: GitArcHistoryOperation): Promise<string> {
+    return await GitObjectReadSession.run(async () => {
+      switch (request.operation) {
+        case "start": return await this.start(request.plan, request.from);
+        case "view": return await this.view();
+        case "resolve": return await this.resolve(request.strategies, request.forget);
+        case "rewind": return await this.rewind(request.step);
+        case "replan": return await this.replan(request.plan);
+        case "diff": return await this.diff(request.proposal);
+        case "apply": return await this.apply();
+        case "undo": return await this.undo();
+        case "end": return await this.end();
+      }
+    });
+  }
+
+  // ---- storage ----
+
+  private async gitFile(suffix: string) {
+    const gitDir = path.resolve(this.repository.root, (await this.repository.run(["rev-parse", "--git-dir"])).trim());
+    return path.join(gitDir, "workbench-arc-history", `${slug(this.identity.threadId)}${suffix}`);
+  }
+
+  private async readJson<T>(suffix: string, schema: z.ZodType<T>, fallback: T, label: string): Promise<T> {
+    let text: string;
+    try { text = await fs.readFile(await this.gitFile(suffix), "utf8"); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return fallback;
+      throw error;
+    }
+    try { return schema.parse(JSON.parse(text)); }
+    catch { throw new Error(`This thread's ${label} is unreadable. Run \`wb git arc history end\` and start again.`); }
+  }
+
+  private async writeJson(suffix: string, value: unknown) {
+    const file = await this.gitFile(suffix);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const temporary = `${file}.${process.pid}.tmp`;
+    await fs.writeFile(temporary, JSON.stringify(value));
+    await fs.rename(temporary, file);
+  }
+
+  private async removeFile(suffix: string) {
+    await fs.rm(await this.gitFile(suffix), { force: true });
+  }
+
+  private async read() {
+    return await this.readJson(".json", SessionSchema.nullable(), null, "stack history session");
+  }
+
+  private async require() {
+    const session = await this.read();
+    if (!session) throw new Error("This thread has no stack history session. Run `wb git arc history start`.");
+    return session;
+  }
+
+  private async write(session: Session) {
+    await this.writeJson(".json", conformToZodSchema(SessionSchema, session, session).data);
+  }
+
+  private async resolutions() {
+    return await this.readJson(".resolutions.json", ResolutionsSchema, {}, "remembered resolutions");
+  }
+
+  // ---- start and plans ----
+
+  private async start(plan: GitArcHistoryPlan | null, from: string | null) {
+    if (await this.read()) throw new Error("This thread already has a stack history session. Run `wb git arc history view`, or `end` it first.");
+    const registry = new GitArcRegistry(this.repository, this.resolveThreadIdentity);
+    const entry = await registry.find(this.identity);
+    if (!entry?.stackTip) throw new GitArcRejectionError({ reason: "noOwnStackLayer" });
+    const stack = new GitArcStackController(this.repository, this.resolveThreadIdentity);
+    const chain = await stack.readChain(entry.stackTip);
+    const owner = normalizeThreadId(this.identity.threadId);
+    const own = (layer: GitArcStackLayer) => normalizeThreadId(layer.layer.threadId) === owner;
+    const lowestOwn = chain.findIndex(own);
+    if (lowestOwn < 0 || !own(chain.at(-1)!)) throw new GitArcRejectionError({ reason: "noOwnStackLayer" });
+    const fromId = plan?.from ?? from;
+    let startIndex = lowestOwn;
+    if (fromId) {
+      startIndex = chain.findIndex(layer => layer.layer.proposalIds.includes(fromId));
+      if (startIndex < 0) rejection(`Proposal ${fromId} is not sealed in this thread's stack.`);
+    }
+    const range = chain.slice(startIndex);
+    if (range.some(layer => !own(layer))) rejection("The range holds a layer this thread inherited; start above it.");
+    const rangeIds = range.flatMap(({ layer }) => layer.proposalIds);
+    const baseCommit = range[0]!.parent;
+    const session: Session = {
+      version: 1,
+      stackTip: entry.stackTip,
+      baseCommit,
+      baseTree: await this.repository.resolveTree(baseCommit),
+      oldTop: range.at(-1)!.tipCommit,
+      oldTopTree: await this.repository.resolveTree(range.at(-1)!.tipCommit),
+      rangeTips: range.map(({ tipCommit }) => tipCommit),
+      rangeIds,
+      plan: plan ?? this.currentShape(range),
+      entries: [],
+      unplaced: [],
+      strategies: {},
+      steps: [],
+      pending: null,
+    };
+    await this.adoptPlan(session, session.plan);
+    await this.advance(session);
+    return await this.view();
+  }
+
+  /** The stack as it stands, so a session without a plan rewrites only what replan or strategies change. */
+  private currentShape(range: readonly GitArcStackLayer[]): GitArcHistoryPlan {
+    return {
+      onConflict: "pause",
+      pinned: [],
+      drop: [],
+      layers: range.map(({ layer }) => ({
+        title: layer.title,
+        proposals: layer.proposalIds.map(id => {
+          const stacked = layer.proposals?.find(({ proposalId }) => proposalId === id);
+          return { from: [id], title: stacked?.title ?? id, description: stacked?.description ?? "" };
+        }),
+      })),
+    };
+  }
+
+  private async unsealedPending(entry: GitArcRegistryEntry, chain: readonly GitArcStackLayer[]) {
+    const sealed = new Set(chain.flatMap(({ layer }) => layer.proposalIds));
+    const ids = (entry.proposalIds ?? []).filter(id => !sealed.has(id));
+    const summaries = await this.store.readProposalSummaries(this.identity.threadId, ids);
+    return summaries.filter(({ status }) => status === "proposed").map(({ proposalId }) => proposalId);
+  }
+
+  private async proposals(session: Session) {
+    return await GitObjectReadSession.memo(`arc-history-proposals:${this.repository.root}:${session.oldTop}`, async () => (
+      new Map(await Promise.all(session.rangeIds.map(async id => [id, await this.store.readProposal(this.identity.threadId, id)] as const)))
+    ));
+  }
+
+  /** Validates `plan` against the range, listing every problem at once, and resolves it into entries. */
+  private async adoptPlan(session: Session, plan: GitArcHistoryPlan) {
+    const range = new Set(session.rangeIds);
+    const proposals = await this.proposals(session);
+    const problems: string[] = [];
+    const pinned = new Set(plan.pinned);
+    for (const id of [...plan.pinned, ...plan.drop]) if (!range.has(id)) problems.push(`${id} is not a sealed proposal in the range`);
+    const placedWhole = new Map<string, number>();
+    const placedPaths = new Map<string, Array<{ entry: number; paths: string[] }>>();
+    const entries: Entry[] = [];
+    let restAt: number | null = null;
+    plan.layers.forEach((layer, layerIndex) => layer.proposals.forEach(proposal => {
+      const index = entries.length;
+      if (proposal.from === "rest") {
+        if (restAt !== null) problems.push("only one proposal may take \"rest\"");
+        restAt = index;
+        entries.push({ layer: layerIndex, layerTitle: layer.title, title: proposal.title, description: proposal.description, sources: [], paths: null, pinned: false });
+        return;
+      }
+      if (proposal.from === "*") {
+        entries.push({ layer: layerIndex, layerTitle: layer.title, title: proposal.title, description: proposal.description, sources: null, paths: proposal.paths!, pinned: false });
+        return;
+      }
+      const isPinned = proposal.from.some(id => pinned.has(id));
+      if (isPinned && (proposal.from.length > 1 || proposal.paths)) problems.push(`pinned ${proposal.from.find(id => pinned.has(id))} must be a proposal of its own, whole`);
+      for (const id of proposal.from) {
+        if (!range.has(id)) { problems.push(`${id} is not a sealed proposal in the range`); continue; }
+        if (plan.drop.includes(id)) problems.push(`${id} is both placed and dropped`);
+        if (proposal.paths) placedPaths.set(id, [...placedPaths.get(id) ?? [], { entry: index, paths: proposal.paths }]);
+        else if (placedWhole.has(id)) problems.push(`${id} is placed twice`);
+        else placedWhole.set(id, index);
+      }
+      entries.push({
+        layer: layerIndex, layerTitle: layer.title, title: proposal.title, description: proposal.description,
+        sources: proposal.from, paths: proposal.paths ?? null, pinned: isPinned,
+      });
+    }));
+    const partition = new GitArcPathSet(entries.flatMap(({ sources, paths }) => sources === null ? paths! : []));
+    for (const [id, parts] of placedPaths) {
+      if (placedWhole.has(id)) { problems.push(`${id} is placed whole and in parts`); continue; }
+      const own = proposals.get(id)!.metadata.paths.filter(file => !partition.covers(file));
+      const seen = new Map<string, number>();
+      for (const { entry, paths } of parts) {
+        const selected = new GitArcPathSet(paths);
+        for (const file of own.filter(candidate => selected.covers(candidate))) {
+          if (seen.has(file)) problems.push(`${id}'s ${file} is covered by two of its parts`);
+          seen.set(file, entry);
+        }
+      }
+      const uncovered = own.filter(file => !seen.has(file));
+      if (uncovered.length) problems.push(`${id}'s parts leave ${uncovered.join(", ")} unplaced`);
+    }
+    const unplaced = session.rangeIds.filter(id => !placedWhole.has(id) && !placedPaths.has(id) && !plan.drop.includes(id));
+    if (restAt !== null) entries[restAt]!.sources = unplaced;
+    else if (unplaced.length) problems.push(`unplaced (add them, drop them, or add a "rest" proposal): ${unplaced.join(", ")}`);
+    if (problems.length) rejection(`The plan does not fit the stack:\n${problems.map(problem => `  - ${problem}`).join("\n")}`);
+    session.plan = plan;
+    session.entries = entries.filter(({ sources }) => sources === null || sources.length);
+    session.unplaced = restAt !== null ? unplaced : [];
+  }
+
+  // ---- replay ----
+
+  /** Files each entry may touch, in entry order. */
+  private async touchers(session: Session) {
+    const proposals = await this.proposals(session);
+    const partitionPaths = session.entries.flatMap(({ sources, paths }) => sources === null ? paths! : []);
+    const partition = new GitArcPathSet(partitionPaths);
+    const touched = new Map<string, number[]>();
+    const add = (file: string, entry: number) => {
+      const list = touched.get(file) ?? [];
+      if (list.at(-1) !== entry) list.push(entry);
+      touched.set(file, list);
+    };
+    const partitionFiles = partitionPaths.length ? await this.repository.listChangedPaths(session.baseTree, session.oldTopTree, partitionPaths) : [];
+    session.entries.forEach((entry, index) => {
+      if (entry.sources === null) {
+        const selected = new GitArcPathSet(entry.paths!);
+        for (const file of partitionFiles) if (selected.covers(file)) add(file, index);
+        return;
+      }
+      const selected = entry.paths ? new GitArcPathSet(entry.paths) : null;
+      for (const id of entry.sources) {
+        for (const file of proposals.get(id)!.metadata.paths) {
+          if (!partition.covers(file) && (!selected || selected.covers(file))) add(file, index);
+        }
+      }
+    });
+    return touched;
+  }
+
+  /** Where a file's carried change lands, or why it cannot. */
+  private carryTarget(session: Session, touchers: ReadonlyMap<string, number[]>, file: string, from: number, strategy: GitArcHistoryStrategy) {
+    const list = touchers.get(file) ?? [from];
+    const pinned = (index: number) => session.entries[index]!.pinned;
+    if (strategy === "hoist") {
+      const target = list.find(index => !pinned(index));
+      if (target === undefined) return { reason: `every proposal changing ${file} is pinned` };
+      const later = list.find(index => index > target && pinned(index));
+      if (later !== undefined) return { reason: `pinned "${session.entries[later]!.title}" changes ${file} after where hoisting would put it` };
+      return { target };
+    }
+    const target = list.findLast(index => !pinned(index));
+    if (target === undefined || target < from) return { reason: `no unpinned proposal from here on changes ${file}` };
+    const later = list.find(index => index > target && pinned(index));
+    if (later !== undefined) return { reason: `pinned "${session.entries[later]!.title}" changes ${file} after where deferring would put it` };
+    return { target };
+  }
+
+  /** Carry state the steps so far established. */
+  private carried(session: Session, upTo: number) {
+    const carried = new Map<string, "defer" | "defer-whole">();
+    for (const step of session.steps.slice(0, upTo)) {
+      for (const [file, mode] of Object.entries(step.carriedFrom)) carried.set(file, mode);
+      for (const file of step.absorbed) carried.delete(file);
+    }
+    return carried;
+  }
+
+  /**
+   * Everything a step's result depends on: its entry, the tree it starts on, what is being carried, the strategies, and
+   * where every file it touches is touched elsewhere (which decides carry targets), so equal inputs build equal trees.
+   */
+  private stepInput(session: Session, index: number, startTree: string, carried: ReadonlyMap<string, string>, touchers: ReadonlyMap<string, number[]>) {
+    const placements = [...touchers].filter(([, list]) => list.includes(index))
+      .map(([file, list]) => [file, list.map(entry => [entry, session.entries[entry]!.pinned])] as const);
+    return digest({
+      carried: [...carried].sort(), entry: session.entries[index], onConflict: session.plan.onConflict, placements,
+      startTree, strategies: Object.entries(session.strategies).sort(), top: session.oldTopTree,
+    });
+  }
+
+  private startTree(session: Session, index: number) {
+    return index ? session.steps[index - 1]!.tree : session.baseTree;
+  }
+
+  /** Builds entries until one pauses or all are done, reusing recorded steps whose inputs match, saving either way. */
+  private async advance(session: Session, recorded: readonly Step[] = []) {
+    const touchers = await this.touchers(session);
+    const resolutions = await this.resolutions();
+    // One merge process per option set answers the whole replay.
+    const sessions = new Map<boolean, ReturnType<WorkbenchGitRepository["openTreeMerges"]>>();
+    const merge: MergeTrees = async (favorCurrent, base, ours, theirs) => {
+      let session = sessions.get(favorCurrent);
+      if (!session) {
+        session = this.repository.openTreeMerges({ favorCurrent, renames: false });
+        sessions.set(favorCurrent, session);
+      }
+      return await (await session).merge(base, ours, theirs);
+    };
+    try {
+      while (!session.pending && session.steps.length < session.entries.length) {
+        const index = session.steps.length;
+        const startTree = this.startTree(session, index);
+        const carried = this.carried(session, index);
+        const input = this.stepInput(session, index, startTree, carried, touchers);
+        const reusable = recorded[index];
+        if (reusable?.input === input) {
+          session.steps.push(reusable);
+          continue;
+        }
+        const built = await this.buildEntry(session, index, startTree, carried, touchers, resolutions, merge);
+        if ("pending" in built) {
+          session.pending = built.pending;
+          await this.writeScratch(built.pending);
+          break;
+        }
+        if ("rewindTo" in built) {
+          session.steps.splice(built.rewindTo);
+          continue;
+        }
+        session.steps.push({ ...built.step, input });
+      }
+    } finally {
+      await Promise.allSettled([...sessions.values()].map(async opened => await (await opened).close()));
+    }
+    await this.write(session);
+  }
+
+  private async buildEntry(
+    session: Session,
+    index: number,
+    startTree: string,
+    carried: Map<string, "defer" | "defer-whole">,
+    touchers: ReadonlyMap<string, number[]>,
+    resolutions: Resolutions,
+    merge: MergeTrees,
+  ): Promise<{ step: Omit<Step, "input"> } | { pending: Pending } | { rewindTo: number }> {
+    const entry = session.entries[index]!;
+    const progress: { carriedFrom: Record<string, "defer" | "defer-whole">; reused: string[] } = { carriedFrom: {}, reused: [] };
+    let tree = startTree;
+    const proposals = await this.proposals(session);
+    const partition = new GitArcPathSet(session.entries.flatMap(({ sources, paths }) => sources === null ? paths! : []));
+    const hoisted = new Map(Object.entries(session.strategies).filter(([, strategy]) => strategy === "hoist")
+      .map(([file]) => [file, this.carryTarget(session, touchers, file, 0, "hoist").target ?? -1] as const));
+    // A whole-file carry or a hoist owns its file outside its target; partitions own theirs everywhere.
+    const skipped = (file: string) => partition.covers(file)
+      || carried.get(file) === "defer-whole"
+      || (hoisted.has(file) && hoisted.get(file) !== index);
+    if (entry.sources === null) {
+      tree = await this.repository.writeTreeWithPathsFromSource(tree, session.oldTopTree, entry.paths!);
+    } else {
+      const selected = entry.paths ? new GitArcPathSet(entry.paths) : null;
+      for (let sourceIndex = 0; sourceIndex < entry.sources.length; sourceIndex++) {
+        const proposal = proposals.get(entry.sources[sourceIndex]!)!;
+        const own = proposal.metadata.paths.filter(file => (!selected || selected.covers(file)) && !skipped(file));
+        if (!own.length) continue;
+        const base = await this.repository.resolveTree(proposal.metadata.baseCommit);
+        const theirs = own.length === proposal.metadata.paths.length
+          ? proposal.tree
+          : await this.repository.writeTreeWithPathsFromSource(base, proposal.tree, own);
+        const result = await this.mergeSource(base, tree, theirs, merge);
+        if (!result.conflicts.length) {
+          tree = result.tree;
+          continue;
+        }
+        const edits = new Map<string, GitTreeEdit>();
+        const unsettled: string[] = [];
+        const triples: Record<string, string> = {};
+        let reason: string | null = null;
+        let favored: string | null = null;
+        for (const file of result.conflicts) {
+          const triple = await this.triple(base, tree, theirs, file);
+          triples[file] = triple;
+          const strategy = session.strategies[file] ?? (carried.has(file) ? carried.get(file)! : session.plan.onConflict);
+          const remembered = resolutions[triple];
+          if (strategy === "pause" || entry.pinned) {
+            if (remembered && (remembered.id === null || await this.exists(remembered.id))) {
+              edits.set(file, remembered.id ? { id: remembered.id, mode: remembered.mode } : null);
+              progress.reused.push(file);
+            } else {
+              unsettled.push(file);
+              if (entry.pinned && strategy !== "pause") reason = `pinned "${entry.title}" conflicts on ${file}; it keeps exactly its own change, so resolve it by hand`;
+            }
+            continue;
+          }
+          const target = this.carryTarget(session, touchers, file, index, strategy);
+          if (target.reason !== undefined) {
+            unsettled.push(file);
+            reason = target.reason;
+            continue;
+          }
+          if (strategy === "hoist") {
+            session.strategies[file] = "hoist";
+            return { rewindTo: target.target! };
+          }
+          if (strategy === "defer-whole") {
+            const current = (await this.repository.readTreeEntries(tree, [file])).get(file) ?? null;
+            edits.set(file, current);
+          } else {
+            favored ??= (await merge(true, base, tree, theirs)).tree;
+            edits.set(file, (await this.repository.readTreeEntries(favored, [file])).get(file) ?? null);
+          }
+          carried.set(file, strategy);
+          progress.carriedFrom[file] = strategy;
+        }
+        if (unsettled.length) {
+          return {
+            pending: {
+              entry: index, held: false, source: sourceIndex, before: tree, merged: result.tree, conflicts: unsettled,
+              triples: Object.fromEntries(unsettled.map(file => [file, triples[file]!])), reason,
+            },
+          };
+        }
+        tree = await this.trees.withEdits(result.tree, edits);
+      }
+    }
+    // The last unpinned proposal touching a file writes its final content, absorbing carried hunks. Conflict-free plans
+    // absorb every file there, also what a new order left out (a deletion moved before the creation it undoes merges as a
+    // no-op, not a conflict); pausing plans leave other files alone, so a wrong hand resolution fails the top check.
+    const absorbsAll = session.plan.onConflict !== "pause";
+    const finalHere = [...touchers].filter(([file, list]) => (
+      hoisted.has(file) ? hoisted.get(file) === index
+        : (absorbsAll || carried.has(file)) && list.findLast(entry => !session.entries[entry]!.pinned) === index
+    )).map(([file]) => file);
+    const absorbed = finalHere.length ? await this.repository.listChangedPaths(tree, session.oldTopTree, finalHere) : [];
+    if (absorbed.length) tree = await this.repository.writeTreeWithPathsFromSource(tree, session.oldTopTree, absorbed);
+    return { step: { tree, carriedFrom: progress.carriedFrom, absorbed, reused: progress.reused } };
+  }
+
+  /** A three-way merge, or tree surgery when the two sides change no overlapping path. */
+  private async mergeSource(base: string, ours: string, theirs: string, merge: MergeTrees) {
+    const theirChanges = await this.repository.listAllChangedPaths(base, theirs);
+    if (!theirChanges.length) return { conflicts: [], tree: ours };
+    // Only where theirs changes can the sides overlap; the tree so far may differ from this source's base everywhere.
+    const ourChanges = await this.repository.listChangedPaths(base, ours, theirChanges);
+    const changedByOurs = new GitArcPathSet(ourChanges);
+    if (!theirChanges.some(candidate => changedByOurs.overlaps(candidate))) {
+      return { conflicts: [], tree: await this.repository.writeTreeWithPathsFromSource(ours, theirs, theirChanges) };
+    }
+    const merged = await merge(false, base, ours, theirs);
+    const conflicts = merged.conflictedPaths.length || !merged.unsupportedConflictTypes.length
+      ? merged.conflictedPaths
+      : theirChanges.filter(candidate => changedByOurs.overlaps(candidate));
+    return { conflicts, tree: merged.tree };
+  }
+
+  private async triple(base: string, ours: string, theirs: string, file: string) {
+    const ids = await Promise.all([base, ours, theirs].map(async tree => (await this.repository.readTreeEntries(tree, [file])).get(file)?.id ?? NO_BLOB));
+    return `${file}\0${ids.join(":")}`;
+  }
+
+  private async exists(id: string) {
+    return Boolean((await GitObjectReadSession.read(this.repository.root, [id], "info"))[0]);
+  }
+
+  // ---- scratch files ----
+
+  private scratchPath(file: string) {
+    return path.relative(this.repository.root, path.join(this.scratchRoot, ...file.split("/"))).replace(/\\/gu, "/");
+  }
+
+  private async writeScratch(pending: Pending) {
+    await fs.rm(this.scratchRoot, { recursive: true, force: true });
+    await fs.mkdir(this.scratchRoot, { recursive: true });
+    // Self-ignoring, so no project needs an ignore rule for it.
+    await fs.writeFile(path.join(path.dirname(this.scratchRoot), ".gitignore"), "*\n");
+    const files = await this.repository.readTreeFiles(pending.merged, pending.conflicts);
+    for (const conflict of pending.conflicts) {
+      const file = files.get(conflict);
+      if (!file) continue;
+      const target = path.join(this.scratchRoot, ...conflict.split("/"));
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, file.bytes);
+    }
+  }
+
+  // ---- operations ----
+
+  private async resolve(strategies: ReadonlyArray<{ path: string; strategy: GitArcHistoryStrategy }>, forget: readonly string[]) {
+    const session = await this.require();
+    const pending = session.pending;
+    if (!pending) throw new Error("Nothing is paused. Run `wb git arc history view`.");
+    const resolutions = await this.resolutions();
+    if (forget.length) {
+      for (const file of forget) for (const key of Object.keys(resolutions)) if (key.startsWith(`${file}\0`)) delete resolutions[key];
+      await this.writeJson(".resolutions.json", resolutions);
+    }
+    const touchers = await this.touchers(session);
+    for (const { path: file, strategy } of strategies) {
+      if (!pending.held && !pending.conflicts.includes(file)) throw new Error(`${file} is not one of the paused conflicts.`);
+      if (strategy !== "pause") {
+        const target = this.carryTarget(session, touchers, file, strategy === "hoist" ? 0 : pending.entry, strategy);
+        if (target.reason !== undefined) throw new Error(`${file} cannot ${strategy}: ${target.reason}.`);
+        // A hoist lands in an earlier step, so replay starts again from there.
+        if (strategy === "hoist" && target.target! < session.steps.length) session.steps.splice(target.target!);
+      }
+      session.strategies[file] = strategy;
+    }
+    if (!pending.held) {
+      const settledByStrategy = new Set(strategies.map(({ path: file }) => file));
+      const marked: string[] = [];
+      for (const conflict of pending.conflicts.filter(file => !settledByStrategy.has(file))) {
+        const bytes = await fs.readFile(path.join(this.scratchRoot, ...conflict.split("/"))).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        if (bytes && hasGitConflictMarkers(bytes.toString("utf8"))) {
+          marked.push(conflict);
+          continue;
+        }
+        const mode = (await this.repository.readTreeEntries(pending.merged, [conflict])).get(conflict)?.mode ?? "100644";
+        const resolved = bytes ? await this.repository.writeTreeWithFiles(pending.merged, new Map([[conflict, { bytes, mode }]])) : null;
+        const id = resolved ? (await this.repository.readTreeEntries(resolved, [conflict])).get(conflict)?.id ?? null : null;
+        resolutions[pending.triples[conflict]!] = { id, mode };
+      }
+      if (marked.length) throw new Error(`Conflict markers remain in:\n${marked.map(file => `  ${this.scratchPath(file)}`).join("\n")}`);
+      await this.writeJson(".resolutions.json", resolutions);
+    }
+    // The paused entry reruns from its start: remembered resolutions and strategies now settle what paused it.
+    session.pending = null;
+    await fs.rm(this.scratchRoot, { recursive: true, force: true });
+    await this.advance(session);
+    return await this.view();
+  }
+
+  private async rewind(step: number) {
+    const session = await this.require();
+    if (!Number.isInteger(step) || step < 1 || step > session.steps.length + 1) {
+      throw new Error(`Rewind to a step from 1 to ${session.steps.length + 1}.`);
+    }
+    session.steps.splice(step - 1);
+    session.pending = {
+      entry: step - 1, held: true, source: 0, before: this.startTree(session, step - 1), merged: this.startTree(session, step - 1),
+      conflicts: [], triples: {}, reason: null,
+    };
+    await fs.rm(this.scratchRoot, { recursive: true, force: true });
+    await this.write(session);
+    return await this.view();
+  }
+
+  private async replan(plan: GitArcHistoryPlan) {
+    const session = await this.require();
+    const recorded = session.steps;
+    const previous = session.entries;
+    await this.adoptPlan(session, plan);
+    // Steps keep their records only while the entries before and at them are unchanged.
+    const kept: Step[] = [];
+    for (let index = 0; index < recorded.length && index < session.entries.length; index++) {
+      if (digest(previous[index]) !== digest(session.entries[index])) break;
+      kept.push(recorded[index]!);
+    }
+    session.steps = [];
+    session.pending = null;
+    await fs.rm(this.scratchRoot, { recursive: true, force: true });
+    await this.advance(session, kept);
+    return await this.view();
+  }
+
+  private async end() {
+    const session = await this.read();
+    await this.removeFile(".json");
+    await fs.rm(this.scratchRoot, { recursive: true, force: true });
+    return session ? "Ended this thread's stack history session; the stack is unchanged.\n" : "This thread had no stack history session.\n";
+  }
+
+  // ---- results ----
+
+  private async build(session: Session): Promise<BuiltLayer[]> {
+    const layers: BuiltLayer[] = [];
+    let previous = session.baseTree;
+    let base = session.baseTree;
+    session.entries.forEach((entry, index) => {
+      if (!layers.length || layers.at(-1)!.title !== entry.layerTitle || session.entries[index - 1]?.layer !== entry.layer) {
+        layers.push({ baseTree: base, proposals: [], title: entry.layerTitle, tree: base });
+      }
+      layers.at(-1)!.proposals.push({ entry: index, paths: [], tree: "" });
+    });
+    for (const layer of layers) {
+      layer.baseTree = previous;
+      for (const proposal of layer.proposals) {
+        const tree = session.steps[proposal.entry]!.tree;
+        const before = this.startTree(session, proposal.entry);
+        proposal.paths = await this.repository.listAllChangedPaths(before, tree);
+        proposal.tree = await this.repository.writeTreeWithPathsFromSource(layer.baseTree, tree, proposal.paths);
+        layer.tree = tree;
+      }
+      previous = layer.tree;
+      base = layer.tree;
+    }
+    return layers.map(layer => ({ ...layer, proposals: layer.proposals.filter(({ paths }) => paths.length) })).filter(({ proposals }) => proposals.length);
+  }
+
+  private overlaps(layers: readonly BuiltLayer[], session: Session) {
+    const problems: string[] = [];
+    for (const layer of layers) {
+      const owners = new Map<string, number>();
+      for (const { entry, paths } of layer.proposals) {
+        for (const file of paths) {
+          const other = owners.get(file);
+          if (other !== undefined) problems.push(`"${session.entries[other]!.title}" and "${session.entries[entry]!.title}" both change ${file} in layer "${layer.title}"`);
+          else owners.set(file, entry);
+        }
+      }
+    }
+    return problems;
+  }
+
+  private async view() {
+    const session = await this.require();
+    const lines = [`Stack history session over ${session.rangeIds.length} proposals in ${session.rangeTips.length} layers, rebuilding into ${session.entries.length} proposals.`];
+    if (session.unplaced.length) lines.push(`"rest" collects ${session.unplaced.length} proposals the plan does not place: ${session.unplaced.join(", ")}`);
+    lines.push(`Steps done: ${session.steps.length}/${session.entries.length}.`);
+    const pending = session.pending;
+    if (pending) {
+      const entry = session.entries[pending.entry]!;
+      if (pending.held) {
+        lines.push(`Held before step ${pending.entry + 1} ("${entry.title}"). Replan, set strategies or forget resolutions, then \`wb git arc history resolve\` to continue.`);
+      } else {
+        const source = entry.sources?.[pending.source];
+        lines.push(`Paused at step ${pending.entry + 1} ("${entry.title}"), merging ${source}.`);
+        if (pending.reason) lines.push(`No strategy can settle it: ${pending.reason}.`);
+        lines.push("Edit these scratch files until no conflict markers remain (delete one to delete that file):",
+          ...pending.conflicts.map(file => `  ${this.scratchPath(file)}`),
+          "Then `wb git arc history resolve`, or settle files with `resolve --defer|--defer-whole|--hoist <file>`.");
+      }
+      return `${lines.join("\n")}\n`;
+    }
+    const layers = await this.build(session);
+    const summary = this.carrySummary(session);
+    for (const [layerIndex, layer] of layers.entries()) {
+      lines.push(`Layer ${layerIndex + 1}: ${layer.title}`);
+      for (const proposal of layer.proposals) {
+        const entry = session.entries[proposal.entry]!;
+        const totals = await this.repository.buildChangeTotals(layer.baseTree, proposal.tree, proposal.paths);
+        const added = totals.reduce((sum, { additions }) => sum + additions, 0);
+        const removed = totals.reduce((sum, { deletions }) => sum + deletions, 0);
+        lines.push(`  ${proposal.entry + 1}. ${entry.title}${entry.pinned ? " (pinned)" : ""}: ${proposal.paths.length} files, +${added} -${removed}`);
+        const notes = summary.get(proposal.entry);
+        if (notes) lines.push(...notes.map(note => `     ${note}`));
+      }
+    }
+    const { differing, unexpected } = await this.topCheck(session, layers);
+    lines.push(differing.length
+      ? `Top tree differs from the old top in: ${differing.join(", ")}${unexpected.length ? "" : " (all work the plan drops)"}.`
+      : "Top tree check: identical to the old top.");
+    if (unexpected.length) lines.push(`Apply refuses: no dropped proposal explains ${unexpected.join(", ")}. Rewind and fix the resolution or plan that changed them.`);
+    const overlaps = this.overlaps(layers, session);
+    if (overlaps.length) lines.push("Apply refuses until these move to separate layers or merge:", ...overlaps.map(problem => `  ${problem}`));
+    const blocked = await this.foreignBlockers(session, layers).catch((error: unknown) => error instanceof Error ? error.message : String(error));
+    if (blocked) lines.push(blocked);
+    if (!overlaps.length && !blocked && !unexpected.length) lines.push("Run `wb git arc history apply`.");
+    return `${lines.join("\n")}\n`;
+  }
+
+  /** The rebuilt top against the old one: only files a dropped proposal changed may differ. */
+  private async topCheck(session: Session, layers: readonly BuiltLayer[]) {
+    const top = layers.at(-1)?.tree ?? session.baseTree;
+    const differing = await this.repository.listAllChangedPaths(session.oldTopTree, top);
+    const proposals = await this.proposals(session);
+    const dropped = new GitArcPathSet(session.plan.drop.flatMap(id => proposals.get(id)!.metadata.paths));
+    return { differing, unexpected: differing.filter(file => !dropped.covers(file)) };
+  }
+
+  private carrySummary(session: Session) {
+    const notes = new Map<number, string[]>();
+    const note = (entry: number, text: string) => notes.set(entry, [...notes.get(entry) ?? [], text]);
+    session.steps.forEach((step, index) => {
+      for (const [file, mode] of Object.entries(step.carriedFrom)) note(index, `${mode === "defer" ? "carries overlapping hunks of" : "carries the rest of"} ${file} onward`);
+      for (const file of step.absorbed) note(index, `writes the final ${file}, absorbing carried changes`);
+      for (const file of step.reused) note(index, `reused your resolution of ${file}`);
+    });
+    return notes;
+  }
+
+  private async diff(selector: string) {
+    const session = await this.require();
+    if (session.pending || session.steps.length < session.entries.length) throw new Error("Finish the session first; `wb git arc history view` shows where it stands.");
+    const layers = await this.build(session);
+    const all = layers.flatMap(layer => layer.proposals.map(proposal => ({ layer, proposal })));
+    const found = all.find(({ proposal }) => String(proposal.entry + 1) === selector || session.entries[proposal.entry]!.title === selector);
+    if (!found) throw new Error(`No rebuilt proposal is numbered or titled ${selector}.`);
+    const changes = await this.repository.buildFileChanges(found.layer.baseTree, found.proposal.tree, found.proposal.paths);
+    const notes = this.carrySummary(session).get(found.proposal.entry) ?? [];
+    return `${[`${found.proposal.entry + 1}. ${session.entries[found.proposal.entry]!.title}`, ...notes.map(text => `   ${text}`), ""].join("\n")}${changes.map(({ diff }) => diff).join("")}`;
+  }
+
+  /** Other threads built on a layer inside the range, or holding files the rewrite changes. */
+  private async foreignBlockers(session: Session, layers: readonly BuiltLayer[]) {
+    const registry = new GitArcRegistry(this.repository, this.resolveThreadIdentity);
+    const inner = new Set(session.rangeTips.slice(0, -1));
+    const owner = normalizeThreadId(this.identity.threadId);
+    const onInner = (await registry.list()).filter(row => normalizeThreadId(row.threadId) !== owner && row.stackTip && inner.has(row.stackTip));
+    if (onInner.length) return `Threads build on a layer inside the range, so apply would strand them: ${onInner.map(({ threadId }) => threadId).join(", ")}.`;
+    if (!layers.length) return null;
+    // Threads on the old top move to the new one, so the files they hold must read the same in its tree.
+    await new GitArcStackController(this.repository, this.resolveThreadIdentity)
+      .requireForeignPathsUnchanged(this.identity, new Map([[session.oldTop, layers.at(-1)!.tree]]));
+    return null;
+  }
+
+  private async apply() {
+    const session = await this.require();
+    if (session.pending || session.steps.length < session.entries.length) throw new Error("Finish the session first; `wb git arc history view` shows where it stands.");
+    const registry = new GitArcRegistry(this.repository, this.resolveThreadIdentity);
+    const entry = await registry.find(this.identity);
+    if (!entry || entry.stackTip !== session.stackTip) {
+      throw new GitArcRejectionError({ reason: "invalidRestackTarget" }, "The stack moved since this session started; `end` it and start again.");
+    }
+    const layers = await this.build(session);
+    const overlaps = this.overlaps(layers, session);
+    if (overlaps.length) rejection(`Apply refuses until these move to separate layers or merge:\n${overlaps.map(problem => `  ${problem}`).join("\n")}`);
+    const { unexpected } = await this.topCheck(session, layers);
+    if (unexpected.length) rejection(`Apply refuses: the rebuilt top changes ${unexpected.join(", ")}, which no dropped proposal explains.`);
+    const blocked = await this.foreignBlockers(session, layers);
+    if (blocked) throw new GitArcRejectionError({ reason: "stackLayerInUse" }, blocked);
+    const proposals = await this.proposals(session);
+    const owner = normalizeThreadId(this.identity.threadId);
+    const moved = (await registry.list()).filter(row => normalizeThreadId(row.threadId) !== owner && row.stackTip === session.oldTop).map(({ threadId }) => threadId);
+    const stateBefore = gitArcStateEnabled() ? await this.repository.readRef(GIT_ARC_STATE_REF) : null;
+
+    // Layers in order, each on the one below; proposals carry their layer's parent as base.
+    const layerUpdates = [];
+    const tips = new Set<string>();
+    const rebuilt: GitArcStackPublishedProposal[] = [];
+    const idOfEntry = new Map<number, string>();
+    const superseding = new Map<string, string>();
+    const touched = new Set<string>();
+    let parent = session.baseCommit;
+    const sealedAt = new Date().toISOString();
+    for (const layer of layers) {
+      const stacked: GitArcStackedProposal[] = [];
+      const planned: Array<{ id: string; keep: boolean; proposal: BuiltProposal; template: StoredProposal }> = [];
+      for (const proposal of layer.proposals) {
+        const planEntry = session.entries[proposal.entry]!;
+        const sources = planEntry.sources ?? [];
+        const template = proposals.get(sources[0] ?? session.rangeIds[0]!)!;
+        const keep = sources.length === 1 && !planEntry.paths && template.metadata.title === planEntry.title
+          && template.metadata.description === planEntry.description && !superseding.has(sources[0]!);
+        const id = keep ? template.metadata.proposalId : randomUUID();
+        idOfEntry.set(proposal.entry, id);
+        for (const source of sources) if (!superseding.has(source)) superseding.set(source, id);
+        planned.push({ id, keep, proposal, template });
+        const totals = await this.repository.buildChangeTotals(layer.baseTree, proposal.tree, proposal.paths);
+        stacked.push({ changes: totals, description: planEntry.description, proposalId: id, title: planEntry.title });
+      }
+      const metadata: CheckpointMetadata = {
+        amendedFrom: null,
+        kind: "stack",
+        scopePaths: [...new Set(layer.proposals.flatMap(({ paths }) => paths))].sort(),
+        stackLayer: { layerId: randomUUID(), proposalIds: stacked.map(({ proposalId }) => proposalId), proposals: stacked, sealedAt, threadId: entry.threadId, title: layer.title },
+        version: 3,
+      };
+      const prepared = await this.store.prepareCheckpoint(this.identity.threadId, layer.tree, parent, metadata);
+      layerUpdates.push(prepared.update);
+      tips.add(prepared.checkpointCommit);
+      for (const { id, keep, proposal, template } of planned) {
+        const planEntry = session.entries[proposal.entry]!;
+        const first = superseding.get(planEntry.sources?.[0] ?? "") === id && (planEntry.sources?.length ?? 0) > 0;
+        rebuilt.push({
+          base: parent, livePaths: proposal.paths, newId: keep ? null : id, paths: proposal.paths, proposal: template, tree: proposal.tree,
+          message: { description: planEntry.description, title: planEntry.title },
+          supersedesOriginal: first,
+        });
+        touched.add(template.metadata.proposalId);
+      }
+      parent = prepared.checkpointCommit;
+    }
+    const newTop = parent;
+    const rebuiltCount = rebuilt.length;
+    // Unsealed pending proposals stay above the stack, rebased onto the new top: they change only their own paths.
+    const chain = await new GitArcStackController(this.repository, this.resolveThreadIdentity).readChain(entry.stackTip);
+    const topTree = layers.at(-1)?.tree ?? session.baseTree;
+    const { differing } = await this.topCheck(session, layers);
+    const changedBelow = new GitArcPathSet(differing);
+    for (const id of await this.unsealedPending(entry, chain)) {
+      const proposal = await this.store.readProposal(this.identity.threadId, id);
+      if (proposal.metadata.messageOnly) continue;
+      const touchedBelow = proposal.metadata.paths.filter(file => changedBelow.overlaps(file));
+      if (touchedBelow.length) rejection(`Pending proposal ${id} changes ${touchedBelow.join(", ")}, which the dropped work changes beneath it; stack, drop or rescind it first.`);
+      rebuilt.push({
+        base: newTop, livePaths: proposal.metadata.livePaths, newId: null, paths: proposal.metadata.paths, proposal,
+        tree: await this.repository.writeTreeWithPathsFromSource(topTree, proposal.tree, proposal.metadata.paths),
+      });
+      touched.add(id);
+    }
+    const keptIds = new Set(rebuilt.filter(({ newId }) => !newId).map(({ proposal }) => proposal.metadata.proposalId));
+    const supersededByTemplate = new Set(rebuilt.filter(({ newId, supersedesOriginal }) => newId && supersedesOriginal !== false).map(({ proposal }) => proposal.metadata.proposalId));
+    const retired: GitArcStackRetiredProposal[] = [
+      ...session.plan.drop.map(id => ({ proposal: proposals.get(id)!, status: "rescinded" as const })),
+      ...[...superseding].filter(([source]) => !keptIds.has(source) && !supersededByTemplate.has(source))
+        .map(([source, by]) => ({ proposal: proposals.get(source)!, status: "superseded" as const, supersededByProposalId: by })),
+    ];
+    const layerDeletes = await Promise.all(session.rangeTips.map(async tip => ({ oldValue: tip, ref: (await this.store.readCheckpoint(this.identity.threadId, tip)).checkpointRef })));
+    const mapIds = (ids: readonly string[]) => [...new Set(ids.flatMap(id => session.plan.drop.includes(id) ? [] : [superseding.get(id) ?? id]))];
+    const proposalIds = mapIds(entry.proposalIds ?? []);
+    for (const id of idOfEntry.values()) if (!proposalIds.includes(id)) proposalIds.push(id);
+    const dropped = session.plan.drop.flatMap(id => proposals.get(id)!.metadata.paths);
+    const guards = new GitArcPathSet(getGitArcLiveClaimPaths(entry));
+    const releasedClaims = [...new Set(dropped)].filter(file => guards.covers(file)).sort();
+    const { applied, commits } = await new GitArcStackPublication(this.repository, this.resolveThreadIdentity).publish({
+      entry,
+      identity: this.identity,
+      layers: {
+        commits: new Map([[session.oldTop, newTop!]]),
+        deletes: layerDeletes,
+        replacedRefs: [...layerDeletes.map(({ ref }) => ref), ...layerUpdates.map(({ ref }) => ref)],
+        tips,
+        updates: layerUpdates,
+      },
+      mapProposalIds: mapIds,
+      proposalIds,
+      rebuilt,
+      releasedClaims,
+      retired,
+      stackTip: newTop,
+      touched,
+    });
+    const stateAfter = applied.find(({ ref }) => ref === GIT_ARC_STATE_REF)?.newValue ?? null;
+    if (stateBefore && stateAfter) {
+      await this.writeJson(".undo.json", {
+        version: 1, before: stateBefore, after: stateAfter, threads: [this.identity.threadId, ...moved], aliases: [...commits.keys()], appliedTip: newTop!,
+      } satisfies Undo);
+    } else await this.removeFile(".undo.json");
+    await this.removeFile(".json");
+    await fs.rm(this.scratchRoot, { recursive: true, force: true });
+    return [
+      `Applied: ${session.rangeIds.length} proposals in ${session.rangeTips.length} layers became ${rebuiltCount} in ${layers.length}.`,
+      ...moved.length ? [`${moved.length} threads built on the old top and now build on the new one: ${moved.slice(0, 10).join(", ")}${moved.length > 10 ? ", …" : ""}.`] : [],
+      ...releasedClaims.length ? [`Back in your active claims: ${releasedClaims.join(", ")}.`] : [],
+      stateAfter ? "`wb git arc history undo` restores the old stack until you, or a moved thread, build on the new one." : "Undo needs Git arc state storage, so this apply cannot be undone.",
+      "",
+    ].join("\n");
+  }
+
+  private async undo() {
+    const undo = await this.readJson(".undo.json", UndoSchema.nullable(), null, "undo point");
+    if (!undo) throw new Error("This thread has no stack history apply to undo.");
+    if (!gitArcStateEnabled()) throw new Error("Undo needs Git arc state storage.");
+    const transaction = await GitArcStateTransaction.forOperation(this.repository);
+    const current = transaction.view;
+    const treeOf = async (commit: string) => {
+      const [tree] = await GitObjectReadSession.read(this.repository.root, [`${commit}^{tree}`], "info");
+      if (!tree) throw new Error("The undo point expired: its recorded state is gone.");
+      return new GitArcStateTree(this.repository.root, commit, tree.objectId);
+    };
+    const [before, after] = await Promise.all([treeOf(undo.before), treeOf(undo.after)]);
+    const changed: string[] = [];
+    for (const threadId of undo.threads) {
+      const [now, then] = await Promise.all([current.node(threadStatePath(threadId)), after.node(threadStatePath(threadId))]);
+      if (now?.id !== then?.id) changed.push(threadId);
+    }
+    if (changed.length) {
+      throw new GitArcRejectionError({ reason: "stackLayerInUse" }, `Undo refuses: these threads changed since the apply: ${changed.join(", ")}.`);
+    }
+    for (const threadId of undo.threads) {
+      if (!await readGitArcStateRegistryRow(before, threadId) && !await readGitArcStateRegistryRow(after, threadId)) continue;
+      await transaction.restoreThread(threadId, before);
+    }
+    if (undo.aliases.length) {
+      await transaction.setAliases(new Map(await Promise.all(undo.aliases.map(async alias => [alias, await before.alias(alias)] as const))));
+    }
+    const update = await transaction.commit("arc history undo");
+    if (update) await this.repository.updateRefs([update]);
+    await this.removeFile(".undo.json");
+    return `Undone: the stack is back to its shape before the apply${undo.threads.length > 1 ? `, and the ${undo.threads.length - 1} threads it moved build on it again` : ""}.\n`;
+  }
+}

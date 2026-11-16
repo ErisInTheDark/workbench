@@ -64,6 +64,7 @@ import {
 import GitArcRetentionController, { type GitArcRetentionResult } from "./GitArcRetentionController";
 import GitArcStackController from "./GitArcStackController";
 import GitArcStackEditor from "./GitArcStackEditor";
+import GitArcHistorySession, { type GitArcHistoryOperation } from "./GitArcHistorySession";
 import GitArcClaimViewController, { type GitArcClaimViewInput, type GitArcHeldContentsInput } from "./GitArcClaimViewController";
 import GitCheckpointStore from "./GitCheckpointStore";
 import GitObjectReadSession from "./GitObjectReadSession";
@@ -349,6 +350,12 @@ export default class WorkbenchGitCheckpointController {
       );
       return result;
     });
+  }
+
+  /** One operation of the caller's stack history session, answered as text for agents. */
+  async runHistorySession(input: ControllerInput & { request: GitArcHistoryOperation }) {
+    const repository = await WorkbenchGitRepository.open(input.cwd);
+    return await new GitArcHistorySession(repository, input.threadId, this.resolveThreadIdentity).run(input.request);
   }
 
   async createInspectionSnapshot(cwd: string, signal?: AbortSignal): Promise<GitArcInspectionSnapshot> {

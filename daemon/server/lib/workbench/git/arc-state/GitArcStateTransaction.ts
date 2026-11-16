@@ -233,6 +233,20 @@ export default class GitArcStateTransaction {
     await this.#apply(new Map([[threadStatePath(threadId), null]]));
   }
 
+  /**
+   * Puts a thread's whole node back exactly as `from` holds it, moving its holder index markers to match; costs the
+   * claims the two sides differ in.
+   */
+  async restoreThread(threadId: string, from: GitArcStateTree) {
+    const [current, restored] = await Promise.all([this.#view.claims(threadId), from.claims(threadId)]);
+    const changes = new Map<string, GitArcClaimKind | null>();
+    for (const claimed of current.keys()) if (!restored.has(claimed)) changes.set(claimed, null);
+    for (const [claimed, kind] of restored) if (current.get(claimed) !== kind) changes.set(claimed, kind);
+    if (changes.size) await this.setClaims(threadId, changes);
+    const node = await from.node(threadStatePath(threadId));
+    await this.#apply(new Map([[threadStatePath(threadId), node ? { id: node.id, mode: node.mode } : null]]));
+  }
+
   /** Proposals outlive their thread's entry (released arcs keep them until retention); counters follow only an entry. */
   async setProposal(threadId: string, metadata: ProposalMetadata, contentCommit: string) {
     const entry = await this.#view.entry(threadId);

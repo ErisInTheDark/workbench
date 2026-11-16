@@ -26,6 +26,7 @@ import GitArcAcceptanceProgress, { type GitArcAcceptance } from "./GitArcAccepta
 
 import WorkbenchGitCheckpointController, { type GitArcDurableProposalReader } from "../lib/workbench/git/WorkbenchGitCheckpointController";
 import GitObjectReadSession from "../lib/workbench/git/GitObjectReadSession";
+import { gitArcHistoryOperation } from "../lib/workbench/git/GitArcHistorySession";
 import { gitArcStateEnabled } from "../lib/workbench/git/arc-state/git-arc-state-switch";
 import GitClaimHistoryReader from "../lib/workbench/git/GitClaimHistoryReader";
 import { GitArcAcceptedProposalsError } from "../lib/workbench/git/GitArcProposalController";
@@ -198,7 +199,17 @@ function unmanagedRepository() {
   return new GitArcRejectionError({ reason: "unmanagedRepository" }, "The managed thread has no Git arc identity for this repository.");
 }
 
+/** History sessions answer agents in text; every other action answers JSON. */
+function responseOf(request: GitCheckpointRequest, result: unknown) {
+  return request.action === "arcHistory"
+    ? new Response(String(result), { headers: { "Content-Type": "text/plain; charset=utf-8" } })
+    : Response.json(result);
+}
+
 function mutatesGitArcState(request: GitCheckpointRequest) {
+  // History sessions write only their own git-dir record and unreferenced objects until apply or undo, but every
+  // operation but reading one takes the write lease so replays never interleave with arc writes.
+  if (request.action === "arcHistory") return request.operation !== "view" && request.operation !== "diff";
   return GIT_ARC_STATE_MUTATION_ACTIONS.has(request.action);
 }
 
@@ -767,7 +778,7 @@ export default class WorkbenchGitArcFeature {
               : effectiveRequest.action === "readDiffArtifact"
               ? await this.dispatch(effectiveRequest)
               : usesWorkspaceController(project, effectiveRequest)
-                ? Response.json(await this.workspaceController.execute(project, effectiveRequest, {
+                ? responseOf(effectiveRequest, await this.workspaceController.execute(project, effectiveRequest, {
                   modifiedSince: modifiedSince ?? undefined, signal: this.lifecycleSignal(signal), stackFamily,
                 }))
                 : mutatesGitArcState(effectiveRequest)
@@ -1507,6 +1518,7 @@ export default class WorkbenchGitArcFeature {
       case "arcRestack": return Response.json(await this.controller.restackArc({
         ...common, drop: input.drop, dryRun: input.dryRun, fold: input.fold, partial: input.partial, strip: input.strip,
       }));
+      case "arcHistory": return responseOf(input, await this.controller.runHistorySession({ ...common, request: gitArcHistoryOperation(input) }));
       case "arcStash": return Response.json(await this.controller.stashArc(common));
       case "arcUnstash": return Response.json(await this.controller.unstashArc(common));
       case "arcDiscardStash":

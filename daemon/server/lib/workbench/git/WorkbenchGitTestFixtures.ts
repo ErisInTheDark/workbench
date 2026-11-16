@@ -327,6 +327,9 @@ const specsByGitTestFile = new Map<string, GitTestFileSpec>([
   ["GitArcStackController.test.ts", { fixtures: [
     demand(STACK_OPERATIONS_FIXTURE, 1),
   ], nested: false }],
+  ["GitArcHistorySession.test.ts", { fixtures: [
+    demand(STACK_EDITOR_FIXTURE, 12),
+  ], nested: false }],
   ["GitArcStackEditor.test.ts", { fixtures: [
     demand(STACK_EDITOR_FIXTURE, 1),
     demand(STACK_OPERATIONS_FIXTURE, 1),

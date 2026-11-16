@@ -35,6 +35,7 @@ import type {
   GitCheckpointRequest,
 } from "workbench-shared/workbench/git/checkpoint-contracts";
 import { createGitArcDiffPage } from "workbench-shared/workbench/git/git-arc-diff-pages";
+import { gitArcHistoryOperation } from "../lib/workbench/git/GitArcHistorySession";
 import WorkbenchGitCheckpointController, {
   type GitArcLifecycleState,
   type GitArcPlanClaimCollisionResult,
@@ -681,6 +682,15 @@ export default class WorkbenchWorkspaceGitArcController {
       case "arcStack":
       case "arcUnstack": return await this.executeStack(project, members, request, options.stackFamily);
       case "arcRestack": return await this.executeRestack(project, members, request);
+      case "arcHistory": {
+        // A history session rewrites one repository's stack: the named root's, else the caller's.
+        const member = request.rootId ? this.memberForRoot(members, this.findRoot(project, request.rootId)) : await this.callerMember(project, members, request);
+        const reads = request.operation === "view" || request.operation === "diff";
+        const values = await this.runMembers([member], async () => await this.local.runHistorySession({
+          cwd: member.repoRoot, request: gitArcHistoryOperation(request), threadId: request.threadId,
+        }), undefined, reads ? "read" : "write", reads ? undefined : { project, threadId: request.threadId });
+        return values[0]!.result;
+      }
       case "arcAdoptSource": throw new Error("Source adoption requires canonical identity ingress.");
       case "arcTransferClaims": throw new Error("Selected claim transfer requires canonical child identity ingress.");
       case "arcStart":

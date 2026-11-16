@@ -1,0 +1,265 @@
+/*
+ * Exports: none. Protect stack history sessions: plans reshape the own stack in memory with the top tree unchanged,
+ * conflicts pause in scratch files and resume, defer and partitions finish without pausing, pinned proposals keep their
+ * own change, rewinds and replans reuse what is unchanged, remembered resolutions reapply visibly, stale stacks and
+ * changed threads refuse, undo restores exactly, and the worktree is never touched.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { after, test } from "node:test";
+
+import type { GitArcHistoryPlan } from "workbench-shared/workbench/git/git-arc-history";
+import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
+import operationUsage from "../../operation-usage";
+import { STACK_EDITOR_FIXTURE, type StackEditorFixtureState } from "./GitArcControllerTestFixtures";
+import GitArcHistorySession, { type GitArcHistoryOperation } from "./GitArcHistorySession";
+import GitArcRegistry from "./GitArcRegistry";
+import GitArcStackController from "./GitArcStackController";
+import GitCheckpointStore from "./GitCheckpointStore";
+import GitTestFixtureCache, { type GitTestFixtureCopy } from "./GitTestFixtureCache";
+import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
+import WorkbenchGitRepository from "./WorkbenchGitRepository";
+
+const fixtures = new GitTestFixtureCache();
+const copies: Array<GitTestFixtureCopy<StackEditorFixtureState>> = [];
+after(async () => { await Promise.all(copies.map(async copy => await copy.dispose())); });
+
+const SPAN_FILES = ["doc.txt", "extra.txt", "middle.txt", "source.txt", "span.txt", "target.txt"];
+const LEDGER_FILES = ["shared.txt", "first.txt", "second.txt", "third.txt"];
+
+async function branch<Key extends "spanDown" | "ledger" | "moved">(key: Key) {
+  const copy = await fixtures.copy(STACK_EDITOR_FIXTURE);
+  copies.push(copy);
+  const state = copy.state[key] as StackEditorFixtureState[Key];
+  const cwd = path.join(copy.bundleRoot, state.root);
+  const repository = await WorkbenchGitRepository.open(cwd);
+  const session = new GitArcHistorySession(repository, "owner");
+  const run = async (request: GitArcHistoryOperation) => await session.run(request);
+  const stackTip = async () => (await new GitArcRegistry(repository).find({ threadId: "owner" }))?.stackTip ?? null;
+  const shape = async () => {
+    const chain = await new GitArcStackController(repository).readChain(await stackTip());
+    return chain.map(({ layer }) => ({ title: layer.title, proposals: (layer.proposals ?? []).map(({ title }) => title) }));
+  };
+  const tipFiles = async (files: string[]) => {
+    const read = await repository.readTreeFiles((await stackTip())!, files);
+    return Object.fromEntries(files.map(file => [file, read.get(file)?.bytes.toString("utf8") ?? null]));
+  };
+  const worktree = async (files: string[]) => Object.fromEntries(await Promise.all(files.map(async file => (
+    [file, await fs.readFile(path.join(cwd, file), "utf8").catch(() => null)] as const
+  ))));
+  const scratch = (file: string) => path.join(cwd, ".workbench", "arc-history", "owner", ...file.split("/"));
+  const status = async (proposalId: string) => (await new GitCheckpointStore(repository).readProposal("owner", proposalId)).metadata.status;
+  return { cwd, repository, run, scratch, shape, stackTip, state, status, tipFiles, worktree };
+}
+
+/** The span stack with `source` moved beneath `middle`, whose line 2 its line 3 edit sits against. */
+function sourceBelowMiddle(state: StackEditorFixtureState["spanDown"], onConflict: GitArcHistoryPlan["onConflict"]): GitArcHistoryPlan {
+  return {
+    onConflict, pinned: [], drop: [],
+    layers: [
+      { title: "one", proposals: [{ from: [state.target], title: "target", description: "" }, { from: [state.sibling], title: "sibling", description: "" }] },
+      { title: "source first", proposals: [{ from: [state.source], title: "source", description: "" }] },
+      { title: "two", proposals: [{ from: [state.middle], title: "middle", description: "" }] },
+      { title: "four", proposals: [{ from: [state.extra], title: "extra", description: "" }] },
+    ],
+  };
+}
+
+test("a reorder pauses on conflicts in scratch files, resumes after resolving, applies with the top tree unchanged, and undoes", async () => {
+  const { cwd, run, scratch, shape, stackTip, state, status, tipFiles, worktree } = await branch("spanDown");
+  const [shapeBefore, tipBefore, tipCommitBefore, worktreeBefore] = [await shape(), await tipFiles(SPAN_FILES), await stackTip(), await worktree(SPAN_FILES)];
+
+  const started = await run({ operation: "start", plan: sourceBelowMiddle(state, "pause"), from: null });
+  assert.match(started, /Paused at step 3/u);
+  const first = await fs.readFile(scratch("span.txt"), "utf8");
+  assert.match(first, /^<{7}/mu);
+  await assert.rejects(run({ operation: "resolve", strategies: [], forget: [] }), /Conflict markers remain/u);
+  await fs.writeFile(scratch("span.txt"), "1 t\n2\n3 s\n4\n5\n6 s\n7\n8\n9\n");
+  const second = await run({ operation: "resolve", strategies: [], forget: [] });
+  assert.match(second, /Paused at step 4/u, "middle's line 2 now sits against the moved line 3");
+  await fs.writeFile(scratch("span.txt"), "1 t\n2 m\n3 s\n4\n5\n6 s\n7\n8\n9\n");
+  const done = await run({ operation: "resolve", strategies: [], forget: [] });
+  assert.match(done, /Top tree check: identical/u);
+  assert.deepEqual(await worktree(SPAN_FILES), worktreeBefore, "the session never touches the worktree");
+  assert.equal(await stackTip(), tipCommitBefore, "nothing lands before apply");
+
+  const applied = await run({ operation: "apply" });
+  assert.match(applied, /became 5 in 4/u);
+  assert.deepEqual((await shape()).map(({ title }) => title), ["one", "source first", "two", "four"]);
+  assert.deepEqual(await tipFiles(SPAN_FILES), tipBefore);
+  assert.deepEqual(await worktree(SPAN_FILES), worktreeBefore);
+  assert.equal(await status(state.target), "proposed", "an unchanged proposal keeps its id");
+
+  await run({ operation: "undo" });
+  assert.equal(await stackTip(), tipCommitBefore);
+  assert.deepEqual(await shape(), shapeBefore);
+  assert.equal(await status(state.source), "proposed");
+  assert.deepEqual(await worktree(SPAN_FILES), worktreeBefore);
+  await fs.access(path.join(cwd, ".workbench", "arc-history", ".gitignore"));
+});
+
+test("a resolution that changes the stacked result is refused at apply", async () => {
+  const { run, scratch, state } = await branch("spanDown");
+  await run({ operation: "start", plan: sourceBelowMiddle(state, "pause"), from: null });
+  await fs.writeFile(scratch("span.txt"), "1 t\n2\n3 s\n4\n5\n6 s\n7\n8\n9\n");
+  await run({ operation: "resolve", strategies: [], forget: [] });
+  // Dropping middle's line 2 here leaves the final span.txt short of what the stack holds.
+  await fs.writeFile(scratch("span.txt"), "1 t\n2\n3 s\n4\n5\n6 s\n7\n8\n9\n");
+  assert.match(await run({ operation: "resolve", strategies: [], forget: [] }), /Apply refuses: no dropped proposal explains span\.txt/u);
+  await assert.rejects(run({ operation: "apply" }), /which no dropped proposal explains/u);
+});
+
+test("defer finishes the same reorder without pausing, carrying overlapping hunks and keeping the top tree", async () => {
+  const { run, state, tipFiles } = await branch("spanDown");
+  const tipBefore = await tipFiles(SPAN_FILES);
+  const view = await run({ operation: "start", plan: sourceBelowMiddle(state, "defer"), from: null });
+  assert.doesNotMatch(view, /Paused/u);
+  assert.match(view, /carries overlapping hunks of span\.txt/u);
+  assert.match(view, /Top tree check: identical/u);
+  await run({ operation: "apply" });
+  assert.deepEqual(await tipFiles(SPAN_FILES), tipBefore);
+});
+
+test("a conflict-free plan keeps the top even when a deletion moves before the creation it undoes", async () => {
+  const { repository, run, stackTip, state } = await branch("moved");
+  const target = state.target;
+  const move = (await new GitArcStackController(repository).readChain(await stackTip()))[1]!.layer.proposalIds[0]!;
+  // The move deletes old/ before target creates it, which merges cleanly as a no-op; target must absorb old/'s end state.
+  const view = await run({
+    operation: "start", from: null,
+    plan: {
+      onConflict: "defer", pinned: [], drop: [],
+      layers: [
+        { title: "move first", proposals: [{ from: [move], title: "move", description: "" }] },
+        { title: "target", proposals: [{ from: [target], title: "target", description: "" }] },
+        { title: "source", proposals: [{ from: [state.source], title: "source", description: "" }] },
+      ],
+    },
+  });
+  assert.match(view, /Top tree check: identical/u);
+});
+
+test("a rewind holds before its step, keeps earlier steps, and the remembered resolution reapplies visibly", async () => {
+  const { run, scratch, state } = await branch("spanDown");
+  await run({ operation: "start", plan: sourceBelowMiddle(state, "pause"), from: null });
+  await fs.writeFile(scratch("span.txt"), "1 t\n2\n3 s\n4\n5\n6 s\n7\n8\n9\n");
+  await run({ operation: "resolve", strategies: [], forget: [] });
+  await fs.writeFile(scratch("span.txt"), "1 t\n2 m\n3 s\n4\n5\n6 s\n7\n8\n9\n");
+  await run({ operation: "resolve", strategies: [], forget: [] });
+
+  const held = await run({ operation: "rewind", step: 3 });
+  assert.match(held, /Steps done: 2\/5/u);
+  assert.match(held, /Held before step 3/u);
+  const resumed = await run({ operation: "resolve", strategies: [], forget: [] });
+  assert.doesNotMatch(resumed, /Paused/u);
+  assert.match(resumed, /reused your resolution of span\.txt/u);
+
+  // Only the last layer's title changes, so every step is reused and nothing merges again.
+  const plan = sourceBelowMiddle(state, "pause");
+  plan.layers[3]!.title = "four renamed";
+  const { usage, completion } = operationUsage.track("replan", async () => await run({ operation: "replan", plan }));
+  assert.match(await completion, /Layer 4: four renamed/u);
+  assert.equal(usage.spawns["merge-tree"] ?? 0, 0);
+});
+
+test("plans that do not fit the range are refused with every problem listed", async () => {
+  const { run, state } = await branch("ledger");
+  await assert.rejects(run({
+    operation: "start", from: null,
+    plan: {
+      onConflict: "pause", pinned: [], drop: [state.only],
+      layers: [{ title: "one", proposals: [{ from: [state.first, state.only], title: "both", description: "" }, { from: [state.first], title: "again", description: "" }] }],
+    },
+  }), (error) => {
+    assert.ok(error instanceof GitArcRejectionError);
+    for (const expected of [`${state.only} is both placed and dropped`, `${state.first} is placed twice`, `unplaced`, state.second, state.third]) {
+      assert.ok(error.message.includes(expected), expected);
+    }
+    return true;
+  });
+});
+
+test("hoisting a paused file moves its whole change to the first proposal touching it and finishes", async () => {
+  const { run, state, tipFiles } = await branch("spanDown");
+  const tipBefore = await tipFiles(SPAN_FILES);
+  await run({ operation: "start", plan: sourceBelowMiddle(state, "pause"), from: null });
+  const view = await run({ operation: "resolve", strategies: [{ path: "span.txt", strategy: "hoist" }], forget: [] });
+  assert.doesNotMatch(view, /Paused/u);
+  assert.match(view, /1\. target[^\n]*\n {5}writes the final span\.txt/u);
+  await run({ operation: "apply" });
+  assert.deepEqual(await tipFiles(SPAN_FILES), tipBefore);
+});
+
+test("a proposal splits into parts by paths, and parts that overlap or leave files out are refused", async () => {
+  const { run, shape, state } = await branch("ledger");
+  const layers = (parts: string[][]) => [
+    { title: "first files", proposals: [{ from: [state.first], paths: parts[0]!, title: "first file", description: "" }] },
+    { title: "first shared", proposals: [{ from: [state.first], paths: parts[1]!, title: "first shared", description: "" }] },
+    { title: "rest", proposals: [{ from: "rest" as const, title: "rest", description: "" }] },
+  ];
+  await assert.rejects(run({ operation: "start", from: null, plan: { onConflict: "pause", pinned: [], drop: [], layers: layers([["first.txt"], ["first.txt"]]) } }),
+    (error) => error instanceof Error && error.message.includes("covered by two of its parts") && error.message.includes("leave shared.txt unplaced"));
+  await run({ operation: "start", from: null, plan: { onConflict: "pause", pinned: [], drop: [], layers: layers([["first.txt"], ["shared.txt"]]) } });
+  await run({ operation: "apply" });
+  assert.deepEqual((await shape()).map(({ proposals }) => proposals), [["first file"], ["first shared"], ["rest"]]);
+});
+
+test("a partition takes a file family from the old top without merging, and rest collects the unplaced", async () => {
+  const { run, shape, state, tipFiles, worktree } = await branch("ledger");
+  const [tipBefore, worktreeBefore] = [await tipFiles(LEDGER_FILES), await worktree(LEDGER_FILES)];
+  const { usage, completion } = operationUsage.track("partition", async () => await run({
+    operation: "start", from: null,
+    plan: {
+      onConflict: "pause", pinned: [], drop: [],
+      layers: [
+        { title: "shared", proposals: [{ from: "*", paths: ["shared.txt"], title: "shared", description: "" }] },
+        { title: "files", proposals: [{ from: [state.first], title: "first", description: "" }, { from: "rest", title: "the rest", description: "" }] },
+      ],
+    },
+  }));
+  const view = await completion;
+  assert.match(view, /"rest" collects 3 proposals/u);
+  assert.match(view, /Top tree check: identical/u);
+  assert.equal(usage.spawns["merge-tree"] ?? 0, 0);
+  await run({ operation: "apply" });
+  assert.deepEqual(await shape(), [{ title: "shared", proposals: ["shared"] }, { title: "files", proposals: ["first", "the rest"] }]);
+  assert.deepEqual(await tipFiles(LEDGER_FILES), tipBefore);
+  assert.deepEqual(await worktree(LEDGER_FILES), worktreeBefore);
+});
+
+test("a pinned proposal keeps exactly its own change: a conflict on it pauses with the reason instead of deferring", async () => {
+  const { run, state } = await branch("ledger");
+  const view = await run({
+    operation: "start", from: null,
+    plan: {
+      onConflict: "defer", pinned: [state.second], drop: [],
+      layers: [
+        { title: "second", proposals: [{ from: [state.second], title: "second", description: "" }] },
+        { title: "first", proposals: [{ from: [state.first], title: "first", description: "" }] },
+        { title: "third", proposals: [{ from: [state.third], title: "third", description: "" }] },
+        { title: "only", proposals: [{ from: [state.only], title: "only", description: "" }] },
+      ],
+    },
+  });
+  // Moved first, second's line 1 edit meets the base's original line; deferring would change what "second" holds.
+  assert.match(view, /Paused at step 1/u);
+  assert.match(view, /pinned "second" conflicts on shared\.txt/u);
+});
+
+test("apply refuses once the stack moved, and undo refuses once the new stack was built on", async () => {
+  const moved = await branch("ledger");
+  await moved.run({ operation: "start", from: null, plan: null });
+  await new WorkbenchGitCheckpointController().restackArc({ cwd: moved.cwd, threadId: "owner", drop: [moved.state.only] });
+  await assert.rejects(moved.run({ operation: "apply" }), /stack moved/u);
+
+  const built = await branch("ledger");
+  await built.run({ operation: "start", from: built.state.second, plan: {
+    onConflict: "defer", pinned: [], drop: [],
+    from: built.state.second,
+    layers: [{ title: "second to only", proposals: [{ from: [built.state.second, built.state.third, built.state.only], title: "squashed", description: "" }] }],
+  } });
+  await built.run({ operation: "apply" });
+  await new WorkbenchGitCheckpointController().restackArc({ cwd: built.cwd, threadId: "owner", strip: [{ proposalId: built.state.first, paths: ["first.txt"] }] });
+  await assert.rejects(built.run({ operation: "undo" }), /changed since the apply/u);
+});

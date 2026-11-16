@@ -21,6 +21,7 @@
 import { z } from "zod";
 import { GitArcEditOperationsSchema } from "./git-arc-edit-contracts";
 import { GitArcFailureSchema } from "./git-arc-failures";
+import { GitArcHistoryPlanSchema, GitArcHistoryStrategySchema } from "./git-arc-history";
 import { GitArcStackedProposalSchema } from "./git-arc-receipts";
 import { gitArcRejectionIssue } from "./git-arc-rejections";
 import { GitArcStatusFullSchema } from "./git-arc-status";
@@ -238,6 +239,31 @@ export const GitCheckpointRequestSchema = z.discriminatedUnion("action", [
     ...GitArcRestackEditsSchema.shape,
     ...checkpointBaseRequest,
   }).strict(),
+  z.object({
+    action: z.literal("arcHistory"),
+    operation: z.enum(["start", "view", "resolve", "rewind", "replan", "diff", "apply", "undo", "end"]),
+    /** start (optional: the current shape when absent) and replan (required). */
+    plan: GitArcHistoryPlanSchema.optional(),
+    /** start without a plan: the lowest proposal to rewrite from. */
+    from: nonEmptyString.optional(),
+    /** resolve: settle these paused files by strategy instead of their scratch files. */
+    strategies: z.array(z.object({ path: nonEmptyString, strategy: GitArcHistoryStrategySchema }).strict()).default([]),
+    /** resolve: drop remembered resolutions of these files. */
+    forget: optionalCheckpointPaths.default([]),
+    /** rewind: the step to pause before again (1-based). */
+    step: z.number().int().positive().optional(),
+    /** diff: a rebuilt proposal's number or title. */
+    proposal: nonEmptyString.optional(),
+    rootId: rootId.optional(),
+    ...checkpointBaseRequest,
+  }).strict().superRefine((input, context) => {
+    const need = (field: string, present: boolean) => {
+      if (!present) context.addIssue(gitArcRejectionIssue({ reason: "invalidArguments", fields: [field] }, `${input.operation} requires ${field}.`, [field]));
+    };
+    if (input.operation === "replan") need("plan", Boolean(input.plan));
+    if (input.operation === "rewind") need("step", input.step !== undefined);
+    if (input.operation === "diff") need("proposal", Boolean(input.proposal));
+  }),
   z.object({
     action: z.literal("arcEditStart"),
     operations: GitArcEditOperationsSchema,

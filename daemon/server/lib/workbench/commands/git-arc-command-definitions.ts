@@ -1,11 +1,12 @@
 /*
  * Exports:
- * - WORKBENCH_GIT_ARC_COMMANDS: typed planning, status, lifecycle, inspection and proposal commands shared by CLI/MCP, plus the deferred build view tree, its held paths and edit sessions.
+ * - WORKBENCH_GIT_ARC_COMMANDS: typed planning, status, lifecycle, inspection and proposal commands shared by CLI/MCP, plus the deferred build view tree, its held paths, edit sessions and stack history sessions.
  */
 import path from "node:path";
 import { z } from "zod";
 import { GitArcRejectionError, gitArcRejectionIssue } from "workbench-shared/workbench/git/git-arc-rejections";
-import { GitArcClaimsSchema, GitArcRestackEditsSchema } from "workbench-shared/workbench/git/checkpoint-contracts";
+import { GitArcClaimsSchema, GitArcRestackEditsSchema, type GitCheckpointRequest } from "workbench-shared/workbench/git/checkpoint-contracts";
+import { GitArcHistoryPlanSchema, GitArcHistoryStrategySchema } from "workbench-shared/workbench/git/git-arc-history";
 import { GitArcEditOperationsSchema } from "workbench-shared/workbench/git/git-arc-edit-contracts";
 import { GitArcStatusFullSchema } from "workbench-shared/workbench/git/git-arc-status";
 import { parseGitClaimArguments, parseGitClaimOperands } from "workbench-shared/workbench/git/git-claim-arguments";
@@ -568,6 +569,147 @@ const restack = defineWorkbenchAgentCommand({
   },
 });
 
+type HistoryOperation = Extract<GitCheckpointRequest, { action: "arcHistory" }>["operation"];
+const rootOption = { rootId: requiredText.optional().describe("Workspace root whose repository's stack the session rewrites; the caller's by default.") };
+
+function historyRequest(operation: HistoryOperation, callerThreadId: string | null, cwd: string, fields: Record<string, unknown> = {}) {
+  return postWorkbenchAgentCommand("/api/git-checkpoint", { action: "arcHistory", operation, ...baseBody(callerThreadId, cwd), ...fields });
+}
+
+function historyRoot(flags: WorkbenchAgentCommandFlags) {
+  const rootId = flags.optional("--root");
+  return rootId ? { rootId } : {};
+}
+
+const historyStart = defineWorkbenchAgentCommand({
+  description: "Start a stack history session: rebuild the caller's own sealed stack in memory into the shape a plan file names (layers of proposals from listed sources, path partitions from the old top, \"rest\"; drops, pinned proposals, a conflict strategy), pausing on conflicts in scratch files. Without a plan the current shape is kept, so one spot can be reworked. Nothing lands before apply; the worktree is never touched.",
+  helpGroups: ["git-arc"],
+  mcpDeferred: true,
+  words: ["git", "arc", "history", "start"],
+  usage: "wb git arc history start [--plan-file <cwd-json>] [--from <proposal-id>] [--root <root>]",
+  inputSchema: z.object({
+    planFile: requiredText.optional().describe("JSON plan file relative to and inside the caller cwd."),
+    from: requiredText.optional().describe("Lowest proposal to rewrite from when there is no plan; its layer and everything above join."),
+    ...rootOption,
+  }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { values: ["--plan-file", "--from", "--root"] });
+    return { planFile: flags.optional("--plan-file") ?? undefined, from: flags.optional("--from") ?? undefined, ...historyRoot(flags) };
+  },
+  async buildRequest(input, { callerThreadId, cwd }) {
+    const plan = input.planFile ? await readCwdJsonFile(cwd, input.planFile, GitArcHistoryPlanSchema, "stack history plan") : undefined;
+    return historyRequest("start", callerThreadId, cwd, { ...plan ? { plan } : {}, ...input.from ? { from: input.from } : {}, ...input.rootId ? { rootId: input.rootId } : {} });
+  },
+});
+
+const historyStrategyFlags = ["--pause", "--defer", "--defer-whole", "--hoist"] as const;
+
+const historyResolve = defineWorkbenchAgentCommand({
+  description: "Continue the paused stack history session: read resolved scratch files back (they must hold no conflict markers), or settle paused files by strategy (--defer carries overlapping hunks to the last proposal touching the file, --defer-whole its whole remaining change, --hoist its whole change to the first), remembering every hand resolution. --forget drops a remembered resolution that was wrong.",
+  helpGroups: ["git-arc"],
+  mcpDeferred: true,
+  words: ["git", "arc", "history", "resolve"],
+  usage: "wb git arc history resolve [--defer|--defer-whole|--hoist|--pause <file>]... [--forget <file>]... [--root <root>]",
+  inputSchema: z.object({
+    strategies: z.array(z.object({ path: requiredText, strategy: GitArcHistoryStrategySchema }).strict()).default([]),
+    forget: paths.default([]),
+    ...rootOption,
+  }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { repeatable: [...historyStrategyFlags, "--forget"], values: ["--root"] });
+    return {
+      strategies: historyStrategyFlags.flatMap(flag => flags.repeated(flag).map(file => ({ path: file, strategy: GitArcHistoryStrategySchema.parse(flag.slice(2)) }))),
+      forget: flags.repeated("--forget"),
+      ...historyRoot(flags),
+    };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return historyRequest("resolve", callerThreadId, cwd, { strategies: input.strategies, forget: input.forget, ...input.rootId ? { rootId: input.rootId } : {} });
+  },
+});
+
+const historyRewind = defineWorkbenchAgentCommand({
+  description: "Walk the stack history session back: drop the numbered step and every later one, and hold before it so a replan, strategy or forgotten resolution can change course. Earlier steps stay exactly as built.",
+  helpGroups: ["git-arc"],
+  mcpDeferred: true,
+  words: ["git", "arc", "history", "rewind"],
+  usage: "wb git arc history rewind <step> [--root <root>]",
+  inputSchema: z.object({ step: z.number().int().positive(), ...rootOption }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { trailing: true, values: ["--root"] });
+    if (flags.trailing.length !== 1 || !/^\d+$/u.test(flags.trailing[0]!)) throw new Error("wb git arc history rewind takes one step number.");
+    return { step: Number(flags.trailing[0]), ...historyRoot(flags) };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return historyRequest("rewind", callerThreadId, cwd, { step: input.step, ...input.rootId ? { rootId: input.rootId } : {} });
+  },
+});
+
+const historyReplan = defineWorkbenchAgentCommand({
+  description: "Swap the stack history session's plan for another plan file, reusing every built step whose inputs are unchanged and every remembered resolution, so only new merges pause.",
+  helpGroups: ["git-arc"],
+  mcpDeferred: true,
+  words: ["git", "arc", "history", "replan"],
+  usage: "wb git arc history replan --plan-file <cwd-json> [--root <root>]",
+  inputSchema: z.object({ planFile: requiredText.describe("JSON plan file relative to and inside the caller cwd."), ...rootOption }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { values: ["--plan-file", "--root"] });
+    return { planFile: flags.required("--plan-file"), ...historyRoot(flags) };
+  },
+  async buildRequest(input, { callerThreadId, cwd }) {
+    const plan = await readCwdJsonFile(cwd, input.planFile, GitArcHistoryPlanSchema, "stack history plan");
+    return historyRequest("replan", callerThreadId, cwd, { plan, ...input.rootId ? { rootId: input.rootId } : {} });
+  },
+});
+
+const historyDiff = defineWorkbenchAgentCommand({
+  description: "Show one rebuilt proposal of a finished stack history session as a unified diff against its layer's base, with the hunks it carries or absorbs and the resolutions it reused.",
+  effects: { readOnly: true, idempotent: true },
+  helpGroups: ["git-arc"],
+  mcpDeferred: true,
+  words: ["git", "arc", "history", "diff"],
+  usage: "wb git arc history diff <number-or-title> [--root <root>]",
+  inputSchema: z.object({ proposal: requiredText, ...rootOption }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { trailing: true, values: ["--root"] });
+    if (flags.trailing.length !== 1) throw new Error("wb git arc history diff takes one proposal number or title.");
+    return { proposal: flags.trailing[0]!, ...historyRoot(flags) };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return historyRequest("diff", callerThreadId, cwd, { proposal: input.proposal, ...input.rootId ? { rootId: input.rootId } : {} });
+  },
+});
+
+function historyStep(operation: "view" | "apply" | "undo" | "end", description: string) {
+  return defineWorkbenchAgentCommand({
+    description,
+    ...(operation === "view" ? { effects: { readOnly: true, idempotent: true } } : {}),
+    helpGroups: ["git-arc"],
+    mcpDeferred: true,
+    words: ["git", "arc", "history", operation],
+    usage: `wb git arc history ${operation} [--root <root>]`,
+    inputSchema: z.object(rootOption).strict(),
+    parseCliArgs(args) {
+      return historyRoot(new WorkbenchAgentCommandFlags(args, { values: ["--root"] }));
+    },
+    buildRequest(input, { callerThreadId, cwd }) {
+      return historyRequest(operation, callerThreadId, cwd, input.rootId ? { rootId: input.rootId } : {});
+    },
+  });
+}
+
+const HISTORY_COMMANDS = [
+  historyStart,
+  historyStep("view", "Show the stack history session: steps done, the paused step's scratch files, and once finished the rebuilt layers with totals, carried hunks, reused resolutions, the top tree check and anything apply would refuse."),
+  historyResolve,
+  historyRewind,
+  historyReplan,
+  historyDiff,
+  historyStep("apply", "Land the finished stack history session in one ref transaction, like restack: refused when the stack moved since start, the rebuilt top differs anywhere a dropped proposal does not explain, or another thread holds a changed file. Records an undo point."),
+  historyStep("undo", "Put the stack back exactly as it was before the last stack history apply; refused once the caller or a thread the apply moved changed anything since."),
+  historyStep("end", "Discard the stack history session and its scratch files; the stack stays as it is."),
+] as const;
+
 const status = defineWorkbenchAgentCommand({
   description: "Read compact proposals, active unproposed-dirty/clean claims and unclaimed dirt for the caller or another Workbench thread. Use --full=baseline to list pending sealed-proposal guards. On follow-ups use status before rereading; lost claims include changes since their exact loss boundary.",
   effects: { readOnly: true, idempotent: true },
@@ -658,6 +800,7 @@ export const WORKBENCH_GIT_ARC_COMMANDS = [
   stack,
   unstack,
   restack,
+  ...HISTORY_COMMANDS,
   inspectionCommand("compare"),
   inspectionCommand("diff"),
   tree,

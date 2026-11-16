@@ -14,6 +14,7 @@ import { z } from "zod";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import GitArcHistoryRewriter from "./GitArcHistoryRewriter";
+import { hasGitConflictMarkers } from "./git-conflict-markers";
 import WorkbenchGitIntegration, { listDirtyPaths } from "./WorkbenchGitIntegration";
 import WorkbenchGitRepository, { GIT_STATE_GENERATION_REF, type GitTreeFile } from "./WorkbenchGitRepository";
 
@@ -55,8 +56,6 @@ interface Blockers {
   others: Array<{ path: string; threadIds: string[] }>;
   unclaimed: string[];
 }
-
-const MARKER = /^(?:<{7}|>{7})(?: |$)|^={7}$/mu;
 
 function overlaps(left: string, right: string) {
   return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
@@ -212,7 +211,7 @@ export default class WorkbenchGitIntegrationSession {
         if (error.code === "ENOENT") return null;
         throw error;
       });
-      if (bytes && MARKER.test(bytes.toString("utf8"))) marked.push(conflict);
+      if (bytes && hasGitConflictMarkers(bytes.toString("utf8"))) marked.push(conflict);
       files.set(conflict, bytes ? { bytes, mode: current.get(conflict)?.mode ?? "100644" } : null);
     }
     if (marked.length) throw new Error(`Conflict markers remain in:\n${marked.map(file => `  ${this.scratchPath(file)}`).join("\n")}`);
