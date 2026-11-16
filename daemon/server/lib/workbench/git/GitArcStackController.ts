@@ -437,6 +437,7 @@ export default class GitArcStackController {
     }
     const parentTip = chain.length && await this.chainHasPending(chain) ? chain.at(-1)!.tipCommit : null;
     const parent = parentTip ?? await this.repository.headOrNull();
+    await this.requireSealableOnto(parent, pending);
     let tree = await this.repository.resolveTree(parent);
     for (const proposal of pending) {
       tree = await this.repository.writeTreeWithPathsFromSource(tree, proposal.proposalCommit, proposal.metadata.paths);
@@ -489,6 +490,27 @@ export default class GitArcStackController {
       proposalIds: stackLayer.proposalIds,
       stackTip: prepared.checkpointCommit,
     });
+  }
+
+  /**
+   * A seal copies each proposal's files whole onto `parent`, which is its change only when its files there still read as
+   * they did where it was proposed. A proposal made on content that has moved since would silently revert that move.
+   */
+  private async requireSealableOnto(parent: string | null, pending: readonly StoredProposal[]) {
+    const stale: string[] = [];
+    const paths: string[] = [];
+    for (const { metadata } of pending) {
+      const changed = await this.repository.listChangedPaths(metadata.stackBase ?? metadata.baseCommit, parent, metadata.paths);
+      if (!changed.length) continue;
+      stale.push(`${metadata.proposalId} ("${metadata.title}"): ${changed.join(", ")}`);
+      paths.push(...changed);
+    }
+    if (stale.length) {
+      throw new GitArcRejectionError(
+        { reason: "baselineChanged", paths },
+        `These pending proposals were made on content that has since changed beneath them; sealing would revert it. Rescind or drop them first:\n${stale.map(line => `  ${line}`).join("\n")}`,
+      );
+    }
   }
 
   /**

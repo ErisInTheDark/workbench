@@ -278,6 +278,28 @@ test("outside commits on unsealed paths never strand work beneath a pending stac
   assert.equal(await git("show", "HEAD:two.txt"), "sibling\nowner\n");
 });
 
+test("stacking refuses a pending proposal made on content that has since changed beneath it", async () => {
+  const { cwd, git } = branch("sibling");
+  const owner = { cwd, threadId: "owner" };
+  const repository = await WorkbenchGitRepository.open(cwd);
+  await controller.editArcClaims({ ...owner, inherit: true, addPaths: ["three.txt"] });
+  await fs.writeFile(path.join(cwd, "three.txt"), "ancient\n");
+  const ancient = (await git("commit-tree", await repository.writeScopedWorktreeTree(["three.txt"]), "-m", "ancient")).trim();
+  await fs.writeFile(path.join(cwd, "three.txt"), "owner\n");
+  const stale = await controller.createProposal({ ...owner, paths: ["three.txt"], title: "stale", description: "" });
+  // A proposal left behind by a rewrite still names the base it was made on, which no longer matches the stack.
+  const store = new GitCheckpointStore(repository);
+  const proposal = await store.readProposal("owner", stale.proposalId);
+  const rewritten = await store.createProposalCommit(proposal.tree, { ...proposal.metadata, stackBase: ancient }, { previous: proposal });
+  await repository.updateRefs([{ newValue: rewritten.commit, oldValue: proposal.proposalCommit, ref: proposal.proposalRef }]);
+  const proposedAnyway = async () => "proposed" as const;
+  await assert.rejects(
+    new GitArcStackController(repository).prepareStack({ threadId: "owner" }, { layerId: "stale", sealedAt: new Date(0).toISOString(), title: "stale" }, proposedAnyway),
+    (error: unknown) => error instanceof GitArcRejectionError && error.rejection.reason === "baselineChanged"
+      && error.message.includes(stale.proposalId),
+  );
+});
+
 /** Lands a sealed amendment as offered, then the layer above it; earlier history must survive untouched. */
 async function assertSealedAmendCommitsFresh(upperId: string) {
   const { commit, cwd, git, read, state } = branch("amended");
