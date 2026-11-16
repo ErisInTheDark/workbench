@@ -90,7 +90,7 @@ function isMissing(error: unknown) {
 }
 
 /** Rebuilt delta bases by pack file and offset; pack files never change under their content-derived names. */
-const deltaBases = new ByteBoundedCache<ObjectData>(DELTA_BASE_BUDGET_BYTES);
+const deltaBases = ByteBoundedCache.processWide<ObjectData>("gitDeltaBases", DELTA_BASE_BUDGET_BYTES);
 
 /** `type size\0` at the start of an inflated loose object; null when it is not one. */
 function looseHeader(inflated: Buffer) {

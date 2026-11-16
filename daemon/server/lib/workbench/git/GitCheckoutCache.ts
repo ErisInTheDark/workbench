@@ -37,18 +37,41 @@ function touch<Value>(map: Map<string, Value>, key: string) {
   return value;
 }
 
+/** Plain data only, so one store outlives every reload generation that reads and fills it. */
+interface Store {
+  digests: Map<string, string>;
+  bytes: Map<string, Buffer>;
+  attributeKeys: Map<string, Promise<string>>;
+  byteTotal: number;
+}
+
+function emptyStore(): Store {
+  return { digests: new Map(), bytes: new Map(), attributeKeys: new Map(), byteTotal: 0 };
+}
+
+const PROCESS_STORE_KEY = Symbol.for("workbench.gitCheckoutCache.v1");
+
+function processStore() {
+  let store = Reflect.get(globalThis, PROCESS_STORE_KEY) as Store | undefined;
+  if (!store) {
+    store = emptyStore();
+    Reflect.set(globalThis, PROCESS_STORE_KEY, store);
+  }
+  return store;
+}
+
 export default class GitCheckoutCache {
-  static readonly shared = new GitCheckoutCache();
+  /** One store for the whole process, so a reload neither doubles nor empties it. */
+  static readonly shared = new GitCheckoutCache(DEFAULT_BUDGET_BYTES, DEFAULT_MAX_DIGESTS, processStore());
 
-  readonly #digests = new Map<string, string>();
-  readonly #bytes = new Map<string, Buffer>();
-  readonly #attributeKeys = new Map<string, Promise<string>>();
-  #byteTotal = 0;
+  readonly #store: Store;
 
-  constructor(private readonly budgetBytes = DEFAULT_BUDGET_BYTES, private readonly maxDigests = DEFAULT_MAX_DIGESTS) {}
+  constructor(private readonly budgetBytes = DEFAULT_BUDGET_BYTES, private readonly maxDigests = DEFAULT_MAX_DIGESTS, store = emptyStore()) {
+    this.#store = store;
+  }
 
   get sizeBytes() {
-    return this.#byteTotal;
+    return this.#store.byteTotal;
   }
 
   /** Each path's checkout digest in `tree`, null where the tree holds no file there. */
@@ -77,8 +100,8 @@ export default class GitCheckoutCache {
       const entry = entries.get(relative);
       if (!entry) continue;
       const key = `${repository.root}\0${attributes}\0${entry.mode}\0${entry.id}\0${relative}`;
-      const digest = touch(this.#digests, key);
-      const cached = bytes ? touch(this.#bytes, key) : undefined;
+      const digest = touch(this.#store.digests, key);
+      const cached = bytes ? touch(this.#store.bytes, key) : undefined;
       if (cached) kept.add(key);
       if (digest && (!bytes || cached)) found.set(relative, { digest, bytes: cached ?? null });
       else missing.push({ relative, key });
@@ -102,40 +125,40 @@ export default class GitCheckoutCache {
   /** Attributes shape checkout filters, so trees whose `.gitattributes` differ never share entries. */
   private async attributeKey(repository: GitCheckoutRepository, tree: string) {
     const cacheKey = `${repository.root}\0${tree}`;
-    let key = this.#attributeKeys.get(cacheKey);
+    let key = this.#store.attributeKeys.get(cacheKey);
     if (!key) {
       key = (async () => {
         const files = (await repository.listTreePaths(tree)).filter(file => file === ".gitattributes" || file.endsWith("/.gitattributes"));
         const entries = await repository.readTreeEntries(tree, files);
         return createHash("sha256").update(files.map(file => `${file}\0${entries.get(file)?.id ?? ""}`).join("\0")).digest("hex");
       })();
-      this.#attributeKeys.set(cacheKey, key);
-      key.catch(() => { this.#attributeKeys.delete(cacheKey); });
-      if (this.#attributeKeys.size > ATTRIBUTE_KEYS_LIMIT) this.#attributeKeys.delete(this.#attributeKeys.keys().next().value!);
+      this.#store.attributeKeys.set(cacheKey, key);
+      key.catch(() => { this.#store.attributeKeys.delete(cacheKey); });
+      if (this.#store.attributeKeys.size > ATTRIBUTE_KEYS_LIMIT) this.#store.attributeKeys.delete(this.#store.attributeKeys.keys().next().value!);
     }
     return await key;
   }
 
   /** Bytes that only fit by evicting `kept` (the current read's own) stay uncached, so that read keeps what it has. */
   private remember(key: string, digest: string, content: Buffer, kept: Set<string>) {
-    this.#digests.delete(key);
-    this.#digests.set(key, digest);
-    while (this.#digests.size > this.maxDigests) this.#digests.delete(this.#digests.keys().next().value!);
-    const previous = this.#bytes.get(key);
+    this.#store.digests.delete(key);
+    this.#store.digests.set(key, digest);
+    while (this.#store.digests.size > this.maxDigests) this.#store.digests.delete(this.#store.digests.keys().next().value!);
+    const previous = this.#store.bytes.get(key);
     if (previous) {
-      this.#byteTotal -= previous.length;
-      this.#bytes.delete(key);
+      this.#store.byteTotal -= previous.length;
+      this.#store.bytes.delete(key);
     }
     if (content.length > this.budgetBytes) return;
-    for (const [oldest, evicted] of this.#bytes) {
-      if (this.#byteTotal + content.length <= this.budgetBytes || kept.has(oldest)) break;
-      this.#bytes.delete(oldest);
-      this.#byteTotal -= evicted.length;
+    for (const [oldest, evicted] of this.#store.bytes) {
+      if (this.#store.byteTotal + content.length <= this.budgetBytes || kept.has(oldest)) break;
+      this.#store.bytes.delete(oldest);
+      this.#store.byteTotal -= evicted.length;
     }
-    if (this.#byteTotal + content.length > this.budgetBytes) return;
+    if (this.#store.byteTotal + content.length > this.budgetBytes) return;
     // Batch reads hand out views of one large output buffer; a cached view would keep all of it alive.
-    this.#bytes.set(key, ownedBuffer(content));
-    this.#byteTotal += content.length;
+    this.#store.bytes.set(key, ownedBuffer(content));
+    this.#store.byteTotal += content.length;
     kept.add(key);
   }
 }

@@ -37,13 +37,16 @@ function cost(object: GitImmutableObject) {
 }
 
 export default class GitImmutableObjects {
-  /** Shared by every repository in the daemon; an object id names the same bytes wherever Git finds it. */
-  static readonly shared = new GitImmutableObjects();
+  /**
+   * Shared by every repository and reload generation in the daemon; an object id names the same bytes wherever Git
+   * finds it.
+   */
+  static readonly shared = new GitImmutableObjects(ByteBoundedCache.processWide("gitImmutableObjects", DEFAULT_BUDGET_BYTES));
 
   readonly #entries: ByteBoundedCache<GitImmutableObject>;
 
-  constructor(budgetBytes = DEFAULT_BUDGET_BYTES) {
-    this.#entries = new ByteBoundedCache(budgetBytes);
+  constructor(entries: ByteBoundedCache<GitImmutableObject> | number = DEFAULT_BUDGET_BYTES) {
+    this.#entries = typeof entries === "number" ? new ByteBoundedCache(entries) : entries;
   }
 
   get sizeBytes() {

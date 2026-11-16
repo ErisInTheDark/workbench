@@ -30,7 +30,7 @@ const STATE_BLOB_OVERHEAD_BYTES = 120;
  * State blobs by id, process-wide: markers, holder lists, entries and proposal metadata are small and immutable, and the
  * shared object cache keeps no blob contents, so without this every operation would read each one from the store again.
  */
-const stateBlobs = new ByteBoundedCache<Buffer>(STATE_BLOB_BUDGET_BYTES);
+const stateBlobs = ByteBoundedCache.processWide<Buffer>("gitArcStateBlobs", STATE_BLOB_BUDGET_BYTES);
 
 export interface GitArcStateProposal {
   contentCommit: string;

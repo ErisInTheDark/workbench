@@ -14,36 +14,47 @@ const FAN_OUT_END = FAN_OUT_START + 256 * 4;
 const LARGE_OFFSET = 0x80000000;
 const LOADED_BUDGET_BYTES = 256 * 1_024 * 1_024;
 
-const loaded = new ByteBoundedCache<Promise<GitPackIndex>>(LOADED_BUDGET_BYTES);
+/** A parsed index's bytes and its lazily sorted offsets: plain data, so reload generations can share it. */
+interface LoadedIndex {
+  data: Buffer;
+  sorted: Float64Array | null;
+}
+
+const loaded = ByteBoundedCache.processWide<Promise<LoadedIndex>>("gitPackIndexes", LOADED_BUDGET_BYTES);
 
 export default class GitPackIndex {
   /** Shared per file; a failed load is retried by the next caller. */
-  static load(file: string, idBytes: number) {
-    let index = loaded.get(file);
-    if (!index) {
-      const loading = fs.readFile(file).then(data => new GitPackIndex(file, data, idBytes));
-      loaded.set(file, loading, 0);
-      loading.then(
-        parsed => { if (loaded.peek(file) === loading) loaded.set(file, loading, parsed.bytes); },
-        () => { if (loaded.peek(file) === loading) loaded.delete(file); },
-      );
-      index = loading;
+  static async load(file: string, idBytes: number) {
+    const known = loaded.get(file);
+    if (known) return new GitPackIndex(file, await known, idBytes);
+    const loading = fs.readFile(file).then((data): LoadedIndex => ({ data, sorted: null }));
+    loaded.set(file, loading, 0);
+    try {
+      const parsed = new GitPackIndex(file, await loading, idBytes);
+      if (loaded.peek(file) === loading) loaded.set(file, loading, parsed.bytes);
+      return parsed;
+    } catch (error) {
+      if (loaded.peek(file) === loading) loaded.delete(file);
+      throw error;
     }
-    return index;
   }
 
   /** Every id a pack index lists, read fresh rather than kept, for callers about to rewrite or delete packs. */
   static async listIds(file: string, idBytes: number) {
-    return new GitPackIndex(file, await fs.readFile(file), idBytes).ids();
+    return new GitPackIndex(file, { data: await fs.readFile(file), sorted: null }, idBytes).ids();
   }
 
   readonly count: number;
   readonly #names: number;
   readonly #offsets32: number;
   readonly #offsets64: number;
-  #sorted: Float64Array | null = null;
+  readonly #index: LoadedIndex;
+  private readonly data: Buffer;
 
-  constructor(readonly file: string, private readonly data: Buffer, readonly idBytes: number) {
+  constructor(readonly file: string, index: LoadedIndex, readonly idBytes: number) {
+    this.#index = index;
+    const data = index.data;
+    this.data = data;
     if (data.length < FAN_OUT_END || data.readUInt32BE(0) !== INDEX_MAGIC || data.readUInt32BE(4) !== 2) {
       throw new Error(`Unsupported Git pack index ${file}.`);
     }
@@ -113,18 +124,19 @@ export default class GitPackIndex {
 
   /** Where the entry at `offset` ends: the next entry's start, or `dataEnd` (the pack's trailing checksum). */
   entryEnd(offset: number, dataEnd: number) {
-    if (!this.#sorted) {
-      const sorted = new Float64Array(this.count);
+    let sorted = this.#index.sorted;
+    if (!sorted) {
+      sorted = new Float64Array(this.count);
       for (let position = 0; position < this.count; position += 1) sorted[position] = this.offsetAt(position);
-      this.#sorted = sorted.sort();
+      this.#index.sorted = sorted.sort();
     }
     let low = 0;
-    let high = this.#sorted.length;
+    let high = sorted.length;
     while (low < high) {
       const middle = (low + high) >>> 1;
-      if (this.#sorted[middle]! <= offset) low = middle + 1;
+      if (sorted[middle]! <= offset) low = middle + 1;
       else high = middle;
     }
-    return low < this.#sorted.length ? this.#sorted[low]! : dataEnd;
+    return low < sorted.length ? sorted[low]! : dataEnd;
   }
 }
