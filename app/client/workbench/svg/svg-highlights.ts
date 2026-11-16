@@ -43,7 +43,7 @@ export const SVG_SELECTED_EMPHASIS_CLASS = `${SVG_SELECTED_SOURCE_CLASS} shadow-
 export const SVG_SELECTED_TINT_CLASS = "bg-accent/25";
 
 const TOKEN_CLASS_NAMES: Record<SvgSourceTokenKind, string> = {
-  attribute: "text-[var(--attention)]",
+  attribute: "text-attention",
   comment: "text-fg/muted italic",
   declaration: "text-fg/muted",
   error: "underline decoration-wavy decoration-danger",

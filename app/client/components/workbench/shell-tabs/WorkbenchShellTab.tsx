@@ -107,7 +107,7 @@ export default function WorkbenchShellTab({
         type="button"
       >
         {dirty ? <>
-          <AsteriskIcon size={12} aria-hidden="true" className="text-[color:var(--attention)] group-hover/close:hidden" />
+          <AsteriskIcon size={12} aria-hidden="true" className="text-attention group-hover/close:hidden" />
           <XIcon size={12} className="hidden group-hover/close:block" />
         </> : (
           <XIcon

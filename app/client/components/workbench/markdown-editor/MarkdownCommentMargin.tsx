@@ -393,7 +393,7 @@ export default function MarkdownCommentMargin({
             className={`
               pointer-events-auto absolute -right-1 flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-full px-1
               text-[0.7rem] font-semibold transition-colors
-              ${thread.id === snapshot.activeId ? "bg-[color-mix(in_srgb,var(--attention)_40%,transparent)] text-text" : "bg-[color-mix(in_srgb,var(--attention)_22%,transparent)] text-fg/80"}
+              ${thread.id === snapshot.activeId ? "bg-attention/40 text-text" : "bg-attention/22 text-fg/80"}
             `}
             style={{ top: badgeTops.get(thread.id) ?? thread.top }}
             onClick={() => comments.setActive(thread.id === snapshot.activeId ? null : thread.id)}

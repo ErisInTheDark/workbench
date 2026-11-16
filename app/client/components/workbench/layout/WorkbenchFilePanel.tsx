@@ -88,7 +88,7 @@ const markdownProseClassName = `
   [& ins[data-revision-hover-active=true]]:bg-success/24
   [& del]:(bg-danger/16 decoration-current decoration-[0.08em])
   [& del[data-revision-hover-active=true]]:bg-danger/24
-  [& mark]:(rounded-[0.15em] bg-[color-mix(in srgb, var(--attention) 6%, transparent)] text-inherit -mx-[0.04em] px-[0.04em])
+  [& mark]:(rounded-[0.15em] bg-attention/6 text-inherit -mx-[0.04em] px-[0.04em])
   [& li > details]:block
   [& li > details > summary]:(flex [list-style: none] cursor-pointer)
   [& li > details > summary > span]:cursor-text
@@ -419,7 +419,7 @@ export default function WorkbenchFilePanel ({
               [& aside[data-comment-thread]]:(block h-0 m-0 overflow-hidden)
               [& span[data-comment-thread]:not([data-comment-anchored])]:(
                 inline-block size-[0.62em] mx-[0.18em] rounded-full align-[0.08em] cursor-pointer
-                bg-[color-mix(in srgb, var(--attention) 75%, transparent)]
+                bg-attention/75
               )
               [& > [data-suggestion]]:(relative)
               [&[data-suggest-split] > [data-suggestion]]:(

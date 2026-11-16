@@ -16,7 +16,7 @@ import Tooltip from "../../ui/Tooltip";
 import { displayFolderPath } from "../new-project/folder-picker-state";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import { useWorkbenchClientController } from "../workbench-client-context";
-import { ArrowUpIcon, BotIcon, CopyIcon, GitFastForwardIcon, GitMergeIcon, GitRebaseIcon } from "../workbench-icons";
+import { ArrowUpIcon, BotIcon, CopyIcon, GitFastForwardIcon, GitMergeIcon, GitRebaseIcon, TriangleAlertIcon } from "../workbench-icons";
 import { useWorkbenchWorkspace } from "../WorkbenchWorkspaceContext";
 import WorkbenchGitBranchMenu from "./WorkbenchGitBranchMenu";
 import WorkbenchGitCopyMenu from "./WorkbenchGitCopyMenu";
@@ -160,6 +160,9 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
           : peer.ahead ? "push" : null);
         return <div key={key} className={SYNC_ROW}>
           {label(`${peer.hostname}:${displayFolderPath(peer.rootPath)}`, problem ?? `${peer.hostname}:${peer.rootPath}`, "text-fg/muted")}
+          {force && peer.state === "current" ? <Tooltip content="History was rewritten here. Hold Shift to force push.">
+            <span className="inline-flex shrink-0 text-attention" aria-label="Rewritten history"><TriangleAlertIcon size={14} /></span>
+          </Tooltip> : null}
           {action ? <WorkbenchGitPeerTransferButton className={BUTTON} location={location} peer={peer} action={action}
             force={action === "push" && force} /> : null}
         </div>;

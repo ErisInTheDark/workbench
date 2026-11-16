@@ -687,7 +687,7 @@ function createDiffMarker(symbol: DiffMarkerSymbol, top: number, bottom?: number
   const marker = document.createElement("span");
   marker.className = [
     "absolute left-1/2 top-0 transform-[translate(-50%,-50%)]",
-    "data-[marker-type=insert]:text-success data-[marker-type=modify]:text-[color:var(--attention)] data-[marker-type=delete]:text-danger",
+    "data-[marker-type=insert]:text-success data-[marker-type=modify]:text-attention data-[marker-type=delete]:text-danger",
   ].join(" ");
   marker.dataset.markerType = symbol === "+" ? "insert" : symbol === "-" ? "delete" : "modify";
   marker.style.top = `${Math.max(0, top)}px`;

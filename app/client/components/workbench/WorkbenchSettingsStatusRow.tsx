@@ -12,7 +12,7 @@ export type WorkbenchSettingsStatusTone = "ready" | "action" | "failed" | "pendi
 
 const toneClassName: Record<WorkbenchSettingsStatusTone, string> = {
   ready: "text-success",
-  action: "text-[color:var(--attention)]",
+  action: "text-attention",
   failed: "text-danger",
   pending: "text-fg/muted",
 };

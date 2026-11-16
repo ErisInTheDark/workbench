@@ -38,7 +38,7 @@ function networkSyncState(snapshot: WorkbenchNetworkSnapshot): WorkbenchNetworkS
 
 function RulesChip({ label, state }: { label: string; state: "ok" | "attention" | "danger" }) {
   const Icon = state === "ok" ? CheckIcon : state === "danger" ? XIcon : TriangleAlertIcon;
-  return <span className={`flex items-center gap-1 ${state === "ok" ? "text-fg/muted" : state === "danger" ? "text-danger" : "text-[color:var(--attention)]"}`}>
+  return <span className={`flex items-center gap-1 ${state === "ok" ? "text-fg/muted" : state === "danger" ? "text-danger" : "text-attention"}`}>
     <Icon size={14} className="size-3.5" />{label}
   </span>;
 }
@@ -112,7 +112,7 @@ function NetworkSettingsContent () {
       <span aria-hidden="true" className={`
         flex size-10 shrink-0 items-center justify-center rounded-full
         ${tone === "ready" ? "bg-[color-mix(in_srgb,var(--success)_14%,transparent)] text-success"
-          : tone === "attention" ? "bg-[color-mix(in_srgb,var(--attention)_16%,transparent)] text-[color:var(--attention)]"
+          : tone === "attention" ? "bg-attention/16 text-attention"
             : "bg-fg/5 text-fg/muted"}
       `}>
         {tone === "attention" ? <TriangleAlertIcon className="size-5" /> : tone === "pending" ? <LoaderIcon size={18} /> : <CheckIcon className="size-5" />}

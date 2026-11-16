@@ -72,7 +72,7 @@ function ExplorerModifiedDot({ hidden }: { hidden: boolean }) {
     <span
       data-role="tree-modified"
       hidden={hidden}
-      className="inline-block h-2 w-2 shrink-0 rounded-full bg-[color:var(--attention)]"
+      className="inline-block h-2 w-2 shrink-0 rounded-full bg-attention"
       aria-hidden="true"
     />
   );

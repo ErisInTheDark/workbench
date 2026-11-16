@@ -29,10 +29,10 @@ export default function WorkbenchNetworkSync({ state, busy, onRetry }: {
     <SettingsCardRow>
       <div role="status" className="w-full space-y-2">
         <div className="flex w-full items-start gap-3">
-          {failed ? <TriangleAlertIcon className="mt-0.5 size-5 shrink-0 text-[color:var(--attention)]" />
+          {failed ? <TriangleAlertIcon className="mt-0.5 size-5 shrink-0 text-attention" />
             : <CheckIcon className="mt-0.5 size-5 shrink-0 text-success" />}
           <div className="min-w-0 flex-1">
-            <p className={`m-0 font-semibold ${failed ? "text-[color:var(--attention)]" : "text-success"}`}>{title}</p>
+            <p className={`m-0 font-semibold ${failed ? "text-attention" : "text-success"}`}>{title}</p>
             <p className="m-0 text-sm text-fg/muted">{detail}</p>
           </div>
           {failed ? <PrimaryButton shape="compact" disabled={busy} onClick={onRetry}><RefreshCwIcon className="mr-1.5 size-4" />Try again</PrimaryButton> : null}

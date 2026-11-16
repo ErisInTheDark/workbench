@@ -260,7 +260,7 @@ function renderThreadInlineNodes (
         );
       case "mark":
         return (
-          <mark className="rounded-[0.2em] bg-[color-mix(in srgb, var(--attention) 22%, transparent)] px-[0.08em] text-inherit" key={key}>
+          <mark className="rounded-[0.2em] bg-attention/22 px-[0.08em] text-inherit" key={key}>
             {renderThreadInlineNodes(node.children, key, options)}
           </mark>
         );

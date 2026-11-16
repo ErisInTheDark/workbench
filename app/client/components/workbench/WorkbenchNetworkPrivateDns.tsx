@@ -22,7 +22,7 @@ function headline(coverage: NetworkDnsCoverage | null) {
   if (coverage.verdict === "broken") {
     return { tone: "text-danger", Icon: XIcon, title: "Private names don't resolve", next: add ?? "Start a Workbench computer and add it as a nameserver in Tailscale DNS." };
   }
-  return { tone: "text-[color:var(--attention)]", Icon: TriangleAlertIcon, title: "Works, but one outage away",
+  return { tone: "text-attention", Icon: TriangleAlertIcon, title: "Works, but one outage away",
     next: add ?? tidy ?? "Start a second Workbench computer and add it as a nameserver in Tailscale DNS." };
 }
 
@@ -51,7 +51,7 @@ export default function WorkbenchNetworkPrivateDns({ coverage }: { coverage: Net
           <code className="truncate text-text">{row.address}</code>
           {!row.listed && row.online ? <WorkbenchCopyButton label={`Copy ${row.label} nameserver address`} text={row.address} /> : null}
         </span>
-        <span className={`flex items-center gap-1 ${!row.label ? "text-[color:var(--attention)]" : row.listed ? "text-success" : "text-fg/muted"}`}>
+        <span className={`flex items-center gap-1 ${!row.label ? "text-attention" : row.listed ? "text-success" : "text-fg/muted"}`}>
           {!row.label ? <><TriangleAlertIcon className="size-4" />Yes, remove it</> : row.listed ? <><CheckIcon className="size-4" />Yes</> : "No"}
         </span>
         <span className={row.online ? "text-success" : "text-fg/muted"}>{row.online === null ? "Unknown" : row.online ? "Online" : "Offline"}</span>
