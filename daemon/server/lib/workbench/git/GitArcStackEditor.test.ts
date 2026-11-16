@@ -2,13 +2,15 @@
  * Exports: none. Protect stack edits: revisions and restacks rebase later proposals by merge so layer tips keep every
  * proposal's work, publish atomically, never touch the worktree, return released paths to active claims, heal proposals
  * sealed twice, fold in either direction, keep partial folds' conflicting files at their source, write nothing on dry
- * runs, and reject only when they would change a file another thread holds. Also covers unstack and retention of inherited stack tips.
+ * runs, reject only when they would change a file another thread holds, and rebase proposals on files nothing beneath
+ * them changed without a Git merge. Also covers unstack and retention of inherited stack tips.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
+import operationUsage from "../../operation-usage";
 import { STACK_EDITOR_FIXTURE, STACK_OPERATIONS_FIXTURE, type StackEditorFixtureState, type StackFixtureState } from "./GitArcControllerTestFixtures";
 import GitArcRegistry from "./GitArcRegistry";
 import GitArcStackEditor from "./GitArcStackEditor";
@@ -164,10 +166,13 @@ test("a restack conflict names everything in the way, and exactly those strips a
   });
   assert.deepEqual(await refs(), refsBefore);
 
-  await controller.restackArc({
+  const { usage, completion } = operationUsage.track("restack", async () => await controller.restackArc({
     cwd, threadId: "owner", drop: [first, only],
     strip: [{ proposalId: second, paths: ["shared.txt"] }, { proposalId: third, paths: ["shared.txt"] }],
-  });
+  }));
+  await completion;
+  // Deep stacks rebase every later proposal; ones touching none of the files that changed beneath them need no Git merge.
+  assert.equal(usage.spawns["merge-tree"] ?? 0, 0, "proposals on files nothing beneath them changed rebase without merge-tree");
   assert.deepEqual(await worktreeFiles(files), worktree);
   assert.deepEqual(await tipFiles(files), {
     "first.txt": null, "second.txt": "second\n", "shared.txt": "a\nb\nc\nd\ne\n", "third.txt": "third\n",

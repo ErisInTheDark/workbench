@@ -2,7 +2,8 @@
  * Exports:
  * - default GitArcStackRebuild: one pass rebuilding an owner's stack upward from a start group with drops, strips, folds
  *   or a revision applied; writes only unreferenced objects, and reports unresolved conflicts plus the files partial
- *   folds must keep at their source before another pass.
+ *   folds must keep at their source before another pass. Git merges and change counts run only where a proposal's
+ *   files changed beneath it, so untouched layers of a deep stack cost tree surgery alone.
  * - GitArcStackGroup: one sealed layer's proposals, or the unsealed pending ones.
  * - GitArcStackRevision: replacement content and message for one pending proposal.
  * - GitArcStackFold: one fold's source and target positions and the files that stay at its source.
@@ -20,6 +21,7 @@ import type GitCheckpointStore from "./GitCheckpointStore";
 import type { StoredProposal } from "./GitCheckpointStore";
 import type WorkbenchGitRepository from "./WorkbenchGitRepository";
 import type { GitRefUpdate } from "./WorkbenchGitRepository";
+import type { GitTreeEdit } from "./GitTreeObjects";
 
 export interface GitArcStackGroup {
   layer: GitArcStackLayer | null;
@@ -160,8 +162,11 @@ export default class GitArcStackRebuild {
       }
       let tree = await this.repository.resolveTree(base);
       for (const result of results) tree = await this.repository.writeTreeWithPathsFromSource(tree, result.tree, result.paths);
+      const counted = { base: group.layer.parent, proposals: stored.metadata.stackLayer.proposals };
+      const layerBase = base;
       const proposals = await Promise.all(results.map(async (result): Promise<GitArcStackedProposal> => ({
-        changes: await this.repository.buildChangeTotals(base, result.tree, result.paths),
+        changes: await this.keptChanges(counted, result, layerBase)
+          ?? await this.repository.buildChangeTotals(layerBase, result.tree, result.paths),
         ...this.messageOf(result.proposal),
         proposalId: result.newId ?? result.proposal.metadata.proposalId,
       })));
@@ -182,6 +187,26 @@ export default class GitArcStackRebuild {
       this.pass.topLayerTip = next;
     }
     return this.pass;
+  }
+
+  /**
+   * The old layer's change totals for a rebuilt proposal whose files hold the same blobs before and after as when they
+   * were counted, so restacking a deep stack never re-diffs untouched layers; null when anything they count changed.
+   */
+  private async keptChanges(
+    counted: { base: string | null; proposals: readonly GitArcStackedProposal[] | undefined },
+    result: GroupResult,
+    base: string | null,
+  ) {
+    const { metadata, tree } = result.proposal;
+    const old = counted.proposals?.find(({ proposalId }) => proposalId === metadata.proposalId);
+    if (!old?.changes || result.paths.length !== metadata.paths.length || result.paths.some((candidate, index) => candidate !== metadata.paths[index])) return null;
+    const entries = async (treeish: string | null) => await this.repository.readTreeEntries(await this.repository.resolveTree(treeish), result.paths);
+    const [before, wasBefore, after, wasAfter] = await Promise.all([entries(base), entries(counted.base), entries(result.tree), entries(tree)]);
+    const same = (left: ReadonlyMap<string, GitTreeEdit>, right: ReadonlyMap<string, GitTreeEdit>) => result.paths.every(candidate => (
+      left.get(candidate)?.id === right.get(candidate)?.id && left.get(candidate)?.mode === right.get(candidate)?.mode
+    ));
+    return same(before, wasBefore) && same(after, wasAfter) ? old.changes : null;
   }
 
   messageOf({ metadata }: StoredProposal) {
@@ -310,6 +335,8 @@ export default class GitArcStackRebuild {
     index: number;
     proposalId: string;
   }) {
+    const disjoint = await this.disjointMerge(base, ours, theirs);
+    if (disjoint) return disjoint;
     const result = await this.repository.mergeWorktreeTrees(base, ours, theirs, { favorCurrent, renames: false });
     const conflicted = result.conflictedPaths;
     if (!conflicted.length && !result.unsupportedConflictTypes.length) return result.tree;
@@ -318,6 +345,21 @@ export default class GitArcStackRebuild {
     if (unresolved.length) this.pass.conflicts.set(proposalId, [...this.pass.conflicts.get(proposalId) ?? [], ...unresolved]);
     // Keeping the lower file is what stripping or retracting it does, so the report holds for the next pass.
     return (await this.repository.writeTreeWithPathSources(result.tree, [{ paths: conflicted, source: ours }])).tree;
+  }
+
+  /**
+   * A rename-free three-way merge whose sides change no overlapping path (a file, or a folder holding the other side's
+   * file) is `ours` with `theirs`' changed paths, so it needs no `merge-tree`; null when the sides overlap.
+   */
+  private async disjointMerge(base: string | null, ours: string | null, theirs: string) {
+    const [ourChanges, theirChanges] = await Promise.all([
+      this.repository.listAllChangedPaths(base, ours),
+      this.repository.listAllChangedPaths(base, theirs),
+    ]);
+    if (!theirChanges.length) return await this.repository.resolveTree(ours);
+    const changedByOurs = new GitArcPathSet(ourChanges);
+    if (theirChanges.some(candidate => changedByOurs.overlaps(candidate))) return null;
+    return await this.repository.writeTreeWithPathsFromSource(ours, theirs, theirChanges);
   }
 
   /** Layers compose their proposals file by file, so a file folded into one proposal must not belong to a sibling. */
