@@ -1,7 +1,7 @@
 /*
  * No production exports. With the state tree enabled, checkpoint, proposal and outcome refs keep their legacy names at
  * the repository boundary: writes land in the state tree inside the caller's transaction, reads and listings answer
- * from it, and Git itself never holds those refs.
+ * from it, and Git itself never holds those refs. A checkpoint's owning ref is found by commit, without listing.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -61,5 +61,20 @@ test("virtual arc refs write into the state tree, read back by name, and never r
   await GitObjectReadSession.run(async () => {
     await repo.updateRefs([], [{ oldValue: proposal, ref: refs.proposal }]);
     assert.equal(await repo.readRef(refs.proposal), null);
+  });
+});
+
+test("a checkpoint's owning ref is one lookup, never a listing of the thread's whole timeline", async (context) => {
+  const { repo, head } = await repository(context);
+  const checkpoint = `${checkpointNamespace("alpha")}/${head}`;
+  await GitObjectReadSession.run(async () => {
+    await repo.updateRefs([{ newValue: head, oldValue: null, ref: checkpoint }]);
+  });
+  const other = await repo.createCommitFromTree(await repo.resolveTree(head), head, "other");
+  repo.listRefsWithValues = async () => { throw new Error("listed the checkpoint timeline"); };
+  await GitObjectReadSession.run(async () => {
+    assert.equal((await repo.readCommitRef(head, checkpointNamespace("alpha")))?.ref, checkpoint);
+    assert.equal(await repo.readCommitRef(other, checkpointNamespace("alpha")), null);
+    assert.equal(await repo.readCommitRef(head, checkpointNamespace("beta")), null);
   });
 });

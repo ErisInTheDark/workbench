@@ -6,6 +6,7 @@
  * - GitArcClaimHolder: one claimed path and the threads holding it.
  */
 import type { ArcOutcome, ProposalMetadata } from "workbench-shared/workbench/git/git-arc-storage";
+import ByteBoundedCache from "../../../byte-bounded-cache";
 import ownedBuffer from "../../../owned-buffer";
 import GitObjectReadSession from "../GitObjectReadSession";
 import GitObjectWriter from "../GitObjectWriter";
@@ -22,9 +23,14 @@ import {
 
 const TREE_MODE = "40000";
 const GITLINK_MODE = "160000";
-/** Marker blobs by id: claim kinds and holder lists, tiny and immutable. */
-const MARKER_CACHE_LIMIT = 4_096;
-const markerContents = new Map<string, Buffer>();
+const STATE_BLOB_BUDGET_BYTES = 32 * 1_024 * 1_024;
+/** Rough cost of an entry beyond its bytes: key, record and map slot. */
+const STATE_BLOB_OVERHEAD_BYTES = 120;
+/**
+ * State blobs by id, process-wide: markers, holder lists, entries and proposal metadata are small and immutable, and the
+ * shared object cache keeps no blob contents, so without this every operation would read each one from the store again.
+ */
+const stateBlobs = new ByteBoundedCache<Buffer>(STATE_BLOB_BUDGET_BYTES);
 
 export interface GitArcStateProposal {
   contentCommit: string;
@@ -92,9 +98,7 @@ export default class GitArcStateTree {
     const node = await this.node(statePath);
     if (!node) return null;
     if (node.mode === TREE_MODE || node.mode === GITLINK_MODE) throw new Error(`Git arc state ${statePath} is not a blob.`);
-    const [object] = await GitObjectReadSession.read(this.root, [node.id]);
-    if (object?.type !== "blob" || !object.contents) throw new Error(`Git arc state ${statePath} is unreadable.`);
-    return object.contents;
+    return await this.#blobContents(node, statePath);
   }
 
   async threadIds() {
@@ -112,7 +116,7 @@ export default class GitArcStateTree {
     const root = threadStatePath(threadId, trie);
     const claims = new Map<string, GitArcClaimKind>();
     await this.#walkMarkers(root, async (repositoryPath, marker) => {
-      claims.set(repositoryPath, parseKind(await this.#markerContents(marker, root), `${root}:${repositoryPath}`));
+      claims.set(repositoryPath, parseKind(await this.#blobContents(marker, `${root} marker`), `${root}:${repositoryPath}`));
     });
     return claims;
   }
@@ -147,7 +151,7 @@ export default class GitArcStateTree {
       if (contents) found.push({ holders: parseHolders(contents), path: ancestor });
     }
     await this.#walkMarkers(claimTriePath(HOLDER_INDEX, repositoryPath), async (claimed, marker) => {
-      found.push({ holders: parseHolders(await this.#markerContents(marker, HOLDER_INDEX)), path: claimed });
+      found.push({ holders: parseHolders(await this.#blobContents(marker, `${HOLDER_INDEX} marker`)), path: claimed });
     }, HOLDER_INDEX);
     return found;
   }
@@ -221,15 +225,14 @@ export default class GitArcStateTree {
     return (await this.blob(`rewrites/${fannedKey(commit)}`))?.toString("utf8").trim() || null;
   }
 
-  async #markerContents(marker: GitTreeEntry, where: string) {
-    // Every claim shares one of a few marker blobs, and blobs never change, so each is read once per process.
-    const cached = markerContents.get(marker.id);
+  /** A state blob's bytes; callers share the buffer and must not write to it. */
+  async #blobContents(node: GitTreeEntry, where: string) {
+    const cached = stateBlobs.get(node.id);
     if (cached) return cached;
-    const [object] = await GitObjectReadSession.read(this.root, [marker.id]);
-    if (object?.type !== "blob" || !object.contents) throw new Error(`Git arc state ${where} marker is unreadable.`);
-    if (markerContents.size >= MARKER_CACHE_LIMIT) markerContents.delete(markerContents.keys().next().value!);
+    const [object] = await GitObjectReadSession.read(this.root, [node.id]);
+    if (object?.type !== "blob" || !object.contents) throw new Error(`Git arc state ${where} is unreadable.`);
     const contents = ownedBuffer(object.contents);
-    markerContents.set(marker.id, contents);
+    stateBlobs.set(node.id, contents, STATE_BLOB_OVERHEAD_BYTES + contents.length);
     return contents;
   }
 

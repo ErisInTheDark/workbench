@@ -602,10 +602,13 @@ export default class WorkbenchGitRepository {
   /** The smallest-named ref in `namespaces` naming a full commit id, with its commit; null when none does or the object is missing. */
   async readCommitRef(commit: string, ...namespaces: string[]): Promise<GitResolvedCommitRef | null> {
     const normalized = this.normalizeCommit(commit);
-    const ref = await GitCommitRefLocator.for(this.root, namespaces).locate(normalized, {
-      scan: async () => await this.listRefsWithValues(...namespaces),
-      verify: async candidate => await this.readRef(candidate),
-    });
+    // State-tree timelines hold checkpoints by commit, so each is one lookup where a locator miss lists every checkpoint.
+    const ref = namespaces.length && namespaces.every(namespace => this.holdsCheckpointsByCommit(namespace))
+      ? (await this.refsPointingAt(normalized, ...namespaces)).sort()[0] ?? null
+      : await GitCommitRefLocator.for(this.root, namespaces).locate(normalized, {
+        scan: async () => await this.listRefsWithValues(...namespaces),
+        verify: async candidate => await this.readRef(candidate),
+      });
     if (!ref) return null;
     const resolved = await this.readCommitAt(normalized);
     return resolved ? { commit: resolved.commit, identity: resolved.identity, ref } : null;
@@ -643,10 +646,15 @@ export default class WorkbenchGitRepository {
     return gitArcStateEnabled() ? namespaces.filter(namespace => !isVirtualArcNamespace(namespace)) : [...namespaces];
   }
 
+  /** Whether `namespace` is a state-tree checkpoint timeline, whose refs are named and found by commit. */
+  private holdsCheckpointsByCommit(namespace: string) {
+    return gitArcStateEnabled() && isVirtualArcNamespace(namespace) && namespace.endsWith("/checkpoints");
+  }
+
   /** A thread's timeline holds checkpoints by commit, so whether one names `commit` is a single lookup, not a listing. */
   private async virtualRefsPointingAt(namespace: string, commit: string) {
     if (!gitArcStateEnabled() || !isVirtualArcNamespace(namespace)) return [];
-    if (namespace.endsWith("/checkpoints")) {
+    if (this.holdsCheckpointsByCommit(namespace)) {
       const ref = `${namespace}/${commit}`;
       return await this.readRef(ref) === commit ? [ref] : [];
     }

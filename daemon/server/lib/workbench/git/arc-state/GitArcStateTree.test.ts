@@ -1,7 +1,7 @@
 /*
  * No production exports. Wards for the Git arc state tree: claims, holder index and counters stay in step through
  * staged changes and publication; overlap queries see folder claims above and claims beneath a path; proposals keep
- * pending counts; malformed state fails closed.
+ * pending counts; state blobs are read once per process; malformed state fails closed.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -11,6 +11,7 @@ import test, { type TestContext } from "node:test";
 import { promisify } from "node:util";
 
 import type { ProposalMetadata } from "workbench-shared/workbench/git/git-arc-storage";
+import operationUsage from "../../../operation-usage";
 import WorkbenchTemporaryDirectory from "../../WorkbenchTemporaryDirectory";
 import GitObjectReadSession from "../GitObjectReadSession";
 import WorkbenchGitRepository from "../WorkbenchGitRepository";
@@ -110,6 +111,28 @@ test("an operation's staged state publishes with its next ref transaction, and a
     assert.deepEqual(applied2.map(({ ref }) => ref), ["refs/worktree/workbench/witness"]);
   });
   assert.deepEqual(await (await GitArcStateTree.read(repo)).threadIds(), ["alpha"]);
+});
+
+test("state blobs are read from the store once per process, whichever view of the state asks", async (context) => {
+  const { repo, head } = await repository(context);
+  const transaction = await GitArcStateTransaction.begin(repo);
+  await transaction.setEntry("alpha", entry(head));
+  await transaction.setClaims("alpha", new Map([["src/main.ts", "active"]]));
+  await transaction.setProposal("alpha", { proposalId: "proposal-one", status: "proposed", version: 2 } as ProposalMetadata, head);
+  await publish(repo, transaction);
+  const query = async () => {
+    const view = await GitArcStateTree.read(repo);
+    await Promise.all([
+      view.entry("alpha"), view.claimKinds("alpha", ["src/main.ts"]), view.holders(["src/main.ts"]), view.proposal("alpha", "proposal-one"),
+    ]);
+  };
+  await GitObjectReadSession.run(query);
+  // Finding the state commit itself always reads the ref; everything below it is immutable and already read.
+  const opening = operationUsage.track("open", async () => await GitObjectReadSession.run(async () => await GitArcStateTree.read(repo)));
+  await opening.completion;
+  const repeat = operationUsage.track("repeat", async () => await GitObjectReadSession.run(query));
+  await repeat.completion;
+  assert.equal(repeat.usage.objects.count, opening.usage.objects.count, "a fresh view must not re-read state blobs another view already read");
 });
 
 test("proposals keep the pending counter as their status changes, and malformed entries fail closed", async (context) => {
