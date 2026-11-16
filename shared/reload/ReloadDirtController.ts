@@ -188,32 +188,41 @@ export default class ReloadDirtController {
     this.publish({ ...this.snapshot, error: null, pendingScopes: state.pendingScopes });
   }
 
+  /**
+   * Publishes the reload as done at once, then records the loaded source as the applied scopes' baseline. That snapshot
+   * reads the whole worktree, so waiters for completion never wait on it; its failure surfaces as dirt error.
+   */
   async completeReload(requestedScopes: readonly WorkbenchReloadScope[]) {
-    await this.enqueue(async () => {
-      const state = this.requireState();
-      const sourceState = this.options.getSourceState();
-      const applied = new Set(sourceState.dependantClosure(requestedScopes));
-      const snapshotCommit = await this.writeSnapshot(`reload ${[...applied].join(", ")}`);
-      const fresh = new Map(sourceState.descriptors.map((descriptor) => [descriptor.scope, descriptor]));
-      for (const scope of applied) {
-        const descriptor = fresh.get(scope);
-        if (descriptor) state.descriptors.set(scope, descriptor);
-        else state.descriptors.delete(scope);
-        state.baselines.set(scope, snapshotCommit);
-      }
-      state.snapshotCommit = snapshotCommit;
-      state.pendingScopes = [];
-      state.error = null;
-      // Dependency dirt is not source content; only its own check, below, may clear it.
-      const dependencyScopes = new Set((this.options.dependencySources ?? []).map(({ scope }) => scope));
-      this.publish({
-        dirtyScopes: this.snapshot.dirtyScopes.filter(({ scope }) => !applied.has(scope) || dependencyScopes.has(scope)),
-        error: null,
-        pendingScopes: [],
-      });
-      this.connectSourceObserver();
-      await this.refreshNow();
+    const state = this.requireState();
+    const sourceState = this.options.getSourceState();
+    const applied = new Set(sourceState.dependantClosure(requestedScopes));
+    state.pendingScopes = [];
+    state.error = null;
+    // Dependency dirt is not source content; only its own check, after the snapshot, may clear it.
+    const dependencyScopes = new Set((this.options.dependencySources ?? []).map(({ scope }) => scope));
+    this.publish({
+      dirtyScopes: this.snapshot.dirtyScopes.filter(({ scope }) => !applied.has(scope) || dependencyScopes.has(scope)),
+      error: null,
+      pendingScopes: [],
     });
+    // Source changes from here on queue their refresh behind the snapshot.
+    this.connectSourceObserver();
+    try {
+      await this.enqueue(async () => {
+        const snapshotCommit = await this.writeSnapshot(`reload ${[...applied].join(", ")}`);
+        const fresh = new Map(this.options.getSourceState().descriptors.map((descriptor) => [descriptor.scope, descriptor]));
+        for (const scope of applied) {
+          const descriptor = fresh.get(scope);
+          if (descriptor) state.descriptors.set(scope, descriptor);
+          else state.descriptors.delete(scope);
+          state.baselines.set(scope, snapshotCommit);
+        }
+        state.snapshotCommit = snapshotCommit;
+        await this.refreshNow();
+      });
+    } catch (error) {
+      this.publishError(error);
+    }
   }
 
   failReload(error: unknown) {

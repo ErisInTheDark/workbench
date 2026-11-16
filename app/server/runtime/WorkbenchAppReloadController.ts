@@ -154,7 +154,8 @@ export default class WorkbenchAppReloadController {
       this.options.dirt.beginReload(scopes);
       try {
         const applied = await this.options.execute(scopes);
-        if (this.attached) await this.options.dirt.completeReload(applied);
+        // Completion publishes at once; the dirt owner records its baseline snapshot on its own queue.
+        if (this.attached) void this.options.dirt.completeReload(applied);
       } catch (error) {
         if (this.attached) this.options.dirt.failReload(error);
         throw error;

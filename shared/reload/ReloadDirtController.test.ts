@@ -82,7 +82,11 @@ class ControlledRepository implements ReloadDirtSnapshotRepositoryPort {
   async readFile(treeish: string | null, sourcePath: string) { return this.files.get(`${treeish ?? "worktree"}:${sourcePath}`) ?? null; }
   async readRef() { return "base-snapshot"; }
   async updateRef() { this.refUpdates += 1; }
-  async writeWorktreeTree() { return "snapshot-tree"; }
+  snapshotGate: Promise<void> = Promise.resolve();
+  async writeWorktreeTree() {
+    await this.snapshotGate;
+    return "snapshot-tree";
+  }
 }
 
 function transferredState(pendingScopes: string[] = []): ReloadDirtControllerState {
@@ -341,6 +345,31 @@ test("a user reload aborts stale reconciliation and rejects its late result", as
   await controller.completeReload(["client:core"]);
   blocked.release(["app/core.ts"]);
   await assert.rejects(staleRefresh, (error) => error === staleSignal.reason);
+  assert.deepEqual(controller.getSnapshot(), { dirtyScopes: [], error: null, pendingScopes: [] });
+  await controller.dispose();
+});
+
+test("a reload reads as done before its baseline snapshot of the worktree finishes", async () => {
+  const repository = new ControlledRepository();
+  const snapshot = deferred<void>();
+  repository.snapshotGate = snapshot.promise;
+  const controller = new ReloadDirtController({
+    getSourceState: sourceState,
+    repoRoot: "C:/repo",
+    repository,
+    snapshotRef: "refs/worktree/workbench/test-reload-snapshot",
+    watchSource: (() => ({ close: () => {}, on: () => {} })) as never,
+  }, transferredState());
+  repository.changedPaths = ["app/core.ts"];
+  await controller.refresh();
+  controller.beginReload(["client:core"]);
+  const recorded = controller.completeReload(["client:core"]);
+  assert.deepEqual(controller.getSnapshot(), { dirtyScopes: [], error: null, pendingScopes: [] });
+  assert.equal(repository.refUpdates, 0, "the baseline is still being recorded");
+  repository.changedPaths = [];
+  snapshot.resolve();
+  await recorded;
+  assert.equal(repository.refUpdates, 1);
   assert.deepEqual(controller.getSnapshot(), { dirtyScopes: [], error: null, pendingScopes: [] });
   await controller.dispose();
 });
