@@ -10,7 +10,7 @@ function fixture(readWorkerHeaps: () => Promise<Awaited<ReturnType<ConstructorPa
   const warnings: string[] = [];
   let stopped = false;
   let scheduled = 0;
-  const loop = { blocked: null as ((blockedMs: number) => void) | null, maxDelays: [37, 4], stopped: false };
+  const loop = { blocked: null as ((blockedMs: number, busyShare: number) => void) | null, maxDelays: [37, 4], stopped: false };
   const reporter = new WorkbenchMemoryReporter({
     readProcess: () => ({ rss: 1083 * MB, heapUsed: 366 * MB, heapTotal: 412 * MB, external: 41 * MB, arrayBuffers: 12 * MB }),
     readWorkerHeaps,
@@ -18,6 +18,7 @@ function fixture(readWorkerHeaps: () => Promise<Awaited<ReturnType<ConstructorPa
     log: message => logs.push(message),
     warn: message => warnings.push(message),
     schedule: () => { scheduled += 1; return { stop: () => { stopped = true; } }; },
+    catchStalls: () => ({ stop: () => undefined }),
     watchEventLoop: (onBlocked) => {
       loop.blocked = onBlocked;
       return { takeMaxDelayMs: () => loop.maxDelays.shift() ?? 0, stop: () => { loop.stopped = true; } };
@@ -64,16 +65,18 @@ test("started reporters warn on each long event-loop block and sample each inter
   const f = fixture(async () => ({ writer: null, readers: [], search: null }));
   assert.equal(f.loop.blocked, null);
   f.reporter.start();
-  f.loop.blocked!(4_230);
-  assert.match(plain(f.warnings[0]!), /LOOP blocked 4\.2s/u);
+  f.loop.blocked!(4_230, 0.97);
+  assert.match(plain(f.warnings[0]!), /LOOP blocked 4\.2s .*busy 97%.*synchronous work/u);
+  f.loop.blocked!(2_100, 0.04);
+  assert.match(plain(f.warnings[1]!), /LOOP blocked 2\.1s .*busy 4%.*woke late/u, "a loop that only waited is not blamed on synchronous work");
   await f.reporter.tick();
   await f.reporter.tick();
   assert.ok(plain(f.logs[0]!).includes("loop max 37ms"));
   assert.ok(plain(f.logs[1]!).includes("loop max 4ms"));
   f.reporter.dispose();
   assert.equal(f.loop.stopped, true);
-  f.loop.blocked!(2_000);
-  assert.equal(f.warnings.length, 1);
+  f.loop.blocked!(2_000, 1);
+  assert.equal(f.warnings.length, 2);
 });
 
 test("failed samples warn once each and disposal stops the schedule", async () => {

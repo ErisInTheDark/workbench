@@ -2,14 +2,17 @@
  * Exports:
  * - WorkbenchMemoryReporterOptions: memory reads, scheduling, event-loop watching and logging ports.
  * - WorkbenchEventLoopWatch: running event-loop watch that reports its interval's longest delay.
+ * - WorkbenchLoopIo: completed I/O events and loop turns across one block.
  * - default WorkbenchMemoryReporter: once started, log one periodic daemon memory breakdown, including database worker
- *   heaps, machine free memory and the interval's longest event-loop delay, and warn whenever one block passes 1s.
+ *   heaps, machine free memory and the interval's longest event-loop delay, and warn whenever one block passes 1s,
+ *   with the stack a watchdog caught it running.
  */
 
 import os from "node:os";
-import { monitorEventLoopDelay } from "node:perf_hooks";
+import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import { dim } from "workbench-shared/process/terminal-style";
 import { formatProcessLog } from "workbench-shared/process/process-log";
+import startLoopStallCatcher, { type WorkbenchLoopStallCatch } from "./WorkbenchLoopStallCatcher";
 type WorkerHeap = { used: number; total: number };
 
 export interface WorkbenchMemoryReporterOptions {
@@ -22,8 +25,19 @@ export interface WorkbenchMemoryReporterOptions {
   warn(message: string): void;
   intervalMs?: number;
   schedule?: (tick: () => void, intervalMs: number) => { stop(): void };
-  /** Starts watching the event loop; `onBlocked` receives each block's length once the loop runs again. */
-  watchEventLoop?: (onBlocked: (blockedMs: number) => void) => WorkbenchEventLoopWatch;
+  /**
+   * Starts watching the event loop; `onBlocked` receives each block's length once the loop runs again, and the share of
+   * it the loop spent running work rather than waiting in its poll.
+   */
+  watchEventLoop?: (onBlocked: (blockedMs: number, busyShare: number, io?: WorkbenchLoopIo) => void) => WorkbenchEventLoopWatch;
+  /** Starts catching what holds a stalled loop; the default pauses it through its inspector from a watchdog worker. */
+  catchStalls?: (report: (caught: WorkbenchLoopStallCatch) => void) => { stop(): unknown };
+}
+
+/** libuv's completed I/O events and loop turns across a block: thousands of events in a few turns mean a completion flood. */
+export interface WorkbenchLoopIo {
+  events: number;
+  iterations: number;
 }
 
 export interface WorkbenchEventLoopWatch {
@@ -37,16 +51,27 @@ const DEFAULT_INTERVAL_MS = 60_000;
 const BLOCK_WARNING_MS = 1_000;
 const BLOCK_PROBE_MS = 500;
 
-/** A histogram for the interval maximum plus a probe timer whose lateness measures each individual block. */
-function defaultWatchEventLoop(onBlocked: (blockedMs: number) => void): WorkbenchEventLoopWatch {
+/**
+ * A histogram for the interval maximum plus a probe timer whose lateness measures each individual block. Event-loop
+ * utilisation over the late probe tells running work (busy) apart from a loop that sat in its poll and woke late.
+ */
+function defaultWatchEventLoop(onBlocked: (blockedMs: number, busyShare: number, io?: WorkbenchLoopIo) => void): WorkbenchEventLoopWatch {
   const histogram = monitorEventLoopDelay({ resolution: 20 });
   histogram.enable();
   let expected = performance.now() + BLOCK_PROBE_MS;
+  let utilization = performance.eventLoopUtilization();
+  let metrics = performance.nodeTiming.uvMetricsInfo;
   const probe = setInterval(() => {
     const now = performance.now();
     const late = now - expected;
     expected = now + BLOCK_PROBE_MS;
-    if (late >= BLOCK_WARNING_MS) onBlocked(late);
+    const since = performance.eventLoopUtilization(utilization);
+    utilization = performance.eventLoopUtilization();
+    const current = performance.nodeTiming.uvMetricsInfo;
+    if (late >= BLOCK_WARNING_MS) {
+      onBlocked(late, since.utilization, { events: current.events - metrics.events, iterations: current.loopCount - metrics.loopCount });
+    }
+    metrics = current;
   }, BLOCK_PROBE_MS);
   probe.unref();
   return {
@@ -74,6 +99,11 @@ function heap(value: WorkerHeap | null) {
   return value ? `${Math.round(value.used / 1_048_576)}/${megabytes(value.total)}` : "off";
 }
 
+/** The stack of whatever holds the loop past the warning threshold, caught by a watchdog worker while it holds it. */
+function defaultCatchStalls(report: (caught: WorkbenchLoopStallCatch) => void) {
+  return startLoopStallCatcher({ stallMs: BLOCK_WARNING_MS, report });
+}
+
 function defaultSchedule(tick: () => void, intervalMs: number) {
   const timer = setInterval(tick, intervalMs);
   timer.unref();
@@ -83,6 +113,7 @@ function defaultSchedule(tick: () => void, intervalMs: number) {
 export default class WorkbenchMemoryReporter {
   private timer: { stop(): void } | null = null;
   private loop: WorkbenchEventLoopWatch | null = null;
+  private stalls: { stop(): unknown } | null = null;
   private pendingSince: number | null = null;
   private disposed = false;
   private readonly intervalMs: number;
@@ -98,10 +129,21 @@ export default class WorkbenchMemoryReporter {
   start() {
     if (this.disposed || this.timer) return;
     this.timer = (this.options.schedule ?? defaultSchedule)(() => { void this.tick(); }, this.intervalMs);
-    this.loop = (this.options.watchEventLoop ?? defaultWatchEventLoop)((blockedMs) => {
+    this.loop = (this.options.watchEventLoop ?? defaultWatchEventLoop)((blockedMs, busyShare, io) => {
       if (!this.disposed) {
-        this.options.warn(formatProcessLog({ source: "LOOP", status: "blocked", elapsedMs: blockedMs, detail: "synchronous work held the daemon event loop" }));
+        const busy = Math.round(busyShare * 100);
+        const events = io ? `, ${io.events} I/O events in ${io.iterations} loop turns` : "";
+        const detail = busy >= 50
+          ? `loop busy ${busy}% of it${events}: synchronous work held the daemon event loop`
+          : `loop busy ${busy}% of it${events}: the loop waited in its poll and woke late`;
+        this.options.warn(formatProcessLog({ source: "LOOP", status: "blocked", elapsedMs: blockedMs, detail }));
       }
+    });
+    this.stalls = (this.options.catchStalls ?? defaultCatchStalls)((caught) => {
+      if (this.disposed) return;
+      this.options.warn(caught.kind === "caught"
+        ? formatProcessLog({ source: "LOOP", subject: "stall", status: "blocked", elapsedMs: caught.stalledMs, detail: `caught in ${caught.frames.join(" <- ")}` })
+        : formatProcessLog({ source: "LOOP", subject: "stall", status: "failed", error: caught.error }));
     });
   }
 
@@ -139,5 +181,7 @@ export default class WorkbenchMemoryReporter {
     this.timer = null;
     this.loop?.stop();
     this.loop = null;
+    void this.stalls?.stop();
+    this.stalls = null;
   }
 }
