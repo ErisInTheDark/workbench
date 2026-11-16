@@ -3,7 +3,7 @@
  * - default WorkbenchGitPeerSync: own each observed folder's upstream position and peers (its logical project's other
  *   folders on any daemon, worktrees of its own checkout aside), fetch a peer's branch whenever its HEAD moves, Pull from
  *   and fast-forward Push to one peer as a remote, clone a folder into a new project folder on any daemon, and fetch a
- *   named peer for a daemon's agent.
+ *   named peer or stream an approved arc transfer into one for a daemon's agent.
  * - WorkbenchGitPeersFact: observed peer rows and freshness.
  */
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
@@ -12,6 +12,7 @@ import type {
   GitBranchPosition, GitPeerAddress, GitPeerClone, GitPeerFetchOutcome, GitPeerFetchQuestion, GitPeerStatus,
   GitPeerTransfer, WorkspaceGitPeers, GitPeerTransferResult,
 } from "workbench-shared/workbench/git/git-peer-contracts";
+import type { GitArcSendOutcome, GitArcSendRequest } from "workbench-shared/workbench/git/git-arc-transfer-contracts";
 import type { ProjectCreateResult } from "workbench-shared/workbench/project/project-creation";
 import type { WorkspaceSourcePhase } from "workbench-shared/workbench/workspace/workspace-observation";
 import type { DaemonId } from "workbench-shared/workbench/identity";
@@ -70,7 +71,7 @@ export default class WorkbenchGitPeerSync {
       subscribe(listener: () => void): () => void;
     };
     workspace: Pick<WorkbenchWorkspaceController, "getSnapshot" | "subscribe">;
-    relay: Pick<WorkbenchGitPeerRelay, "fetch" | "inspect" | "integrate" | "clone">;
+    relay: Pick<WorkbenchGitPeerRelay, "fetch" | "inspect" | "integrate" | "clone" | "sendArc">;
     log: ProcessLogPort;
   }) {}
 
@@ -192,6 +193,18 @@ export default class WorkbenchGitPeerSync {
     const address = { daemonId: peer.daemonId, projectId: peer.projectId };
     const tip = await this.relay.fetch(address, location, question.branch);
     return { kind: "fetched", peer: address, hostname: peer.hostname, rootPath: peer.rootPath, tip };
+  }
+
+  /** Answers a daemon's agent: stream its approved arc transfer into another folder of the same project. */
+  async sendArcForAgent(daemonId: DaemonId, request: GitArcSendRequest): Promise<GitArcSendOutcome> {
+    if (this.closed) throw new Error("Peer sync is reloading.");
+    const sender = { daemonId, projectId: request.projectId };
+    const target = this.findPeers(sender).find(peer => peer.daemonId === request.target.daemonId && peer.projectId === request.target.projectId);
+    if (!target) return { kind: "failed", failure: "Arc work can only be sent to another folder of the same project." };
+    await this.relay.sendArc(sender, request.target, {
+      branch: request.branch, transferId: request.transferId, callerThreadId: request.caller.threadId,
+    });
+    return { kind: "sent", transferId: request.transferId };
   }
 
   dispose() {

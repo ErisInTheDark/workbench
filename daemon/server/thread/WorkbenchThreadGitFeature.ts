@@ -1,10 +1,12 @@
 /*
  * Exports:
- * - WorkbenchThreadGitFeatureOptions: project resolution, thread Git construction, stable transition and integration claim ports.
- * - WorkbenchThreadGitRequestPorts: per-request cancellation and peer fetch supplied by the agent command host.
+ * - WorkbenchThreadGitFeatureOptions: project resolution, thread Git construction, stable transition, integration claim and
+ *   arc transfer ports.
+ * - WorkbenchThreadGitArcSend: one exported arc transfer the agent command host asks the user about and relays.
+ * - WorkbenchThreadGitRequestPorts: per-request cancellation, peer fetch and arc send supplied by the agent command host.
  * - CommitThreadLookup/findCommitThreadId: classify committed proposal ownership across thread arc summaries.
- * - default WorkbenchThreadGitFeature: own validated thread-scoped mutations, committed-proposal owner lookup and
- *   `wb git integrate` sessions.
+ * - default WorkbenchThreadGitFeature: own validated thread-scoped mutations, committed-proposal owner lookup,
+ *   `wb git integrate` sessions and `wb git transfer` sends, receives and staged-transfer housekeeping.
  */
 import type http from "node:http";
 import { ThreadReferenceSchema, type WorkbenchThreadId, type ProjectId } from "workbench-shared/workbench/identity";
@@ -18,6 +20,8 @@ import type {
   WorkbenchThreadGitSelectionResult,
 } from "../lib/workbench/git/WorkbenchThreadGit";
 import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
+import GitArcTransfer from "../lib/workbench/git/GitArcTransfer";
+import type { GitArcThreadIdentityResolver } from "../lib/workbench/git/git-arc-thread-identity";
 import WorkbenchGitIntegrationSession, { type WorkbenchGitIntegrationClaim } from "../lib/workbench/git/WorkbenchGitIntegrationSession";
 import type { GitPeerFetchOutcome, GitPeerFetchQuestion } from "workbench-shared/workbench/git/git-peer-contracts";
 import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
@@ -26,14 +30,30 @@ import type WorkbenchThreadIdentityController from "./WorkbenchThreadIdentityCon
 
 const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
 
-type ThreadGitAction = "add" | "amend" | "commit" | "integrate" | "thread" | "unstage";
+type ThreadGitAction = "add" | "amend" | "commit" | "integrate" | "thread" | "transfer" | "unstage";
 const INTEGRATE_OPERATIONS = ["start", "view", "resolve", "wait", "apply", "end"] as const;
 type IntegrateOperation = typeof INTEGRATE_OPERATIONS[number];
+const TRANSFER_OPERATIONS = ["send", "list", "receive", "discard"] as const;
 
-/** Per-request ports the agent command host supplies: caller cancellation and the app-relayed peer fetch. */
+/** One exported arc transfer, ready for the user's approval and the app relay. */
+export interface WorkbenchThreadGitArcSend {
+  callerThreadId: string;
+  cwd: string;
+  projectId: ProjectId;
+  /** `<host>[:<folder>]` naming a folder of the same project. */
+  to: string;
+  branch: string;
+  transferId: string;
+  /** What the approval prompt says is being sent. */
+  contents: string;
+}
+
+/** Per-request ports the agent command host supplies: caller cancellation and the app-relayed peer fetch and arc send. */
 export interface WorkbenchThreadGitRequestPorts {
   signal?: AbortSignal;
   fetchPeer?(question: GitPeerFetchQuestion, signal: AbortSignal): Promise<Extract<GitPeerFetchOutcome, { kind: "fetched" }>>;
+  /** Asks the user, then streams the transfer into the named folder; resolves to where it landed. */
+  sendArc?(send: WorkbenchThreadGitArcSend, signal: AbortSignal): Promise<{ hostname: string; rootPath: string }>;
 }
 
 export type CommitThreadLookup =
@@ -69,10 +89,16 @@ export interface WorkbenchThreadGitFeatureOptions {
       attempt: () => Promise<Result | { kind: "blocked" }>, signal: AbortSignal,
     ): Promise<Exclude<Result, { kind: "blocked" }>>;
   };
+  /** `wb git transfer`: arc owner identities, and republishing a receiver's arc state once its import lands. */
+  arcTransfers?: {
+    resolveIdentity: GitArcThreadIdentityResolver;
+    refreshThreadGitArcState(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<void>;
+  };
 }
 
 function readAction(value: unknown): ThreadGitAction | null {
-  return value === "add" || value === "amend" || value === "commit" || value === "integrate" || value === "thread" || value === "unstage"
+  return value === "add" || value === "amend" || value === "commit" || value === "integrate" || value === "thread"
+    || value === "transfer" || value === "unstage"
     ? value
     : null;
 }
@@ -206,6 +232,7 @@ export default class WorkbenchThreadGitFeature {
       if (!action) throw new Error("A valid thread Git action is required.");
       const resolved = await this.options.resolveProjectFromCwd(cwd, readString(body.threadId) || undefined);
       if (action === "integrate") return await this.integrate(body, resolved, ports);
+      if (action === "transfer") return await this.transfer(body, resolved, ports);
       if (action === "thread") {
         const commitish = readString(body.commit);
         if (!commitish) throw new Error("A Git commit is required.");
@@ -322,4 +349,80 @@ export default class WorkbenchThreadGitFeature {
       case "end": return textResponse(await session.end());
     }
   }
+
+  /** `wb git transfer`: export reads under the worktree transition; only receive and discard hold it exclusively. */
+  private async transfer(body: Record<string, unknown>, resolved: { cwd: string; project?: { id: ProjectId } },
+    ports: WorkbenchThreadGitRequestPorts) {
+    const arcTransfers = this.options.arcTransfers;
+    if (!arcTransfers) throw new Error("Arc transfers are unavailable.");
+    const operation = TRANSFER_OPERATIONS.find(candidate => candidate === body.operation);
+    if (!operation) throw new Error("A valid transfer operation is required.");
+    if (!resolved.project) throw new Error("The current directory has no Workbench project.");
+    const project = resolved.project;
+    const repository = await WorkbenchGitRepository.open(resolved.cwd);
+    const transfers = new GitArcTransfer(repository, arcTransfers.resolveIdentity);
+    const transferId = readString(body.transferId);
+    const identity = async () => {
+      const threadId = readString(body.threadId);
+      if (!threadId) throw new Error("A managed Workbench thread id is required.");
+      const found = await this.options.identities.resolve({ threadId: ThreadReferenceSchema.parse(threadId), projectId: project.id });
+      if (!found) throw new Error("The managed thread has no Git storage identity.");
+      return found;
+    };
+    switch (operation) {
+      case "list": {
+        const staged = await this.options.transitions.read(repository.root, () => transfers.list());
+        return textResponse(staged.length ? `${staged.map(({ transferId: id, manifest }) => [
+          `${id}: ${transferContents(manifest.layers.length, manifest.layers.reduce((sum, { proposals }) => sum + proposals.length, 0),
+            manifest.pending.length, manifest.dirty?.paths.length ?? 0)}`,
+          `  intent: ${manifest.sender.intentName || "(none)"}; from thread ${manifest.sender.threadId}; base ${manifest.base.slice(0, 12)} on ${manifest.branch}`,
+        ].join("\n")).join("\n")}\n` : "No arc transfers are staged in this folder.\n");
+      }
+      case "discard": {
+        if (!transferId) throw new Error("A transfer id is required.");
+        await this.options.transitions.run(repository.root, () => transfers.discard(transferId));
+        return textResponse(`Discarded arc transfer ${transferId}.\n`);
+      }
+      case "receive": {
+        if (!transferId) throw new Error("A transfer id is required.");
+        const { threadId } = await identity();
+        const receipt = await this.options.transitions.run(repository.root, () => transfers.import(threadId, transferId));
+        await arcTransfers.refreshThreadGitArcState(project.id, threadId);
+        return textResponse([
+          `Received arc transfer ${transferId}: ${receipt.layers} stack layers, ${receipt.proposalIds.length} proposals, ${receipt.active.length} active and ${receipt.guards.length} sealed paths.`,
+          "Proposal ids (sent -> here):",
+          ...receipt.proposals.map(({ from, to, title }) => `  ${from} -> ${to} ${title}`),
+          "",
+        ].join("\n"));
+      }
+      case "send": {
+        const to = readString(body.to);
+        if (!to) throw new Error("--to <host>[:<folder>] is required.");
+        if (!ports.sendArc) throw new Error("Sending arc work is unavailable here.");
+        const { threadId } = await identity();
+        const exported = await this.options.transitions.read(repository.root, () => transfers.export(threadId));
+        const signal = ports.signal ?? new AbortController().signal;
+        try {
+          const contents = transferContents(exported.counts.layers, exported.counts.sealedProposals,
+            exported.counts.pendingProposals, exported.counts.dirtyFiles);
+          const landed = await ports.sendArc({
+            callerThreadId: threadId, cwd: resolved.cwd, projectId: project.id, to, branch: exported.manifest.branch,
+            transferId: exported.transferId, contents,
+          }, signal);
+          return textResponse([
+            `Sent arc transfer ${exported.transferId} to ${landed.hostname}:${landed.rootPath}: ${contents}.`,
+            "This thread's own arc is unchanged. A thread with no arc work in that folder lands it with",
+            `\`wb git transfer receive ${exported.transferId}\`; its HEAD must be ${exported.manifest.base.slice(0, 12)}.`,
+            "",
+          ].join("\n"));
+        } finally {
+          await repository.deleteRef(exported.sendRef).catch(() => undefined);
+        }
+      }
+    }
+  }
+}
+
+function transferContents(layers: number, sealed: number, pending: number, dirty: number) {
+  return `${layers} stack layers (${sealed} proposals), ${pending} unsealed proposals and ${dirty} dirty files`;
 }

@@ -2,7 +2,7 @@
  * Exports:
  * - default WorkbenchAgentRelay: answer daemons' agent relay requests (resolve targets, including other projects' named folders,
  *   read summaries, forward calls to their target
- *   daemon, fetch peer branches) stamping each with the daemon whose connection asked; describe this app's reach to every daemon;
+ *   daemon, fetch peer branches, send arc transfers) stamping each with the daemon whose connection asked; describe this app's reach to every daemon;
  *   and carry out users' network approvals and pill revocations, which write grants onto the daemons that enforce them.
  */
 import type { DaemonId } from "workbench-shared/workbench/identity";
@@ -16,6 +16,7 @@ import { ProjectFolderAddress } from "workbench-shared/workbench/project/project
 import type { LocatedThreadSummary } from "workbench-shared/workbench/thread/thread-summary";
 import type { WorkspaceNetworkRevoke } from "workbench-shared/workbench/workspace/workspace-commands";
 import type { GitPeerFetchOutcome, GitPeerFetchQuestion } from "workbench-shared/workbench/git/git-peer-contracts";
+import type { GitArcSendOutcome, GitArcSendRequest } from "workbench-shared/workbench/git/git-arc-transfer-contracts";
 import type WorkbenchDaemonSource from "./WorkbenchDaemonSource";
 import type WorkbenchWorkspaceThreads from "./WorkbenchWorkspaceThreads";
 
@@ -34,6 +35,7 @@ export default class WorkbenchAgentRelay {
     threads: Pick<WorkbenchWorkspaceThreads, "withThread">;
     workspace: { getSnapshot(): { projects: readonly WorkbenchLogicalProject[] } };
     fetchPeer(daemonId: DaemonId, question: GitPeerFetchQuestion): Promise<GitPeerFetchOutcome>;
+    sendArc(daemonId: DaemonId, request: GitArcSendRequest): Promise<GitArcSendOutcome>;
     signal: AbortSignal;
   }) {}
 
@@ -67,6 +69,11 @@ export default class WorkbenchAgentRelay {
         case "gitPeerFetch": {
           accept();
           return { kind: "answered", result: await this.options.fetchPeer(origin.id, request.question) };
+        }
+        case "gitArcSend": {
+          accept();
+          // The asking connection's daemon is both the sender and the calling thread's daemon.
+          return { kind: "answered", result: await this.options.sendArc(origin.id, request.request) };
         }
         case "execute": {
           const target = this.options.sources.get(request.targetDaemonId);

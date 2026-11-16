@@ -385,6 +385,22 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
             if (outcome.kind === "failed") throw new Error(outcome.failure);
             return outcome;
           },
+          // Every send asks the user, even over an existing grant; approving writes the folder grant the receiver checks.
+          sendArc: async (send, sendSignal) => {
+            const caller = await networkCaller(send.callerThreadId, send.cwd);
+            const target = await network.access.resolveOne({ kind: "folder", address: send.to, callerProjectId: send.projectId }, sendSignal);
+            if (target.kind !== "folder") throw new Error(`${send.to} is not a folder.`);
+            const where = `${target.hostname}:${target.rootPath}`;
+            if (!await network.access.approve(caller, target, `"${caller.title}" wants to send ${send.contents} to ${where}.`, sendSignal)) {
+              throw new Error(`The user did not let this thread send arc work to ${where}.`);
+            }
+            const outcome = await network.relay.request({ kind: "gitArcSend", request: {
+              caller: { threadId: caller.threadId, title: caller.title }, projectId: send.projectId,
+              target: { daemonId: target.daemonId, projectId: target.projectId }, branch: send.branch, transferId: send.transferId,
+            } }, sendSignal);
+            if (outcome.kind === "failed") throw new Error(outcome.failure);
+            return { hostname: target.hostname, rootPath: target.rootPath };
+          },
         });
       },
       executeThreadRecallRequest: async (request, signal) => {

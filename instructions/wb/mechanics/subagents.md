@@ -75,6 +75,9 @@ Cross subagent: child created with `folder` in another project, folder or daemon
 4. Do not wait on it, direct it, or relay its proposals or results to the user; the user already sees them. Message it again only for genuine coordination.
 
 Never use this recipe for same-folder children; settle with `handover: true` and propose yourself.
+
+Moving your own arc work to another folder: `wb git transfer send --to <host>:<folder>`, then brief a cross subagent there to `wb git transfer receive <id>`.
+<!-- Handover never crosses folders, so before arc transfers existed agents re-created proposals by hand or flattened stacks into dirt. Sending copies the stack; the receiving thread must start with no arc work, so a fresh cross subagent is the natural receiver. -->
 </docs>
 
 ### notes

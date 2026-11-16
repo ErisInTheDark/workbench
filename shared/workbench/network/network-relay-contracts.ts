@@ -12,6 +12,7 @@
  */
 import { z } from "zod";
 import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "../identity";
+import { GitArcSendOutcomeSchema, GitArcSendRequestSchema } from "../git/git-arc-transfer-contracts";
 import { GitPeerFetchOutcomeSchema, GitPeerFetchQuestionSchema } from "../git/git-peer-contracts";
 import { LocatedThreadSummarySchema } from "../thread/thread-summary";
 import { NetworkTargetSchema } from "./network-access";
@@ -65,6 +66,7 @@ export const RelayRequestSchema = z.discriminatedUnion("kind", [
     caller: z.object({ threadId: WorkbenchThreadIdSchema, title: z.string().max(512) }).strict(), call: RelayedCallSchema,
   }).strict(),
   z.object({ kind: z.literal("gitPeerFetch"), question: GitPeerFetchQuestionSchema }).strict(),
+  z.object({ kind: z.literal("gitArcSend"), request: GitArcSendRequestSchema }).strict(),
 ]);
 export type RelayRequest = z.infer<typeof RelayRequestSchema>;
 
@@ -73,6 +75,7 @@ export const relayResultSchemas = {
   summary: z.object({ summaries: z.record(z.string(), RelayRemoteSummarySchema.nullable()) }).strict(),
   execute: RemoteCallOutcomeSchema,
   gitPeerFetch: GitPeerFetchOutcomeSchema,
+  gitArcSend: GitArcSendOutcomeSchema,
 } as const;
 
 export const RelayExecuteParamsSchema = z.object({ caller: RemoteCallerSchema, call: RelayedCallSchema }).strict();

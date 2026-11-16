@@ -327,6 +327,9 @@ const specsByGitTestFile = new Map<string, GitTestFileSpec>([
   ["GitArcStackController.test.ts", { fixtures: [
     demand(STACK_OPERATIONS_FIXTURE, 1),
   ], nested: false }],
+  ["GitArcTransfer.test.ts", { fixtures: [
+    demand(STACK_OPERATIONS_FIXTURE, 1),
+  ], nested: false }],
   ["GitArcHistorySession.test.ts", { fixtures: [
     demand(STACK_EDITOR_FIXTURE, 14),
   ], nested: false }],
@@ -344,7 +347,7 @@ const specsByGitTestFile = new Map<string, GitTestFileSpec>([
     demand(APP_RELOAD_DIRT_FIXTURE, 1),
   ], nested: false }],
   ["WorkbenchGitPeerSync.test.ts", { fixtures: [
-    demand(PEER_SYNC_DIVERGED_FIXTURE, 10),
+    demand(PEER_SYNC_DIVERGED_FIXTURE, 11),
   ], nested: false }],
   ["GitArcLifecycleController.test.ts", { fixtures: [
     demand(SRC_ARC_READY_FIXTURE, 1),

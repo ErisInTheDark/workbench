@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchGitPeerTransport: one checkout's side of a peer transfer: list held commits, stream a bundle of a
- *   branch's new commits (or any revisions), receive a bundle into the peer's tracking ref (or fetch any refspecs from
- *   one), and preview directional peer commits.
+ *   branch's new commits, an arc transfer or any revisions, receive a bundle into the peer's tracking ref or an arc
+ *   transfer's staging ref (or fetch any refspecs from one), and preview directional peer commits.
  * - GitPeerMissingBranchError: the sender has no branch of the requested name.
  */
 import { spawn } from "node:child_process";
@@ -30,6 +30,31 @@ export default class WorkbenchGitPeerTransport {
   static trackingRef(peer: GitPeerAddress, branch: string) {
     const folder = createHash("sha256").update(peer.projectId).digest("hex").slice(0, 8);
     return `refs/remotes/wb-${peer.daemonId}-${folder}/${branch}`;
+  }
+
+  /** A received arc transfer waits beside the sender's tracking refs: foreign and immutable until a thread imports it. */
+  static arcStagingRef(peer: GitPeerAddress, transferId: string) {
+    return WorkbenchGitPeerTransport.trackingRef(peer, `workbench-arc/${transferId}`);
+  }
+
+  /** Opens a bundle of a transfer `GitArcTransfer.export` named by `sendRef`, without commits the receiver holds. */
+  async bundleArc(sendRef: string, haves: readonly string[], signal: AbortSignal) {
+    if (!await this.ref(sendRef)) throw new GitPeerMissingBranchError("That arc transfer is not being sent from this folder.");
+    const known: string[] = [];
+    for (const commit of haves) if (await this.hasCommit(commit)) known.push(commit);
+    return this.streamBundle([sendRef, ...known.length ? ["--not", ...known] : []], signal);
+  }
+
+  /** Fetches a streamed arc transfer bundle into its staging ref; HEAD, branches, the index and the worktree stay untouched. */
+  async receiveArc(peer: GitPeerAddress, sendRef: string, transferId: string, body: Readable, signal: AbortSignal) {
+    const ref = WorkbenchGitPeerTransport.arcStagingRef(peer, transferId);
+    try {
+      await this.fetchBundle(body, [`+${sendRef}:${ref}`], signal);
+      if (!await this.ref(ref)) throw new Error("The received bundle does not carry the announced arc transfer.");
+      return ref;
+    } finally {
+      WorkbenchGitRepository.forgetRefFacts(this.repository.root);
+    }
   }
 
   /** Reads Git directly instead of through memoised ref facts: other processes move refs a watch reports. */

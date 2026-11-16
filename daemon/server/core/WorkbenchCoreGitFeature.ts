@@ -1,11 +1,13 @@
 /*
  * Exports:
  * - default WorkbenchCoreGitFeature: build Git arcs (machine claims approved through the thread's approval mode), thread Git
- *   selections, working-tree reads, Git peers, branch positions with upstream fetches, and checkout object reads, ref
+ *   selections and arc transfers, working-tree reads, Git peers (arc transfers checked against network grants), branch
+ *   positions with upstream fetches, and checkout object reads, ref
  *   moves and upstream pulls over shared worktree transitions; opts the daemon's git processes into slow-run log lines and
  *   its arc roots into object maintenance.
  */
 import { ProjectIdSchema, ThreadReferenceSchema, type WorkbenchThreadId, type WorkbenchTurnId } from "workbench-shared/workbench/identity";
+import { NetworkGrant } from "workbench-shared/workbench/network/network-grants";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { DaemonDatabaseRegistration, DaemonRuntimeObjects } from "../daemon-runtime-objects";
 import { HistoryQuerySchema } from "../database/history/history-query-contract";
@@ -145,6 +147,12 @@ export default class WorkbenchCoreGitFeature {
           .map(entry => ({ threadId: entry.threadId, paths: getGitArcLiveClaimPaths(entry) })),
         waitForClaims: (attempt, signal) => gitArc.waitForClaimChanges(attempt, signal),
       },
+      arcTransfers: {
+        resolveIdentity: resolveGitArcIdentity,
+        refreshThreadGitArcState: async (projectId, threadId) => await ports.publishThreadState(async state => {
+          await state.controller.refreshGitArcState(projectId, threadId);
+        }),
+      },
     });
     const readOwner = async (threadId: string) => {
       const identity = await identities.resolve({ threadId: ThreadReferenceSchema.parse(threadId) });
@@ -162,6 +170,8 @@ export default class WorkbenchCoreGitFeature {
     this.gitPeer = new WorkbenchGitPeerController({
       resolveRoot: resolveCheckoutRoot, transitions, creation: ports.projectCreation, log,
       rediscover: async rootPath => await projectCatalog.discoverCreatedProject(rootPath),
+      authorizeArcSender: async (caller, projectId) => NetworkGrant.authorizes(
+        await database.readNetworkGrantsForCaller(caller), caller, { kind: "folder", projectId }),
     });
     // The installation updater already fetches the running checkout on its own schedule.
     const branchPositions = new WorkbenchBranchPositionController({

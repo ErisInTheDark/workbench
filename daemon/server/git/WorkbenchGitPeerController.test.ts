@@ -1,4 +1,7 @@
-/* Exports: none; tests protect peer HTTP conformance, rejection of unpinned mutations, and clone refusals before any bundle byte. */
+/*
+ * Exports: none; tests protect peer HTTP conformance, rejection of unpinned mutations, and clone and ungranted arc
+ * transfer refusals before any bundle byte.
+ */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import { createServer } from "node:http";
@@ -20,6 +23,7 @@ test("peer HTTP inputs repair additive drift and isolated haves without inventin
     },
     creation: { checkPlacement: async () => assert.fail("no clone here"), createWith: async () => assert.fail("no clone here") },
     rediscover: async () => undefined,
+    authorizeArcSender: async () => assert.fail("no arc transfer here"),
     log: entry => warnings.push(formatProcessLog(entry)),
   });
   const server = createServer((request, response) => void controller.handleHttpRequest(request, response));
@@ -90,6 +94,7 @@ test("a refused clone placement answers before reading any of the bundle", async
       createWith: async () => assert.fail("A refused placement must not create anything."),
     },
     rediscover: async () => undefined,
+    authorizeArcSender: async () => assert.fail("no arc transfer here"),
     log: entry => assert.fail(formatProcessLog(entry)),
   });
   const server = createServer((request, response) => void controller.handleHttpRequest(request, response));
@@ -113,4 +118,34 @@ test("a refused clone placement answers before reading any of the bundle", async
   })}`, { method: "POST", body, duplex: "half", signal: cancel.signal } as RequestInit);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { accepted: false, reason: "exists" });
+});
+
+test("an arc transfer from a thread without the folder grant is refused before reading any of the bundle", async context => {
+  const asked: unknown[] = [];
+  const controller = new WorkbenchGitPeerController({
+    resolveRoot: async () => assert.fail("An unapproved sender must not reach the folder."),
+    transitions: { run: async <TValue>(_root: string, operation: () => Promise<TValue>) => await operation() },
+    creation: { checkPlacement: async () => assert.fail("no clone here"), createWith: async () => assert.fail("no clone here") },
+    rediscover: async () => undefined,
+    authorizeArcSender: async (caller, folder) => { asked.push({ caller, folder }); return false; },
+    log: entry => assert.fail(formatProcessLog(entry)),
+  });
+  const server = createServer((request, response) => void controller.handleHttpRequest(request, response));
+  context.after(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  // The bundle never ends, so the answer can only arrive if the receiver decided without reading it.
+  const body = new ReadableStream<Uint8Array>({ start: controller => controller.enqueue(new Uint8Array(16)) });
+  const cancel = new AbortController();
+  context.after(() => cancel.abort());
+  const transferId = "22222222-2222-4222-8222-222222222222";
+  const response = await fetch(`http://127.0.0.1:${address.port}/daemon/git-peer/arc/receive?${new URLSearchParams({
+    projectId, peerDaemonId: daemonId, peerProjectId, transferId, callerThreadId: "sender-thread",
+  })}`, { method: "POST", body, duplex: "half", signal: cancel.signal } as RequestInit);
+  assert.equal(response.status, 403);
+  assert.deepEqual(asked, [{ caller: { daemonId, threadId: "sender-thread" }, folder: projectId }]);
 });

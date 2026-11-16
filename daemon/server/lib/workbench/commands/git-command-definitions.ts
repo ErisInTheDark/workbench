@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - WORKBENCH_GIT_COMMANDS: typed commit-selection and commit definitions, plus deferred history amend, commit-owner lookup
- *   and the resumable `wb git integrate` session.
+ * - WORKBENCH_GIT_COMMANDS: typed commit-selection and commit definitions, plus deferred history amend, commit-owner lookup,
+ *   the resumable `wb git integrate` session and `wb git transfer` arc work sends and receives between folders.
  */
 import { z } from "zod";
 
@@ -205,6 +205,63 @@ function integrateStep(operation: "view" | "resolve" | "wait" | "apply" | "end",
   });
 }
 
+const transferSend = defineWorkbenchAgentCommand({
+  description: "Send copies of this thread's pending stack layers, unsealed proposals and dirty claimed files to another folder of this project, on any device, after the user approves; prints the transfer id that folder's `wb git transfer receive` takes. This thread's own arc is unchanged.",
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "transfer", "send"],
+  usage: "wb git transfer send --to <host>[:<folder>]",
+  inputSchema: z.object({ to: requiredText }).strict(),
+  parseCliArgs(args) {
+    return { to: new WorkbenchAgentCommandFlags(args, { values: ["--to"] }).required("--to") };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return postWorkbenchAgentCommand("/api/git", {
+      action: "transfer", operation: "send", cwd, to: input.to, threadId: requireCallerThreadId(callerThreadId),
+    });
+  },
+});
+
+const transferList = defineWorkbenchAgentCommand({
+  description: "List arc transfers other folders sent to this folder and not yet received or discarded.",
+  effects: { readOnly: true },
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "transfer", "list"],
+  usage: "wb git transfer list",
+  inputSchema: z.object({}).strict(),
+  parseCliArgs(args) {
+    if (args.length) throw new Error("wb git transfer list takes no arguments.");
+    return {};
+  },
+  buildRequest(_input, { cwd }) {
+    return postWorkbenchAgentCommand("/api/git", { action: "transfer", operation: "list", cwd });
+  },
+});
+
+function transferStep(operation: "receive" | "discard", description: string) {
+  return defineWorkbenchAgentCommand({
+    description,
+    helpGroups: ["git"],
+    mcpDeferred: true,
+    mcpWorkdir: true,
+    words: ["git", "transfer", operation],
+    usage: `wb git transfer ${operation} <transfer-id>`,
+    inputSchema: z.object({ transferId: requiredText }).strict(),
+    parseCliArgs(args) {
+      if (args.length !== 1) throw new Error(`wb git transfer ${operation} requires exactly one transfer id.`);
+      return { transferId: args[0] };
+    },
+    buildRequest(input, { callerThreadId, cwd }) {
+      return postWorkbenchAgentCommand("/api/git", {
+        action: "transfer", operation, cwd, transferId: input.transferId, threadId: requireCallerThreadId(callerThreadId),
+      });
+    },
+  });
+}
+
 export const WORKBENCH_GIT_COMMANDS = [
   selectionCommand("add"), selectionCommand("unstage"), commit, amend, thread, integrateStart,
   integrateStep("view", "Show this thread's integration: progress, conflicted scratch files, and dirty files that would block apply."),
@@ -212,4 +269,7 @@ export const WORKBENCH_GIT_COMMANDS = [
   integrateStep("wait", "Wait until other threads' dirty claimed files no longer block applying this thread's integration."),
   integrateStep("apply", "Move the branch, index and worktree to the built integration, carrying your dirty claimed files three-way with --carry-own."),
   integrateStep("end", "Discard this thread's integration session and its scratch files; the branch and worktree stay as they are."),
+  transferSend, transferList,
+  transferStep("receive", "Land a staged arc transfer as this thread's own stack layers, proposals (new ids) and dirty claimed files. Needs a thread with no arc work, this folder's HEAD equal to the sender's, and every carried path clean and unclaimed here; a refusal changes nothing."),
+  transferStep("discard", "Delete a staged arc transfer without landing it."),
 ] as const;

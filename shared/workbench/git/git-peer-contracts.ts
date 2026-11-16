@@ -14,8 +14,8 @@
  * - GitPeerIntegrationSnapshotSchema/GitPeerIntegrationSnapshot: inspected receiver and incoming tips with ancestry counts.
  * - GitPeerApplyOptions: pinned tips and local integration mode for one guarded mutation.
  * - GitPeerIntegrationResultSchema/GitPeerIntegrationResult: what integrating a peer's branch did.
- * - GIT_PEER_ROUTES/GIT_PEER_TIP_HEADER/GIT_PEER_NO_BUNDLE_HEADER: daemon HTTP routes, the header naming a sent branch tip
- *   and the marker for a receive without a bundle.
+ * - GIT_PEER_ROUTES/GIT_PEER_TIP_HEADER/GIT_PEER_NO_BUNDLE_HEADER: daemon HTTP routes (branch, clone and arc transfers),
+ *   the header naming a sent branch tip and the marker for a receive without a bundle.
  * - GitPeerHavesRequestSchema, GitPeerBundleRequestSchema, GitPeerReceiveQuerySchema, GitPeerIntegrateRequestSchema,
  *   GitPeerHavesResultSchema, GitPeerReceiveResultSchema: daemon HTTP bodies for one app-relayed transfer.
  * - GIT_PEER_CLONE_MANIFEST_HEADER, GitPeerCloneManifestSchema/GitPeerCloneManifest, GitPeerCloneBundleRequestSchema,
@@ -161,6 +161,8 @@ export const GIT_PEER_ROUTES = {
   integrate: "/daemon/git-peer/integration/apply",
   cloneBundle: "/daemon/git-peer/clone/bundle",
   cloneReceive: "/daemon/git-peer/clone/receive",
+  arcBundle: "/daemon/git-peer/arc/bundle",
+  arcReceive: "/daemon/git-peer/arc/receive",
 } as const;
 export const GIT_PEER_TIP_HEADER = "x-workbench-git-tip";
 /** Carries a clone bundle's manifest as base64url JSON beside its body. */

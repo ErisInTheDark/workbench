@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchGitPeerController: own this daemon's side of app-relayed peer transfers: held commits, branch bundles,
- *   received bundles, inspected ancestry, expected-tip integration of a peer's branch, and both sides of a folder clone.
+ *   received bundles, inspected ancestry, expected-tip integration of a peer's branch, both sides of a folder clone, and
+ *   both sides of an arc transfer, staged only for sending threads this daemon granted the folder.
  */
 import type http from "node:http";
 import { requestDisconnectAbort } from "workbench-shared/http/request-disconnect-abort";
@@ -14,8 +15,14 @@ import {
   GitPeerHavesRequestSchema, GitPeerIntegrateRequestSchema, GitPeerReceiveQuerySchema, type GitPeerAddress,
   type GitPeerIntegrationResult, type GitPeerApplyOptions, type GitPeerIntegrationSnapshot,
 } from "workbench-shared/workbench/git/git-peer-contracts";
-import { DaemonIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
+import {
+  GitArcTransferBundleRequestSchema, GitArcTransferReceiveQuerySchema,
+} from "workbench-shared/workbench/git/git-arc-transfer-contracts";
+import {
+  DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema, type DaemonId, type ProjectId, type WorkbenchThreadId,
+} from "workbench-shared/workbench/identity";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
+import GitArcTransfer from "../lib/workbench/git/GitArcTransfer";
 import WorkbenchGitIntegration from "../lib/workbench/git/WorkbenchGitIntegration";
 import WorkbenchGitPeerClone, { GIT_PEER_CLONE_REFUSED } from "../lib/workbench/git/WorkbenchGitPeerClone";
 import type WorkbenchProjectCreationController from "../project/WorkbenchProjectCreationController";
@@ -28,6 +35,8 @@ const INVALID_DAEMON_ID = DaemonIdSchema.parse("00000000-0000-4000-8000-00000000
 const INVALID_PROJECT_ID = ProjectIdSchema.parse("__invalid_peer_request__");
 const INVALID_BRANCH = GitBranchNameSchema.parse("__invalid_peer_request__");
 const INVALID_TIP = "0".repeat(40);
+const INVALID_TRANSFER_ID = "00000000-0000-4000-8000-000000000000";
+const INVALID_THREAD_ID = WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-000000000000");
 const INVALID_PEER = { daemonId: INVALID_DAEMON_ID, projectId: INVALID_PROJECT_ID };
 const INVALID_HAVES_REQUEST = { projectId: INVALID_PROJECT_ID, peer: INVALID_PEER, branch: INVALID_BRANCH };
 const INVALID_BUNDLE_REQUEST = { projectId: INVALID_PROJECT_ID, branch: INVALID_BRANCH, haves: [] };
@@ -103,6 +112,8 @@ export default class WorkbenchGitPeerController {
     creation: Pick<WorkbenchProjectCreationController, "checkPlacement" | "createWith">;
     /** Re-runs discovery so a folder whose identity changed is re-keyed. */
     rediscover(rootPath: string): Promise<unknown>;
+    /** Whether this daemon granted the sending thread the folder an arc transfer targets. */
+    authorizeArcSender(caller: { daemonId: DaemonId; threadId: WorkbenchThreadId }, projectId: ProjectId): Promise<boolean>;
     log: ProcessLogPort;
   }) {}
 
@@ -187,6 +198,35 @@ export default class WorkbenchGitPeerController {
           }
           sendJson(response, 200, await this.options.creation.createWith(placement,
             projectPath => WorkbenchGitPeerClone.populate(projectPath, manifest, request, cancellation.signal)));
+          return;
+        }
+        case GIT_PEER_ROUTES.arcBundle: {
+          const body = parse(GitArcTransferBundleRequestSchema, await readJson(request),
+            { projectId: INVALID_PROJECT_ID, transferId: INVALID_TRANSFER_ID, haves: [] }, "arc bundle", this.options.log);
+          const transport = await this.transport(body.projectId);
+          const { bundle, done } = await transport.bundleArc(GitArcTransfer.sendRef(body.transferId), body.haves, cancellation.signal);
+          response.writeHead(200, { "Cache-Control": "no-store", "Content-Type": "application/x-git-bundle" });
+          try {
+            await Promise.all([pipeline(bundle, response), done]);
+          } catch (error) {
+            if (!cancellation.signal.aborted) this.options.log({ source: "GIT", subject: "peer arc bundle", status: "failed", error });
+            response.destroy();
+          }
+          return;
+        }
+        case GIT_PEER_ROUTES.arcReceive: {
+          const query = parse(GitArcTransferReceiveQuerySchema, Object.fromEntries(url.searchParams), {
+            projectId: INVALID_PROJECT_ID, peerDaemonId: INVALID_DAEMON_ID, peerProjectId: INVALID_PROJECT_ID,
+            transferId: INVALID_TRANSFER_ID, callerThreadId: INVALID_THREAD_ID,
+          }, "arc receive", this.options.log);
+          // The sending thread lives on the sending daemon; a refusal answers before any bundle byte is read.
+          if (!await this.options.authorizeArcSender({ daemonId: query.peerDaemonId, threadId: query.callerThreadId }, query.projectId)) {
+            throw new RequestError(403, "The user has not approved the sending thread for this folder.");
+          }
+          const transport = await this.transport(query.projectId);
+          await transport.receiveArc({ daemonId: query.peerDaemonId, projectId: query.peerProjectId },
+            GitArcTransfer.sendRef(query.transferId), query.transferId, request, cancellation.signal);
+          sendJson(response, 200, { transferId: query.transferId });
           return;
         }
         case GIT_PEER_ROUTES.inspect: {

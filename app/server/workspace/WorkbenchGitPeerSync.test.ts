@@ -1,4 +1,7 @@
-/* Exports: none; tests protect peer discovery and real cross-device integration, including partial completion. */
+/*
+ * Exports: none; tests protect peer discovery and real cross-device integration, including partial completion, clones,
+ * and grant-checked arc transfers.
+ */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFile } from "node:child_process";
@@ -7,7 +10,9 @@ import { createRequire } from "node:module";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { DaemonIdSchema, LogicalProjectIdSchema, ProjectIdSchema, type DaemonId } from "workbench-shared/workbench/identity";
+import {
+  DaemonIdSchema, LogicalProjectIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema, type DaemonId,
+} from "workbench-shared/workbench/identity";
 import { GitPeerTransferSchema, type GitBranchPosition } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { DaemonWorkspaceQuery, WorkspaceProjects } from "workbench-shared/workbench/workspace/workspace-observation";
 import WorkbenchGitPeerRelay, { GitPeerUnsupportedError, type GitPeerLocation } from "./WorkbenchGitPeerRelay";
@@ -24,6 +29,15 @@ const { default: WorkbenchProjectCreationController } = daemonRequire(
 const { default: GitTestFixtureCache } = daemonRequire(
   "../../../daemon/server/lib/workbench/git/GitTestFixtureCache.ts",
 ) as typeof import("../../../daemon/server/lib/workbench/git/GitTestFixtureCache");
+const { default: GitArcTransfer } = daemonRequire(
+  "../../../daemon/server/lib/workbench/git/GitArcTransfer",
+) as typeof import("../../../daemon/server/lib/workbench/git/GitArcTransfer");
+const { default: WorkbenchGitCheckpointController } = daemonRequire(
+  "../../../daemon/server/lib/workbench/git/WorkbenchGitCheckpointController",
+) as typeof import("../../../daemon/server/lib/workbench/git/WorkbenchGitCheckpointController");
+const { default: WorkbenchGitRepository } = daemonRequire(
+  "../../../daemon/server/lib/workbench/git/WorkbenchGitRepository",
+) as typeof import("../../../daemon/server/lib/workbench/git/WorkbenchGitRepository");
 
 const desktop = DaemonIdSchema.parse("00000000-0000-4000-8000-000000000001");
 const server = DaemonIdSchema.parse("00000000-0000-4000-8000-000000000002");
@@ -37,7 +51,7 @@ function location(target: GitPeerLocation, hostname: string, rootPath = `/${host
 }
 
 const desktopCopy = { daemonId: desktop, projectId: ProjectIdSchema.parse("desktop-copy") };
-type TransferPort = Omit<ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"], "clone">;
+type TransferPort = Omit<ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"], "clone" | "sendArc">;
 
 function harness(transferRelay?: ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"], sameDevice = false) {
   const positions = new Map<string, GitBranchPosition>();
@@ -82,6 +96,7 @@ function harness(transferRelay?: ConstructorParameters<typeof WorkbenchGitPeerSy
       integrate: async () => ({ kind: "current" }),
       inspect: async () => ({ head: sha("a"), incoming: sha("b"), ahead: 1, behind: 1 }),
       clone: async () => ({ accepted: false, reason: "exists" }),
+      sendArc: async () => assert.fail("no arc transfer here"),
     },
     log: () => undefined,
   });
@@ -114,6 +129,7 @@ async function checkouts(t: test.TestContext) {
   const origins = new Map<DaemonId, string>();
   const projectsRoot = await fs.realpath(await fs.mkdtemp(path.join(fixture.bundleRoot, "projects-")));
   const rediscovered: string[] = [];
+  const arcGrants = new Set<string>();
   for (const [id, root] of roots) {
     const controller = new WorkbenchGitPeerController({
       resolveRoot: async () => root,
@@ -122,6 +138,7 @@ async function checkouts(t: test.TestContext) {
         readDiscoverySettings: async () => ({ paths: [projectsRoot] }), discoverCreatedProject: async () => null,
       } }),
       rediscover: async rootPath => { rediscovered.push(rootPath); },
+      authorizeArcSender: async caller => arcGrants.has(`${caller.daemonId}/${caller.threadId}`),
       log: entry => assert.fail(entry.subject),
     });
     const http = createServer((request, response) => {
@@ -150,13 +167,14 @@ async function checkouts(t: test.TestContext) {
     const h = harness({
       fetch: (...args) => port.fetch(...args), inspect: (...args) => port.inspect(...args),
       integrate: (...args) => port.integrate(...args), clone: (...args) => relay.clone(...args),
+      sendArc: (...args) => relay.sendArc(...args),
     });
     h.sync.observe(own, () => undefined);
     h.emit(own, { branch: "main", head: local, peers: [{ ...peer, tip: incoming, ahead: 1, behind: 1 }] });
     t.after(() => h.sync.dispose());
     return h.sync;
   };
-  return { roots, git, write, commit, local, incoming, relay, observe, projectsRoot, rediscovered, execute };
+  return { roots, git, write, commit, local, incoming, relay, observe, projectsRoot, rediscovered, execute, arcGrants };
 }
 
 test("a clone streams a folder through the app into a new project on another daemon, sharing one identity", async t => {
@@ -171,6 +189,36 @@ test("a clone streams a folder through the app into a new project on another dae
   assert.deepEqual(f.rediscovered, [f.roots.get(desktop)]);
   const taken = await f.observe().clone({ source: own, destination: { daemonId: server, parentPath: f.projectsRoot, name: "copy" } });
   assert.deepEqual(taken, { accepted: false, reason: "exists" });
+});
+
+test("an approved arc transfer streams through the app into the peer's staging ref; an unapproved one stages nothing", async t => {
+  const f = await checkouts(t);
+  const sender = f.roots.get(desktop)!;
+  const repository = await WorkbenchGitRepository.open(sender);
+  const controller = new WorkbenchGitCheckpointController();
+  await controller.createAndStartPlan({ cwd: sender, threadId: "sender", intentName: "moving work", paths: ["arc.txt"] });
+  await fs.writeFile(path.join(sender, "arc.txt"), "pending\n");
+  await controller.createProposal({ cwd: sender, threadId: "sender", paths: ["arc.txt"], title: "arc work", description: "" });
+  const exported = await new GitArcTransfer(repository).export("sender");
+  const request = {
+    caller: { threadId: WorkbenchThreadIdSchema.parse("sender"), title: "sender" }, projectId: own.projectId, target: peer,
+    branch: exported.manifest.branch, transferId: exported.transferId,
+  };
+  const sync = f.observe();
+  await assert.rejects(sync.sendArcForAgent(desktop, request), /not approved the sending thread/u);
+  const receiver = new GitArcTransfer(await WorkbenchGitRepository.open(f.roots.get(server)!));
+  assert.deepEqual(await receiver.list(), []);
+
+  f.arcGrants.add(`${desktop}/sender`);
+  assert.deepEqual(await sync.sendArcForAgent(desktop, request), { kind: "sent", transferId: exported.transferId });
+  const staged = await receiver.list();
+  assert.deepEqual(staged.map(({ transferId, manifest }) => ({ transferId, pending: manifest.pending.length })),
+    [{ transferId: exported.transferId, pending: 1 }]);
+  assert.equal(await f.git(server, "rev-parse", "HEAD"), f.incoming);
+
+  const otherProject = { ...request, target: { daemonId: server, projectId: ProjectIdSchema.parse("unrelated") } };
+  assert.deepEqual(await sync.sendArcForAgent(desktop, otherProject),
+    { kind: "failed", failure: "Arc work can only be sent to another folder of the same project." });
 });
 
 test("fast-forward pulls refuse divergence without changing either checkout", async t => {

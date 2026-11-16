@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchGitPeerRelay: stream one branch's new commits from a sender folder's daemon into a receiver folder's
- *   tracking ref, joining repeat requests, inspect ancestry, request expected-tip integration, and stream a whole folder's
- *   clone into a new project folder on any daemon.
+ *   tracking ref, joining repeat requests, inspect ancestry, request expected-tip integration, stream a whole folder's
+ *   clone into a new project folder on any daemon, and stream an approved arc transfer into another folder's staging ref.
  * - GitPeerUnsupportedError/GIT_PEER_UNSUPPORTED: a daemon predates peer transfers, and the error name callers match.
  * - GitPeerLocation: one folder on one daemon.
  */
@@ -13,6 +13,7 @@ import {
   GitPeerIntegrationResultSchema, GitPeerReceiveResultSchema, GitPeerIntegrationSnapshotSchema, type GitPeerClone,
   type GitPeerIntegrationResult, type GitPeerApplyOptions,
 } from "workbench-shared/workbench/git/git-peer-contracts";
+import { GitArcTransferReceiveResultSchema } from "workbench-shared/workbench/git/git-arc-transfer-contracts";
 import { ProjectCreateResultSchema, type ProjectCreateResult } from "workbench-shared/workbench/project/project-creation";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import { z } from "zod";
@@ -98,6 +99,35 @@ export default class WorkbenchGitPeerRelay {
           if (!bundle.body.locked) await bundle.body.cancel().catch(() => undefined);
         }
       });
+  }
+
+  /**
+   * Streams `sender`'s exported arc transfer into `receiver`'s staging ref. The receiver checks the calling thread's
+   * folder grant before reading the body; leaving `withSources` then aborts the sender's bundle.
+   */
+  sendArc(sender: GitPeerLocation, receiver: GitPeerLocation, transfer: { branch: string; transferId: string; callerThreadId: string }) {
+    return this.withSources([sender, receiver], async ([senderSource, receiverSource], signal) => {
+      const { haves } = await this.post(receiverSource, GIT_PEER_ROUTES.haves, GitPeerHavesResultSchema,
+        { projectId: receiver.projectId, peer: sender, branch: transfer.branch }, signal);
+      const bundle = await this.send(senderSource, GIT_PEER_ROUTES.arcBundle, {
+        method: "POST", signal, headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId: sender.projectId, transferId: transfer.transferId, haves }),
+      });
+      if (!bundle.body) throw new Error("The sending daemon did not stream its arc transfer.");
+      const query = new URLSearchParams({
+        projectId: receiver.projectId, peerDaemonId: sender.daemonId, peerProjectId: sender.projectId,
+        transferId: transfer.transferId, callerThreadId: transfer.callerThreadId,
+      });
+      try {
+        // Streaming request bodies need half-duplex, which the DOM RequestInit declaration omits.
+        const received = await this.send(receiverSource, `${GIT_PEER_ROUTES.arcReceive}?${query}`, {
+          method: "POST", signal, headers: { "Content-Type": "application/x-git-bundle" }, body: bundle.body, duplex: "half",
+        } as RequestInit);
+        return await this.json(received, GitArcTransferReceiveResultSchema);
+      } finally {
+        if (!bundle.body.locked) await bundle.body.cancel().catch(() => undefined);
+      }
+    });
   }
 
   inspect(receiver: GitPeerLocation, sender: GitPeerLocation, branch: string) {

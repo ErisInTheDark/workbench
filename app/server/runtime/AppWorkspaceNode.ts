@@ -60,6 +60,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
     const relay = agentRelay = new WorkbenchAgentRelay({
       sources, threads: workspaceThreads, workspace,
       fetchPeer: (daemonId, question) => peerSync.fetchForAgent(daemonId, question),
+      sendArc: (daemonId, request) => peerSync.sendArcForAgent(daemonId, request),
       signal: relayLifetime.signal,
     });
     const dispose = async () => {
