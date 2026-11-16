@@ -116,6 +116,8 @@ const SessionSchema = z.object({
   oldTopTree: sha,
   rangeTips: z.array(sha),
   rangeIds: z.array(z.string()),
+  /** Own superseded or rescinded proposals the plan brings back as sources, each under a new id. */
+  revivedIds: z.array(z.string()).default([]),
   plan: GitArcHistoryPlanSchema,
   entries: z.array(EntrySchema),
   unplaced: z.array(z.string()),
@@ -295,6 +297,7 @@ export default class GitArcHistorySession {
       oldTopTree: await this.repository.resolveTree(range.at(-1)!.tipCommit),
       rangeTips: range.map(({ tipCommit }) => tipCommit),
       rangeIds,
+      revivedIds: [],
       plan: plan ?? this.currentShape(range),
       entries: [],
       unplaced: [],
@@ -331,18 +334,38 @@ export default class GitArcHistorySession {
   }
 
   private async proposals(session: Session) {
-    return await GitObjectReadSession.memo(`arc-history-proposals:${this.repository.root}:${session.oldTop}`, async () => (
-      new Map(await Promise.all(session.rangeIds.map(async id => [id, await this.store.readProposal(this.identity.threadId, id)] as const)))
+    const ids = [...session.rangeIds, ...session.revivedIds];
+    return await GitObjectReadSession.memo(`arc-history-proposals:${this.repository.root}:${session.oldTop}:${session.revivedIds.join(",")}`, async () => (
+      new Map(await Promise.all(ids.map(async id => [id, await this.store.readProposal(this.identity.threadId, id)] as const)))
     ));
+  }
+
+  /**
+   * Plan sources outside the range that are the owner's superseded or rescinded proposals: their own change comes back,
+   * which restores a proposal an earlier rewrite folded away (placed before the proposal that absorbed it, both sides
+   * then made the same change, so the later one merges cleanly without it).
+   */
+  private async revivable(plan: GitArcHistoryPlan, range: ReadonlySet<string>) {
+    const outside = [...new Set(plan.layers.flatMap(layer => layer.proposals.flatMap(({ from }) => Array.isArray(from) ? from : [])))]
+      .filter(id => !range.has(id));
+    const revived: string[] = [];
+    for (const id of outside) {
+      const proposal = await this.store.readProposal(this.identity.threadId, id).catch(() => null);
+      if (proposal && (proposal.metadata.status === "superseded" || proposal.metadata.status === "rescinded")) revived.push(id);
+    }
+    return revived;
   }
 
   /** Validates `plan` against the range, listing every problem at once, and resolves it into entries. */
   private async adoptPlan(session: Session, plan: GitArcHistoryPlan) {
     const range = new Set(session.rangeIds);
+    session.revivedIds = await this.revivable(plan, range);
+    const revived = new Set(session.revivedIds);
     const proposals = await this.proposals(session);
     const problems: string[] = [];
     const pinned = new Set(plan.pinned);
-    for (const id of [...plan.pinned, ...plan.drop]) if (!range.has(id)) problems.push(`${id} is not a sealed proposal in the range`);
+    for (const id of plan.pinned) if (!range.has(id) && !revived.has(id)) problems.push(`${id} is not a sealed proposal in the range`);
+    for (const id of plan.drop) if (!range.has(id)) problems.push(`${id} is not a sealed proposal in the range`);
     const placedWhole = new Map<string, number>();
     const placedPaths = new Map<string, Array<{ entry: number; paths: string[] }>>();
     const entries: Entry[] = [];
@@ -352,24 +375,31 @@ export default class GitArcHistorySession {
       if (proposal.from === "rest") {
         if (restAt !== null) problems.push("only one proposal may take \"rest\"");
         restAt = index;
-        entries.push({ layer: layerIndex, layerTitle: layer.title, title: proposal.title, description: proposal.description, sources: [], paths: null, pinned: false });
+        entries.push({ layer: layerIndex, layerTitle: layer.title, title: proposal.title, description: proposal.description ?? "", sources: [], paths: null, pinned: false });
         return;
       }
       if (proposal.from === "*") {
-        entries.push({ layer: layerIndex, layerTitle: layer.title, title: proposal.title, description: proposal.description, sources: null, paths: proposal.paths!, pinned: false });
+        entries.push({ layer: layerIndex, layerTitle: layer.title, title: proposal.title, description: proposal.description ?? "", sources: null, paths: proposal.paths!, pinned: false });
         return;
       }
       const isPinned = proposal.from.some(id => pinned.has(id));
       if (isPinned && (proposal.from.length > 1 || proposal.paths)) problems.push(`pinned ${proposal.from.find(id => pinned.has(id))} must be a proposal of its own, whole`);
       for (const id of proposal.from) {
-        if (!range.has(id)) { problems.push(`${id} is not a sealed proposal in the range`); continue; }
+        if (revived.has(id)) {
+          if (proposal.from.length > 1 || proposal.paths) problems.push(`revived ${id} must be a proposal of its own, whole`);
+          if (placedWhole.has(id)) problems.push(`${id} is placed twice`);
+          placedWhole.set(id, index);
+          continue;
+        }
+        if (!range.has(id)) { problems.push(`${id} is neither a sealed proposal in the range nor an own superseded or rescinded one`); continue; }
         if (plan.drop.includes(id)) problems.push(`${id} is both placed and dropped`);
         if (proposal.paths) placedPaths.set(id, [...placedPaths.get(id) ?? [], { entry: index, paths: proposal.paths }]);
         else if (placedWhole.has(id)) problems.push(`${id} is placed twice`);
         else placedWhole.set(id, index);
       }
+      const inherited = proposal.from.length === 1 && !proposal.paths ? proposals.get(proposal.from[0]!)?.metadata.description : undefined;
       entries.push({
-        layer: layerIndex, layerTitle: layer.title, title: proposal.title, description: proposal.description,
+        layer: layerIndex, layerTitle: layer.title, title: proposal.title, description: proposal.description ?? inherited ?? "",
         sources: proposal.from, paths: proposal.paths ?? null, pinned: isPinned,
       });
     }));
@@ -839,6 +869,17 @@ export default class GitArcHistorySession {
     return problems;
   }
 
+  /**
+   * Planned proposals whose step changed nothing: a strategy carried all their hunks onward, or the order left nothing
+   * of them. Applying would leave their sources behind with no layer to live in, so these refuse until the plan says
+   * what to do with them.
+   */
+  private emptyProposals(session: Session) {
+    return session.entries.flatMap((entry, index) => session.steps[index]?.tree === this.startTree(session, index)
+      ? [`"${entry.title}" (planned proposal ${index + 1}) rebuilds empty: its changes were carried into later proposals or are already in place; pin it to keep its own change, or drop it`]
+      : []);
+  }
+
   private async view(): Promise<GitArcHistoryReport> {
     const session = await this.require();
     const base = {
@@ -885,6 +926,7 @@ export default class GitArcHistorySession {
       })),
       top: { differing, unexplained: unexpected },
       refusals: [
+        ...this.emptyProposals(session),
         ...this.overlaps(layers, session).map(problem => `${problem}; move them to separate layers or merge them`),
         ...blocked ? [blocked] : [],
       ],
@@ -954,6 +996,8 @@ export default class GitArcHistorySession {
     if (!entry || entry.stackTip !== session.stackTip) {
       throw new GitArcRejectionError({ reason: "invalidRestackTarget" }, "The stack moved since this session started; `end` it and start again.");
     }
+    const empty = this.emptyProposals(session);
+    if (empty.length) rejection(`Apply refuses:\n${empty.map(problem => `  ${problem}`).join("\n")}`);
     const layers = await this.build(session);
     const overlaps = this.overlaps(layers, session);
     if (overlaps.length) rejection(`Apply refuses until these move to separate layers or merge:\n${overlaps.map(problem => `  ${problem}`).join("\n")}`);
@@ -983,7 +1027,7 @@ export default class GitArcHistorySession {
         const planEntry = session.entries[proposal.entry]!;
         const sources = planEntry.sources ?? [];
         const template = proposals.get(sources[0] ?? session.rangeIds[0]!)!;
-        const keep = sources.length === 1 && !planEntry.paths && template.metadata.title === planEntry.title
+        const keep = sources.length === 1 && !planEntry.paths && !session.revivedIds.includes(sources[0]!) && template.metadata.title === planEntry.title
           && template.metadata.description === planEntry.description && !superseding.has(sources[0]!);
         const id = keep ? template.metadata.proposalId : randomUUID();
         idOfEntry.set(proposal.entry, id);

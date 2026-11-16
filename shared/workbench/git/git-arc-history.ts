@@ -29,7 +29,8 @@ export const GitArcHistoryPlanProposalSchema = z.object({
   /** Only these path prefixes of the sources; required with "*". */
   paths: z.array(nonEmptyString).min(1).optional(),
   title: nonEmptyString,
-  description: z.string().default(""),
+  /** Omitted on a whole single-source proposal, it keeps the source's description; otherwise empty. */
+  description: z.string().optional(),
 }).strict().superRefine((proposal, context) => {
   if (proposal.from === "*" && !proposal.paths) context.addIssue({ code: "custom", message: "A \"*\" proposal names the paths it takes." });
   if (proposal.from === "rest" && proposal.paths) context.addIssue({ code: "custom", message: "A \"rest\" proposal takes whole proposals; drop its paths." });

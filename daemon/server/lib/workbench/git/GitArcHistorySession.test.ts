@@ -162,8 +162,8 @@ test("a conflict-free plan keeps the top even when a deletion moves before the c
 });
 
 test("a conflict-free plan keeps the top when a reorder puts a file where a folder of the same name already is", async () => {
-  const { run, state, tipFiles } = await branch("swap");
-  const tipBefore = await tipFiles(["node.txt", "node.txt/inner.txt"]);
+  const { run, state, stackTip } = await branch("swap");
+  const tipBefore = await stackTip();
   const view = await run({
     operation: "start", from: null,
     plan: {
@@ -175,8 +175,11 @@ test("a conflict-free plan keeps the top when a reorder puts a file where a fold
     },
   });
   assert.deepEqual(view.top, IDENTICAL_TOP);
-  await run({ operation: "apply" });
-  assert.deepEqual(await tipFiles(["node.txt", "node.txt/inner.txt"]), tipBefore);
+  // The folder now comes last and absorbs the file's whole change, so "file" would land as an empty proposal and strand
+  // its source; apply refuses and names it instead.
+  assert.match(view.refusals.join("\n"), /"file" \(planned proposal 2\) rebuilds empty/u);
+  await assert.rejects(run({ operation: "apply" }), /rebuilds empty/u);
+  assert.equal(await stackTip(), tipBefore);
 });
 
 test("a rewind holds before its step, keeps earlier steps, and the remembered resolution reapplies visibly", async () => {
@@ -307,6 +310,64 @@ test("a pinned proposal keeps exactly its own change: a conflict on it pauses wi
   // Moved first, second's line 1 edit meets the base's original line; deferring would change what "second" holds.
   assert.equal(view.paused?.step, 1);
   assert.match(view.paused?.reason ?? "", /pinned "second" conflicts on shared\.txt/u);
+});
+
+test("a proposal an applied rewrite folded away comes back exactly from its superseded original", async () => {
+  const { diff, repository, run, scratch, stackTip, state, status, tipFiles } = await branch("spanDown");
+  const tipBefore = await tipFiles(SPAN_FILES);
+  const one = { title: "one", proposals: [{ from: [state.target], title: "target", description: "" }, { from: [state.sibling], title: "sibling", description: "" }] };
+  await run({ operation: "start", from: null, plan: {
+    onConflict: "defer", pinned: [], drop: [],
+    layers: [one, { title: "two", proposals: [{ from: [state.middle, state.source], title: "middle and source", description: "" }] }, { title: "four", proposals: [{ from: [state.extra], title: "extra", description: "" }] }],
+  } });
+  await run({ operation: "apply" });
+  assert.equal(await status(state.source), "superseded");
+  const ids = (await new GitArcStackController(repository).readChain(await stackTip())).map(({ layer }) => layer.proposalIds);
+  const squashed = ids[1]![0]!;
+
+  let view = await run({ operation: "start", from: null, plan: {
+    onConflict: "pause", pinned: [state.source], drop: [],
+    layers: [
+      { title: "one", proposals: [{ from: [state.target], title: "target", description: "" }, { from: [state.sibling], title: "sibling", description: "" }] },
+      { title: "source back", proposals: [{ from: [state.source], title: "source", description: "" }] },
+      { title: "two", proposals: [{ from: [squashed], title: "middle", description: "" }] },
+      { title: "four", proposals: [{ from: [ids[2]![0]!], title: "extra", description: "" }] },
+    ],
+  } });
+  // Moved beneath middle, source's line 3 meets the original line 2, then the squash's lines meet source's: resolved by hand.
+  const resolutions = new Map([[3, "1 t\n2\n3 s\n4\n5\n6 s\n7\n8\n9\n"], [4, "1 t\n2 m\n3 s\n4\n5\n6 s\n7\n8\n9\n"]]);
+  while (view.phase === "paused") {
+    await fs.writeFile(scratch("span.txt"), resolutions.get(view.paused!.step)!);
+    view = await run({ operation: "resolve", strategies: [], forget: [] });
+  }
+  assert.equal(view.phase, "finished");
+  assert.deepEqual(view.top, IDENTICAL_TOP);
+  assert.deepEqual(view.refusals, []);
+  assert.match(await diff("3"), /^\+6 s$/mu, "the revived proposal holds its own change again");
+  assert.doesNotMatch(await diff("4"), /^\+6 s$/mu, "the squashed proposal no longer carries it");
+  await run({ operation: "apply" });
+  assert.deepEqual(await tipFiles(SPAN_FILES), tipBefore);
+});
+
+test("a whole single-source proposal without a description keeps its source's, and a squash without one has none", async () => {
+  const { repository, run, stackTip, state } = await branch("spanDown");
+  const plan = sourceBelowMiddle(state, "defer");
+  plan.layers[3]!.proposals[0]!.description = "- keeps the extra line";
+  plan.layers[2]!.proposals[0]!.description = "- middle's own why";
+  await run({ operation: "start", from: null, plan });
+  await run({ operation: "apply" });
+  const chain = async () => (await new GitArcStackController(repository).readChain(await stackTip())).map(({ layer }) => layer);
+  const [one, sourceFirst, two, four] = await chain();
+  await run({ operation: "start", from: null, plan: {
+    onConflict: "defer", pinned: [], drop: [],
+    layers: [
+      { title: "one", proposals: [{ from: one!.proposalIds, title: "target and sibling" }] },
+      { title: "source and middle", proposals: [{ from: [sourceFirst!.proposalIds[0]!, two!.proposalIds[0]!], title: "source and middle" }] },
+      { title: "four", proposals: [{ from: four!.proposalIds, title: "extra renamed" }] },
+    ],
+  } });
+  await run({ operation: "apply" });
+  assert.deepEqual((await chain()).map(({ proposals }) => proposals?.map(({ description }) => description)), [[""], [""], ["- keeps the extra line"]]);
 });
 
 test("apply refuses once the stack moved, and undo refuses once the new stack was built on", async () => {

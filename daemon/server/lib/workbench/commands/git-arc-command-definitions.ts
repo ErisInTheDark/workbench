@@ -584,7 +584,7 @@ function historyRoot(flags: WorkbenchAgentCommandFlags) {
 }
 
 const historyStart = defineWorkbenchAgentCommand({
-  description: "Start a stack history session: rebuild the caller's own sealed stack in memory into the shape a plan file names (layers of proposals from listed sources, path partitions from the old top, \"rest\"; drops, pinned proposals, a conflict strategy), pausing on conflicts in scratch files. Without a plan the current shape is kept, so one spot can be reworked. Nothing lands before apply; the worktree is never touched.",
+  description: "Start a stack history session: rebuild the caller's own sealed stack in memory into the shape a plan file names (layers of proposals from listed sources, path partitions from the old top, \"rest\"; drops, pinned proposals, a conflict strategy), pausing on conflicts in scratch files. A source may also be one of the caller's superseded or rescinded proposals, which brings its own change back under a new id. Planned proposals that rebuild empty refuse apply. Without a plan the current shape is kept, so one spot can be reworked. Nothing lands before apply; the worktree is never touched.",
   helpGroups: ["git-arc"],
   mcpDeferred: true,
   words: ["git", "arc", "history", "start"],
