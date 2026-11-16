@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - renderGitArcOutput/renderGitArcResponse: render CLI text and typed MCP facts from one Git arc, restack or edit session response.
+ * - renderGitArcOutput/renderGitArcResponse: render CLI text and typed MCP facts from one Git arc, restack, history or edit
+ *   session response.
  */
 import type { WorkbenchAgentCliRequest } from "./workbench-agent-cli-commands";
 import { formatGitArcEditText, GitArcEditResultSchema } from "workbench-shared/workbench/git/git-arc-edit-contracts";
@@ -11,6 +12,7 @@ import { formatGitArcStatus, GitArcStatusFullSchema, GitArcStatusSchema, project
 import { GitCheckpointFileChangeSchema } from "workbench-shared/workbench/git/git-checkpoint-file-change";
 import type { GitArcMcpResult } from "workbench-shared/workbench/git/git-arc-mcp-result";
 import { formatGitArcRestackText, GitArcRestackResultSchema } from "workbench-shared/workbench/git/git-arc-restack";
+import { formatGitArcHistoryText, GitArcHistoryReportSchema } from "workbench-shared/workbench/git/git-arc-history";
 
 type Payload = Record<string, unknown>;
 const RETAINED_NOTICE_LIMIT = 10;
@@ -48,6 +50,13 @@ export function renderGitArcResponse(request: WorkbenchAgentCliRequest, payload:
     return {
       text: formatGitArcRestackText(restack),
       structuredContent: { kind: "success", version: 1, receipt: null, status: {}, changes: [], diff: null, edit: null, restack },
+    };
+  }
+  if (request.responseKind === "git-arc-history") {
+    const history = GitArcHistoryReportSchema.parse(payload);
+    return {
+      text: formatGitArcHistoryText(history),
+      structuredContent: { kind: "success", version: 1, receipt: null, status: {}, changes: [], diff: null, edit: null, restack: null, history },
     };
   }
   if (request.responseKind === "git-arc-wait" && string(request.body, "proposalId")) {

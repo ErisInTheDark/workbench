@@ -6,7 +6,7 @@
  *   remembers hand resolutions by their merge inputs; rewinds and replans keep every step whose inputs are unchanged;
  *   applies atomically through GitArcStackPublication with an exact undo until anything builds on the result. Never
  *   touches the worktree or index.
- * - GitArcHistoryOperation: the operations a session answers.
+ * - GitArcHistoryOperation: the operations a session answers, each with a GitArcHistoryReport except `diff`.
  * - gitArcHistoryOperation: the operation an `arcHistory` request names.
  */
 import { createHash, randomUUID } from "node:crypto";
@@ -17,7 +17,9 @@ import { z } from "zod";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import type { GitCheckpointRequest } from "workbench-shared/workbench/git/checkpoint-contracts";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
-import { GitArcHistoryPlanSchema, GitArcHistoryStrategySchema, type GitArcHistoryPlan, type GitArcHistoryStrategy } from "workbench-shared/workbench/git/git-arc-history";
+import {
+  GitArcHistoryPlanSchema, GitArcHistoryStrategySchema, type GitArcHistoryPlan, type GitArcHistoryReport, type GitArcHistoryStrategy,
+} from "workbench-shared/workbench/git/git-arc-history";
 import type { GitArcStackedProposal } from "workbench-shared/workbench/git/git-arc-receipts";
 import { normalizeThreadId, type CheckpointMetadata } from "workbench-shared/workbench/git/git-arc-storage";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
@@ -62,6 +64,10 @@ export function gitArcHistoryOperation(input: Extract<GitCheckpointRequest, { ac
     default: return { operation: input.operation };
   }
 }
+
+const EMPTY_REPORT: Omit<GitArcHistoryReport, "phase"> = {
+  source: null, rebuilt: null, steps: null, unplaced: [], paused: null, layers: [], top: null, refusals: [], movedThreads: [], releasedClaims: [], undoable: false,
+};
 
 const sha = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u);
 const EntrySchema = z.object({
@@ -192,7 +198,8 @@ export default class GitArcHistorySession {
     this.store = new GitCheckpointStore(repository);
   }
 
-  async run(request: GitArcHistoryOperation): Promise<string> {
+  /** A report for every operation but `diff`, which answers a unified diff. */
+  async run(request: GitArcHistoryOperation): Promise<GitArcHistoryReport | string> {
     return await GitObjectReadSession.run(async () => {
       switch (request.operation) {
         case "start": return await this.start(request.plan, request.from);
@@ -591,10 +598,16 @@ export default class GitArcHistorySession {
     return { step: { ...progress, absorbed, tree: await state.write() } };
   }
 
-  /** A source's own change to each file it changes within `own`. */
+  /**
+   * A source's own change to each file it changes within `own`. A restacked proposal's tree can differ from its recorded
+   * base outside its paths too, so even the one-diff form keeps only what `own` covers: the plan placed exactly those.
+   */
   private async touchesOf(proposal: StoredProposal, own: readonly string[], whole: boolean): Promise<GitArcFileTouch[]> {
     const base = await this.proposalBase(proposal);
-    const changed = whole ? await this.repository.listAllChangedPaths(base, proposal.tree) : await this.repository.listChangedPaths(base, proposal.tree, [...own]);
+    const scope = new GitArcPathSet(own);
+    const changed = whole
+      ? (await this.repository.listAllChangedPaths(base, proposal.tree)).filter(file => scope.covers(file))
+      : await this.repository.listChangedPaths(base, proposal.tree, [...own]);
     const [before, after] = await Promise.all([this.trees.entriesAt(base, changed), this.trees.entriesAt(proposal.tree, changed)]);
     return changed.map(file => ({ base: before.get(file) ?? null, file, theirs: after.get(file) ?? null }));
   }
@@ -612,11 +625,12 @@ export default class GitArcHistorySession {
     const chosen = this.strategyFor(session, file, carried);
     // A file/folder swap has no hand resolution: the current side stays and the last toucher writes the end state.
     const strategy = structural && !isHoist(chosen) ? "defer-whole" : chosen;
+    // A hand resolution of this exact merge outranks any strategy: the agent wrote it for this file at this point.
+    const remembered = structural ? undefined : replay.resolutions[conflict.triple];
+    if (remembered && (remembered.id === null || await this.exists(remembered.id))) {
+      return { settle: "edit", edit: remembered.id ? { id: remembered.id, mode: remembered.mode } : null, reused: true };
+    }
     if (strategy === "pause" || entry.pinned) {
-      const remembered = structural ? undefined : replay.resolutions[conflict.triple];
-      if (remembered && (remembered.id === null || await this.exists(remembered.id))) {
-        return { settle: "edit", edit: remembered.id ? { id: remembered.id, mode: remembered.mode } : null, reused: true };
-      }
       if (structural) return { settle: "pause", reason: `pinned "${entry.title}" changes ${file}, which is a file on one side and a folder on the other; change the plan` };
       return { settle: "pause", reason: entry.pinned && strategy !== "pause" ? `pinned "${entry.title}" conflicts on ${file}; it keeps exactly its own change, so resolve it by hand` : null };
     }
@@ -777,11 +791,10 @@ export default class GitArcHistorySession {
     return await this.view();
   }
 
-  private async end() {
-    const session = await this.read();
+  private async end(): Promise<GitArcHistoryReport> {
     await this.removeFile(".json");
     await fs.rm(this.scratchRoot, { recursive: true, force: true });
-    return session ? "Ended this thread's stack history session; the stack is unchanged.\n" : "This thread had no stack history session.\n";
+    return { ...EMPTY_REPORT, phase: "ended" };
   }
 
   // ---- results ----
@@ -826,52 +839,56 @@ export default class GitArcHistorySession {
     return problems;
   }
 
-  private async view() {
+  private async view(): Promise<GitArcHistoryReport> {
     const session = await this.require();
-    const lines = [`Stack history session over ${session.rangeIds.length} proposals in ${session.rangeTips.length} layers, rebuilding into ${session.entries.length} proposals.`];
-    if (session.unplaced.length) lines.push(`"rest" collects ${session.unplaced.length} proposals the plan does not place: ${session.unplaced.join(", ")}`);
-    lines.push(`Steps done: ${session.steps.length}/${session.entries.length}.`);
+    const base = {
+      ...EMPTY_REPORT,
+      source: { proposals: session.rangeIds.length, layers: session.rangeTips.length },
+      rebuilt: { proposals: session.entries.length, layers: new Set(session.entries.map(({ layer }) => layer)).size },
+      steps: { done: session.steps.length, total: session.entries.length },
+      unplaced: session.unplaced,
+    };
     const pending = session.pending;
     if (pending) {
       const entry = session.entries[pending.entry]!;
-      if (pending.held) {
-        lines.push(`Held before step ${pending.entry + 1} ("${entry.title}"). Replan, set strategies or forget resolutions, then \`wb git arc history resolve\` to continue.`);
-      } else {
-        const source = entry.sources?.[pending.source];
-        lines.push(`Paused at step ${pending.entry + 1} ("${entry.title}"), merging ${source}.`);
-        if (pending.reason) lines.push(`No strategy can settle it: ${pending.reason}.`);
-        lines.push("Edit these scratch files until no conflict markers remain (delete one to delete that file):",
-          ...pending.conflicts.map(file => `  ${this.scratchPath(file)}`),
-          "Then `wb git arc history resolve`, or settle files with `resolve --defer|--defer-whole|--hoist|--hoist-whole <file>`.");
-      }
-      return `${lines.join("\n")}\n`;
+      return {
+        ...base,
+        phase: pending.held ? "held" : "paused",
+        paused: {
+          step: pending.entry + 1, title: entry.title, merging: pending.held ? null : entry.sources?.[pending.source] ?? null,
+          reason: pending.reason, files: pending.conflicts,
+          scratchRoot: path.relative(this.repository.root, this.scratchRoot).replace(/\\/gu, "/"),
+        },
+      };
     }
     const layers = await this.build(session);
     const summary = this.carrySummary(session);
     const allTotals = await this.changeTotals(layers);
-    for (const [layerIndex, layer] of layers.entries()) {
-      lines.push(`Layer ${layerIndex + 1}: ${layer.title}`);
-      for (const proposal of layer.proposals) {
-        const entry = session.entries[proposal.entry]!;
-        const totals = allTotals.get(proposal)!;
-        const added = totals.reduce((sum, { additions }) => sum + additions, 0);
-        const removed = totals.reduce((sum, { deletions }) => sum + deletions, 0);
-        lines.push(`  ${proposal.entry + 1}. ${entry.title}${entry.pinned ? " (pinned)" : ""}: ${proposal.paths.length} files, +${added} -${removed}`);
-        const notes = summary.get(proposal.entry);
-        if (notes) lines.push(...notes.map(note => `     ${note}`));
-      }
-    }
     const { differing, unexpected } = await this.topCheck(session, layers);
-    lines.push(differing.length
-      ? `Top tree differs from the old top in: ${differing.join(", ")}${unexpected.length ? "" : " (all work the plan drops)"}.`
-      : "Top tree check: identical to the old top.");
-    if (unexpected.length) lines.push(`Apply refuses: no dropped proposal explains ${unexpected.join(", ")}. Rewind and fix the resolution or plan that changed them.`);
-    const overlaps = this.overlaps(layers, session);
-    if (overlaps.length) lines.push("Apply refuses until these move to separate layers or merge:", ...overlaps.map(problem => `  ${problem}`));
     const blocked = await this.foreignBlockers(session, layers).catch((error: unknown) => error instanceof Error ? error.message : String(error));
-    if (blocked) lines.push(blocked);
-    if (!overlaps.length && !blocked && !unexpected.length) lines.push("Run `wb git arc history apply`.");
-    return `${lines.join("\n")}\n`;
+    return {
+      ...base,
+      phase: "finished",
+      rebuilt: { proposals: layers.reduce((sum, layer) => sum + layer.proposals.length, 0), layers: layers.length },
+      layers: layers.map(layer => ({
+        title: layer.title,
+        proposals: layer.proposals.map(proposal => {
+          const entry = session.entries[proposal.entry]!;
+          const totals = allTotals.get(proposal)!;
+          return {
+            number: proposal.entry + 1, title: entry.title, pinned: entry.pinned, files: proposal.paths.length,
+            additions: totals.reduce((sum, { additions }) => sum + additions, 0),
+            deletions: totals.reduce((sum, { deletions }) => sum + deletions, 0),
+            notes: summary.get(proposal.entry) ?? [],
+          };
+        }),
+      })),
+      top: { differing, unexplained: unexpected },
+      refusals: [
+        ...this.overlaps(layers, session).map(problem => `${problem}; move them to separate layers or merge them`),
+        ...blocked ? [blocked] : [],
+      ],
+    };
   }
 
   /** Every rebuilt proposal's per-file totals, counted all at once. */
@@ -929,7 +946,7 @@ export default class GitArcHistorySession {
     return null;
   }
 
-  private async apply() {
+  private async apply(): Promise<GitArcHistoryReport> {
     const session = await this.require();
     if (session.pending || session.steps.length < session.entries.length) throw new Error("Finish the session first; `wb git arc history view` shows where it stands.");
     const registry = new GitArcRegistry(this.repository, this.resolveThreadIdentity);
@@ -1059,16 +1076,18 @@ export default class GitArcHistorySession {
     } else await this.removeFile(".undo.json");
     await this.removeFile(".json");
     await fs.rm(this.scratchRoot, { recursive: true, force: true });
-    return [
-      `Applied: ${session.rangeIds.length} proposals in ${session.rangeTips.length} layers became ${rebuiltCount} in ${layers.length}.`,
-      ...moved.length ? [`${moved.length} threads built on the old top and now build on the new one: ${moved.slice(0, 10).join(", ")}${moved.length > 10 ? ", …" : ""}.`] : [],
-      ...releasedClaims.length ? [`Back in your active claims: ${releasedClaims.join(", ")}.`] : [],
-      stateAfter ? "`wb git arc history undo` restores the old stack until you, or a moved thread, build on the new one." : "Undo needs Git arc state storage, so this apply cannot be undone.",
-      "",
-    ].join("\n");
+    return {
+      ...EMPTY_REPORT,
+      phase: "applied",
+      source: { proposals: session.rangeIds.length, layers: session.rangeTips.length },
+      rebuilt: { proposals: rebuiltCount, layers: layers.length },
+      movedThreads: moved,
+      releasedClaims,
+      undoable: Boolean(stateBefore && stateAfter),
+    };
   }
 
-  private async undo() {
+  private async undo(): Promise<GitArcHistoryReport> {
     const undo = await this.readJson(".undo.json", UndoSchema.nullable(), null, "undo point");
     if (!undo) throw new Error("This thread has no stack history apply to undo.");
     if (!gitArcStateEnabled()) throw new Error("Undo needs Git arc state storage.");
@@ -1098,6 +1117,6 @@ export default class GitArcHistorySession {
     const update = await transaction.commit("arc history undo");
     if (update) await this.repository.updateRefs([update]);
     await this.removeFile(".undo.json");
-    return `Undone: the stack is back to its shape before the apply${undo.threads.length > 1 ? `, and the ${undo.threads.length - 1} threads it moved build on it again` : ""}.\n`;
+    return { ...EMPTY_REPORT, phase: "undone", movedThreads: undo.threads.slice(1) };
   }
 }

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { formatGitArcEditText, parseGitArcEditText } from "workbench-shared/workbench/git/git-arc-edit-contracts";
+import type { GitArcHistoryReport } from "workbench-shared/workbench/git/git-arc-history";
 import type { GitArcReceipt } from "workbench-shared/workbench/git/git-arc-receipts";
 import type { GitArcRestackResult } from "workbench-shared/workbench/git/git-arc-restack";
 import type { GitArcCommandAction, GitArcCommandIntent } from "../../../workbench/thread/thread-command-matchers";
@@ -27,6 +28,32 @@ function card(action: GitArcCommandAction, values: Partial<CardInput> = {}) {
     name: null, outcome: "completed", receipt: null, restackResult: null, statusFacts: undefined, statusOutput: undefined, typedFailure: null, ...values,
   });
 }
+
+test("a history card names where the session stands, keeps it in view while closed, and says when apply would refuse", () => {
+  const report: GitArcHistoryReport = {
+    phase: "paused", source: { proposals: 978, layers: 552 }, rebuilt: { proposals: 65, layers: 65 }, steps: { done: 56, total: 65 }, unplaced: [],
+    paused: { step: 57, title: "biomes (17)", merging: "539be2b7", reason: null, scratchRoot: ".workbench/arc-history/t", files: ["src/Puddles.ts"] },
+    layers: [], top: null, refusals: [], movedThreads: [], releasedClaims: [], undoable: false,
+  };
+  const paused = card("history", { intent: intent("history", { historyStep: "resolve" }), historyReport: report });
+  assert.equal(paused.label, "Paused stack history");
+  assert.deepEqual(paused.history?.meta, ["978 → 65 proposals", "step 57 of 65"]);
+  assert.equal(paused.style, "cardPreview");
+
+  const refused = card("history", {
+    intent: intent("history", { historyStep: "view" }),
+    historyReport: { ...report, phase: "finished", paused: null, top: { differing: ["a.ts"], unexplained: ["a.ts"] } },
+  });
+  assert.equal(refused.label, "Stack history apply would refuse");
+  assert.deepEqual(refused.history?.meta, ["978 → 65 proposals"]);
+
+  const applied = card("history", { intent: intent("history", { historyStep: "apply" }), historyReport: { ...report, phase: "applied", paused: null, undoable: true } });
+  assert.equal(applied.label, "Applied stack history");
+
+  // Transcripts from before reports, and calls still running, keep the step's own label.
+  assert.equal(card("history", { intent: intent("history", { historyStep: "start" }) }).label, "Started stack history");
+  assert.equal(card("history", { intent: intent("history", { historyStep: "apply" }), historyReport: report, outcome: "inProgress" }).history, null);
+});
 
 test("a restack card says what it dropped, stripped and folded by title, and keeps those edits in view while closed", () => {
   const restackResult: GitArcRestackResult = {

@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - WorkbenchGitArcOperation/GitArcEditStep/isGitArcEditStep: Git operation intent, scope deltas and edit session steps.
+ * - WorkbenchGitArcOperation/GitArcEditStep/isGitArcEditStep/GitArcHistoryStep/isGitArcHistoryStep: Git operation intent,
+ *   scope deltas, edit session steps and stack history session steps.
  * - GitCheckpointCommitCommandIntent: proposal-card message and explicit or target-resolved commit mode.
  * - WorkbenchMessageOperation: global thread-message intent with its user-visible simple version.
  * - WorkbenchFeedbackOperation: titled feedback intent shared by CLI and MCP presentation.
@@ -135,6 +136,17 @@ export const WORKBENCH_COMMAND_PRESENTATION_NAMES = [
   "git_arc_edit_apply",
   "git_arc_edit_revert",
   "git_arc_edit_end",
+  "git_arc_history_start",
+  "git_arc_history_view",
+  "git_arc_history_resolve",
+  "git_arc_history_rewind",
+  "git_arc_history_replan",
+  "git_arc_history_diff",
+  "git_arc_history_apply",
+  "git_arc_history_undo",
+  "git_arc_history_end",
+  "git_arc_tree",
+  "git_arc_held",
   "git_arc_release",
   "git_arc_compare",
   "git_arc_diff",
@@ -158,8 +170,16 @@ export function isGitArcEditStep(value: string | null | undefined): value is Git
   return GIT_ARC_EDIT_STEPS.includes(value as GitArcEditStep);
 }
 
+const GIT_ARC_HISTORY_STEPS = ["start", "view", "resolve", "rewind", "replan", "diff", "apply", "undo", "end"] as const;
+export type GitArcHistoryStep = typeof GIT_ARC_HISTORY_STEPS[number];
+const GIT_ARC_HISTORY_PREFIX = "git_arc_history_";
+
+export function isGitArcHistoryStep(value: string | null | undefined): value is GitArcHistoryStep {
+  return GIT_ARC_HISTORY_STEPS.includes(value as GitArcHistoryStep);
+}
+
 export type WorkbenchGitArcOperation = {
-  action: "adopt" | "claims" | "scope" | "status" | "compare" | "continue" | "diff" | "edit" | "plan" | "planStart" | "propose" | "release" | "rescind" | "restack" | "restore" | "stack" | "start" | "stash" | "unstack" | "unstash" | "unknown";
+  action: "adopt" | "claims" | "scope" | "status" | "compare" | "continue" | "diff" | "edit" | "held" | "history" | "plan" | "planStart" | "propose" | "release" | "rescind" | "restack" | "restore" | "stack" | "start" | "stash" | "tree" | "unstack" | "unstash" | "unknown";
   adoptPaths?: string[];
   removePaths?: string[];
   disown?: boolean;
@@ -167,6 +187,8 @@ export type WorkbenchGitArcOperation = {
   dryRun?: boolean;
   /** Edit session step requested by `edit`. */
   editStep?: GitArcEditStep;
+  /** Stack history session step requested by `history`. */
+  historyStep?: GitArcHistoryStep;
   /** `release` selects the child's plan coverage; `paths` then holds plan additions. */
   fromPlan?: boolean;
   intentName: string | null;
@@ -551,6 +573,17 @@ function gitArcAction(name: WorkbenchCommandPresentationName): WorkbenchGitArcOp
     git_arc_edit_apply: "edit",
     git_arc_edit_revert: "edit",
     git_arc_edit_end: "edit",
+    git_arc_history_start: "history",
+    git_arc_history_view: "history",
+    git_arc_history_resolve: "history",
+    git_arc_history_rewind: "history",
+    git_arc_history_replan: "history",
+    git_arc_history_diff: "history",
+    git_arc_history_apply: "history",
+    git_arc_history_undo: "history",
+    git_arc_history_end: "history",
+    git_arc_held: "held",
+    git_arc_tree: "tree",
     git_arc_propose: "propose",
     git_arc_release: "release",
     git_arc_rescind: "rescind",
@@ -573,6 +606,8 @@ const GIT_ARC_ONGOING: Record<WorkbenchGitArcOperation["action"], string> = {
   continue: "Continuing arc",
   diff: "Diffing changes",
   edit: "Editing files",
+  held: "Reading held paths",
+  history: "Reshaping stack history",
   plan: "Planning claims",
   planStart: "Planning claims",
   propose: "Proposing changes",
@@ -585,6 +620,7 @@ const GIT_ARC_ONGOING: Record<WorkbenchGitArcOperation["action"], string> = {
   start: "Starting arc",
   stash: "Stashing arc",
   status: "Checking arc status",
+  tree: "Composing arc tree",
   unknown: "Executing arc command",
   unstack: "Unstacking proposals",
   unstash: "Unstashing arc",
@@ -601,6 +637,7 @@ function renderGitArc(name: WorkbenchCommandPresentationName, args: { [key: stri
   const action = gitArcAction(name);
   if (!action) return null;
   const editStep = name.startsWith(GIT_ARC_EDIT_PREFIX) ? name.slice(GIT_ARC_EDIT_PREFIX.length) : null;
+  const historyStep = name.startsWith(GIT_ARC_HISTORY_PREFIX) ? name.slice(GIT_ARC_HISTORY_PREFIX.length) : null;
   const messages = [readString(args.title), readString(args.description)].filter((value): value is string => value !== null);
   const fromPlan = action === "release" && readBoolean(args.fromPlan);
   const combined = name === "git_plan_claims" || name === "git_plan_start" || name === "git_arc_claims" || fromPlan;
@@ -624,6 +661,7 @@ function renderGitArc(name: WorkbenchCommandPresentationName, args: { [key: stri
     intentName,
     ...(action === "stack" && readString(args.title) ? { layerTitle: readString(args.title)! } : {}),
     ...(action === "edit" && isGitArcEditStep(editStep) ? { editStep } : {}),
+    ...(action === "history" && isGitArcHistoryStep(historyStep) ? { historyStep } : {}),
     paths,
     ...(proposalId ? { proposalId } : {}),
     ...(action === "adopt" ? { source: {
@@ -654,6 +692,8 @@ function renderGitArc(name: WorkbenchCommandPresentationName, args: { [key: stri
     continue: "git-arc.continue",
     diff: "git-arc.diff",
     edit: "git-arc.edit",
+    held: "git-arc.held",
+    history: "git-arc.history",
     plan: "git-arc.plan",
     planStart: "git-arc.plan-start",
     propose: "git-arc.propose",
@@ -664,6 +704,7 @@ function renderGitArc(name: WorkbenchCommandPresentationName, args: { [key: stri
     stack: "git-arc.stack",
     start: "git-arc.start",
     stash: "git-arc.stash",
+    tree: "git-arc.tree",
     unstack: "git-arc.unstack",
     unstash: "git-arc.unstash",
     unknown: "git-arc.unknown",
@@ -672,7 +713,8 @@ function renderGitArc(name: WorkbenchCommandPresentationName, args: { [key: stri
     ? { gitCheckpointDiffs: 1 }
     : action === "restore"
       ? { gitCheckpointRestores: 1 }
-      : action === "propose" || action === "rescind" || action === "restack" || action === "scope" || action === "stack" || action === "unstack"
+      : action === "held" || action === "history" || action === "propose" || action === "rescind" || action === "restack" || action === "scope"
+        || action === "stack" || action === "tree" || action === "unstack"
         ? undefined
         : { gitCheckpointCreates: 1 };
   return specialized(matcherIds[action], { kind: "gitArc", operation }, GIT_ARC_ONGOING[action], stats);

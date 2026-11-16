@@ -10,6 +10,7 @@ import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thr
 import { readGitArcMcpResult } from "workbench-shared/workbench/git/git-arc-mcp-result";
 import { parseGitArcEditText } from "workbench-shared/workbench/git/git-arc-edit-contracts";
 import { parseGitArcRestackText } from "workbench-shared/workbench/git/git-arc-restack";
+import { parseGitArcHistoryText } from "workbench-shared/workbench/git/git-arc-history";
 import reportClientSchemaError from "workbench-shared/workbench/report-client-schema-error";
 import type { WorkbenchSubagentSummary } from "workbench-shared/types";
 import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
@@ -232,6 +233,8 @@ export default function ThreadWorkbenchCommandItem({
         receipt={receipt}
         restackResult={intent.action !== "restack" ? null
           : structured?.kind === "success" ? structured.restack : hasStructuredResult ? null : parseGitArcRestackText(output)}
+        historyReport={intent.action !== "history" ? null
+          : structured?.kind === "success" ? structured.history ?? null : hasStructuredResult ? null : parseGitArcHistoryText(output)}
         statusFacts={structured?.kind === "success" ? structured.status : undefined}
         statusIncomplete={Boolean(typed?.error)}
         statusOutput={intent.action === "status" ? output : undefined}

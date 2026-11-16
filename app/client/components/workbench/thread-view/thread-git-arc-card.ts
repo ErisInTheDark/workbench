@@ -2,7 +2,8 @@
  * Exports:
  * - GitArcCardState/GitArcCardStyle/GitArcPathGroup/GitArcCard: one Git arc call as a card: its line, its flat body and its
  *   closed preview.
- * - buildGitArcCard: derive that card from the call's intent, outcome, receipt, restack result or typed failure, and status facts.
+ * - buildGitArcCard: derive that card from the call's intent, outcome, receipt, restack result, history report or typed
+ *   failure, and status facts.
  */
 import {
   createGitArcOperationRejected,
@@ -11,11 +12,12 @@ import {
   type GitArcFailureAction,
 } from "workbench-shared/workbench/git/git-arc-failures";
 import type { GitArcEditResult } from "workbench-shared/workbench/git/git-arc-edit-contracts";
+import { gitArcHistoryApplyRefuses, type GitArcHistoryReport } from "workbench-shared/workbench/git/git-arc-history";
 import type { GitArcReceipt } from "workbench-shared/workbench/git/git-arc-receipts";
 import type { GitArcRestackResult } from "workbench-shared/workbench/git/git-arc-restack";
 import { parseGitArcStatus, type GitArcStatusPresentation } from "workbench-shared/workbench/git/git-arc-status";
 import type { GitArcCommandAction, GitArcCommandIntent, ThreadCommandExecutionOutcome } from "../../../workbench/thread/thread-command-matchers";
-import type { GitArcEditStep } from "../../../workbench/thread/command-matchers/workbench-command-rendering";
+import type { GitArcEditStep, GitArcHistoryStep } from "../../../workbench/thread/command-matchers/workbench-command-rendering";
 import type { ThreadClaimMarker } from "./ThreadClaimedFileList";
 import { stepLabel, stepLabels, type StepLabels, type StepState } from "./thread-step";
 import {
@@ -81,6 +83,30 @@ export interface GitArcCard {
   editTotals: { additions: number; deletions: number } | null;
   /** What a completed restack dropped, stripped, folded and rebased. */
   restack: GitArcRestackSummary | null;
+  /** Where a stack history session stands after this call, and its line's facts: stack sizes, then step progress. */
+  history: { report: GitArcHistoryReport; meta: string[] } | null;
+}
+
+const HISTORY_PHASE_LABELS: Record<GitArcHistoryReport["phase"], string> = {
+  applied: "Applied stack history",
+  ended: "Ended stack history",
+  finished: "Stack history ready to apply",
+  held: "Held stack history",
+  paused: "Paused stack history",
+  undone: "Undid stack history",
+};
+
+/** A finished session that apply would refuse says so on its line; otherwise the phase names it. */
+function historyLabel(report: GitArcHistoryReport) {
+  return report.phase === "finished" && gitArcHistoryApplyRefuses(report) ? "Stack history apply would refuse" : HISTORY_PHASE_LABELS[report.phase];
+}
+
+function historyMeta(report: GitArcHistoryReport) {
+  const plural = (count: number) => `${count} ${count === 1 ? "proposal" : "proposals"}`;
+  return [
+    ...report.source && report.rebuilt ? [`${report.source.proposals} → ${plural(report.rebuilt.proposals)}`] : [],
+    ...report.steps && (report.phase === "paused" || report.phase === "held") ? [`step ${report.paused?.step ?? report.steps.done} of ${report.steps.total}`] : [],
+  ];
 }
 
 const ACTION_LABELS: Record<GitArcCommandAction, StepLabels> = {
@@ -90,6 +116,8 @@ const ACTION_LABELS: Record<GitArcCommandAction, StepLabels> = {
   continue: stepLabels("Continuing", "Continued", "Failed to continue"),
   diff: stepLabels("Diffing", "Diffed", "Failed to diff"),
   edit: stepLabels("Editing", "Edited", "Failed to edit"),
+  held: stepLabels("Reading held paths", "Read held paths", "Failed to read held paths"),
+  history: stepLabels("Reshaping stack history", "Reshaped stack history", "Failed to reshape stack history"),
   plan: stepLabels("Planning", "Planned", "Failed to plan"),
   planStart: stepLabels("Creating and starting", "Started", "Failed to create and start"),
   propose: stepLabels("Proposing", "Proposed", "Failed to propose"),
@@ -102,6 +130,7 @@ const ACTION_LABELS: Record<GitArcCommandAction, StepLabels> = {
   start: stepLabels("Starting", "Started", "Failed to start"),
   stash: stepLabels("Stashing", "Stashed", "Failed to stash"),
   status: stepLabels("Reading status", "Status", "Failed to read status"),
+  tree: stepLabels("Composing arc tree", "Composed arc tree", "Failed to compose arc tree"),
   unknown: stepLabels("Running action on", "Ran unrecognised action on", "Failed to run action on"),
   unstack: stepLabels("Unstacking", "Unstacked", "Failed to unstack"),
   unstash: stepLabels("Unstashing", "Unstashed", "Failed to unstash"),
@@ -115,6 +144,18 @@ const EDIT_STEP_LABELS: Record<GitArcEditStep, StepLabels> = {
   view: stepLabels("Viewing edit", "Viewed edit", "Failed to view edit"),
 };
 
+const HISTORY_STEP_LABELS: Record<GitArcHistoryStep, StepLabels> = {
+  apply: stepLabels("Applying stack history", "Applied stack history", "Failed to apply stack history"),
+  diff: stepLabels("Diffing rebuilt proposal", "Diffed rebuilt proposal", "Failed to diff rebuilt proposal"),
+  end: stepLabels("Ending stack history", "Ended stack history", "Failed to end stack history"),
+  replan: stepLabels("Replanning stack history", "Replanned stack history", "Failed to replan stack history"),
+  resolve: stepLabels("Resolving stack history", "Resolved stack history", "Failed to resolve stack history"),
+  rewind: stepLabels("Rewinding stack history", "Rewound stack history", "Failed to rewind stack history"),
+  start: stepLabels("Starting stack history", "Started stack history", "Failed to start stack history"),
+  undo: stepLabels("Undoing stack history", "Undid stack history", "Failed to undo stack history"),
+  view: stepLabels("Viewing stack history", "Viewed stack history", "Failed to view stack history"),
+};
+
 const TRANSFER_LABELS = stepLabels("Transferring claims to", "Transferred claims to", "Failed to transfer claims to");
 const DISOWN_LABELS = stepLabels("Disowning", "Disowned", "Failed to disown");
 const RESTACK_CHECK_LABELS = stepLabels("Checking restack", "Checked restack", "Failed to check restack");
@@ -124,15 +165,15 @@ const START_WITH_ADOPTED_LABELS = stepLabels("Adopting changes and starting", "S
 const ADOPT_AND_START_LABELS = stepLabels("Adopting changes and starting", "Adopted changes and started", "Failed to adopt and start");
 
 const CARD_STYLES: Record<GitArcCommandAction, Exclude<GitArcCardStyle, "step">> = {
-  adopt: "card", claims: "card", compare: "card", continue: "card", diff: "card", edit: "cardPreview", plan: "card",
+  adopt: "card", claims: "card", compare: "card", continue: "card", diff: "card", edit: "cardPreview", held: "card", history: "card", plan: "card",
   planStart: "card", propose: "card", release: "card", rescind: "card", restack: "cardPreview", restore: "cardPreview", scope: "cardPreview",
-  stack: "card", start: "card", stash: "card", status: "card", unknown: "card", unstack: "card", unstash: "card",
+  stack: "card", start: "card", stash: "card", status: "card", tree: "card", unknown: "card", unstack: "card", unstash: "card",
 };
 
 const FAILURE_ACTIONS: Record<Exclude<GitArcCommandAction, "edit">, GitArcFailureAction> = {
-  adopt: "arcAdoptSource", claims: "arcClaims", compare: "compare", continue: "arcContinue", diff: "diff", plan: "planClaims",
+  adopt: "arcAdoptSource", claims: "arcClaims", compare: "compare", continue: "arcContinue", diff: "diff", held: "arcHeld", history: "arcHistory", plan: "planClaims",
   planStart: "planStart", propose: "proposalCreate", release: "arcRelease", rescind: "proposalRescind", restack: "arcRestack", restore: "restore",
-  scope: "arcScope", stack: "arcStack", start: "arcStart", stash: "arcStash", status: "arcStatus", unknown: "unknown",
+  scope: "arcScope", stack: "arcStack", start: "arcStart", stash: "arcStash", status: "arcStatus", tree: "arcTree", unknown: "unknown",
   unstack: "arcUnstack", unstash: "arcUnstash",
 };
 
@@ -152,6 +193,7 @@ function cardState(outcome: ThreadCommandExecutionOutcome, interrupted: boolean)
 
 function labelsFor(intent: GitArcCommandIntent, adoptOnly: boolean, adoptWithSelected: boolean): StepLabels {
   if (intent.action === "edit" && intent.editStep) return EDIT_STEP_LABELS[intent.editStep];
+  if (intent.action === "history" && intent.historyStep) return HISTORY_STEP_LABELS[intent.historyStep];
   if (intent.action === "release" && intent.toSubagent) return TRANSFER_LABELS;
   if (intent.action === "release" && intent.disown) return DISOWN_LABELS;
   if (intent.action === "restack" && intent.dryRun) return RESTACK_CHECK_LABELS;
@@ -225,6 +267,8 @@ export function buildGitArcCard(input: {
   outcome: ThreadCommandExecutionOutcome;
   receipt: GitArcReceipt | null;
   restackResult: GitArcRestackResult | null;
+  /** A history session's report, from its typed result or its CLI text. */
+  historyReport?: GitArcHistoryReport | null;
   statusFacts: Partial<GitArcStatusPresentation> | null | undefined;
   statusOutput: string | undefined;
   typedFailure: GitArcFailure | null;
@@ -305,7 +349,9 @@ export function buildGitArcCard(input: {
     [receipt?.adoptedPathCount, "adopted", adoptedMarker],
   ] as const).flatMap(([count, noun, marker]) => count === undefined ? [] : [{ label: `${count} ${noun} ${count === 1 ? "file" : "files"}`, marker }]);
 
-  const style: GitArcCardStyle = input.asRunStep ? "step" : CARD_STYLES[action];
+  const historyReport = action === "history" && state === "completed" ? input.historyReport ?? null : null;
+  // A report previews where the session stands while closed: its conflicts, or whether apply would land.
+  const style: GitArcCardStyle = input.asRunStep ? "step" : historyReport ? "cardPreview" : CARD_STYLES[action];
   const restack = action === "restack" && state === "completed" && input.restackResult ? summarizeGitArcRestack(input.restackResult) : null;
   // Only preview cards keep a result visible while closed: restack edits, edited files, or the first file list.
   const editRows = editResult ? createThreadGitArcEditSummaryRows(editResult.files) : [];
@@ -325,9 +371,9 @@ export function buildGitArcCard(input: {
     action,
     state,
     style,
-    label: stepLabel(stateLabels, state),
+    label: historyReport ? historyLabel(historyReport) : stepLabel(stateLabels, state),
     transferTarget: transfer,
-    subject: action === "rescind" || action === "restack" || action === "status" || action === "scope" || releasedCount !== null ? null : subjectName,
+    subject: action === "held" || action === "history" || action === "tree" || action === "rescind" || action === "restack" || action === "status" || action === "scope" || releasedCount !== null ? null : subjectName,
     releasedCount,
     statusCounts: status ? createThreadGitArcStatusCounts(status) : null,
     iconLabel: transfer ? "release claims to subagent" : adoptFromSubagent ? "adopt claims from subagent" : `${action} git arc`,
@@ -343,5 +389,6 @@ export function buildGitArcCard(input: {
     conflictedPaths: action === "unstash" ? receipt?.conflictedPaths ?? [] : [],
     editTotals: editResult?.phase === "applied" ? { additions: editResult.additions, deletions: editResult.deletions } : null,
     restack,
+    history: historyReport ? { report: historyReport, meta: historyMeta(historyReport) } : null,
   };
 }

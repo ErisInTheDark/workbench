@@ -26,7 +26,9 @@ import {
   getUnknownGitArcCommandRoute,
   getWorkbenchCommandRendering,
   isGitArcEditStep,
+  isGitArcHistoryStep,
   type GitArcEditStep,
+  type GitArcHistoryStep,
   type GitCheckpointCommitCommandIntent,
   type WorkbenchCommandPresentationName,
   type WorkbenchGitArcOperation,
@@ -45,6 +47,8 @@ const ARC_MATCHER_IDS = {
   continue: "git-arc.continue",
   diff: "git-arc.diff",
   edit: "git-arc.edit",
+  held: "git-arc.held",
+  history: "git-arc.history",
   plan: "git-arc.plan",
   propose: "git-arc.propose",
   release: "git-arc.release",
@@ -52,6 +56,7 @@ const ARC_MATCHER_IDS = {
   start: "git-arc.start",
   stack: "git-arc.stack",
   stash: "git-arc.stash",
+  tree: "git-arc.tree",
   unstack: "git-arc.unstack",
   unstash: "git-arc.unstash",
   planStart: "git-arc.plan-start",
@@ -72,6 +77,7 @@ export interface GitArcCommandIntent {
   disown?: boolean;
   dryRun?: boolean;
   editStep?: GitArcEditStep;
+  historyStep?: GitArcHistoryStep;
   fromPlan?: boolean;
   intentName: string | null;
   layerTitle?: string;
@@ -106,6 +112,8 @@ export const GIT_CHECKPOINT_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
   createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+claims(?:\s|$)/iu, id: ARC_MATCHER_IDS.claims, presentationName: "git_arc_claims" }),
   createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+scope(?:\s|$)/iu, id: ARC_MATCHER_IDS.scope, presentationName: "git_arc_scope" }),
   createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+status(?:\s|$)/iu, id: ARC_MATCHER_IDS.status, presentationName: "git_arc_status" }),
+  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+tree(?:\s|$)/iu, id: ARC_MATCHER_IDS.tree, presentationName: "git_arc_tree" }),
+  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+held(?:\s|$)/iu, id: ARC_MATCHER_IDS.held, presentationName: "git_arc_held" }),
   createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+reword(?:\s|$)/iu, id: ARC_MATCHER_IDS.propose, presentationName: "git_arc_reword" }),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+rescind(?:\s|$)/iu,
@@ -150,6 +158,14 @@ export const GIT_CHECKPOINT_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
       const intent = parseGitArcCommand(stage.text.trim());
       if (intent?.action !== "edit" || !intent.editStep) return null;
       return getWorkbenchCommandRendering(`git_arc_edit_${intent.editStep}`, {})?.result ?? null;
+    },
+  }),
+  CommandMatcher({
+    id: ARC_MATCHER_IDS.history,
+    match: ({ stage }) => {
+      const intent = parseGitArcCommand(stage.text.trim());
+      if (intent?.action !== "history" || !intent.historyStep) return null;
+      return getWorkbenchCommandRendering(`git_arc_history_${intent.historyStep}`, {})?.result ?? null;
     },
   }),
   createMatcher({
@@ -285,6 +301,10 @@ export function parseGitArcCommand(command: string): GitArcCommandIntent | null 
   if (action === "edit") {
     const step = tokens[cursor];
     return isGitArcEditStep(step) ? { action, editStep: step, intentName: null, paths: [], ref: null } : null;
+  }
+  if (action === "history") {
+    const step = tokens[cursor];
+    return isGitArcHistoryStep(step) ? { action, historyStep: step, intentName: null, paths: [], ref: null } : null;
   }
   if (action === "stack") {
     const [flag, value, ...extra] = tokens.slice(cursor);

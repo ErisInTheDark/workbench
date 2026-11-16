@@ -309,12 +309,18 @@ function workbenchMcpServerForTool(tool: string) {
   return definition.mcpCodeModeEligible ? "wb" : "wbex";
 }
 
-test("every exposed typed wb MCP tool has a semantic route", () => {
+test("every exposed typed wb MCP tool and every Git arc tool has a semantic route", () => {
   const commands = listWorkbenchAgentCommands();
+  const isGitArc = (definition: (typeof commands)[number]) => definition.words[0] === "git" && ["arc", "plan"].includes(definition.words[1] ?? "");
   const exposedNames = commands
-    .filter((definition) => !definition.mcpDeferred)
+    .filter((definition) => !definition.mcpDeferred || isGitArc(definition))
     .map(getWorkbenchAgentCommandToolName)
     .sort();
+  // A Git arc CLI call no matcher names renders as an "unrecognised action" card.
+  const unrecognised = commands.filter(isGitArc).map(definition => `wb ${definition.words.join(" ")}`).filter(command => (
+    getThreadCommandDisplay({ command, commandActions: [], cwd: PROJECT_ROOT, projectRootPath: PROJECT_ROOT }).claimedBy === "git-arc.unknown"
+  ));
+  assert.deepEqual(unrecognised, []);
   for (const tool of exposedNames) {
     assert.ok((WORKBENCH_COMMAND_PRESENTATION_NAMES as readonly string[]).includes(tool), tool);
     assert.ok(getWorkbenchMcpCommandRoute({

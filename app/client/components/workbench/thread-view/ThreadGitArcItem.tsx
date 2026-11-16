@@ -10,6 +10,7 @@ import { useContext, type ReactNode } from "react";
 
 import { describeGitArcFailure, type GitArcFailure } from "workbench-shared/workbench/git/git-arc-failures";
 import type { GitArcEditResult } from "workbench-shared/workbench/git/git-arc-edit-contracts";
+import type { GitArcHistoryReport } from "workbench-shared/workbench/git/git-arc-history";
 import { summarizeGitArcChanges } from "workbench-shared/workbench/git/git-arc-change-totals";
 import type { GitArcReceipt } from "workbench-shared/workbench/git/git-arc-receipts";
 import type { GitArcRestackResult } from "workbench-shared/workbench/git/git-arc-restack";
@@ -26,6 +27,7 @@ import ThreadGitArcCardBody from "./ThreadGitArcCardBody";
 import ThreadGitArcChangeTotals from "./ThreadGitArcChangeTotals";
 import ThreadGitArcCollapsedSummary, { ThreadGitArcStatusCounts } from "./ThreadGitArcCollapsedSummary";
 import ThreadGitArcFailure from "./ThreadGitArcFailure";
+import ThreadGitArcHistoryReport from "./ThreadGitArcHistoryReport";
 import ThreadCardHistoryContext from "./ThreadCardHistoryContext";
 import ThreadGitArcPresentationContext from "./ThreadGitArcPresentationContext";
 import ThreadStepRow from "./ThreadStepRow";
@@ -75,6 +77,7 @@ export default function ThreadGitArcItem ({
   operationSummaryRows = [],
   receipt,
   restackResult = null,
+  historyReport = null,
   statusFacts,
   statusIncomplete = false,
   statusOutput,
@@ -95,6 +98,8 @@ export default function ThreadGitArcItem ({
   receipt: GitArcReceipt | null;
   /** What a restack did, from its typed result or its CLI text. */
   restackResult?: GitArcRestackResult | null;
+  /** Where a stack history session stands, from its typed result or its CLI text. */
+  historyReport?: GitArcHistoryReport | null;
   statusFacts?: Partial<GitArcStatusPresentation> | null;
   statusIncomplete?: boolean;
   statusOutput?: string;
@@ -105,7 +110,7 @@ export default function ThreadGitArcItem ({
   const asRunStep = useContext(ThreadRowChromeContext) === "step";
   const card = buildGitArcCard({
     asRunStep, currentPlan: presentation?.gitArcPlan ?? null, editResult, failureReason, intent: commandIntent, interruptedBySteer,
-    name, outcome, receipt, restackResult, statusFacts, statusOutput, typedFailure,
+    historyReport, name, outcome, receipt, restackResult, statusFacts, statusOutput, typedFailure,
   });
   // The trailing slot carries totals, then progress; never internal ids.
   const line = {
@@ -116,6 +121,7 @@ export default function ThreadGitArcItem ({
     meta: [
       history?.failedAttempts ? <span key="attempts">{history.failedAttempts} failed {history.failedAttempts === 1 ? "attempt" : "attempts"}</span> : null,
       card.stackedProposalCount !== null ? <span key="proposals">{card.stackedProposalCount} {card.stackedProposalCount === 1 ? "proposal" : "proposals"}</span> : null,
+      ...card.history?.meta.map(fact => <span key={fact}>{fact}</span>) ?? [],
       card.editTotals ? <ThreadFileChangeTotals additions={card.editTotals.additions} deletions={card.editTotals.deletions} key="totals" />
         : operationSummaryRows.length ? (
           <ThreadGitArcChangeTotals totals={summarizeGitArcChanges(operationSummaryRows.map(row => ({ path: row.change.path, ...(row.summaryTotals ?? row.diff ?? parseUnifiedDiff(row.change.diff)) })))} key="totals" />
@@ -127,6 +133,7 @@ export default function ThreadGitArcItem ({
   const body = (
     <>
       {history ? <div>{history.content}</div> : null}
+      {card.history ? <ThreadGitArcHistoryReport report={card.history.report} /> : null}
       <ThreadGitArcCardBody card={card} editResult={editResult} operationDetails={operationDetails} statusIncomplete={statusIncomplete} statusOutput={statusOutput} />
     </>
   );
@@ -134,9 +141,10 @@ export default function ThreadGitArcItem ({
     return <div data-thread-git-arc-card={card.action}><ThreadStepRow {...line}>{body}</ThreadStepRow></div>;
   }
   // A preview keeps the result in view while closed; a failure there stays visible, like on any closed card that previews.
-  const preview = card.style === "cardPreview" && (card.preview || card.failure) ? (
+  const preview = card.style === "cardPreview" && (card.preview || card.history || card.failure) ? (
     <>
       {card.preview ? <ThreadGitArcCollapsedSummary content={card.preview} /> : null}
+      {card.history ? <ThreadGitArcHistoryReport preview report={card.history.report} /> : null}
       {card.failure ? <ThreadGitArcFailure failure={card.failure} /> : null}
     </>
   ) : undefined;

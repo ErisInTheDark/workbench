@@ -36,6 +36,7 @@ export type WorkbenchAgentCommandResponseKind =
   | "git-arc-continue"
   | "git-arc-diff"
   | "git-arc-edit"
+  | "git-arc-history"
   | "git-arc-plan"
   | "git-arc-propose"
   | "git-arc-release"

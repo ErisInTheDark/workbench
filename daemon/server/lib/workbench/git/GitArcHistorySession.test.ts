@@ -9,7 +9,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { after, test } from "node:test";
 
-import type { GitArcHistoryPlan } from "workbench-shared/workbench/git/git-arc-history";
+import { gitArcHistoryApplyRefuses, type GitArcHistoryPlan, type GitArcHistoryReport } from "workbench-shared/workbench/git/git-arc-history";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import operationUsage from "../../operation-usage";
 import { STACK_EDITOR_FIXTURE, type StackEditorFixtureState } from "./GitArcControllerTestFixtures";
@@ -35,7 +35,12 @@ async function branch<Key extends "spanDown" | "ledger" | "moved" | "swap">(key:
   const cwd = path.join(copy.bundleRoot, state.root);
   const repository = await WorkbenchGitRepository.open(cwd);
   const session = new GitArcHistorySession(repository, "owner");
-  const run = async (request: GitArcHistoryOperation) => await session.run(request);
+  const run = async (request: Exclude<GitArcHistoryOperation, { operation: "diff" }>) => {
+    const report = await session.run(request);
+    assert.ok(typeof report !== "string");
+    return report;
+  };
+  const diff = async (proposal: string) => String(await session.run({ operation: "diff", proposal }));
   const stackTip = async () => (await new GitArcRegistry(repository).find({ threadId: "owner" }))?.stackTip ?? null;
   const shape = async () => {
     const chain = await new GitArcStackController(repository).readChain(await stackTip());
@@ -50,8 +55,15 @@ async function branch<Key extends "spanDown" | "ledger" | "moved" | "swap">(key:
   ))));
   const scratch = (file: string) => path.join(cwd, ".workbench", "arc-history", "owner", ...file.split("/"));
   const status = async (proposalId: string) => (await new GitCheckpointStore(repository).readProposal("owner", proposalId)).metadata.status;
-  return { cwd, repository, run, scratch, shape, stackTip, state, status, tipFiles, worktree };
+  return { cwd, diff, repository, run, scratch, shape, stackTip, state, status, tipFiles, worktree };
 }
+
+/** Each rebuilt proposal's notes, as `<number>. <title>: <note>`. */
+function notes(report: GitArcHistoryReport) {
+  return report.layers.flatMap(layer => layer.proposals.flatMap(({ notes: list, number, title }) => list.map(note => `${number}. ${title}: ${note}`)));
+}
+
+const IDENTICAL_TOP = { differing: [], unexplained: [] };
 
 /** The span stack with `source` moved beneath `middle`, whose line 2 its line 3 edit sits against. */
 function sourceBelowMiddle(state: StackEditorFixtureState["spanDown"], onConflict: GitArcHistoryPlan["onConflict"]): GitArcHistoryPlan {
@@ -71,21 +83,28 @@ test("a reorder pauses on conflicts in scratch files, resumes after resolving, a
   const [shapeBefore, tipBefore, tipCommitBefore, worktreeBefore] = [await shape(), await tipFiles(SPAN_FILES), await stackTip(), await worktree(SPAN_FILES)];
 
   const started = await run({ operation: "start", plan: sourceBelowMiddle(state, "pause"), from: null });
-  assert.match(started, /Paused at step 3/u);
+  assert.equal(started.phase, "paused");
+  assert.equal(started.paused?.step, 3);
+  assert.deepEqual(started.paused?.files, ["span.txt"]);
+  assert.equal(started.paused?.scratchRoot, ".workbench/arc-history/owner");
   const first = await fs.readFile(scratch("span.txt"), "utf8");
   assert.match(first, /^<{7}/mu);
   await assert.rejects(run({ operation: "resolve", strategies: [], forget: [] }), /Conflict markers remain/u);
   await fs.writeFile(scratch("span.txt"), "1 t\n2\n3 s\n4\n5\n6 s\n7\n8\n9\n");
   const second = await run({ operation: "resolve", strategies: [], forget: [] });
-  assert.match(second, /Paused at step 4/u, "middle's line 2 now sits against the moved line 3");
+  assert.equal(second.paused?.step, 4, "middle's line 2 now sits against the moved line 3");
   await fs.writeFile(scratch("span.txt"), "1 t\n2 m\n3 s\n4\n5\n6 s\n7\n8\n9\n");
   const done = await run({ operation: "resolve", strategies: [], forget: [] });
-  assert.match(done, /Top tree check: identical/u);
+  assert.equal(done.phase, "finished");
+  assert.deepEqual(done.top, IDENTICAL_TOP);
+  assert.deepEqual(done.refusals, []);
   assert.deepEqual(await worktree(SPAN_FILES), worktreeBefore, "the session never touches the worktree");
   assert.equal(await stackTip(), tipCommitBefore, "nothing lands before apply");
 
   const applied = await run({ operation: "apply" });
-  assert.match(applied, /became 5 in 4/u);
+  assert.equal(applied.phase, "applied");
+  assert.deepEqual(applied.rebuilt, { proposals: 5, layers: 4 });
+  assert.ok(applied.undoable);
   assert.deepEqual((await shape()).map(({ title }) => title), ["one", "source first", "two", "four"]);
   assert.deepEqual(await tipFiles(SPAN_FILES), tipBefore);
   assert.deepEqual(await worktree(SPAN_FILES), worktreeBefore);
@@ -106,7 +125,9 @@ test("a resolution that changes the stacked result is refused at apply", async (
   await run({ operation: "resolve", strategies: [], forget: [] });
   // Dropping middle's line 2 here leaves the final span.txt short of what the stack holds.
   await fs.writeFile(scratch("span.txt"), "1 t\n2\n3 s\n4\n5\n6 s\n7\n8\n9\n");
-  assert.match(await run({ operation: "resolve", strategies: [], forget: [] }), /Apply refuses: no dropped proposal explains span\.txt/u);
+  const refused = await run({ operation: "resolve", strategies: [], forget: [] });
+  assert.deepEqual(refused.top?.unexplained, ["span.txt"]);
+  assert.ok(gitArcHistoryApplyRefuses(refused));
   await assert.rejects(run({ operation: "apply" }), /which no dropped proposal explains/u);
 });
 
@@ -114,9 +135,9 @@ test("defer finishes the same reorder without pausing, carrying overlapping hunk
   const { run, state, tipFiles } = await branch("spanDown");
   const tipBefore = await tipFiles(SPAN_FILES);
   const view = await run({ operation: "start", plan: sourceBelowMiddle(state, "defer"), from: null });
-  assert.doesNotMatch(view, /Paused/u);
-  assert.match(view, /carries overlapping hunks of span\.txt/u);
-  assert.match(view, /Top tree check: identical/u);
+  assert.equal(view.phase, "finished");
+  assert.ok(notes(view).includes("3. source: carries overlapping hunks of span.txt onward"));
+  assert.deepEqual(view.top, IDENTICAL_TOP);
   await run({ operation: "apply" });
   assert.deepEqual(await tipFiles(SPAN_FILES), tipBefore);
 });
@@ -137,7 +158,7 @@ test("a conflict-free plan keeps the top even when a deletion moves before the c
       ],
     },
   });
-  assert.match(view, /Top tree check: identical/u);
+  assert.deepEqual(view.top, IDENTICAL_TOP);
 });
 
 test("a conflict-free plan keeps the top when a reorder puts a file where a folder of the same name already is", async () => {
@@ -153,7 +174,7 @@ test("a conflict-free plan keeps the top when a reorder puts a file where a fold
       ],
     },
   });
-  assert.match(view, /Top tree check: identical/u);
+  assert.deepEqual(view.top, IDENTICAL_TOP);
   await run({ operation: "apply" });
   assert.deepEqual(await tipFiles(["node.txt", "node.txt/inner.txt"]), tipBefore);
 });
@@ -167,18 +188,25 @@ test("a rewind holds before its step, keeps earlier steps, and the remembered re
   await run({ operation: "resolve", strategies: [], forget: [] });
 
   const held = await run({ operation: "rewind", step: 3 });
-  assert.match(held, /Steps done: 2\/5/u);
-  assert.match(held, /Held before step 3/u);
+  assert.equal(held.phase, "held");
+  assert.deepEqual(held.steps, { done: 2, total: 5 });
+  assert.equal(held.paused?.step, 3);
   const resumed = await run({ operation: "resolve", strategies: [], forget: [] });
-  assert.doesNotMatch(resumed, /Paused/u);
-  assert.match(resumed, /reused your resolution of span\.txt/u);
+  assert.equal(resumed.phase, "finished");
+  assert.ok(notes(resumed).some(note => note.endsWith("reused your resolution of span.txt")));
 
   // Only the last layer's title changes, so every step is reused and nothing merges again.
   const plan = sourceBelowMiddle(state, "pause");
   plan.layers[3]!.title = "four renamed";
   const { usage, completion } = operationUsage.track("replan", async () => await run({ operation: "replan", plan }));
-  assert.match(await completion, /Layer 4: four renamed/u);
+  assert.equal((await completion).layers[3]?.title, "four renamed");
   assert.equal(usage.spawns["merge-tree"] ?? 0, 0);
+
+  // A hand resolution outranks the plan's strategy: under defer the same merge reuses it instead of carrying or pausing.
+  const deferred = await run({ operation: "replan", plan: sourceBelowMiddle(state, "defer") });
+  assert.equal(deferred.phase, "finished");
+  assert.ok(notes(deferred).some(note => note.endsWith("reused your resolution of span.txt")));
+  assert.ok(!notes(deferred).some(note => note.includes("carries overlapping hunks of span.txt")));
 });
 
 test("plans that do not fit the range are refused with every problem listed", async () => {
@@ -199,28 +227,28 @@ test("plans that do not fit the range are refused with every problem listed", as
 });
 
 test("hoisting a paused file carries only its overlapping hunks to the first proposal touching it", async () => {
-  const { run, state, tipFiles } = await branch("spanDown");
+  const { diff, run, state, tipFiles } = await branch("spanDown");
   const tipBefore = await tipFiles(SPAN_FILES);
   await run({ operation: "start", plan: sourceBelowMiddle(state, "pause"), from: null });
   const view = await run({ operation: "resolve", strategies: [{ path: "span.txt", strategy: "hoist" }], forget: [] });
-  assert.doesNotMatch(view, /Paused/u);
-  assert.match(view, /1\. target[^\n]*\n {5}takes overlapping hunks of span\.txt/u);
+  assert.equal(view.phase, "finished");
+  assert.ok(notes(view).includes("1. target: takes overlapping hunks of span.txt hoisted from later proposals"));
   // Middle's line 2 sits against source's line 3, so only it moves down to target; source and extra keep their own lines.
-  assert.match(await run({ operation: "diff", proposal: "1" }), /^\+2 m$/mu);
-  assert.match(await run({ operation: "diff", proposal: "3" }), /^\+6 s$/mu);
-  assert.match(await run({ operation: "diff", proposal: "5" }), /^\+9 x$/mu);
+  assert.match(await diff("1"), /^\+2 m$/mu);
+  assert.match(await diff("3"), /^\+6 s$/mu);
+  assert.match(await diff("5"), /^\+9 x$/mu);
   await run({ operation: "apply" });
   assert.deepEqual(await tipFiles(SPAN_FILES), tipBefore);
 });
 
 test("hoisting a whole file moves its entire change to the first proposal touching it", async () => {
-  const { run, state, tipFiles } = await branch("spanDown");
+  const { diff, run, state, tipFiles } = await branch("spanDown");
   const tipBefore = await tipFiles(SPAN_FILES);
   await run({ operation: "start", plan: sourceBelowMiddle(state, "pause"), from: null });
   const view = await run({ operation: "resolve", strategies: [{ path: "span.txt", strategy: "hoist-whole" }], forget: [] });
-  assert.doesNotMatch(view, /Paused/u);
-  assert.match(view, /1\. target[^\n]*\n {5}writes the final span\.txt/u);
-  assert.doesNotMatch(await run({ operation: "diff", proposal: "5" }), /span\.txt/u);
+  assert.equal(view.phase, "finished");
+  assert.ok(notes(view).some(note => note.startsWith("1. target: writes the final span.txt")));
+  assert.doesNotMatch(await diff("5"), /span\.txt/u);
   await run({ operation: "apply" });
   assert.deepEqual(await tipFiles(SPAN_FILES), tipBefore);
 });
@@ -253,8 +281,8 @@ test("a partition takes a file family from the old top without merging, and rest
     },
   }));
   const view = await completion;
-  assert.match(view, /"rest" collects 3 proposals/u);
-  assert.match(view, /Top tree check: identical/u);
+  assert.equal(view.unplaced.length, 3);
+  assert.deepEqual(view.top, IDENTICAL_TOP);
   assert.equal(usage.spawns["merge-tree"] ?? 0, 0);
   await run({ operation: "apply" });
   assert.deepEqual(await shape(), [{ title: "shared", proposals: ["shared"] }, { title: "files", proposals: ["first", "the rest"] }]);
@@ -277,8 +305,8 @@ test("a pinned proposal keeps exactly its own change: a conflict on it pauses wi
     },
   });
   // Moved first, second's line 1 edit meets the base's original line; deferring would change what "second" holds.
-  assert.match(view, /Paused at step 1/u);
-  assert.match(view, /pinned "second" conflicts on shared\.txt/u);
+  assert.equal(view.paused?.step, 1);
+  assert.match(view.paused?.reason ?? "", /pinned "second" conflicts on shared\.txt/u);
 });
 
 test("apply refuses once the stack moved, and undo refuses once the new stack was built on", async () => {

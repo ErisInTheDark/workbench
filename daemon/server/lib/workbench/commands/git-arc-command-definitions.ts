@@ -572,8 +572,10 @@ const restack = defineWorkbenchAgentCommand({
 type HistoryOperation = Extract<GitCheckpointRequest, { action: "arcHistory" }>["operation"];
 const rootOption = { rootId: requiredText.optional().describe("Workspace root whose repository's stack the session rewrites; the caller's by default.") };
 
+/** Every operation answers a history report but `diff`, which answers a unified diff. */
 function historyRequest(operation: HistoryOperation, callerThreadId: string | null, cwd: string, fields: Record<string, unknown> = {}) {
-  return postWorkbenchAgentCommand("/api/git-checkpoint", { action: "arcHistory", operation, ...baseBody(callerThreadId, cwd), ...fields });
+  return postWorkbenchAgentCommand("/api/git-checkpoint", { action: "arcHistory", operation, ...baseBody(callerThreadId, cwd), ...fields },
+    operation === "diff" ? "native" : "git-arc-history");
 }
 
 function historyRoot(flags: WorkbenchAgentCommandFlags) {
