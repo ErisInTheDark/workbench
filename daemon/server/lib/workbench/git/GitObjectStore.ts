@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 import zlib from "node:zlib";
 
 import { withBulkIo } from "../../bulk-io-lane";
+import { yieldEventLoopSlice } from "../../event-loop-slice";
 import ByteBoundedCache from "../../byte-bounded-cache";
 import ownedBuffer from "../../owned-buffer";
 import GitPackIndex from "./GitPackIndex";
@@ -58,11 +59,25 @@ const SYNC_INFLATE = { finishFlush: zlib.constants.Z_SYNC_FLUSH } as const;
  * main thread, where a thread-pool round trip costs more and queues behind other work.
  */
 const SYNC_BYTES = 16 * 1_024;
+/** Highly compressible objects inflate to megabytes from a few compressed bytes, so sync inflates also cap their output. */
+const SYNC_INFLATED_BYTES = 64 * 1_024;
 
 const inflateAsync = promisify(zlib.inflate);
 
-async function inflate(compressed: Buffer) {
-  return compressed.length <= SYNC_BYTES ? zlib.inflateSync(compressed) : await withBulkIo(async () => await inflateAsync(compressed));
+function isOutputTooLarge(error: unknown) {
+  return errorCode(error) === "ERR_BUFFER_TOO_LARGE";
+}
+
+/** `size` is the inflated size when the caller knows it (pack entries); loose objects only learn it by inflating. */
+async function inflate(compressed: Buffer, size?: number) {
+  if (compressed.length <= SYNC_BYTES && (size === undefined || size <= SYNC_INFLATED_BYTES)) {
+    try {
+      return zlib.inflateSync(compressed, { maxOutputLength: SYNC_INFLATED_BYTES });
+    } catch (error) {
+      if (!isOutputTooLarge(error)) throw error;
+    }
+  }
+  return await withBulkIo(async () => await inflateAsync(compressed));
 }
 
 function errorCode(error: unknown) {
@@ -208,6 +223,8 @@ export default class GitObjectStore {
   }
 
   async #object(id: string, mode: GitObjectReadMode): Promise<GitObjectReadResult> {
+    // Small pack reads and inflates run synchronously, so a batch of thousands would otherwise hold the loop throughout.
+    await yieldEventLoopSlice();
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const listing = this.#listing;
       try {
@@ -350,7 +367,7 @@ export default class GitObjectStore {
 
   async #inflateEntry(pack: Pack, offset: number, entry: Entry) {
     const { dataEnd } = await this.#file(pack);
-    const data = await inflate(await this.#bytes(pack, entry.dataStart, pack.index.entryEnd(offset, dataEnd)));
+    const data = await inflate(await this.#bytes(pack, entry.dataStart, pack.index.entryEnd(offset, dataEnd)), entry.size);
     if (data.length !== entry.size) throw new Error(`Git pack ${pack.packFile} object at ${offset} inflates to the wrong size.`);
     return data;
   }
@@ -385,6 +402,8 @@ export default class GitObjectStore {
       else ({ pack, offset } = next);
     }
     for (let link = chain.length - 1; link >= 0; link -= 1) {
+      // Each link copies and patches the whole object; a long chain of a large file is seconds of synchronous work.
+      await yieldEventLoopSlice();
       const { pack: linkPack, offset: linkOffset, entry } = chain[link]!;
       base = { type: base.type, data: applyGitDelta(base.data, await this.#inflateEntry(linkPack, linkOffset, entry)) };
       this.#rememberBase(linkPack, linkOffset, base);

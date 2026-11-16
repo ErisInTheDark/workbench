@@ -35,6 +35,8 @@ async function repository(context: TestContext, format: "sha1" | "sha256" = "sha
   await fs.mkdir(root, { recursive: true });
   const git = gitAt(root);
   await git(["init", "-q", "-b", "main", `--object-format=${format}`]);
+  // A few compressed bytes inflating to a megabyte, past any synchronous inflate cap.
+  await fs.writeFile(path.join(root, "zeros.bin"), Buffer.alloc(1_024 * 1_024));
   const lines = Array.from({ length: 400 }, (_, line) => `line ${line} of a file long enough to delta well\n`);
   for (let version = 0; version < 8; version += 1) {
     lines[version * 7] = `changed in version ${version}\n`;

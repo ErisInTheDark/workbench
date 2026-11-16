@@ -9,8 +9,7 @@
  * reads of already found objects from GitImmutableObjects and bills the rest to the current tracked operations.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { setImmediate as nextTurn } from "node:timers/promises";
-
+import { yieldEventLoopSlice } from "../../event-loop-slice";
 import operationUsage from "../../operation-usage";
 import GitImmutableObjects, { isFullGitObjectId } from "./GitImmutableObjects";
 import GitObjectStore, { type GitObjectReadMode, type GitObjectReadResult } from "./GitObjectStore";
@@ -39,19 +38,10 @@ async function closeStores(scope: Scope) {
 
 const sharedScopes = new WeakMap<GitObjectReadScope, Scope>();
 
-/** Synchronous work a ref-scaling loop may run before handing the event loop back. */
-const SLICE_BUDGET_MS = 16;
-let sliceStartedAt = performance.now();
-
 export default class GitObjectReadSession {
-  /**
-   * Yields one macrotask once the current synchronous slice exceeds its budget. Arc metadata loops scale with a
-   * thread's ref history, so they call this per item to keep any single event-loop block bounded.
-   */
+  /** Arc metadata loops scale with a thread's ref history, so they call this per item to keep any block bounded. */
   static async yieldSlice() {
-    if (performance.now() - sliceStartedAt < SLICE_BUDGET_MS) return;
-    await nextTurn();
-    sliceStartedAt = performance.now();
+    await yieldEventLoopSlice();
   }
 
   /** Opens a scope that `run` can re-enter across steps that yield in between, such as per-layer gate holds. */
@@ -132,6 +122,8 @@ export default class GitObjectReadSession {
 
   /** Full-id reads of objects any earlier operation found are answered from memory; only the rest reach the store. */
   static async read(root: string, expressions: string[], mode: GitObjectReadMode = "contents"): Promise<GitObjectReadResult[]> {
+    // Cache hits settle without an event loop turn, so walks over thousands of cached objects would never yield.
+    await yieldEventLoopSlice();
     return await this.run(async () => {
       const cache = GitImmutableObjects.shared;
       const results = expressions.map(expression => isFullGitObjectId(expression) ? cache.get(root, expression, mode) : null);

@@ -743,7 +743,18 @@ export default class WorkbenchGitArcFeature {
           }
           let response: Response;
           try {
-            response = effectiveRequest.action === "arcTransferClaims" && transferDestination
+            // Held bytes ride the held listing; keeping it an object skips serialising and reparsing a listing that
+            // spans every other thread's claims, which held the event loop for seconds on big projects.
+            const heldWithBytes = effectiveRequest.action === "arcHeld" && Boolean(effectiveRequest.contents || effectiveRequest.diskDigests)
+              && !usesWorkspaceController(project, effectiveRequest);
+            response = heldWithBytes && effectiveRequest.action === "arcHeld"
+              ? await this.withHeldContents(effectiveRequest.diskDigests ?? null, await this.readUnderGate(project.cwd, async () => ({
+                repositories: [await this.controller.readHeldPaths({
+                  cwd: effectiveRequest.cwd, threadId: effectiveRequest.threadId, holdOwn: effectiveRequest.holdOwn,
+                  signal: this.lifecycleSignal(signal), stackParentThreadId: stackFamily?.parentThreadId ?? null,
+                })],
+              })), this.lifecycleSignal(signal))
+              : effectiveRequest.action === "arcTransferClaims" && transferDestination
               ? Response.json(await this.options.transitions.ownership([owner.threadId, transferDestination.threadId], async () => await this.workspaceController.releaseToChild(project, {
                 cwd: project.cwd, threadId: owner.threadId,
                 destination: transferDestination, paths: effectiveRequest.paths,
@@ -806,7 +817,7 @@ export default class WorkbenchGitArcFeature {
               } satisfies GitArcClaimViewResult);
             }
             // Held bytes come from immutable baselines, so they too are read after the Git gate is released.
-            if (response.ok && effectiveRequest.action === "arcHeld" && (effectiveRequest.contents || effectiveRequest.diskDigests)) {
+            if (!heldWithBytes && response.ok && effectiveRequest.action === "arcHeld" && (effectiveRequest.contents || effectiveRequest.diskDigests)) {
               response = await this.withHeldContents(effectiveRequest.diskDigests ?? null, await response.json() as GitArcHeldPathsResult, this.lifecycleSignal(signal));
             }
             // Only an owner reading its own status has viewed its accepted rows; the stamp takes its own lease.
