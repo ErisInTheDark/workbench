@@ -23,7 +23,7 @@
  * included, are re-hashed, retry staging while another writer rewrites a file mid-read (worktree-indexing-retry),
  * and scoped worktree reads pass literal pathspecs; listRefsContaining finds refs holding a commit in one walk;
  * buildFileChanges/buildChangeTotals/buildFileChangeSummaries list changed files in-process, then diff them in pathspec batches
- * that fit the command line, with at most four Git processes in flight. listIgnoredWorktreePaths walks wholly-ignored
+ * that fit the command line, with at most four Git processes in flight (totals for every change take one unscoped diff). listIgnoredWorktreePaths walks wholly-ignored
  * folders itself so oversized ignored scopes fail fast. Git children never take optional index locks;
  * real-index writers (resetMixedPaths, writeIndexTree, restorePaths, restoreWorktree, refreshStaleIndexStat, checkoutTreeTransition)
  * first clear provably orphaned locks; checkoutTreeTransition moves index and worktree between two commits' trees like a checkout,
@@ -1504,12 +1504,22 @@ export default class WorkbenchGitRepository {
   async buildChangeTotals(from: string | null, to: string, paths: string[], signal?: AbortSignal) {
     if (!paths.length) return [];
     const base = await this.contentBase(from);
-    const changedPaths = await this.listChangedPaths(base, to, paths, signal);
+    const allChanged = await this.listAllChangedPaths(base, to, signal);
+    const changedPaths = filterPathsByScopes(allChanged, paths);
+    if (!changedPaths.length) return [];
     const limit = gitProcessLimit();
-    const totals = (await Promise.all(this.pathspecBatches(changedPaths).map(async batch => (
+    const sorted = (totals: ReturnType<typeof parseGitChangeTotalsOutput>) => totals.sort((left, right) => left.path.localeCompare(right.path));
+    // Asking for every change needs no pathspecs, which spares Git matching thousands of them against both trees.
+    if (changedPaths.length === allChanged.length) {
+      try {
+        return sorted(await this.diffTotalsBatch(base, to, [], limit, signal));
+      } catch (error) {
+        if (!isStdoutCapacityError(error)) throw error;
+      }
+    }
+    return sorted((await Promise.all(this.pathspecBatches(changedPaths).map(async batch => (
       await this.diffTotalsBatch(base, to, batch, limit, signal)
-    )))).flat();
-    return totals.sort((left, right) => left.path.localeCompare(right.path));
+    )))).flat());
   }
 
   /** `buildFileChanges` without patch text (`diff` is empty), for callers that only show which files changed and by how much. */

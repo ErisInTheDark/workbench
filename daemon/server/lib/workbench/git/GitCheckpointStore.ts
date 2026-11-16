@@ -349,6 +349,16 @@ export default class GitCheckpointStore {
     };
   }
 
+  /** The ref naming each of the thread's checkpoint commits, from one listing of its timeline; absent ones are missing. */
+  async checkpointRefsFor(threadId: string, commits: readonly string[]) {
+    const wanted = new Set(commits.map(normalizeCommit));
+    const refs = new Map<string, string>();
+    for (const { ref, value } of await this.repository.listRefsWithValues(checkpointNamespace(threadId))) {
+      if (wanted.has(value) && !refs.has(value)) refs.set(value, ref);
+    }
+    return refs;
+  }
+
   async readCheckpoint(threadId: string, rawCommit: string): Promise<StoredCheckpoint> {
     const namespace = checkpointNamespace(threadId);
     const original = normalizeCommit(rawCommit);

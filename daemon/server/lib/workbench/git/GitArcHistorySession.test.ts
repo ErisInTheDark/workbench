@@ -28,7 +28,7 @@ after(async () => { await Promise.all(copies.map(async copy => await copy.dispos
 const SPAN_FILES = ["doc.txt", "extra.txt", "middle.txt", "source.txt", "span.txt", "target.txt"];
 const LEDGER_FILES = ["shared.txt", "first.txt", "second.txt", "third.txt"];
 
-async function branch<Key extends "spanDown" | "ledger" | "moved">(key: Key) {
+async function branch<Key extends "spanDown" | "ledger" | "moved" | "swap">(key: Key) {
   const copy = await fixtures.copy(STACK_EDITOR_FIXTURE);
   copies.push(copy);
   const state = copy.state[key] as StackEditorFixtureState[Key];
@@ -140,6 +140,24 @@ test("a conflict-free plan keeps the top even when a deletion moves before the c
   assert.match(view, /Top tree check: identical/u);
 });
 
+test("a conflict-free plan keeps the top when a reorder puts a file where a folder of the same name already is", async () => {
+  const { run, state, tipFiles } = await branch("swap");
+  const tipBefore = await tipFiles(["node.txt", "node.txt/inner.txt"]);
+  const view = await run({
+    operation: "start", from: null,
+    plan: {
+      onConflict: "defer", pinned: [], drop: [],
+      layers: [
+        { title: "folder", proposals: [{ from: [state.folder], title: "folder", description: "" }] },
+        { title: "file", proposals: [{ from: [state.file], title: "file", description: "" }] },
+      ],
+    },
+  });
+  assert.match(view, /Top tree check: identical/u);
+  await run({ operation: "apply" });
+  assert.deepEqual(await tipFiles(["node.txt", "node.txt/inner.txt"]), tipBefore);
+});
+
 test("a rewind holds before its step, keeps earlier steps, and the remembered resolution reapplies visibly", async () => {
   const { run, scratch, state } = await branch("spanDown");
   await run({ operation: "start", plan: sourceBelowMiddle(state, "pause"), from: null });
@@ -180,13 +198,29 @@ test("plans that do not fit the range are refused with every problem listed", as
   });
 });
 
-test("hoisting a paused file moves its whole change to the first proposal touching it and finishes", async () => {
+test("hoisting a paused file carries only its overlapping hunks to the first proposal touching it", async () => {
   const { run, state, tipFiles } = await branch("spanDown");
   const tipBefore = await tipFiles(SPAN_FILES);
   await run({ operation: "start", plan: sourceBelowMiddle(state, "pause"), from: null });
   const view = await run({ operation: "resolve", strategies: [{ path: "span.txt", strategy: "hoist" }], forget: [] });
   assert.doesNotMatch(view, /Paused/u);
+  assert.match(view, /1\. target[^\n]*\n {5}takes overlapping hunks of span\.txt/u);
+  // Middle's line 2 sits against source's line 3, so only it moves down to target; source and extra keep their own lines.
+  assert.match(await run({ operation: "diff", proposal: "1" }), /^\+2 m$/mu);
+  assert.match(await run({ operation: "diff", proposal: "3" }), /^\+6 s$/mu);
+  assert.match(await run({ operation: "diff", proposal: "5" }), /^\+9 x$/mu);
+  await run({ operation: "apply" });
+  assert.deepEqual(await tipFiles(SPAN_FILES), tipBefore);
+});
+
+test("hoisting a whole file moves its entire change to the first proposal touching it", async () => {
+  const { run, state, tipFiles } = await branch("spanDown");
+  const tipBefore = await tipFiles(SPAN_FILES);
+  await run({ operation: "start", plan: sourceBelowMiddle(state, "pause"), from: null });
+  const view = await run({ operation: "resolve", strategies: [{ path: "span.txt", strategy: "hoist-whole" }], forget: [] });
+  assert.doesNotMatch(view, /Paused/u);
   assert.match(view, /1\. target[^\n]*\n {5}writes the final span\.txt/u);
+  assert.doesNotMatch(await run({ operation: "diff", proposal: "5" }), /span\.txt/u);
   await run({ operation: "apply" });
   assert.deepEqual(await tipFiles(SPAN_FILES), tipBefore);
 });

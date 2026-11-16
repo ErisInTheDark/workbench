@@ -12,10 +12,9 @@ const nonEmptyString = z.string().trim().min(1);
 
 /**
  * `pause` stops for the agent; `defer` keeps clean hunks in place and carries overlapping ones to the last proposal
- * touching the file; `defer-whole` carries the file's whole remaining change there; `hoist` moves the file's whole
- * change to the first proposal touching it.
+ * touching the file; `hoist` carries overlapping ones to the first; the `-whole` forms move the file's whole change.
  */
-export const GitArcHistoryStrategySchema = z.enum(["pause", "defer", "defer-whole", "hoist"]);
+export const GitArcHistoryStrategySchema = z.enum(["pause", "defer", "defer-whole", "hoist", "hoist-whole"]);
 export type GitArcHistoryStrategy = z.infer<typeof GitArcHistoryStrategySchema>;
 
 export const GitArcHistoryPlanProposalSchema = z.object({

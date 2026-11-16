@@ -3,6 +3,8 @@
  * - default GitTreeObjects: tree diffs and path surgery in-process, reading through the operation's object reader (parsing
  *   and name-indexing each cached tree once) and writing loose objects.
  * - GitTreeEntry: one raw tree entry; name bytes are kept so untouched entries re-serialise byte-for-byte.
+ * - GitTreeEdit: a path's replacement entry, or null to remove it.
+ * - isTree: whether an entry is a directory.
  */
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import GitObjectReadSession from "./GitObjectReadSession";
@@ -20,7 +22,7 @@ export type GitTreeEdit = Pick<GitTreeEntry, "id" | "mode"> | null;
 
 const TREE_MODE = "40000";
 
-function isTree(entry: Pick<GitTreeEntry, "mode"> | null | undefined) {
+export function isTree(entry: Pick<GitTreeEntry, "mode"> | null | undefined) {
   return entry?.mode === TREE_MODE;
 }
 
@@ -137,8 +139,8 @@ export default class GitTreeObjects {
     return changed;
   }
 
-  /** The entries at each path (null when absent); paths name files, so directories read as absent. */
-  async entriesAt(tree: string | null, paths: readonly string[]) {
+  /** The entries at each path (null when absent); paths name files, so directories read as absent unless `folders`. */
+  async entriesAt(tree: string | null, paths: readonly string[], { folders = false } = {}) {
     const found = new Map<string, GitTreeEdit>(paths.map(candidate => [candidate, null]));
     const walk = async (id: string, prefix: string, wanted: readonly string[]): Promise<void> => {
       const entries = entriesByName(await this.readTree(id));
@@ -149,7 +151,7 @@ export default class GitTreeObjects {
         const head = separator < 0 ? relative : relative.slice(0, separator);
         if (separator < 0) {
           const entry = entries.get(head);
-          if (entry && !isTree(entry)) found.set(candidate, { id: entry.id, mode: entry.mode });
+          if (entry && (folders || !isTree(entry))) found.set(candidate, { id: entry.id, mode: entry.mode });
         } else {
           const children = nested.get(head);
           if (children) children.push(candidate);

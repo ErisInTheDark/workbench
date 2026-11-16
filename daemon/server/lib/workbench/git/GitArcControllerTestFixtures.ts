@@ -5,7 +5,7 @@
  * - CONTROLLER_OPERATIONS_FIXTURE: shared prepared histories for the controller battery.
  * - ControllerFixtureState: branch paths and prepared checkpoint/proposal identities.
  * - STACK_OPERATIONS_FIXTURE/StackFixtureState: prepared stack layer branches and their proposal identities.
- * - STACK_EDITOR_FIXTURE/StackEditorFixtureState: stacks whose layers share files, seal one proposal twice, span folds across conflicting layers, or move a folder under a fold, for revision and restack rebuilds.
+ * - STACK_EDITOR_FIXTURE/StackEditorFixtureState: stacks whose layers share files, seal one proposal twice, span folds across conflicting layers, move a folder under a fold, or swap a file for a folder, for revision, restack and history rebuilds.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -343,7 +343,7 @@ export const STACK_EDITOR_FIXTURE = {
     message: "base",
   }],
   name: "stack-editor-states",
-  revision: 5,
+  revision: 6,
   prepare: async ({ bundleRoot, repositoryRoot }) => {
     const controller = new WorkbenchGitCheckpointController();
     const fork = async (name: string) => {
@@ -470,9 +470,22 @@ export const STACK_EDITOR_FIXTURE = {
     const movedSource = await propose(moved, ["new/d.txt"], "source");
     await controller.stackArc({ cwd: moved, threadId: "owner", title: "three" });
 
+    // swap: layer one `file` adds node.txt, layer two `folder` turns node.txt into node.txt/inner.txt.
+    const swap = await fork("swap");
+    await controller.createAndStartPlan({ cwd: swap, threadId: "owner", intentName: "swap", paths: ["node.txt"] });
+    await write(swap, "node.txt", "file\n");
+    const swapFile = await propose(swap, ["node.txt"], "file");
+    await controller.stackArc({ cwd: swap, threadId: "owner", title: "file" });
+    await fs.rm(path.join(swap, "node.txt"));
+    await write(swap, "node.txt/inner.txt", "inner\n");
+    await controller.editArcClaims({ cwd: swap, threadId: "owner", inherit: true, addPaths: ["node.txt/inner.txt"] });
+    const swapFolder = await propose(swap, ["node.txt", "node.txt/inner.txt"], "folder");
+    await controller.stackArc({ cwd: swap, threadId: "owner", title: "folder" });
+
     const relative = (root: string) => path.relative(bundleRoot, root);
     return {
       moved: { root: relative(moved), source: movedSource, target: movedTarget },
+      swap: { file: swapFile, folder: swapFolder, root: relative(swap) },
       spanDown: await spanStack("span-down"),
       spanUp: await spanStack("span-up"),
       spanUpPartial: await spanStack("span-up-partial"),

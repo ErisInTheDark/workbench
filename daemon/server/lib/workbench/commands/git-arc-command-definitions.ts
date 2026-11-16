@@ -602,14 +602,14 @@ const historyStart = defineWorkbenchAgentCommand({
   },
 });
 
-const historyStrategyFlags = ["--pause", "--defer", "--defer-whole", "--hoist"] as const;
+const historyStrategyFlags = ["--pause", "--defer", "--defer-whole", "--hoist", "--hoist-whole"] as const;
 
 const historyResolve = defineWorkbenchAgentCommand({
-  description: "Continue the paused stack history session: read resolved scratch files back (they must hold no conflict markers), or settle paused files by strategy (--defer carries overlapping hunks to the last proposal touching the file, --defer-whole its whole remaining change, --hoist its whole change to the first), remembering every hand resolution. --forget drops a remembered resolution that was wrong.",
+  description: "Continue the paused stack history session: read resolved scratch files back (they must hold no conflict markers), or settle paused files by strategy (--defer carries overlapping hunks to the last proposal touching the file, --hoist to the first; the -whole forms move the file's whole change), remembering every hand resolution. --forget drops a remembered resolution that was wrong.",
   helpGroups: ["git-arc"],
   mcpDeferred: true,
   words: ["git", "arc", "history", "resolve"],
-  usage: "wb git arc history resolve [--defer|--defer-whole|--hoist|--pause <file>]... [--forget <file>]... [--root <root>]",
+  usage: "wb git arc history resolve [--defer|--defer-whole|--hoist|--hoist-whole|--pause <file>]... [--forget <file>]... [--root <root>]",
   inputSchema: z.object({
     strategies: z.array(z.object({ path: requiredText, strategy: GitArcHistoryStrategySchema }).strict()).default([]),
     forget: paths.default([]),
