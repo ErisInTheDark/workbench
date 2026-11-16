@@ -97,6 +97,9 @@ test("scoped reload checks do not open unrelated worktree files", { skip: proces
   await fs.writeFile(path.join(repoRoot, "source.ts"), "before\n");
   const unrelatedPath = path.join(repoRoot, "editor.tsx");
   await fs.writeFile(unrelatedPath, "before\n");
+  // Files written in the same instant as an index are racily clean, and any index write rechecks those by reading them.
+  const past = new Date(Date.now() - 60_000);
+  for (const file of ["source.ts", unrelatedPath]) await fs.utimes(path.resolve(repoRoot, file), past, past);
   await git("add", ".");
   await git("commit", "-m", "baseline");
   await fs.writeFile(path.join(repoRoot, "source.ts"), "after!\n");
@@ -216,6 +219,41 @@ test("large scoped reads preserve exact path ownership without writing Git objec
     [untrackedBaselinePath],
   );
   assert.deepEqual(await listObjectPaths(repoRoot), objectsBefore);
+});
+
+test("reload snapshots rehash only files changed since the real index, and still hold every change", async (context) => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-reload-stat-seed-");
+  const repoRoot = temporary.path;
+  context.after(async () => { await temporary.dispose(); });
+  const git = async (...args: string[]) => (await run("git", args, { cwd: repoRoot })).stdout;
+  await git("init");
+  await git("config", "user.email", "workbench@example.invalid");
+  await git("config", "user.name", "Workbench test");
+  const probePath = path.join(repoRoot, "read-probe.cjs");
+  const markerPath = path.join(repoRoot, "unchanged-read");
+  await fs.writeFile(probePath, [
+    "const fs = require('node:fs');",
+    `fs.writeFileSync(${JSON.stringify(markerPath)}, 'opened');`,
+    "process.stdout.write(fs.readFileSync(0));",
+  ].join("\n"));
+  await fs.writeFile(path.join(repoRoot, ".gitignore"), "read-probe.cjs\nunchanged-read\n");
+  await fs.writeFile(path.join(repoRoot, ".gitattributes"), "unchanged.ts filter=read-probe\n");
+  await git("config", "filter.read-probe.clean", `"${process.execPath.replaceAll("\\", "/")}" "${probePath.replaceAll("\\", "/")}"`);
+  await fs.writeFile(path.join(repoRoot, "unchanged.ts"), "same\n");
+  await fs.writeFile(path.join(repoRoot, "edited.ts"), "before\n");
+  // Older than the index, so Git trusts the index's stat data instead of treating the files as racily clean.
+  const past = new Date(Date.now() - 60_000);
+  for (const file of ["unchanged.ts", "edited.ts", ".gitattributes", ".gitignore"]) await fs.utimes(path.join(repoRoot, file), past, past);
+  await git("add", ".");
+  await git("commit", "-m", "baseline");
+  await fs.rm(markerPath);
+  await fs.writeFile(path.join(repoRoot, "edited.ts"), "after\n");
+
+  const repository = new ReloadDirtSnapshotRepository(repoRoot);
+  const tree = await repository.writeWorktreeTree();
+  assert.equal(await git("cat-file", "-p", `${tree}:edited.ts`), "after\n");
+  assert.deepEqual(await repository.listWorktreeChangedPaths("HEAD", ["unchanged.ts", "edited.ts"]), ["edited.ts"]);
+  await assert.rejects(fs.access(markerPath), { code: "ENOENT" }, "files unchanged since the real index must not be rehashed");
 });
 
 test("reload snapshots commit without a configured Git identity", async (context) => {

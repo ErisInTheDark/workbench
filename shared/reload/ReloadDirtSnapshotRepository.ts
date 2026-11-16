@@ -97,9 +97,7 @@ export default class ReloadDirtSnapshotRepository implements ReloadDirtSnapshotR
   async listWorktreeChangedPaths(baseTreeish: string, paths: string[], signal?: AbortSignal) {
     const batches = pathBatches(paths);
     if (!batches.length) return [];
-    return await this.withTemporaryIndex(async (indexPath) => {
-      const env = { ...process.env, GIT_INDEX_FILE: indexPath, GIT_OPTIONAL_LOCKS: "0" };
-      await this.run(["read-tree", baseTreeish], env, signal);
+    return await this.withTemporaryIndex(baseTreeish, async (env) => {
       const changed = new Set<string>();
       for (const batch of batches) {
         const [tracked, untracked] = await Promise.all([
@@ -109,7 +107,7 @@ export default class ReloadDirtSnapshotRepository implements ReloadDirtSnapshotR
         for (const sourcePath of [...parseNullPaths(tracked), ...parseNullPaths(untracked)]) changed.add(sourcePath);
       }
       return [...changed].sort((left, right) => left.localeCompare(right));
-    });
+    }, signal);
   }
 
   async listWorktreePaths(signal?: AbortSignal) {
@@ -149,9 +147,7 @@ export default class ReloadDirtSnapshotRepository implements ReloadDirtSnapshotR
   }
 
   async writeWorktreeTree() {
-    return await this.withTemporaryIndex(async (indexPath) => {
-      const env = { ...process.env, GIT_INDEX_FILE: indexPath };
-      await this.run(["read-tree", "HEAD"], env);
+    return await this.withTemporaryIndex("HEAD", async (env) => {
       await this.run(["add", "-A", "--", "."], env);
       return (await this.run(["write-tree"], env)).trim();
     });
@@ -209,12 +205,43 @@ export default class ReloadDirtSnapshotRepository implements ReloadDirtSnapshotR
     });
   }
 
-  private async withTemporaryIndex<TValue>(operation: (indexPath: string) => Promise<TValue>) {
+  /**
+   * A temporary index holding `treeish`. It starts as a copy of the real index, whose stat data `read-tree -m` keeps for
+   * every entry the tree matches, so Git rehashes only files that changed instead of the whole worktree. A real index
+   * that is missing or unmerged leaves a plain read.
+   */
+  private async withTemporaryIndex<TValue>(
+    treeish: string,
+    operation: (env: NodeJS.ProcessEnv) => Promise<TValue>,
+    signal?: AbortSignal,
+  ) {
     const temporary = await WorkbenchTemporaryDirectory.create("workbench-reload-index-");
     try {
-      return await operation(path.join(temporary.path, "index"));
+      const indexPath = path.join(temporary.path, "index");
+      const env = { ...process.env, GIT_INDEX_FILE: indexPath, GIT_OPTIONAL_LOCKS: "0" };
+      const seeded = await this.copyRealIndex(indexPath);
+      try {
+        await this.run(["read-tree", ...(seeded ? ["-m"] : []), treeish], env, signal);
+      } catch (error) {
+        if (!seeded || signal?.aborted) throw error;
+        await this.run(["read-tree", treeish], env, signal);
+      }
+      return await operation(env);
     } finally {
       await temporary.dispose();
+    }
+  }
+
+  #realIndexPath: string | null = null;
+
+  /** False when there is no real index to start from, which only costs the stat data. */
+  private async copyRealIndex(target: string) {
+    try {
+      this.#realIndexPath ??= (await this.run(["rev-parse", "--path-format=absolute", "--git-path", "index"])).trim();
+      await fs.copyFile(this.#realIndexPath, target);
+      return true;
+    } catch {
+      return false;
     }
   }
 }
