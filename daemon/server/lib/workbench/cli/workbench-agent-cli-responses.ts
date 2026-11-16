@@ -10,6 +10,9 @@ import type { WorkbenchSubagentSummary } from "workbench-shared/types";
 import { createGitArcOperationRejected, formatGitArcFailureReceipt, GitArcFailureEnvelopeSchema } from "workbench-shared/workbench/git/git-arc-failures";
 import type { GitArcMcpResult } from "workbench-shared/workbench/git/git-arc-mcp-result";
 
+/** JSON answers up to this size print indented; larger ones print as the daemon sent them. */
+const PRETTY_JSON_MAX_CHARS = 256 * 1_024;
+
 export interface WorkbenchAgentCliAdaptedResponse {
   exitCode: number;
   stderr: string;
@@ -29,6 +32,8 @@ export function adaptWorkbenchAgentCliResponse({
   request: WorkbenchAgentCliRequest;
   text: string;
 }): WorkbenchAgentCliAdaptedResponse {
+  // Re-indenting megabytes of JSON (held file contents, say) blocked the daemon's event loop for seconds.
+  if (httpOk && request.responseKind === "json" && text.length > PRETTY_JSON_MAX_CHARS) return raw(text.endsWith("\n") ? text : `${text}\n`);
   const payload = parseRecord(text);
   if (!httpOk) {
     const failureEnvelope = GitArcFailureEnvelopeSchema.safeParse(payload);

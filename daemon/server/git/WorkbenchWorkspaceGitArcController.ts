@@ -274,11 +274,14 @@ export default class WorkbenchWorkspaceGitArcController {
       this.findMemberLifecycleStates(members, threadId),
       this.listIgnoredPatchPaths(project, members, absolutePaths),
     ]);
-    const lifecycle = memberStates.length ? this.aggregateLifecycle(project, memberStates) : null;
     const roots = [...project.project.roots].sort((left, right) => right.root.length - left.root.length);
-    const claimedPaths = lifecycle?.phase === "active" ? lifecycle.claimedPaths : [];
+    // Every Edit runs this check, so claims resolve straight from repository paths: qualifying thousands of them for
+    // display and parsing them back held the event loop for hundreds of milliseconds on big arcs.
+    const active = memberStates.some(({ state }) => state.phase === "active");
     // Same rule as arc ownership: an entry covers itself and anything beneath it, whether or not it exists yet.
-    const claims = new GitArcPathSet(claimedPaths.map((claimedPath) => comparable(this.parseRootPath(project, claimedPath, project.root.id).absolute)));
+    const claims = new GitArcPathSet(active
+      ? memberStates.flatMap(({ member, state }) => state.claimedPaths.map(claimedPath => comparable(path.resolve(member.repoRoot, claimedPath))))
+      : []);
     const daemonScratch = project.project.kind === "daemon" ? isDaemonWorkspacePath : () => false;
     // Deleting a folder destroys every root nested in it, so only a real claim admits one.
     const holdsOtherRoot = (absolute: string) => roots.some(({ root }) => comparable(root) !== absolute && isInside(root, absolute));
@@ -779,6 +782,7 @@ export default class WorkbenchWorkspaceGitArcController {
   }
 
   private rootForRepoPath(member: RepoMember, repoPath: string) {
+    if (member.roots.length === 1) return member.roots[0]!;
     const absolute = path.resolve(member.repoRoot, repoPath);
     return [...member.roots].filter((root) => isInside(absolute, root.root))
       .sort((left, right) => comparable(right.root).length - comparable(left.root).length)[0] ?? member.roots[0]!;
