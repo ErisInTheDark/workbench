@@ -236,6 +236,7 @@ export default class GitArcLifecycleController {
     }, { expectedCheckpointCommit: current.checkpointCommit });
     const outcomeUpdate = await store.prepareOutcome(input.threadId, {
       acceptedProposals,
+      acceptedLineage: true,
       committedSha: acceptedProposals.at(-1)?.headSha ?? null,
       proposalId: current.proposalId ?? null,
       sourceCheckpoint: checkpoint.checkpointCommit,

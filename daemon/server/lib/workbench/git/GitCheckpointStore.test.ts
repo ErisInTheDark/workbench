@@ -355,6 +355,24 @@ test("receipt history preserves nearest ledgers through empty outcomes and ignor
   await assert.rejects(controller.readAcceptedOutcomes({ ...input, checkpointCommit: corrupt }), /metadata is invalid/u);
 });
 
+test("an outcome holding its whole lineage's acceptances answers there, even empty, without reading the timeline", async (context) => {
+  const repository = new HistoryRepository(8);
+  context.mock.method(WorkbenchGitRepository, "open", async () => repository);
+  const receipt = { commitSha: "a".repeat(40), headSha: "b".repeat(40), proposalId: "accepted" };
+  const outcome = (index: number, acceptedProposals: typeof receipt[], acceptedLineage: boolean) => JSON.stringify({
+    acceptedProposals, ...acceptedLineage ? { acceptedLineage: true } : {}, committedSha: null, proposalId: null,
+    sourceCheckpoint: historyCommit(index), status: "continued", successorCheckpoint: historyCommit(index + 1), version: 1,
+  });
+  // 7's marked outcome is the lineage's answer, so the walk never reaches the older receipt at 3.
+  repository.outcomes.set(outcomeRef("history", historyCommit(3)), outcome(3, [receipt], false));
+  repository.outcomes.set(outcomeRef("history", historyCommit(7)), outcome(7, [], true));
+  const controller = new GitArcProposalController();
+  const input = { cwd: pathForHistory, threadId: "history", checkpointCommit: historyCommit(8) };
+  repository.reads = 0;
+  assert.deepEqual(await controller.readAcceptedOutcomes(input), []);
+  assert.ok(repository.reads <= 4, `a lineage outcome one step back took ${repository.reads} reads`);
+});
+
 test("receipt history retains ownership, alias resolution, plan boundaries and failures", async (context) => {
   const repository = new HistoryRepository(4);
   context.mock.method(WorkbenchGitRepository, "open", async () => repository);

@@ -1,4 +1,7 @@
-/* No production exports. Tests protect strict-add query cost, combined-claim semantics and rejected-mutation preservation. */
+/*
+ * No production exports. Tests protect strict-add query cost, combined-claim semantics, rejected-mutation preservation
+ * and claim edits staying off the whole checkpoint timeline.
+ */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -7,6 +10,7 @@ import test from "node:test";
 import GitArcLifecycleController from "./GitArcLifecycleController";
 import { GitCheckpointDirtyPathsError } from "./GitArcPlanController";
 import GitArcRegistry from "./GitArcRegistry";
+import GitCheckpointStore from "./GitCheckpointStore";
 import GitTestFixtureCache from "./GitTestFixtureCache";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
@@ -135,6 +139,19 @@ test("strict addition reads only ownership before rejecting overlap and preserve
   assert.equal(await repository.writeIndexTree(), indexBefore);
   assert.equal(await fs.readFile(selected, "utf8"), selectedBefore);
   assert.equal(await fs.readFile(dirty, "utf8"), "unclaimed work\n");
+});
+
+test("claim edits answer accepted proposals from the outcome the previous edit left, not by walking the lineage", async (context) => {
+  const fixture = await new GitTestFixtureCache().copy(SRC_BASE_FIXTURE);
+  context.after(fixture.dispose);
+  const controller = new WorkbenchGitCheckpointController();
+  const owner = { cwd: fixture.root, threadId: "long-lineage" };
+  await controller.createAndStartPlan({ ...owner, intentName: "long lineage", paths: ["src/one.test.ts"] });
+  for (const name of ["a", "b", "c", "d"]) await controller.editArcClaims({ ...owner, inherit: true, addPaths: [`${name}.txt`] });
+  const timelineReads = context.mock.method(GitCheckpointStore.prototype as unknown as { checkpointIndex(threadId: string): Promise<unknown> }, "checkpointIndex");
+  const edited = await controller.editArcClaims({ ...owner, inherit: true, addPaths: ["e.txt"] });
+  assert.deepEqual(edited.addedClaims, ["e.txt"]);
+  assert.equal(timelineReads.mock.callCount(), 0, "the edit read the whole checkpoint timeline");
 });
 
 test("ordinary additions reactivate owned baseline guards without admitting unrelated or sibling dirt", async (context) => {

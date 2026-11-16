@@ -1447,6 +1447,7 @@ export default class GitArcProposalController {
           const nextOutcomeRef = outcomeRef(threadId, sourceCheckpoint);
           const outcomeBlob = await repository.writeBlob(`${JSON.stringify({
             acceptedProposals,
+            ...remappedOutcome?.acceptedLineage ? { acceptedLineage: true as const } : {},
             committedSha: nextCommit,
             proposalId: proposal.metadata.proposalId,
             sourceCheckpoint,
@@ -1757,6 +1758,8 @@ export default class GitArcProposalController {
           acceptedProposals.push({ commitSha: amendedCommit, headSha: newHead, proposalId });
           const outcomeBlob = await repository.writeBlob(`${JSON.stringify({
             acceptedProposals,
+            // The receipts are the active source's lineage acceptances, so on that source the list is the whole lineage's.
+            ...transition.sourceCheckpoint === remappedSource ? { acceptedLineage: true as const } : {},
             committedSha: amendedCommit,
             proposalId,
             sourceCheckpoint: transition.sourceCheckpoint,
@@ -1887,6 +1890,8 @@ export default class GitArcProposalController {
     });
     const outcomeUpdate = await store.prepareOutcome(threadId, {
       acceptedProposals: batch.accepted,
+      // The batch began from the source lineage's acceptances, so on that source the list is the whole lineage's.
+      ...transition.sourceCheckpoint === batch.activeSource.checkpointCommit ? { acceptedLineage: true as const } : {},
       committedSha: last.committedSha,
       proposalId: last.proposal.metadata.proposalId,
       sourceCheckpoint: transition.sourceCheckpoint,

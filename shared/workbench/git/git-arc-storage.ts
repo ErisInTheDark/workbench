@@ -96,6 +96,8 @@ export interface ProposalMetadata {
 
 export interface ArcOutcome {
   acceptedProposals?: Array<{ commitSha: string; headSha: string; proposalId: string }>;
+  /** `acceptedProposals` is every acceptance on the source checkpoint's lineage, even when empty, so lookups stop here. */
+  acceptedLineage?: true;
   committedSha: string | null;
   proposalId: string | null;
   sourceCheckpoint: string;

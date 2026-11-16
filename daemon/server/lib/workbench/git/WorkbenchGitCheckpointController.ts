@@ -548,6 +548,7 @@ export default class WorkbenchGitCheckpointController {
     const previousOutcome = await readArcOutcome(repository, threadId, checkpoint.checkpointCommit);
     const outcomeUpdate = await prepareArcOutcome(repository, threadId, {
       acceptedProposals: previousOutcome?.acceptedProposals ?? [],
+      ...previousOutcome?.acceptedLineage ? { acceptedLineage: true as const } : {},
       committedSha: previousOutcome?.committedSha ?? null,
       proposalId: previousOutcome?.proposalId ?? null,
       sourceCheckpoint: checkpoint.checkpointCommit,
@@ -1600,6 +1601,7 @@ export default class WorkbenchGitCheckpointController {
         const previousOutcome = await readArcOutcome(releasingArc.repository, threadId, checkpoint.checkpointCommit);
         const outcomeUpdate = await prepareArcOutcome(releasingArc.repository, threadId, {
           acceptedProposals: previousOutcome?.acceptedProposals ?? [],
+          ...previousOutcome?.acceptedLineage ? { acceptedLineage: true as const } : {},
           committedSha: previousOutcome?.committedSha ?? null,
           proposalId: previousOutcome?.proposalId ?? null,
           sourceCheckpoint: checkpoint.checkpointCommit,

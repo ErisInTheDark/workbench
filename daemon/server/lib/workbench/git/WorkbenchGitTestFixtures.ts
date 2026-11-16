@@ -348,7 +348,7 @@ const specsByGitTestFile = new Map<string, GitTestFileSpec>([
   ], nested: false }],
   ["GitArcLifecycleController.test.ts", { fixtures: [
     demand(SRC_ARC_READY_FIXTURE, 1),
-    demand(SRC_BASE_FIXTURE, 3),
+    demand(SRC_BASE_FIXTURE, 4),
   ], nested: false }],
   ["git-arc-claim-expansion.test.ts", { fixtures: [
     demand(SRC_BASE_FIXTURE, 2),
