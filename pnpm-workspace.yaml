@@ -42,6 +42,9 @@ trustPolicyExclude:
 overrides:
   esbuild@>=0.27.3 <0.28.1: '>=0.28.1'
   postcss@<8.5.10: '>=8.5.10'
+  # react-scan asks for "latest"; .pnpmfile.mjs refuses floating specs until pinned here
+  react-doctor: 0.9.18
+  react-grab: 0.2.0
 patchedDependencies:
   tsx@4.23.13: patches/tsx@4.23.13.patch
   zod@4.3.6: patches/zod@4.3.6.patch
