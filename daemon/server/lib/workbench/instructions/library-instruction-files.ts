@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - LibraryInstructionFile/LibraryInstructionFileGeneration: Workbench Library aliases for generic per-generation instruction contracts. Keywords: instructions, library, imports, generation.
- * - createLibraryInstructionFileGeneration: create a fresh instruction graph rooted at the Workbench Library. Keywords: instructions, library, generation.
+ * - createLibraryInstructionFileGeneration: open a fresh instruction graph rooted at the Workbench Library. Keywords: instructions, library, generation.
  */
 
 import { workbenchLibraryRoot } from "../../workbench-library-paths";
@@ -18,10 +18,10 @@ interface LibraryInstructionFileGenerationOptions {
   readonly rootPath?: string;
 }
 
-export function createLibraryInstructionFileGeneration(
+export async function createLibraryInstructionFileGeneration(
   options: LibraryInstructionFileGenerationOptions = {},
-): LibraryInstructionFileGeneration {
-  return createInstructionFileGeneration({
+): Promise<LibraryInstructionFileGeneration> {
+  return await createInstructionFileGeneration({
     rootPath: options.rootPath ?? workbenchLibraryRoot,
     scopeLabel: "the Workbench Library",
   });

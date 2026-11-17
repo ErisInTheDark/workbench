@@ -20,14 +20,14 @@ test("a later layer replaces an earlier mode or checklist of the same name; othe
   assert.deepEqual(overlays.checklists.map(entry => entry.items[0]?.label), ["Project"]);
 });
 
-test("bundled default and subagent workflows declare the full loop, gated on checklists their prompt declares", () => {
-  const files = createInstructionFileGeneration({ rootPath: instructionRoot, scopeLabel: "repository instructions" });
-  const base = readWorkbenchInstructionLayer(files.render("AGENTS.md"));
-  const workflows = new Map(files.list("wb/workflows").map(workflow => [workflow.key, workflow]));
+test("bundled default and subagent workflows declare the full loop, gated on checklists their prompt declares", async () => {
+  const files = await createInstructionFileGeneration({ rootPath: instructionRoot, scopeLabel: "repository instructions" });
+  const base = readWorkbenchInstructionLayer(await files.render("AGENTS.md"));
+  const workflows = new Map((await files.list("wb/workflows")).map(workflow => [workflow.key, workflow]));
   for (const key of ["default", "subagent"]) {
     const workflow = workflows.get(key);
     assert.ok(workflow, key);
-    const { checklists, modes } = mergeWorkbenchInstructionLayers([base, readWorkbenchInstructionLayer(files.render(workflow.relativePath))]);
+    const { checklists, modes } = mergeWorkbenchInstructionLayers([base, readWorkbenchInstructionLayer(await files.render(workflow.relativePath))]);
     assert.deepEqual(modes.map(mode => mode.name), ["Inspect", "Brief", "Implement", "Review"], key);
     const declared = new Set(checklists.map(entry => entry.id));
     assert.deepEqual(modes.flatMap(mode => mode.proofs.filter(family => !declared.has(family))), [], key);

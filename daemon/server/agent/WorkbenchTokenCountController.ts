@@ -137,7 +137,7 @@ export default class WorkbenchTokenCountController {
     if (signal.aborted) throw signal.reason;
 
     try {
-      const corpus = buildProjectInstructionTokenCorpus({
+      const corpus = await buildProjectInstructionTokenCorpus({
         cwd: project.cwd,
         roots: [{ rootPath: project.root.root }],
       });

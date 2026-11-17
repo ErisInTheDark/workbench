@@ -47,7 +47,7 @@ import {
   listWorkbenchInstructionMechanics,
 } from "./workbench-instruction-mechanics";
 import { filterWorkbenchInstructionContent } from "./instruction-context-filter";
-import type { RenderedInstructionContent } from "./instruction-file-generation";
+import { trimRenderedContent } from "./instruction-file-generation";
 import { readWorkbenchInstructionLayer } from "./instruction-overlay-catalogue";
 import type { WorkbenchActivatedSkillCatalog, WorkbenchPromptContext, WorkbenchPromptInstructions } from "./workbench-prompt-types";
 
@@ -82,13 +82,13 @@ function getPrimaryPromptRoot(context: WorkbenchPromptContext) {
   return context.roots?.find((root) => root.isPrimary) ?? context.roots?.[0] ?? null;
 }
 
-function readLibraryAgentDefinition(
+async function readLibraryAgentDefinition(
   relativePath: string,
   definitionPath: string,
   instructionFiles: LibraryInstructionFileGeneration,
   options: { requireUserInvocable: boolean },
-): WorkbenchAgentDefinition {
-  const content = instructionFiles.render(relativePath);
+): Promise<WorkbenchAgentDefinition> {
+  const content = await instructionFiles.render(relativePath);
   const frontmatter = parseFrontmatterBlock(content);
   if (options.requireUserInvocable && frontmatter?.get("user-invocable") === "false") {
     throw new Error("Library agent is not user-invocable.");
@@ -103,10 +103,10 @@ function readLibraryAgentDefinition(
   };
 }
 
-function readDefaultAgentDefinition(
+async function readDefaultAgentDefinition(
   instructionFiles: LibraryInstructionFileGeneration,
 ) {
-  return readLibraryAgentDefinition(
+  return await readLibraryAgentDefinition(
     DEFAULT_AGENT_FILE_NAME,
     DEFAULT_AGENT_FILE_NAME,
     instructionFiles,
@@ -120,13 +120,13 @@ async function readSelectedAgentDefinition(
 ) {
   const selectedAgentPath = normalizeWorkbenchAgentPath(context.agentPath);
   if (!selectedAgentPath) {
-    return readDefaultAgentDefinition(instructionFiles);
+    return await readDefaultAgentDefinition(instructionFiles);
   }
 
   try {
     if (isWorkbenchLibraryAgentPath(selectedAgentPath)) {
       const relativePath = selectedAgentPath.slice("library:".length).replace(/^\/+/u, "");
-      return readLibraryAgentDefinition(
+      return await readLibraryAgentDefinition(
         relativePath,
         selectedAgentPath,
         instructionFiles,
@@ -177,12 +177,12 @@ function buildAgentRuntimeSlots(agentDefinition: WorkbenchAgentDefinition) {
   };
 }
 
-function buildWorkflowContent(
+async function buildWorkflowContent(
   context: WorkbenchPromptContext,
   instructionFiles: LibraryInstructionFileGeneration,
 ) {
   const activeWorkflowIds = new Set((context.workflowIds ?? []).map((workflowId) => workflowId.trim().toLowerCase()).filter(Boolean));
-  const workflows = instructionFiles.list("wb/workflows");
+  const workflows = await instructionFiles.list("wb/workflows");
   const selectedWorkflows = activeWorkflowIds.size
     ? workflows.filter((workflow) => activeWorkflowIds.has(workflow.key))
     : [];
@@ -191,11 +191,11 @@ function buildWorkflowContent(
     ...(context.instructionInjections ?? {}),
   };
   return selectedWorkflows.length
-    ? selectedWorkflows.map((workflow) => [
+    ? (await Promise.all(selectedWorkflows.map(async (workflow) => [
       `## ${workflow.key}`,
       `Source: ${workflow.absolutePath}`,
-      instructionFiles.render(workflow.relativePath, workflowSlots),
-    ].join("\n")).join("\n\n")
+      await instructionFiles.render(workflow.relativePath, workflowSlots),
+    ].join("\n")))).join("\n\n")
     : "No active Workbench workflow is selected for this thread.";
 }
 
@@ -234,26 +234,6 @@ function joinInstructionSections(sections: Array<string | null | undefined>) {
     .join("\n\n") || null;
 }
 
-function trimRenderedInstructionContent(rendered: RenderedInstructionContent): RenderedInstructionContent {
-  const content = rendered.content.trim();
-  const outputStart = content ? rendered.content.indexOf(content) : 0;
-  const outputEnd = outputStart + content.length;
-  return {
-    content,
-    sources: rendered.sources.flatMap((source) => {
-      const overlapStart = Math.max(source.outputStart, outputStart);
-      const overlapEnd = Math.min(source.outputEnd, outputEnd);
-      if (overlapStart >= overlapEnd) return [];
-      return [{
-        ...source,
-        outputEnd: overlapEnd - outputStart,
-        outputStart: overlapStart - outputStart,
-        sourceStart: source.sourceStart + overlapStart - source.outputStart,
-      }];
-    }),
-  };
-}
-
 async function listProjectSkillsForPrompt(context: WorkbenchPromptContext) {
   const promptRoot = getPrimaryPromptRoot(context);
   if (!promptRoot?.rootPath.trim()) {
@@ -279,7 +259,7 @@ export async function buildWorkbenchPromptInstructions(context: WorkbenchPromptC
 
   const voice = context.role === "voice-to-text";
   if (voice) context = { ...context, workflowIds: ["voice-to-text"] };
-  const instructionFiles = createLibraryInstructionFileGeneration();
+  const instructionFiles = await createLibraryInstructionFileGeneration();
   const [agentDefinition, skills, instructionPacks] = await Promise.all([
     voice ? Promise.resolve(null) : readSelectedAgentDefinition(context, instructionFiles),
     context.skills ?? listWorkbenchPromptSkills(context),
@@ -293,16 +273,16 @@ export async function buildWorkbenchPromptInstructions(context: WorkbenchPromptC
       ? "No additional Workbench skills were detected."
       : skills.map(formatWorkbenchSkillCatalogEntry).join("\n"),
     "subagent.identity": buildSubagentIdentity(context),
-    "workflow.content": buildWorkflowContent(context, instructionFiles),
+    "workflow.content": await buildWorkflowContent(context, instructionFiles),
     "workspace.roots.list": formatWorkspaceRoots(context.roots),
     "voice.instruction-packs": voice ? buildInstructionPackSections(instructionPacks) ?? "" : "",
   };
 
-  const renderedBaseInstructions = trimRenderedInstructionContent(
-    instructionFiles.renderWithSources(AGENTS_FILE_NAME, slots),
+  const renderedBaseInstructions = trimRenderedContent(
+    await instructionFiles.renderWithSources(AGENTS_FILE_NAME, slots),
   );
   const baseInstructions = renderedBaseInstructions.content;
-  const projectContent = voice ? null : buildProjectInstructionContent(context);
+  const projectContent = voice ? null : await buildProjectInstructionContent(context);
   const developerInstructions = voice ? null : joinInstructionSections([
     buildProjectInstructionSection(projectContent),
     buildInstructionPackSections(instructionPacks),
@@ -320,7 +300,7 @@ export async function buildWorkbenchPromptInstructions(context: WorkbenchPromptC
 /** One Workbench Library instruction file as currently edited, imports expanded; runtime slots are left for the caller. */
 export async function readWorkbenchLibraryInstruction(relativePath: string) {
   await ensureWorkbenchPromptFiles();
-  return createLibraryInstructionFileGeneration().render(relativePath);
+  return await (await createLibraryInstructionFileGeneration()).render(relativePath);
 }
 
 export async function buildWorkbenchActivatedSkillCatalog(
@@ -338,7 +318,7 @@ export async function buildWorkbenchThreadUtilityDeveloperInstructions(
 ): Promise<string | null> {
   await ensureWorkbenchPromptFiles();
 
-  const instructionFiles = createLibraryInstructionFileGeneration();
+  const instructionFiles = await createLibraryInstructionFileGeneration();
   const utilityMechanics = new Set([
     "browse",
     "git",
@@ -350,12 +330,11 @@ export async function buildWorkbenchThreadUtilityDeveloperInstructions(
     "task-status",
     "task-title",
   ]);
-  return joinInstructionSections(
-    instructionFiles
-      .list("wb/mechanics")
+  return joinInstructionSections(await Promise.all(
+    (await instructionFiles.list("wb/mechanics"))
       .filter((file) => utilityMechanics.has(file.key))
-      .map((file) => instructionFiles.render(file.relativePath)),
-  );
+      .map(async (file) => await instructionFiles.render(file.relativePath)),
+  ));
 }
 
 const WorkbenchPromptFiles = {

@@ -2,10 +2,13 @@
  * Exports:
  * - InstructionFile/InstructionFileGeneration: active instruction file and per-generation resolver contracts. Keywords: instructions, files, generation.
  * - InstructionSourceSpan/RenderedInstructionContent: rendered text provenance back to active source files.
- * - createInstructionFileGeneration: resolve root-bounded Markdown files, recursive imports, globs, overrides, and opaque runtime slots. Keywords: imports, glob, cycle, runtime, root.
+ * - trimRenderedContent: trim rendered text while keeping its source spans aligned.
+ * - createInstructionFileGeneration: resolve root-bounded Markdown files, recursive imports, globs, overrides, and opaque runtime slots;
+ *   fails when the root is missing, and reads files asynchronously so slow file opens never hold the event loop. Keywords: imports, glob, cycle, runtime, root.
  */
 
-import fs from "node:fs";
+import type { Dirent } from "node:fs";
+import fs from "node:fs/promises";
 import path from "node:path";
 
 export interface InstructionFile {
@@ -16,10 +19,10 @@ export interface InstructionFile {
 }
 
 export interface InstructionFileGeneration {
-  list(relativeDirectory: string): InstructionFile[];
-  read(relativePath: string): InstructionFile;
-  render(relativePath: string, slots?: Readonly<Record<string, string | null | undefined>>): string;
-  renderWithSources(relativePath: string, slots?: Readonly<Record<string, string | null | undefined>>): RenderedInstructionContent;
+  list(relativeDirectory: string): Promise<InstructionFile[]>;
+  read(relativePath: string): Promise<InstructionFile>;
+  render(relativePath: string, slots?: Readonly<Record<string, string | null | undefined>>): Promise<string>;
+  renderWithSources(relativePath: string, slots?: Readonly<Record<string, string | null | undefined>>): Promise<RenderedInstructionContent>;
 }
 
 export interface InstructionSourceSpan {
@@ -63,6 +66,12 @@ function sliceRenderedContent(rendered: RenderedInstructionContent, start: numbe
   };
 }
 
+export function trimRenderedContent(rendered: RenderedInstructionContent): RenderedInstructionContent {
+  const content = rendered.content.trim();
+  const start = content ? rendered.content.indexOf(content) : 0;
+  return sliceRenderedContent(rendered, start, start + content.length);
+}
+
 function compareText(left: string, right: string) {
   return left < right ? -1 : left > right ? 1 : 0;
 }
@@ -104,11 +113,11 @@ function formatImportFailure(message: string, chain: readonly string[]) {
   return new Error(`${message}\nImport chain: ${chain.join(" -> ")}`);
 }
 
-export function createInstructionFileGeneration(
+export async function createInstructionFileGeneration(
   options: InstructionFileGenerationOptions,
-): InstructionFileGeneration {
+): Promise<InstructionFileGeneration> {
   const rootPath = path.resolve(options.rootPath);
-  const realRootPath = fs.realpathSync.native(rootPath);
+  const realRootPath = await fs.realpath(rootPath);
   const activePaths = new Map<string, string>();
   const expandedContent = new Map<string, RenderedInstructionContent>();
   const files = new Map<string, InstructionFile>();
@@ -123,9 +132,8 @@ export function createInstructionFileGeneration(
     return { absolutePath, relativePath: normalizedPath };
   };
 
-  const assertRealPathInsideRoot = (absolutePath: string) => {
-    const realPath = fs.realpathSync.native(absolutePath);
-    const relativeRealPath = path.relative(realRootPath, realPath);
+  const assertRealPathInsideRoot = async (absolutePath: string) => {
+    const relativeRealPath = path.relative(realRootPath, await fs.realpath(absolutePath));
     if (
       relativeRealPath === ".."
       || relativeRealPath.startsWith(`..${path.sep}`)
@@ -135,11 +143,11 @@ export function createInstructionFileGeneration(
     }
   };
 
-  const fileExists = (relativePath: string) => {
+  const fileExists = async (relativePath: string) => {
     try {
       const absolutePath = resolveInsideRoot(relativePath).absolutePath;
-      const isFile = fs.statSync(absolutePath).isFile();
-      if (isFile) assertRealPathInsideRoot(absolutePath);
+      const isFile = (await fs.stat(absolutePath)).isFile();
+      if (isFile) await assertRealPathInsideRoot(absolutePath);
       return isFile;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
@@ -147,15 +155,15 @@ export function createInstructionFileGeneration(
     }
   };
 
-  const resolveActivePath = (requestedPath: string) => {
+  const resolveActivePath = async (requestedPath: string) => {
     const normalizedRequest = withMarkdownExtension(normalizeRelativePath(requestedPath), options.scopeLabel);
     const cached = activePaths.get(normalizedRequest);
     if (cached) return cached;
     resolveInsideRoot(normalizedRequest);
     const overridePath = getOverridePath(normalizedRequest);
-    const activePath = fileExists(overridePath)
+    const activePath = await fileExists(overridePath)
       ? overridePath
-      : fileExists(normalizedRequest)
+      : await fileExists(normalizedRequest)
         ? normalizedRequest
         : null;
     if (!activePath) {
@@ -165,13 +173,13 @@ export function createInstructionFileGeneration(
     return activePath;
   };
 
-  const readExactFile = (relativePath: string) => {
+  const readExactFile = async (relativePath: string) => {
     const normalizedPath = normalizeRelativePath(relativePath);
     const cached = files.get(normalizedPath);
     if (cached) return cached;
     const { absolutePath } = resolveInsideRoot(normalizedPath);
-    assertRealPathInsideRoot(absolutePath);
-    const sourceContent = fs.readFileSync(absolutePath, "utf8").replace(/\r\n?/gu, "\n");
+    await assertRealPathInsideRoot(absolutePath);
+    const sourceContent = (await fs.readFile(absolutePath, "utf8")).replace(/\r\n?/gu, "\n");
     const content = sourceContent.trim();
     const file: InstructionFile = {
       absolutePath,
@@ -188,15 +196,15 @@ export function createInstructionFileGeneration(
     return file;
   };
 
-  const read = (relativePath: string) => readExactFile(resolveActivePath(relativePath));
+  const read = async (relativePath: string) => await readExactFile(await resolveActivePath(relativePath));
 
-  const list = (relativeDirectory: string) => {
+  const list = async (relativeDirectory: string) => {
     const normalizedDirectory = normalizeRelativePath(relativeDirectory).replace(/\/+$/u, "");
     const { absolutePath } = resolveInsideRoot(normalizedDirectory);
-    let entries: fs.Dirent[];
+    let entries: Dirent[];
     try {
-      assertRealPathInsideRoot(absolutePath);
-      entries = fs.readdirSync(absolutePath, { withFileTypes: true });
+      await assertRealPathInsideRoot(absolutePath);
+      entries = await fs.readdir(absolutePath, { withFileTypes: true });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
@@ -214,9 +222,9 @@ export function createInstructionFileGeneration(
       }
     }
 
-    return Array.from(activeEntries.entries())
+    return await Promise.all(Array.from(activeEntries.entries())
       .sort(([left], [right]) => compareText(left, right))
-      .map(([, entry]) => readExactFile(path.posix.join(normalizedDirectory, entry.fileName)));
+      .map(async ([, entry]) => await readExactFile(path.posix.join(normalizedDirectory, entry.fileName))));
   };
 
   const resolveImportPath = (sourcePath: string, importPath: string, chain: readonly string[]) => {
@@ -230,7 +238,7 @@ export function createInstructionFileGeneration(
     return resolvedPath;
   };
 
-  const expandFile = (file: InstructionFile, chain: readonly string[]): RenderedInstructionContent => {
+  const expandFile = async (file: InstructionFile, chain: readonly string[]): Promise<RenderedInstructionContent> => {
     if (chain.includes(file.relativePath)) {
       throw formatImportFailure(
         `Instruction import cycle detected in ${options.scopeLabel}.`,
@@ -274,16 +282,16 @@ export function createInstructionFileGeneration(
       const resolvedPath = resolveImportPath(file.relativePath, importPath, nextChain);
       try {
         if (resolvedPath.endsWith("/*")) {
-          const importedFiles = list(resolvedPath.slice(0, -2));
+          const importedFiles = await list(resolvedPath.slice(0, -2));
           if (!importedFiles.length) {
             throw new Error(`Instruction glob is empty in ${options.scopeLabel}: ${importPath}`);
           }
-          importedFiles.forEach((importedFile, index) => {
+          for (const [index, importedFile] of importedFiles.entries()) {
             if (index > 0) output += "\n\n";
-            appendRendered(expandFile(importedFile, nextChain));
-          });
+            appendRendered(await expandFile(importedFile, nextChain));
+          }
         } else {
-          appendRendered(expandFile(read(resolvedPath), nextChain));
+          appendRendered(await expandFile(await read(resolvedPath), nextChain));
         }
       } catch (error) {
         if (error instanceof Error && error.message.includes("\nImport chain:")) throw error;
@@ -300,14 +308,14 @@ export function createInstructionFileGeneration(
     return expanded;
   };
 
-  const renderWithSources = (
+  const renderWithSources = async (
     relativePath: string,
     slots: Readonly<Record<string, string | null | undefined>> = {},
-  ) => {
+  ): Promise<RenderedInstructionContent> => {
     const normalizedSlots = new Map(
       Object.entries(slots).map(([key, value]) => [normalizeRuntimeSlot(key), value] as const),
     );
-    const expanded = expandFile(read(relativePath), []);
+    const expanded = await expandFile(await read(relativePath), []);
     let output = "";
     const sources: InstructionSourceSpan[] = [];
     let cursor = 0;
@@ -334,8 +342,8 @@ export function createInstructionFileGeneration(
     return { content: output, sources };
   };
 
-  const render: InstructionFileGeneration["render"] = (relativePath, slots) => (
-    renderWithSources(relativePath, slots).content
+  const render: InstructionFileGeneration["render"] = async (relativePath, slots) => (
+    (await renderWithSources(relativePath, slots)).content
   );
 
   return { list, read, render, renderWithSources };

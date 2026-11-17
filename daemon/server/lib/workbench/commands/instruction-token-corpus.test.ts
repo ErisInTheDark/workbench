@@ -119,7 +119,7 @@ test("builds the active cwd-owned AGENTS tree without source comments", async ()
       writeFile(path.join(cwd, "local-leaf.md"), "imported local rule"),
     ]);
 
-    const corpus = buildProjectInstructionTokenCorpus({
+    const corpus = await buildProjectInstructionTokenCorpus({
       cwd,
       roots: [{ rootPath: root }],
     });

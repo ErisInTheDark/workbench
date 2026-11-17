@@ -68,7 +68,10 @@ export async function readWorkbenchSkillLayers(projectRoot: string | null, skill
   const skills = skillPaths
     ? skillPaths.flatMap(skillPath => available.filter(skill => samePath(skill.path, skillPath)).slice(0, 1))
     : available;
-  return skills.map(skill => ({ path: skill.path, layer: readWorkbenchInstructionLayer(renderWorkbenchSkillContent(skill)) }));
+  return await Promise.all(skills.map(async skill => ({
+    path: skill.path,
+    layer: readWorkbenchInstructionLayer(await renderWorkbenchSkillContent(skill)),
+  })));
 }
 
 /**
@@ -80,15 +83,15 @@ export async function readWorkbenchInstructionBaseLayers({ projectRoot, workflow
   workflowIds: readonly string[] | null;
 }) {
   await ensureWorkbenchLibrary();
-  const instructionFiles = createLibraryInstructionFileGeneration();
+  const instructionFiles = await createLibraryInstructionFileGeneration();
   const packs = await listWorkbenchLibraryInstructions();
   const selected = workflowIds ? new Set(workflowIds.map(id => id.trim().toLowerCase())) : null;
-  const workflows = instructionFiles.list("wb/workflows").filter(workflow => !selected || selected.has(workflow.key));
+  const workflows = (await instructionFiles.list("wb/workflows")).filter(workflow => !selected || selected.has(workflow.key));
   return [
-    instructionFiles.render("AGENTS.md"),
-    ...workflows.map(workflow => instructionFiles.render(workflow.relativePath)),
+    await instructionFiles.render("AGENTS.md"),
+    ...await Promise.all(workflows.map(async workflow => await instructionFiles.render(workflow.relativePath))),
     ...packs.map(pack => pack.content),
-    projectRoot ? buildProjectInstructionContent({ cwd: projectRoot, roots: [{ rootPath: projectRoot }] }) ?? "" : "",
+    projectRoot ? await buildProjectInstructionContent({ cwd: projectRoot, roots: [{ rootPath: projectRoot }] }) ?? "" : "",
   ].map(readWorkbenchInstructionLayer);
 }
 

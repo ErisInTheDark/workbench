@@ -42,9 +42,9 @@ test("resolves direct, globbed, recursive, and overridden instruction files", as
       write(rootPath, "mechanics/z.template.md", "template must stay out"),
     ]);
 
-    const generation = createLibraryInstructionFileGeneration({ rootPath });
-    assert.equal(generation.read("empty").content, "");
-    assert.equal(generation.render("AGENTS"), [
+    const generation = (await createLibraryInstructionFileGeneration({ rootPath }));
+    assert.equal((await generation.read("empty")).content, "");
+    assert.equal(await generation.render("AGENTS"), [
       "start",
       "override direct",
       "explicit file",
@@ -64,7 +64,7 @@ test("mapped rendering attributes imported output to the active source file", as
       write(rootPath, "mechanics/status.override.md", "heading\n<available:thread-status>\nbody"),
     ]);
 
-    const rendered = createLibraryInstructionFileGeneration({ rootPath }).renderWithSources("AGENTS.md");
+    const rendered = await (await createLibraryInstructionFileGeneration({ rootPath })).renderWithSources("AGENTS.md");
     const outputStart = rendered.content.indexOf("<available:thread-status>");
     const source = rendered.sources.find((candidate) => (
       candidate.outputStart <= outputStart && candidate.outputEnd > outputStart
@@ -85,7 +85,7 @@ test("runtime values remain opaque after recursive imports", async () => {
       write(rootPath, "secret.md", "must not load"),
     ]);
 
-    const output = createLibraryInstructionFileGeneration({ rootPath }).render("AGENTS.md", {
+    const output = await (await createLibraryInstructionFileGeneration({ rootPath })).render("AGENTS.md", {
       value: "{./secret}\n{another.slot}",
     });
     assert.equal(output, [
@@ -99,6 +99,23 @@ test("runtime values remain opaque after recursive imports", async () => {
   });
 });
 
+test("rendering reads files without holding the event loop", async () => {
+  await withLibrary(async (rootPath) => {
+    await Promise.all([
+      write(rootPath, "AGENTS.md", "{./a}\n{./mechanics/*}"),
+      write(rootPath, "a.md", "a"),
+      write(rootPath, "mechanics/b.md", "b"),
+    ]);
+    let turned = false;
+    setImmediate(() => { turned = true; });
+
+    const output = await (await createLibraryInstructionFileGeneration({ rootPath })).render("AGENTS.md");
+
+    assert.equal(output, "a\nb");
+    assert.ok(turned, "the event loop must keep turning while instruction files are read");
+  });
+});
+
 test("reports missing files, empty globs, path escapes, and cycles with their import chains", async () => {
   await withLibrary(async (rootPath) => {
     await Promise.all([
@@ -108,22 +125,22 @@ test("reports missing files, empty globs, path escapes, and cycles with their im
       write(rootPath, "cycle-a.md", "{./cycle-b}"),
       write(rootPath, "cycle-b.md", "{./cycle-a}"),
     ]);
-    const generation = createLibraryInstructionFileGeneration({ rootPath });
+    const generation = (await createLibraryInstructionFileGeneration({ rootPath }));
 
-    assert.throws(
-      () => generation.render("missing.md"),
+    await assert.rejects(
+      generation.render("missing.md"),
       /does not exist[\s\S]*missing\.md -> nope/u,
     );
-    assert.throws(
-      () => generation.render("empty.md"),
+    await assert.rejects(
+      generation.render("empty.md"),
       /glob is empty[\s\S]*empty\.md -> nothing\/\*/u,
     );
-    assert.throws(
-      () => generation.render("escape.md"),
+    await assert.rejects(
+      generation.render("escape.md"),
       /escapes the Workbench Library[\s\S]*escape\.md -> \.\/\.\.\/outside/u,
     );
-    assert.throws(
-      () => generation.render("cycle-a.md"),
+    await assert.rejects(
+      generation.render("cycle-a.md"),
       /cycle detected[\s\S]*cycle-a\.md -> cycle-b\.md -> cycle-a\.md/u,
     );
   });

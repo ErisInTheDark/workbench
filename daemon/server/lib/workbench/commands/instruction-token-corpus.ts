@@ -148,10 +148,10 @@ export async function buildWorkbenchInstructionTokenCorpus(root: string): Promis
   };
 }
 
-export function buildProjectInstructionTokenCorpus(
+export async function buildProjectInstructionTokenCorpus(
   context: ProjectInstructionContext,
-): ProjectInstructionTokenCorpus {
-  const resolved = buildProjectInstructionContentWithSources(context);
+): Promise<ProjectInstructionTokenCorpus> {
+  const resolved = await buildProjectInstructionContentWithSources(context);
   if (!resolved) return { content: "", files: [], sources: [] };
   const activeSources = new Map<string, string>();
   for (const source of resolved.sources) {

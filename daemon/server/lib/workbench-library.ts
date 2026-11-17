@@ -529,7 +529,7 @@ function escapeXmlAttribute(value: string) {
 export async function buildWorkbenchSkillManifestInstructions(projectSkills: WorkbenchProjectSkills = EMPTY_PROJECT_SKILLS) {
   const catalog = await buildWorkbenchSkillCatalog(projectSkills);
   if (!catalog) return null;
-  return createLibraryInstructionFileGeneration().render("wb/mechanics/skills.md", {
+  return await (await createLibraryInstructionFileGeneration()).render("wb/mechanics/skills.md", {
     "skills.catalog": catalog,
   });
 }
@@ -603,11 +603,11 @@ export async function buildWorkbenchActivatedSkillCatalog(
   activatedSkillPaths: readonly string[] = [],
 ) {
   const activatedSkills = await listActivatedSkillDefinitions(projectSkills, activatedSkillPaths);
-  const skills = activatedSkills.map((skill) => {
+  const skills = await Promise.all(activatedSkills.map(async (skill) => {
     const attributes = `name="${escapeXmlAttribute(createSkillShadowKey(skill))}" trigger="${escapeXmlAttribute(skill.description)}"`;
-    const body = stripWorkbenchInstructionFrontmatter(renderWorkbenchSkillContent(skill)) + formatSkillComponentHints(skill.content);
+    const body = stripWorkbenchInstructionFrontmatter(await renderWorkbenchSkillContent(skill)) + formatSkillComponentHints(skill.content);
     return { path: skill.path, body, entry: body ? `<skill ${attributes}>\n${body}\n</skill>` : `<skill ${attributes} />` };
-  });
+  }));
   return {
     catalog: skills.length ? skills.map(skill => skill.entry).join("\n") : null,
     skills: skills.map(({ path, body }) => ({ path, body })),

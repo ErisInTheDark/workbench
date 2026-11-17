@@ -69,8 +69,8 @@ test("resolves the owning root-to-cwd chain with active imports and no source na
       "",
       "app rule",
     ].join("\n");
-    assert.equal(buildProjectInstructionContent(context), expected);
-    const rendered = buildProjectInstructionContentWithSources(context);
+    assert.equal(await buildProjectInstructionContent(context), expected);
+    const rendered = await buildProjectInstructionContentWithSources(context);
     assert.equal(rendered?.content, expected);
     assert.deepEqual([
       ...new Set(rendered?.sources.map(({ absolutePath }) => (
@@ -99,7 +99,7 @@ test("appends local instructions after each selected main file, including local-
       write(rootPath, "nested/AGENTS.local.md", "nested local"),
     ]);
     const context = { cwd, roots: [root(rootPath)] };
-    const rendered = buildProjectInstructionContentWithSources(context);
+    const rendered = await buildProjectInstructionContentWithSources(context);
     assert.ok(rendered);
     const rules = ["root override", "imported main rule", "root local", "imported local rule", "nested local"];
     let previous = -1;
@@ -115,7 +115,7 @@ test("appends local instructions after each selected main file, including local-
     assert.ok(rendered.sources.some(({ absolutePath }) => absolutePath === path.join(cwd, "AGENTS.local.md")));
 
     await write(rootPath, "AGENTS.local.md", "revised local");
-    const revised = buildProjectInstructionContent(context);
+    const revised = await buildProjectInstructionContent(context);
     assert.match(revised ?? "", /revised local/u);
     assert.doesNotMatch(revised ?? "", /root local|imported local rule/u);
   });
@@ -127,7 +127,7 @@ test("loads a standalone override through the normal import parser", async () =>
       write(rootPath, "AGENTS.override.md", "{./rule}"),
       write(rootPath, "rule.md", "standalone override rule"),
     ]);
-    assert.equal(buildProjectInstructionContent({ cwd: rootPath, roots: [root(rootPath)] }), "standalone override rule");
+    assert.equal(await buildProjectInstructionContent({ cwd: rootPath, roots: [root(rootPath)] }), "standalone override rule");
   });
 });
 
@@ -135,14 +135,14 @@ test("local imports retain missing-file and root-boundary failures", async () =>
   await withProject(async (rootPath) => {
     const context = { cwd: rootPath, roots: [root(rootPath)] };
     await write(rootPath, "AGENTS.local.md", "{./missing}");
-    assert.throws(
-      () => buildProjectInstructionContent(context),
+    await assert.rejects(
+      buildProjectInstructionContent(context),
       /does not exist in project instructions[\s\S]*AGENTS\.local\.md -> missing/u,
     );
     await write(rootPath, "AGENTS.local.md", "{./../outside}");
-    assert.throws(() => buildProjectInstructionContent(context), /escapes project instructions/u);
+    await assert.rejects(buildProjectInstructionContent(context), /escapes project instructions/u);
     await write(rootPath, "AGENTS.local.md", " \n ");
-    assert.equal(buildProjectInstructionContent(context), null);
+    assert.equal(await buildProjectInstructionContent(context), null);
   });
 });
 
@@ -156,7 +156,7 @@ test("uses the deepest overlapping workspace root", async () => {
       fs.mkdir(cwd, { recursive: true }),
     ]);
 
-    assert.equal(buildProjectInstructionContent({
+    assert.equal(await buildProjectInstructionContent({
       cwd,
       roots: [root(rootPath, "outer"), root(nestedRoot, "inner")],
     }), "inner rule");
@@ -169,9 +169,9 @@ test("reads project instructions fresh for each generation", async () => {
     await write(rootPath, "current.md", "revision one");
     const context = { cwd: rootPath, roots: [root(rootPath)] };
 
-    assert.equal(buildProjectInstructionContent(context), "revision one");
+    assert.equal(await buildProjectInstructionContent(context), "revision one");
     await write(rootPath, "current.override.md", "revision two");
-    assert.equal(buildProjectInstructionContent(context), "revision two");
+    assert.equal(await buildProjectInstructionContent(context), "revision two");
   });
 });
 
@@ -180,8 +180,8 @@ test("reports missing imports, cycles, empty globs, and root escapes with their 
     const context = { cwd: rootPath, roots: [root(rootPath)] };
 
     await write(rootPath, "AGENTS.md", "{./missing}");
-    assert.throws(
-      () => buildProjectInstructionContent(context),
+    await assert.rejects(
+      buildProjectInstructionContent(context),
       /does not exist in project instructions[\s\S]*AGENTS\.md -> missing/u,
     );
 
@@ -190,20 +190,20 @@ test("reports missing imports, cycles, empty globs, and root escapes with their 
       write(rootPath, "cycle-a.md", "{./cycle-b}"),
       write(rootPath, "cycle-b.md", "{./cycle-a}"),
     ]);
-    assert.throws(
-      () => buildProjectInstructionContent(context),
+    await assert.rejects(
+      buildProjectInstructionContent(context),
       /cycle detected in project instructions[\s\S]*AGENTS\.md -> cycle-a\.md -> cycle-b\.md -> cycle-a\.md/u,
     );
 
     await write(rootPath, "AGENTS.md", "{./empty/*}");
-    assert.throws(
-      () => buildProjectInstructionContent(context),
+    await assert.rejects(
+      buildProjectInstructionContent(context),
       /glob is empty in project instructions[\s\S]*AGENTS\.md -> empty\/\*/u,
     );
 
     await write(rootPath, "AGENTS.md", "{./../outside}");
-    assert.throws(
-      () => buildProjectInstructionContent(context),
+    await assert.rejects(
+      buildProjectInstructionContent(context),
       /escapes project instructions[\s\S]*AGENTS\.md -> \.\/\.\.\/outside/u,
     );
   });

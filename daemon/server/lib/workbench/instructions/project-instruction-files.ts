@@ -6,12 +6,13 @@
  * - buildProjectInstructionContent: read the current owning root-to-cwd AGENTS chain without source narration.
  */
 
-import fs from "node:fs";
+import fs from "node:fs/promises";
 import path from "node:path";
 
 import { isPathWithinRoot } from "../../project-paths";
 import {
   createInstructionFileGeneration,
+  trimRenderedContent,
   type InstructionSourceSpan,
   type RenderedInstructionContent,
 } from "./instruction-file-generation";
@@ -30,9 +31,9 @@ const AGENTS_OVERRIDE_FILE_NAME = "AGENTS.override.md";
 const AGENTS_LOCAL_FILE_NAME = "AGENTS.local.md";
 const WORKTREE_INSTRUCTION_NOTE = "The following are instructions specific to this worktree.";
 
-function isFile(filePath: string) {
+async function isFile(filePath: string) {
   try {
-    return fs.statSync(filePath).isFile();
+    return (await fs.stat(filePath)).isFile();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw error;
@@ -62,65 +63,43 @@ function listChainDirectories(rootPath: string, cwd: string) {
   return directories;
 }
 
-function trimRenderedContent(rendered: RenderedInstructionContent): RenderedInstructionContent {
-  const content = rendered.content.trim();
-  const outputStart = content ? rendered.content.indexOf(content) : 0;
-  const outputEnd = outputStart + content.length;
-  return {
-    content,
-    sources: rendered.sources.flatMap((source) => {
-      const overlapStart = Math.max(source.outputStart, outputStart);
-      const overlapEnd = Math.min(source.outputEnd, outputEnd);
-      if (overlapStart >= overlapEnd) return [];
-      return [{
-        ...source,
-        outputEnd: overlapEnd - outputStart,
-        outputStart: overlapStart - outputStart,
-        sourceStart: source.sourceStart + overlapStart - source.outputStart,
-      }];
-    }),
-  };
-}
-
-export function buildProjectInstructionContentWithSources(
+export async function buildProjectInstructionContentWithSources(
   context: ProjectInstructionContext,
-): ProjectInstructionContent | null {
+): Promise<ProjectInstructionContent | null> {
   const owner = selectOwningRoot(context);
   if (!owner) return null;
 
-  const instructionFiles = createInstructionFileGeneration({
+  const instructionFiles = await createInstructionFileGeneration({
     rootPath: owner.root,
     scopeLabel: "project instructions",
   });
-  const sections = listChainDirectories(owner.root, owner.cwd)
-    .flatMap((directory): RenderedInstructionContent[] => {
-      const render = (fileName: string) => {
-        const relativePath = path.relative(owner.root, path.join(directory, fileName))
-          .split(path.sep)
-          .join("/");
-        return trimRenderedContent(instructionFiles.renderWithSources(relativePath));
-      };
-      const sections: RenderedInstructionContent[] = [];
-      if (
-        isFile(path.join(directory, AGENTS_OVERRIDE_FILE_NAME))
-        || isFile(path.join(directory, AGENTS_FILE_NAME))
-      ) {
-        sections.push(render(AGENTS_FILE_NAME));
+  const sections: RenderedInstructionContent[] = [];
+  for (const directory of listChainDirectories(owner.root, owner.cwd)) {
+    const render = async (fileName: string) => {
+      const relativePath = path.relative(owner.root, path.join(directory, fileName))
+        .split(path.sep)
+        .join("/");
+      return trimRenderedContent(await instructionFiles.renderWithSources(relativePath));
+    };
+    if (
+      await isFile(path.join(directory, AGENTS_OVERRIDE_FILE_NAME))
+      || await isFile(path.join(directory, AGENTS_FILE_NAME))
+    ) {
+      sections.push(await render(AGENTS_FILE_NAME));
+    }
+    if (await isFile(path.join(directory, AGENTS_LOCAL_FILE_NAME))) {
+      const local = await render(AGENTS_LOCAL_FILE_NAME);
+      if (local.content) {
+        sections.push({ content: WORKTREE_INSTRUCTION_NOTE, sources: [] }, local);
       }
-      if (isFile(path.join(directory, AGENTS_LOCAL_FILE_NAME))) {
-        const local = render(AGENTS_LOCAL_FILE_NAME);
-        if (local.content) {
-          sections.push({ content: WORKTREE_INSTRUCTION_NOTE, sources: [] }, local);
-        }
-      }
-      return sections;
-    })
-    .filter(({ content }) => content);
-  if (!sections.length) return null;
+    }
+  }
+  const nonEmptySections = sections.filter(({ content }) => content);
+  if (!nonEmptySections.length) return null;
 
   let content = "";
   const sources: InstructionSourceSpan[] = [];
-  sections.forEach((section, index) => {
+  nonEmptySections.forEach((section, index) => {
     if (index > 0) content += "\n\n";
     const outputStart = content.length;
     content += section.content;
@@ -134,6 +113,6 @@ export function buildProjectInstructionContentWithSources(
   return { content, rootPath: owner.root, sources };
 }
 
-export function buildProjectInstructionContent(context: ProjectInstructionContext) {
-  return buildProjectInstructionContentWithSources(context)?.content ?? null;
+export async function buildProjectInstructionContent(context: ProjectInstructionContext) {
+  return (await buildProjectInstructionContentWithSources(context))?.content ?? null;
 }

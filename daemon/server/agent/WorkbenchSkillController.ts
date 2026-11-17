@@ -69,7 +69,7 @@ export default class WorkbenchSkillController {
     if (!request.model.trim()) return new Response("The managed thread has no model for instruction filtering.\n", { status: 409 });
 
     try {
-      const body = stripWorkbenchInstructionFrontmatter(renderWorkbenchSkillContent(skill));
+      const body = stripWorkbenchInstructionFrontmatter(await renderWorkbenchSkillContent(skill));
       const filter = await createManagedThreadFilter({
         cwd: request.cwd,
         harness: request.harness,
