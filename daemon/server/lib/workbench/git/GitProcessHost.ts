@@ -17,6 +17,7 @@ import startBundledWorker from "../../bundled-worker";
 
 import { formatLogDuration, logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import operationUsage, { type OperationUsageRecorder } from "../../operation-usage";
+import { maskUrlCredentials } from "./git-url-credentials";
 
 /** Differences from the daemon's environment; `null` removes a variable. Most commands send none. */
 export type GitProcessEnvironmentDelta = Record<string, string | null>;
@@ -80,9 +81,6 @@ export interface GitProcessResult {
   stdout: Buffer;
   stderr: string;
 }
-
-const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/giu;
-const maskUrlCredentials = (text: string) => text.replace(URL_USERINFO, "$1***@");
 
 export class GitProcessError extends Error {
   readonly code: number | string | null;

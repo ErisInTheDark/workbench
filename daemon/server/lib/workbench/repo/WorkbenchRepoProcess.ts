@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { verifyNativeSidecarArtifact, type NativeSidecarArtifact } from "workbench-shared/native/native-sidecar-artifact";
 import type { NativeArtifactStager } from "workbench-shared/process/NativeArtifactStage";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
+import { maskUrlCredentials } from "../git/git-url-credentials";
 import {
   VirtualRepoPipeResponseSchema, VirtualRepoProbeSchema, type VirtualRepoAvailability,
 } from "workbench-shared/workbench/repo/virtual-repo-contract";
@@ -78,9 +79,11 @@ export default class WorkbenchRepoProcess {
     child.stdin.on("error", () => { if (!owner.closing) owner.fail(new Error("Repository command pipe failed.")); });
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => owner.receive(chunk));
-    child.stderr.on("data", (chunk: Buffer) => {
-      // Git diagnostics may name private remotes; report size only.
-      log({ source: "GIT", subject: "virtual repository process stderr", status: "warning", detail: `${chunk.length} bytes withheld` });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+      for (const line of chunk.split(/\r?\n/u)) {
+        if (line.trim()) log({ source: "GIT", subject: "virtual repository process stderr", status: "warning", detail: maskUrlCredentials(line) });
+      }
     });
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);

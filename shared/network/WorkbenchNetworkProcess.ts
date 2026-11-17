@@ -119,9 +119,11 @@ export default class WorkbenchNetworkProcess {
     });
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => this.receive(chunk));
-    child.stderr.on("data", (chunk: Buffer) => {
-      // Dependency diagnostics are unstructured and may contain login secrets.
-      (this.options.log ?? logProcess)({ source: "HOST", subject: "network process stderr", status: "warning", detail: `${chunk.length} bytes withheld` });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+      for (const line of chunk.split(/\r?\n/u)) {
+        if (line.trim()) (this.options.log ?? logProcess)({ source: "HOST", subject: "network process stderr", status: "warning", detail: line });
+      }
     });
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);

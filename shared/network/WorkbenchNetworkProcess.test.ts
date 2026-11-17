@@ -117,7 +117,7 @@ test("rejects invalid subprocess responses without exposing payload content", as
   assert.ok(!failures[0]!.includes("PRIVATE"));
 });
 
-test("stderr diagnostics are sanitised without turning a successful operation into a failure", async context => {
+test("stderr diagnostics are logged without turning a successful operation into a failure", async context => {
   const { root } = await fixture(context);
   const diagnostics: string[] = [];
   const warnings: string[] = [];
@@ -125,14 +125,13 @@ test("stderr diagnostics are sanitised without turning a successful operation in
     root, stateDirectory: path.join(root, "private"), status: () => assert.fail("Unexpected status"),
     warn: message => warnings.push(message), log: entry => diagnostics.push(plainProcessLog(entry)), failed: assert.fail,
     spawnChild: (_executable, _args, options) => spawn(process.execPath, ["-e",
-      "process.stdin.on('data',data=>{const r=JSON.parse(data);process.stderr.write('PRIVATE');process.stdout.write(JSON.stringify({id:r.id,result:{kind:'ok'}})+'\\n');});",
+      "process.stdin.on('data',data=>{const r=JSON.parse(data);process.stderr.write('http: TLS handshake error\\n');process.stdout.write(JSON.stringify({id:r.id,result:{kind:'ok'}})+'\\n');});",
     ], { ...options, stdio: "pipe" }),
   });
   assert.deepEqual(await owner.request({ action: "pair-code" }), { kind: "ok" });
   await owner.close();
   assert.equal(warnings.length, 0);
-  assert.ok(diagnostics.length > 0);
-  assert.ok(diagnostics.every(message => !message.includes("PRIVATE")));
+  assert.ok(diagnostics.some(message => message.includes("http: TLS handshake error")));
 });
 
 for (const event of ["persist-member", "persist-network"] as const) test(`${event} is acknowledged only after parent persistence without blocking the awaiting action`, async context => {
