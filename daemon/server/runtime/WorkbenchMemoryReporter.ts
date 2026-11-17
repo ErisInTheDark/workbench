@@ -9,7 +9,7 @@
  */
 
 import os from "node:os";
-import { monitorEventLoopDelay, performance } from "node:perf_hooks";
+import { monitorEventLoopDelay, performance, PerformanceObserver } from "node:perf_hooks";
 import { dim } from "workbench-shared/process/terminal-style";
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import startLoopStallCatcher, { type WorkbenchLoopStallCatch } from "./WorkbenchLoopStallCatcher";
@@ -34,10 +34,14 @@ export interface WorkbenchMemoryReporterOptions {
   catchStalls?: (report: (caught: WorkbenchLoopStallCatch) => void) => { stop(): unknown };
 }
 
-/** libuv's completed I/O events and loop turns across a block: thousands of events in a few turns mean a completion flood. */
+/**
+ * libuv's completed I/O events and loop turns across a block (thousands of events in a few turns mean a completion flood),
+ * and how much of it V8 spent collecting garbage.
+ */
 export interface WorkbenchLoopIo {
   events: number;
   iterations: number;
+  gcMs: number;
 }
 
 export interface WorkbenchEventLoopWatch {
@@ -61,6 +65,12 @@ function defaultWatchEventLoop(onBlocked: (blockedMs: number, busyShare: number,
   let expected = performance.now() + BLOCK_PROBE_MS;
   let utilization = performance.eventLoopUtilization();
   let metrics = performance.nodeTiming.uvMetricsInfo;
+  // A long collection stalls whatever frame runs next, so blocks report how much of them was garbage collection.
+  let collections: { startedAt: number; durationMs: number }[] = [];
+  const gc = new PerformanceObserver(list => {
+    for (const entry of list.getEntries()) collections.push({ startedAt: entry.startTime, durationMs: entry.duration });
+  });
+  gc.observe({ entryTypes: ["gc"] });
   const probe = setInterval(() => {
     const now = performance.now();
     const late = now - expected;
@@ -68,10 +78,17 @@ function defaultWatchEventLoop(onBlocked: (blockedMs: number, busyShare: number,
     const since = performance.eventLoopUtilization(utilization);
     utilization = performance.eventLoopUtilization();
     const current = performance.nodeTiming.uvMetricsInfo;
-    if (late >= BLOCK_WARNING_MS) {
-      onBlocked(late, since.utilization, { events: current.events - metrics.events, iterations: current.loopCount - metrics.loopCount });
-    }
+    const io = { events: current.events - metrics.events, iterations: current.loopCount - metrics.loopCount };
     metrics = current;
+    const windowStart = now - Math.max(late, 0) - BLOCK_PROBE_MS;
+    if (late >= BLOCK_WARNING_MS) {
+      // Observer entries from the block are delivered after this timer, in the same loop turn's immediates.
+      setImmediate(() => {
+        const gcMs = collections.filter(entry => entry.startedAt >= windowStart).reduce((sum, entry) => sum + entry.durationMs, 0);
+        onBlocked(late, since.utilization, { ...io, gcMs: Math.round(gcMs) });
+      });
+    }
+    collections = collections.filter(entry => entry.startedAt >= windowStart);
   }, BLOCK_PROBE_MS);
   probe.unref();
   return {
@@ -82,6 +99,7 @@ function defaultWatchEventLoop(onBlocked: (blockedMs: number, busyShare: number,
     },
     stop: () => {
       clearInterval(probe);
+      gc.disconnect();
       histogram.disable();
     },
   };
@@ -132,10 +150,11 @@ export default class WorkbenchMemoryReporter {
     this.loop = (this.options.watchEventLoop ?? defaultWatchEventLoop)((blockedMs, busyShare, io) => {
       if (!this.disposed) {
         const busy = Math.round(busyShare * 100);
-        const events = io ? `, ${io.events} I/O events in ${io.iterations} loop turns` : "";
-        const detail = busy >= 50
-          ? `loop busy ${busy}% of it${events}: synchronous work held the daemon event loop`
-          : `loop busy ${busy}% of it${events}: the loop waited in its poll and woke late`;
+        const events = io ? `, ${io.events} I/O events in ${io.iterations} loop turns, gc ${io.gcMs}ms` : "";
+        const cause = io && io.gcMs * 2 >= blockedMs ? "garbage collection held the daemon event loop"
+          : busy >= 50 ? "synchronous work held the daemon event loop"
+            : "the loop waited in its poll and woke late";
+        const detail = `loop busy ${busy}% of it${events}: ${cause}`;
         this.options.warn(formatProcessLog({ source: "LOOP", status: "blocked", elapsedMs: blockedMs, detail }));
       }
     });

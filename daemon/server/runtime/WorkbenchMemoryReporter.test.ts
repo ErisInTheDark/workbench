@@ -10,7 +10,8 @@ function fixture(readWorkerHeaps: () => Promise<Awaited<ReturnType<ConstructorPa
   const warnings: string[] = [];
   let stopped = false;
   let scheduled = 0;
-  const loop = { blocked: null as ((blockedMs: number, busyShare: number) => void) | null, maxDelays: [37, 4], stopped: false };
+  type Io = { events: number; iterations: number; gcMs: number };
+  const loop = { blocked: null as ((blockedMs: number, busyShare: number, io?: Io) => void) | null, maxDelays: [37, 4], stopped: false };
   const reporter = new WorkbenchMemoryReporter({
     readProcess: () => ({ rss: 1083 * MB, heapUsed: 366 * MB, heapTotal: 412 * MB, external: 41 * MB, arrayBuffers: 12 * MB }),
     readWorkerHeaps,
@@ -69,6 +70,8 @@ test("started reporters warn on each long event-loop block and sample each inter
   assert.match(plain(f.warnings[0]!), /LOOP blocked 4\.2s .*busy 97%.*synchronous work/u);
   f.loop.blocked!(2_100, 0.04);
   assert.match(plain(f.warnings[1]!), /LOOP blocked 2\.1s .*busy 4%.*woke late/u, "a loop that only waited is not blamed on synchronous work");
+  f.loop.blocked!(3_000, 1, { events: 4, iterations: 1, gcMs: 2_400 });
+  assert.match(plain(f.warnings[2]!), /gc 2400ms: garbage collection held/u, "a block that was mostly collection names it, whatever frame it stalled");
   await f.reporter.tick();
   await f.reporter.tick();
   assert.ok(plain(f.logs[0]!).includes("loop max 37ms"));
@@ -76,7 +79,7 @@ test("started reporters warn on each long event-loop block and sample each inter
   f.reporter.dispose();
   assert.equal(f.loop.stopped, true);
   f.loop.blocked!(2_000, 1);
-  assert.equal(f.warnings.length, 2);
+  assert.equal(f.warnings.length, 3);
 });
 
 test("failed samples warn once each and disposal stops the schedule", async () => {
