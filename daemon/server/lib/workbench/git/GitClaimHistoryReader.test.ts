@@ -43,6 +43,34 @@ test("claim history imports active scopes, excludes plans, and expands directori
     assert.deepEqual(paths, ["deleted.ts", "nested/one.txt", "nested/two.txt"]);
 });
 
+test("claim history skips checkpoints already imported at their current commit", async (context) => {
+    const fixture = await fixtureCache.copy(THREAD_GIT_BASE_FIXTURE);
+    context.after(fixture.dispose);
+    const repository = await WorkbenchGitRepository.open(fixture.root);
+    const head = await repository.currentHead();
+    const tree = await repository.resolveTree(head);
+    for (const [name, scopePaths] of [["first", ["nested"]], ["second", ["deleted.ts"]]] as const) {
+      const commit = await repository.createCommitFromTree(tree, head, checkpointMessage({
+        amendedFrom: null, kind: "arc", scopePaths: [...scopePaths], version: 3,
+      }));
+      await repository.updateRef(`refs/worktree/workbench/threads/thread/checkpoints/${name}`, commit);
+    }
+    const reader = new GitClaimHistoryReader();
+    const input = { projectId: "project", rootId: "root", workspaceRoot: fixture.root };
+    const [imported, pending] = (await reader.discover(input)).candidates;
+    assert.ok(imported && pending);
+    const rediscovered = await reader.discover({
+      ...input,
+      imported: new Map([
+        [imported.checkpointRef, imported.checkpointCommit],
+        // An import of an older commit at a ref does not cover the commit the ref holds now.
+        [pending.checkpointRef, "f".repeat(40)],
+      ]),
+    });
+    assert.deepEqual(rediscovered.candidates.map(({ checkpointCommit }) => checkpointCommit), [pending.checkpointCommit]);
+    assert.equal(rediscovered.unsupported, 0);
+});
+
 test("claim history hydrates its discovered checkpoint after the ref is renamed", async (context) => {
     const fixture = await fixtureCache.copy(THREAD_GIT_BASE_FIXTURE);
     context.after(fixture.dispose);

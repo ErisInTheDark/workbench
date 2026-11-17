@@ -1,5 +1,6 @@
 /*
  * Exports:
+ * - GitClaimHistoryDiscoveryInput: root to discover, with checkpoints already imported per ref.
  * - GitClaimHistoryDiscovery: typed checkpoint candidates plus unsupported history count.
  * - default GitClaimHistoryReader: decode actual Workbench claim checkpoints and expand declared scopes to workspace files.
  */
@@ -18,6 +19,14 @@ import { comparablePath as comparable } from "../../comparable-path";
 import GitObjectReadSession from "./GitObjectReadSession";
 import { parseGitRawDate } from "./GitObjectWriter";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
+
+export interface GitClaimHistoryDiscoveryInput {
+  projectId: string;
+  rootId: string;
+  workspaceRoot: string;
+  /** Checkpoint commit already imported per ref; refs still at that commit are skipped without reading them. */
+  imported?: ReadonlyMap<string, string>;
+}
 
 export interface GitClaimHistoryDiscovery {
   candidates: WorkbenchGitClaimImportDiscovery[];
@@ -55,11 +64,15 @@ function relativeWithin(candidate: string, root: string) {
 }
 
 export default class GitClaimHistoryReader {
-  async discover(input: { projectId: string; rootId: string; workspaceRoot: string }): Promise<GitClaimHistoryDiscovery> {
+  async discover(input: GitClaimHistoryDiscoveryInput): Promise<GitClaimHistoryDiscovery> {
     const repository = await WorkbenchGitRepository.tryOpen(input.workspaceRoot);
     if (!repository) return { candidates: [], unsupported: 0 };
     const refs = await repository.listRefsWithValues(GIT_ARC_THREAD_REFS);
-    const checkpointRefs = refs.filter(({ objectType, ref }) => objectType === "commit" && ref.includes("/checkpoints/"));
+    // Every run rediscovers the whole history; reading tens of thousands of imported checkpoint messages again only to
+    // rediscover them unchanged dominated the daemon's CPU and memory after each start.
+    const checkpointRefs = refs.filter(({ objectType, ref, value }) => (
+      objectType === "commit" && ref.includes("/checkpoints/") && input.imported?.get(ref) !== value
+    ));
     const commits = await repository.readCommits(checkpointRefs.map(({ value }) => value));
     const candidates: WorkbenchGitClaimImportDiscovery[] = [];
     let unsupported = 0;
@@ -107,6 +120,8 @@ export default class GitClaimHistoryReader {
     const metadata = activeMetadata(commit.message);
     if (!metadata) throw new Error(`Claim checkpoint metadata is unavailable: ${candidate.checkpointRef}`);
     const expanded = await this.expandTreeScopes(repository, commit.tree, metadata.scopePaths);
+    // A workspace at its repository's root already names files exactly as the repository does.
+    if (comparable(candidate.workspaceRoot) === comparable(repository.root)) return expanded;
     const paths = new Set<string>();
     for (const repoPath of expanded) {
       const relative = relativeWithin(path.resolve(repository.root, repoPath), candidate.workspaceRoot);

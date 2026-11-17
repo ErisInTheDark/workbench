@@ -55,6 +55,12 @@ test("rediscovering unchanged completed checkpoints leaves their rows untouched 
       { checkpoint_ref: discovery("moved").checkpointRef, state: "pending", updated_at: 10 },
       { checkpoint_ref: discovery("same").checkpointRef, state: "completed", updated_at: 3 },
     ]);
+    // Discovery may skip only refs completed at their current commit, in the same workspace.
+    assert.deepEqual(
+      [...repository.importedClaimCheckpoints(testProjectIds.project, "root", "C:/project")],
+      [[discovery("same").checkpointRef, "a".repeat(40)]],
+    );
+    assert.equal(repository.importedClaimCheckpoints(testProjectIds.project, "root", "C:/moved-project").size, 0);
   } finally { database.close(); }
 });
 

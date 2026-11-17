@@ -64,6 +64,7 @@ export default class WorkbenchCoreStatsFeature {
               projectId: project.id,
               rootId: root.id,
               workspaceRoot: root.rootPath,
+              imported: await ports.database.readImportedClaimCheckpoints(project.id, root.id, path.resolve(root.rootPath)),
             })
           ))));
           return {

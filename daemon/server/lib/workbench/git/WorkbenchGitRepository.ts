@@ -74,6 +74,8 @@ import type { GitCheckpointFileChange } from "workbench-shared/workbench/git/che
 
 const GIT_MAX_BUFFER = 32 * 1024 * 1024;
 const COMMIT_PATTERN = /^[a-f0-9]{7,64}$/iu;
+/** A repository-relative path already in normalized form: forward slashes, no empty, `.` or `..` segments, no drive colon. */
+const CANONICAL_RELATIVE_PATH = /^(?!\.\.?(?:\/|$))[^/\\:]+(?:\/(?!\.\.?(?:\/|$))[^/\\:]+)*$/u;
 export const GIT_STATE_GENERATION_REF = "refs/worktree/workbench/state-generation";
 
 /** Real index paths and repository roots never move while their repository exists, so one process resolves each once. */
@@ -453,6 +455,8 @@ export default class WorkbenchGitRepository {
     const normalized = paths.map((candidate) => {
       const value = String(candidate ?? "").trim();
       if (!value) throw new Error("Checkpoint paths must not be empty.");
+      // Git and stored claims already hold this form; resolving each of a tree's thousands of paths was a CPU hot spot.
+      if (CANONICAL_RELATIVE_PATH.test(value)) return value;
       const absolute = path.isAbsolute(value) ? path.resolve(value) : path.resolve(this.root, value);
       if (!isWithinRoot(absolute, this.root, this.platform)) throw new Error("Checkpoint paths must stay inside the Git repository.");
       const relative = path.relative(this.root, absolute).replace(/\\/g, "/");

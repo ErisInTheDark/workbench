@@ -109,6 +109,17 @@ export default class WorkbenchStatsImportRepository {
     })();
   }
 
+  /** Completed claim imports of one root by checkpoint ref, so discovery can skip refs still at their imported commit. */
+  importedClaimCheckpoints(projectId: string, rootId: string, workspaceRoot: string): Map<string, string> {
+    const rows = this.database.prepare(`
+      SELECT checkpoint_ref, checkpoint_commit FROM git_claim_imports
+      WHERE project_id = ? AND root_id = ? AND workspace_root = ? AND state = 'completed'
+    `).all(new WorkbenchProjectRepository(this.database).resolveStoredReference(projectId), rootId, workspaceRoot) as {
+      checkpoint_commit: string; checkpoint_ref: string;
+    }[];
+    return new Map(rows.map(row => [row.checkpoint_ref, row.checkpoint_commit]));
+  }
+
   addClaimDiscoveries(runId: string, discoveries: readonly WorkbenchGitClaimImportDiscovery[], now: number) {
     const insert = this.database.prepare(`
       INSERT INTO git_claim_imports (

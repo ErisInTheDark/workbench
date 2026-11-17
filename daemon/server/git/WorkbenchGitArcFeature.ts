@@ -601,7 +601,7 @@ export default class WorkbenchGitArcFeature {
     return { ...this.publicState(state), ...(acceptance ? { acceptance } : {}) };
   }
 
-  async discoverClaimHistory(input: { projectId: string; rootId: string; workspaceRoot: string }) {
+  async discoverClaimHistory(input: import("../lib/workbench/git/GitClaimHistoryReader").GitClaimHistoryDiscoveryInput) {
     return await this.claimHistory.discover(input);
   }
 

@@ -11,12 +11,12 @@ import type {
 import type { WorkbenchGitClaimRename, WorkbenchGitClaimSnapshot } from "../../stats/git-claim-observation.ts";
 import WorkbenchClaimStatsRepository from "../stats/WorkbenchClaimStatsRepository.ts";
 import WorkbenchFeedbackRepository, { type WorkbenchUntriagedFeedbackRequest } from "../stats/WorkbenchFeedbackRepository.ts";
-import type {
-  WorkbenchGitClaimImportCandidate,
-  WorkbenchGitClaimImportDiscovery,
-  WorkbenchGitClaimImportSettlement,
-  WorkbenchStatsUsageImportCandidate,
-  WorkbenchStatsUsageImportSettlement,
+import WorkbenchStatsImportRepository, {
+  type WorkbenchGitClaimImportCandidate,
+  type WorkbenchGitClaimImportDiscovery,
+  type WorkbenchGitClaimImportSettlement,
+  type WorkbenchStatsUsageImportCandidate,
+  type WorkbenchStatsUsageImportSettlement,
 } from "../stats/WorkbenchStatsImportRepository.ts";
 import type { WorkbenchRateLimitObservation, WorkbenchStoredStatsSection } from "../stats/WorkbenchStatsRepository.ts";
 import WorkbenchTurnWorkRepository from "../stats/WorkbenchTurnWorkRepository.ts";
@@ -70,6 +70,12 @@ export const statsRequests = {
       statsImports.beginUsage(runId, harnesses, now);
       return statsImports.progress("running", 1, 0);
     },
+  }),
+  readImportedClaimCheckpoints: defineDatabaseRequest({
+    read: "stats",
+    run: ({ database }, projectId: string, rootId: string, workspaceRoot: string) => (
+      new WorkbenchStatsImportRepository(database).importedClaimCheckpoints(projectId, rootId, workspaceRoot)
+    ),
   }),
   addStatsClaimDiscoveries: defineDatabaseRequest({
     run: ({ statsImports }, runId: string, discoveries: WorkbenchGitClaimImportDiscovery[], now: number) => {
