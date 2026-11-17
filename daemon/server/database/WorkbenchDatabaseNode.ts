@@ -147,7 +147,7 @@ export default ReloadableNode.define<
     };
   },
   description: "Reload the mandatory SQLite worker and every direct database dependant.",
-  entries: [join(__dirname, "workbench-database-worker-bootstrap.mjs")],
+  entries: [join(__dirname, "workbench-database-worker.ts")],
   lifecycle: "handoff",
   provides: ["database", "commandApprovals", "threadIdentity", "transcriptIdentity", "transcript"],
   requires: [],

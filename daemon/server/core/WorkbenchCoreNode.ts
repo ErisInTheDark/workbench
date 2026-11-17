@@ -754,9 +754,12 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     );
   },
   description: "Reload core Workbench state, Git, project, harness, and supervisor code.",
-  // Git subprocesses spawn from this worker so process creation never blocks the daemon event loop.
+  // Workers load as bundles of these entries rather than through this graph, so their sources are listed for reload dirt.
   entries: [
-    path.join(__dirname, "..", "lib", "workbench", "git", "git-process-worker-bootstrap.mjs"),
+    path.join(__dirname, "..", "lib", "workbench", "git", "git-process-worker.ts"),
+    path.join(__dirname, "..", "lib", "workbench", "git", "git-arc-edit-worker.ts"),
+    path.join(__dirname, "..", "lib", "workbench", "ripgrep", "ripgrep-worker.ts"),
+    path.join(__dirname, "..", "lib", "workbench", "commands", "gpt-5-token-worker.ts"),
     path.join(__dirname, "..", "..", "..", "scripts", "skill-component-build.mts"),
     path.join(__dirname, "..", "..", "..", "scripts", "vis-build.mts"),
   ],

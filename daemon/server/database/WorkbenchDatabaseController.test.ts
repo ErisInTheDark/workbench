@@ -3,7 +3,7 @@
  */
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { Worker } from "node:worker_threads";
+import startBundledWorker from "../lib/bundled-worker";
 import databaseReleases from "workbench-shared/workbench/database/schema/releases";
 import { mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
@@ -305,7 +305,7 @@ test("a database reader opens the migrated database without accepting writes", a
   const databasePath = join(temporary.path, "workbench.sqlite3");
   const writer = new WorkbenchDatabaseController({ databasePath });
   await writer.start();
-  const reader = new Worker(new URL("./workbench-database-worker-bootstrap.mjs", import.meta.url));
+  const reader = startBundledWorker(new URL("./workbench-database-worker.ts", import.meta.url));
   try {
     reader.postMessage({ id: 1, type: "initializeReader", databasePath });
     const [ready] = await once(reader, "message");
