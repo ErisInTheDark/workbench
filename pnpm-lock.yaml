@@ -209,6 +209,7 @@ overrides:
 
 patchedDependencies:
   tsx@4.23.13: a35367dec319c6c52cfe3fd06d9be4c0144650f838f9e7430fc30859bcff1bb0
+  zod@4.3.6: 435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b
 
 importers:
 
@@ -282,7 +283,7 @@ importers:
         version: 8.21.0(bufferutil@4.1.0)
       zod:
         specifier: 4.3.6
-        version: 4.3.6
+        version: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     devDependencies:
       '@types/better-sqlite3':
         specifier: 9.6.0
@@ -316,7 +317,7 @@ importers:
     dependencies:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.309
-        version: 0.3.309(@anthropic-ai/sdk@0.115.0(zod@4.3.6))(@modelcontextprotocol/sdk@1.29.0(supports-color@8.1.1)(zod@4.3.6))(zod@4.3.6)
+        version: 0.3.309(@anthropic-ai/sdk@0.115.0(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)))(@modelcontextprotocol/sdk@1.29.0(supports-color@8.1.1)(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)))(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       '@hono/node-server':
         specifier: 1.19.14
         version: 1.19.14(hono@4.12.27)
@@ -328,7 +329,7 @@ importers:
         version: 1.1.0
       '@modelcontextprotocol/sdk':
         specifier: 1.29.0
-        version: 1.29.0(supports-color@8.1.1)(zod@4.3.6)
+        version: 1.29.0(supports-color@8.1.1)(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       '@openai/codex':
         specifier: 0.163.0
         version: 0.163.0
@@ -370,7 +371,7 @@ importers:
         version: 8.21.0(bufferutil@4.1.0)
       zod:
         specifier: 4.3.6
-        version: 4.3.6
+        version: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     devDependencies:
       '@types/better-sqlite3':
         specifier: 9.6.0
@@ -398,7 +399,7 @@ importers:
         version: 0.32.0
       zod:
         specifier: 4.3.6
-        version: 4.3.6
+        version: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     devDependencies:
       '@jitl/quickjs-wasmfile-release-sync':
         specifier: 0.32.0
@@ -4102,8 +4103,8 @@ packages:
   oxc-resolver@11.24.2:
     resolution: {integrity: sha512-FY91FiDBj7ls5MsFS9jN3tjz2o0/zsdSsymlakySaBwVJZorHhkWyICLZMKxlu1R9vYo+sd3z1jwb4J8x7bNDw==}
 
-  oxlint-plugin-react-doctor@0.9.18:
-    resolution: {integrity: sha512-1mfeb/jzXnduWOZJxrvdJjvKT0pFNKrNFYcPO4ncpFAnfW41M0mLz/23lAFzHb0knNLYayEgIQ5DjI4ZfFe+DQ==}
+  oxlint-plugin-react-doctor@0.9.22:
+    resolution: {integrity: sha512-kf9MwCpK3YlAWYUyX5Zx7XYrdIbA/4lQD2QREIqC8DvmNb2I+wP8zyjL4NeGl2FO2EC1sLuYvW8ir4Ooq1Xd2A==}
     engines: {node: ^20.19.0 || >=22.13.0}
 
   oxlint@1.81.0:
@@ -4310,8 +4311,8 @@ packages:
     resolution: {integrity: sha512-K5zQjDllxWkf7Z5xJdV0/B0WTNqx6vxG70zJE4N0kBs4LovmEYWJzQGxC9bS9RAKu3bgM40lrd5zoLJ12MQ5BA==}
     engines: {node: '>= 0.10'}
 
-  react-doctor@0.9.18:
-    resolution: {integrity: sha512-4Ach00KtfnfjTBGgr2PyPgHua85vT/UfPY5sR0bHgRAc/QSu0JInA0GHCL6a7WFGMeGUrxtGnI8oqZinG44BOA==}
+  react-doctor@0.9.22:
+    resolution: {integrity: sha512-SyZOIl61VMCZ3sN7v7Vr2zCsPlyy7nNnBshtIrl0B/X+uY+rL9MGfyNhTmp/FLXfuDKEv61Y6xMguya7vn1Ulg==}
     engines: {node: ^20.19.0 || >=22.13.0}
     hasBin: true
 
@@ -4962,116 +4963,116 @@ ignoredOptionalDependencies:
 
 snapshots:
 
-  '@ai-sdk/amazon-bedrock@3.0.103(zod@4.3.6)':
+  '@ai-sdk/amazon-bedrock@3.0.103(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
-      '@ai-sdk/anthropic': 2.0.83(zod@4.3.6)
+      '@ai-sdk/anthropic': 2.0.83(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       '@smithy/eventstream-codec': 4.4.2
       '@smithy/util-utf8': 4.4.2
       aws4fetch: 1.0.20
-      zod: 4.3.6
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     optional: true
 
-  '@ai-sdk/anthropic@2.0.83(zod@4.3.6)':
+  '@ai-sdk/anthropic@2.0.83(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
-      zod: 4.3.6
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     optional: true
 
-  '@ai-sdk/azure@2.0.113(zod@4.3.6)':
+  '@ai-sdk/azure@2.0.113(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
-      '@ai-sdk/deepseek': 1.0.44(zod@4.3.6)
-      '@ai-sdk/openai': 2.0.109(zod@4.3.6)
+      '@ai-sdk/deepseek': 1.0.44(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@ai-sdk/openai': 2.0.109(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
-      zod: 4.3.6
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     optional: true
 
-  '@ai-sdk/cerebras@1.0.46(zod@4.3.6)':
+  '@ai-sdk/cerebras@1.0.46(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
-      '@ai-sdk/openai-compatible': 1.0.41(zod@4.3.6)
+      '@ai-sdk/openai-compatible': 1.0.41(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
-      zod: 4.3.6
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     optional: true
 
-  '@ai-sdk/deepseek@1.0.44(zod@4.3.6)':
+  '@ai-sdk/deepseek@1.0.44(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
-      zod: 4.3.6
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     optional: true
 
-  '@ai-sdk/gateway@2.0.105(zod@4.3.6)':
+  '@ai-sdk/gateway@2.0.105(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       '@vercel/oidc': 3.1.0
-      zod: 4.3.6
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
 
-  '@ai-sdk/google-vertex@3.0.143(supports-color@8.1.1)(zod@4.3.6)':
+  '@ai-sdk/google-vertex@3.0.143(supports-color@8.1.1)(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
-      '@ai-sdk/anthropic': 2.0.83(zod@4.3.6)
-      '@ai-sdk/google': 2.0.76(zod@4.3.6)
-      '@ai-sdk/openai-compatible': 1.0.41(zod@4.3.6)
+      '@ai-sdk/anthropic': 2.0.83(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@ai-sdk/google': 2.0.76(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@ai-sdk/openai-compatible': 1.0.41(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       google-auth-library: 10.9.0(supports-color@8.1.1)
-      zod: 4.3.6
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     transitivePeerDependencies:
       - supports-color
     optional: true
 
-  '@ai-sdk/google@2.0.76(zod@4.3.6)':
+  '@ai-sdk/google@2.0.76(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
-      zod: 4.3.6
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     optional: true
 
-  '@ai-sdk/groq@2.0.42(zod@4.3.6)':
+  '@ai-sdk/groq@2.0.42(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
-      zod: 4.3.6
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     optional: true
 
-  '@ai-sdk/mistral@2.0.35(zod@4.3.6)':
+  '@ai-sdk/mistral@2.0.35(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
-      zod: 4.3.6
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     optional: true
 
-  '@ai-sdk/openai-compatible@1.0.41(zod@4.3.6)':
+  '@ai-sdk/openai-compatible@1.0.41(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
-      zod: 4.3.6
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     optional: true
 
-  '@ai-sdk/openai@2.0.109(zod@4.3.6)':
+  '@ai-sdk/openai@2.0.109(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
-      zod: 4.3.6
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     optional: true
 
-  '@ai-sdk/perplexity@2.0.32(zod@4.3.6)':
+  '@ai-sdk/perplexity@2.0.32(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
-      zod: 4.3.6
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     optional: true
 
-  '@ai-sdk/provider-utils@3.0.27(zod@4.3.6)':
+  '@ai-sdk/provider-utils@3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
       '@ai-sdk/provider': 2.0.3
       '@standard-schema/spec': 1.1.0
       eventsource-parser: 3.1.0
-      zod: 4.3.6
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
 
   '@ai-sdk/provider@2.0.3':
     dependencies:
@@ -5081,34 +5082,34 @@ snapshots:
     dependencies:
       json-schema: 0.4.0
 
-  '@ai-sdk/togetherai@1.0.44(zod@4.3.6)':
+  '@ai-sdk/togetherai@1.0.44(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
-      '@ai-sdk/openai-compatible': 1.0.41(zod@4.3.6)
+      '@ai-sdk/openai-compatible': 1.0.41(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
-      zod: 4.3.6
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     optional: true
 
-  '@ai-sdk/xai@2.0.75(zod@4.3.6)':
+  '@ai-sdk/xai@2.0.75(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
-      '@ai-sdk/openai-compatible': 1.0.41(zod@4.3.6)
+      '@ai-sdk/openai-compatible': 1.0.41(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
-      zod: 4.3.6
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk@0.3.309(@anthropic-ai/sdk@0.115.0(zod@4.3.6))(@modelcontextprotocol/sdk@1.29.0(supports-color@8.1.1)(zod@4.3.6))(zod@4.3.6)':
+  '@anthropic-ai/claude-agent-sdk@0.3.309(@anthropic-ai/sdk@0.115.0(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)))(@modelcontextprotocol/sdk@1.29.0(supports-color@8.1.1)(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)))(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
-      '@anthropic-ai/sdk': 0.115.0(zod@4.3.6)
-      '@modelcontextprotocol/sdk': 1.29.0(supports-color@8.1.1)(zod@4.3.6)
-      zod: 4.3.6
+      '@anthropic-ai/sdk': 0.115.0(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@modelcontextprotocol/sdk': 1.29.0(supports-color@8.1.1)(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
 
-  '@anthropic-ai/sdk@0.115.0(zod@4.3.6)':
+  '@anthropic-ai/sdk@0.115.0(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
       json-schema-to-ts: 3.1.1
       standardwebhooks: 1.1.1
     optionalDependencies:
-      zod: 4.3.6
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
 
   '@anthropic-ai/sdk@0.39.0':
     dependencies:
@@ -5492,40 +5493,40 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  '@browserbasehq/stagehand@3.6.0(playwright-core@1.63.0)(supports-color@8.1.1)(zod@4.3.6)':
+  '@browserbasehq/stagehand@3.6.0(playwright-core@1.63.0)(supports-color@8.1.1)(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
       '@ai-sdk/provider': 2.0.3
       '@anthropic-ai/sdk': 0.39.0
       '@browserbasehq/sdk': 2.14.1
-      '@google/genai': 1.52.0(@modelcontextprotocol/sdk@1.29.0(supports-color@8.1.1)(zod@4.3.6))(bufferutil@4.1.0)(supports-color@8.1.1)
-      '@modelcontextprotocol/sdk': 1.29.0(supports-color@8.1.1)(zod@4.3.6)
-      ai: 5.0.206(zod@4.3.6)
+      '@google/genai': 1.52.0(@modelcontextprotocol/sdk@1.29.0(supports-color@8.1.1)(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)))(bufferutil@4.1.0)(supports-color@8.1.1)
+      '@modelcontextprotocol/sdk': 1.29.0(supports-color@8.1.1)(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      ai: 5.0.206(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       devtools-protocol: 0.0.1642743
       fetch-cookie: 3.2.0
-      openai: 4.104.0(ws@8.21.0(bufferutil@4.1.0))(zod@4.3.6)
+      openai: 4.104.0(ws@8.21.0(bufferutil@4.1.0))(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       pino: 9.14.0
       pino-pretty: 13.1.3
       uuid: 11.1.1
       ws: 8.21.0(bufferutil@4.1.0)
-      zod: 4.3.6
-      zod-to-json-schema: 3.25.2(zod@4.3.6)
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
+      zod-to-json-schema: 3.25.2(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
     optionalDependencies:
-      '@ai-sdk/amazon-bedrock': 3.0.103(zod@4.3.6)
-      '@ai-sdk/anthropic': 2.0.83(zod@4.3.6)
-      '@ai-sdk/azure': 2.0.113(zod@4.3.6)
-      '@ai-sdk/cerebras': 1.0.46(zod@4.3.6)
-      '@ai-sdk/deepseek': 1.0.44(zod@4.3.6)
-      '@ai-sdk/google': 2.0.76(zod@4.3.6)
-      '@ai-sdk/google-vertex': 3.0.143(supports-color@8.1.1)(zod@4.3.6)
-      '@ai-sdk/groq': 2.0.42(zod@4.3.6)
-      '@ai-sdk/mistral': 2.0.35(zod@4.3.6)
-      '@ai-sdk/openai': 2.0.109(zod@4.3.6)
-      '@ai-sdk/perplexity': 2.0.32(zod@4.3.6)
-      '@ai-sdk/togetherai': 1.0.44(zod@4.3.6)
-      '@ai-sdk/xai': 2.0.75(zod@4.3.6)
+      '@ai-sdk/amazon-bedrock': 3.0.103(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@ai-sdk/anthropic': 2.0.83(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@ai-sdk/azure': 2.0.113(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@ai-sdk/cerebras': 1.0.46(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@ai-sdk/deepseek': 1.0.44(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@ai-sdk/google': 2.0.76(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@ai-sdk/google-vertex': 3.0.143(supports-color@8.1.1)(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@ai-sdk/groq': 2.0.42(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@ai-sdk/mistral': 2.0.35(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@ai-sdk/openai': 2.0.109(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@ai-sdk/perplexity': 2.0.32(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@ai-sdk/togetherai': 1.0.44(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      '@ai-sdk/xai': 2.0.75(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       bufferutil: 4.1.0
       chrome-launcher: 1.2.1(supports-color@8.1.1)
-      ollama-ai-provider-v2: 1.5.5(zod@4.3.6)
+      ollama-ai-provider-v2: 1.5.5(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       playwright-core: 1.63.0
     transitivePeerDependencies:
       - '@cfworker/json-schema'
@@ -5717,14 +5718,14 @@ snapshots:
 
   '@gar/promise-retry@1.0.3': {}
 
-  '@google/genai@1.52.0(@modelcontextprotocol/sdk@1.29.0(supports-color@8.1.1)(zod@4.3.6))(bufferutil@4.1.0)(supports-color@8.1.1)':
+  '@google/genai@1.52.0(@modelcontextprotocol/sdk@1.29.0(supports-color@8.1.1)(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)))(bufferutil@4.1.0)(supports-color@8.1.1)':
     dependencies:
       google-auth-library: 10.9.0(supports-color@8.1.1)
       p-retry: 4.6.2
       protobufjs: 7.6.4
       ws: 8.21.0(bufferutil@4.1.0)
     optionalDependencies:
-      '@modelcontextprotocol/sdk': 1.29.0(supports-color@8.1.1)(zod@4.3.6)
+      '@modelcontextprotocol/sdk': 1.29.0(supports-color@8.1.1)(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -5819,7 +5820,7 @@ snapshots:
       '@lydell/node-pty-win32-arm64': 1.1.0
       '@lydell/node-pty-win32-x64': 1.1.0
 
-  '@modelcontextprotocol/sdk@1.29.0(supports-color@8.1.1)(zod@4.3.6)':
+  '@modelcontextprotocol/sdk@1.29.0(supports-color@8.1.1)(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))':
     dependencies:
       '@hono/node-server': 1.19.14(hono@4.12.27)
       ajv: 8.20.0
@@ -5836,8 +5837,8 @@ snapshots:
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
       raw-body: 3.0.2
-      zod: 4.3.6
-      zod-to-json-schema: 3.25.2(zod@4.3.6)
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
+      zod-to-json-schema: 3.25.2(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
     transitivePeerDependencies:
       - supports-color
 
@@ -6979,13 +6980,13 @@ snapshots:
     dependencies:
       humanize-ms: 1.2.1
 
-  ai@5.0.206(zod@4.3.6):
+  ai@5.0.206(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)):
     dependencies:
-      '@ai-sdk/gateway': 2.0.105(zod@4.3.6)
+      '@ai-sdk/gateway': 2.0.105(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       '@opentelemetry/api': 1.9.0
-      zod: 4.3.6
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
 
   ajv-formats@3.0.1(ajv@8.20.0):
     optionalDependencies:
@@ -7162,7 +7163,7 @@ snapshots:
   browse@0.9.1(bufferutil@4.1.0)(playwright-core@1.63.0)(supports-color@8.1.1):
     dependencies:
       '@browserbasehq/sdk': 2.14.1
-      '@browserbasehq/stagehand': 3.6.0(playwright-core@1.63.0)(supports-color@8.1.1)(zod@4.3.6)
+      '@browserbasehq/stagehand': 3.6.0(playwright-core@1.63.0)(supports-color@8.1.1)(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
       '@oclif/core': 4.11.11
       '@vercel/detect-agent': 1.2.3
       archiver: 7.0.1
@@ -7175,7 +7176,7 @@ snapshots:
       semver: 7.8.5
       tsx: 4.23.13(patch_hash=a35367dec319c6c52cfe3fd06d9be4c0144650f838f9e7430fc30859bcff1bb0)
       ws: 8.21.0(bufferutil@4.1.0)
-      zod: 4.3.6
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     transitivePeerDependencies:
       - '@cfworker/json-schema'
       - bare-abort-controller
@@ -7554,8 +7555,8 @@ snapshots:
       '@babel/parser': 7.29.7
       eslint: 10.6.0(jiti@2.7.0)(supports-color@8.1.1)
       hermes-parser: 0.25.1
-      zod: 4.3.6
-      zod-validation-error: 4.0.2(zod@4.3.6)
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
+      zod-validation-error: 4.0.2(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
     transitivePeerDependencies:
       - supports-color
 
@@ -8499,11 +8500,11 @@ snapshots:
 
   object-inspect@1.13.4: {}
 
-  ollama-ai-provider-v2@1.5.5(zod@4.3.6):
+  ollama-ai-provider-v2@1.5.5(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)):
     dependencies:
       '@ai-sdk/provider': 2.0.3
-      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6)
-      zod: 4.3.6
+      '@ai-sdk/provider-utils': 3.0.27(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b))
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     optional: true
 
   on-exit-leak-free@2.1.2: {}
@@ -8529,7 +8530,7 @@ snapshots:
       powershell-utils: 0.2.1
       wsl-utils: 1.0.1
 
-  openai@4.104.0(ws@8.21.0(bufferutil@4.1.0))(zod@4.3.6):
+  openai@4.104.0(ws@8.21.0(bufferutil@4.1.0))(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)):
     dependencies:
       '@types/node': 18.19.130
       '@types/node-fetch': 2.6.13
@@ -8540,7 +8541,7 @@ snapshots:
       node-fetch: 2.7.0
     optionalDependencies:
       ws: 8.21.0(bufferutil@4.1.0)
-      zod: 4.3.6
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
     transitivePeerDependencies:
       - encoding
 
@@ -8610,7 +8611,7 @@ snapshots:
       '@oxc-resolver/binding-win32-arm64-msvc': 11.24.2
       '@oxc-resolver/binding-win32-x64-msvc': 11.24.2
 
-  oxlint-plugin-react-doctor@0.9.18:
+  oxlint-plugin-react-doctor@0.9.22:
     dependencies:
       '@shaderfrog/glsl-parser': 7.0.1
       '@typescript-eslint/types': 8.62.1
@@ -8855,7 +8856,7 @@ snapshots:
       iconv-lite: 0.7.2
       unpipe: 1.0.0
 
-  react-doctor@0.9.18(@opentelemetry/core@2.8.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.219.0(@opentelemetry/api@1.9.1))(eslint@10.6.0(jiti@2.7.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1):
+  react-doctor@0.9.22(@opentelemetry/core@2.8.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.219.0(@opentelemetry/api@1.9.1))(eslint@10.6.0(jiti@2.7.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1):
     dependencies:
       '@astrojs/compiler': 4.0.0
       '@sentry/node': 10.62.0(@opentelemetry/core@2.8.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.219.0(@opentelemetry/api@1.9.1))(supports-color@8.1.1)
@@ -8870,7 +8871,7 @@ snapshots:
       oxc-parser: 0.148.0
       oxc-resolver: 11.24.2
       oxlint: 1.81.0
-      oxlint-plugin-react-doctor: 0.9.18
+      oxlint-plugin-react-doctor: 0.9.22
       playwright-core: 1.63.0
       prompts: 2.4.2
       typescript: 5.9.3
@@ -8909,7 +8910,7 @@ snapshots:
       preact: 10.29.3
       prompts: 2.4.2
       react: 19.1.0
-      react-doctor: 0.9.18(@opentelemetry/core@2.8.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.219.0(@opentelemetry/api@1.9.1))(eslint@10.6.0(jiti@2.7.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1)
+      react-doctor: 0.9.22(@opentelemetry/core@2.8.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.219.0(@opentelemetry/api@1.9.1))(eslint@10.6.0(jiti@2.7.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1)
       react-dom: 19.1.0(react@19.1.0)
       react-grab: 0.2.0(react@19.1.0)
     optionalDependencies:
@@ -9519,12 +9520,12 @@ snapshots:
       compress-commons: 6.0.2
       readable-stream: 4.7.0
 
-  zod-to-json-schema@3.25.2(zod@4.3.6):
+  zod-to-json-schema@3.25.2(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)):
     dependencies:
-      zod: 4.3.6
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
 
-  zod-validation-error@4.0.2(zod@4.3.6):
+  zod-validation-error@4.0.2(zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)):
     dependencies:
-      zod: 4.3.6
+      zod: 4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b)
 
-  zod@4.3.6: {}
+  zod@4.3.6(patch_hash=435b1e96c0ce40f6913ce6df897cd27899aee42cc5886568ee153d625c45782b): {}

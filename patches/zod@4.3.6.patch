@@ -1,0 +1,396 @@
+diff --git a/v4/classic/schemas.cjs b/v4/classic/schemas.cjs
+index e9282990f52a91e84cd80f850134ab583d915899..626f8f48259afbdc005c8c511cf1cf1300840f0b 100644
+--- a/v4/classic/schemas.cjs
++++ b/v4/classic/schemas.cjs
+@@ -126,20 +126,29 @@ const to_json_schema_js_1 = require("../core/to-json-schema.cjs");
+ const checks = __importStar(require("./checks.cjs"));
+ const iso = __importStar(require("./iso.cjs"));
+ const parse = __importStar(require("./parse.cjs"));
+-exports.ZodType = core.$constructor("ZodType", (inst, def) => {
+-    core.$ZodType.init(inst, def);
+-    Object.assign(inst["~standard"], {
++// workbench patch: every schema's methods (and `~standard`) are built on first use per instance, from getters on its
++// prototype; ~50 eager closures per schema otherwise dominate heaps holding thousands of schemas.
++const lazyTypeMembers = {
++    "~standard": (inst) => ({
++        validate: (value) => {
++            try {
++                const r = parse.safeParse(inst, value);
++                return r.success ? { value: r.data } : { issues: r.error?.issues };
++            }
++            catch (_) {
++                return parse.safeParseAsync(inst, value).then((r) => (r.success ? { value: r.data } : { issues: r.error?.issues }));
++            }
++        },
++        vendor: "zod",
++        version: 1,
+         jsonSchema: {
+             input: (0, to_json_schema_js_1.createStandardJSONSchemaMethod)(inst, "input"),
+             output: (0, to_json_schema_js_1.createStandardJSONSchemaMethod)(inst, "output"),
+         },
+-    });
+-    inst.toJSONSchema = (0, to_json_schema_js_1.createToJSONSchemaMethod)(inst, {});
+-    inst.def = def;
+-    inst.type = def.type;
+-    Object.defineProperty(inst, "_def", { value: def });
++    }),
++    toJSONSchema: (inst) => (0, to_json_schema_js_1.createToJSONSchemaMethod)(inst, {}),
+     // base methods
+-    inst.check = (...checks) => {
++    check: (inst, def) => (...checks) => {
+         return inst.clone(index_js_1.util.mergeDefs(def, {
+             checks: [
+                 ...(def.checks ?? []),
+@@ -148,73 +157,104 @@ exports.ZodType = core.$constructor("ZodType", (inst, def) => {
+         }), {
+             parent: true,
+         });
+-    };
+-    inst.with = inst.check;
+-    inst.clone = (def, params) => core.clone(inst, def, params);
+-    inst.brand = () => inst;
+-    inst.register = ((reg, meta) => {
++    },
++    with: (inst) => inst.check,
++    clone: (inst) => (def, params) => core.clone(inst, def, params),
++    brand: (inst) => () => inst,
++    register: (inst) => ((reg, meta) => {
+         reg.add(inst, meta);
+         return inst;
+-    });
++    }),
+     // parsing
+-    inst.parse = (data, params) => parse.parse(inst, data, params, { callee: inst.parse });
+-    inst.safeParse = (data, params) => parse.safeParse(inst, data, params);
+-    inst.parseAsync = async (data, params) => parse.parseAsync(inst, data, params, { callee: inst.parseAsync });
+-    inst.safeParseAsync = async (data, params) => parse.safeParseAsync(inst, data, params);
+-    inst.spa = inst.safeParseAsync;
++    parse: (inst) => (data, params) => parse.parse(inst, data, params, { callee: inst.parse }),
++    safeParse: (inst) => (data, params) => parse.safeParse(inst, data, params),
++    parseAsync: (inst) => async (data, params) => parse.parseAsync(inst, data, params, { callee: inst.parseAsync }),
++    safeParseAsync: (inst) => async (data, params) => parse.safeParseAsync(inst, data, params),
++    spa: (inst) => inst.safeParseAsync,
+     // encoding/decoding
+-    inst.encode = (data, params) => parse.encode(inst, data, params);
+-    inst.decode = (data, params) => parse.decode(inst, data, params);
+-    inst.encodeAsync = async (data, params) => parse.encodeAsync(inst, data, params);
+-    inst.decodeAsync = async (data, params) => parse.decodeAsync(inst, data, params);
+-    inst.safeEncode = (data, params) => parse.safeEncode(inst, data, params);
+-    inst.safeDecode = (data, params) => parse.safeDecode(inst, data, params);
+-    inst.safeEncodeAsync = async (data, params) => parse.safeEncodeAsync(inst, data, params);
+-    inst.safeDecodeAsync = async (data, params) => parse.safeDecodeAsync(inst, data, params);
++    encode: (inst) => (data, params) => parse.encode(inst, data, params),
++    decode: (inst) => (data, params) => parse.decode(inst, data, params),
++    encodeAsync: (inst) => async (data, params) => parse.encodeAsync(inst, data, params),
++    decodeAsync: (inst) => async (data, params) => parse.decodeAsync(inst, data, params),
++    safeEncode: (inst) => (data, params) => parse.safeEncode(inst, data, params),
++    safeDecode: (inst) => (data, params) => parse.safeDecode(inst, data, params),
++    safeEncodeAsync: (inst) => async (data, params) => parse.safeEncodeAsync(inst, data, params),
++    safeDecodeAsync: (inst) => async (data, params) => parse.safeDecodeAsync(inst, data, params),
+     // refinements
+-    inst.refine = (check, params) => inst.check(refine(check, params));
+-    inst.superRefine = (refinement) => inst.check(superRefine(refinement));
+-    inst.overwrite = (fn) => inst.check(checks.overwrite(fn));
++    refine: (inst) => (check, params) => inst.check(refine(check, params)),
++    superRefine: (inst) => (refinement) => inst.check(superRefine(refinement)),
++    overwrite: (inst) => (fn) => inst.check(checks.overwrite(fn)),
+     // wrappers
+-    inst.optional = () => optional(inst);
+-    inst.exactOptional = () => exactOptional(inst);
+-    inst.nullable = () => nullable(inst);
+-    inst.nullish = () => optional(nullable(inst));
+-    inst.nonoptional = (params) => nonoptional(inst, params);
+-    inst.array = () => array(inst);
+-    inst.or = (arg) => union([inst, arg]);
+-    inst.and = (arg) => intersection(inst, arg);
+-    inst.transform = (tx) => pipe(inst, transform(tx));
+-    inst.default = (def) => _default(inst, def);
+-    inst.prefault = (def) => prefault(inst, def);
+-    // inst.coalesce = (def, params) => coalesce(inst, def, params);
+-    inst.catch = (params) => _catch(inst, params);
+-    inst.pipe = (target) => pipe(inst, target);
+-    inst.readonly = () => readonly(inst);
++    optional: (inst) => () => optional(inst),
++    exactOptional: (inst) => () => exactOptional(inst),
++    nullable: (inst) => () => nullable(inst),
++    nullish: (inst) => () => optional(nullable(inst)),
++    nonoptional: (inst) => (params) => nonoptional(inst, params),
++    array: (inst) => () => array(inst),
++    or: (inst) => (arg) => union([inst, arg]),
++    and: (inst) => (arg) => intersection(inst, arg),
++    transform: (inst) => (tx) => pipe(inst, transform(tx)),
++    default: (inst) => (def) => _default(inst, def),
++    prefault: (inst) => (def) => prefault(inst, def),
++    catch: (inst) => (params) => _catch(inst, params),
++    pipe: (inst) => (target) => pipe(inst, target),
++    readonly: (inst) => () => readonly(inst),
+     // meta
+-    inst.describe = (description) => {
++    describe: (inst) => (description) => {
+         const cl = inst.clone();
+         core.globalRegistry.add(cl, { description });
+         return cl;
+-    };
+-    Object.defineProperty(inst, "description", {
+-        get() {
+-            return core.globalRegistry.get(inst)?.description;
+-        },
+-        configurable: true,
+-    });
+-    inst.meta = (...args) => {
++    },
++    meta: (inst) => (...args) => {
+         if (args.length === 0) {
+             return core.globalRegistry.get(inst);
+         }
+         const cl = inst.clone();
+         core.globalRegistry.add(cl, args[0]);
+         return cl;
+-    };
++    },
+     // helpers
+-    inst.isOptional = () => inst.safeParse(undefined).success;
+-    inst.isNullable = () => inst.safeParse(null).success;
+-    inst.apply = (fn) => fn(inst);
++    isOptional: (inst) => () => inst.safeParse(undefined).success,
++    isNullable: (inst) => () => inst.safeParse(null).success,
++    apply: (inst) => (fn) => fn(inst),
++};
++const lazyTypeMemberPrototypes = new WeakSet();
++function installLazyTypeMembers(inst) {
++    // `~standard` was made lazy per instance by core; the prototype getter replaces it.
++    delete inst["~standard"];
++    const proto = Object.getPrototypeOf(inst);
++    if (lazyTypeMemberPrototypes.has(proto))
++        return;
++    lazyTypeMemberPrototypes.add(proto);
++    for (const key of Object.keys(lazyTypeMembers)) {
++        const enumerable = key !== "~standard";
++        const own = (instance, value) => {
++            Object.defineProperty(instance, key, { value, writable: true, configurable: true, enumerable });
++            return value;
++        };
++        Object.defineProperty(proto, key, {
++            get() {
++                return own(this, lazyTypeMembers[key](this, this._zod.def));
++            },
++            set(value) {
++                own(this, value);
++            },
++            configurable: true,
++        });
++    }
++    Object.defineProperty(proto, "description", {
++        get() {
++            return core.globalRegistry.get(this)?.description;
++        },
++        configurable: true,
++    });
++}
++exports.ZodType = core.$constructor("ZodType", (inst, def) => {
++    core.$ZodType.init(inst, def);
++    inst.def = def;
++    inst.type = def.type;
++    Object.defineProperty(inst, "_def", { value: def });
++    installLazyTypeMembers(inst);
+     return inst;
+ });
+ /** @internal */
+diff --git a/v4/classic/schemas.js b/v4/classic/schemas.js
+index a95b9589fbefaa579a8f58e32f435f64a0ef2c1c..2fb7ad088cbbb5fd32136e434c137fcda8af2426 100644
+--- a/v4/classic/schemas.js
++++ b/v4/classic/schemas.js
+@@ -5,20 +5,29 @@ import { createStandardJSONSchemaMethod, createToJSONSchemaMethod } from "../cor
+ import * as checks from "./checks.js";
+ import * as iso from "./iso.js";
+ import * as parse from "./parse.js";
+-export const ZodType = /*@__PURE__*/ core.$constructor("ZodType", (inst, def) => {
+-    core.$ZodType.init(inst, def);
+-    Object.assign(inst["~standard"], {
++// workbench patch: every schema's methods (and `~standard`) are built on first use per instance, from getters on its
++// prototype; ~50 eager closures per schema otherwise dominate heaps holding thousands of schemas.
++const lazyTypeMembers = {
++    "~standard": (inst) => ({
++        validate: (value) => {
++            try {
++                const r = parse.safeParse(inst, value);
++                return r.success ? { value: r.data } : { issues: r.error?.issues };
++            }
++            catch (_) {
++                return parse.safeParseAsync(inst, value).then((r) => (r.success ? { value: r.data } : { issues: r.error?.issues }));
++            }
++        },
++        vendor: "zod",
++        version: 1,
+         jsonSchema: {
+             input: createStandardJSONSchemaMethod(inst, "input"),
+             output: createStandardJSONSchemaMethod(inst, "output"),
+         },
+-    });
+-    inst.toJSONSchema = createToJSONSchemaMethod(inst, {});
+-    inst.def = def;
+-    inst.type = def.type;
+-    Object.defineProperty(inst, "_def", { value: def });
++    }),
++    toJSONSchema: (inst) => createToJSONSchemaMethod(inst, {}),
+     // base methods
+-    inst.check = (...checks) => {
++    check: (inst, def) => (...checks) => {
+         return inst.clone(util.mergeDefs(def, {
+             checks: [
+                 ...(def.checks ?? []),
+@@ -27,73 +36,104 @@ export const ZodType = /*@__PURE__*/ core.$constructor("ZodType", (inst, def) =>
+         }), {
+             parent: true,
+         });
+-    };
+-    inst.with = inst.check;
+-    inst.clone = (def, params) => core.clone(inst, def, params);
+-    inst.brand = () => inst;
+-    inst.register = ((reg, meta) => {
++    },
++    with: (inst) => inst.check,
++    clone: (inst) => (def, params) => core.clone(inst, def, params),
++    brand: (inst) => () => inst,
++    register: (inst) => ((reg, meta) => {
+         reg.add(inst, meta);
+         return inst;
+-    });
++    }),
+     // parsing
+-    inst.parse = (data, params) => parse.parse(inst, data, params, { callee: inst.parse });
+-    inst.safeParse = (data, params) => parse.safeParse(inst, data, params);
+-    inst.parseAsync = async (data, params) => parse.parseAsync(inst, data, params, { callee: inst.parseAsync });
+-    inst.safeParseAsync = async (data, params) => parse.safeParseAsync(inst, data, params);
+-    inst.spa = inst.safeParseAsync;
++    parse: (inst) => (data, params) => parse.parse(inst, data, params, { callee: inst.parse }),
++    safeParse: (inst) => (data, params) => parse.safeParse(inst, data, params),
++    parseAsync: (inst) => async (data, params) => parse.parseAsync(inst, data, params, { callee: inst.parseAsync }),
++    safeParseAsync: (inst) => async (data, params) => parse.safeParseAsync(inst, data, params),
++    spa: (inst) => inst.safeParseAsync,
+     // encoding/decoding
+-    inst.encode = (data, params) => parse.encode(inst, data, params);
+-    inst.decode = (data, params) => parse.decode(inst, data, params);
+-    inst.encodeAsync = async (data, params) => parse.encodeAsync(inst, data, params);
+-    inst.decodeAsync = async (data, params) => parse.decodeAsync(inst, data, params);
+-    inst.safeEncode = (data, params) => parse.safeEncode(inst, data, params);
+-    inst.safeDecode = (data, params) => parse.safeDecode(inst, data, params);
+-    inst.safeEncodeAsync = async (data, params) => parse.safeEncodeAsync(inst, data, params);
+-    inst.safeDecodeAsync = async (data, params) => parse.safeDecodeAsync(inst, data, params);
++    encode: (inst) => (data, params) => parse.encode(inst, data, params),
++    decode: (inst) => (data, params) => parse.decode(inst, data, params),
++    encodeAsync: (inst) => async (data, params) => parse.encodeAsync(inst, data, params),
++    decodeAsync: (inst) => async (data, params) => parse.decodeAsync(inst, data, params),
++    safeEncode: (inst) => (data, params) => parse.safeEncode(inst, data, params),
++    safeDecode: (inst) => (data, params) => parse.safeDecode(inst, data, params),
++    safeEncodeAsync: (inst) => async (data, params) => parse.safeEncodeAsync(inst, data, params),
++    safeDecodeAsync: (inst) => async (data, params) => parse.safeDecodeAsync(inst, data, params),
+     // refinements
+-    inst.refine = (check, params) => inst.check(refine(check, params));
+-    inst.superRefine = (refinement) => inst.check(superRefine(refinement));
+-    inst.overwrite = (fn) => inst.check(checks.overwrite(fn));
++    refine: (inst) => (check, params) => inst.check(refine(check, params)),
++    superRefine: (inst) => (refinement) => inst.check(superRefine(refinement)),
++    overwrite: (inst) => (fn) => inst.check(checks.overwrite(fn)),
+     // wrappers
+-    inst.optional = () => optional(inst);
+-    inst.exactOptional = () => exactOptional(inst);
+-    inst.nullable = () => nullable(inst);
+-    inst.nullish = () => optional(nullable(inst));
+-    inst.nonoptional = (params) => nonoptional(inst, params);
+-    inst.array = () => array(inst);
+-    inst.or = (arg) => union([inst, arg]);
+-    inst.and = (arg) => intersection(inst, arg);
+-    inst.transform = (tx) => pipe(inst, transform(tx));
+-    inst.default = (def) => _default(inst, def);
+-    inst.prefault = (def) => prefault(inst, def);
+-    // inst.coalesce = (def, params) => coalesce(inst, def, params);
+-    inst.catch = (params) => _catch(inst, params);
+-    inst.pipe = (target) => pipe(inst, target);
+-    inst.readonly = () => readonly(inst);
++    optional: (inst) => () => optional(inst),
++    exactOptional: (inst) => () => exactOptional(inst),
++    nullable: (inst) => () => nullable(inst),
++    nullish: (inst) => () => optional(nullable(inst)),
++    nonoptional: (inst) => (params) => nonoptional(inst, params),
++    array: (inst) => () => array(inst),
++    or: (inst) => (arg) => union([inst, arg]),
++    and: (inst) => (arg) => intersection(inst, arg),
++    transform: (inst) => (tx) => pipe(inst, transform(tx)),
++    default: (inst) => (def) => _default(inst, def),
++    prefault: (inst) => (def) => prefault(inst, def),
++    catch: (inst) => (params) => _catch(inst, params),
++    pipe: (inst) => (target) => pipe(inst, target),
++    readonly: (inst) => () => readonly(inst),
+     // meta
+-    inst.describe = (description) => {
++    describe: (inst) => (description) => {
+         const cl = inst.clone();
+         core.globalRegistry.add(cl, { description });
+         return cl;
+-    };
+-    Object.defineProperty(inst, "description", {
+-        get() {
+-            return core.globalRegistry.get(inst)?.description;
+-        },
+-        configurable: true,
+-    });
+-    inst.meta = (...args) => {
++    },
++    meta: (inst) => (...args) => {
+         if (args.length === 0) {
+             return core.globalRegistry.get(inst);
+         }
+         const cl = inst.clone();
+         core.globalRegistry.add(cl, args[0]);
+         return cl;
+-    };
++    },
+     // helpers
+-    inst.isOptional = () => inst.safeParse(undefined).success;
+-    inst.isNullable = () => inst.safeParse(null).success;
+-    inst.apply = (fn) => fn(inst);
++    isOptional: (inst) => () => inst.safeParse(undefined).success,
++    isNullable: (inst) => () => inst.safeParse(null).success,
++    apply: (inst) => (fn) => fn(inst),
++};
++const lazyTypeMemberPrototypes = new WeakSet();
++function installLazyTypeMembers(inst) {
++    // `~standard` was made lazy per instance by core; the prototype getter replaces it.
++    delete inst["~standard"];
++    const proto = Object.getPrototypeOf(inst);
++    if (lazyTypeMemberPrototypes.has(proto))
++        return;
++    lazyTypeMemberPrototypes.add(proto);
++    for (const key of Object.keys(lazyTypeMembers)) {
++        const enumerable = key !== "~standard";
++        const own = (instance, value) => {
++            Object.defineProperty(instance, key, { value, writable: true, configurable: true, enumerable });
++            return value;
++        };
++        Object.defineProperty(proto, key, {
++            get() {
++                return own(this, lazyTypeMembers[key](this, this._zod.def));
++            },
++            set(value) {
++                own(this, value);
++            },
++            configurable: true,
++        });
++    }
++    Object.defineProperty(proto, "description", {
++        get() {
++            return core.globalRegistry.get(this)?.description;
++        },
++        configurable: true,
++    });
++}
++export const ZodType = /*@__PURE__*/ core.$constructor("ZodType", (inst, def) => {
++    core.$ZodType.init(inst, def);
++    inst.def = def;
++    inst.type = def.type;
++    Object.defineProperty(inst, "_def", { value: def });
++    installLazyTypeMembers(inst);
+     return inst;
+ });
+ /** @internal */

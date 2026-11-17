@@ -44,3 +44,4 @@ overrides:
   postcss@<8.5.10: '>=8.5.10'
 patchedDependencies:
   tsx@4.23.13: patches/tsx@4.23.13.patch
+  zod@4.3.6: patches/zod@4.3.6.patch
