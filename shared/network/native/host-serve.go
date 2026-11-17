@@ -1,4 +1,5 @@
-// No exports. Own session-scoped host Tailscale forwarding without changing unrelated mappings.
+// No exports. Own session-scoped host Tailscale forwarding without changing unrelated mappings, and signal host peer
+// changes from its bus session.
 package main
 
 import (
@@ -64,12 +65,12 @@ type hostServe struct {
 	mu      sync.Mutex
 }
 
-func startHostServe(ctx context.Context, setup context.Context, port, retainedPort uint16, targets hostTargets, onFailure func(error), peersChanged ...func()) (*hostServe, hostPublication, error) {
+func startHostServe(ctx context.Context, setup context.Context, port, retainedPort uint16, targets hostTargets, onFailure func(error), peersChanged func()) (*hostServe, hostPublication, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	stopSetupCancellation := context.AfterFunc(setup, cancel)
 	defer stopSetupCancellation()
 	client := &local.Client{}
-	watcher, err := client.WatchIPNBus(ctx, ipn.NotifyInitialState)
+	watcher, err := client.WatchIPNBus(ctx, ipn.NotifyInitialState|ipn.NotifyPeerChanges|ipn.NotifyPeerPatches)
 	if err != nil {
 		cancel()
 		return nil, hostPublication{}, hostTailscaleUnavailable("host Tailscale is unavailable; Workbench publishes once it is installed and connected")
@@ -95,7 +96,7 @@ func startHostServe(ctx context.Context, setup context.Context, port, retainedPo
 	return owner, publication, nil
 }
 
-func (owner *hostServe) watch(ctx context.Context, peersChanged []func()) error {
+func (owner *hostServe) watch(ctx context.Context, peersChanged func()) error {
 	for {
 		notification, err := owner.watcher.Next()
 		if err != nil {
@@ -105,7 +106,7 @@ func (owner *hostServe) watch(ctx context.Context, peersChanged []func()) error 
 		if notification.ErrMessage != nil {
 			return hostTailscaleUnavailable("host Tailscale reported a foreground session failure; Workbench retries automatically")
 		}
-		if notification.NetMap != nil && len(peersChanged) > 0 { peersChanged[0]() }
+		if discoveryPeersChanged(notification) { peersChanged() }
 		if notification.State != nil && *notification.State != ipn.Running {
 			return hostTailscaleUnavailable("host Tailscale is no longer connected; Workbench republishes when it reconnects")
 		}

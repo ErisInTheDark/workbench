@@ -1,4 +1,5 @@
-// No exports. Own coalesced, cancellable discovery of known host-tailnet peers, re-probing incomplete publications with backoff.
+// No exports. Own coalesced, cancellable discovery of known host-tailnet peers, re-probing incomplete publications and
+// briefly re-probing failed ones with backoff, and decide which host bus notifications re-walk the tailnet.
 package main
 
 import (
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"tailscale.com/client/local"
+	"tailscale.com/ipn"
 )
 
 type daemonIdentity struct {
@@ -62,7 +64,9 @@ type daemonDiscoveryPeer struct {
 	address netip.Addr
 }
 
-// A peer publishing an identity before its endpoints is mid-startup; nothing else re-probes it until the netmap changes.
+// A peer publishing an identity before its endpoints is mid-startup and is re-probed until it completes. A failed probe
+// may be a peer whose Tailscale came up before its Workbench host; it is re-probed only through this schedule, so
+// devices that never run Workbench are not probed forever.
 var discoveryRetryDelays = [...]time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute}
 
 type daemonDiscoveryWalk struct {
@@ -122,10 +126,10 @@ func (owner *daemonDiscovery) refresh(parent context.Context) {
 		walk := owner.run(ctx)
 		attempt := 0
 		for {
-			incomplete := walk.incomplete()
+			retryable := walk.retryable(attempt)
 			owner.mu.Lock()
 			dirty := owner.dirty
-			if owner.closed || ctx.Err() != nil || !dirty && len(incomplete) == 0 {
+			if owner.closed || ctx.Err() != nil || !dirty && len(retryable) == 0 {
 				owner.done = nil
 				owner.mu.Unlock()
 				return
@@ -138,9 +142,19 @@ func (owner *daemonDiscovery) refresh(parent context.Context) {
 			}
 			if !owner.waitRetry(ctx, attempt) { continue }
 			attempt++
-			owner.reprobe(ctx, &walk, incomplete)
+			owner.reprobe(ctx, &walk, retryable)
 		}
 	}()
+}
+
+// Tailscale delivers peer changes as deltas (newer tailscaled never sends the netmap after the first notification); only
+// membership and online changes alter which peers a walk probes. Endpoint and last-seen patches arrive constantly.
+func discoveryPeersChanged(notification ipn.Notify) bool {
+	if notification.NetMap != nil || len(notification.PeersChanged) > 0 || len(notification.PeersRemoved) > 0 { return true }
+	for _, patch := range notification.PeerChangedPatch {
+		if patch != nil && patch.Online != nil { return true }
+	}
+	return false
 }
 
 // Returns false when a refresh or cancellation ended the wait instead of the retry delay.
@@ -152,10 +166,11 @@ func (owner *daemonDiscovery) waitRetry(ctx context.Context, attempt int) bool {
 	}
 }
 
-func (walk daemonDiscoveryWalk) incomplete() []int {
+func (walk daemonDiscoveryWalk) retryable(attempt int) []int {
 	indices := []int{}
 	for index, peer := range walk.snapshot.Peers {
-		if peer.Kind == "verified" && peer.Identity != nil && (peer.Identity.State == "starting" || peer.Endpoints == nil) {
+		incomplete := peer.Kind == "verified" && peer.Identity != nil && (peer.Identity.State == "starting" || peer.Endpoints == nil)
+		if incomplete || peer.Kind == "failed" && attempt < len(discoveryRetryDelays) {
 			indices = append(indices, index)
 		}
 	}

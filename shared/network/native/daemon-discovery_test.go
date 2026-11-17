@@ -1,13 +1,19 @@
-// No exports. Protect discovery coalescing, cancellation, incomplete-publication re-probes and non-tailnet rejection.
+// No exports. Protect discovery coalescing, cancellation, incomplete-publication and failed-probe re-probes, which bus
+// changes re-walk the tailnet, and non-tailnet rejection.
 package main
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"tailscale.com/ipn"
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/netmap"
 )
 
 const testDaemonID = "063e3626-50f7-4635-950e-cdff695d0bc1"
@@ -84,6 +90,77 @@ func TestDiscoveryReprobesIncompletePublicationUntilEndpointsAppear(t *testing.T
 	if walks.Load() != 1 || completeProbes.Load() != 1 || incompleteProbes.Load() != 3 {
 		t.Fatalf("re-probes touched more than the incomplete peer: walks=%d complete=%d incomplete=%d",
 			walks.Load(), completeProbes.Load(), incompleteProbes.Load())
+	}
+}
+
+func TestDiscoveryRewalksOnPeerMembershipAndOnlineChangesOnly(t *testing.T) {
+	online := true
+	for _, test := range []struct { name string; notification ipn.Notify; rewalk bool }{
+		{"peer came online", ipn.Notify{PeerChangedPatch: []*tailcfg.PeerChange{{Online: &online}}}, true},
+		{"peer endpoints moved", ipn.Notify{PeerChangedPatch: []*tailcfg.PeerChange{{Endpoints: []netip.AddrPort{}}}}, false},
+		{"peer joined", ipn.Notify{PeersChanged: []*tailcfg.Node{{}}}, true},
+		{"peer removed", ipn.Notify{PeersRemoved: []tailcfg.NodeID{1}}, true},
+		{"legacy netmap", ipn.Notify{NetMap: &netmap.NetworkMap{}}, true},
+		{"unrelated", ipn.Notify{}, false},
+	} {
+		if discoveryPeersChanged(test.notification) != test.rewalk {
+			t.Errorf("%s: rewalk=%v, want %v", test.name, !test.rewalk, test.rewalk)
+		}
+	}
+}
+
+func failingThen(succeedFrom int32, probes *atomic.Int32) func(context.Context, daemonDiscoveryPeer) (daemonDescriptor, string, error) {
+	return func(ctx context.Context, peer daemonDiscoveryPeer) (daemonDescriptor, string, error) {
+		if probes.Add(1) < succeedFrom { return daemonDescriptor{}, "", errors.New("connection refused") }
+		descriptor, origin := testDescriptor(peer, true)
+		return descriptor, origin, nil
+	}
+}
+
+func TestDiscoveryReprobesFailedPeerUntilItsWorkbenchStarts(t *testing.T) {
+	var probes atomic.Int32
+	after, timers := manualRetries()
+	published := make(chan daemonDiscoverySnapshot, 64)
+	owner := &daemonDiscovery{
+		peers: func(context.Context) ([]daemonDiscoveryPeer, error) { return testPeers()[:1], nil },
+		probe: failingThen(3, &probes),
+		publish: func(snapshot daemonDiscoverySnapshot) { published <- snapshot },
+		warn: func(error) { t.Error("unexpected discovery failure") },
+		after: after,
+	}
+	defer owner.close()
+	owner.refresh(t.Context())
+	done := runningDiscovery(owner)
+	nextRetry(t, done, timers) <- time.Time{}
+	nextRetry(t, done, timers) <- time.Time{}
+	<-done
+	var last daemonDiscoverySnapshot
+	for len(published) > 0 { last = <-published }
+	if len(last.Peers) != 1 || last.Peers[0].Kind != "verified" || probes.Load() != 3 {
+		t.Fatalf("failed peer was not re-probed into a verified publication: probes=%d %+v", probes.Load(), last)
+	}
+}
+
+func TestDiscoveryStopsReprobingFailedPeersAfterTheRetrySchedule(t *testing.T) {
+	var probes atomic.Int32
+	after, timers := manualRetries()
+	owner := &daemonDiscovery{
+		peers: func(context.Context) ([]daemonDiscoveryPeer, error) { return testPeers()[:1], nil },
+		probe: failingThen(1<<30, &probes),
+		publish: func(daemonDiscoverySnapshot) {},
+		warn: func(error) { t.Error("unexpected discovery failure") },
+		after: after,
+	}
+	defer owner.close()
+	owner.refresh(t.Context())
+	done := runningDiscovery(owner)
+	for range discoveryRetryDelays { nextRetry(t, done, timers) <- time.Time{} }
+	select {
+	case <-done:
+	case <-timers: t.Fatal("discovery kept re-probing a failed peer past its retry schedule")
+	}
+	if want := int32(1 + len(discoveryRetryDelays)); probes.Load() != want {
+		t.Fatalf("failed peer probed %d times, want %d", probes.Load(), want)
 	}
 }
 
