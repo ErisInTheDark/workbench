@@ -3,7 +3,7 @@
  * - default WorkbenchRipgrepController: own wb rg requests; parse rg-style args, hydrate lazy roots, then run one cancellable
  *   search worker that enumerates gitignore-aware candidates and searches them off this event loop.
  */
-import { Worker } from "node:worker_threads";
+import startBundledWorker from "../lib/bundled-worker";
 
 import { parseRipgrepArguments, RIPGREP_HELP_TEXT } from "workbench-shared/workbench/ripgrep/ripgrep-arguments";
 import { formatRipgrepTypeList } from "workbench-shared/workbench/ripgrep/ripgrep-file-types";
@@ -35,7 +35,7 @@ export default class WorkbenchRipgrepController {
   private readonly log: ProcessLogPort;
 
   constructor(private readonly options: WorkbenchRipgrepControllerOptions = {}) {
-    this.workerUrl = options.workerUrl ?? new URL("../lib/workbench/ripgrep/ripgrep-worker-bootstrap.mjs", import.meta.url);
+    this.workerUrl = options.workerUrl ?? new URL("../lib/workbench/ripgrep/ripgrep-worker.ts", import.meta.url);
     this.log = options.log ?? logProcess;
   }
 
@@ -67,7 +67,7 @@ export default class WorkbenchRipgrepController {
   private search(input: RipgrepSearchInput, signal: AbortSignal) {
     return new Promise<RipgrepSearchResult>((resolve, reject) => {
       signal.throwIfAborted();
-      const worker = new Worker(this.workerUrl, { workerData: input });
+      const worker = startBundledWorker(this.workerUrl, { workerData: input });
       let settled = false;
       const settle = (finish: () => void) => {
         if (settled) return;

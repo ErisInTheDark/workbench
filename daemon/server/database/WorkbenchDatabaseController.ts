@@ -7,7 +7,8 @@
  *   stops waiting once aborted, slow writer-call and read reports, the running writer call, and one method per registered request
  *   (./workbench-database-requests).
  */
-import { Worker } from "node:worker_threads";
+import type { Worker } from "node:worker_threads";
+import startBundledWorker from "../lib/bundled-worker";
 import type {
     WorkbenchDatabaseQuery,
     WorkbenchDatabaseRow,
@@ -130,7 +131,7 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
     onDiagnostic,
     prepareProjects,
     databasePath,
-    workerUrl = new URL("./workbench-database-worker-bootstrap.mjs", import.meta.url),
+    workerUrl = new URL("./workbench-database-worker.ts", import.meta.url),
   }: WorkbenchDatabaseControllerOptions) {
     this.#beforeMigration = beforeMigration;
     this.#onDiagnostic = onDiagnostic;
@@ -140,10 +141,10 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
     for (const name of Object.keys(workbenchDatabaseRequests) as WorkbenchDatabaseRequestName[]) {
       Object.defineProperty(this, name, { configurable: true, writable: true, value: (...args: readonly unknown[]) => this.#call(name, args) });
     }
-    this.#worker = new Worker(workerUrl);
+    this.#worker = startBundledWorker(workerUrl);
     this.#search = this.#spawnSearch();
     this.#readers = new WorkbenchDatabaseReadPool({
-      create: () => new Worker(workerUrl),
+      create: () => startBundledWorker(workerUrl),
       settle: response => this.#settle(response),
       fail: error => this.#fail(error),
     });
@@ -418,7 +419,7 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
   }
 
   #spawnSearch() {
-    const worker = new Worker(this.#workerUrl);
+    const worker = startBundledWorker(this.#workerUrl);
     worker.on("message", (message: WorkbenchDatabaseWorkerMessage) => this.#receive(message));
     worker.on("error", (error) => this.#fail(error));
     worker.on("exit", (code) => {

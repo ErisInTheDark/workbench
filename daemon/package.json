@@ -21,6 +21,7 @@
     "@streamparser/json": "0.0.26",
     "better-sqlite3": "13.0.3",
     "browse": "0.9.1",
+    "esbuild": "0.28.1",
     "eventsource-parser": "4.1.0",
     "js-tiktoken": "1.0.21",
     "quickjs-emscripten-core": "0.32.0",

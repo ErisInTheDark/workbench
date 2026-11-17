@@ -9,7 +9,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { logProcess } from "workbench-shared/process/process-log";
-import { Worker } from "node:worker_threads";
+import startBundledWorker from "../../bundled-worker";
 
 import type { GitArcEditFile, GitArcEditOperation } from "workbench-shared/workbench/git/git-arc-edit-contracts";
 import {
@@ -55,12 +55,12 @@ interface SnapshotFile {
   text: string | null;
 }
 
-const WORKER_URL = new URL("./git-arc-edit-worker-bootstrap.mjs", import.meta.url);
+const WORKER_URL = new URL("./git-arc-edit-worker.ts", import.meta.url);
 
 export function runGitArcEditWorker(input: GitArcEditWorkInput, signal?: AbortSignal) {
   return new Promise<GitArcEditWorkResult>((resolve, reject) => {
     signal?.throwIfAborted();
-    const worker = new Worker(WORKER_URL, { workerData: input });
+    const worker = startBundledWorker(WORKER_URL, { workerData: input });
     let settled = false;
     const settle = (finish: () => void) => {
       if (settled) return;

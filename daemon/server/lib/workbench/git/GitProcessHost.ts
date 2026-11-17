@@ -12,7 +12,8 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import path from "node:path";
-import { SHARE_ENV, Worker } from "node:worker_threads";
+import { SHARE_ENV, type Worker } from "node:worker_threads";
+import startBundledWorker from "../../bundled-worker";
 
 import { formatLogDuration, logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import operationUsage, { type OperationUsageRecorder } from "../../operation-usage";
@@ -120,7 +121,7 @@ const DEFAULT_CONCURRENCY = 8;
 const SLOW_RUN_MS = 1_000;
 /** An idle worker exits, so no process or retired reload generation keeps one alive. */
 const IDLE_SHUTDOWN_MS = 30_000;
-const WORKER_URL = new URL("./git-process-worker-bootstrap.mjs", import.meta.url);
+const WORKER_URL = new URL("./git-process-worker.ts", import.meta.url);
 
 /** The subcommand `args` run, past global options such as `-c key=value` and `--git-dir=…`. */
 export function gitSubcommand(args: readonly string[]) {
@@ -174,7 +175,7 @@ export default class GitProcessHost {
   // SHARE_ENV keeps the worker's environment the daemon's own, so commands only send their differences.
   constructor({
     concurrency = DEFAULT_CONCURRENCY,
-    createWorker = () => new Worker(WORKER_URL, { env: SHARE_ENV }),
+    createWorker = () => startBundledWorker(WORKER_URL, { env: SHARE_ENV }),
     now = () => performance.now(),
   }: {
     concurrency?: number;

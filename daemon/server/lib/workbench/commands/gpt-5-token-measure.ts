@@ -4,9 +4,9 @@
  * - Gpt5TokenDeadlineError: the worker ran past its deadline and was terminated.
  * - measureGpt5Tokens: measure untrusted texts in order, inline when long runs are few, otherwise on a worker with a deadline.
  */
-import { Worker } from "node:worker_threads";
 import { logProcess } from "workbench-shared/process/process-log";
 
+import startBundledWorker from "../../bundled-worker";
 import Gpt5TextTokens, { type Gpt5TokenMeasure } from "./gpt-5-text-tokens";
 
 export type Gpt5TokenWorkerMessage =
@@ -23,12 +23,12 @@ export class Gpt5TokenDeadlineError extends Error {
 /** The worst measured input, non-repeating CJK, costs tens of microseconds per character: under 100ms on the event loop at this size. */
 const INLINE_LONG_RUN_CHARS = 2_000;
 const WORKER_DEADLINE_MS = 30_000;
-const WORKER_URL = new URL("./gpt-5-token-worker-bootstrap.mjs", import.meta.url);
+const WORKER_URL = new URL("./gpt-5-token-worker.ts", import.meta.url);
 
 function measureOnWorker(texts: readonly string[], signal: AbortSignal | undefined, deadlineMs: number) {
   return new Promise<Gpt5TokenMeasure[]>((resolve, reject) => {
     signal?.throwIfAborted();
-    const worker = new Worker(WORKER_URL, { workerData: { texts } });
+    const worker = startBundledWorker(WORKER_URL, { workerData: { texts } });
     let settled = false;
     const settle = (finish: () => void) => {
       if (settled) return;
