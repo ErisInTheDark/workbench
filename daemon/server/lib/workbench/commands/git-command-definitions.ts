@@ -3,7 +3,7 @@
  * - WORKBENCH_GIT_COMMANDS: typed commit-selection and commit definitions, plus deferred history amend, commit-owner lookup,
  *   the resumable `wb git integrate` session and `wb git transfer` arc work sends and receives between folders.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import { preservePowerShellTrailingPaths, WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";

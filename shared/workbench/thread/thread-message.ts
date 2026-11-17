@@ -3,7 +3,7 @@
  * - WorkbenchThreadMessageRequestSchema/WorkbenchThreadMessageRequest: validated global thread-message transport.
  * - WorkbenchMessageWaitTargetsSchema/WorkbenchMessageWaitRequestSchema/WorkbenchMessageWaitRequest: validated sender selection and message-wait transport.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import { ThreadReferenceSchema } from "../identity";
 

@@ -9,7 +9,7 @@
  */
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import {
   GIT_ARC_TRANSFER_MANIFEST, GitArcTransferManifestSchema, type GitArcTransferManifest,

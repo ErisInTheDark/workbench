@@ -11,7 +11,7 @@
  */
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   getWorkbenchShellInputSchema,
   WorkbenchShellCallResultSchema,

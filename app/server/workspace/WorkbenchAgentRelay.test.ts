@@ -8,7 +8,7 @@ import test from "node:test";
 import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import type { NetworkTarget } from "workbench-shared/workbench/network/network-access";
 import { RelayResolvedSchema } from "workbench-shared/workbench/network/network-relay-contracts";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import WorkbenchAgentRelay from "./WorkbenchAgentRelay";
 
 const originId = DaemonIdSchema.parse("11111111-1111-4111-8111-111111111111");

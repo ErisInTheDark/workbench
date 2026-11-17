@@ -4,7 +4,7 @@
  * - ThreadSnoozeSchema/ThreadSnooze: one app-owned thread snooze and its dependent targets, which may live on any daemon.
  * - ThreadSnooze: pure snooze rules: capture a basis, decide wakes, target readiness, toggle targets, index and overlay rows.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchThreadIdSchema } from "../identity.ts";
 import {
   getWorkbenchLifecycleTurnId, isWorkbenchThreadStatusProviderOwned, WorkbenchThreadWaitTargetSchema,

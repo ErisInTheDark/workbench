@@ -3,7 +3,7 @@
  * - ReactScanPreferenceStorage: synchronous storage boundary for the preference.
  * - readReactScanPreference/writeReactScanPreference: device-local React Scan opt-in, read at boot before React loads.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 

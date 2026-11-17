@@ -7,7 +7,7 @@
  * - CodexExecFrame/readCodexExecFrame: classify one exec-server frame as a response, server request, process event or
  *   other notification, explaining malformed frames without echoing their payload.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 const fileUri = z.string().url().refine(value => URL.canParse(value) && new URL(value).protocol === "file:");
 const specialPath = z.discriminatedUnion("kind", [

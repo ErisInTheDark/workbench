@@ -6,7 +6,7 @@
  * - WorkbenchRunStatsExecutionRequestSchema: validate cwd-owned run comparison reads; --all-projects from the Workbench root spans every project.
  * - WORKBENCH_STATS_COMMANDS: deferred claim ranking, file-thread reads, agent feedback reads, tool value ranking, and run comparison.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchClaimStatsRangeSchema } from "workbench-shared/workbench/stats/workbench-stats-claims-contract";
 import { WorkbenchStatsRangeSchema } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import {

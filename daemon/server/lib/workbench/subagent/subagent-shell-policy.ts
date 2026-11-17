@@ -12,7 +12,7 @@
  * - renderSubagentShellPolicyStopReason: the error a stopped command's child reads.
  * - renderSubagentShellPolicy: a parent's stored policy as text.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { formatDuration } from "workbench-shared/workbench/format-duration";
 
 export const SUBAGENT_SHELL_POLICY_MAX_RULES = 50;

@@ -6,7 +6,7 @@
  */
 import type Database from "better-sqlite3";
 import WorkbenchTurnProfileRepository from "../thread-state/WorkbenchTurnProfileRepository.ts";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { readWorkbenchDeferredCall } from "workbench-shared/workbench/mcp/mcp-server-settings";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { THREAD_STATE_TOOL } from "workbench-shared/workbench/thread/workflow-modes";

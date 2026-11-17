@@ -6,7 +6,7 @@
  *   tool denials its lock state, coordination gate and current mode impose.
  */
 import path from "node:path";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { parseProcessDocumentRevision } from "workbench-shared/workbench/git/git-arc-storage";
 import type { WorkbenchInstructionSelection } from "workbench-shared/workbench/provider/provider-input";
 import type { WorkbenchThreadSkill } from "workbench-shared/workbench/thread/thread-skill-state";

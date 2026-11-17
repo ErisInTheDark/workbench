@@ -238,7 +238,14 @@ export default class ProjectTestRunner {
         ...files,
       ], {
         cwd: testProcessRoot,
-        env: { ...withoutAmbientAgentIdentity(process.env), ...this.environment, ...fixtureEnvironment, ...services.environment },
+        env: {
+          ...withoutAmbientAgentIdentity(process.env),
+          // Every value a test parses is also checked by real zod, so compiled schemas are proven on real inputs.
+          WORKBENCH_SCHEMA_SHADOW: "1",
+          ...this.environment,
+          ...fixtureEnvironment,
+          ...services.environment,
+        },
         stdio: "inherit",
         detached: process.platform !== "win32",
         windowsHide: true,

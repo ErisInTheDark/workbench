@@ -12,7 +12,7 @@ import type {
 } from "@opencode/client";
 import externalizeCodexTranscriptInlineImages from "../../transcript/codex-transcript-image-assets";
 import type WorkbenchDatabaseController from "../../database/WorkbenchDatabaseController";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   NativeThreadIdSchema, NativeTurnIdSchema, ProjectIdSchema,
   type WorkbenchItemId, WorkbenchItemIdSchema, type WorkbenchThreadId, WorkbenchThreadIdSchema,

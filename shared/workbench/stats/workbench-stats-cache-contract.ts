@@ -3,7 +3,7 @@
  * Exports:
  * - StatsCacheEfficiencySchema/StatsCacheEfficiency: complete-input cache aggregates, independent of billing-category selection.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProviderKeySchema } from "../provider/provider-key.ts";
 
 const tokens = z.number().finite().nonnegative();

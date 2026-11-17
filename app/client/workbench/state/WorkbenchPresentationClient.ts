@@ -14,7 +14,7 @@ import reportClientSchemaError from "workbench-shared/workbench/report-client-sc
 import type { LogicalProjectId } from "workbench-shared/workbench/identity";
 import type { WorkbenchThreadDisplayOrder } from "workbench-shared/workbench/thread/thread-display-order";
 import type { WorkbenchHomeThreadDisplayOrder } from "workbench-shared/workbench/thread/home-thread-display-order";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type WorkbenchWorkspaceClient from "../app/WorkbenchWorkspaceClient";
 import type { WorkspaceQueryHandle } from "../app/WorkbenchWorkspaceClient";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";

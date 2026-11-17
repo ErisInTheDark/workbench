@@ -16,7 +16,7 @@ import {
 } from "../providers/provider-execution";
 import { ErrorCode, McpError, type CallToolResult, type Tool } from "@modelcontextprotocol/sdk/types.js";
 
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { readWorkbenchDeferredCall, WORKBENCH_MCP_SERVER_NAME } from "workbench-shared/workbench/mcp/mcp-server-settings";
 import { spillToolResult } from "./workbench-tool-output-spill";

@@ -4,7 +4,7 @@
  *   sequence and the daemon it targets.
  * - toBaseReloadOperation: the same operation in the process-owned shape, for consumers that predate device targets.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { IDLE_RELOAD_OPERATION, WorkbenchReloadOperationSchema, type WorkbenchReloadOperation } from "./workbench-reload.ts";
 
 export const DeviceReloadOperationSchema = WorkbenchReloadOperationSchema.extend({

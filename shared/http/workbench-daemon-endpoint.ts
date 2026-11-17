@@ -6,7 +6,7 @@
  * - WorkbenchDaemonEndpointSchema/WorkbenchDaemonEndpoint: process-instance-bound local daemon publication.
  * - WorkbenchDaemonReadySchema: typed daemon-to-host readiness message.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const WORKBENCH_DAEMON_TAILNET_PORT = 52_739;
 /** Where the network relay serves each app's vis origin, on whichever host name the browser used. */

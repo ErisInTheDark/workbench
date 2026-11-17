@@ -3,7 +3,7 @@
  * - WorkbenchDatabaseDiagnosticEventSchema/WorkbenchDatabaseDiagnosticEvent: bounded database lifecycle evidence.
  * - formatWorkbenchDatabaseDiagnostic: render one diagnostic only at a human log edge.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import { formatProcessLog } from "../process/process-log.ts";
 

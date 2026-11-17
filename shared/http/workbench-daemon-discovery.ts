@@ -4,7 +4,7 @@
  * - WorkbenchDaemonDiscoverySchema/WorkbenchDaemonDiscovery: bounded peer discovery observations.
  * - WorkbenchDaemonBrowserEndpointsSchema/WorkbenchDaemonDescriptorSchema: negotiated browser-safe daemon publication.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 const peer = {
   peerId: z.string().min(1).max(256),

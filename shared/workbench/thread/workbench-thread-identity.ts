@@ -4,7 +4,7 @@
  * - WorkbenchThreadIdentityResolutionSchema/WorkbenchThreadIdentityResolution: public identity and running provider, without native bindings.
  * - WorkbenchThreadResponse: retain canonical identity on mapped provider responses.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProjectIdSchema, ThreadReferenceSchema, type ThreadReference, type WorkbenchThreadId } from "../identity.ts";
 
 import { WorkbenchHarnessSchema } from "./thread-state.ts";

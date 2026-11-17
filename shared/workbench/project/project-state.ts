@@ -10,7 +10,7 @@
  * - WorkbenchDeleteFileResultSchema: deletion metadata without a duplicate snapshot.
  * - REMOVED_PROJECTS_ID: the ownerless historical project that keeps retired projects' archived threads and their stats.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import type { TreeNode, WorkbenchProjectOption, WorkbenchProjectsPayload } from "../../types.ts";
 

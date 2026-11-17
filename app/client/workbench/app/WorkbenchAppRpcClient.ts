@@ -2,7 +2,7 @@
  * Exports:
  * - default WorkbenchAppRpcClient: own the early tab-level app RPC transport, whose aborted requests are cancelled at the app.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WORKBENCH_APP_NETWORK_SOCKET_PATH, conformWorkbenchAppNetworkEvent,
   type WorkbenchAppNetworkEvent } from "workbench-shared/http/workbench-app-events";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";

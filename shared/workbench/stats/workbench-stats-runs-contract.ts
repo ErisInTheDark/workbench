@@ -9,7 +9,7 @@
  * - StatsRunModelSchema/StatsRunModel: finished runs of one provider's model, whatever source served it: all of them, and per effort.
  * - WorkbenchStatsRunsSchema/WorkbenchStatsRuns: comparison across models of finished full workflow loops, each loop of a thread its own run.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProviderKeySchema as harness } from "../provider/provider-key.ts";
 
 export const STATS_RUN_METRICS = ["workMs", "costUsd"] as const;

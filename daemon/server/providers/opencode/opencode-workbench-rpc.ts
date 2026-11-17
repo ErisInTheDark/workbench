@@ -15,7 +15,7 @@
  * - isOpenCodeTaskStatusCall: whether a succeeded companion call set the task status, so the agent may end its turn.
  * - isOpenCodeEventSubscribeCall: whether a succeeded companion call subscribed to MCP events, so later turns may end without a status.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ToolPatchPreviewFileSchema } from "workbench-shared/workbench/thread/tool-patch-preview";
 import { WORKBENCH_USER_MESSAGE_TOOL_NAME } from "../../agent/workbench-user-message-tool";
 

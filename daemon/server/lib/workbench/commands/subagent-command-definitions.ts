@@ -2,7 +2,7 @@
  * Exports:
  * - WORKBENCH_SUBAGENT_COMMANDS: typed subagent lifecycle, wait, shell policy and queue command definitions shared by CLI and MCP.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import {
   WorkbenchSubagentDequeueInputSchema,

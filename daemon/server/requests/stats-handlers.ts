@@ -2,7 +2,7 @@
  * Exports:
  * - statsRequestHandlers: daemon handlers for rate-limit refresh and setting agent feedback open, resolved or archived.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   WORKBENCH_STATS_FEEDBACK_ITEM_LIMIT, WorkbenchFeedbackStateSchema,
 } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";

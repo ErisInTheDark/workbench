@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 
 import type Database from "better-sqlite3";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { logProcess } from "workbench-shared/process/process-log";
 import {
   WorkbenchItemIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema,

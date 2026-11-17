@@ -10,7 +10,7 @@
  * - formatGitArcDriftComparison: render comparison rows and cumulative additions/deletions.
  * - describeGitArcDriftRecovery: suggest workflow-neutral drift inspection routes.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { escapeGitArcValue, readGitArcValue } from "./git-arc-receipts";
 import { describeGitArcRejection, GitArcRejectionError, GitArcRejectionSchema, readGitArcValidationRejection } from "./git-arc-rejections";
 

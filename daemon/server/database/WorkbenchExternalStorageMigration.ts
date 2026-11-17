@@ -6,7 +6,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { compileWorkbenchDatabaseStatement, insertRow, upsertRow, type WorkbenchDatabaseMutation } from "workbench-shared/database/workbench-database-statements";
 import { workbenchDatabaseTables } from "./workbench-database-schema.ts";
 import { localCapabilities } from "../lib/workbench/database/schema/local-capability-schema.ts";

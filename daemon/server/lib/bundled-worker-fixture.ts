@@ -3,7 +3,7 @@
  * (bundled) and a package (loaded by Node), and reports an error's stack when asked.
  */
 import { parentPort } from "node:worker_threads";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { plainProcessLog } from "workbench-shared/process/process-log";
 
 parentPort!.on("message", (message: string) => {

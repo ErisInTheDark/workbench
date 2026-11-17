@@ -4,7 +4,7 @@
  * - default CodexSignInController: sign Codex in with a ChatGPT device code or API key and out again through the main app-server,
  *   whose cached auth must see every change; `observe` receives its login completions.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { LoginAccountParams } from "workbench-shared/codex/generated/app-server/v2/LoginAccountParams";
 import type { ProviderAccountIntegration } from "workbench-shared/workbench/provider/provider-account-sign-in";
 import type { ProviderSignInAdapter, ProviderSignInFlow } from "../ProviderSignInSession";

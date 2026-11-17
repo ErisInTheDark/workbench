@@ -3,7 +3,7 @@
  * - default scriptEventSource: `script`, runs a command as the subscribing thread in its sandbox on an interval; exit 0 means all quiet,
  *   and any other outcome, including failing to run, fires with the exit code and output.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { defineWorkbenchEventSource, parseWorkbenchEventDuration, WorkbenchEventDurationSchema } from "./workbench-event-source";
 
 const MIN_INTERVAL_MS = 30_000;

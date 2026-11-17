@@ -22,7 +22,7 @@ import { GitArcSavedStashSchema, normalizeThreadId, type GitArcSavedStash } from
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import type { DaemonReloadScope } from "workbench-shared/types";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import WorkbenchGitRepository, { type GitRefUpdate, type GitWorktreeSnapshot } from "./WorkbenchGitRepository";
 import GitArcClaimLossStore from "./GitArcClaimLossStore";
 import GitObjectReadSession from "./GitObjectReadSession";

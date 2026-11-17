@@ -4,7 +4,7 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { z } from "zod";
+import type { z } from "workbench-shared/schema";
 
 const MAX_CWD_JSON_FILE_BYTES = 4 * 1024 * 1024;
 

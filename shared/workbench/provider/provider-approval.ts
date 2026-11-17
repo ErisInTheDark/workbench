@@ -5,7 +5,7 @@
  * - WorkbenchApprovalOutcome/WORKBENCH_APPROVAL_OUTCOMES: recorded per-tool-item approval result.
  * - WorkbenchApprovalOutcomeEntry: one recorded outcome bound to a stable transcript item identity.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { CommandActionSchema } from "../thread/thread-state.ts";
 
 const text = z.string().max(100_000);

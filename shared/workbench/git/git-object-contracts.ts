@@ -11,7 +11,7 @@
  * - GitRefMutationSchema/GitRefMutation: stash restore/drop, branch switch/create, worktree creation and undoing HEAD.
  * - GitRefMutationResultSchema/GitRefMutationResult: what a ref mutation did, or which threads it would disturb.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProjectIdSchema } from "../identity";
 import { WorkbenchThreadSidebarEntrySchema } from "../thread/thread-state";
 import { GitBranchNameSchema } from "./git-peer-contracts";

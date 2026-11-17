@@ -5,7 +5,7 @@
  * - VisBuildOutputSchema/VisBuildOutput: what a `vis.build` command prints: the document and the files it read.
  * - expandVisProjectCommand: substitute `{file}`, `{root}` and `{input}` into a command and its input.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { VIS_MAX_DOCUMENT_LENGTH } from "./vis-contract";
 
 export const VisProjectCommandSchema = z.object({

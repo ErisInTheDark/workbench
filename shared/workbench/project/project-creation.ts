@@ -6,7 +6,7 @@
  * - ProjectCreateRequestSchema/ProjectCreateResultSchema: create one project folder with template and Git repository.
  * - validateProjectFolderName: shared folder-name rules enforced by the form and the daemon.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import { ProjectIdSchema } from "../identity.ts";
 

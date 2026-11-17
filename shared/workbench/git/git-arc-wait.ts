@@ -2,7 +2,7 @@
  * Exports:
  * - GitArcWaitSchema/GitArcWait: current claim owners blocking a live plan wait.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchThreadIdSchema } from "../identity";
 
 export const GitArcWaitSchema = z.object({

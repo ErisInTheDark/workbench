@@ -5,7 +5,7 @@
  * - ClaudeTurnUsage: one Workbench turn's billing model and thread-cumulative usage.
  * - claudeTurnUsage: assign session calls to Workbench turns by start time and accumulate usage.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import type { ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-context-usage";
 import { claudeTokenBreakdown } from "./ClaudeTranscriptAdapter";

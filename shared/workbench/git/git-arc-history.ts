@@ -10,7 +10,7 @@
  * - formatGitArcHistoryText/parseGitArcHistoryText: the agent-read text of a report, and the report read back from it.
  * - gitArcHistoryApplyRefuses: whether apply would refuse the session a report describes.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { escapeGitArcValue, readGitArcValue } from "./git-arc-receipts";
 
 const nonEmptyString = z.string().trim().min(1);

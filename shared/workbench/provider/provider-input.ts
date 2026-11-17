@@ -7,7 +7,7 @@
  * - createWorkbenchTextInput: plain text input without annotation spans.
  * - toWorkbenchThreadUserInput: normalise submitted text annotations for canonical thread content.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { UserInput } from "../thread/workbench-thread-items.ts";
 
 const imageDetail = z.enum(["auto", "low", "high", "original"]).optional();

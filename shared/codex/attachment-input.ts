@@ -3,7 +3,7 @@
  * - frameCodexAttachmentInput: name images only in the native Codex wire input.
  * - stripCodexAttachmentFrames: remove complete native attachment envelopes before canonical admission.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { conformToZodSchema } from "../workbench/zod-schema-conformer.ts";
 import type { UserInput } from "./generated/app-server/v2/UserInput.ts";
 

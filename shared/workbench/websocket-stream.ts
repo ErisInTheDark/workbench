@@ -4,7 +4,7 @@
  * - WorkbenchEventStreamAckSchema/WorkbenchEventStreamAck: strict cumulative browser receipt contract. Keywords: websocket, acknowledgement, zod.
  * - WorkbenchEventStreamHealth: aggregate browser-agnostic stream pressure evidence. Keywords: websocket, health, backpressure, aggregate.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const WORKBENCH_EVENT_STREAM_ACK_METHOD = "workbench/event-stream/ack";
 export const WORKBENCH_EVENT_STREAM_SEQUENCE_FIELD = "workbenchEventStreamSequence";

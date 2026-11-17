@@ -8,7 +8,7 @@
  * - assertWorkbenchSkillActivations: reject claimed activations that differ from the ones the texts name.
  * - readWorkbenchSkillActivationMismatch: read rejection data off a daemon request error.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchSkillSummary } from "../../types.ts";
 import { readWorkbenchSkillDirectoryName } from "../skill-paths.ts";
 

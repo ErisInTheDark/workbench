@@ -5,7 +5,7 @@
  * - CommandApprovalRead/CommandApprovalRemove/CommandApprovalPatch: settings request inputs.
  * - CommandApprovalSnapshotSchema/CommandApprovalSnapshot: authoritative saved-rule list.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProjectIdSchema } from "../identity.ts";
 
 export const CommandApprovalRuleSchema = z.object({

@@ -8,7 +8,7 @@
  * These extend the process-owned contracts in installation-update instead of editing them, so evolving them never
  * restarts a process.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ReloadDirtScopeSchema } from "../reload/reload-dirt-scope.ts";
 import { InstallationUpdateSchema, type InstallationUpdate } from "./installation-update.ts";
 

@@ -10,7 +10,7 @@
  * - buildWorkbenchManagedThreadActivatedSkills: assemble and filter activated skill bodies for one managed thread.
  */
 import { createHash } from "node:crypto";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchHarness, WorkbenchLocalCapabilitySettings } from "workbench-shared/types";
 import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import { filterWorkbenchInstructionContent, formatWorkbenchInstructionFilterWarning } from "./instruction-context-filter";

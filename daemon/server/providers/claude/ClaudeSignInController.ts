@@ -7,7 +7,7 @@
 import { execFile } from "node:child_process";
 import os from "node:os";
 import { promisify } from "node:util";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { ProviderAccountIntegration } from "workbench-shared/workbench/provider/provider-account-sign-in";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import spawnPseudoTerminal from "../../lib/pseudo-terminal";

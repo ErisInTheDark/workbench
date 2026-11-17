@@ -7,7 +7,7 @@
  * - VoiceStartSchema/VoiceStart: controlled-document admission.
  * - VoiceAudioSchema/VoiceAudio: bounded ordered PCM frames.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchComposerProfileSelectionSchema } from "../thread/thread-state";
 import { TranscriptDeltaSchema } from "./voice-contract";
 import type { WorkbenchComposerSettings } from "../../types";

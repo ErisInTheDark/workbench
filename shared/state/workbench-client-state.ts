@@ -38,7 +38,7 @@
 import { appStateClientTables } from "./workbench-app-state-schema.ts";
 import appStateReleases from "./workbench-app-state-releases.ts";
 import type { SelectRow } from "../database/schema/schema-definition.ts";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { GitPeerSyncModeSchema, type GitPeerSyncMode } from "../workbench/git/git-peer-contracts";
 import { USER_NAME_MAX_LENGTH, type WorkbenchThreadAnimationStyle } from "../workbench/settings/workbench-setting-definitions.ts";
 import {

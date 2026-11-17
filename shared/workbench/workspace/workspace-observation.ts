@@ -28,7 +28,7 @@
  * - daemonObservationShape/workspaceObservationShape: how each observation kind decomposes into keyed deltas.
  * Queries include live `projectSelection` demand, a thread's `threadVis` sessions and one stored `visSnapshot`.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProjectFileSnapshotSchema } from "../project/project-file";
 import {
   DaemonIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema,

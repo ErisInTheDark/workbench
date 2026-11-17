@@ -8,7 +8,7 @@ import { logProcess } from "workbench-shared/process/process-log";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import NativeArtifactStage, { type NativeArtifactStager } from "workbench-shared/process/NativeArtifactStage";
 import { VoiceEventSchema, VoiceRequestSchema, type VoiceEvent, type VoiceRequest } from "workbench-shared/workbench/voice/voice-contract";
 import { killProcessTreeAsync } from "../process-helpers";

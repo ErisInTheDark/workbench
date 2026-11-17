@@ -4,7 +4,7 @@
  * - WORKBENCH_VIS_COMMANDS: `wb vis start|end|read|snapshot|screenshot|test|match`, deferred: most threads never use vis, so
  *   its tools stay out of every thread's preloaded MCP list and the /vis and skill-extensions skills teach them when needed.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchAgentCommandFlags, WorkbenchCommandArgumentError, preservePowerShellTrailingPaths } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
 

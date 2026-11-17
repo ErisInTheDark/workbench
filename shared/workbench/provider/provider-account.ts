@@ -7,7 +7,7 @@
  *   snapshot a model spends; whether a snapshot shows a usage cap.
  * - WorkbenchSelectedRateLimits: one selected snapshot, its limit id and its account.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const WorkbenchRateLimitWindowSchema = z.object({
   usedPercent: z.number(),

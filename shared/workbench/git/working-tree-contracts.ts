@@ -6,7 +6,7 @@
  * - WorkingTreeDiffSchema/WorkingTreePreviewSchema/WorkingTreeResultSchema: bounded content and mutation outcomes.
  * - WorkingTreeFile/WorkingTreeRepository/WorkingTreeRead/WorkingTreeFileRequest/WorkingTreeMutation/WorkingTreeDiff/WorkingTreePreview/WorkingTreeResult/WorkingTreeSelection: domain types.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchThreadSidebarEntrySchema } from "../thread/thread-state";
 
 const oid = z.string().regex(/^[a-f0-9]{40,64}$/u);

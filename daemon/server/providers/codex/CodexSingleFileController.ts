@@ -4,7 +4,7 @@
  * - CodexSingleFileOptions: runtime construction ports.
  * - default CodexSingleFileController: single-turn editing, idle waits, recovery and drain.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { logProcess } from "workbench-shared/process/process-log";
 import type { ClientRequest } from "workbench-shared/codex/generated/app-server/ClientRequest";
 import type { RequestId } from "workbench-shared/codex/generated/app-server/RequestId";

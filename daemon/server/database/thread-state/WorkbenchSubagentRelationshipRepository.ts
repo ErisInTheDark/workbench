@@ -5,7 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchSubagentRelationship } from "workbench-shared/types";
 import type { DaemonId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { SiblingRosterEntry } from "workbench-shared/workbench/network/network-remote-calls";

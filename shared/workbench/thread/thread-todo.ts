@@ -7,7 +7,7 @@
  * - workbenchThreadTodoTitle: the short title of a `Title — context` todo, or null when it lacks that form.
  * - formatWorkbenchThreadTodos/parseWorkbenchThreadTodos: todos as `wb todo` prints them for agents, and read back from that output.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { ComposerReference } from "./composer-reference.ts";
 
 export const WORKBENCH_THREAD_TODO_MAX_LENGTH = 4_000;

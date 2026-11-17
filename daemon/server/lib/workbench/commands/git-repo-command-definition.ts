@@ -3,7 +3,7 @@
  * - splitRepositoryOperand: split `<url>[@<ref>]` without mistaking ssh users or hosts for refs.
  * - WORKBENCH_GIT_REPO_COMMANDS: warm a read-only virtual repository folder through CLI and MCP.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import { VirtualRepoRefKindSchema, VirtualRepoWarmRequestSchema } from "workbench-shared/workbench/repo/virtual-repo-contract";
 import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";

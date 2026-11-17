@@ -6,7 +6,7 @@
  * - gitArcRejectionIssue: attach rejection facts to a Zod custom issue.
  * - readGitArcValidationRejection: recover facts from structured validation issues.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 const fact = z.string().transform((value) => value.slice(0, 2_000));
 const facts = z.array(fact).transform((values) => values.slice(0, 20));

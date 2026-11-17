@@ -7,7 +7,7 @@
  * - pullDaemonInstallation: pull the daemon's running checkout and validate the result.
  * - reloadDaemonScopes: admit a daemon reload batch and wait until its facts show it finished.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   WORKBENCH_RELOAD_DIRT_READ_METHOD, WORKBENCH_RELOAD_METHOD,
   DaemonReloadResponseSchema,

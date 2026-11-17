@@ -9,7 +9,7 @@ import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDire
 import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import type { AgentEndpointProjectResolution } from "../lib/workbench/project/agent-endpoint-project";
 import type WorkbenchGitCheckpointController from "../lib/workbench/git/WorkbenchGitCheckpointController";

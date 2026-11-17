@@ -10,7 +10,7 @@
  * - ThreadComponentTreeOptions/readThreadComponentTree: validate a rendered node tree; template output may name public images.
  * - listThreadComponentImageUrls/inlineThreadComponentImages: find a tree's public images, then replace them with data URLs.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { conformToZodSchema } from "../zod-schema-conformer";
 
 export type ThreadComponentValue = null | boolean | number | string | ThreadComponentValue[] | { [key: string]: ThreadComponentValue };

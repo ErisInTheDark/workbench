@@ -2,7 +2,7 @@
  * Exports:
  * - WORKBENCH_THREAD_COMMANDS: thread refresh, recall and summary definitions shared by CLI and MCP.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import { WORKBENCH_THREAD_RECALL_KINDS } from "workbench-shared/types";
 import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";

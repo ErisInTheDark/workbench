@@ -28,7 +28,7 @@ import {
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import type { DaemonId } from "workbench-shared/workbench/identity";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   workbenchTranscriptOperations, WORKBENCH_TRANSCRIPT_PROTOCOL_VERSION,
 } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";

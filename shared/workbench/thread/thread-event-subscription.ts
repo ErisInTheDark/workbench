@@ -4,7 +4,7 @@
  * - WORKBENCH_EVENT_SUBSCRIBER_ARGUMENTS: argument keys Workbench's own events add naming their subscriber.
  * - WorkbenchThreadEventSubscription: label helpers: the event with its arguments, and the one-line summary of a thread's whole list.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const WorkbenchThreadEventSubscriptionSchema = z.object({
   id: z.uuid(),

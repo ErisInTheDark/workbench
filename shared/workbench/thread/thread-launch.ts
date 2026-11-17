@@ -5,7 +5,7 @@
  * - WorkbenchThreadLaunchReadSchema: durable launch lookup.
  * - WorkbenchThreadLaunchStateSchema/WorkbenchThreadLaunchState: recorded progress without unsafe retry promises.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProjectIdSchema } from "../identity.ts";
 import { WorkbenchMessageContextSchema, WorkbenchUserInputSchema } from "../provider/provider-input.ts";
 import { WorkbenchComposerProfileSelectionSchema } from "./composer-profile-selection.ts";

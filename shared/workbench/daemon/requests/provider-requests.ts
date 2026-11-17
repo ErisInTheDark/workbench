@@ -3,7 +3,7 @@
  * - providerDaemonRequests: daemon requests for provider models, context capabilities, account limits, account sign-in, sandbox
  *   networking, Windows sandbox setup, provider runtime installs, installation updates and records, and the virtual repository runtime.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchModelContextCapability } from "../../../types.ts";
 import { InstallationRecordStatusSchema, type InstallationRecordStatus } from "../../installation-record.ts";
 import { InstallationPullResultSchema, type InstallationPullResult } from "../../installation-update.ts";

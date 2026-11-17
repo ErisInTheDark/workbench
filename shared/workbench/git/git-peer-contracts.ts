@@ -25,7 +25,7 @@
  * - GitPeerFetchQuestionSchema/GitPeerFetchQuestion, GitPeerFetchOutcomeSchema/GitPeerFetchOutcome: a daemon's relayed
  *   request to fetch a named peer's branch for `wb git integrate`, and its answer.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { DaemonIdSchema, ProjectIdSchema } from "../identity";
 import { ProjectLocationReferenceSchema } from "../project/project-location";
 

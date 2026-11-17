@@ -4,7 +4,7 @@
  * - WorkbenchThreadPageReadParamsSchema/WorkbenchThreadPageReadParams: first-page and continuation request contract.
  * - readWorkbenchThreadPageNextCursor: derive the next continuation boundary from one returned page.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type {
   WorkbenchThreadTurnHistoryEntry,
 } from "../../types.ts";

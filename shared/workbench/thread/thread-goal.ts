@@ -7,7 +7,7 @@
  * - createWorkbenchGoalClearedText: silent notice that the user cleared the goal.
  * - createWorkbenchGoalReminderText: re-send the current goal after context compaction.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { defineTagWrapper } from "./tag-wrapper.ts";
 
 export const WORKBENCH_THREAD_GOAL_MAX_LENGTH = 4_000;

@@ -6,7 +6,7 @@
  * - WEBSOCKET_SPY_QUERY_METHOD/WEBSOCKET_SPY_RESULT_METHOD: daemon-to-app spy exchange over the shared socket.
  * - WebSocketSpyQueryNotificationSchema/WebSocketSpyResultNotificationSchema: validate that exchange.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const WEBSOCKET_SPY_QUERY_METHOD = "workbench/socket-spy/query";
 export const WEBSOCKET_SPY_RESULT_METHOD = "workbench/socket-spy/result";

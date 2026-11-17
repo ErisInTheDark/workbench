@@ -6,7 +6,7 @@
  */
 import { randomUUID } from "node:crypto";
 
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import { WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";

@@ -10,7 +10,7 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchBrowseAgentScriptInlineRequest, WorkbenchBrowseCommandResponse } from "workbench-shared/types";
 import { formatVisScreenshotResult } from "workbench-shared/workbench/vis/vis-contract";

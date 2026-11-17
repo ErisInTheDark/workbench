@@ -6,7 +6,7 @@
  * - resolveWindowsSandboxStatus: decide one daemon's Windows sandbox status from those facts.
  * - default CodexWindowsSandbox: own the elevated Windows sandbox status, the level agent shells use and the one setup flight.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   WINDOWS_SANDBOX_ERROR_LIMIT, type WindowsSandboxStatus,
 } from "workbench-shared/workbench/provider/windows-sandbox";

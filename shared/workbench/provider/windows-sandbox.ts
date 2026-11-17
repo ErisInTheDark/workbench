@@ -3,7 +3,7 @@
  * - WINDOWS_SANDBOX_ERROR_LIMIT: longest setup failure message carried to clients.
  * - WindowsSandboxStatusSchema/WindowsSandboxStatus: whether one daemon's agent shells get Codex's elevated Windows sandbox.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const WINDOWS_SANDBOX_ERROR_LIMIT = 2000;
 

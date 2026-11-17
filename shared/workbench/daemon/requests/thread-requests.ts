@@ -4,7 +4,7 @@
  *   app-only relayed calls and network grants, and Browse sessions.
  * - WorkbenchQuestionnaireRespondRequest/WorkbenchQuestionnaireRespondResult: daemon-owned questionnaire answer contract.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type {
   WorkbenchBrowseSessionControlRequest,
   WorkbenchBrowseSessionControlResponse,

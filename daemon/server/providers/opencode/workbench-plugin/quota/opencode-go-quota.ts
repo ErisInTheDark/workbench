@@ -4,7 +4,7 @@
  * - resolveOpenCodeGoCredential: the credential of the integration OpenCode binds Go models to (Go key or Console login).
  * - readOpenCodeGoQuota: resolve and normalise Go quota without exposing its credential.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import providerAccountFingerprint from "../../../provider-account-fingerprint";
 import { OpenCodeGoQuotaSchema, type OpenCodeGoQuotaResult } from "../../opencode-workbench-rpc";

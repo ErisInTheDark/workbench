@@ -11,7 +11,7 @@
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { createHash } from "node:crypto";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import WorkbenchThreadTransitionCoordinator from "../turn/WorkbenchThreadTransitionCoordinator";
 

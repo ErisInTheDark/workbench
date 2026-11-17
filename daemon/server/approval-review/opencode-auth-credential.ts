@@ -5,7 +5,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 // Mirrors OpenCode's `Global.Path.data` (xdg-basedir on every platform) and its `OPENCODE_AUTH_CONTENT` override.
 function authFilePath(environment: NodeJS.ProcessEnv) {

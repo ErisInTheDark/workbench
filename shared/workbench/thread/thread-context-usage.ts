@@ -4,7 +4,7 @@
  * - ThreadTokenUsage: Workbench-owned token accounting snapshot.
  * - ThreadContextUsageSnapshot: distinguish initialised unavailable evidence from an unread snapshot.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 const breakdown = z.object({
   cacheWriteInputTokens: z.number().int().nonnegative(),

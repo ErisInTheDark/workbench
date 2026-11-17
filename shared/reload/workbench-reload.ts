@@ -6,7 +6,7 @@
  * - WorkbenchReloadOperationSchema/WorkbenchReloadOperation/IDLE_RELOAD_OPERATION: the app's in-flight reload-all or pull sequence.
  * - WorkbenchReloadResponse: admitted and completed reload batch state.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const WorkbenchReloadDirtSnapshotSchema = z.object({
   dirtyScopes: z.array(z.object({

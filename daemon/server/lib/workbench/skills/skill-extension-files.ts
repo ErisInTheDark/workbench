@@ -5,7 +5,7 @@
  */
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 
 function readScalar(value: string): string {

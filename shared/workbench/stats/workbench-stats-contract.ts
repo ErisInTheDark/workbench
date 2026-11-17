@@ -10,7 +10,7 @@
  * - statsRangeShape: shared UTC day/week window boundaries.
  * - statsPeriodShape: a range's buckets narrowed to a selected period.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProviderKeySchema as harness } from "../provider/provider-key.ts";
 import { StatsCacheEfficiencySchema } from "./workbench-stats-cache-contract.ts";
 import { WorkbenchStatsFeedbackSchema } from "./workbench-stats-feedback-contract.ts";

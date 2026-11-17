@@ -11,7 +11,7 @@ import type { ThreadItem, JsonValue } from "workbench-shared/workbench/thread/wo
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import { defaultProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 import type { ThreadPayload, WorkbenchBrowseResultEntry, WorkbenchHarness } from "workbench-shared/types";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
 
 const LabThreadIdSchema = z.string().brand<"WorkbenchThreadId">();

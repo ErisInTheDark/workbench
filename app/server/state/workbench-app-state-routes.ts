@@ -3,7 +3,7 @@
  * - default WorkbenchAppStateRoutes: own browser-scoped binary attachment HTTP admission.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import {
   WORKBENCH_BROWSER_STATE_HEADER,

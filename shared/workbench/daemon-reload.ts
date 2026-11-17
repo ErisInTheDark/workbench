@@ -11,7 +11,7 @@
  * - validateDaemonReloadScopeCombination: keep hard process reload exclusive.
  */
 
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WORKBENCH_RELOAD_SCOPE_PATTERN } from "../reload/workbench-reload.ts";
 
 export const DAEMON_RELOAD_SCOPE_PATTERN = WORKBENCH_RELOAD_SCOPE_PATTERN;

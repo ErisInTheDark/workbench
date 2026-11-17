@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { WORKBENCH_EVENT_STREAM_ACK_METHOD } from "workbench-shared/workbench/websocket-stream";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   describeObservationDelta, diffObservationValue, observationDeltaSubjects, observationShape, type ObservationDelta,
 } from "workbench-shared/workbench/workspace/observation-patch";

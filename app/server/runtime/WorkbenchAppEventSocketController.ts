@@ -28,7 +28,7 @@ import type WorkbenchDaemonSources from "../workspace/WorkbenchDaemonSources";
 import type WorkbenchGitPeerSync from "../workspace/WorkbenchGitPeerSync";
 import type { VoiceSessionEvent } from "workbench-shared/workbench/voice/voice-session-contract";
 import type { WorkbenchAppNetworkEvent } from "workbench-shared/http/workbench-app-events";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchRpcRequestInterruptedError } from "workbench-shared/workbench/WorkbenchRpcSocketClient";
 import { WorkbenchRpcCancelSchema, WorkbenchRpcInflight } from "workbench-shared/workbench/rpc-cancellation";
 import { WORKBENCH_RELOAD_METHOD } from "workbench-shared/workbench/daemon-reload";

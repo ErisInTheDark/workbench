@@ -4,7 +4,7 @@
  * - default WorkbenchShellAuditController: answer `shell_audit` for the caller's own thread, its subagents on any daemon or its
  *   whole project, reading this daemon's transcripts directly and other daemons' through their children's daemons.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { logProcess } from "workbench-shared/process/process-log";
 import type { DaemonId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { RemoteCommandAuditQuery, RemoteCommandAuditResult } from "workbench-shared/workbench/network/network-remote-calls";

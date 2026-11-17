@@ -8,7 +8,7 @@
  * - createComposerReferenceMessage: lead a message with its reference blocks.
  * - readComposerReferenceMessage: split a message led by reference blocks back into references and the user's own text.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchFeedbackCategorySchema } from "../stats/workbench-stats-feedback-contract.ts";
 import { defineTagWrapper } from "./tag-wrapper.ts";
 

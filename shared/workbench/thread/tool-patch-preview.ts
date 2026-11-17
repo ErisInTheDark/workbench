@@ -2,7 +2,7 @@
  * Exports:
  * - ToolPatchPreviewFileSchema/ToolPatchPreviewFile: generated file intent, never proof of an applied change.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const ToolPatchPreviewFileSchema = z.object({
   path: z.string().min(1),

@@ -3,7 +3,7 @@
  * - WorkbenchTocExecutionRequestSchema: validate cwd-owned Markdown heading index requests. Keywords: toc, markdown, headings, ranges, cwd.
  * - WORKBENCH_TOC_COMMANDS: expose Markdown heading ranges through the shared wb CLI and typed MCP registry. Keywords: toc, markdown, MCP, CLI.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import { defineWorkbenchAgentCommand, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
 

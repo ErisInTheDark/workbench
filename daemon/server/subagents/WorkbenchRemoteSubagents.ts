@@ -24,7 +24,7 @@ import {
   type RemoteCommandAuditResult, type RemoteTakenBackChild, type SiblingRosterEntry,
 } from "workbench-shared/workbench/network/network-remote-calls";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
-import type { z } from "zod";
+import type { z } from "workbench-shared/schema";
 import { resolveSubagentShellRules, type SubagentShellLimitRule } from "../lib/workbench/subagent/subagent-shell-policy";
 import type { WorkbenchApprovalDecision } from "workbench-shared/workbench/provider/provider-approval";
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";

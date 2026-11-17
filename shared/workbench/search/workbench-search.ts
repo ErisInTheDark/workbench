@@ -8,7 +8,7 @@
  * - WORKBENCH_SEARCH_KIND_LIMITS: per-kind result caps that keep every kind of hit reachable.
  * - arrangeWorkbenchSearchResults: filter hits to the requested kinds and group them into kind sections ordered by their best score.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const WORKBENCH_SEARCH_RESULT_LIMIT = 50;
 

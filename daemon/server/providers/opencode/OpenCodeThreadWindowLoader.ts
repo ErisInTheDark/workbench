@@ -4,7 +4,7 @@
  * - default OpenCodeThreadWindowLoader: seek serial native pages without retaining an archive.
  */
 import type { SessionMessageInfo } from "@opencode/client";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchThreadReconciliationTarget } from "workbench-shared/workbench/thread/thread-actions";
 import type { WorkbenchOpenCodeClient } from "./OpenCodeServiceController";
 import { isOpenCodeTurnRoot } from "./OpenCodeTranscriptAdapter";

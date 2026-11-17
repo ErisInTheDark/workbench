@@ -10,7 +10,7 @@
  */
 import path from "node:path";
 import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type {
   StoredThreadInstructionOverlays, ThreadInstructionOverlayCommand,
 } from "../database/thread-state/WorkbenchThreadInstructionOverlayStore";

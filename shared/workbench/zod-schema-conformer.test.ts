@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { z } from "zod";
+import { z } from "../schema/index.ts";
 
 import { conformToZodSchema } from "./zod-schema-conformer.ts";
 

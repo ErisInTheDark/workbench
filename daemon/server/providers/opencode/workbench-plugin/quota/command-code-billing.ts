@@ -7,7 +7,7 @@
  * - CommandCodeUsage/readCommandCodeUsage: credits and summary facts for the current billing period.
  * - commandCodeQuota: combine one read's facts, keeping the previous value of every fact this read could not refresh.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import type { CommandCodeQuota } from "../../opencode-workbench-rpc";
 

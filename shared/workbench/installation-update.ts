@@ -6,7 +6,7 @@
  * - InstallationRepairJournalSchema/InstallationRepairJournal/INSTALLATION_REPAIR_JOURNAL_SEGMENTS: the lockfile-install repair journal and its data-root location.
  * - InstallationPullRequestSchema/InstallationPullResultSchema/InstallationPullResult: daemon pull admission and outcome.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProjectIdSchema } from "./identity";
 
 export const INSTALLATION_UPDATE_MAX_CONFLICTS = 50;

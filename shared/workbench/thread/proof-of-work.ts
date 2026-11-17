@@ -13,7 +13,7 @@
  * - presentProofOfWork: group merged proofs for display, leaving out hidden checklists.
  * - proofFamily/formatProofId/proofFamilies: read families and readable labels from ids.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { conformToZodSchema } from "../zod-schema-conformer.ts";
 import type { ThreadItem } from "./workbench-thread-items.ts";
 

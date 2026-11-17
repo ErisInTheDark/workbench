@@ -13,7 +13,7 @@
  * - WorkbenchFeedbackRecord: trusted feedback write, stored against the project it is about.
  * - WorkbenchFeedbackReadRequest/WorkbenchFeedbackReadResponse/WORKBENCH_FEEDBACK_PAGE_SIZE: paged agent read.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProviderKeySchema } from "../provider/provider-key.ts";
 import type { ProjectId, WorkbenchThreadId } from "../identity.ts";
 import type { WorkbenchClaimStatsRangeSchema } from "./workbench-stats-claims-contract.ts";

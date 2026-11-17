@@ -9,7 +9,7 @@
  * - VirtualRepoPipeResponseSchema: sidecar JSON-line response frame.
  * - REPO_RUNTIME_READ_METHOD: browser request for the selected daemon's availability.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const REPO_RUNTIME_READ_METHOD = "repo/runtime/read";
 

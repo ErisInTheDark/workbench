@@ -9,7 +9,7 @@
  * - WORKBENCH_SHELL_WAIT_MCP_TOOL_NAME/WORKBENCH_SHELL_STOP_MCP_TOOL_NAME/WorkbenchYieldedShellInputSchema: collect a
  *   yielded shell's result, or stop it first, named by its shell id.
  * - getWorkbenchShellAggregatedOutput: combine stdout and stderr with one boundary rule. */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const WORKBENCH_SHELL_MCP_TOOL_NAME = "shell";
 export const WorkbenchShellSchema = z.enum(["bash", "fish", "pwsh", "sh", "shell", "zsh"]);

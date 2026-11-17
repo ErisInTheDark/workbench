@@ -7,7 +7,7 @@
  *   the process kernel reaches the same state through ProcessNetworkRelay instead.
  */
 import { randomUUID } from "node:crypto";
-import type { z } from "zod";
+import type { z } from "workbench-shared/schema";
 import type { DaemonId } from "workbench-shared/workbench/identity";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import {

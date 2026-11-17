@@ -61,7 +61,7 @@
  * - hasWorkbenchThreadDraftContent/countDraftPromptTokens/createDraftTitle: durable draft content, materialization, and title rules.
  */
 
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchReloadDirtSnapshotSchema } from "../../reload/workbench-reload.ts";
 import { ThreadTokenUsageSchema } from "./thread-context-usage.ts";
 import { ThreadAutoCompactCauseSchema } from "../settings/thread-auto-compact.ts";

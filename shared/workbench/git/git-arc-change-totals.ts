@@ -4,7 +4,7 @@
  * - GitArcChangeTotalsSchema/GitArcChangeTotals: a change set's file count and line totals, dedicated tests apart from premise.
  * - summarizeGitArcChanges: total per-file counts, counting every line exactly once.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { isDedicatedTestFile } from "./dedicated-test-files.ts";
 
 export const GitArcLineTotalsSchema = z.object({

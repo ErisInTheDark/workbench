@@ -11,7 +11,7 @@
  * - NativeThreadKeySchema/NativeThreadKey, NativeTurnKeySchema/NativeTurnKey, NativeThreadReferenceKeySchema/NativeThreadReferenceKey: provider execution lookup keys.
  * - TranscriptIdentityKeySchema/TranscriptIdentityKey: canonical-item and source-alias lookup keys.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 // Tags record provenance, not UUID syntax. Only an owning admission boundary
 // can establish that an incoming reference denotes a Workbench identity.

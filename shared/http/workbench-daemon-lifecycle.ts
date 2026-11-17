@@ -6,7 +6,7 @@
  * - DaemonStartupDiagnosticSchema: typed startup work observable by process supervisors.
  * - DaemonDiagnosticMessageSchema/DaemonDiagnosticMessage: bounded child diagnostic relayed by an observing host.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchDatabaseDiagnosticEventSchema } from "../database/workbench-database-diagnostic.ts";
 
 export const DaemonOwnedMessageSchema = z.object({ type: z.literal("workbench-daemon-owned") }).strict();

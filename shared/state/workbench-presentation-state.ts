@@ -7,7 +7,7 @@
  * - WorkbenchPresentationRevisionEventSchema: compact app presentation change notice.
  * - WorkbenchPresentationImportStatusSchema/WorkbenchPresentationImportStatus: bounded server import progress.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { DaemonIdSchema, LogicalProjectIdSchema, WorkbenchThreadIdSchema } from "../workbench/identity.ts";
 import { ThreadSnoozeSchema } from "../workbench/thread/thread-snooze.ts";
 import { ProjectLocationReferenceSchema, WorkbenchProjectLocationsPayloadSchema } from "../workbench/project/project-location.ts";

@@ -3,7 +3,7 @@
  * - WorkbenchComposerSettingsSchema/WorkbenchComposerSettingsState: strict applied composer settings contract.
  * - WorkbenchComposerProfileSelectionSchema/WorkbenchComposerProfileSelectionState: strict selected profile contract, with the optional approval mode beside it.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchComposerProfileTargetSelection, WorkbenchComposerSettings } from "../../types.ts";
 import { ProviderKeySchema as WorkbenchHarnessSchema } from "../provider/provider-key.ts";
 import { WorkbenchApprovalModeSchema } from "../approval-review/approval-mode.ts";

@@ -6,7 +6,7 @@
  * - default createCodexIsolatedTransport: spawn a tool-less, MCP-less Codex app-server for Workbench-owned side jobs.
  */
 import { mkdir } from "node:fs/promises";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { ClientRequest } from "workbench-shared/codex/generated/app-server/ClientRequest";
 import type { RequestId } from "workbench-shared/codex/generated/app-server/RequestId";
 import CodexAppServer, { type CodexAppServerOptions } from "./CodexAppServer";

@@ -8,7 +8,7 @@
  * - GIT_ARC_EDIT_PAGE_SIZE: files per view page.
  * - formatGitArcEditText/parseGitArcEditText: plain-text session result shared by the CLI and transcript cards; changed lines print as ranges.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { escapeGitArcValue, readGitArcValue } from "./git-arc-receipts";
 
 const text = z.string().trim().min(1);

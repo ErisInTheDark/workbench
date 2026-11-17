@@ -4,7 +4,7 @@
  * - GitArcRestackResultSchema/GitArcRestackResult: per-proposal restack outcomes, rewritten layers and released claims, or what a dry run would do.
  * - formatGitArcRestackText/parseGitArcRestackText: the agent-read text of a restack, and its facts read back from it.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { escapeGitArcValue, readGitArcValue } from "./git-arc-receipts";
 
 const nonEmptyString = z.string().trim().min(1);

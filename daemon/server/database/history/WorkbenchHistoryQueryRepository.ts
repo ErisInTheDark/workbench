@@ -5,7 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WORKBENCH_THREAD_RECALL_MAX_RESPONSE_CHARACTERS } from "workbench-shared/types";
 import type { WorkbenchProjectedTranscriptItem } from "workbench-shared/workbench/database/transcript/workbench-transcript-item-projection";
 import { THREAD_STATE_TOOL } from "workbench-shared/workbench/thread/workflow-modes";

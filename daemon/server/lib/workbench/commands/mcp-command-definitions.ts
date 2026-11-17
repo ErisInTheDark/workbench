@@ -9,7 +9,7 @@
  *   route to MCP server tools and events, shared by CLI and MCP.
  */
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   McpEventNameSchema, McpServerNameSchema, McpServerToolNameSchema, McpServerUrlSchema,
 } from "workbench-shared/workbench/mcp/mcp-server-settings";

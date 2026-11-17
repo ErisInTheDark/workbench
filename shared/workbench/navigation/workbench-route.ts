@@ -26,7 +26,7 @@ import {
 
 import { WorkbenchTabStrip } from "./workbench-tabs.ts";
 import { areDeeplyEqual } from "../deep-equality.ts";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchThreadRouteTargetSchema, type WorkbenchThreadRouteTarget } from "../thread/thread-state.ts";
 import { DraftIdSchema, LogicalProjectIdSchema, type LogicalProjectId, type ProjectId } from "../identity.ts";
 import { ProjectLocationReferenceSchema, type ProjectLocationReference } from "../project/project-location.ts";

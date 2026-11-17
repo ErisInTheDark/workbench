@@ -50,7 +50,7 @@ import {
   renderSubagentShellPolicy, SUBAGENT_SHELL_POLICY_MAX_RULES, SubagentShellRuleInputSchema,
 } from "../lib/workbench/subagent/subagent-shell-policy";
 import type { ShellAuditChildren } from "../transcript/WorkbenchShellAuditController";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { GitArcWait } from "workbench-shared/workbench/git/git-arc-wait";
 import type WorkbenchGitArcWaitController from "../git/WorkbenchGitArcWaitController";
 

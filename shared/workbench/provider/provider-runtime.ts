@@ -6,7 +6,7 @@
  * - ProviderRuntimesSnapshotSchema/ProviderRuntimesSnapshot: every provider runtime status for one daemon.
  * - ProviderRuntimeInstallRequestSchema/ProviderRuntimeInstallRequest: browser request to install one runtime.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const ProviderRuntimeKeySchema = z.enum(["claude", "opencode"]);
 export type ProviderRuntimeKey = z.infer<typeof ProviderRuntimeKeySchema>;

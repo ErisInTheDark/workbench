@@ -4,7 +4,7 @@
  * - WorkbenchPresentationAttachmentChunkRequestSchema/WorkbenchPresentationAttachmentChunkSchema: bounded inline attachment transfer.
  * - WorkbenchPresentationManifestRequestSchema/WorkbenchPresentationManifestPageSchema: bounded legacy draft inventory.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { DraftIdSchema, ProjectIdSchema } from "../identity.ts";
 import { WorkbenchComposerSettingsSchema } from "./thread-state.ts";
 

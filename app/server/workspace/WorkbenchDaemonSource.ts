@@ -8,7 +8,7 @@
  *   agent relay requests.
  */
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { DaemonId } from "workbench-shared/workbench/identity";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";

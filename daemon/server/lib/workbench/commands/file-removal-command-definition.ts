@@ -4,7 +4,7 @@
  * - WorkbenchFileRemovalExecutionRequest: parsed file removal request.
  * - WORKBENCH_FILE_REMOVAL_COMMANDS: expose claim-checked file deletion as wb rm for Claude and OpenCode callers.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import {
   defineWorkbenchAgentCommand,

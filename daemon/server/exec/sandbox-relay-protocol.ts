@@ -7,7 +7,7 @@
  * - BrokerMessage/encodeBrokerMessage: what the broker sends a relay, as one newline-delimited JSON line.
  * Mirrors `daemon/relay/protocol.go`.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { NativeSidecarArtifact } from "workbench-shared/native/native-sidecar-artifact";
 
 export const RELAY_SIDECAR_ARTIFACT: NativeSidecarArtifact = {

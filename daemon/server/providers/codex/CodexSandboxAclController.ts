@@ -11,7 +11,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import { resolveCodexHome } from "../../lib/codex/codex-home";
 import { logProcess } from "workbench-shared/process/process-log";

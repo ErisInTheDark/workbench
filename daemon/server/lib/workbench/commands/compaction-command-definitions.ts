@@ -4,7 +4,7 @@
  * - COMPACTION_HANDOFF_TOOLS/COMPACTION_RECOVERY_TOOLS: tools revealed to an agent building a handoff or recovering context.
  * - WORKBENCH_COMPACTION_COMMANDS: deferred tools an agent builds its compaction handoff with: start, include tool results, note, finish.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
 import {
   defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand, type WorkbenchAgentCommandContext,

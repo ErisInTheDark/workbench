@@ -5,7 +5,7 @@
  * - ApprovalReviewerAvailability: whether one reviewer can judge requests, with a short reason when not.
  * - ApprovalReviewVerdict: normalized reviewer outcome used by approval policy.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ApprovalReviewerIdSchema } from "./approval-reviewers.ts";
 
 const reviewer = z.object({

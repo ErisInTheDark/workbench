@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import { isDeepStrictEqual } from "node:util";
 
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { ProjectId } from "workbench-shared/workbench/identity";
 
 import type { WorkbenchStoredSubagent } from "../../subagents/workbench-subagent-record.ts";

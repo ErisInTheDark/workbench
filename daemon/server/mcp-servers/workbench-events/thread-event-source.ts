@@ -4,7 +4,7 @@
  * - threadRestState: one lifecycle's rest state; interrupted turns and usage-limited failures resume by themselves, so they still work.
  * - default threadsDoneEventSource: `threads.done`, one event once any or all of some local threads are at rest, already or later, then ends.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import { McpEventSubscriptionCompletedError } from "../McpServerConnection";
 import { defineWorkbenchEventSource, untilAborted, type WorkbenchEventThread } from "./workbench-event-source";

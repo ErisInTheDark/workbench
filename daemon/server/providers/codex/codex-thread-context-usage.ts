@@ -3,7 +3,7 @@
  * - readCodexContextUsage: admit one provider measurement for its requested thread.
  */
 import type { ThreadTokenUsage } from "workbench-shared/codex/generated/app-server/v2/ThreadTokenUsage";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ThreadTokenUsageSchema } from "workbench-shared/workbench/thread/thread-context-usage";
 import type { JsonRpcNotification } from "../../bridge-types";
 

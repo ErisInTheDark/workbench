@@ -3,7 +3,7 @@
  * Exports:
  * - WorkbenchStatsToolsSchema/WorkbenchStatsTools/EMPTY_WORKBENCH_STATS_TOOLS: the stats view's tools section; wb tool calls with their always-on prompt cost.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 const count = z.number().int().nonnegative();
 const tokens = z.number().finite().nonnegative();

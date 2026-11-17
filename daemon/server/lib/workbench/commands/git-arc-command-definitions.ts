@@ -3,7 +3,7 @@
  * - WORKBENCH_GIT_ARC_COMMANDS: typed planning, status, lifecycle, inspection and proposal commands shared by CLI/MCP, plus the deferred build view tree, its held paths, edit sessions and stack history sessions.
  */
 import path from "node:path";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { GitArcRejectionError, gitArcRejectionIssue } from "workbench-shared/workbench/git/git-arc-rejections";
 import { GitArcClaimsSchema, GitArcRestackEditsSchema, type GitCheckpointRequest } from "workbench-shared/workbench/git/checkpoint-contracts";
 import { GitArcHistoryPlanSchema, GitArcHistoryStrategySchema } from "workbench-shared/workbench/git/git-arc-history";

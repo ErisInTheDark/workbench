@@ -22,7 +22,7 @@
  * - WorkbenchThreadPageResult/WorkbenchThreadPageResultSchema: WB page and domain-history facts.
  * - workbenchThreadActions/WorkbenchThreadActionMap: shared request and result contract registry (including whole accepted-commit ref reads); actions route by thread unless they name another route.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { SkillComponentTargetSchema, SkillExtensionsSchema } from "../skills/skill-component-contract";
 import type {
   ThreadPayload, WorkbenchBrowseResultEntry, WorkbenchQuestionnaireHistoryEntry,

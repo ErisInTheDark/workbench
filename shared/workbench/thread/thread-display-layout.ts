@@ -6,7 +6,7 @@
  * - normalize/reconcile/project/create/rename/move/replace/remove helpers: own reusable layout mechanics for project and global pinned adapters.
  */
 
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   ProjectIdSchema, ProjectThreadDisplayKeySchema, ThreadDisplayKeySchema,
   type DraftId, type FolderId, type ProjectId, type ThreadDisplayKey, type WorkbenchThreadId,

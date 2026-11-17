@@ -9,7 +9,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import { workbenchLibraryRoot } from "../../lib/workbench-library-paths.ts";
 import WorkbenchThreadIdentityRepository from "../thread-identity/WorkbenchThreadIdentityRepository.ts";

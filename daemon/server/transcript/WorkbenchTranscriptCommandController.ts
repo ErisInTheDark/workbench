@@ -4,7 +4,7 @@
  *   request, or one bounded timeline analysis of one thread, reading what Thread Recall reaches for named threads and the
  *   caller's own thread otherwise, widened only by an explicit scope to its subagents or project.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { logProcess } from "workbench-shared/process/process-log";
 import {
   HistoryCommandQuerySchema,

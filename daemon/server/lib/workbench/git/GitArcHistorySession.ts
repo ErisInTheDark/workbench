@@ -12,7 +12,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import type { GitCheckpointRequest } from "workbench-shared/workbench/git/checkpoint-contracts";

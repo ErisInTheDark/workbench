@@ -15,7 +15,7 @@
  * - formatVisControls: the `wb vis read` text for one file's control state.
  * - formatVisScreenshotResult/parseVisScreenshotImage: the `wb vis screenshot` text and the stored image it names.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const VIS_MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 /** Bounds what a daemon holds and stores per render; assets are served from disk, so they never count. */

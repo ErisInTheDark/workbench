@@ -18,7 +18,7 @@ import type { WorkbenchAppPortControl } from "../WorkbenchApp.ts";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import detectHostCertificatePlatform from "workbench-shared/network/host-certificate-platform";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 type SettingsCaller = { deviceNodeId: string | null; origin: string };
 type ServiceClient = Pick<WorkbenchServiceClient, "start" | "close" | "reconnect" | "request" | "subscribe" | "getSnapshot">;

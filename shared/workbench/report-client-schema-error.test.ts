@@ -1,7 +1,7 @@
 /* No production exports. Tests protect bounded nested client schema diagnostics without rejected payload values. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import reportClientSchemaError from "./report-client-schema-error.ts";
 

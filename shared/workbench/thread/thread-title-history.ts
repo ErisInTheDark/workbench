@@ -7,7 +7,7 @@
  * - dismissThreadTitle: remove a previous title without removing the current title.
  * - previousThreadTitles: project four previous titles in last-use order.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const WorkbenchThreadTitleHistoryEntrySchema = z.object({
   title: z.string().min(1),

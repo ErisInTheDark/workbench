@@ -2,7 +2,7 @@
  * Exports:
  * - composeProjectAliases: flatten proven ownership conversions and reverse canonical direction without unrelated reassignment.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProjectIdentityKeySchema, ProjectIdSchema } from "../identity";
 import type { WorkbenchProjectAlias } from "../../types";
 

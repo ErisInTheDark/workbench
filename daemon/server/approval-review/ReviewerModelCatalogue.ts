@@ -3,7 +3,7 @@
  * - REVIEWER_CATALOGUE_MAX_AGE_MS: how long one listed catalogue answers lookups.
  * - default ReviewerModelCatalogue: resolve registry model specs to concrete ids, listing catalogue endpoints at most once per max age.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { ApprovalReviewerModel } from "workbench-shared/workbench/approval-review/approval-reviewers";
 
 export const REVIEWER_CATALOGUE_MAX_AGE_MS = 10 * 60_000;

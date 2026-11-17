@@ -9,7 +9,7 @@ import {
   WorkbenchAppPortSnapshotSchema,
   type WorkbenchAppPortSnapshot,
 } from "workbench-shared/http/workbench-app-port";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import reportClientSchemaError from "workbench-shared/workbench/report-client-schema-error";
 import { WORKBENCH_BROWSER_STATE_TRANSFER_PARAMETER } from "../state/workbench-browser-state-identity";

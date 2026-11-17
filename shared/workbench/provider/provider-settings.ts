@@ -5,7 +5,7 @@
  * - WorkbenchSandboxNetworkSettingsResponse/WorkbenchSandboxNetworkSettingsResponseSchema: declared settings returned to the browser.
  * - WorkbenchProviderSandboxNetwork: optional provider-owned setting operations.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProviderKeySchema } from "./provider-key";
 
 const snapshot = z.object({

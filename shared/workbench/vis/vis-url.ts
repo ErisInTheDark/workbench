@@ -8,7 +8,7 @@
  * - VIS_AUDIENCE_PARAM/VIS_THEME_PARAM/VIS_REVISION_PARAM: query parameters a frame URL carries.
  * - readVisFrameQuery: the audience and theme a served document's bridge starts with.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { DaemonIdSchema, type DaemonId } from "../identity";
 import type { WorkbenchTheme } from "../settings/workbench-setting-definitions";
 import type { VisAudience } from "./vis-frame";

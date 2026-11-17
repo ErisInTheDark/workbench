@@ -24,7 +24,7 @@
  *   including compaction recovery a checklist-gated target still needs.
  * - gatedProofWindows: per gated checklist family, the proofs its modes count.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { readWorkbenchDeferredCall } from "../mcp/mcp-server-settings.ts";
 import { conformToZodSchema } from "../zod-schema-conformer.ts";
 import {

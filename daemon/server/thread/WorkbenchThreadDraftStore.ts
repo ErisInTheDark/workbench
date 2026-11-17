@@ -6,7 +6,7 @@
  * - default WorkbenchThreadDraftStore: retain imported drafts, new-thread profile, and stored draft projection.
  */
 
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import type { ProjectId } from "workbench-shared/workbench/identity";
 import {

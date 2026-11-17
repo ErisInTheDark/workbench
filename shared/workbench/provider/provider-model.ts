@@ -3,7 +3,7 @@
  * - WorkbenchModelOptionSchema/WorkbenchModelOption: provider-neutral model display and interaction capabilities.
  * - matchesWorkbenchModelOption: match a canonical model or provider-reported selection alias.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const WorkbenchModelOptionSchema = z.object({
   id: z.string(),

@@ -3,7 +3,7 @@
  * - ProjectLocationReferenceSchema/ProjectLocationReference: concrete daemon-owned execution address.
  * - WorkbenchProjectLocationsPayloadSchema/WorkbenchProjectLocationsPayload: identity metadata over concrete catalogue rows.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { DaemonIdSchema, ProjectIdSchema, ProjectIdentityKeySchema } from "../identity.ts";
 import { WorkbenchProjectOptionSchema } from "./project-state.ts";
 

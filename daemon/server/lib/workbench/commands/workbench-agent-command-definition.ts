@@ -15,7 +15,7 @@
  * - createWorkbenchAgentMcpRuntimeReloadInterruption: private reload re-entry signal.
  * - isWorkbenchAgentMcpRuntimeReloadInterruption: recognise cross-generation reload re-entry.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { ProviderKey } from "workbench-shared/workbench/provider/provider-key";
 import type { WorkbenchLocalCapabilitySettings } from "workbench-shared/types";
 import { findWorkbenchToolReferenceProblems } from "../instructions/tool-reference-markup";

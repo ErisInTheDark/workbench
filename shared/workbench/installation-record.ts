@@ -2,7 +2,7 @@
  * Exports:
  * - InstallationRecordStatusSchema/InstallationRecordStatus: whether a daemon's data root records its running checkout as the installation.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const InstallationRecordStatusSchema = z.object({
   checkoutRoot: z.string().min(1),

@@ -3,7 +3,7 @@
  * - FilePayloadSchema: validated file contents and disk identity.
  * - ProjectFileSnapshotSchema/ProjectFileSnapshot: observed file and its checkout change summary.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const FilePayloadSchema = z.object({
   content: z.string(),

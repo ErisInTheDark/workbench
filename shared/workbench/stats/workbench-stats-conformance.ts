@@ -3,7 +3,7 @@
  * - EMPTY_WORKBENCH_STATS_SECTIONS: a valid, empty value per section, the fallback for unrepairable nodes.
  * - WorkbenchStatsObservedResponseSchema: stats sections that repair cross-version drift instead of rejecting a whole revision.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import reportClientSchemaError from "../report-client-schema-error.ts";
 import { conformToZodSchema } from "../zod-schema-conformer.ts";
 import {

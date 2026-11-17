@@ -6,7 +6,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import resolveWorkbenchDataRoot from "workbench-shared/workbench-data-root";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import {

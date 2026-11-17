@@ -2,7 +2,7 @@
  * Exports:
  * - PresentationImportSourceSchema/PresentationImportSource: durable draft receipt identity.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const PresentationImportSourceSchema = z.object({
   kind: z.literal("draft"),

@@ -3,7 +3,7 @@
  * - default timerEventSource: `timer`, one event at an absolute time or after a delay made absolute at subscribe time; fires at once when
  *   already due, such as after the daemon slept through it, then ends.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { McpEventSubscriptionCompletedError } from "../McpServerConnection";
 import {
   defineWorkbenchEventSource, parseWorkbenchEventDuration, waitUntil, WorkbenchEventDurationSchema,

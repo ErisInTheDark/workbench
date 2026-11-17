@@ -5,7 +5,7 @@
 import { WorkbenchDaemonRequestError } from "workbench-shared/workbench/daemon/WorkbenchDaemonClient";
 import { WorkbenchRpcRequestInterruptedError } from "workbench-shared/workbench/WorkbenchRpcSocketClient";
 import { WORKSPACE_COMMAND_NOT_SENT, WORKSPACE_COMMAND_UNCERTAIN } from "workbench-shared/workbench/workspace/workspace-commands";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export function readAppRpcFailure(error: unknown) {
   if (WorkbenchRpcRequestInterruptedError.is(error)) {

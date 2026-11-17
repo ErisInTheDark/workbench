@@ -2,7 +2,7 @@
  * Exports:
  * - GitCheckpointFileChangeSchema/GitCheckpointFileChange: one validated per-file Git inspection change.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const GitCheckpointFileChangeSchema = z.object({
   additions: z.number().int().nonnegative(),

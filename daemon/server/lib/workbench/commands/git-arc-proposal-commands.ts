@@ -2,7 +2,7 @@
  * Exports:
  * - WORKBENCH_GIT_ARC_PROPOSAL_COMMANDS: proposals, pending content revisions, and message-only revisions.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { gitArcRejectionIssue } from "workbench-shared/workbench/git/git-arc-rejections";
 import { preservePowerShellTrailingPaths, WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";

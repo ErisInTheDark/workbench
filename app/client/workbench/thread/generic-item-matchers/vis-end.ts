@@ -4,7 +4,7 @@
  * - VisEndItemMatch: validated presentation input for a vis session the user ended from its card.
  * - matchVisEndItem: recognise Workbench's stored `visEnd` item without changing its source.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { JsonValue } from "workbench-shared/workbench/thread/workbench-thread-items";
 
 export interface VisEndItemMatch {

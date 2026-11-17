@@ -2,7 +2,7 @@
  * Exports:
  * - WORKBENCH_BROWSE_COMMANDS: typed BrowseMD and session command definitions shared by CLI and MCP.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
 import {

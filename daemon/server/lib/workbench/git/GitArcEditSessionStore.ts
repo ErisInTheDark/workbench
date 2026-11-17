@@ -4,7 +4,7 @@
  * - GitArcEditSession: the thread's stored session with its base, moved-only and target trees.
  * - default GitArcEditSessionStore: read, prepare, publish and delete the thread's `edit-session` ref.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { logProcess } from "workbench-shared/process/process-log";
 
 import { GitArcEditFileSchema, GitArcEditOperationSchema } from "workbench-shared/workbench/git/git-arc-edit-contracts";

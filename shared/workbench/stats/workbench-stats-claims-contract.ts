@@ -4,7 +4,7 @@
  * - WorkbenchClaimStatsRequest/WorkbenchClaimStatsResponse: trusted sqlite query and compact result.
  * - WORKBENCH_CLAIM_STATS_PAGE_SIZE: bounded rows per CLI page.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchHarness } from "../../types.ts";
 import type { ProjectId } from "../identity.ts";
 import { WorkbenchStatsRangeSchema } from "./workbench-stats-contract.ts";

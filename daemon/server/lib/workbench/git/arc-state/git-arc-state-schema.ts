@@ -8,7 +8,7 @@
  *   arc outcomes.
  * - parseStateBlob: decode and validate one state blob, failing closed on anything malformed.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { GitArcSavedStashSchema, type ArcOutcome, type ProposalMetadata } from "workbench-shared/workbench/git/git-arc-storage";
 
 const ObjectId = z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u);

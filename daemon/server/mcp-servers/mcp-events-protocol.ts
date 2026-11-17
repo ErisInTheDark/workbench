@@ -10,7 +10,7 @@
  * - McpEventsStreamResultSchema: the empty final frame of a stream.
  * - MCP_EVENT_DATA_MAX_BYTES: the largest event payload accepted; larger occurrences are dropped as malformed.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const MCP_EVENTS_LIST = "events/list";
 export const MCP_EVENTS_POLL = "events/poll";

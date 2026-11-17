@@ -50,7 +50,7 @@ import { listActiveWorkbenchSkillDefinitions, locateWorkbenchSkill } from "../li
 import WorkbenchServerSettings from "../lib/workbench/settings/WorkbenchServerSettings";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { JsonValue } from "../lib/workbench/commands/workbench-agent-command-definition";
 import type { NetworkTarget } from "workbench-shared/workbench/network/network-access";
 import type { RelayRemoteSummary } from "workbench-shared/workbench/network/network-relay-contracts";

@@ -11,7 +11,7 @@
  * - ThreadAutoCompactAssessment: a thread's current compaction cause, and when that answer next changes.
  * - ThreadAutoCompactAction: what one admission does about a due compaction.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { installedProviderKeys, type WorkbenchProviderKey } from "../provider/provider-registrations.ts";
 
 export const THREAD_AUTO_COMPACT_LIMITS = {

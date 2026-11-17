@@ -16,7 +16,7 @@ import {
 import { GitArcTransferReceiveResultSchema } from "workbench-shared/workbench/git/git-arc-transfer-contracts";
 import { ProjectCreateResultSchema, type ProjectCreateResult } from "workbench-shared/workbench/project/project-creation";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type WorkbenchDaemonSource from "./WorkbenchDaemonSource";
 
 export interface GitPeerLocation { daemonId: DaemonId; projectId: ProjectId }

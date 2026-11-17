@@ -4,7 +4,7 @@
  * - DaemonRequestContract/defineDaemonRequest: one daemon request: its params and result types, the response schema clients validate,
  *   and its workspace route.
  */
-import type { z } from "zod";
+import type { z } from "workbench-shared/schema";
 
 export type DaemonRequestRoute = "thread" | "folder" | "installation" | "session" | "threadCwd" | "app";
 

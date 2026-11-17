@@ -7,7 +7,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { logProcess } from "workbench-shared/process/process-log";
 import type Database from "better-sqlite3";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { preserveWorkbenchDatabaseBackup } from "workbench-shared/database/workbench-database-migration";
 import type { ProjectSchemaRows } from "workbench-shared/workbench/database/schema/project-schema";
 import { nativeLocationKey } from "../thread-identity/native-location-key.ts";

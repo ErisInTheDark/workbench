@@ -5,7 +5,7 @@
  * - NetworkAccessDecision: the approve/deny questionnaire a network prompt is stored as, and reading or writing its answer.
  * - ThreadNetworkAccess: which daemons a thread is networked with and whether an app's reach can open it.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema, type DaemonId } from "../identity";
 
 const label = z.string().max(512);

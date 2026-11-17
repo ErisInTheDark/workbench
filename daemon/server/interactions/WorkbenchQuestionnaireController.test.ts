@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import WorkbenchQuestionnaireController, {
   type WorkbenchQuestionnaireControllerOptions,

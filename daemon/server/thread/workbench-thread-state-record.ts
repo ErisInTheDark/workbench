@@ -6,7 +6,7 @@
  * - conformStoredWorkbenchThreadStateRecord: repair a stored record while preserving valid facts.
  * - projectWorkbenchThreadStateEntry: derive the public sidebar projection, reused per unchanged entry.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchThreadIdSchema, type ProjectId } from "workbench-shared/workbench/identity";
 
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";

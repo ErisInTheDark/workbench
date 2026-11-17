@@ -3,7 +3,7 @@
  * - default feedbackAccumulatedEventSource: `feedback.accumulated`, one event each time the summed importance of the project's open,
  *   unaddressed feedback crosses a threshold; it re-arms once the sum drops below, and its cursor remembers which side it was on.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { defineWorkbenchEventSource, untilAborted } from "./workbench-event-source";
 
 const ARMED = "armed";

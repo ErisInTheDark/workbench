@@ -6,7 +6,7 @@
  * - renderShellAudit: a page as the text its caller reads.
  */
 import { createHash } from "node:crypto";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { formatDuration } from "workbench-shared/workbench/format-duration";
 import type { RemoteCommandAuditQuery, RemoteCommandAuditResult } from "workbench-shared/workbench/network/network-remote-calls";
 import { compileShellPattern } from "../lib/workbench/subagent/subagent-shell-policy";

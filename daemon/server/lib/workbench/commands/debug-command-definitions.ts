@@ -8,7 +8,7 @@
  * - WorkbenchCpuProfileRequestSchema: the `wb debug cpu` sampling length.
  * - WORKBENCH_DEBUG_COMMANDS: `wb debug socket`, `wb debug mcp`, `wb debug heap` and `wb debug cpu`; CLI only, shown and runnable only from the Workbench repo cwd.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import {
   WebSocketTrafficQuerySchema, type WebSocketTrafficQuery, type WebSocketTrafficResult,

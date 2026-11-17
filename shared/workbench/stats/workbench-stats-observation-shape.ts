@@ -2,7 +2,7 @@
  * Exports:
  * - statsDataShape: how one stats section decomposes for observation deltas, so a reread ships only changed rows.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { observationShape } from "../workspace/observation-patch.ts";
 import { WorkbenchStatsObservedResponseSchema } from "./workbench-stats-conformance.ts";
 

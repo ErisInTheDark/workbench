@@ -13,7 +13,7 @@
  * - sidebarRowKey: stable row identity shared by every delta hop.
  * - coarseActivity: ten-second activity timestamps for observations.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   fromLegacyThreadIdentity, projectWorkbenchSidebarGitArc, settleWorkbenchQuestionnaireWait, WorkbenchSidebarGitArcSchema, WorkbenchThreadSidebarEntryVariants,
   type WorkbenchThreadSidebarEntry, WorkbenchThreadSidebarSnapshotSchema, type WorkbenchThreadSidebarSnapshot,

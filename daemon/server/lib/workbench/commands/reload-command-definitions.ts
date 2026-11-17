@@ -2,7 +2,7 @@
  * Exports:
  * - createWorkbenchReloadCommands: build hidden user-owned reload and dirt CLI contracts from the live dirt catalog.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import type { DaemonReloadScope } from "workbench-shared/types";
 import {

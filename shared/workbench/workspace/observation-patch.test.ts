@@ -1,7 +1,7 @@
 /* No exports. Protect keyed observation deltas: exact round trips, minimal size, validation and log-safe summaries. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   applyObservationDelta, describeObservationDelta, diffObservationValue, observationDeltaSubjects, observationShape, observationWire,
   type HeldObservation, type ObservationConformance, type ObservationDelta, type ObservationShape,

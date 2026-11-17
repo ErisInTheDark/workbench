@@ -3,7 +3,7 @@
  * - WorkbenchProjectFileIndexRequest/Schema: one validated project-qualified file-index read.
  * - WorkbenchProjectFileIndexResponse/Schema: flattened candidates from the daemon's cached tree.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProjectIdSchema } from "../identity";
 
 export const WorkbenchProjectFileIndexRequestSchema = z.object({

@@ -5,7 +5,7 @@
  * - WorkbenchAppControlPullRequestSchema: local viewer pull intent.
  * - WorkbenchAppControlLaunchUrlSchema/WorkbenchAppControlLaunchUrl: the browser address local viewers open.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { InstallationUpdateSchema } from "../workbench/installation-update";
 import { WorkbenchReloadOperationSchema } from "../reload/workbench-reload";
 

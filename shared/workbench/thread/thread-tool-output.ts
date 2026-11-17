@@ -8,7 +8,7 @@
  * - mergeWorkbenchToolOutput: retain queue acceptance only for matching native evidence.
  * - getWorkbenchToolOutputText: read supported text parts without converting media to text.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { ThreadItem, TurnToolOutput, FunctionCallOutputContentItem } from "./workbench-thread-items.ts";
 import { areDeeplyEqual } from "../deep-equality.ts";
 

@@ -11,7 +11,7 @@
  * - waitUntil: resolve at a time however far away, in timer-sized steps.
  * - untilAborted: resolve once a signal aborts.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchFeedbackChannel } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
 import type { WorkbenchGitArcProposalState, WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchUntriagedFeedback } from "../../database/stats/WorkbenchFeedbackRepository";

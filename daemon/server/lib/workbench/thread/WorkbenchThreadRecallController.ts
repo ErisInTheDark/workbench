@@ -5,7 +5,7 @@
  *   missing turns of the read window and any named expired turn from the provider once per request, and render bounded Markdown;
  *   and read a compaction handoff's narrative back to a named record or the latest brief.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WORKBENCH_THREAD_RECALL_KINDS, type WorkbenchThreadRecallKind } from "workbench-shared/types";
 import type { ProofOfWorkChecklist } from "workbench-shared/workbench/thread/proof-of-work";
 import {

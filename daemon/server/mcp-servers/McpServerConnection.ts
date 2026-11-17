@@ -26,7 +26,7 @@ import {
   type CallToolResult, type JSONRPCMessage, type MessageExtraInfo,
 } from "@modelcontextprotocol/sdk/types.js";
 import { randomUUID } from "node:crypto";
-import type { z } from "zod";
+import type { z } from "workbench-shared/schema";
 import {
   MCP_EVENTS_LIST, MCP_EVENTS_POLL, MCP_EVENTS_STREAM, MCP_EVENTS_SUBSCRIPTION_META, McpEventOccurrenceSchema,
   McpEventsListResultSchema, McpEventsPollResultSchema, McpEventStreamNotificationSchemas, McpEventsStreamResultSchema,

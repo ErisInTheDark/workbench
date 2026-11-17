@@ -9,7 +9,7 @@
  * - formatGitArcTextReceipt: emit one labelled plain-text result without duplicated JSON.
  * - escapeGitArcValue/readGitArcValue: preserve literal values without permitting output-section injection.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { DAEMON_RELOAD_SCOPE_PATTERN } from "../daemon-reload.ts";
 
 const RECEIPT_PREFIX = "Workbench arc receipt: ";

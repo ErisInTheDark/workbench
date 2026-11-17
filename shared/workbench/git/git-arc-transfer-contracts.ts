@@ -9,7 +9,7 @@
  * - GitArcTransferBundleRequestSchema, GitArcTransferReceiveQuerySchema, GitArcTransferReceiveResultSchema: daemon HTTP
  *   shapes for one app-relayed transfer.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProjectIdSchema, WorkbenchThreadIdSchema } from "../identity";
 import { GitBranchNameSchema, GitPeerAddressSchema } from "./git-peer-contracts";
 

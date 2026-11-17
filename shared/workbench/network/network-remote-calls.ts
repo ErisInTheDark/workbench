@@ -12,7 +12,7 @@
  * - RemoteCommandAuditQuerySchema/RemoteCommandAuditQuery: one source's slice of a shell audit: a longest-first page or trend buckets.
  * - RemoteCommandAuditResultSchema/RemoteCommandAuditResult: that slice's rows or mergeable bucket sums, with expired-turn coverage.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "../identity";
 import { WorkbenchHarnessSchema, WorkbenchThreadLifecycleSchema } from "../thread/thread-state";
 import { WorkbenchApprovalDecisionSchema, WorkbenchApprovalSubjectSchema } from "../provider/provider-approval";

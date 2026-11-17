@@ -4,7 +4,7 @@
  *   server link to open, a server to connect or register, an MCP event subscription, or a remote network target.
  * - WorkbenchPermissionSubject: namespace reading a stored subject JSON and keeping only what answered history may keep.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import { NetworkTargetSchema } from "../network/network-access.ts";
 

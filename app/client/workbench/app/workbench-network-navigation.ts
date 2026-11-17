@@ -5,7 +5,7 @@
  * - networkNavigationUrl: replace an origin while preserving route and browser identity.
  * - consumeNetworkHandoff: validate and remove a receipt before same-origin confirmation.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WORKBENCH_BROWSER_STATE_TRANSFER_PARAMETER } from "../state/workbench-browser-state-identity";
 
 const parameter = "workbenchNetworkHandoff";

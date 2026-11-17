@@ -12,7 +12,7 @@
  *   is injected by its platform loader.
  */
 import { shouldInterruptAfterDeadline, type QuickJSContext, type QuickJSHandle, type QuickJSRuntime, type QuickJSWASMModule } from "quickjs-emscripten-core";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { describeQuickJSError, guardQuickJSHost, isQuickJSRunaway } from "./quickjs-sandbox";
 import {
   SKILL_MCP_MATCHER_LIMITS, SkillMcpPresentationSchema,

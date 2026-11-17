@@ -3,7 +3,7 @@
  * - default GitArcProposalDiffRepository: own validated immutable proposal diff cache rows, legacy binary payload purging, and atomic byte eviction.
  */
 import type Database from "better-sqlite3";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import { GitCheckpointFileChangeSchema } from "workbench-shared/workbench/git/git-checkpoint-file-change";
 import {

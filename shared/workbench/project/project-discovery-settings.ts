@@ -6,7 +6,7 @@
  * - ProjectDiscoverySettingsUpdate: typed whole-list replacement request.
  * - ProjectDiscoverySettingsResult: typed validation and persistence outcome.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 const roots = z.array(z.string().max(4096)).max(64);
 export const ProjectDiscoverySettingsReadSchema = z.object({ paths: roots }).strict();

@@ -18,7 +18,7 @@
  * - GitArcProposalCommitEntry: one proposal's commit choices inside a batched acceptance.
  * - GitArcProposalCommitManyResultSchema/GitArcProposalCommitManyResult: landed proposals and the first failure of a batch.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { GitArcEditOperationsSchema } from "./git-arc-edit-contracts";
 import { GitArcFailureSchema } from "./git-arc-failures";
 import { GitArcHistoryPlanSchema, GitArcHistoryStrategySchema } from "./git-arc-history";

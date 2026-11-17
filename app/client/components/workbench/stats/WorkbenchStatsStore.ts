@@ -17,7 +17,7 @@ import type { WorkspaceProjectReference } from "workbench-shared/workbench/works
 import { REMOVED_PROJECTS_ID } from "workbench-shared/workbench/project/project-state";
 import type { WorkbenchFeedbackItem } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
 import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbench/thread/thread-addressed-feedback";
-import type { z } from "zod";
+import type { z } from "workbench-shared/schema";
 import {
   STATS_TOKEN_TYPES,
   type StatsTokenType,

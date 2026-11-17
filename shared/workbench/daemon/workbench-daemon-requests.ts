@@ -7,7 +7,7 @@
  * - Re-exported contracts: WorkbenchQuestionnaireRespondRequest/Result, WorkbenchAgentDefinitionResponse, WorkbenchSkillCatalogResponse,
  *   WorkbenchInstructionPack, WorkbenchFileWriteResult, WorkbenchGitArcSuccess, WORKBENCH_GIT_ARC_ACTION_BY_METHOD/WorkbenchDaemonGitArcMethod.
  */
-import type { z } from "zod";
+import type { z } from "workbench-shared/schema";
 import { workbenchThreadActions, type WorkbenchThreadActionMap } from "../thread/thread-actions.ts";
 import type { DaemonRequestContract, DaemonRequestRoute } from "./define-daemon-request.ts";
 import { gitDaemonRequests } from "./requests/git-requests.ts";

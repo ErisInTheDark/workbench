@@ -3,7 +3,7 @@
  * - default proposalsEventSource: `proposals`, one event per Git arc proposal proposed or accepted in the subscriber's project, skipping
  *   the subscriber's own unless it lists itself.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { defineWorkbenchEventSource, untilAborted, type WorkbenchEventThread } from "./workbench-event-source";
 
 const ProposalStatusSchema = z.enum(["proposed", "committed"]);

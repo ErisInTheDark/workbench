@@ -4,7 +4,7 @@
  * - TranscriptDeltaSchema/TranscriptDelta: revisioned text and retained beam evidence.
  * - VoiceEventSchema/VoiceEvent: native readiness, transcript and session outcomes.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 const sessionId = z.string().min(1).max(128);
 const position = z.number().int().nonnegative();

@@ -6,7 +6,7 @@
  * - CodexApprovalReviewerOptions: isolated transport and scratch directory ports.
  * - default CodexApprovalReviewer: judge one approval with Codex's hidden auto-review model in an ephemeral, read-only, tool-less thread.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { logProcess } from "workbench-shared/process/process-log";
 import type { ApprovalReviewerAvailability, ApprovalReviewVerdict } from "workbench-shared/workbench/approval-review/approval-review-settings";
 import type { CodexAccount } from "./CodexConfigurationController";

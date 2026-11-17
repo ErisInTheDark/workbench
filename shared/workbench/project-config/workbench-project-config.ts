@@ -5,7 +5,7 @@
  * - WORKBENCH_PROJECT_CONFIG_REPAIR_TEMPLATE: empty sections that repair invalid entries one at a time.
  * - workbenchProjectConfigJsonSchema: the editor-facing JSON Schema published as `package/wb.schema.json`.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { VisProjectConfigSectionSchema } from "../vis/vis-project-config";
 
 export const WORKBENCH_PROJECT_CONFIG_FILE = ".wb.json";

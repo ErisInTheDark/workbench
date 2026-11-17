@@ -13,7 +13,7 @@
  * - readHistoryAnchor: split a `ref[@offset]` anchor into its item id, derived-record suffix and character offset.
  * - HistoryQueryError: expected invalid query or stale-reference failure, recognisable across reload generations.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WORKBENCH_THREAD_RECALL_KINDS, type WorkbenchThreadRecallKind } from "workbench-shared/types";
 import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import { ProofOfWorkChecklistSchema } from "workbench-shared/workbench/thread/proof-of-work";

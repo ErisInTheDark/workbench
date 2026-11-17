@@ -7,7 +7,7 @@
  * - ProjectStoreUpdateRequestSchema/ProjectStoreUpdateRequest: transactional upserts and removals for one project.
  * - ProjectStoreUpdateResultSchema/ProjectStoreUpdateResult: acknowledged update.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProjectIdSchema } from "../identity";
 
 export const ProjectStoreKeySchema = z.string().min(1).max(512)

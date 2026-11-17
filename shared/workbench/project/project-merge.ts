@@ -4,7 +4,7 @@
  * - ProjectMergeRequestSchema/ProjectMergeRequest: fold one inaccessible project into one catalogued project.
  * - ProjectMergeResultSchema/ProjectMergeResult: how many threads the merge moved.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 const id = z.string().min(1).max(200);
 const path = z.string().max(4096);

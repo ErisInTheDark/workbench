@@ -4,7 +4,7 @@
  * - WorkbenchAppSettingsSnapshot/WorkbenchAppSettingsUpdateRequest: requested and process-applied React mode, plus the app's source repository, contract.
  * - WorkbenchAppSettingsSnapshotSchema/WorkbenchAppSettingsUpdateRequestSchema: validated JSON boundary.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const WORKBENCH_APP_SETTINGS_PATH = "/api/workbench-app-settings";
 

@@ -15,7 +15,7 @@ import type {
 } from "workbench-shared/state/workbench-client-state";
 import { WorkbenchDaemonRegistrationSchema, WorkbenchClientStateProjectAliasesSchema } from "workbench-shared/state/workbench-client-state";
 import reportClientSchemaError from "workbench-shared/workbench/report-client-schema-error";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

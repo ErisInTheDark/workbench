@@ -3,7 +3,7 @@
  * - GitArcRepositoryScopeSchema/GitArcRepositoryScope: repository-relative live claims.
  * - GitArcScopeClaimsResponseSchema: decode single-repository and workspace scope responses.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const GitArcRepositoryScopeSchema = z.object({
   repoRoot: z.string().min(1),

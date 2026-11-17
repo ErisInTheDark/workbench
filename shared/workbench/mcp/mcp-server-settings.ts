@@ -19,7 +19,7 @@
  * - McpServerSignInStart{Params,Result}Schema/McpServerSignInStart{Params,Result}: begin OAuth sign-in and receive its authorization URL.
  * - McpServerSignInFinish{Params,Result}Schema/McpServerSignInFinish{Params,Result}: finish the provider's callback and report its outcome.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const McpServerNameSchema = z.string().trim().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/u,
   "Use 1-64 lowercase letters, digits, ., - or _, starting with a letter or digit.");

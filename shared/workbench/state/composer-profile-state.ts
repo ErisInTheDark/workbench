@@ -9,7 +9,7 @@ import type {
   WorkbenchComposerSettings,
   WorkbenchHarness,
 } from "../../types.ts";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { normalizeWorkbenchAgentPath } from "../agent-paths.ts";
 import { ProviderKeySchema } from "../provider/provider-key.ts";
 

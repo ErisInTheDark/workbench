@@ -7,7 +7,7 @@
  * These extend the process-owned contracts in workbench-reload and daemon-reload instead of editing them, so evolving
  * them never restarts a process.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchReloadDirtScope, WorkbenchReloadDirtSnapshot } from "./workbench-reload.ts";
 import { WorkbenchDaemonReloadDirtEnvelopeSchema } from "../workbench/daemon-reload.ts";
 

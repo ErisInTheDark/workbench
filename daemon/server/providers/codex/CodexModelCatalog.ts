@@ -4,7 +4,7 @@
  */
 import { open } from "node:fs/promises";
 import path from "node:path";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchModelContextCapabilitySchema } from "workbench-shared/workbench/thread/thread-profile";
 import type { WorkbenchModelContextCapability } from "workbench-shared/types";
 import { resolveCodexHome } from "../../lib/codex/codex-home";

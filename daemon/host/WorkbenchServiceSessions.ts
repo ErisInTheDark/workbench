@@ -3,7 +3,7 @@
  * - WorkbenchServiceSessions (default): owns app target registration by live control session.
  */
 import { WorkbenchServiceRegistrationSchema, type WorkbenchServiceRegistration } from "../../shared/http/workbench-service.ts";
-import type { z } from "zod";
+import type { z } from "workbench-shared/schema";
 
 export default class WorkbenchServiceSessions {
   private owner: { registration: WorkbenchServiceRegistration | null; closed: boolean } | null = null;

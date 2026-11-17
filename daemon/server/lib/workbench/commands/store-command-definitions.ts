@@ -3,7 +3,7 @@
  * - WorkbenchStoreCommandRequestSchema/WorkbenchStoreCommandRequest: validated human store get/set request for one cwd.
  * - WORKBENCH_STORE_COMMANDS: hidden store commands; managed reads require deliberate environment access and writes stay human-only.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProjectStoreKeySchema } from "workbench-shared/workbench/project/project-store";
 
 import { defineWorkbenchAgentCommand, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";

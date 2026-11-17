@@ -10,7 +10,7 @@
  * - RelayOutcomeSchema/RelayOutcome, RelayRequestNotificationSchema, RelayResultNotificationSchema: notification envelopes.
  * - relayResultSchemas: the answered result schema of each request kind.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "../identity";
 import { GitArcSendOutcomeSchema, GitArcSendRequestSchema } from "../git/git-arc-transfer-contracts";
 import { GitPeerFetchOutcomeSchema, GitPeerFetchQuestionSchema } from "../git/git-peer-contracts";

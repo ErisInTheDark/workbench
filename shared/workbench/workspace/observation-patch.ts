@@ -12,7 +12,7 @@
  * - observationDeltaSubjects: the thread/project ids a delta is about and its changed field names, for subject-grouped logs.
  * - measureObservationDelta: count changed items so senders can name oversized updates.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { areDeeplyEqual } from "../deep-equality";
 import { conformToZodSchema } from "../zod-schema-conformer";
 

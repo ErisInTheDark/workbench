@@ -5,7 +5,7 @@
  * - WORKBENCH_FEEDBACK_COMMANDS: `wb feedback` and the `feedback` MCP tool for reporting avoidable friction, and `wb feedback mark`
  *   for settling reports.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   WORKBENCH_STATS_FEEDBACK_ITEM_LIMIT,
   WorkbenchFeedbackCategorySchema,

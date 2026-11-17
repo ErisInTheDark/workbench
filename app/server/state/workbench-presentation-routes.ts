@@ -4,7 +4,7 @@
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { logProcess } from "workbench-shared/process/process-log";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import WorkbenchPresentationController from "./WorkbenchPresentationController.ts";
 
 const MAX_JSON_BYTES = 1_000_000;

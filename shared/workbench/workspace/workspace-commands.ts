@@ -16,7 +16,7 @@
  * - WorkspaceNetworkApproveSchema/WorkspaceNetworkApproveResultSchema: a user's approval of a pending network prompt.
  * - WorkspaceNetworkRevokeSchema/WorkspaceNetworkRevoke/WorkspaceNetworkRevokeResultSchema: revoke one approved target from a thread's network pill.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { DaemonRequestRoute } from "../daemon/define-daemon-request";
 import {
   workbenchDaemonRequests, type WorkbenchDaemonRequestMap, type WorkbenchDaemonMethod,

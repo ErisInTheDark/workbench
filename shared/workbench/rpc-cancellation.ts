@@ -4,7 +4,7 @@
  * - sendCancellableRequest: send a request whose aborted signal, once dispatched, also asks the peer to stop.
  * - WorkbenchRpcInflight: one connection's cancellable running requests, aborted by that connection's cancel notifications.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type WorkbenchRpcSocketClient from "./WorkbenchRpcSocketClient.ts";
 import { WorkbenchRpcRequestInterruptedError } from "./WorkbenchRpcSocketClient.ts";
 

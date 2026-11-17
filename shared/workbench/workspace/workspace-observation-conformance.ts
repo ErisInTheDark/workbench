@@ -8,7 +8,7 @@
  * - applyDaemonWorkspaceObservationDelta: the same onto a held daemon observation.
  * - describeObservationRepairs: bounded repair paths without payload values.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { conformWorkbenchClientStateResponse } from "../../state/workbench-client-state-conformance";
 import { conformToZodSchema, type ZodSchemaRepair } from "../zod-schema-conformer";
 import {

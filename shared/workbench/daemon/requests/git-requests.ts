@@ -5,7 +5,7 @@
  * - gitDaemonRequests: daemon requests for working-tree reads and edits, commit and stash reads, ref moves, upstream pushes
  *   and pulls, and browser Git arc actions.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   GitArcProposalCommitManyResultSchema,
   GitArcStashResultSchema,

@@ -8,7 +8,7 @@
  * - ProviderAccountRequestSchema/ProviderSignInStartRequestSchema/ProviderSignInAttemptRequestSchema/ProviderSignInCodeRequestSchema/
  *   ProviderSignOutRequestSchema and their types: browser request params for account reads, sign-in steps and sign-out.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const ProviderSignInMethodSchema = z.object({
   id: z.string().min(1),

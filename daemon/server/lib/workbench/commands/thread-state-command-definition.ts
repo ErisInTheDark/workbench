@@ -3,7 +3,7 @@
  * - WorkbenchThreadStateRequestSchema: validate one managed caller's thread_state call.
  * - WORKBENCH_THREAD_STATE_COMMANDS: expose the thread_state tool through MCP and CLI.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ThreadStateSchema } from "workbench-shared/workbench/thread/workflow-modes";
 import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";

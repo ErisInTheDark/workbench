@@ -12,7 +12,7 @@ import type { NativeTranscriptIdentityOwners } from "../transcript/thread-identi
 import type {
   WorkbenchDurableQuestionnaire, WorkbenchThreadStateRequest,
 } from "workbench-shared/workbench/thread/thread-state";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { resolveQuestionnaireHistoryItemId } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import type WorkbenchHarnessController from "../providers/WorkbenchHarnessController";
 import { ItemReferenceSchema, ProjectIdSchema, ThreadReferenceSchema, TurnReferenceSchema, WorkbenchItemIdSchema } from "workbench-shared/workbench/identity";

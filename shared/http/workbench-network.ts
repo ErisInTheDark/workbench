@@ -14,7 +14,7 @@
  * - WorkbenchNetworkGroupSchema/WorkbenchNetworkGroup: directory authority, DNS setup default and remote app grants.
  * - WorkbenchNetworkSettingsSchema/WorkbenchNetworkSettings: one explicit connection-settings draft.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchDaemonDiscoverySchema, WorkbenchDaemonIdentitySchema } from "./workbench-daemon-discovery.ts";
 
 export const WORKBENCH_NETWORK_PATH = "/api/workbench-network";

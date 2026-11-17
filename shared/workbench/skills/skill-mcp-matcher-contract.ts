@@ -11,7 +11,7 @@
  * - SkillMcpMatcherBundleSchema/SkillMcpMatcherBundle: one active skill's compiled matcher.
  * - SkillMcpMatcherCompilation: a thread's matcher bundles and compile failures.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { JsonValue } from "../thread/workbench-thread-items";
 import { QUICKJS_STACK_BYTES } from "./quickjs-sandbox";
 

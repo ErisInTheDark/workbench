@@ -18,7 +18,7 @@
  * - remapCheckpointMetadata/remapProposalMetadata/remapArcOutcome: rewrite stored commit identities.
  * - GitArcSavedStashSchema/GitArcSavedStash: caller-owned adopted-stash registry metadata.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { GitArcChangeTotal, GitArcStackedProposal } from "./git-arc-receipts";
 
 export const CHECKPOINT_METADATA_MARKER = "workbench-git-checkpoint-v1";

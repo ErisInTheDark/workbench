@@ -4,7 +4,9 @@
  * - ZodSchemaRepair: fallback-free repair result, separating discarded data from harmless drift.
  * - conformToZodSchema: repair schema nodes with optional trusted defaults, preserving valid siblings.
  */
-import { z } from "zod";
+import { z } from "../schema/index.ts";
+import SchemaNode, { isSchemaNode } from "../schema/SchemaNode.ts";
+import { realZod } from "../schema/schema-zod.ts";
 
 export interface ZodSchemaConformance<TValue> {
   data: TValue;
@@ -20,8 +22,57 @@ export type ZodSchemaRepair<TValue> = {
 type ZodSchema = z.ZodType;
 const NO_DEFAULT = Symbol("no schema default");
 
-function classicSchema(schema: z.core.SomeType): ZodSchema {
-  return schema as ZodSchema;
+/** The structure repair descends through, read from a compiled schema node or a real zod schema alike. */
+type SchemaView =
+  | { kind: "object"; shape: Readonly<Record<string, ZodSchema>> }
+  | { kind: "array"; element: ZodSchema }
+  | { kind: "record"; keyType: ZodSchema; valueType: ZodSchema }
+  | { kind: "union"; options: readonly ZodSchema[]; discriminator: string | null }
+  | { kind: "pipe"; in: ZodSchema; out: ZodSchema; preprocess: boolean }
+  | { kind: "wrapper"; inner: ZodSchema }
+  | { kind: "other" };
+
+const asSchema = (schema: unknown) => schema as ZodSchema;
+const WRAPPER_NODES: ReadonlySet<SchemaNode["kind"]> = new Set(["optional", "nullable", "default", "prefault", "nonoptional", "catch", "readonly", "lazy"]);
+
+function nodeView(node: SchemaNode): SchemaView {
+  switch (node.kind) {
+    case "zod": return zodView(node.schema!);
+    case "object": return { kind: "object", shape: node.shape! as unknown as Record<string, ZodSchema> };
+    case "array": return { kind: "array", element: asSchema(node.element) };
+    case "record": return { kind: "record", keyType: asSchema(node.keyType), valueType: asSchema(node.valueType) };
+    case "union": return { kind: "union", options: node.options!.map(asSchema), discriminator: null };
+    case "discriminatedUnion": return { kind: "union", options: node.options!.map(asSchema), discriminator: node.discriminator! };
+    case "pipe": return { kind: "pipe", in: asSchema(node.in), out: asSchema(node.out), preprocess: node.in!.kind === "transform" };
+    default: return WRAPPER_NODES.has(node.kind) ? { kind: "wrapper", inner: asSchema(node.unwrap()) } : { kind: "other" };
+  }
+}
+
+function zodView(schema: realZod.ZodType): SchemaView {
+  if (schema instanceof realZod.ZodObject) return { kind: "object", shape: schema.shape as Record<string, ZodSchema> };
+  if (schema instanceof realZod.ZodArray) return { kind: "array", element: asSchema(schema.element) };
+  if (schema instanceof realZod.ZodRecord) return { kind: "record", keyType: asSchema(schema.keyType), valueType: asSchema(schema.valueType) };
+  if (schema instanceof realZod.ZodUnion) {
+    const discriminator = schema instanceof realZod.ZodDiscriminatedUnion ? schema.def.discriminator : null;
+    return { kind: "union", options: schema.options.map(asSchema), discriminator };
+  }
+  if (schema instanceof realZod.ZodPipe) return { kind: "pipe", in: asSchema(schema.in), out: asSchema(schema.out), preprocess: schema.in instanceof realZod.ZodTransform };
+  if (
+    schema instanceof realZod.ZodOptional
+    || schema instanceof realZod.ZodNullable
+    || schema instanceof realZod.ZodDefault
+    || schema instanceof realZod.ZodPrefault
+    || schema instanceof realZod.ZodNonOptional
+    || schema instanceof realZod.ZodSuccess
+    || schema instanceof realZod.ZodCatch
+    || schema instanceof realZod.ZodReadonly
+    || schema instanceof realZod.ZodLazy
+  ) return { kind: "wrapper", inner: asSchema(schema.unwrap()) };
+  return { kind: "other" };
+}
+
+function view(schema: ZodSchema): SchemaView {
+  return isSchemaNode(schema) ? nodeView(schema) : zodView(schema as unknown as realZod.ZodType);
 }
 
 function isRecord(value: unknown): value is Record<PropertyKey, unknown> {
@@ -45,7 +96,8 @@ function fallbackValue(
 }
 
 function conformObject(
-  schema: z.ZodObject,
+  schema: ZodSchema,
+  structure: Extract<SchemaView, { kind: "object" }>,
   value: unknown,
   fallback: unknown,
   path: PropertyKey[],
@@ -57,9 +109,9 @@ function conformObject(
     return fallbackValue(fallback, path, repairedPaths, fallbackPaths);
   }
   const candidate: Record<PropertyKey, unknown> = { ...value };
-  for (const [key, childSchema] of Object.entries(schema.shape)) {
+  for (const [key, childSchema] of Object.entries(structure.shape)) {
     const childPath = [...path, key];
-    const child = conformInput(classicSchema(childSchema), value[key],
+    const child = conformInput(childSchema, value[key],
       isRecord(fallback) ? fallback[key] : NO_DEFAULT, childPath, repairedPaths, fallbackPaths, discardedPaths);
     if (child === NO_DEFAULT && childSchema.safeParse(undefined).success) {
       delete candidate[key];
@@ -83,7 +135,8 @@ function conformObject(
 }
 
 function conformArray(
-  schema: z.ZodArray,
+  schema: ZodSchema,
+  structure: Extract<SchemaView, { kind: "array" }>,
   value: unknown,
   fallback: unknown,
   path: PropertyKey[],
@@ -94,7 +147,7 @@ function conformArray(
   if (!Array.isArray(value) || (fallback !== NO_DEFAULT && !Array.isArray(fallback))) {
     return fallbackValue(fallback, path, repairedPaths, fallbackPaths);
   }
-  const elementSchema = classicSchema(schema.element);
+  const elementSchema = structure.element;
   const candidate = value.flatMap((item, index) => {
     if (elementSchema.safeParse(item).success) return [item];
     if (Array.isArray(fallback) && index < fallback.length) {
@@ -123,7 +176,8 @@ function conformArray(
 }
 
 function conformRecord(
-  schema: z.ZodRecord,
+  schema: ZodSchema,
+  structure: Extract<SchemaView, { kind: "record" }>,
   value: unknown,
   fallback: unknown,
   path: PropertyKey[],
@@ -134,8 +188,7 @@ function conformRecord(
   if (!isRecord(value) || (fallback !== NO_DEFAULT && !isRecord(fallback))) {
     return fallbackValue(fallback, path, repairedPaths, fallbackPaths);
   }
-  const keySchema = classicSchema(schema.keyType);
-  const valueSchema = classicSchema(schema.valueType);
+  const { keyType: keySchema, valueType: valueSchema } = structure;
   const candidate: Record<PropertyKey, unknown> = { ...value };
   for (const key of Reflect.ownKeys(candidate)) {
     if (!keySchema.safeParse(key).success) {
@@ -167,7 +220,8 @@ function conformRecord(
 }
 
 function conformUnion(
-  schema: z.ZodUnion,
+  schema: ZodSchema,
+  structure: Extract<SchemaView, { kind: "union" }>,
   value: unknown,
   fallback: unknown,
   path: PropertyKey[],
@@ -176,10 +230,13 @@ function conformUnion(
   discardedPaths: PropertyKey[][],
 ) {
   if (fallback === NO_DEFAULT) {
-    const discriminator = schema instanceof z.ZodDiscriminatedUnion ? schema.def.discriminator : null;
-    for (const option of schema.options.map(classicSchema)) {
-      if (discriminator && (!isRecord(value) || !(option instanceof z.ZodObject)
-        || !option.shape[discriminator]?.safeParse(value[discriminator]).success)) continue;
+    const { discriminator } = structure;
+    for (const option of structure.options) {
+      if (discriminator) {
+        const optionView = view(option);
+        if (!isRecord(value) || optionView.kind !== "object"
+          || !optionView.shape[discriminator]?.safeParse(value[discriminator]).success) continue;
+      }
       const repairs: PropertyKey[][] = [];
       const discards: PropertyKey[][] = [];
       const candidate = conformInput(option, value, NO_DEFAULT, path, repairs, [], discards);
@@ -190,27 +247,12 @@ function conformUnion(
     }
     return fallbackValue(NO_DEFAULT, path, repairedPaths, fallbackPaths);
   }
-  const fallbackOption = schema.options.map(classicSchema).find((option) => option.safeParse(fallback).success);
+  const fallbackOption = structure.options.find((option) => option.safeParse(fallback).success);
   if (!fallbackOption) return fallbackValue(fallback, path, repairedPaths, fallbackPaths);
   const candidate = conformInput(fallbackOption, value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
   return schema.safeParse(candidate).success
     ? candidate
     : fallbackValue(fallback, path, repairedPaths, fallbackPaths);
-}
-
-function unwrapSchema(schema: ZodSchema): ZodSchema | null {
-  if (
-    schema instanceof z.ZodOptional
-    || schema instanceof z.ZodNullable
-    || schema instanceof z.ZodDefault
-    || schema instanceof z.ZodPrefault
-    || schema instanceof z.ZodNonOptional
-    || schema instanceof z.ZodSuccess
-    || schema instanceof z.ZodCatch
-    || schema instanceof z.ZodReadonly
-    || schema instanceof z.ZodLazy
-  ) return classicSchema(schema.unwrap());
-  return null;
 }
 
 function conformInput(
@@ -223,28 +265,30 @@ function conformInput(
   discardedPaths: PropertyKey[][],
 ): unknown {
   if (schema.safeParse(value).success) return value;
-  if (schema instanceof z.ZodObject) return conformObject(schema, value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
-  if (schema instanceof z.ZodArray) return conformArray(schema, value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
-  if (schema instanceof z.ZodRecord) return conformRecord(schema, value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
-  if (schema instanceof z.ZodUnion) return conformUnion(schema, value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
-  if (schema instanceof z.ZodPipe) {
-    // A preprocess rewrites the raw value first, so repair descends into its output schema.
-    const preprocessed = schema.in instanceof z.ZodTransform ? schema.in.safeParse(value) : null;
-    const candidate = preprocessed?.success
-      ? conformInput(classicSchema(schema.out), preprocessed.data, fallback, path, repairedPaths, fallbackPaths, discardedPaths)
-      : conformInput(classicSchema(schema.in), value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
-    return schema.safeParse(candidate).success
-      ? candidate
-      : fallbackValue(fallback, path, repairedPaths, fallbackPaths);
+  const structure = view(schema);
+  switch (structure.kind) {
+    case "object": return conformObject(schema, structure, value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
+    case "array": return conformArray(schema, structure, value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
+    case "record": return conformRecord(schema, structure, value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
+    case "union": return conformUnion(schema, structure, value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
+    case "pipe": {
+      // A preprocess rewrites the raw value first, so repair descends into its output schema.
+      const preprocessed = structure.preprocess ? structure.in.safeParse(value) : null;
+      const candidate = preprocessed?.success
+        ? conformInput(structure.out, preprocessed.data, fallback, path, repairedPaths, fallbackPaths, discardedPaths)
+        : conformInput(structure.in, value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
+      return schema.safeParse(candidate).success
+        ? candidate
+        : fallbackValue(fallback, path, repairedPaths, fallbackPaths);
+    }
+    case "wrapper": {
+      const candidate = conformInput(structure.inner, value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
+      return schema.safeParse(candidate).success
+        ? candidate
+        : fallbackValue(fallback, path, repairedPaths, fallbackPaths);
+    }
+    case "other": return fallbackValue(fallback, path, repairedPaths, fallbackPaths);
   }
-  const unwrapped = unwrapSchema(schema);
-  if (unwrapped) {
-    const candidate = conformInput(unwrapped, value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
-    return schema.safeParse(candidate).success
-      ? candidate
-      : fallbackValue(fallback, path, repairedPaths, fallbackPaths);
-  }
-  return fallbackValue(fallback, path, repairedPaths, fallbackPaths);
 }
 
 export function conformToZodSchema<TSchema extends z.ZodType>(

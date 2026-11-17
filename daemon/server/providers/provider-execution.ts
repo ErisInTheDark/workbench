@@ -10,7 +10,7 @@
  * - ProviderToolResultSchema/ProviderToolResult: complete JSON-safe MCP result evidence.
  * - WorkbenchToolTranscriptReference/WorkbenchToolTranscript: pinned tool capture across provider generations.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { JsonValue } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { WorkbenchThreadId, WorkbenchTurnId, WorkbenchItemId } from "workbench-shared/workbench/identity";
 import type { WorkbenchShellResult } from "workbench-shared/workbench/commands/workbench-shell-command";

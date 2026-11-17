@@ -4,7 +4,7 @@
  * - DEFAULT_APPROVAL_MODE: mode used when a selection carries none.
  * - resolveApprovalMode: read a selection's effective mode.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchApprovalMode, WorkbenchComposerProfileTargetSelection } from "../../types.ts";
 
 export const WorkbenchApprovalModeSchema = z.enum(["approvals", "skip", "auto"]) satisfies z.ZodType<WorkbenchApprovalMode>;

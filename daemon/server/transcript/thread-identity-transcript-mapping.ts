@@ -6,7 +6,7 @@
  */
 import { resolveQuestionnaireHistoryItemId } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import { getWorkbenchThreadItemIdentityKind } from "workbench-shared/workbench/thread/thread-item-identity";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { resolveSteerTranscriptSourceId } from "workbench-shared/workbench/thread/thread-steer-history";
 import type { WorkbenchHarness, WorkbenchSteerHistoryEntry } from "workbench-shared/types";
 import type { WorkbenchNativeThreadIdentity } from "../database/thread-identity/workbench-thread-identity-types";

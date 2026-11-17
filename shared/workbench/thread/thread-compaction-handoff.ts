@@ -14,7 +14,7 @@
  * - createCompactionRequestInput/createCompactionContinueInput: hidden openings of a compaction turn and of a continuation turn.
  * - isWorkbenchCompactionRequestInput/isWorkbenchCompactionContinueInput: recognise those hidden openings.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { UserInput } from "./workbench-thread-items.ts";
 import { defineTagWrapper } from "./tag-wrapper.ts";
 

@@ -12,7 +12,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { pathToFileURL } from "node:url";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   CODEX_EXEC_AUDIT_METHODS, readCodexExecFrame, type CodexExecRequest, type CodexExecResult,
 } from "./codex-exec-protocol";

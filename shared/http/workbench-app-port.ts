@@ -5,7 +5,7 @@
  * - WorkbenchAppPortUpdateRequest: bounded port-change request contract.
  * - WorkbenchAppPortSnapshotSchema/WorkbenchAppPortUpdateRequestSchema: validated JSON boundary.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const WORKBENCH_APP_PORT_PATH = "/api/workbench-app-port";
 

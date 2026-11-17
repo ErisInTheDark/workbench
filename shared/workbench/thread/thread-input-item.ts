@@ -5,7 +5,7 @@
  * - getWorkbenchInputState: read admitted Workbench input metadata.
  * - withWorkbenchInputState: project an owner's input state without changing item identity.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 const delivery = z.enum(["pending", "sent", "failed", "interrupted"]);
 

@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import WorkbenchTemporaryDirectory from "../lib/workbench/WorkbenchTemporaryDirectory";
 

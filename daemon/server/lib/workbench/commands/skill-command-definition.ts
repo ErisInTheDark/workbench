@@ -4,7 +4,7 @@
  * - WORKBENCH_SKILL_COMMANDS: expose precedence-selected skill loading and source location to wb and MCP.
  * - workbenchSkillName: validate a skill directory name.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
 
 export const workbenchSkillName = z.string().trim().min(1).max(64)

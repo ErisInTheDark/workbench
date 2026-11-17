@@ -4,7 +4,7 @@
  * - WorkbenchAppNetworkEventSchema/WorkbenchAppNetworkEvent: validated workspace notifications.
  * - conformWorkbenchAppNetworkEvent: repair envelopes and return repaired transcript/delta payloads.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { conformToZodSchema, type ZodSchemaRepair } from "../workbench/zod-schema-conformer";
 import { conformWorkspaceObservationDelta } from "../workbench/workspace/workspace-observation-conformance";
 import { WorkspaceObservationDeltaSchema, WorkspaceTranscriptStateSchema } from "../workbench/workspace/workspace-observation";

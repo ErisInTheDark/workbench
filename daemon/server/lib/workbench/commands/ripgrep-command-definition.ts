@@ -3,7 +3,7 @@
  * - WorkbenchRipgrepExecutionRequestSchema: validate the trusted-cwd wb rg request boundary.
  * - WORKBENCH_RIPGREP_COMMANDS: expose the rg-compatible search through the shared wb CLI and typed MCP registry.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";

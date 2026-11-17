@@ -4,7 +4,7 @@
  * - WORKBENCH_NETWORK_COMMANDS: `wb network request`, asking the user up front to let this thread reach remote threads, folders or feedback.
  */
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";

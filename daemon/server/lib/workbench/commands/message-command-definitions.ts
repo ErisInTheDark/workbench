@@ -2,7 +2,7 @@
  * Exports:
  * - WORKBENCH_MESSAGE_COMMANDS: attributed message sending and sender-filtered long waits.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { randomUUID } from "node:crypto";
 import { WorkbenchMessageWaitTargetsSchema } from "workbench-shared/workbench/thread/thread-message";
 import { WORKBENCH_TOOL_REFERENCE_INPUT_DESCRIPTION } from "../instructions/tool-reference-markup";

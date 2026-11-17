@@ -10,7 +10,7 @@ import path from "node:path";
 import { logProcess } from "workbench-shared/process/process-log";
 import { randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchThreadIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import type { ThreadRuntime, WorkbenchThreadSettlementHold, WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";

@@ -3,7 +3,7 @@
  * - providerRequestHandlers: daemon handlers for provider models, context capabilities, account limits, account sign-in, sandbox
  *   networking, Windows sandbox setup, provider runtime installs, installation updates and installation records.
  */
-import type { z } from "zod";
+import type { z } from "workbench-shared/schema";
 import { logProcess } from "workbench-shared/process/process-log";
 import {
   ProviderAccountRequestSchema, ProviderSignInAttemptRequestSchema, ProviderSignInCodeRequestSchema,

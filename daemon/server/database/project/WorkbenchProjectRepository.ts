@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProjectIdSchema, ProjectIdentityKeySchema, type ProjectId } from "workbench-shared/workbench/identity";
 import { logProcess } from "workbench-shared/process/process-log";
 import { REMOVED_PROJECTS_ID, WorkbenchProjectIconSchema, WorkbenchProjectOptionSchema } from "workbench-shared/workbench/project/project-state";

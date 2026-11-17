@@ -3,7 +3,7 @@
  * - SYSTEMONE_ALLOW_THRESHOLD: minimum Jev "safe" value that auto-approves.
  * - reviewWithSystemOne: ask a TypeSafe System One endpoint (Jev) whether one request is safe to run unattended.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { ApprovalReviewVerdict } from "workbench-shared/workbench/approval-review/approval-review-settings";
 
 export const SYSTEMONE_ALLOW_THRESHOLD = 0.9;

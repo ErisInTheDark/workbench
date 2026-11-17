@@ -4,7 +4,7 @@
  * - NetworkGrantKindSchema/NetworkGrantKind, NetworkGrantSchema/NetworkGrant: a target daemon's inbound grant and its utilities.
  * - NetworkGrantCreateSchema/NetworkGrantCreate, NetworkGrantRevokeSchema/NetworkGrantRevoke: app-only grant writes on a target daemon.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema, type DaemonId, type WorkbenchThreadId } from "../identity";
 import type { NetworkTarget } from "./network-access";
 

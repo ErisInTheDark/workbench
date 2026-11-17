@@ -6,7 +6,7 @@
  * - WorkbenchServiceRequestSchema/WorkbenchServiceRequest: named control intents.
  * - WorkbenchServiceResponseSchema/WorkbenchServiceResponse: typed replies and snapshot events.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   WorkbenchNetworkActionSchema, WorkbenchNetworkResultSchema, WorkbenchNetworkSnapshotSchema,
 } from "./workbench-network.ts";

@@ -6,7 +6,7 @@
  * - WorkbenchSubagentQueueRequest: parsed daemon request body.
  * - SUBAGENT_QUEUE_PARENT_NAME: member reference naming the queue owner.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const SUBAGENT_QUEUE_PARENT_NAME = "parent";
 

@@ -6,7 +6,7 @@
  * - WorkbenchPresentationIntent/WorkbenchPresentationIntentSchema: browser-owned draft edits only.
  * - WorkbenchAppReloadAllRequestSchema/WorkbenchAppPullRequestSchema/WorkbenchAppOperationAdmissionSchema: app-sequenced reload-all and pull intents.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchNetworkActionSchema } from "./workbench-network";
 import { WorkbenchClientStateMutationSchema } from "../state/workbench-client-state";
 import { WORKBENCH_RELOAD_SCOPE_PATTERN } from "../reload/workbench-reload";

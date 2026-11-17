@@ -3,7 +3,7 @@
  * - settingsDaemonRequests: daemon requests for command approvals, auto-approve review, MCP servers, local capabilities, auto-compaction,
  *   auto resume and composer profiles.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type {
   WorkbenchComposerProfile,
   WorkbenchComposerProfileChanges,

@@ -10,7 +10,7 @@
  * - SkillExtensionFailure/SkillExtensionsSchema/SkillExtensions: a thread's active skills' matchers, components and
  *   styles, and why any failed to build.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { JsonValue } from "../thread/workbench-thread-items";
 import { ThreadComponentStyleSchema } from "../thread/thread-component-tree";
 import { QUICKJS_STACK_BYTES } from "./quickjs-sandbox";

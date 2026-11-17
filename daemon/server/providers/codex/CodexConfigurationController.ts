@@ -4,7 +4,7 @@
  * - CodexConfigurationOperations: native request and local model-context ports.
  * - default CodexConfigurationController: translate native models, account, limits and sign-in without owning another cache.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { ModelListResponse } from "workbench-shared/codex/generated/app-server/v2/ModelListResponse";
 import type { WorkbenchModelContextCapability, WorkbenchModelOption } from "workbench-shared/types";

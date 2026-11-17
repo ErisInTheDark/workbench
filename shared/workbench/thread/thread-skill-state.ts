@@ -4,7 +4,7 @@
  * - WorkbenchThreadSkillSchema/WorkbenchThreadSkill: one active skill recorded for a thread.
  * - collectActivatedSkillPaths: deduped skill paths a submission activates through context and skill parts.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchMessageContext, WorkbenchUserInput } from "../provider/provider-input.ts";
 import type { UserInput } from "./workbench-thread-items.ts";
 

@@ -4,7 +4,7 @@
  * - WorkbenchLiveScenarioRequestSchema/WorkbenchLiveScenarioRequest: validate one allowlisted scenario and its provider modes.
  * - WORKBENCH_LIVE_SCENARIO_COMMANDS: expose the bounded live scenarios and their cancellation to the CLI.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 
 import { defineWorkbenchAgentCommand, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";

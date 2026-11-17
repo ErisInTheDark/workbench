@@ -5,7 +5,7 @@
  * - WorkbenchFileWriteResult: successful save or optimistic-write conflict.
  * - WorkbenchAgentDefinitionResponse/WorkbenchSkillCatalogResponse/WorkbenchInstructionPack: agent and skill catalogue results.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type {
   DeleteFileResponse,
   FilePayload,

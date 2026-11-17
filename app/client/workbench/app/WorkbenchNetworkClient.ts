@@ -15,7 +15,7 @@ import type { WorkbenchAppNetworkEvent } from "workbench-shared/http/workbench-a
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import type WorkbenchAppRpcClient from "./WorkbenchAppRpcClient";
 import type WorkbenchWorkspaceClient from "./WorkbenchWorkspaceClient";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { consumeNetworkHandoff, networkNavigationUrl, type NetworkHandoff, type NetworkUpgrade } from "./workbench-network-navigation";
 import { readWorkbenchBrowserStateTransferId } from "../state/workbench-browser-state-identity";
 

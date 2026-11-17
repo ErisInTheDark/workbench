@@ -23,6 +23,7 @@
     "./reload/ReloadDirtSnapshotRepository": "./reload/ReloadDirtSnapshotRepository.ts",
     "./reload/workbench-reload": "./reload/workbench-reload.ts",
     "./source-pattern-matcher": "./source-pattern-matcher.ts",
+    "./schema": "./schema/index.ts",
     "./*": "./*.ts"
   },
   "dependencies": {

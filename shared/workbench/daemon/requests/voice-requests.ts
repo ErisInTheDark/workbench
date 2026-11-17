@@ -2,7 +2,7 @@
  * Exports:
  * - voiceDaemonRequests: daemon requests for voice configuration, agents and capture sessions.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { WorkbenchAgentOption } from "../../../types.ts";
 import { VoiceConfigurationSchema, type VoiceAudio, type VoiceConfiguration, type VoiceStart } from "../../voice/voice-session-contract.ts";
 import { defineDaemonRequest } from "../define-daemon-request.ts";

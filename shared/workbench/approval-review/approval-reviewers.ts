@@ -6,7 +6,7 @@
  * - ApprovalReviewerDefinition: endpoint, model and credential source for one reviewer.
  * - APPROVAL_REVIEWERS: registry of auto-approve reviewers; add endpoints here.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 export const ApprovalReviewerIdSchema = z.enum(["typesafe-jev", "zen-jev", "zen-jev-free", "codex-auto-review"]);
 export type ApprovalReviewerId = z.infer<typeof ApprovalReviewerIdSchema>;

@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { NativeArtifactStager } from "../process/NativeArtifactStage.ts";
 
 export interface NativeSidecarArtifact {

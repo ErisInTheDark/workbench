@@ -6,7 +6,7 @@
  * - GitArcStatusPresentationSchema/GitArcStatusPresentation/projectGitArcStatus: typed compact facts, preserving count-only groups.
  * - formatGitArcStatus/parseGitArcStatus: round-trip the compact status text used by agents and cards.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { formatGitArcDriftComparison } from "./git-arc-failures";
 
 const text = z.string().min(1);

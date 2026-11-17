@@ -2,7 +2,7 @@
  * Exports:
  * - default reportClientSchemaError: log bounded nested Zod issue paths and messages without serializing rejected payload values.
  */
-import type { ZodError, ZodIssue } from "zod";
+import type { ZodError, ZodIssue } from "workbench-shared/schema";
 
 const MAX_LOGGED_ISSUES = 5;
 const MAX_LOGGED_CHARACTERS = 1_000;

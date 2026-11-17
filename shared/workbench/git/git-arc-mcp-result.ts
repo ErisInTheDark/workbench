@@ -3,7 +3,7 @@
  * - GitArcMcpResultSchema/GitArcMcpResult: typed Git arc MCP outcomes separate from display text.
  * - readGitArcMcpResult: repair usable success facts and reject malformed terminal outcomes without throwing.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { JsonValue } from "../thread/workbench-thread-items.ts";
 import { conformToZodSchema } from "../zod-schema-conformer.ts";
 import { GitCheckpointFileChangeSchema } from "./git-checkpoint-file-change.ts";

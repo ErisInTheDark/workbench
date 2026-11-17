@@ -5,7 +5,7 @@
  * - ThreadAutoResumePatchSchema/ThreadAutoResumePatch: validated partial edits.
  * - ThreadAutoResumeRules: what an auto resume does when compaction is due.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { ThreadAutoCompactAction, ThreadAutoCompactCause } from "./thread-auto-compact.ts";
 
 export const ThreadAutoResumeSettingsSchema = z.object({

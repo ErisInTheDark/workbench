@@ -7,7 +7,7 @@
  * - isSelectableContextWindow: check a window against capability bounds in 1K steps from the floor, plus the default and maximum.
  * - WorkbenchModelContextCapabilitySchema: validated configurable model bounds.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type {
   WorkbenchComposerProfile,
   WorkbenchApprovalMode,

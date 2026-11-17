@@ -9,7 +9,7 @@ import type http from "node:http";
 import { requestDisconnectAbort } from "workbench-shared/http/request-disconnect-abort";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { pipeline } from "node:stream/promises";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import {
   GIT_PEER_CLONE_MANIFEST_HEADER, GIT_PEER_NO_BUNDLE_HEADER, GIT_PEER_ROUTES, GIT_PEER_TIP_HEADER, GitBranchNameSchema,
   GitPeerBundleRequestSchema, GitPeerCloneBundleRequestSchema, GitPeerCloneManifestSchema, GitPeerCloneReceiveQuerySchema,

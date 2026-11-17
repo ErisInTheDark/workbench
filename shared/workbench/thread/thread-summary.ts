@@ -6,7 +6,7 @@
  * - LocatedThreadSummariesSchema: located summaries keyed by thread id; null marks a thread the daemon does not hold.
  * - createThreadSummary: build a summary from a full entry or lean row and its facts, dropping empty facts.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { DaemonIdSchema, ProjectIdSchema } from "../identity";
 import type { WorkbenchThreadSidebarEntry } from "./thread-state";
 import {

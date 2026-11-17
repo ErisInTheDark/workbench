@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import NativeArtifactStage, { type NativeArtifactStager } from "../../shared/process/NativeArtifactStage.ts";
 import resolveWorkbenchDataRoot from "../../shared/workbench-data-root.ts";
 import type { ServiceStartupAdapter, ServiceStartupCommand, ServiceStartupOptions, ServiceStartupStatus } from "./WorkbenchServiceStartup.ts";

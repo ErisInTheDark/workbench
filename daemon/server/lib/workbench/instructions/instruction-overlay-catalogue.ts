@@ -9,7 +9,7 @@
  * - readWorkbenchInstructionOverlays: one project's or one thread's layers, read from current files and merged.
  */
 import path from "node:path";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProofOfWorkChecklistSchema, type ProofOfWorkChecklist } from "workbench-shared/workbench/thread/proof-of-work";
 import { WorkflowModeSchema, type WorkflowMode } from "workbench-shared/workbench/thread/workflow-modes";
 import { ensureWorkbenchLibrary, listActiveWorkbenchSkillDefinitions, listWorkbenchLibraryInstructions } from "../../workbench-library";

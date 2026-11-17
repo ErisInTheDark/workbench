@@ -7,7 +7,7 @@
  * - GitPushRequestSchema/GitPushResultSchema/GitPushResult: push the checked-out branch to its upstream.
  * - GitPullRequestSchema/GitPullRequest: fetch the checked-out branch's upstream and integrate it in a chosen mode.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { ProjectIdSchema } from "../identity";
 import { GitBranchNameSchema, GitPeerAddressSchema, GitPeerPullModeSchema } from "./git-peer-contracts";
 

@@ -3,7 +3,7 @@
  * - default WorkbenchSubagentStore: own durable reservations, exhaustive scoped relationship reads, remote children's reported
  *   settlement, remote-parented children's sibling rosters, and parents' shell policies with the rules pushed to remote children.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import type { DaemonId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { SiblingRosterEntry } from "workbench-shared/workbench/network/network-remote-calls";
 

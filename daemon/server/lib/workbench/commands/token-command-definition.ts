@@ -3,7 +3,7 @@
  * - WorkbenchTokenCountExecutionRequestSchema: validate text and source-aware instruction token requests.
  * - WORKBENCH_TOKEN_COMMANDS: expose local GPT-5 token counting through CLI and typed MCP definitions.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 
 import Gpt5TextTokens from "./gpt-5-text-tokens";
 import { workbenchSkillName } from "./skill-command-definition";

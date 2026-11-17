@@ -34,7 +34,7 @@ import {
   type WorkbenchEventStreamHealth,
 } from "workbench-shared/workbench/websocket-stream";
 import type { BridgeClient, JsonRpcRequest } from "./bridge-types";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { VoiceAudioSchema, VoiceConfigurationSchema, VoiceStartSchema } from "workbench-shared/workbench/voice/voice-session-contract";
 import { REPO_RUNTIME_READ_METHOD } from "workbench-shared/workbench/repo/virtual-repo-contract";
 import type { DaemonRuntimeObjects } from "./daemon-runtime-objects";

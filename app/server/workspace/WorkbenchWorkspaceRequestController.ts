@@ -33,7 +33,7 @@ import type WorkbenchThreadPlacementController from "../state/WorkbenchThreadPla
 import ThreadPlacement from "workbench-shared/workbench/thread/thread-placement";
 import type WorkbenchGitPeerSync from "./WorkbenchGitPeerSync";
 import type WorkbenchWorkspaceDrafts from "./WorkbenchWorkspaceDrafts";
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkspaceCommandSchema, WorkspaceThreadMutationSchema, WorkspaceThreadActionSchema, workspaceCommandRoutes, type WorkspaceThreadActionResult, type WorkspaceThreadMutation } from "workbench-shared/workbench/workspace/workspace-commands";
 import { VoiceStartSchema, type VoiceSessionEvent } from "workbench-shared/workbench/voice/voice-session-contract";
 import { WorkbenchRpcRequestInterruptedError } from "workbench-shared/workbench/WorkbenchRpcSocketClient";

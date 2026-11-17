@@ -3,7 +3,7 @@
  * - WorkbenchTodoRequestSchema: validate one managed caller's todo list, add, or remove request.
  * - WORKBENCH_TODO_COMMANDS: `wb todo` (list or add) and `wb todo remove`, shared by CLI and MCP.
  */
-import { z } from "zod";
+import { z } from "workbench-shared/schema";
 import { WorkbenchThreadTodoTextSchema } from "workbench-shared/workbench/thread/thread-todo";
 import { WorkbenchAgentCommandFlags, WorkbenchCommandArgumentError, preservePowerShellTrailingPaths } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
