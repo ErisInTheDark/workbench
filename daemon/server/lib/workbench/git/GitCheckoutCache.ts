@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto";
 
 import ownedBuffer from "../../owned-buffer";
+import { registerProcessCache } from "../../process-cache-ledger";
 import type { GitTreeEdit } from "./GitTreeObjects";
 
 export interface GitCheckoutRepository {
@@ -63,6 +64,10 @@ function processStore() {
 export default class GitCheckoutCache {
   /** One store for the whole process, so a reload neither doubles nor empties it. */
   static readonly shared = new GitCheckoutCache(DEFAULT_BUDGET_BYTES, DEFAULT_MAX_DIGESTS, processStore());
+  static {
+    const store = processStore();
+    registerProcessCache("gitCheckout", DEFAULT_BUDGET_BYTES, () => store.byteTotal);
+  }
 
   readonly #store: Store;
 

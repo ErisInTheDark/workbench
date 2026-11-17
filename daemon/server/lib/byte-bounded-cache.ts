@@ -2,8 +2,9 @@
  * Exports:
  * - default ByteBoundedCache: a least-recently-used map whose entries carry a byte cost and whose total stays within a
  *   budget; an entry costing more than the whole budget is never kept. `processWide` keeps one store per name for the
- *   whole process, so reload generations share it instead of each filling their own.
+ *   whole process, so reload generations share it instead of each filling their own, and reports it to memory samples.
  */
+import { registerProcessCache } from "./process-cache-ledger";
 
 interface Entry<T> {
   key: string;
@@ -46,6 +47,8 @@ export default class ByteBoundedCache<T> {
       (Reflect.get(globalThis, previous) as { entries?: Map<unknown, unknown> } | undefined)?.entries?.clear();
       Reflect.deleteProperty(globalThis, previous);
     }
+    const shared = store;
+    registerProcessCache(name, budget, () => shared.bytes);
     return new ByteBoundedCache<T>(budget, store);
   }
 

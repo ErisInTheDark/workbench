@@ -3,8 +3,8 @@
  * - WorkbenchMemoryReporterOptions: memory reads, scheduling, event-loop watching and logging ports.
  * - WorkbenchEventLoopWatch: running event-loop watch that reports its interval's longest delay.
  * - WorkbenchLoopIo: completed I/O events and loop turns across one block.
- * - default WorkbenchMemoryReporter: once started, log one periodic daemon memory breakdown, including database worker
- *   heaps, machine free memory and the interval's longest event-loop delay, and warn whenever one block passes 1s,
+ * - default WorkbenchMemoryReporter: once started, log one periodic daemon memory breakdown, including process-wide cache
+ *   usage, database worker heaps, machine free memory and the interval's longest event-loop delay, and warn whenever one block passes 1s,
  *   with the stack a watchdog caught it running.
  */
 
@@ -12,6 +12,7 @@ import os from "node:os";
 import { monitorEventLoopDelay, performance, PerformanceObserver } from "node:perf_hooks";
 import { dim } from "workbench-shared/process/terminal-style";
 import { formatProcessLog } from "workbench-shared/process/process-log";
+import { readProcessCaches, type ProcessCacheUsage } from "../lib/process-cache-ledger";
 import startLoopStallCatcher, { type WorkbenchLoopStallCatch } from "./WorkbenchLoopStallCatcher";
 type WorkerHeap = { used: number; total: number };
 
@@ -19,6 +20,8 @@ export interface WorkbenchMemoryReporterOptions {
   readProcess?: () => Pick<NodeJS.MemoryUsage, "rss" | "heapUsed" | "heapTotal" | "external" | "arrayBuffers">;
   /** The writer and search worker are null when not running; readers lists the open read pool, in pool order. */
   readWorkerHeaps(): Promise<{ writer: WorkerHeap | null; readers: readonly WorkerHeap[]; search: WorkerHeap | null }>;
+  /** Process-wide caches' held bytes, so buffer growth can be told apart from caches filling to their budgets. */
+  readCaches?: () => readonly ProcessCacheUsage[];
   /** Machine memory, so an incident shows whether RAM ran out rather than leaving it to inference from rss. */
   readSystem?: () => { free: number; total: number };
   log(message: string): void;
@@ -180,10 +183,15 @@ export default class WorkbenchMemoryReporter {
       if (this.disposed) return;
       const system = (this.options.readSystem ?? (() => ({ free: os.freemem(), total: os.totalmem() })))();
       const loopMax = this.loop ? `, loop max ${Math.round(this.loop.takeMaxDelayMs())}ms` : "";
+      const caches = (this.options.readCaches ?? readProcessCaches)();
+      const cached = caches.length
+        ? `caches ${megabytes(caches.reduce((total, cache) => total + cache.bytes, 0))} of ${megabytes(caches.reduce((total, cache) => total + cache.budget, 0))}: `
+          + `${caches.map(cache => `${cache.name} ${megabytes(cache.bytes)}`).join(" ")}, `
+        : "";
       this.options.log(
         ` MEM heap ${Math.round(memory.heapUsed / 1_048_576)}/${megabytes(memory.heapTotal)}, rss ${megabytes(memory.rss)}, `
         + `system free ${gigabytes(system.free)}/${Math.round(system.total / 1_073_741_824)}GB `
-        + dim(`(external ${megabytes(memory.external)}, array buffers ${megabytes(memory.arrayBuffers)}, `
+        + dim(`(external ${megabytes(memory.external)}, array buffers ${megabytes(memory.arrayBuffers)}, ${cached}`
           + `db workers: writer ${heap(workers.writer)}, readers ${workers.readers.length ? workers.readers.map(reader => heap(reader)).join(" ") : "off"}, `
           + `search ${heap(workers.search)}${loopMax})`),
       );
