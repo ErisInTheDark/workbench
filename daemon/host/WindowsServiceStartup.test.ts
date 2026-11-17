@@ -13,7 +13,10 @@ import WindowsServiceStartup from "./WindowsServiceStartup.ts";
 
 const execFileAsync = promisify(execFile);
 
-test("Windows host registration emits valid XML", {
+// Task Scheduler runs priorities 4-6 as normal; an absent priority means 7, which runs below normal like agent work.
+const NORMAL_TASK_PRIORITIES = [4, 5, 6];
+
+test("Windows host registration emits valid XML whose host runs above agent work", {
   skip: process.platform !== "win32" && "Windows XML parsing requires PowerShell",
 }, async context => {
   const temporary = await WorkbenchTemporaryDirectory.create("wb-windows-startup-");
@@ -37,9 +40,10 @@ test("Windows host registration emits valid XML", {
   await startup.configure(false);
 
   assert.ok(taskPath);
-  await execFileAsync("powershell.exe", [
+  const { stdout } = await execFileAsync("powershell.exe", [
     "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-    "& { param([string]$path) $ErrorActionPreference = 'Stop'; $document = [xml]::new(); $document.Load($path) }",
+    "& { param([string]$path) $ErrorActionPreference = 'Stop'; $document = [xml]::new(); $document.Load($path); $priority = $document.Task.Settings.Priority; if (-not $priority) { $priority = 7 }; $priority }",
     taskPath,
   ]);
+  assert.ok(NORMAL_TASK_PRIORITIES.includes(Number(stdout.trim())), `task priority ${stdout.trim()} runs the host below normal`);
 });
