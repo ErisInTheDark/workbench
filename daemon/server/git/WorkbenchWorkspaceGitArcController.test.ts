@@ -1217,11 +1217,9 @@ test("workspace mutations expand directory claims to their contained files", asy
     new WorkbenchThreadTransitionCoordinator(),
     async (rootPath) => rootPath,
     (snapshot) => snapshots.push(snapshot),
-    {
-      expandScopes: async ({ scopePaths }) => scopePaths.flatMap((scope) => (
+    async ({ scopePaths }) => scopePaths.flatMap((scope) => (
         scope === "src" ? ["src/one.ts", "src/two.ts"] : ["packages/ui/Button.tsx"]
       )),
-    },
   );
   const identity = { cwd: project.cwd, threadId: "claim-thread" };
   const plan = await controller.execute(project, {
@@ -1261,7 +1259,7 @@ test("workspace partial mutation failure still observes every member's post-fail
     new WorkbenchThreadTransitionCoordinator(),
     async (rootPath) => rootPath,
     (snapshot) => snapshots.push(snapshot),
-    { expandScopes: async ({ scopePaths }) => scopePaths },
+    async ({ scopePaths }) => scopePaths,
   );
   const identity = { cwd: project.cwd, threadId: "partial-thread" };
   const plan = await controller.execute(project, {
@@ -1624,7 +1622,7 @@ function createNestedWorktreeController(options: { snapshots?: WorkbenchGitClaim
     new WorkbenchThreadTransitionCoordinator(),
     async (rootPath) => rootPath,
     options.snapshots ? (snapshot) => options.snapshots!.push(snapshot) : null,
-    { expandScopes: async ({ scopePaths }) => scopePaths },
+    async ({ scopePaths }) => scopePaths,
   );
   return { controller, local };
 }

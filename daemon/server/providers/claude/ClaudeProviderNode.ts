@@ -31,7 +31,6 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       registrations: {
         claudeProvider: {
           threads, tools, interactions: threads.interactions, context: threads.context, browse: threads.browse,
-          usage: threads.usage,
           account: { limits: { read: () => configuration.accountLimits() }, signIn },
           configuration: {
             modelContext: { read: () => configuration.modelContext() },

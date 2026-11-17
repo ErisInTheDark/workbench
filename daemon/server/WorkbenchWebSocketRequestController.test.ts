@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { WorkbenchStatsImportProgress } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import { conformWorkbenchTranscriptSnapshot, type WorkbenchTranscriptSnapshot } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
 import type { BridgeClient, JsonRpcRequest, JsonRpcResponse } from "./bridge-types";
 
@@ -61,7 +60,6 @@ function createController(options: {
   lines?: string[];
   reportDelivery?: WorkbenchWebSocketRequestControllerOptions["reportDelivery"];
   reload?: WorkbenchWebSocketRequestControllerOptions["reload"];
-  stats?: WorkbenchWebSocketRequestControllerOptions["stats"];
   transcript?: WorkbenchWebSocketRequestControllerOptions["transcript"];
   transcriptReconciliation?: WorkbenchWebSocketRequestControllerOptions["transcriptReconciliation"];
   materialize?: (threadId: string, turnIds: string[]) => Promise<void>;
@@ -86,7 +84,6 @@ function createController(options: {
       subscribeReloadDirt: () => () => undefined,
     },
     setTimeout: options.clock.setTimeout,
-    stats: options.stats,
     threadActions: { materialize: options.materialize ?? (async () => { throw new Error("Unexpected materialisation"); }) },
     threadState: {
       handleRequest: async () => ({ result: { accepted: true, revision: 1 } }),
@@ -363,53 +360,6 @@ test("read and subscription replies honour each client's transcript protocol", a
   } finally {
     controller.dispose();
   }
-});
-
-test("stats import observers receive pushed progress and disconnect cleanly", async () => {
-  const sent: Array<{ method?: string }> = [];
-  let publish: (progress: WorkbenchStatsImportProgress) => void = () => {};
-  const { controller } = createController({
-    clock: new FakeClock(),
-    daemonRequests: {
-      accepts: (method) => method === "stats/import/start",
-      handle: async (request) => ({ id: request.id ?? null, result: {} }),
-    },
-    stats: {
-      subscribeImportProgress: (listener) => {
-        publish = listener;
-        return () => true;
-      },
-    },
-  });
-  const client = createClient((data, callback) => {
-    sent.push(JSON.parse(String(data)) as { method?: string });
-    callback?.();
-  });
-  await controller.handleMessage(client, "stats-connection", frame("stats/import/start", 1), false);
-  publish({
-    claims: { completed: 0, failed: 0, processed: 0, total: 0, unavailable: 0 },
-    percent: 100, recentFailures: [], revision: 2, state: "complete",
-    unsupportedClaimCheckpoints: 0,
-    usage: { completed: 1, failed: 0, processed: 1, total: 1, unavailable: 0 },
-    version: 2,
-  });
-  await Promise.resolve();
-  assert.equal(sent.some(({ method }) => method === "workbench/stats/import/updated"), true);
-  await controller.disconnect(client, "stats-connection");
-  const notificationCount = sent.filter(({ method }) => method === "workbench/stats/import/updated").length;
-  publish({
-    claims: { completed: 0, failed: 0, processed: 0, total: 0, unavailable: 0 },
-    percent: 100, recentFailures: [], revision: 3, state: "complete",
-    unsupportedClaimCheckpoints: 0,
-    usage: { completed: 1, failed: 0, processed: 1, total: 1, unavailable: 0 },
-    version: 2,
-  });
-  await Promise.resolve();
-  assert.equal(
-    sent.filter(({ method }) => method === "workbench/stats/import/updated").length,
-    notificationCount,
-  );
-  controller.dispose();
 });
 
 test("labels daemon and compatible Workbench requests with the wb namespace", async () => {

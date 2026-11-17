@@ -28,7 +28,6 @@ import WorkbenchGitCheckpointController, { type GitArcDurableProposalReader } fr
 import GitObjectReadSession from "../lib/workbench/git/GitObjectReadSession";
 import { gitArcHistoryOperation } from "../lib/workbench/git/GitArcHistorySession";
 import { gitArcStateEnabled } from "../lib/workbench/git/arc-state/git-arc-state-switch";
-import GitClaimHistoryReader from "../lib/workbench/git/GitClaimHistoryReader";
 import { GitArcAcceptedProposalsError } from "../lib/workbench/git/GitArcProposalController";
 import {
   createGitArcOperationRejected,
@@ -334,7 +333,6 @@ function heldContentsJson(repositories: readonly { repository: GitArcHeldPathsRe
 
 export default class WorkbenchGitArcFeature {
   readonly waits = new WorkbenchGitArcWaitController();
-  private readonly claimHistory = new GitClaimHistoryReader();
   private readonly controller: WorkbenchGitCheckpointController;
   private readonly proposalDiffs: GitArcProposalDiffController;
   private readonly disposal = new AbortController();
@@ -365,7 +363,7 @@ export default class WorkbenchGitArcFeature {
       runMany: async (paths, operation) => options.transitions.runMany
         ? await options.transitions.runMany(paths, operation)
         : await options.transitions.run(paths[0] ?? "git-arc", operation),
-    }, undefined, (snapshot) => this.options.observeClaimSnapshot?.(snapshot), this.claimHistory);
+    }, undefined, (snapshot) => this.options.observeClaimSnapshot?.(snapshot));
   }
 
   /**
@@ -601,14 +599,6 @@ export default class WorkbenchGitArcFeature {
     return { ...this.publicState(state), ...(acceptance ? { acceptance } : {}) };
   }
 
-  async discoverClaimHistory(input: import("../lib/workbench/git/GitClaimHistoryReader").GitClaimHistoryDiscoveryInput) {
-    return await this.claimHistory.discover(input);
-  }
-
-  async hydrateClaimHistory(candidate: import("../database/stats/WorkbenchStatsImportRepository").WorkbenchGitClaimImportCandidate) {
-    return await this.claimHistory.hydrate(candidate);
-  }
-
   async hasLiveClaims(cwd: string, threadId: WorkbenchThreadId) {
     const project = await this.resolveProject(cwd, threadId);
     const owner = await this.gitThreadIdentity(project, threadId);
@@ -624,15 +614,6 @@ export default class WorkbenchGitArcFeature {
   async listLifecycleStates(projectId: ProjectId): Promise<WorkbenchGitArcLifecycleState[]> {
     const project = await this.resolveProjectById(projectId);
     return (await this.workspaceController.listLifecycleStates(project)).map(state => this.publicState(state));
-  }
-
-  async reconcileClaimSnapshots(projectId: ProjectId) {
-    if (!this.options.observeClaimSnapshot) return;
-    const project = await this.resolveProjectById(projectId);
-    const observedAt = Date.now();
-    for (const state of await this.workspaceController.listLifecycleStates(project)) {
-      this.emitClaimSnapshot(project, state.threadId, state, observedAt);
-    }
   }
 
   async findPlanState(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<WorkbenchGitArcPlanState | null> {

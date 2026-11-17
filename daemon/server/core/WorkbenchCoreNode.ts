@@ -264,7 +264,7 @@ function createWorkbenchCoreFeature(
   });
   const { gitArc, threadGit, workingTree, gitPeer, branchPositions, gitCheckout } = git;
   coreStats = new WorkbenchCoreStatsFeature({
-    context, database, providers, harnesses, projectCatalog, gitArc, run, log: logProcess,
+    context, database, providers, projectCatalog, run, log: logProcess,
   });
   const { stats, accountLimits } = coreStats;
   const threadStateFeature = threadState = new WorkbenchThreadStateFeature({
@@ -616,7 +616,6 @@ function createWorkbenchCoreFeature(
       void mcpServers.startEvents()
         .catch((error: unknown) => logProcess({ source: "MCP", subject: "event subscriptions resume", status: "failed", error }));
       if (!initialCatalog) return;
-      stats.start();
       browseSessionCleanup.start();
       void vis.start();
       for (const [phase, start] of [
@@ -721,8 +720,6 @@ function createWorkbenchCoreFeature(
       mcpDownloads.start();
       reportPhase("composer profile startup");
       await profileStore.start();
-      reportPhase("stats startup");
-      stats.start();
       reportPhase("browse session cleanup startup");
       browseSessionCleanup.start();
       void vis.start();

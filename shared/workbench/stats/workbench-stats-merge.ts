@@ -6,7 +6,7 @@
  */
 import {
   WORKBENCH_STATS_MAX_LIMIT_SAMPLES,
-  type WorkbenchStatsImportProgress, type WorkbenchStatsResponse, type WorkbenchStatsSection, type WorkbenchStatsSectionData,
+  type WorkbenchStatsResponse, type WorkbenchStatsSection, type WorkbenchStatsSectionData,
 } from "./workbench-stats-contract.ts";
 import { WORKBENCH_STATS_FEEDBACK_ITEM_LIMIT } from "./workbench-stats-feedback-contract.ts";
 
@@ -387,29 +387,12 @@ function mergeRuns(sources: readonly StatsMergeSource<Section<"runs">>[]): Secti
 }
 
 function mergeStatus(sources: readonly StatsMergeSource<Section<"status">>[]): Section<"status"> {
-  const progress = sources.map(({ data }) => data.historyImport);
-  const source = (key: "claims" | "usage") => progress.reduce((total, item) => addFields(total, { ...item[key] }),
-    { completed: 0, failed: 0, processed: 0, total: 0, unavailable: 0 });
-  const usage = source("usage");
-  const claims = source("claims");
-  const total = usage.total + claims.total;
-  const historyImport: WorkbenchStatsImportProgress = {
-    claims,
-    percent: total ? Math.min(100, (usage.processed + claims.processed) / total * 100) : 100,
-    recentFailures: progress.flatMap(({ recentFailures }) => recentFailures).slice(-20),
-    revision: sum(progress, ({ revision }) => revision),
-    state: progress.some(({ state }) => state === "running") ? "running" : progress.some(({ state }) => state === "complete") ? "complete" : "idle",
-    unsupportedClaimCheckpoints: sum(progress, ({ unsupportedClaimCheckpoints }) => unsupportedClaimCheckpoints),
-    usage,
-    version: 2,
-  };
   return {
     ...frameSource(sources).data,
     failures: sources.flatMap(({ data, hostname }) => data.failures.map((failure) => ({
       ...failure, message: (sources.length > 1 ? `${hostname}: ${failure.message}` : failure.message).slice(0, 500),
     }))).slice(-20),
     generatedAt: Math.max(...sources.map(({ data }) => data.generatedAt)),
-    historyImport,
   };
 }
 

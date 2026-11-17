@@ -157,7 +157,7 @@ test("upgrading to thread-keyed identity drops stored providers and folds native
     for (const [table, column] of [
       ["workbench_thread_states", "harness_id"], ["workbench_subagent_relationship_metadata", "harness_id"],
       ["workbench_thread_git_entries", "harness"], ["workbench_thread_vis_sessions", "harness"],
-      ["git_claim_sessions", "harness_id"], ["git_claim_thread_file_days", "harness_id"], ["git_claim_imports", "harness_id"],
+      ["git_claim_sessions", "harness_id"], ["git_claim_thread_file_days", "harness_id"],
     ] as const) assert.equal(columns(table).includes(column), false, `${table}.${column}`);
     assert.deepEqual(database.prepare("SELECT thread_id, title FROM workbench_thread_states").all(), [{ thread_id: "canon", title: "Canon" }]);
     assert.deepEqual(database.prepare("SELECT id, thread_id FROM workbench_thread_git_entries ORDER BY id").all(),
@@ -171,8 +171,8 @@ test("upgrading to thread-keyed identity drops stored providers and folds native
     assert.deepEqual(database.prepare("SELECT thread_id, claimed_path, released_at FROM git_claim_sessions ORDER BY claimed_path").all(), [
       { thread_id: "canon", claimed_path: "a.ts", released_at: null }, { thread_id: "canon", claimed_path: "b.ts", released_at: 5 },
     ]);
-    assert.deepEqual(database.prepare("SELECT checkpoint_ref, thread_id, state FROM git_claim_imports").all(),
-      [{ checkpoint_ref: "ref", thread_id: "native-canon", state: "completed" }]);
+    // Import receipts retire with the history import itself; the claim facts they produced stay above.
+    assert.equal(database.prepare("SELECT count(*) FROM sqlite_master WHERE name IN ('git_claim_imports', 'thread_usage_imports')").pluck().get(), 0);
     assert.deepEqual(database.pragma("foreign_key_check"), []);
   } finally { database.close(); }
 });

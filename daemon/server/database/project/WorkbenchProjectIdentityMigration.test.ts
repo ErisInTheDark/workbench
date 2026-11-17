@@ -43,23 +43,14 @@ function fixture(databasePath = ":memory:") {
       roots: [{ id: "root", identityKey, isPrimary: true, name: "repo", relativePath: "repo", rootPath: "C:/repo" }],
     }],
   };
-  const receipt = (project: string, ref: string, state: "completed" | "failed" | "processing", commit = "a") => {
-    database.prepare(`INSERT INTO git_claim_imports(project_id, root_id, repository_root, workspace_root,
-      checkpoint_ref, checkpoint_commit, thread_id, observed_at, state, run_id, updated_at)
-      VALUES (?, 'root', 'C:/repo', 'C:/repo', ?, ?, 'thread', 1, ?, ?, 2)`)
-      .run(project, ref, commit, state, state === "processing" ? "stale-run" : null);
-  };
-  return { database, discovery, receipt };
+  return { database, discovery };
 }
 
-test("empty split recovery retains thread ownership, unions facts and keeps completed receipts across repetition", async () => {
-  const { database, discovery, receipt } = fixture();
+test("empty split recovery retains thread ownership and unions facts across repetition", async () => {
+  const { database, discovery } = fixture();
   try {
     const search = new WorkbenchSearchDocumentRepository(database);
     search.replaceProjectFiles(oldKey, ["src/retained.ts"]);
-    receipt(oldKey, "shared", "failed");
-    receipt(newKey, "shared", "completed");
-    receipt(newKey, "unique", "processing");
     for (const [owner, file] of [[oldKey, "shared"], [newKey, "shared"], [newKey, "new"]]) {
       database.prepare(`INSERT INTO git_claim_thread_file_days
         (project_id, root_id, thread_id, claimed_path, claimed_day)
@@ -77,10 +68,6 @@ test("empty split recovery retains thread ownership, unions facts and keeps comp
     assert.deepEqual(database.prepare("SELECT project_id, claimed_path FROM git_claim_thread_file_days ORDER BY claimed_path").all(), [
       { project_id: owner, claimed_path: "new" }, { project_id: owner, claimed_path: "shared" },
     ]);
-    assert.deepEqual(database.prepare("SELECT checkpoint_ref, state, run_id FROM git_claim_imports ORDER BY checkpoint_ref").all(), [
-      { checkpoint_ref: "shared", state: "completed", run_id: null },
-      { checkpoint_ref: "unique", state: "pending", run_id: null },
-    ]);
     assert.equal(database.prepare("SELECT count(*) FROM workbench_projects").pluck().get(), 1);
     assert.ok(database.prepare("SELECT 1 FROM workbench_search_documents WHERE project_id = ?").get(owner));
     const before = database.serialize();
@@ -90,17 +77,13 @@ test("empty split recovery retains thread ownership, unions facts and keeps comp
   } finally { database.close(); }
 });
 
-test("independent state, conflicting receipts and incomplete discovery preserve separate owners", async context => {
+test("independent state and incomplete discovery preserve separate owners", async context => {
   context.mock.method(console, "warn", () => undefined);
-  for (const conflict of ["state", "layout", "receipt", "incomplete", "observed"] as const) {
-    const { database, discovery, receipt } = fixture();
+  for (const conflict of ["state", "layout", "incomplete", "observed"] as const) {
+    const { database, discovery } = fixture();
     try {
       if (conflict === "state") database.prepare(`INSERT INTO workbench_threads(id, project_id, project_root, title, transcript_content_version, created_at, updated_at, activity_at)
         VALUES ('independent', ?, 'C:/repo', 'keep me', 3, 1, 1, 1)`).run(newKey);
-      if (conflict === "receipt") {
-        receipt(oldKey, "shared", "completed", "a");
-        receipt(newKey, "shared", "completed", "b");
-      }
       if (conflict === "layout") database.exec(`INSERT INTO workbench_sidebar_folders
         (id, folder_id, layout_id, owner_kind, section, title, folder_index)
         VALUES ('folder', 'folder', 'shadow-layout', 'project', 'settled', 'keep me', 0)`);
@@ -117,30 +100,22 @@ test("independent state, conflicting receipts and incomplete discovery preserve 
   }
 });
 
-test("conflicting shadow receipts and independently owned current keys preserve every owner", async context => {
+test("independently owned current keys preserve every owner", async context => {
   context.mock.method(console, "warn", () => undefined);
-  for (const conflict of ["shadows", "external-key"] as const) {
-    const { database, discovery, receipt } = fixture();
-    try {
-      const thirdKey = "3e909d14-071b-467d-877a-000000000003";
-      const thirdIdentityKey = "remote://example.test/third/repo";
-      database.prepare(`INSERT INTO workbench_projects(id, identity_key, kind, name, relative_path, icon_source_key)
-        VALUES (?, ?, 'git', 'repo', 'repo', 'generation')`).run(thirdKey, thirdIdentityKey);
-      database.prepare(`INSERT INTO workbench_project_roots(project_id, root_id, root_index, name, relative_path, root_path)
-        VALUES (?, 'root', 0, 'repo', 'repo', ?)`).run(thirdKey, conflict === "shadows" ? "C:/repo" : "C:/elsewhere");
-      if (conflict === "shadows") {
-        receipt(newKey, "shared", "completed", "a");
-        receipt(thirdKey, "shared", "completed", "b");
-      } else {
-        discovery.data[0]!.identityKey = ProjectIdentityKeySchema.parse(thirdIdentityKey);
-        discovery.observedKeys = [ProjectIdentityKeySchema.parse(thirdIdentityKey)];
-      }
-      await new WorkbenchProjectIdentityMigration(database).run(discovery);
-      assert.equal(database.prepare("SELECT count(*) FROM workbench_projects").pluck().get(), 3);
-      assert.equal(database.prepare("SELECT count(*) FROM git_claim_imports").pluck().get(), conflict === "shadows" ? 2 : 0);
-      assert.deepEqual(database.pragma("foreign_key_check"), []);
-    } finally { database.close(); }
-  }
+  const { database, discovery } = fixture();
+  try {
+    const thirdKey = "3e909d14-071b-467d-877a-000000000003";
+    const thirdIdentityKey = "remote://example.test/third/repo";
+    database.prepare(`INSERT INTO workbench_projects(id, identity_key, kind, name, relative_path, icon_source_key)
+      VALUES (?, ?, 'git', 'repo', 'repo', 'generation')`).run(thirdKey, thirdIdentityKey);
+    database.prepare(`INSERT INTO workbench_project_roots(project_id, root_id, root_index, name, relative_path, root_path)
+      VALUES (?, 'root', 0, 'repo', 'repo', 'C:/elsewhere')`).run(thirdKey);
+    discovery.data[0]!.identityKey = ProjectIdentityKeySchema.parse(thirdIdentityKey);
+    discovery.observedKeys = [ProjectIdentityKeySchema.parse(thirdIdentityKey)];
+    await new WorkbenchProjectIdentityMigration(database).run(discovery);
+    assert.equal(database.prepare("SELECT count(*) FROM workbench_projects").pluck().get(), 3);
+    assert.deepEqual(database.pragma("foreign_key_check"), []);
+  } finally { database.close(); }
 });
 
 test("state added while the backup is retained prevents destructive split consolidation", async context => {
@@ -212,9 +187,8 @@ test("a mistakenly converted fixed project is restored to its fixed id with its 
 });
 
 test("reconciliation failure rolls back split consolidation and all owning references", async () => {
-  const { database, discovery, receipt } = fixture();
+  const { database, discovery } = fixture();
   try {
-    receipt(newKey, "unique", "completed");
     database.exec(`CREATE TRIGGER reject_merge BEFORE DELETE ON workbench_projects
       BEGIN SELECT RAISE(ABORT, 'injected reconciliation failure'); END`);
     const before = database.serialize();
@@ -252,10 +226,8 @@ function historicalFixture(databasePath = ":memory:") {
 }
 
 test("startup recovers historical checkout history without discovery and leaves native bindings intact", async () => {
-  const { database, receipt } = historicalFixture();
+  const { database } = historicalFixture();
   try {
-    receipt(oldKey, "shared", "completed");
-    receipt(newKey, "shared", "completed");
     const bindings = database.prepare("SELECT * FROM workbench_pending_import_threads").all();
     const relationships = database.prepare("SELECT * FROM workbench_subagent_relationships").all();
     const migration = new WorkbenchProjectIdentityMigration(database);
@@ -267,7 +239,6 @@ test("startup recovers historical checkout history without discovery and leaves 
     assert.deepEqual(database.prepare("SELECT * FROM workbench_pending_import_threads").all(), bindings);
     assert.deepEqual(database.prepare("SELECT * FROM workbench_subagent_relationships").all(), relationships);
     assert.deepEqual(database.prepare("SELECT DISTINCT project_id FROM workbench_threads").pluck().all(), [oldKey]);
-    assert.equal(database.prepare("SELECT count(*) FROM git_claim_imports").pluck().get(), 1);
     const before = database.serialize();
     migration.repairHistoricalOwners();
     assert.deepEqual(database.serialize(), before);
@@ -275,18 +246,14 @@ test("startup recovers historical checkout history without discovery and leaves 
   } finally { database.close(); }
 });
 
-test("historical repair preserves independent owners, conflicting receipts and contradictory locations", async context => {
+test("historical repair preserves independent owners and contradictory locations", async context => {
   context.mock.method(console, "warn", () => undefined);
-  for (const conflict of ["state", "receipt", "location", "ambiguous"] as const) {
-    const { database, receipt } = historicalFixture();
+  for (const conflict of ["state", "location", "ambiguous"] as const) {
+    const { database } = historicalFixture();
     try {
       if (conflict === "state") database.prepare(`INSERT INTO workbench_threads
         (id, project_id, project_root, title, transcript_content_version, created_at, updated_at, activity_at)
         VALUES ('independent', ?, 'C:/repo', 'keep', 0, 1, 1, 1)`).run(newKey);
-      if (conflict === "receipt") {
-        receipt(oldKey, "shared", "completed", "a");
-        receipt(newKey, "shared", "completed", "b");
-      }
       if (conflict === "location") database.exec("UPDATE workbench_threads SET project_root = 'C:/elsewhere' WHERE id = 'child'");
       if (conflict === "ambiguous") database.prepare("INSERT INTO workbench_projects(id, identity_key) VALUES (?, 'local://c:/repo')")
         .run("3e909d14-071b-467d-877a-000000000003");
@@ -298,9 +265,8 @@ test("historical repair preserves independent owners, conflicting receipts and c
 });
 
 test("historical repair rolls back catalogue, aliases and claim changes together", () => {
-  const { database, receipt } = historicalFixture();
+  const { database } = historicalFixture();
   try {
-    receipt(newKey, "unique", "completed");
     database.exec(`CREATE TRIGGER reject_historical_repair BEFORE DELETE ON workbench_projects
       BEGIN SELECT RAISE(ABORT, 'injected historical repair failure'); END`);
     const before = database.serialize();

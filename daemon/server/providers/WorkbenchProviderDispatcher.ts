@@ -44,10 +44,6 @@ export default class WorkbenchProviderDispatcher {
     return this.handle(key);
   }
 
-  hydratesUsage(key: WorkbenchProviderKey) {
-    return this.handle(key).hydratesUsage();
-  }
-
   admitHiddenTurn(key: WorkbenchProviderKey, turn: WorkbenchProviderHiddenTurn) {
     return this.handle(key).admitHiddenTurn(turn);
   }

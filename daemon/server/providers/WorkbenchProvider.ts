@@ -14,7 +14,6 @@ import type { WorkbenchProviderBrowse } from "workbench-shared/workbench/provide
 import type { WorkbenchProviderSandboxNetwork } from "workbench-shared/workbench/provider/provider-settings";
 import type { WorkbenchProviderSingleFile } from "workbench-shared/workbench/provider/provider-single-file";
 import type { WorkbenchProviderContext } from "workbench-shared/workbench/provider/provider-context";
-import type { WorkbenchStatsHydrationResult } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import type { ApprovalReviewerAvailability, ApprovalReviewVerdict } from "workbench-shared/workbench/approval-review/approval-review-settings";
 
 export default interface WorkbenchProvider {
@@ -35,8 +34,6 @@ export default interface WorkbenchProvider {
     /** Sign the provider's own accounts in and out, writing the stores its native clients use. */
     signIn?: Pick<ProviderSignInSession, "read" | "start" | "submitCode" | "wait" | "cancel" | "signOut">;
   };
-  /** Re-derive a native thread's billing usage from provider-owned history, for stats backfill. */
-  readonly usage?: { hydrate(nativeThreadId: string): Promise<WorkbenchStatsHydrationResult> };
   readonly configuration: {
     readonly sandboxNetwork?: WorkbenchProviderSandboxNetwork;
     readonly modelContext: {

@@ -32,7 +32,6 @@ import WorkbenchHistoryIndex from "./history/WorkbenchHistoryIndex.ts";
 import WorkbenchSearchDocumentRepository from "./search/WorkbenchSearchDocumentRepository.ts";
 import WorkbenchSearchRepository from "./search/WorkbenchSearchRepository.ts";
 import WorkbenchStatsRepository from "./stats/WorkbenchStatsRepository.ts";
-import WorkbenchStatsImportRepository from "./stats/WorkbenchStatsImportRepository.ts";
 import WorkbenchStatsAttributionRepository from "./stats/WorkbenchStatsAttributionRepository.ts";
 import GitArcProposalDiffRepository from "./git/GitArcProposalDiffRepository.ts";
 import WorkbenchProjectRepository from "./project/WorkbenchProjectRepository.ts";
@@ -69,7 +68,6 @@ let searchDocumentRepository: WorkbenchSearchDocumentRepository | null = null;
 let historyIndex: WorkbenchHistoryIndex | null = null;
 let searchRepository: WorkbenchSearchRepository | null = null;
 let statsRepository: WorkbenchStatsRepository | null = null;
-let statsImportRepository: WorkbenchStatsImportRepository | null = null;
 let statsAttributionRepository: WorkbenchStatsAttributionRepository | null = null;
 let gitArcProposalDiffRepository: GitArcProposalDiffRepository | null = null;
 let transcriptRetentionRepository: WorkbenchTranscriptRetentionRepository | null = null;
@@ -96,7 +94,6 @@ function initializeRepositories(nextRole: WorkerRole) {
   searchRepository = historyIndex ? new WorkbenchSearchRepository(database, historyIndex) : null;
   if (historyIndex) indexHistory(historyIndex);
   statsRepository = new WorkbenchStatsRepository(database);
-  statsImportRepository = new WorkbenchStatsImportRepository(database);
   statsAttributionRepository = new WorkbenchStatsAttributionRepository(database);
   gitArcProposalDiffRepository = new GitArcProposalDiffRepository(database);
   transcriptRetentionRepository = writer ? new WorkbenchTranscriptRetentionRepository(database) : null;
@@ -161,7 +158,6 @@ const context: WorkbenchDatabaseWorkerContext = {
   get history() { return required(historyIndex, "history index"); },
   get search() { return required(searchRepository, "search repository"); },
   get stats() { return required(statsRepository, "stats repository"); },
-  get statsImports() { return required(statsImportRepository, "stats import repository"); },
   get statsAttribution() { return required(statsAttributionRepository, "stats attribution repository"); },
   get proposalDiffs() { return required(gitArcProposalDiffRepository, "Git arc proposal diff repository"); },
   get retention() { return required(transcriptRetentionRepository, "transcript retention repository"); },
@@ -192,7 +188,6 @@ function closeDatabase() {
   historyIndex = null;
   searchRepository = null;
   statsRepository = null;
-  statsImportRepository = null;
   statsAttributionRepository = null;
   transcriptRetentionRepository = null;
   const activeDatabase = database;

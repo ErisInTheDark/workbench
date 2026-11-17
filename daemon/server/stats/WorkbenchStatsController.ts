@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchStatsControllerOptions: database, harness, rename, tool catalogue, and warning ports.
- * - default WorkbenchStatsController: own imports, capture, agent feedback with change listeners and untriaged reads, streamed per-section stats observations (rename-aware claims, tool prompt cost, import status), one-shot tool and run reads for the CLI, limit history under each source's own account, refresh, failures, and disposal.
+ * - default WorkbenchStatsController: own capture, turn-work recording, agent feedback with change listeners and untriaged reads, streamed per-section stats observations (rename-aware claims, tool prompt cost, capture failures), one-shot tool and run reads for the CLI, limit history under each source's own account, refresh, failures, and disposal.
  */
 import type {
   WorkbenchAccountIdentity, WorkbenchAccountLimits, WorkbenchRateLimitSnapshot, WorkbenchRateLimitWindow,
@@ -20,7 +20,7 @@ import type { WorkbenchToolPromptCost } from "./WorkbenchToolCatalogueTokens.ts"
 import type { WorkbenchClaimedRoot } from "../database/stats/WorkbenchClaimStatsRepository.ts";
 import type { WorkbenchUntriagedFeedback, WorkbenchUntriagedFeedbackRequest } from "../database/stats/WorkbenchFeedbackRepository.ts";
 import type { WorkbenchGitClaimRename, WorkbenchGitClaimSnapshot } from "./git-claim-observation.ts";
-import WorkbenchStatsImportController, { type WorkbenchStatsImportControllerOptions } from "./WorkbenchStatsImportController.ts";
+import WorkbenchTurnWorkRecorder, { type WorkbenchTurnWorkRecorderOptions } from "./WorkbenchTurnWorkRecorder.ts";
 import type WorkbenchClaimRenameController from "./WorkbenchClaimRenameController.ts";
 import type { WorkbenchClaimRenameRead } from "./WorkbenchClaimRenameController.ts";
 import WorkbenchStatsObservation, { type WorkbenchStatsInvalidation, type WorkbenchStatsObservationState } from "./WorkbenchStatsObservation.ts";
@@ -31,13 +31,7 @@ import type {
 
 export interface WorkbenchStatsControllerOptions {
   renames?: Pick<WorkbenchClaimRenameController, "read" | "dispose">;
-  claims: WorkbenchStatsImportControllerOptions["claims"];
-  database: {
-    addStatsClaimDiscoveries: WorkbenchStatsImportControllerOptions["database"]["addStatsClaimDiscoveries"];
-    beginStatsImport: import("./WorkbenchStatsImportController").WorkbenchStatsImportControllerOptions["database"]["beginStatsImport"];
-    claimStatsClaimImport: WorkbenchStatsImportControllerOptions["database"]["claimStatsClaimImport"];
-    claimStatsUsageImport: WorkbenchStatsImportControllerOptions["database"]["claimStatsUsageImport"];
-    readStatsImportProgress: import("./WorkbenchStatsImportController").WorkbenchStatsImportControllerOptions["database"]["readStatsImportProgress"];
+  database: WorkbenchTurnWorkRecorderOptions["database"] & {
     readStats(
       request: WorkbenchStatsReadRequest & { section: WorkbenchStoredStatsSection }, now?: number, renames?: readonly WorkbenchGitClaimRename[], workbenchProjectId?: string | null,
       /** Abandons the read while it still waits for a database reader. */
@@ -51,14 +45,6 @@ export interface WorkbenchStatsControllerOptions {
     recordFeedback(entry: WorkbenchFeedbackRecord): Promise<number>;
     recordStatsClaimSnapshot(snapshot: WorkbenchGitClaimSnapshot): Promise<void>;
     recordStatsRateLimits(observation: WorkbenchRateLimitObservation): Promise<void>;
-    recordTurnWork: WorkbenchStatsImportControllerOptions["database"]["recordTurnWork"];
-    repairStatsAttributions: WorkbenchStatsImportControllerOptions["database"]["repairStatsAttributions"];
-    settleStatsClaimImport: WorkbenchStatsImportControllerOptions["database"]["settleStatsClaimImport"];
-    settleStatsUsageImport: WorkbenchStatsImportControllerOptions["database"]["settleStatsUsageImport"];
-  };
-  harnesses: {
-    hydrateUsage: import("./WorkbenchStatsImportController").WorkbenchStatsImportControllerOptions["harnesses"]["hydrateUsage"];
-    listUsageHydrationHarnesses: import("./WorkbenchStatsImportController").WorkbenchStatsImportControllerOptions["harnesses"]["listUsageHydrationHarnesses"];
   };
   providers: Pick<WorkbenchProviderDispatcher, "get">;
   log?: ProcessLogPort;
@@ -108,47 +94,16 @@ export default class WorkbenchStatsController {
   private failures: Array<{ harness: string | null; message: string; source: "capture" | "refresh" }> = [];
   private toolCatalogueFailure: string | null = null;
   private queue: Promise<void> = Promise.resolve();
-  private readonly importer: WorkbenchStatsImportController;
+  private readonly turnWork: WorkbenchTurnWorkRecorder;
   private readonly observations = new Set<WorkbenchStatsObservation>();
   private readonly feedbackListeners = new Set<() => void>();
-  private readonly stopImportInvalidation: () => void;
   /** The account each provider's latest limits read reported. */
   private readonly accounts = new Map<WorkbenchHarness, WorkbenchAccountIdentity | null>();
   /** Providers whose account changed since their latest limits read. */
   private readonly switchingAccounts = new Set<WorkbenchHarness>();
 
   constructor(private readonly options: WorkbenchStatsControllerOptions) {
-    this.importer = new WorkbenchStatsImportController({
-      claims: options.claims,
-      database: options.database,
-      harnesses: options.harnesses,
-      reportFailure: (error) => {
-        this.reportFailure(
-          null,
-          `history import stopped: ${error instanceof Error ? error.message : String(error)}`,
-          "capture",
-        );
-      },
-    });
-    // Imported usage refreshes cheaply as it lands; claim history is re-walked once the import settles.
-    let importState = this.importer.getProgress().state;
-    this.stopImportInvalidation = this.importer.subscribe((progress) => {
-      const settled = importState === "running" && progress.state !== "running";
-      importState = progress.state;
-      this.invalidate("import");
-      if (settled) this.invalidate("claims");
-    });
-  }
-
-  start() {
-    void this.importer.start().catch((error) => {
-      this.reportCaptureFailure(null, "history import startup", error);
-    });
-  }
-
-  startImport() { return this.importer.start(); }
-  subscribeImportProgress(listener: Parameters<WorkbenchStatsImportController["subscribe"]>[0]) {
-    return this.importer.subscribe(listener);
+    this.turnWork = new WorkbenchTurnWorkRecorder({ database: options.database });
   }
 
   observeClaimSnapshot(snapshot: WorkbenchGitClaimSnapshot) {
@@ -261,9 +216,7 @@ export default class WorkbenchStatsController {
   }
 
   private async readStatus(): Promise<WorkbenchStatsSectionData<"status">> {
-    const progress = this.importer.getProgress();
-    const historyImport = await this.options.database.readStatsImportProgress(progress.state, progress.revision, progress.unsupportedClaimCheckpoints);
-    return { failures: this.failures.slice(-20), generatedAt: Date.now(), historyImport, section: "status" };
+    return { failures: this.failures.slice(-20), generatedAt: Date.now(), section: "status" };
   }
 
   /** Calls come from SQLite; prompt cost is daemon-owned. Without a catalogue the calls still show. */
@@ -324,7 +277,7 @@ export default class WorkbenchStatsController {
   /** One runs section, for observations and the CLI alike. Ended turns are recorded first, so a thread that just finished counts. */
   async readRuns(request: Omit<WorkbenchStatsReadRequest, "section">, signal?: AbortSignal) {
     if (!this.active) throw new Error("Stats controller is disposed.");
-    await this.importer.recordTurnWork();
+    await this.turnWork.record();
     return await this.readStored({ ...request, section: "runs" }, [], null, signal);
   }
 
@@ -396,14 +349,13 @@ export default class WorkbenchStatsController {
 
   async dispose() {
     this.active = false;
-    this.stopImportInvalidation();
     for (const observation of this.observations) observation.release();
     this.observations.clear();
-    await Promise.all([this.importer.dispose(), this.options.renames?.dispose()]);
+    await Promise.all([this.turnWork.dispose(), this.options.renames?.dispose()]);
     await this.queue;
   }
 
-  hasPendingWork() { return this.importer.hasPendingWork(); }
+  hasPendingWork() { return this.turnWork.hasPendingWork(); }
 
   reportCaptureFailure(harness: string | null, label: string, error: unknown) {
     this.reportFailure(harness, `${label} capture failed: ${error instanceof Error ? error.message : String(error)}`, "capture");

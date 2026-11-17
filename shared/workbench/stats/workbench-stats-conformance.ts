@@ -7,7 +7,6 @@ import { z } from "zod";
 import reportClientSchemaError from "../report-client-schema-error.ts";
 import { conformToZodSchema } from "../zod-schema-conformer.ts";
 import {
-  EMPTY_WORKBENCH_STATS_IMPORT_PROGRESS,
   WorkbenchStatsResponseSchema,
   WorkbenchStatsSectionSchema,
   WorkbenchStatsSectionSchemas,
@@ -49,7 +48,7 @@ export const EMPTY_WORKBENCH_STATS_SECTIONS: { [Section in WorkbenchStatsSection
   feedback: { section: "feedback", generatedAt: 0, feedback: EMPTY_WORKBENCH_STATS_FEEDBACK },
   tools: { section: "tools", generatedAt: 0, tools: EMPTY_WORKBENCH_STATS_TOOLS },
   runs: { section: "runs", generatedAt: 0, runs: { models: [] } },
-  status: { section: "status", generatedAt: 0, failures: [], historyImport: EMPTY_WORKBENCH_STATS_IMPORT_PROGRESS },
+  status: { section: "status", generatedAt: 0, failures: [] },
 };
 
 // Every streamed revision repeats the same drift, so each distinct mismatch is reported once per process.

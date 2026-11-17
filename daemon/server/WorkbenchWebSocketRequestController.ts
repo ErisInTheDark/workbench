@@ -47,8 +47,6 @@ import type WorkbenchHarnessController from "./providers/WorkbenchHarnessControl
 import type WorkbenchDaemonRequestController from "./transport/WorkbenchDaemonRequestController";
 import type WorkbenchDaemonReloadController from "./WorkbenchDaemonReloadController";
 import type WorkbenchThreadStateController from "./thread/WorkbenchThreadStateController";
-import type WorkbenchStatsController from "./stats/WorkbenchStatsController";
-import { WORKBENCH_STATS_IMPORT_UPDATED_METHOD } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import WorkbenchWebSocketStreamController, {
   type WorkbenchWebSocketStreamControllerState,
 } from "./transport/WorkbenchWebSocketStreamController";
@@ -132,7 +130,6 @@ export interface WorkbenchWebSocketRequestControllerState {
   reloadDirtObservers?: WorkbenchWebSocketReloadDirtObserverState[];
   reloadDirtRevision?: number;
   stream?: WorkbenchWebSocketStreamControllerState;
-  statsObservers?: Array<{ client: BridgeClient; connectionId: string }>;
   transcriptSubscriptions?: WorkbenchWebSocketTranscriptSubscriptionState[];
   workspaceInterests?: ReturnType<WorkbenchWorkspaceObservationController<BridgeClient>["captureInterests"]>;
 }
@@ -176,7 +173,6 @@ export interface WorkbenchWebSocketRequestControllerOptions {
     WorkbenchDaemonReloadController,
     "getReloadDirtSnapshot" | "subscribeReloadDirt"
   >;
-  stats?: Pick<WorkbenchStatsController, "subscribeImportProgress">;
   setTimeout?: (callback: () => void, delayMs: number) => Timer;
   threadState: Pick<WorkbenchThreadStateController, "handleRequest">;
   transcript: Pick<DaemonTranscriptRegistration, "read" | "subscribe" | "unsubscribe">
@@ -234,9 +230,6 @@ export default class WorkbenchWebSocketRequestController {
   private readonly transcriptReconciliation: WorkbenchWebSocketRequestControllerOptions["transcriptReconciliation"];
   private readonly transcriptSubscriptions = new Map<string, WorkbenchWebSocketTranscriptSubscriptionState>();
   private readonly transcriptCapabilitiesAnnounced = new WeakSet<BridgeClient>();
-  private readonly statsObservers = new Map<string, { client: BridgeClient; connectionId: string }>();
-  private unsubscribeStats: (() => void) | null = null;
-  private readonly stats: WorkbenchWebSocketRequestControllerOptions["stats"];
   private readonly workspaceOwners: WorkbenchWebSocketRequestControllerOptions["workspace"];
   private workspace: WorkbenchWorkspaceObservationController<BridgeClient> | null = null;
   private workspaceInterests: NonNullable<WorkbenchWebSocketRequestControllerState["workspaceInterests"]> = [];
@@ -263,7 +256,6 @@ export default class WorkbenchWebSocketRequestController {
     reload,
     reportDelivery,
     setTimeout: schedule = setTimeout,
-    stats,
     threadState,
     transcript,
     transcriptReconciliation,
@@ -296,15 +288,12 @@ export default class WorkbenchWebSocketRequestController {
     this.threadState = threadState;
     this.transcript = transcript;
     this.writeLine = writeLine;
-    this.stats = stats;
     this.workspaceOwners = workspace;
     this.workspaceInterests = initialState?.workspaceInterests ?? [];
     for (const state of initialState?.pending ?? []) this.restorePending(state);
-    for (const observer of initialState?.statsObservers ?? []) this.statsObservers.set(observer.connectionId, observer);
     for (const subscription of initialState?.transcriptSubscriptions ?? []) {
       this.transcriptSubscriptions.set(this.transcriptSubscriptionKey(subscription.connectionId, subscription.subscriptionId), { ...subscription });
     }
-    this.observeStats();
   }
 
   private startWorkspace() {
@@ -359,22 +348,6 @@ export default class WorkbenchWebSocketRequestController {
     return typeof params?.threadId !== "string" && typeof thread?.id !== "string";
   }
 
-  private observeStats() {
-    if (this.unsubscribeStats || !this.stats) return;
-    const signal = this.generation.signal;
-    this.unsubscribeStats = this.stats.subscribeImportProgress((progress) => {
-      if (signal.aborted) return;
-      for (const observer of this.statsObservers.values()) {
-        void this.sendJsonToClient(observer.client, {
-          method: WORKBENCH_STATS_IMPORT_UPDATED_METHOD,
-          params: progress,
-        }).catch((error: unknown) => {
-          this.log({ source: "STATS", subject: "import progress publication", status: "failed", error });
-        });
-      }
-    });
-  }
-
   async start() {
     this.assertActive();
     this.startWorkspace();
@@ -383,7 +356,6 @@ export default class WorkbenchWebSocketRequestController {
     this.unsubscribeReloadDirt = this.reload.subscribeReloadDirt(() => {
       if (!signal.aborted) this.publishReloadDirt();
     });
-    this.observeStats();
     if (this.reloadDirtObservers.size) this.publishReloadDirt();
   }
 
@@ -527,7 +499,6 @@ export default class WorkbenchWebSocketRequestController {
         return;
       }
       if (daemonRequest) {
-        if (method === "stats/import/start") this.statsObservers.set(connectionId, { client, connectionId });
         await this.sendJsonToClient(client, await this.inflightFor(connectionId).run(requestId,
           cancellation => this.daemonRequests.handle(message, connectionId, cancellation)));
         return;
@@ -745,7 +716,6 @@ export default class WorkbenchWebSocketRequestController {
     this.inflight.delete(connectionId);
     this.stream.disconnect(client);
     this.reloadDirtObservers.delete(connectionId);
-    this.statsObservers.delete(connectionId);
     this.unsubscribeTranscriptConnection(connectionId);
     this.workspace?.disconnect(connectionId);
     this.workspaceInterests = this.workspaceInterests.filter(interest => interest.connectionId !== connectionId);
@@ -772,7 +742,6 @@ export default class WorkbenchWebSocketRequestController {
       reloadDirtObservers: [...this.reloadDirtObservers.values()],
       reloadDirtRevision: this.reloadDirtRevision,
       stream: this.stream.detachForReload(),
-      statsObservers: [...this.statsObservers.values()],
       transcriptSubscriptions: [...this.transcriptSubscriptions.values()].map((subscription) => ({ ...subscription })),
       workspaceInterests: [...this.workspaceInterests],
     };
@@ -798,8 +767,6 @@ export default class WorkbenchWebSocketRequestController {
     }
     this.unsubscribeReloadDirt?.();
     this.unsubscribeReloadDirt = null;
-    this.unsubscribeStats?.();
-    this.unsubscribeStats = null;
   }
 
   async resumeAfterFailedReload() {
@@ -832,9 +799,6 @@ export default class WorkbenchWebSocketRequestController {
     this.unsubscribeReloadDirt?.();
     this.unsubscribeReloadDirt = null;
     this.reloadDirtObservers.clear();
-    this.statsObservers.clear();
-    this.unsubscribeStats?.();
-    this.unsubscribeStats = null;
     this.stream.dispose();
   }
 

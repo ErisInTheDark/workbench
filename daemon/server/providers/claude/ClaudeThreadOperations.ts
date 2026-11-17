@@ -210,13 +210,6 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
   }
 
   /** Billing usage comes from Claude's own session log, which survives reloads, interrupts, and compaction. */
-  readonly usage = {
-    hydrate: async (threadId: string) => {
-      const identity = await this.identity(threadId);
-      return { state: await this.usageHydrator.hydrate(identity.threadId) };
-    },
-  };
-
   private refreshUsage(threadId: WorkbenchThreadId) {
     void this.usageHydrator.hydrate(threadId).catch((error: unknown) => {
       if (this.options.signal.aborted) return;

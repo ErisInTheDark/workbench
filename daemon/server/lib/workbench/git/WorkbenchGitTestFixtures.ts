@@ -365,8 +365,8 @@ const specsByGitTestFile = new Map<string, GitTestFileSpec>([
   ["GitClaimRenameReader.test.ts", { fixtures: [
     demand(THREAD_GIT_BASE_FIXTURE, process.platform === "win32" ? 4 : 5),
   ], nested: false }],
-  ["GitClaimHistoryReader.test.ts", { fixtures: [
-    demand(THREAD_GIT_BASE_FIXTURE, 3),
+  ["git-claim-scopes.test.ts", { fixtures: [
+    demand(THREAD_GIT_BASE_FIXTURE, 1),
   ], nested: false }],
   ["GitArcRetentionController.test.ts", { fixtures: [
     demand(CONTROLLER_PARTIAL_READY_FIXTURE, 2),

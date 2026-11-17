@@ -2,7 +2,7 @@
 
 /*
  * Exports:
- * - default WorkbenchStatsView: feed the app's stats store its view facts, nudge history import and limit refresh, and render the stats tab row, the routed tab's lead, the shared controls, and the tab.
+ * - default WorkbenchStatsView: feed the app's stats store its view facts, nudge limit refresh, and render the stats tab row, the routed tab's lead, the shared controls, and the tab.
  */
 import { useContext, useEffect, useLayoutEffect, useState, type ComponentType } from "react";
 
@@ -54,10 +54,9 @@ export default function WorkbenchStatsView({ onAddressFeedback, projects, scope,
       if (active) setActionError(error instanceof Error ? error.message : fallback);
     };
     const nudge = () => {
-      void daemon.stats.startImport()
+      void daemon.stats.refreshRateLimits()
         .then(() => { if (active) setActionError(""); })
-        .catch((error: unknown) => report(error, "Unable to start history import."));
-      void daemon.stats.refreshRateLimits().catch((error: unknown) => report(error, "Unable to refresh plan limits."));
+        .catch((error: unknown) => report(error, "Unable to refresh plan limits."));
     };
     const unsubscribeOpen = workspace.rpc.onOpen(nudge);
     if (workspace.rpc.connected) nudge();

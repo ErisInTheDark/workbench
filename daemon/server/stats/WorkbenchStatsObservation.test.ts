@@ -87,7 +87,7 @@ test("other sections publish once per read as refined and never walk rename hist
   assert.deepEqual([published.phase, published.refinement], ["current", "current"]);
   await observation.settled;
   const again = reads.next();
-  observation.invalidate("import");
+  observation.invalidate("activity");
   (await again).release();
   await observation.settled;
   assert.equal(walks.all.length, 0);
@@ -119,9 +119,9 @@ test("invalidations during a read collapse into one follow-up that reuses known 
 
 test("a section rereads only for facts it shows", async () => {
   const cases = [
-    { section: "limits", ignored: ["activity", "feedback", "status", "claims"], reread: ["limits", "import"] },
-    { section: "usage", ignored: ["limits", "feedback", "status", "claims"], reread: ["activity", "import"] },
-    { section: "status", ignored: ["activity", "limits", "feedback", "claims"], reread: ["status", "import"] },
+    { section: "limits", ignored: ["activity", "feedback", "status", "claims"], reread: ["limits"] },
+    { section: "usage", ignored: ["limits", "feedback", "status", "claims"], reread: ["activity"] },
+    { section: "status", ignored: ["activity", "limits", "feedback", "claims"], reread: ["status"] },
   ] as const;
   for (const { section, ignored, reread } of cases) {
     const { observation, reads } = harness(section);

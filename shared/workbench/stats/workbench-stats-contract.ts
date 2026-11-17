@@ -1,9 +1,6 @@
 /*
  * Exports:
- * - WORKBENCH_STATS_IMPORT_UPDATED_METHOD: pushed import progress notification method.
  * - WORKBENCH_STATS_MAX_LIMIT_SAMPLES: most samples one limit series may carry.
- * - WorkbenchStatsImportProgressSchema/WorkbenchStatsImportProgress: split usage and Git history import progress.
- * - EMPTY_WORKBENCH_STATS_IMPORT_PROGRESS: idle progress before any import ran.
  * - WorkbenchStatsHydrationResultSchema/WorkbenchStatsHydrationResult: one harness hydration result.
  * - WorkbenchStatsRangeSchema/WorkbenchStatsRange: bounded selectable stats windows.
  * - STATS_TOKEN_TYPES/StatsTokenType: independently selectable billing categories.
@@ -27,45 +24,6 @@ const count = z.number().int().nonnegative();
 const modelName = z.string().min(1).max(200);
 const MAX_GRAPH_BUCKETS = 90;
 export const WORKBENCH_STATS_MAX_LIMIT_SAMPLES = 2_000;
-
-export const WORKBENCH_STATS_IMPORT_UPDATED_METHOD = "workbench/stats/import/updated";
-
-const ImportSourceProgressSchema = z.object({
-  completed: count,
-  failed: count,
-  processed: count,
-  total: count,
-  unavailable: count,
-}).strict();
-
-export const WorkbenchStatsImportProgressSchema = z.object({
-  claims: ImportSourceProgressSchema,
-  percent: finiteNonNegative.max(100),
-  recentFailures: z.array(z.object({
-    harness: z.string().min(1).nullable(),
-    message: boundedText,
-    source: z.enum(["claims", "usage"]),
-    subject: z.string().min(1).max(2_000),
-  }).strict()).max(20),
-  revision: count,
-  state: z.enum(["idle", "running", "complete"]),
-  unsupportedClaimCheckpoints: count,
-  usage: ImportSourceProgressSchema,
-  version: z.literal(2),
-}).strict();
-export type WorkbenchStatsImportProgress = z.infer<typeof WorkbenchStatsImportProgressSchema>;
-
-const emptyImportSource = () => ({ completed: 0, failed: 0, processed: 0, total: 0, unavailable: 0 });
-export const EMPTY_WORKBENCH_STATS_IMPORT_PROGRESS: WorkbenchStatsImportProgress = {
-  claims: emptyImportSource(),
-  percent: 100,
-  recentFailures: [],
-  revision: 0,
-  state: "idle",
-  unsupportedClaimCheckpoints: 0,
-  usage: emptyImportSource(),
-  version: 2,
-};
 
 export const WorkbenchStatsHydrationResultSchema = z.object({
   state: z.enum(["completed", "unavailable"]),
@@ -248,14 +206,13 @@ const ToolsSectionSchema = section("tools", { tools: WorkbenchStatsToolsSchema }
 /** Finished threads in the selected projects and period, compared per model and effort. */
 const RunsSectionSchema = section("runs", { runs: WorkbenchStatsRunsSchema });
 
-/** Import progress and capture failures are daemon-wide. */
+/** Capture failures are daemon-wide. */
 const StatusSectionSchema = section("status", {
   failures: z.array(z.object({
     harness: z.string().min(1).nullable(),
     message: boundedText,
     source: z.enum(["capture", "refresh"]),
   }).strict()).max(20),
-  historyImport: WorkbenchStatsImportProgressSchema,
 });
 
 export const WorkbenchStatsSectionSchemas = {

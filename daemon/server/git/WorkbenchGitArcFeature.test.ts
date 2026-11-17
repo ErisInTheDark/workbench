@@ -426,48 +426,6 @@ test("a failed lightweight acceptance publication never falsifies landed Git res
   assert.match(String(reported.mock.calls[0]?.arguments[0]), /acceptance publication [\s\S]*progress exploded/u);
 });
 
-test("startup claim reconciliation seeds current scopes at observation time", async () => {
-  const snapshots: WorkbenchGitClaimSnapshot[] = [];
-  const feature = new WorkbenchGitArcFeature({
-    identities: gitFixtureIdentities(),
-    getThreadCreatedAt: async () => 1,
-    getThreadClaimContext: async () => null,
-    observeClaimSnapshot: (snapshot) => snapshots.push(snapshot),
-    refreshThreadGitArcState: async () => undefined,
-    resolveProjectFromCwd: async () => { throw new Error("Reconciliation names its project by id."); },
-    resolveProjectById: async (projectId) => ({
-      id: projectId,
-      kind: "workspace",
-      root: "C:/workspace/api",
-      rootPath: "C:/workspace/api",
-      roots: [
-        { id: "api", name: "API", root: "C:/workspace/api", rootPath: "C:/workspace/api" },
-        { id: "web", name: "Web", root: "C:/workspace/web", rootPath: "C:/workspace/web" },
-      ],
-    }),
-    transitions: passthroughTransitions,
-  });
-  const internal = feature as unknown as {
-    workspaceController: {
-      listLifecycleStates: () => Promise<Array<{
-        claimedPaths: string[];
-        threadId: string;
-      }>>;
-    };
-  };
-  internal.workspaceController.listLifecycleStates = async () => [{
-    claimedPaths: ["api:src", "web:packages/ui"],
-    threadId: "thread",
-  }];
-  const startedAt = Date.now();
-  await feature.reconcileClaimSnapshots(fixtureIdentitySchemas.ProjectIdSchema.parse("workspace"));
-  assert.deepEqual(snapshots[0]?.roots, [
-    { paths: ["src"], rootId: "api" },
-    { paths: ["packages/ui"], rootId: "web" },
-  ]);
-  assert.ok((snapshots[0]?.observedAt ?? 0) >= startedAt);
-});
-
 for (const driftAfterRelease of [false, true]) test(`competing Git arc waits revalidate after release with drift=${driftAfterRelease}`, async () => {
   const transitions = new WorkbenchThreadTransitionCoordinator();
   const feature = new WorkbenchGitArcFeature({

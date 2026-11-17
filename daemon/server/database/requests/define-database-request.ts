@@ -14,7 +14,6 @@ import type WorkbenchTranscriptRetentionRepository from "../retention/WorkbenchT
 import type WorkbenchSearchDocumentRepository from "../search/WorkbenchSearchDocumentRepository.ts";
 import type WorkbenchSearchRepository from "../search/WorkbenchSearchRepository.ts";
 import type WorkbenchStatsAttributionRepository from "../stats/WorkbenchStatsAttributionRepository.ts";
-import type WorkbenchStatsImportRepository from "../stats/WorkbenchStatsImportRepository.ts";
 import type WorkbenchStatsRepository from "../stats/WorkbenchStatsRepository.ts";
 import type WorkbenchThreadIdentityRepository from "../thread-identity/WorkbenchThreadIdentityRepository.ts";
 import type WorkbenchThreadLaunchRepository from "../thread-launch/WorkbenchThreadLaunchRepository.ts";
@@ -41,7 +40,6 @@ export interface WorkbenchDatabaseWorkerContext {
   /** Search worker only. */
   readonly search: WorkbenchSearchRepository;
   readonly stats: WorkbenchStatsRepository;
-  readonly statsImports: WorkbenchStatsImportRepository;
   readonly statsAttribution: WorkbenchStatsAttributionRepository;
   readonly proposalDiffs: GitArcProposalDiffRepository;
   readonly retention: WorkbenchTranscriptRetentionRepository;

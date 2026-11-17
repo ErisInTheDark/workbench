@@ -29,12 +29,8 @@ export const PROJECT_REFERENCES: readonly ProjectReference[] = [
   { table: "workbench_subagent_relationships", column: "project_id", retire: "move", merge: "move" },
   { table: "workbench_thread_vis_sessions", column: "project_id", retire: "move", merge: "move" },
   { table: "workbench_agent_feedback", column: "project_id", retire: "move", merge: "move" },
-  // Import receipts keep their provider thread already counted; a duplicate under the destination is the same receipt.
-  { table: "thread_usage_imports", column: "project_id", retire: "merge", merge: "merge" },
   { table: "git_claim_sessions", column: "project_id", rootColumn: "root_id", retire: "delete", merge: "merge" },
   { table: "git_claim_thread_file_days", column: "project_id", rootColumn: "root_id", retire: "delete", merge: "merge" },
-  // Checkpoints name commits of a checkout that no longer exists; the destination imports its own history.
-  { table: "git_claim_imports", column: "project_id", retire: "delete", merge: "delete" },
   { table: "workbench_thread_drafts", column: "project_id", retire: "delete", merge: "move" },
   { table: "workbench_project_thread_profiles", column: "project_id", retire: "delete", merge: "merge" },
   { table: "workbench_composer_profiles", column: "scope_project_id", retire: "delete", merge: "move" },

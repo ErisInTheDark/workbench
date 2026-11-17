@@ -23,11 +23,6 @@ import {
 } from "../git/git-arc-failures.ts";
 import reportClientSchemaError from "../report-client-schema-error.ts";
 import type { ProviderRuntimeKey } from "../provider/provider-runtime.ts";
-import {
-  WORKBENCH_STATS_IMPORT_UPDATED_METHOD,
-  WorkbenchStatsImportProgressSchema,
-  type WorkbenchStatsImportProgress,
-} from "../stats/workbench-stats-contract.ts";
 import type { WorkbenchFeedbackState } from "../stats/workbench-stats-feedback-contract.ts";
 
 export interface WorkbenchDaemonRequestOptions {
@@ -344,7 +339,6 @@ class WorkbenchDaemonClient {
   };
 
   readonly stats = {
-    startImport: () => this.request("stats/import/start", {}),
     refreshRateLimits: () => this.request("stats/rate-limits/refresh", {}),
     setFeedbackState: (ids: number[], state: WorkbenchFeedbackState) => this.request("stats/feedback/state", { ids, state }),
   };
@@ -382,18 +376,6 @@ class WorkbenchDaemonClient {
 
   onReconnect(listener: () => void) {
     return this.transport.onReconnect?.(listener) ?? (() => undefined);
-  }
-
-  onStatsImportProgress(listener: (progress: WorkbenchStatsImportProgress) => void) {
-    return this.transport.onNotification?.((notification) => {
-      if (notification.method !== WORKBENCH_STATS_IMPORT_UPDATED_METHOD) return;
-      const parsed = WorkbenchStatsImportProgressSchema.safeParse(notification.params);
-      if (!parsed.success) {
-        reportClientSchemaError("Rejected Workbench stats import progress", parsed.error);
-        return;
-      }
-      listener(parsed.data);
-    }) ?? (() => undefined);
   }
 
   /** Any daemon method, validated against its registered response schema; the grouped methods above are shorthands. */

@@ -303,23 +303,3 @@ test("search responses require the complete discriminated result contract", asyn
     /response was invalid/u,
   );
 });
-
-test("stats import progress notifications cross the typed browser boundary", () => {
-  let notify: (notification: { method: string; params: unknown }) => void = () => undefined;
-  const client = new WorkbenchDaemonClient({
-    onNotification: (listener) => { notify = listener; return () => { notify = () => undefined; }; },
-    request: async <TResponse>() => ({}) as TResponse,
-  });
-  const received: number[] = [];
-  const unsubscribe = client.onStatsImportProgress((progress) => received.push(progress.revision));
-  notify({
-    method: "workbench/stats/import/updated",
-    params: {
-      claims: { completed: 1, failed: 0, processed: 1, total: 1, unavailable: 0 }, percent: 100,
-      recentFailures: [], revision: 2, state: "complete", unsupportedClaimCheckpoints: 0,
-      usage: { completed: 1, failed: 0, processed: 1, total: 1, unavailable: 0 }, version: 2,
-    },
-  });
-  assert.deepEqual(received, [2]);
-  unsubscribe();
-});

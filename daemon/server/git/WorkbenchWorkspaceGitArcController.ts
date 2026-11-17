@@ -43,7 +43,7 @@ import WorkbenchGitCheckpointController, {
   type GitArcRetentionResult,
 } from "../lib/workbench/git/WorkbenchGitCheckpointController";
 import type { GitArcPlanTransferEdit } from "../lib/workbench/git/GitArcOwnershipTransferController";
-import GitClaimHistoryReader from "../lib/workbench/git/GitClaimHistoryReader";
+import { expandClaimScopes } from "../lib/workbench/git/git-claim-scopes";
 import GitObjectReadSession from "../lib/workbench/git/GitObjectReadSession";
 import WorkbenchGitRepository, { type GitWorktreeSnapshot } from "../lib/workbench/git/WorkbenchGitRepository";
 import { listGitArcScopeFiles } from "../lib/workbench/git/git-arc-claim-expansion";
@@ -188,7 +188,7 @@ export default class WorkbenchWorkspaceGitArcController {
     private readonly transitions: GitTransitions,
     private readonly resolveGitRepoRoot: ResolveGitRepoRoot = async (rootPath) => (await WorkbenchGitRepository.tryOpen(rootPath))?.root ?? null,
     private readonly observeClaimSnapshot: ((snapshot: WorkbenchGitClaimSnapshot) => void) | null = null,
-    private readonly claimHistory: Pick<GitClaimHistoryReader, "expandScopes"> = new GitClaimHistoryReader(),
+    private readonly expandScopes: typeof expandClaimScopes = expandClaimScopes,
   ) {}
 
   async listLifecycleStates(project: AgentEndpointProjectResolution): Promise<WorkspaceGitArcLifecycleState[]> {
@@ -940,7 +940,7 @@ export default class WorkbenchWorkspaceGitArcController {
         });
         const roots = member.roots.map(({ id }) => ({ paths: [] as string[], rootId: id }));
         const expandedPaths = state?.claimedPaths.length
-          ? await this.claimHistory.expandScopes({
+          ? await this.expandScopes({
             checkpointCommit: state.checkpointCommit,
             repositoryRoot: member.repoRoot,
             scopePaths: state.claimedPaths,

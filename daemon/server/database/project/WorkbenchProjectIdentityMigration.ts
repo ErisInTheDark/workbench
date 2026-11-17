@@ -10,7 +10,6 @@ import type Database from "better-sqlite3";
 import { z } from "zod";
 import { preserveWorkbenchDatabaseBackup } from "workbench-shared/database/workbench-database-migration";
 import type { ProjectSchemaRows } from "workbench-shared/workbench/database/schema/project-schema";
-import type { UsageSchemaRows } from "workbench-shared/workbench/database/schema/usage-schema";
 import { nativeLocationKey } from "../thread-identity/native-location-key.ts";
 import WorkbenchSearchDocumentRepository from "../search/WorkbenchSearchDocumentRepository.ts";
 import type { WorkbenchProjectDiscovery } from "./workbench-project-persistence.ts";
@@ -20,7 +19,7 @@ const uuid = z.string().uuid();
 const isLegacy = (project: ProjectSchemaRows["projects"]) => !FIXED_PROJECT_IDS.has(project.id) && !uuid.safeParse(project.id).success;
 const shadowTables = new Set([
   "workbench_project_roots", "workbench_project_aliases", "git_claim_thread_file_days",
-  "git_claim_imports", "workbench_sidebar_project_layouts", "workbench_search_documents",
+  "workbench_sidebar_project_layouts", "workbench_search_documents",
 ]);
 
 export default class WorkbenchProjectIdentityMigration {
@@ -50,11 +49,9 @@ export default class WorkbenchProjectIdentityMigration {
       for (const { current, root, historical } of possible) {
         if (rootsByProject.has(historical.id)
           || this.hasIndependentState(current.id, references)
-          || !owners.historicalLocationAgrees(historical.id, root.root_path)
-          || this.receiptsConflict(current.id, historical.id)) continue;
-        const foreignRoot = ["git_claim_thread_file_days", "git_claim_imports"].some(table =>
-          this.database.prepare(`SELECT 1 FROM "${table}" WHERE project_id IN (?, ?) AND root_id <> ? LIMIT 1`)
-            .get(historical.id, current.id, root.root_id));
+          || !owners.historicalLocationAgrees(historical.id, root.root_path)) continue;
+        const foreignRoot = this.database.prepare("SELECT 1 FROM git_claim_thread_file_days WHERE project_id IN (?, ?) AND root_id <> ? LIMIT 1")
+          .get(historical.id, current.id, root.root_id);
         if (foreignRoot) continue;
         if (this.database.prepare("SELECT 1 FROM workbench_project_aliases WHERE alias IN (?, ?) LIMIT 1")
           .get(current.id, historical.id)) continue;
@@ -229,8 +226,7 @@ export default class WorkbenchProjectIdentityMigration {
         skip("identity owned or observed elsewhere");
         continue;
       }
-      if (group.some((source, index) => this.roots(source.id)[0]!.root_id !== this.roots(destination.id)[0]!.root_id
-        || group.slice(index + 1).some(other => this.receiptsConflict(source.id, other.id)))) {
+      if (group.some(source => this.roots(source.id)[0]!.root_id !== this.roots(destination.id)[0]!.root_id)) {
         skip("conflicting claim ownership");
         continue;
       }
@@ -242,40 +238,17 @@ export default class WorkbenchProjectIdentityMigration {
     return merges;
   }
 
-  private receiptsConflict(source: string, destination: string) {
-    const overlaps = this.database.prepare(`SELECT a.checkpoint_commit a_commit, b.checkpoint_commit b_commit,
-      a.thread_id a_thread, b.thread_id b_thread,
-      a.repository_root a_repository, b.repository_root b_repository, a.workspace_root a_workspace, b.workspace_root b_workspace
-      FROM git_claim_imports a JOIN git_claim_imports b ON a.root_id = b.root_id AND a.checkpoint_ref = b.checkpoint_ref
-      WHERE a.project_id = ? AND b.project_id = ?`).all(source, destination) as Array<Record<string, string>>;
-    return overlaps.some(row => row.a_commit !== row.b_commit || row.a_thread !== row.b_thread
-      || nativeLocationKey(row.a_repository!) !== nativeLocationKey(row.b_repository!)
-      || nativeLocationKey(row.a_workspace!) !== nativeLocationKey(row.b_workspace!));
-  }
-
   private mergeShadow(source: string, destination: string) {
     this.database.prepare("DELETE FROM workbench_search_documents WHERE project_id = ?").run(source);
     this.database.prepare(`INSERT OR IGNORE INTO git_claim_thread_file_days
       (project_id, root_id, thread_id, claimed_path, claimed_day)
       SELECT ?, root_id, thread_id, claimed_path, claimed_day FROM git_claim_thread_file_days WHERE project_id = ?`).run(destination, source);
-    const receipts = this.database.prepare("SELECT * FROM git_claim_imports WHERE project_id = ?").all(source) as UsageSchemaRows["gitClaimImports"][];
-    for (const receipt of receipts) {
-      const current = this.database.prepare("SELECT state, updated_at FROM git_claim_imports WHERE project_id = ? AND root_id = ? AND checkpoint_ref = ?")
-        .get(destination, receipt.root_id, receipt.checkpoint_ref) as { state: string; updated_at: number } | undefined;
-      if (current?.state === "completed" || (current && receipt.state !== "completed" && current.updated_at >= Number(receipt.updated_at))) continue;
-      const columns = Object.keys(receipt) as Array<keyof typeof receipt>;
-      this.database.prepare(`INSERT INTO git_claim_imports (${columns.map(column => `"${column}"`).join(",")})
-        VALUES (${columns.map(() => "?").join(",")}) ON CONFLICT(project_id, root_id, checkpoint_ref) DO UPDATE SET
-        ${columns.filter(column => !["project_id", "root_id", "checkpoint_ref"].includes(column)).map(column => `"${column}" = excluded."${column}"`).join(",")}`)
-        .run(...columns.map(column => column === "project_id" ? destination : receipt[column]));
-    }
-    this.database.prepare("UPDATE git_claim_imports SET state = 'pending', run_id = NULL WHERE project_id = ? AND state = 'processing'").run(destination);
     const layout = this.database.prepare("SELECT layout_id FROM workbench_sidebar_project_layouts WHERE project_id = ?").pluck().get(source) as string | undefined;
     this.database.prepare("DELETE FROM workbench_sidebar_project_layouts WHERE project_id = ?").run(source);
     if (layout) this.database.prepare("DELETE FROM workbench_sidebar_layouts WHERE id = ?").run(layout);
     this.database.prepare("UPDATE workbench_project_aliases SET project_id = ? WHERE project_id = ?").run(destination, source);
     this.database.prepare("UPDATE workbench_projects SET icon_root_id = NULL, icon_path = NULL WHERE id = ?").run(source);
-    for (const table of ["git_claim_thread_file_days", "git_claim_imports", "workbench_project_roots"]) {
+    for (const table of ["git_claim_thread_file_days", "workbench_project_roots"]) {
       this.database.prepare(`DELETE FROM "${table}" WHERE project_id = ?`).run(source);
     }
     this.database.prepare("DELETE FROM workbench_projects WHERE id = ?").run(source);

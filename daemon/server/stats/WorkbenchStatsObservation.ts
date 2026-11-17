@@ -5,7 +5,7 @@
  * - default WorkbenchStatsObservation: own one section's coalesced reads (two-stage for claims), publication, and release.
  */
 import {
-  WORKBENCH_STATS_SECTIONS, type WorkbenchStatsReadRequest, type WorkbenchStatsResponse, type WorkbenchStatsSection,
+  type WorkbenchStatsReadRequest, type WorkbenchStatsResponse, type WorkbenchStatsSection,
 } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkspaceSourcePhase } from "workbench-shared/workbench/workspace/workspace-observation";
@@ -19,12 +19,11 @@ export interface WorkbenchStatsObservationState {
   data: WorkbenchStatsResponse | null;
 }
 
-/** Thread activity can carry token usage, tool calls, claimants' tokens, report titles and finished runs; imports touch every section. */
+/** Thread activity can carry token usage, tool calls, claimants' tokens, report titles and finished runs. */
 const AFFECTED_SECTIONS = {
   activity: ["usage", "tools", "claims", "feedback", "runs"],
   claims: ["claims"],
   feedback: ["feedback"],
-  import: WORKBENCH_STATS_SECTIONS,
   limits: ["limits"],
   status: ["status"],
 } as const satisfies Record<string, readonly WorkbenchStatsSection[]>;

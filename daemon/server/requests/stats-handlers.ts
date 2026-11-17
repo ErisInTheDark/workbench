@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - statsRequestHandlers: daemon handlers for history imports, rate-limit refresh, and setting agent feedback open, resolved or archived.
+ * - statsRequestHandlers: daemon handlers for rate-limit refresh and setting agent feedback open, resolved or archived.
  */
 import { z } from "zod";
 import {
@@ -11,10 +11,6 @@ import { defineDaemonRequestHandlers, InvalidParamsError } from "./daemon-reques
 const feedbackIds = z.array(z.number().int().positive()).min(1).max(WORKBENCH_STATS_FEEDBACK_ITEM_LIMIT);
 
 export const statsRequestHandlers = defineDaemonRequestHandlers({
-  "stats/import/start": async (params, { owners }) => {
-    if (Object.keys(params).length) throw new InvalidParamsError("Stats import start does not accept parameters.");
-    return await owners.stats.startImport();
-  },
   "stats/rate-limits/refresh": async (_params, { owners }) => {
     await owners.stats.refreshRateLimits();
     return { ok: true };

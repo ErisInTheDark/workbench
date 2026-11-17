@@ -1,5 +1,5 @@
 /*
- * No exports. Protect import startup, ordered capture, feedback refresh, claimed-root rename reads, account-limit history,
+ * No exports. Protect ordered capture, feedback refresh, claimed-root rename reads, account-limit history,
  * partial refresh, failures, tool prompt cost, and disposal.
  */
 import assert from "node:assert/strict";
@@ -7,7 +7,6 @@ import { formatProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 
 import type {
-  WorkbenchStatsImportProgress,
   WorkbenchStatsReadRequest,
   WorkbenchStatsResponse,
   WorkbenchStatsSection,
@@ -38,22 +37,11 @@ function providers(read: () => Promise<import("workbench-shared/workbench/provid
   return { get: (key: string) => key === "codex" ? provider : { ...provider, account: undefined } };
 }
 
-const importProgress: WorkbenchStatsImportProgress = {
-  claims: { completed: 0, failed: 0, processed: 0, total: 0, unavailable: 0 },
-  percent: 100,
-  recentFailures: [],
-  revision: 0,
-  state: "idle",
-  unsupportedClaimCheckpoints: 0,
-  usage: { completed: 0, failed: 0, processed: 0, total: 0, unavailable: 0 },
-  version: 2,
-};
-
 function emptyStats(request: { section: WorkbenchStoredStatsSection }, generatedAt = 1): WorkbenchStatsResponse {
   return { ...EMPTY_WORKBENCH_STATS_SECTIONS[request.section], generatedAt };
 }
 
-function importPorts() {
+function databasePorts() {
   return {
     readClaimStats: async () => ({ kind: "files" as const, page: 1, pages: 1, rows: [] }),
     readFeedback: async () => ({ page: 1, pages: 1, rows: [] }),
@@ -61,27 +49,10 @@ function importPorts() {
     setFeedbackState: async () => 0,
     recordFeedback: async () => 1,
     readStatsClaimedRoots: async () => [],
-    addStatsClaimDiscoveries: async () => importProgress,
-    beginStatsImport: async () => importProgress,
-    claimStatsClaimImport: async () => null,
-    claimStatsUsageImport: async () => null,
-    readStatsImportProgress: async () => importProgress,
     recordTurnWork: async () => ({ cursor: 0, recorded: 0, done: true, firstLive: null }),
     repairStatsAttributions: async () => ({}),
-    settleStatsClaimImport: async () => importProgress,
-    settleStatsUsageImport: async () => importProgress,
   };
 }
-
-const claims = {
-  discover: async () => ({ candidates: [], unsupported: 0 }),
-  hydrate: async () => [],
-};
-
-const harnesses = {
-  hydrateUsage: async () => ({ state: "unavailable" as const }),
-  listUsageHydrationHarnesses: async () => [],
-};
 
 /** The first refined snapshot of one section, then stop observing. */
 function settled<Section extends WorkbenchStatsSection>(
@@ -112,7 +83,6 @@ test("reads walk rename history only for claimed roots from their earliest claim
   const claimedRequests: Array<{ projectIds: readonly string[] | null; range: string }> = [];
   const seen: Array<readonly object[] | undefined> = [];
   const controller = new WorkbenchStatsController({
-    claims,
     providers: providers(),
     renames: {
       read: async (requested) => {
@@ -124,13 +94,12 @@ test("reads walk rename history only for claimed roots from their earliest claim
       dispose: async () => { disposed = true; },
     },
     database: {
-      ...importPorts(),
+      ...databasePorts(),
       readStatsClaimedRoots: async (projectIds, range) => { claimedRequests.push({ projectIds, range }); return claimed; },
       readStats: async (request, _now, aliases) => { seen.push(aliases); return emptyStats(request); },
       readClaimStats: async (_request, _now, aliases) => { seen.push(aliases); return { kind: "files", page: 1, pages: 1, rows: [] }; },
       recordStatsClaimSnapshot: async () => undefined, recordStatsRateLimits: async () => undefined,
     },
-    harnesses,
   });
   const request = { projectIds: [projectId], range: "7d" as const, section: "claims" as const };
   const fileRequest = { projectId, range: "all" as const, file: null, page: 1 };
@@ -156,59 +125,31 @@ test("reads walk rename history only for claimed roots from their earliest claim
   assert.equal(disposed, true);
 });
 
-test("controller startup begins the resumable import in the background", async () => {
-  let starts = 0;
+test("the status section carries capture failures without reading SQLite stats", async () => {
   const controller = new WorkbenchStatsController({
-    claims,
     providers: providers(),
     database: {
-      ...importPorts(),
-      beginStatsImport: async () => {
-        starts += 1;
-        return importProgress;
-      },
-      readStats: async (request) => emptyStats(request),
-      recordStatsClaimSnapshot: async () => undefined,
-      recordStatsRateLimits: async () => undefined,
-    },
-    harnesses,
-  });
-  controller.start();
-  // Begin follows the asynchronous provider capability probe.
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(starts, 1);
-  await controller.dispose();
-});
-
-test("the status section carries durable import status without reading SQLite stats", async () => {
-  const progress = { ...importProgress, revision: 42 };
-  const controller = new WorkbenchStatsController({
-    claims,
-    providers: providers(),
-    database: {
-      ...importPorts(), readStatsImportProgress: async () => progress,
+      ...databasePorts(),
       readStats: unused,
       recordStatsClaimSnapshot: async () => undefined, recordStatsRateLimits: async () => undefined,
     },
-    harnesses,
   });
   try {
-    assert.equal((await settled(controller, { projectIds: null, range: "7d", section: "status" })).historyImport.revision, 42);
+    controller.reportCaptureFailure("codex", "usage", new Error("lost"));
+    assert.match((await settled(controller, { projectIds: null, range: "7d", section: "status" })).failures[0]?.message ?? "", /usage capture failed: lost/u);
   } finally { await controller.dispose(); }
 });
 
 test("a runs read records ended turns' work first, for observations and the CLI alike", async () => {
   const order: string[] = [];
   const controller = new WorkbenchStatsController({
-    claims,
     providers: providers(),
     database: {
-      ...importPorts(),
+      ...databasePorts(),
       recordTurnWork: async () => { order.push("record"); return { cursor: 0, recorded: 0, done: true, firstLive: null }; },
       readStats: async (request) => { order.push("read"); return emptyStats(request); },
       recordStatsClaimSnapshot: async () => undefined, recordStatsRateLimits: async () => undefined,
     },
-    harnesses,
   });
   try {
     await settled(controller, { projectIds: null, range: "7d", section: "runs" });
@@ -228,14 +169,12 @@ test("the tools section lists every catalogued tool with its prompt cost, and st
   let catalogueFails = false;
   const logs: string[] = [];
   const controller = new WorkbenchStatsController({
-    claims,
     providers: providers(),
     database: {
-      ...importPorts(),
+      ...databasePorts(),
       readStats: async () => calls,
       recordStatsClaimSnapshot: async () => undefined, recordStatsRateLimits: async () => undefined,
     },
-    harnesses,
     log: entry => logs.push(formatProcessLog(entry)),
     toolCatalogue: {
       read: async () => {
@@ -269,10 +208,9 @@ test("recorded feedback refreshes open observations and failed writes reach the 
   let reads = 0;
   let fail = false;
   const controller = new WorkbenchStatsController({
-    claims,
     providers: providers(),
     database: {
-      ...importPorts(),
+      ...databasePorts(),
       readStats: async (request) => emptyStats(request, ++reads),
       recordFeedback: async () => {
         if (fail) throw new Error("disk full");
@@ -280,7 +218,6 @@ test("recorded feedback refreshes open observations and failed writes reach the 
       },
       recordStatsClaimSnapshot: async () => undefined, recordStatsRateLimits: async () => undefined,
     },
-    harnesses,
   });
   const entry: WorkbenchFeedbackRecord = {
     category: "bug", channel: "wb", harness: "codex", model: null, projectId: testProjectIds.project,
@@ -312,10 +249,9 @@ test("claim writes stay ordered and disposal flushes the queue", async () => {
   let releaseFirst!: () => void;
   const firstPending = new Promise<void>((resolve) => { releaseFirst = resolve; });
   const controller = new WorkbenchStatsController({
-    claims,
     providers: providers(),
     database: {
-      ...importPorts(),
+      ...databasePorts(),
       readStats: async (request) => emptyStats(request),
       recordStatsClaimSnapshot: async (snapshot) => {
         if (snapshot.roots[0]?.paths[0] === "one") await firstPending;
@@ -323,7 +259,6 @@ test("claim writes stay ordered and disposal flushes the queue", async () => {
       },
       recordStatsRateLimits: async () => undefined,
     },
-    harnesses,
   });
   const snapshot = (path: string) => controller.observeClaimSnapshot({
     observedAt: 1,
@@ -352,13 +287,12 @@ test("rate refresh and read-only account limits record actual windows and retain
     rateLimitsByLimitId: null,
   });
   const controller = new WorkbenchStatsController({
-    claims,
     providers: providers(async () => {
       if (offline) throw new Error("offline");
       return limits;
     }),
     database: {
-      ...importPorts(),
+      ...databasePorts(),
       readStats: async (request) => emptyStats(request),
       recordStatsClaimSnapshot: async () => undefined,
       recordStatsRateLimits: async (observation) => {
@@ -368,7 +302,6 @@ test("rate refresh and read-only account limits record actual windows and retain
         });
       },
     },
-    harnesses,
   });
   await controller.refreshRateLimits();
   assert.deepEqual(observations, [{ harness: "codex", secondary: null }]);
@@ -395,9 +328,9 @@ test("limits read from separate sources record each source under its own account
     identity: go, identitiesByLimitId: { "opencode-go": go, commandcode: commandCode },
   });
   const controller = new WorkbenchStatsController({
-    claims, providers: providers(), harnesses,
+    providers: providers(),
     database: {
-      ...importPorts(),
+      ...databasePorts(),
       readStats: async (request) => emptyStats(request),
       recordStatsClaimSnapshot: async () => undefined,
       recordStatsRateLimits: async (observation) => {
@@ -418,15 +351,13 @@ test("observations publish while capture writes are still queued, then refresh o
   const writeBlocked = new Promise<void>((resolve) => { releaseWrite = resolve; });
   let reads = 0;
   const controller = new WorkbenchStatsController({
-    claims,
     providers: providers(),
     database: {
-      ...importPorts(),
+      ...databasePorts(),
       readStats: async (request) => emptyStats(request, ++reads),
       recordStatsClaimSnapshot: async () => { await writeBlocked; },
       recordStatsRateLimits: async () => undefined,
     },
-    harnesses,
   });
   controller.observeClaimSnapshot({ observedAt: 1, projectId: "project", roots: [{ paths: ["a"], rootId: "root" }], threadId: "t" });
   const published: number[] = [];

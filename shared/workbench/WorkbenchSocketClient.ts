@@ -8,7 +8,6 @@ import { ProviderKeySchema } from "../workbench/provider/provider-key.ts";
 import { defaultProviderKey } from "./provider/provider-registrations.ts";
 import reportClientSchemaError from "../workbench/report-client-schema-error.ts";
 import { WORKBENCH_RELOAD_DIRT_UPDATED_METHOD } from "../workbench/daemon-reload.ts";
-import { WORKBENCH_STATS_IMPORT_UPDATED_METHOD } from "../workbench/stats/workbench-stats-contract.ts";
 import { workbenchTranscriptNotifications } from "../workbench/database/transcript/workbench-transcript-contract.ts";
 import {
   WORKBENCH_EVENT_STREAM_ACK_METHOD,
@@ -32,7 +31,6 @@ type WorkbenchNotification = {
     | typeof WORKSPACE_DELTA_METHOD
     | typeof WORKBENCH_RELOAD_DIRT_UPDATED_METHOD
     | (typeof workbenchTranscriptNotifications)[keyof typeof workbenchTranscriptNotifications]["method"]
-    | typeof WORKBENCH_STATS_IMPORT_UPDATED_METHOD
     | typeof WEBSOCKET_SPY_QUERY_METHOD
     | typeof RELAY_REQUEST_METHOD;
   params: unknown;
@@ -166,7 +164,6 @@ export default class WorkbenchSocketClient {
       || workbenchMessage.method === WORKSPACE_DELTA_METHOD
       || workbenchMessage.method === WORKBENCH_RELOAD_DIRT_UPDATED_METHOD
       || Object.values(workbenchTranscriptNotifications).some(notification => notification.method === workbenchMessage.method)
-      || workbenchMessage.method === WORKBENCH_STATS_IMPORT_UPDATED_METHOD
       || workbenchMessage.method === WEBSOCKET_SPY_QUERY_METHOD
       || workbenchMessage.method === RELAY_REQUEST_METHOD) {
       for (const listener of this.workbenchNotificationListeners) listener(parsed as unknown as WorkbenchNotification);

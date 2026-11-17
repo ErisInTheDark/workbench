@@ -8,8 +8,6 @@
  * - accountRateLimitWindows: quota windows belonging to samples.
  * - gitClaimSessions: claim lifetimes.
  * - gitClaimThreadFileDays: daily claim activity.
- * - gitClaimImports: claim import checkpoints.
- * - threadUsageImports: usage import checkpoints.
  * - threadToolDailyAggregates: permanent compact call and failure totals for expired tool payloads.
  * - threadTurnWork: ended turns whose work is recorded, with the user messages and steers they received.
  * - threadTurnModeWork: wait-excluded work time per workflow mode a recorded turn passed through.
@@ -445,7 +443,8 @@ const gitClaimImportsV3 = evolveTable(gitClaimImportsOwnedTable, {
     indexes: [index("git_claim_imports_queue_idx", [table.state, table.observed_at])],
   }),
 });
-const gitClaimImportsHistory = defineTableHistory({
+/** Claim history once backfilled from Git checkpoints; live claim snapshots record every claim since. */
+const gitClaimImportsHistory = retireTableHistory(defineTableHistory({
   current: gitClaimImportsV3,
   versions: [
     ...gitClaimImportsOwned.versions,
@@ -458,8 +457,7 @@ const gitClaimImportsHistory = defineTableHistory({
       ],
     }),
   ],
-});
-export const gitClaimImports = gitClaimImportsHistory.current;
+}), databaseReleases.retiredHistoryImports.version);
 
 const threadUsageImportsV1 = defineTable("thread_usage_imports", {
   project_id: text().notNull(),
@@ -508,7 +506,8 @@ const threadUsageImportsV3 = evolveTable(threadUsageImportsV2, {
   drop: ["harness_id"],
   add: { harness_id: text().notNull().references("workbench_harnesses", "id") },
 });
-const threadUsageImportsHistory = defineTableHistory({
+/** Usage once backfilled from provider history; live capture records every turn's usage since. */
+const threadUsageImportsHistory = retireTableHistory(ownProjectReferences(defineTableHistory({
   current: threadUsageImportsV3,
   versions: [
     tableVersion({ migration: createTable(threadUsageImportsV1), schemaVersion: databaseReleases.usageImports.version, table: threadUsageImportsV1 }),
@@ -529,8 +528,7 @@ const threadUsageImportsHistory = defineTableHistory({
       ],
     }),
   ],
-});
-export const threadUsageImports = threadUsageImportsHistory.current;
+})), databaseReleases.retiredHistoryImports.version);
 
 const threadToolDailyAggregatesV1 = defineTable("thread_tool_daily_aggregates", {
   project_id: text().notNull().references("workbench_projects", "id"),
@@ -627,10 +625,8 @@ export const usageTables = Object.freeze({
   accountRateLimitAccounts,
   accountRateLimitSamples,
   accountRateLimitWindows,
-  gitClaimImports,
   gitClaimSessions,
   gitClaimThreadFileDays,
-  threadUsageImports,
   threadToolDailyAggregates,
   threadTurnModeEdits,
   threadTurnModeWork,
@@ -651,7 +647,7 @@ export const usageSchemaHistory = defineSubsystemHistory([
   gitClaimSessionsHistory,
   gitClaimThreadFileDaysHistory,
   gitClaimImportsHistory,
-  ownProjectReferences(threadUsageImportsHistory),
+  threadUsageImportsHistory,
   threadToolDailyAggregatesHistory,
   threadTurnWorkHistory,
   threadTurnModeWorkHistory,

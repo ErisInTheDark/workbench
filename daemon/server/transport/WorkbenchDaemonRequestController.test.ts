@@ -257,13 +257,6 @@ function createController(options: {
       setFeedbackState: async (ids, state) => state === "open" ? 0 : ids.length,
       observeAccountLimits: (harness, limits) => { observedLimits.push({ harness, limitId: limits.rateLimits.limitId }); },
       refreshRateLimits: async () => { statsRefreshes += 1; },
-      startImport: async () => ({
-        claims: { completed: 0, failed: 0, processed: 0, total: 0, unavailable: 0 },
-        percent: 100, recentFailures: [], revision: 0, state: "complete" as const,
-        unsupportedClaimCheckpoints: 0,
-        usage: { completed: 0, failed: 0, processed: 0, total: 0, unavailable: 0 },
-        version: 2 as const,
-      }),
     },
     settings: {
       readLocalCapabilities: async () => ({ browseRawCommandsEnabled: false }),

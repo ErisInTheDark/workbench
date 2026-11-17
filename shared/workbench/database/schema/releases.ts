@@ -136,6 +136,7 @@ const databaseReleases = Object.freeze({
   proposalSizeHistory: release(126, "d6fc8adc8331a00670455cd23e64dca5ae43e95f614c100c02abc6bc61cd3b05"),
   turnEdits: release(127, "1f259b482b7d79c897848380c8bf247dd05bf2df98f659c42f42cf9b098a0ca9"),
   portableProjectIdentity: release(128, "983d09bbf48e38dfac6bc0609f59343a0ce36357e3f5b23a945ee334e936aacf"),
+  retiredHistoryImports: release(129, "595127c98fab5ea2ff62b3842d3b2dd67d2d67df68fe30a504c50893d18c048f"),
 });
 
 export default databaseReleases;
