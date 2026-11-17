@@ -777,9 +777,10 @@ const held = defineWorkbenchAgentCommand({
     return { contents: flags.has("--contents"), holdOwn: flags.has("--hold-own") };
   },
   buildRequest(input, { callerThreadId, cwd }) {
+    // Contents run to megabytes of base64 read by tools, so they stream through as sent instead of being collected and re-indented.
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
       action: "arcHeld", ...baseBody(callerThreadId, cwd), contents: input.contents, holdOwn: input.holdOwn,
-    }, "json");
+    }, input.contents ? "native" : "json");
   },
 });
 
