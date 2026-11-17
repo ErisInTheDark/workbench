@@ -73,7 +73,7 @@ export class TransitionLeaseDeadlockError extends Error {
 }
 
 /** A waiter still blocked after this long is reported once; it keeps waiting, because late completion is still correct. */
-const LONG_WAIT_WARNING_MS = 60_000;
+const LONG_WAIT_WARNING_MS = 10_000;
 const SITE_FRAMES = 6;
 /** Nested acquisitions (one lease scope per key) stack this module's frames deep enough to bury the caller at V8's default limit. */
 const SITE_STACK_LIMIT = 60;
