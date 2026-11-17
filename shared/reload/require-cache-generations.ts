@@ -5,7 +5,7 @@
  * - releaseRetiredModules: cut every surviving path to retired module generations so they can be collected.
  * - rootLongLivedModules: load modules that outlive reloads under one permanent parent, since Node pins a module's first loader for life.
  * - readSourceSignatureSync: one source file's modification signature, for reloads that decide synchronously.
- * - createSourceTrackedModule: load one module subtree, reusing it until a source file changes, then swap in a fresh generation without leaking the old one.
+ * - createSourceTrackedModule: load one module subtree, reusing it until a source file changes, then swap in a fresh generation without leaking the old one; long-lived modules stay the process's copy.
  */
 import { statSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -27,6 +27,15 @@ interface LongLivedModuleRoot {
 const LONG_LIVED_ROOT_KEY = Symbol.for("workbench.reload.longLivedModuleRoot.v1");
 const PACKAGE_PATH = /[\\/]node_modules[\\/]/u;
 
+function installedLongLivedRoot() {
+  return Reflect.get(Module, LONG_LIVED_ROOT_KEY) as LongLivedModuleRoot | undefined;
+}
+
+/** Packages and modules a keep rule accepts; their generations belong to the process's reload graph alone. */
+function isLongLivedModule(filename: string) {
+  return PACKAGE_PATH.test(filename) || [...installedLongLivedRoot()?.keeps ?? []].some(rule => rule(filename));
+}
+
 /**
  * Node privately records, for life, the module that first required each module, and that record also reaches the
  * loader's original exports. A module outliving reloads (any package, or one `keep` accepts) first required by a
@@ -34,13 +43,12 @@ const PACKAGE_PATH = /[\\/]node_modules[\\/]/u;
  * module that asked still lists it among its children. Installed once per process; later calls only add `keep` rules.
  */
 export function rootLongLivedModules(keep?: (filename: string) => boolean) {
-  let state = Reflect.get(Module, LONG_LIVED_ROOT_KEY) as LongLivedModuleRoot | undefined;
+  let state = installedLongLivedRoot();
   if (!state) {
     const loader = Module as unknown as CommonJsLoader;
     const root = new Module("workbench:long-lived-modules") as NodeModule;
     const installed: LongLivedModuleRoot = { root, keeps: new Set() };
     const load = loader._load;
-    const longLived = (filename: string) => PACKAGE_PATH.test(filename) || [...installed.keeps].some(rule => rule(filename));
     loader._load = function loadLongLivedBeneathRoot(this: unknown, request, parent, isMain) {
       if (!parent || isMain || parent === root) return load.call(this, request, parent, isMain);
       let filename: string;
@@ -51,7 +59,7 @@ export function rootLongLivedModules(keep?: (filename: string) => boolean) {
       }
       // Builtins resolve to their names; everything else loads by the filename already resolved.
       if (!path.isAbsolute(filename)) return load.call(this, request, parent, isMain);
-      if (loader._cache[filename] || !longLived(filename)) return load.call(this, filename, parent, isMain);
+      if (loader._cache[filename] || !isLongLivedModule(filename)) return load.call(this, filename, parent, isMain);
       let exported: unknown;
       try {
         exported = load.call(this, filename, root, false);
@@ -155,14 +163,16 @@ export function createSourceTrackedModule<T>(loader: NodeRequire, moduleId: stri
 
   const loadFresh = async (): Promise<SourceTrackedGeneration<T>> => {
     const startedAtMs = Date.now();
-    for (const id of collectRequireCacheSubtree(loader, moduleId)) {
+    // Re-evaluating a long-lived module here would split it from the copy every other owner holds.
+    const owned = () => [...collectRequireCacheSubtree(loader, moduleId)].filter(id => !isLongLivedModule(id));
+    for (const id of owned()) {
       unreleased.add(loader.cache[id]!);
       delete loader.cache[id];
     }
     const value = loader(moduleId) as T;
     releaseRetiredModules(loader, unreleased);
     unreleased.clear();
-    const sources = [...collectRequireCacheSubtree(loader, moduleId)];
+    const sources = owned();
     const signatures = new Map(await Promise.all(sources.map(async (path) => {
       const source = await readSourceSignature(path);
       // An edit racing this load may not be in the compiled copy, so the next load must look again.

@@ -4,7 +4,7 @@
  * - SchemaCheck: one ordered bound, rewrite or refinement on a schema.
  * - schemaBuilders: zod's builder functions (`z.object`, `z.string`...) making nodes.
  * - schemaFallbacks: zod members nodes lacked and borrowed from real zod, by name, so far.
- * - isSchemaNode: whether a value is a node.
+ * - isSchemaNode: whether a value is a node, from any module generation.
  * - default SchemaNode: one schema as plain data with zod's methods once on a shared prototype; parsing compiles the
  *   schema's tree on first use and asks real zod only to explain failures.
  */
@@ -274,8 +274,12 @@ function withZodCheck(node: SchemaNode, build: (zod: typeof realZod) => RealSche
   return withCheck(node, { kind: "zod", value: build });
 }
 
+/** A brand, not `instanceof`: nodes outlive the module generation that built them, and reloads build a new class. */
+const SCHEMA_NODE = Symbol.for("workbench.schemaNode");
+Object.defineProperty(SchemaNode.prototype, SCHEMA_NODE, { value: true });
+
 export function isSchemaNode(value: unknown): value is SchemaNode {
-  return value instanceof SchemaNode;
+  return typeof value === "object" && value !== null && (value as { [SCHEMA_NODE]?: unknown })[SCHEMA_NODE] === true;
 }
 
 function lift(value: unknown): SchemaNode {

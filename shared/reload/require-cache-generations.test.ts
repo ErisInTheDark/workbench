@@ -10,7 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { createSourceTrackedModule } from "./require-cache-generations.ts";
+import { createSourceTrackedModule, rootLongLivedModules } from "./require-cache-generations.ts";
 
 function reachableModules(root: NodeModule) {
   const reached = new Set<NodeModule>();
@@ -64,6 +64,39 @@ test("source-tracked modules reload only after an edit and release the retired g
   assert.deepEqual(retired.map(module => path.basename(module.id)), [],
     "the owning module must only reach the current generation");
   assert.equal(host.module.children.filter(child => child.id === rootId).length, 1);
+});
+
+test("source-tracked reloads reuse long-lived modules the process loaded instead of splitting their generation", async context => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "workbench-source-tracked-kept-"));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  const write = (name: string, content: string, ageMs: number) => {
+    const file = path.join(directory, name);
+    writeFileSync(file, content);
+    const at = new Date(Date.now() - ageMs);
+    utimesSync(file, at, at);
+  };
+  write("kept.cjs", "exports.identity = {};\n", 60_000);
+  write("feature.cjs", "exports.version = 1;\n", 60_000);
+  write("root.cjs", "exports.kept = require('./kept.cjs');\nexports.feature = require('./feature.cjs');\n", 60_000);
+  write("host.cjs", "module.exports = { require };\n", 60_000);
+  const host = createRequire(path.join(directory, "entry.cjs"))("./host.cjs") as { require: NodeRequire };
+  context.after(() => {
+    for (const id of Object.keys(host.require.cache)) if (id.startsWith(directory)) delete host.require.cache[id];
+  });
+  const keptId = host.require.resolve("./kept.cjs");
+  rootLongLivedModules(filename => filename === keptId);
+  // The process graph loaded the long-lived module first; its exports are what every other owner holds.
+  const processKept = host.require("./kept.cjs") as { identity: object };
+  const tracked = createSourceTrackedModule<{ kept: { identity: object }; feature: { version: number } }>(
+    host.require, host.require.resolve("./root.cjs"),
+  );
+
+  assert.equal((await tracked.load()).kept, processKept);
+  write("feature.cjs", "exports.version = 2;\n", 30_000);
+  const edited = await tracked.load();
+  assert.equal(edited.feature.version, 2);
+  assert.equal(edited.kept, processKept);
+  assert.equal(host.require.cache[keptId]!.exports, processKept);
 });
 
 setFlagsFromString("--expose-gc");
