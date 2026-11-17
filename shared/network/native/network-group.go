@@ -37,7 +37,7 @@ type networkDevice struct {
 }
 
 func browsingDevice(nodeID, name string, online bool) (networkDevice, bool) {
-	if nodeID == "" || strings.HasPrefix(name, "wb-") { return networkDevice{}, false }
+	if nodeID == "" || internalAppNode(name) { return networkDevice{}, false }
 	return networkDevice{NodeID: nodeID, Name: name, Online: online}, true
 }
 
@@ -388,7 +388,7 @@ func (group *networkGroupController) discover(ctx context.Context, selection ...
 	revisions := make(map[string]uint64)
 	var unavailable []string
 	for _, peer := range status.Peer {
-		if !strings.HasPrefix(peer.HostName, "wb-") || peer.ID == "" || len(peer.TailscaleIPs) == 0 { continue }
+		if !internalAppNode(peer.HostName) || peer.ID == "" || len(peer.TailscaleIPs) == 0 { continue }
 		if !peer.Online { unavailable = append(unavailable, peer.HostName); continue }
 		candidate := networkMember{NodeID: string(peer.ID)}
 		for _, address := range peer.TailscaleIPs { candidate.Addresses = append(candidate.Addresses, address.String()) }

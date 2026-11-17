@@ -1,5 +1,5 @@
 // No exports. Protect discovery coalescing, cancellation, incomplete-publication and failed-probe re-probes, which bus
-// changes re-walk the tailnet, and non-tailnet rejection.
+// changes re-walk the tailnet, internal app node exclusion, and non-tailnet rejection.
 package main
 
 import (
@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
+	"tailscale.com/types/key"
 	"tailscale.com/types/netmap"
 )
 
@@ -54,6 +56,23 @@ func nextRetry(t *testing.T, done <-chan struct{}, timers <-chan chan time.Time)
 	case <-done:
 		t.Fatal("discovery stopped while a peer publication was incomplete")
 		return nil
+	}
+}
+
+func TestDiscoveryNeverProbesInternalAppNodes(t *testing.T) {
+	peer := func(id, hostName, address string) *ipnstate.PeerStatus {
+		return &ipnstate.PeerStatus{
+			ID: tailcfg.StableNodeID(id), HostName: hostName, DNSName: hostName + ".tailnet.ts.net.", Online: true,
+			TailscaleIPs: []netip.Addr{netip.MustParseAddr(address)},
+		}
+	}
+	status := &ipnstate.Status{Peer: map[key.NodePublic]*ipnstate.PeerStatus{
+		key.NewNode().Public(): peer("desk", "desk", "100.64.1.2"),
+		key.NewNode().Public(): peer("app", internalAppNodePrefix+"desk", "100.64.1.3"),
+	}}
+	peers := discoveryPeersFromStatus(status)
+	if len(peers) != 1 || peers[0].id != "desk" {
+		t.Fatalf("discovery peers = %#v, want only the host device", peers)
 	}
 }
 

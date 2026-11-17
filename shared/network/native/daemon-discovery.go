@@ -1,5 +1,6 @@
-// No exports. Own coalesced, cancellable discovery of known host-tailnet peers, re-probing incomplete publications and
-// briefly re-probing failed ones with backoff, and decide which host bus notifications re-walk the tailnet.
+// No exports. Own coalesced, cancellable discovery of known host-tailnet peers (never internal app nodes), re-probing
+// incomplete publications and briefly re-probing failed ones with backoff, and decide which host bus notifications
+// re-walk the tailnet.
 package main
 
 import (
@@ -22,6 +23,7 @@ import (
 
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
 )
 
 type daemonIdentity struct {
@@ -260,9 +262,13 @@ func hostDiscoveryPeers(ctx context.Context) ([]daemonDiscoveryPeer, error) {
 	client := &local.Client{}
 	status, err := client.Status(ctx)
 	if err != nil { return nil, err }
+	return discoveryPeersFromStatus(status), nil
+}
+
+func discoveryPeersFromStatus(status *ipnstate.Status) []daemonDiscoveryPeer {
 	peers := []daemonDiscoveryPeer{}
 	for _, peer := range status.Peer {
-		if peer.ID == "" || !peer.Online || len(peer.TailscaleIPs) == 0 { continue }
+		if peer.ID == "" || !peer.Online || len(peer.TailscaleIPs) == 0 || internalAppNode(peer.HostName) { continue }
 		address := peer.TailscaleIPs[0]
 		for _, candidate := range peer.TailscaleIPs {
 			if candidate.Is4() { address = candidate; break }
@@ -275,7 +281,7 @@ func hostDiscoveryPeers(ctx context.Context) ([]daemonDiscoveryPeer, error) {
 		peers = append(peers, daemonDiscoveryPeer{id: string(peer.ID), hostname: hostname, address: address})
 	}
 	sort.Slice(peers, func(left, right int) bool { return peers[left].id < peers[right].id })
-	return peers, nil
+	return peers
 }
 
 var daemonUUID = regexp.MustCompile(`^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$`)

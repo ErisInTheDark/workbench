@@ -55,6 +55,14 @@ const (
 	visTailnetPort uint16 = 52741
 )
 
+// Every installation's private app node joins the tailnet under this host-name prefix.
+const internalAppNodePrefix = "wb-"
+
+// Internal app nodes are never browsing devices or daemon hosts.
+func internalAppNode(hostName string) bool {
+	return strings.HasPrefix(hostName, internalAppNodePrefix)
+}
+
 // Ports the private node always opens; its daemon port must avoid them.
 var privateNodePorts = []uint16{443, 53, groupControlPort, visTailnetPort}
 
@@ -209,7 +217,7 @@ func newPrivateNetwork(parent context.Context, directory string, settings privat
 	node := &privateNetwork{
 		ctx: ctx, cancel: cancel, done: make(chan struct{}), ready: make(chan struct{}), directory: directory,
 		port: daemonPort, targets: targets, publish: publish, refresh: make(chan struct{}, 1),
-		server: &tsnet.Server{Dir: nodeDirectory, Hostname: "wb-" + stableNodeLabel(settings)},
+		server: &tsnet.Server{Dir: nodeDirectory, Hostname: internalAppNodePrefix + stableNodeLabel(settings)},
 		status: privateStatus{
 			modeStatus: modeStatus{Phase: "starting"}, Hostname: &host,
 			Addresses: []string{}, Pending: []pairingRequest{},
