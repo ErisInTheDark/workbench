@@ -32,6 +32,13 @@ import {
 /** Consecutive daemon failures back off from RESTART_DELAY_SECONDS, doubling up to this cap. */
 const MAX_RETRY_DELAY_MS = 60_000;
 
+/**
+ * libuv's file thread pool, fixed at daemon start. Its default of 4 let one project on a stalling disk hold every thread,
+ * so file reads for unrelated threads (message answers included) queued for tens of seconds. An explicit environment
+ * value still wins.
+ */
+const DAEMON_FILE_THREADS = "16";
+
 type RunnerChildResult = {
   error?: Error;
   exitCode: number | null;
@@ -224,7 +231,7 @@ export default class WorkbenchDaemonHost {
       });
       const child = container.spawn(process.execPath, ["--env-file-if-exists=.env.local", "--import", "tsx", "server/index.ts"], {
         cwd: daemonDirectoryPath,
-        env: { ...environment, WORKBENCH_DAEMON_LOOP: "1", FORCE_COLOR: "1" },
+        env: { UV_THREADPOOL_SIZE: DAEMON_FILE_THREADS, ...environment, WORKBENCH_DAEMON_LOOP: "1", FORCE_COLOR: "1" },
         stdio: ["ignore", "pipe", "pipe", "ipc"],
         windowsHide: true,
         detached: process.platform !== "win32",

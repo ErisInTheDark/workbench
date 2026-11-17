@@ -15,12 +15,15 @@ function poolThreads() {
   return Number.isInteger(configured) && configured > 0 ? Math.min(configured, MAX_POOL_THREADS) : DEFAULT_POOL_THREADS;
 }
 
+/** Bulk work gains little past a few threads (they mostly wait on the same disk), so a larger pool serves everything else. */
+const MAX_BULK_IO_SLOTS = 3;
+
 /**
- * Every async file read and zlib job in the process shares libuv's small thread pool, first come first served. A lane
- * one thread narrower than the pool keeps a thread free for a message submit's few reads however much Git work waits,
- * and bounds open files as a side effect.
+ * Every async file read and zlib job in the process shares libuv's thread pool, first come first served. A lane narrower
+ * than the pool keeps threads free for a message submit's few reads however much Git work waits, and bounds open files as
+ * a side effect.
  */
-export const BULK_IO_SLOTS = Math.max(1, poolThreads() - 1);
+export const BULK_IO_SLOTS = Math.max(1, Math.min(MAX_BULK_IO_SLOTS, poolThreads() - 1));
 
 /** Work outside any tracked operation shares one turn. */
 const UNTRACKED = {};

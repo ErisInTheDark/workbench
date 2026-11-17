@@ -37,11 +37,15 @@ const defaultOperations: WorkbenchAgentSkillCatalogOperations = {
 };
 
 export default class WorkbenchAgentSkillCatalogController {
+  private readonly operations: WorkbenchAgentSkillCatalogOperations;
+
   constructor(
     private readonly resolveProjectById: (projectId: string) => Promise<ResolvedProject>,
     private readonly containsGlobalGuidance: (provider: string, sections: string[]) => Promise<boolean[]>,
-    private readonly operations = defaultOperations,
-  ) {}
+    operations: Partial<WorkbenchAgentSkillCatalogOperations> = {},
+  ) {
+    this.operations = { ...defaultOperations, ...operations };
+  }
 
   async listAgents(projectId: string) {
     const project = await this.resolveProjectById(projectId);

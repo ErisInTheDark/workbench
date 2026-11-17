@@ -20,7 +20,7 @@ import { readThreadComponentTree, ThreadCompiledComponentSchema, ThreadCompiledS
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonDatabaseRegistration, DaemonRuntimeObjects } from "../daemon-runtime-objects";
-import { listProjectSkillsFromRoot } from "../lib/workbench/project/project-agents-folder";
+import WatchedProjectSkills from "../lib/workbench/skills/WatchedProjectSkills";
 import type WorkbenchThreadInstructionBuilder from "../thread/WorkbenchThreadInstructionBuilder";
 import type WorkbenchThreadInstructionPins from "../thread/WorkbenchThreadInstructionPins";
 import type WorkbenchServerSettings from "../lib/workbench/settings/WorkbenchServerSettings";
@@ -109,9 +109,13 @@ export default class WorkbenchThreadFactsFeature {
     const { context, database, lookup, projectCatalog, run, lease, providers } = ports;
     this.#lookup = lookup;
     this.#lease = lease;
+    const projectSkills = new WatchedProjectSkills();
+    this.#stops.push(() => projectSkills.dispose());
+    const listProjectSkills = (root: string) => projectSkills.read(root);
     const skillCatalog = this.skillCatalog = new WorkbenchAgentSkillCatalogController(
       (projectId) => projectCatalog.resolveProjectById(projectId),
       (provider, sections) => providers().get(ports.harnesses().resolveHarness(provider)).configuration.guidance.contains(sections),
+      { listProjectSkills },
     );
     this.instructionSelection = new WorkbenchThreadInstructionSelectionController({
       store: command => database.executeThreadInstructionSelection(command),
@@ -136,7 +140,7 @@ export default class WorkbenchThreadFactsFeature {
         const resolved = await target(thread.threadId);
         if (!resolved) return [];
         const owner = await projectCatalog.resolveProjectById(resolved.identity.projectId);
-        return workbenchLibrary.resolveWorkbenchActivatedSkills(await listProjectSkillsFromRoot(owner.rootPath), paths);
+        return workbenchLibrary.resolveWorkbenchActivatedSkills(await listProjectSkills(owner.rootPath), paths);
       },
       buildCatalog: async (thread, paths) => {
         const resolved = await target(thread.threadId);
@@ -157,7 +161,7 @@ export default class WorkbenchThreadFactsFeature {
         const resolved = await target(thread.threadId);
         if (!resolved) return [];
         const owner = await projectCatalog.resolveProjectById(resolved.identity.projectId);
-        return await workbenchLibrary.listWorkbenchSkillCatalog(await listProjectSkillsFromRoot(owner.rootPath));
+        return await workbenchLibrary.listWorkbenchSkillCatalog(await listProjectSkills(owner.rootPath));
       },
       noteSkills: (thread, entries) => ports.instructionPins.noteSkills(thread.threadId, entries),
       refreezeSkills: thread => ports.instructionPins.startFreshContext(thread.threadId),
@@ -223,7 +227,7 @@ export default class WorkbenchThreadFactsFeature {
         const owner = await projectCatalog.resolveProjectById(resolved.identity.projectId);
         const active = await skills.read(resolved.identity.threadId);
         return await workbenchLibrary.listActivatedSkillDefinitions(
-          await listProjectSkillsFromRoot(owner.rootPath), active.map(skill => skill.path),
+          await listProjectSkills(owner.rootPath), active.map(skill => skill.path),
         );
       },
       compileComponents: async (components, root, threadId) => await withComponentInput({ components, root }, async file => {
