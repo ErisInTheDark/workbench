@@ -2,7 +2,7 @@
  * Exports:
  * - defineGoSidecar: describe one repository-owned Go sidecar, its published platforms and isolated build cache.
  * - readGoOption: read the optional `--go <binary>` toolchain override.
- * - runSidecarGo: execute the selected Go toolchain inside a sidecar package with isolated caches.
+ * - runSidecarGo: execute the selected Go toolchain inside a sidecar package with isolated caches, dropping telemetry noise.
  * - sidecarSourceHash: fingerprint production Go sources through the shared runtime verifier.
  * - publishSidecar: build, validate and atomically publish every supported platform artifact.
  */
@@ -12,9 +12,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { createInterface } from "node:readline";
 import { register } from "tsx/cjs/api";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// Go's telemetry uploader reports when sandboxes deny its user config directory; it never affects the command.
+const GO_TELEMETRY_NOISE = /^error acquiring upload token: /u;
 const targets = Object.freeze({
   "windows-x64": { goos: "windows", extension: ".exe" },
   "linux-x64": { goos: "linux", extension: "" },
@@ -43,7 +46,7 @@ export async function runSidecarGo(sidecar, args, executable = process.env.GO_BI
     const child = spawn(executable, ["-C", sidecar.sourcePath, ...args], {
       cwd: root,
       windowsHide: true,
-      stdio: "inherit",
+      stdio: ["inherit", "inherit", "pipe"],
       env: {
         ...process.env,
         CGO_ENABLED: "0",
@@ -56,8 +59,11 @@ export async function runSidecarGo(sidecar, args, executable = process.env.GO_BI
         ...environment,
       },
     });
+    createInterface({ input: child.stderr, crlfDelay: Infinity }).on("line", line => {
+      if (!GO_TELEMETRY_NOISE.test(line)) process.stderr.write(`${line}\n`);
+    });
     child.once("error", reject);
-    child.once("exit", (code, signal) => {
+    child.once("close", (code, signal) => {
       if (code === 0) resolve();
       else reject(new Error(`${capitalize(sidecar.label)} Go command failed (${signal || code}).`));
     });
