@@ -2,8 +2,8 @@
  * Exports:
  * - WorkbenchTranscriptReaderOptions: canonical storage and metadata ports, without provider access.
  * - threadPayloadStatus: thread payload status derived from a saved Workbench lifecycle.
- * - default WorkbenchTranscriptReader: own canonical pages, latest-turn facts, history projection, single stored items and stored
- *   recovery facts.
+ * - default WorkbenchTranscriptReader: own canonical pages, latest-turn facts, history projection, undelivered steers, single
+ *   stored items and stored recovery facts.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -13,7 +13,7 @@ import type { WorkbenchTranscriptReadRequest, WorkbenchTranscriptSnapshot } from
 import { projectWorkbenchTranscript, projectWorkbenchTranscriptTurnRow } from "workbench-shared/workbench/transcript/workbench-transcript-projection";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import { endTurnItem } from "workbench-shared/workbench/thread/thread-turn-settlement";
-import { isTranscriptSideEntryItem, projectTranscriptSideEntries } from "workbench-shared/workbench/transcript/transcript-side-entries";
+import { heldSteerEntries, isTranscriptSideEntryItem, projectTranscriptSideEntries } from "workbench-shared/workbench/transcript/transcript-side-entries";
 import type { WorkbenchThreadPage, WorkbenchThreadPageResult } from "workbench-shared/workbench/thread/thread-actions";
 import { WorkbenchTranscriptRecoveryRequiredError } from "workbench-shared/workbench/thread/thread-actions";
 import type { WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
@@ -27,6 +27,7 @@ export interface WorkbenchTranscriptReaderOptions {
   readProviderCursor?(threadId: string, turnId: string): Promise<string | null | undefined>;
   readSnapshot(request: WorkbenchTranscriptReadRequest): Promise<WorkbenchTranscriptSnapshot | null>;
   readContext(threadId: string): Promise<WorkbenchTranscriptContextSnapshot | null>;
+  readHeldSteers(threadId: string): Promise<Parameters<typeof heldSteerEntries>[0] | null>;
   readMaterializedTurns(threadId: string, turnIds: readonly string[]): Promise<string[]>;
   readContextUsage(threadId: string): Promise<ThreadContextUsageSnapshot | null>;
   /** Per-tool-item approval outcomes for the loaded turns; hosts without approvals omit it. */
@@ -130,6 +131,13 @@ export default class WorkbenchTranscriptReader {
     const snapshot = await this.options.readContext(threadId);
     if (!snapshot) throw new Error("Canonical SQLite transcript history is unavailable.");
     return await this.withApprovals(threadId, this.content(snapshot));
+  }
+
+  /** Undelivered steers (pending, failed, interrupted), as whole-thread `history` lists them, without reading turn items. */
+  async heldSteers(threadId: string) {
+    const held = await this.options.readHeldSteers(threadId);
+    if (!held) throw new Error("Canonical SQLite transcript history is unavailable.");
+    return heldSteerEntries(held);
   }
 
   private async withApprovals<Content extends ReturnType<WorkbenchTranscriptReader["content"]>>(threadId: string, content: Content) {

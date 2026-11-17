@@ -204,6 +204,7 @@ export default class WorkbenchTurnRuntimeFeature {
       readProviderCursor: (threadId, turnId) => database.readTranscriptProviderCursor!(threadId, turnId),
       readSnapshot: request => transcript.read(request),
       readContext: threadId => database.readTranscriptContext!(threadId),
+      readHeldSteers: threadId => database.readTranscriptHeldSteers!(threadId),
       readMaterializedTurns: (threadId, turnIds) => transcript.readMaterializedTurnIds(threadId, turnIds),
       readContextUsage: threadId => transcript.readContextUsage(threadId),
       readApprovalOutcomes: (threadId, turnIds) => database.readApprovalOutcomes(threadId, turnIds),

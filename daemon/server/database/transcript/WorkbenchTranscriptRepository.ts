@@ -493,6 +493,44 @@ export default class WorkbenchTranscriptRepository {
     return this.read({ threadId, turnIds: materialized, turnLimit: 1 }, true);
   }
 
+  /**
+   * The held-steer rows `readContext` would return, without the thread's items: only delivered steers become items, so
+   * callers after undelivered ones need none of them, and reading a long thread's items took seconds.
+   */
+  readHeldSteers(threadId: string) {
+    return this.#database.transaction(() => {
+      let thread = this.#one(selectRows(coreTables.workbenchThreads, { where: { id: threadId } }));
+      if (!thread) {
+        const identity = this.#identity.resolve({ threadId: ThreadReferenceSchema.parse(threadId) });
+        if (identity) thread = this.#requiredThread(identity.threadId);
+      }
+      if (!thread) return null;
+      const owner = thread;
+      const materialized = new Set(this.#all(selectRows(coreTables.threadTurnMaterializations, {
+        where: { thread_id: owner.id },
+      })).map(({ turn_id }) => turn_id));
+      const turnIds = this.#all(selectRows(coreTables.threadTurns, { where: { thread_id: owner.id } }))
+        .filter(turn => materialized.has(turn.id))
+        .map(turn => owner.identity_origin === "workbench" && turn.identity_origin === "legacy"
+          ? this.#identity.resolveTurn({ threadId: WorkbenchThreadIdSchema.parse(owner.id), turnId: TurnReferenceSchema.parse(turn.id) })!.turnId
+          : turn.id);
+      const threadHeldSteers = this.#all(selectRows(heldSteerTables.threadHeldSteers, {
+        where: { thread_id: owner.id },
+        whereIn: { turn_id: turnIds },
+        orderBy: [{ column: "id" }],
+      }));
+      return {
+        thread: { id: owner.id },
+        rows: {
+          threadHeldSteers,
+          threadHeldSteerParts: this.#all(selectRows(heldSteerTables.threadHeldSteerParts, {
+            whereIn: { steer_id: threadHeldSteers.map(({ id }) => id) },
+          })),
+        },
+      };
+    })();
+  }
+
   read(request: WorkbenchTranscriptReadRequest, contextOnly = false): WorkbenchTranscriptContextSnapshot | null {
     if (!Number.isInteger(request.turnLimit) || request.turnLimit <= 0) {
       throw new Error("Transcript turnLimit must be a positive integer");

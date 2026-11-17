@@ -69,7 +69,7 @@ test("SQL reads select the exact window and retain answered interactions without
       .find(({ reference }) => reference === "message-0")?.item_identity_id;
     assert.ok(firstMessageId);
     const canonical = new WorkbenchTranscriptReader({
-      readSnapshot: async input => repository.read(input), readContext: async id => repository.readContext(id),
+      readSnapshot: async input => repository.read(input), readContext: async id => repository.readContext(id), readHeldSteers: async id => repository.readHeldSteers(id),
       readMaterializedTurns: async (id, turns) => repository.readMaterializedTurnIds(id, turns),
       readContextUsage: async id => repository.readContextUsage(id),
       readMetadata: async () => ({ entry: null, harness: "codex" }),

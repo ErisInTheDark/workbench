@@ -55,7 +55,7 @@ export default class WorkbenchInteractionsFeature {
     harnesses: WorkbenchHarnessController;
     providers: WorkbenchProviderDispatcher;
     turnLiveness: Pick<WorkbenchThreadTurnLiveness, "read">;
-    transcriptReader: Pick<WorkbenchTranscriptReader, "history">;
+    transcriptReader: Pick<WorkbenchTranscriptReader, "heldSteers">;
     publishRuntime(threadId: string, change: Partial<ThreadRuntime>): void;
     gitArc: Pick<WorkbenchGitArcFeature, "checkActiveClaimPaths">;
     log: ProcessLogPort;
@@ -131,7 +131,7 @@ export default class WorkbenchInteractionsFeature {
         const turn = await lookup.provider(harness).threads.latestTurn(threadId);
         return turn ? { id: turn.id, live: await ports.turnLiveness.read(threadId, harness) } : null;
       },
-      readSteers: async threadId => (await ports.transcriptReader.history(threadId)).steerEntries,
+      readSteers: threadId => ports.transcriptReader.heldSteers(threadId),
       record: transcript.record.bind(transcript),
       now: Date.now,
       log: ports.log,

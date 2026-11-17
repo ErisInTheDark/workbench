@@ -75,7 +75,7 @@ async function createThreadReadHarness(
   const storageRoot = temporary.path;
   const sentRequests: JsonRpcRequest[] = [];
   const sqliteReader = new CodexStoredTranscriptAdapter(new WorkbenchTranscriptReader({
-    readSnapshot: async () => null, readContext: async () => null,
+    readSnapshot: async () => null, readContext: async () => null, readHeldSteers: async () => null,
     readMaterializedTurns: async () => [], readContextUsage: async () => null,
     readMetadata: async () => ({ entry: null, harness: "codex" }),
   }));

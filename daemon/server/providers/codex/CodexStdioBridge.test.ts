@@ -2380,7 +2380,7 @@ async function recordingFixture(nativeLocation = "C:/repo", existingTurn = false
   const repository = new WorkbenchTranscriptRepository(database);
   const sqliteReader = new CodexStoredTranscriptAdapter(new WorkbenchTranscriptReader({
     readSnapshot: async request => repository.read(request),
-    readContext: async threadId => repository.readContext(threadId),
+    readContext: async threadId => repository.readContext(threadId), readHeldSteers: async threadId => repository.readHeldSteers(threadId),
     readMaterializedTurns: async (threadId, turnIds) => repository.readMaterializedTurnIds(threadId, turnIds),
     readContextUsage: async threadId => repository.readContextUsage(threadId),
     readMetadata: async () => ({ entry: null, harness: "codex" }),
@@ -2580,7 +2580,7 @@ test("SQL context pages settle provider bodies and then read without legacy stor
   const requests: JsonRpcRequest[] = [];
   const reader = new CodexStoredTranscriptAdapter(new WorkbenchTranscriptReader({
     readSnapshot: async request => repository.read(request),
-    readContext: async id => repository.readContext(id),
+    readContext: async id => repository.readContext(id), readHeldSteers: async id => repository.readHeldSteers(id),
     readMaterializedTurns: async (id, turns) => repository.readMaterializedTurnIds(id, turns),
     readContextUsage: async id => repository.readContextUsage(id),
     readMetadata: async () => ({ entry: null, harness: "codex" }),

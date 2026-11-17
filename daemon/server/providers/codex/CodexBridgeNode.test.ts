@@ -193,7 +193,7 @@ test("canonical history does not initialise the native bridge", async (t) => {
   const registrations = {
     transcriptReader: new WorkbenchTranscriptReader({
       readSnapshot: async request => repository.read(request),
-      readContext: async id => repository.readContext(id),
+      readContext: async id => repository.readContext(id), readHeldSteers: async id => repository.readHeldSteers(id),
       readMaterializedTurns: async (id, turns) => repository.readMaterializedTurnIds(id, turns),
       readContextUsage: async () => null,
       readMetadata: async () => ({ entry: null, harness: "codex" }),

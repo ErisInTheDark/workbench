@@ -90,6 +90,10 @@ export const transcriptRequests = {
     read: "transcript",
     run: ({ transcripts }, threadId: string) => transcripts.readContext(threadId),
   }),
+  readTranscriptHeldSteers: defineDatabaseRequest({
+    read: "transcript",
+    run: ({ transcripts }, threadId: string) => transcripts.readHeldSteers(threadId),
+  }),
   readPendingCompactionHandoff: defineDatabaseRequest({
     read: "transcript",
     run: ({ transcripts }, threadId: string) => transcripts.readPendingCompactionHandoff(threadId),

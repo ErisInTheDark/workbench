@@ -34,7 +34,7 @@ test("canonical pages traverse mixed-provider turns without provider reads", asy
   const reader = new WorkbenchTranscriptReader({
     readProviderCursor: async (id, turnId) => repository.readProviderPreviousCursor(id, turnId),
     readSnapshot: async request => repository.read(request),
-    readContext: async id => repository.readContext(id),
+    readContext: async id => repository.readContext(id), readHeldSteers: async id => repository.readHeldSteers(id),
     readMaterializedTurns: async (id, ids) => repository.readMaterializedTurnIds(id, ids),
     readContextUsage: async id => repository.readContextUsage(id),
     readMetadata: async () => ({
@@ -106,7 +106,7 @@ test("the latest turn comes from the turn catalog without reading any turn's ite
   const requests: unknown[] = [];
   const reader = new WorkbenchTranscriptReader({
     readSnapshot: async request => { requests.push(request.turnIds); return repository.read(request); },
-    readContext: async id => repository.readContext(id),
+    readContext: async id => repository.readContext(id), readHeldSteers: async id => repository.readHeldSteers(id),
     readMaterializedTurns: async (id, ids) => repository.readMaterializedTurnIds(id, ids),
     readContextUsage: async id => repository.readContextUsage(id),
     readMetadata: async () => ({ entry: null, harness: "claude" }),
@@ -136,7 +136,7 @@ test("empty canonical history and retained interaction facts need no provider in
   }]);
   const reader = new WorkbenchTranscriptReader({
     readSnapshot: async request => repository.read(request),
-    readContext: async id => repository.readContext(id),
+    readContext: async id => repository.readContext(id), readHeldSteers: async id => repository.readHeldSteers(id),
     readMaterializedTurns: async (id, ids) => repository.readMaterializedTurnIds(id, ids),
     readContextUsage: async id => repository.readContextUsage(id),
     readMetadata: async () => ({ entry: null, harness: "opencode" }),
@@ -231,7 +231,7 @@ test("turn-scoped history reads only the named turns, and reads the whole thread
   }])]);
   const reader = new WorkbenchTranscriptReader({
     readSnapshot: async request => repository.read(request),
-    readContext: async id => repository.readContext(id),
+    readContext: async id => repository.readContext(id), readHeldSteers: async id => repository.readHeldSteers(id),
     readMaterializedTurns: async (id, ids) => repository.readMaterializedTurnIds(id, ids),
     readContextUsage: async id => repository.readContextUsage(id),
     readMetadata: async () => ({ entry: null, harness: "codex" }),
@@ -249,6 +249,46 @@ test("turn-scoped history reads only the named turns, and reads the whole thread
     const fallback = await reader.history(threadId, [turns[0]!]);
     assert.equal("scopedTurnIds" in fallback, false, "an unmaterialised turn cannot be read alone");
     assert.deepEqual(fallback.steerEntries.map(entry => entry.entryKey), ["steer-1"]);
+  } finally { database.close(); }
+});
+
+test("held steers equal whole-history undelivered steers without reading the transcript's items", async () => {
+  const database = new Database(":memory:");
+  installWorkbenchDatabaseSchema(database);
+  const repository = new WorkbenchTranscriptRepository(database);
+  const threadId = WorkbenchThreadIdSchema.parse("held-steers");
+  const turns = ["expired", "current"].map(id => WorkbenchTurnIdSchema.parse(id));
+  const steer = (turnId: (typeof turns)[number], entryKey: string, status: "pending" | "interrupted" | "failed" | "dismissed" | "sent") => ({
+    kind: "steer" as const, observedAt: 3,
+    entry: { threadId, turnId, entryKey, input: [{ type: "text" as const, text: entryKey, text_elements: [] }],
+      status, attemptedAt: 2, resolvedAt: status === "pending" ? null : 3, requestId: null, canonicalItemId: null, error: null },
+  });
+  repository.settle([{
+    kind: "thread", threadId, projectId: testProjectIds.project, projectRoot: "/repo",
+    title: "held", createdAt: 1, updatedAt: 3, activityAt: 3,
+  }, ...turns.map((turnId, index) => ({
+    kind: "turn" as const, threadId, turnId, turnIndex: index, harnessId: "codex",
+    nativeLocation: "/repo", nativeThreadId: NativeThreadIdSchema.parse("native"),
+    nativeTurnId: NativeTurnIdSchema.parse(`native-${index}`), state: "completed" as const,
+    createdAt: index + 1, startedAt: index + 1, endedAt: index + 2, durationMs: 1,
+  })),
+  steer(turns[0]!, "on-expired-turn", "interrupted"),
+  steer(turns[1]!, "pending", "pending"), steer(turns[1]!, "failed", "failed"),
+  steer(turns[1]!, "dismissed", "dismissed"), steer(turns[1]!, "delivered", "sent")]);
+  database.prepare("DELETE FROM thread_turn_materializations WHERE turn_id = ?").run(turns[0]);
+  const reader = new WorkbenchTranscriptReader({
+    readSnapshot: async request => repository.read(request),
+    readContext: async id => repository.readContext(id),
+    readHeldSteers: async id => repository.readHeldSteers(id),
+    readMaterializedTurns: async (id, ids) => repository.readMaterializedTurnIds(id, ids),
+    readContextUsage: async id => repository.readContextUsage(id),
+    readMetadata: async () => ({ entry: null, harness: "codex" }),
+  });
+  try {
+    const undelivered = (await reader.history(threadId)).steerEntries.filter(entry => entry.status !== "sent");
+    assert.deepEqual(undelivered.map(entry => entry.entryKey).sort(), ["failed", "pending"]);
+    assert.deepEqual(await reader.heldSteers(threadId), undelivered);
+    await assert.rejects(reader.heldSteers("missing-thread"), /unavailable/u);
   } finally { database.close(); }
 });
 
@@ -288,7 +328,7 @@ test("canonical pages retain delivered steer state and stored context usage", as
   t.mock.method(console, "error", (...args: object[]) => { warnings.push(args); });
   const reader = new WorkbenchTranscriptReader({
     readSnapshot: async request => repository.read(request),
-    readContext: async id => repository.readContext(id),
+    readContext: async id => repository.readContext(id), readHeldSteers: async id => repository.readHeldSteers(id),
     readMaterializedTurns: async (id, ids) => repository.readMaterializedTurnIds(id, ids),
     readContextUsage: async id => {
       if (usageFailure) throw new Error("private storage details");

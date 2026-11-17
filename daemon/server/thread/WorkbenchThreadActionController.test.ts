@@ -59,7 +59,7 @@ function fixture(providerWarning?: string) {
     compaction: { compact: unused },
     approvals: { list: () => [] },
     reconciliation: { reconcile: unused },
-    transcripts: { readPage: unused, history: unused, readItem: unused },
+    transcripts: { readPage: unused, history: unused, heldSteers: unused, readItem: unused },
     transcript: { record: async observations => { recorded.push(...observations); return undefined as never; }, read: unused },
     shells: {
       stopCall: () => { throw new Error("Unexpected call stop."); },
@@ -491,7 +491,7 @@ function heldSteer(status: string) {
 }
 
 function withSteer(f: ReturnType<typeof fixture>, status: string) {
-  f.owners.transcripts.history = async () => ({ steerEntries: [heldSteer(status)] }) as never;
+  f.owners.transcripts.heldSteers = async () => [heldSteer(status)] as never;
 }
 
 test("dismissing an undelivered steer records the user's final word, and held steers cannot be dismissed", async () => {
@@ -536,13 +536,13 @@ test("a new turn receives the thread's undelivered agent messages oldest first, 
   const f = fixture();
   const live: string[] = [];
   f.provider.threads.isTurnLive = async (_threadId, turnId) => { live.push(turnId); return true; };
-  f.owners.transcripts.history = async () => ({ steerEntries: [
+  f.owners.transcripts.heldSteers = async () => [
     agentSteer("later", "interrupted", 30),
     { ...heldSteer("interrupted"), itemId: "user-steer" },
     agentSteer("earlier", "failed", 10),
     agentSteer("still-held", "pending", 20),
     agentSteer("already-dismissed", "dismissed", 5),
-  ] }) as never;
+  ] as never;
   await f.controller.resendUndeliveredAgentMessages("wb-thread", "new-turn");
   const sent = f.messages as Array<{ intent: string; expectedTurnId: string; input: Array<{ text: string }>; clientMessageId: string }>;
   assert.deepEqual(sent.map(message => [message.intent, message.expectedTurnId, message.input[0]!.text.includes("note earlier")]), [
@@ -558,13 +558,13 @@ test("a new turn receives the thread's undelivered agent messages oldest first, 
 test("agent messages stay undelivered when the new turn already ended or the steer fails", async () => {
   const ended = fixture();
   ended.provider.threads.isTurnLive = async () => false;
-  ended.owners.transcripts.history = async () => ({ steerEntries: [agentSteer("held", "interrupted", 1)] }) as never;
+  ended.owners.transcripts.heldSteers = async () => [agentSteer("held", "interrupted", 1)] as never;
   await ended.controller.resendUndeliveredAgentMessages("wb-thread", "gone-turn");
   assert.deepEqual([ended.messages, ended.recorded], [[], []]);
 
   const failed = fixture();
   failed.provider.threads.isTurnLive = async () => true;
-  failed.owners.transcripts.history = async () => ({ steerEntries: [agentSteer("first", "interrupted", 1), agentSteer("second", "interrupted", 2)] }) as never;
+  failed.owners.transcripts.heldSteers = async () => [agentSteer("first", "interrupted", 1), agentSteer("second", "interrupted", 2)] as never;
   failed.provider.threads.submit = async () => { throw new Error("turn ended meanwhile"); };
   await assert.rejects(failed.controller.resendUndeliveredAgentMessages("wb-thread", "new-turn"), /turn ended meanwhile/);
   assert.deepEqual(failed.recorded, []);
@@ -586,10 +586,10 @@ test("a held agent message is recorded pending on the latest turn, needs the use
 
   const next = fixture();
   next.provider.threads.isTurnLive = async () => true;
-  next.owners.transcripts.history = async () => ({ steerEntries: [
+  next.owners.transcripts.heldSteers = async () => [
     { ...agentSteer("waiting", "pending", 1), entryKey: `${AGENT_HOLD_ENTRY_PREFIX}waiting` },
     agentSteer("other-pending", "pending", 2),
-  ] }) as never;
+  ] as never;
   await next.controller.resendUndeliveredAgentMessages("wb-thread", "new-turn");
   assert.deepEqual((next.messages as Array<{ intent: string; input: Array<{ text: string }> }>)
     .map(message => [message.intent, message.input[0]!.text.includes("note waiting")]), [["steer", true]]);
@@ -601,7 +601,7 @@ test("overlapping turn starts resend each stranded agent message once", async ()
   const f = fixture();
   f.provider.threads.isTurnLive = async () => true;
   let steers = [agentSteer("only", "interrupted", 1)];
-  f.owners.transcripts.history = async () => ({ steerEntries: steers }) as never;
+  f.owners.transcripts.heldSteers = async () => steers as never;
   f.owners.transcript.record = async observations => {
     f.recorded.push(...observations);
     steers = [];

@@ -2,6 +2,7 @@
  * Exports:
  * - TranscriptSideEntries: questionnaire and steer history derived from one transcript snapshot.
  * - projectTranscriptSideEntries: derive them from projected turns plus the snapshot's input and held-steer rows.
+ * - heldSteerEntries: undelivered steers (pending, failed, interrupted), which only the held-steer rows record.
  * - isTranscriptSideEntryItem: items that are history entries rather than visible turn content.
  */
 import type { WorkbenchQuestionnaireHistoryEntry, WorkbenchSteerHistoryEntry } from "../../types.ts";
@@ -39,7 +40,10 @@ function heldSteerInput(part: SnapshotRows["threadHeldSteerParts"][number]): Use
 }
 
 /** Held steers sit outside the transcript; history offers every one the user has not dismissed. */
-function heldSteerEntries(snapshot: Pick<WorkbenchTranscriptSnapshot, "rows" | "thread">): WorkbenchSteerHistoryEntry[] {
+export function heldSteerEntries(snapshot: {
+  rows: Pick<SnapshotRows, "threadHeldSteers" | "threadHeldSteerParts">;
+  thread: Pick<WorkbenchTranscriptSnapshot["thread"], "id">;
+}): WorkbenchSteerHistoryEntry[] {
   const partsBySteer = new Map<number, SnapshotRows["threadHeldSteerParts"]>();
   for (const part of snapshot.rows.threadHeldSteerParts) {
     partsBySteer.set(part.steer_id, [...partsBySteer.get(part.steer_id) ?? [], part]);

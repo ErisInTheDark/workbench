@@ -55,7 +55,7 @@ export interface WorkbenchThreadActionOwners {
   compaction: Pick<WorkbenchThreadCompactionController, "compact">;
   approvals: Pick<WorkbenchApprovalController, "list">;
   reconciliation: Pick<WorkbenchTranscriptReconciliationController, "reconcile">;
-  transcripts: Pick<WorkbenchTranscriptReader, "readPage" | "history" | "readItem">;
+  transcripts: Pick<WorkbenchTranscriptReader, "readPage" | "history" | "heldSteers" | "readItem">;
   /** Canonical transcript writes for Workbench-owned steer decisions and vis ends; latest-turn reads for shell stops and vis ends. */
   transcript: Pick<DaemonTranscriptRegistration, "record" | "read">;
   /** Running wb shell calls the user can stop. */
@@ -425,7 +425,7 @@ export default class WorkbenchThreadActionController {
   /** Only an undelivered steer can be resent or dismissed; a pending one is still held for delivery. */
   private async undeliveredSteer({ threadId, itemId }: WorkbenchThreadSteerTarget) {
     const { identity } = await this.target(threadId);
-    const entry = (await this.owners.transcripts.history(identity.threadId)).steerEntries
+    const entry = (await this.owners.transcripts.heldSteers(identity.threadId))
       .find(candidate => candidate.itemId === itemId);
     if (!entry) throw new Error("The steer is no longer in this thread's history.");
     if (entry.status !== "failed" && entry.status !== "interrupted") {
@@ -520,7 +520,7 @@ export default class WorkbenchThreadActionController {
   /** What the user sent that this turn never delivered, oldest first: auto resume sends it instead of leaving it behind. */
   async undeliveredUserSteers(threadId: string, turnId: string) {
     const { identity } = await this.target(threadId);
-    return (await this.owners.transcripts.history(identity.threadId)).steerEntries
+    return (await this.owners.transcripts.heldSteers(identity.threadId))
       .filter(entry => (entry.status === "failed" || entry.status === "interrupted") && entry.turnId === turnId
         && entry.itemId && !readWorkbenchAgentMessageInput(entry.input))
       .sort((left, right) => left.attemptedAt - right.attemptedAt)
@@ -575,7 +575,7 @@ export default class WorkbenchThreadActionController {
 
   private async redeliverAgentMessages(threadId: string, turnId: string) {
     const { identity, provider } = await this.target(threadId);
-    const stranded = (await this.owners.transcripts.history(identity.threadId)).steerEntries
+    const stranded = (await this.owners.transcripts.heldSteers(identity.threadId))
       .filter(entry => (entry.status === "failed" || entry.status === "interrupted"
           || (entry.status === "pending" && entry.entryKey.startsWith(AGENT_HOLD_ENTRY_PREFIX)))
         && entry.itemId && readWorkbenchAgentMessageInput(entry.input))
