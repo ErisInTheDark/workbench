@@ -173,22 +173,27 @@ function thinSamples(samples: readonly RateSample[], limit: number) {
 }
 
 /**
- * The same account seen from several machines is one history, so its samples union. Different accounts stay apart, and
- * limits without a known account stay with the machine that read them, since nothing says whose they are.
+ * The same account seen from several machines is one history, so its samples union and it names every machine that
+ * reported it. Different accounts stay apart, and limits without a known account stay with the machine that read
+ * them, since nothing says whose they are.
  */
 function mergeLimits(sources: readonly StatsMergeSource<Section<"limits">>[]): Section<"limits"> {
   const series = new Map<string, Section<"limits">["rateLimits"][number]>();
   for (const { daemonId, data } of sources) for (const limit of data.rateLimits) {
     const key = `${limit.harness}\0${limit.account?.key ?? `machine:${daemonId}`}\0${limit.limitId}`;
-    const current = series.get(key);
-    if (!current) {
-      series.set(key, { ...limit, samples: [...limit.samples] });
+    const existing = series.get(key);
+    if (!existing) {
+      series.set(key, { ...limit, daemonIds: [daemonId], samples: [...limit.samples] });
       continue;
     }
-    const byTime = new Map([...current.samples, ...limit.samples].map((sample) => [sample.observedAt, sample]));
-    current.samples = thinSamples([...byTime.values()].sort((left, right) => left.observedAt - right.observedAt), WORKBENCH_STATS_MAX_LIMIT_SAMPLES);
-    current.limitName ??= limit.limitName;
-    if (current.account && limit.account?.label) current.account = { ...current.account, label: limit.account.label };
+    const byTime = new Map([...existing.samples, ...limit.samples].map((sample) => [sample.observedAt, sample]));
+    existing.samples = thinSamples([...byTime.values()].sort((left, right) => left.observedAt - right.observedAt), WORKBENCH_STATS_MAX_LIMIT_SAMPLES);
+    existing.limitName ??= limit.limitName;
+    existing.confirmedAt = Math.max(existing.confirmedAt, limit.confirmedAt);
+    // Signed in on any machine is signed in.
+    existing.current ||= limit.current;
+    existing.daemonIds = [...new Set([...existing.daemonIds ?? [], daemonId])];
+    if (existing.account && limit.account?.label) existing.account = { ...existing.account, label: limit.account.label };
   }
   return { ...frameSource(sources).data, generatedAt: Math.max(...sources.map(({ data }) => data.generatedAt)), rateLimits: [...series.values()] };
 }

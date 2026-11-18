@@ -14,6 +14,7 @@ import { OPENCODE_COMMENTARY_HINT, registerOpenCodeCommentaryTool } from "./open
 import { registerOpenCodeEndTurnTool } from "./open-code-end-turn-tool";
 import CommandCodeQuotaController from "./quota/CommandCodeQuotaController";
 import { readOpenCodeGoQuota, resolveOpenCodeGoCredential } from "./quota/opencode-go-quota";
+import { readSyntheticQuota } from "./quota/synthetic-quota";
 import { resolveOpenCodeProviderCredential } from "./quota/provider-credential";
 import {
   isOpenCodeWorkbenchToolName,
@@ -88,6 +89,10 @@ export function createOpenCodeWorkbenchPlugin(
           resolveCredential: () => resolveOpenCodeGoCredential(context),
         }),
         commandCodeQuota: async (_input, { signal }) => commandCode.read(signal),
+        syntheticQuota: async (_input, { signal }) => readSyntheticQuota({
+          signal,
+          resolveCredential: () => resolveOpenCodeProviderCredential(context, "synthetic"),
+        }),
       }).catch(async error => {
         const closed = await Promise.allSettled([tools.dispose(), commandCode.dispose()]);
         throw new AggregateError([error, ...closed.flatMap(result => result.status === "rejected" ? [result.reason] : [])],

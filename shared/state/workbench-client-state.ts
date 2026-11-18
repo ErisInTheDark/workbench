@@ -88,6 +88,7 @@ export type WorkbenchTranscriptModeValue = "compare" | "json" | "sqlite";
 export type WorkbenchGlobalPreference =
   | {
     key:
+      | "composerLimitsDetailed"
       | "composerSpellCheck"
       | "editorSpellCheck"
       | "projectStatusCountsExpanded"
@@ -268,7 +269,7 @@ const preferenceBoolean = z.object({
     "composerSpellCheck", "editorSpellCheck", "projectStatusCountsExpanded", "projectsOpen",
     "reactDevelopmentMode", "reloadNecessaryOpen", "showUnopenableFiles", "sidebarCollapsed",
     "threadAnimationPerParagraph", "threadCodeBlockWrap", "threadCodeDetails", "threadGitArcProposalsOpen", "threadVisOpen",
-    "threadModeDenials", "threadUnknownToolCalls", "voiceInputEnabled",
+    "threadModeDenials", "threadUnknownToolCalls", "voiceInputEnabled", "composerLimitsDetailed",
   ]),
   value: z.boolean(),
 });
@@ -390,7 +391,7 @@ export const WorkbenchClientStateIdentitySchema = z.discriminatedUnion("kind", [
     "editorFontFamily", "appPort", "editorFontSize", "projectTimeGroupCount", "fileOpenBehavior",
     "harness", "theme", "transcriptProjectionMode", "gitPeerSyncMode",
     "openMarkdownFilesWith", "openSvgFilesWith", "openOtherFilesWith", "userName", "markTags", "threadAnimationStyle",
-    "threadAnimationPerParagraph", "threadModeDenials", "threadUnknownToolCalls",
+    "threadAnimationPerParagraph", "threadModeDenials", "threadUnknownToolCalls", "composerLimitsDetailed",
   ]) }),
   z.object({ kind: z.literal("logicalProjectPreference"), logicalProjectId: LogicalProjectIdSchema,
     key: z.enum(logicalProjectPreferenceKeys) }),

@@ -2,26 +2,29 @@
 
 /*
  * Exports:
- * - default WorkbenchStatsLimitMeter: one limit window's what-is-left gauge with even-rationing notches; hovering or stepping
- *   through it by keyboard highlights a notch or the share between notches, and its header compares them with an even pace.
+ * - LimitConcern: how worrying a window's pace is, which tones its gauge.
+ * - default WorkbenchStatsLimitMeter: one limit window's what-is-left gauge with even-rationing notches (none for a
+ *   refilling window); hovering or stepping through it by keyboard highlights a notch or the share between notches, and
+ *   its header compares them with an even pace.
  */
-import { useRef, useState, type KeyboardEvent } from "react";
-import type { WorkbenchStatsSectionData } from "workbench-shared/workbench/stats/workbench-stats-contract";
-import { formatPercent, formatResetIn } from "../stats-formatters";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
+import { formatPercent } from "../stats-formatters";
 import StatsTrend from "../StatsTrend";
+import { CircleIcon, MinusIcon } from "../../workbench-icons";
 import { rationParts, rationStepMinutes, type RationPart, type RationShare } from "./stats-ration";
-
-type RateWindow = NonNullable<WorkbenchStatsSectionData<"limits">["rateLimits"][number]["samples"][number]["primary"]>;
 
 /** Pointer distance, in pixels, within which a notch wins over the share around it. */
 const MARK_REACH_PX = 5;
 
+export type LimitConcern = "ok" | "warn" | "bad";
+
 /** Highlights are a brighter, more vivid take on the bar's hue, shared by a highlighted share and its notch circles. */
-function pressure(usedPercent: number) {
-  return usedPercent >= 85 ? { bar: "bg-hue-25", text: "text-hue-25", highlight: "bg-hue-bright-25", border: "border-hue-bright-25" }
-    : usedPercent >= 60 ? { bar: "bg-hue-75", text: "text-hue-75", highlight: "bg-hue-bright-75", border: "border-hue-bright-75" }
-      : { bar: "bg-hue-150", text: "text-hue-150", highlight: "bg-hue-bright-150", border: "border-hue-bright-150" };
-}
+const TONES: Record<LimitConcern, { bar: string; highlight: string; border: string }> = {
+  bad: { bar: "bg-hue-25", highlight: "bg-hue-bright-25", border: "border-hue-bright-25" },
+  warn: { bar: "bg-hue-75", highlight: "bg-hue-bright-75", border: "border-hue-bright-75" },
+  ok: { bar: "bg-hue-150", highlight: "bg-hue-bright-150", border: "border-hue-bright-150" },
+};
 
 const DAY_MS = 86_400_000;
 
@@ -39,8 +42,7 @@ function formatWhen(share: RationShare, durationMinutes: number, now: number) {
 /** Ahead of an even pace is good news: more is left, or more can be spent, than an even pace would allow. */
 function Versus({ actual, ideal }: { actual: number; ideal: number }) {
   const difference = actual - ideal;
-  const sign = Math.abs(difference) < 0.5 ? "" : difference > 0 ? "+" : "−";
-  return <StatsTrend better="up" change={difference} label={`${sign}${formatPercent(Math.abs(difference))}`} size={12} />;
+  return <StatsTrend better="up" change={difference} label={formatPercent(Math.abs(difference))} size={12} />;
 }
 
 /** The hovered item reads bold and full-contrast; its neighbour fades back. */
@@ -49,21 +51,33 @@ function Item({ durationMinutes, focused, now, part }: { durationMinutes: number
   if (part.kind === "mark" && part.edge === "reset") return <span className={emphasis}>reset</span>;
   return (
     <span className={`inline-flex items-center gap-1 whitespace-nowrap ${emphasis}`}>
-      {part.kind === "share" ? <span>{formatWhen(part, durationMinutes, now)}</span> : null}
+      {/* A circle reads as a notch and a line as the stretch of bar between notches, matching what is highlighted. */}
+      {part.kind === "share"
+        ? <><MinusIcon className="shrink-0" size={12} /><span>{formatWhen(part, durationMinutes, now)}</span></>
+        : <CircleIcon className="shrink-0" size={12} />}
       <span className="text-text">{formatPercent(part.kind === "share" ? part.sharePercent : part.leftPercent)}</span>
       <Versus actual={part.kind === "share" ? part.sharePercent : part.leftPercent} ideal={part.idealPercent} />
     </span>
   );
 }
 
-export default function WorkbenchStatsLimitMeter({ label, now, window }: { label: string; now: number; window: RateWindow }) {
+export default function WorkbenchStatsLimitMeter({ concern, label, now, onLabelPress, readout, window }: {
+  concern: LimitConcern;
+  label: string;
+  /** Makes the label a control, such as folding the window away, for keyboards and assistive technology. */
+  onLabelPress?: { action: string; press(): void };
+  now: number;
+  /** What the right of the label line says while nothing is inspected. */
+  readout: ReactNode;
+  window: WorkbenchRateLimitWindow;
+}) {
   const track = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState<number | null>(null);
   const left = Math.max(0, 100 - window.usedPercent);
-  const tone = pressure(window.usedPercent);
-  const resetIn = formatResetIn(window.resetsAt, now);
-  const parts = rationParts({ ...window, leftPercent: left }, now);
-  const durationMinutes = window.durationMinutes ?? 0;
+  const tone = TONES[concern];
+  // A refilling window has no single reset to ration what is left towards.
+  const parts = window.refill ? [] : rationParts({ durationMinutes: window.durationMins, leftPercent: left, resetsAt: window.resetsAt }, now);
+  const durationMinutes = window.durationMins ?? 0;
   const position = (index: number) => {
     const part = parts[index];
     return part?.kind === "mark" ? part.leftPercent : 0;
@@ -103,15 +117,20 @@ export default function WorkbenchStatsLimitMeter({ label, now, window }: { label
 
   return (
     <>
-      {/* While inspecting, the readout takes over the right of the header line, so nothing below moves. */}
+      {/* While inspecting, the inspected steps take over the readout, so nothing else moves. */}
       <div className="flex h-[1.1rem] items-center justify-between gap-2 text-[0.74rem] tabular-nums">
-        <span className="font-medium text-text">{label}</span>
-        {focus === null ? (
-          <span className="text-fg/muted">
-            <span className={`font-semibold ${tone.text}`}>{formatPercent(left)} left</span>
-            {resetIn ? ` · ${resetIn}` : ""}
-          </span>
-        ) : (
+        {onLabelPress ? (
+          <button
+            aria-label={`${onLabelPress.action} ${label}`}
+            className="cursor-pointer rounded-sm font-medium text-text outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
+            onClick={(event) => {
+              event.stopPropagation();
+              onLabelPress.press();
+            }}
+            type="button"
+          >{label}</button>
+        ) : <span className="font-medium text-text">{label}</span>}
+        {focus === null ? <span className="inline-flex items-center gap-1.5 text-fg/muted">{readout}</span> : (
           <span aria-live="polite" className="flex min-w-0 items-center gap-3 text-[0.68rem] text-fg/muted">
             {near.map((index) => <Item durationMinutes={durationMinutes} focused={index === focus} key={index} now={now} part={parts[index]!} />)}
           </span>

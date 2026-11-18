@@ -19,23 +19,16 @@ import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import WorkbenchStatsController from "./WorkbenchStatsController.ts";
 import type { WorkbenchClaimRenameScope } from "./WorkbenchClaimRenameController.ts";
 import { ProjectIdSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
-import type WorkbenchProvider from "../providers/WorkbenchProvider";
-import { WorkbenchAccountLimitsSchema } from "workbench-shared/workbench/provider/provider-account";
+import type { WorkbenchAccountLimits, WorkbenchRateLimitSnapshot } from "workbench-shared/workbench/provider/provider-account";
 
-const unused = async (): Promise<never> => { throw new Error("Unexpected provider operation"); };
-function providers(read: () => Promise<import("workbench-shared/workbench/provider/provider-account").WorkbenchAccountLimits> = unused) {
-  const provider: WorkbenchProvider = {
-    threads: {
-      reconcile: unused, readLatest: unused, messageAgent: unused,
-      create: unused, list: unused, read: unused, submit: unused,
-      rename: unused, replaceSession: unused, relocate: unused, interrupt: unused, isTurnLive: unused, materialize: unused, latestTurn: unused, admitTurn: unused,
-      history: { materialize: unused },
-    },
-    configuration: { models: { read: unused }, modelContext: { read: unused }, guidance: { contains: unused } },
-    account: { limits: { read } },
-  };
-  return { get: (key: string) => key === "codex" ? provider : { ...provider, account: undefined } };
-}
+const unused = async (): Promise<never> => { throw new Error("Unexpected database operation"); };
+/** No provider reports limits unless a test says so. */
+const readLimits = async () => null;
+
+const snapshot = (limitId: string): WorkbenchRateLimitSnapshot => ({
+  limitId, limitName: null, extraCredits: null, capped: false, stale: false,
+  windows: [{ key: "weekly", label: "Weekly", usedPercent: 25, durationMins: 10_080, resetsAt: 1_800_000_000_000, refill: null }],
+});
 
 function emptyStats(request: { section: WorkbenchStoredStatsSection }, generatedAt = 1): WorkbenchStatsResponse {
   return { ...EMPTY_WORKBENCH_STATS_SECTIONS[request.section], generatedAt };
@@ -83,7 +76,7 @@ test("reads walk rename history only for claimed roots from their earliest claim
   const claimedRequests: Array<{ projectIds: readonly string[] | null; range: string }> = [];
   const seen: Array<readonly object[] | undefined> = [];
   const controller = new WorkbenchStatsController({
-    providers: providers(),
+    readLimits,
     renames: {
       read: async (requested) => {
         scopes.push(requested);
@@ -127,7 +120,7 @@ test("reads walk rename history only for claimed roots from their earliest claim
 
 test("the status section carries capture failures without reading SQLite stats", async () => {
   const controller = new WorkbenchStatsController({
-    providers: providers(),
+    readLimits,
     database: {
       ...databasePorts(),
       readStats: unused,
@@ -143,7 +136,7 @@ test("the status section carries capture failures without reading SQLite stats",
 test("a runs read records ended turns' work first, for observations and the CLI alike", async () => {
   const order: string[] = [];
   const controller = new WorkbenchStatsController({
-    providers: providers(),
+    readLimits,
     database: {
       ...databasePorts(),
       recordTurnWork: async () => { order.push("record"); return { cursor: 0, recorded: 0, done: true, firstLive: null }; },
@@ -169,7 +162,7 @@ test("the tools section lists every catalogued tool with its prompt cost, and st
   let catalogueFails = false;
   const logs: string[] = [];
   const controller = new WorkbenchStatsController({
-    providers: providers(),
+    readLimits,
     database: {
       ...databasePorts(),
       readStats: async () => calls,
@@ -208,7 +201,7 @@ test("recorded feedback refreshes open observations and failed writes reach the 
   let reads = 0;
   let fail = false;
   const controller = new WorkbenchStatsController({
-    providers: providers(),
+    readLimits,
     database: {
       ...databasePorts(),
       readStats: async (request) => emptyStats(request, ++reads),
@@ -249,7 +242,7 @@ test("claim writes stay ordered and disposal flushes the queue", async () => {
   let releaseFirst!: () => void;
   const firstPending = new Promise<void>((resolve) => { releaseFirst = resolve; });
   const controller = new WorkbenchStatsController({
-    providers: providers(),
+    readLimits,
     database: {
       ...databasePorts(),
       readStats: async (request) => emptyStats(request),
@@ -275,60 +268,71 @@ test("claim writes stay ordered and disposal flushes the queue", async () => {
   assert.deepEqual(writes, ["one", "two"]);
 });
 
-test("rate refresh and read-only account limits record actual windows and retain earlier capture when refresh fails", async () => {
-  const observations: Array<{ harness: string; secondary: object | null }> = [];
+test("a refresh waits for the shared limits read and reports why it failed, keeping what it recorded before", async () => {
+  const observations: string[] = [];
   let offline = false;
-  const limits = WorkbenchAccountLimitsSchema.parse({
-    rateLimits: {
-      limitId: "codex", limitName: null, credits: null, planType: null,
-      primary: { resetsAt: 1_800_000_000, usedPercent: 25, windowDurationMins: 10_080 },
-      secondary: null,
+  const controller: WorkbenchStatsController = new WorkbenchStatsController({
+    // The shared read records successful reads itself; failures only come back as its fact.
+    readLimits: async (harness) => {
+      if (harness !== "codex") return null;
+      if (offline) return { phase: "stale", failure: "offline", limits: null };
+      const limits: WorkbenchAccountLimits = { sources: [{ rateLimits: snapshot("codex"), identity: null }], preferredLimitId: null, limitIdByModelProvider: null };
+      controller.observeAccountLimits("codex", limits);
+      return { phase: "current", failure: null, limits };
     },
-    rateLimitsByLimitId: null,
-  });
-  const controller = new WorkbenchStatsController({
-    providers: providers(async () => {
-      if (offline) throw new Error("offline");
-      return limits;
-    }),
     database: {
       ...databasePorts(),
       readStats: async (request) => emptyStats(request),
       recordStatsClaimSnapshot: async () => undefined,
       recordStatsRateLimits: async (observation) => {
-        observations.push({
-          harness: observation.harness,
-          secondary: observation.snapshots[0]?.secondary ?? null,
-        });
+        observations.push(`${observation.harness}:${observation.snapshots[0]?.windows.map(({ key }) => key).join(",")}`);
       },
     },
   });
   await controller.refreshRateLimits();
-  assert.deepEqual(observations, [{ harness: "codex", secondary: null }]);
-  controller.observeAccountLimits("claude", limits);
+  assert.deepEqual(observations, ["codex:weekly"]);
   offline = true;
   await controller.refreshRateLimits();
-  assert.deepEqual(observations, [{ harness: "codex", secondary: null }, { harness: "claude", secondary: null }]);
+  assert.deepEqual(observations, ["codex:weekly"]);
   const result = await settled(controller, { projectIds: null, range: "7d", section: "status" });
   assert.match(result.failures[0]?.message ?? "", /offline/u);
   await controller.dispose();
 });
 
+test("limits series are current only while the latest read reports their account on their source", async () => {
+  const go = { fingerprint: "a".repeat(32), label: null };
+  const old = { fingerprint: "c".repeat(32), label: null };
+  const series = (key: string) => ({ account: { key, label: null }, harness: "opencode" as const, limitId: "opencode-go", limitName: null, confirmedAt: 1, current: false, samples: [] });
+  const controller = new WorkbenchStatsController({
+    readLimits,
+    database: {
+      ...databasePorts(),
+      readStats: async (request) => request.section === "limits"
+        ? { ...EMPTY_WORKBENCH_STATS_SECTIONS.limits, generatedAt: 1, rateLimits: [series(go.fingerprint), series(old.fingerprint)] }
+        : emptyStats(request),
+      recordStatsClaimSnapshot: async () => undefined,
+      recordStatsRateLimits: async () => undefined,
+    },
+  });
+  controller.observeAccountLimits("opencode", {
+    sources: [{ rateLimits: snapshot("opencode-go"), identity: go }], preferredLimitId: null, limitIdByModelProvider: null,
+  });
+  const result = await settled(controller, { projectIds: null, range: "7d", section: "limits" });
+  assert.deepEqual(result.rateLimits.map(({ account, current }) => [account?.key, current]), [[go.fingerprint, true], [old.fingerprint, false]]);
+  await controller.dispose();
+});
+
 test("limits read from separate sources record each source under its own account", async () => {
   const recorded: Array<{ account: string | null; limitIds: string[] }> = [];
-  const snapshot = (limitId: string) => ({
-    limitId, limitName: null, credits: null, planType: null, secondary: null,
-    primary: { resetsAt: 1_800_000_000, usedPercent: 25, windowDurationMins: 300 },
-  });
   const go = { fingerprint: "a".repeat(32), label: null };
   const commandCode = { fingerprint: "b".repeat(32), label: null };
-  const limits = WorkbenchAccountLimitsSchema.parse({
-    preferredLimitId: "opencode-go", rateLimits: snapshot("opencode-go"),
-    rateLimitsByLimitId: { "opencode-go": snapshot("opencode-go"), commandcode: snapshot("commandcode") },
-    identity: go, identitiesByLimitId: { "opencode-go": go, commandcode: commandCode },
-  });
+  const limits: WorkbenchAccountLimits = {
+    sources: [{ rateLimits: snapshot("opencode-go"), identity: go }, { rateLimits: snapshot("commandcode"), identity: commandCode }],
+    preferredLimitId: "opencode-go",
+    limitIdByModelProvider: null,
+  };
   const controller = new WorkbenchStatsController({
-    providers: providers(),
+    readLimits,
     database: {
       ...databasePorts(),
       readStats: async (request) => emptyStats(request),
@@ -351,7 +355,7 @@ test("observations publish while capture writes are still queued, then refresh o
   const writeBlocked = new Promise<void>((resolve) => { releaseWrite = resolve; });
   let reads = 0;
   const controller = new WorkbenchStatsController({
-    providers: providers(),
+    readLimits,
     database: {
       ...databasePorts(),
       readStats: async (request) => emptyStats(request, ++reads),

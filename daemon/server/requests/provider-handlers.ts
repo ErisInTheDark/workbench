@@ -72,9 +72,9 @@ export const providerRequestHandlers = defineDaemonRequestHandlers({
   "account/limits/read": async (params, context) => {
     const { key, provider: selected } = provider(params, context);
     if (!selected.account) throw new InvalidParamsError("The provider does not report account limits.");
-    const limits = await selected.account.limits.read();
-    context.owners.stats.observeAccountLimits(key, limits);
-    return limits;
+    const fact = await context.owners.accountLimits?.fresh(key);
+    if (fact?.phase === "current" && fact.limits) return fact.limits;
+    throw new Error(fact?.failure ?? "Account limits are unavailable.");
   },
   "sandbox-network/read": async (params, { owners }) => {
     const projectId = params.projectId === undefined ? null

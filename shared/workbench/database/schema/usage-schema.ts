@@ -211,14 +211,27 @@ const accountRateLimitSamplesV2 = defineTable("account_rate_limit_samples", {
   constraints: [unique([table.harness_id, table.account_id, table.limit_id, table.observed_at])],
   indexes: [index("account_rate_limit_samples_range_idx", [table.observed_at, table.harness_id])],
 }));
+/** `confirmed_at` is the latest read that found the sample unchanged; null means its own observation. */
+const accountRateLimitSamplesV3 = defineTable("account_rate_limit_samples", {
+  ...accountRateLimitSamplesV2.columns,
+  confirmed_at: integer().nonNegative(),
+}, (table) => ({
+  constraints: [unique([table.harness_id, table.account_id, table.limit_id, table.observed_at])],
+  indexes: [index("account_rate_limit_samples_range_idx", [table.observed_at, table.harness_id])],
+}));
 const accountRateLimitSamplesHistory = defineTableHistory({
-  current: accountRateLimitSamplesV2,
+  current: accountRateLimitSamplesV3,
   versions: [
     tableVersion({ migration: createTable(accountRateLimitSamplesV1), schemaVersion: databaseReleases.usage.version, table: accountRateLimitSamplesV1 }),
     tableVersion({
       migration: rebuildTable({ from: accountRateLimitSamplesV1, to: accountRateLimitSamplesV2 }),
       schemaVersion: databaseReleases.rateLimitAccounts.version,
       table: accountRateLimitSamplesV2,
+    }),
+    tableVersion({
+      migration: addColumns({ from: accountRateLimitSamplesV2, to: accountRateLimitSamplesV3, columns: ["confirmed_at"] }),
+      schemaVersion: databaseReleases.keyedRateLimitWindows.version,
+      table: accountRateLimitSamplesV3,
     }),
   ],
 });
@@ -248,14 +261,49 @@ const accountRateLimitWindowsV2 = defineTable("account_rate_limit_windows", {
     check(sql`${table.used_basis_points} <= ${literal(10_000)}`),
   ],
 }));
+/**
+ * Windows are keyed and labelled by their provider; a refilling window returns `refill_basis_points` of its limit every
+ * `refill_every_seconds`, and its `resets_at` is the next refill.
+ */
+const accountRateLimitWindowsV3 = defineTable("account_rate_limit_windows", {
+  sample_id: integer().notNull().references("account_rate_limit_samples", "id", { onDelete: "CASCADE" }),
+  window_key: text().notNull(),
+  label: text().notNull(),
+  used_basis_points: integer().notNull().nonNegative(),
+  duration_minutes: integer().nonNegative(),
+  resets_at: integer().nonNegative(),
+  refill_basis_points: integer().nonNegative(),
+  refill_every_seconds: integer().nonNegative(),
+}, (table) => ({
+  constraints: [
+    unique([table.sample_id, table.window_key]),
+    check(sql`${table.used_basis_points} <= ${literal(10_000)}`),
+    check(sql`(${table.refill_basis_points} IS NULL) = (${table.refill_every_seconds} IS NULL)`),
+  ],
+}));
 const accountRateLimitWindowsHistory = defineTableHistory({
-  current: accountRateLimitWindowsV2,
+  current: accountRateLimitWindowsV3,
   versions: [
     tableVersion({ migration: createTable(accountRateLimitWindowsV1), schemaVersion: databaseReleases.usage.version, table: accountRateLimitWindowsV1 }),
     tableVersion({
       migration: rebuildTable({ from: accountRateLimitWindowsV1, to: accountRateLimitWindowsV2 }),
       schemaVersion: databaseReleases.tertiaryRateLimits.version,
       table: accountRateLimitWindowsV2,
+    }),
+    tableVersion({
+      migration: rebuildTable({
+        from: accountRateLimitWindowsV2,
+        to: accountRateLimitWindowsV3,
+        // Slots become the standard window their length names; others keep their slot's name.
+        map: ({ from, expression }) => ({
+          window_key: expression.text`CASE ${from.duration_minutes} WHEN 300 THEN '5h' WHEN 10080 THEN 'weekly'
+            WHEN 43200 THEN 'monthly' ELSE ${from.window_kind} END`,
+          label: expression.text`CASE ${from.duration_minutes} WHEN 300 THEN '5h' WHEN 10080 THEN 'Weekly'
+            WHEN 43200 THEN 'Monthly' ELSE upper(substr(${from.window_kind}, 1, 1)) || substr(${from.window_kind}, 2) END`,
+        }),
+      }),
+      schemaVersion: databaseReleases.keyedRateLimitWindows.version,
+      table: accountRateLimitWindowsV3,
     }),
   ],
 });

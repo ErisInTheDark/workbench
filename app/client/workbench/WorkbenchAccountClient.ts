@@ -15,6 +15,7 @@ import type {
 import type {
   WorkbenchAccountLimits,
   WorkbenchRateLimitSnapshot,
+  WorkbenchRateLimitWindow,
 } from "workbench-shared/workbench/provider/provider-account";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 
@@ -45,64 +46,37 @@ export class WorkbenchModelReadSupersededError extends Error {
   }
 }
 
-function remainingPercent(window: WorkbenchRateLimitSnapshot["primary"]) {
-  return window ? 100 - window.usedPercent : null;
+/**
+ * More is left than before only after quota returned: the shown reset (a refilling window's next refill) passed, or a
+ * nearly spent window moved on to a later reset.
+ */
+function windowRolledOver(previous: WorkbenchRateLimitWindow, next: WorkbenchRateLimitWindow, now: number) {
+  if (previous.resetsAt !== null && previous.resetsAt <= now) return true;
+  return previous.resetsAt !== null && next.resetsAt !== null && next.resetsAt > previous.resetsAt && previous.usedPercent >= 99;
 }
 
-function windowRolledOver(
-  previous: WorkbenchRateLimitSnapshot["primary"],
-  next: WorkbenchRateLimitSnapshot["primary"],
-  now: number,
-) {
-  if (!previous || !next) return false;
-  const previousResetMs = previous.resetsAt === null ? null : previous.resetsAt * 1_000;
-  const nextResetMs = next.resetsAt === null ? null : next.resetsAt * 1_000;
-  if (previousResetMs !== null && previousResetMs <= now) return true;
-  return previousResetMs !== null
-    && nextResetMs !== null
-    && nextResetMs > previousResetMs
-    && remainingPercent(previous) !== null
-    && remainingPercent(previous)! <= 1;
-}
-
-function isRegressive(
-  previous: WorkbenchRateLimitSnapshot | null,
-  next: WorkbenchRateLimitSnapshot | null,
-  now: number,
-) {
-  if (!previous?.primary || !next?.primary
-    || previous.primary.windowDurationMins !== next.primary.windowDurationMins) return false;
-  const previousRemaining = remainingPercent(previous.primary);
-  const nextRemaining = remainingPercent(next.primary);
-  return previousRemaining !== null
-    && nextRemaining !== null
-    && nextRemaining > previousRemaining
-    && !windowRolledOver(previous.primary, next.primary, now);
-}
-
-function accountOf(limits: WorkbenchAccountLimits, limitId: string | null) {
-  return (limitId ? limits.identitiesByLimitId?.[limitId] : undefined)?.fingerprint ?? limits.identity?.fingerprint ?? null;
+/** Whether any window shows more left than the shown snapshot without its quota having returned. */
+function isRegressive(previous: WorkbenchRateLimitSnapshot, next: WorkbenchRateLimitSnapshot, now: number) {
+  return next.windows.some((window) => {
+    const shown = previous.windows.find(({ key }) => key === window.key);
+    return shown !== undefined && shown.durationMins === window.durationMins
+      && window.usedPercent < shown.usedPercent && !windowRolledOver(shown, window, now);
+  });
 }
 
 /**
  * A read can land after a newer one and show more quota than is left. Each source keeps its shown snapshot against
- * such a read; another account, or a rolled-over window, always replaces it.
+ * such a read; another account, or quota that returned, always replaces it.
  */
 function acceptLimits(previous: WorkbenchAccountLimits | null, next: WorkbenchAccountLimits, now: number): WorkbenchAccountLimits {
   if (!previous) return next;
-  const kept = (snapshot: WorkbenchRateLimitSnapshot) => {
-    const { limitId } = snapshot;
-    const shown = limitId === null ? previous.rateLimits
-      : previous.rateLimitsByLimitId?.[limitId] ?? (previous.rateLimits.limitId === limitId ? previous.rateLimits : null);
-    return shown && accountOf(previous, limitId) === accountOf(next, limitId) && isRegressive(shown, snapshot, now)
-      ? shown : snapshot;
-  };
   return {
     ...next,
-    rateLimits: kept(next.rateLimits),
-    rateLimitsByLimitId: next.rateLimitsByLimitId
-      ? Object.fromEntries(Object.entries(next.rateLimitsByLimitId).map(([limitId, snapshot]) => [limitId, kept(snapshot)]))
-      : null,
+    sources: next.sources.map((source) => {
+      const shown = previous.sources.find(({ rateLimits }) => rateLimits.limitId === source.rateLimits.limitId);
+      return shown && shown.identity?.fingerprint === source.identity?.fingerprint && isRegressive(shown.rateLimits, source.rateLimits, now)
+        ? { ...source, rateLimits: shown.rateLimits } : source;
+    }),
   };
 }
 

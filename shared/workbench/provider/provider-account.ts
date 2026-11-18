@@ -1,38 +1,41 @@
 /*
  * Exports:
- * - WorkbenchRateLimitWindowSchema/WorkbenchRateLimitWindow: quota usage and reset time.
- * - WorkbenchRateLimitSnapshotSchema/WorkbenchRateLimitSnapshot: account display facts.
+ * - WorkbenchRateLimitWindowSchema/WorkbenchRateLimitWindow: one keyed, provider-labelled quota window: use, reset or
+ *   next refill, and how it refills.
+ * - WorkbenchRateLimitSnapshotSchema/WorkbenchRateLimitSnapshot: one quota source's windows, extra credits and cap.
  * - WorkbenchAccountIdentitySchema/WorkbenchAccountIdentity: which signed-in account a limits read belongs to.
- * - WorkbenchAccountLimitsSchema/WorkbenchAccountLimits: default and named quota snapshots with their accounts; which
- *   snapshot a model spends; whether a snapshot shows a usage cap.
- * - WorkbenchSelectedRateLimits: one selected snapshot, its limit id and its account.
+ * - WorkbenchAccountLimitsSchema/WorkbenchAccountLimits: every quota source with its account; which source a model
+ *   spends; whether a source shows a usage cap.
+ * - WorkbenchSelectedRateLimits: one selected source, its limit id and its account.
  */
 import { z } from "workbench-shared/schema";
 
 export const WorkbenchRateLimitWindowSchema = z.object({
-  usedPercent: z.number(),
-  windowDurationMins: z.number().nullable(),
-  resetsAt: z.number().nullable(),
-  /** Names a window whose length varies, such as a billing month; otherwise the duration names it. */
-  label: z.string().min(1).max(40).nullable().optional(),
+  /** Stable within its source across reads, so history follows the window: "5h", "weekly", "monthly", "extra". */
+  key: z.string().min(1).max(40),
+  label: z.string().min(1).max(40),
+  usedPercent: z.number().finite().min(0).max(100),
+  durationMins: z.number().finite().positive().nullable(),
+  /** Epoch ms: the reset, or for a refilling window its next refill. */
+  resetsAt: z.number().int().nonnegative().nullable(),
+  /** Used quota returns `percent` at a time every `everyMins` instead of all at once at the reset. */
+  refill: z.object({
+    percent: z.number().finite().positive().max(100),
+    everyMins: z.number().finite().positive(),
+  }).nullable().default(null),
 });
 export type WorkbenchRateLimitWindow = z.infer<typeof WorkbenchRateLimitWindowSchema>;
 
 export const WorkbenchRateLimitSnapshotSchema = z.object({
-  limitId: z.string().nullable(),
-  limitName: z.string().nullable(),
-  primary: WorkbenchRateLimitWindowSchema.nullable(),
-  secondary: WorkbenchRateLimitWindowSchema.nullable(),
-  tertiary: WorkbenchRateLimitWindowSchema.nullable().optional(),
-  credits: z.object({ hasCredits: z.boolean(), unlimited: z.boolean(), balance: z.string().nullable() }).nullable(),
-  individualLimit: z.object({
-    limit: z.string(), used: z.string(), remainingPercent: z.number(), resetsAt: z.number(),
-  }).nullable().default(null),
-  spendControlReached: z.boolean().nullable().default(null),
-  planType: z.string().nullable(),
-  rateLimitReachedType: z.string().nullable().default(null),
+  limitId: z.string().min(1),
+  limitName: z.string().min(1).max(80).nullable(),
+  windows: z.array(WorkbenchRateLimitWindowSchema).max(8),
+  /** Purchased balance in the provider's own units, kept apart from included quota. */
+  extraCredits: z.number().finite().nonnegative().nullable().default(null),
+  /** The provider says turns are refused now, whatever the windows show. */
+  capped: z.boolean().default(false),
   /** The last good read, shown after a later refresh of this source failed. */
-  stale: z.boolean().optional(),
+  stale: z.boolean().default(false),
 });
 export type WorkbenchRateLimitSnapshot = z.infer<typeof WorkbenchRateLimitSnapshotSchema>;
 
@@ -44,23 +47,23 @@ export const WorkbenchAccountIdentitySchema = z.object({
 export type WorkbenchAccountIdentity = z.infer<typeof WorkbenchAccountIdentitySchema>;
 
 export const WorkbenchAccountLimitsSchema = z.object({
+  /** Every source read, each with the account that read it; null when the provider cannot say who is signed in. */
+  sources: z.array(z.object({
+    rateLimits: WorkbenchRateLimitSnapshotSchema,
+    identity: WorkbenchAccountIdentitySchema.nullable(),
+  })).max(16),
+  /** The source turns spend when nothing names one; null means the first. */
   preferredLimitId: z.string().nullable().default(null),
-  rateLimits: WorkbenchRateLimitSnapshotSchema,
-  rateLimitsByLimitId: z.record(z.string(), WorkbenchRateLimitSnapshotSchema).nullable(),
-  /** Absent or null when the provider cannot say which account is signed in. */
-  identity: WorkbenchAccountIdentitySchema.nullish(),
-  /** Accounts of named snapshots read from separate sources; a missing entry falls back to `identity`. */
-  identitiesByLimitId: z.record(z.string(), WorkbenchAccountIdentitySchema).nullish(),
   /**
-   * Set when quota depends on the model: maps the provider segment of a `provider/model` id to the named snapshot
-   * that model spends. Models of unlisted providers spend no reported quota.
+   * Set when quota depends on the model: maps the provider segment of a `provider/model` id to the source that model
+   * spends. Models of unlisted providers spend no reported quota.
    */
-  limitIdByModelProvider: z.record(z.string(), z.string()).nullish(),
+  limitIdByModelProvider: z.record(z.string(), z.string()).nullable().default(null),
 });
 export type WorkbenchAccountLimits = z.infer<typeof WorkbenchAccountLimitsSchema>;
 
 export interface WorkbenchSelectedRateLimits {
-  limitId: string | null;
+  limitId: string;
   rateLimits: WorkbenchRateLimitSnapshot;
   identity: WorkbenchAccountIdentity | null;
 }
@@ -74,35 +77,27 @@ export const WorkbenchAccountLimits = {
   /** The provider segment of a `provider/model` id, which names the quota that model spends; null without one. */
   modelProvider,
 
-  /**
-   * The snapshot a turn on `model` spends. Model-dependent limits answer only for mapped providers; others keep the
-   * preferred snapshot, then the default's named copy, then any named one, then the default.
-   */
+  /** The source a turn on `model` spends: by model provider when limits depend on it, else the preferred, else the first. */
   select(limits: WorkbenchAccountLimits, { model }: { model?: string | null } = {}): WorkbenchSelectedRateLimits | null {
-    const byId = limits.rateLimitsByLimitId ?? {};
     const named = (limitId: string | null | undefined) => {
-      if (!limitId) return null;
-      const rateLimits = byId[limitId] ?? (limits.rateLimits.limitId === limitId ? limits.rateLimits : null);
-      return rateLimits ? {
-        limitId, rateLimits,
-        identity: limits.identitiesByLimitId?.[limitId] ?? limits.identity ?? null,
-      } : null;
+      const source = limitId ? limits.sources.find(({ rateLimits }) => rateLimits.limitId === limitId) : undefined;
+      return source ? { limitId: source.rateLimits.limitId, rateLimits: source.rateLimits, identity: source.identity } : null;
     };
     if (limits.limitIdByModelProvider) {
       const provider = modelProvider(model);
       return provider ? named(limits.limitIdByModelProvider[provider]) : null;
     }
-    const legacy = { limitId: limits.rateLimits.limitId, rateLimits: limits.rateLimits, identity: limits.identity ?? null };
-    if (!limits.preferredLimitId) return legacy;
-    return named(limits.preferredLimitId) ?? named(limits.rateLimits.limitId) ?? named(Object.keys(byId)[0]) ?? legacy;
+    return named(limits.preferredLimitId) ?? named(limits.sources[0]?.rateLimits.limitId);
   },
 
-  /** Null below the cap. At it, when quota returns in ms: the latest exhausted window's reset, or null when none says. */
-  usageCap({ rateLimits }: Pick<WorkbenchAccountLimits, "rateLimits">): { resumeAt: number | null } | null {
-    const exhausted = [rateLimits.primary, rateLimits.secondary, rateLimits.tertiary]
-      .filter((window): window is WorkbenchRateLimitWindow => Boolean(window && window.usedPercent >= 100));
-    if (!exhausted.length && !rateLimits.rateLimitReachedType) return null;
-    const resets = exhausted.flatMap(window => window.resetsAt === null ? [] : [window.resetsAt * 1_000]);
+  /**
+   * Null below the cap. At it, when quota returns in ms: the latest exhausted window's reset (a refilling window's next
+   * refill), or null when none says.
+   */
+  usageCap({ rateLimits }: Pick<WorkbenchSelectedRateLimits, "rateLimits">): { resumeAt: number | null } | null {
+    const exhausted = rateLimits.windows.filter(window => window.usedPercent >= 100);
+    if (!exhausted.length && !rateLimits.capped) return null;
+    const resets = exhausted.flatMap(window => window.resetsAt === null ? [] : [window.resetsAt]);
     return { resumeAt: resets.length ? Math.max(...resets) : null };
   },
 };

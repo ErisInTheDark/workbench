@@ -36,9 +36,11 @@ test("usage sums aligned buckets, groups one repository's machines as one projec
   assert.deepEqual(merged.topThreads.map(({ daemonId, sharePercent, threadId }) => [threadId, daemonId, sharePercent]), [["b", "there", 75], ["a", "here", 25]]);
 });
 
-const limit = (key: string | null, ...observedAt: number[]) => ({
-  account: key ? { key, label: null } : null, harness: "codex", limitId: "codex", limitName: null,
-  samples: observedAt.map((at) => ({ observedAt: at, primary: null, secondary: null, tertiary: null })),
+const limit = (key: string | null, ...observedAt: number[]) => limitOn(key, false, ...observedAt);
+const limitOn = (key: string | null, current: boolean, ...observedAt: number[]) => ({
+  account: key ? { key, label: null } : null, harness: "codex" as const, limitId: "codex", limitName: null,
+  confirmedAt: Math.max(0, ...observedAt), current,
+  samples: observedAt.map((at) => ({ observedAt: at, windows: [] })),
 });
 const times = (merged: WorkbenchStatsSectionData<"limits">) => merged.rateLimits.map(({ account, samples }) => [account?.key ?? null, samples.map(({ observedAt }) => observedAt)]);
 
@@ -48,6 +50,17 @@ test("one account seen from two machines is one history; different accounts neve
     source("there", { ...EMPTY.limits, rateLimits: [limit("personal", 3, 5, 9)] }),
   ]);
   assert.deepEqual(times(merged), [["personal", [1, 3, 5, 9]], ["work", [2]]]);
+});
+
+test("an account is signed in when any machine says so, and names every machine that reported it", () => {
+  const merged = merge<"limits">([
+    source("here", { ...EMPTY.limits, rateLimits: [limitOn("personal", false, 1, 5), limitOn("old", false, 2)] }, true),
+    source("there", { ...EMPTY.limits, rateLimits: [limitOn("personal", true, 3, 9)] }),
+  ]);
+  assert.deepEqual(merged.rateLimits.map(({ account, current, confirmedAt, daemonIds }) => [account?.key, current, confirmedAt, daemonIds]), [
+    ["personal", true, 9, ["here", "there"]],
+    ["old", false, 2, ["here"]],
+  ]);
 });
 
 test("limits with no known account stay with the machine that read them", () => {

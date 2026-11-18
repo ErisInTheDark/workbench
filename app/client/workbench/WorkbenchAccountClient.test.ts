@@ -10,6 +10,7 @@ import type { WorkbenchHarness, WorkbenchModelOption } from "workbench-shared/ty
 import {
   WorkbenchAccountLimits,
   type WorkbenchRateLimitSnapshot,
+  type WorkbenchRateLimitWindow,
 } from "workbench-shared/workbench/provider/provider-account";
 import WorkbenchAccountClient, { type WorkbenchAccountClientOptions } from "./WorkbenchAccountClient.ts";
 
@@ -43,22 +44,8 @@ function model(id: string): WorkbenchModelOption {
 }
 
 function rateLimits(limitName: string): WorkbenchAccountLimits {
-  const snapshot: WorkbenchRateLimitSnapshot = {
-    credits: null,
-    individualLimit: null,
-    limitId: "codex",
-    limitName,
-    planType: null,
-    primary: null,
-    rateLimitReachedType: null,
-    secondary: null,
-    spendControlReached: null,
-  };
-  return {
-    preferredLimitId: null,
-    rateLimits: snapshot,
-    rateLimitsByLimitId: { codex: snapshot },
-  };
+  const snapshot: WorkbenchRateLimitSnapshot = { limitId: "codex", limitName, windows: [], extraCredits: null, capped: false, stale: false };
+  return { sources: [{ rateLimits: snapshot, identity: null }], preferredLimitId: null, limitIdByModelProvider: null };
 }
 
 const unusedLimits: WorkbenchAccountClientOptions["observeRateLimits"] = () => {
@@ -161,14 +148,14 @@ test("watched providers hold one daemon observation each, keep the last limits t
 
   codex.fact = { failure: null, limits: rateLimits("pushed") };
   codex.changed();
-  assert.equal(client.getRateLimits("codex")?.rateLimits.limitName, "pushed");
+  assert.equal(client.getRateLimits("codex")?.sources[0]?.rateLimits.limitName, "pushed");
   assert.equal(client.getRateLimits("opencode"), null, "providers are independent");
   assert.equal(publishes, 1);
 
   codex.fact = { failure: "temporarily unavailable", limits: rateLimits("pushed") };
   codex.changed();
   codex.changed();
-  assert.equal(client.getRateLimits("codex")?.rateLimits.limitName, "pushed");
+  assert.equal(client.getRateLimits("codex")?.sources[0]?.rateLimits.limitName, "pushed");
   assert.deepEqual(errors, ["Unable to refresh codex account limits: temporarily unavailable"], "a failure reports once");
 
   client.reset();
@@ -184,42 +171,72 @@ test("watched providers hold one daemon observation each, keep the last limits t
   assert.ok(observations[2]!.released);
 });
 
-test("every named source is kept, and only a same-account, same-window read is held back as regressive", () => {
+function watched(now: () => number) {
   let fact: { failure: string | null; limits: WorkbenchAccountLimits | null } = { failure: null, limits: null };
   let changed = () => {};
   const client = new WorkbenchAccountClient({
     listModels: async () => [],
-    now: () => 0,
+    now,
     observeRateLimits: (_harness, listener) => {
       changed = listener;
       return { getSnapshot: () => fact, release: () => {} };
     },
   });
-  const account = (letter: string) => ({ fingerprint: letter.repeat(32), label: null });
-  const snapshot = (limitId: string, usedPercent: number): WorkbenchRateLimitSnapshot => ({
-    credits: null, individualLimit: null, limitId, limitName: null, planType: null, rateLimitReachedType: null,
-    secondary: null, spendControlReached: null, primary: { usedPercent, windowDurationMins: 300, resetsAt: 1_000 },
-  });
-  const read = (go: number, commandCode: number, commandCodeAccount = "b"): WorkbenchAccountLimits => ({
-    preferredLimitId: "opencode-go", rateLimits: snapshot("opencode-go", go),
-    rateLimitsByLimitId: { "opencode-go": snapshot("opencode-go", go), commandcode: snapshot("commandcode", commandCode) },
-    identity: account("a"), identitiesByLimitId: { "opencode-go": account("a"), commandcode: account(commandCodeAccount) },
-    limitIdByModelProvider: { "opencode-go": "opencode-go", commandcode: "commandcode" },
-  });
+  client.watchRateLimits("opencode");
+  const push = (limits: WorkbenchAccountLimits) => {
+    fact = { failure: null, limits };
+    changed();
+  };
   const used = (model: string) => {
     const limits = client.getRateLimits("opencode");
-    return limits && WorkbenchAccountLimits.select(limits, { model })?.rateLimits.primary?.usedPercent;
+    return limits && WorkbenchAccountLimits.select(limits, { model })?.rateLimits.windows[0]?.usedPercent;
   };
-  client.watchRateLimits("opencode");
-  fact = { failure: null, limits: read(50, 50) };
-  changed();
+  return { client, push, used };
+}
+
+const account = (letter: string) => ({ fingerprint: letter.repeat(32), label: null });
+const snapshot = (limitId: string, window: Partial<WorkbenchRateLimitWindow> & { usedPercent: number }): WorkbenchRateLimitSnapshot => ({
+  limitId, limitName: null, extraCredits: null, capped: false, stale: false,
+  windows: [{ key: "5h", label: "5h", durationMins: 300, resetsAt: 1_000_000, refill: null, ...window }],
+});
+
+test("every named source is kept, and only a same-account, same-window read is held back as regressive", () => {
+  const { client, push, used } = watched(() => 0);
+  const read = (go: number, commandCode: number, commandCodeAccount = "b"): WorkbenchAccountLimits => ({
+    sources: [
+      { rateLimits: snapshot("opencode-go", { usedPercent: go }), identity: account("a") },
+      { rateLimits: snapshot("commandcode", { usedPercent: commandCode }), identity: account(commandCodeAccount) },
+    ],
+    preferredLimitId: "opencode-go",
+    limitIdByModelProvider: { "opencode-go": "opencode-go", commandcode: "commandcode" },
+  });
+  push(read(50, 50));
   assert.equal(used("commandcode/model"), 50, "both sources are kept, not collapsed to the preferred one");
-  fact = { failure: null, limits: read(60, 10) };
-  changed();
+  push(read(60, 10));
   assert.equal(used("opencode-go/model"), 60);
   assert.equal(used("commandcode/model"), 50, "a same-account read showing more remaining is held back");
-  fact = { failure: null, limits: read(60, 10, "c") };
-  changed();
+  push(read(60, 10, "c"));
   assert.equal(used("commandcode/model"), 10, "another account's quota is accepted even when higher");
+  client.dispose();
+});
+
+test("a refill that has landed is accepted, while a read claiming one early is held back", () => {
+  let now = 0;
+  const { client, push, used } = watched(() => now);
+  const refill = { percent: 2, everyMins: 200 };
+  const read = (usedPercent: number, nextRefillAt: number): WorkbenchAccountLimits => ({
+    sources: [{
+      rateLimits: snapshot("synthetic", { key: "weekly", label: "Weekly", durationMins: 10_080, usedPercent, resetsAt: nextRefillAt, refill }),
+      identity: account("s"),
+    }],
+    preferredLimitId: "synthetic",
+    limitIdByModelProvider: { synthetic: "synthetic" },
+  });
+  push(read(40, 10_000));
+  push(read(38, 10_000 + 200 * 60_000));
+  assert.equal(used("synthetic/model"), 40, "before the refill time nothing has returned yet");
+  now = 10_000;
+  push(read(38, 10_000 + 200 * 60_000));
+  assert.equal(used("synthetic/model"), 38);
   client.dispose();
 });

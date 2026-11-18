@@ -8,8 +8,9 @@ import { z } from "workbench-shared/schema";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { ModelListResponse } from "workbench-shared/codex/generated/app-server/v2/ModelListResponse";
 import type { WorkbenchModelContextCapability, WorkbenchModelOption } from "workbench-shared/types";
-import { WorkbenchAccountLimitsSchema, type WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
+import type { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
 import providerAccountFingerprint from "../provider-account-fingerprint";
+import { codexAccountLimits } from "./codex-rate-limits";
 import CodexSignInController from "./CodexSignInController";
 
 const AccountResponseSchema = z.object({
@@ -101,10 +102,6 @@ export default class CodexConfigurationController {
     }
     const account = await this.account();
     const email = account?.email?.trim();
-    return {
-      ...WorkbenchAccountLimitsSchema.parse(limits),
-      preferredLimitId: "codex",
-      identity: email ? { fingerprint: providerAccountFingerprint("codex", email.toLowerCase()), label: email } : null,
-    };
+    return codexAccountLimits(limits, email ? { fingerprint: providerAccountFingerprint("codex", email.toLowerCase()), label: email } : null);
   }
 }

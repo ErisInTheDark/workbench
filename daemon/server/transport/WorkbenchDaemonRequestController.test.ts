@@ -9,7 +9,7 @@ import type { WorkbenchComposerProfile, WorkbenchModelOption } from "workbench-s
 import { installWorkbenchDatabaseSchema } from "../database/workbench-database-schema.ts";
 import WorkbenchThreadIdentityRepository from "../database/thread-identity/WorkbenchThreadIdentityRepository.ts";
 import type { WorkbenchStatsResponse } from "workbench-shared/workbench/stats/workbench-stats-contract";
-import { WorkbenchAccountLimitsSchema } from "workbench-shared/workbench/provider/provider-account";
+import type { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
 import { NativeThreadIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
 import WorkbenchThreadStateController from "../thread/WorkbenchThreadStateController.ts";
 import WorkbenchThreadStateStore from "../thread/WorkbenchThreadStateStore.ts";
@@ -135,6 +135,7 @@ function createController(options: {
   commandApprovals?: ConstructorParameters<typeof WorkbenchDaemonRequestController>[0]["commandApprovals"];
   projectSnapshot?: ConstructorParameters<typeof WorkbenchDaemonRequestController>[0]["projectSnapshot"];
   modelUsage?: ConstructorParameters<typeof WorkbenchDaemonRequestController>[0]["modelUsage"];
+  accountLimits?: ConstructorParameters<typeof WorkbenchDaemonRequestController>[0]["accountLimits"];
   models?: WorkbenchModelOption[];
 } = {}) {
   let globalNetworkEnabled = false;
@@ -145,7 +146,6 @@ function createController(options: {
   const targetReads: object[] = [];
   const targetWrites: object[] = [];
   const searchRequests: object[] = [];
-  const observedLimits: Array<{ harness: string; limitId: string | null }> = [];
   let statsRefreshes = 0;
   let autoCompactRefreshes = 0;
   const unused = async (): Promise<never> => { throw new Error("Unexpected provider operation."); };
@@ -255,9 +255,9 @@ function createController(options: {
     },
     stats: {
       setFeedbackState: async (ids, state) => state === "open" ? 0 : ids.length,
-      observeAccountLimits: (harness, limits) => { observedLimits.push({ harness, limitId: limits.rateLimits.limitId }); },
       refreshRateLimits: async () => { statsRefreshes += 1; },
     },
+    accountLimits: options.accountLimits,
     settings: {
       readLocalCapabilities: async () => ({ browseRawCommandsEnabled: false }),
       updateLocalCapabilities: async (update) => update({ browseRawCommandsEnabled: false }),
@@ -275,7 +275,6 @@ function createController(options: {
     gitArcRequests,
     networkWrites,
     searchRequests,
-    observedLimits,
     statsRefreshes: () => statsRefreshes,
     autoCompactRefreshes: () => autoCompactRefreshes,
     targetReads,
@@ -554,25 +553,31 @@ test("stats commands refresh limits while reads arrive only through observations
   }
 });
 
-test("account limit reads also record rate-limit history for statistics", async () => {
-  const limits = WorkbenchAccountLimitsSchema.parse({
-    rateLimits: {
-      limitId: "claude", limitName: null, credits: null, planType: null,
-      primary: { resetsAt: 1_800_000_000, usedPercent: 25, windowDurationMins: 300 }, secondary: null,
-    },
-    rateLimitsByLimitId: null,
-  });
+test("account limit reads answer from the shared limits read, never reading the provider again", async () => {
+  const limits: WorkbenchAccountLimits = {
+    sources: [{ identity: null, rateLimits: {
+      limitId: "claude", limitName: null, extraCredits: null, capped: false, stale: false,
+      windows: [{ key: "5h", label: "5h", usedPercent: 25, durationMins: 300, resetsAt: null, refill: null }],
+    } }],
+    preferredLimitId: null, limitIdByModelProvider: null,
+  };
   const unused = async (): Promise<never> => { throw new Error("Unexpected provider operation"); };
-  const { controller, observedLimits } = createController({
+  const shared: string[] = [];
+  const { controller } = createController({
     providers: { get: () => ({
       threads: { reconcile: unused, readLatest: unused, messageAgent: unused, history: { materialize: unused }, admitTurn: unused, latestTurn: unused, create: unused, list: unused, read: unused, submit: unused, rename: unused, replaceSession: unused, relocate: unused, interrupt: unused, isTurnLive: unused, materialize: unused },
       configuration: { modelContext: { read: unused }, models: { read: unused }, guidance: { contains: unused } },
-      account: { limits: { read: async () => limits } },
+      account: { limits: { read: unused } },
     }) },
+    accountLimits: { fresh: async (harness) => {
+      shared.push(harness);
+      return harness === "claude" ? { phase: "current", failure: null, limits } : { phase: "failed", failure: "offline", limits: null };
+    } },
   });
   const response = await controller.handle({ id: 1, method: "account/limits/read", params: { provider: "claude" } });
   assert.deepEqual(response.result, limits);
-  assert.deepEqual(observedLimits, [{ harness: "claude", limitId: "claude" }]);
+  assert.deepEqual(shared, ["claude"]);
+  assert.match((await controller.handle({ id: 2, method: "account/limits/read", params: { provider: "codex" } })).error?.message ?? "", /offline/u);
 });
 
 test("sandbox network requests validate project ownership and preserve explicit override intent", async () => {

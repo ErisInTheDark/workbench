@@ -2,7 +2,8 @@
  * Exports:
  * - WorkbenchAccountLimitsFact: one provider's observed limits and read freshness.
  * - default WorkbenchAccountLimitsController: own one shared, demand-driven limits read per provider: on first demand, at most
- *   every 15s while that provider is active, and every 5 minutes otherwise; `current` answers one caller from that same read.
+ *   every 15s while that provider is active, and every 5 minutes otherwise; `fresh` and `current` answer one caller from
+ *   that same read, so every limits read in the daemon shares it.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -75,14 +76,25 @@ export default class WorkbenchAccountLimitsController {
     };
   }
 
-  /** Limits read within the last active interval, or a new shared read; null when the provider cannot say right now. */
-  async current(harness: WorkbenchHarness) {
+  /**
+   * The fact of a read within the last active interval, or of a new shared read; null while reloading. `reread` skips
+   * reads that started before it, such as after the signed-in account changed.
+   */
+  async fresh(harness: WorkbenchHarness, { reread = false }: { reread?: boolean } = {}): Promise<WorkbenchAccountLimitsFact | null> {
     if (this.disposed) return null;
     const state = this.state(harness);
-    const fresh = state.lastReadAt !== null && this.now() - state.lastReadAt < ACTIVE_READ_INTERVAL_MS;
-    if (!fresh && !state.reading) this.read(harness, state);
+    if (reread) await state.reading;
+    if (this.disposed) return null;
+    const recent = !reread && state.lastReadAt !== null && this.now() - state.lastReadAt < ACTIVE_READ_INTERVAL_MS;
+    if (!recent && !state.reading) this.read(harness, state);
     await state.reading;
-    return state.fact.phase === "current" ? state.fact.limits : null;
+    return state.fact;
+  }
+
+  /** Limits from `fresh`; null when the provider cannot say right now. */
+  async current(harness: WorkbenchHarness) {
+    const fact = await this.fresh(harness);
+    return fact?.phase === "current" ? fact.limits : null;
   }
 
   /** A provider event: its turns may be spending tokens, so its limits are due within one active interval. */

@@ -4,6 +4,8 @@
  * - OpenCodeGoQuotaResultSchema/OpenCodeGoQuotaResult: bounded quota success or failure facts.
  * - CommandCodeQuotaSchema/CommandCodeQuota: normalised credential-free Command Code included and extra credits.
  * - CommandCodeQuotaResultSchema/CommandCodeQuotaResult: bounded Command Code quota success or failure facts.
+ * - SyntheticQuotaSchema/SyntheticQuota: normalised credential-free Synthetic weekly bucket and its refills.
+ * - SyntheticQuotaResultSchema/SyntheticQuotaResult: bounded Synthetic quota success or failure facts.
  * - openCodeWorkbenchRpc: typed private RPC between the companion and daemon adapter.
  * - OpenCodePatchObservationSchema/OpenCodePatchObservation: transient request-fenced file previews.
  * - OpenCodeToolContextSchema/OpenCodeToolContext: exact companion child and parent identities.
@@ -143,6 +145,26 @@ export const CommandCodeQuotaResultSchema = z.discriminatedUnion("ok", [
 ]);
 export type CommandCodeQuotaResult = z.infer<typeof CommandCodeQuotaResultSchema>;
 
+/** Synthetic's single weekly credit bucket, which refills in steps rather than resetting. */
+export const SyntheticQuotaSchema = z.object({
+  accountFingerprint: z.string().regex(/^[0-9a-f]{16,64}$/u),
+  observedAt: z.number().int().nonnegative(),
+  weekly: z.object({
+    usedPercent: z.number().finite().min(0).max(100),
+    /** Epoch ms of the next refill. */
+    nextRefillAt: z.number().int().nonnegative(),
+    /** Share of the weekly limit each refill returns. */
+    refillPercent: z.number().finite().positive().max(100),
+  }),
+});
+export type SyntheticQuota = z.infer<typeof SyntheticQuotaSchema>;
+
+export const SyntheticQuotaResultSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), quota: SyntheticQuotaSchema }),
+  quotaFailure,
+]);
+export type SyntheticQuotaResult = z.infer<typeof SyntheticQuotaResultSchema>;
+
 export const openCodeWorkbenchRpc = {
   id: "workbench",
   methods: {
@@ -153,6 +175,10 @@ export const openCodeWorkbenchRpc = {
     commandCodeQuota: {
       input: z.object({}),
       output: CommandCodeQuotaResultSchema,
+    },
+    syntheticQuota: {
+      input: z.object({}),
+      output: SyntheticQuotaResultSchema,
     },
   },
   events: { patchPreview: { schema: OpenCodePatchObservationSchema } },

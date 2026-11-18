@@ -1,30 +1,24 @@
 /*
  * No production exports. Regression wards for what counts as an account's usage cap and when it lifts, and for which
- * snapshot a model spends.
+ * source a model spends.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { WorkbenchAccountLimits, type WorkbenchRateLimitSnapshot, type WorkbenchRateLimitWindow } from "./provider-account.ts";
 
-function snapshot(windows: Partial<Pick<WorkbenchRateLimitSnapshot, "primary" | "secondary" | "tertiary" | "rateLimitReachedType">>): WorkbenchRateLimitSnapshot {
-  return {
-    limitId: null, limitName: null, primary: null, secondary: null, credits: null, individualLimit: null,
-    spendControlReached: null, planType: null, rateLimitReachedType: null, ...windows,
-  };
-}
-const window = (usedPercent: number, resetsAt: number | null): WorkbenchRateLimitWindow => ({ usedPercent, windowDurationMins: 300, resetsAt });
+const window = (usedPercent: number, resetsAt: number | null, extra: Partial<WorkbenchRateLimitWindow> = {}): WorkbenchRateLimitWindow =>
+  ({ key: "5h", label: "5h", usedPercent, durationMins: 300, resetsAt, refill: null, ...extra });
 
-const go ={ fingerprint: "a".repeat(16), label: null };
-const commandCode = { fingerprint: "b".repeat(16), label: null };
-function sourced(limitId: string) {
-  return { ...snapshot({ primary: window(10, 20) }), limitId };
+function snapshot(windows: WorkbenchRateLimitWindow[], extra: Partial<WorkbenchRateLimitSnapshot> = {}): WorkbenchRateLimitSnapshot {
+  return { limitId: "codex", limitName: null, windows, extraCredits: null, capped: false, stale: false, ...extra };
 }
+
+const go = { fingerprint: "a".repeat(16), label: null };
+const commandCode = { fingerprint: "b".repeat(16), label: null };
+const sourced = (limitId: string) => snapshot([window(10, 20)], { limitId });
 const openCodeLimits: WorkbenchAccountLimits = {
+  sources: [{ rateLimits: sourced("opencode-go"), identity: go }, { rateLimits: sourced("commandcode"), identity: commandCode }],
   preferredLimitId: "opencode-go",
-  rateLimits: sourced("opencode-go"),
-  rateLimitsByLimitId: { "opencode-go": sourced("opencode-go"), commandcode: sourced("commandcode") },
-  identity: go,
-  identitiesByLimitId: { "opencode-go": go, commandcode: commandCode },
   limitIdByModelProvider: { "opencode-go": "opencode-go", commandcode: "commandcode" },
 };
 
@@ -38,30 +32,30 @@ test("a model spends the quota of its own provider, with that source's account",
 test("models of providers without reported quota, or with a disconnected source, show none", () => {
   assert.equal(WorkbenchAccountLimits.select(openCodeLimits, { model: "anthropic/claude" }), null);
   assert.equal(WorkbenchAccountLimits.select(openCodeLimits, { model: "" }), null);
-  const goOnly = { ...openCodeLimits, rateLimitsByLimitId: { "opencode-go": sourced("opencode-go") } };
+  const goOnly = { ...openCodeLimits, sources: openCodeLimits.sources.slice(0, 1) };
   assert.equal(WorkbenchAccountLimits.select(goOnly, { model: "commandcode/model" }), null);
 });
 
-test("model-independent limits keep the preferred snapshot, whatever the model", () => {
+test("model-independent limits keep the preferred source, else the first", () => {
   const limits: WorkbenchAccountLimits = {
-    preferredLimitId: "other", rateLimits: sourced("codex"),
-    rateLimitsByLimitId: { codex: sourced("codex"), other: sourced("other") }, identity: go,
+    sources: [{ rateLimits: sourced("codex"), identity: go }, { rateLimits: sourced("other"), identity: go }],
+    preferredLimitId: "other", limitIdByModelProvider: null,
   };
   assert.equal(WorkbenchAccountLimits.select(limits, { model: "gpt" })?.limitId, "other");
   assert.equal(WorkbenchAccountLimits.select({ ...limits, preferredLimitId: "missing" })?.limitId, "codex");
-  assert.equal(WorkbenchAccountLimits.select({ ...limits, preferredLimitId: null })?.rateLimits, limits.rateLimits);
+  assert.equal(WorkbenchAccountLimits.select({ ...limits, sources: [] }), null);
 });
 
 test("below every window is no cap", () => {
-  assert.equal(WorkbenchAccountLimits.usageCap({ rateLimits: snapshot({ primary: window(99, 10), secondary: window(10, 20) }) }), null);
+  assert.equal(WorkbenchAccountLimits.usageCap({ rateLimits: snapshot([window(99, 10), window(10, 20, { key: "weekly" })]) }), null);
 });
 
 test("quota returns only once the latest exhausted window resets", () => {
-  const rateLimits = snapshot({ primary: window(100, 10), secondary: window(100, 20), tertiary: window(50, 30) });
-  assert.deepEqual(WorkbenchAccountLimits.usageCap({ rateLimits }), { resumeAt: 20_000 });
+  const rateLimits = snapshot([window(100, 10), window(100, 20, { key: "weekly" }), window(50, 30, { key: "monthly" })]);
+  assert.deepEqual(WorkbenchAccountLimits.usageCap({ rateLimits }), { resumeAt: 20 });
 });
 
 test("a cap reported without any reset time is still a cap", () => {
-  assert.deepEqual(WorkbenchAccountLimits.usageCap({ rateLimits: snapshot({ primary: window(100, null) }) }), { resumeAt: null });
-  assert.deepEqual(WorkbenchAccountLimits.usageCap({ rateLimits: snapshot({ rateLimitReachedType: "rate_limit_reached" }) }), { resumeAt: null });
+  assert.deepEqual(WorkbenchAccountLimits.usageCap({ rateLimits: snapshot([window(100, null)]) }), { resumeAt: null });
+  assert.deepEqual(WorkbenchAccountLimits.usageCap({ rateLimits: snapshot([], { capped: true }) }), { resumeAt: null });
 });

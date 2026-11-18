@@ -10,6 +10,7 @@ import type { WorkbenchModelContextCapability } from "workbench-shared/types";
 import type { WorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
 import type { WorkbenchAccountLimits, WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
 import { contextWindowFloor } from "workbench-shared/workbench/thread/thread-profile";
+import { RATE_LIMIT_WINDOWS, rateLimitWindow } from "../rate-limit-windows";
 import { claudeEnvironment } from "./claude-process-options";
 
 type ClaudeUsage = Awaited<ReturnType<Query["usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET"]>>;
@@ -42,13 +43,13 @@ function modelOption(model: ModelInfo): WorkbenchModelOption {
   };
 }
 
-function usageWindow(value: ClaudeUsageWindow, windowDurationMins: number): WorkbenchRateLimitWindow | null {
+/** Extra usage is billed per month but reported without a reset, so it is named rather than timed. */
+const EXTRA_USAGE = { key: "extra", label: "Extra usage", durationMins: 43_200 };
+
+function usageWindow(value: ClaudeUsageWindow, kind: Parameters<typeof rateLimitWindow>[0]): WorkbenchRateLimitWindow | null {
   if (!value || value.utilization === null) return null;
   const resetsAt = value.resets_at ? Date.parse(value.resets_at) : Number.NaN;
-  return {
-    usedPercent: value.utilization, windowDurationMins,
-    resetsAt: Number.isFinite(resetsAt) ? Math.floor(resetsAt / 1_000) : null,
-  };
+  return rateLimitWindow(kind, { usedPercent: value.utilization, resetsAt: Number.isFinite(resetsAt) ? resetsAt : null });
 }
 
 /** A login is its email within its organization; API keys and cloud backends report no account. */
@@ -60,33 +61,22 @@ function claudeIdentity(account: AccountInfo | null) {
 }
 
 export function claudeAccountLimits(
-  usage: Pick<ClaudeUsage, "rate_limits" | "subscription_type">,
+  usage: Pick<ClaudeUsage, "rate_limits">,
   account: AccountInfo | null = null,
 ): WorkbenchAccountLimits {
   const limits = usage.rate_limits;
-  const extra = limits?.extra_usage?.is_enabled
-    ? usageWindow({ utilization: limits.extra_usage.utilization, resets_at: null }, 43_200) : null;
-  const windows = {
-    five_hour: usageWindow(limits?.five_hour, 300),
-    seven_day: usageWindow(limits?.seven_day, 10_080),
-    extra_usage: extra,
-  };
+  const windows = [
+    usageWindow(limits?.five_hour, RATE_LIMIT_WINDOWS.fiveHour),
+    usageWindow(limits?.seven_day, RATE_LIMIT_WINDOWS.weekly),
+    limits?.extra_usage?.is_enabled ? usageWindow({ utilization: limits.extra_usage.utilization, resets_at: null }, EXTRA_USAGE) : null,
+  ].flatMap(window => window ? [window] : []);
   return {
+    sources: [{
+      rateLimits: { limitId: "claude", limitName: "Claude", windows, extraCredits: null, capped: false, stale: false },
+      identity: claudeIdentity(account),
+    }],
     preferredLimitId: null,
-    rateLimits: {
-      limitId: "claude",
-      limitName: "Claude",
-      primary: windows.five_hour,
-      secondary: windows.seven_day,
-      tertiary: windows.extra_usage,
-      credits: null,
-      individualLimit: null,
-      spendControlReached: null,
-      planType: usage.subscription_type,
-      rateLimitReachedType: Object.entries(windows).find(([, window]) => window && window.usedPercent >= 100)?.[0] ?? null,
-    },
-    rateLimitsByLimitId: null,
-    identity: claudeIdentity(account),
+    limitIdByModelProvider: null,
   };
 }
 

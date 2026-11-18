@@ -16,6 +16,10 @@ import { estimateTokenCost } from "../../stats/token-cost.ts";
 import { STATS_TOKEN_TYPES, WorkbenchStatsResponseSchema } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
+import type { WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
+
+const rateWindow = (key: string, durationMins: number, usedPercent: number, resetsAt: number | null, extra: Partial<WorkbenchRateLimitWindow> = {}): WorkbenchRateLimitWindow =>
+  ({ key, label: key, durationMins, usedPercent, resetsAt, refill: null, ...extra });
 
 const fixtureIdentityValues = {
   NativeThreadId: {
@@ -295,7 +299,7 @@ test("a selected period narrows usage, comparison and claims to its days while p
       roots: [{ rootId: "root", paths: ["src/file.ts"] }],
     });
     repository.recordRateLimits({ harness: "codex", observedAt: today - 5 * day, snapshots: [{
-      limitId: "codex", limitName: null, primary: { durationMinutes: 300, resetsAt: null, usedPercent: 10 }, secondary: null, tertiary: null,
+      limitId: "codex", limitName: null, windows: [rateWindow("5h", 300, 10, null)],
     }] });
     const base = { projectIds: [fixtureIdentityValues.ProjectId.project], range: "7d" as const, section: "usage" as const };
     const full = repository.read(base, now);
@@ -570,59 +574,38 @@ test("claim traffic counts distinct threads instead of observations or occupied 
   }
 });
 
-test("rate limits record a current absent secondary window instead of preserving stale history", () => {
+test("rate limits record a window that went absent instead of preserving stale history", () => {
   const database = createDatabase();
   try {
     const repository = new WorkbenchStatsRepository(database);
     const now = Date.UTC(2026, 8, 4, 12);
-    repository.recordRateLimits({
-      harness: "codex",
-      observedAt: now - 2_000,
-      snapshots: [{
-        limitId: "codex",
-        limitName: null,
-        primary: { durationMinutes: 10_080, resetsAt: now, usedPercent: 41 },
-        secondary: { durationMinutes: 300, resetsAt: now, usedPercent: 12 },
-      }],
-    });
-    repository.recordRateLimits({
-      harness: "codex",
-      observedAt: now - 1_000,
-      snapshots: [{
-        limitId: "codex",
-        limitName: null,
-        primary: { durationMinutes: 10_080, resetsAt: now, usedPercent: 42 },
-        secondary: null,
-      }],
-    });
+    const record = (observedAt: number, windows: WorkbenchRateLimitWindow[]) =>
+      repository.recordRateLimits({ harness: "codex", observedAt, snapshots: [{ limitId: "codex", limitName: null, windows }] });
+    record(now - 2_000, [rateWindow("weekly", 10_080, 41, now), rateWindow("5h", 300, 12, now)]);
+    record(now - 1_000, [rateWindow("weekly", 10_080, 42, now)]);
     const samples = repository.read({ projectIds: null, range: "7d", section: "limits" }, now).rateLimits[0]?.samples;
-    assert.equal(samples?.[0]?.secondary?.usedPercent, 12);
-    const sample = samples?.at(-1);
-    assert.equal(sample?.primary?.usedPercent, 42);
-    assert.equal(sample?.secondary, null);
+    assert.deepEqual(samples?.[0]?.windows.map(({ key, usedPercent }) => [key, usedPercent]), [["weekly", 41], ["5h", 12]]);
+    assert.deepEqual(samples?.at(-1)?.windows.map(({ key, usedPercent }) => [key, usedPercent]), [["weekly", 42]]);
   } finally {
     database.close();
   }
 });
 
-test("rate limits preserve a tertiary account window", () => {
+test("an unchanged reading confirms the latest sample instead of repeating it, and refills round-trip", () => {
   const database = createDatabase();
   try {
     const repository = new WorkbenchStatsRepository(database);
     const now = Date.UTC(2026, 8, 4, 12);
-    repository.recordRateLimits({
-      harness: "opencode",
-      observedAt: now,
-      snapshots: [{
-        limitId: "opencode-go",
-        limitName: "OpenCode Go",
-        primary: { durationMinutes: 300, resetsAt: now, usedPercent: 12 },
-        secondary: { durationMinutes: 10_080, resetsAt: now, usedPercent: 34 },
-        tertiary: { durationMinutes: 43_200, resetsAt: now, usedPercent: 56 },
-      }],
+    const weekly = rateWindow("weekly", 10_080, 37, now + 3_600_000, { refill: { percent: 2, everyMins: 201.6 } });
+    const record = (observedAt: number) => repository.recordRateLimits({
+      harness: "opencode", observedAt, snapshots: [{ limitId: "synthetic", limitName: "Synthetic", windows: [weekly] }],
     });
-    const sample = repository.read({ projectIds: null, range: "7d", section: "limits" }, now).rateLimits[0]?.samples[0];
-    assert.equal(sample?.tertiary?.usedPercent, 56);
+    record(now - 7 * 86_400_000 + 1);
+    record(now - 1_000);
+    const [limit] = repository.read({ projectIds: null, range: "7d", section: "limits" }, now).rateLimits;
+    assert.equal(limit?.samples.length, 1, "history stays sparse");
+    assert.equal(limit?.confirmedAt, now - 1_000, "updated means last read, not last change");
+    assert.deepEqual(limit?.samples[0]?.windows[0]?.refill, { percent: 2, everyMins: 201.6 });
   } finally {
     database.close();
   }
@@ -636,7 +619,7 @@ test("each account keeps its own limit history, and readings before an account w
     const reading = (observedAt: number, usedPercent: number, account: { fingerprint: string; label: string | null } | null) => {
       repository.recordRateLimits({
         account, harness: "codex", observedAt,
-        snapshots: [{ limitId: "codex", limitName: null, primary: { durationMinutes: 10_080, resetsAt: now, usedPercent }, secondary: null }],
+        snapshots: [{ limitId: "codex", limitName: null, windows: [rateWindow("weekly", 10_080, usedPercent, now)] }],
       });
     };
     const personal = { fingerprint: "a".repeat(32), label: "me@example.com" };
@@ -648,7 +631,7 @@ test("each account keeps its own limit history, and readings before an account w
     reading(now - 3_000, 30, null);
     reading(now - 2_000, 40, work);
     const limits = repository.read({ projectIds: null, range: "7d", section: "limits" }, now).rateLimits;
-    const used = (key: string) => limits.find(({ account }) => account?.key === key)?.samples.map((sample) => sample.primary?.usedPercent);
+    const used = (key: string) => limits.find(({ account }) => account?.key === key)?.samples.map((sample) => sample.windows[0]?.usedPercent);
     assert.equal(limits.length, 2);
     assert.deepEqual(used(personal.fingerprint), [10, 20]);
     assert.deepEqual(used(work.fingerprint), [20, 30, 40]);
@@ -826,8 +809,8 @@ test("rate-limit reads retain range history and the newest sample within the res
       VALUES (?, ?, NULL, ?)
     `);
     const window = database.prepare(`
-      INSERT INTO account_rate_limit_windows (sample_id, window_kind, used_basis_points, duration_minutes, resets_at)
-      VALUES (?, 'primary', ?, 300, NULL)
+      INSERT INTO account_rate_limit_windows (sample_id, window_key, label, used_basis_points, duration_minutes, resets_at)
+      VALUES (?, '5h', '5h', ?, 300, NULL)
     `);
     database.transaction(() => {
       for (const [harness, limitId] of [["codex", "codex"], ["opencode", "opencode"]] as const) {

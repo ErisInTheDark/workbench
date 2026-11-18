@@ -1,13 +1,12 @@
 /*
  * Exports:
- * - formatRateLimitWindowLabel: name a quota window by its own label, else its duration. Keywords: rate limit, duration, label.
  * - formatRateLimitResetTime: format a reset timestamp for compact local display. Keywords: rate limit, reset, time.
  * - formatRateLimitSource: name a limit's source when its provider has more than its own name to say. Keywords: rate limit, source.
- * - formatRateLimitIdentity: name an account limit without duplicate provider identity. Keywords: rate limit, provider, label.
- * - formatRateLimitCredits: name a purchased credit balance kept apart from included quota. Keywords: rate limit, credits.
+ * - RateLimitIdentity/formatRateLimitIdentity: name an account limit by its source and, when another harness reaches it,
+ *   that harness. Keywords: rate limit, provider, label.
+ * - formatRateLimitCredits: name a purchased credit balance kept apart from included quota, rounded to read at a glance.
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
-import type { WorkbenchRateLimitSnapshot } from "workbench-shared/workbench/provider/provider-account";
 
 function providerLabel(provider: WorkbenchHarness) {
   if (provider === "opencode") return "OpenCode";
@@ -23,32 +22,27 @@ export function formatRateLimitSource(provider: WorkbenchHarness, limitId: strin
   return meaningfulName ?? meaningfulId;
 }
 
-export function formatRateLimitIdentity(
-  provider: WorkbenchHarness,
-  limitId: string,
-  limitName: string | null,
-) {
+export interface RateLimitIdentity {
+  name: string;
+  /** The harness the source is reached through, when the source is not that harness's own. */
+  via: string | null;
+}
+
+export function formatRateLimitIdentity(provider: WorkbenchHarness, limitId: string, limitName: string | null): RateLimitIdentity {
   const providerName = providerLabel(provider);
   const name = formatRateLimitSource(provider, limitId, limitName);
-  if (!name) return providerName;
-  const namesProvider = new RegExp(`^${provider}\\b`, "i").test(name);
-  return namesProvider ? name : `${providerName} · ${name}`;
+  if (!name) return { name: providerName, via: null };
+  return new RegExp(`^${provider}\\b`, "i").test(name) ? { name, via: null } : { name, via: providerName };
 }
 
-/** Providers count credits in their own units, so the balance shows as given. */
-export function formatRateLimitCredits(credits: WorkbenchRateLimitSnapshot["credits"]) {
-  if (!credits?.hasCredits || credits.unlimited || credits.balance === null) return null;
-  return `Extra credits ${credits.balance}`;
-}
-
-export function formatRateLimitWindowLabel(durationMinutes: number | null, fallback: string, label?: string | null) {
-  if (label) return label;
-  if (durationMinutes === null) return fallback;
-  if (durationMinutes === 60 * 24 * 7) return "Weekly";
-  if (durationMinutes === 60 * 24 * 30) return "Monthly";
-  if (durationMinutes % (60 * 24) === 0) return `${durationMinutes / (60 * 24)}d`;
-  if (durationMinutes % 60 === 0) return `${durationMinutes / 60}h`;
-  return `${durationMinutes}m`;
+/** Providers count credits in their own units and report them unrounded, so large balances compact. */
+export function formatRateLimitCredits(balance: number | null) {
+  if (balance === null || !Number.isFinite(balance) || balance <= 0) return null;
+  const amount = new Intl.NumberFormat(undefined, {
+    maximumFractionDigits: balance >= 100 ? 0 : 2,
+    notation: balance >= 10_000 ? "compact" : "standard",
+  }).format(balance);
+  return `${amount} extra credits`;
 }
 
 export function formatRateLimitResetTime(timestampMs: number | null) {

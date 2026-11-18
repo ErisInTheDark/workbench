@@ -80,7 +80,9 @@ export interface WorkbenchDaemonRequestOwners {
   projectCreation?: Pick<WorkbenchProjectCreationController, "listFolders" | "create">;
   projectSnapshot: Pick<WorkbenchProjectSnapshotController, "readProjectSnapshot" | "handleRequest">;
   search: Pick<WorkbenchSearchController, "search">;
-  stats: Pick<WorkbenchStatsController, "observeAccountLimits" | "refreshRateLimits" | "setFeedbackState">;
+  stats: Pick<WorkbenchStatsController, "refreshRateLimits" | "setFeedbackState">;
+  /** The one shared limits read every request reuses; absent leaves limits unavailable. */
+  accountLimits?: Pick<import("../providers/WorkbenchAccountLimitsController").default, "fresh">;
   settings: Pick<WorkbenchServerSettings, "readLocalCapabilities" | "updateLocalCapabilities" | "readThreadAutoCompact" | "updateThreadAutoCompact" | "readThreadAutoResume" | "updateThreadAutoResume">;
   threadIdentity: { resolve: WorkbenchHarnessController["resolveThreadIdentity"] };
   questionnaireResponses: Pick<WorkbenchQuestionnaireResponseController, "respond">;

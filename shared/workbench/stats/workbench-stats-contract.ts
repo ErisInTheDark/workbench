@@ -76,10 +76,14 @@ const TokenTotalsSchema = z.object({
 const CategoryCostsSchema = z.object({
   input: finiteNonNegative, cacheRead: finiteNonNegative, cacheWrite: finiteNonNegative, output: finiteNonNegative,
 }).strict();
+/** A refilling window's `resetsAt` is its next refill. */
 const RateWindowSchema = z.object({
+  key: z.string().min(1).max(40),
+  label: z.string().min(1).max(40),
   durationMinutes: finiteNonNegative.nullable(),
   resetsAt: timestamp.nullable(),
   usedPercent: finiteNonNegative.max(100),
+  refill: z.object({ percent: finiteNonNegative.max(100), everyMins: finiteNonNegative }).strict().nullable(),
 }).strict();
 /** Unpriced tokens count toward token totals but never toward any cost. */
 const UsageShareSchema = {
@@ -167,11 +171,15 @@ const LimitsSectionSchema = section("limits", {
     harness,
     limitId: z.string().min(1),
     limitName: z.string().nullable(),
+    /** The latest read of this account's source, changed or not. */
+    confirmedAt: timestamp,
+    /** A machine's latest successful read reported this account on this source, so it is signed in now. */
+    current: z.boolean(),
+    /** Machines that reported this series; merged answers fill it in. */
+    daemonIds: z.array(z.string().min(1)).max(64).optional(),
     samples: z.array(z.object({
       observedAt: timestamp,
-      primary: RateWindowSchema.nullable(),
-      secondary: RateWindowSchema.nullable(),
-      tertiary: RateWindowSchema.nullable(),
+      windows: z.array(RateWindowSchema).max(8),
     }).strict()).max(WORKBENCH_STATS_MAX_LIMIT_SAMPLES),
   }).strict()).max(100),
 });

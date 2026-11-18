@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { plainProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 import type { Model } from "workbench-shared/codex/generated/app-server/v2/Model";
+import { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
 import CodexConfigurationController from "./CodexConfigurationController";
 
 function model(id: string, overrides: Partial<Model> = {}): Model {
@@ -57,7 +58,7 @@ test("local context failure preserves provider choices while provider failure pr
   await assert.rejects(unavailable.models(async () => []), error => error === failure);
 });
 
-test("account translation preserves quota units and accepts newly named plan types", async () => {
+test("account translation keeps quota windows, timed in ms, and names the account privately", async () => {
   const controller = new CodexConfigurationController({
     request: async (method, _params, scheduling?: { background?: boolean }) => {
       assert.equal(scheduling?.background, true, "Quota refresh must retain background scheduling");
@@ -73,10 +74,8 @@ test("account translation preserves quota units and accepts newly named plan typ
     },
     log: entry => assert.fail(entry.subject),
   });
-  const result = await controller.accountLimits();
-  assert.deepEqual(result.rateLimits.primary, { usedPercent: 37, windowDurationMins: 180, resetsAt: 12345 });
-  assert.equal(result.rateLimits.planType, "future-plan");
-  assert.equal(result.rateLimits.spendControlReached, null);
+  const result = WorkbenchAccountLimits.select(await controller.accountLimits())!;
+  assert.deepEqual(result.rateLimits.windows, [{ key: "180m", label: "3h", usedPercent: 37, durationMins: 180, resetsAt: 12_345_000, refill: null }]);
   // The signed-in email names the account privately; its fingerprint never contains it.
   assert.equal(result.identity?.label, "Me@Example.com");
   assert.doesNotMatch(result.identity?.fingerprint ?? "", /example/iu);
@@ -107,7 +106,7 @@ function limitsController(failures: Error[]) {
 
 test("an expired Codex token is refreshed once before limits are reread", async () => {
   const { calls, controller } = limitsController([expiredToken]);
-  assert.equal((await controller.accountLimits()).rateLimits.primary?.usedPercent, 0);
+  assert.equal((await controller.accountLimits()).sources[0]?.rateLimits.windows[0]?.usedPercent, 0);
   assert.deepEqual(calls.filter(call => call !== "account/read"),
     ["account/rateLimits/read", "account/read:refresh", "account/rateLimits/read"]);
 });
@@ -129,5 +128,5 @@ test("an API-key Codex account reports limits without an identity", async () => 
       : { rateLimits: { limitId: null, limitName: null, primary: null, secondary: null, credits: null, planType: null }, rateLimitsByLimitId: null },
     log: entry => assert.fail(entry.subject),
   });
-  assert.equal((await controller.accountLimits()).identity, null);
+  assert.equal((await controller.accountLimits()).sources[0]?.identity, null);
 });

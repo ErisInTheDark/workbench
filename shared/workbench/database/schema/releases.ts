@@ -137,6 +137,7 @@ const databaseReleases = Object.freeze({
   turnEdits: release(127, "1f259b482b7d79c897848380c8bf247dd05bf2df98f659c42f42cf9b098a0ca9"),
   portableProjectIdentity: release(128, "983d09bbf48e38dfac6bc0609f59343a0ce36357e3f5b23a945ee334e936aacf"),
   retiredHistoryImports: release(129, "595127c98fab5ea2ff62b3842d3b2dd67d2d67df68fe30a504c50893d18c048f"),
+  keyedRateLimitWindows: release(130, "8cbc39cefb9285fdffb6a6e72dc833512d42c05b9301bd4a471667a95591513e"),
 });
 
 export default databaseReleases;

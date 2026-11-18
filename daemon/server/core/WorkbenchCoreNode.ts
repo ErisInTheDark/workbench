@@ -510,6 +510,7 @@ function createWorkbenchCoreFeature(
     search,
     settings,
     stats,
+    accountLimits,
     threadIdentity: { resolve: (input, options) => harnesses.resolveThreadIdentity(input, options) },
   });
   const browseSessionCleanup = new BrowseSessionCleanupSupervisor({

@@ -3,12 +3,12 @@
  * - WorkbenchStatsControllerOptions: database, harness, rename, tool catalogue, and warning ports.
  * - default WorkbenchStatsController: own capture, turn-work recording, agent feedback with change listeners and untriaged reads, streamed per-section stats observations (rename-aware claims, tool prompt cost, capture failures), one-shot tool and run reads for the CLI, limit history under each source's own account, refresh, failures, and disposal.
  */
-import type {
-  WorkbenchAccountIdentity, WorkbenchAccountLimits, WorkbenchRateLimitSnapshot, WorkbenchRateLimitWindow,
+import {
+  WorkbenchAccountLimits, type WorkbenchAccountIdentity, type WorkbenchRateLimitSnapshot,
 } from "workbench-shared/workbench/provider/provider-account";
 import type { WorkbenchProviderObservation } from "workbench-shared/workbench/provider/provider-observation";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
-import type WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
+import type { WorkbenchAccountLimitsFact } from "../providers/WorkbenchAccountLimitsController";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type {
@@ -46,7 +46,8 @@ export interface WorkbenchStatsControllerOptions {
     recordStatsClaimSnapshot(snapshot: WorkbenchGitClaimSnapshot): Promise<void>;
     recordStatsRateLimits(observation: WorkbenchRateLimitObservation): Promise<void>;
   };
-  providers: Pick<WorkbenchProviderDispatcher, "get">;
+  /** The shared limits read, which records into these stats as it lands; null while it reloads. */
+  readLimits(harness: WorkbenchHarness, options?: { reread?: boolean }): Promise<WorkbenchAccountLimitsFact | null>;
   log?: ProcessLogPort;
   /** The project that owns wb feedback; null means the catalogue lost the Workbench checkout. */
   resolveWorkbenchProjectId?(): Promise<string | null>;
@@ -54,40 +55,10 @@ export interface WorkbenchStatsControllerOptions {
   toolCatalogue?: Pick<WorkbenchToolCatalogueTokens, "read">;
 }
 
-function rateWindow(candidate: WorkbenchRateLimitWindow | null) {
-  if (!candidate || !Number.isFinite(candidate.usedPercent)) return null;
-  return {
-    durationMinutes: typeof candidate.windowDurationMins === "number" && Number.isFinite(candidate.windowDurationMins)
-      ? Math.max(0, candidate.windowDurationMins)
-      : null,
-    resetsAt: typeof candidate.resetsAt === "number" && Number.isFinite(candidate.resetsAt)
-      ? Math.max(0, candidate.resetsAt * 1_000)
-      : null,
-    usedPercent: Math.min(100, Math.max(0, candidate.usedPercent)),
-  };
-}
+const rateSnapshot = ({ limitId, limitName, windows }: WorkbenchRateLimitSnapshot) => ({ limitId, limitName, windows });
 
-function rateSnapshot(candidate: WorkbenchRateLimitSnapshot, fallbackId = "default") {
-  return {
-    limitId: typeof candidate.limitId === "string" && candidate.limitId.trim() ? candidate.limitId : fallbackId,
-    limitName: typeof candidate.limitName === "string" && candidate.limitName.trim() ? candidate.limitName : null,
-    primary: rateWindow(candidate.primary),
-    secondary: rateWindow(candidate.secondary),
-    tertiary: rateWindow(candidate.tertiary ?? null),
-  };
-}
-
-function responseRateSnapshots(candidate: WorkbenchAccountLimits) {
-  const byId = candidate.rateLimitsByLimitId;
-  const snapshots = byId
-    ? Object.entries(byId).flatMap(([id, value]) => {
-      return [rateSnapshot(value, id)];
-    })
-    : [];
-  const primary = rateSnapshot(candidate.rateLimits);
-  if (primary && !snapshots.some(({ limitId }) => limitId === primary.limitId)) snapshots.push(primary);
-  return snapshots;
-}
+/** Which account's history of which source a read vouches for as signed in now. */
+const currentKey = (limitId: string, account: string | null) => `${limitId}\0${account ?? ""}`;
 
 export default class WorkbenchStatsController {
   private active = true;
@@ -97,8 +68,10 @@ export default class WorkbenchStatsController {
   private readonly turnWork: WorkbenchTurnWorkRecorder;
   private readonly observations = new Set<WorkbenchStatsObservation>();
   private readonly feedbackListeners = new Set<() => void>();
-  /** The account each provider's latest limits read reported. */
+  /** The account each provider's latest limits read reported for its preferred source. */
   private readonly accounts = new Map<WorkbenchHarness, WorkbenchAccountIdentity | null>();
+  /** Each provider's sources and accounts its latest successful read reported; a failed read keeps the previous set. */
+  private readonly currentSources = new Map<WorkbenchHarness, ReadonlySet<string>>();
   /** Providers whose account changed since their latest limits read. */
   private readonly switchingAccounts = new Set<WorkbenchHarness>();
 
@@ -118,7 +91,7 @@ export default class WorkbenchStatsController {
     const installed = installedProviderKeys.find((key) => key === harness);
     if (observation.accountChanged && installed) {
       this.switchingAccounts.add(harness);
-      void this.refreshHarnessLimits(installed).catch((error: unknown) => {
+      void this.refreshHarnessLimits(installed, true).catch((error: unknown) => {
         this.reportFailure(harness, error instanceof Error ? error.message : "Rate-limit refresh failed.", "refresh");
       });
     }
@@ -127,38 +100,47 @@ export default class WorkbenchStatsController {
     });
   }
 
-  /** Providers without limit notifications (such as Claude) report limits only when read. */
+  /** Every successful limits read lands here, notifications or not; each source keeps its own account's history. */
   observeAccountLimits(harness: WorkbenchHarness, limits: WorkbenchAccountLimits) {
-    const account = limits.identity ?? null;
-    this.accounts.set(harness, account);
+    const selected = WorkbenchAccountLimits.select(limits);
+    this.accounts.set(harness, selected?.identity ?? null);
     this.switchingAccounts.delete(harness);
-    // Snapshots read from separate sources belong to separate accounts.
-    const byAccount = new Map<string, { account: WorkbenchAccountIdentity | null; snapshots: ReturnType<typeof responseRateSnapshots> }>();
-    for (const snapshot of responseRateSnapshots(limits)) {
-      const owner = limits.identitiesByLimitId?.[snapshot.limitId] ?? account;
-      const key = owner?.fingerprint ?? "";
-      const group = byAccount.get(key) ?? { account: owner, snapshots: [] };
-      group.snapshots.push(snapshot);
-      byAccount.set(key, group);
-    }
+    this.currentSources.set(harness, new Set(limits.sources.map(({ rateLimits, identity }) =>
+      currentKey(rateLimits.limitId, identity?.fingerprint ?? null))));
+    const byAccount = Map.groupBy(limits.sources, ({ identity }) => identity?.fingerprint ?? "");
     const observedAt = Date.now();
-    for (const group of byAccount.values()) this.recordRateLimits({ ...group, harness, observedAt });
+    for (const sources of byAccount.values()) {
+      this.recordRateLimits({
+        account: sources[0]!.identity, harness, observedAt, snapshots: sources.map(({ rateLimits }) => rateSnapshot(rateLimits)),
+      });
+    }
   }
 
-  private async refreshHarnessLimits(harness: (typeof installedProviderKeys)[number]) {
-    const account = this.options.providers.get(harness).account;
-    if (account) this.observeAccountLimits(harness, await account.limits.read());
+  /** A shared read records itself as it lands, so a refresh only waits for it and reports why it failed. */
+  private async refreshHarnessLimits(harness: WorkbenchHarness, reread = false) {
+    const fact = await this.options.readLimits(harness, { reread });
+    if (fact && (fact.phase === "failed" || fact.phase === "stale")) {
+      this.reportFailure(harness, fact.failure ?? "Rate-limit refresh failed.", "refresh");
+    }
   }
 
   async refreshRateLimits() {
-    const harnesses = installedProviderKeys;
-    const results = await Promise.allSettled(harnesses.map((harness) => this.refreshHarnessLimits(harness)));
-    results.forEach((result, index) => {
-      if (result.status === "fulfilled") return;
-      const harness = harnesses[index] ?? null;
-      this.reportFailure(harness, result.reason instanceof Error ? result.reason.message : "Rate-limit refresh failed.", "refresh");
-    });
+    await Promise.all(installedProviderKeys.map(harness => this.refreshHarnessLimits(harness).catch((error: unknown) => {
+      this.reportFailure(harness, error instanceof Error ? error.message : "Rate-limit refresh failed.", "refresh");
+    })));
     await this.queue;
+  }
+
+  /** Marks each series this daemon's latest reads report as signed in now. */
+  private markCurrentLimits(response: WorkbenchStatsResponse): WorkbenchStatsResponse {
+    if (response.section !== "limits") return response;
+    return {
+      ...response,
+      rateLimits: response.rateLimits.map(limit => ({
+        ...limit,
+        current: this.currentSources.get(limit.harness)?.has(currentKey(limit.limitId, limit.account?.key ?? null)) ?? false,
+      })),
+    };
   }
 
   /**
@@ -187,7 +169,7 @@ export default class WorkbenchStatsController {
     switch (request.section) {
       case "status": return await this.readStatus();
       case "usage":
-      case "limits": return await this.readStored({ ...request, section: request.section }, [], null, signal);
+      case "limits": return this.markCurrentLimits(await this.readStored({ ...request, section: request.section }, [], null, signal));
       case "runs": return await this.readRuns(request, signal);
       case "feedback": {
         const workbenchProjectId = this.options.resolveWorkbenchProjectId ? await this.options.resolveWorkbenchProjectId() : null;

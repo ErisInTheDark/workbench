@@ -6,7 +6,7 @@
  */
 import type Database from "better-sqlite3";
 import type { WorkbenchHarness } from "workbench-shared/types";
-import type { WorkbenchAccountIdentity } from "workbench-shared/workbench/provider/provider-account";
+import type { WorkbenchAccountIdentity, WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
 import {
   WORKBENCH_STATS_MAX_LIMIT_SAMPLES as MAX_RATE_LIMIT_SAMPLES,
   statsPeriodShape,
@@ -27,39 +27,45 @@ import WorkbenchProjectRepository from "../project/WorkbenchProjectRepository.ts
 
 export type WorkbenchStoredStatsSection = Exclude<WorkbenchStatsSection, "status">;
 
-interface RateWindowObservation {
-  durationMinutes: number | null;
-  resetsAt: number | null;
-  usedPercent: number;
-}
-
 export interface WorkbenchRateLimitObservation {
   /** Absent or null when the provider cannot say which account the limits belong to. */
   account?: WorkbenchAccountIdentity | null;
   harness: string;
   observedAt: number;
-  snapshots: Array<{
-    limitId: string;
-    limitName: string | null;
-    primary: RateWindowObservation | null;
-    secondary: RateWindowObservation | null;
-    tertiary?: RateWindowObservation | null;
-  }>;
+  snapshots: Array<{ limitId: string; limitName: string | null; windows: readonly WorkbenchRateLimitWindow[] }>;
 }
 
-function boundedPercent(value: number) {
-  return Math.min(100, Math.max(0, Number.isFinite(value) ? value : 0));
+type StoredWindow = WorkbenchStatsSectionData<"limits">["rateLimits"][number]["samples"][number]["windows"][number];
+
+interface WindowRow {
+  window_key: string; label: string; used_basis_points: number; duration_minutes: number | null; resets_at: number | null;
+  refill_basis_points: number | null; refill_every_seconds: number | null;
+}
+
+const basisPoints = (percent: number) => Math.round(Math.min(100, Math.max(0, Number.isFinite(percent) ? percent : 0)) * 100);
+
+function storedWindow(row: WindowRow): StoredWindow {
+  return {
+    key: row.window_key, label: row.label, usedPercent: row.used_basis_points / 100, durationMinutes: row.duration_minutes,
+    resetsAt: row.resets_at,
+    refill: row.refill_basis_points === null || row.refill_every_seconds === null
+      ? null : { percent: row.refill_basis_points / 100, everyMins: row.refill_every_seconds / 60 },
+  };
+}
+
+/** Compares windows as stored, so an unchanged reading is recognised whatever precision it arrived with. */
+function windowRow(window: WorkbenchRateLimitWindow): WindowRow {
+  return {
+    window_key: window.key, label: window.label, used_basis_points: basisPoints(window.usedPercent),
+    duration_minutes: window.durationMins === null ? null : Math.round(window.durationMins), resets_at: window.resetsAt,
+    refill_basis_points: window.refill ? basisPoints(window.refill.percent) : null,
+    refill_every_seconds: window.refill ? Math.round(window.refill.everyMins * 60) : null,
+  };
 }
 
 function utcDayStart(value: number) {
   const date = new Date(value);
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
-}
-
-function sameWindow(left: RateWindowObservation | null, right: RateWindowObservation | null) {
-  return left?.durationMinutes === right?.durationMinutes
-    && left?.resetsAt === right?.resetsAt
-    && left?.usedPercent === right?.usedPercent;
 }
 
 export default class WorkbenchStatsRepository {
@@ -82,48 +88,43 @@ export default class WorkbenchStatsRepository {
     })();
   }
 
-  /** Samples belong to the account that read them, so each account keeps its own history. */
+  /**
+   * Samples belong to the account that read them, so each account keeps its own history. A reading identical to the
+   * latest only confirms it, so history stays sparse while "updated" still means last read.
+   */
   recordRateLimits(observation: WorkbenchRateLimitObservation) {
     this.database.transaction(() => {
       const accountId = observation.account ? this.admitRateLimitAccount(observation.harness, observation.account) : null;
       for (const snapshot of observation.snapshots) {
-        const previousRows = this.database.prepare(`
-          SELECT w.window_kind, w.used_basis_points, w.duration_minutes, w.resets_at
-          FROM account_rate_limit_samples s
-          LEFT JOIN account_rate_limit_windows w ON w.sample_id = s.id
-          WHERE s.id = (
-            SELECT id FROM account_rate_limit_samples
-            WHERE harness_id = ? AND account_id IS ? AND limit_id = ?
-            ORDER BY observed_at DESC, id DESC LIMIT 1
-          )
-        `).all(observation.harness, accountId, snapshot.limitId) as Array<{
-          duration_minutes: number | null; resets_at: number | null; used_basis_points: number | null;
-          window_kind: "primary" | "secondary" | "tertiary" | null;
-        }>;
-        const previous = (kind: "primary" | "secondary" | "tertiary"): RateWindowObservation | null => {
-          const row = previousRows.find((candidate) => candidate.window_kind === kind);
-          return row?.used_basis_points === null || row?.used_basis_points === undefined ? null : {
-            durationMinutes: row.duration_minutes,
-            resetsAt: row.resets_at,
-            usedPercent: row.used_basis_points / 100,
-          };
-        };
-        const primary = snapshot.primary;
-        const secondary = snapshot.secondary;
-        const tertiary = snapshot.tertiary ?? null;
-        if (previousRows.length && sameWindow(previous("primary"), primary)
-          && sameWindow(previous("secondary"), secondary) && sameWindow(previous("tertiary"), tertiary)) continue;
+        const latest = this.database.prepare(`
+          SELECT id FROM account_rate_limit_samples
+          WHERE harness_id = ? AND account_id IS ? AND limit_id = ?
+          ORDER BY observed_at DESC, id DESC LIMIT 1
+        `).get(observation.harness, accountId, snapshot.limitId) as { id: number } | undefined;
+        const rows = snapshot.windows.map(windowRow);
+        if (latest) {
+          const previous = this.database.prepare(`
+            SELECT window_key, label, used_basis_points, duration_minutes, resets_at, refill_basis_points, refill_every_seconds
+            FROM account_rate_limit_windows WHERE sample_id = ? ORDER BY rowid
+          `).all(latest.id) as WindowRow[];
+          if (JSON.stringify(previous) === JSON.stringify(rows)) {
+            this.database.prepare(`UPDATE account_rate_limit_samples SET confirmed_at = MAX(COALESCE(confirmed_at, observed_at), ?) WHERE id = ?`)
+              .run(observation.observedAt, latest.id);
+            continue;
+          }
+        }
         const result = this.database.prepare(`
           INSERT INTO account_rate_limit_samples (harness_id, account_id, limit_id, limit_name, observed_at)
           VALUES (?, ?, ?, ?, ?)
         `).run(observation.harness, accountId, snapshot.limitId, snapshot.limitName, observation.observedAt);
         const insertWindow = this.database.prepare(`
           INSERT INTO account_rate_limit_windows (
-            sample_id, window_kind, used_basis_points, duration_minutes, resets_at
-          ) VALUES (?, ?, ?, ?, ?)
+            sample_id, window_key, label, used_basis_points, duration_minutes, resets_at, refill_basis_points, refill_every_seconds
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `);
-        for (const [kind, window] of [["primary", primary], ["secondary", secondary], ["tertiary", tertiary]] as const) {
-          if (window) insertWindow.run(Number(result.lastInsertRowid), kind, Math.round(boundedPercent(window.usedPercent) * 100), window.durationMinutes, window.resetsAt);
+        for (const row of rows) {
+          insertWindow.run(Number(result.lastInsertRowid), row.window_key, row.label, row.used_basis_points, row.duration_minutes,
+            row.resets_at, row.refill_basis_points, row.refill_every_seconds);
         }
       }
     })();
@@ -225,41 +226,36 @@ export default class WorkbenchStatsRepository {
         FROM candidates
       )
       SELECT s.*, a.fingerprint account_fingerprint, a.label account_label,
-        w.window_kind, w.used_basis_points, w.duration_minutes, w.resets_at
+        w.window_key, w.label, w.used_basis_points, w.duration_minutes, w.resets_at, w.refill_basis_points, w.refill_every_seconds
       FROM account_rate_limit_samples s
       JOIN ranked r ON r.id = s.id AND (r.sample_count <= ? OR r.sample_rank = 1)
       LEFT JOIN account_rate_limit_accounts a ON a.id = s.account_id
       LEFT JOIN account_rate_limit_windows w ON w.sample_id = s.id
-      ORDER BY s.observed_at, s.id
+      ORDER BY s.observed_at, s.id, w.rowid
     `).all(
       limitsStartedAt, now, limitsStartedAt, limitsStartedAt,
       limitsStartedAt, limitsStartedAt, rateBucketMs, MAX_RATE_LIMIT_SAMPLES,
     ) as Array<{
       account_fingerprint: string | null; account_id: number | null; account_label: string | null;
-      duration_minutes: number | null; harness_id: WorkbenchHarness; id: number; limit_id: string;
-      limit_name: string | null; observed_at: number; resets_at: number | null;
-      used_basis_points: number | null; window_kind: "primary" | "secondary" | "tertiary" | null;
-    }>;
+      confirmed_at: number | null; harness_id: WorkbenchHarness; id: number; limit_id: string;
+      limit_name: string | null; observed_at: number;
+    } & ({ window_key: null } | WindowRow)>;
     const rateSeries = new Map<string, WorkbenchStatsSectionData<"limits">["rateLimits"][number]>();
     for (const row of rateRows) {
       const key = `${row.harness_id}\0${row.account_id ?? ""}\0${row.limit_id}`;
       const series = rateSeries.get(key) ?? {
         account: row.account_fingerprint ? { key: row.account_fingerprint, label: row.account_label } : null,
-        harness: row.harness_id, limitId: row.limit_id, limitName: row.limit_name, samples: [],
+        harness: row.harness_id, limitId: row.limit_id, limitName: row.limit_name,
+        confirmedAt: row.observed_at, current: false, samples: [],
       };
       if (!series.limitName && row.limit_name) series.limitName = row.limit_name;
+      series.confirmedAt = Math.max(series.confirmedAt, row.confirmed_at ?? row.observed_at);
       let sample = series.samples.find(({ observedAt }) => observedAt === row.observed_at);
       if (!sample) {
-        sample = { observedAt: row.observed_at, primary: null, secondary: null, tertiary: null };
+        sample = { observedAt: row.observed_at, windows: [] };
         series.samples.push(sample);
       }
-      if (row.window_kind && row.used_basis_points !== null) {
-        sample[row.window_kind] = {
-          durationMinutes: row.duration_minutes,
-          resetsAt: row.resets_at,
-          usedPercent: row.used_basis_points / 100,
-        };
-      }
+      if (row.window_key !== null) sample.windows.push(storedWindow(row));
       rateSeries.set(key, series);
     }
     return [...rateSeries.values()];

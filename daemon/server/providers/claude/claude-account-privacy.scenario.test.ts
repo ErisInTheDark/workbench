@@ -162,14 +162,13 @@ async function catalogue(workspace: string, name: string, view: ClaudeConfigView
   try {
     await bootstrapSettled(debugFile);
     const models = await sdkQuery.supportedModels();
-    const { rateLimits } = claudeAccountLimits(
-      await sdkQuery.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }));
+    const usage = await sdkQuery.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
     return {
       models: models.map(model => model.value).sort(),
       fastModels: models.filter(model => model.supportsFastMode).map(model => model.value).sort(),
-      plan: rateLimits.planType,
+      plan: usage.subscription_type,
       // Percentages move between reads; which windows exist does not.
-      windows: { primary: Boolean(rateLimits.primary), secondary: Boolean(rateLimits.secondary), tertiary: Boolean(rateLimits.tertiary) },
+      windows: claudeAccountLimits(usage).sources.flatMap(({ rateLimits }) => rateLimits.windows.map(({ key }) => key)),
     };
   } finally {
     lifetime.abort();

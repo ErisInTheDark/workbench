@@ -6,7 +6,6 @@
  * - formatStatsBucket: label one day or week bucket.
  * - formatPercent: format a percentage with one decimal below 10%.
  * - statsDelta: compare a value with the previous period as a signed percentage, or null when not comparable.
- * - formatResetIn: describe how long until a limit window resets.
  * - providerLabel: format harness identifiers for display.
  * - statsModelName: display name of a possibly namespaced model id.
  * - statsModelSource: billing source of a model, from its namespace or provider.
@@ -52,15 +51,6 @@ export function formatPercent(value: number) {
 export function statsDelta(current: number, previous: number) {
   if (previous <= 0) return null;
   return (current - previous) / previous * 100;
-}
-
-export function formatResetIn(resetsAt: number | null, now: number) {
-  if (resetsAt === null) return null;
-  const minutes = Math.max(0, Math.round((resetsAt - now) / 60_000));
-  if (minutes < 60) return `resets in ${minutes}m`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return `resets in ${hours}h`;
-  return `resets in ${Math.round(hours / 24)}d`;
 }
 
 export function providerLabel(provider: WorkbenchHarness) {

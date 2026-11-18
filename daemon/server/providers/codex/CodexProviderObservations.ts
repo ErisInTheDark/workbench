@@ -8,7 +8,8 @@
  */
 import type { ServerNotification } from "workbench-shared/codex/generated/app-server/ServerNotification";
 import type { WorkbenchProviderObservation } from "workbench-shared/workbench/provider/provider-observation";
-import { WorkbenchRateLimitSnapshotSchema } from "workbench-shared/workbench/provider/provider-account";
+import type { WorkbenchRateLimitSnapshot } from "workbench-shared/workbench/provider/provider-account";
+import { codexRateLimitSnapshot } from "./codex-rate-limits";
 import { WorkbenchDurableQuestionnaireSchema, normalizeWorkbenchTimestampMs } from "workbench-shared/workbench/thread/thread-state";
 import { NativeThreadIdSchema, ThreadReferenceSchema, TurnReferenceSchema } from "workbench-shared/workbench/identity";
 import type { JsonRpcNotification } from "../../bridge-types";
@@ -21,6 +22,9 @@ import { normalizeThreadTitle } from "../../lib/thread-bootstrap";
 import { toThreadPayload, toThreadTurn, toWorkbenchCodexItem, type CodexTurnSource } from "workbench-shared/codex/thread-adapter";
 import type { Thread } from "workbench-shared/codex/generated/app-server/v2/Thread";
 import type { ThreadItem } from "workbench-shared/codex/generated/app-server/v2/ThreadItem";
+
+/** An unreadable limits notification is skipped; the next read reports limits again. */
+const optionalLimits = (accountLimits: WorkbenchRateLimitSnapshot | null) => accountLimits ? { accountLimits } : {};
 
 export function admitCodexTranscriptObservations(
   owners: NativeTranscriptIdentityOwners,
@@ -155,7 +159,7 @@ export default class CodexProviderObservations {
       ? normalizeThreadTitle(labelValue) : null;
     return {
       ...(notification.method === "account/rateLimits/updated"
-        ? { accountLimits: WorkbenchRateLimitSnapshotSchema.parse(params?.rateLimits) } : {}),
+        ? optionalLimits(codexRateLimitSnapshot(params?.rateLimits)) : {}),
       ...(notification.method === "account/updated" ? { accountChanged: true as const } : {}),
       ...(identity ? { projectId: identity.projectId } : {}),
       lifecycle: mapProviderLifecycleNotification(notification, this.owners.threads),

@@ -31,7 +31,8 @@ export default class WorkbenchCoreStatsFeature {
   }) {
     const { projectCatalog, providers, run } = ports;
     const stats = this.stats = new WorkbenchStatsController({
-      providers,
+      // Refreshes reuse the shared read, which records into these stats as it lands.
+      readLimits: harness => this.accountLimits.fresh(harness),
       renames: new WorkbenchClaimRenameController({
         listRoots: async (projectId) => {
           const catalog = await projectCatalog.readCatalog();

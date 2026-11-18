@@ -7,7 +7,7 @@ import { applyObservationDelta, diffObservationValue } from "../workspace/observ
 import { daemonObservationShape, workspaceObservationShape } from "../workspace/workspace-observation.ts";
 
 const HOUR = 3_600_000;
-const window = { durationMinutes: 300, resetsAt: null, usedPercent: 10 };
+const window = { key: "5h", label: "5h", durationMinutes: 300, resetsAt: null, usedPercent: 10, refill: null };
 
 function limitsObservation(sampleCount: number, generatedAt: number) {
   return {
@@ -16,10 +16,8 @@ function limitsObservation(sampleCount: number, generatedAt: number) {
     data: {
       section: "limits" as const, generatedAt,
       rateLimits: [{
-        account: null, harness: "codex", limitId: "codex", limitName: null,
-        samples: Array.from({ length: sampleCount }, (_, index) => ({
-          observedAt: index * HOUR, primary: window, secondary: null, tertiary: null,
-        })),
+        account: null, harness: "codex", limitId: "codex", limitName: null, confirmedAt: 0, current: true,
+        samples: Array.from({ length: sampleCount }, (_, index) => ({ observedAt: index * HOUR, windows: [window] })),
       }],
     },
   };

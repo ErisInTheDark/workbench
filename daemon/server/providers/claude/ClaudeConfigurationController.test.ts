@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { plainProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 import type { ModelInfo, Query } from "@anthropic-ai/claude-agent-sdk";
+import { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
 import ClaudeConfigurationController, { claudeAccountLimits } from "./ClaudeConfigurationController";
 
 type WindowProbe = (model: string, standard: boolean) => number | Error;
@@ -139,40 +140,38 @@ test("a lone default alias shows its canonical ID instead of a placeholder name"
   assert.deepEqual(model?.aliases, ["default"]);
 });
 
-test("Claude plan usage maps rolling, weekly, and monthly windows and reports the exhausted window", () => {
+test("Claude plan usage maps 5h, weekly and extra-usage windows, and an exhausted window caps", () => {
   const limits = claudeAccountLimits({
-    subscription_type: "max",
     rate_limits: {
       five_hour: { utilization: 100, resets_at: "2026-10-01T05:00:00.000Z" },
       seven_day: { utilization: 42.5, resets_at: null },
       extra_usage: { is_enabled: true, monthly_limit: 50, used_credits: 10, utilization: 20 },
     },
   });
-  assert.deepEqual(limits.rateLimits.primary, {
-    usedPercent: 100, windowDurationMins: 300, resetsAt: Date.parse("2026-10-01T05:00:00.000Z") / 1_000,
-  });
-  assert.deepEqual(limits.rateLimits.secondary, { usedPercent: 42.5, windowDurationMins: 10_080, resetsAt: null });
-  assert.equal(limits.rateLimits.tertiary?.usedPercent, 20);
-  assert.equal(limits.rateLimits.rateLimitReachedType, "five_hour");
-  assert.equal(limits.rateLimits.planType, "max");
+  const selected = WorkbenchAccountLimits.select(limits)!;
+  assert.deepEqual(selected.rateLimits.windows.map(({ key, label, usedPercent, resetsAt }) => ({ key, label, usedPercent, resetsAt })), [
+    { key: "5h", label: "5h", usedPercent: 100, resetsAt: Date.parse("2026-10-01T05:00:00.000Z") },
+    { key: "weekly", label: "Weekly", usedPercent: 42.5, resetsAt: null },
+    { key: "extra", label: "Extra usage", usedPercent: 20, resetsAt: null },
+  ]);
+  assert.deepEqual(WorkbenchAccountLimits.usageCap(selected), { resumeAt: Date.parse("2026-10-01T05:00:00.000Z") });
 });
 
-test("sessions without plan limits report empty windows instead of failing", () => {
-  const limits = claudeAccountLimits({ subscription_type: null, rate_limits: null });
-  assert.equal(limits.rateLimits.primary, null);
-  assert.equal(limits.rateLimits.secondary, null);
-  assert.equal(limits.rateLimits.tertiary, null);
-  assert.equal(limits.rateLimits.rateLimitReachedType, null);
+test("sessions without plan limits report no windows instead of failing", () => {
+  const selected = WorkbenchAccountLimits.select(claudeAccountLimits({ rate_limits: null }))!;
+  assert.deepEqual(selected.rateLimits.windows, []);
+  assert.equal(WorkbenchAccountLimits.usageCap(selected), null);
 });
 
 test("limits name their account by a fingerprint that separates logins and organizations without exposing the email", () => {
-  const usage = { subscription_type: null, rate_limits: null };
-  const personal = claudeAccountLimits(usage, { email: "Me@Example.com", organization: "personal" }).identity;
+  const usage = { rate_limits: null };
+  const identity = (account: Parameters<typeof claudeAccountLimits>[1]) => claudeAccountLimits(usage, account).sources[0]?.identity ?? null;
+  const personal = identity({ email: "Me@Example.com", organization: "personal" });
   assert.equal(personal?.label, "Me@Example.com");
   assert.doesNotMatch(personal?.fingerprint ?? "", /example/iu);
-  assert.equal(claudeAccountLimits(usage, { email: "me@example.com", organization: "personal" }).identity?.fingerprint, personal?.fingerprint);
-  assert.notEqual(claudeAccountLimits(usage, { email: "me@example.com", organization: "work" }).identity?.fingerprint, personal?.fingerprint);
-  assert.equal(claudeAccountLimits(usage, { apiKeySource: "user" }).identity, null);
+  assert.equal(identity({ email: "me@example.com", organization: "personal" })?.fingerprint, personal?.fingerprint);
+  assert.notEqual(identity({ email: "me@example.com", organization: "work" })?.fingerprint, personal?.fingerprint);
+  assert.equal(identity({ apiKeySource: "user" }), null);
 });
 
 test("concurrent account-limit reads share one control process", async () => {

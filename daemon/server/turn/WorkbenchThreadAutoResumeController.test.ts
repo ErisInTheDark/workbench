@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
 import { WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
-import type { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
+import type { WorkbenchAccountLimits, WorkbenchRateLimitSnapshot } from "workbench-shared/workbench/provider/provider-account";
 import type { ThreadAutoCompactCause } from "workbench-shared/workbench/settings/thread-auto-compact";
 import type { ThreadAutoResumeSettings } from "workbench-shared/workbench/settings/thread-auto-resume";
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
@@ -20,11 +20,15 @@ const failed = (resumeAt?: number): WorkbenchThreadLifecycle => ({
 const interrupted: WorkbenchThreadLifecycle = { kind: "needsAttention", reason: "interrupted", settled: false, turnId };
 const question: WorkbenchThreadLifecycle = { kind: "needsAttention", reason: "pendingInput", requestKey: "key", settled: false, turnId };
 
+function quota(limitId: string, usedPercent: number, resetsAt: number | null): WorkbenchRateLimitSnapshot {
+  return {
+    limitId, limitName: null, extraCredits: null, capped: false, stale: false,
+    windows: [{ key: "5h", label: "5h", usedPercent, durationMins: 300, resetsAt, refill: null }],
+  };
+}
+
 function capped(resetsAt: number | null): WorkbenchAccountLimits {
-  return { preferredLimitId: null, rateLimitsByLimitId: null, rateLimits: {
-    limitId: null, limitName: null, primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: resetsAt === null ? null : resetsAt / 1_000 },
-    secondary: null, credits: null, individualLimit: null, spendControlReached: null, planType: null, rateLimitReachedType: null,
-  } };
+  return { sources: [{ rateLimits: quota("codex", 100, resetsAt), identity: null }], preferredLimitId: null, limitIdByModelProvider: null };
 }
 
 /** Time only moves through `advance`, which fires due timers and lets their passes finish. */
@@ -188,14 +192,15 @@ test("many waiting threads resume spaced apart, and one failing on the limit re-
 
 test("each thread waits on the quota its own model spends, and a limit failure re-gates only that quota's peers", async () => {
   const commandCodeReset = START + 300 * MINUTE;
-  const source = (limitId: string, limits: WorkbenchAccountLimits["rateLimits"]) => ({ ...limits, limitId });
-  const commandCode = source("commandcode", capped(commandCodeReset).rateLimits);
-  const go = source("opencode-go", { ...commandCode, primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: null } });
   const run = harness({
     threads: { go: failed(), commandCode: failed(), goPeer: failed(START + MINUTE) },
     models: { go: "opencode-go/kimi", commandCode: "commandcode/claude-sonnet-5-5", goPeer: "opencode-go/glm" },
     limits: {
-      preferredLimitId: "opencode-go", rateLimits: go, rateLimitsByLimitId: { "opencode-go": go, commandcode: commandCode },
+      sources: [
+        { rateLimits: quota("opencode-go", 10, null), identity: null },
+        { rateLimits: quota("commandcode", 100, commandCodeReset), identity: null },
+      ],
+      preferredLimitId: "opencode-go",
       limitIdByModelProvider: { "opencode-go": "opencode-go", commandcode: "commandcode" },
     },
   });

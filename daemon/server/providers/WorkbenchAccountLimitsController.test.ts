@@ -5,10 +5,16 @@ import type { WorkbenchAccountLimits } from "workbench-shared/workbench/provider
 import WorkbenchAccountLimitsController from "./WorkbenchAccountLimitsController";
 
 const limits = (usedPercent: number): WorkbenchAccountLimits => ({
-  preferredLimitId: null, rateLimitsByLimitId: null,
-  rateLimits: { credits: null, individualLimit: null, limitId: "claude", limitName: null, planType: null,
-    primary: { usedPercent, windowDurationMins: 300, resetsAt: null }, rateLimitReachedType: null, secondary: null, spendControlReached: null },
+  preferredLimitId: null, limitIdByModelProvider: null,
+  sources: [{
+    identity: null,
+    rateLimits: {
+      limitId: "claude", limitName: null, extraCredits: null, capped: false, stale: false,
+      windows: [{ key: "5h", label: "5h", usedPercent, durationMins: 300, resetsAt: null, refill: null }],
+    },
+  }],
 });
+const usedOf = (value: WorkbenchAccountLimits | null | undefined) => value?.sources[0]?.rateLimits.windows[0]?.usedPercent;
 
 function fixture() {
   let now = 0;
@@ -18,7 +24,7 @@ function fixture() {
   const recorded: number[] = [];
   const owner = new WorkbenchAccountLimitsController({
     read: () => { reads++; return next(); },
-    record: (_harness, value) => recorded.push(value.rateLimits?.primary?.usedPercent ?? -1),
+    record: (_harness, value) => recorded.push(usedOf(value) ?? -1),
     log: () => {},
     now: () => now,
     schedule: (run, delayMs) => {
@@ -53,7 +59,7 @@ test("a caller's current limits reuse a recent or running read, and say nothing 
   const f = fixture();
   const [first, second] = await Promise.all([f.owner.current("claude"), f.owner.current("claude")]);
   assert.equal(f.reads, 1, "concurrent callers share one read");
-  assert.equal(first?.rateLimits.primary?.usedPercent, 1);
+  assert.equal(usedOf(first), 1);
   assert.equal(second, first);
   await f.owner.current("claude");
   assert.equal(f.reads, 1, "a recent read answers without another");
@@ -71,7 +77,7 @@ test("tabs share one read; activity rereads at most every 15s, idle every 5 minu
   const second = f.owner.observe("claude", () => {});
   await f.settle();
   assert.equal(f.reads, 1, "two observers share the opening read");
-  assert.equal(first.read().limits?.rateLimits?.primary?.usedPercent, 1);
+  assert.equal(usedOf(first.read().limits), 1);
   assert.deepEqual(f.recorded, [1], "every read feeds stats");
 
   for (let event = 0; event < 20; event++) { f.owner.noteActivity("claude"); await f.advance(1_000); }
@@ -89,7 +95,7 @@ test("tabs share one read; activity rereads at most every 15s, idle every 5 minu
   f.owner.noteActivity("claude");
   await f.advance(15_000);
   assert.equal(first.read().phase, "stale", "a failed read keeps the last limits");
-  assert.equal(first.read().limits?.rateLimits?.primary?.usedPercent, 4);
+  assert.equal(usedOf(first.read().limits), 4);
 
   first.release();
   second.release();
