@@ -34,6 +34,8 @@ import { renderSubagentQuestionnaireOutput, renderSubagentTurnOutput } from "../
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
 import type WorkbenchSubagentStore from "./WorkbenchSubagentStore";
 import type WorkbenchGitArcWaitController from "../git/WorkbenchGitArcWaitController";
+import type WorkbenchMessageWaitController from "../agent/WorkbenchMessageWaitController";
+import { awaitSubagentSettleReadiness } from "./subagent-settle-readiness";
 
 type FolderTarget = Extract<NetworkTarget, { kind: "folder" }>;
 type Outcome = { text: string | null; data: unknown };
@@ -97,6 +99,7 @@ export default class WorkbenchRemoteSubagents {
     /** One child thread's live facts, for its parent's list. */
     readChildActivity(threadId: WorkbenchThreadId): Promise<WorkbenchSubagentActivityFacts>;
     gitWaits?: Pick<WorkbenchGitArcWaitController, "read" | "subscribe">;
+    messageWaits?: Pick<WorkbenchMessageWaitController, "isWaitingFor">;
     provider(harness: WorkbenchHarness): Pick<WorkbenchProvider, "threads" | "interactions">;
     profiles(): Promise<{ profiles: WorkbenchComposerProfile[] }>;
     resolveProject(projectId: ProjectId): Promise<{ id: ProjectId; rootPath: string; daemonProject: boolean }>;
@@ -472,9 +475,14 @@ export default class WorkbenchRemoteSubagents {
     for (const threadId of threadIds) await this.ports.stopThread(threadId);
   }
 
-  async settleChild(threadId: WorkbenchThreadId) {
+  async settleChild(threadId: WorkbenchThreadId, parentThreadId: WorkbenchThreadId, signal: AbortSignal) {
     const resolved = await this.ports.resolveThread(threadId);
     if (!resolved) throw new Error(`Subagent ${threadId} is not on this daemon.`);
+    await awaitSubagentSettleReadiness([{ projectId: resolved.projectId, threadId, parentThreadId }], {
+      getEntry: (projectId, entryThreadId) => this.ports.threadState.getEntry(projectId, entryThreadId),
+      isWaitingFor: (callerThreadId, senderThreadId) => this.ports.messageWaits?.isWaitingFor(callerThreadId, senderThreadId) ?? false,
+      stopThread: entryThreadId => this.ports.stopThread(entryThreadId),
+    }, signal);
     const { accepted } = await this.ports.threadState.mutate({
       threadId, method: "workbench/thread-state/settle", projectId: resolved.projectId,
     });

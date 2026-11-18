@@ -1,5 +1,6 @@
 /*
- * Exports: none. Tests protect subagent settle: a late terminal lifecycle is awaited, a still-working child is
+ * Exports: none. Tests protect subagent settle: a child waiting for its parent's message is stopped, even one that starts
+ * waiting mid-settle, a late terminal lifecycle is awaited, a still-working child is
  * reported at the deadline, a runtime drain aborts the wait, every selected child gets its own outcome, refused
  * mutations name held claims, stash, required todos or addressed feedback, handover moves Git work and todos
  * before settling while a refused adoption leaves the child untouched, stop settles only when asked, and every receipt counts the
@@ -57,6 +58,8 @@ async function createHarness() {
     children.set(threadId, { gitArc: null, hold: null, lifecycle: { kind: "working" }, refuseMutation: false });
   }
   const child = (threadId: string = childThreadId) => children.get(threadId)!;
+  /** Children inside a message wait selecting their parent; a stop ends the wait. */
+  const parked = new Set<string>();
   const mutations: Array<Record<string, unknown>> = [];
   const events: string[] = [];
   let adoptionFailure: string | null = null;
@@ -80,7 +83,12 @@ async function createHarness() {
     provider: () => { throw new Error("Settle does not call providers."); },
     stopThread: async (threadId) => {
       events.push(`stop:${threadId}`);
+      parked.delete(threadId);
       child(threadId).lifecycle = { kind: "stopped" };
+    },
+    messageWaits: {
+      isWaitingFor: (waiting, sender) => parked.has(waiting) && sender === callerThreadId,
+      subscribePending: () => () => undefined,
     },
     onRelationshipCommitted: async () => undefined,
     resolveProjectFromCwd: async () => ({ cwd, project: { id: projectId }, root: {} }) as AgentEndpointProjectResolution,
@@ -112,6 +120,7 @@ async function createHarness() {
   return {
     adoptions, child, controller, events, mutations, settle, stop,
     handover: (threadIds: string[] = [childThreadId]) => settle(threadIds, { handover: true }),
+    park: (threadId: string = childThreadId) => { parked.add(threadId); },
     setAdoptionFailure: (message: string | null) => { adoptionFailure = message; },
     setGitArc: (next: unknown, threadId?: string) => { child(threadId).gitArc = next; },
     setLifecycle: (next: Lifecycle, threadId?: string) => { child(threadId).lifecycle = next; },
@@ -138,6 +147,29 @@ test("settle waits for a late terminal lifecycle before mutating", async (contex
   assert.deepEqual(response.result, { settled: [{ name: "Yuzu", threadId: childThreadId }], blocked: [], lanes: mochiWorking });
   assert.equal(harness.mutations.length, 1);
   assert.equal(harness.mutations[0]?.method, "workbench/thread-state/settle");
+});
+
+test("settle stops a child waiting for a message from its parent, including one that starts waiting during settle", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const harness = await createHarness();
+  context.after(() => harness.controller.dispose());
+  harness.park();
+  let outcome: JsonRpcResponse | null = null;
+  const pending = harness.settle([childThreadId, secondThreadId]);
+  void pending.then((response) => { outcome = response; });
+  await flush();
+
+  assert.deepEqual(harness.events, [`stop:${childThreadId}`], "only the child waiting on its parent is stopped");
+  assert.equal(outcome, null, "a working child still gets its readiness wait");
+  harness.park(secondThreadId);
+  context.mock.timers.tick(30_000);
+
+  const response = await pending;
+  assert.equal(response.error, undefined);
+  assert.deepEqual(response.result, {
+    settled: [{ name: "Yuzu", threadId: childThreadId }, { name: "Mochi", threadId: secondThreadId }],
+    blocked: [], lanes: { working: [], idle: [] },
+  });
 });
 
 test("stop settles only when asked, and reports a child it stopped but could not settle", async (context) => {
@@ -205,7 +237,7 @@ test("a runtime drain aborts a pending settle wait", async (context) => {
   context.mock.timers.tick(1_000);
 
   const response = await pending;
-  assert.match(response.error?.message ?? "", /draining for runtime reload/u);
+  assert.match(response.error?.message ?? "", /runtime reload/u);
   assert.deepEqual(harness.mutations, []);
 });
 

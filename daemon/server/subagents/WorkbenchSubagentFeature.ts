@@ -89,6 +89,7 @@ export default class WorkbenchSubagentFeature {
       auditCommands: context.auditCommands,
       readChildActivity: context.readChildActivity,
       gitWaits: context.gitWaits,
+      messageWaits: context.messageWaits,
       threadState: context.threadState,
       stopThread: context.stopThread,
       promoteThread: context.promoteThread,

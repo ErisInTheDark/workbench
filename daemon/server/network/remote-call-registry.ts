@@ -35,7 +35,7 @@ export interface RemoteCallPorts {
   subagentCreate(caller: RemoteCaller, input: Extract<RemoteCall, { kind: "subagentCreate" }>): Promise<{ threadId: WorkbenchThreadId; cwd: string }>;
   childRead(threadIds: readonly WorkbenchThreadId[]): Promise<RemoteChildRow[]>;
   childStop(threadIds: readonly WorkbenchThreadId[]): Promise<void>;
-  childSettle(threadId: WorkbenchThreadId): Promise<string>;
+  childSettle(threadId: WorkbenchThreadId, parentThreadId: WorkbenchThreadId, signal: AbortSignal): Promise<string>;
   writeRoster(threadId: WorkbenchThreadId, siblings: readonly SiblingRosterEntry[]): Promise<void>;
   childShellPolicy(threadId: WorkbenchThreadId, rules: Extract<RemoteCall, { kind: "childShellPolicy" }>["rules"]): Promise<void>;
   childCommandAudit(threadIds: readonly WorkbenchThreadId[], query: RemoteCommandAuditQuery): Promise<RemoteCommandAuditResult>;
@@ -153,7 +153,7 @@ export const remoteCallRegistry: { [Kind in RemoteCall["kind"]]: RemoteCallEntry
   },
   childSettle: {
     authorize: (ports, caller, call) => ownChildren(ports, caller, [call.threadId]),
-    execute: async (ports, _caller, call) => text(await ports.childSettle(call.threadId)),
+    execute: async (ports, caller, call, signal) => text(await ports.childSettle(call.threadId, caller.threadId, signal)),
   },
   siblingRoster: {
     authorize: (ports, caller, call) => ownChildren(ports, caller, [call.threadId]),

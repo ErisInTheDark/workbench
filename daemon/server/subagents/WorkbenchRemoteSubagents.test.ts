@@ -1,5 +1,6 @@
 /*
- * No production exports. Protect that a parent keeps reading its remote children whatever version their daemons run.
+ * No production exports. Protect that a parent keeps reading its remote children whatever version their daemons run, and
+ * that a child's daemon stops a child waiting on its parent before settling it.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -79,6 +80,39 @@ test("child activity lets caller cancellation through instead of reporting it as
         [child("mira")], abort.signal),
       /cancelled/u,
     );
+  } finally {
+    remote.dispose();
+  }
+});
+
+test("a child daemon stops a child waiting for a message from its remote parent before settling it", async () => {
+  const parent = WorkbenchThreadIdSchema.parse("parent");
+  const mira = WorkbenchThreadIdSchema.parse("mira");
+  let lifecycle: { kind: "working" | "stopped"; settled: boolean } = { kind: "working", settled: false };
+  let parked = true;
+  const events: string[] = [];
+  const remote = new WorkbenchRemoteSubagents({
+    resolveThread: async () => ({ projectId, harness: "codex" }),
+    messageWaits: { isWaitingFor: (waiting: string, sender: string) => parked && waiting === mira && sender === parent },
+    stopThread: async (threadId: string) => {
+      events.push(`stop:${threadId}`);
+      parked = false;
+      lifecycle = { kind: "stopped", settled: false };
+    },
+    threadState: {
+      getEntry: async () => ({ entryKind: "subagent", pinned: false, lifecycle }),
+      mutate: async () => {
+        const accepted = lifecycle.kind === "stopped";
+        events.push(`settle:${accepted}`);
+        if (accepted) lifecycle = { ...lifecycle, settled: true };
+        return { accepted };
+      },
+      subscribe: () => () => {},
+    },
+  } as never);
+  try {
+    assert.equal(await remote.settleChild(mira, parent, new AbortController().signal), "Settled.");
+    assert.deepEqual(events, ["stop:mira", "settle:true"]);
   } finally {
     remote.dispose();
   }

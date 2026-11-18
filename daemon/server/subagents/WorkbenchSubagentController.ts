@@ -44,6 +44,7 @@ import type WorkbenchRemoteSubagents from "./WorkbenchRemoteSubagents";
 import { adoptablePromotedThread, type RemoteSubagentNetwork } from "./WorkbenchRemoteSubagents";
 import type { WorkbenchApprovalDecision, WorkbenchApprovalSubject } from "workbench-shared/workbench/provider/provider-approval";
 import { resolveSubagentApproval, type SubagentApprovalChoice } from "./subagent-approvals";
+import { awaitSubagentSettleReadiness } from "./subagent-settle-readiness";
 import { formatPromotedSubagent, formatUnpromotedSubagent } from "workbench-shared/workbench/subagent/subagent-promotion";
 import type { RemoteCommandAuditQuery } from "workbench-shared/workbench/network/network-remote-calls";
 import {
@@ -61,10 +62,6 @@ interface PendingQuestionnaireList {
 const POLL_INTERVAL_MS = 1_000;
 /** Remote children report changes; this slower poll only covers reports lost while no app relayed them. */
 const REMOTE_WAIT_POLL_MS = 15_000;
-// Settle rechecks readiness because stop and turn completion reach thread state
-// asynchronously; a settle issued right after can observe stale non-terminal state.
-// The deadline still fails fast for a genuinely working child instead of waiting open-ended.
-const SETTLE_READY_TIMEOUT_MS = 30_000;
 const PARENT_AGENT_NAME = "parent agent";
 /** A take back's relayed call; the child's daemon may need to wake first. */
 const REMOTE_TAKE_BACK_TIMEOUT_MS = 60_000;
@@ -1035,17 +1032,12 @@ export default class WorkbenchSubagentController {
     if (!records.length) return remoteReceipt;
     const parent = handover ? { threadId: this.readThreadId(params, "callerThreadId") } : null;
     const entryOf = (record: WorkbenchSubagentRelationship) => threadState.getEntry(record.projectId, record.threadId);
-    const isTerminal = (entry: WorkbenchThreadSidebarEntry | null) => entry?.entryKind === "subagent"
-      && (entry.lifecycle.kind === "completed" || entry.lifecycle.kind === "stopped");
-    const deadline = Date.now() + SETTLE_READY_TIMEOUT_MS;
-    let working = records;
-    while (true) {
-      const entries = await Promise.all(working.map(entryOf));
-      working = working.filter((_record, index) => !isTerminal(entries[index]!));
-      if (!working.length || Date.now() >= deadline) break;
-      await delay(POLL_INTERVAL_MS);
-      if (!this.active) throw new Error("Subagent controller is draining for runtime reload.");
-    }
+    const working = await awaitSubagentSettleReadiness(records, {
+      getEntry: (projectId, threadId) => threadState.getEntry(projectId, threadId),
+      isWaitingFor: (callerThreadId, senderThreadId) => this.messageWaits?.isWaitingFor(callerThreadId, senderThreadId) ?? false,
+      stopThread: this.stopThread,
+      assertActive: () => { if (!this.active) throw new Error("Subagent controller is draining for runtime reload."); },
+    }, signal);
     const receipt: SubagentSettleReceipt = { settled: [...remoteReceipt.settled], blocked: [...remoteReceipt.blocked] };
     for (const record of records) {
       const target = { name: record.name, threadId: record.threadId };
