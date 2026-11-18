@@ -1,8 +1,8 @@
 /*
  * Exports:
- * - WorkbenchRequestUserInputSchema: validate and describe public questionnaire fields with repairable question identity and no option cap. Keywords: questionnaire, command, schema, header, freeform.
- * - WorkbenchRequestUserInputCommandSchema/WorkbenchRequestUserInputCommandInput: validate one trusted questionnaire command request with stable replay identity. Keywords: questionnaire, caller, cwd, reload.
- * - WORKBENCH_QUESTIONNAIRE_COMMANDS: expose the steer-safe, reload-preserved request_user_input Code Mode long wait. Keywords: questionnaire, MCP, wait, Code Mode.
+ * - WorkbenchRequestUserInputSchema: validate public questionnaire fields with repairable identity and uncapped counts.
+ * - WorkbenchRequestUserInputCommandSchema/WorkbenchRequestUserInputCommandInput: validate one trusted questionnaire request with stable replay identity.
+ * - WORKBENCH_QUESTIONNAIRE_COMMANDS: expose the steer-safe, reload-preserved request_user_input Code Mode long wait.
  */
 import { randomUUID } from "node:crypto";
 
@@ -47,7 +47,7 @@ function requireCallerThreadId(callerThreadId: string | null) {
 }
 
 const requestUserInput = defineWorkbenchAgentCommand({
-  description: "Ask one to three questions and wait for the user response; empty options request freeform text.",
+  description: "Ask one or more questions and wait for the user response; options are uncapped, and an empty list requests freeform text.",
   helpGroups: ["questionnaire"],
   inputSchema: WorkbenchRequestUserInputSchema,
   mcpCodeModeEligible: true,

@@ -14,7 +14,7 @@ Constraints:
 - Must faithfully represent the plan or choice explained in commentary
 <!-- Prevent blank-only questionnaires when reasonable choices are known. -->
 - Offer known reasonable options. Use `options: []` **only when no reasonable options are known**. Otherwise, options must be mutually exclusive and collectively exhaustive. Users can select multiple
-- Prefer one to three concise questions. Do not overload the user
+- Prefer one to three concise questions, not as a cap. Ask more when needed; never pad question or option counts
 - Keep option labels short; avoid plan or tradeoff explanation in options or question text
 - Use a single question & option to give the user a button to press for when they have done what you need
 - The wait survives user steers and scoped Workbench reloads. Do not restart it
