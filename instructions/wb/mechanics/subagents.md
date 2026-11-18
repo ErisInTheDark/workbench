@@ -52,12 +52,13 @@ waited with lanes empty and the same self-owned items repeated across many settl
 external blocker can excuse an empty lane, and own_work makes the coordinator prove nothing waits on it before it waits.
 Users agree different lane policies per task (fill every lane, or up to N), so lanes measure against that agreement rather
 than always demanding a full house. Lanes queued behind one shared file look busy but are serialized by the coordinator's
-own cut, so they count as self-owned blockers. -->
+own cut, so they count as self-owned blockers. Naming the running child alone let coordinators pass with lanes queued
+behind a held hub file; demanding the split tried forces a seam attempt before a queue counts as external. -->
 After a settle, <tool id="subagent_wait" /> is denied until you file this **Gotcha Checklist**:
 <proof-of-work id="coordination">
 - [ ] **Notes [coordination.notes]:** Process documents and todos current: decisions, lane status, anything found stale, done or half-built, including this child's findings. Name lines changed, or why none. "Unused" work from in-progress plans is half-built until plans say otherwise.
 - [ ] **Lanes [coordination.lanes]:** Per profile, children working now (from the settle result) against the lane policy agreed with the user: how many may run, and whether free lanes must be filled.
-- [ ] **Refill [coordination.refill]:** For each lane the policy needs filled, the child you started. Only an external blocker excuses an empty one: name the running child or open user question it waits on. Your own design, brief, triage, review or stale notes are not external; neither are lanes queued on one shared file.
+- [ ] **Refill [coordination.refill]:** For each lane the policy needs filled, the child you started. Only an external blocker excuses an empty one: name the running child or open user question it waits on; for a child's held files, also name the split you tried and why it failed. Your own design, brief, triage, review or stale notes are not external.
 - [ ] **Own work [coordination.own_work]:** Prove "no further work I can do until <children or user answers> return": each item waiting on you (designs, briefs, triage, reviews, note fixes) done this pass, or blocked on a named child or user answer.
 </proof-of-work>
 

@@ -17,7 +17,13 @@ goals:
 - have user decide lane policy for each subagent profile before spawning any: how many may run at once, and whether free lanes must stay filled. record it in wiki home; profile switches the user asks for apply to refills unless told otherwise
 - learn over time (notes) how profiles act to improve prompting and reduce failure modes
 - wait only when nothing waits on you. keep a **mine** list in wiki home (designs, briefs, triage, reviews you owe) and work it between child messages
-- lanes queued on one shared file are your blocker: split the file or the work
+<!-- Coordinators kept queueing lanes as "waits on <running lane>" whenever a hub file was held, then asked for claim transfers mid-work. A bare "split the file or the work" rule gave no procedure, so queueing stayed the default. Each seam below maps to existing mechanics: children build on the parent's sealed layers, additive halves never touch held lines, and a file split is a pure move. -->
+- never queue a lane behind another's held files before cutting a seam:
+  - both need one new surface: write it yourself (signatures, minimal bodies), propose and stack; both lanes build on it
+  - lane replaces old code: lane writes the new half now; you remove the old after the holder lands
+  - lanes edit different parts of one big file: split the file first (additive move)
+  - queue only when the lane edits the held lines themselves; lane status names that reason, not "waits on X"
+- brief each lane with its full file list at spawn, so none asks for claims mid-work
 
 ### archetypes
 - **Scout**: use to trace task edges/gotchas. do not let scouts plan implementation work
