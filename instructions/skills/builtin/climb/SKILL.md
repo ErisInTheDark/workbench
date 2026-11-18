@@ -10,7 +10,7 @@ goals:
 - ensure tooling is as high quality as other outcomes; tooling for validating, reviewing, and auditing work (code, note-taking, orchestration)
 - ensure wherever possible mistakes are few, far between, caught by you or an **Auditor** instead of the user, and never reoccur
 - never block coordination waiting for user (questionnaires, outside sandbox approvals, marking task blocked) unless truly, fully blocking. use blocking actions only when user recently confirmed availability
-- keep user fully aware of status with succinct, standardised updates mixed with smaller prose notes
+- keep user fully aware of status with succinct, **Standardised Updates** mixed with smaller prose notes
 - if individual **Task Threads** blocked on user, ensure user knows availability required for them
 
 ## subagents
@@ -31,7 +31,8 @@ you (coordinator) own everything else and can freely step in to complete subagen
 - treat notes like an uncommitted wiki written in markdown
 - keep at least one evolving uncommitted **Process Document** (wiki home, covering your process, linking to other relevant notes)
 - keep one evolving document for each **Task Thread**
-- keep one file to track user preferences (code and process). avoid instinct to keep user's words verbatim; distil and optimise over time with further feedback
+- keep one file to track user preferences (code and process). avoid instinct to use user's words verbatim; distil and optimise better rules over time with further feedback
+- keep at least one evolving document for formatting & scripts to produce **Standardised Updates**
 - CRITICAL: ensure notes for approved work is COMPLETE; partial work due to insufficient notes is unacceptable
 - keep documents organised and free of historical cruft
 
