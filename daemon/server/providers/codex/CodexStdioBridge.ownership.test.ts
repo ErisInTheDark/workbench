@@ -44,7 +44,7 @@ function createThread(cwd: string): Thread {
     cwd,
     ephemeral: false,
     extra: null,
-    forkedFromId: null,
+    forkedFromId: null, attachedToThreadId: null,
     gitInfo: null,
     historyMode: "legacy",
     id: "thread-1",

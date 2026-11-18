@@ -51,7 +51,7 @@ test("native turn adaptation converts old steer state while preserving explicit 
   }
 });
 
-test("native adaptation rejects file-backed user and tool images without exposing their references", () => {
+test("native adaptation rejects file-backed media without exposing its references", () => {
   const reference = "private-provider-file-reference";
   const items: Turn["items"] = [
     { type: "userMessage", id: "input", clientId: null, content: [
@@ -62,6 +62,11 @@ test("native adaptation rejects file-backed user and tool images without exposin
       { type: "input_text", text: "retain this output" },
       { type: "input_image", file_id: reference },
     ] },
+    { type: "userMessage", id: "audio-input", clientId: null, content: [{ type: "audio", fileId: reference }] },
+    { type: "functionCallOutput", id: "audio-output", name: "record", namespace: null,
+      output: [{ type: "input_audio", file_id: reference }] },
+    { type: "imageGeneration", id: "generated", status: "completed", revisedPrompt: null,
+      failure: null, generationId: null, fileId: reference },
   ];
   for (const item of items) {
     const turn: Turn = {
@@ -77,7 +82,7 @@ test("native adaptation rejects file-backed user and tool images without exposin
 
 test("native partial answers adapt to Workbench's unknown message phase", () => {
   const message = (phase: "commentary" | "partial_answer" | "final_answer") => ({
-    type: "agentMessage" as const, id: phase, text: phase, phase, memoryCitation: null, delivery: null, questions: null,
+    type: "agentMessage" as const, id: phase, text: phase, phase, memoryCitation: null, moderation: null, delivery: null, questions: null,
   });
   const turn: Turn = {
     id: "turn", rootTurnId: null, itemsView: "full", status: "completed",
@@ -88,7 +93,7 @@ test("native partial answers adapt to Workbench's unknown message phase", () => 
     ["commentary", null, "final_answer"]);
 });
 
-test("native adaptation preserves supported images, surrounding content and detail", () => {
+test("native adaptation preserves supported media, surrounding content and detail", () => {
   const turn: Turn = {
     id: "turn", rootTurnId: null, itemsView: "full", status: "completed",
     error: null, startedAt: 1, completedAt: 2, durationMs: 1000,
@@ -97,11 +102,16 @@ test("native adaptation preserves supported images, surrounding content and deta
         { type: "text", text: "look here", text_elements: [] },
         { type: "image", url: "data:image/png;base64,image", detail: "original" },
         { type: "localImage", path: "/image.png", detail: "high" },
+        { type: "audio", url: "/audio.wav" },
+        { type: "localAudio", path: "/local.wav" },
       ] },
       { type: "functionCallOutput", id: "output", name: "capture", namespace: null, output: [
         { type: "input_text", text: "captured context" },
         { type: "input_image", image_url: "/image.png", detail: "original" },
+        { type: "input_audio", audio_url: "/audio.wav" },
       ] },
+      { type: "imageGeneration", id: "generated", status: "completed", revisedPrompt: null,
+        failure: null, generationId: null, result: "image-content" },
     ],
   };
   const adapted = toThreadTurn(turn);

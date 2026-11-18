@@ -11,7 +11,7 @@ import CodexProviderObservations, { admitCodexTranscriptObservations, mapProvide
 import { NativeThreadIdSchema, NativeTurnIdSchema } from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
-import { UnsupportedCodexImageReferenceError } from "workbench-shared/codex/thread-adapter";
+import { UnsupportedCodexMediaReferenceError } from "workbench-shared/codex/thread-adapter";
 
 test("one provider ingress publishes admitted references without rewriting content or native recovery input", async () => {
   const database = new Database(":memory:");
@@ -53,6 +53,19 @@ test("one provider ingress publishes admitted references without rewriting conte
     const turnId = threads.workbenchTurnIdForNative({ ...native, nativeTurnId });
     const itemId = items.itemIdForSource(thread.threadId, { turnId, reference: item.id, kind: "provisional" });
     const edge = new CodexProviderObservations(owners);
+    const rateEvent = { method: "account/rateLimits/updated", params: { rateLimits: {
+      limitId: "codex", limitName: null,
+      primary: { usedPercent: 25, windowDurationMins: 300, resetsAt: 1234 },
+      secondary: null, credits: null, rateLimitReachedType: null,
+    } } };
+    const rates = edge.native(rateEvent);
+    assert.deepEqual(rates.notification.params, { rateLimits: rates.observation.accountLimits });
+    assert.equal(rates.observation.accountLimits?.windows[0]?.resetsAt, 1_234_000);
+    assert.equal(rates.observation.accountLimits?.windows[0]?.usedPercent, 25);
+    assert.equal(rates.nativeNotification, rateEvent);
+    const unreadableRates = edge.native({ method: "account/rateLimits/updated", params: { rateLimits: null } });
+    assert.deepEqual(unreadableRates.notification.params, { rateLimits: null });
+    assert.equal(unreadableRates.observation.accountLimits, undefined);
     for (const answered of [undefined, true] as const) {
       const resolution = edge.native({
         method: "questionnaire/resolved",
@@ -74,12 +87,16 @@ test("one provider ingress publishes admitted references without rewriting conte
     const unsupportedItems: Array<Record<string, unknown>> = [
       { type: "userMessage", id: item.id, clientId: null, content: [{ type: "image", fileId: "private-reference" }] },
       { type: "functionCallOutput", id: item.id, callId: "call", output: [{ type: "input_image", file_id: "private-reference" }] },
+      { type: "userMessage", id: item.id, clientId: null, content: [{ type: "audio", fileId: "private-reference" }] },
+      { type: "functionCallOutput", id: item.id, callId: "call", output: [{ type: "input_audio", file_id: "private-reference" }] },
+      { type: "imageGeneration", id: item.id, status: "completed", revisedPrompt: null,
+        failure: null, generationId: null, fileId: "private-reference" },
     ];
     for (const method of ["item/started", "item/completed"]) {
       for (const unsupported of unsupportedItems) {
         const event = { method, params: { threadId: native.nativeThreadId, turnId: nativeTurnId, item: unsupported } };
         const before = structuredClone(event);
-        assert.throws(() => edge.native(event), error => error instanceof UnsupportedCodexImageReferenceError
+        assert.throws(() => edge.native(event), error => error instanceof UnsupportedCodexMediaReferenceError
           && !error.message.includes("private-reference"));
         assert.deepEqual(before, event, "a rejected event is never mutated");
       }

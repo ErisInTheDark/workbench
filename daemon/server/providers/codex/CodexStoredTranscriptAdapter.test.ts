@@ -76,7 +76,7 @@ test("SQL reads select the exact window and retain answered interactions without
     });
     const reader = new CodexStoredTranscriptAdapter(canonical);
     const metadata: Thread = {
-      id: threadId, turns: [], extra: null, sessionId: "session", forkedFromId: null,
+      id: threadId, turns: [], extra: null, sessionId: "session", forkedFromId: null, attachedToThreadId: null,
       parentThreadId: null, historyMode: "legacy", projectId: null, preview: "", ephemeral: false,
       modelProvider: "openai", model: null, reasoningEffort: null, createdAt: 1, updatedAt: 5,
       recencyAt: null, status: { type: "idle" }, path: null, cwd: "/repo", cliVersion: "test",

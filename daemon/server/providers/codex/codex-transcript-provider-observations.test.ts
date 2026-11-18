@@ -41,7 +41,7 @@ function providerThread(): Thread {
     cwd: "C:/repo",
     ephemeral: false,
     extra: null,
-    forkedFromId: null,
+    forkedFromId: null, attachedToThreadId: null,
     gitInfo: null,
     historyMode: "legacy",
     id: "thread",
@@ -67,7 +67,7 @@ function providerThread(): Thread {
       id: "turn",
       items: [{
         id: "answer",
-        memoryCitation: null,
+        memoryCitation: null, moderation: null,
         delivery: null,
         questions: null,
         phase: "final_answer",
@@ -255,7 +255,7 @@ test("complete provider snapshots keep carried items with their first turn", () 
     id: "later",
     items: [
       carried,
-      { id: "later-answer", memoryCitation: null, delivery: null, questions: null, phase: "final_answer", text: "later", type: "agentMessage" },
+      { id: "later-answer", memoryCitation: null, moderation: null, delivery: null, questions: null, phase: "final_answer", text: "later", type: "agentMessage" },
     ],
     itemsView: "full",
     rootTurnId: null,
@@ -320,7 +320,7 @@ test("one provider item lifecycle becomes one atomic observation", () => {
     type: "agentMessage" as const,
   };
   assert.deepEqual(createCodexTranscriptProviderItemObservation({
-    item,
+    item: { ...item, moderation: null },
     lifecycle: "streaming",
     observedAt: 2_000,
     threadId: "thread",
@@ -338,7 +338,7 @@ test("one provider item lifecycle becomes one atomic observation", () => {
 test("provider item lifecycle timestamps remain direct durable facts", () => {
   const item = {
     id: "answer",
-    memoryCitation: null,
+    memoryCitation: null, moderation: null,
     phase: "commentary" as const,
     text: "done",
     delivery: null,
@@ -372,7 +372,7 @@ test("live compaction starts and ends report to Workbench while other items stay
     { kind: "contextCompaction", phase: "completed", observedAt: 2_000, reference: "compaction", threadId: "thread", turnId: "turn" },
   ]);
   const answer = createCodexTranscriptProviderItemLifecycleObservation({
-    item: { id: "answer", type: "agentMessage", text: "done", phase: null, memoryCitation: null, delivery: null, questions: null },
+    item: { id: "answer", type: "agentMessage", text: "done", phase: null, memoryCitation: null, moderation: null, delivery: null, questions: null },
     method: "item/completed", observedAt: 2_000, threadId: "thread", turnId: "turn",
   });
   assert.equal(answer.kind, "item");

@@ -39,7 +39,7 @@ function thread(turns: Turn[] = []): Omit<Thread, "turns"> & { turns: Turn[] } {
     cwd: "C:/repo",
     ephemeral: false,
     extra: null,
-    forkedFromId: null,
+    forkedFromId: null, attachedToThreadId: null,
     gitInfo: null,
     historyMode: "legacy",
     id: "thread",

@@ -17,6 +17,7 @@ import { WorkbenchThreadCreationNotDispatchedError } from "workbench-shared/work
 import type { Thread } from "workbench-shared/codex/generated/app-server/v2/Thread";
 import type { ThreadItem } from "workbench-shared/codex/generated/app-server/v2/ThreadItem";
 import type { ThreadItem as WorkbenchThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
+import { toWorkbenchCodexItem } from "workbench-shared/codex/thread-adapter";
 import type { WorkbenchQuestionnaireHistoryEntry } from "workbench-shared/types";
 import {
   createWorkbenchFileChangeFailureSystemMessage,
@@ -328,7 +329,7 @@ function bridgeThread(items: ThreadItem[] = []) {
     cwd: "C:/repo",
     ephemeral: false,
     extra: null,
-    forkedFromId: null,
+    forkedFromId: null, attachedToThreadId: null,
     gitInfo: null,
     historyMode: "legacy" as const,
     id: "thread",
@@ -525,7 +526,7 @@ test("bridge admits public identity before structural publication and records th
   try {
     await bridge.handleUpstreamMessage({ method: "thread/started", params: { thread: { ...bridgeThread(), turns: [] } } });
     await bridge.handleUpstreamMessage({ method: "turn/started", params: { threadId: "thread", turn: bridgeThread().turns[0] } });
-    const item: ThreadItem = { type: "agentMessage", id: "native-message", text: "", phase: "commentary", memoryCitation: null, delivery: null, questions: null };
+    const item: ThreadItem = { type: "agentMessage", id: "native-message", text: "", phase: "commentary", memoryCitation: null, moderation: null, delivery: null, questions: null };
     await bridge.handleUpstreamMessage({ method: "item/started", params: { threadId: "thread", turnId: "turn", item } });
     await bodyEntered.promise;
     const beforeDeltas = writes;
@@ -615,8 +616,8 @@ test("database replacement preserves ordered live events and usage without repla
   });
   let identities = createOwners();
   const native = { harness: "codex", nativeLocation: "C:/repo", nativeThreadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse("thread") };
-  const published: ServerNotification[] = [];
-  const message: ThreadItem = { type: "agentMessage", id: "cold-message", text: "first", phase: "commentary", memoryCitation: null, delivery: null, questions: null };
+  const published: JsonRpcNotification[] = [];
+  const message: ThreadItem = { type: "agentMessage", id: "cold-message", text: "first", phase: "commentary", memoryCitation: null, moderation: null, delivery: null, questions: null };
   const reasoning: ThreadItem = { type: "reasoning", id: "cold-reasoning", summary: ["title"], content: [] };
   const createBridge = (initialState?: ConstructorParameters<typeof CodexStdioBridge>[0]["initialState"]) => new CodexStdioBridge({
     appServer: { send() { throw new Error("Cold identity lookup must not request provider history"); } } as unknown as CodexAppServer,
@@ -658,7 +659,10 @@ test("database replacement preserves ordered live events and usage without repla
       await bridge.handleUpstreamMessage(event);
       assert.equal(published.length, before + 2, "Every event must reach publication without replayed start events");
       const expected = mapProviderNotification(identities, native, event);
-      assert.deepEqual(published.slice(before), [expected, expected]);
+      const publicEvent = expected.method === "item/completed"
+        ? { ...expected, params: { ...expected.params, item: toWorkbenchCodexItem(expected.params.item) } }
+        : expected;
+      assert.deepEqual(published.slice(before), [publicEvent, publicEvent]);
       assert.equal(identities.threads.workbenchTurnIdForNative({ ...native, nativeTurnId: fixtureIdentityValues.NativeTurnId["turn"] }), turnId);
       if ("itemId" in event.params) {
         assert.equal(identities.items.itemIdForReference(threadId, turnId, fixtureIdentitySchemas.ItemReferenceSchema.parse(event.params.itemId)),
@@ -1492,7 +1496,7 @@ test("background thread pages await SQL repair without losing later live facts",
   };
   const assistantItem: ThreadItem = {
     id: "assistant",
-    memoryCitation: null,
+    memoryCitation: null, moderation: null,
     phase: "commentary",
     text: "recovered tail",
     delivery: null,
@@ -1624,7 +1628,7 @@ test("provider catalog identities and the materialized page record as one SQL fa
   const sqliteBatches: WorkbenchTranscriptObservation[][] = [];
   const pageItem: ThreadItem = {
     id: "assistant",
-    memoryCitation: null,
+    memoryCitation: null, moderation: null,
     phase: "commentary",
     text: "latest",
     delivery: null,
@@ -1714,7 +1718,7 @@ test("non-empty terminal provider turns record as complete replacement scopes", 
   const batches: WorkbenchTranscriptObservation[][] = [];
   const item: ThreadItem = {
     id: "answer",
-    memoryCitation: null,
+    memoryCitation: null, moderation: null,
     phase: "final_answer",
     text: "done",
     delivery: null,
@@ -1903,7 +1907,7 @@ test("live provider observations and active baselines stay ordered across a brid
     id: "message",
     text: "hello",
     phase: "commentary",
-    memoryCitation: null,
+    memoryCitation: null, moderation: null,
     delivery: null,
     questions: null,
   };
@@ -2048,7 +2052,7 @@ test("provider-live transcript bursts bypass durable recording until item settle
   });
   const streamingItem: ThreadItem = {
     id: "message",
-    memoryCitation: null,
+    memoryCitation: null, moderation: null,
     phase: "commentary",
     text: "",
     delivery: null,
@@ -2421,7 +2425,7 @@ test("opening a metadata-only Codex thread recovers latest and older content int
       const id = params.cursor === "older" ? "old" : "new";
       const thread = bridgeThread([{
         type: "agentMessage", id: `${id}-message`, text: `${id} content`, phase: "commentary",
-        memoryCitation: null, delivery: null, questions: null,
+        memoryCitation: null, moderation: null, delivery: null, questions: null,
       }]);
       const turn = { ...thread.turns[0]!, id, status: "completed", startedAt: id === "old" ? 1 : 2, completedAt: 3 };
       if (request.method === "thread/turns/list" && params.itemsView === "full") fullReads.push(id);
@@ -2468,7 +2472,7 @@ test("demanded Codex reconciliation repairs same-status SQLite bodies without de
   const requests: JsonRpcRequest[] = [];
   const contexts: WorkbenchTranscriptRecordingContext[] = [];
   const message = (id: string, text: string): ThreadItem => ({
-    type: "agentMessage", id, text, phase: "commentary", memoryCitation: null, delivery: null, questions: null,
+    type: "agentMessage", id, text, phase: "commentary", memoryCitation: null, moderation: null, delivery: null, questions: null,
   });
   let items: ThreadItem[] = [message("retained", "saved")];
   let bridge!: InstanceType<typeof CodexStdioBridge>;
@@ -2585,7 +2589,7 @@ test("SQL context pages settle provider bodies and then read without legacy stor
     readContextUsage: async id => repository.readContextUsage(id),
     readMetadata: async () => ({ entry: null, harness: "codex" }),
   }));
-  const item: ThreadItem = { id: "reply", type: "agentMessage", text: "complete retained reply", phase: "commentary", memoryCitation: null, delivery: null, questions: null };
+  const item: ThreadItem = { id: "reply", type: "agentMessage", text: "complete retained reply", phase: "commentary", memoryCitation: null, moderation: null, delivery: null, questions: null };
   const fullTurn = { ...bridgeThread([item]).turns[0]!, status: "completed" as const };
   let providerTurns = [fullTurn];
   let bridge!: InstanceType<typeof CodexStdioBridge>;
@@ -3178,7 +3182,7 @@ test("repeated provider misses report one SQLite capture failure with a bounded 
   });
   const item = {
     id: "message",
-    memoryCitation: null,
+    memoryCitation: null, moderation: null,
     phase: "commentary" as const,
     text: "hello",
     delivery: null,
@@ -3268,7 +3272,7 @@ test("live transcript recording and reload use only SQL and preserve image asset
   });
   const item: ThreadItem = {
     id: "message",
-    memoryCitation: null,
+    memoryCitation: null, moderation: null,
     phase: "commentary",
     text: "live",
     delivery: null,
@@ -3506,8 +3510,8 @@ test("ordered claim-hook denials synthesize live failures and thread reads acros
   const anchorlessItemId = "exec-11111111-1111-4111-8111-111111111111";
   const anchoredItemId = "exec-22222222-2222-4222-8222-222222222222";
   const ordinaryItemId = "exec-33333333-3333-4333-8333-333333333333";
-  const precedingItem: ThreadItem = { id: "before", memoryCitation: null, delivery: null, questions: null, phase: "commentary", text: "before", type: "agentMessage" };
-  const followingItem: ThreadItem = { id: "after", memoryCitation: null, delivery: null, questions: null, phase: "commentary", text: "after", type: "agentMessage" };
+  const precedingItem: ThreadItem = { id: "before", memoryCitation: null, moderation: null, delivery: null, questions: null, phase: "commentary", text: "before", type: "agentMessage" };
+  const followingItem: ThreadItem = { id: "after", memoryCitation: null, moderation: null, delivery: null, questions: null, phase: "commentary", text: "after", type: "agentMessage" };
   const futureProviderItem: Extract<ThreadItem, { type: "fileChange" }> = {
     changes: [{ diff: "@@ -1 +1 @@\n-old\n+new", kind: { move_path: null, type: "update" }, path: "src/a.ts" }],
     id: anchorlessItemId,
@@ -5441,7 +5445,7 @@ test("codex stamps live calls with their model response, survives reload, and re
     initialState, handleWorkbenchRequest: rejectWorkbenchRequest, onNotification() {},
   });
   const message = (id: string): ThreadItem => ({
-    type: "agentMessage", id, text: id, phase: null, memoryCitation: null, delivery: null, questions: null,
+    type: "agentMessage", id, text: id, phase: null, memoryCitation: null, moderation: null, delivery: null, questions: null,
   });
   const tokens = { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0, cacheWriteInputTokens: 0, reasoningOutputTokens: 0, totalTokens: 2 };
   const usage = (threadId: string, turnId: string) => ({
@@ -5501,7 +5505,7 @@ test("codex retires the response counter of a turn superseded before it complete
     initialState, handleWorkbenchRequest: rejectWorkbenchRequest, onNotification() {},
   });
   const message = (id: string): ThreadItem => ({
-    type: "agentMessage", id, text: id, phase: null, memoryCitation: null, delivery: null, questions: null,
+    type: "agentMessage", id, text: id, phase: null, memoryCitation: null, moderation: null, delivery: null, questions: null,
   });
   const keys = () => {
     const snapshot = sql.project().snapshot;
@@ -5541,7 +5545,7 @@ test("codex retires the response counter of a turn superseded before it complete
 test("codex restarts lose the live response counter instead of carrying it into a new app-server", async () => {
   const sql = await recordingFixture();
   const message: ThreadItem = {
-    type: "agentMessage", id: "restarted", text: "text", phase: null, memoryCitation: null, delivery: null, questions: null,
+    type: "agentMessage", id: "restarted", text: "text", phase: null, memoryCitation: null, moderation: null, delivery: null, questions: null,
   };
   const createBridge = (initialState?: ConstructorParameters<typeof CodexStdioBridge>[0]["initialState"]) => new CodexStdioBridge({
     ...sql.ports,

@@ -15,7 +15,7 @@
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@lydell/node-pty": "1.1.0",
     "@modelcontextprotocol/sdk": "1.29.0",
-    "@openai/codex": "0.163.0",
+    "@openai/codex": "0.170.0",
     "@opencode/client": "2.1.2",
     "@opencode/plugin": "2.1.2",
     "@streamparser/json": "0.0.26",

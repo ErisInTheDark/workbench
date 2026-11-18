@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default CodexProviderObservations: translate admitted Codex ingress without a second lifecycle.
+ * - default CodexProviderObservations: translate admitted Codex ingress and quota snapshots into Workbench facts.
  * - CodexProviderPublication: public notification and typed shared-state facts beside retained native input.
  * - mapProviderLifecycleNotification: decode compatible Codex lifecycle events, including failed-turn messages, at the provider edge.
  * - mapProviderTurnStartedNotification: decode compatible Codex turn starts at the provider edge.
@@ -147,7 +147,11 @@ export default class CodexProviderObservations {
         ...publicParams, item: toWorkbenchCodexItem(publicParams.item as ThreadItem),
       } };
     }
-    return { notification: publicNotification, nativeNotification: notification, observation: this.workbench(publicNotification) };
+    const observation = this.workbench(publicNotification);
+    if (publicNotification.method === "account/rateLimits/updated") {
+      publicNotification = { ...publicNotification, params: { rateLimits: observation.accountLimits ?? null } };
+    }
+    return { notification: publicNotification, nativeNotification: notification, observation };
   }
 
   workbench(notification: JsonRpcNotification): WorkbenchProviderObservation {

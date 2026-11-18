@@ -11,7 +11,7 @@
  * - toThreadResumePayload: normalise resume metadata and its initial turn page.
  * - toThreadTurn: admit native item identity evidence before a turn reaches Workbench consumers.
  * - CodexThreadSource/CodexTurnSource: accepted native or canonical content before conversion.
- * - UnsupportedCodexImageReferenceError: sanitized failure for unsupported provider-file media.
+ * - UnsupportedCodexMediaReferenceError: sanitised failure for unsupported provider-file media.
  * - toWorkbenchCodexInput/toWorkbenchCodexItem: normalise native media, remove image transport frames and fold newer message phases into Workbench's.
  * - readWorkbenchTurnHistory: normalise the existing provider-thread history extension at its boundary.
  */
@@ -40,17 +40,17 @@ export type CodexTurnSource = Turn | NativeTurn;
 export type CodexThreadSource = Omit<Thread, "turns"> & { turns: CodexTurnSource[] };
 type CompatibleThread = CodexThreadSource;
 
-export class UnsupportedCodexImageReferenceError extends Error {
-  override readonly name = "UnsupportedCodexImageReferenceError";
+export class UnsupportedCodexMediaReferenceError extends Error {
+  override readonly name = "UnsupportedCodexMediaReferenceError";
 
   constructor() {
-    super("Codex file-backed images are not supported by this Workbench integration.");
+    super("Codex file-backed media are not supported by this Workbench integration.");
   }
 }
 
 export function toWorkbenchCodexInput(input: UserInput | NativeUserInput): UserInput {
-  if (input.type === "image") {
-    if (!("url" in input)) throw new UnsupportedCodexImageReferenceError();
+  if (input.type === "image" || input.type === "audio") {
+    if (!("url" in input)) throw new UnsupportedCodexMediaReferenceError();
     return input;
   }
   return input;
@@ -58,7 +58,11 @@ export function toWorkbenchCodexInput(input: UserInput | NativeUserInput): UserI
 
 function toWorkbenchCodexOutputPart(part: FunctionCallOutputContentItem | NativeThreadItemOutputPart): FunctionCallOutputContentItem {
   if (part.type === "input_image") {
-    if (!("image_url" in part)) throw new UnsupportedCodexImageReferenceError();
+    if (!("image_url" in part)) throw new UnsupportedCodexMediaReferenceError();
+    return part;
+  }
+  if (part.type === "input_audio") {
+    if (!("audio_url" in part)) throw new UnsupportedCodexMediaReferenceError();
     return part;
   }
   return part;
@@ -72,7 +76,14 @@ export function toWorkbenchCodexItem(item: ThreadItem | NativeThreadItem): Threa
     return { ...item, output: typeof item.output === "string" ? item.output : item.output.map(toWorkbenchCodexOutputPart) };
   }
   // A partial answer is non-terminal answer text; Workbench keeps Codex's unknown-phase handling for it.
-  if (item.type === "agentMessage") return { ...item, phase: item.phase === "partial_answer" ? null : item.phase };
+  if (item.type === "agentMessage") {
+    const { moderation: _moderation, ...message } = { moderation: null, ...item };
+    return { ...message, phase: item.phase === "partial_answer" ? null : item.phase };
+  }
+  if (item.type === "imageGeneration") {
+    if (!("result" in item)) throw new UnsupportedCodexMediaReferenceError();
+    return item;
+  }
   return item;
 }
 

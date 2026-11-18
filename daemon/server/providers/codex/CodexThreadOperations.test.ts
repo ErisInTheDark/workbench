@@ -70,7 +70,7 @@ async function threadFixture(handle: (request: JsonRpcRequest) => Promise<object
 
 function threadMetadata(status: Thread["status"]): Thread {
   return {
-    id: "native-thread", sessionId: "native-thread", extra: null, forkedFromId: null, parentThreadId: null,
+    id: "native-thread", sessionId: "native-thread", extra: null, forkedFromId: null, attachedToThreadId: null, parentThreadId: null,
     preview: "", ephemeral: false, section: null, sectionEnteredAt: null, projectId: null, historyMode: "legacy",
     modelProvider: "openai", model: null, reasoningEffort: null, createdAt: 1, updatedAt: 1, recencyAt: null,
     status, path: null, cwd: "C:/project", cliVersion: "test", source: "cli", canAcceptDirectInput: true,

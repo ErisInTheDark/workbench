@@ -376,7 +376,7 @@ test("repeated provider catalogues admit only new identity evidence without hidi
     const message: ThreadItem = { type: "userMessage", id: "native-message", content: [], clientId: null };
     const thread: Thread & { workbenchTurnHistory: WorkbenchThreadTurnHistoryEntry[] } = {
       id: native.nativeThreadId, cwd: native.nativeLocation, createdAt: 1, updatedAt: 2,
-      extra: null, sessionId: "native-session", forkedFromId: null, preview: "", ephemeral: false,
+      extra: null, sessionId: "native-session", forkedFromId: null, attachedToThreadId: null, preview: "", ephemeral: false,
       section: null, sectionEnteredAt: null, projectId: null, historyMode: "paginated",
       modelProvider: "openai", model: null, reasoningEffort: null, recencyAt: null,
       status: { type: "idle" }, path: null, cliVersion: "test", canAcceptDirectInput: null,
@@ -473,7 +473,7 @@ for (const route of ["catalogue", "event", "recorder"] as const) {
       };
       const thread: Thread = {
         id: native.nativeThreadId, cwd: native.nativeLocation, createdAt: 1, updatedAt: 2,
-        extra: null, sessionId: "native-session", forkedFromId: null, preview: "", ephemeral: false,
+        extra: null, sessionId: "native-session", forkedFromId: null, attachedToThreadId: null, preview: "", ephemeral: false,
         section: null, sectionEnteredAt: null, projectId: null, historyMode: "paginated",
         modelProvider: "openai", model: null, reasoningEffort: null, recencyAt: null,
         status: { type: "idle" }, path: null, cliVersion: "test", canAcceptDirectInput: null,
@@ -541,7 +541,7 @@ test("provider event batches admit starts before deltas without storing pending 
     const metadata: Thread = {
       id: native.nativeThreadId, cwd: native.nativeLocation, name: "Parent",
       createdAt: 1, updatedAt: 1, parentThreadId: null, source: "cli", turns: [pending],
-      extra: null, sessionId: "native-session", forkedFromId: null, preview: "", ephemeral: false,
+      extra: null, sessionId: "native-session", forkedFromId: null, attachedToThreadId: null, preview: "", ephemeral: false,
       section: null, sectionEnteredAt: null, projectId: null, historyMode: "paginated",
       modelProvider: "openai", model: null, reasoningEffort: null, recencyAt: null,
       status: { type: "active", activeFlags: [] }, path: null, cliVersion: "test", canAcceptDirectInput: null,
@@ -886,7 +886,7 @@ test("thread metadata maps known parents without admitting unsupported fork ance
   try {
     const { owners, native, parent, child } = fixture;
     const thread: Thread = {
-      id: "native-child", extra: null, sessionId: "native-session", forkedFromId: "unobserved-fork",
+      id: "native-child", extra: null, sessionId: "native-session", forkedFromId: "unobserved-fork", attachedToThreadId: null,
       parentThreadId: native.nativeThreadId, preview: "native-parent", ephemeral: false,
       section: null, sectionEnteredAt: null, projectId: null, historyMode: "paginated",
       modelProvider: "openai", model: null, reasoningEffort: null, createdAt: 1, updatedAt: 1, recencyAt: null,
@@ -1012,7 +1012,7 @@ for (const evidence of ["provisional", "retained-collision", "client-only"] as c
       })));
       const providerThread: Thread & { workbenchTurnHistory: WorkbenchThreadTurnHistoryEntry[] } = {
         id: native.nativeThreadId, cwd: native.nativeLocation, createdAt: 1, updatedAt: 2,
-        extra: null, sessionId: "native-session", forkedFromId: null, preview: "", ephemeral: false,
+        extra: null, sessionId: "native-session", forkedFromId: null, attachedToThreadId: null, preview: "", ephemeral: false,
         section: null, sectionEnteredAt: null, projectId: null, historyMode: "paginated",
         modelProvider: "openai", model: null, reasoningEffort: null, recencyAt: null,
         status: { type: "idle" }, path: null, cliVersion: "test", canAcceptDirectInput: null,

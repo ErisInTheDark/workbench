@@ -1,59 +1,20 @@
 /*
- * No production exports. Tests protect stable thread-page continuation and strict browser request admission. Keywords: thread, page, cursor, contract.
+ * No exports. Tests protect stable thread-page continuation and strict browser request admission.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Thread } from "../../codex/generated/app-server/v2/Thread.ts";
 import type { WorkbenchThreadTurnHistoryEntry } from "../../types.ts";
 import {
   readWorkbenchThreadPageNextCursor,
   WorkbenchThreadPageReadParamsSchema,
 } from "./workbench-thread-page.ts";
 
-function thread(turnIds: string[], historyIds: string[]): Thread & {
+function thread(turnIds: string[], historyIds: string[]): {
+  turns: { id: string }[];
   workbenchTurnHistory: WorkbenchThreadTurnHistoryEntry[];
 } {
   return {
-    agentNickname: null,
-    agentRole: null,
-    canAcceptDirectInput: null,
-    environments: null, originator: null, daybreakEnabled: null,
-    cliVersion: "test",
-    createdAt: 1,
-    cwd: "C:/repo",
-    ephemeral: false,
-    extra: null,
-    forkedFromId: null,
-    gitInfo: null,
-    historyMode: "legacy",
-    id: "thread",
-    modelProvider: "openai",
-    model: null,
-    projectId: null,
-    reasoningEffort: null,
-    name: null,
-    parentThreadId: null,
-    path: null,
-    preview: "",
-    recencyAt: null,
-    section: null,
-    sectionEnteredAt: null,
-    sessionId: "session",
-    source: "appServer",
-    status: { type: "idle" },
-    threadSource: null,
-    turns: turnIds.map((id) => ({
-      completedAt: 2,
-      durationMs: 1,
-      error: null,
-      id,
-      items: [],
-      itemsView: "full",
-      rootTurnId: null,
-      startedAt: 1,
-      status: "completed",
-    })),
-    updatedAt: 2,
+    turns: turnIds.map(id => ({ id })),
     workbenchTurnHistory: historyIds.map((turnId) => ({
       completedAt: 2,
       durationMs: 1,
