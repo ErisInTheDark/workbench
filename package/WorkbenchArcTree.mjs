@@ -4,10 +4,12 @@
  *   caller's arc baseline, everything else from disk), with in-process reads and a Node child-process environment.
  *   Loads by hashing held files on disk and receiving only the baseline bytes that differ, as an arc-held frame; it
  *   holds the exact disk bytes it hashed for the rest, so a sibling's later edit never shows through. Older daemons
- *   get the whole-contents JSON request. Warns when held bytes differ from disk. Falls back to the plain filesystem
+ *   get the whole-contents JSON request. Warns when held bytes differ from disk, then names the dirty paths no thread holds,
+ *   which read from disk and are the likely cause when the mixed tree fails to build. Falls back to the plain filesystem
  *   outside agent threads or when the daemon view fails. Node children fetch baselines as the loading caller, whatever
  *   identity and data root their own environment carries.
  */
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -165,6 +167,46 @@ function describeMixing(files, repositories, differing) {
   ].join("\n");
 }
 
+/** Dirty paths per repository from Git, relative to each root; ignored files never count. */
+async function readDirtyPaths(repositories, signal) {
+  return await Promise.all(repositories.map(({ root: repoRoot }) => new Promise((resolve, reject) => {
+    execFile("git", ["-C", repoRoot, "status", "--porcelain=v1", "-z", "--untracked-files=all"], { maxBuffer: 64 * 1024 * 1024, signal }, (error, stdout) => {
+      if (error) return reject(error);
+      const entries = String(stdout).split("\0");
+      const dirty = [];
+      for (let index = 0; index < entries.length; index++) {
+        const entry = entries[index];
+        if (entry.length < 4) continue;
+        dirty.push(entry.slice(3));
+        // A rename or copy is followed by its source path, which is no longer dirty content.
+        if (entry[0] === "R" || entry[0] === "C") index++;
+      }
+      resolve(dirty);
+    });
+  })));
+}
+
+/**
+ * Dirty paths no thread holds: they read from disk, so a sibling's edit it has not claimed yet can break a build that
+ * mixes them with its held paths at the caller's baseline. Null when there are none.
+ */
+async function describeUnclaimedDirt({ root, env, fetch, signal }, repositories) {
+  const dirtyByRepository = await readDirtyPaths(repositories, signal);
+  const scope = await requestDaemonGitArc({ action: "arcScope", cwd: root }, { env, fetch, signal }).catch(() => null);
+  const own = new Set((scope?.repositoryScopes ?? []).flatMap(({ repoRoot, claimedPaths }) => (
+    (claimedPaths ?? []).map(relative => arcTreePathKey(path.resolve(repoRoot, relative)))
+  )));
+  const unclaimed = repositories.flatMap(({ root: repoRoot, held }, index) => {
+    const holders = [...own, ...held.flatMap(({ paths }) => paths.map(relative => arcTreePathKey(path.resolve(repoRoot, relative))))];
+    // A held folder holds everything beneath it.
+    const covered = (key) => holders.some(holder => key === holder || key.startsWith(`${holder}${path.sep}`));
+    return dirtyByRepository[index].filter(relative => !covered(arcTreePathKey(path.resolve(repoRoot, relative))));
+  });
+  if (!unclaimed.length) return null;
+  const more = unclaimed.length - MIXED_SAMPLE_LIMIT;
+  return `arc tree: ${unclaimed.length} dirty path${unclaimed.length === 1 ? "" : "s"} no thread holds read from disk; if this run fails to build, a sibling's unclaimed edits here are the likely cause: ${unclaimed.slice(0, MIXED_SAMPLE_LIMIT).join(", ")}${more > 0 ? ` (+${more} more)` : ""}`;
+}
+
 function missing(target) {
   return Object.assign(new Error(`ENOENT: no such file or directory, open '${target}'`), {
     code: "ENOENT", errno: -os.constants.errno.ENOENT, path: target, syscall: "open",
@@ -189,7 +231,8 @@ export default class WorkbenchArcTree {
     this.#held = new Map([...files].map(([target, content]) => [arcTreePathKey(target), content]));
   }
 
-  static async load({ cwd = process.cwd(), holdOwn = false, env = process.env, fetch, signal, warn: notify } = {}) {
+  /** `explainUnclaimedDirt` also names, beside a mixing notice, the dirty paths no thread holds; runners that build the tree ask for it. */
+  static async load({ cwd = process.cwd(), holdOwn = false, env = process.env, fetch, signal, warn: notify, explainUnclaimedDirt = false } = {}) {
     const root = path.resolve(cwd);
     const warn = notify ?? (() => {});
     signal?.throwIfAborted();
@@ -214,6 +257,11 @@ export default class WorkbenchArcTree {
     if (notify && !holdOwn) {
       const mixing = describeMixing(files, repositories, differing);
       if (mixing) notify(mixing);
+      if (mixing && explainUnclaimedDirt) {
+        const unclaimed = await describeUnclaimedDirt(request, repositories)
+          .catch(error => `arc tree: could not list unclaimed dirt (${error instanceof Error ? error.message : String(error)}).`);
+        if (unclaimed) notify(unclaimed);
+      }
     }
     return new WorkbenchArcTree("arc", root, files, repositories, verified, daemon);
   }

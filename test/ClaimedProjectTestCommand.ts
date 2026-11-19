@@ -74,7 +74,7 @@ export default class ClaimedProjectTestCommand {
 
   private async execute(root: string, env: NodeJS.ProcessEnv, output: (message: string) => void, files: string[]) {
     if (this.options.run) return await this.options.run(files);
-    await using tree = await WorkbenchArcTree.load({ cwd: root, env, fetch: this.options.fetch, warn: output });
+    await using tree = await WorkbenchArcTree.load({ cwd: root, env, fetch: this.options.fetch, warn: output, explainUnclaimedDirt: true });
     const environment = await tree.nodeEnvironment({ env, directory: WorkbenchTemporaryDirectory.rootPath });
     const runner = new ProjectTestRunner(root, { environment });
     if (tree.isEmpty) return await runner.run(files);

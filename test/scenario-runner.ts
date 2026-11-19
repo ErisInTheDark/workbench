@@ -14,7 +14,7 @@ export default async function runScenario(root: string, file: string, { fileTime
   /** Null leaves tests unbounded inside the file budget. */
   testTimeoutMs: number | null;
 }) {
-  await using tree = await WorkbenchArcTree.load({ cwd: root, warn: console.log });
+  await using tree = await WorkbenchArcTree.load({ cwd: root, warn: console.log, explainUnclaimedDirt: true });
   const environment = await tree.nodeEnvironment({ directory: WorkbenchTemporaryDirectory.rootPath });
   return await new ProjectTestRunner(root, {
     environment, fileTimeoutMs, testConcurrency: 1, testTimeoutMs,

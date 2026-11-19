@@ -18,6 +18,8 @@ export interface WorkbenchArcTreeOptions {
   signal?: AbortSignal;
   /** Fallback, dropped-entry and mixed-tree notices; passing it makes a load compare held bytes with disk unless holding own. Silent by default. */
   warn?: (message: string) => void;
+  /** With a mixed-tree notice, also name the dirty paths no thread holds: they read from disk, so they explain builds that break. */
+  explainUnclaimedDirt?: boolean;
 }
 
 export interface WorkbenchArcTreeRepository {
