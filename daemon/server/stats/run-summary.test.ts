@@ -142,12 +142,13 @@ test("a loop with any turn whose edits went unrecorded has no size", () => {
   assert.deepEqual([model!.all.runs, ...sized(model!.all.binFiles.workMs)], [1, 0, 0]);
 });
 
-test("one model reached through two sources is one model, with the runs of both", () => {
+test("one model reached through several sources and spellings is one model, with the runs of all", () => {
   const { models } = summariseRuns([
     run(10, { provider: "opencode", model: "opencode-go/deepseek-flash", effort: "high" }),
-    run(30, { provider: "opencode", model: "commandcode/deepseek/deepseek-flash", effort: "high" }),
+    run(20, { provider: "opencode", model: "commandcode/deepseek/deepseek-flash", effort: "high" }),
+    run(30, { provider: "opencode", model: "synthetic/hf:deepseek-ai/DeepSeek-Flash-1017", effort: "high" }),
   ]);
-  assert.deepEqual(models.map(({ all, model }) => [model, all.runs, all.workMs.median]), [["deepseek-flash", 2, 20 * MINUTE]]);
+  assert.deepEqual(models.map(({ all, model }) => [model, all.runs, all.workMs.median]), [["deepseek-flash", 3, 20 * MINUTE]]);
 });
 
 test("a run joins the model that did most of its work, at that model's main effort, with its whole work time", () => {

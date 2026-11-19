@@ -3,13 +3,15 @@
  * - RunTurn/RunThread: one thread's recorded turns, as run statistics read them.
  * - RunPeriod: the window a run's last turn must end in to count.
  * - summariseRuns: split threads into workflow loops, keep the closed ones that went through the full loop, group them by
- *   the model that did most of their work, whatever source served it, and describe its typical work time, cost, steers
- *   and phase split, over all of its runs and per effort, with runs that edited more files counting for more.
+ *   the model that did most of their work, whatever source served it or however it was spelt, and describe its typical
+ *   work time, cost, steers and phase split, over all of its runs and per effort, with runs that edited more files counting
+ *   for more.
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
 import {
   STATS_RUN_HISTOGRAM_BINS, statsRunBin, type StatsRunFigures, type StatsRunMetric, type StatsRunModel, type StatsRunSpread, type WorkbenchStatsRuns,
 } from "workbench-shared/workbench/stats/workbench-stats-runs-contract";
+import { modelIdentity } from "./model-identity.ts";
 
 export interface RunTurn {
   provider: WorkbenchHarness;
@@ -72,9 +74,6 @@ const CLOSING_MODE: typeof FULL_LOOP[number] = "Review";
 
 /** Harnesses spell one mode in more than one casing. */
 const modeName = (mode: string) => mode.charAt(0).toUpperCase() + mode.slice(1).toLowerCase();
-
-/** A model is the same model through whichever source serves it, so its source prefix is dropped. */
-const modelName = (model: string | null) => model && model.slice(model.lastIndexOf("/") + 1);
 
 /** The value half the weight sits on either side of; with equal weights, the plain median. */
 function median(entries: ReadonlyArray<{ value: number; weight: number }>) {
@@ -139,7 +138,7 @@ function readRuns(thread: RunThread): Run[] {
   };
   for (const turn of thread.turns) {
     const turnWork = turn.segments.reduce((sum, segment) => sum + segment.workMs, 0);
-    const model = modelName(turn.model);
+    const model = turn.model && modelIdentity(turn.model);
     const modelKey = `${turn.provider}\0${model ?? ""}`;
     let carried: string | null = mode;
     const modes = turn.segments.map((segment): string | null => (carried = segment.mode === null ? carried : modeName(segment.mode)));

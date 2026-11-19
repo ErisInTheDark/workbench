@@ -5,9 +5,9 @@
  * - PriceCatalogue: normalised model id lookup for one billing source.
  * - rates: build TokenRates; cache writes default to the uncached input rate.
  * - scaleRates: multiply rates per category.
- * - createPriceCatalogue: index entries and their aliases by normalised id.
- * - normalizePricedModelId: strip snapshot dates and Claude context suffixes before lookup.
+ * - createPriceCatalogue: index entries and their aliases by model identity.
  */
+import { modelIdentity } from "../model-identity.ts";
 
 export interface TokenRates {
   input: number;
@@ -48,20 +48,14 @@ export function scaleRates(value: TokenRates, multipliers: { input: number; outp
   };
 }
 
-export function normalizePricedModelId(model: string) {
-  return model.trim().toLowerCase()
-    .replace(/\[[^\]]*\]$/u, "")
-    .replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/u, "");
-}
-
 export function createPriceCatalogue(name: string, entries: readonly ModelPrice[]): PriceCatalogue {
   const byId = new Map<string, ModelPrice>();
   for (const entry of entries) {
     for (const id of [entry.id, ...entry.aliases ?? []]) {
-      const key = normalizePricedModelId(id);
+      const key = modelIdentity(id);
       if (byId.has(key)) throw new Error(`Duplicate ${name} price for ${key}.`);
       byId.set(key, entry);
     }
   }
-  return { name, find: (modelId) => byId.get(normalizePricedModelId(modelId)) ?? null };
+  return { name, find: (modelId) => byId.get(modelIdentity(modelId)) ?? null };
 }

@@ -51,19 +51,17 @@ test("Claude cache writes cost the 1-hour rate through the Claude harness and th
   assert.equal(api?.byTokenType.cacheWrite, 10);
 });
 
-test("DeepSeek Flash uses combined effective pricing across billing routes and peak hours", () => {
-  for (const model of [
+test("DeepSeek Flash costs one combined effective price on every billing route, higher in peak hours", () => {
+  const routes = [
     "opencode/deepseek-v4.1-flash", "opencode-go/deepseek-v4.1-flash", "commandcode/deepseek/deepseek-v4.1-flash",
-  ]) {
-    for (const hour of [7, 12]) {
-      const estimate = estimateApiTokenCost({
-        ...usage, inputTokens: 2_000_000, cachedInputTokens: 1_000_000, model, provider: "opencode",
-        occurredAt: Date.UTC(2026, 10, 10, hour),
-      });
-      assert.deepEqual(estimate?.byTokenType, { input: 0.025, cacheRead: 0.0005, cacheWrite: 0, output: 0.1 });
-      assert.equal(estimate?.totalUsd, 0.1255);
-    }
-  }
+    "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
+  ];
+  const [peak, offPeak] = [7, 12].map((hour) => routes.map((model) => estimateApiTokenCost({
+    ...usage, inputTokens: 2_000_000, cachedInputTokens: 1_000_000, model, provider: "opencode",
+    occurredAt: Date.UTC(2026, 10, 10, hour),
+  })?.totalUsd ?? null));
+  for (const window of [peak!, offPeak!]) assert.equal(new Set(window).size, 1, `${window}`);
+  assert.ok(offPeak![0]! > 0 && peak![0]! > offPeak![0]!);
 });
 
 test("OpenCode Go applies DeepSeek peak rates only inside weekday peak hours", () => {

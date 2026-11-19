@@ -1,10 +1,10 @@
 /*
  * Exports:
- * - isOpenCodeGoPeak: DeepSeek peak hours on OpenCode Go (01-04 and 06-10 UTC, Monday to Friday).
- * - OPENCODE_GO_PRICES: OpenCode Go metered rates (checked 2026-10-01), with the shared effective DeepSeek v4.1 Flash estimate.
+ * - OPENCODE_GO_PRICES: OpenCode Go metered rates (checked 2026-10-01), DeepSeek models switching rates in DeepSeek peak
+ *   hours, with the shared effective DeepSeek v4.1 Flash estimate.
  */
 import { createPriceCatalogue, rates, type ModelPrice, type TokenRates } from "./model-price.ts";
-import { DEEPSEEK_FLASH_PRICE } from "./deepseek-flash-prices.ts";
+import { DEEPSEEK_FLASH_PRICE, isDeepSeekPeak } from "./deepseek-flash-prices.ts";
 
 const FREE = rates(0, 0, 0);
 
@@ -12,19 +12,12 @@ function go(input: number, output: number, cachedRead: number, cachedWrite?: num
   return rates(input, cachedRead, output, cachedWrite ?? input);
 }
 
-export function isOpenCodeGoPeak(occurredAt: number) {
-  const date = new Date(occurredAt);
-  const day = date.getUTCDay();
-  const hour = date.getUTCHours();
-  return day >= 1 && day <= 5 && ((hour >= 1 && hour < 4) || (hour >= 6 && hour < 10));
-}
-
 function price(id: string, standard: TokenRates, options: { long?: { above: number; rates: TokenRates }; peak?: TokenRates } = {}): ModelPrice {
   return {
     id,
     standard,
     ...(options.long ? { long: { aboveInputTokens: options.long.above, rates: options.long.rates } } : {}),
-    ...(options.peak ? { peak: { rates: options.peak, isPeak: isOpenCodeGoPeak } } : {}),
+    ...(options.peak ? { peak: { rates: options.peak, isPeak: isDeepSeekPeak } } : {}),
   };
 }
 

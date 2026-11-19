@@ -6,6 +6,7 @@
  */
 import type { WorkbenchFeedbackCategory } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
 import { FEEDBACK_MODEL_TRUST, type FeedbackEffort, type FeedbackModelTrust } from "./feedback-model-trust.ts";
+import { modelIdentity } from "./model-identity.ts";
 
 export interface FeedbackImportanceInput {
   category: WorkbenchFeedbackCategory;
@@ -29,24 +30,19 @@ const UNKNOWN_EFFORT_RATIO = 0.86;
 // Confusion from weak or low-effort runs is expected, so it falls away faster than other categories.
 const CATEGORY_SHARPNESS: Readonly<Record<WorkbenchFeedbackCategory, number>> = { bug: 1, waste: 1, confusion: 2, opportunity: 1 };
 
-/** Provider ids carry namespaces, release dates, and context-window suffixes the registry omits. */
-function modelKey(model: string) {
-  return model.trim().toLowerCase().replace(/^.*\//u, "").replace(/\[[^\]]*\]$/u, "").replace(/-\d{8}$/u, "");
-}
-
 function effortKey(effort: string | null): FeedbackEffort | null {
   const key = effort?.trim().toLowerCase() ?? "";
   return Object.hasOwn(GENERIC_EFFORT_RATIO, key) ? key as FeedbackEffort : null;
 }
 
 export function createFeedbackImportanceScorer(registry: readonly FeedbackModelTrust[]) {
-  const models = new Map(registry.flatMap((entry) => [entry.model, ...entry.aliases].map((key) => [modelKey(key), entry] as const)));
+  const models = new Map(registry.flatMap((entry) => [entry.model, ...entry.aliases].map((key) => [modelIdentity(key), entry] as const)));
   const scores = registry.map(({ score }) => score).sort((left, right) => left - right);
   const best = scores.at(-1) ?? 1;
   const middle = scores.length / 2;
   const median = scores.length ? (scores[Math.floor(middle)]! + scores[Math.ceil(middle) - 1]!) / 2 : best / 2;
   return ({ category, model, reasoningEffort }: FeedbackImportanceInput): FeedbackImportance => {
-    const entry = model ? models.get(modelKey(model)) ?? null : null;
+    const entry = model ? models.get(modelIdentity(model)) ?? null : null;
     const effort = effortKey(reasoningEffort);
     const measured = effort ? entry?.efforts[effort] : undefined;
     const effortRatio = !effort ? UNKNOWN_EFFORT_RATIO

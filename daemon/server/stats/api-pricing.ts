@@ -10,7 +10,7 @@
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { ANTHROPIC_PRICES } from "./pricing/anthropic-prices.ts";
-import { COMMANDCODE_PRICES } from "./pricing/deepseek-flash-prices.ts";
+import { COMMANDCODE_PRICES, SYNTHETIC_PRICES } from "./pricing/deepseek-flash-prices.ts";
 import { scaleRates, type ModelPrice, type PriceCatalogue, type TokenRates } from "./pricing/model-price.ts";
 import { OPENAI_PRICES } from "./pricing/openai-prices.ts";
 import { OPENCODE_GO_PRICES } from "./pricing/opencode-go-prices.ts";
@@ -50,6 +50,7 @@ const NAMESPACE_CATALOGUES: Readonly<Record<string, PriceCatalogue>> = {
   openai: OPENAI_PRICES,
   opencode: OPENCODE_ZEN_PRICES,
   "opencode-go": OPENCODE_GO_PRICES,
+  synthetic: SYNTHETIC_PRICES,
 };
 const HARNESS_CATALOGUES: Partial<Record<WorkbenchHarness, PriceCatalogue>> = {
   claude: ANTHROPIC_PRICES,
