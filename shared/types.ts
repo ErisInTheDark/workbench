@@ -989,6 +989,8 @@ export interface WorkbenchSubagentPage {
 export type WorkbenchComposerProfileSlot =
   | { draftId: DraftId; kind: "draft"; projectId: ProjectId }
   | { kind: "new-thread"; projectId: ProjectId }
+  /** The profile the project's task slice cards start on; each start saves the pick. */
+  | { kind: "task-slice"; projectId: ProjectId }
   | { kind: "thread"; projectId: ProjectId; threadId: WorkbenchThreadId };
 
 /** Outside-sandbox policy for daemon-project threads; absent means approvals on. */

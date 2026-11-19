@@ -43,6 +43,7 @@ const EXPECTED_PARENT_ONLY_TOOLS = [
   "subagent_promote",
   "subagent_approval",
   "subagent_shell_policy",
+  "task_slice",
 ] as const;
 
 /** A prepared shell whose run is opaque to the MCP layer; the injected `executeShell` supplies its result. */
@@ -946,7 +947,7 @@ test("lists one typed tool per eligible command and dispatches with trusted thre
     const state = inventory.tools.find(({ name }) => name === "thread_state");
     assert.ok(state);
     assert.deepEqual(state.inputSchema.required ?? [], [], "a call with no fields reads the state");
-    assert.equal(inventory.tools.some(({ name }) => /^task_|^mode_set$|^proof_of_work$/u.test(name)), false);
+    assert.equal(inventory.tools.some(({ name }) => /^task_(?:status|title)$|^mode_set$|^proof_of_work$/u.test(name)), false);
     const ripgrep = inventory.tools.find(({ name }) => name === "rg");
     assert.ok(ripgrep);
     assert.deepEqual(Object.keys(ripgrep.inputSchema.properties ?? {}), ["args"]);
@@ -1186,6 +1187,7 @@ test("stale parent-only tools cannot dispatch for a canonical child caller", asy
       subagent_promote: { threadIds: ["child"] },
       subagent_approval: { threadId: "child", decision: "deny" },
       subagent_shell_policy: {},
+      task_slice: { title: "match", brief: "Add match." },
     };
     for (const name of EXPECTED_PARENT_ONLY_TOOLS) {
       const result = await client.callTool({

@@ -207,6 +207,7 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
     read: (threadId, options) => this.run(providerRegistrations[this.key], provider => provider.threads.read(threadId, options), `${this.key}: threads.read`),
     readLatest: threadId => this.run(providerRegistrations[this.key], provider => provider.threads.readLatest(threadId), `${this.key}: threads.readLatest`),
     latestTurn: threadId => this.run(providerRegistrations[this.key], provider => provider.threads.latestTurn(threadId), `${this.key}: threads.latestTurn`),
+    latestStop: (threadId, signal) => this.run(providerRegistrations[this.key], async provider => await provider.threads.latestStop?.(threadId, signal) ?? null, `${this.key}: threads.latestStop`),
     admitTurn: (threadId, turnReference) => this.run(providerRegistrations[this.key], provider => provider.threads.admitTurn(threadId, turnReference), `${this.key}: threads.admitTurn`),
     submit: input => this.submitUserMessage(input, { skipAutoCompact: input.skipAutoCompact, expectAutoCompact: input.expectAutoCompact }),
     messageAgent: async ({ hold: policy, ...sent }) => {

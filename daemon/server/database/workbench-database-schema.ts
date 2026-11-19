@@ -74,6 +74,7 @@ import { agentFeedbackSchemaHistory } from "../lib/workbench/database/schema/age
 import { approvalReviewSchemaHistory } from "../lib/workbench/database/schema/approval-review-schema.ts";
 import { threadTodoSchemaHistory } from "../lib/workbench/database/schema/thread-todo-schema.ts";
 import { threadAddressedFeedbackSchemaHistory } from "../lib/workbench/database/schema/thread-addressed-feedback-schema.ts";
+import { threadTaskSliceSchemaHistory } from "../lib/workbench/database/schema/thread-task-slice-schema.ts";
 import { threadVisSchemaHistory } from "../lib/workbench/database/schema/thread-vis-schema.ts";
 import { execRootSchemaHistory } from "../lib/workbench/database/schema/exec-roots-schema.ts";
 import { mcpServerSchemaHistory } from "../lib/workbench/database/schema/mcp-server-schema.ts";
@@ -158,6 +159,7 @@ export function defineRelationalThreadStateSchema(schemaVersion: number) {
       approvalReviewSchemaHistory,
       threadTodoSchemaHistory,
       threadAddressedFeedbackSchemaHistory,
+      threadTaskSliceSchemaHistory,
       threadVisSchemaHistory,
       threadPayloadRetentionSchemaHistory,
       execRootSchemaHistory,

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WorkbenchThreadRuntimeFacts: one thread's stored runtime facts: goal, skills, todos, addressed feedback, network history, MCP event
+ * - WorkbenchThreadRuntimeFacts: one thread's stored runtime facts: goal, skills, todos, addressed feedback, task slices, network history, MCP event
  *   subscriptions, usage and latest turn.
  * - default WorkbenchThreadRuntimeFactsReader: read many threads' runtime facts in one transaction through their owning stores.
  */
@@ -18,6 +18,8 @@ import WorkbenchThreadGoalStore from "../goals/WorkbenchThreadGoalStore.ts";
 import WorkbenchThreadSkillStore from "../skills/WorkbenchThreadSkillStore.ts";
 import WorkbenchThreadTodoStore from "../todos/WorkbenchThreadTodoStore.ts";
 import WorkbenchThreadAddressedFeedbackStore from "../feedback/WorkbenchThreadAddressedFeedbackStore.ts";
+import WorkbenchTaskSliceStore from "../task-slice/WorkbenchTaskSliceStore.ts";
+import type { WorkbenchTaskSlice } from "workbench-shared/workbench/thread/thread-task-slice";
 import WorkbenchNetworkHistoryStore from "../../network/WorkbenchNetworkHistoryStore.ts";
 import type WorkbenchTranscriptRepository from "../transcript/WorkbenchTranscriptRepository.ts";
 
@@ -27,6 +29,7 @@ export interface WorkbenchThreadRuntimeFacts {
   skills: WorkbenchThreadSkill[];
   todos: WorkbenchThreadTodo[];
   addressedFeedback: WorkbenchThreadAddressedFeedback[];
+  taskSlices: WorkbenchTaskSlice[];
   networkHistory: NetworkHistoryEntry[];
   eventSubscriptions: WorkbenchThreadEventSubscription[];
   tokenUsage: ThreadTokenUsage | null;
@@ -47,6 +50,7 @@ export default class WorkbenchThreadRuntimeFactsReader {
       const skills = new WorkbenchThreadSkillStore(this.database).readMany(ids);
       const todos = new WorkbenchThreadTodoStore(this.database).readMany(ids);
       const feedback = new WorkbenchThreadAddressedFeedbackStore(this.database).readMany(ids);
+      const slices = new WorkbenchTaskSliceStore(this.database).readMany(ids);
       const network = new WorkbenchNetworkHistoryStore(this.database).readMany(ids);
       const subscriptions = this.#readEventSubscriptions(ids);
       const usage = this.transcript.readContextUsages(ids);
@@ -59,6 +63,7 @@ export default class WorkbenchThreadRuntimeFactsReader {
           skills: skills.get(threadId) ?? [],
           todos: todos.get(threadId) ?? [],
           addressedFeedback: feedback.get(threadId) ?? [],
+          taskSlices: slices.get(threadId) ?? [],
           networkHistory: network.get(threadId) ?? [],
           eventSubscriptions: subscriptions.get(threadId) ?? [],
           tokenUsage: usage.get(threadId)?.tokenUsage ?? null,

@@ -21,7 +21,7 @@ import type WorkbenchStatsController from "../stats/WorkbenchStatsController";
 import type WorkbenchAgentContextController from "../agent/WorkbenchAgentContextController";
 import type WorkbenchApprovalController from "../interactions/WorkbenchApprovalController";
 import WorkbenchBranchPositionController from "../git/WorkbenchBranchPositionController";
-import WorkbenchGitArcFeature from "../git/WorkbenchGitArcFeature";
+import WorkbenchGitArcFeature, { type WorkbenchGitArcFeatureOptions } from "../git/WorkbenchGitArcFeature";
 import WorkbenchGitCheckoutController from "../git/WorkbenchGitCheckoutController";
 import WorkbenchGitPeerController from "../git/WorkbenchGitPeerController";
 import type WorkbenchProjectCatalogController from "../project/WorkbenchProjectCatalogController";
@@ -53,6 +53,8 @@ export default class WorkbenchCoreGitFeature {
     agentContext: Pick<WorkbenchAgentContextController, "publish">;
     threadWorkflow: Pick<WorkbenchThreadWorkflowReader, "readEditDenial">;
     /** Built after this feature, read at call time. */
+    taskSlices: NonNullable<WorkbenchGitArcFeatureOptions["taskSliceFences"]>;
+    /** Built after this feature, read at call time. */
     threadState: () => WorkbenchThreadStateFeature | null;
     /**
      * Runs on the live generation's thread state, so a mutation that finishes during a reload publishes into the
@@ -78,6 +80,7 @@ export default class WorkbenchCoreGitFeature {
     const gitArc = this.gitArc = new WorkbenchGitArcFeature({
       identities,
       workflow: ports.threadWorkflow,
+      taskSliceFences: ports.taskSlices,
       legacyDiffStore: database,
       proposalDiffStore: {
         read: async identity => await database.readGitArcProposalDiff(identity),

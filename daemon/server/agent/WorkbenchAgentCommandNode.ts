@@ -9,6 +9,7 @@ import { WorkbenchRequestUserInputCommandSchema } from "../lib/workbench/command
 import { WorkbenchCompactionRequestSchema } from "../lib/workbench/commands/compaction-command-definitions";
 import { WorkbenchStoreCommandRequestSchema } from "../lib/workbench/commands/store-command-definitions";
 import { WorkbenchTodoRequestSchema } from "../lib/workbench/commands/todo-command-definitions";
+import { WorkbenchTaskSliceRequestSchema } from "../lib/workbench/commands/task-slice-command-definition";
 import { WorkbenchMcpRequestSchema, workbenchMcpFailure } from "../lib/workbench/commands/mcp-command-definitions";
 import { mcpToolRequestDecision, mcpToolRequestQuestions, mcpToolRequestResponse } from "workbench-shared/workbench/mcp/mcp-tool-request";
 import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
@@ -531,6 +532,23 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
             : await todos.renderRemove(identity.threadId, request.ids);
         return new Response(text, { headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" } });
       },
+      executeTaskSliceRequest: async (body, signal) => {
+        const textResponse = (text: string, status = 200) => new Response(text, { headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" }, status });
+        const parsed = WorkbenchTaskSliceRequestSchema.safeParse(body);
+        if (!parsed.success) {
+          const detail = parsed.error.issues.slice(0, 5).map(({ message, path }) => `${path.map(String).join(".") || "input"}: ${message}`).join("\n");
+          return textResponse(`Invalid task slice arguments.\n${detail}\n`, 400);
+        }
+        const request = parsed.data;
+        const { identity } = await nativeTarget(request.threadId, request.cwd);
+        signal.throwIfAborted();
+        try {
+          const sliceId = await build.get("taskSlices").create(identity.threadId, request);
+          return textResponse(`Task slice ${sliceId} waits on the user. Wait on it with subagent_wait sliceIds: ["${sliceId}"].\n`);
+        } catch (error) {
+          return textResponse(`${error instanceof Error ? error.message : "Slicing the task failed."}\n`, 400);
+        }
+      },
       executeMcpRequest: async (body, signal) => {
         const headers = { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" };
         const parsed = WorkbenchMcpRequestSchema.safeParse(body);
@@ -785,7 +803,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload shared wb CLI and MCP command execution without replacing core state.",
   lifecycle: "atomic",
   provides: ["agentCommand"],
-  requires: ["daemonRequests", "database", "gitArc", "harnesses", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "threadGit", "threadHandoffs", "threadSkills", "threadState", "threadTodos", "threadWorkflow", "transcript", "threadIdentity", "vis"],
+  requires: ["daemonRequests", "database", "gitArc", "harnesses", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadGit", "threadHandoffs", "threadSkills", "threadState", "threadTodos", "threadWorkflow", "transcript", "threadIdentity", "vis"],
   safeAll: true,
   scope: "server:commands",
 });

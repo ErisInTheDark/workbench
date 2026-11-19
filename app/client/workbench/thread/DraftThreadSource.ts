@@ -149,6 +149,9 @@ export default function createDraftThreadSource(
       setTodoRequired: unsupported("change a todo"),
       setTodoText: unsupported("edit a todo"),
       detachAddressedFeedback: unsupported("detach addressed feedback"),
+      startTaskSlice: unsupported("start a task slice"),
+      stopTaskSliceRun: unsupported("stop a task slice run"),
+      resolveTaskSlice: unsupported("resolve a task slice"),
     },
     acquire() {
       leases++;

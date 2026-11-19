@@ -178,6 +178,11 @@ class WorkbenchDaemonClient {
     addressedFeedback: {
       detach: (params: WorkbenchDaemonParams<"thread/feedback/addressed/detach">) => this.request("thread/feedback/addressed/detach", params),
     },
+    taskSlice: {
+      start: (params: WorkbenchDaemonParams<"thread/task-slice/start">) => this.request("thread/task-slice/start", params),
+      stopRun: (params: WorkbenchDaemonParams<"thread/task-slice/stop-run">) => this.request("thread/task-slice/stop-run", params),
+      resolve: (params: WorkbenchDaemonParams<"thread/task-slice/resolve">) => this.request("thread/task-slice/resolve", params),
+    },
     vis: {
       end: (params: WorkbenchDaemonParams<"thread/vis/end">) => this.request("thread/vis/end", params),
       control: (params: WorkbenchDaemonParams<"thread/vis/control">) => this.request("thread/vis/control", params),

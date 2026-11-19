@@ -25,6 +25,8 @@ export const ThreadSummaryFactsSchema = z.object({
   heldAgentMessageCount: z.number().int().nonnegative().optional(),
   /** Other daemons whose content this thread may hold; apps that cannot reach all of them show only this summary. */
   networkDaemonIds: z.array(DaemonIdSchema).optional(),
+  /** Task slices still waiting on the user; they keep the thread from settling. */
+  pendingTaskSliceCount: z.number().int().nonnegative().optional(),
   /** Required follow-up todos the thread still holds; they keep it from settling. */
   requiredTodoCount: z.number().int().nonnegative().optional(),
 });
@@ -55,6 +57,7 @@ export function createThreadSummary(entry: ThreadSource, facts: ThreadSummaryFac
       ...(facts.compacting ? { compacting: true } : {}),
       ...(facts.heldAgentMessageCount ? { heldAgentMessageCount: facts.heldAgentMessageCount } : {}),
       ...(facts.networkDaemonIds?.length ? { networkDaemonIds: [...facts.networkDaemonIds] } : {}),
+      ...(facts.pendingTaskSliceCount ? { pendingTaskSliceCount: facts.pendingTaskSliceCount } : {}),
       ...(facts.requiredTodoCount ? { requiredTodoCount: facts.requiredTodoCount } : {}),
     },
     row: projectSidebarRow(entry) as WorkbenchThreadSidebarThreadRow,

@@ -5,9 +5,8 @@
  */
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
-import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
 
 import type { WorkbenchUserInput as UserInput } from "workbench-shared/workbench/provider/provider-input";
 import { hasStaleApprovalState, isCurrentTurnWaitingOnApproval, isThreadStatusActive } from "workbench-shared/workbench/thread/thread-runtime-state";
@@ -19,15 +18,10 @@ import type {
   WorkbenchComposerSettings,
   WorkbenchListModelsOptions,
   WorkbenchModelOption,
-  WorkbenchHarness,
   WorkbenchComposerInputDraft,
   WorkbenchSendThreadMessageOptions,
 } from "workbench-shared/types";
 import { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
-import {
-  areWorkbenchAgentPathsEqual,
-  getWorkbenchAgentPathLabel,
-} from "workbench-shared/workbench/agent-paths";
 import { readClipboardImageDataUrls } from "../../../workbench/dom/clipboard";
 import {
   buildInlineMentionHighlights,
@@ -58,11 +52,8 @@ import useComposer from "../use-composer";
 import { DraftIdSchema, ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import PlaintextEditable, { threadPlaintextEditableClassName, type PlaintextEditableHandle } from "./PlaintextEditable";
 import { isMobileTextInputEnvironment, useMobileTextInputEnvironment } from "./mobile-text-input-environment";
-import ThreadAgentQuickPicker from "./ThreadAgentQuickPicker";
-import ThreadComposerRibbon from "./ThreadComposerRibbon";
 import StickyComposerSurface from "./StickyComposerSurface";
-import ThreadProfileQuickPicker from "./ThreadProfileQuickPicker";
-import WorkbenchModelQuickPicker from "../WorkbenchModelQuickPicker";
+import useThreadComposerSettings from "./use-thread-composer-settings";
 import type DraftSessionController from "./DraftSessionController";
 import { draftSessionOwner } from "./DraftSessionController";
 import { useDraftSession } from "./use-draft-session";
@@ -75,17 +66,12 @@ import ComposerReferencePills from "./ComposerReferencePills";
 import ThreadLightboxImage from "./ThreadLightboxImage";
 import ComposerAttachments from "./ComposerAttachments";
 import { applyAttachmentTextEdits, renumberAttachmentReferences } from "workbench-shared/workbench/thread/attachment-references";
-import ThreadProfileEditor from "./ThreadProfileEditor";
-import ThreadProfileEditorController, { type ProfileEditorSection } from "./ThreadProfileEditorController";
-import { getComposerProfileDisplayLabel } from "./composer-profile-label";
-import { formatHarnessLabel } from "./harness-label";
 import ThreadUserInputRequest from "./ThreadUserInputRequest";
 import { ThreadPermissionRequestPanel, type ThreadPermissionRequestSubject } from "./ThreadPermissionRequest";
 import { mcpToolRequestResponse } from "workbench-shared/workbench/mcp/mcp-tool-request";
 import { getThreadComposerEnterAction, getThreadComposerStopControlState } from "./thread-composer-controls";
 import { getThreadUserInputRequestPreviewText } from "./thread-user-input-request-preview";
 import { buildPendingUserInputRequestSubmissionOptions } from "./thread-user-input-request-submission";
-import { useWorkbenchComposerProfiles } from "../WorkbenchComposerProfileContext";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import useCompactSendHold from "./use-compact-send-hold";
 
@@ -218,7 +204,6 @@ export default function ThreadComposer ({
   const threadLifecycle = sidebarEntry?.lifecycle ?? null;
   const pendingUserInputRequest = questionnaire.getRequest();
   const threadQuestionnaireDraft = questionnaire.getDraft();
-  const { controller: composerProfileController, snapshot: composerProfileSnapshot } = useWorkbenchComposerProfiles();
   const composerTarget = useMemo<WorkbenchThreadTarget>(() => thread.isDraft
     ? threadTarget ?? { kind: "draft", draftId: thread.id }
     : { kind: "provider", threadId: thread.id },
@@ -230,17 +215,25 @@ export default function ThreadComposer ({
     empty: () => emptyDraft,
     save: (update, options) => composer.save(update, options),
   });
-  const [profileEditor] = useState(() => new ThreadProfileEditorController());
-  const editorState = useSyncExternalStore(profileEditor.subscribe, profileEditor.getSnapshot, profileEditor.getSnapshot);
-  const [editorAnchor, setEditorAnchor] = useState<{ trigger: HTMLElement; ribbon: HTMLElement } | null>(null);
-  const resolvedComposerSettings = profileSlot ? composerProfileController.resolveSettings(profileSlot) : null;
-  const activeHarness = resolvedComposerSettings?.harness ?? thread.harness;
-  const allowedHarnesses = useMemo<readonly WorkbenchHarness[]>(() => profileSlot?.kind === "thread"
-    ? [activeHarness] : installedProviderKeys, [profileSlot?.kind, activeHarness]);
-  const availableModels = editorState.modelsByHarness[activeHarness] ?? [];
-  const availableAgents = editorState.agents;
+  const isCommentMode = controlsMode === "comment";
+  const showsThreadControls = !isCommentMode;
+  const composerSettings = useThreadComposerSettings({
+    enabled: showsThreadControls, onListModels, projectId, slot: profileSlot, subscribeModelUpdates, targetControl,
+    onSlotSettingsChange: onThreadSettingsChange ? settings => onThreadSettingsChange(thread.id, settings) : undefined,
+    source: {
+      id: thread.id, harness: thread.harness, model: thread.model, agentPath: thread.agentPath,
+      reasoningEffort: thread.reasoningEffort, serviceTier: thread.serviceTier, contextWindowTokens: thread.contextWindowTokens,
+      direct: {
+        model: model => onThreadModelChange(thread.id, model),
+        reasoningEffort: effort => onThreadReasoningEffortChange(thread.id, effort),
+        serviceTier: serviceTier => onThreadServiceTierChange(thread.id, serviceTier),
+        agent: agentPath => onThreadAgentChange(thread.id, agentPath),
+      },
+    },
+  });
+  const { hasEffectiveProfile, isProfilePickerOpen } = composerSettings;
   const [localError, setError] = useState("");
-  const error = localError || editing.error || composerProfileSnapshot.error;
+  const error = localError || editing.error || composerSettings.profileError;
   const [isComposing, setIsComposing] = useState(false);
   const [isQuestionnaireVisible, setIsQuestionnaireVisible] = useState(Boolean(pendingUserInputRequest));
   const [questionnaireSubmitTarget, setQuestionnaireSubmitTarget] = useState<HTMLDivElement | null>(null);
@@ -251,7 +244,6 @@ export default function ThreadComposer ({
   const [isRecoveringInterruptedTurn, setIsRecoveringInterruptedTurn] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [isStickyComposerCollapsed, setIsStickyComposerCollapsed] = useState(false);
-  const isCommentMode = controlsMode === "comment";
   const trimmedValue = value.trim();
   const isAttaching = editing.isAttaching;
   const hasPendingUserInputRequest = pendingUserInputRequest !== null;
@@ -278,7 +270,6 @@ export default function ThreadComposer ({
   const isApprovalBlocked = isCurrentTurnWaitingOnApproval(threadState);
   // The thread's own status (from its lifecycle) says whether it is working; turn statuses are provider detail.
   const isActiveThread = isThreadStatusActive(thread.status);
-  const hasEffectiveProfile = !profileSlot || Boolean(resolvedComposerSettings?.model);
   const canRecoverInterruptedTurn = isWorkbenchThreadRecoveryEligible(threadState, threadLifecycle, hasPendingUserInputRequest, controlsMode);
   const isInputDisabled = isSending || isLaunchingDraft || isRecoveringInterruptedTurn || isAttaching || isThreadStateBroken;
   useLayoutEffect(() => {
@@ -354,7 +345,7 @@ export default function ThreadComposer ({
   const helperText = isProviderUnavailable
       ? `Provider ${thread.harness} is not installed. Saved input is retained.`
       : !hasEffectiveProfile
-      ? composerProfileSnapshot.error
+      ? composerSettings.profileError
       : hasVisiblePendingUserInputRequest
       ? "\xa0"
       : isAttaching
@@ -372,21 +363,6 @@ export default function ThreadComposer ({
                   : isMobileTextInput
                     ? ""
                     : "";
-  const selectedModel = thread.model;
-  const selectedModelOption = selectedModel
-    ? availableModels.find((model) => matchesWorkbenchModelOption(model, selectedModel)) ?? null : null;
-  const defaultModelOption = availableModels.find((model) => model.isDefault) ?? null;
-  const modelOptionForControls = selectedModel ? selectedModelOption : defaultModelOption;
-  const modelButtonLabel = activeHarness === "opencode" && !availableModels.length
-    ? editorState.modelsErrorByHarness[activeHarness] ? "Model unavailable" : "Loading..."
-    : selectedModelOption?.displayName ?? selectedModel ?? "Default model";
-  const supportedReasoningEfforts = modelOptionForControls?.supportedReasoningEfforts ?? [];
-  const currentReasoningEffort = thread.reasoningEffort;
-  const showsThreadControls = !isCommentMode;
-  const showsReasoningEffortControl = showsThreadControls && Boolean(modelOptionForControls?.supportsReasoningEffort);
-  const showsFastModeControl = showsThreadControls && Boolean(modelOptionForControls?.supportsFastMode);
-  const isFastModeEnabled = thread.serviceTier === "fast";
-  const isProfilePickerOpen = showsThreadControls && editorState.open;
   const composerPlaceholder = isCommentMode
     ? "Write a comment..."
     : isThreadStateBroken
@@ -399,43 +375,6 @@ export default function ThreadComposer ({
           ? "Start a new thread..."
           : "Continue this thread...";
   const showStopButton = stopControlState.visible;
-  const selectedAgent = availableAgents.find((agent) => areWorkbenchAgentPathsEqual(agent.path, thread.agentPath)) ?? null;
-  const agentButtonLabel = selectedAgent?.name
-    ?? getWorkbenchAgentPathLabel(thread.agentPath)
-    ?? "Default agent";
-  const selectedProfile = profileSlot ? composerProfileController.getSelectedProfile(profileSlot) : null;
-  const profileButtonLabel = selectedProfile
-    ? getComposerProfileDisplayLabel(selectedProfile, agentButtonLabel, modelButtonLabel)
-    : "Custom";
-  const currentComposerSettings: WorkbenchComposerSettings = resolvedComposerSettings ?? {
-    agentPath: thread.agentPath,
-    agentSource: selectedAgent?.source ?? null,
-    harness: thread.harness,
-    model: selectedModel ?? modelOptionForControls?.id ?? "",
-    reasoningEffort: currentReasoningEffort,
-    serviceTier: isFastModeEnabled ? "fast" : null,
-    contextWindowTokens: thread.contextWindowTokens,
-  };
-  void composerProfileSnapshot;
-  const openProfileEditor = (section: ProfileEditorSection, trigger: HTMLElement, ribbon: HTMLElement) => {
-    setEditorAnchor({ trigger, ribbon });
-    profileEditor.toggle(section);
-    void composerProfileController.refreshProfiles();
-    if (section === "model") void Promise.all(allowedHarnesses.map(harness => loadAvailableModels(harness, true)));
-  };
-  const loadAvailableAgents = useCallback(() => profileEditor.loadAgents(async () => {
-    const payload = await daemon.agents.list({ projectId });
-    return payload.data ?? [];
-  }), [daemon, profileEditor, projectId]);
-  const loadAvailableModels = useCallback(async (harness: WorkbenchComposerSettings["harness"], forceRefresh = false) => {
-    const models = await profileEditor.loadModels(harness, () => onListModels(harness, { forceRefresh }));
-    if (models && profileSlot && harness === "opencode"
-      && await composerProfileController.fillMissingModel(profileSlot, harness, models)) {
-      const settings = composerProfileController.resolveSettings(profileSlot);
-      if (settings) onThreadSettingsChange?.(thread.id, settings);
-    }
-    return models;
-  }, [composerProfileController, onListModels, onThreadSettingsChange, profileEditor, profileSlot, thread.id]);
   const composerHighlights = useMemo(() => (
     buildInlineMentionHighlights(value, highlightSources)
   ), [highlightSources, value]);
@@ -444,29 +383,6 @@ export default function ThreadComposer ({
   useEffect(() => {
     setIsQuestionnaireVisible(Boolean(visiblePendingUserInputRequest));
   }, [thread.id, visiblePendingUserInputRequest?.request.id]);
-
-  useEffect(() => {
-    profileEditor.close();
-    setEditorAnchor(null);
-  }, [thread.id, projectId, profileEditor]);
-  useEffect(() => {
-    profileEditor.resetAgents();
-    if (!isCommentMode) void loadAvailableAgents();
-    return () => profileEditor.resetAgents();
-  }, [isCommentMode, profileEditor, loadAvailableAgents]);
-  useEffect(() => {
-    profileEditor.resetModels();
-    if (!isCommentMode) void Promise.all(allowedHarnesses.map(harness => loadAvailableModels(harness)));
-    return () => profileEditor.resetModels();
-  }, [allowedHarnesses, isCommentMode, profileEditor, loadAvailableModels]);
-  useEffect(() => subscribeModelUpdates?.((harness) => {
-    if (!isCommentMode && allowedHarnesses.includes(harness)) void loadAvailableModels(harness);
-  }), [subscribeModelUpdates, isCommentMode, allowedHarnesses, loadAvailableModels]);
-  const wasEditorOpenRef = useRef(false);
-  useEffect(() => {
-    if (wasEditorOpenRef.current && !editorState.open) void loadAvailableModels(activeHarness);
-    wasEditorOpenRef.current = editorState.open;
-  }, [activeHarness, editorState.open, loadAvailableModels]);
 
   const submit = async (shiftKey = isShiftPressed) => {
     if (!hasSendableInput || isSendDisabled) {
@@ -597,43 +513,6 @@ export default function ThreadComposer ({
     event.preventDefault();
     setError("");
     void editing.session.attachImages(() => readClipboardImageDataUrls(event.clipboardData.items));
-  };
-
-  const applyDirectSettingsChange = (
-    nextSettings: WorkbenchComposerSettings,
-    applyCustomChange: () => void,
-  ) => {
-    if (profileSlot && onThreadSettingsChange) {
-      onThreadSettingsChange(thread.id, nextSettings);
-      composerProfileController.selectCustom(profileSlot, nextSettings);
-      return;
-    }
-
-    applyCustomChange();
-  };
-  const selectQuickModel = (harness: WorkbenchComposerSettings["harness"], model: WorkbenchModelOption) => {
-    const nextSettings: WorkbenchComposerSettings = {
-      ...currentComposerSettings,
-      harness,
-      model: model.id,
-      reasoningEffort: model.supportsReasoningEffort
-        ? model.defaultReasoningEffort ?? model.supportedReasoningEfforts[0] ?? null : null,
-      serviceTier: harness === currentComposerSettings.harness && model.supportsFastMode
-        ? currentComposerSettings.serviceTier : null,
-      contextWindowTokens: model.contextWindow?.defaultTokens ?? null,
-    };
-    applyDirectSettingsChange(nextSettings, () => {
-      onThreadModelChange(thread.id, model.id);
-      onThreadReasoningEffortChange(thread.id, nextSettings.reasoningEffort);
-      onThreadServiceTierChange(thread.id, nextSettings.serviceTier);
-    });
-  };
-
-  const changeReasoningEffort = (nextEffort: string) => {
-    applyDirectSettingsChange(
-      { ...currentComposerSettings, reasoningEffort: nextEffort },
-      () => onThreadReasoningEffortChange(thread.id, nextEffort),
-    );
   };
 
   const stopPresentation = {
@@ -868,79 +747,7 @@ export default function ThreadComposer ({
                   data-active={isComposerPanelActive ? "true" : "false"}
                   inert={!isComposerPanelActive}
                 >
-                  {!showsThreadControls ? null
-                    : !hasEffectiveProfile && profileSlot && !composerProfileController.hasSelection(profileSlot) && !composerProfileSnapshot.error ? (
-                      <div
-                        role="status"
-                        aria-label="Loading composer profile"
-                        className="workbench-skeleton h-9 w-48 max-w-full rounded-full"
-                      />
-                    ) : (
-                      <ThreadComposerRibbon
-                        targetControl={targetControl}
-                        modelId={thread.model}
-                        agentControl={<ThreadAgentQuickPicker
-                          agents={availableAgents}
-                          label={agentButtonLabel}
-                          selectedAgentPath={currentComposerSettings.agentPath}
-                          onOpen={() => {
-                            profileEditor.close();
-                            void loadAvailableAgents();
-                          }}
-                          onEdit={(trigger, ribbon) => openProfileEditor("agent", trigger, ribbon)}
-                          onSelect={(agentPath, agentSource) => applyDirectSettingsChange(
-                            { ...currentComposerSettings, agentPath, agentSource },
-                            () => onThreadAgentChange(thread.id, agentPath),
-                          )}
-                        />}
-                        currentReasoningEffort={currentReasoningEffort ?? "default"}
-                        isFastModeEnabled={isFastModeEnabled}
-                        modelControl={<WorkbenchModelQuickPicker
-                          allowedHarnesses={allowedHarnesses}
-                          harness={currentComposerSettings.harness}
-                          modelName={modelButtonLabel}
-                          providerLabel={formatHarnessLabel(currentComposerSettings.harness)}
-                          modelId={currentComposerSettings.model}
-                          threadId={thread.id}
-                          onOpen={() => {
-                            profileEditor.close();
-                            void Promise.all(allowedHarnesses.map(harness => loadAvailableModels(harness, true)));
-                          }}
-                          onSelect={({ harness, model }) => selectQuickModel(harness, model)}
-                        />}
-                        profileControl={profileSlot ? <ThreadProfileQuickPicker
-                          slot={profileSlot}
-                          fallbackSettings={currentComposerSettings}
-                          agents={availableAgents}
-                          models={availableModels}
-                          label={profileButtonLabel}
-                          selectedLabel={selectedProfile ? profileButtonLabel : null}
-                          onOpen={profileEditor.close}
-                          onEdit={(trigger, ribbon) => {
-                            setEditorAnchor({ trigger, ribbon });
-                            profileEditor.open("profile");
-                            void composerProfileController.refreshProfiles();
-                          }}
-                        /> : null}
-                        selectedProfileLabel={selectedProfile ? profileButtonLabel : null}
-                        showsFastModeControl={showsFastModeControl}
-                        showsReasoningEffortControl={showsReasoningEffortControl}
-                        onFastModeToggle={() => {
-                          const serviceTier = isFastModeEnabled ? null : "fast";
-                          applyDirectSettingsChange(
-                            { ...currentComposerSettings, serviceTier },
-                            () => onThreadServiceTierChange(thread.id, serviceTier),
-                          );
-                        }}
-                        onReasoningEffortChange={changeReasoningEffort}
-                        supportedReasoningEfforts={supportedReasoningEfforts}
-                        context={modelOptionForControls?.contextWindow ? {
-                          ...modelOptionForControls.contextWindow,
-                          value: currentComposerSettings.contextWindowTokens ?? modelOptionForControls.contextWindow.defaultTokens,
-                        } : null}
-                        onContextChange={(contextWindowTokens) => applyDirectSettingsChange({ ...currentComposerSettings, contextWindowTokens }, () => {})}
-                      />
-                    )}
+                  {composerSettings.ribbon}
                   <div className="flex shrink-0 items-center gap-2">
                     {leadingActions}
                     {sendCompactCause && isMobileTextInput ? (
@@ -1025,22 +832,7 @@ export default function ThreadComposer ({
   return (
     <>
       {composerContent}
-      {showsThreadControls && editorState.open && editorAnchor && profileSlot ? <ThreadProfileEditor
-        key={`${projectId}:${thread.id}`}
-        anchor={editorAnchor.ribbon}
-        trigger={editorAnchor.trigger}
-        controller={profileEditor}
-        slot={profileSlot}
-        fallbackSettings={currentComposerSettings}
-        onCustomChange={(settings) => applyDirectSettingsChange(settings, () => {
-          onThreadModelChange(thread.id, settings.model);
-          onThreadReasoningEffortChange(thread.id, settings.reasoningEffort);
-          onThreadServiceTierChange(thread.id, settings.serviceTier);
-          onThreadAgentChange(thread.id, settings.agentPath);
-        })}
-        onRefreshModels={(harness) => { void loadAvailableModels(harness, true); }}
-        onRefreshAgents={() => { void loadAvailableAgents(); }}
-      /> : null}
+      {composerSettings.editor}
       {typeof children === "function" ? children({ isProfilePickerOpen }) : children}
     </>
   );

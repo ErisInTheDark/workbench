@@ -3,7 +3,7 @@
  * - ClaudeTurnHandoff: one paused live turn's turn and transcript state for the next bridge generation.
  * - ClaudeInstructionInput: thread facts one managed Claude prompt build reads.
  * - ClaudeThreadOperationsOptions: bind host-owned Claude sessions to Workbench identity, state, lifecycle publication, and managed MCP.
- * - default ClaudeThreadOperations: own Claude admission, thread interruption, reload handoff (re-admitting adopted turn identities), context and native sessions, including relocating them.
+ * - default ClaudeThreadOperations: own Claude admission, thread interruption, reload handoff (re-admitting adopted turn identities), context and native sessions, including relocating them and reading their latest refusal.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import withSlowPhaseLog from "../../lib/slow-phase-log";
@@ -45,6 +45,7 @@ import type ClaudeTranscriptAdapter from "./ClaudeTranscriptAdapter";
 import type { ClaudeTranscriptTurnState } from "./ClaudeTranscriptAdapter";
 import ClaudeUsageHydrator from "./ClaudeUsageHydrator";
 import ClaudeSessionLog from "./claude-session-log";
+import { readClaudeSessionLatestStop } from "./claude-session-stops";
 import type WorkbenchTranscriptReconciliationController from "../../transcript/WorkbenchTranscriptReconciliationController";
 
 export interface ClaudeTurnHandoff {
@@ -587,6 +588,16 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     const turn = target.mode === "exact" ? turns.find(value => value.id === target.turnId)
       : turns.findLast(value => value.id !== target.beforeTurnId);
     return { turnIds: turn ? [turn.id] : [], exhausted: true };
+  }
+
+  /** The newest refusal in the thread's latest turn, read from its native session log. */
+  async latestStop(threadId: string, signal: AbortSignal) {
+    const identity = await this.identity(threadId);
+    const turn = (await this.options.reader.catalog(identity.threadId))?.turns
+      .filter(candidate => candidate.harness_id === "claude" && candidate.started_at !== null)
+      .sort((left, right) => left.turn_index - right.turn_index).at(-1);
+    if (!turn?.started_at) return null;
+    return await readClaudeSessionLatestStop(this.sessionLog, turn.native_thread_id, turn.started_at, signal);
   }
 
   private async recoverFromSessionLog(

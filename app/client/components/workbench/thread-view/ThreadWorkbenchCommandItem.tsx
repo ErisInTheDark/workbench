@@ -33,6 +33,7 @@ import ThreadCheckpointCompareItem from "./ThreadCheckpointCompareItem";
 import ThreadCheckpointDiffItem from "./ThreadCheckpointDiffItem";
 import ThreadContextCommandItem from "./ThreadContextCommandItem";
 import ThreadFeedbackCommandItem from "./ThreadFeedbackCommandItem";
+import { ThreadTaskSliceRecord } from "./ThreadTaskSlice";
 import {
   createThreadGitArcCompareSummaryRows,
   createThreadGitArcDiffSummaryRows,
@@ -124,6 +125,9 @@ export default function ThreadWorkbenchCommandItem({
         threadId={threadId}
       />
     );
+  }
+  if (operation.kind === "taskSlice" && projectId) {
+    return <ThreadTaskSliceRecord fallbackTitle={operation.title} output={output} outcome={outcome} projectId={projectId} threadId={threadId} />;
   }
   if (operation.kind === "vis") {
     return (

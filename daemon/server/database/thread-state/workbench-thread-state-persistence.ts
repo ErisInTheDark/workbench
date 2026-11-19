@@ -57,7 +57,8 @@ export interface WorkbenchThreadStateCommit {
   deletedThreadIds?: readonly WorkbenchThreadId[];
   drafts?: readonly WorkbenchStoredThreadDraft[];
   deletedDraftIds?: readonly DraftId[];
-  projectProfiles?: readonly { projectId: ProjectId; profile: WorkbenchComposerProfileSelectionState | null }[];
+  /** Each project's saved selection for new threads, or for its task slice cards. */
+  projectProfiles?: readonly { projectId: ProjectId; slot: "new-thread" | "task-slice"; profile: WorkbenchComposerProfileSelectionState | null }[];
   layouts?: readonly { owner: WorkbenchThreadLayoutOwner; revision: number; displayOrder: ThreadDisplayLayout }[];
 }
 

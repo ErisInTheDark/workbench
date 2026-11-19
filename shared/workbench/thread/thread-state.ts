@@ -68,6 +68,7 @@ import { ThreadAutoCompactCauseSchema } from "../settings/thread-auto-compact.ts
 import { WorkbenchThreadGoalSchema } from "./thread-goal.ts";
 import { WorkbenchThreadTodoSchema } from "./thread-todo.ts";
 import { WorkbenchThreadAddressedFeedbackSchema } from "./thread-addressed-feedback.ts";
+import { WorkbenchTaskSliceSchema } from "./thread-task-slice.ts";
 import { WorkbenchThreadSkillSchema } from "./thread-skill-state.ts";
 import { ProviderKeySchema as WorkbenchHarnessSchema } from "../provider/provider-key.ts";
 import { DaemonIdSchema, DraftIdSchema, ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema, type ProjectId, type WorkbenchTurnId } from "../identity.ts";
@@ -100,11 +101,13 @@ export const WorkbenchComposerProfileSlotSchema = z.discriminatedUnion("kind", [
   z.object({ draftId: DraftIdSchema, kind: z.literal("draft"), projectId: ProjectIdSchema }).strict(),
   z.object({ kind: z.literal("new-thread"), projectId: ProjectIdSchema }).strict(),
   z.object({ kind: z.literal("thread"), projectId: ProjectIdSchema, threadId: WorkbenchThreadIdSchema }).strict(),
+  z.object({ kind: z.literal("task-slice"), projectId: ProjectIdSchema }).strict(),
 ]);
 export const WorkbenchComposerProfileSlotInputSchema = z.preprocess(withoutLegacyProvider, z.discriminatedUnion("kind", [
   WorkbenchComposerProfileSlotSchema.options[0],
   WorkbenchComposerProfileSlotSchema.options[1],
   WorkbenchComposerProfileSlotSchema.options[2].extend({ threadId: ThreadReferenceSchema }),
+  WorkbenchComposerProfileSlotSchema.options[3],
 ]));
 
 type JsonPrimitive = null | boolean | number | string;
@@ -279,6 +282,11 @@ const CanonicalNeedsAttentionLifecycleSchema = z.discriminatedUnion("reason", [
     resumeAt: z.number().int().nonnegative().optional(),
   }).strict(),
   z.object({ agent: AgentStatusSchema.extend({ agentStatus: z.literal("blocked") }), kind: z.literal("needsAttention"), reason: z.literal("agentBlocked"), settled: z.literal(false) }).strict(),
+  /** The live turn waits only on a task slice the user must run. */
+  z.object({
+    kind: z.literal("needsAttention"), reason: z.literal("taskSlice"), settled: z.literal(false),
+    sliceId: z.string().uuid(), turnId: z.string().min(1).brand<"WorkbenchTurnId">(),
+  }).strict(),
 ]);
 
 const LegacyNeedsAttentionLifecycleSchema = z.discriminatedUnion("reason", [
@@ -601,6 +609,8 @@ export const ThreadRuntimeSchema = z.object({
   todos: z.array(WorkbenchThreadTodoSchema).optional(),
   /** Feedback the thread was launched to address; absent from daemons that predate it. */
   addressedFeedback: z.array(WorkbenchThreadAddressedFeedbackSchema).optional(),
+  /** Tasks the thread sliced up to the user, pending first; absent from daemons that predate them. */
+  taskSlices: z.array(WorkbenchTaskSliceSchema).optional(),
   /** Remote threads, folders and feedback sources the user approved for this thread, including revoked ones. */
   networkHistory: z.array(NetworkHistoryEntrySchema).optional(),
   /** MCP event subscriptions the thread holds; absent from daemons that predate them. */
@@ -997,13 +1007,14 @@ export function hasUnarchivedSidebarWork(entries: readonly SidebarRow[]) {
   return entries.some(entry => entry.entryKind !== "subagent" && !entry.metadata.archived);
 }
 
-/** Thread-owned work that holds settlement like live claims: required todos, and addressed feedback not yet resolved or detached. */
-export type WorkbenchThreadSettlementHold = "requiredTodos" | "addressedFeedback";
+/** Thread-owned work that holds settlement like live claims: required todos, addressed feedback not yet resolved or detached, and pending task slices. */
+export type WorkbenchThreadSettlementHold = "requiredTodos" | "addressedFeedback" | "taskSlices";
 /** The counts a thread's summary facts carry for its settlement holds. */
-type SettlementHoldFacts = { addressedFeedbackCount?: number; requiredTodoCount?: number };
+type SettlementHoldFacts = { addressedFeedbackCount?: number; pendingTaskSliceCount?: number; requiredTodoCount?: number };
 
 export function getWorkbenchThreadSettlementHold(facts: SettlementHoldFacts = {}): WorkbenchThreadSettlementHold | null {
-  return facts.requiredTodoCount ? "requiredTodos" : facts.addressedFeedbackCount ? "addressedFeedback" : null;
+  return facts.requiredTodoCount ? "requiredTodos" : facts.addressedFeedbackCount ? "addressedFeedback"
+    : facts.pendingTaskSliceCount ? "taskSlices" : null;
 }
 
 /** `facts` are the thread's summary facts. */
@@ -1096,6 +1107,9 @@ export type WorkbenchLifecycleEvent =
   | { kind: "pendingInput"; requestKey: string; turnId?: WorkbenchTurnId }
   | { kind: "inputResolved"; requestKey: string; turnId?: WorkbenchTurnId; answered?: true }
   | { kind: "agentStatus"; status: "completed" | "blocked"; turnId?: WorkbenchTurnId }
+  /** The live turn's wait now targets only this pending task slice, or no longer does. */
+  | { kind: "taskSliceWaiting"; sliceId: string; turnId: WorkbenchTurnId }
+  | { kind: "taskSliceWaitEnded"; sliceId: string }
   | {
     kind: "turnCompleted"; status: "completed" | "interrupted" | "failed"; turnId: WorkbenchTurnId; error?: string;
     /** The provider's own word that this failure hit a usage limit; auto resume attributes it, the lifecycle ignores it. */
@@ -1168,7 +1182,7 @@ export function reduceWorkbenchThreadLifecycle(
         (current?.kind === "completed" && current.reason === "userCompleted")
         || current?.kind === "stopped"
         || (current?.kind === "needsAttention" && (
-          current.reason === "pendingInput"
+          current.reason === "pendingInput" || current.reason === "taskSlice"
           || ((current.reason === "interrupted" || current.reason === "providerFailed") && current.turnId === event.turnId)
         ))
       ) return current;
@@ -1193,6 +1207,12 @@ export function reduceWorkbenchThreadLifecycle(
       if (current?.kind !== "needsAttention" || current.reason !== "pendingInput" || current.requestKey !== event.requestKey
         || (event.turnId && current.turnId !== event.turnId)) return current!;
       return { agent: { agentStatus: "working", ...(currentTurnId ? { turnId: currentTurnId } : {}) }, kind: "working", reason: "acceptedIntent", settled: false };
+    case "taskSliceWaiting":
+      if (current?.kind !== "working" || currentTurnId !== event.turnId) return current!;
+      return { kind: "needsAttention", reason: "taskSlice", settled: false, sliceId: event.sliceId, turnId: event.turnId };
+    case "taskSliceWaitEnded":
+      if (current?.kind !== "needsAttention" || current.reason !== "taskSlice" || current.sliceId !== event.sliceId) return current!;
+      return { agent: { agentStatus: "working", turnId: current.turnId }, kind: "working", reason: "acceptedIntent", settled: false };
     case "agentStatus": {
       if (event.turnId && currentTurnId !== event.turnId) return current!;
       if (current?.kind === "working") return { ...current, agent: { ...current.agent, agentStatus: event.status } };

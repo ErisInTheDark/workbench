@@ -101,6 +101,7 @@ function headOf(entry: ThreadEntry, runtime: ThreadRuntime | undefined, cwd: str
     skills: runtime?.skills ?? [],
     todos: runtime?.todos ?? [],
     addressedFeedback: runtime?.addressedFeedback ?? [],
+    taskSlices: runtime?.taskSlices ?? [],
     networkHistory: runtime?.networkHistory ?? [],
     eventSubscriptions: runtime?.eventSubscriptions ?? [],
     shellQueue: runtime?.shellQueue ?? [],
@@ -463,6 +464,10 @@ export default function createObservedThreadSource(
       async detachAddressedFeedback(reports) {
         await ports.daemon.threads.addressedFeedback.detach({ threadId, reports: reports.map(({ daemonId, id }) => ({ daemonId, id })) });
       },
+      // The observation's runtime carries each slice's resulting state.
+      async startTaskSlice(sliceId, profileId, brief) { await ports.daemon.threads.taskSlice.start({ threadId, sliceId, profileId, brief }); },
+      async stopTaskSliceRun(sliceId) { await ports.daemon.threads.taskSlice.stopRun({ threadId, sliceId }); },
+      async resolveTaskSlice(sliceId, outcome) { await ports.daemon.threads.taskSlice.resolve({ threadId, sliceId, outcome }); },
     },
     acquire(interest) {
       if (disposed) throw new Error("The thread store is disposed.");

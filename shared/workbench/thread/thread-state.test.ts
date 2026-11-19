@@ -34,6 +34,23 @@ const fixtureIdentityValues = {
   },
 };
 
+test("a live turn waiting only on a task slice needs attention until that wait ends, and its turn ending still settles it", () => {
+  const sliceId = "3f0c2b4e-1d2a-4c5b-9e8f-7a6b5c4d3e2f";
+  const turnId = fixtureIdentityValues.WorkbenchTurnId.turn;
+  const working = reduceWorkbenchThreadLifecycle(null, { kind: "acceptedIntent", turnId });
+  const waiting = reduceWorkbenchThreadLifecycle(working, { kind: "taskSliceWaiting", sliceId, turnId });
+  assert.deepEqual(waiting, { kind: "needsAttention", reason: "taskSlice", settled: false, sliceId, turnId });
+  assert.equal(WorkbenchThreadLifecycleSchema.safeParse(waiting).success, true);
+  // Another turn's wait, or another slice's end, leaves it alone.
+  assert.deepEqual(reduceWorkbenchThreadLifecycle(working, { kind: "taskSliceWaiting", sliceId, turnId: fixtureIdentityValues.WorkbenchTurnId.old }), working);
+  assert.deepEqual(reduceWorkbenchThreadLifecycle(waiting, { kind: "taskSliceWaitEnded", sliceId: "4f0c2b4e-1d2a-4c5b-9e8f-7a6b5c4d3e2f" }), waiting);
+  // A steer delivered into the waiting turn keeps it waiting.
+  assert.deepEqual(reduceWorkbenchThreadLifecycle(waiting, { kind: "userInputDelivered", turnId }), waiting);
+  assert.deepEqual(reduceWorkbenchThreadLifecycle(waiting, { kind: "taskSliceWaitEnded", sliceId }), working);
+  assert.equal(reduceWorkbenchThreadLifecycle(waiting, { kind: "turnCompleted", status: "completed", turnId }).kind, "needsAttention");
+  assert.equal(reduceWorkbenchThreadLifecycle(waiting, { kind: "turnCompleted", status: "failed", turnId, error: "boom" }).reason, "providerFailed");
+});
+
 test("thread status applies without a turn and remains until new work is accepted", () => {
   for (const status of ["completed", "blocked"] as const) {
     const state = reduceWorkbenchThreadLifecycle(null, { kind: "agentStatus", status });

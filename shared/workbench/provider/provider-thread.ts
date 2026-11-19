@@ -21,6 +21,7 @@ import type { WorkbenchMessageContext } from "./provider-input.ts";
 import type { Turn } from "../thread/workbench-thread-turn.ts";
 import type { WorkbenchAgentMessage } from "../thread/thread-agent-message.ts";
 import type { ProjectId } from "../identity.ts";
+import type { WorkbenchTaskSliceStop } from "../thread/thread-task-slice.ts";
 
 export const WORKBENCH_THREAD_HISTORY_PENDING = -32010;
 export class WorkbenchThreadHistoryPendingError extends Error {}
@@ -76,6 +77,8 @@ export interface WorkbenchProviderThreads {
   read(threadId: string, options?: { background?: boolean }): Promise<ThreadPayload>;
   readLatest(threadId: string): Promise<ThreadPayload>;
   latestTurn(threadId: string): Promise<Turn | null>;
+  /** Why the provider most recently stopped one of the thread's responses; absent where providers report no stops. */
+  latestStop?(threadId: string, signal: AbortSignal): Promise<WorkbenchTaskSliceStop | null>;
   admitTurn(threadId: string, turnReference: string): Promise<void>;
   submit(input: WorkbenchThreadMessage): Promise<WorkbenchThreadMessageResult>;
   /** Deliver an attributed agent message; report whether its Workbench turn started or was steered. */

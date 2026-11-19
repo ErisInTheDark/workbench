@@ -26,6 +26,7 @@ import type { WorkbenchThreadGoal } from "workbench-shared/workbench/thread/thre
 import type { WorkbenchThreadSkill } from "workbench-shared/workbench/thread/thread-skill-state";
 import type { WorkbenchThreadTodo } from "workbench-shared/workbench/thread/thread-todo";
 import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbench/thread/thread-addressed-feedback";
+import type { WorkbenchTaskSlice } from "workbench-shared/workbench/thread/thread-task-slice";
 import type { NetworkHistoryEntry } from "workbench-shared/workbench/network/network-access";
 import type { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
 import type {
@@ -68,6 +69,8 @@ interface ThreadHeadFields {
   todos?: readonly WorkbenchThreadTodo[];
   /** Feedback the thread was launched to address, until the user deletes or clears it. */
   addressedFeedback?: readonly WorkbenchThreadAddressedFeedback[];
+  /** Tasks the thread sliced up to the user, pending first; drafts have none. */
+  taskSlices?: readonly WorkbenchTaskSlice[];
   /** Remote threads, folders and feedback the user let this thread reach, including revoked ones. */
   networkHistory?: readonly NetworkHistoryEntry[];
   /** MCP event subscriptions whose events start this thread's turns. */
@@ -196,6 +199,10 @@ export interface ThreadStoreActions {
   setTodoText(id: number, text: string): Promise<void>;
   /** The thread stops addressing these reports in one write; the reports stay with their machines. */
   detachAddressedFeedback(reports: readonly { daemonId: string; id: number }[]): Promise<void>;
+  /** Runs a pending slice as a locked subagent on the profile, with the user's brief. */
+  startTaskSlice(sliceId: string, profileId: string, brief: string): Promise<void>;
+  stopTaskSliceRun(sliceId: string): Promise<void>;
+  resolveTaskSlice(sliceId: string, outcome: "doneByUser" | "dropped"): Promise<void>;
 }
 
 export type ThreadFeed = "draft" | "observed";

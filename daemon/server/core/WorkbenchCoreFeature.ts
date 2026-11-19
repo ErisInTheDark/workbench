@@ -35,6 +35,7 @@ export const WORKBENCH_CORE_FEATURE_KEYS = [
   "threadHandoffs",
   "threadSkills",
   "threadTodos",
+  "taskSlices",
   "threadWorkflow",
   "threadInstructions",
   "toolReveals",

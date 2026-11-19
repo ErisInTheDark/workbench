@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default FlushTextArea: multi-line plain text that reads as text, grows with its content and reports every change
- *   as it is typed. Enter (without Shift) or Escape leaves the field.
+ *   as it is typed. Escape leaves the field; so does Enter (without Shift) unless the field is multiline.
  */
 "use client";
 
@@ -11,6 +11,7 @@ export default function FlushTextArea({
   ariaLabel,
   className = "",
   focusOnMount = false,
+  multiline = false,
   onChange,
   onEscape,
   onLeave,
@@ -21,7 +22,9 @@ export default function FlushTextArea({
   className?: string;
   /** Take focus with the caret at the end once mounted, such as when typing moved into a just-created field. */
   focusOnMount?: boolean;
-  onChange: (value: string) => void;
+  /** Enter types a newline instead of leaving, for prose such as a prompt. */
+  multiline?: boolean;
+  onChange:(value: string) => void;
   onEscape?: () => void;
   /** The field's text when focus leaves it. */
   onLeave?: (value: string) => void;
@@ -49,7 +52,7 @@ export default function FlushTextArea({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
-    if ((event.key === "Enter" && !event.shiftKey) || event.key === "Escape") {
+    if ((event.key === "Enter" && !event.shiftKey && !multiline) || event.key === "Escape") {
       event.preventDefault();
       event.currentTarget.blur();
       if (event.key === "Escape") onEscape?.();

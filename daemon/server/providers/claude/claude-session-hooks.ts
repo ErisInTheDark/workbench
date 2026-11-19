@@ -12,7 +12,7 @@ import { logProcess } from "workbench-shared/process/process-log";
 import type { HookCallbackMatcher, HookJSONOutput, SDKAssistantMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { BATCH_TURN_INTERRUPTION_TEXT, SKIPPED_AFTER_FAILURE_TEXT } from "workbench-shared/workbench/thread/tool-batch-turn-results";
 import type { WorkbenchAgentBatchTurn } from "../../agent/workbench-agent-mcp-request-registry";
-import { describePendingProposalDenial, type WorkbenchFileClaimCheckResult } from "../../lib/workbench/file-claim-check";
+import { describeHeldClaimDenial, type WorkbenchFileClaimCheckResult } from "../../lib/workbench/file-claim-check";
 import type ClaudeCommentaryNudge from "./ClaudeCommentaryNudge";
 
 export type ClaudeFileClaimCheck = (paths: string[]) => Promise<WorkbenchFileClaimCheckResult>;
@@ -110,7 +110,7 @@ export function createClaudeSessionHooks(options: {
           if (result.allowed) return {};
           if (result.modeDenial) return deny(result.modeDenial);
           // Only claim denials carry the transcript's unclaimed-change presentation.
-          if (!result.uncoveredPaths.length) return deny(describePendingProposalDenial(result.pendingProposals));
+          if (!result.uncoveredPaths.length) return deny(describeHeldClaimDenial(result));
           options.onDenied(toolUseId ?? input.tool_use_id);
           return deny(`Unclaimed file changes: ${result.uncoveredPaths.join(", ")}. Claim every path before editing.`);
         } catch (error) {

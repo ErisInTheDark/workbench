@@ -17,6 +17,7 @@ import type WorkbenchQuestionnaireController from "../interactions/WorkbenchQues
 import WorkbenchSubagentFeature from "../subagents/WorkbenchSubagentFeature";
 import WorkbenchSubagentQueueController, { type WorkbenchSubagentQueueHandoff } from "../subagents/WorkbenchSubagentQueueController";
 import type WorkbenchThreadActionController from "../thread/WorkbenchThreadActionController";
+import type WorkbenchTaskSliceController from "../thread/WorkbenchTaskSliceController";
 import WorkbenchThreadMessageController from "../thread/WorkbenchThreadMessageController";
 import type WorkbenchThreadStateFeature from "../thread/WorkbenchThreadStateFeature";
 import type WorkbenchCoreThreadLookup from "./WorkbenchCoreThreadLookup";
@@ -50,6 +51,8 @@ export default class WorkbenchCoreSubagentsFeature {
     workbenchOrigin: string;
     messageWaitHandoff?: WorkbenchMessageWaitHandoff;
     subagentQueueHandoff?: WorkbenchSubagentQueueHandoff;
+    /** Built after this feature, read at call time. */
+    taskSlices?: () => Pick<WorkbenchTaskSliceController, "wait"> | null;
   }) {
     const { identities, lookup, projectCatalog, threadState, facts } = ports;
     const shells = getProcessWorkbenchAgentMcpRequestRegistry();
@@ -57,6 +60,7 @@ export default class WorkbenchCoreSubagentsFeature {
     const subagents = this.subagents = new WorkbenchSubagentFeature({
       network: ports.network.subagents,
       workbenchOrigin: ports.workbenchOrigin,
+      taskSlices: ports.taskSlices,
       resolveProject: async projectId => {
         const project = await projectCatalog.resolveProjectById(projectId);
         return { id: project.id, rootPath: project.rootPath, daemonProject: project.kind === "daemon" };

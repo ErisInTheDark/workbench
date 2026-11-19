@@ -57,6 +57,7 @@ interface WorkbenchAgentDirectPort {
   executeFeedbackSubmit?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeFeedbackMark?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeTodoRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
+  executeTaskSliceRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeThreadStateRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeCompactionRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   /** Why the caller's current workflow mode denies a tool, or null. */
@@ -494,6 +495,10 @@ export default class WorkbenchAgentCommandController {
     if (request.path === "/internal/todo" && request.body) {
       if (!this.direct.executeTodoRequest) throw new Error("Thread todos are not configured.");
       return await this.direct.executeTodoRequest(request.body, signal);
+    }
+    if (request.path === "/internal/task-slice" && request.body) {
+      if (!this.direct.executeTaskSliceRequest) throw new Error("Task slices are not configured.");
+      return await this.direct.executeTaskSliceRequest(request.body, signal);
     }
     if (request.path === "/internal/mcp" && request.body) {
       if (!this.direct.executeMcpRequest) throw new Error("MCP servers are not configured.");

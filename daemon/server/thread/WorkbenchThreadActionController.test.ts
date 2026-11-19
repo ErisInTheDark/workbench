@@ -81,6 +81,7 @@ function fixture(providerWarning?: string) {
     goals: { set: unused, clear: unused },
     todos: { add: unused, remove: unused, setRequired: unused, setText: unused },
     addressedFeedback: { detach: unused },
+    taskSlices: { start: unused, stopRun: unused, resolve: unused },
     vis: { setControl: unused, endById: unused },
     subagents: { takeBack: unused },
     readSkills: async () => [review],

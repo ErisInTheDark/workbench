@@ -139,7 +139,7 @@ const create = defineWorkbenchAgentCommand({
 });
 
 const wait = defineWorkbenchAgentCommand({
-  description: "Wait until a selected child needs attention, waits for Git claims, or ends its turn; return normally when the yield time elapses without stopping children.",
+  description: "Wait until a selected child needs attention, waits for Git claims, or ends its turn, or a selected task slice resolves; return normally when the yield time elapses without stopping children.",
   effects: { idempotent: true, readOnly: true },
   helpGroups: ["subagent"],
   mcpCodeModeEligible: true,
@@ -147,22 +147,27 @@ const wait = defineWorkbenchAgentCommand({
   mcpSteerInterruptible: true,
   mcpWaitTimeout: false,
   words: ["subagent", "wait"],
-  usage: "wb subagent wait (--id <id> | --name <name>) [...] --yield-ms <milliseconds>",
+  usage: "wb subagent wait (--id <id> | --name <name> | --slice <slice-id>) [...] --yield-ms <milliseconds>",
   inputSchema: z.object({
     ...targetFields,
+    sliceIds: z.array(z.uuid()).optional().describe("Task slices this thread handed to the user, as `task slice` printed them."),
     yield_ms: z.number().int().positive().max(2 ** 31 - 1).describe("Return after this many milliseconds if no child is ready; children keep working. Inspect progress or call again."),
-  }).strict().superRefine(refineTargets),
+  }).strict().superRefine(({ sliceIds = [], ...targets }, context) => {
+    if (new Set(sliceIds).size !== sliceIds.length) context.addIssue({ code: "custom", message: "Slice targets must be unique." });
+    if (!sliceIds.length || targets.names?.length || targets.threadIds?.length) refineTargets(targets, context);
+  }),
   parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(args, { repeatable: ["--id", "--name"], values: ["--yield-ms"] });
+    const flags = new WorkbenchAgentCommandFlags(args, { repeatable: ["--id", "--name", "--slice"], values: ["--yield-ms"] });
     flags.required("--yield-ms");
     return {
-      names: flags.repeated("--name"), threadIds: flags.repeated("--id"),
+      names: flags.repeated("--name"), threadIds: flags.repeated("--id"), sliceIds: flags.repeated("--slice"),
       yield_ms: flags.optionalNonNegativeInteger("--yield-ms")!,
     };
   },
   buildRequest(input, { callerThreadId, cwd, workbenchOrigin }) {
     return postWorkbenchAgentCommand("/api/subagents", {
       action: "wait", callerThreadId: requireCallerThreadId(callerThreadId), cwd, ...targetsBody(input),
+      ...(input.sliceIds?.length ? { sliceIds: input.sliceIds } : {}),
       yieldUntil: Date.now() + input.yield_ms,
       ...(workbenchOrigin ? { workbenchOrigin } : {}),
     });

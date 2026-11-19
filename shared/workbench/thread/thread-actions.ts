@@ -271,6 +271,15 @@ export const workbenchThreadActions = {
     }),
     result: ok,
   },
+  "thread/task-slice/start": {
+    params: WorkbenchThreadTargetSchema.extend({ sliceId: z.uuid(), profileId: z.string().min(1), brief: z.string().trim().min(1) }),
+    result: ok,
+  },
+  "thread/task-slice/stop-run": { params: WorkbenchThreadTargetSchema.extend({ sliceId: z.uuid() }), result: ok },
+  "thread/task-slice/resolve": {
+    params: WorkbenchThreadTargetSchema.extend({ sliceId: z.uuid(), outcome: z.enum(["doneByUser", "dropped"]) }),
+    result: ok,
+  },
   "thread/vis/end": { params: WorkbenchThreadTargetSchema.extend({ sessionId: z.uuid() }), result: ok },
   "thread/vis/control": {
     params: WorkbenchThreadTargetSchema.extend({ sessionId: z.uuid(), controlId: VisControlIdSchema, value: VisControlValueSchema }),

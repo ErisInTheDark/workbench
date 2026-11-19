@@ -62,6 +62,7 @@ export const WORKBENCH_COMMAND_PRESENTATION_NAMES = [
   "mode_set",
   "todo",
   "todo_remove",
+  "task_slice",
   "mcp_tools",
   "mcp_request",
   "mcp_call",
@@ -252,6 +253,7 @@ export type WorkbenchTodoOperation =
 export type WorkbenchSpecializedOperation =
   | { kind: "feedback"; operation: WorkbenchFeedbackOperation }
   | { kind: "todo"; operation: WorkbenchTodoOperation }
+  | { kind: "taskSlice"; title: string }
   | { kind: "vis"; operation: WorkbenchVisOperation }
   | { kind: "gitArc"; operation: WorkbenchGitArcOperation }
   | { kind: "gitArcWait"; ref: string | null }
@@ -952,6 +954,11 @@ export function getWorkbenchCommandRoute(
       const target = ids.length ? ids.map(id => `#${id}`).join(", ") : "todos";
       return specializedWithSummary("workbench-cli.todo", { kind: "todo", operation: { action: "remove", ids } },
         actionTarget("Removing ", target), actionTarget("Removed ", target));
+    }
+    case "task_slice": {
+      const title = readString(args.title)?.trim() || "a task";
+      return specializedWithSummary("workbench-cli.task-slice", { kind: "taskSlice", title },
+        actionTarget("Slicing ", title), actionTarget("Sliced ", title));
     }
     case "vis_start":
     case "vis_end":

@@ -170,7 +170,7 @@ export function createThreadStateTestDatabase(sqlite = new Database(":memory:"))
       await database.commitThreadState({
         records: project.records,
         drafts: project.drafts.map(({ pinned, snoozed, ...draft }) => ({ draft, pinned, snoozed })),
-        projectProfiles: [{ projectId: ownerProjectId, profile: project.newThreadProfile }],
+        projectProfiles: [{ projectId: ownerProjectId, slot: "new-thread", profile: project.newThreadProfile }],
         layouts: [{ owner: { kind: "project", projectId: ownerProjectId }, revision: 0, displayOrder: project.displayOrder }],
       });
     },

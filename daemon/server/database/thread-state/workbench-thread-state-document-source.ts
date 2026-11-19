@@ -43,6 +43,8 @@ export interface ProjectDocument {
   displayOrder: ThreadDisplayLayout;
   drafts: StoredDraft[];
   newThreadProfile: WorkbenchComposerProfileSelectionState | null;
+  /** Only relational storage keeps it; legacy documents and imports never carried one. */
+  taskSliceProfile?: WorkbenchComposerProfileSelectionState | null;
   records: WorkbenchThreadStateRecord[];
 }
 

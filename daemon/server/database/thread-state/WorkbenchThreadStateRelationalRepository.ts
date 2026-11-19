@@ -68,10 +68,17 @@ interface ThreadStateRow {
   agent_status: "working" | "completed" | "blocked" | null;
   error_text: string | null;
   resume_at: number | null;
+  task_slice_id: string | null;
   settled_at: number | null;
   git_history_cleaned_at: number | null;
   mcp_generation: string | null;
 }
+
+/** Where each project-level composer selection is stored. */
+const PROJECT_PROFILE_TABLES = {
+  "new-thread": "workbench_project_thread_profiles",
+  "task-slice": "workbench_project_task_slice_profiles",
+} as const;
 
 // A subagent's state lives in exactly one of the local or remote-parent tables; `child` reads whichever holds it.
 const SELECT_THREAD_STATES = `
@@ -79,7 +86,7 @@ const SELECT_THREAD_STATES = `
     child.parent_thread_id, child.parent_daemon_id, child.parent_hostname, child.cwd, child.name, child.profile_id,
     child.profile_name, child.direct_subagent_index, child.created_at, child.updated_at, child.pinned AS child_pinned,
     lifecycle.lifecycle_kind, lifecycle.reason, lifecycle.settled, lifecycle.turn_id,
-    lifecycle.request_key, lifecycle.agent_status, lifecycle.error_text, lifecycle.resume_at,
+    lifecycle.request_key, lifecycle.agent_status, lifecycle.error_text, lifecycle.resume_at, lifecycle.task_slice_id,
     retention.settled_at, retention.git_history_cleaned_at, retention.mcp_generation
   FROM workbench_thread_states state
   JOIN workbench_threads thread ON thread.id = state.thread_id
@@ -152,6 +159,7 @@ export default class WorkbenchThreadStateRelationalRepository {
         )),
         drafts: this.readDrafts(projectId).map(({ draft, pinned, snoozed }) => ({ ...draft, pinned, snoozed })),
         newThreadProfile: this.readProjectProfile(projectId),
+        taskSliceProfile: this.readProjectProfile(projectId, "task-slice"),
         displayOrder: this.layouts.read({ kind: "project", projectId })?.displayOrder ?? {},
       };
     })();
@@ -226,7 +234,10 @@ export default class WorkbenchThreadStateRelationalRepository {
       this.commit({
         records: document.records,
         drafts: document.drafts.map(({ pinned, snoozed, ...draft }) => ({ draft, pinned, snoozed })),
-        projectProfiles: [{ projectId, profile: document.newThreadProfile }],
+        projectProfiles: [
+          { projectId, slot: "new-thread", profile: document.newThreadProfile },
+          ...(document.taskSliceProfile !== undefined ? [{ projectId, slot: "task-slice" as const, profile: document.taskSliceProfile }] : []),
+        ],
         layouts: [{ owner: { kind: "project", projectId }, revision: 0, displayOrder: document.displayOrder }],
         deletedThreadIds: removedThreads,
       });
@@ -292,14 +303,15 @@ export default class WorkbenchThreadStateRelationalRepository {
       }
       this.writeDrafts(changes.drafts ?? []);
       this.writeRecords(changes.records ?? [], new Set(changes.promotedThreadIds ?? []));
-      for (const { projectId, profile } of changes.projectProfiles ?? []) {
+      for (const { projectId, slot, profile } of changes.projectProfiles ?? []) {
+        const table = PROJECT_PROFILE_TABLES[slot];
         if (profile) {
           this.database.prepare("INSERT OR IGNORE INTO workbench_harnesses(id) VALUES (?)").run(profile.settings.harness);
-          this.writeDomainFact("workbench_project_thread_profiles", ["project_id"], {
+          this.writeDomainFact(table, ["project_id"], {
             project_id: projectId, ...profileRow(WorkbenchComposerProfileSelectionSchema.parse(profile)),
           });
         } else {
-          this.database.prepare("DELETE FROM workbench_project_thread_profiles WHERE project_id = ?").run(projectId);
+          this.database.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(projectId);
         }
       }
       for (const layout of changes.layouts ?? []) {
@@ -318,9 +330,9 @@ export default class WorkbenchThreadStateRelationalRepository {
     })();
   }
 
-  readProjectProfile(projectId: ProjectId): WorkbenchComposerProfileSelectionState | null {
+  readProjectProfile(projectId: ProjectId, slot: keyof typeof PROJECT_PROFILE_TABLES = "new-thread"): WorkbenchComposerProfileSelectionState | null {
     projectId = this.projects.requireStoredReference(projectId);
-    const profile = this.database.prepare("SELECT * FROM workbench_project_thread_profiles WHERE project_id = ?")
+    const profile = this.database.prepare(`SELECT * FROM ${PROJECT_PROFILE_TABLES[slot]} WHERE project_id = ?`)
       .get(projectId) as Record<string, SqlValue> | undefined;
     return profile ? decodeProfileRow(profile) : null;
   }
@@ -569,9 +581,10 @@ export default class WorkbenchThreadStateRelationalRepository {
       agent_status: agent?.agentStatus ?? null,
       error_text: "error" in lifecycle ? lifecycle.error : null,
       resume_at: "resumeAt" in lifecycle ? lifecycle.resumeAt ?? null : null,
+      task_slice_id: "sliceId" in lifecycle ? lifecycle.sliceId : null,
     };
     const previousLifecycle = this.database.prepare(`
-      SELECT thread_id, lifecycle_kind, reason, settled, turn_id, request_key, agent_status, error_text, resume_at
+      SELECT thread_id, lifecycle_kind, reason, settled, turn_id, request_key, agent_status, error_text, resume_at, task_slice_id
       FROM workbench_thread_lifecycle WHERE thread_id = ?
     `).get(threadId);
     if (!isDeepStrictEqual(previousLifecycle, lifecycleFacts)) {
@@ -680,6 +693,7 @@ export default class WorkbenchThreadStateRelationalRepository {
       ...(row.request_key === null ? {} : { requestKey: row.request_key }),
       ...(row.error_text === null ? {} : { error: row.error_text }),
       ...(row.resume_at === null ? {} : { resumeAt: row.resume_at }),
+      ...(row.task_slice_id === null ? {} : { sliceId: row.task_slice_id }),
     });
     const { profile, questionnaires, titles } = related;
     if (row.provider_id === null) throw new Error("Thread state has no provider binding.");

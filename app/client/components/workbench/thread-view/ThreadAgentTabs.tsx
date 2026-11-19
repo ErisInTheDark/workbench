@@ -1,6 +1,8 @@
 /*
  * Exports:
  * - SubagentTabPlacement: the folder owner label a tab shows for a child running in another folder.
+ * - SubagentTab/SubagentTabLink: one subagent tab and its link: status icon, lock, coloured name, claim badge, hover tooltip and
+ *   lock/settle menu; also shown wherever else a single subagent stands for its thread.
  * - default ThreadAgentTabs: render stably ordered agent tabs with a message board tab, Lock controls, status icons, folder labels, thread tooltips, claim badges, and settled-history disclosure.
  */
 import { Fragment, type MouseEvent } from "react";
@@ -31,7 +33,7 @@ export interface SubagentTabPlacement {
   project: WorkbenchThreadProject | null;
 }
 
-interface SubagentTab {
+export interface SubagentTab {
   id: string;
   isPinned: boolean;
   isLoading: boolean;
@@ -74,7 +76,7 @@ function ThreadLifecycleStatusIcon({ accentChromaPercent, lifecycle, subagent }:
 }
 
 /** One subagent tab with its sidebar-equivalent claim badge and hover tooltip. */
-function SubagentTabLink({
+export function SubagentTabLink({
   fallbackHarness,
   href,
   onSelect,

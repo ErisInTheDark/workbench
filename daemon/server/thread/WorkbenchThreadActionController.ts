@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, full thread stop, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, questionnaire hold, virtual-steer routing, compaction-queue adoption, agent messages held for the user, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, full thread stop, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, questionnaire hold, virtual-steer routing, compaction-queue adoption, agent messages held for the user, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -34,6 +34,7 @@ import type WorkbenchThreadSkillsController from "./WorkbenchThreadSkillsControl
 import type WorkbenchThreadGoalController from "./WorkbenchThreadGoalController";
 import type WorkbenchThreadTodoController from "./WorkbenchThreadTodoController";
 import type WorkbenchThreadAddressedFeedbackController from "./WorkbenchThreadAddressedFeedbackController";
+import type WorkbenchTaskSliceController from "./WorkbenchTaskSliceController";
 import type WorkbenchThreadAutoCompactController from "../turn/WorkbenchThreadAutoCompactController";
 import type { QueuedMessageDelivery } from "../turn/WorkbenchThreadAutoCompactController";
 import type WorkbenchThreadCompactionController from "../turn/WorkbenchThreadCompactionController";
@@ -77,6 +78,7 @@ export interface WorkbenchThreadActionOwners {
   goals: Pick<WorkbenchThreadGoalController, "set" | "clear">;
   todos: Pick<WorkbenchThreadTodoController, "add" | "remove" | "setRequired" | "setText">;
   addressedFeedback: Pick<WorkbenchThreadAddressedFeedbackController, "detach">;
+  taskSlices: Pick<WorkbenchTaskSliceController, "start" | "stopRun" | "resolve">;
   vis: Pick<import("../vis/WorkbenchVisController").default, "setControl" | "endById">;
   /** Same-folder subagent relationships, for the user taking a promoted child back. */
   subagents: Pick<import("../subagents/WorkbenchSubagentFeature").default, "takeBack">;
@@ -244,6 +246,18 @@ export default class WorkbenchThreadActionController {
     },
     "thread/feedback/addressed/detach": async input => {
       await this.owners.addressedFeedback.detach(input.threadId, input.reports);
+      return { ok: true };
+    },
+    "thread/task-slice/start": async input => {
+      await this.owners.taskSlices.start(input.threadId, input.sliceId, { profileId: input.profileId, brief: input.brief });
+      return { ok: true };
+    },
+    "thread/task-slice/stop-run": async input => {
+      await this.owners.taskSlices.stopRun(input.threadId, input.sliceId);
+      return { ok: true };
+    },
+    "thread/task-slice/resolve": async input => {
+      await this.owners.taskSlices.resolve(input.threadId, input.sliceId, input.outcome);
       return { ok: true };
     },
     "thread/vis/end": input => this.endVis(input.threadId, input.sessionId),

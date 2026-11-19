@@ -203,7 +203,7 @@ test("draft-only writes require admitted parents and retained addresses share pr
     repository.commit({
       projectId: legacy,
       drafts: [{ draft: { ...draft, projectId: legacy, prompt: "edited" }, pinned: true, snoozed: false }],
-      projectProfiles: [{ projectId: legacy, profile: { kind: "custom", settings: draft.composerSettings } }],
+      projectProfiles: [{ projectId: legacy, slot: "new-thread", profile: { kind: "custom", settings: draft.composerSettings } }],
       layouts: [{ owner: { kind: "project", projectId: legacy }, revision: 1, displayOrder: {} }],
     });
     assert.deepEqual(repository.readDrafts(legacy), repository.readDrafts(projectId));
@@ -356,11 +356,11 @@ test("relational batches roll back invalid references and preserve valid draft p
     assert.deepEqual(repository.readLayout(pinnedOwner), { revision: 2, displayOrder: nextPinned });
     assert.equal(repository.readRecords({ selection: "threads", threadIds: [threadId!] })[0]?.title, "promoted");
     assert.deepEqual(repository.readRecords({ selection: "threads", threadIds: [threadId!] })[0]?.profile, record.profile);
-    repository.commit({ projectProfiles: [{ projectId: draft.projectId, profile: record.profile }] });
+    repository.commit({ projectProfiles: [{ projectId: draft.projectId, slot: "new-thread", profile: record.profile }] });
     assert.deepEqual(repository.readProjectProfile(draft.projectId), record.profile);
     // The approval mode rides beside the profile selection for applied threads and new-thread defaults.
     const skipping = { ...record, profile: { kind: "custom" as const, settings: draft.composerSettings, approvalMode: "skip" as const } };
-    repository.commit({ records: [skipping], projectProfiles: [{ projectId: draft.projectId, profile: { ...skipping.profile, approvalMode: "auto" } }] });
+    repository.commit({ records: [skipping], projectProfiles: [{ projectId: draft.projectId, slot: "new-thread", profile: { ...skipping.profile, approvalMode: "auto" } }] });
     assert.equal(repository.readRecords({ selection: "threads", threadIds: [threadId!] })[0]?.profile?.approvalMode, "skip");
     assert.equal(repository.readProjectProfile(draft.projectId)?.approvalMode, "auto");
     assert.deepEqual(database.pragma("foreign_key_check"), []);

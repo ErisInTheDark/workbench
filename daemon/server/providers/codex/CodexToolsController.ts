@@ -8,7 +8,7 @@ import CodexShellController, { WORKBENCH_SHELL_TOOL_DESCRIPTION } from "./CodexS
 import type CodexSandboxAclController from "./CodexSandboxAclController";
 import type CodexExecServer from "./CodexExecServer";
 import { allowCodexApplyPatch, denyCodexApplyPatch, parseCodexApplyPatchClaimHook } from "../../lib/workbench/codex-apply-patch-claim-hook";
-import { describePendingProposalDenial } from "../../lib/workbench/file-claim-check";
+import { describeHeldClaimDenial } from "../../lib/workbench/file-claim-check";
 import {
   createWorkbenchFileChangeFailureSystemMessage, WORKBENCH_UNCLAIMED_FILE_CHANGE_REASON_PREFIX,
 } from "workbench-shared/workbench/thread/workbench-file-change";
@@ -48,7 +48,7 @@ export default class CodexToolsController implements WorkbenchProviderTools {
       signal.throwIfAborted();
       if (result.allowed) return JSON.stringify(allowCodexApplyPatch());
       if (result.modeDenial) return JSON.stringify(denyCodexApplyPatch(result.modeDenial));
-      if (!result.uncoveredPaths.length) return JSON.stringify(denyCodexApplyPatch(describePendingProposalDenial(result.pendingProposals)));
+      if (!result.uncoveredPaths.length) return JSON.stringify(denyCodexApplyPatch(describeHeldClaimDenial(result)));
       const uncoveredPaths = new Set(result.uncoveredPaths);
       const uncoveredChanges = hook.changes.filter(change => uncoveredPaths.has(change.path)
         || (change.kind.type === "update" && !!change.kind.move_path && uncoveredPaths.has(change.kind.move_path)));

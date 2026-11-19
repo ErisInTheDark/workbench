@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - threadFactRequests: database requests for thread-owned facts: skills, instruction selection and pinned layers, goals, vis, todos, addressed feedback,
+ * - threadFactRequests: database requests for thread-owned facts: skills, instruction selection and pinned layers, goals, vis, todos, addressed feedback, task slices,
  *   summary fact seeds (including networked daemons and held agent messages) and batched runtime facts.
  */
 import type { ThreadSummaryFacts } from "workbench-shared/workbench/thread/thread-summary";
@@ -8,6 +8,7 @@ import { DaemonIdSchema } from "workbench-shared/workbench/identity";
 import WorkbenchNetworkHistoryStore from "../../network/WorkbenchNetworkHistoryStore.ts";
 import WorkbenchSubagentRelationshipRepository from "../thread-state/WorkbenchSubagentRelationshipRepository.ts";
 import WorkbenchThreadAddressedFeedbackStore, { type ThreadAddressedFeedbackCommand } from "../feedback/WorkbenchThreadAddressedFeedbackStore.ts";
+import WorkbenchTaskSliceStore, { type TaskSliceCommand } from "../task-slice/WorkbenchTaskSliceStore.ts";
 import WorkbenchThreadGoalStore, { type ThreadGoalCommand } from "../goals/WorkbenchThreadGoalStore.ts";
 import WorkbenchThreadSkillStore, { type ThreadSkillCommand } from "../skills/WorkbenchThreadSkillStore.ts";
 import WorkbenchThreadInstructionSelectionStore, { type ThreadInstructionSelectionCommand } from "../thread-state/WorkbenchThreadInstructionSelectionStore.ts";
@@ -39,16 +40,20 @@ export const threadFactRequests = {
   executeThreadAddressedFeedback: defineDatabaseRequest({
     run: ({ database }, command: ThreadAddressedFeedbackCommand) => new WorkbenchThreadAddressedFeedbackStore(database).execute(command),
   }),
-  /** Every thread's stored summary facts (required todo, addressed feedback and held agent message counts, networked daemons) in one read. */
+  executeTaskSlices: defineDatabaseRequest({
+    run: ({ database }, command: TaskSliceCommand) => new WorkbenchTaskSliceStore(database).execute(command),
+  }),
+  /** Every thread's stored summary facts (required todo, addressed feedback, pending slice and held agent message counts, networked daemons) in one read. */
   readThreadSummaryFactSeeds: defineDatabaseRequest({
     read: "core",
     run: ({ database, transcripts }) => {
       const facts = new Map<string, ThreadSummaryFacts>();
-      const seed = (counts: Record<string, number>, key: "addressedFeedbackCount" | "heldAgentMessageCount" | "requiredTodoCount") => {
+      const seed = (counts: Record<string, number>, key: "addressedFeedbackCount" | "heldAgentMessageCount" | "pendingTaskSliceCount" | "requiredTodoCount") => {
         for (const [threadId, count] of Object.entries(counts)) facts.set(threadId, { ...facts.get(threadId), [key]: count });
       };
       seed(new WorkbenchThreadTodoStore(database).requiredCounts(), "requiredTodoCount");
       seed(new WorkbenchThreadAddressedFeedbackStore(database).counts(), "addressedFeedbackCount");
+      seed(new WorkbenchTaskSliceStore(database).pendingCounts(), "pendingTaskSliceCount");
       seed(transcripts.heldAgentMessageCounts(), "heldAgentMessageCount");
       const networked = new Map(Object.entries(new WorkbenchNetworkHistoryStore(database).daemonIds()));
       for (const [threadId, parentDaemonId] of Object.entries(new WorkbenchSubagentRelationshipRepository(database).remoteParentDaemonIds())) {

@@ -85,6 +85,8 @@ export interface WorkbenchGitArcFeatureOptions {
   identities: WorkbenchThreadIdentityController;
   /** Edits the caller's workflow mode denies, checked after claims so gitignored paths are told apart. */
   workflow?: Pick<import("../thread/WorkbenchThreadWorkflowReader").default, "readEditDenial">;
+  /** Claimed paths the thread's pending task slices hold away from it; built after this feature, read at call time. */
+  taskSliceFences?: () => Pick<import("../thread/WorkbenchTaskSliceController").default, "heldPaths"> | null;
   proposalDiffStore?: GitArcProposalDiffStore;
   legacyDiffStore?: Pick<import("../database/WorkbenchDatabaseController").default, "readLegacyDiffArtifact">;
   /** Accepted proposals already in permanent thread history; lifecycle reads stop publishing them. */
@@ -526,7 +528,9 @@ export default class WorkbenchGitArcFeature {
     const owner = await this.gitThreadIdentity(project, threadId);
     const result = await this.workspaceController.checkActiveClaimPaths(project, owner.threadId, paths);
     const modeDenial = await this.options.workflow?.readEditDenial(threadId, paths, result.claimedPaths ?? []);
-    return modeDenial ? { ...result, allowed: false, modeDenial } : result;
+    if (modeDenial) return { ...result, allowed: false, modeDenial };
+    const taskSlices = result.allowed ? await this.options.taskSliceFences?.()?.heldPaths(owner.threadId, paths) ?? [] : [];
+    return taskSlices.length ? { ...result, allowed: false, taskSlices } : result;
   }
 
   async admitProcessDocuments(cwd: string, threadId: WorkbenchThreadId, paths: readonly string[]) {

@@ -446,8 +446,47 @@ export function defineThreadDomainCoreSchema(schemaVersion: number) {
     }),
   });
   const autoResumeLifecycle = evolveTable(deferredAgentLifecycle, { add: { resume_at: integer() } });
+  // A live turn waiting only on a task slice the user must run; the slice row is owned elsewhere, so no foreign key.
+  const taskSliceLifecycle = evolveTable(autoResumeLifecycle, {
+    drop: ["reason"],
+    add: {
+      reason: enumText(
+        "acceptedIntent", "pendingInput", "noActiveTurn", "interrupted", "providerFailed", "agentBlocked", "agentCompleted",
+        "userCompleted", "providerInactive", "userMarkedStopped", "taskSlice",
+      ).notNull(),
+      task_slice_id: text(),
+    },
+    extras: (table) => ({
+      constraints: [
+        foreignKey([table.turn_id, table.thread_id], {
+          table: "thread_turns", columns: ["id", "thread_id"], onDelete: "CASCADE",
+        }),
+        check(sql`(${table.reason} = ${literal("providerFailed")}) = (${table.error_text} IS NOT NULL)`),
+        check(sql`(${table.reason} = ${literal("taskSlice")}) = (${table.task_slice_id} IS NOT NULL)`),
+        check(sql`
+          (${table.lifecycle_kind} = ${literal("working")} AND ${table.reason} = ${literal("acceptedIntent")}
+            AND ${table.settled} = ${literal(0)} AND ${table.request_key} IS NULL AND ${table.agent_status} IS NOT NULL)
+          OR (${table.lifecycle_kind} = ${literal("needsAttention")} AND ${table.settled} = ${literal(0)} AND (
+            (${table.reason} = ${literal("noActiveTurn")} AND ${table.turn_id} IS NULL AND ${table.request_key} IS NULL AND ${table.agent_status} IS NULL)
+            OR (${table.reason} = ${literal("interrupted")} AND ${table.turn_id} IS NOT NULL AND ${table.request_key} IS NULL AND ${table.agent_status} IS NULL)
+            OR (${table.reason} = ${literal("providerFailed")} AND ${table.turn_id} IS NOT NULL AND ${table.request_key} IS NULL AND ${table.agent_status} IS NULL)
+            OR (${table.reason} = ${literal("pendingInput")} AND ${table.request_key} IS NOT NULL AND ${table.agent_status} IS NOT ${literal("working")})
+            OR (${table.reason} = ${literal("agentBlocked")} AND ${table.request_key} IS NULL AND ${table.agent_status} IS ${literal("blocked")})
+            OR (${table.reason} = ${literal("taskSlice")} AND ${table.turn_id} IS NOT NULL AND ${table.request_key} IS NULL AND ${table.agent_status} IS NULL)
+          ))
+          OR (${table.lifecycle_kind} = ${literal("completed")} AND ${table.request_key} IS NULL AND (
+            (${table.reason} = ${literal("agentCompleted")} AND ${table.agent_status} IS ${literal("completed")})
+            OR (${table.reason} = ${literal("providerInactive")} AND ${table.turn_id} IS NULL AND ${table.agent_status} IS NULL)
+            OR (${table.reason} = ${literal("userCompleted")} AND (${table.turn_id} IS NULL OR ${table.agent_status} IS NOT NULL))
+          ))
+          OR (${table.lifecycle_kind} = ${literal("stopped")} AND ${table.request_key} IS NULL
+            AND ${table.reason} = ${literal("userMarkedStopped")} AND (${table.turn_id} IS NULL OR ${table.agent_status} IS NOT NULL))
+        `),
+      ],
+    }),
+  });
   const lifecycleHistory = defineTableHistory({
-    current: autoResumeLifecycle,
+    current: taskSliceLifecycle,
     versions: [
       ...workbenchThreadLifecycleHistory.versions,
       tableVersion({
@@ -480,6 +519,10 @@ export function defineThreadDomainCoreSchema(schemaVersion: number) {
       tableVersion({
         schemaVersion: databaseReleases.threadAutoResume.version, table: autoResumeLifecycle,
         migration: addColumns({ from: deferredAgentLifecycle, to: autoResumeLifecycle, columns: ["resume_at"] }),
+      }),
+      tableVersion({
+        schemaVersion: databaseReleases.taskSlices.version, table: taskSliceLifecycle,
+        migration: rebuildTable({ from: autoResumeLifecycle, to: taskSliceLifecycle }),
       }),
     ],
   });

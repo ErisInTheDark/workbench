@@ -120,7 +120,7 @@ type StoredThreadDraft = WorkbenchThreadDraft & { pinned?: boolean; snoozed?: bo
 interface StoredProjectStateV1 { drafts: StoredThreadDraft[]; threads: StoredThreadMetadata[]; version: 1 }
 interface StoredProjectStateV2 { drafts: StoredThreadDraft[]; threads: StoredThreadMetadata[]; version: 2 }
 interface StoredProjectStateV3 { displayOrder?: WorkbenchThreadDisplayOrder; drafts: StoredThreadDraft[]; records: WorkbenchThreadStateRecord[]; version: 3 }
-interface StoredProjectState { displayOrder?: WorkbenchThreadDisplayOrder; drafts: StoredThreadDraft[]; newThreadProfile: WorkbenchComposerProfileSelectionState | null; records: WorkbenchThreadStateRecord[]; version: 4 }
+interface StoredProjectState { displayOrder?: WorkbenchThreadDisplayOrder; drafts: StoredThreadDraft[]; newThreadProfile: WorkbenchComposerProfileSelectionState | null; taskSliceProfile?: WorkbenchComposerProfileSelectionState | null; records: WorkbenchThreadStateRecord[]; version: 4 }
 type QuestionnaireStateMutation =
   | { kind: "clear"; requestKey: string }
   | { kind: "set"; questionnaire: WorkbenchDurableQuestionnaire };
@@ -712,6 +712,12 @@ export default class WorkbenchThreadStateController {
     return await this.applyLifecycle(projectId, threadId, { kind: "agentMessageHeld" });
   }
 
+  /** The thread's live turn waits only on this pending task slice (`turnId`), or stopped waiting on it (null). */
+  async reportTaskSliceWait(projectId: ProjectId, threadId: WorkbenchThreadId, sliceId: string, turnId: WorkbenchTurnId | null) {
+    return await this.applyLifecycle(projectId, threadId, turnId
+      ? { kind: "taskSliceWaiting", sliceId, turnId } : { kind: "taskSliceWaitEnded", sliceId });
+  }
+
   async refresh(projectId: ProjectId) {
     projectId = this.canonicalProjectId(projectId);
     const state = await this.getProject(projectId);
@@ -851,6 +857,7 @@ export default class WorkbenchThreadStateController {
     if (slot.kind === "thread" && (!entry || entry.entryKind === "draft")) return null;
     if (slot.kind === "draft" && !draft) return null;
     let selection = slot.kind === "new-thread" ? state.newThreadProfile
+      : slot.kind === "task-slice" ? state.taskSliceProfile
       : draft ? state.draftStore.profileFromDraft(draft)
         : entry && entry.entryKind !== "draft" ? entry.profile
           : null;
@@ -878,6 +885,8 @@ export default class WorkbenchThreadStateController {
   private installComposerProfileTarget(state: ProjectState, slot: WorkbenchComposerProfileSlot, selection: WorkbenchComposerProfileTargetSelection) {
     if (slot.kind === "new-thread") {
       state.newThreadProfile = selection;
+    } else if (slot.kind === "task-slice") {
+      state.taskSliceProfile = selection;
     } else if (slot.kind === "draft") {
       const draft = state.drafts.get(slot.draftId);
       if (!draft) return false;
@@ -1539,6 +1548,7 @@ export default class WorkbenchThreadStateController {
         drafts,
         entries,
         newThreadProfile: stored.newThreadProfile,
+        taskSliceProfile: stored.taskSliceProfile ?? null,
       });
       const originalEntries = new Map(state.entries);
       const repairedSettlementTimestamps = this.synchronizeSettlementTimestamps(state, { loaded: true });
@@ -1819,6 +1829,9 @@ export default class WorkbenchThreadStateController {
       newThreadProfile: storedNewThreadProfile?.success
         ? storedNewThreadProfile.data
         : latestDraft ? workbenchComposerProfileFromDraft(latestDraft) : null,
+      // Storage always reads the slot back, empty included, so an unchanged project round-trips unrewritten.
+      ...("taskSliceProfile" in stored
+        ? { taskSliceProfile: stored.taskSliceProfile ? WorkbenchComposerProfileSelectionSchema.safeParse(stored.taskSliceProfile).data ?? null : null } : {}),
       records,
       version: 4,
     };

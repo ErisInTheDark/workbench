@@ -7,7 +7,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import { WorkbenchFileRemovalExecutionRequestSchema } from "../lib/workbench/commands/file-removal-command-definition";
-import { describePendingProposalDenial, type WorkbenchFileClaimCheckResult } from "../lib/workbench/file-claim-check";
+import { describeHeldClaimDenial, type WorkbenchFileClaimCheckResult } from "../lib/workbench/file-claim-check";
 
 export type WorkbenchFileRemovalClaimCheck = (
   request: { cwd: string; threadId: string; paths: string[] },
@@ -84,7 +84,7 @@ export default class WorkbenchFileRemovalController {
     if (!claims.allowed) {
       return text(400, [claims.modeDenial ? `${claims.modeDenial} Nothing was deleted.` : claims.uncoveredPaths.length
         ? `Unclaimed paths: ${claims.uncoveredPaths.join(", ")}. Claim every path before deleting. Nothing was deleted.`
-        : `${describePendingProposalDenial(claims.pendingProposals)} Nothing was deleted.`]);
+        : `${describeHeldClaimDenial(claims)} Nothing was deleted.`]);
     }
 
     signal.throwIfAborted();

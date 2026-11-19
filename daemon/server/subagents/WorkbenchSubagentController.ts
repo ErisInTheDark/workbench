@@ -54,6 +54,8 @@ import type { ShellAuditChildren } from "../transcript/WorkbenchShellAuditContro
 import { z } from "workbench-shared/schema";
 import type { GitArcWait } from "workbench-shared/workbench/git/git-arc-wait";
 import type WorkbenchGitArcWaitController from "../git/WorkbenchGitArcWaitController";
+import type WorkbenchTaskSliceController from "../thread/WorkbenchTaskSliceController";
+import type { WorkbenchTaskSliceState } from "workbench-shared/workbench/thread/thread-task-slice";
 
 interface PendingQuestionnaireList {
   data: Array<Omit<WorkbenchPendingUserInputRequest, "harness">>;
@@ -68,6 +70,7 @@ const REMOTE_TAKE_BACK_TIMEOUT_MS = 60_000;
 const SETTLEMENT_HOLD_REASONS: Record<WorkbenchThreadSettlementHold, string> = {
   requiredTodos: "still holds required todos",
   addressedFeedback: "still addresses feedback that is not resolved or detached",
+  taskSlices: "still has task slices waiting on the user",
 };
 type WorkbenchSubagentControllerStore = Pick<
   WorkbenchSubagentStore,
@@ -124,6 +127,15 @@ export interface WorkbenchSubagentControllerOptions {
     mutate(request: WorkbenchThreadStateRequest): Promise<{ accepted: boolean }>;
     subscribe(listener: (projectId: string, entry: WorkbenchThreadSidebarEntry) => void): () => void;
   };
+  /** Task slices the caller handed to the user; a wait may name them beside or instead of children. */
+  taskSlices?: () => Pick<WorkbenchTaskSliceController, "wait"> | null;
+}
+
+function renderTaskSliceWaitOutput(sliceId: string, title: string, state: WorkbenchTaskSliceState, runName: string | null) {
+  const ending = state === "completed" ? `completed by ${runName ?? "the user's subagent"}; its claims are yours again: review its work before proposing`
+    : state === "doneByUser" ? "done by the user; its claims are yours again: review the work before proposing"
+    : "dropped by the user; its claims are yours again";
+  return `Task slice ${sliceId} (${title}) was ${ending}.`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -189,6 +201,7 @@ export default class WorkbenchSubagentController {
   private readonly threadState: WorkbenchSubagentControllerOptions["threadState"];
   private readonly messageWaits: WorkbenchSubagentControllerOptions["messageWaits"];
   private readonly gitWaits: WorkbenchSubagentControllerOptions["gitWaits"];
+  private readonly taskSlices: WorkbenchSubagentControllerOptions["taskSlices"];
   private readonly remote: WorkbenchSubagentControllerOptions["remote"];
   private readonly network: WorkbenchSubagentControllerOptions["network"];
   private readonly promoteThread: WorkbenchSubagentControllerOptions["promoteThread"];
@@ -222,6 +235,7 @@ export default class WorkbenchSubagentController {
     network,
     promoteThread,
     approvals,
+    taskSlices,
   }: WorkbenchSubagentControllerOptions) {
     this.remote = remote;
     this.network = network;
@@ -245,6 +259,7 @@ export default class WorkbenchSubagentController {
     this.threadState = threadState;
     this.messageWaits = messageWaits;
     this.gitWaits = gitWaits;
+    this.taskSlices = taskSlices;
   }
 
   beginRuntimeDrain() {
@@ -663,12 +678,35 @@ export default class WorkbenchSubagentController {
     const timer = setTimeout(() => expiry.abort(yielded), Math.max(0, deadline - Date.now()));
     const signal = AbortSignal.any([caller, expiry.signal]);
     try {
-      return await untilAborted(this.canonicalParams(params).then(canonical => this.wait(canonical, signal)), signal);
+      return await untilAborted(this.canonicalParams(params).then(canonical => this.waitIncludingSlices(canonical, signal)), signal);
     } catch (error) {
       if (error !== yielded || caller.aborted) throw error;
       return { yielded: true, output: "No selected child became ready before the yield time. Inspect progress or wait again." };
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  /** Waits on named children and task slices together: whichever is ready first answers and the other wait ends. */
+  private async waitIncludingSlices(params: Record<string, unknown>, signal: AbortSignal) {
+    const sliceIds = Array.isArray(params.sliceIds) ? z.array(z.uuid()).parse(params.sliceIds) : [];
+    if (!sliceIds.length) return await this.wait(params, signal);
+    const taskSlices = this.taskSlices?.();
+    if (!taskSlices) throw new Error("Task slices are unavailable on this daemon.");
+    const hasChildren = (Array.isArray(params.threadIds) && params.threadIds.length > 0) || typeof params.threadId === "string"
+      || (Array.isArray(params.threadNames) && params.threadNames.length > 0) || (Array.isArray(params.names) && params.names.length > 0)
+      || typeof params.threadName === "string" || typeof params.name === "string";
+    const loser = new AbortController();
+    const shared = AbortSignal.any([signal, loser.signal]);
+    const slices = taskSlices.wait(requiredString(params, "callerThreadId"), sliceIds, shared, hasChildren)
+      .then(({ slice, runName }) => ({ output: renderTaskSliceWaitOutput(slice.id, slice.title, slice.state, runName) }));
+    const children = hasChildren ? this.wait(params, shared) : null;
+    // The target that loses the race rejects once aborted; nobody awaits it.
+    for (const pending of [slices, children]) pending?.catch(() => undefined);
+    try {
+      return await (children ? Promise.race([slices, children]) : slices);
+    } finally {
+      loser.abort(new Error("Another wait target answered first."));
     }
   }
 

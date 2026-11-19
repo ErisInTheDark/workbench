@@ -340,7 +340,7 @@ export default class WorkbenchTurnRuntimeFeature {
           };
         }));
         return new Map(entries.map(({ threadId }, index) => {
-          const { addressedFeedback, eventSubscriptions, goal, networkHistory, skills, todos, tokenUsage } = facts[index]!;
+          const { addressedFeedback, eventSubscriptions, goal, networkHistory, skills, taskSlices, todos, tokenUsage } = facts[index]!;
           const live = turnLive[index];
           return [threadId, {
             tokenUsage, autoCompactCause: autoCompactCauses.get(threadId) ?? null,
@@ -349,7 +349,7 @@ export default class WorkbenchTurnRuntimeFeature {
             shellQueue: ports.shells.readShellQueue(WorkbenchThreadIdSchema.parse(threadId)),
             shellOutput: ports.shells.readShellOutput(WorkbenchThreadIdSchema.parse(threadId)),
             backgroundShells: ports.shells.readYieldedShells(WorkbenchThreadIdSchema.parse(threadId)),
-            goal, skills, todos, addressedFeedback, networkHistory, eventSubscriptions,
+            goal, skills, todos, addressedFeedback, taskSlices, networkHistory, eventSubscriptions,
           }];
         }));
       },

@@ -5,7 +5,7 @@
  */
 import path from "node:path";
 import type { WorkbenchProviderCaller, WorkbenchProviderTools, WorkbenchToolTranscript } from "../provider-execution";
-import { describePendingProposalDenial } from "../../lib/workbench/file-claim-check";
+import { describeHeldClaimDenial } from "../../lib/workbench/file-claim-check";
 import { OpenCodeFileClaimRequestSchema, OpenCodeToolContextSchema, type OpenCodeToolContext } from "./opencode-workbench-rpc";
 import { NativeThreadIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 
@@ -75,7 +75,7 @@ export default class OpenCodeToolsController implements WorkbenchProviderTools {
       allowed: false,
       reason: (result.modeDenial ?? (result.uncoveredPaths.length
         ? `Unclaimed file changes: ${result.uncoveredPaths.join(", ")}. Claim every path before editing.`
-        : describePendingProposalDenial(result.pendingProposals))).slice(0, 1000),
+        : describeHeldClaimDenial(result))).slice(0, 1000),
     });
   }
 }

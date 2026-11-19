@@ -1,13 +1,15 @@
 /*
  * Exports:
- * - default ThreadViewContent: lay out one thread view (transcript, composer, status, agent tabs) and own the state its sections share.
+ * - default ThreadViewContent: lay out one thread view (transcript, pending task slices, composer, status, agent tabs) and own the state its
+ *   sections share.
  */
 "use client";
 
 import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type { WorkbenchComposerInputDraft, WorkbenchProjectRoot } from "workbench-shared/types";
-import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
+import { ProjectIdSchema, ThreadReferenceSchema } from "workbench-shared/workbench/identity";
+import { isWorkbenchTaskSlicePending } from "workbench-shared/workbench/thread/thread-task-slice";
 import type { ProjectTreeFileCandidate } from "workbench-shared/workbench/project/ProjectTreeFileIndex";
 import type { WorkbenchThreadRouteTarget as WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
 import { workbenchThreadTodoReference } from "workbench-shared/workbench/thread/thread-todo";
@@ -28,6 +30,8 @@ import ThreadGitArcPresentationContext from "./ThreadGitArcPresentationContext";
 import getThreadGitArcProposalPresentation from "./thread-git-arc-presentation";
 import { ThreadScrollViewportContext, useThreadScrollViewportContext } from "./thread-scroll-viewport-context";
 import type { ThreadTodoControls } from "./thread-todo-controls";
+import type { SubagentTab } from "./ThreadAgentTabs";
+import ThreadTaskSlice from "./ThreadTaskSlice";
 import ThreadViewComposer from "./ThreadViewComposer";
 import ThreadViewStatus from "./ThreadViewStatus";
 import ThreadViewTranscript, { readActiveTranscript } from "./ThreadViewTranscript";
@@ -138,6 +142,12 @@ export default memo(function ThreadViewContent ({
     [rootThread.subagents, thread.id],
   );
   const relatedThreadsById = rootThread.relatedHeads;
+  // Pending slices pin under the transcript, below any pending steers; resolved ones live on their `task slice` call.
+  const pendingTaskSlices = (activeThread?.taskSlices ?? []).filter(isWorkbenchTaskSlicePending);
+  const taskSliceRunTab = (threadId: string): SubagentTab => {
+    const subagent = subagents.find(candidate => candidate.threadId === threadId) ?? null;
+    return { id: threadId, isLoading: !subagent, isPinned: subagent?.pinned ?? true, placement: null, subagent, suffix: "", thread: relatedThreadsById[threadId] ?? null };
+  };
   const usesSqlTranscript = Boolean(activeThread && !activeThread.isDraft);
   const { source: activeTranscriptSource, projection: activeTranscriptProjection } = readActiveTranscript(activeThread, activeTurns.transcript);
   const entryMotion = useThreadEntryMotion(
@@ -331,6 +341,27 @@ export default memo(function ThreadViewContent ({
                 approvalModeSettings={approvalModeSettings}
                 autoFocusOnEntry={entryMotion.initialThreadId === activeThreadId}
                 bottomBefore={<>
+                  {activeTarget.kind !== "subagent" ? pendingTaskSlices.map(slice => (
+                    <ThreadTaskSlice
+                      agentName={activeThread.agentNickname ?? "The agent"}
+                      fallbackHarness={activeThread.harness}
+                      getRunHref={threadId => getThreadHref?.({
+                        kind: "subagent", parentThreadId: ThreadReferenceSchema.parse(thread.id), threadId: ThreadReferenceSchema.parse(threadId),
+                      })}
+                      key={slice.id}
+                      onListModels={threads.listModels}
+                      onOpenRun={handleSubthreadSelection}
+                      onResolve={outcome => active.actions.resolveTaskSlice(slice.id, outcome)}
+                      onStart={(profileId, brief) => active.actions.startTaskSlice(slice.id, profileId, brief)}
+                      onStopRun={() => active.actions.stopTaskSliceRun(slice.id)}
+                      parentThreadId={thread.id}
+                      projectId={ProjectIdSchema.parse(projectId)}
+                      run={slice.runThreadId ? taskSliceRunTab(slice.runThreadId) : null}
+                      runName={null}
+                      slice={slice}
+                      subscribeModelUpdates={threads.subscribeModelUpdates}
+                    />
+                  )) : null}
                   <ThreadViewStatus
                     checkpointCommitActions={checkpointCommitActions}
                     isMessageBoardOpen={isMessageBoardOpen}

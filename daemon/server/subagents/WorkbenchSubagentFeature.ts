@@ -57,6 +57,7 @@ export interface WorkbenchSubagentFeatureContext {
   network: RemoteSubagentNetwork;
   resolveProject(projectId: ProjectId): Promise<{ id: ProjectId; rootPath: string; daemonProject: boolean }>;
   workbenchOrigin: string | null;
+  taskSlices?: WorkbenchSubagentControllerOptions["taskSlices"];
 }
 
 export default class WorkbenchSubagentFeature {
@@ -125,6 +126,7 @@ export default class WorkbenchSubagentFeature {
       gitWaits: context.gitWaits,
       promoteThread: threadId => context.promoteThread(threadId, null),
       approvals: context.approvals,
+      taskSlices: context.taskSlices,
     });
   }
 

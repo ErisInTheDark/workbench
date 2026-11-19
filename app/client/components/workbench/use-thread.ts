@@ -50,6 +50,7 @@ const unavailableActions: ThreadStoreActions = {
   observeGitArcClaimChanges: () => () => {}, refreshGitArcClaimChanges: () => {}, holdGitArcClaimChanges: () => () => {},
   setGoal: unavailable, clearGoal: unavailable, deactivateSkill: unavailable,
   addTodo: unavailable, removeTodo: unavailable, setTodoRequired: unavailable, setTodoText: unavailable, detachAddressedFeedback: unavailable,
+  startTaskSlice: unavailable, stopTaskSliceRun: unavailable, resolveTaskSlice: unavailable,
 };
 
 function useSlice<Name extends ThreadSliceName>(store: ThreadStore | null, name: Name): ThreadStoreState[Name] {

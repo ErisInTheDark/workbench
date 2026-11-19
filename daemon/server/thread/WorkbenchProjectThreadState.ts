@@ -34,6 +34,7 @@ export interface WorkbenchProjectThreadStateOptions {
   drafts?: Iterable<readonly [string, WorkbenchThreadDraft]>;
   entries?: Iterable<readonly [string, WorkbenchThreadStateEntry]>;
   newThreadProfile?: WorkbenchComposerProfileSelectionState | null;
+  taskSliceProfile?: WorkbenchComposerProfileSelectionState | null;
 }
 
 export default class WorkbenchProjectThreadState {
@@ -46,6 +47,8 @@ export default class WorkbenchProjectThreadState {
   reconcilePromise: Promise<void> | null = null;
   readonly recordStore: WorkbenchThreadRecordStore;
   revision = 0;
+  /** The selection the project's task slice cards start on. */
+  taskSliceProfile: WorkbenchComposerProfileSelectionState | null;
   #writeQueue = { tail: Promise.resolve<unknown>(undefined) };
   /** Each entry as storage last held it; shared with staged copies, which write through the same storage. */
   #durable: { entries: Map<string, WorkbenchThreadStateEntry> };
@@ -55,6 +58,7 @@ export default class WorkbenchProjectThreadState {
     this.display = new WorkbenchThreadDisplayController(options.displayOrder);
     this.draftStore = new WorkbenchThreadDraftStore(options.drafts, options.newThreadProfile);
     this.recordStore = new WorkbenchThreadRecordStore(options.entries);
+    this.taskSliceProfile = options.taskSliceProfile ?? null;
     this.#durable = { entries: this.recordStore.snapshot() };
   }
 
@@ -92,6 +96,7 @@ export default class WorkbenchProjectThreadState {
       drafts: this.drafts,
       entries: this.entries,
       newThreadProfile: this.newThreadProfile,
+      taskSliceProfile: this.taskSliceProfile,
     });
     staged.#writeQueue = this.#writeQueue;
     staged.#durable = this.#durable;
@@ -150,7 +155,10 @@ export default class WorkbenchProjectThreadState {
       ...(drafts.length ? { drafts } : {}),
       ...(deletedDraftIds.length ? { deletedDraftIds } : {}),
       ...(options.promotedThreadIds?.length ? { promotedThreadIds: options.promotedThreadIds } : {}),
-      ...(options.profile ? { projectProfiles: [{ projectId, profile: this.newThreadProfile }] } : {}),
+      ...(options.profile ? { projectProfiles: [
+        { projectId, slot: "new-thread" as const, profile: this.newThreadProfile },
+        { projectId, slot: "task-slice" as const, profile: this.taskSliceProfile },
+      ] } : {}),
       ...(options.layout
         ? { layouts: [{ owner: { kind: "project" as const, projectId }, revision: 0, displayOrder: this.displayOrder }] }
         : {}),

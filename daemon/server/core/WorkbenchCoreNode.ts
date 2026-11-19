@@ -33,6 +33,8 @@ import VoiceSettingsStore from "../voice/VoiceSettingsStore";
 import WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import WorkbenchCoreFeature, { WORKBENCH_CORE_FEATURE_KEYS } from "./WorkbenchCoreFeature";
 import WorkbenchCoreNetworkFeature from "./WorkbenchCoreNetworkFeature";
+import createWorkbenchCoreTaskSlices from "./WorkbenchCoreTaskSlices";
+import type WorkbenchTaskSliceController from "../thread/WorkbenchTaskSliceController";
 import WorkbenchProjectCreationController from "../project/WorkbenchProjectCreationController";
 import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import WorkbenchHarnessController from "../providers/WorkbenchHarnessController";
@@ -184,6 +186,8 @@ function createWorkbenchCoreFeature(
     log: logProcess,
   });
   let stopShellObservation: (() => void) | null = null;
+  /** Built once subagents, Git arcs and thread state exist; earlier owners read it at call time. */
+  let taskSlicesBuilt: WorkbenchTaskSliceController | null = null;
   const undeliveredMessagesOwner = {};
   const { admission, autoCompact, autoResume, compaction, handoffs: threadHandoffs, continuations, turnLiveness, turnSettlement } = turns;
   const { transcriptReader, transcriptReconciliation } = turns;
@@ -251,6 +255,8 @@ function createWorkbenchCoreFeature(
   const projectCreation = new WorkbenchProjectCreationController({ catalog: projectCatalog });
   const git = new WorkbenchCoreGitFeature({
     database, transcript, identities: threadIdentity, projectCatalog, projectCreation, transitions: worktreeGitTransitions, agentContext, threadWorkflow,
+    // Git arc ingress is live before task slices are built; nothing fences until then.
+    taskSlices: () => taskSlicesBuilt,
     threadState: () => threadState,
     publishThreadState: operation => run("threadState", operation, "Git arc publication"),
     subagents: () => collaboration.subagents,
@@ -278,7 +284,8 @@ function createWorkbenchCoreFeature(
     database,
     getProjectCatalog: () => projectCatalog.getCurrentSnapshot(),
     gitArcs: gitArc,
-    settlementHold: threadId => facts.settlementHold(threadId),
+    settlementHold: async threadId => await facts.settlementHold(threadId)
+      ?? (await taskSlicesBuilt?.holdsSettlement(threadId) ? "taskSlices" : null),
     isCompactionTurn: (threadId, turnId) => threadHandoffs.isCompactionTurn(threadId, turnId),
     refreshThread: (harness, target) => continuations.refresh(harness, target),
     listSubagents: (projectId) => collaboration.subagents.listRelationships(projectId),
@@ -331,8 +338,16 @@ function createWorkbenchCoreFeature(
     threadActions: () => threadActions,
     messageWaitHandoff,
     subagentQueueHandoff,
+    taskSlices: () => taskSlicesBuilt,
   });
   const { subagents, messages, queues } = collaboration;
+  const { controller: taskSlices, stop: stopObservingTaskSliceRuns } = createWorkbenchCoreTaskSlices({
+    database, lookup, gitArc, subagents, threadState: threadStateController,
+    stopThread: threadId => threadActions.stopThread(threadId),
+    publishRuntime: (threadId, change) => turns.publish(threadId, change),
+    setSummaryFacts,
+  });
+  taskSlicesBuilt = taskSlices;
   const interactions = new WorkbenchInteractionsFeature({
     context, database, transcript, identities: threadIdentity, transcriptIdentity, commandApprovals, approvalHandoff, lookup,
     projectCatalog, threadState: threadStateFeature, agentContext, facts, harnesses, providers, turnLiveness, transcriptReader,
@@ -436,7 +451,7 @@ function createWorkbenchCoreFeature(
     providers, projects: projectCatalog, identities: threadIdentity,
     profiles: threadStateFeature, state: threadStateController,
     skills: facts.skills, components: facts.components, goals: facts.goals, todos: facts.todos, addressedFeedback: facts.addressedFeedback, vis,
-    subagents, readSkills: threadId => facts.readThreadSkills(threadId),
+    taskSlices, subagents, readSkills: threadId => facts.readThreadSkills(threadId),
     log: logProcess,
   });
   // A new turn retires the dead turns beneath it, then takes the agent messages they stranded.
@@ -540,7 +555,7 @@ function createWorkbenchCoreFeature(
     agentContext,
     approvals,
     voiceSettings,
-    browseSessionCleanup, daemonRequests, gitArc, gitPeer, branchPositions, harnesses, mcpServers, messages, modules, network, projectCatalog, projectSnapshot, projectStore, questionnaires, stats, subagents, subagentQueues: queues, threadGit, threadState: threadStateFeature, threadActions, threadSkills: facts.skills, threadTodos: facts.todos, threadWorkflow, threadInstructions, transcriptReader, transcriptReconciliation,
+    browseSessionCleanup, daemonRequests, gitArc, gitPeer, branchPositions, harnesses, mcpServers, messages, modules, network, projectCatalog, projectSnapshot, projectStore, questionnaires, stats, subagents, subagentQueues: queues, threadGit, threadState: threadStateFeature, threadActions, threadSkills: facts.skills, threadTodos: facts.todos, taskSlices, threadWorkflow, threadInstructions, transcriptReader, transcriptReconciliation,
     vis,
     threadHandoffs,
     toolReveals,
@@ -650,6 +665,7 @@ function createWorkbenchCoreFeature(
       busyThreads.dispose();
       mcpProjectServers.dispose();
       stopForgettingSettledSubscriptions();
+      stopObservingTaskSliceRuns();
       summaries.dispose();
       facts.disposeVis();
       continuations.dispose();

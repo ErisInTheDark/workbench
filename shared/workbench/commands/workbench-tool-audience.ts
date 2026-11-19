@@ -25,6 +25,8 @@ export const WORKBENCH_PARENT_ONLY_TOOLS: readonly string[] = [
   "subagent_promote",
   "subagent_approval",
   "subagent_shell_policy",
+  // A slice runs as the slicing thread's subagent, and subagents cannot have their own.
+  "task_slice",
 ];
 const parentOnly = new Set(WORKBENCH_PARENT_ONLY_TOOLS);
 

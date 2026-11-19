@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - threadAttentionLabels/threadAttentionLabel: questionnaire labels from sidebar rows, for every thread or one.
+ * - threadAttentionLabels/threadAttentionLabel: questionnaire and task slice labels from sidebar rows, for every thread or one.
  * - isThreadStatusActive/isThreadStatusWaitingOnUserInput: read a runtime thread status's active and waiting flags.
  */
 import type { WorkbenchProjectThreadSummaries } from "workbench-shared/workbench/thread/thread-state";
@@ -15,6 +15,7 @@ function visitAttention(sidebars: WorkbenchProjectThreadRowSidebars, visit: (thr
       if (entry.pendingQuestionnaire) visit(entry.threadId, getQuestionnaireTitle(entry.pendingQuestionnaire.request));
       // Live approval prompts are not durable; their lifecycle still says the thread waits on input.
       else if (entry.lifecycle.kind === "needsAttention" && entry.lifecycle.reason === "pendingInput") visit(entry.threadId, "Questionnaire");
+      else if (entry.lifecycle.kind === "needsAttention" && entry.lifecycle.reason === "taskSlice") visit(entry.threadId, "Waiting on your task slice");
     }
   }
 }
