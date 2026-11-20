@@ -15,7 +15,7 @@ The tools now lead the way, so this names only the entry points: commit, then gi
 
 <docs tools="thread_recall thread_recall_search">
 Recall includes only user-visible narrative: user messages, steers, questionnaire responses, assistant commentary and final answers, phase-less assistant messages, plans, and proof of work outside hidden checklists. 
-Recall does NOT include: reasoning, raw commands, tool output, Browse data, hooks, or compaction markers. DO NOT USE THREAD RECALL TO LOOK FOR TOOL OUTPUT OR WORKBENCH DATA IN ANOTHER THREAD
+Recall does NOT include: reasoning, raw commands, tool output, Browse data, hooks, or compaction markers. DO NOT USE THREAD RECALL TO LOOK FOR TOOL CALLS, TOOL OUTPUT OR WORKBENCH DATA IN ANOTHER THREAD; use <tool id="transcript_search" /> or <tool id="transcript_read" />.
 </docs>
 
 ### CRITICAL: RECOVER CONTEXT AFTER COMPACTION
