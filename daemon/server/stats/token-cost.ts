@@ -1,21 +1,22 @@
 /*
  * Exports:
- * - estimateTokenCost: what one usage fact cost: the API estimate, scaled by measured plan value under subscription
- *   pricing when the model bills through a subscription harness; null when the model has no catalogue price.
+ * - estimateTokenCost: what one usage fact cost: the API estimate, scaled by plan value under subscription pricing when
+ *   the model bills through a subscription; null when the model has no catalogue price or its plan holds no value.
  * - UsageCost/estimateUsageCost: one turn's token delta split into billed categories and priced.
  */
 import type { StatsPricing } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import type { WorkbenchCumulativeTokenUsage } from "workbench-shared/workbench/stats/workbench-stats-usage";
 import { estimateApiTokenCost, type ApiCostEstimate, type TokenCostInput } from "./api-pricing.ts";
-import { subscriptionScale } from "./pricing/subscription-plans.ts";
+import { planScale, subscriptionPlanFor } from "./pricing/subscription-plans.ts";
 
 const rounded = (value: number) => Number(value.toFixed(8));
 
 export function estimateTokenCost(input: TokenCostInput, pricing: StatsPricing): ApiCostEstimate | null {
   const api = estimateApiTokenCost(input);
-  // Namespaced ids name an API-billed source, so no plan covers them.
-  const scale = pricing === "subscription" && api?.route === "harness" ? subscriptionScale(input.provider, api.model) : null;
-  if (!api || scale === null) return api;
+  const plan = api && pricing === "subscription" ? subscriptionPlanFor(api.billing) : null;
+  if (!api || !plan) return api;
+  const scale = planScale(plan, api.model, api.peak);
+  if (scale === null) return null;
   const byTokenType = {
     input: rounded(api.byTokenType.input * scale),
     cacheRead: rounded(api.byTokenType.cacheRead * scale),
@@ -33,7 +34,7 @@ export interface UsageCost {
   cachedInput: number;
   cacheWriteInput: number;
   freshInput: number;
-  /** Null when the model has no catalogue price. */
+  /** Null when the model has no catalogue price, or no plan value under subscription pricing. */
   estimate: ApiCostEstimate | null;
 }
 

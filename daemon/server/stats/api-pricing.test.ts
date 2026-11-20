@@ -51,7 +51,7 @@ test("Claude cache writes cost the 1-hour rate through the Claude harness and th
   assert.equal(api?.byTokenType.cacheWrite, 10);
 });
 
-test("DeepSeek Flash costs one combined effective price on every billing route, higher in peak hours", () => {
+test("DeepSeek Flash costs DeepSeek's list price on every billing route, halved off peak", () => {
   const routes = [
     "opencode/deepseek-v4.1-flash", "opencode-go/deepseek-v4.1-flash", "commandcode/deepseek/deepseek-v4.1-flash",
     "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
@@ -61,7 +61,8 @@ test("DeepSeek Flash costs one combined effective price on every billing route, 
     occurredAt: Date.UTC(2026, 10, 10, hour),
   })?.totalUsd ?? null));
   for (const window of [peak!, offPeak!]) assert.equal(new Set(window).size, 1, `${window}`);
-  assert.ok(offPeak![0]! > 0 && peak![0]! > offPeak![0]!);
+  assert.equal(peak![0], 1.506);
+  assert.equal(offPeak![0], 0.753);
 });
 
 test("OpenCode Go applies DeepSeek peak rates only inside weekday peak hours", () => {

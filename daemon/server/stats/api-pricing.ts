@@ -2,10 +2,9 @@
  * Exports:
  * - API_PRICING_CATALOG_DATE/API_PRICING_POLICY_VERSION: dated estimate policy identity.
  * - ApiPricingModelSource: estimate attribution confidence.
- * - ApiPricingRoute: whether a model bills through its harness account or a named API source.
+ * - ApiBillingSource: whether a model bills through its harness account or a named source, and which.
  * - ApiCostEstimate: priced categories for one usage fact.
  * - TokenCostInput: one usage fact to price.
- * - resolveModelPrice: route a provider model to its billing catalogue entry, or null when unpriced.
  * - estimateApiTokenCost: estimate API-equivalent token cost, or null when the model has no catalogue price.
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -19,14 +18,16 @@ import { OPENCODE_ZEN_PRICES } from "./pricing/opencode-zen-prices.ts";
 export const API_PRICING_CATALOG_DATE = "2026-11-21";
 export const API_PRICING_POLICY_VERSION = 3;
 export type ApiPricingModelSource = "exact" | "inferred";
-/** `harness` is a bare id billed through the harness's own account; `namespace` names an API-billed source. */
-export type ApiPricingRoute = "harness" | "namespace";
+/** A bare id bills through the harness's own account; a `namespace/model` id bills through that named source. */
+export type ApiBillingSource = { route: "harness"; harness: WorkbenchHarness } | { route: "namespace"; namespace: string };
 
 export interface ApiCostEstimate {
+  billing: ApiBillingSource;
   byTokenType: { input: number; cacheRead: number; cacheWrite: number; output: number };
   catalogue: string;
   model: string;
-  route: ApiPricingRoute;
+  /** Priced at the model's peak-hour rates. */
+  peak: boolean;
   source: ApiPricingModelSource;
   totalUsd: number;
 }
@@ -57,17 +58,18 @@ const HARNESS_CATALOGUES: Partial<Record<WorkbenchHarness, PriceCatalogue>> = {
   codex: OPENAI_PRICES,
 };
 
-export function resolveModelPrice(
+function resolveModelPrice(
   provider: WorkbenchHarness, model: string | null,
-): { catalogue: PriceCatalogue; price: ModelPrice; route: ApiPricingRoute } | null {
+): { billing: ApiBillingSource; catalogue: PriceCatalogue; price: ModelPrice } | null {
   const requested = model?.trim();
   if (!requested) return null;
   const slash = requested.indexOf("/");
-  const catalogue = slash > 0
-    ? NAMESPACE_CATALOGUES[requested.slice(0, slash).toLowerCase()]
-    : HARNESS_CATALOGUES[provider];
-  const price = catalogue?.find(slash > 0 ? requested.slice(slash + 1) : requested) ?? null;
-  return catalogue && price ? { catalogue, price, route: slash > 0 ? "namespace" : "harness" } : null;
+  const namespace = slash > 0 ? requested.slice(0, slash).toLowerCase() : null;
+  const catalogue = namespace === null ? HARNESS_CATALOGUES[provider] : NAMESPACE_CATALOGUES[namespace];
+  const price = catalogue?.find(namespace === null ? requested : requested.slice(slash + 1)) ?? null;
+  if (!catalogue || !price) return null;
+  const billing: ApiBillingSource = namespace === null ? { route: "harness", harness: provider } : { route: "namespace", namespace };
+  return { billing, catalogue, price };
 }
 
 function safeTokens(value: number) {
@@ -75,17 +77,21 @@ function safeTokens(value: number) {
 }
 
 function applicableRates(
-  price: ModelPrice, route: ApiPricingRoute, inputTokens: number, serviceTier: string | null, occurredAt: number | undefined,
-): TokenRates {
+  price: ModelPrice, billing: ApiBillingSource, inputTokens: number, serviceTier: string | null, occurredAt: number | undefined,
+): { peak: boolean; rates: TokenRates } {
+  const peak = Boolean(price.peak && occurredAt !== undefined && price.peak.isPeak(occurredAt));
   let selected = price.long && inputTokens > price.long.aboveInputTokens ? price.long.rates : price.standard;
-  if (price.peak && occurredAt !== undefined && price.peak.isPeak(occurredAt)) selected = price.peak.rates;
-  if (route === "harness" && price.harnessCacheWriteMultiplier) {
+  if (peak && price.peak) selected = price.peak.rates;
+  if (billing.route === "harness" && price.harnessCacheWriteMultiplier) {
     selected = { ...selected, cacheWrite: selected.input * price.harnessCacheWriteMultiplier };
   }
   const fast = serviceTier === "fast" || serviceTier === "priority";
-  return fast && price.fastMultiplier
-    ? scaleRates(selected, { input: price.fastMultiplier, output: price.fastMultiplier })
-    : selected;
+  return {
+    peak,
+    rates: fast && price.fastMultiplier
+      ? scaleRates(selected, { input: price.fastMultiplier, output: price.fastMultiplier })
+      : selected,
+  };
 }
 
 const usd = (tokens: number, ratePerMillion: number) => tokens * ratePerMillion / 1_000_000;
@@ -100,7 +106,7 @@ export function estimateApiTokenCost(input: TokenCostInput): ApiCostEstimate | n
     input: safeTokens(input.inputTokens),
     output: safeTokens(input.outputTokens),
   };
-  const selected = applicableRates(resolved.price, resolved.route, counts.input, input.serviceTier, input.occurredAt);
+  const { peak, rates: selected } = applicableRates(resolved.price, resolved.billing, counts.input, input.serviceTier, input.occurredAt);
   const uncachedInput = Math.max(0, counts.input - counts.cached - counts.cacheWrite);
   const byTokenType = {
     input: rounded(usd(uncachedInput, selected.input)),
@@ -109,10 +115,11 @@ export function estimateApiTokenCost(input: TokenCostInput): ApiCostEstimate | n
     output: rounded(usd(counts.output, selected.output)),
   };
   return {
+    billing: resolved.billing,
     byTokenType,
     catalogue: resolved.catalogue.name,
     model: resolved.price.id,
-    route: resolved.route,
+    peak,
     source: input.modelSource ?? "exact",
     totalUsd: rounded(byTokenType.input + byTokenType.cacheRead + byTokenType.cacheWrite + byTokenType.output),
   };
