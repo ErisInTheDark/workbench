@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WORKBENCH_GIT_ARC_COMMANDS: typed planning, status, lifecycle, inspection and proposal commands shared by CLI/MCP, plus the deferred build view tree, its held paths, edit sessions and stack history sessions.
+ * - WORKBENCH_GIT_ARC_COMMANDS: typed planning, status, lifecycle, inspection and proposal commands shared by CLI/MCP, plus the deferred build view tree, its held paths, per-path claim checks for shell tools, edit sessions and stack history sessions.
  */
 import path from "node:path";
 import { z } from "workbench-shared/schema";
@@ -784,6 +784,24 @@ const held = defineWorkbenchAgentCommand({
   },
 });
 
+const check = defineWorkbenchAgentCommand({
+  description: "Print JSON with each path's claim state for the caller, for tools that write files from an agent's shell and must pick what they may touch: `denial` (workflow mode or no active arc: write nothing Git-visible) and `paths` of `{ path, state }` echoing each given path (absolute or project-root-relative), state `claimed`, `ignored` (writable now), `unclaimed` (writable after `wb git arc claims --inherit -- <path>`, including new files), `held` (another thread, with `threadId` and `owner`), `dirty` (unowned changes), `frozen` (in the caller's unsealed pending proposal, with `proposalId`) or `sliced` (a task slice holds it, with `sliceId`). Changes nothing; a tool writing every path should claim directly, since claims are atomic.",
+  effects: { idempotent: true, readOnly: true },
+  // CLI-only and out of root help: tool authors find it in `wb git arc --help`; no MCP tool list carries it.
+  helpGroups: ["git-arc"],
+  hideFromRootHelp: true,
+  mcpDeferred: true,
+  words: ["git", "arc", "check"],
+  usage: "wb git arc check -- <path> [<path>...]",
+  inputSchema: z.object({ paths: paths.min(1) }).strict(),
+  parseCliArgs(args) {
+    return { paths: new WorkbenchAgentCommandFlags(preservePowerShellTrailingPaths(args, {}), { trailing: true }).trailing };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return postWorkbenchAgentCommand("/api/git-checkpoint", { action: "arcCheck", ...baseBody(callerThreadId, cwd), paths: input.paths }, "json");
+  },
+});
+
 export const WORKBENCH_GIT_ARC_COMMANDS = [
   ...WORKBENCH_GIT_PLAN_COMMANDS,
   start,
@@ -808,6 +826,7 @@ export const WORKBENCH_GIT_ARC_COMMANDS = [
   inspectionCommand("diff"),
   tree,
   held,
+  check,
   ...WORKBENCH_GIT_ARC_PROPOSAL_COMMANDS,
   rescind,
   restore,

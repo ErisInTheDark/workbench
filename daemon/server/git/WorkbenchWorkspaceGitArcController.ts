@@ -2,7 +2,7 @@
  * Exports:
  * - WorkspaceGitArcMemberError: preserve failed/completed member facts around the original failure.
  * - GitArcStackFamily: a thread's same-folder parent and children, whose pending stacks it shares.
- * - default WorkbenchWorkspaceGitArcController: aggregate status, recovery, stack layers and paged diffs; route mutations, process documents, history retention and durable-commit time reads; admit agent file changes.
+ * - default WorkbenchWorkspaceGitArcController: aggregate status, recovery, stack layers and paged diffs; route mutations, process documents, history retention and durable-commit time reads; admit agent file changes; report per-path claim states for shell tools.
  * - WorkspaceGitArcMemberState: active repository plus root identity.
  * - WorkspaceGitArcLifecycleState: workspace lifecycle projection.
  * - WorkspaceGitArcPlanMemberState: planned repository plus root identity.
@@ -25,6 +25,8 @@ import type { GitArcScopeState } from "workbench-shared/workbench/git/git-arc-st
 
 import type { ResolvedProjectRoot } from "../lib/project";
 import type {
+  GitArcClaimCheckPath,
+  GitArcClaimCheckResult,
   GitArcClaimViewResult,
   GitArcHeldPathsResult,
   GitArcProposalCommitEntry,
@@ -321,6 +323,61 @@ export default class WorkbenchWorkspaceGitArcController {
       return held.length ? [{ paths: held, proposalId }] : [];
     });
     return { allowed: !uncoveredPaths.length && !pendingProposals.length, claimedPaths: admittedPaths, pendingProposals, uncoveredPaths };
+  }
+
+  /**
+   * Each requested path's claim state for a tool writing from the caller's shell, echoing paths as given. The thread
+   * owns its workflow and task slices, so `thread` answers those from absolute paths.
+   */
+  async checkClaimPaths(
+    project: AgentEndpointProjectResolution,
+    threadId: string,
+    rawPaths: readonly string[],
+    thread: {
+      editDenial(visiblePaths: string[]): Promise<string | null>;
+      sliceHolds(paths: string[]): Promise<Array<{ paths: string[]; sliceId: string }>>;
+    },
+  ): Promise<GitArcClaimCheckResult> {
+    const members = await this.resolveRepoMembers(project);
+    const requested = rawPaths.map((raw) => {
+      const { absolute, root } = this.parseRootPath(project, raw, project.root.id);
+      const member = this.memberForRoot(members, root);
+      if (isMachineMember(member)) throw new Error(`${raw} is on a machine root, whose claims need approval; claim it with wb git arc claims instead.`);
+      return { absolute, member, raw, relative: path.relative(member.repoRoot, absolute).replace(/\\/gu, "/") };
+    });
+    const touched = [...new Set(requested.map(({ member }) => member))];
+    const absolutes = requested.map(({ absolute }) => absolute);
+    const [classified, admission, slices] = await Promise.all([
+      this.runMembers(touched, async (member) => await this.local.classifyClaimPaths(
+        { cwd: member.repoRoot, threadId }, requested.filter((entry) => entry.member === member).map(({ absolute }) => absolute),
+      ), undefined, "read"),
+      this.checkActiveClaimPaths(project, threadId, absolutes),
+      thread.sliceHolds(absolutes),
+    ]);
+    const sliced = new Map(slices.flatMap(({ paths, sliceId }) => paths.map((absolute) => [comparable(absolute), sliceId] as const)));
+    const states = new Map(classified.map(({ member, result: state }) => [member, {
+      claimed: new Set(state.claimed),
+      dirty: new Set(state.dirty),
+      holders: new Map(state.collisions.flatMap((holder) => holder.paths.map((heldPath) => [heldPath, holder] as const))),
+      ignored: new Set(state.ignored),
+    }]));
+    const frozen = new Map((admission.pendingProposals ?? []).flatMap(({ paths, proposalId }) => paths.map((absolute) => [comparable(absolute), proposalId] as const)));
+    const paths = requested.map(({ absolute, member, raw, relative }): GitArcClaimCheckPath => {
+      const state = states.get(member)!;
+      const sliceId = sliced.get(comparable(absolute));
+      if (sliceId) return { path: raw, sliceId, state: "sliced" };
+      const proposalId = frozen.get(comparable(absolute));
+      if (proposalId) return { path: raw, proposalId, state: "frozen" };
+      if (state.claimed.has(relative)) return { path: raw, state: "claimed" };
+      const holder = state.holders.get(relative);
+      if (holder) return { owner: holder.owner, path: raw, state: "held", threadId: holder.threadId };
+      return { path: raw, state: state.dirty.has(relative) ? "dirty" : state.ignored.has(relative) ? "ignored" : "unclaimed" };
+    });
+    const visible = requested.filter((_entry, index) => paths[index]!.state !== "ignored").map(({ absolute }) => absolute);
+    const modeDenial = await thread.editDenial(visible);
+    if (modeDenial) return { denial: modeDenial, paths };
+    const active = classified.some(({ result }) => result.active);
+    return { denial: visible.length && !active ? "This thread has no active arc to claim into; start one with wb git plan start." : null, paths };
   }
 
   async findPlanClaimCollisions(

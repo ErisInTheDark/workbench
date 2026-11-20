@@ -14,6 +14,7 @@
  * - GitArcRestackEditsSchema/GitArcRestackEdits: drops, path strips and folds one restack applies together, optionally partially or as a dry run.
  * - GitArcClaimViewSchema/GitArcClaimView/GitArcClaimViewResultSchema/GitArcClaimViewResult: per-repository build view tree, held owners and mirror counts.
  * - GitArcHeldPathsSchema/GitArcHeldPaths/GitArcHeldPathsResultSchema/GitArcHeldPathsResult: per-repository held owners, the baseline tree holding their view bytes, and those bytes on request.
+ * - GitArcClaimCheckPathSchema/GitArcClaimCheckPath/GitArcClaimCheckResultSchema/GitArcClaimCheckResult: per-path claim state for tools writing from an agent shell, plus any denial.
  * - GitCheckpointProposalSchema/GitCheckpointProposal: durable proposal presentation.
  * - GitArcProposalCommitEntry: one proposal's commit choices inside a batched acceptance.
  * - GitArcProposalCommitManyResultSchema/GitArcProposalCommitManyResult: landed proposals and the first failure of a batch.
@@ -375,6 +376,12 @@ export const GitCheckpointRequestSchema = z.discriminatedUnion("action", [
     ...checkpointBaseRequest,
   }).strict(),
   z.object({
+    action: z.literal("arcCheck"),
+    /** Files the caller wants to write, existing or not: absolute, root-relative or root-qualified like other arc paths. */
+    paths: checkpointPaths,
+    ...checkpointBaseRequest,
+  }).strict(),
+  z.object({
     action: z.literal("restore"),
     checkpointCommit: nonEmptyString.optional(),
     confirmRestore: z.boolean().optional(),
@@ -472,6 +479,20 @@ export const GitArcHeldPathsSchema = GitArcClaimViewSchema.pick({ head: true, he
 export type GitArcHeldPaths = z.infer<typeof GitArcHeldPathsSchema>;
 export const GitArcHeldPathsResultSchema = z.object({ repositories: z.array(GitArcHeldPathsSchema) }).strict();
 export type GitArcHeldPathsResult = z.infer<typeof GitArcHeldPathsResultSchema>;
+
+export const GitArcClaimCheckPathSchema = z.discriminatedUnion("state", [
+  z.object({ path: nonEmptyString, state: z.enum(["claimed", "unclaimed", "dirty", "ignored"]) }).strict(),
+  z.object({ owner: nonEmptyString, path: nonEmptyString, state: z.literal("held"), threadId: nonEmptyString }).strict(),
+  z.object({ path: nonEmptyString, proposalId: nonEmptyString, state: z.literal("frozen") }).strict(),
+  z.object({ path: nonEmptyString, sliceId: nonEmptyString, state: z.literal("sliced") }).strict(),
+]);
+export type GitArcClaimCheckPath = z.infer<typeof GitArcClaimCheckPathSchema>;
+export const GitArcClaimCheckResultSchema = z.object({
+  /** Why no checked Git-visible path may be written or claimed now: the workflow mode, or no active arc. */
+  denial: nonEmptyString.nullable(),
+  paths: z.array(GitArcClaimCheckPathSchema),
+}).strict();
+export type GitArcClaimCheckResult = z.infer<typeof GitArcClaimCheckResultSchema>;
 
 const GitCheckpointCommitMessageSchema = z.object({
   description: z.string(),

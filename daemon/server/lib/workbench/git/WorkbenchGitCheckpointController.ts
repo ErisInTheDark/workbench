@@ -40,7 +40,7 @@ import GitArcRegistry, {
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
 import { createGitArcDiffPage, type GitArcDiffPage } from "workbench-shared/workbench/git/git-arc-diff-pages";
-import GitArcEditSessionController, { type GitArcEditArcPort } from "./GitArcEditSessionController";
+import GitArcEditSessionController, { type GitArcClaimPathStates, type GitArcEditArcPort } from "./GitArcEditSessionController";
 import { expandGitArcClaimPaths } from "./git-arc-claim-expansion";
 import GitArcPlanController, {
   createGitArcNoopResult,
@@ -255,7 +255,7 @@ export default class WorkbenchGitCheckpointController {
     this.editArcPort = {
       ownedClaimPaths: async identity => await this.findOwnedArcClaimPaths(identity),
       claimAndWrite: async input => await this.claimArcEditPaths(input),
-      findClaimCollisions: async (identity, paths) => await this.findEditClaimCollisions(identity, paths),
+      classifyClaimPaths: async (identity, paths) => await this.classifyClaimPaths(identity, paths),
       releaseClaims: async input => await this.removeFromArc(input),
     };
     this.editSessions = new GitArcEditSessionController(this.editArcPort);
@@ -1064,14 +1064,37 @@ export default class WorkbenchGitCheckpointController {
     return active?.phase === "active" ? getGitArcLiveClaimPaths(active) : null;
   }
 
-  private async findEditClaimCollisions({ cwd, threadId }: ControllerInput, paths: string[]) {
+  /** Who may write each path for this caller; paths are absolute or repository-relative, results repository-relative. */
+  async classifyClaimPaths({ cwd, threadId }: ControllerInput, paths: string[]): Promise<GitArcClaimPathStates> {
     const repository = await WorkbenchGitRepository.open(cwd);
-    return (await this.registry(repository).collisions({ threadId }, paths))
-      .map(({ entry, overlaps }) => ({
-        owner: (entry.phase === "plan" && entry.retainedArc ? entry.retainedArc.intentName : entry.intentName) || entry.threadId,
-        paths: [...new Set(overlaps.map(({ requestedPath }) => requestedPath))],
-        threadId: entry.threadId,
-      }));
+    const registry = this.registry(repository);
+    const [{ paths: visible, skippedIgnoredPaths }, entry] = await Promise.all([
+      partitionIgnoredGitArcPaths(repository, paths),
+      registry.find({ threadId }),
+    ]);
+    const active = entry?.phase === "active";
+    if (!visible.length) return { active, claimed: [], collisions: [], dirty: [], ignored: skippedIgnoredPaths, unclaimed: [] };
+    // Empty scopes would list the whole worktree, so changed paths are only read for requested visible paths.
+    const [collisions, changed] = await Promise.all([
+      registry.collisions({ threadId }, visible),
+      repository.listWorktreeChangedPaths(await repository.headOrNull(), visible),
+    ]);
+    const own = new GitArcPathSet(entry?.phase === "active" ? getGitArcLiveClaimPaths(entry) : []);
+    const owners = collisions.map(({ entry: holder, overlaps }) => ({
+      owner: (holder.phase === "plan" && holder.retainedArc ? holder.retainedArc.intentName : holder.intentName) || holder.threadId,
+      paths: [...new Set(overlaps.map(({ requestedPath }) => requestedPath))],
+      threadId: holder.threadId,
+    }));
+    const held = new Set(owners.flatMap(({ paths: heldPaths }) => heldPaths));
+    const dirty = new Set(changed);
+    const states: GitArcClaimPathStates = { active, claimed: [], collisions: owners, dirty: [], ignored: skippedIgnoredPaths, unclaimed: [] };
+    for (const candidate of visible) {
+      if (own.covers(candidate)) states.claimed.push(candidate);
+      else if (held.has(candidate)) continue;
+      else if (dirty.has(candidate)) states.dirty.push(candidate);
+      else states.unclaimed.push(candidate);
+    }
+    return states;
   }
 
   /**

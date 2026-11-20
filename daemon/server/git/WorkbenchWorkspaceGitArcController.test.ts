@@ -1737,6 +1737,57 @@ test("nested worktree files follow the worktree's own ignore rules, not the cont
   });
 });
 
+test("claim checks tell a shell tool which paths it may write, claim, or must leave alone", async context => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-claim-check-");
+  context.after(async () => await temporary.dispose());
+  const repo = await realpath(temporary.path);
+  const git = async (...args: string[]) => await execFileAsync("git", ["-C", repo, ...args], { windowsHide: true });
+  await git("init", "-q");
+  for (const file of ["mine.ts", "theirs.ts", "loose.ts", "proposed.ts", "sliced.ts", "free.ts"]) await writeFile(path.join(repo, file), "export {};\n", "utf8");
+  await writeFile(path.join(repo, ".gitignore"), "*.log\n", "utf8");
+  await git("add", ".");
+  await git("-c", "user.name=fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "-m", "base");
+  const root = { id: "repo", name: "repo", root: repo, rootPath: repo };
+  const project: AgentEndpointProjectResolution = {
+    cwd: repo, project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("repo"), kind: "git", root: repo, rootPath: repo, roots: [root] }, root,
+  };
+  const local = new WorkbenchGitCheckpointControllerImpl();
+  const controller = new WorkbenchWorkspaceGitArcController(local, new WorkbenchThreadTransitionCoordinator(), async rootPath => rootPath);
+  const start = async (threadId: string, intentName: string, paths: string[]) => await controller.execute(project, GitCheckpointRequestSchema.parse({
+    action: "planStart", cwd: repo, intentName, paths, threadId,
+  }));
+  await start("other", "their work", ["theirs.ts"]);
+  await start("caller", "my work", ["mine.ts", "proposed.ts", "sliced.ts"]);
+  await writeFile(path.join(repo, "proposed.ts"), "export const proposed = 1;\n", "utf8");
+  const proposal = await local.createProposal({ cwd: repo, threadId: "caller", title: "propose", description: "" });
+  await writeFile(path.join(repo, "loose.ts"), "export const loose = 1;\n", "utf8");
+  const moved = path.join(repo, "src", "moved.wts");
+  const requested = ["mine.ts", "theirs.ts", "loose.ts", "proposed.ts", "sliced.ts", "free.ts", moved, "debug.log"];
+  const thread = (denial: string | null) => ({
+    editDenial: async () => denial,
+    sliceHolds: async (paths: string[]) => [{ paths: paths.filter(candidate => candidate.endsWith("sliced.ts")), sliceId: "slice-1" }],
+  });
+
+  assert.deepEqual(await controller.checkClaimPaths(project, "caller", requested, thread(null)), {
+    denial: null,
+    paths: [
+      { path: "mine.ts", state: "claimed" },
+      { owner: "their work", path: "theirs.ts", state: "held", threadId: "other" },
+      { path: "loose.ts", state: "dirty" },
+      { path: "proposed.ts", proposalId: proposal.proposalId, state: "frozen" },
+      { path: "sliced.ts", sliceId: "slice-1", state: "sliced" },
+      { path: "free.ts", state: "unclaimed" },
+      { path: moved, state: "unclaimed" },
+      { path: "debug.log", state: "ignored" },
+    ],
+  });
+  assert.equal((await controller.checkClaimPaths(project, "caller", ["free.ts"], thread("Inspect denies edits."))).denial, "Inspect denies edits.");
+  const idle = await controller.checkClaimPaths(project, "idle", ["free.ts", "debug.log"], thread(null));
+  assert.match(idle.denial ?? "", /no active arc/u);
+  assert.deepEqual(idle.paths.map(({ state }) => state), ["unclaimed", "ignored"]);
+  assert.equal((await controller.checkClaimPaths(project, "idle", ["debug.log"], thread(null))).denial, null, "ignored files need no arc");
+});
+
 test("process documents hide, back up and restore in each document's own repository, through the real request schema", async context => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-process-documents-");
   context.after(async () => await temporary.dispose());

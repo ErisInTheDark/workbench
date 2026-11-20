@@ -30,7 +30,7 @@ const GitArcDriftComparisonSchema = z.array(z.object({
 export type GitArcDriftComparison = z.infer<typeof GitArcDriftComparisonSchema>;
 
 const GitArcFailureActionSchema = z.enum([
-  "planClaims", "arcClaims", "arcScope", "arcStatus", "arcTree", "arcHeld", "arcTreeFiles",
+  "planClaims", "arcClaims", "arcScope", "arcStatus", "arcTree", "arcHeld", "arcTreeFiles", "arcCheck",
   "arcAdoptSource",
   "arcTransferClaims",
   "plan", "planAdd", "planAdopt", "planRemove", "planStart",

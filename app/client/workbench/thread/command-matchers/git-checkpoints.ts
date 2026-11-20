@@ -40,6 +40,7 @@ export type GitArcCommandAction = WorkbenchGitArcOperation["action"];
 
 const ARC_MATCHER_IDS = {
   adopt: "git-arc.adopt",
+  check: "git-arc.check",
   claims: "git-arc.claims",
   scope: "git-arc.scope",
   status: "git-arc.status",
@@ -114,6 +115,7 @@ export const GIT_CHECKPOINT_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
   createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+status(?:\s|$)/iu, id: ARC_MATCHER_IDS.status, presentationName: "git_arc_status" }),
   createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+tree(?:\s|$)/iu, id: ARC_MATCHER_IDS.tree, presentationName: "git_arc_tree" }),
   createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+held(?:\s|$)/iu, id: ARC_MATCHER_IDS.held, presentationName: "git_arc_held" }),
+  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+check(?:\s|$)/iu, id: ARC_MATCHER_IDS.check, presentationName: "git_arc_check" }),
   createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+reword(?:\s|$)/iu, id: ARC_MATCHER_IDS.propose, presentationName: "git_arc_reword" }),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+rescind(?:\s|$)/iu,

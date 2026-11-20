@@ -2,7 +2,8 @@
  * Exports:
  * - GitArcEditOwner: thread identity plus the workspace root directory an edit session resolves paths against; claimedOnly
  *   owners (machine roots) apply and revert only already-claimed paths.
- * - GitArcEditArcPort: active-arc facts and claim publication borrowed from the checkpoint controller.
+ * - GitArcClaimPathStates: requested paths grouped by claim state for one caller.
+ * - GitArcEditArcPort: active-arc facts, claim classification and claim publication borrowed from the checkpoint controller.
  * - GitArcEditPendingCheck: absolute paths held by the caller's unsealed pending proposals.
  * - GitArcEditApplyAttempt: one apply attempt, blocked by sibling claims or applied (again reporting an already applied session).
  * - default GitArcEditSessionController: start, view, apply, revert and end one thread's edit session.
@@ -33,10 +34,25 @@ export interface GitArcEditOwner {
 
 type Identity = Pick<GitArcEditOwner, "threadId"> & { cwd: string };
 
+/** Requested paths (repository-relative) by who may write them; the caller's own claims win over overlapping holders. */
+export interface GitArcClaimPathStates {
+  /** Whether the caller has an active arc to claim into. */
+  active: boolean;
+  /** Guarded by the caller's active arc, active or baseline. */
+  claimed: string[];
+  /** Claimed by other threads; a path appears under each owner holding it. */
+  collisions: GitArcEditCollision[];
+  /** Unowned uncommitted changes: claiming them needs explicit adoption. */
+  dirty: string[];
+  ignored: string[];
+  /** Nobody holds them and they match HEAD, or do not exist. */
+  unclaimed: string[];
+}
+
 export interface GitArcEditArcPort {
   /** Every path the caller's active arc guards, active or baseline; null without an active arc. */
   ownedClaimPaths(identity: Identity): Promise<string[] | null>;
-  findClaimCollisions(identity: Identity, paths: string[]): Promise<GitArcEditCollision[]>;
+  classifyClaimPaths(identity: Identity, paths: string[]): Promise<GitArcClaimPathStates>;
   /** Claim the paths into the caller's active arc; `write` changes the worktree and must call `publish`. */
   claimAndWrite(input: Identity & {
     claimPaths: string[];
@@ -162,17 +178,13 @@ export default class GitArcEditSessionController {
 
   private async blockers(repository: WorkbenchGitRepository, identity: Identity, plan: GitArcEditPlan, checkPending: GitArcEditPendingCheck) {
     if (!plan.visiblePaths.length) return { collisions: [], dirty: [], pending: [] };
-    const [collisions, claimed, changed, pending] = await Promise.all([
-      this.arc.findClaimCollisions(identity, plan.visiblePaths),
-      this.arc.ownedClaimPaths(identity),
-      repository.listWorktreeChangedPaths(await repository.headOrNull(), plan.visiblePaths),
+    const [states, pending] = await Promise.all([
+      this.arc.classifyClaimPaths(identity, plan.visiblePaths),
       checkPending(plan.visiblePaths.map(filePath => repository.resolvePath(filePath))),
     ]);
-    const colliding = new Set(collisions.flatMap(({ paths }) => paths));
-    const own = new GitArcPathSet(claimed ?? []);
     return {
-      collisions,
-      dirty: changed.filter(filePath => !own.covers(filePath) && !colliding.has(filePath)),
+      collisions: states.collisions,
+      dirty: states.dirty,
       pending: pending.map(absolute => path.relative(repository.root, absolute).replace(/\\/gu, "/")),
     };
   }

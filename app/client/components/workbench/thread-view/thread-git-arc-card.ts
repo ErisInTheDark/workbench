@@ -111,6 +111,7 @@ function historyMeta(report: GitArcHistoryReport) {
 
 const ACTION_LABELS: Record<GitArcCommandAction, StepLabels> = {
   adopt: stepLabels("Adopting claims", "Adopted claims", "Failed to adopt claims"),
+  check: stepLabels("Checking claims", "Checked claims", "Failed to check claims"),
   claims: stepLabels("Updating claims", "Updated claims", "Failed to update claims"),
   compare: stepLabels("Comparing", "Compared", "Failed to compare"),
   continue: stepLabels("Continuing", "Continued", "Failed to continue"),
@@ -165,13 +166,13 @@ const START_WITH_ADOPTED_LABELS = stepLabels("Adopting changes and starting", "S
 const ADOPT_AND_START_LABELS = stepLabels("Adopting changes and starting", "Adopted changes and started", "Failed to adopt and start");
 
 const CARD_STYLES: Record<GitArcCommandAction, Exclude<GitArcCardStyle, "step">> = {
-  adopt: "card", claims: "card", compare: "card", continue: "card", diff: "card", edit: "cardPreview", held: "card", history: "card", plan: "card",
+  adopt: "card", check: "card", claims: "card", compare: "card", continue: "card", diff: "card", edit: "cardPreview", held: "card", history: "card", plan: "card",
   planStart: "card", propose: "card", release: "card", rescind: "card", restack: "cardPreview", restore: "cardPreview", scope: "cardPreview",
   stack: "card", start: "card", stash: "card", status: "card", tree: "card", unknown: "card", unstack: "card", unstash: "card",
 };
 
 const FAILURE_ACTIONS: Record<Exclude<GitArcCommandAction, "edit">, GitArcFailureAction> = {
-  adopt: "arcAdoptSource", claims: "arcClaims", compare: "compare", continue: "arcContinue", diff: "diff", held: "arcHeld", history: "arcHistory", plan: "planClaims",
+  adopt: "arcAdoptSource", check: "arcCheck", claims: "arcClaims", compare: "compare", continue: "arcContinue", diff: "diff", held: "arcHeld", history: "arcHistory", plan: "planClaims",
   planStart: "planStart", propose: "proposalCreate", release: "arcRelease", rescind: "proposalRescind", restack: "arcRestack", restore: "restore",
   scope: "arcScope", stack: "arcStack", start: "arcStart", stash: "arcStash", status: "arcStatus", tree: "arcTree", unknown: "unknown",
   unstack: "arcUnstack", unstash: "arcUnstash",
@@ -373,7 +374,7 @@ export function buildGitArcCard(input: {
     style,
     label: historyReport ? historyLabel(historyReport) : stepLabel(stateLabels, state),
     transferTarget: transfer,
-    subject: action === "held" || action === "history" || action === "tree" || action === "rescind" || action === "restack" || action === "status" || action === "scope" || releasedCount !== null ? null : subjectName,
+    subject: action === "check" || action === "held" || action === "history" || action === "tree" || action === "rescind" || action === "restack" || action === "status" || action === "scope" || releasedCount !== null ? null : subjectName,
     releasedCount,
     statusCounts: status ? createThreadGitArcStatusCounts(status) : null,
     iconLabel: transfer ? "release claims to subagent" : adoptFromSubagent ? "adopt claims from subagent" : `${action} git arc`,

@@ -47,6 +47,7 @@ import {
   GitCheckpointProposalSchema,
   GitCheckpointRequestSchema,
   type GitArcClaimViewResult,
+  type GitArcClaimCheckResult,
   type GitArcHeldPathsResult,
   type GitArcProposalCommitManyResult,
   type GitCheckpointRequest,
@@ -731,6 +732,16 @@ export default class WorkbenchGitArcFeature {
       if (effectiveRequest.action === "arcTreeFiles") {
         try {
           return await this.readTreeFiles(project, effectiveRequest, this.lifecycleSignal(signal));
+        } catch (error) {
+          throw new GitArcFailureException(await this.createFailure(project.project.id, effectiveRequest, error));
+        }
+      }
+      if (effectiveRequest.action === "arcCheck") {
+        try {
+          return Response.json(await this.workspaceController.checkClaimPaths(project, owner.threadId, effectiveRequest.paths, {
+            editDenial: async visible => await this.options.workflow?.readEditDenial(owner.threadId, visible, visible) ?? null,
+            sliceHolds: async paths => await this.options.taskSliceFences?.()?.heldPaths(owner.threadId, paths) ?? [],
+          }) satisfies GitArcClaimCheckResult);
         } catch (error) {
           throw new GitArcFailureException(await this.createFailure(project.project.id, effectiveRequest, error));
         }
@@ -1518,6 +1529,7 @@ export default class WorkbenchGitArcFeature {
       case "arcClaims": return Response.json(await this.controller.editArcClaims({ ...common, ...input }));
       case "arcAdoptSource": throw new Error("Source adoption requires canonical identity ingress.");
       case "arcTreeFiles": throw new Error("Tree reads answer before Git gates as arc-held frames.");
+      case "arcCheck": throw new Error("Claim checks answer through the workspace controller's member read gates.");
       case "proposalCommitMany": throw new Error("Batched acceptance reports per-proposal failures through its own ingress.");
       case "arcTransferClaims": throw new Error("Selected claim transfer requires canonical child identity ingress.");
       case "arcScope": return Response.json(await this.controller.readScope(common));

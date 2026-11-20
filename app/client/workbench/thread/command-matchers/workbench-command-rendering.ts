@@ -148,6 +148,7 @@ export const WORKBENCH_COMMAND_PRESENTATION_NAMES = [
   "git_arc_history_end",
   "git_arc_tree",
   "git_arc_held",
+  "git_arc_check",
   "git_arc_release",
   "git_arc_compare",
   "git_arc_diff",
@@ -180,7 +181,7 @@ export function isGitArcHistoryStep(value: string | null | undefined): value is 
 }
 
 export type WorkbenchGitArcOperation = {
-  action: "adopt" | "claims" | "scope" | "status" | "compare" | "continue" | "diff" | "edit" | "held" | "history" | "plan" | "planStart" | "propose" | "release" | "rescind" | "restack" | "restore" | "stack" | "start" | "stash" | "tree" | "unstack" | "unstash" | "unknown";
+  action: "adopt" | "check" | "claims" | "scope" | "status" | "compare" | "continue" | "diff" | "edit" | "held" | "history" | "plan" | "planStart" | "propose" | "release" | "rescind" | "restack" | "restore" | "stack" | "start" | "stash" | "tree" | "unstack" | "unstash" | "unknown";
   adoptPaths?: string[];
   removePaths?: string[];
   disown?: boolean;
@@ -585,6 +586,7 @@ function gitArcAction(name: WorkbenchCommandPresentationName): WorkbenchGitArcOp
     git_arc_history_undo: "history",
     git_arc_history_end: "history",
     git_arc_held: "held",
+    git_arc_check: "check",
     git_arc_tree: "tree",
     git_arc_propose: "propose",
     git_arc_release: "release",
@@ -603,6 +605,7 @@ function gitArcAction(name: WorkbenchCommandPresentationName): WorkbenchGitArcOp
 
 const GIT_ARC_ONGOING: Record<WorkbenchGitArcOperation["action"], string> = {
   adopt: "Adopting claims",
+  check: "Checking claims",
   claims: "Claiming files",
   compare: "Comparing changes",
   continue: "Continuing arc",
@@ -687,6 +690,7 @@ function renderGitArc(name: WorkbenchCommandPresentationName, args: { [key: stri
   };
   const matcherIds: Record<WorkbenchGitArcOperation["action"], string> = {
     adopt: "git-arc.adopt",
+    check: "git-arc.check",
     claims: "git-arc.claims",
     scope: "git-arc.scope",
     status: "git-arc.status",
@@ -715,7 +719,7 @@ function renderGitArc(name: WorkbenchCommandPresentationName, args: { [key: stri
     ? { gitCheckpointDiffs: 1 }
     : action === "restore"
       ? { gitCheckpointRestores: 1 }
-      : action === "held" || action === "history" || action === "propose" || action === "rescind" || action === "restack" || action === "scope"
+      : action === "check" || action === "held" || action === "history" || action === "propose" || action === "rescind" || action === "restack" || action === "scope"
         || action === "stack" || action === "tree" || action === "unstack"
         ? undefined
         : { gitCheckpointCreates: 1 };
