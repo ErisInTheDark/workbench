@@ -49,6 +49,9 @@ export const SUBSCRIPTION_PLANS: Partial<Record<WorkbenchHarness, HarnessPlans>>
   codex: {
     models: {
       "gpt-6.1-sol": GPT_6_1_SOL,
+      "gpt-6.2-astra": GPT_6_1_SOL, // relative: not measured, borrows GPT 6.1 sol
+      "gpt-6.2-sol": GPT_6_1_SOL, // relative: not measured, borrows GPT 6.1 sol
+      "gpt-6.1-terra": GPT_6_1_SOL, // relative: not measured, borrows GPT 6.1 sol
       "gpt-6-astra": GPT_6_1_SOL, // relative: not measured, borrows GPT 6.1 sol
       "gpt-6-sol": GPT_6_1_SOL, // relative: not measured, borrows GPT 6.1 sol
       "gpt-6-luna": GPT_6_1_SOL, // relative: not measured, borrows GPT 6.1 sol

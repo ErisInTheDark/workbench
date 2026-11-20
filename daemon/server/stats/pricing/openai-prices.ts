@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - OPENAI_PRICES: OpenAI API text-model rates from developers.openai.com model pages (checked 2026-10-01).
+ * - OPENAI_PRICES: OpenAI API text-model rates from developers.openai.com model pages (checked 2026-11-21).
  */
 import { createPriceCatalogue, rates, scaleRates, type ModelPrice, type TokenRates } from "./model-price.ts";
 
@@ -24,8 +24,11 @@ function price(
 }
 
 export const OPENAI_PRICES = createPriceCatalogue("OpenAI", [
+  price("gpt-6.2-astra", rates(8, 0.4, 40, 10), { long: true, fast: 2 }),
+  price("gpt-6.2-sol", rates(2, 0.1, 10, 2.5), { long: true, fast: 2 }),
   price("gpt-6-astra", rates(10, 1, 50, 12.5), { long: true, fast: 2 }),
   price("gpt-6.1-sol", rates(2, 0.1, 10, 2.5), { long: true, fast: 2 }),
+  price("gpt-6.1-terra", rates(1, 0.05, 5, 1.25), { long: true, fast: 2 }),
   price("gpt-6-sol", rates(2, 0.2, 10, 2.5), { long: true, fast: 2 }),
   price("gpt-6-luna", rates(0.1, 0.01, 0.5, 0.125), { long: true, fast: 2 }),
   price("gpt-5.6-sol", rates(4, 0.4, 20, 5), { aliases: ["gpt-5.6", "daybreak-blue"], long: true, fast: 2 }),

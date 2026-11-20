@@ -16,7 +16,7 @@ import { OPENAI_PRICES } from "./pricing/openai-prices.ts";
 import { OPENCODE_GO_PRICES } from "./pricing/opencode-go-prices.ts";
 import { OPENCODE_ZEN_PRICES } from "./pricing/opencode-zen-prices.ts";
 
-export const API_PRICING_CATALOG_DATE = "2026-11-12";
+export const API_PRICING_CATALOG_DATE = "2026-11-21";
 export const API_PRICING_POLICY_VERSION = 3;
 export type ApiPricingModelSource = "exact" | "inferred";
 /** `harness` is a bare id billed through the harness's own account; `namespace` names an API-billed source. */
