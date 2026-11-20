@@ -515,7 +515,8 @@ export default class WorkbenchGitArcFeature {
 
   private async resolveCatalogProject(cwd: string, ownerThreadId?: string): Promise<AgentEndpointProjectResolution> {
     const resolved = await this.options.resolveProjectFromCwd(cwd, ownerThreadId);
-    if ("root" in resolved && "roots" in resolved.project) return resolved;
+    // Gates, card reads and owner bindings key on the root, whichever folder inside it the caller runs from.
+    if ("root" in resolved && "roots" in resolved.project) return { ...resolved, cwd: resolved.root.root };
     const root = { id: resolved.project.id, name: resolved.project.id, root: resolved.cwd, rootPath: resolved.cwd };
     return {
       cwd: resolved.cwd,

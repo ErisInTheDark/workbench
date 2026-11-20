@@ -151,7 +151,7 @@ export default class WorkbenchThreadIdentityController {
     return this.remember(record);
   }
 
-  /** The thread owning Git arc state at `repositoryRoot`: any of its provider sessions must be bound there, whichever runs now. */
+  /** The thread owning Git arc state at `repositoryRoot`: any of its provider sessions must be bound at or inside it, whichever runs now. */
   async resolveGitArcThreadOwner(input: {
     projectId: string;
     repositoryRoot: string;
@@ -162,8 +162,7 @@ export default class WorkbenchThreadIdentityController {
       threadId: ThreadReferenceSchema.parse(input.threadId),
     });
     if (!identity) return null;
-    const location = this.relocations.key(input.repositoryRoot);
-    return identity.bindings.some(binding => this.relocations.key(binding.nativeLocation) === location)
+    return identity.bindings.some(binding => this.relocations.contains(input.repositoryRoot, binding.nativeLocation))
       ? { threadId: identity.threadId }
       : null;
   }

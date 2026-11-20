@@ -198,6 +198,25 @@ test("Git arc ownership resolves a thread bound at the repository, whatever prov
   } finally { controller.dispose(); }
 });
 
+test("a thread bound in a repository subfolder owns the repository's arc, while a sibling folder sharing its prefix does not", async () => {
+  const bound = (nativeLocation: string, id: string) => ({
+    ...record,
+    threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(id),
+    bindings: [{ ...record.bindings[0]!, nativeLocation, nativeThreadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse(`${id}-native`) }],
+  });
+  const inside = bound("C:/project/app", "inside");
+  const sibling = bound("C:/projectile", "sibling");
+  const controller = new WorkbenchThreadIdentityController(database({
+    listThreadIdentities: async () => [inside, sibling],
+  }), "win32");
+  await controller.start();
+  try {
+    const owner = async (threadId: typeof inside.threadId) => await controller.resolveGitArcThreadOwner({ projectId: record.projectId, repositoryRoot: "C:\\Project", threadId });
+    assert.deepEqual(await owner(inside.threadId), { threadId: inside.threadId });
+    assert.equal(await owner(sibling.threadId), null);
+  } finally { controller.dispose(); }
+});
+
 test("a thread that switched provider keeps one Git arc owner across both sessions", async () => {
   const switched = {
     ...record,

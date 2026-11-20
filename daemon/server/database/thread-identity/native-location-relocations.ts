@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - NativeLocationRelocation: one native location a project merge moved, and where it went.
- * - default NativeLocationRelocations: map native locations under relocated prefixes onto their destinations; read and record them.
+ * - default NativeLocationRelocations: map native locations under relocated prefixes onto their destinations, test whether
+ *   one location lies inside another, and read and record relocations.
  */
 import path from "node:path";
 import type Database from "better-sqlite3";
@@ -46,10 +47,24 @@ class NativeLocationRelocations {
     return nativeLocationKey(this.relocate(location), this.platform);
   }
 
+  /** Whether `location` is `root` or inside it, after relocating both. */
+  contains(root: string, location: string) {
+    const rootKey = this.key(root);
+    return this.isAtOrUnder(this.key(location), rootKey.endsWith(this.separator) ? rootKey.slice(0, -1) : rootKey);
+  }
+
+  private get separator() {
+    return this.platform === "win32" ? "\\" : "/";
+  }
+
+  private isAtOrUnder(key: string, prefix: string) {
+    return key === prefix || key.startsWith(`${prefix}${this.separator}`);
+  }
+
   private relocateOnce(location: string) {
     const key = nativeLocationKey(location, this.platform);
-    const separator = this.platform === "win32" ? "\\" : "/";
-    const entry = this.entries.find(candidate => key === candidate.key || key.startsWith(`${candidate.key}${separator}`));
+    const separator = this.separator;
+    const entry = this.entries.find(candidate => this.isAtOrUnder(key, candidate.key));
     if (!entry) return location;
     const spelling = nativeSpelling(location, this.platform);
     const suffix = (nativeLocationKey(spelling, this.platform) === key ? spelling : key).slice(entry.key.length);

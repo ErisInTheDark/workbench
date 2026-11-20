@@ -252,6 +252,21 @@ test("a thread with no Git arc identity for the repository gets a typed rejectio
     [false, "arcHeld", "unmanagedRepository"]);
 });
 
+test("a caller in a repository subfolder reaches its arc at the repository root", async () => {
+  const root = { id: "project", name: "project", root: "C:/Git/Project", rootPath: "C:/Git/Project" };
+  const feature = waitFeature({
+    resolveProjectFromCwd: async (cwd: string) => ({
+      cwd, root, project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), kind: "git", root: root.root, rootPath: root.rootPath, roots: [root] },
+    }),
+  });
+  const internal = feature as unknown as { controller: { readHeldPaths: (input: { cwd: string }) => Promise<object> } };
+  const reads: string[] = [];
+  internal.controller.readHeldPaths = async input => { reads.push(input.cwd); return { repoRoot: root.root, paths: [] }; };
+  const response = await feature.executeRequest({ action: "arcHeld", cwd: "C:/Git/Project/fixtures/probe", threadId: "thread" });
+  assert.equal(response.ok, true, await response.clone().text());
+  assert.deepEqual(reads, [root.root]);
+});
+
 test("a caller's arc owner is its thread alone, whatever provider runs it or a stale caller names", async () => {
   const feature = waitFeature();
   const internal = feature as unknown as { controller: { readHeldPaths: (input: { threadId: string }) => Promise<object> } };
