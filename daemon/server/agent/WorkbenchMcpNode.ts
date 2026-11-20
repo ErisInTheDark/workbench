@@ -32,6 +32,7 @@ const REQUIRED_REGISTRATIONS = [
   "projectSnapshot",
   "reloadController",
   "threadGit",
+  "threadHandoffs",
   "threadIdentity",
   "threadState",
 ] as const satisfies readonly (keyof DaemonRuntimeObjects)[];
@@ -81,6 +82,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       isWorkbenchRootCaller: caller => isSamePath(caller.cwd, context.legacyMigrationProjectRoot),
       readLocalCapabilities: () => settings.readLocalCapabilities(),
       readModeToolDenial: async (threadId, toolName, input) => await build.get("threadWorkflow").readToolDenial(threadId, toolName, input),
+      isCompacting: threadId => build.get("threadHandoffs").isCompacting(threadId),
       readShellLimit: async (threadId, command) => {
         const rule = matchSubagentShellRule(await build.get("database").readSubagentShellLimitRules(threadId), command);
         return rule ? { limitMs: rule.limitMs, label: rule.label, reason: renderSubagentShellPolicyStopReason(rule) } : null;

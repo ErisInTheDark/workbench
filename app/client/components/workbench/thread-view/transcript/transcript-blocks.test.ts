@@ -1,6 +1,7 @@
 /*
  * No exports. Tests protect which items a compaction folds as its handoff work: a Workbench compaction takes the turn's later
- * work but never steers held for the fresh session, while older native and failed compactions leave the turn's work alone.
+ * work but never steers, showing delivered ones above it and held ones below, while older native and failed compactions leave
+ * the turn's work alone.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -31,10 +32,12 @@ function shape(items: readonly ThreadItem[]) {
       : [entry.block.kind, getRenderableBlockItems(entry.block).map(item => item.id)]);
 }
 
-test("a Workbench compaction folds the turn's later work, but held steers stay outside for the fresh session", () => {
+test("a Workbench compaction folds the turn's later work; steers delivered during it show above it, held ones below for the fresh session", () => {
+  const delivered = { ...steer, id: "delivered" };
   for (const status of ["inProgress", "completed"] as const) {
-    assert.deepEqual(shape([commentary("before"), compaction(status), commentary("lookup"), heldSteer, commentary("notes")]), [
+    assert.deepEqual(shape([commentary("before"), compaction(status), commentary("lookup"), delivered, heldSteer, commentary("notes")]), [
       ["agentCommentarySequence", ["before"]],
+      ["item", ["delivered"]],
       ["compaction", ["lookup", "notes"]],
       ["item", ["steer"]],
     ], status);

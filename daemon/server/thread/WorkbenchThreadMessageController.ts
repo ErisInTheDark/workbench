@@ -76,8 +76,11 @@ export interface WorkbenchThreadMessageControllerOptions {
   };
 }
 
-/** What the sender learns: `held` when its message waits for the target's user instead of compacting their thread or dropping its questionnaire. */
-type WorkbenchThreadMessageSendResult = { held?: true };
+/**
+ * What the sender learns: `held` when its message waits for the target's user instead of compacting their thread or dropping its
+ * questionnaire; `queued` when it waits behind the target's running compaction.
+ */
+type WorkbenchThreadMessageSendResult = { held?: true; queued?: true };
 
 /** Names no workflow, so the child keeps the one it was created with. */
 function buildSubagentPromptContext(name: string, workbenchOrigin: string | undefined): WorkbenchMessageContext {
@@ -400,6 +403,7 @@ export default class WorkbenchThreadMessageController {
       ...(entry?.entryKind === "thread" ? { hold: "user" as const } : {}),
     });
     if (admitted.kind === "held") return { held: true };
+    if (admitted.kind === "queued") return { queued: true };
     if (question) {
       const response = createEmptySubagentQuestionnaireResponse(question.request);
       const replaced = new Error("The captured questionnaire was replaced.");

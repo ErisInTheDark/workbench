@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, full thread stop, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, questionnaire hold, virtual-steer routing, compaction-queue adoption, agent messages held for the user, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, full thread stop, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, questionnaire hold, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -52,7 +52,7 @@ export interface WorkbenchThreadActionOwners {
   components: Pick<import("../skills/WorkbenchComponentsController").default, "extensions" | "images" | "keep" | "kept" | "results">;
   /** Messages a held questionnaire keeps for its answer, released undelivered when stop dismisses it. */
   questionnaireSteers: Pick<WorkbenchQuestionnaireSteerController, "hold" | "release">;
-  autoCompact: Pick<WorkbenchThreadAutoCompactController, "observe" | "submit" | "adopt">;
+  autoCompact: Pick<WorkbenchThreadAutoCompactController, "observe" | "submit" | "adopt" | "queueBehindCompaction">;
   compaction: Pick<WorkbenchThreadCompactionController, "compact">;
   approvals: Pick<WorkbenchApprovalController, "list">;
   reconciliation: Pick<WorkbenchTranscriptReconciliationController, "reconcile">;
@@ -364,6 +364,14 @@ export default class WorkbenchThreadActionController {
   async adoptCompactionQueue(threadId: WorkbenchThreadId, handoff: CompactionQueueHandoff) {
     const { identity, harness, provider } = await this.target(threadId);
     await this.owners.autoCompact.adopt(identity.threadId, provider, handoff, this.delivery(harness, identity.threadId));
+  }
+
+  /** An agent message to a compacting thread waits in its compaction queue, encoded as held agent messages are; false when nothing compacts. */
+  async queueAgentMessage(threadId: string, message: WorkbenchAgentMessage) {
+    const { identity, harness } = await this.target(threadId);
+    return await this.owners.autoCompact.queueBehindCompaction(identity.threadId, {
+      clientMessageId: randomUUID(), intent: "continue", input: [createWorkbenchTextInput(createWorkbenchAgentMessageText(message))],
+    }, this.delivery(harness, identity.threadId));
   }
 
   /** Direct sends go through the provider's own admission; queued deliveries reuse the admission their compaction holds. */

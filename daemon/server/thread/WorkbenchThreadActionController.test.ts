@@ -1,4 +1,4 @@
-/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, questionnaire hold before compaction, undelivered steer resend/dismiss, user shell stops and agent-message redelivery. */
+/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, questionnaire hold before compaction, undelivered steer resend/dismiss, user shell stops, agent messages queued behind compaction and agent-message redelivery. */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
@@ -55,6 +55,7 @@ function fixture(providerWarning?: string) {
       observe: async () => "noCache",
       submit: async (_threadId, _provider, message, deliver, options) => deliver(message, options ?? {}),
       adopt: unused,
+      queueBehindCompaction: unused,
     },
     compaction: { compact: unused },
     approvals: { list: () => [] },
@@ -596,6 +597,31 @@ test("a held agent message is recorded pending on the latest turn, needs the use
     .map(message => [message.intent, message.input[0]!.text.includes("note waiting")]), [["steer", true]]);
   assert.deepEqual((next.recorded as Array<{ publicItemId: string; entry: { status: string } }>)
     .map(entry => [entry.publicItemId, entry.entry.status]), [["waiting", "dismissed"]]);
+});
+
+test("an agent message to a compacting thread joins its queue as agent-message input, delivered inside the compaction's admission", async () => {
+  const f = fixture();
+  const ticket = Object.freeze({ threadId: "wb-thread" }) as never;
+  const within: Array<{ input: unknown; admission: unknown }> = [];
+  f.owners.providers.submitWithinAdmission = (async (_key: string, input: { input: unknown }, admission: unknown) => {
+    within.push({ input: input.input, admission });
+    return { kind: "steered", turnId: "fresh-turn" };
+  }) as never;
+  let compacting = true;
+  f.owners.autoCompact.queueBehindCompaction = async (threadId, message, deliver) => {
+    assert.equal(threadId, "wb-thread");
+    if (!compacting) return false;
+    assert.equal(message.intent, "continue");
+    await deliver(message, { admission: ticket });
+    return true;
+  };
+  const sent = { message: "audit pass ready", senderName: "parent agent", senderThreadId: "parent" };
+  assert.equal(await f.controller.queueAgentMessage("wb-thread", sent), true);
+  assert.equal(within.length, 1);
+  assert.equal(within[0]!.admission, ticket);
+  assert.equal(readWorkbenchAgentMessageInput(within[0]!.input as never)?.message, "audit pass ready");
+  compacting = false;
+  assert.equal(await f.controller.queueAgentMessage("wb-thread", sent), false);
 });
 
 test("overlapping turn starts resend each stranded agent message once", async () => {

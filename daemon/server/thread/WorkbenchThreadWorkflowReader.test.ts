@@ -1,6 +1,6 @@
 /*
  * No production exports. Tests pinned instruction layers over current files, and mode denials: claimed edits vs gitignored ones,
- * process document exemptions, tool and arc worktree denials, the pre-mode and compaction locks, the coordination gate on waits after a settle, the first declared mode standing in
+ * process document exemptions, tool and arc worktree denials, the pre-mode, compaction-recovery and compacting locks, the coordination gate on waits after a settle, the first declared mode standing in
  * for an undeclared one, and that thread_state is never denied.
  */
 import assert from "node:assert/strict";
@@ -17,8 +17,9 @@ const review: WorkflowMode = { name: "Review", icon: "flag", color: null, proofs
 const locked: WorkflowMode = { ...review, name: "Locked", deny: ["edit"] };
 const nothingPinned = { base: null, skills: new Map() };
 
-function reader(ledger: WorkflowLedgerEntry[], modes: WorkflowMode[] = [review, locked], checklists: ProofOfWorkChecklist[] = []) {
+function reader(ledger: WorkflowLedgerEntry[], modes: WorkflowMode[] = [review, locked], checklists: ProofOfWorkChecklist[] = [], compacting = false) {
   return new WorkbenchThreadWorkflowReader({
+    isCompacting: () => compacting,
     readSelection: async () => ({ workflowIds: ["default"] }),
     readSkills: async () => [],
     readProjectRoot: async () => root,
@@ -47,6 +48,7 @@ function pinned(skillPaths: string[]) {
     rebuildPrefixHash: async () => "hash",
   });
   const workflow = new WorkbenchThreadWorkflowReader({
+    isCompacting: () => false,
     readSelection: async () => ({ workflowIds: ["default"] }),
     readSkills: async () => skillPaths.map((skillPath, index) => ({ path: skillPath, name: `skill${index}`, source: "user" as const, activatedAt: index })),
     readProjectRoot: async () => root,
@@ -127,6 +129,18 @@ test("an unrecovered compaction denies every edit and worktree tool until its ch
   const recovered = compacted({ kind: "proof", proof: { proofs: { "compaction.narrative": "request, plan" } } });
   assert.equal(await recovered.readEditDenial("t", [claimed], [claimed]), null);
   assert.equal(await recovered.readToolDenial("t", "git_arc_restore"), null);
+});
+
+test("while compacting, long waits and user MCP server calls are refused; compaction, transcript and other tools stay open", async () => {
+  const open: WorkflowMode = { ...review, name: "Open", deny: [] };
+  const compacting = reader([{ kind: "mode", mode: "Open" }], [open], [], true);
+  for (const tool of ["message_wait", "subagent_wait", "git_arc_wait", "subagent_queue", "request_user_input", "shell_wait", "mcp_call"]) {
+    assert.notEqual(await compacting.readToolDenial("t", tool), null, tool);
+  }
+  for (const tool of ["compaction_note", "compaction_finish", "transcript_read", "thread_state", "shell", "rg"]) {
+    assert.equal(await compacting.readToolDenial("t", tool), null, tool);
+  }
+  assert.equal(await reader([{ kind: "mode", mode: "Open" }], [open]).readToolDenial("t", "message_wait"), null, "not compacting");
 });
 
 test("after a settle, subagent_wait waits for the coordination checklist answered after it; other tools stay open", async () => {

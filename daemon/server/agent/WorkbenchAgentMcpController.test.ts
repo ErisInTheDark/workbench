@@ -1790,6 +1790,66 @@ test("a subagent's rg call ends at its parent's shell policy cap, matched as its
   }
 });
 
+test("while compacting, Workbench tools stop after 5 s except the compaction tools, and shells time out after 5 s unless set, at most 30 s", async () => {
+  const caps: Array<{ fire: () => void; delayMs: number }> = [];
+  const requestRegistry = new WorkbenchAgentMcpRequestRegistry(undefined, Date.now, (fire, delayMs) => {
+    caps.push({ fire, delayMs });
+    return () => undefined;
+  });
+  const reference = {
+    threadId: WorkbenchThreadIdSchema.parse("compacting"), turnId: "turn", itemId: "item",
+    sourceId: "source", parentId: "source", tool: "shell", arguments: {}, startedAt: 0,
+  } as WorkbenchToolTranscriptReference;
+  const timeouts: Array<number | undefined> = [];
+  const searching = deferred<void>();
+  let compacting = true;
+  const controller = new WorkbenchAgentMcpController({
+    tools: () => ({
+      caller: async () => ({ harness: "codex", threadId: reference.threadId, cwd: process.cwd() }),
+      describe: async () => ({ shellDescription: "test" }),
+      patchClaims: async () => "",
+      prepareExecution: async request => {
+        timeouts.push(request.timeoutMs);
+        return preparedShell(process.cwd()).run;
+      },
+      transcript: { start: async () => reference, finish: async () => {} },
+    }),
+    daemonOrigin: "http://127.0.0.1:4500", requestRegistry,
+    isCompacting: threadId => compacting && threadId === reference.threadId,
+    executeShell: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+    executeCommand: async (request, signal) => request.path.includes("compaction") ? new Response("Recorded note 1.\n")
+      : await new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        searching.resolve();
+      }),
+  });
+  const scope = { clientScope: "client", projectLocal: false, provider: "codex", subagent: false };
+  let requestId = 0;
+  const call = (name: string, args: Record<string, unknown>) => controller.call(scope, {
+    arguments: args, meta: { threadId: "native-thread" }, name, requestId: ++requestId, signal: new AbortController().signal,
+  });
+  try {
+    const searched = call("rg", { args: ["needle"] });
+    await searching.promise;
+    assert.deepEqual(caps.map(cap => cap.delayMs), [5_000]);
+    caps[0]!.fire();
+    const stopped = await searched;
+    assert.ok(stopped.kind === "result" && stopped.result.isError);
+    assert.match(responseText(stopped.result), /at most 5 s while compacting/u);
+
+    const noted = await call("mcp_call", { server: "wb", tool: "compaction_note", arguments: { text: "next step" } });
+    assert.ok(noted.kind === "result" && !noted.result.isError, noted.kind === "result" ? responseText(noted.result) : noted.kind);
+    assert.equal(caps.length, 1, "compaction tools run uncapped");
+
+    for (const timeout_ms of [undefined, 10_000, 120_000]) await call("shell", { command: "pnpm test", ...timeout_ms ? { timeout_ms } : {} });
+    compacting = false;
+    await call("shell", { command: "pnpm test", timeout_ms: 120_000 });
+    assert.deepEqual(timeouts, [5_000, 10_000, 30_000, 120_000]);
+  } finally {
+    requestRegistry.dispose();
+  }
+});
+
 test("the user stops a running Workbench tool from its row, whether called directly or through mcp_call on server wb", async () => {
   let now = 0;
   const requestRegistry = new WorkbenchAgentMcpRequestRegistry(undefined, () => now);

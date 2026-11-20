@@ -3,6 +3,7 @@
  * - PRE_MODE_DENIAL: why a tool is refused before the thread's first mode.
  * - describeModeToolDenial/describeModeEditDenial: why the current mode refuses a tool or file edits.
  * - describeCompactionEditDenial: why an unrecovered compaction refuses edits.
+ * - describeCompactingToolDenial: why a long wait or user MCP server call is refused while the thread compacts.
  * - describeCoordinationWaitDenial: why a subagent wait after a settle is refused until the coordination checklist is filed.
  * - isWorkflowDenialText: whether tool output carries any of these refusals, including inside a wrapper's own failure text.
  */
@@ -24,6 +25,10 @@ export function describeCompactionEditDenial(owed: readonly string[]) {
   return `Context was compacted; edits need ${describeCompactionRecovery(owed)} first.`;
 }
 
+export function describeCompactingToolDenial(toolName: string) {
+  return `This thread is compacting, so ${toolName} is refused: long waits and user MCP server calls wait until it ends, and so do messages to you. Finish with compaction_finish.`;
+}
+
 export function describeCoordinationWaitDenial(ids: readonly string[]) {
   return `${SUBAGENT_WAIT_TOOL} needs the ${COORDINATION_CHECKLIST} checklist (${ids.join(", ")}) filed after your latest settle. File it with ${THREAD_STATE_TOOL} first.`;
 }
@@ -32,6 +37,7 @@ const DENIAL_PATTERNS = [
   /(?:^|[\s:])[^\s:]+ mode denies \S/u,
   /No mode entered yet; only \S/u,
   /Context was compacted; edits need \S/u,
+  /This thread is compacting, so \S+ is refused/u,
   /needs the \S+ checklist \([^)]*\) filed after your latest settle/u,
 ];
 

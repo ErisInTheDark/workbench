@@ -7,7 +7,7 @@
  * - AutoCompactRunOptions: one admission's policy, held lane ticket, per-cause choice, and hold run instead of compacting a due thread.
  * - QueuedMessageDelivery: admit one message directly, or inside the admission whose ticket it carries.
  * - default WorkbenchThreadAutoCompactController: own observed eligibility and its cause (singly or from batched facts; size, idle or stale-prefix due) and
- *   compact-before-message policy, including held questionnaire answers, user messages queued behind compaction, queues handed over by a
+ *   compact-before-message policy, including held questionnaire answers, user and agent messages queued behind compaction, queues handed over by a
  *   retiring generation, bouncing sends that expected no compaction, and holding messages whose sender holds rather than compacts;
  *   also answers whether a thread's provider cache is cold, for compaction's route and auto resume.
  */
@@ -235,6 +235,12 @@ export default class WorkbenchThreadAutoCompactController {
     });
   }
 
+  /** Join the thread's running compaction queue, releasing the sender at once; false when nothing compacts. */
+  async queueBehindCompaction(threadId: string, message: QueuedThreadMessage, deliver: QueuedMessageDelivery) {
+    this.lifetime.signal.throwIfAborted();
+    return await this.compaction.enqueue(threadId, message, (merged, ticket) => deliver(merged, { admission: ticket }));
+  }
+
   /**
    * A user message joins a running compaction's queue, or starts a due compaction as that queue's first message;
    * either way the sender is released at once while compaction keeps admission. Otherwise it is delivered now.
@@ -249,7 +255,7 @@ export default class WorkbenchThreadAutoCompactController {
     this.lifetime.signal.throwIfAborted();
     const mark = options.mark ?? (() => {});
     const deliverQueued = (merged: QueuedThreadMessage, ticket: WorkbenchThreadAdmissionTicket) => deliver(merged, { admission: ticket });
-    const joinedQueue = await this.compaction.enqueue(threadId, message, deliverQueued);
+    const joinedQueue = await this.queueBehindCompaction(threadId, message, deliver);
     mark("compaction-queue");
     if (joinedQueue) return { kind: "queued" };
     if (options.skipAutoCompact) return await deliver(message, { skipAutoCompact: true });

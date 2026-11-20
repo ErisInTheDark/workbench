@@ -5,6 +5,7 @@
  *   model step, then a forced compaction), the compaction session the `compaction_*` tools build (in the live turn or a hidden compaction
  *   turn), completion with a durable handoff before any interrupt, the move to a fresh native session, and the turn that continues the work.
  *   On a cold provider cache it builds the handoff itself and runs the hidden turn on the fresh session, recovering context there.
+ *   Also answers whether a thread is compacting now.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -109,6 +110,11 @@ export default class WorkbenchThreadHandoffController {
   constructor(private readonly ports: WorkbenchThreadHandoffPorts) {}
 
   hasPendingWork() { return this.#sessions.size > 0 || this.#forcing.size > 0 || this.#pending.size > 0; }
+
+  /** From a hidden compaction turn opening or `compaction_start` until the fresh session takes over or the compaction fails. */
+  isCompacting(threadId: WorkbenchThreadId) {
+    return this.#sessions.has(threadId) || this.#opening.has(threadId);
+  }
 
   /** Compaction work turns never move thread lifecycle. */
   isCompactionTurn(threadId: WorkbenchThreadId, turnId: WorkbenchTurnId) {

@@ -3,7 +3,7 @@
  * - WorkbenchThreadWorkflowPorts: where one thread's instruction selection, skills, pinned instructions and workflow ledger come from.
  * - WorkbenchThreadWorkflow: a thread's resolved overlays, ledger, current mode and process documents.
  * - default WorkbenchThreadWorkflowReader: own reading a thread's workflow state from the instructions it was given, and the edit and
- *   tool denials its lock state, coordination gate and current mode impose.
+ *   tool denials its lock state, running compaction, coordination gate and current mode impose.
  */
 import path from "node:path";
 import { z } from "workbench-shared/schema";
@@ -11,7 +11,8 @@ import { parseProcessDocumentRevision } from "workbench-shared/workbench/git/git
 import type { WorkbenchInstructionSelection } from "workbench-shared/workbench/provider/provider-input";
 import type { WorkbenchThreadSkill } from "workbench-shared/workbench/thread/thread-skill-state";
 import {
-  describeCompactionEditDenial, describeCoordinationWaitDenial, describeModeEditDenial, describeModeToolDenial, PRE_MODE_DENIAL,
+  describeCompactingToolDenial, describeCompactionEditDenial, describeCoordinationWaitDenial, describeModeEditDenial, describeModeToolDenial,
+  PRE_MODE_DENIAL,
 } from "workbench-shared/workbench/thread/workflow-denials";
 import {
   awaitsFirstMode, compactionRecoveryNeeds, currentProcessDocuments, currentWorkflowMode, effectiveWorkflowMode, findWorkflowMode,
@@ -20,9 +21,15 @@ import {
 import {
   mergeWorkbenchInstructionLayers, readWorkbenchInstructionBaseLayers, readWorkbenchSkillLayers, type WorkbenchInstructionOverlays,
 } from "../lib/workbench/instructions/instruction-overlay-catalogue";
+import { WORKBENCH_LONG_WAIT_TOOLS } from "../lib/workbench/commands/long-wait-tools";
 import { comparableSkillPath, type PinnedInstructions } from "./WorkbenchThreadInstructionPins";
 
+/** Reaches user-added MCP servers; on server wb it resolves to the target tool before any gate sees it. */
+const MCP_CALL_TOOL = "mcp_call";
+
 export interface WorkbenchThreadWorkflowPorts {
+  /** The thread is compacting now, so messages to it wait until compaction ends. */
+  isCompacting(threadId: string): boolean;
   readSelection(threadId: string): Promise<WorkbenchInstructionSelection>;
   readSkills(threadId: string): Promise<readonly WorkbenchThreadSkill[]>;
   readProjectRoot(threadId: string): Promise<string | null>;
@@ -128,7 +135,8 @@ export default class WorkbenchThreadWorkflowReader {
   }
 
   /**
-   * thread_state can never be denied, so a lock, the coordination gate or a denying mode can always be left. Edit denials and the compaction lock also
+   * thread_state can never be denied, so a lock, the coordination gate or a denying mode can always be left. A compacting thread's long
+   * waits and user MCP server calls are refused. Edit denials and the compaction lock also
    * cover Git arc tools that write the worktree; `read` names native file-read tools. Process documents are editable in every
    * mode, so restoring one from its backups is too, though the locks still hold.
    */
@@ -137,6 +145,10 @@ export default class WorkbenchThreadWorkflowReader {
     const state = await this.#state(threadId);
     const worktreeTool = isWorktreeTool(toolName);
     if (awaitsFirstMode(state.ledger, state.overlays.modes)) return PRE_MODE_TOOLS.has(toolName) ? null : PRE_MODE_DENIAL;
+    // Nothing could wake a wait while compaction holds every message.
+    if ((WORKBENCH_LONG_WAIT_TOOLS.has(toolName) || toolName === MCP_CALL_TOOL) && this.ports.isCompacting(threadId)) {
+      return describeCompactingToolDenial(toolName);
+    }
     const lock = this.#lockDenial(state, worktreeTool);
     if (lock) return lock;
     const coordination = toolName === SUBAGENT_WAIT_TOOL ? coordinationWaitNeeds(state.ledger, state.overlays.checklists) : [];

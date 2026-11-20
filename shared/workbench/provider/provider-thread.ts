@@ -54,8 +54,11 @@ export interface WorkbenchAgentMessageAdmission {
   kind: "started" | "steered";
   turnId: string;
 }
-/** An agent message's outcome: admitted, or held for its user's next turn because compaction was due or a questionnaire awaits its answer. */
-export type WorkbenchAgentMessageResult = WorkbenchAgentMessageAdmission | { kind: "held" };
+/**
+ * An agent message's outcome: admitted, held for its user's next turn because compaction was due or a questionnaire awaits its answer,
+ * or queued behind the thread's running compaction.
+ */
+export type WorkbenchAgentMessageResult = WorkbenchAgentMessageAdmission | { kind: "held" } | { kind: "queued" };
 export interface WorkbenchAgentMessageInput {
   threadId: string;
   cwd: string;

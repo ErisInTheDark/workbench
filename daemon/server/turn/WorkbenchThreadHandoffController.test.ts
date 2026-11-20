@@ -114,8 +114,10 @@ test("reminders start at the notice threshold and the force threshold stops the 
 
 test("a live compaction carries included results verbatim, notes and state, and completes before the turn stops", async () => {
   const f = fixture();
+  assert.equal(f.owner.isCompacting(threadId), false);
   assert.match(await f.owner.start(threadId), /body of wb\/compaction\/procedure\.md/u);
   assert.deepEqual(f.events, ["record:started", "queue opened"]);
+  assert.equal(f.owner.isCompacting(threadId), true);
   await f.owner.observeUsage({ threadId, contextTokens: 960_000, modelContextWindow: null });
   assert.deepEqual(f.offers, [], "a started compaction is neither reminded nor forced");
 
@@ -124,7 +126,9 @@ test("a live compaction carries included results verbatim, notes and state, and 
   await assert.rejects(f.owner.include(threadId, ["missing"]), /no such item/u);
   f.owner.note(threadId, "the flake is in the retry loop; see item-2");
   await f.owner.finish(threadId, "ref:abc");
+  assert.equal(f.owner.isCompacting(threadId), true, "until the fresh session takes over");
   await f.settled();
+  assert.equal(f.owner.isCompacting(threadId), false);
 
   assert.deepEqual(f.events, [
     "record:started", "queue opened", "record:completed", "interrupt", "replaceSession", "freshSession", "queue delivered",
@@ -163,6 +167,8 @@ test("a hidden compaction turn is a known work turn, and resolves once the threa
   const f = fixture();
   let resolved = false;
   const work = f.owner.compactInTurn(threadId, Object.freeze({ threadId })).then(() => { resolved = true; });
+  await f.until("startCompactionTurn:true");
+  assert.equal(f.owner.isCompacting(threadId), true, "while the hidden turn opens");
   await f.until("record:started");
   assert.equal(f.owner.isCompactionTurn(threadId, workTurn), true);
   assert.equal(f.owner.isCompactionTurn(threadId, liveTurn), false);
@@ -172,6 +178,7 @@ test("a hidden compaction turn is a known work turn, and resolves once the threa
   assert.equal(resolved, true);
   assert.deepEqual(f.events, ["startCompactionTurn:true", "record:started", "record:completed", "interrupt", "replaceSession", "freshSession"]);
   assert.equal(f.owner.isCompactionTurn(threadId, workTurn), false);
+  assert.equal(f.owner.isCompacting(threadId), false);
 });
 
 test("a hidden compaction turn waits for its own end, even before the provider reports it running", async () => {

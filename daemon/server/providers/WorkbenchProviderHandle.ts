@@ -70,6 +70,11 @@ export interface WorkbenchProviderHandleOptions {
   holdAgentMessage?: (threadId: string, message: WorkbenchAgentMessage) => Promise<void>;
   /** Inside the thread's admission: a started turn would drop a questionnaire that only an answer can continue. */
   awaitsQuestionnaireAnswer?: (threadId: string) => Promise<boolean>;
+  /**
+   * Before admission, which a running compaction holds: queue the message behind it instead; false when nothing compacts, or when
+   * `holds` and the thread awaits a questionnaire answer, so admission holds it there.
+   */
+  queueAgentMessage?: (threadId: string, message: WorkbenchAgentMessage, policy: { holds: boolean }) => Promise<boolean>;
   onMessageAdmitted?: (admission: WorkbenchProviderMessageAdmission) => Promise<void> | void;
 }
 
@@ -217,6 +222,7 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
       const holdMessage = hold
         ? async (): Promise<WorkbenchAgentMessageResult> => { await hold(input.threadId, input.message); return { kind: "held" }; }
         : undefined;
+      if (await this.options.queueAgentMessage?.(input.threadId, input.message, { holds: holdMessage !== undefined })) return { kind: "queued" };
       const tracking = await this.options.trackAgentMessage?.(input.threadId, input.message);
       let steered = false;
       let result: WorkbenchAgentMessageResult;
@@ -232,7 +238,7 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
       } finally {
         await tracking?.settle(steered);
       }
-      if (result.kind === "held") return result;
+      if (result.kind === "held" || result.kind === "queued") return result;
       const admitted = this.admitted(input.threadId, result, input.message.senderThreadId);
       await this.publishMessageAdmission(input.threadId, admitted);
       return admitted;

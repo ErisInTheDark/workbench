@@ -205,6 +205,7 @@ function createWorkbenchCoreFeature(
   });
   const { agentContext, skillCatalog, vis } = facts;
   const threadWorkflow = new WorkbenchThreadWorkflowReader({
+    isCompacting: threadId => threadHandoffs.isCompacting(WorkbenchThreadIdSchema.parse(threadId)),
     readSelection: async threadId => await facts.instructionSelection.readSelection(WorkbenchThreadIdSchema.parse(threadId)),
     readSkills: async threadId => await facts.skills.read(threadId),
     readProjectRoot: async threadId => (await lookup.identity(threadId))?.projectRoot ?? null,
@@ -230,6 +231,9 @@ function createWorkbenchCoreFeature(
       return { ...message, message: await threadInstructions.renderAgentText(message.message, { harness, subagent }) };
     },
     holdAgentMessage: async (threadId, message) => await threadActions.holdAgentMessage(threadId, message),
+    // A queue delivers by starting or steering a turn, which must never drop a held questionnaire.
+    queueAgentMessage: async (threadId, message, { holds }) => (!holds || !await interactions.questionnaireSteers.awaitsAnswer(threadId))
+      && await threadActions.queueAgentMessage(threadId, message),
     awaitsQuestionnaireAnswer: async threadId => await interactions.questionnaireSteers.awaitsAnswer(threadId),
     onMessageAdmitted: async admitted => {
       const identity = await threadIdentity.resolve({

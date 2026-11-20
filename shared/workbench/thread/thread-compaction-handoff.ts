@@ -4,6 +4,8 @@
  * - CompactionPressure/readCompactionPressure: whether one model step's context needs nothing, a compaction reminder, or a forced compaction.
  * - COMPACTION_NARRATIVE_PAGES: recall page caps for the default and an agent-chosen narrative start.
  * - COMPACTION_INCLUDED_RESULT_CHARACTERS: total verbatim tool result text one handoff may carry.
+ * - COMPACTION_TOOL_TIMEOUT_MS/compactionShellTimeoutMs/COMPACTION_TOOL_STOP_TEXT: how long a compacting thread's tools and shells may run,
+ *   and what a stopped tool tells its agent.
  * - ContextCompactionHandoffSchema/ContextCompactionHandoff: the handoff a completed compaction delivers to its fresh native session.
  * - COMPACTION_HANDOFF_SECTIONS/CompactionHandoffSection/wrapCompactionHandoffSection: the named sections a handoff's slots fill.
  * - CompactionHandoffPart/CompactionHandoffBlock/wrapCompactionResult/splitCompactionHandoff: one included tool result in handoff text,
@@ -34,6 +36,15 @@ export function readCompactionPressure(contextTokens: number, window: { fullToke
 
 export const COMPACTION_NARRATIVE_PAGES = { default: 5, explicit: 10 } as const;
 export const COMPACTION_INCLUDED_RESULT_CHARACTERS = 40_000;
+/** A compacting thread's tools stop after `default`; a shell's own timeout may stretch that to `max`. */
+export const COMPACTION_TOOL_TIMEOUT_MS = { default: 5_000, max: 30_000 } as const;
+
+export function compactionShellTimeoutMs(requested: number | undefined) {
+  return Math.min(requested ?? COMPACTION_TOOL_TIMEOUT_MS.default, COMPACTION_TOOL_TIMEOUT_MS.max);
+}
+
+export const COMPACTION_TOOL_STOP_TEXT = `Stopped after ${COMPACTION_TOOL_TIMEOUT_MS.default / 1_000} s: tools run at most ${
+  COMPACTION_TOOL_TIMEOUT_MS.default / 1_000} s while compacting (shell up to ${COMPACTION_TOOL_TIMEOUT_MS.max / 1_000} s via timeout_ms).`;
 
 export const ContextCompactionHandoffSchema = z.object({
   /** The recall reference the agent chose to start from; null when the default start applied. */

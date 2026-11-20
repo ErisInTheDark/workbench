@@ -4,7 +4,7 @@
  * - buildTranscriptEntries: the one pipeline from turn items to entries: unwanted rejected tool calls dropped, an ended turn's running calls ended, live yielded
  *   shells naming waits whose shell row is out of view, renderable
  *   blocks folded into activity runs, then the steps leading into cards folded into them and same-family cards stitched; a Workbench
- *   compaction takes the turn's later items, built the same way, as its handoff work.
+ *   compaction takes the turn's later items, built the same way, as its handoff work, except messages: delivered ones above it, held ones below.
  * - withInteractionTimeline: a turn's item timeline with relational questionnaire and approval resolution times.
  * - useStableRenderableBlocks: keep unchanged blocks' identities across renders so memoised block views skip them.
  * - getMostRecentDeliveredIndex: the newest entry actually in the turn, skipping trailing undelivered steers and held messages.
@@ -109,11 +109,13 @@ export function buildTranscriptEntries(items: readonly WorkbenchProjectedTranscr
       entries.push({ item, kind: "generic" });
     } else if (item.type === "contextCompaction" && foldsCompactionWork(item)) {
       flush();
-      // Steers held while it compacts belong to the fresh session, so they stay out of its work.
+      // Messages are never handoff work: delivered ones show above it, those held for the fresh session below.
       const rest = items.slice(index + 1);
-      const held = rest.filter(next => next.type === "userMessage" && getUserMessageDeliveryState(next) !== null);
-      const work = buildTranscriptEntries(rest.filter(next => !held.includes(next)), options)
+      const messages: typeof rest = rest.filter(next => next.type === "userMessage");
+      const held = messages.filter(next => next.type === "userMessage" && getUserMessageDeliveryState(next) !== null);
+      const work = buildTranscriptEntries(rest.filter(next => !messages.includes(next)), options)
         .map((entry): ThreadRenderableBlock => entry.kind === "block" ? entry.block : { kind: "item", item: entry.item });
+      entries.push(...buildTranscriptEntries(messages.filter(next => !held.includes(next)), options));
       // Workbench owns compaction status, so an ended turn never ends it.
       entries.push({
         block: { item, items: [item, ...work.flatMap(getRenderableBlockItems)], kind: "contextCompaction", work },

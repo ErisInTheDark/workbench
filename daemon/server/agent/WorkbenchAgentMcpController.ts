@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - WorkbenchAgentMcpControllerOptions: inject trusted identity resolution, caller audience, cancellation, wait deadlines, hosted-shell approval, subagent shell policy caps, and command execution ports.
- * - default WorkbenchAgentMcpController: one MCP generation's short steps (list, call, finish) for typed wb tools, served through the thin ingress, including any Workbench tool found and run at its current schema on server `wb` of `mcp_tools`/`mcp_call`, with its result kept on request, per-caller audience gates, wait timeouts with non-error timed-out results, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled except where a code-mode script reads them whole (its shell results naming their structured streams instead of repeating them), plus the served tool specs for prompt-cost accounting and their per-audience content fingerprint for prefix staleness.
+ * - WorkbenchAgentMcpControllerOptions: inject trusted identity resolution, caller audience, cancellation, wait deadlines, hosted-shell approval, subagent shell policy caps, compaction state, and command execution ports.
+ * - default WorkbenchAgentMcpController: one MCP generation's short steps (list, call, finish) for typed wb tools, served through the thin ingress, including any Workbench tool found and run at its current schema on server `wb` of `mcp_tools`/`mcp_call`, with its result kept on request, per-caller audience gates, wait timeouts with non-error timed-out results, short time caps on a compacting thread's tools and shells, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled except where a code-mode script reads them whole (its shell results naming their structured streams instead of repeating them), plus the served tool specs for prompt-cost accounting and their per-audience content fingerprint for prefix staleness.
  */
 import { createHash } from "node:crypto";
 import type http from "node:http";
@@ -27,6 +27,11 @@ import { readWorkbenchMcpEndpointUrl } from "workbench-shared/workbench/mcp/work
 import { adaptWorkbenchAgentCliResponse } from "../lib/workbench/cli/workbench-agent-cli-responses";
 import type { DaemonReloadScopeDescriptor } from "workbench-shared/workbench/daemon-reload";
 import { WORKBENCH_MCP_COMMANDS } from "../lib/workbench/commands/mcp-command-definitions";
+import { WORKBENCH_COMPACTION_COMMANDS } from "../lib/workbench/commands/compaction-command-definitions";
+import {
+  COMPACTION_TOOL_STOP_TEXT, COMPACTION_TOOL_TIMEOUT_MS, compactionShellTimeoutMs,
+} from "workbench-shared/workbench/thread/thread-compaction-handoff";
+import { THREAD_STATE_TOOL } from "workbench-shared/workbench/thread/workflow-modes";
 import { listWorkbenchAgentCommands } from "../lib/workbench/commands/workbench-agent-command-registry";
 import { formatWorkbenchToolSection } from "../mcp-servers/mcp-tool-search";
 import { formatMcpInputSchema } from "../mcp-servers/mcp-input-schema-text";
@@ -120,12 +125,19 @@ function waitTimeoutText(toolName: string) {
   return `Wait timed out with nothing ready. Do other work, then call ${toolName} again to keep waiting.`;
 }
 
+/** Capping the compaction's own tools could cut off its handoff; thread_state must stay able to leave a mode. */
+const COMPACTION_UNCAPPED_TOOLS: ReadonlySet<string> = new Set([
+  ...WORKBENCH_COMPACTION_COMMANDS.map(getWorkbenchAgentCommandToolName), THREAD_STATE_TOOL,
+]);
+
 export interface WorkbenchAgentMcpControllerOptions {
   isSubagentCaller?: (caller: WorkbenchProviderCaller) => Promise<boolean>;
   /** Why the caller's current workflow mode denies a tool, or null. */
   readModeToolDenial?: (threadId: string, toolName: string, input?: unknown) => Promise<string | null>;
   /** The parent's shell policy cap on a subagent's command, or null for every other thread and command. */
   readShellLimit?: (threadId: WorkbenchThreadId, command: string) => Promise<WorkbenchAgentMcpShellLimit | null>;
+  /** The thread is compacting now, so its tools and shells run on a short clock. */
+  isCompacting?: (threadId: WorkbenchThreadId) => boolean;
   /** Saves a Workbench tool's result for the thread, for `mcp_call` with `keep` on server `wb`. */
   keepToolResult?: (threadId: string, input: { keep: string; keepOnly?: boolean | undefined }, result: CallToolResult) => Promise<CallToolResult>;
   /** Saves the full text of an oversized tool result to a file the thread owns. */
@@ -269,6 +281,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
   private readonly readLocalCapabilities: NonNullable<WorkbenchAgentMcpControllerOptions["readLocalCapabilities"]>;
   private readonly readModeToolDenial: NonNullable<WorkbenchAgentMcpControllerOptions["readModeToolDenial"]>;
   private readonly readShellLimit: NonNullable<WorkbenchAgentMcpControllerOptions["readShellLimit"]>;
+  private readonly isCompacting: NonNullable<WorkbenchAgentMcpControllerOptions["isCompacting"]>;
   private readonly keepToolResult: NonNullable<WorkbenchAgentMcpControllerOptions["keepToolResult"]>;
   private readonly spillToolOutput: NonNullable<WorkbenchAgentMcpControllerOptions["spillToolOutput"]>;
   private readonly revealTools: NonNullable<WorkbenchAgentMcpControllerOptions["revealTools"]>;
@@ -289,6 +302,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     readLocalCapabilities = async () => DEFAULT_WORKBENCH_LOCAL_CAPABILITY_SETTINGS,
     readModeToolDenial = async () => null,
     readShellLimit = async () => null,
+    isCompacting = () => false,
     keepToolResult = async () => { throw new Error("Kept results are not available here."); },
     spillToolOutput = async () => { throw new Error("Saved output is not available here."); },
     revealTools = async () => "",
@@ -297,6 +311,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     this.readModeToolDenial = readModeToolDenial;
     this.revealTools = revealTools;
     this.readShellLimit = readShellLimit;
+    this.isCompacting = isCompacting;
     this.keepToolResult = keepToolResult;
     this.spillToolOutput = spillToolOutput;
     this.createWaitDeadline = createWaitDeadline;
@@ -770,6 +785,11 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       registration.unregister();
       return { kind: "result", result: await this.finishTranscript(tools, started.reference, this.shellWaitFailure(error, signal)) };
     }
+    const denial = await this.readModeToolDenial(threadId, call.name, input);
+    if (denial) {
+      registration.unregister();
+      return { kind: "result", result: await this.finishTranscript(tools, started.reference, { isError: true, content: [{ type: "text", text: denial }] }) };
+    }
     if (stop) this.requestRegistry.stopYieldedShell(threadId, input.shellId);
     registration.markDrainIndependent();
     return {
@@ -813,11 +833,13 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
    * running command holds this generation or any provider generation. An older ingress gets the same steps inline.
    */
   private async callShell(
-    scope: WorkbenchMcpScope, call: WorkbenchMcpToolCall, input: WorkbenchShellInput & { yield_ms?: number },
+    scope: WorkbenchMcpScope, call: WorkbenchMcpToolCall, requested: WorkbenchShellInput & { yield_ms?: number },
     tools: WorkbenchProviderTools, toolUseKey: string | null,
   ): Promise<WorkbenchMcpToolStep> {
-    const started = await this.startTranscript("shell", input, call.meta, scope.clientScope, call.signal, tools);
+    const started = await this.startTranscript("shell", requested, call.meta, scope.clientScope, call.signal, tools);
     if (started.kind === "failed") return { kind: "result", result: started.result };
+    const input = started.reference && this.isCompacting(started.reference.threadId)
+      ? { ...requested, timeout_ms: compactionShellTimeoutMs(requested.timeout_ms) } : requested;
     const finishFailure = async (error: unknown, signal: AbortSignal): Promise<WorkbenchMcpToolStep> => ({
       kind: "result", result: await this.finishTranscript(tools, started.reference, this.shellFailure(error, signal)),
     });
@@ -1096,6 +1118,9 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       );
       const denial = refusal ? describeWorkbenchCommandRefusal(refusal, toolName, caller.harness) : await this.readModeToolDenial(caller.threadId, toolName, input);
       if (denial) return { kind: "result", unregister, result: { isError: true, content: [{ type: "text" as const, text: denial }] } };
+      if (!COMPACTION_UNCAPPED_TOOLS.has(toolName) && this.isCompacting(caller.threadId)) {
+        registration.capWhileCompacting(COMPACTION_TOOL_TIMEOUT_MS.default, COMPACTION_TOOL_STOP_TEXT);
+      }
       const { input: commandInput, cwd } = await resolveWorkbenchMcpWorkdir(definition, input, caller.cwd);
       if (definition.mcpShellPolicyCommand) {
         const command = definition.mcpShellPolicyCommand(commandInput);
