@@ -2,9 +2,10 @@
 /*
  * No exports. Node `--import` preload, plain JavaScript so it loads before any TypeScript loader exists: answer reads of
  * other threads' held paths from the arc tree manifest, and make paths the caller's arc tree lacks look absent.
- * Held paths whose disk bytes matched the baseline are read from disk and used only when they still hash to it; a
- * sibling's later or partial edit instead fetches the baseline bytes from the daemon, as the manifest's loading caller,
- * so a live edit never shows through.
+ * Held paths whose disk bytes matched the baseline are read from disk and used only when they still hash to it. The
+ * first one a sibling has since edited settles every such path of its baseline tree: those still matching keep their
+ * disk bytes, and one daemon request, as the manifest's loading caller, fetches the baselines of all the rest, so a live
+ * edit never shows through and a busy sibling costs one fetch rather than one per file.
  * Node's module resolver stats files internally, so it still finds hidden files; reading them then fails as missing.
  * Held files another thread deleted on disk still resolve and load as modules, so the caller's baseline stays whole.
  */
@@ -28,21 +29,25 @@ const FETCH_SCRIPT = fileURLToPath(new URL("./arc-tree-fetch.mjs", import.meta.u
 const MODULE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".json"];
 
 /**
- * One held path's bytes in its immutable baseline tree, through the daemon; throws rather than ever falling back to disk.
- * @param {string} target
- * @param {import("./arc-tree-manifest.mjs").FetchableVerifiedPath} check
+ * Held paths' bytes in one immutable baseline tree, through the daemon in one request; throws rather than ever falling
+ * back to disk.
+ * @param {Pick<import("./arc-tree-manifest.mjs").FetchableVerifiedPath, "repoRoot" | "baseline" | "daemon">} tree
+ * @param {string[]} relatives
+ * @returns {Map<string, Buffer | null>}
  */
-function fetchBaseline(target, { repoRoot, baseline, relative, daemon }) {
+function fetchBaselines({ repoRoot, baseline, daemon }, relatives) {
   const { status, stdout, stderr } = spawnSync(process.execPath, [FETCH_SCRIPT], {
     env: { ...process.env, [ARC_TREE_MANIFEST_ENV]: "", NODE_OPTIONS: (process.env.NODE_OPTIONS ?? "").replace(PRELOAD_OPTION, "").trim() },
-    input: JSON.stringify({ repoRoot, tree: baseline, paths: [relative], daemon }),
+    input: JSON.stringify({ repoRoot, tree: baseline, paths: relatives, daemon }),
     maxBuffer: 1024 * 1024 * 1024,
   });
-  const file = status === 0 ? decodeArcHeldFrame(stdout).files[0] : null;
-  if (!file) {
-    throw Object.assign(new Error(`EIO: arc tree could not read ${target} at its baseline (${String(stderr ?? "").trim() || "no answer"})`), { code: "EIO" });
+  const files = new Map(status === 0 ? decodeArcHeldFrame(stdout).files.map(({ path: relative, contents }) => [String(relative), contents]) : []);
+  const unread = relatives.filter(relative => !files.has(relative));
+  if (unread.length) {
+    const more = unread.length > 1 ? ` and ${unread.length - 1} more` : "";
+    throw Object.assign(new Error(`EIO: arc tree could not read ${path.resolve(repoRoot, unread[0])}${more} at its baseline (${String(stderr ?? "").trim() || "no answer"})`), { code: "EIO" });
   }
-  return file.contents;
+  return files;
 }
 
 /** @param {Overlay} overlay */
@@ -71,16 +76,36 @@ function install({ held: shipped, verified }) {
   const held = (target) => {
     const key = keyOf(target);
     if (key === null) return undefined;
-    if (shipped.has(key)) return shipped.get(key);
-    const check = verified.get(key);
-    if (!check) return undefined;
-    const file = target instanceof URL ? fileURLToPath(target) : String(target);
-    let disk = null;
-    try { disk = /** @type {Buffer} */ (original.readFileSync.call(fs, file)); } catch { /* absent now: fetch the baseline */ }
-    const content = disk && createHash("sha256").update(disk).digest("hex") === check.digest ? disk : fetchBaseline(file, check);
-    shipped.set(key, content);
+    if (!shipped.has(key)) {
+      const check = verified.get(key);
+      if (!check) return undefined;
+      if (!shipDisk(key, check)) settleTree(check);
+    }
+    return shipped.get(key);
+  };
+  /**
+   * Ships a verified path's disk bytes while they still hash to its baseline digest; false once a sibling changed them.
+   * @param {string} key @param {import("./arc-tree-manifest.mjs").FetchableVerifiedPath} check
+   */
+  const shipDisk = (key, { repoRoot, relative, digest }) => {
+    let disk;
+    try { disk = /** @type {Buffer} */ (original.readFileSync.call(fs, path.resolve(repoRoot, relative))); } catch { return false; }
+    if (createHash("sha256").update(disk).digest("hex") !== digest) return false;
+    shipped.set(key, disk);
     verified.delete(key);
-    return content;
+    return true;
+  };
+  /**
+   * Settles every verified path of one baseline tree, fetching all those siblings changed in one request.
+   * @param {import("./arc-tree-manifest.mjs").FetchableVerifiedPath} tree
+   */
+  const settleTree = (tree) => {
+    const diverged = [...verified].filter(([key, check]) => check.repoRoot === tree.repoRoot && check.baseline === tree.baseline && !shipDisk(key, check));
+    const baselines = fetchBaselines(tree, diverged.map(([, { relative }]) => relative));
+    for (const [key, { relative }] of diverged) {
+      shipped.set(key, baselines.get(relative) ?? null);
+      verified.delete(key);
+    }
   };
   /** @param {string} syscall @param {unknown} target */
   const missing = (syscall, target) => Object.assign(
