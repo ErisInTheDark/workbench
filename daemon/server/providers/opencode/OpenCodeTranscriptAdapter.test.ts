@@ -134,13 +134,13 @@ test("active manual compaction aliases its latest native echo and preserves usag
     },
   ], { id: "project", rootPath: "C:/repo" }, {
     activeCompactionItemId: itemId,
-    settleUsage: true,
+    settleContextUsage: true,
   });
   assert.equal(admissions.at(-1)?.itemId, itemId);
   assert.equal(observations.some(entry => entry.kind === "threadContextUsage"), false);
 });
 
-test("settling a completed turn records cumulative usage past OpenCode's trailing idle message", async () => {
+test("settling a completed turn reports context usage past OpenCode's trailing idle message and leaves billing usage to hydration", async () => {
   const threadId = WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-000000000001");
   const turnId = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000002");
   const observations: WorkbenchTranscriptObservation[] = [];
@@ -183,12 +183,12 @@ test("settling a completed turn records cumulative usage past OpenCode's trailin
       tokens: { input: 100, output: 13, reasoning: 5, cache: { read: 11, write: 7 } },
     },
     { id: "idle", type: "idle", outcome: "succeeded", time: { created: 4 } },
-  ], { id: "project", rootPath: "C:/repo" }, { settleUsage: true });
-  const usage = observations.find(entry => entry.kind === "turnTokenUsage");
-  assert.equal(usage?.kind === "turnTokenUsage" ? usage.turnId : null, turnId);
-  assert.deepEqual(usage?.kind === "turnTokenUsage" ? usage.cumulative : null, openCodeTokenBreakdown({
+  ], { id: "project", rootPath: "C:/repo" }, { settleContextUsage: true });
+  const context = observations.find(entry => entry.kind === "threadContextUsage");
+  assert.deepEqual(context?.kind === "threadContextUsage" ? context.snapshot.tokenUsage?.total : null, openCodeTokenBreakdown({
     input: 100, output: 13, reasoning: 5, cache: { read: 11, write: 7 },
   }));
+  assert.equal(observations.some(entry => entry.kind === "turnTokenUsage" || entry.kind === "turnUsageContext"), false);
 });
 
 test("sent and native OpenCode user images survive transcript rereads without duplicates", async context => {
@@ -375,7 +375,7 @@ test("native reasoning streams through SQLite identity and live projection befor
     threads: { currentTurn: () => active,
       acceptExecutionEvent: () => true,
       syncNative: async () => admitted, markExecutionSettled: () => undefined, markExecutionStarted: () => undefined,
-      recordUsage: async () => null },
+      recordUsage: async () => null, refreshUsage: () => undefined },
     transcript: adapter,
   });
   const data = { sessionID: "session", assistantMessageID: "assistant", ordinal: 0 };
@@ -420,7 +420,7 @@ test("complete windows settle steers, usage and cursors in SQLite without histor
     } } },
     { id: "answer", type: "assistant", agent: "agent", model: { id: "model", providerID: "provider" },
       content: [{ type: "text", text: "answer" }], tokens: session.tokens, time: { created: 7, completed: 9 } },
-  ], project, { settleUsage: true, window: { previousCursor: "native-cursor", gapIds: [], latest: true } });
+  ], project, { settleContextUsage: true, window: { previousCursor: "native-cursor", gapIds: [], latest: true } });
   assert.ok(latest.latestTurnId);
   const saved = repository.read({ threadId: latest.threadId, turnLimit: 1 })!;
   const projected = projectWorkbenchTranscript(saved);
@@ -437,7 +437,7 @@ test("complete windows settle steers, usage and cursors in SQLite without histor
     { id: "old-root", type: "user", text: "older", time: { created: 1 } },
     { id: "old-answer", type: "assistant", agent: "agent", model: { id: "old-model", providerID: "provider" },
       content: [{ type: "text", text: "old answer" }], time: { created: 2, completed: 3 } },
-  ], project, { settleUsage: false, window: { previousCursor: null, gapIds: [], latest: false, successor: {
+  ], project, { settleContextUsage: false, window: { previousCursor: null, gapIds: [], latest: false, successor: {
     kind: "turn", threadId: latest.threadId, turnId: latest.latestTurnId,
     nativeTurnId: NativeTurnIdSchema.parse(successor.native_turn_id),
     nativeThreadId: NativeThreadIdSchema.parse(successor.native_thread_id), nativeLocation: successor.native_location,
@@ -662,7 +662,7 @@ test("keeps a delivered steer in its active WB turn and starts the next root sep
       summary: "summary",
       time: { created: 8 },
     },
-  ], { id: "00000000-0000-4000-8000-000000000010", rootPath: "C:/repo" }, { settleUsage: true });
+  ], { id: "00000000-0000-4000-8000-000000000010", rootPath: "C:/repo" }, { settleContextUsage: true });
 
   assert.equal(result.latestOperation, "compaction");
   assert.equal(recorded.filter(entry => entry.kind === "turn").length, 2);
@@ -805,7 +805,7 @@ test("history replays current and pre-rename commentary-tool input as exact comm
       } as never],
       time: { created: 3, completed: 3 },
     },
-  ], { id: "00000000-0000-4000-8000-000000000010", rootPath: "C:/repo" }, { settleUsage: true });
+  ], { id: "00000000-0000-4000-8000-000000000010", rootPath: "C:/repo" }, { settleContextUsage: true });
   const items = recorded.flatMap(entry => entry.kind === "item" ? [entry.item] : []);
   assert.deepEqual(items.map(item => item.type), ["userMessage", "agentMessage", "agentMessage", "dynamicToolCall"]);
   assert.deepEqual(items.slice(1, 3).map(item => item.type === "agentMessage" ? [item.text, item.phase] : null), [
@@ -867,7 +867,7 @@ test("keeps the latest turn open while a WB steer awaits native delivery", async
   }], {
     id: "00000000-0000-4000-8000-000000000010",
     rootPath: "C:/repo",
-  }, { keepLatestTurnOpen: true, settleUsage: true });
+  }, { keepLatestTurnOpen: true, settleContextUsage: true });
 
   assert.equal(turnState, "inProgress");
   assert.equal(result.latestTurnState, "inProgress");

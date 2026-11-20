@@ -33,6 +33,7 @@ export interface OpenCodeEventControllerOptions {
     markExecutionSettled(nativeThreadId: string): void;
     markExecutionStarted(nativeThreadId: string): void;
     recordUsage(nativeThreadId: string, tokens: SessionInfo["tokens"], observedAt: number): ReturnType<OpenCodeThreadOperations["recordUsage"]>;
+    refreshUsage(threadId: string): void;
     syncNative(nativeThreadId: string): Promise<{
       threadId: WorkbenchThreadId;
       turn?: Turn | null;
@@ -146,6 +147,7 @@ export default class OpenCodeEventController {
       this.broadcastTurn("turn/started", fact.threadId, fact.turn);
       return;
     }
+    this.options.threads.refreshUsage(fact.threadId);
     const status = fact.outcome === "succeeded" ? "completed"
       : fact.outcome === "failed" ? "failed"
         : fact.outcome === "interrupted" ? "interrupted"
@@ -393,6 +395,8 @@ export default class OpenCodeEventController {
           : event.type === "session.execution.succeeded" ? "completed"
           : event.type === "session.execution.interrupted" ? "interrupted" : "failed";
         const identity = await this.options.threads.syncNative(sessionID);
+        // Every ended execution billed tokens, including ones the settlement below declines to own.
+        this.options.threads.refreshUsage(identity.threadId);
         if (event.type === "session.execution.succeeded" && identity.hasPendingSteers) return;
         if (startingTurn && this.options.threads.currentTurn(sessionID)?.turnId !== startingTurn.turnId) return;
         if (identity.latestTurnId && identity.latestTurnId !== this.options.threads.currentTurn(sessionID)?.turnId) return;

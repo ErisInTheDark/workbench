@@ -2,12 +2,16 @@
  * Exports:
  * - ClaudeSessionCall: one billed main-chain API call read from a Claude session log.
  * - ClaudeSessionCallReader: incremental session-log line parser that dedupes calls by message id.
- * - ClaudeTurnUsage: one Workbench turn's billing model and thread-cumulative usage.
  * - claudeTurnUsage: assign session calls to Workbench turns by start time and accumulate usage.
+ * - ClaudeUsageThread: the Workbench turns and native session one usage read covers.
+ * - ClaudeSessionUsage: read every turn's usage from a session log, reporting malformed lines once per count.
  */
+import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { z } from "workbench-shared/schema";
-import type { WorkbenchTurnId } from "workbench-shared/workbench/identity";
+import type { WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import type { ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-context-usage";
+import type { TurnUsage } from "../../transcript/TurnUsageHydrator";
+import type ClaudeSessionLog from "./claude-session-log";
 import { claudeTokenBreakdown } from "./ClaudeTranscriptAdapter";
 
 type Breakdown = ThreadTokenUsage["total"];
@@ -18,11 +22,10 @@ export interface ClaudeSessionCall {
   usage: Breakdown;
 }
 
-export interface ClaudeTurnUsage {
-  turnId: WorkbenchTurnId;
-  model: string | null;
-  mixedModels: boolean;
-  cumulative: Breakdown;
+export interface ClaudeUsageThread {
+  threadId: WorkbenchThreadId;
+  sessionId: string;
+  turns: readonly { id: WorkbenchTurnId; startedAt: number | null }[];
 }
 
 const AssistantLineSchema = z.object({
@@ -116,7 +119,7 @@ const EMPTY: Breakdown = {
 export function claudeTurnUsage(
   calls: readonly ClaudeSessionCall[],
   turns: readonly { id: WorkbenchTurnId; startedAt: number | null }[],
-): ClaudeTurnUsage[] {
+): TurnUsage[] {
   const started = turns
     .filter((turn): turn is { id: WorkbenchTurnId; startedAt: number } => turn.startedAt !== null)
     .sort((left, right) => left.startedAt - right.startedAt);
@@ -137,4 +140,27 @@ export function claudeTurnUsage(
     const model = [...models].sort(([, left], [, right]) => right - left)[0]?.[0] ?? null;
     return { turnId: turn.id, model, mixedModels: models.size > 1, cumulative };
   });
+}
+
+export class ClaudeSessionUsage {
+  private readonly reportedMalformed = new Map<string, number>();
+
+  constructor(
+    private readonly log: Pick<ClaudeSessionLog, "locate" | "lines">,
+    private readonly diagnostics?: ProcessLogPort,
+  ) {}
+
+  /** Null when the session log is gone. */
+  async read(thread: ClaudeUsageThread): Promise<TurnUsage[] | null> {
+    const file = await this.log.locate(thread.sessionId);
+    if (!file) return null;
+    const reader = new ClaudeSessionCallReader();
+    for await (const line of this.log.lines(file)) reader.push(line);
+    // Every read covers the whole log, so the same malformed lines are reported only when their count changes.
+    if (reader.malformed && this.reportedMalformed.get(thread.sessionId) !== reader.malformed) {
+      this.reportedMalformed.set(thread.sessionId, reader.malformed);
+      this.diagnostics?.({ source: "CLAUDE", subject: `session ${thread.sessionId} usage`, status: "skipped", detail: `${reader.malformed} malformed call lines` });
+    }
+    return claudeTurnUsage(reader.read(), thread.turns);
+  }
 }

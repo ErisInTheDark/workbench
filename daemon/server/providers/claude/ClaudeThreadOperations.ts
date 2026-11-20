@@ -43,7 +43,8 @@ import type ClaudeSessionHost from "./ClaudeSessionHost";
 import { ENDED_CLAUDE_SESSION } from "./ClaudeSessionHost";
 import type ClaudeTranscriptAdapter from "./ClaudeTranscriptAdapter";
 import type { ClaudeTranscriptTurnState } from "./ClaudeTranscriptAdapter";
-import ClaudeUsageHydrator from "./ClaudeUsageHydrator";
+import TurnUsageHydrator from "../../transcript/TurnUsageHydrator";
+import { ClaudeSessionUsage } from "./claude-session-usage";
 import ClaudeSessionLog from "./claude-session-log";
 import { readClaudeSessionLatestStop } from "./claude-session-stops";
 import type WorkbenchTranscriptReconciliationController from "../../transcript/WorkbenchTranscriptReconciliationController";
@@ -91,28 +92,28 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
   private readonly live = new Map<WorkbenchThreadId, ClaudeLiveTurn>();
   private readonly scopes = new Map<string, ClaudeLiveTurn>();
   private readonly pending = new Set<Promise<void>>();
-  private readonly usageHydrator: ClaudeUsageHydrator;
+  private readonly usageHydrator: TurnUsageHydrator;
   private readonly sessionLog: ClaudeSessionLog;
 
   constructor(private readonly options: ClaudeThreadOperationsOptions) {
     this.sessionLog = new ClaudeSessionLog(options.claudeDataRoot ?? ClaudeConfigView.dataRoot());
-    this.usageHydrator = new ClaudeUsageHydrator({
-      log: this.sessionLog,
+    const sessionUsage = new ClaudeSessionUsage(this.sessionLog, logProcess);
+    this.usageHydrator = new TurnUsageHydrator({
       signal: options.signal,
-      readThread: async threadId => {
+      derive: async threadId => {
         const identity = await this.identity(threadId);
         const binding = identity.bindings.find(value => value.harness === "claude");
         if (!binding) throw new Error("Claude thread has no native session identity.");
         const { turns } = await this.read(identity.threadId);
-        return {
+        const usages = await sessionUsage.read({
           threadId: identity.threadId, sessionId: binding.nativeThreadId,
           turns: turns.map(turn => ({ id: WorkbenchTurnIdSchema.parse(turn.id), startedAt: turn.startedAt })),
-        };
+        });
+        return usages && { threadId: identity.threadId, usages };
       },
       record: (threadId, usage, observedAt) => this.options.transcript.recordTurnUsage(threadId, usage.turnId, {
         model: usage.model, mixedModels: usage.mixedModels, cumulative: usage.cumulative, observedAt,
       }),
-      diagnostics: logProcess,
     });
   }
 

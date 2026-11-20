@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests protect direct live text recording, maintenance executions owning no user turn, and one terminal canonical settlement.
+ * No production exports. Tests protect direct live text recording, maintenance executions owning no user turn, one terminal canonical settlement, and usage hydration at every ended execution.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -177,6 +177,7 @@ const executionLifecycle = {
   markExecutionSettled: (_sessionID: string) => undefined,
   markExecutionStarted: (_sessionID: string) => undefined,
   recordUsage: async () => null,
+  refreshUsage: (_threadId: string) => undefined,
 };
 
 test("invalidates cached model catalogues on provider catalogue events", async () => {
@@ -458,6 +459,30 @@ test("terminal reconciliation uses one snapshot and never settles a newer user t
   release.resolve();
   await completion;
   assert.deepEqual(settled, []);
+});
+
+test("every ended execution hydrates its thread's usage, even one whose settlement belongs to a newer turn", async () => {
+  let current = turnId;
+  const hydrated: string[] = [];
+  const settled: string[] = [];
+  const controller = new OpenCodeEventController({
+    threads: {
+      ...executionLifecycle,
+      currentTurn: () => ({ threadId, turnId: current }),
+      syncNative: async () => {
+        current = WorkbenchTurnIdSchema.parse("new-turn");
+        return { threadId, latestTurnId: turnId, turn: turn() };
+      },
+      markExecutionSettled: () => { settled.push("settled"); },
+      refreshUsage: id => { hydrated.push(id); },
+    },
+    observe: async () => { settled.push("observed"); },
+    transcript: { appendText: () => undefined, recordItem: async () => "item" as never,
+      recordTurnState: async () => { settled.push("recorded"); } },
+  });
+  await controller.accept(event({ type: "session.execution.interrupted", id: "end", created: 3, data: { sessionID: "session" } }));
+  assert.deepEqual(settled, []);
+  assert.deepEqual(hydrated, [threadId]);
 });
 
 test("streams text directly with canonical reads only at execution boundaries", async () => {

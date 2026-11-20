@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests protect stable transcript identity, live materialization, source replacement, enrichment survival, bounded hydration, and atomic settlement.
+ * No production exports. Tests protect stable transcript identity, live materialization, source replacement, enrichment survival, bounded hydration, atomic settlement, and stale turn-usage discovery.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -32,6 +32,7 @@ import {
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import WorkbenchTurnProfileRepository from "../thread-state/WorkbenchTurnProfileRepository";
+import { WORKBENCH_STATS_USAGE_DATA_VERSION } from "workbench-shared/workbench/stats/workbench-stats-usage";
 
 type StoredSteerEntry = Extract<WorkbenchTranscriptAtomicObservation, { kind: "steer" }>["entry"];
 
@@ -1547,6 +1548,51 @@ test("a steer delivered under the provider's own message identity retires its he
     const states = database.prepare("SELECT delivery_state AS state FROM thread_item_user_messages").all();
     assert.deepEqual(states, [{ state: "delivered" }]);
     assert.deepEqual(heldSteerRows(database), []);
+  } finally {
+    database.close();
+  }
+});
+
+test("stale turn usage discovery finds ended turns whose usage is missing, outdated or taken before they ended", () => {
+  const { database, repository } = createRepository();
+  try {
+    const turn = (threadId: string, overrides: Partial<Extract<WorkbenchTranscriptAtomicObservation, { kind: "turn" }>> = {}) => ({
+      ...turnObservation(threadId, 0, threadId), startedAt: 100, createdAt: 100, endedAt: 200, ...overrides,
+    });
+    const usage = (threadId: string, observedAt: number, usageDataVersion = WORKBENCH_STATS_USAGE_DATA_VERSION) => ({
+      kind: "turnTokenUsage" as const, observedAt, usageDataVersion,
+      threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
+      turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse(threadId),
+      cumulative: { cacheWriteInputTokens: 0, cachedInputTokens: 0, inputTokens: 1, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 1 },
+    });
+    const threads = ["current", "early", "outdated", "missing", "running", "old"];
+    repository.settle([
+      ...threads.map(threadId => threadObservation(threadId)),
+      turn("current"), usage("current", 250),
+      turn("early"), usage("early", 150),
+      turn("outdated"), usage("outdated", 250, WORKBENCH_STATS_USAGE_DATA_VERSION - 1),
+      turn("missing"),
+      turn("running", { state: "inProgress", endedAt: null, durationMs: null }),
+      turn("old", { startedAt: 10, createdAt: 10, endedAt: 20 }),
+    ]);
+    assert.deepEqual(repository.readStaleTurnUsageThreadIds("codex", 50), ["early", "missing", "outdated"]);
+    assert.deepEqual(repository.readStaleTurnUsageThreadIds("opencode", 50), []);
+  } finally {
+    database.close();
+  }
+});
+
+test("a thread's native sessions list once each, in the order its turns first ran them", () => {
+  const { database, repository } = createRepository();
+  try {
+    const native = (value: string) => fixtureIdentitySchemas.NativeThreadIdSchema.parse(value);
+    repository.settle([
+      threadObservation(),
+      { ...turnObservation("turn-a", 0), nativeThreadId: native("session-b") },
+      { ...turnObservation("turn-b", 1), nativeThreadId: native("session-a") },
+      { ...turnObservation("turn-c", 2), nativeThreadId: native("session-b") },
+    ]);
+    assert.deepEqual(repository.readTurnNativeThreadIds("thread", "codex"), ["session-b", "session-a"]);
   } finally {
     database.close();
   }

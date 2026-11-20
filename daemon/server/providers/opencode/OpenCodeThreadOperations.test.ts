@@ -253,10 +253,13 @@ function operations(
   const owner: OpenCodeThreadOperations = new OpenCodeThreadOperations({
     reconciliation: { reconcile: (input, signal) => owner.reconcile({ ...input, gapIds: [] }, signal ?? new AbortController().signal) },
     readProviderCursor: async () => undefined,
+    readTurnNativeSessions: async () => [nativeThreadId],
     acquire: async () => {
-      const value = client as { session?: Record<string, unknown> };
+      const value = client as { session?: Record<string, unknown>; message?: Record<string, unknown> };
       return {
         ...value,
+        // Usage hydration lists messages at turn edges; tests that do not care see an empty session.
+        message: { list: async () => ({ data: [], cursor: {} }), ...value.message },
         session: {
           active: async () => ({}),
           get: async () => session,
@@ -501,6 +504,7 @@ test("fails a public read when no OpenCode binding exists", async () => {
     reconciliation: { reconcile: async () => { throw new Error("Unexpected recovery"); } },
     readWorkingRecords: async () => [],
     readProviderCursor: async () => undefined,
+    readTurnNativeSessions: async () => [],
     acquire: async () => ({}) as never,
     observe: async () => undefined,
     identities: { resolve: async () => null } as never,

@@ -5,7 +5,7 @@
  * - subtractOpenCodeTokenBreakdowns: derive one turn or baseline from cumulative usage.
  * - openCodeToolContentItems: preserve provider tool content or its bounded structured failure.
  * - isOpenCodeTurnRoot: distinguish a new user turn from an in-turn Workbench steer.
- * - default OpenCodeTranscriptAdapter: translate canonical OpenCode sessions/messages (commentary-tool input as exact commentary) into ordered WB transcript facts and report compaction lifecycle.
+ * - default OpenCodeTranscriptAdapter: translate canonical OpenCode sessions/messages (commentary-tool input as exact commentary) into ordered WB transcript facts, report compaction lifecycle, and record hydrated turn usage.
  */
 import type {
   SessionInfo, SessionMessageAssistant, SessionMessageInfo, SessionMessageUser,
@@ -42,6 +42,7 @@ import {
 import type { WorkbenchToolTranscriptReference, ProviderToolResult } from "../provider-execution";
 import { recordedOpenCodeToolKind } from "./open-code-tool-kind";
 import type { ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-context-usage";
+import type { TurnUsage } from "../../transcript/TurnUsageHydrator";
 
 export interface OpenCodeTranscriptOwners {
   threads: Pick<WorkbenchThreadIdentityController, "observe" | "observeTurns">;
@@ -339,6 +340,17 @@ export default class OpenCodeTranscriptAdapter {
     return itemId;
   }
 
+  /** Record the turn's billing model and the thread's cumulative usage for statistics. */
+  async recordTurnUsage(threadId: WorkbenchThreadId, usage: TurnUsage, observedAt: number) {
+    await this.owners.transcript.record([{
+      kind: "turnUsageContext", threadId, turnId: usage.turnId, model: usage.model, modelChanged: usage.mixedModels,
+      observedAt, serviceTier: null,
+    }, {
+      kind: "turnTokenUsage", threadId, turnId: usage.turnId, cumulative: usage.cumulative,
+      observedAt, usageDataVersion: WORKBENCH_STATS_USAGE_DATA_VERSION,
+    }], { source: "provider" });
+  }
+
   /** Report a compaction start or end; Workbench folds OpenCode's compaction message echo into the same item. */
   async recordCompaction(report: Omit<WorkbenchTranscriptContextCompactionObservation, "kind">) {
     await this.owners.transcript.record([{ kind: "contextCompaction", ...report }], { source: "provider" });
@@ -483,7 +495,7 @@ export default class OpenCodeTranscriptAdapter {
       activeCompactionItemId?: WorkbenchItemId;
       canCommit?: (latestTurnId: WorkbenchTurnId | null) => boolean;
       keepLatestTurnOpen?: boolean;
-      settleUsage?: boolean;
+      settleContextUsage?: boolean;
       window?: {
         previousCursor: string | null; gapIds: readonly string[]; latest: boolean;
         successor?: WorkbenchTurnIdentityMetadata; explicit?: true;
@@ -587,8 +599,7 @@ export default class OpenCodeTranscriptAdapter {
     })));
     const deliveredSteerClientMessageIds: string[] = [];
     const usageObservations: WorkbenchTranscriptAtomicObservation[] = [];
-    if (options.settleUsage && turns.length) {
-      const latestTurn = turns.at(-1)!;
+    if (options.settleContextUsage && turns.length) {
       // Settled turns end with an idle marker; usage belongs to the step before it.
       const latestMessage = groups[turns.length - 1]!.messages.findLast(message =>
         message.type !== "idle" && EXECUTION_MESSAGE_TYPES.has(message.type));
@@ -601,20 +612,6 @@ export default class OpenCodeTranscriptAdapter {
           identity.threadId,
         ) ?? null;
         usageObservations.push({
-          kind: "turnUsageContext",
-          model: `${latestAssistant.model.providerID}/${latestAssistant.model.id}`,
-          observedAt: latestAssistant.time.completed ?? latestAssistant.time.created,
-          serviceTier: null,
-          threadId: identity.threadId,
-          turnId: latestTurn.turnId,
-        }, {
-          kind: "turnTokenUsage",
-          cumulative: openCodeTokenBreakdown(session.tokens),
-          observedAt: latestAssistant.time.completed ?? latestAssistant.time.created,
-          threadId: identity.threadId,
-          turnId: latestTurn.turnId,
-          usageDataVersion: WORKBENCH_STATS_USAGE_DATA_VERSION,
-        }, {
           kind: "threadContextUsage",
           threadId: identity.threadId,
           snapshot: {

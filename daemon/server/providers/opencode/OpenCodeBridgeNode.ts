@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default OpenCodeBridgeNode: own OpenCode event subscription, canonical reconciliation, and WB thread operations.
+ * - default OpenCodeBridgeNode: own OpenCode event subscription, canonical reconciliation, WB thread operations, and the
+ *   once-per-lifetime turn usage backfill.
  */
 import ReloadableNode from "../../runtime/ReloadableNode";
 import OpenCodeProvider from "./OpenCodeProvider";
@@ -16,6 +17,9 @@ import { OpenCodePatchObservationSchema } from "./opencode-workbench-rpc";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ClientError } from "@opencode/client";
 
+/** The longest stats range; older turns are never shown, so their usage is not worth recovering. */
+const USAGE_BACKFILL_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
+
 /** The OpenCode client loads lazily with the service, so its error class is matched by shape. */
 function isTransportFailure(error: unknown): error is ClientError {
   return error instanceof Error && error.name === "ClientError" && "reason" in error && error.reason === "Transport";
@@ -28,10 +32,39 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     const service = build.get("openCodeService");
     const lifetime = new AbortController();
     let stream: OpenCodeEventStreamController;
+    let usageBackfill: Promise<void> | null = null;
     const acquire = async () => {
       const client = await service.acquire(lifetime.signal);
       stream.start();
+      // Only once OpenCode is already in use, so the backfill never starts the service itself.
+      usageBackfill ??= backfillUsage();
       return client;
+    };
+    const backfillUsage = async () => {
+      const startedAt = Date.now();
+      try {
+        const threadIds = await build.get("database").readStaleTurnUsageThreadIds("opencode", startedAt - USAGE_BACKFILL_WINDOW_MS);
+        let failed = 0;
+        let firstError: unknown;
+        for (const threadId of threadIds) {
+          if (lifetime.signal.aborted) return;
+          try {
+            await threads.hydrateUsage(threadId);
+          } catch (error) {
+            if (lifetime.signal.aborted) return;
+            failed++;
+            firstError ??= error;
+          }
+        }
+        if (!threadIds.length) return;
+        logProcess({
+          source: "OPENCODE", subject: "turn usage backfill", status: failed ? "failed" : "repaired",
+          elapsedMs: Date.now() - startedAt, detail: `${threadIds.length - failed} of ${threadIds.length} threads`,
+          ...(failed ? { error: firstError } : {}),
+        });
+      } catch (error) {
+        if (!lifetime.signal.aborted) logProcess({ source: "OPENCODE", subject: "turn usage backfill", status: "failed", error });
+      }
     };
     const transcript = new OpenCodeTranscriptAdapter({
       threads: build.get("threadIdentity"),
@@ -77,6 +110,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       reconciliation: build.get("transcriptReconciliation"),
       readWorkingRecords,
       readProviderCursor: (threadId, turnId) => build.get("database").readTranscriptProviderCursor!(threadId, turnId),
+      readTurnNativeSessions: threadId => build.get("database").readTurnNativeThreadIds(threadId, "opencode"),
       signal: lifetime.signal,
       collectInputContext: async (threadId, trigger, deliver, signal) => {
         await build.get("agentContext").collect({ harness: "opencode", threadId }, trigger, signal, async (_target, text) => {
@@ -132,7 +166,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       },
       dispose: async () => {
         lifetime.abort(new Error("OpenCode bridge disposed."));
-        await Promise.all([stream.dispose(), threads.settle()]);
+        await Promise.all([stream.dispose(), threads.settle(), usageBackfill]);
         events.dispose();
       },
     };

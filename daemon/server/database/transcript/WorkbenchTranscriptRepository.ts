@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchTranscriptRepository: own atomic item admission and body settlement, held steers (virtual while a questionnaire waits) and whether a running agent still awaits one, agent messages held for the user, context compaction, abandoned-hold retirement, usage facts, provider evidence reconciliation, turn-anchored capture gaps, bounded reads, and batched latest-turn and usage reads.
+ * - default WorkbenchTranscriptRepository: own atomic item admission and body settlement, held steers (virtual while a questionnaire waits) and whether a running agent still awaits one, agent messages held for the user, context compaction, abandoned-hold retirement, usage facts, stale-usage discovery and turn native-session listing, provider evidence reconciliation, turn-anchored capture gaps, bounded reads, and batched latest-turn and usage reads.
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -18,6 +18,7 @@ import WorkbenchThreadContextUsageRepository from "./WorkbenchThreadContextUsage
 import WorkbenchApprovalOutcomeRepository from "./WorkbenchApprovalOutcomeRepository.ts";
 import WorkbenchTurnProfileRepository from "../thread-state/WorkbenchTurnProfileRepository.ts";
 import { usageTables } from "workbench-shared/workbench/database/schema/usage-schema";
+import { WORKBENCH_STATS_USAGE_DATA_VERSION } from "workbench-shared/workbench/stats/workbench-stats-usage";
 import { transcriptIdentityTables } from "workbench-shared/workbench/database/schema/transcript-identity-schema";
 import { codexTranscriptTables } from "workbench-shared/workbench/database/schema/codex-transcript-schema";
 
@@ -661,6 +662,29 @@ export default class WorkbenchTranscriptRepository {
     }
     const { steers, compactions } = this.#abandonedHolds(before, null);
     return [...new Set([...steers, ...compactions].map(row => row.thread_id))].sort();
+  }
+
+  /**
+   * One harness's threads with a turn ended since `since` whose usage was never recorded, predates the current usage
+   * data version, or was observed before the turn ended and so may miss its final steps.
+   */
+  readStaleTurnUsageThreadIds(harness: string, since: number) {
+    return (this.#database.prepare(`
+      SELECT DISTINCT turn.thread_id FROM thread_turns turn
+      LEFT JOIN thread_turn_usage usage ON usage.turn_id = turn.id
+      WHERE turn.harness_id = @harness AND turn.ended_at IS NOT NULL AND COALESCE(turn.started_at, turn.created_at) >= @since
+        AND (usage.usage_observed_at IS NULL OR usage.usage_data_version IS NOT @version OR usage.usage_observed_at < turn.ended_at)
+      ORDER BY turn.thread_id
+    `).all({ harness, since, version: WORKBENCH_STATS_USAGE_DATA_VERSION }) as Array<{ thread_id: string }>).map(row => row.thread_id);
+  }
+
+  /** The native sessions one harness ran a thread's turns in, by the first turn each ran. */
+  readTurnNativeThreadIds(threadId: string, harness: string) {
+    return (this.#database.prepare(`
+      SELECT native_thread_id FROM thread_turns
+      WHERE thread_id = @threadId AND harness_id = @harness
+      GROUP BY native_thread_id ORDER BY MIN(turn_index)
+    `).all({ threadId, harness }) as Array<{ native_thread_id: string }>).map(row => row.native_thread_id);
   }
 
   /** Agent messages the thread holds for its user's next running turn. */

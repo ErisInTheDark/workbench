@@ -103,6 +103,14 @@ export const transcriptRequests = {
       transcripts.markCompactionHandoffDelivered(threadId, itemId, deliveredAt);
     },
   }),
+  readStaleTurnUsageThreadIds: defineDatabaseRequest({
+    read: "query",
+    run: ({ transcripts }, harness: string, since: number) => transcripts.readStaleTurnUsageThreadIds(harness, since),
+  }),
+  readTurnNativeThreadIds: defineDatabaseRequest({
+    read: "transcript",
+    run: ({ transcripts }, threadId: string, harness: string) => transcripts.readTurnNativeThreadIds(threadId, harness),
+  }),
   readThreadContextUsage: defineDatabaseRequest({
     read: "transcript",
     run: ({ transcripts }, threadId: string) => transcripts.readContextUsage(threadId),

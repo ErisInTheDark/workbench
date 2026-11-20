@@ -2,7 +2,7 @@
  * Exports:
  * - OpenCodeThreadOperationsOptions: provider-local dependencies for native session operations.
  * - OpenCodeNativeActivity: one connection-recovery observation from native session state.
- * - default OpenCodeThreadOperations: own OpenCode thread admission, session relocation and interruption, and canonical history.
+ * - default OpenCodeThreadOperations: own OpenCode thread admission, session relocation and interruption, canonical history, and session usage hydration.
  */
 import { pathToFileURL } from "node:url";
 import { logProcess } from "workbench-shared/process/process-log";
@@ -38,6 +38,8 @@ import type WorkbenchTranscriptReader from "../../transcript/WorkbenchTranscript
 import type { WorkbenchProviderCaller, WorkbenchToolTranscript, WorkbenchToolTranscriptReference, ProviderToolResult } from "../provider-execution";
 import type { OpenCodeToolContext } from "./opencode-workbench-rpc";
 import OpenCodeThreadWindowLoader from "./OpenCodeThreadWindowLoader";
+import { OpenCodeSessionUsage } from "./opencode-session-usage";
+import TurnUsageHydrator from "../../transcript/TurnUsageHydrator";
 import { nativeLocationKey } from "../../database/thread-identity/native-location-key";
 import type WorkbenchTranscriptReconciliationController from "../../transcript/WorkbenchTranscriptReconciliationController";
 import { getWorkbenchLifecycleTurnId } from "workbench-shared/workbench/thread/thread-state";
@@ -80,6 +82,8 @@ export interface OpenCodeThreadOperationsOptions {
   reconciliation: Pick<WorkbenchTranscriptReconciliationController, "reconcile">;
   readWorkingRecords(): Promise<Array<Pick<WorkbenchThreadStateRecord, "threadId" | "lifecycle">>>;
   readProviderCursor(threadId: string, turnId: string): Promise<string | null | undefined>;
+  /** Native sessions the thread's turns ran in, by first turn. */
+  readTurnNativeSessions(threadId: WorkbenchThreadId): Promise<readonly string[]>;
   /** Workbench context due at this input boundary; each delivered text precedes the prompt. */
   collectInputContext(
     threadId: WorkbenchThreadId, trigger: WorkbenchContextTrigger, deliver: (text: string) => void, signal: AbortSignal,
@@ -172,6 +176,7 @@ function openCodeFailure(operation: string, error: unknown) {
 export default class OpenCodeThreadOperations implements WorkbenchProviderThreads {
   hasPendingWork() {
     return this.pendingCreations.size > 0 || this.pendingPrompts.size > 0 || this.pendingSteerSessions.size > 0
+      || this.usage.hasPendingWork()
       || [...this.executions.values()].some(execution => execution.active || execution.admission !== null);
   }
   private readonly executions = new Map<string, SessionExecution>();
@@ -193,7 +198,35 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     },
   };
 
-  constructor(private readonly options: OpenCodeThreadOperationsOptions) {}
+  private readonly usage: TurnUsageHydrator;
+
+  constructor(private readonly options: OpenCodeThreadOperationsOptions) {
+    const sessionUsage = new OpenCodeSessionUsage(options.acquire, options.identities);
+    this.usage = new TurnUsageHydrator({
+      signal: options.signal,
+      derive: async threadId => {
+        const { identity, binding } = await this.native(threadId);
+        // Compaction and replacement move a thread onto fresh sessions; its earlier turns stay in the old ones.
+        const sessions = await options.readTurnNativeSessions(identity.threadId);
+        const current = sessions.includes(binding.nativeThreadId) ? sessions : [...sessions, binding.nativeThreadId];
+        return await sessionUsage.read(identity.threadId, current, options.signal);
+      },
+      record: (threadId, usage, observedAt) => options.transcript.recordTurnUsage(threadId, usage, observedAt),
+    });
+  }
+
+  /** Re-derive the thread's billing usage from its session messages; concurrent calls share one read. */
+  hydrateUsage(threadId: string) {
+    return this.usage.hydrate(threadId);
+  }
+
+  /** Fire-and-forget hydration for lifecycle edges that must not wait on usage. */
+  refreshUsage(threadId: string) {
+    void this.usage.hydrate(threadId).catch((error: unknown) => {
+      if (this.options.signal.aborted) return;
+      logProcess({ source: "OPENCODE", subject: "session usage hydration", status: "failed", error });
+    });
+  }
 
   /** Context joins the conversation as a hidden steer of a running prompt; without one, Workbench holds it for the next input. */
   readonly context: WorkbenchProviderContext = {
@@ -388,6 +421,8 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     const native = await this.native(input.threadId);
     const execution = this.execution(native.binding.nativeThreadId);
     execution.intentVersion++;
+    // Earlier turns a reload killed never settled their usage; the session still has their messages.
+    this.refreshUsage(native.identity.threadId);
     return this.admit(execution, () => this.submitNative(input, native, execution));
   }
 
@@ -998,6 +1033,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
   async settle() {
     await Promise.all([...this.executions.values()].map(execution => execution.admission));
     await Promise.allSettled(this.pendingPrompts);
+    await this.usage.settle();
   }
 
   consumeRequestedInterrupt(nativeThreadId: string) {
@@ -1068,7 +1104,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
       rootPath: resolution.project.rootPath,
     }, {
       keepLatestTurnOpen: latest && this.pendingSteerSessions.has(session.id),
-      settleUsage: latest && Boolean(options.window),
+      settleContextUsage: latest && Boolean(options.window),
       ...options,
       ...(options.window ? { canCommit } : {}),
     });
@@ -1154,6 +1190,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     if (execution.intentVersion === intentVersion) intentVersion = ++execution.intentVersion;
     const retiredSession = await client.session.get({ sessionID: nativeThreadId }, { signal: this.options.signal });
     const retiredIdentity = await this.syncSession(retiredSession, []);
+    this.refreshUsage(retiredIdentity.threadId);
     const retiredThread = await this.options.reader.readPage({ threadId: retiredIdentity.threadId, cursor: null });
     const latest = retiredThread.thread.turns.at(-1);
     const synced = {

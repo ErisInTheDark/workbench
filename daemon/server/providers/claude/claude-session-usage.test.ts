@@ -1,10 +1,14 @@
 /*
- * No production exports. Protect Claude session-log call dedupe and per-turn cumulative usage assignment.
+ * No production exports. Protect Claude session-log call dedupe, per-turn cumulative usage assignment, and log reads.
  */
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
-import { WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
-import { ClaudeSessionCallReader, claudeTurnUsage } from "./claude-session-usage";
+import { WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
+import ClaudeSessionLog from "./claude-session-log";
+import { ClaudeSessionCallReader, ClaudeSessionUsage, claudeTurnUsage } from "./claude-session-usage";
 
 const T0 = Date.parse("2026-10-02T00:00:00.000Z");
 
@@ -83,4 +87,36 @@ test("a turn using several models reports its heaviest model as main and flags t
   const [row] = claudeTurnUsage(calls, [turn("only", T0)]);
   assert.equal(row!.model, "claude-opus");
   assert.equal(row!.mixedModels, true);
+});
+
+async function sessionLog(t: test.TestContext, sessionId: string, lines: string[] | null) {
+  const dataRoot = await fs.mkdtemp(path.join(os.tmpdir(), "claude-usage-"));
+  t.after(() => fs.rm(dataRoot, { recursive: true, force: true }));
+  await fs.mkdir(path.join(dataRoot, "projects", "C--other"), { recursive: true });
+  if (lines) {
+    await fs.mkdir(path.join(dataRoot, "projects", "C--repo"), { recursive: true });
+    await fs.writeFile(path.join(dataRoot, "projects", "C--repo", `${sessionId}.jsonl`), lines.join("\n"));
+  }
+  return new ClaudeSessionLog(dataRoot);
+}
+
+const usageThread = (sessionId: string) => ({
+  threadId: WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-000000000001"),
+  sessionId,
+  // A reload killed the second turn before Claude's result; only the session log knows its calls.
+  turns: [turn("turn-completed", T0), turn("turn-killed", T0 + 1_000)],
+});
+
+test("every turn gets usage from the session log, including a turn that never reached its result", async (t) => {
+  const sessionId = "00000000-0000-4000-8000-0000000000aa";
+  const log = await sessionLog(t, sessionId, [
+    line({ id: "a", at: T0 + 10, input: 5, read: 0, write: 0 }), line({ id: "b", at: T0 + 1_500, input: 7, read: 0, write: 0 }),
+  ]);
+  const usages = await new ClaudeSessionUsage(log).read(usageThread(sessionId));
+  assert.deepEqual(usages?.map(usage => [usage.turnId, usage.cumulative.inputTokens]), [["turn-completed", 5], ["turn-killed", 12]]);
+});
+
+test("a thread without a session log has no usage to read", async (t) => {
+  const sessionId = "00000000-0000-4000-8000-0000000000bb";
+  assert.equal(await new ClaudeSessionUsage(await sessionLog(t, sessionId, null)).read(usageThread(sessionId)), null);
 });
