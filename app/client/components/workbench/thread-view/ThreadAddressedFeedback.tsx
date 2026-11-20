@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default ThreadAddressedFeedback: the feedback a thread addresses as todo-like rows: pick a report for the next message, detach it from the
+ * - default ThreadAddressedFeedback: the feedback a thread addresses as todo-like rows: pick a report for the next message (or drag
+ *   it onto another thread), detach it from the
  *   thread, or resolve it on its machine (which also detaches it), one at a time or all at once with hold-to-confirm.
  *   Until each is resolved or detached the thread cannot settle.
  */
@@ -19,6 +20,7 @@ import WorkbenchStatsFeedbackTag from "../stats/workspaces/WorkbenchStatsFeedbac
 import WorkbenchWorkspaceContext from "../WorkbenchWorkspaceContext";
 import { FEEDBACK_TEXT_TONE_CLASS_NAME } from "../feedback-presentation";
 import { CheckIcon, MegaphoneIcon, UnlinkIcon } from "../workbench-icons";
+import ThreadReferenceDraggable from "./ThreadReferenceDraggable";
 import { threadTodoRowClassNames as row } from "./ThreadTodoPanel";
 import type { ThreadReferenceSelection } from "./use-thread-reference-selection";
 
@@ -98,19 +100,24 @@ export default function ThreadAddressedFeedback ({ feedback, onDetach, selection
               `}
               key={key}
             >
-              <button
-                aria-label={`Attach feedback "${report.title}"`}
-                aria-pressed={selected}
-                className={`
-                  ${row.marker} cursor-pointer rounded-md transition
-                  hover:bg-fg/7 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
-                  ${selected ? "text-accent" : FEEDBACK_TEXT_TONE_CLASS_NAME}
-                `}
-                onClick={() => selection.toggle(report)}
-                type="button"
-              >
-                <MegaphoneIcon size={14} />
-              </button>
+              <ThreadReferenceDraggable reference={report}>
+                {(drag) => (
+                  <button
+                    {...drag}
+                    aria-label={`Attach feedback "${report.title}"`}
+                    aria-pressed={selected}
+                    className={`
+                      ${row.marker} cursor-pointer rounded-md transition
+                      hover:bg-fg/7 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
+                      ${selected ? "text-accent" : FEEDBACK_TEXT_TONE_CLASS_NAME}
+                    `}
+                    onClick={() => selection.toggle(report)}
+                    type="button"
+                  >
+                    <MegaphoneIcon size={14} />
+                  </button>
+                )}
+              </ThreadReferenceDraggable>
               <Tooltip
                 content={(
                   <div className="max-h-[min(24rem,60vh)] w-max max-w-[min(32rem,80vw)] overflow-auto text-[0.84rem] text-text">

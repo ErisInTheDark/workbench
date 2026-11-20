@@ -8,16 +8,23 @@ import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react"
 
 import WorkbenchDragController from "../../../workbench/layout/WorkbenchDragController";
 import type { WorkbenchThreadDragAction } from "../../../workbench/layout/workbench-drag";
-import { FolderInputIcon, MegaphoneIcon, OpenThreadIcon, PinIcon, SnoozedThreadIcon } from "../workbench-icons";
+import {
+  BugIcon, ClipboardListIcon, FolderInputIcon, MegaphoneIcon, OpenThreadIcon, PinIcon, SnoozedThreadIcon, SparkleIcon,
+  TextCursorInputIcon,
+} from "../workbench-icons";
 import { GitArcWaitIcon } from "../thread-view/GitArcIcon";
 import { WorkbenchDragContext } from "./workbench-drag-context";
 
 const ACTION_ICONS = {
-  attach: MegaphoneIcon,
+  feedback: MegaphoneIcon,
   folder: FolderInputIcon,
+  issue: BugIcon,
   main: OpenThreadIcon,
+  mention: TextCursorInputIcon,
+  newThread: SparkleIcon,
   pinned: PinIcon,
   snoozed: SnoozedThreadIcon,
+  todo: ClipboardListIcon,
   wait: GitArcWaitIcon,
 } satisfies Record<WorkbenchThreadDragAction, typeof PinIcon>;
 

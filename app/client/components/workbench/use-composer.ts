@@ -282,22 +282,26 @@ useComposer.settings = function useComposerSettings() {
   }, [client, reported, state]);
 };
 
-/** Attach references, such as dropped feedback, to any thread's composer draft without opening it. */
+/** Edit any thread's composer draft without opening it: attach dropped references, or append dropped prompt text. */
 useComposer.references = function useComposerReferences() {
   const state = useWorkbenchClientStateController();
   const canAttach = useWorkbenchClientState(snapshot =>
     snapshot.schemaVersion >= appStateReleases.composerDraftReferences.version);
   const resolveTarget = useComposerDraftTargets();
   const reported = useReportedWrite();
-  const attach = useCallback((ownerProjectId: string, target: WorkbenchThreadTarget,
-    reference: PresentationDraftReference) => reported(async () => {
-    if (state.getSnapshot().schemaVersion < appStateReleases.composerDraftReferences.version) {
-      throw new Error("Restart Workbench to attach feedback to an existing thread.");
-    }
-    if (target.kind === "new") throw new Error("Feedback needs a concrete thread composer.");
+  const edit = useCallback((ownerProjectId: string, target: WorkbenchThreadTarget,
+    change: (draft: WorkbenchComposerInputDraft) => WorkbenchComposerInputDraft) => reported(async () => {
+    if (target.kind === "new") throw new Error("Dropping needs a concrete thread composer.");
     const threadId = target.kind === "draft" ? target.draftId : target.threadId;
-    await saveComposerDraft(state, resolveTarget(ownerProjectId, threadId, target),
-      draft => attachComposerDraftReference(draft, reference), { reason: "autosave", detached: true });
+    await saveComposerDraft(state, resolveTarget(ownerProjectId, threadId, target), change, { reason: "autosave", detached: true });
   }, "Unable to save composer draft."), [reported, resolveTarget, state]);
-  return useMemo(() => ({ canAttach, attach }), [attach, canAttach]);
+  const attach = useCallback((ownerProjectId: string, target: WorkbenchThreadTarget, reference: PresentationDraftReference) => {
+    if (state.getSnapshot().schemaVersion < appStateReleases.composerDraftReferences.version) {
+      return Promise.reject(new Error("Restart Workbench to attach references to an existing thread."));
+    }
+    return edit(ownerProjectId, target, draft => attachComposerDraftReference(draft, reference));
+  }, [edit, state]);
+  const appendText = useCallback((ownerProjectId: string, target: WorkbenchThreadTarget, append: (text: string) => string) =>
+    edit(ownerProjectId, target, draft => ({ ...draft, text: append(draft.text) })), [edit]);
+  return useMemo(() => ({ canAttach, attach, appendText }), [appendText, attach, canAttach]);
 };

@@ -1,6 +1,8 @@
 /*
  * Exports:
- * - default Draggable: declare a payload, ghost label, and accepted drop-target ids around arbitrary children. Keywords: drag, pointer, wrapper.
+ * - default Draggable: declare a payload, ghost label, and accepted drop-target ids around arbitrary children, or hand its
+ *   handlers to a source element (which may itself be a button or link) through a render function.
+ * - DraggableSourceProps: the handlers a render function spreads onto its source element.
  */
 "use client";
 
@@ -9,12 +11,14 @@ import type { DragEvent, DragEventHandler, PointerEvent, PointerEventHandler, Re
 import type { WorkbenchDragPayload } from "../../../workbench/layout/workbench-drag";
 import { useWorkbenchDrag } from "./workbench-drag-context";
 
+export interface DraggableSourceProps {
+  draggable: false;
+  onDragStart: DragEventHandler<HTMLElement>;
+  onPointerDown: PointerEventHandler<HTMLElement>;
+}
+
 export default function Draggable({ children, disabled = false, dropTargetIds, label, payload }: {
-  children: ReactNode | ((props: {
-    draggable: false;
-    onDragStart: DragEventHandler<HTMLElement>;
-    onPointerDown: PointerEventHandler<HTMLElement>;
-  }) => ReactNode);
+  children: ReactNode | ((props: DraggableSourceProps) => ReactNode);
   disabled?: boolean;
   dropTargetIds: readonly string[];
   label: string;
@@ -23,7 +27,10 @@ export default function Draggable({ children, disabled = false, dropTargetIds, l
   const controller = useWorkbenchDrag.optional();
   const onPointerDown = (event: PointerEvent<HTMLElement>) => {
     if (disabled || event.button !== 0) return;
-    if (event.target instanceof HTMLElement && event.target.closest("button,input,textarea,select,[contenteditable='true']")) return;
+    // A control nested inside the source keeps its own press; the source itself may be a button or link.
+    const control = event.target instanceof HTMLElement
+      ? event.target.closest("button,input,textarea,select,[contenteditable='true']") : null;
+    if (control && control !== event.currentTarget && event.currentTarget.contains(control)) return;
     controller?.begin(event, { dropTargetIds, label, payload });
   };
   const onDragStart = (event: DragEvent<HTMLElement>) => { event.preventDefault(); };

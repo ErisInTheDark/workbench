@@ -90,7 +90,7 @@ import WorkbenchStatsView from "./workbench/stats/WorkbenchStatsView";
 import { resolveStatsProjectScope } from "./workbench/stats/stats-project-scope";
 import type DraftSessionController from "./workbench/thread-view/DraftSessionController";
 import { draftSessionOwner } from "./workbench/thread-view/DraftSessionController";
-import { seedNewThreadReferences } from "../workbench/thread/new-thread-reference-seeds";
+import { seedNewThread } from "../workbench/thread/new-thread-reference-seeds";
 import { WorkbenchFeedbackAddressingContext } from "./workbench/address-feedback-context";
 import { WorkbenchShellErrorContext } from "./workbench/workbench-shell-error-context";
 import ThreadViewKeys, { ThreadViewKeysContext } from "../workbench/thread/ThreadViewKeys";
@@ -402,7 +402,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
 
   // The new-thread composer in that project takes the references and saves them as an ordinary draft.
   const askAgentWithReferences = useCallback((projectId: string, references: readonly PresentationDraftReference[]) => {
-    seedNewThreadReferences(projectId, references);
+    seedNewThread(projectId, { references });
     navigateToRoute(createThreadRoute(projectId, { kind: "new" }));
   }, [navigateToRoute]);
   const feedbackAddressing = useMemo(() => ({ here: null, inNewThread: askAgentWithReferences }), [askAgentWithReferences]);

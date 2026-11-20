@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchThreadButton: inline compact thread row (status, title, time, tooltip), or a custom label link with the thread tooltip, linking to a thread in any project with a text fallback.
+ * - default WorkbenchThreadButton: inline compact thread row (status, title, time, tooltip), a status-and-title chip for running text, or a
+ *   custom label link with the thread tooltip, linking to a thread in any project with a text fallback.
  */
 "use client";
 
@@ -8,6 +9,7 @@ import { useContext, type ReactNode } from "react";
 
 import { createThreadRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import { useWorkbenchProjectNavigation } from "../../workbench/navigation/use-workbench-project-navigation";
+import { describeThreadEntry } from "./thread-entry-presentation";
 import { useThread } from "./use-thread";
 import WorkbenchClientContext from "./workbench-client-context";
 import WorkbenchThreadHoverTooltip from "./WorkbenchThreadHoverTooltip";
@@ -16,6 +18,8 @@ import WorkbenchThreadListItem from "./WorkbenchThreadListItem";
 interface WorkbenchThreadButtonProps {
   /** Shown while the thread's row is loading or unknown. */
   fallback: ReactNode;
+  /** A status-and-title chip that sits inside running text, such as a paragraph, instead of the list-row layout. */
+  inline?: boolean;
   /** Render this label as a link with the thread tooltip instead of the compact row, e.g. a coloured subagent name. */
   label?: ReactNode;
   /** `parent` shows the thread that owns the subagent `threadId`. */
@@ -29,7 +33,7 @@ export default function WorkbenchThreadButton(props: WorkbenchThreadButtonProps)
 }
 
 /** Leases its thread's summary by id, so references work for threads in any project, listed or not. */
-function LoadedWorkbenchThreadButton({ fallback, label, relation = "self", threadId }: WorkbenchThreadButtonProps) {
+function LoadedWorkbenchThreadButton({ fallback, inline = false, label, relation = "self", threadId }: WorkbenchThreadButtonProps) {
   const projectHref = useWorkbenchProjectNavigation();
   const child = useThread.summary(relation === "parent" ? threadId : null);
   const targetId = relation === "parent"
@@ -47,6 +51,24 @@ function LoadedWorkbenchThreadButton({ fallback, label, relation = "self", threa
       <WorkbenchThreadHoverTooltip thread={{ projectId, threadId: entry.threadId }} title={entry.title}>
         <a className="rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft" data-thread-button="label" href={projectHref(route)}>
           {label}
+        </a>
+      </WorkbenchThreadHoverTooltip>
+    );
+  }
+  if (inline) {
+    const shown = describeThreadEntry(entry, {});
+    return (
+      <WorkbenchThreadHoverTooltip thread={{ projectId, threadId: entry.threadId }} title={entry.title}>
+        <a
+          className="
+            inline-flex max-w-64 items-baseline gap-1 rounded-[0.4rem] bg-fg/5 px-1.5 align-baseline text-[0.92em] text-text
+            no-underline transition hover:bg-fg/9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
+          "
+          data-thread-button="inline"
+          href={projectHref(route)}
+        >
+          <shown.Icon className={`shrink-0 self-center ${shown.statusClassName ?? ""}`} size={14} />
+          <span className="min-w-0 truncate">{entry.title || "Thread"}</span>
         </a>
       </WorkbenchThreadHoverTooltip>
     );

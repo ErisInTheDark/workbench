@@ -1,34 +1,42 @@
 /*
  * Exports:
- * - default WorkbenchThreadComposerDropTarget: highlight one writable sidebar thread and attach dropped feedback to its composer.
+ * - default WorkbenchThreadComposerDropTarget: highlight one writable sidebar thread or draft and land a dropped reference on it;
+ *   never offered to the thread the reference came from.
  */
 "use client";
 
 import {
-  isWorkbenchFeedbackDragPayload,
-  WORKBENCH_THREAD_COMPOSER_DROP_TARGET_ID,
+  isWorkbenchReferenceDragPayload,
+  WORKBENCH_THREAD_REFERENCE_DROP_TARGET_ID,
+  type WorkbenchDraggedReference,
   type WorkbenchDragPayload,
-  type WorkbenchFeedbackDragPayload,
 } from "../../workbench/layout/workbench-drag";
+import { ReferenceLanding, type ReferenceLandingTarget } from "../../workbench/thread/reference-landings";
 import DropTarget from "./drag/DropTarget";
 
 export default function WorkbenchThreadComposerDropTarget({
   activePayload,
+  canLand,
   onDrop,
+  target,
   title,
 }: {
   activePayload: WorkbenchDragPayload | null;
-  onDrop: (payload: WorkbenchFeedbackDragPayload) => void;
+  canLand: (reference: WorkbenchDraggedReference, target: ReferenceLandingTarget) => boolean;
+  onDrop: (reference: WorkbenchDraggedReference) => void;
+  target: ReferenceLandingTarget;
   title: string;
 }) {
-  if (!isWorkbenchFeedbackDragPayload(activePayload)) return null;
+  if (!isWorkbenchReferenceDragPayload(activePayload)) return null;
+  const targetId = target.kind === "draft" ? target.draftId : target.threadId;
+  if (activePayload.sourceThreadId === targetId || !canLand(activePayload.reference, target)) return null;
   return (
     <DropTarget
       className="pointer-events-none absolute inset-0 z-30 rounded-[0.8rem]"
-      dropTargetId={WORKBENCH_THREAD_COMPOSER_DROP_TARGET_ID}
-      enabled={isWorkbenchFeedbackDragPayload}
-      onDrop={(payload) => { if (isWorkbenchFeedbackDragPayload(payload)) onDrop(payload); }}
-      preview={() => ({ action: "attach", label: `attach to ${title}` })}
+      dropTargetId={WORKBENCH_THREAD_REFERENCE_DROP_TARGET_ID}
+      enabled={isWorkbenchReferenceDragPayload}
+      onDrop={(payload) => { if (isWorkbenchReferenceDragPayload(payload)) onDrop(payload.reference); }}
+      preview={(payload) => isWorkbenchReferenceDragPayload(payload) ? ReferenceLanding.preview(payload.reference, target, title) : null}
       selectionPriority={200}
     >
       {({ selected }) => (
@@ -38,7 +46,7 @@ export default function WorkbenchThreadComposerDropTarget({
             absolute inset-0 rounded-[0.8rem] ring-2 ring-inset transition
             ${selected ? "bg-accent-soft/50 ring-accent opacity-100" : "ring-transparent opacity-0"}
           `}
-          data-thread-feedback-drop-target="true"
+          data-thread-reference-drop-target="true"
         />
       )}
     </DropTarget>

@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default PlaintextEditable: plaintext input with autofocus, overlays, portal-isolated mention suggestions and an optional single-line mode.
- * - PlaintextEditableHandle: focus, insert or apply guarded in-place text edits.
+ * - PlaintextEditableHandle: focus, insert (at the caret or a drop point) or apply guarded in-place text edits.
  * - PlaintextHighlight: one overlay range and its classes.
  * - threadPlaintextEditableClassName: shared Tailwind styling for thread text editors.
  */
@@ -34,6 +34,8 @@ export interface PlaintextEditableHandle {
   canEdit(): boolean;
   applyEdits(expectedText: string, edits: readonly AttachmentTextEdit[]): boolean;
   insertText(text: string): void;
+  /** Insert where a drop at this viewport point lands; outside the text it inserts at the retained caret. */
+  insertTextAt(point: { x: number; y: number }, text: string): void;
 }
 
 export interface PlaintextHighlight {
@@ -358,10 +360,22 @@ export default function PlaintextEditable ({
       onEditError(error instanceof Error ? error : new Error("Unable to insert the attachment reference."));
     } finally { applyingEdits.current = false; }
   };
+  const insertTextAt = (point: { x: number; y: number }, text: string) => {
+    const element = elementRef.current;
+    if (!element || !canEdit()) return;
+    const range = getCaretRangeFromPoint(point.x, point.y);
+    if (range && element.contains(range.startContainer)) {
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+    insertText(text);
+  };
   useImperativeHandle(ref, () => ({
     canEdit,
     applyEdits,
     insertText,
+    insertTextAt,
     focus(offset) {
       const element = elementRef.current;
       if (!element || disabled || readOnly || voice.locked) return;
@@ -651,12 +665,7 @@ export default function PlaintextEditable ({
             if (!canEdit()) return;
             const number = Number(event.dataTransfer.getData(attachmentReferenceDragType));
             if (!Number.isSafeInteger(number) || number < 1 || number > attachmentCount) return;
-            const range = getCaretRangeFromPoint(event.clientX, event.clientY);
-            if (!range || !event.currentTarget.contains(range.startContainer)) return;
-            const selection = window.getSelection();
-            selection?.removeAllRanges();
-            selection?.addRange(range);
-            insertText(`#[attach:${number}]`);
+            insertTextAt({ x: event.clientX, y: event.clientY }, `#[attach:${number}]`);
           }}
           onClick={updateCaretOffset}
           onKeyUp={event => {

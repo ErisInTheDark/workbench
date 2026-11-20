@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default ThreadViewContent: lay out one thread view (transcript, pending task slices, composer, status, agent tabs) and own the state its
- *   sections share.
+ *   sections share, including where its references are dragged out of.
  */
 "use client";
 
@@ -31,6 +31,7 @@ import getThreadGitArcProposalPresentation from "./thread-git-arc-presentation";
 import { ThreadScrollViewportContext, useThreadScrollViewportContext } from "./thread-scroll-viewport-context";
 import type { ThreadTodoControls } from "./thread-todo-controls";
 import type { SubagentTab } from "./ThreadAgentTabs";
+import { ThreadReferenceDragSourceContext, type ThreadReferenceDragSource } from "./ThreadReferenceDraggable";
 import ThreadTaskSlice from "./ThreadTaskSlice";
 import ThreadViewComposer from "./ThreadViewComposer";
 import ThreadViewStatus from "./ThreadViewStatus";
@@ -194,6 +195,10 @@ export default memo(function ThreadViewContent ({
     [headFeedback, headTodos],
   );
   const referenceSelection = useThreadReferenceSelection(activeThread?.id ?? "", pickableReferences);
+  const referenceDragSource = useMemo<ThreadReferenceDragSource>(() => ({
+    sourceThreadId: activeThread?.id ?? null,
+    feedbackDaemonId: id => headFeedback?.find(report => report.id === id)?.daemonId ?? null,
+  }), [activeThread?.id, headFeedback]);
   const { removeTodo, setTodoRequired, setTodoText } = active.actions;
   const todoControls = useMemo<ThreadTodoControls>(() => ({
     todos: headTodos ?? [], selection: referenceSelection, remove: removeTodo, setRequired: setTodoRequired, setText: setTodoText,
@@ -263,6 +268,7 @@ export default memo(function ThreadViewContent ({
     activeThread && (!usesSqlTranscript || activeTranscriptProjection || transcriptSourceMessage),
   );
   return (
+    <ThreadReferenceDragSourceContext.Provider value={referenceDragSource}>
     <WorkbenchThreadDisplaySettingsContext.Provider value={threadCodeDetails}>
     <ThreadProofOfWorkCatalogueContext.Provider value={proofOfWorkChecklists}>
     <ThreadWorkflowModeCatalogueContext.Provider value={workflowModes}>
@@ -416,5 +422,6 @@ export default memo(function ThreadViewContent ({
     </ThreadWorkflowModeCatalogueContext.Provider>
     </ThreadProofOfWorkCatalogueContext.Provider>
     </WorkbenchThreadDisplaySettingsContext.Provider>
+    </ThreadReferenceDragSourceContext.Provider>
   );
 });

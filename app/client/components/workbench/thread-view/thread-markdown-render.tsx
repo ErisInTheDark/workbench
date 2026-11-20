@@ -4,7 +4,7 @@
  * - ThreadRenderOptions: parse options plus the live reveal cursor that animates newly streamed text and framed blocks in document order, the frontier caret, and per-paragraph holding.
  * - ThreadComponentContext: message identity and source spans for native component rendering.
  * - ThreadComponentRenderer: the message-owned native component renderer.
- * - renderThreadMarkdown: render parsed markdown, inline content (including icon and colour markup) and interactive code headers; top-level section breaks host section-action slots; partial text renders its stream frontier.
+ * - renderThreadMarkdown: render parsed markdown, inline content (including icon and colour markup, and thread ids as thread chips) and interactive code headers; top-level section breaks host section-action slots; partial text renders its stream frontier.
  * - renderThreadInlineMarkdown: render inline markdown without a block container.
  */
 
@@ -34,8 +34,10 @@ import {
   splitUnifiedDiffLine,
   type UnifiedDiffDisplayLine,
 } from "workbench-shared/workbench/thread/unified-diff";
+import { isThreadIdMention, splitThreadIdMentions } from "../../../workbench/thread/thread-id-mentions";
 import ChevronIcon from "../ChevronIcon";
 import ProjectFilePath from "../ProjectFilePath";
+import WorkbenchThreadButton from "../WorkbenchThreadButton";
 import ThreadModeDivider from "./ThreadModeDivider";
 import { CheckIcon, CopyIcon, PreviewIcon, WrapTextIcon } from "../workbench-icons";
 import IconButton from "../../ui/IconButton";
@@ -95,6 +97,8 @@ export type ThreadRenderOptions = MarkdownParseOptions & {
   caret?: boolean;
   /** Per-paragraph reveal: partial text shows only complete blocks (see holdStreamingBlocks). */
   holdIncompleteBlocks?: boolean;
+  /** Inside a link's text, where thread ids stay text instead of nesting a link. */
+  insideLink?: boolean;
   reveal?: MarkdownRevealCursor;
 };
 
@@ -158,6 +162,23 @@ export function createSvgCodeBlockPreviewSrcDoc (svgSource: string) {
   ].join("");
 }
 
+function linksThreadIds (options: ThreadRenderOptions) {
+  return options.profile === "thread" && !options.insideLink;
+}
+
+/** Plain text, with standalone uuids drawn as thread chips that fall back to the uuid itself when no thread has that id. */
+function renderThreadText (text: string, options: ThreadRenderOptions, key: string): ReactNode {
+  if (!linksThreadIds(options)) return renderRevealedText(text, options, key);
+  const parts = splitThreadIdMentions(text);
+  if (parts.length === 1 && parts[0]!.kind === "text") return renderRevealedText(text, options, key);
+  return parts.map((part, index) => part.kind === "text"
+    ? <Fragment key={`${key}-${index}`}>{renderRevealedText(part.text, options, `${key}-${index}`)}</Fragment>
+    : renderRevealedAtom(
+      <WorkbenchThreadButton fallback={part.threadId} inline key={`${key}-${index}`} threadId={part.threadId} />,
+      part.threadId.length, options, `${key}-${index}`,
+    ));
+}
+
 function collectFileLinkRun(nodes: ParsedInlineNode[], start: number) {
   const first = nodes[start];
   if (first?.type !== "projectFileLink") return null;
@@ -204,7 +225,7 @@ function renderThreadInlineNodes (
 
     switch (node.type) {
       case "text":
-        return <Fragment key={key}>{renderRevealedText(node.text, options, key)}</Fragment>;
+        return <Fragment key={key}>{renderThreadText(node.text, options, key)}</Fragment>;
       case "strong":
         return <strong key={key}>{renderThreadInlineNodes(node.children, key, options)}</strong>;
       case "em":
@@ -228,6 +249,12 @@ function renderThreadInlineNodes (
           </ins>
         );
       case "code":
+        if (linksThreadIds(options) && isThreadIdMention(node.text)) {
+          return renderRevealedAtom(
+            <WorkbenchThreadButton fallback={<ThreadInlineCode>{node.text}</ThreadInlineCode>} inline key={key} threadId={node.text} />,
+            node.text.length, options, key,
+          );
+        }
         return (
           <ThreadInlineCode key={key}>
             {renderRevealedText(node.text, options, key)}
@@ -245,7 +272,7 @@ function renderThreadInlineNodes (
             rel="noreferrer"
             target="_blank"
           >
-            {renderThreadInlineNodes(node.children, key, options)}
+            {renderThreadInlineNodes(node.children, key, { ...options, insideLink: true })}
           </a>
         );
       case "inlineComment":

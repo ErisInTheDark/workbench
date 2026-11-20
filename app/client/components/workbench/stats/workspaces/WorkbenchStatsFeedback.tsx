@@ -4,7 +4,7 @@
  * Exports:
  * - default WorkbenchStatsFeedback: agent friction reports for the selected projects, open or recently resolved or archived, defaulting to open
  *   unowned reports, searchable with painted matches, filterable by ownership and category, ordered by importance or recency, and selectable
- *   for archiving, resolving, reopening, or addressing in a new thread.
+ *   for archiving, resolving, reopening, or addressing in a new thread; open reports drag onto sidebar threads or create-new-thread.
  */
 import { useContext, useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
@@ -26,7 +26,7 @@ import WorkbenchStatsFeedbackReport, { WorkbenchFeedbackReportSkeleton } from ".
 import WorkbenchStatsFeedbackSelectionBar from "./WorkbenchStatsFeedbackSelectionBar";
 import { setFeedbackReportsState } from "./feedback-report-mutations";
 import Draggable from "../../drag/Draggable";
-import { WORKBENCH_THREAD_COMPOSER_DROP_TARGET_ID } from "../../../../workbench/layout/workbench-drag";
+import { WORKBENCH_REFERENCE_DROP_TARGET_IDS } from "../../../../workbench/layout/workbench-drag";
 import {
   FEEDBACK_CATEGORY_PRESENTATION,
   feedbackAddressProjectId,
@@ -249,7 +249,7 @@ export default function WorkbenchStatsFeedback() {
                   if (!daemonId || !open) return <div className="contents" key={key}>{report}</div>;
                   return (
                     <Draggable
-                      dropTargetIds={[WORKBENCH_THREAD_COMPOSER_DROP_TARGET_ID]}
+                      dropTargetIds={WORKBENCH_REFERENCE_DROP_TARGET_IDS}
                       key={key}
                       label={item.title}
                       payload={{
@@ -258,7 +258,7 @@ export default function WorkbenchStatsFeedback() {
                           modelName: modelName(item.harness, item.model),
                           projectName: projectName(feedbackAuthorProjectId(item), item.daemonId),
                         }),
-                        type: "feedback",
+                        type: "reference",
                       }}
                     >
                       {report}

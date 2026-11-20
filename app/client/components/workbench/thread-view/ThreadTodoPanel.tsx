@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default ThreadTodoPanel: a thread's goal and todos as always-live plain-text fields, and a trailing blank row that becomes a new todo once it holds text.
- * - ThreadTodoRow: one live todo that can be picked for the next message, edited, marked required or removed; shared with transcript todo cards.
+ * - ThreadTodoRow: one live todo that can be picked for the next message (or dragged by its #id onto another thread), edited, marked
+ *   required or removed; shared with transcript todo cards.
  * - threadTodoRowClassNames: todo row geometry for sibling rows in the same panel.
  */
 "use client";
@@ -15,6 +16,7 @@ import {
 import IconButton from "../../ui/IconButton";
 import { AsteriskIcon, AsteriskOffIcon, FlagFilledIcon, FlagIcon, XIcon } from "../workbench-icons";
 import PlaintextEditable, { threadPlaintextEditableClassName } from "./PlaintextEditable";
+import ThreadReferenceDraggable from "./ThreadReferenceDraggable";
 import type { ThreadTodoControls } from "./thread-todo-controls";
 
 const rowClassName = "group/row flex min-w-0 items-start gap-1 rounded-[0.6rem] px-1 transition-colors";
@@ -151,7 +153,7 @@ function todoRunner(onError: (message: string) => void) {
   };
 }
 
-/** One live todo: its #id picks it for the next message, its text edits in place, and it can be marked required or removed. */
+/** One live todo: its #id picks it for the next message or drags it to another thread, its text edits in place, and it can be marked required or removed. */
 export function ThreadTodoRow ({ controls, onError, todo }: {
   controls: ThreadTodoControls;
   onError: (message: string) => void;
@@ -167,19 +169,24 @@ export function ThreadTodoRow ({ controls, onError, todo }: {
         ${selected ? "bg-accent-soft/60 ring-1 ring-inset ring-accent" : "hover:bg-fg/4 focus-within:bg-fg/5"}
       `}
     >
-      <button
-        aria-label={`Attach todo ${todo.id}`}
-        aria-pressed={selected}
-        className={`
-          ${markerClassName} cursor-pointer rounded-md transition
-          hover:bg-fg/7 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
-          ${selected ? "text-accent" : ""}
-        `}
-        onClick={() => controls.selection.toggle(reference)}
-        type="button"
-      >
-        <span className={serialClassName}>#{todo.id}</span>
-      </button>
+      <ThreadReferenceDraggable reference={reference}>
+        {(drag) => (
+          <button
+            {...drag}
+            aria-label={`Attach todo ${todo.id}`}
+            aria-pressed={selected}
+            className={`
+              ${markerClassName} cursor-pointer rounded-md transition
+              hover:bg-fg/7 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
+              ${selected ? "text-accent" : ""}
+            `}
+            onClick={() => controls.selection.toggle(reference)}
+            type="button"
+          >
+            <span className={serialClassName}>#{todo.id}</span>
+          </button>
+        )}
+      </ThreadReferenceDraggable>
       <LiveTextField
         ariaLabel={`Todo ${todo.id}`}
         onSave={(text) => {

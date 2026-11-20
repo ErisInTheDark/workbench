@@ -8,7 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 
 import type { WorkbenchHarness, WorkbenchLogicalThreadRow } from "workbench-shared/types";
 import type { WorkbenchThreadRowDragPayload } from "../../workbench/layout/workbench-drag";
-import { writeTextToClipboard } from "../../workbench/dom/clipboard";
+import { copyIdMenuItem } from "./copy-id-menu-item";
 import { getWorkbenchThreadDisplayKey, type WorkbenchThreadDisplayOrder, type WorkbenchThreadDisplaySection } from "workbench-shared/workbench/thread/thread-display-order";
 import { getProjectQualifiedThreadDisplayKey, getThreadDisplayDraftKey, parseProjectQualifiedThreadDisplayKey } from "workbench-shared/workbench/thread/thread-display-layout";
 import { FolderIdSchema, LogicalProjectIdSchema, ProjectIdSchema, type DraftId, type ProjectId, type ThreadDisplayKey, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
@@ -31,7 +31,6 @@ import { isLaunchingDraftEntry, isPinnedDraftSummaryEntry, type ThreadListEntry 
 import {
   ArchiveIcon,
   CompletedThreadIcon,
-  CopyIcon,
   DiscardDraftIcon,
   FolderInputIcon,
   NeedsAttentionThreadIcon,
@@ -53,18 +52,9 @@ function targetForEntry(entry: ThreadListEntry): Extract<WorkbenchThreadTarget, 
     : { kind: "provider", threadId: entry.threadId };
 }
 
-function copyIdItem(identifier: string): WorkbenchContextMenuDefinition["items"][number] {
-  return {
-    icon: <CopyIcon size={16} />,
-    id: "copy-id",
-    label: "Copy ID",
-    onSelect: () => { void writeTextToClipboard(identifier); },
-  };
-}
-
 /** A listed thread whose row has not loaded only knows its identity, so its menu offers what needs nothing more. */
 function getPendingThreadContextMenu(threadId: string, title: string): WorkbenchContextMenuDefinition {
-  return { id: `thread:${threadId}`, items: [copyIdItem(threadId)], label: `Thread actions for ${title}`, placementScope: "thread-list" };
+  return { id: `thread:${threadId}`, items: [copyIdMenuItem(threadId)], label: `Thread actions for ${title}`, placementScope: "thread-list" };
 }
 
 function boundedFolderMutationError(error: unknown) {
@@ -238,7 +228,7 @@ function WorkbenchThreadSidebarActionsProvider({
       });
     }
 
-    items.push(copyIdItem(identifier));
+    items.push(copyIdMenuItem(identifier));
 
     const localDisplayKey = isPinnedDraftSummaryEntry(entry) ? getThreadDisplayDraftKey(entry.draftId) : getWorkbenchThreadDisplayKey(entry);
     const useProjectFolder = folderScope === "project"

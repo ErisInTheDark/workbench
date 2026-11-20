@@ -2,10 +2,10 @@
  * Exports:
  * - SubagentTabPlacement: the folder owner label a tab shows for a child running in another folder.
  * - SubagentTab/SubagentTabLink: one subagent tab and its link: status icon, lock, coloured name, claim badge, hover tooltip and
- *   lock/settle menu; also shown wherever else a single subagent stands for its thread.
+ *   copy id/lock/settle menu, dragging its id into the composer; also shown wherever else a single subagent stands for its thread.
  * - default ThreadAgentTabs: render stably ordered agent tabs with a message board tab, Lock controls, status icons, folder labels, thread tooltips, claim badges, and settled-history disclosure.
  */
-import { Fragment, type MouseEvent } from "react";
+import { Fragment, type MouseEvent, type ReactNode } from "react";
 
 import type { ThreadPayload, WorkbenchHarness, WorkbenchSubagentSummary } from "workbench-shared/types";
 import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
@@ -16,7 +16,10 @@ import {
 } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchLocationOwner } from "../../../WorkbenchClient";
 import type { WorkbenchThreadProject } from "../../../workbench/WorkbenchThreadClient";
+import { WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID } from "../../../workbench/layout/workbench-drag";
 import ContextMenuCapability from "../ContextMenuCapability";
+import { copyIdMenuItem } from "../copy-id-menu-item";
+import Draggable, { type DraggableSourceProps } from "../drag/Draggable";
 import WorkbenchThreadOwnerLabel from "../WorkbenchThreadOwnerLabel";
 import { useWorkbenchComposerDraftPresence } from "../WorkbenchComposerDraftPresenceProvider";
 import WorkbenchThreadEntryBadge from "../WorkbenchThreadEntryBadge";
@@ -55,6 +58,19 @@ function handleThreadLinkClick(event: MouseEvent<HTMLAnchorElement>, onSelect: (
 }
 
 const MAIN_UNDERLINE: TabUnderline = { className: "border-[color-mix(in_srgb,var(--text)_35%,transparent)]" };
+
+/** An agent tab drags its thread's id into the composer. */
+function ThreadIdDraggable({ children, label, threadId }: {
+  children: (props: DraggableSourceProps) => ReactNode;
+  label: string;
+  threadId: string;
+}) {
+  return (
+    <Draggable dropTargetIds={[WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID]} label={label} payload={{ threadId, type: "thread" }}>
+      {children}
+    </Draggable>
+  );
+}
 
 function ThreadLifecycleStatusIcon({ accentChromaPercent, lifecycle, subagent }: { accentChromaPercent?: number; lifecycle: WorkbenchThreadLifecycle | null; subagent?: WorkbenchSubagentSummary | null }) {
   const Icon = lifecycle?.kind === "needsAttention" ? NeedsAttentionThreadIcon : lifecycle?.kind === "stopped" ? StoppedThreadIcon : lifecycle?.kind === "working" ? WorkingThreadIcon : CompletedThreadIcon;
@@ -113,6 +129,7 @@ export function SubagentTabLink({
         id: `subagent-tab:${tab.id}`,
         label: "Subagent tab actions",
         items: [
+          copyIdMenuItem(tab.id),
           ...(!settled ? [{
             icon: tab.isPinned ? <UnlockIcon size={16} /> : <LockIcon size={16} />,
             id: tab.isPinned ? "unlock" : "lock",
@@ -139,29 +156,34 @@ export function SubagentTabLink({
         thread={parsedProjectId ? { projectId: parsedProjectId, threadId } : null}
         title={tab.subagent?.title ?? tab.subagent?.name ?? "Subagent"}
       >
-        <Tab
-          aria-busy={tab.isLoading}
-          aria-label={`${tab.subagent?.name ?? "Subagent"}, ${tab.subagent?.lifecycle?.kind ?? "unknown"}${settled ? ", settled" : ""}${tab.isPinned ? ", locked" : ""}`}
-          as="a"
-          href={href}
-          onClick={(event) => handleThreadLinkClick(event, onSelect)}
-          selected={selected}
-          underline={tab.subagent ? {
-            className: "border-hue-(--identity-hue)/35",
-            style: { "--identity-hue": getThreadAgentAccentHue(tab.subagent) },
-          } : undefined}
-          variant="inline"
-        >
-          <ThreadLifecycleStatusIcon accentChromaPercent={accentChromaPercent} lifecycle={tab.subagent?.lifecycle ?? null} subagent={tab.subagent} />
-          {tab.isPinned ? <LockIcon className="shrink-0" size={16} /> : null}
-          <ThreadAgentName accentChromaPercent={accentChromaPercent} subagent={tab.subagent} thread={tab.thread} />
-          {tab.suffix ? <span className="text-fg/muted">{tab.suffix}</span> : null}
-          {tab.placement ? <WorkbenchThreadOwnerLabel owner={tab.placement.owner} project={tab.placement.project} /> : null}
-          <span className="text-[0.72rem] font-normal text-fg/muted empty:hidden">
-            <WorkbenchThreadEntryBadge claimedCount={claimedCount} hasComposerDraft={hasComposerDraft} stashedCount={stashedCount}
-              requiredTodoCount={summary?.facts.requiredTodoCount ?? 0} />
-          </span>
-        </Tab>
+        <ThreadIdDraggable label={tab.subagent?.name ?? "Subagent"} threadId={tab.id}>
+          {(drag) => (
+            <Tab
+              {...drag}
+              aria-busy={tab.isLoading}
+              aria-label={`${tab.subagent?.name ?? "Subagent"}, ${tab.subagent?.lifecycle?.kind ?? "unknown"}${settled ? ", settled" : ""}${tab.isPinned ? ", locked" : ""}`}
+              as="a"
+              href={href}
+              onClick={(event) => handleThreadLinkClick(event, onSelect)}
+              selected={selected}
+              underline={tab.subagent ? {
+                className: "border-hue-(--identity-hue)/35",
+                style: { "--identity-hue": getThreadAgentAccentHue(tab.subagent) },
+              } : undefined}
+              variant="inline"
+            >
+              <ThreadLifecycleStatusIcon accentChromaPercent={accentChromaPercent} lifecycle={tab.subagent?.lifecycle ?? null} subagent={tab.subagent} />
+              {tab.isPinned ? <LockIcon className="shrink-0" size={16} /> : null}
+              <ThreadAgentName accentChromaPercent={accentChromaPercent} subagent={tab.subagent} thread={tab.thread} />
+              {tab.suffix ? <span className="text-fg/muted">{tab.suffix}</span> : null}
+              {tab.placement ? <WorkbenchThreadOwnerLabel owner={tab.placement.owner} project={tab.placement.project} /> : null}
+              <span className="text-[0.72rem] font-normal text-fg/muted empty:hidden">
+                <WorkbenchThreadEntryBadge claimedCount={claimedCount} hasComposerDraft={hasComposerDraft} stashedCount={stashedCount}
+                  requiredTodoCount={summary?.facts.requiredTodoCount ?? 0} />
+              </span>
+            </Tab>
+          )}
+        </ThreadIdDraggable>
       </WorkbenchThreadHoverTooltip>
     </ContextMenuCapability>
   );
@@ -223,17 +245,22 @@ export default function ThreadAgentTabs ({
   );
   return (
     <Tabs className="flex flex-wrap items-center gap-0.5" label="Agents">
-      <Tab
-        as="a"
-        href={getThreadHref(mainThreadId)}
-        onClick={(event) => handleThreadLinkClick(event, () => onSelectThread(mainThreadId))}
-        selected={activeThreadId === mainThreadId && !isMessageBoardOpen}
-        underline={MAIN_UNDERLINE}
-        variant="inline"
-      >
-        <ThreadLifecycleStatusIcon lifecycle={mainThreadLifecycle} />
-        <span>Main agent</span>
-      </Tab>
+      <ThreadIdDraggable label={mainThread.entry?.title ?? "Main agent"} threadId={mainThreadId}>
+        {(drag) => (
+          <Tab
+            {...drag}
+            as="a"
+            href={getThreadHref(mainThreadId)}
+            onClick={(event) => handleThreadLinkClick(event, () => onSelectThread(mainThreadId))}
+            selected={activeThreadId === mainThreadId && !isMessageBoardOpen}
+            underline={MAIN_UNDERLINE}
+            variant="inline"
+          >
+            <ThreadLifecycleStatusIcon lifecycle={mainThreadLifecycle} />
+            <span>Main agent</span>
+          </Tab>
+        )}
+      </ThreadIdDraggable>
       <Tab
         aria-label="Subagent message board"
         as="button"

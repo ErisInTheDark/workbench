@@ -2,6 +2,7 @@
  * Exports:
  * - default ThreadComposer: render thread composer controls, message input, attachments, composer reference pills, and questionnaire handoff;
  *   a send that compacts context first needs Enter held, or on touch a choice from the send menu; resume shows and declares the same.
+ *   A new-thread composer takes seeds as they arrive; a dragged thread drops its id into the text.
  */
 "use client";
 
@@ -58,11 +59,13 @@ import type DraftSessionController from "./DraftSessionController";
 import { draftSessionOwner } from "./DraftSessionController";
 import { useDraftSession } from "./use-draft-session";
 import SurfacePanels from "./SurfacePanels";
-import { takeNewThreadReferences } from "../../../workbench/thread/new-thread-reference-seeds";
+import { subscribeNewThreadSeeds, takeNewThreadSeed } from "../../../workbench/thread/new-thread-reference-seeds";
+import { appendPromptBlock } from "../../../workbench/thread/reference-landings";
 import {
   composerReferenceKey, type ComposerReference,
 } from "workbench-shared/workbench/thread/composer-reference";
 import ComposerReferencePills from "./ComposerReferencePills";
+import ComposerThreadDropTarget from "./ComposerThreadDropTarget";
 import ThreadLightboxImage from "./ThreadLightboxImage";
 import ComposerAttachments from "./ComposerAttachments";
 import { applyAttachmentTextEdits, renumberAttachmentReferences } from "workbench-shared/workbench/thread/attachment-references";
@@ -283,18 +286,27 @@ export default function ThreadComposer ({
     focusAfterSendRef.current = false;
     if (!isMobileTextInputEnvironment()) composerInputRef.current?.focus();
   }, [isInputDisabled]);
-  // A one-shot seed, such as feedback being addressed, joins the new-thread composer's references through the normal
-  // draft path: it runs after the draft session attaches, so it saves as an ordinary edit rather than a detached flush.
+  // Seeds, such as feedback being addressed or references dropped on create-new-thread, join the new-thread composer through
+  // the normal draft path: taken after the draft session attaches, and again whenever one arrives while it stays open, so each
+  // saves as an ordinary edit rather than a detached flush.
   useEffect(() => {
     if (composerTarget.kind !== "new") return;
-    const seed = takeNewThreadReferences(projectId);
-    if (!seed?.length) return;
-    editing.session.edit((draft) => {
-      const current = draft.references ?? [];
-      const known = new Set(current.map(composerReferenceKey));
-      return { ...draft, references: [...current, ...seed.filter(reference => !known.has(composerReferenceKey(reference)))] };
-    });
-    composerInputRef.current?.focus();
+    const take = () => {
+      const seed = takeNewThreadSeed(projectId);
+      if (!seed) return;
+      editing.session.edit((draft) => {
+        const current = draft.references ?? [];
+        const known = new Set(current.map(composerReferenceKey));
+        return {
+          ...draft,
+          references: [...current, ...seed.references.filter(reference => !known.has(composerReferenceKey(reference)))],
+          text: seed.promptBlocks.reduce(appendPromptBlock, draft.text),
+        };
+      });
+      composerInputRef.current?.focus();
+    };
+    take();
+    return subscribeNewThreadSeeds(take);
   }, [composerTarget.kind, projectId]);
   const draftReferences = isSending || isLaunchingDraft ? [] : editing.draft.references ?? [];
   // Picked references join only thread messages; drafts keep their own durable references. A report both picked and
@@ -685,6 +697,8 @@ export default function ThreadComposer ({
                   }}
                   references={references}
                 />
+                <div className="relative">
+                <ComposerThreadDropTarget onDrop={(threadId, point) => composerInputRef.current?.insertTextAt(point, threadId)} />
                 <PlaintextEditable
                   ref={composerInputRef}
                   attachmentCount={attachments.length}
@@ -716,6 +730,7 @@ export default function ThreadComposer ({
                   onKeyUp={handleKeyUp}
                   onPaste={handlePaste}
                 />
+                </div>
                 {hasNormalComposerSupplementalContent ? (
                   <div className="mt-3 space-y-3">
                     {attachments.length ? <ComposerAttachments attachments={attachments} disabled={isInputDisabled || isComposing}

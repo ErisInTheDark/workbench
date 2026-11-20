@@ -1,26 +1,37 @@
 /*
  * Exports:
- * - WORKBENCH_*_DROP_TARGET_ID: shared accepted-target identifiers for thread ordering, priority, row actions, and composer attachment.
+ * - WORKBENCH_*_DROP_TARGET_ID: shared accepted-target identifiers for thread ordering, priority, row actions, thread reference drops,
+ *   new-thread seeding, and composer text insertion.
+ * - WORKBENCH_REFERENCE_DROP_TARGET_IDS: every target a dragged reference may land on.
  * - WorkbenchThreadDragAction/WorkbenchThreadDragPreview: icon-led action context for the cursor ghost.
- * - WorkbenchThreadDragSection/WorkbenchThreadRowDragPayload/WorkbenchFeedbackDragPayload/WorkbenchDragPayload: pointer-drag payloads for threads, folders, and feedback.
- * - isWorkbenchThreadRowDragPayload/isWorkbenchFeedbackDragPayload/canMoveWorkbenchThreadRowToSection: classify drags and preserve placement boundaries.
+ * - WorkbenchDraggedReference: a composer reference that can leave its thread: feedback with its daemon, update issues, and todos.
+ * - WorkbenchThreadDragSection/WorkbenchThreadRowDragPayload/WorkbenchReferenceDragPayload/WorkbenchDragPayload: pointer-drag payloads
+ *   for threads, folders, references, and bare thread identities.
+ * - isWorkbenchThreadRowDragPayload/isWorkbenchReferenceDragPayload/canMoveWorkbenchThreadRowToSection: classify drags and preserve
+ *   placement boundaries.
+ * - workbenchDragThreadId: the existing thread a payload names, if any.
  */
 
+import type { PresentationDraftReference } from "workbench-shared/state/workbench-presentation-state";
+import type { ComposerReference } from "workbench-shared/workbench/thread/composer-reference";
 import type { WorkbenchThreadDisplaySection } from "workbench-shared/workbench/thread/thread-display-order";
 import type { ThreadDisplayKey } from "workbench-shared/workbench/identity";
 import type { WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
-import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbench/thread/thread-addressed-feedback";
 
 export const WORKBENCH_THREAD_ORDER_DROP_TARGET_ID = "workbench/thread-order";
 export const WORKBENCH_THREAD_PRIORITY_DROP_TARGET_ID = "workbench/thread-priority";
 export const WORKBENCH_THREAD_ROW_ACTION_DROP_TARGET_ID = "workbench/thread-row-action";
-export const WORKBENCH_THREAD_COMPOSER_DROP_TARGET_ID = "workbench/thread-composer";
-export type WorkbenchThreadDragAction = "attach" | "folder" | "main" | "pinned" | "snoozed" | "wait";
+export const WORKBENCH_THREAD_REFERENCE_DROP_TARGET_ID = "workbench/thread-reference";
+export const WORKBENCH_NEW_THREAD_DROP_TARGET_ID = "workbench/new-thread";
+export const WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID = "workbench/composer-text";
+export const WORKBENCH_REFERENCE_DROP_TARGET_IDS = [WORKBENCH_THREAD_REFERENCE_DROP_TARGET_ID, WORKBENCH_NEW_THREAD_DROP_TARGET_ID] as const;
+export type WorkbenchThreadDragAction = "feedback" | "folder" | "issue" | "main" | "mention" | "newThread" | "pinned" | "snoozed" | "todo" | "wait";
 export interface WorkbenchThreadDragPreview {
   action: WorkbenchThreadDragAction;
   label: string;
 }
 export type WorkbenchThreadDragSection = WorkbenchThreadDisplaySection | "main";
+export type WorkbenchDraggedReference = PresentationDraftReference | Extract<ComposerReference, { kind: "todo" }>;
 
 export type WorkbenchDragPayload =
   | {
@@ -53,19 +64,30 @@ export type WorkbenchDragPayload =
     readonly type: "home-thread-folder";
   }
   | {
-    readonly reference: WorkbenchThreadAddressedFeedback;
-    readonly type: "feedback";
+    readonly reference: WorkbenchDraggedReference;
+    /** The thread or draft the reference was dragged out of; it is not offered as a destination. */
+    readonly sourceThreadId?: string;
+    readonly type: "reference";
+  }
+  | {
+    readonly threadId: string;
+    readonly type: "thread";
   };
 
 export type WorkbenchThreadRowDragPayload = Extract<WorkbenchDragPayload, { readonly type: "home-thread-row" | "thread-row" }>;
-export type WorkbenchFeedbackDragPayload = Extract<WorkbenchDragPayload, { readonly type: "feedback" }>;
+export type WorkbenchReferenceDragPayload = Extract<WorkbenchDragPayload, { readonly type: "reference" }>;
 
 export function isWorkbenchThreadRowDragPayload(payload: WorkbenchDragPayload | null): payload is WorkbenchThreadRowDragPayload {
   return payload?.type === "thread-row" || payload?.type === "home-thread-row";
 }
 
-export function isWorkbenchFeedbackDragPayload(payload: WorkbenchDragPayload | null): payload is WorkbenchFeedbackDragPayload {
-  return payload?.type === "feedback";
+export function isWorkbenchReferenceDragPayload(payload: WorkbenchDragPayload | null): payload is WorkbenchReferenceDragPayload {
+  return payload?.type === "reference";
+}
+
+export function workbenchDragThreadId(payload: WorkbenchDragPayload | null): string | null {
+  if (payload?.type === "thread") return payload.threadId;
+  return isWorkbenchThreadRowDragPayload(payload) && payload.target.kind === "provider" ? payload.target.threadId : null;
 }
 
 export function canMoveWorkbenchThreadRowToSection(

@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchThreadList: render pinned, main, snoozed-working, snoozed, and settled sections from listing structure or folder sidebars.
+ * - default WorkbenchThreadList: render pinned, main, snoozed-working, snoozed, and settled sections from listing structure or folder sidebars,
+ *   with a create-new-thread row that also opens a new thread seeded with a dropped reference.
  */
 "use client";
 
@@ -12,7 +13,8 @@ import type {
 import type { WorkbenchProjectThreadRowSidebars as WorkbenchProjectThreadSidebars } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import { useWorkbenchClientController } from "./workbench-client-context";
 import { useThreads } from "./use-threads";
-import useComposer from "./use-composer";
+import useReferenceLanding from "./use-reference-landing";
+import { ReferenceLanding } from "../../workbench/thread/reference-landings";
 
 import {
   ProjectIdSchema, ProjectThreadDisplayKeySchema, type FolderId, type ProjectThreadDisplayKey,
@@ -39,7 +41,9 @@ import type { WorkbenchThreadPriority, WorkbenchThreadRouteTarget as WorkbenchTh
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import {
   canMoveWorkbenchThreadRowToSection,
+  isWorkbenchReferenceDragPayload,
   isWorkbenchThreadRowDragPayload,
+  WORKBENCH_NEW_THREAD_DROP_TARGET_ID,
   WORKBENCH_THREAD_ORDER_DROP_TARGET_ID,
   type WorkbenchThreadDragSection,
   type WorkbenchThreadRowDragPayload,
@@ -224,7 +228,7 @@ export default function WorkbenchThreadList ({
   selectedProjectIds: readonly string[];
 }) {
   const rowRefs = useRef(new Map<string, HTMLAnchorElement>());
-  const references = useComposer.references();
+  const references = useReferenceLanding();
   const [layoutError, setLayoutError] = useState("");
   const [workingThreadsOpen, setWorkingThreadsOpen] = useState(false);
   const isShiftPressed = useNonTextInputShiftKey();
@@ -387,7 +391,7 @@ export default function WorkbenchThreadList ({
   const rowContext: ThreadListRowContext = {
     actions, attachedDaemonId, controls, currentTarget, focusRow, getThreadHref, hasSelectedEntry,
     firstThreadKey: navigableEntries[0]?.threadKey ?? null, homeDisplayOrderSupported, isShiftPressed, logicalProjects,
-    onAttachFeedback: references.canAttach ? references.attach : undefined,
+    references,
     projectHref, projectsById, readRowForPayload: rowForPayload,
     registerRow: (threadKey, node) => { if (node) rowRefs.current.set(threadKey, node); else rowRefs.current.delete(threadKey); },
     renderThreadTooltipDetails, selectedOwnerProjectId, setLayoutError, showProjectEyebrow, updateProjectLayout,
@@ -599,22 +603,49 @@ export default function WorkbenchThreadList ({
   const createProjectId = createLocation?.projectId ?? resolvedCreateProject?.id ?? "";
   const blankThreadSelected = resolvedCreateProject?.id === selectedOwnerProjectId
     && isWorkbenchThreadTargetSelected({ kind: "new" }, currentTarget);
+  const createThread = () => onCreateThread(createProjectId, createLocation ? { location: createLocation } : undefined);
   return (
     <DropTargetBoundary className="space-y-1">
-      {resolvedCreateProject && canCreate ? <a
+      {resolvedCreateProject && canCreate ? <div className="relative mt-1">
+        {isWorkbenchReferenceDragPayload(activeDragPayload) ? (
+          <DropTarget
+            className="pointer-events-none absolute inset-0 z-30 rounded-[0.8rem]"
+            dropTargetId={WORKBENCH_NEW_THREAD_DROP_TARGET_ID}
+            enabled={isWorkbenchReferenceDragPayload}
+            onDrop={(payload) => {
+              if (!isWorkbenchReferenceDragPayload(payload)) return;
+              references.seedNewThread(createProjectId, payload.reference);
+              createThread();
+            }}
+            preview={(payload) => isWorkbenchReferenceDragPayload(payload)
+              ? { action: "newThread", label: `new thread with ${ReferenceLanding.label(payload.reference)}` } : null}
+            selectionPriority={200}
+          >
+            {({ selected }) => (
+              <div
+                aria-hidden="true"
+                className={`
+                  absolute inset-0 rounded-[0.8rem] ring-2 ring-inset transition
+                  ${selected ? "bg-accent-soft/50 ring-accent opacity-100" : "ring-transparent opacity-0"}
+                `}
+              />
+            )}
+          </DropTarget>
+        ) : null}
+        <a
         href={getThreadHref ? getThreadHref({ kind: "new" }, createProjectId) : projectHref("matchKey" in resolvedCreateProject
           ? createLogicalThreadRoute(null, resolvedCreateProject.id, createLocation, { kind: "new" })
           : createHomeThreadRoute(resolvedCreateProject.id, { kind: "new" }))}
         title={createThreadLabel}
         aria-current={blankThreadSelected ? "page" : undefined}
         className={`
-          ${workbenchOptionRowClassName} mt-1 min-h-9 w-full md:min-h-8
+          ${workbenchOptionRowClassName} min-h-9 w-full md:min-h-8
           ${blankThreadSelected ? `${workbenchOptionSelectedClassName} font-semibold text-text` : `${workbenchOptionHoverClassName} border-transparent text-fg/muted hover:text-text`}
         `}
         onClick={(event) => {
           if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
           event.preventDefault();
-          onCreateThread(createProjectId, createLocation ? { location: createLocation } : undefined);
+          createThread();
         }}
         onPointerDown={(event) => { event.stopPropagation(); }}
       >
@@ -622,7 +653,7 @@ export default function WorkbenchThreadList ({
           <SparkleIcon className="shrink-0" size={16} />
           <span className={`${workbenchThreadListLabelClassName}${blankThreadSelected ? " font-semibold" : ""}`}>{createThreadLabel}</span>
         </span>
-      </a> : canCreate ? null : <div className="px-2 py-2 text-[0.78rem] text-fg/muted">
+      </a></div> : canCreate ? null : <div className="px-2 py-2 text-[0.78rem] text-fg/muted">
         {client.mounted?.presentationClient && logicalProjects?.length
           ? "Project folder unavailable" : "Waiting for project identities"}
       </div>}

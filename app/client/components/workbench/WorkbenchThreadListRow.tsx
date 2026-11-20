@@ -18,7 +18,6 @@ import {
 } from "workbench-shared/workbench/navigation/workbench-route";
 import type { WorkbenchHomeThreadDisplayItem } from "workbench-shared/workbench/thread/home-thread-display-order";
 import { getWorkbenchThreadDisplayKey, type WorkbenchThreadDisplaySection } from "workbench-shared/workbench/thread/thread-display-order";
-import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbench/thread/thread-addressed-feedback";
 import type {
   WorkbenchThreadRouteTarget as WorkbenchThreadTarget, WorkbenchThreadTarget as ListedTarget,
 } from "workbench-shared/workbench/thread/thread-state";
@@ -26,6 +25,7 @@ import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "w
 import { getWorkbenchGitArcClaimCounts } from "workbench-shared/workbench/thread/thread-git-arc-counts";
 import {
   isWorkbenchThreadRowDragPayload,
+  WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID,
   WORKBENCH_THREAD_ORDER_DROP_TARGET_ID,
   WORKBENCH_THREAD_PRIORITY_DROP_TARGET_ID,
   WORKBENCH_THREAD_ROW_ACTION_DROP_TARGET_ID,
@@ -43,6 +43,7 @@ import WorkbenchThreadComposerDropTarget from "./WorkbenchThreadComposerDropTarg
 import WorkbenchThreadDragTargets from "./WorkbenchThreadDragTargets";
 import WorkbenchThreadListItem, { WorkbenchPendingThreadListItem } from "./WorkbenchThreadListItem";
 import type WorkbenchThreadSidebarActionsProvider from "./WorkbenchThreadSidebarActions";
+import type useReferenceLanding from "./use-reference-landing";
 
 type ThreadActions = ReturnType<typeof WorkbenchThreadSidebarActionsProvider.useActions>;
 type PlacementFolder = Extract<WorkbenchHomeThreadDisplayItem, { itemKind: "folder" }>["folder"];
@@ -66,7 +67,8 @@ export interface ThreadListRowContext {
   homeDisplayOrderSupported: boolean;
   isShiftPressed: boolean;
   logicalProjects?: readonly WorkbenchLogicalProject[];
-  onAttachFeedback?: (ownerProjectId: string, target: WorkbenchThreadTarget, reference: WorkbenchThreadAddressedFeedback) => Promise<void>;
+  /** Lands dragged references on rows; absent where rows take no drops. */
+  references?: Pick<ReturnType<typeof useReferenceLanding>, "canLandOn" | "onThread">;
   projectHref: (route: WorkbenchRoute) => string | undefined;
   projectsById: ReadonlyMap<string, WorkbenchProjectOption | WorkbenchLogicalProject>;
   readRowForPayload: (payload: WorkbenchThreadRowDragPayload) => WorkbenchLogicalThreadRow | undefined;
@@ -247,21 +249,24 @@ export default function WorkbenchThreadListRow({
       targetTitle={entry.title}
     />
   );
-  const feedbackDropTarget = readOnly || !ctx.onAttachFeedback ? null : (
+  const landing = ctx.references;
+  const referenceDropTarget = readOnly || !landing || (target.kind !== "draft" && target.kind !== "provider") ? null : (
     <WorkbenchThreadComposerDropTarget
       activePayload={activeDragPayload}
-      onDrop={({ reference }) => {
-        void ctx.onAttachFeedback?.(ProjectIdSchema.parse(entryProjectId), target, reference).catch(error => {
-          const message = error instanceof Error ? error.message.slice(0, 500) : "Unable to attach feedback.";
+      canLand={landing.canLandOn}
+      onDrop={(reference) => {
+        void landing.onThread(ProjectIdSchema.parse(entryProjectId), target, reference).catch(error => {
+          const message = error instanceof Error ? error.message.slice(0, 500) : "Unable to drop onto the thread.";
           ctx.setLayoutError(message);
-          console.error("Unable to attach feedback", message);
+          console.error("Unable to drop onto the thread", message);
         });
       }}
+      target={target}
       title={entry.title}
     />
   );
-  const dragTargets = rowActionDragTargets || feedbackDropTarget
-    ? <>{rowActionDragTargets}{feedbackDropTarget}</>
+  const dragTargets = rowActionDragTargets || referenceDropTarget
+    ? <>{rowActionDragTargets}{referenceDropTarget}</>
     : null;
   const selected = isWorkbenchThreadTargetSelected(target, ctx.currentTarget);
   const renderRow = ({ draggable, onDragStart, onPointerDown }: {
@@ -306,6 +311,7 @@ export default function WorkbenchThreadListRow({
         ...(ctx.homeDisplayOrderSupported ? [WORKBENCH_THREAD_ORDER_DROP_TARGET_ID] : []),
         WORKBENCH_THREAD_PRIORITY_DROP_TARGET_ID,
         WORKBENCH_THREAD_ROW_ACTION_DROP_TARGET_ID,
+        WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID,
       ]}
       label={entry.title}
       payload={{

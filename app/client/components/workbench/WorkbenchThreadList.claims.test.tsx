@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - No production exports; rendered regression checks protect claim, draft and feedback status, settlement, priority ordering, and compatible sidebar drag targets.
+ * - No production exports; rendered regression checks protect claim, draft and feedback status, settlement, priority ordering, and compatible sidebar drag and reference drop targets.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -193,18 +193,23 @@ function renderThreads(
   )));
 }
 
-test("feedback drags target writable thread composers but not observed rows", () => {
+test("dragged references target writable threads other than their source", () => {
   const entry = createThreadEntry({ threadId: "feedback-target", title: "Feedback target" });
   const daemonId = fixtureIdentitySchemas.DaemonIdSchema.parse("00000000-0000-4000-8000-000000000111");
   const projectId = fixtureIdentitySchemas.ProjectIdSchema.parse("project");
   const logicalProjectId = fixtureIdentitySchemas.LogicalProjectIdSchema.parse("00000000-0000-4000-8000-000000000112");
-  const payload = {
+  const payload: WorkbenchDragPayload = {
     reference: {
       kind: "feedback" as const, id: 7, daemonId, category: "bug" as const, title: "Stats action fails",
       author: "GPT-5.5 high", thread: "Fix stats", createdAt: 1_760_050_000_000, report: "The stats action fails.",
     },
-    type: "feedback" as const,
+    type: "reference",
   };
+  const todo = (sourceThreadId: string): WorkbenchDragPayload => ({
+    reference: { kind: "todo", id: 3, required: false, createdAt: 1_760_050_000_000, text: "Follow up" },
+    sourceThreadId,
+    type: "reference",
+  });
   const row = (observedOnly: boolean): WorkbenchLogicalThreadRow => ({
     entry,
     hostname: "test",
@@ -219,12 +224,17 @@ test("feedback drags target writable thread composers but not observed rows", ()
     referencesSupported: true,
   });
 
-  assert.match(render(false), /data-thread-feedback-drop-target="true"/u);
-  assert.doesNotMatch(render(true), /data-thread-feedback-drop-target="true"/u);
-  // App state too old to store composer references offers no drop target at all.
-  assert.doesNotMatch(renderThreads([entry], payload, {}, {
+  const target = /data-thread-reference-drop-target="true"/u;
+  assert.match(render(false), target);
+  assert.doesNotMatch(render(true), target);
+  // App state too old to store composer references cannot take feedback into a draft...
+  const oldAppState = (drag: WorkbenchDragPayload) => renderThreads([entry], drag, {}, {
     attachedDaemonId: daemonId, logicalThreads: [row(false)],
-  }), /data-thread-feedback-drop-target="true"/u);
+  });
+  assert.doesNotMatch(oldAppState(payload), target);
+  // ...but a todo becomes the thread's own todo, which needs no draft storage; it is never offered back to its own thread.
+  assert.match(oldAppState(todo("elsewhere")), target);
+  assert.doesNotMatch(oldAppState(todo("feedback-target")), target);
 });
 
 function renderHomeThreads({

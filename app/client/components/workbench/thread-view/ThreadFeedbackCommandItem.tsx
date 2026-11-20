@@ -1,14 +1,17 @@
 /*
  * Exports:
  * - default ThreadFeedbackCommandItem: a wb feedback call as a card: "Reported", its category, title and importance on the
- *   line, opening into the stored report with the stats view's actions for it: archive, resolve and address here, or address in a
- *   new thread while Shift is held; reopen once resolved or archived.
+ *   line, opening into the stored report with the stats view's actions for it: archive, resolve and address in a new thread, or
+ *   address here while Shift is held; reopen once resolved or archived. Its line and address button drag the report onto threads.
  */
 "use client";
 
-import { useContext, useState } from "react";
+import { useContext, useState, type ComponentProps } from "react";
 
+import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbench/thread/thread-addressed-feedback";
+import { WORKBENCH_REFERENCE_DROP_TARGET_IDS } from "../../../workbench/layout/workbench-drag";
 import type { WorkbenchFeedbackOperation } from "../../../workbench/thread/thread-command-matchers";
+import Draggable from "../drag/Draggable";
 import PrimaryButton from "../../ui/PrimaryButton";
 import Tooltip from "../../ui/Tooltip";
 import { WorkbenchFeedbackAddressingContext } from "../address-feedback-context";
@@ -46,6 +49,11 @@ function useStoredReport({ feedbackId, threadId }: ReportSource) {
 
 const LABELS = stepLabels("Reporting", "Reported", "Failed to report");
 
+/** An open stored report drags onto sidebar threads and create-new-thread like any feedback reference. */
+function feedbackDrag(reference: WorkbenchThreadAddressedFeedback): Omit<ComponentProps<typeof Draggable>, "children"> {
+  return { dropTargetIds: WORKBENCH_REFERENCE_DROP_TARGET_IDS, label: reference.title, payload: { reference, type: "reference" } };
+}
+
 /** The stats view's actions for one report, in its order. */
 function ReportActions({ modelName, report }: { modelName: string | null; report: Ready }) {
   const workspace = useContext(WorkbenchWorkspaceContext);
@@ -69,22 +77,27 @@ function ReportActions({ modelName, report }: { modelName: string | null; report
   };
   const reference = () => feedbackReference(item, { daemonId, modelName, projectName: projectName(feedbackAuthorProjectId(item), daemonId) });
   const newThreadProjectId = feedbackOwnerProjectId(item, report.workbenchProjectId);
-  const inNewThread = shiftHeld || !addressing.here;
+  const inNewThread = !shiftHeld || !addressing.here;
   const addressBlocked = inNewThread
     ? !addressing.inNewThread ? "Open Workbench to address feedback in a new thread." : !newThreadProjectId ? "Workbench's project is not open here." : null
     : null;
   const address = (
     <span className="inline-flex">
-      <PrimaryButton
-        disabled={busy || addressBlocked !== null}
-        onClick={() => void act(() => {
-          if (inNewThread) addressing.inNewThread?.(newThreadProjectId!, [reference()]);
-          else addressing.here?.(reference());
-        }, "Unable to address the feedback.")}
-        shape="compact"
-      >
-        <BotIcon className="mr-1.5" size={14} />{inNewThread ? "Address in new thread" : "Address here"}
-      </PrimaryButton>
+      <Draggable {...feedbackDrag(reference())} disabled={workbenchFeedbackState(item) !== "open"}>
+        {(drag) => (
+          <PrimaryButton
+            {...drag}
+            disabled={busy || addressBlocked !== null}
+            onClick={() => void act(() => {
+              if (inNewThread) addressing.inNewThread?.(newThreadProjectId!, [reference()]);
+              else addressing.here?.(reference());
+            }, "Unable to address the feedback.")}
+            shape="compact"
+          >
+            <BotIcon className="mr-1.5" size={14} />{inNewThread ? "Address in new thread" : "Address here"}
+          </PrimaryButton>
+        )}
+      </Draggable>
     </span>
   );
   return (
@@ -165,13 +178,21 @@ export default function ThreadFeedbackCommandItem({
 }) {
   const source = { feedbackId, threadId };
   const report = useStoredReport(source);
-  const stored = report?.status === "ready" ? report.item : null;
+  const ready = report?.status === "ready" ? report : null;
+  const stored = ready?.item ?? null;
+  const { projectName } = useStats();
+  const modelName = useStats.modelNames(stored?.harness ? [stored.harness] : []);
   return (
     <ThreadCard
       defaultOpen={defaultOpen}
       icon={<MegaphoneIcon size={16} />}
       iconClassName={FEEDBACK_TEXT_TONE_CLASS_NAME}
       label={stepLabel(LABELS, outcome)}
+      lineDrag={ready && workbenchFeedbackState(ready.item) === "open" ? feedbackDrag(feedbackReference(ready.item, {
+        daemonId: ready.daemonId,
+        modelName: modelName(ready.item.harness, ready.item.model),
+        projectName: projectName(feedbackAuthorProjectId(ready.item), ready.daemonId),
+      })) : undefined}
       meta={[stored ? <WorkbenchFeedbackImportance item={stored} key="importance" /> : null]}
       progress={{ durationMs, state: outcome }}
       subject={(

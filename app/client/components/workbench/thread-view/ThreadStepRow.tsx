@@ -3,14 +3,15 @@
  * - ThreadStepProgress: a step's state and timing, which the row turns into a spinner or a (live) duration.
  * - default ThreadStepRow: one step of work as a single line: kind icon, what happened (a tensed label and its subject, or a
  *   custom summary), then trailing meta ending in the step's progress; a step with detail opens it on tap (or starts open
- *   under ThreadExpandedContext). Its lead and
+ *   under ThreadExpandedContext), and its line may be a drag source. Its lead and
  *   meta are marked `data-thread-step-part` for entry motion; while in progress its words shimmer at medium weight.
  */
 "use client";
 
-import { Fragment, useContext, type ReactNode } from "react";
+import { Fragment, useContext, type ComponentProps, type ReactNode } from "react";
 
 import Disclosure, { DisclosureStaticRow } from "../../ui/Disclosure";
+import Draggable from "../drag/Draggable";
 import { shimmerTextClassName } from "../../../tailwind/shimmer-text-classes";
 import { LoaderIcon } from "../workbench-icons";
 import ThreadDurationText from "./ThreadDurationText";
@@ -55,6 +56,7 @@ export default function ThreadStepRow({
   iconLabel,
   keepMounted,
   label,
+  lineDrag,
   live = false,
   meta,
   progress,
@@ -73,6 +75,8 @@ export default function ThreadStepRow({
   keepMounted?: boolean;
   /** What happened, already tensed for the step's state (see `stepLabel`); it reads as a failure when the step failed. */
   label?: string;
+  /** Makes the summary line a drag source, such as a card that can be handed to another thread. */
+  lineDrag?: Omit<ComponentProps<typeof Draggable>, "children">;
   /** Still in progress, for steps whose progress the row does not carry (a custom summary); its words shimmer. */
   live?: boolean;
   /** Trailing details before the progress (totals, counts), dot-separated; they never wrap under the summary. */
@@ -91,7 +95,7 @@ export default function ThreadStepRow({
     .filter(part => part !== null && part !== undefined && part !== false);
   // Lead (icon, label and subject) and meta are the parts a step's entry motion moves, each about its own centre.
   const marker = <span className="flex" data-thread-step-part="lead">{icon}</span>;
-  const line = (
+  const plainLine = (
     <span className="flex min-w-0 items-center gap-2">
       <span className="flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap">
         {/* Hugs the text, so motion about the lead's centre is about what is written, not the empty row. A step in
@@ -114,6 +118,7 @@ export default function ThreadStepRow({
       ) : null}
     </span>
   );
+  const line = lineDrag ? <Draggable {...lineDrag}>{plainLine}</Draggable> : plainLine;
   if ((children === undefined || children === null) && !renderContent) {
     return (
       <DisclosureStaticRow

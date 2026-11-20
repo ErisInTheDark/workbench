@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default ComposerReferencePills: render composer references (todos, feedback, update issues) as toned pills whose tooltip shows the reference itself.
+ * - default ComposerReferencePills: render composer references (todos, feedback, update issues) as toned pills whose tooltip shows the
+ *   reference itself, each draggable onto other threads.
  */
 "use client";
 
@@ -9,6 +10,7 @@ import { WorkbenchFeedbackReportDisplay } from "../stats/workspaces/WorkbenchSta
 import WorkbenchPill from "../WorkbenchPill";
 import MarkdownRender from "../../ui/MarkdownRender";
 import { BugIcon, MegaphoneIcon } from "../workbench-icons";
+import ThreadReferenceDraggable from "./ThreadReferenceDraggable";
 import ThreadTodoPill from "./ThreadTodoPill";
 import { FEEDBACK_REFERENCE_TONE_CLASS_NAME } from "../feedback-presentation";
 
@@ -76,7 +78,9 @@ export default function ComposerReferencePills({ className = "", onRemove, refer
     <ul aria-label="Attached references" className={`m-0 flex list-none flex-wrap items-center gap-1 p-0 ${className}`}>
       {references.map((reference) => (
         <li className="flex max-w-full" key={composerReferenceKey(reference)}>
-          <ReferencePill onRemove={onRemove ? () => onRemove(reference) : undefined} reference={reference} />
+          <ThreadReferenceDraggable reference={reference}>
+            <ReferencePill onRemove={onRemove ? () => onRemove(reference) : undefined} reference={reference} />
+          </ThreadReferenceDraggable>
         </li>
       ))}
     </ul>
