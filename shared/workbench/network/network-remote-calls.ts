@@ -7,14 +7,16 @@
  * - RemoteChildRowSchema/RemoteChildRow: a remote child's lifecycle and claim waits as its daemon reports them.
  * - RemoteChildActivitySchema/RemoteChildActivity: a remote child's live activity, derived by its own daemon.
  * - RemoteTakenBackChildSchema/RemoteTakenBackChild: a taken-back child's folder and profile, for the parent's record.
- * - RemoteChildApprovalSchema/RemoteChildApproval: one shown outside-sandbox request of a remote child.
+ * - RemoteChildApprovalSchema/RemoteChildApproval: one pending user decision of a remote child: a shown outside-sandbox request or a permission request.
  * - RemoteShellLimitRuleSchema: one parent shell policy rule resolved for a remote child, in match order.
  * - RemoteCommandAuditQuerySchema/RemoteCommandAuditQuery: one source's slice of a shell audit: a longest-first page or trend buckets.
  * - RemoteCommandAuditResultSchema/RemoteCommandAuditResult: that slice's rows or mergeable bucket sums, with expired-turn coverage.
  */
 import { z } from "workbench-shared/schema";
 import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "../identity";
-import { WorkbenchHarnessSchema, WorkbenchThreadLifecycleSchema } from "../thread/thread-state";
+import {
+  WorkbenchHarnessSchema, WorkbenchThreadLifecycleSchema, WorkbenchUserInputRequestSchema, WorkbenchUserInputResponseSchema,
+} from "../thread/thread-state";
 import { WorkbenchApprovalDecisionSchema, WorkbenchApprovalSubjectSchema } from "../provider/provider-approval";
 import { NetworkNeedSchema } from "./network-grants";
 import { GitArcWaitSchema } from "../git/git-arc-wait";
@@ -103,10 +105,14 @@ export const RemoteCallSchema = z.discriminatedUnion("kind", [
     kind: z.literal("childTakeBack"), threadId: WorkbenchThreadIdSchema, name: text,
     directSubagentIndex: z.number().int().nonnegative(), siblings: z.array(SiblingRosterEntrySchema),
   }).strict(),
-  /** The child's shown outside-sandbox requests, for its parent to forward or deny. */
+  /** The child's pending user decisions (approvals and permission requests), for its parent to forward or deny. */
   z.object({ kind: z.literal("childApprovals"), threadId: WorkbenchThreadIdSchema }).strict(),
   z.object({
     kind: z.literal("childApprovalDecide"), threadId: WorkbenchThreadIdSchema, requestKey: text, decision: WorkbenchApprovalDecisionSchema,
+  }).strict(),
+  /** Answers the child's permission request as the user would. */
+  z.object({
+    kind: z.literal("childPermissionAnswer"), threadId: WorkbenchThreadIdSchema, requestKey: text, response: WorkbenchUserInputResponseSchema,
   }).strict(),
   /** A remote child tells its parent's daemon that its lifecycle changed, waking the parent's waits. */
   z.object({ kind: z.literal("childChanged") }).strict(),
@@ -142,7 +148,11 @@ export const RemoteTakenBackChildSchema = z.object({
 }).strict();
 export type RemoteTakenBackChild = z.infer<typeof RemoteTakenBackChildSchema>;
 
-export const RemoteChildApprovalSchema =z.object({ requestKey: text, subject: WorkbenchApprovalSubjectSchema }).strict();
+export const RemoteChildApprovalSchema = z.union([
+  /** Carries no `kind`, so daemons predating permission entries still read it. */
+  z.object({ requestKey: text, subject: WorkbenchApprovalSubjectSchema }).strict(),
+  z.object({ kind: z.literal("permission"), requestKey: text, request: WorkbenchUserInputRequestSchema }).strict(),
+]);
 export type RemoteChildApproval = z.infer<typeof RemoteChildApprovalSchema>;
 
 /** A remote child's live activity, as its own daemon derives it from stored facts. */

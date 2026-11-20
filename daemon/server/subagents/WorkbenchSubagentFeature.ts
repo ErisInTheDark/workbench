@@ -1,12 +1,16 @@
 /*
  * Exports:
- * - WorkbenchSubagentFeatureContext: current-generation project, relationship, settle handover, promotion, approval, shell policy
- *   stop, command audit and thread-state ports.
+ * - WorkbenchSubagentFeatureContext: current-generation project, relationship, settle handover, promotion, user decision, parent
+ *   message, shell policy stop, command audit and thread-state ports.
  * - default WorkbenchSubagentFeature: own the reloadable subagent controller, its cross-folder and cross-daemon children, the
- *   durable relationship-store wrapper, the children a shell audit reads, and the user taking a promoted child back.
+ *   durable relationship-store wrapper, the children a shell audit reads, the user taking a promoted child back, and telling
+ *   parents when a child waits on them.
  */
 import { logProcess } from "workbench-shared/process/process-log";
-import type { WorkbenchHarness, WorkbenchSubagentActivityFacts, WorkbenchSubagentRelationship } from "workbench-shared/types";
+import type {
+  WorkbenchHarness, WorkbenchPendingUserInputRequest, WorkbenchSubagentActivityFacts, WorkbenchSubagentRelationship,
+} from "workbench-shared/types";
+import WorkbenchSubagentAttention, { type WorkbenchSubagentAttentionPorts } from "./WorkbenchSubagentAttention";
 import type { WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
 import type { AgentEndpointProjectResolver } from "../lib/workbench/project/agent-endpoint-project";
 import type { JsonRpcRequest, JsonRpcResponse } from "../bridge-types";
@@ -49,10 +53,12 @@ export interface WorkbenchSubagentFeatureContext {
   promoteThread(threadId: WorkbenchThreadId, formerParent: NetworkTarget | null): Promise<void>;
   /** Remote targets the user approved for a thread, including a promoted thread's former parent. */
   networkHistory: { read(threadId: WorkbenchThreadId): Promise<NetworkHistoryEntry[]> };
-  /** Live Workbench-owned approvals: listed, read and decided per thread, and asked on a parent's thread. */
-  approvals: NonNullable<WorkbenchSubagentControllerOptions["approvals"]> & {
-    list: NonNullable<WorkbenchSubagentControllerOptions["liveApprovals"]>;
-  };
+  /** Live Workbench-owned approvals across threads. */
+  liveApprovals(): readonly WorkbenchPendingUserInputRequest[];
+  /** Children's user decisions: read and settled per child, and asked on a parent's thread. */
+  decisions: NonNullable<WorkbenchSubagentControllerOptions["decisions"]>;
+  /** Message a child's parent as the child, wherever the parent lives. */
+  tellParent: WorkbenchSubagentAttentionPorts["tellParent"];
   /** Relayed calls to other folders and daemons. */
   network: RemoteSubagentNetwork;
   resolveProject(projectId: ProjectId): Promise<{ id: ProjectId; rootPath: string; daemonProject: boolean }>;
@@ -65,9 +71,15 @@ export default class WorkbenchSubagentFeature {
   private readonly store: WorkbenchSubagentStore;
   /** Children whose parent and child live in different folders or daemons. */
   readonly remote: WorkbenchRemoteSubagents;
+  private readonly attention: WorkbenchSubagentAttention;
 
   constructor(private readonly context: WorkbenchSubagentFeatureContext) {
     this.store = new WorkbenchSubagentStore(context.persistence);
+    /** Every request a harness's threads wait on: live Workbench approvals and the provider's own. */
+    const pendingInputs = async (harness: WorkbenchHarness) => [
+      ...context.liveApprovals().filter(entry => entry.harness === harness),
+      ...await context.provider(harness).interactions?.pending({ background: true }) ?? [],
+    ];
     const publicThreadId = async (threadId: WorkbenchThreadId | ThreadReference, projectId: ProjectId) => {
       const identity = await context.identities.resolve({ threadId, projectId });
       if (!identity) throw new Error("Subagent metadata is unavailable for public output.");
@@ -95,17 +107,14 @@ export default class WorkbenchSubagentFeature {
       stopThread: context.stopThread,
       promoteThread: context.promoteThread,
       networkHistory: context.networkHistory,
-      approvals: {
-        list: context.approvals.list,
-        pendingFor: threadId => [...context.approvals.pendingFor(threadId)],
-        decide: context.approvals.decide,
-      },
+      pendingInputs,
+      decisions: context.decisions,
       workbenchOrigin: context.workbenchOrigin,
       log: logProcess,
     });
     this.controller = new WorkbenchSubagentController({
       provider: context.provider,
-      liveApprovals: context.approvals.list,
+      pendingInputs,
       identities: context.identities,
       remote: this.remote,
       network: context.network,
@@ -125,13 +134,32 @@ export default class WorkbenchSubagentFeature {
       messageWaits: context.messageWaits,
       gitWaits: context.gitWaits,
       promoteThread: threadId => context.promoteThread(threadId, null),
-      approvals: context.approvals,
+      decisions: context.decisions,
       taskSlices: context.taskSlices,
+    });
+    this.attention = new WorkbenchSubagentAttention({
+      subscribe: listener => context.threadState.subscribe(listener),
+      pendingRequest: async entry => {
+        const { lifecycle } = entry;
+        if (lifecycle.kind !== "needsAttention" || lifecycle.reason !== "pendingInput") return null;
+        // Durable questionnaires are published before the wait, so they never race the live lists.
+        if (entry.pendingQuestionnaire?.requestKey === lifecycle.requestKey) return entry.pendingQuestionnaire.request;
+        const harness = context.identities.provider(entry.threadId);
+        return harness ? (await pendingInputs(harness)).find(pending => pending.threadId === entry.threadId)?.request ?? null : null;
+      },
+      readLatest: async threadId => {
+        const harness = context.identities.provider(threadId);
+        if (!harness) throw new Error(`Thread ${threadId} has no provider.`);
+        return await context.provider(harness).threads.readLatest(threadId);
+      },
+      tellParent: context.tellParent,
+      log: logProcess,
     });
   }
 
   beginRuntimeDrain() { this.controller.beginRuntimeDrain(); }
   dispose() {
+    this.attention.dispose();
     this.remote.dispose();
     return this.controller.dispose();
   }

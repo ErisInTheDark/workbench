@@ -162,7 +162,7 @@ function readSubagentLanes(value: unknown): SubagentLanes | null {
     const profile = readString(entry, "profile");
     return profile && typeof entry.count === "number" ? [{ profile, count: entry.count }] : [];
   }) : [];
-  return { working, idle: readStringArray(value, "idle") };
+  return { working, waiting: readStringArray(value, "waiting"), idle: readStringArray(value, "idle") };
 }
 
 function readError(payload: Record<string, unknown> | null) {

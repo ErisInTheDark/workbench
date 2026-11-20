@@ -5,6 +5,8 @@
  * - WORKBENCH_APPROVAL_NOTE_TAG_WRAPPER: UI-hidden accepted/declined context around custom approval notes. Keywords: approval, note, tag, wrapper.
  * - isWorkbenchApprovalDecisionQuestion: detect Workbench approval option questions. Keywords: questionnaire, approval, options.
  * - isWorkbenchApprovalRequest: detect fixed-option Workbench approval requests. Keywords: questionnaire, approval, guard.
+ * - isWorkbenchPermissionRequest: detect permission questionnaires (MCP and network grants).
+ * - isWorkbenchUserDecisionRequest: whether only the user may answer a request (an approval or permission); a subagent's go to its parent to forward or deny.
  * - hasWorkbenchApprovalDecisionSelection: confirm an approval response chose an approval option. Keywords: questionnaire, approval, validation.
  * - getWorkbenchApprovalSupplementalSteerText: extract custom approval text that should be sent as steer. Keywords: questionnaire, approval, custom text, steer.
  */
@@ -62,6 +64,14 @@ export function isWorkbenchApprovalDecisionQuestion(question: WorkbenchUserInput
 
 export function isWorkbenchApprovalRequest(request: WorkbenchUserInputRequest) {
   return request.questions.some(isWorkbenchApprovalDecisionQuestion);
+}
+
+export function isWorkbenchPermissionRequest(request: WorkbenchUserInputRequest) {
+  return request.permission !== undefined;
+}
+
+export function isWorkbenchUserDecisionRequest(request: WorkbenchUserInputRequest) {
+  return isWorkbenchApprovalRequest(request) || isWorkbenchPermissionRequest(request);
 }
 
 export function hasWorkbenchApprovalDecisionSelection(

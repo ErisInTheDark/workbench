@@ -40,7 +40,7 @@
  * - WorkbenchThreadGitCommitRefSchema/workbenchThreadGitCommitKey: the per-commit facts that count and group accepted history, and their stable key.
  * - WorkbenchThreadGitCommitHistorySchema/getWorkbenchThreadGitCommitHistory: an entry's accepted-commit count and refs revision.
  * - getWorkbenchLiveCommittedGitCommitKeys: commits a live arc still shows as its own committed proposals.
- * - WorkbenchThreadDraftSchema/WorkbenchThreadLifecycleSchema/WorkbenchGitArcPlanStateSchema/WorkbenchThreadGitCommitSchema/WorkbenchDurableQuestionnaireSchema/WorkbenchQuestionnaireHistoryEntrySchema/WorkbenchThreadSidebarEntrySchema: strict wire and storage contracts.
+ * - WorkbenchThreadDraftSchema/WorkbenchThreadLifecycleSchema/WorkbenchGitArcPlanStateSchema/WorkbenchThreadGitCommitSchema/WorkbenchUserInputRequestSchema/WorkbenchUserInputResponseSchema/WorkbenchDurableQuestionnaireSchema/WorkbenchQuestionnaireHistoryEntrySchema/WorkbenchThreadSidebarEntrySchema: strict wire and storage contracts.
  * - WorkbenchThreadSidebarSnapshotSchema/WorkbenchProjectThreadSidebarsSchema: current project and grouped sidebar facts.
  * - WorkbenchHomeThreadDisplayOrderSnapshotSchema: revisioned home-owned cross-project priority order.
  * - WorkbenchProjectThreadSummaryCountsSchema/WorkbenchProjectThreadSummaryEntrySchema/WorkbenchProjectThreadSummarySchema/createWorkbenchProjectThreadSummary: unsettled cross-project rows, counts, and activity.
@@ -517,7 +517,7 @@ const WorkbenchUserInputQuestionSchema = z.object({
   options: z.array(WorkbenchUserInputOptionSchema),
   question: z.string(),
 }).strict();
-const WorkbenchUserInputRequestSchema = z.object({
+export const WorkbenchUserInputRequestSchema = z.object({
   id: z.string().min(1),
   permission: WorkbenchPermissionSubjectSchema.optional(),
   questions: z.array(WorkbenchUserInputQuestionSchema).min(1),
@@ -525,7 +525,7 @@ const WorkbenchUserInputRequestSchema = z.object({
   summary: z.string(),
   title: z.string(),
 }).strict();
-const WorkbenchUserInputResponseSchema = z.object({
+export const WorkbenchUserInputResponseSchema = z.object({
   answers: z.record(z.string(), z.object({ answers: z.array(z.string()) }).strict()),
 }).strict();
 

@@ -1,10 +1,10 @@
 /*
  * Exports:
  * - createEmptySubagentQuestionnaireResponse: resolve every pending question without a selection.
- * - renderSubagentQuestionnaireOutput/renderSubagentTurnOutput: render paused and settled WB turns, leading with the lifecycle's thread error or interruption; an approval shows what it asks and the parent's forward/deny route.
+ * - renderSubagentQuestionnaireOutput/renderSubagentTurnOutput: render paused and settled WB turns, leading with the lifecycle's thread error or interruption; a user decision (approval or permission) shows what it asks and the parent's forward/deny route.
  * - renderSubagentWaitResultOutput: identify which child triggered a multiplexed wait while preserving singular output.
  * - SubagentSettleHandover/SubagentLanes/SubagentSettleReceipt: what a settle moved to the parent, every child's outcome, and the lanes left.
- * - countSubagentLanes: per profile, how many unsettled children work now, and which are not working.
+ * - countSubagentLanes: per profile, how many unsettled children work now, which wait on their parent's answer, and which are idle.
  * - renderSubagentListOutput/renderSubagentSettleOutput: render relationship lists, unsettled rows' lock, calls running over two
  *   minutes by transcript item and, while working or needing attention, their last edit; and per-child settlement receipts with lanes.
  * - renderSubagentClaimWait: group a child's blocked paths by their owning agent.
@@ -13,6 +13,7 @@ import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { GitArcWait } from "workbench-shared/workbench/git/git-arc-wait";
 import { isWorkbenchApprovalRequest } from "workbench-shared/workbench/thread/thread-user-input-requests";
+import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import { formatDuration } from "workbench-shared/workbench/format-duration";
 import type {
@@ -34,6 +35,9 @@ function trailingCommentary(thread: { turns: Turn[] }) {
   return messages.join("\n\n");
 }
 
+const USER_DECISION_ROUTE = "Answer with subagent approval: forward it to the user, or deny it. A message does not answer it.";
+const QUESTION_ROUTE = "Answer with a message to this subagent.";
+
 function renderApproval(request: WorkbenchUserInputRequest) {
   const { command, files, review } = request.approval ?? {};
   return [
@@ -49,17 +53,41 @@ function renderApproval(request: WorkbenchUserInputRequest) {
     review ? review.outcome === "manual"
       ? `Auto-review would not decide this (${review.assessment})${review.rationale ? `: ${review.rationale}` : "."}`
       : `Auto-review failed: ${review.error}` : "",
-    "Answer with subagent approval: forward it to the user, or deny it.",
+    USER_DECISION_ROUTE,
+  ].filter(Boolean).join("\n");
+}
+
+function describePermission(permission: WorkbenchPermissionSubject) {
+  switch (permission.kind) {
+    case "mcpTool": return `Enable MCP tool ${permission.server}/${permission.tool}`;
+    case "mcpAuthorization": return `Sign in to MCP server ${permission.server} at ${permission.host}`;
+    case "mcpConnection": return `Connect MCP server ${permission.server} at ${permission.url}`;
+    case "mcpRegistration": return `Add ${permission.scope} MCP server ${permission.server}: ${permission.commandLine}`;
+    case "mcpSubscription": return [
+      `Subscribe to MCP event ${permission.server}/${permission.event} with ${permission.arguments}, up to ${permission.maxPerHour} an hour`,
+      permission.keepAwake ? "keeping the daemon awake" : "",
+      permission.filter ? `filtered by: ${permission.filter}` : "",
+    ].filter(Boolean).join(", ");
+    case "network": return "";
+  }
+}
+
+function renderPermission(request: WorkbenchUserInputRequest, permission: WorkbenchPermissionSubject) {
+  return [
+    ...request.questions.flatMap(question => [question.header.trim(), question.question.trim()]),
+    describePermission(permission),
+    USER_DECISION_ROUTE,
   ].filter(Boolean).join("\n");
 }
 
 function renderQuestion(request: WorkbenchUserInputRequest) {
   if (isWorkbenchApprovalRequest(request)) return renderApproval(request);
-  return request.questions.map((question) => {
+  if (request.permission) return renderPermission(request, request.permission);
+  return [...request.questions.map((question) => {
     const lines = [question.header.trim(), question.question.trim()].filter(Boolean);
     lines.push(...question.options.map((option, index) => `${index + 1}. ${option.label}${option.description ? ` — ${option.description}` : ""}`));
     return lines.join("\n");
-  }).join("\n\n");
+  }), QUESTION_ROUTE].join("\n\n");
 }
 
 export function renderSubagentQuestionnaireOutput(thread: { turns: Turn[] }, request: WorkbenchUserInputRequest) {
@@ -193,8 +221,11 @@ export interface SubagentSettleHandover {
 }
 
 export type SubagentLanes =
-  /** `working`: children working now per profile, most first; `idle`: names of unsettled children not working. */
-  | { working: Array<{ profile: string; count: number }>; idle: string[] }
+  /**
+   * `working`: children working now per profile, most first; `waiting`: names of children waiting on their parent's answer;
+   * `idle`: names of other unsettled children not working.
+   */
+  | { working: Array<{ profile: string; count: number }>; waiting: string[]; idle: string[] }
   | { unreadable: string };
 
 export interface SubagentSettleReceipt {
@@ -207,21 +238,25 @@ const UNNAMED_PROFILE = "unnamed profile";
 
 export function countSubagentLanes(unsettled: readonly WorkbenchSubagentSummary[]): SubagentLanes {
   const counts = new Map<string, number>();
+  const waiting: string[] = [];
   const idle: string[] = [];
   for (const child of unsettled) {
-    if (child.lifecycle?.kind !== "working") { idle.push(child.name); continue; }
+    const lifecycle = child.lifecycle;
+    if (lifecycle?.kind === "needsAttention" && lifecycle.reason === "pendingInput") { waiting.push(child.name); continue; }
+    if (lifecycle?.kind !== "working") { idle.push(child.name); continue; }
     const profile = child.profileName || UNNAMED_PROFILE;
     counts.set(profile, (counts.get(profile) ?? 0) + 1);
   }
   const working = [...counts].map(([profile, count]) => ({ profile, count }))
     .sort((left, right) => right.count - left.count || left.profile.localeCompare(right.profile));
-  return { working, idle };
+  return { working, waiting, idle };
 }
 
 function describeLanes(lanes: SubagentLanes) {
   if ("unreadable" in lanes) return [`Working now: could not be read: ${lanes.unreadable}`];
   return [
     `Working now: ${lanes.working.length ? lanes.working.map(({ profile, count }) => `${count} ${profile}`).join(", ") : "none"}.`,
+    ...lanes.waiting.length ? [`Waiting on your answer: ${lanes.waiting.join(", ")}.`] : [],
     ...lanes.idle.length ? [`Not working, unsettled: ${lanes.idle.join(", ")}.`] : [],
   ];
 }

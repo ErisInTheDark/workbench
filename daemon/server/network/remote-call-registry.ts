@@ -45,8 +45,9 @@ export interface RemoteCallPorts {
   /** Whether `threadId`'s unrevoked network history holds `caller`; promotion records a former parent on another daemon there. */
   promotedFrom(threadId: WorkbenchThreadId, caller: RemoteCaller): Promise<boolean>;
   childTakeBack(caller: RemoteCaller, input: Extract<RemoteCall, { kind: "childTakeBack" }>): Promise<RemoteTakenBackChild>;
-  childApprovals(threadId: WorkbenchThreadId): RemoteChildApproval[];
+  childApprovals(threadId: WorkbenchThreadId): Promise<RemoteChildApproval[]>;
   childApprovalDecide(input: Extract<RemoteCall, { kind: "childApprovalDecide" }>): Promise<void>;
+  childPermissionAnswer(input: Extract<RemoteCall, { kind: "childPermissionAnswer" }>): Promise<void>;
   childChanged(parentThreadIds: readonly WorkbenchThreadId[]): void;
   queue(caller: RemoteCaller, parentThreadId: WorkbenchThreadId, body: Record<string, unknown>, signal: AbortSignal): Promise<string>;
   release(caller: RemoteCaller): Promise<number>;
@@ -194,13 +195,20 @@ export const remoteCallRegistry: { [Kind in RemoteCall["kind"]]: RemoteCallEntry
   },
   childApprovals: {
     authorize: (ports, caller, call) => ownChildren(ports, caller, [call.threadId]),
-    execute: async (ports, _caller, call) => data(ports.childApprovals(call.threadId)),
+    execute: async (ports, _caller, call) => data(await ports.childApprovals(call.threadId)),
   },
   childApprovalDecide: {
     authorize: (ports, caller, call) => ownChildren(ports, caller, [call.threadId]),
     execute: async (ports, _caller, call) => {
       await ports.childApprovalDecide(call);
       return text("Decided.");
+    },
+  },
+  childPermissionAnswer: {
+    authorize: (ports, caller, call) => ownChildren(ports, caller, [call.threadId]),
+    execute: async (ports, _caller, call) => {
+      await ports.childPermissionAnswer(call);
+      return text("Answered.");
     },
   },
   childChanged: {

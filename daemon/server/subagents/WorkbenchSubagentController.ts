@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchSubagentControllerOptions: provider operations, durable store, message/claim-wait observations, settle handover ports and validated project dependencies.
- * - default WorkbenchSubagentController: own durable parent-child metadata, authorization, cross-harness lifecycle, per-child settlement with optional handover and the lanes left working after it, promotion into top-level threads and the user taking a promoted child back, forwarding or denying children's approvals, parents' shell policies and the children a shell audit reads, the live facts an unsettled list shows, and waits that end on caller abort or runtime drain, reporting shell policy stops; children in other folders or on other daemons go through WorkbenchRemoteSubagents.
+ * - default WorkbenchSubagentController: own durable parent-child metadata, authorization, cross-harness lifecycle, per-child settlement with optional handover and the lanes left working after it, promotion into top-level threads and the user taking a promoted child back, forwarding or denying children's user decisions (approvals and permission requests), parents' shell policies and the children a shell audit reads, the live facts an unsettled list shows, and waits that end on caller abort or runtime drain, reporting shell policy stops; children in other folders or on other daemons go through WorkbenchRemoteSubagents.
  */
 import { randomUUID } from "node:crypto";
 
@@ -42,8 +42,9 @@ import type { RemoteChildRow } from "workbench-shared/workbench/network/network-
 import { formatUntrustedRemoteOutput } from "../network/network-untrusted-output";
 import type WorkbenchRemoteSubagents from "./WorkbenchRemoteSubagents";
 import { adoptablePromotedThread, type RemoteSubagentNetwork } from "./WorkbenchRemoteSubagents";
-import type { WorkbenchApprovalDecision, WorkbenchApprovalSubject } from "workbench-shared/workbench/provider/provider-approval";
-import { resolveSubagentApproval, type SubagentApprovalChoice } from "./subagent-approvals";
+import {
+  resolveSubagentApproval, type ChildUserDecision, type ChildUserDecisionAnswer, type SubagentApprovalChoice,
+} from "./subagent-approvals";
 import { awaitSubagentSettleReadiness } from "./subagent-settle-readiness";
 import { formatPromotedSubagent, formatUnpromotedSubagent } from "workbench-shared/workbench/subagent/subagent-promotion";
 import type { RemoteCommandAuditQuery } from "workbench-shared/workbench/network/network-remote-calls";
@@ -56,10 +57,6 @@ import type { GitArcWait } from "workbench-shared/workbench/git/git-arc-wait";
 import type WorkbenchGitArcWaitController from "../git/WorkbenchGitArcWaitController";
 import type WorkbenchTaskSliceController from "../thread/WorkbenchTaskSliceController";
 import type { WorkbenchTaskSliceState } from "workbench-shared/workbench/thread/thread-task-slice";
-
-interface PendingQuestionnaireList {
-  data: Array<Omit<WorkbenchPendingUserInputRequest, "harness">>;
-}
 
 const POLL_INTERVAL_MS = 1_000;
 /** Remote children report changes; this slower poll only covers reports lost while no app relayed them. */
@@ -79,8 +76,11 @@ type WorkbenchSubagentControllerStore = Pick<
 
 export interface WorkbenchSubagentControllerOptions {
   provider(harness: WorkbenchHarness): Pick<WorkbenchProvider, "threads" | "interactions">;
-  /** Live Workbench-owned approvals; a child waiting on one needs interaction, not completion. */
-  liveApprovals?: () => readonly WorkbenchPendingUserInputRequest[];
+  /**
+   * Every request a harness's threads wait on: live Workbench approvals and the provider's own; a child waiting on one needs
+   * interaction, not completion. Absent means only the provider's.
+   */
+  pendingInputs?: (harness: WorkbenchHarness) => Promise<readonly WorkbenchPendingUserInputRequest[]>;
   publicThreadId: (threadId: WorkbenchThreadId | ThreadReference, projectId: ProjectId) => Promise<WorkbenchThreadId>;
   identities: Pick<WorkbenchThreadIdentityController, "resolve" | "knownThread" | "provider">;
   onRelationshipCommitted(record: WorkbenchSubagentRelationship): Promise<void>;
@@ -110,14 +110,17 @@ export interface WorkbenchSubagentControllerOptions {
   gitWaits?: Pick<WorkbenchGitArcWaitController, "read" | "subscribe">;
   /** One way into a top-level thread for a child in this folder; refuses settled children. */
   promoteThread?(threadId: WorkbenchThreadId): Promise<void>;
-  /** Shown outside-sandbox requests: read and decide a child's, and ask the user on a parent's thread. */
-  approvals?: {
-    pendingFor(threadId: WorkbenchThreadId): ReadonlyArray<{ requestKey: string; subject: WorkbenchApprovalSubject }>;
-    decide(input: { threadId: WorkbenchThreadId; requestKey: string; decision: WorkbenchApprovalDecision }): Promise<unknown>;
+  /** Children's user decisions (approvals and permission questionnaires): read and settle a child's, and ask the user on a parent's thread. */
+  decisions?: {
+    pendingFor(threadId: WorkbenchThreadId): Promise<ChildUserDecision[]>;
+    decide(input: { threadId: WorkbenchThreadId; requestKey: string; answer: ChildUserDecisionAnswer }): Promise<unknown>;
     /** `invocation` is the agent call a reload replays; its replay re-attaches to the same question. */
     ask(
-      parent: { harness: WorkbenchHarness; threadId: WorkbenchThreadId }, subject: WorkbenchApprovalSubject, signal: AbortSignal, invocation?: AbortSignal,
-    ): Promise<WorkbenchApprovalDecision>;
+      parent: { harness: WorkbenchHarness; threadId: WorkbenchThreadId; cwd: string }, decision: ChildUserDecision, signal: AbortSignal,
+      invocation?: AbortSignal,
+    ): Promise<ChildUserDecisionAnswer>;
+    /** A parent's message to its named child. */
+    tell(parent: { threadId: WorkbenchThreadId; cwd: string }, childName: string, message: string): Promise<unknown>;
   };
   /** Children in other folders or on other daemons; absent where no relay exists. */
   remote?: WorkbenchRemoteSubagents;
@@ -183,7 +186,7 @@ function untilAborted<T>(operation: Promise<T>, signal: AbortSignal) {
 
 export default class WorkbenchSubagentController {
   private readonly provider: WorkbenchSubagentControllerOptions["provider"];
-  private readonly liveApprovals: WorkbenchSubagentControllerOptions["liveApprovals"];
+  private readonly pendingInputs: NonNullable<WorkbenchSubagentControllerOptions["pendingInputs"]>;
   private readonly publicThreadId: NonNullable<WorkbenchSubagentControllerOptions["publicThreadId"]>;
   private readonly identities: WorkbenchSubagentControllerOptions["identities"];
   private createQueue: Promise<void> = Promise.resolve();
@@ -205,7 +208,7 @@ export default class WorkbenchSubagentController {
   private readonly remote: WorkbenchSubagentControllerOptions["remote"];
   private readonly network: WorkbenchSubagentControllerOptions["network"];
   private readonly promoteThread: WorkbenchSubagentControllerOptions["promoteThread"];
-  private readonly approvals: WorkbenchSubagentControllerOptions["approvals"];
+  private readonly decisions: WorkbenchSubagentControllerOptions["decisions"];
   /** Aborts every wait when the runtime drains, so long waits re-enter the next generation. */
   private readonly lifetime = new AbortController();
   private active = true;
@@ -214,7 +217,7 @@ export default class WorkbenchSubagentController {
 
   constructor({
     provider,
-    liveApprovals,
+    pendingInputs,
     publicThreadId,
     identities,
     onRelationshipCommitted,
@@ -234,15 +237,15 @@ export default class WorkbenchSubagentController {
     remote,
     network,
     promoteThread,
-    approvals,
+    decisions,
     taskSlices,
   }: WorkbenchSubagentControllerOptions) {
     this.remote = remote;
     this.network = network;
     this.promoteThread = promoteThread;
-    this.approvals = approvals;
+    this.decisions = decisions;
     this.provider = provider;
-    this.liveApprovals = liveApprovals;
+    this.pendingInputs = pendingInputs ?? (async harness => await provider(harness).interactions?.pending({ background: true }) ?? []);
     this.publicThreadId = publicThreadId;
     this.identities = identities;
     this.onRelationshipCommitted = onRelationshipCommitted;
@@ -662,13 +665,8 @@ export default class WorkbenchSubagentController {
     if (locked?.entryKind === "subagent") throw new Error(`Subagent ${locked.name} is locked: this subagent is user-owned and may send you follow-up messages.`);
   }
 
-  private async pendingQuestionnaires(harness: WorkbenchHarness) {
-    const approvals = (this.liveApprovals?.() ?? []).filter(entry => entry.harness === harness);
-    return [...approvals, ...await this.provider(harness).interactions?.pending({ background: true }) ?? []];
-  }
-
   private async pendingQuestionnaire(record: WorkbenchSubagentRelationship) {
-    return (await this.pendingQuestionnaires(this.threadProvider(record.threadId))).find((entry) => entry.threadId === record.threadId) ?? null;
+    return (await this.pendingInputs(this.threadProvider(record.threadId))).find((entry) => entry.threadId === record.threadId) ?? null;
   }
 
   private async waitWithYield(params: Record<string, unknown>, caller: AbortSignal) {
@@ -801,13 +799,13 @@ export default class WorkbenchSubagentController {
         const claims = this.gitWaits?.read(record.threadId);
         if (claims) return await this.claimWaitOutput(record, claims);
       }
-      const pendingByScope = new Map<string, Promise<PendingQuestionnaireList["data"]>>();
+      const pendingByScope = new Map<string, Promise<readonly WorkbenchPendingUserInputRequest[]>>();
       const states = await Promise.all(records.map(async (record) => {
         const harness = this.threadProvider(record.threadId);
         const scopeKey = `${harness}\0${record.cwd}`;
         let pendingPromise = pendingByScope.get(scopeKey);
         if (!pendingPromise) {
-          pendingPromise = this.pendingQuestionnaires(harness);
+          pendingPromise = this.pendingInputs(harness);
           pendingByScope.set(scopeKey, pendingPromise);
         }
         const [thread, pending] = await Promise.all([
@@ -999,10 +997,10 @@ export default class WorkbenchSubagentController {
     return { output: lines.join("\n") };
   }
 
-  /** Forward one child's outside-sandbox request to the user on this thread, or deny it. */
+  /** Forward one child's user decision (approval or permission request) to the user on this thread, or deny it. */
   private async approval(params: Record<string, unknown>, signal: AbortSignal, invocation?: AbortSignal) {
-    const approvals = this.approvals;
-    if (!approvals) throw new Error("Subagent approvals are unavailable in this runtime.");
+    const decisions = this.decisions;
+    if (!decisions) throw new Error("Subagent approvals are unavailable in this runtime.");
     const records = await this.ownedRecords(params);
     if (records.length !== 1) throw new Error("Name exactly one subagent.");
     const record = records[0]!;
@@ -1012,13 +1010,15 @@ export default class WorkbenchSubagentController {
       : { kind: "forward", justification: text("justification") };
     const parent = await this.resolveCaller(params);
     const remote = record.location ? { owner: this.requireRemote(), caller: await this.remoteCaller(params) } : null;
+    const asker = { harness: parent.harness, threadId: parent.callerThreadId, cwd: parent.cwd };
     return { output: await resolveSubagentApproval({
       name: record.name,
-      read: async () => remote ? await remote.owner.approvals(remote.caller, record, signal) : approvals.pendingFor(record.threadId),
-      decide: async (requestKey, decision) => remote
-        ? await remote.owner.decideApproval(remote.caller, record, requestKey, decision, signal)
-        : await approvals.decide({ threadId: record.threadId, requestKey, decision }),
-      ask: (subject, askSignal) => approvals.ask({ harness: parent.harness, threadId: parent.callerThreadId }, subject, askSignal, invocation),
+      read: async () => remote ? await remote.owner.decisions(remote.caller, record, signal) : await decisions.pendingFor(record.threadId),
+      decide: async (requestKey, answer) => remote
+        ? await remote.owner.decide(remote.caller, record, requestKey, answer, signal)
+        : await decisions.decide({ threadId: record.threadId, requestKey, answer }),
+      ask: (decision, askSignal) => decisions.ask(asker, decision, askSignal, invocation),
+      tell: feedback => decisions.tell(asker, record.name, feedback),
     }, choice, signal) };
   }
 

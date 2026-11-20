@@ -394,7 +394,7 @@ test("multiplexed wait immediately prefers questionnaires, then inactive turns",
   const client = new FakeProvider(cwd);
   let liveApprovals: WorkbenchPendingUserInputRequest[] = [];
   const controller = new WorkbenchSubagentController({
-    liveApprovals: () => liveApprovals,
+    pendingInputs: async () => [...liveApprovals, ...await client.interactions.pending()],
     identities: database.identities.threads,
     publicThreadId: async (threadId, projectId) => {
       const identity = await database.identities.threads.resolve({ threadId, projectId });

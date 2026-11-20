@@ -38,9 +38,10 @@ function harness(options: {
     promotedFrom: async (_threadId: WorkbenchThreadId, who: RemoteCaller) => (options.promotedFrom ?? [])
       .some(former => former.daemonId === who.daemonId && former.threadId === who.threadId),
     childTakeBack: async () => { executed.push("take back"); return { projectId: "folder", cwd: "/p", harness: "codex" }; },
-    childApprovals: () => { executed.push("approvals"); return []; },
+    childApprovals: async () => { executed.push("approvals"); return []; },
     childActivity: async () => { executed.push("activity"); return []; },
     childApprovalDecide: async () => { executed.push("decide"); },
+    childPermissionAnswer: async () => { executed.push("answer"); },
     subagentCreate: async () => { executed.push("create"); return { threadId: id("child"), cwd: "/p", harness: "codex" }; },
     release: async () => { executed.push("release"); return 0; },
   } as unknown as RemoteCallPorts;
@@ -91,11 +92,12 @@ test("only a child's recorded parent may stop it", async () => {
   assert.deepEqual(executed, ["stop"]);
 });
 
-test("only a child's recorded parent may promote it or read and decide its approvals; a thread grant is not enough", async () => {
+test("only a child's recorded parent may promote it or read and decide its approvals and permission requests; a thread grant is not enough", async () => {
   const calls: RemoteCall[] = [
     { kind: "childPromote", threadId: id("child") },
     { kind: "childApprovals", threadId: id("child") },
     { kind: "childApprovalDecide", threadId: id("child"), requestKey: "key", decision: { kind: "allowOnce" } },
+    { kind: "childPermissionAnswer", threadId: id("child"), requestKey: "key", response: { answers: { decision: { answers: ["Approve"] } } } },
   ];
   const stranger = harness({
     threads: { child: { threadId: id("caller"), daemonId: remote } }, grants: [grant({ targetThreadId: id("child") })],
@@ -104,7 +106,7 @@ test("only a child's recorded parent may promote it or read and decide its appro
   assert.deepEqual(stranger.executed, []);
   const parent = harness({ threads: { child: { threadId: id("caller"), daemonId: remote } } });
   for (const call of calls) assert.equal((await run(parent.controller, call)).kind, "ok");
-  assert.deepEqual(parent.executed, ["promote", "approvals", "decide"]);
+  assert.deepEqual(parent.executed, ["promote", "approvals", "decide", "answer"]);
 });
 
 test("a sibling on the child's parent-pushed roster may message it; anyone else needs a grant and gets no prompt-free path", async () => {

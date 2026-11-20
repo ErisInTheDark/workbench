@@ -240,7 +240,8 @@ function crossTakeBackFixture(options: { childProjectId: string | null; family?:
     networkHistory: { read: async () => [] },
     stopThread: async () => {},
     promoteThread: async () => {},
-    approvals: { list: () => [], pendingFor: () => [], decide: async () => {} },
+    pendingInputs: async () => [],
+    decisions: { pendingFor: async () => [], decide: async () => {} },
     workbenchOrigin: null,
     log: () => {},
   });

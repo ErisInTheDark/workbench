@@ -339,6 +339,7 @@ function createWorkbenchCoreFeature(
     database, transcript, identities: threadIdentity, lookup, projectCatalog, profileStore, threadState: threadStateFeature, facts, gitArc,
     approvals: () => interactions.approvals,
     questionnaires: () => interactions.questionnaires,
+    questionnaireResponses: () => interactions.questionnaireResponses,
     threadActions: () => threadActions,
     messageWaitHandoff,
     subagentQueueHandoff,

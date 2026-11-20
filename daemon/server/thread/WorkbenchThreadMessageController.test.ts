@@ -230,15 +230,20 @@ async function questionnaireFixture(childHarness: WorkbenchHarness, options: {
   rejectDelivery?: boolean;
   replaceOnAnswer?: boolean;
   replaceDuringMessage?: boolean;
+  /** The child asks a permission question, which only the user may answer. */
+  permission?: boolean;
 } = {}) {
   const threadId = identitySchemas.WorkbenchThreadIdSchema.parse("child");
   const turnId = identitySchemas.WorkbenchTurnIdSchema.parse("turn-child");
+  const permission = options.permission
+    ? { permission: { kind: "mcpSubscription" as const, server: "wb", event: "timer", description: "Ticks.", arguments: "{}", maxPerHour: 4 } }
+    : {};
   const question = {
     itemId: "b5bf699f-ea4b-45cf-9583-7449b536ea44",
     requestKey: "workbench-mcp:question",
     turnId,
     request: {
-      id: "workbench-mcp:question", title: "review", summary: "", submitLabel: "send",
+      id: "workbench-mcp:question", title: "review", summary: "", submitLabel: "send", ...permission,
       questions: [{ id: "choice", header: "choice", question: "continue?", options: [], allowOther: true, isSecret: false }],
     },
   };
@@ -312,7 +317,7 @@ async function questionnaireFixture(childHarness: WorkbenchHarness, options: {
   });
   const abort = new AbortController();
   const answer = questionnaires.request({
-    callerThreadId: threadId, cwd: "C:/repo", requestKey: question.requestKey,
+    callerThreadId: threadId, cwd: "C:/repo", requestKey: question.requestKey, ...permission,
     questions: [{ id: "choice", header: "choice", question: "continue?", options: [] }],
   }, abort.signal).then(response => ({ response }), error => ({ error }));
   await ready;
@@ -371,6 +376,20 @@ for (const childHarness of installedProviderKeys) {
     } finally { await h.dispose(); }
   });
 }
+
+test("a parent's message never answers its child's permission question: it stays for subagent approval and the user", async () => {
+  const h = await questionnaireFixture("codex", { permission: true });
+  try {
+    await h.controller.send({
+      callerThreadId: "reviewer", cwd: "C:/repo", message: "Subscribe to the timer.", userVisibleSimpleVersion: "Subscribe.", name: "luna",
+    });
+    assert.ok(h.calls.some(call => call.method === "messageAgent"), "the message itself is still delivered");
+    assert.equal((await h.read())?.pendingQuestionnaire?.requestKey, h.question.requestKey);
+    assert.equal(h.calls.some(call => call.method === "recordQuestionnaire"), false);
+    const settledEarly = await Promise.race([h.answer.then(() => true), new Promise(resolve => setImmediate(() => resolve(false)))]);
+    assert.equal(settledEarly, false, "the child's waiting call is not answered");
+  } finally { await h.dispose(); }
+});
 
 test("ID-addressed messages are admitted as steers without settling a pending questionnaire", async () => {
   const h = await questionnaireFixture("codex");

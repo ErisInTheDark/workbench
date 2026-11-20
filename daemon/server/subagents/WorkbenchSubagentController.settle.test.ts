@@ -27,7 +27,7 @@ const projectId = testProjectIds.independent;
 
 type Lifecycle = { kind: "working" | "completed" | "stopped"; settled?: boolean };
 /** Mochi starts working under the Lily profile, so a settle of Yuzu alone leaves this. */
-const mochiWorking = { working: [{ profile: "Lily", count: 1 }], idle: [] };
+const mochiWorking = { working: [{ profile: "Lily", count: 1 }], waiting: [], idle: [] };
 interface ChildState {
   gitArc: unknown;
   hold: WorkbenchThreadSettlementHold | null;
@@ -168,7 +168,7 @@ test("settle stops a child waiting for a message from its parent, including one 
   assert.equal(response.error, undefined);
   assert.deepEqual(response.result, {
     settled: [{ name: "Yuzu", threadId: childThreadId }, { name: "Mochi", threadId: secondThreadId }],
-    blocked: [], lanes: { working: [], idle: [] },
+    blocked: [], lanes: { working: [], waiting: [], idle: [] },
   });
 });
 
@@ -216,10 +216,10 @@ test("lanes leave out every settled child and name an unsettled one that is not 
   harness.setLifecycle({ kind: "completed" });
   harness.setLifecycle({ kind: "completed" }, secondThreadId);
   assert.deepEqual((await harness.settle()).result, {
-    settled: [{ name: "Yuzu", threadId: childThreadId }], blocked: [], lanes: { working: [], idle: ["Mochi"] },
+    settled: [{ name: "Yuzu", threadId: childThreadId }], blocked: [], lanes: { working: [], waiting: [], idle: ["Mochi"] },
   });
   assert.deepEqual((await harness.settle([secondThreadId])).result, {
-    settled: [{ name: "Mochi", threadId: secondThreadId }], blocked: [], lanes: { working: [], idle: [] },
+    settled: [{ name: "Mochi", threadId: secondThreadId }], blocked: [], lanes: { working: [], waiting: [], idle: [] },
   });
 });
 

@@ -772,6 +772,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       childTakeBack: (caller, call) => subagents.remote.adoptForParent(caller, call),
       childApprovals: threadId => subagents.remote.approvalsOf(threadId),
       childApprovalDecide: call => subagents.remote.decideApprovalOf(call),
+      childPermissionAnswer: call => subagents.remote.answerPermissionOf(call),
       childChanged: parentThreadIds => subagents.remote.childChanged(parentThreadIds),
       queue: async (caller, parentThreadId, body, signal) => {
         const parent = await heldThread(parentThreadId);

@@ -4,7 +4,7 @@
  * - RemoteSubagentCaller: the local parent thread behind one cross-folder subagent command.
  * - adoptablePromotedThread: a promoted thread's title and profile, if it may become a subagent again.
  * - default WorkbenchRemoteSubagents: own subagents whose parent and child live in different folders or daemons: the parent side
- *   creates, reads, stops, settles, promotes, takes back, decides approvals, audits commands and pushes sibling rosters and shell
+ *   creates, reads, stops, settles, promotes, takes back, decides user decisions (approvals and permission requests), audits commands and pushes sibling rosters and shell
  *   policies through relayed calls; the child side executes those calls and tells the parent's daemon when a child changes. The
  *   child's daemon owns its lifecycle and enforces pushed shell policy; the parent's owns the relationship and the policy.
  */
@@ -26,7 +26,7 @@ import {
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import type { z } from "workbench-shared/schema";
 import { resolveSubagentShellRules, type SubagentShellLimitRule } from "../lib/workbench/subagent/subagent-shell-policy";
-import type { WorkbenchApprovalDecision } from "workbench-shared/workbench/provider/provider-approval";
+import type { ChildUserDecision, ChildUserDecisionAnswer } from "./subagent-approvals";
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
 import type { WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
 import { copyComposerSettings } from "workbench-shared/workbench/thread/thread-profile";
@@ -115,10 +115,12 @@ export default class WorkbenchRemoteSubagents {
     stopThread(threadId: WorkbenchThreadId): Promise<void>;
     /** Into a top-level thread; a former parent on another daemon stays in its network history. */
     promoteThread(threadId: WorkbenchThreadId, formerParent: NetworkTarget | null): Promise<void>;
-    approvals: {
-      list(): readonly WorkbenchPendingUserInputRequest[];
-      pendingFor(threadId: WorkbenchThreadId): RemoteChildApproval[];
-      decide(input: { threadId: WorkbenchThreadId; requestKey: string; decision: WorkbenchApprovalDecision }): Promise<unknown>;
+    /** Every request a harness's threads wait on, as the local controller reads them. */
+    pendingInputs(harness: WorkbenchHarness): Promise<readonly WorkbenchPendingUserInputRequest[]>;
+    /** This daemon's children's user decisions, read and settled for a parent elsewhere. */
+    decisions: {
+      pendingFor(threadId: WorkbenchThreadId): Promise<ChildUserDecision[]>;
+      decide(input: { threadId: WorkbenchThreadId; requestKey: string; answer: ChildUserDecisionAnswer }): Promise<unknown>;
     };
     workbenchOrigin: string | null;
     log: ProcessLogPort;
@@ -344,16 +346,17 @@ export default class WorkbenchRemoteSubagents {
     return { hostname: local ? null : host.hostname };
   }
 
-  async approvals(caller: RemoteSubagentCaller, record: WorkbenchSubagentRelationship, signal: AbortSignal) {
+  async decisions(caller: RemoteSubagentCaller, record: WorkbenchSubagentRelationship, signal: AbortSignal): Promise<ChildUserDecision[]> {
     const outcome = await this.ports.network.family(caller, record.location!.daemonId, { kind: "childApprovals", threadId: record.threadId }, signal);
-    return conformRemote(RemoteChildApprovalSchema.array(), outcome.data, "approvals");
+    return conformRemote(RemoteChildApprovalSchema.array(), outcome.data, "approvals")
+      .map((entry): ChildUserDecision => "subject" in entry ? { kind: "approval", ...entry } : entry);
   }
 
-  async decideApproval(caller: RemoteSubagentCaller, record: WorkbenchSubagentRelationship, requestKey: string,
-    decision: WorkbenchApprovalDecision, signal: AbortSignal) {
-    await this.ports.network.family(caller, record.location!.daemonId, {
-      kind: "childApprovalDecide", threadId: record.threadId, requestKey, decision,
-    }, signal);
+  async decide(caller: RemoteSubagentCaller, record: WorkbenchSubagentRelationship, requestKey: string,
+    answer: ChildUserDecisionAnswer, signal: AbortSignal) {
+    await this.ports.network.family(caller, record.location!.daemonId, answer.kind === "approval"
+      ? { kind: "childApprovalDecide", threadId: record.threadId, requestKey, decision: answer.decision }
+      : { kind: "childPermissionAnswer", threadId: record.threadId, requestKey, response: answer.response }, signal);
   }
 
   /** Pushes the full unsettled family to every remote child's daemon; a failed push leaves that child's older roster. */
@@ -434,8 +437,7 @@ export default class WorkbenchRemoteSubagents {
       if (!resolved || entry?.entryKind !== "subagent") throw new Error(`Subagent ${threadId} is not on this daemon.`);
       const working = entry.lifecycle.kind === "working";
       const pending = entry.lifecycle.kind === "needsAttention" && entry.lifecycle.reason === "pendingInput"
-        ? [...this.ports.approvals.list(), ...await this.ports.provider(resolved.harness).interactions?.pending({ background: true }) ?? []]
-          .find(item => item.threadId === threadId) ?? null
+        ? (await this.ports.pendingInputs(resolved.harness)).find(item => item.threadId === threadId) ?? null
         : null;
       const thread = working ? null : await this.ports.provider(resolved.harness).threads.readLatest(threadId);
       const note = thread ? this.endedTurnNote(threadId, `${entry.lifecycle.kind}:${entry.activityAt}`) : null;
@@ -527,12 +529,17 @@ export default class WorkbenchRemoteSubagents {
     return { projectId: project.id, cwd: project.rootPath, title, profileId, profileName };
   }
 
-  approvalsOf(threadId: WorkbenchThreadId) {
-    return this.ports.approvals.pendingFor(threadId);
+  async approvalsOf(threadId: WorkbenchThreadId): Promise<RemoteChildApproval[]> {
+    return (await this.ports.decisions.pendingFor(threadId)).map(decision => decision.kind === "approval"
+      ? { requestKey: decision.requestKey, subject: decision.subject } : decision);
   }
 
   async decideApprovalOf(call: Extract<RemoteCall, { kind: "childApprovalDecide" }>) {
-    await this.ports.approvals.decide({ threadId: call.threadId, requestKey: call.requestKey, decision: call.decision });
+    await this.ports.decisions.decide({ threadId: call.threadId, requestKey: call.requestKey, answer: { kind: "approval", decision: call.decision } });
+  }
+
+  async answerPermissionOf(call: Extract<RemoteCall, { kind: "childPermissionAnswer" }>) {
+    await this.ports.decisions.decide({ threadId: call.threadId, requestKey: call.requestKey, answer: { kind: "permission", response: call.response } });
   }
 
   parentsOf(caller: RemoteCaller) {

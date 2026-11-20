@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests subagent questionnaire, approval, turn and wait output, empty questionnaire responses, the lanes
+ * No production exports. Tests subagent questionnaire, approval, permission, turn and wait output, empty questionnaire responses, the lanes
  * a settle reports, and which long-running calls, edit recency and lock a live list row states.
  */
 import assert from "node:assert/strict";
@@ -116,24 +116,45 @@ test("leads with the thread error or interruption instead of empty output", () =
   assert.equal(renderSubagentTurnOutput(thread([partial]), null), "Halfway");
 });
 
-test("lanes count working children per profile, most first, and name the unsettled ones not working", () => {
-  const child = (name: string, profileName: string, kind: "working" | "completed" | null): WorkbenchSubagentSummary => ({
+test("gives a parent what a child's permission request asks and the forward/deny route, never its answer options", () => {
+  const output = renderSubagentQuestionnaireOutput(thread([]), {
+    id: "permission", title: "MCP event", summary: "", submitLabel: "Send",
+    permission: {
+      kind: "mcpSubscription", server: "wb", event: "timer", description: "Ticks.", arguments: "{\"everyMinutes\":20}", maxPerHour: 4,
+    },
+    questions: [{
+      id: "decision", header: "MCP event", question: "Resume my queue every 20 minutes.", isSecret: false, allowOther: false,
+      options: [{ label: "Approve", description: "" }, { label: "Always allow", description: "" }, { label: "Deny", description: "" }],
+    }],
+  });
+  for (const fact of ["wb/timer", "{\"everyMinutes\":20}", "4 an hour", "Resume my queue every 20 minutes.", "forward", "deny"]) {
+    assert.ok(output.includes(fact), fact);
+  }
+  assert.doesNotMatch(output, /Always allow|Approve/u, "the parent cannot answer it, so its options are not offered");
+});
+
+test("lanes count working children per profile, most first, name the ones waiting on an answer, then the other unsettled ones", () => {
+  const child = (name: string, profileName: string, kind: "working" | "completed" | "waiting" | null): WorkbenchSubagentSummary => ({
     createdAt: 1, cwd: ".", directSubagentIndex: 0, name, parentThreadId: WorkbenchThreadIdSchema.parse("parent"),
     profileId: profileName, profileName, projectId: testProjectIds.project, threadId: WorkbenchThreadIdSchema.parse(name), title: name,
     updatedAt: 1, activityStatus: "unknown", lastActivityAt: 1,
     ...kind === "working" ? { lifecycle: { kind: "working", settled: false } as never }
+      : kind === "waiting" ? { lifecycle: { kind: "needsAttention", reason: "pendingInput", settled: false, requestKey: "k" } as never }
       : kind === "completed" ? { lifecycle: { kind: "completed", reason: "providerInactive", settled: false } } : {},
   });
   const lanes = countSubagentLanes([
     child("Posy", "Opus", "working"), child("Hazel", "ds41f", "working"), child("Clover", "ds41f", "working"),
-    child("Basil", "", "working"), child("Aspen", "ds41f", "completed"), child("Lost", "ds41f", null),
+    child("Basil", "", "working"), child("Aspen", "ds41f", "completed"), child("Lost", "ds41f", null), child("Lovage", "haiku", "waiting"),
   ]);
   assert.deepEqual(lanes, {
     working: [{ profile: "ds41f", count: 2 }, { profile: "Opus", count: 1 }, { profile: "unnamed profile", count: 1 }],
+    waiting: ["Lovage"],
     idle: ["Aspen", "Lost"],
   });
   const receipt = renderSubagentSettleOutput({ settled: [{ name: "Yuzu", threadId: "child-1" }], blocked: [], lanes });
   for (const fact of ["Yuzu", "2 ds41f", "1 Opus", "Aspen", "Lost"]) assert.ok(receipt.includes(fact), fact);
+  assert.match(receipt, /Waiting on your answer: Lovage\./u);
+  assert.doesNotMatch(receipt, /Not working, unsettled: [^\n]*Lovage/u, "a waiting child never reads as idle");
   assert.match(renderSubagentSettleOutput({ settled: [], blocked: [], lanes: { unreadable: "daemon offline" } }), /daemon offline/u);
 });
 

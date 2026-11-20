@@ -1,6 +1,7 @@
 /*
- * No production exports. Protect that a parent keeps reading its remote children whatever version their daemons run, and
- * that a child's daemon stops a child waiting on its parent before settling it.
+ * No production exports. Protect that a parent keeps reading its remote children whatever version their daemons run, that a
+ * remote child's approvals and permission requests both reach its parent and take their answers back, and that a child's daemon
+ * stops a child waiting on its parent before settling it.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -115,6 +116,59 @@ test("a child daemon stops a child waiting for a message from its remote parent 
     assert.deepEqual(events, ["stop:mira", "settle:true"]);
   } finally {
     remote.dispose();
+  }
+});
+
+test("a remote child's permission request reaches its parent beside approvals, and each answer goes back by its own call", async () => {
+  const subject = {
+    kind: "command", command: "pnpm install", cwd: "C:/far", commandActions: [], justification: null, networkTarget: null, rememberable: false,
+  } as const;
+  const request = {
+    id: "workbench-mcp:sub", title: "MCP event", summary: "", submitLabel: "Send",
+    permission: { kind: "mcpSubscription", server: "wb", event: "timer", description: "Ticks.", arguments: "{}", maxPerHour: 4 },
+    questions: [{ id: "decision", header: "MCP event", question: "Resume.", isSecret: false, allowOther: false, options: [] }],
+  } as const;
+  const decided: unknown[] = [];
+  const childSide = new WorkbenchRemoteSubagents({
+    threadState: { subscribe: () => () => {} },
+    decisions: {
+      pendingFor: async () => [{ kind: "approval", requestKey: "a", subject }, { kind: "permission", requestKey: "p", request }],
+      decide: async (input: unknown) => { decided.push(input); },
+    },
+  } as never);
+  const sent: RemoteCall[] = [];
+  const parentSide = new WorkbenchRemoteSubagents({
+    network: {
+      family: async (_caller: unknown, _daemonId: unknown, call: RemoteCall) => {
+        sent.push(call);
+        if (call.kind === "childApprovals") return { text: null, data: [...await childSide.approvalsOf(call.threadId), { kind: "unknown-later" }] };
+        if (call.kind === "childApprovalDecide") await childSide.decideApprovalOf(call);
+        if (call.kind === "childPermissionAnswer") await childSide.answerPermissionOf(call);
+        return { text: "ok", data: null };
+      },
+    },
+    store: { setRemoteSettled: async () => true },
+    threadState: { subscribe: () => () => {} },
+    log: () => {},
+  } as never);
+  const caller = { threadId: WorkbenchThreadIdSchema.parse("parent"), cwd: "C:/here", title: "parent", projectId };
+  const signal = new AbortController().signal;
+  try {
+    const wire = await childSide.approvalsOf(WorkbenchThreadIdSchema.parse("mira"));
+    assert.deepEqual(wire[0], { requestKey: "a", subject }, "approvals keep the shape older parents read");
+    assert.deepEqual(await parentSide.decisions(caller, child("mira"), signal), [
+      { kind: "approval", requestKey: "a", subject }, { kind: "permission", requestKey: "p", request },
+    ]);
+    const response = { answers: { decision: { answers: ["Approve"] } } };
+    await parentSide.decide(caller, child("mira"), "p", { kind: "permission", response }, signal);
+    await parentSide.decide(caller, child("mira"), "a", { kind: "approval", decision: { kind: "decline" } }, signal);
+    assert.deepEqual(decided, [
+      { threadId: "mira", requestKey: "p", answer: { kind: "permission", response } },
+      { threadId: "mira", requestKey: "a", answer: { kind: "approval", decision: { kind: "decline" } } },
+    ]);
+  } finally {
+    parentSide.dispose();
+    childSide.dispose();
   }
 });
 

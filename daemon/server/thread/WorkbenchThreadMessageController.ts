@@ -22,6 +22,7 @@ import type { WorkbenchMessageContext } from "workbench-shared/workbench/provide
 import type { WorkbenchQuestionnaireHistoryEntryState, WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
 import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import { isWorkbenchMcpQuestionnaireRequestKey } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
+import { isWorkbenchUserDecisionRequest } from "workbench-shared/workbench/thread/thread-user-input-requests";
 import { isThreadStatusActive } from "workbench-shared/workbench/thread/thread-runtime-state";
 import {
   WorkbenchThreadMessageRequestSchema,
@@ -373,7 +374,8 @@ export default class WorkbenchThreadMessageController {
   }
 
   /**
-   * Delivers one attributed message; a parent's message also settles its child's held questionnaire. A user's sidebar
+   * Delivers one attributed message; a parent's message also settles its child's held questionnaire, unless it is a user decision
+   * (approval or permission), which only the user answers. A user's sidebar
    * thread is never compacted by an agent, nor its held questionnaire dropped: the message is held for the user's next
    * turn instead.
    */
@@ -392,10 +394,12 @@ export default class WorkbenchThreadMessageController {
     const active = isThreadStatusActive(target.thread.status);
     const entry = await this.options.threadState.getEntry(target.projectId, target.threadId);
     const stored = directChild && entry && entry.entryKind !== "draft" ? entry.pendingQuestionnaire : null;
-    const question = stored && isWorkbenchMcpQuestionnaireRequestKey(stored.requestKey) ? stored : null;
-    const nativeQuestion = directChild && active && !question
+    // Only the user may answer a user decision; its parent forwards or denies it through subagent approval.
+    const userDecision = Boolean(stored && isWorkbenchUserDecisionRequest(stored.request));
+    const question = stored && !userDecision && isWorkbenchMcpQuestionnaireRequestKey(stored.requestKey) ? stored : null;
+    const nativeQuestion = directChild && active && !question && !userDecision
       ? (await provider.interactions?.pending({ background: true }) ?? [])
-        .find(pending => pending.threadId === target.threadId) ?? null
+        .find(pending => pending.threadId === target.threadId && !isWorkbenchUserDecisionRequest(pending.request)) ?? null
       : null;
     const admitted = await provider.threads.messageAgent({
       ...input,

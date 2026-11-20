@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchCoreSubagentsFeature: build subagent relationships and settle/handover, promotion, approval forwarding, agent messages and their waits, subagent turn queues, the live facts an unsettled list shows, and the shell policy stops children owe their parents.
+ * - default WorkbenchCoreSubagentsFeature: build subagent relationships and settle/handover, promotion, user decision forwarding (approvals and permission questionnaires), parent notices of waiting children, agent messages and their waits, subagent turn queues, the live facts an unsettled list shows, and the shell policy stops children owe their parents.
  */
 import { ThreadReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { getProcessWorkbenchAgentMcpRequestRegistry } from "../agent/workbench-agent-mcp-request-registry";
@@ -14,6 +14,9 @@ import type WorkbenchGitArcFeature from "../git/WorkbenchGitArcFeature";
 import type { WorkbenchMessageWaitHandoff } from "../agent/WorkbenchMessageWaitController";
 import type WorkbenchProjectCatalogController from "../project/WorkbenchProjectCatalogController";
 import type WorkbenchQuestionnaireController from "../interactions/WorkbenchQuestionnaireController";
+import type WorkbenchQuestionnaireResponseController from "../interactions/WorkbenchQuestionnaireResponseController";
+import type { ChildUserDecision } from "../subagents/subagent-approvals";
+import { WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import WorkbenchSubagentFeature from "../subagents/WorkbenchSubagentFeature";
 import WorkbenchSubagentQueueController, { type WorkbenchSubagentQueueHandoff } from "../subagents/WorkbenchSubagentQueueController";
 import type WorkbenchThreadActionController from "../thread/WorkbenchThreadActionController";
@@ -27,6 +30,13 @@ import type { WorkbenchCoreTranscript } from "./WorkbenchTurnRuntimeFeature";
 
 /** A family message is one quick admission on the target; no prompt can extend it. */
 const FAMILY_MESSAGE_TIMEOUT_MS = 120_000;
+
+/** Derived from the child's request, so a reload's replay of the forward re-attaches to the question the parent's user sees. */
+function forwardedPermissionRequestKey(childRequestKey: string) {
+  const unprefixed = childRequestKey.startsWith(WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX)
+    ? childRequestKey.slice(WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX.length) : childRequestKey;
+  return `${WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX}forward:${unprefixed}`;
+}
 
 export default class WorkbenchCoreSubagentsFeature {
   readonly subagents: WorkbenchSubagentFeature;
@@ -45,7 +55,9 @@ export default class WorkbenchCoreSubagentsFeature {
     gitArc: Pick<WorkbenchGitArcFeature, "executeRequest" | "waits">;
     /** Built after this feature, read at call time. */
     approvals: () => Pick<WorkbenchApprovalController, "list" | "pendingFor" | "decide" | "request">;
-    questionnaires: () => Pick<WorkbenchQuestionnaireController, "canDeliver" | "deliver">;
+    questionnaires: () => Pick<WorkbenchQuestionnaireController, "canDeliver" | "deliver" | "request">;
+    /** Built after this feature, read at call time. */
+    questionnaireResponses: () => Pick<WorkbenchQuestionnaireResponseController, "respond">;
     threadActions: () => Pick<WorkbenchThreadActionController, "stopThread">;
     network: WorkbenchCoreNetworkFeature;
     workbenchOrigin: string;
@@ -89,17 +101,55 @@ export default class WorkbenchCoreSubagentsFeature {
       },
       moveTodos: (fromThreadId, toThreadId) => facts.todos.moveAll(fromThreadId, toThreadId),
       provider: harness => lookup.provider(harness),
-      approvals: {
-        list: () => ports.approvals().list(),
-        pendingFor: threadId => ports.approvals().pendingFor(threadId),
-        decide: input => ports.approvals().decide(input),
-        ask: async (parent, subject, signal, invocation) => {
+      liveApprovals: () => ports.approvals().list(),
+      decisions: {
+        pendingFor: async threadId => {
+          const approvals = ports.approvals().pendingFor(threadId)
+            .map(({ requestKey, subject }): ChildUserDecision => ({ kind: "approval", requestKey, subject }));
+          const identity = await identities.resolve({ threadId });
+          const entry = identity ? await threadState.controller.getThreadEntry(identity.projectId, threadId) : null;
+          const question = entry && entry.entryKind !== "draft" ? entry.pendingQuestionnaire : null;
+          return question?.request.permission
+            ? [...approvals, { kind: "permission", requestKey: question.requestKey, request: question.request }]
+            : approvals;
+        },
+        decide: async ({ threadId, requestKey, answer }) => {
+          if (answer.kind === "approval") return await ports.approvals().decide({ threadId, requestKey, decision: answer.decision });
+          const identity = await identities.resolve({ threadId });
+          if (!identity) throw new Error("The subagent is not on this daemon.");
+          // The answer goes the way the user's own would, so the child's waiting call takes it and its transcript records it.
+          const result = await ports.questionnaireResponses().respond({
+            threadId, projectId: identity.projectId, requestKey, response: answer.response, skipAutoCompact: true,
+          });
+          if (!result.ok) throw new Error("The subagent must compact before it can take the answer; try again.");
+          return result;
+        },
+        ask: async (parent, decision, signal, invocation) => {
+          if (decision.kind === "permission") {
+            const { questions, permission } = decision.request;
+            const response = await ports.questionnaires().request({
+              callerThreadId: parent.threadId, cwd: parent.cwd, requestKey: forwardedPermissionRequestKey(decision.requestKey), permission,
+              questions: questions.map(({ id, header, question, options }) => ({ id, header, question, options })),
+            }, signal);
+            return { kind: "permission", response };
+          }
           const turn = await lookup.provider(parent.harness).threads.latestTurn(parent.threadId);
-          return await ports.approvals().request({
-            harness: parent.harness, threadId: parent.threadId, itemId: null, subject,
+          const answered = await ports.approvals().request({
+            harness: parent.harness, threadId: parent.threadId, itemId: null, subject: decision.subject,
             turnId: turn?.status === "inProgress" ? WorkbenchTurnIdSchema.parse(turn.id) : null,
           }, signal, invocation);
+          return { kind: "approval", decision: answered };
         },
+        tell: (parent, childName, message) => this.messages.send({
+          callerThreadId: parent.threadId, cwd: parent.cwd, name: childName, message,
+          userVisibleSimpleVersion: "Why the parent denied the request.",
+        }),
+      },
+      tellParent: async ({ childThreadId, message, userVisibleSimpleVersion }) => {
+        const harness = identities.provider(childThreadId);
+        if (!harness) throw new Error(`Subagent ${childThreadId} has no provider.`);
+        const { cwd } = await lookup.provider(harness).threads.read(childThreadId, { background: true });
+        await this.messages.send({ callerThreadId: childThreadId, cwd, parent: true, message, userVisibleSimpleVersion });
       },
       promoteThread: async (threadId, formerParent) => {
         const identity = await identities.resolve({ threadId });

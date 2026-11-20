@@ -32,7 +32,8 @@ A subagent's directory is its creating call's cwd, or `workdir` when given; targ
 - <tool id="subagent_promote" /> turns a child into a user-owned sidebar thread; you stop managing it. Promote children whose proposals or questions need the user.
 </docs>
 <docs tools="subagent_approval">
-- <tool id="subagent_approval" /> forwards a child's outside-sandbox request to the user, optionally with your own justification, or denies it with feedback.
+<!-- Children's permission prompts once sat unseen on child threads; a parent message silently denied them. Workbench now messages the parent, and only this tool answers them. -->
+- A child's approval or permission request arrives as a message from it; settle it with <tool id="subagent_approval" />, never <tool id="message_agent" />.
 </docs>
 
 <docs tools="subagent_create">
