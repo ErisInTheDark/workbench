@@ -557,6 +557,7 @@ export const WorkbenchPendingApprovalSchema = z.object({
         z.object({ outcome: z.literal("manual"), assessment: z.string(), rationale: z.string().nullable() }).strict(),
         z.object({ outcome: z.literal("failed"), error: z.string() }).strict(),
       ]).optional(),
+      requester: z.string().min(1).optional(),
     }).strict().optional(),
   }).strict(),
   requestKey: z.string().min(1),

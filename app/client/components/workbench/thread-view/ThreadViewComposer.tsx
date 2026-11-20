@@ -1,5 +1,6 @@
 /*
  * Exports:
+ * - ThreadMachineSettings: opens one section of the shown thread's machine settings.
  * - default ThreadViewComposer: the shown thread's composer: profile slot and selection, send/stop/compact/model actions, approval mode, the previewed model's rate limits and context status; a compact-first hold scrolls the compact control into view.
  */
 "use client";
@@ -14,6 +15,7 @@ import { isThreadStatusActive } from "workbench-shared/workbench/thread/thread-r
 import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import resolveThreadComposerProfileSlot from "../../../workbench/thread/thread-composer-profile-slot";
+import { filterSubagentsByParentThreadId } from "../../../workbench/thread/thread-subagents";
 import { ThreadMessageNotSentError } from "../../../workbench/thread/thread-message-submission";
 import useComposer from "../use-composer";
 import { useThread } from "../use-thread";
@@ -33,8 +35,13 @@ type ThreadTarget = WorkbenchThreadRouteTarget;
 const EMPTY_TURNS: readonly Turn[] = [];
 type HighlightSources = Parameters<typeof ThreadComposer>[0]["highlightSources"];
 
+/** Opens one section of the shown thread's machine settings. */
+export interface ThreadMachineSettings {
+  open(section: "settings-auto-approve" | "settings-mcp-servers"): void;
+}
+
 export default function ThreadViewComposer ({
-  approvalModeSettings,
+  machineSettings,
   autoFocusOnEntry,
   bottomBefore,
   bottomPaddingClassName,
@@ -54,8 +61,8 @@ export default function ThreadViewComposer ({
   threadOwnerContent,
   viewInstanceKey,
 }: {
-  /** Daemon projects replace the folder picker with an approval mode menu on drafts and threads. */
-  approvalModeSettings: { onOpenSettings: () => void } | null;
+  /** Daemon projects only: they replace the folder picker with an approval mode menu on drafts and threads. */
+  machineSettings: ThreadMachineSettings | null;
   autoFocusOnEntry: boolean;
   /** Thread chrome above the bottom status row (status area, error card, agent tabs); never shown on a draft. */
   bottomBefore: ReactNode;
@@ -181,8 +188,12 @@ export default function ThreadViewComposer ({
     if (settings) handleThreadSettingsChange(activeThread.id, settings);
   }, [activeProfileSlot, activeThread?.harness, activeThread?.id, activeThread?.isDraft, composerProfileController, handleThreadSettingsChange, resolvedActiveThread?.harness]);
 
-  const approvalMode = approvalModeSettings && activeProfileSlot ? composerProfileController.getApprovalMode(activeProfileSlot) : null;
+  const approvalMode = machineSettings && activeProfileSlot ? composerProfileController.getApprovalMode(activeProfileSlot) : null;
   const approvalReviewer = useApprovalReviewerReady(approvalMode !== null);
+  const activeThreadId = activeThread?.id ?? "";
+  const agents = useMemo(() => ({
+    threadId: activeThreadId, subagents: filterSubagentsByParentThreadId(rootThread.subagents, activeThreadId),
+  }), [activeThreadId, rootThread.subagents]);
   if (!activeThread) return null;
   const approvalModeControl = approvalMode && activeProfileSlot ? (
     <WorkbenchApprovalModeMenu
@@ -196,11 +207,13 @@ export default function ThreadViewComposer ({
       }}
     />
   ) : null;
-  const approvalNotice = approvalMode === "auto" && approvalReviewer.ready === false && approvalModeSettings
-    ? <ApprovalReviewerSetupNotice onOpenSettings={approvalModeSettings.onOpenSettings} /> : null;
+  const approvalNotice = approvalMode === "auto" && approvalReviewer.ready === false && machineSettings
+    ? <ApprovalReviewerSetupNotice onOpenSettings={() => machineSettings.open("settings-auto-approve")} /> : null;
   const harness = resolvedActiveThread?.harness ?? activeThread.harness;
   return (
     <ThreadComposer
+      agents={agents}
+      onOpenMcpSettings={machineSettings ? () => machineSettings.open("settings-mcp-servers") : null}
       autoFocusOnEntry={autoFocusOnEntry}
       onDraftSessionChange={onDraftSessionChange}
       targetControl={approvalModeControl ?? (showDraftComposer ? draftTargetControl : null)}

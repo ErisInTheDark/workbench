@@ -75,7 +75,7 @@ export interface WorkbenchMcpServerOptions {
   /** Delivers MCP events to subscribed threads and runs their filters; absent where events are not offered. */
   events?: Pick<McpServerEventsOptions, "deliver" | "present" | "isLive" | "wait" | "changed" | "filter">;
   /** Workbench's own events, offered as server `wb`; absent where they are not offered. */
-  workbenchEvents?: Pick<WorkbenchEventSources, "accept" | "port">;
+  workbenchEvents?: Pick<WorkbenchEventSources, "accept" | "present" | "port">;
   user?: () => string;
   homeDirectory?: () => string;
   now?: () => number;
@@ -842,15 +842,16 @@ export default class WorkbenchMcpServerController {
     if (!type) throw new Error(`${server.name} offers no event named ${input.event}. List them with mcp_events.`);
     const delivery = type.delivery.includes("push") ? "push" : type.delivery.includes("poll") ? "poll" : null;
     if (!delivery) throw new Error(`${server.name} offers ${type.name} only by webhook, which Workbench does not support.`);
-    const args = server.id === WORKBENCH_MCP_SERVER_NAME
-      ? this.#workbenchEvents().accept(type.name, input.arguments, caller) : input.arguments;
+    const workbench = server.id === WORKBENCH_MCP_SERVER_NAME ? this.#workbenchEvents() : null;
+    const args = workbench ? workbench.accept(type.name, input.arguments, caller) : input.arguments;
+    const presentation = workbench?.present(type.name, args) ?? null;
     const keepAwake = input.keepAwake === true;
     const filter = input.filter?.trim() || null;
     const label = `${server.name}/${type.name}`;
     const subject: WorkbenchPermissionSubject = {
       kind: "mcpSubscription", server: server.name, event: type.name, description: type.description,
       arguments: canonicalMcpEventArguments(args), maxPerHour: input.maxPerHour,
-      ...keepAwake ? { keepAwake } : {}, ...filter ? { filter } : {},
+      ...keepAwake ? { keepAwake } : {}, ...filter ? { filter } : {}, ...presentation ? { presentation } : {},
     };
     const allowed = server.allowedEvents.includes(type.name);
     if (!allowed) {

@@ -33,7 +33,7 @@ import type { ThreadTodoControls } from "./thread-todo-controls";
 import type { SubagentTab } from "./ThreadAgentTabs";
 import { ThreadReferenceDragSourceContext, type ThreadReferenceDragSource } from "./ThreadReferenceDraggable";
 import ThreadTaskSlice from "./ThreadTaskSlice";
-import ThreadViewComposer from "./ThreadViewComposer";
+import ThreadViewComposer, { type ThreadMachineSettings } from "./ThreadViewComposer";
 import ThreadViewStatus from "./ThreadViewStatus";
 import ThreadViewTranscript, { readActiveTranscript } from "./ThreadViewTranscript";
 import { useBackgroundInlineMentionSources, useBackgroundProjectFilePathDisambiguationIndex } from "./use-background-thread-indexes";
@@ -53,7 +53,7 @@ function joinClasses (...values: Array<string | false | null | undefined>) {
 }
 
 export default memo(function ThreadViewContent ({
-  approvalModeSettings = null,
+  machineSettings = null,
   composerSpellCheck,
   draftLeadingContent = null,
   draftTargetControl = null,
@@ -84,8 +84,8 @@ export default memo(function ThreadViewContent ({
   threadTarget,
   viewInstanceKey = rootTarget.kind === "draft" ? rootTarget.draftId : rootTarget.threadId,
 }: {
-  /** Daemon projects replace the folder picker with an approval mode menu on drafts and threads. */
-  approvalModeSettings?: { onOpenSettings: () => void } | null;
+  /** Daemon projects only: opens the thread's machine settings, such as auto-approve or MCP servers. */
+  machineSettings?: ThreadMachineSettings | null;
   composerSpellCheck: boolean;
   draftLeadingContent?: ReactNode;
   draftTargetControl?: ReactNode;
@@ -344,7 +344,7 @@ export default memo(function ThreadViewContent ({
                 </h2>
               </header> : null}
               <ThreadViewComposer
-                approvalModeSettings={approvalModeSettings}
+                machineSettings={machineSettings}
                 autoFocusOnEntry={entryMotion.initialThreadId === activeThreadId}
                 bottomBefore={<>
                   {activeTarget.kind !== "subagent" ? pendingTaskSlices.map(slice => (

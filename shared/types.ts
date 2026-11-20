@@ -1156,6 +1156,8 @@ export interface WorkbenchUserInputApprovalContext {
   command?: WorkbenchApprovalCommandContext;
   files?: WorkbenchApprovalFilesContext;
   review?: WorkbenchApprovalReviewContext;
+  /** The subagent thread a forwarded approval is for. */
+  requester?: string;
 }
 
 export interface WorkbenchUserInputRequest {

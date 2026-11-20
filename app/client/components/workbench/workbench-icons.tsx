@@ -6,6 +6,7 @@
  * - ShellProcessingIcon: shell text with a processing cog.
  * - ShellIcon: shell text within a solid window border.
  * - TerminalIcon: terminal prompt and cursor.
+ * - CircleQuestionMarkIcon: question mark in a circle, for help tooltips.
  * - ZapIcon: fast mode outlined lightning glyph.
  * - FlameIcon: agent feedback importance glyph.
  * - StarIcon/StarOffIcon: emphasise and de-emphasise model choices.
@@ -247,6 +248,10 @@ export function ShellIcon(props: IconProps) {
 
 export function TerminalIcon(props: IconProps) {
   return <SvgIcon {...props}><path d="M12 19h8" /><path d="m4 17 6-6-6-6" /></SvgIcon>;
+}
+
+export function CircleQuestionMarkIcon(props: IconProps) {
+  return <SvgIcon {...props}><circle cx="12" cy="12" r="10" /><path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5" /><path d="M12 17h.01" /></SvgIcon>;
 }
 
 function BrandIcon({ size = 16, ...props }: IconProps) {

@@ -71,6 +71,7 @@ import ComposerAttachments from "./ComposerAttachments";
 import { applyAttachmentTextEdits, renumberAttachmentReferences } from "workbench-shared/workbench/thread/attachment-references";
 import ThreadUserInputRequest from "./ThreadUserInputRequest";
 import { ThreadPermissionRequestPanel, type ThreadPermissionRequestSubject } from "./ThreadPermissionRequest";
+import type { ThreadPermissionAgents } from "./ThreadRequester";
 import { mcpToolRequestResponse } from "workbench-shared/workbench/mcp/mcp-tool-request";
 import { getThreadComposerEnterAction, getThreadComposerStopControlState } from "./thread-composer-controls";
 import { getThreadUserInputRequestPreviewText } from "./thread-user-input-request-preview";
@@ -106,6 +107,8 @@ const stickyComposerContentClassName = `
 `;
 
 export default function ThreadComposer ({
+  agents = null,
+  onOpenMcpSettings = null,
   autoFocusOnEntry = false,
   children,
   composerSpellCheck,
@@ -143,6 +146,10 @@ export default function ThreadComposer ({
   onReferenceDeselect,
   onReferencesSent,
 }: {
+  /** Names the subagents a forwarded request is for or a subscription watches. */
+  agents?: ThreadPermissionAgents | null;
+  /** Opens MCP server settings from a subscription request; null where settings cannot open. */
+  onOpenMcpSettings?: (() => void) | null;
   autoFocusOnEntry?: boolean;
   children?: ReactNode | ((state: { isProfilePickerOpen: boolean }) => ReactNode);
   composerSpellCheck: boolean;
@@ -632,6 +639,8 @@ export default function ThreadComposer ({
               <SurfacePanels.Panel active={isQuestionnairePanelActive}>
                 {pendingMcpSubject ? <ThreadPermissionRequestPanel
                   key={`${projectId}:${thread.id}:${questionnaireRequestKey}`}
+                  agents={agents}
+                  onOpenMcpSettings={onOpenMcpSettings}
                   subject={pendingMcpSubject}
                   reason={visiblePendingUserInputRequest.request.questions[0]?.question ?? ""}
                   actionTarget={questionnaireSubmitTarget}
@@ -657,6 +666,7 @@ export default function ThreadComposer ({
                   }}
                 /> : <ThreadUserInputRequest
                   key={`${projectId}:${thread.id}:${questionnaireRequestKey}`}
+                  agents={agents}
                   contentClassName={stickyMode ? stickyComposerContentClassName : undefined}
                   draft={threadQuestionnaireDraft}
                   highlightSources={highlightSources}

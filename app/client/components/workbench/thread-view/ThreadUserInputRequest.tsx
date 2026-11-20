@@ -2,7 +2,8 @@
  * Exports:
  * - default ThreadUserInputRequest: render full or compact questionnaires, including loading, live answers, previews, and history;
  *   a compact-first answer needs Enter held, or on touch a choice from the submit menu.
- * Local components bind a keyed editing session; approval command, path and auto-review context render through ThreadApprovalContext.
+ * Local components bind a keyed editing session; approval command, path and auto-review context render through ThreadApprovalContext,
+ * and a forwarded approval names the subagent it is for beside its title.
  */
 "use client";
 
@@ -39,6 +40,7 @@ import { isMobileTextInputEnvironment, useMobileTextInputEnvironment } from "./m
 import { formatQuestionDisplay, shouldUseCompactSingleQuestionDisplay } from "./thread-user-input-request-preview";
 import { getQuestionnaireTitle } from "workbench-shared/workbench/thread/thread-questionnaire-transcript";
 import ThreadApprovalContext, { ThreadApprovalCommand } from "./ThreadApprovalContext";
+import ThreadRequester, { type ThreadPermissionAgents } from "./ThreadRequester";
 import { renderThreadInlineMarkdown } from "./thread-markdown-render";
 import type { DraftUpdate } from "./DraftSessionController";
 import { useDraftSession } from "./use-draft-session";
@@ -129,6 +131,8 @@ type ThreadUserInputRequestProps = (
   | InteractiveThreadUserInputRequestProps
   | PreviewThreadUserInputRequestProps
 ) & {
+  /** Names the subagent a forwarded approval is for. */
+  agents?: ThreadPermissionAgents | null;
   contentClassName?: string;
 };
 
@@ -191,6 +195,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
   const useCompactSingleQuestionDisplay = shouldUseCompactSingleQuestionDisplay(request);
   const isApproval = Boolean(request.approval) || request.questions.some(isWorkbenchApprovalDecisionQuestion);
   const requestTitle = isApproval ? request.title : getQuestionnaireTitle(request);
+  const requester = request.approval?.requester ?? null;
   const requestSummary = !isApproval && useCompactSingleQuestionDisplay ? "" : request.summary.trim();
   const historyProps = mode === "history" ? props : null;
   const previewProps = mode === "preview" ? props : null;
@@ -396,8 +401,11 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-2">
             <div className="space-y-1">
-              <h3 className="m-0 text-[1.02em] font-semibold leading-[1.35] text-text">
+              <h3 className="m-0 flex flex-wrap items-center gap-x-2 text-[1.02em] font-semibold leading-[1.35] text-text">
                 {requestTitle}
+                {requester && requester !== props.agents?.threadId ? <span className="font-normal text-fg/muted">
+                  for <ThreadRequester agents={props.agents ?? null} threadId={requester} />
+                </span> : null}
               </h3>
               {requestSummary ? (
                 <p className="m-0 max-w-3xl text-[0.88em] leading-[1.7] text-fg/muted">

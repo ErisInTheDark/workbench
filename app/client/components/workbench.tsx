@@ -100,6 +100,7 @@ import { readWorkbenchLaunchSelection } from "workbench-shared/state/workbench-c
 import type { PresentationDraftReference } from "workbench-shared/state/workbench-presentation-state";
 import ThreadScrollViewport from "./workbench/thread-view/ThreadScrollViewport";
 import ThreadView from "./workbench/thread-view/ThreadView";
+import type { ThreadMachineSettings } from "./workbench/thread-view/ThreadViewComposer";
 import { useWorkbenchClientMount } from "./workbench/use-workbench-client";
 import { useProjects } from "./workbench/use-projects";
 import { useThreads } from "./workbench/use-threads";
@@ -713,11 +714,11 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
       && location.target.projectId === routeOwnerMetadata.projectId)) ?? null;
   const logicalThreadDaemonProjectId = logicalThreadProject?.locations.some(location => location.project?.kind === "daemon")
     ? logicalThreadProject.id : null;
-  const approvalModeSettings = useMemo(() => logicalThreadDaemonProjectId ? {
-    onOpenSettings: () => {
+  const machineSettings = useMemo((): ThreadMachineSettings | null => logicalThreadDaemonProjectId ? {
+    open: section => {
       const daemonId = threadFileScope.daemonId;
       if (!daemonId) return;
-      setSettingsTarget({ section: "settings-auto-approve", daemonId });
+      setSettingsTarget({ section, daemonId });
       navigateToRoute({
         ...withProjectSelection(createSettingsRoute(""), route.selectedProjectIds),
         folderAddress: route.folderAddress,
@@ -985,7 +986,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                           project={routeThreadContext?.project ?? routeDraftContext?.project} />
                       ) : null}
                       draftLeadingContent={projectRotator}
-                      approvalModeSettings={approvalModeSettings}
+                      machineSettings={machineSettings}
                       draftTargetControl={route.logical && logicalThreadProject && threadForThreadView?.isDraft ? (
                         <WorkbenchProjectLocationMenu
                           folders={projectFolderOptions([logicalThreadProject])}

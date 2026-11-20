@@ -1013,6 +1013,7 @@ export default class WorkbenchSubagentController {
     const asker = { harness: parent.harness, threadId: parent.callerThreadId, cwd: parent.cwd };
     return { output: await resolveSubagentApproval({
       name: record.name,
+      threadId: record.threadId,
       read: async () => remote ? await remote.owner.decisions(remote.caller, record, signal) : await decisions.pendingFor(record.threadId),
       decide: async (requestKey, answer) => remote
         ? await remote.owner.decide(remote.caller, record, requestKey, answer, signal)

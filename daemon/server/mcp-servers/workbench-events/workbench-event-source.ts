@@ -4,15 +4,18 @@
  * - WorkbenchEventScriptResult: one sandboxed script run's exit code and combined output.
  * - WorkbenchEventEnvironment: clock, thread, feedback and sandbox ports Workbench's own event sources watch.
  * - WorkbenchEventStream: what one source stream gets: its folder, cursor, listener and lifetime.
- * - WorkbenchEventSource: one Workbench event type: its listing, subscribe-time validation and normalisation, and stream.
+ * - WorkbenchEventPresentation: what a subscription's arguments mean to the person approving it.
+ * - WorkbenchEventSource: one Workbench event type: its listing, subscribe-time validation and normalisation, presentation and stream.
  * - defineWorkbenchEventSource: declare a source from zod argument and payload schemas, which it lists and validates with.
  * - WorkbenchEventDurationSchema: a duration such as 90s, 15m, 2h or 1d.
  * - parseWorkbenchEventDuration: "90s"/"15m"/"2h"/"1d" as milliseconds.
+ * - WorkbenchEventIntervalSchema: a repeat interval, a duration from 30s to 1d.
  * - waitUntil: resolve at a time however far away, in timer-sized steps.
  * - untilAborted: resolve once a signal aborts.
  */
 import { z } from "workbench-shared/schema";
 import type { WorkbenchFeedbackChannel } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
+import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import type { WorkbenchGitArcProposalState, WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchUntriagedFeedback } from "../../database/stats/WorkbenchFeedbackRepository";
 import type { McpEventStreamListener } from "../McpServerConnection";
@@ -55,10 +58,15 @@ export interface WorkbenchEventStream {
   signal: AbortSignal;
 }
 
+/** What a subscription's stored arguments mean to the person approving it. */
+export type WorkbenchEventPresentation = NonNullable<Extract<WorkbenchPermissionSubject, { kind: "mcpSubscription" }>["presentation"]>;
+
 export interface WorkbenchEventSource {
   type: McpEventType;
   /** Validate subscribe arguments and return them as stored; throws a message for the agent when they are invalid. */
   accept(args: Record<string, unknown>, caller: { threadId: string }, now: number): Record<string, unknown>;
+  /** What accepted arguments mean, for the permission request; null when the event and its description say it all. */
+  present(args: Record<string, unknown>): WorkbenchEventPresentation | null;
   /** Holds until `signal` aborts or a one-shot source throws McpEventSubscriptionCompletedError after its event. */
   stream(args: Record<string, unknown>, stream: WorkbenchEventStream, environment: WorkbenchEventEnvironment): Promise<void>;
 }
@@ -76,6 +84,7 @@ export function defineWorkbenchEventSource<Schema extends z.ZodType<Record<strin
   payload: z.ZodType;
   /** Rewrites accepted arguments as stored, such as a relative time made absolute or the subscriber's own id added. */
   normalize?(args: z.infer<Schema>, caller: { threadId: string }, now: number): z.infer<Schema>;
+  present?(args: z.infer<Schema>): WorkbenchEventPresentation;
   stream(args: z.infer<Schema>, stream: WorkbenchEventStream, environment: WorkbenchEventEnvironment): Promise<void>;
 }): WorkbenchEventSource {
   return {
@@ -88,6 +97,7 @@ export function defineWorkbenchEventSource<Schema extends z.ZodType<Record<strin
       const parsed = parse(source.arguments, source.name, args);
       return source.normalize ? source.normalize(parsed, caller, now) : parsed;
     },
+    present: args => source.present ? source.present(parse(source.arguments, source.name, args)) : null,
     stream: async (args, stream, environment) => await source.stream(parse(source.arguments, source.name, args), stream, environment),
   };
 }
@@ -99,6 +109,13 @@ export function parseWorkbenchEventDuration(value: string) {
   const unit = value.at(-1) as keyof typeof DURATION_UNITS;
   return Number(value.slice(0, -1)) * DURATION_UNITS[unit];
 }
+
+const MIN_INTERVAL_MS = 30_000;
+const MAX_INTERVAL_MS = 86_400_000;
+export const WorkbenchEventIntervalSchema = WorkbenchEventDurationSchema.refine(value => {
+  const ms = parseWorkbenchEventDuration(value);
+  return ms >= MIN_INTERVAL_MS && ms <= MAX_INTERVAL_MS;
+}, "every must be from 30s to 1d.");
 
 // Node timers overflow past this many milliseconds.
 const MAX_TIMER_MS = 2_147_483_647;

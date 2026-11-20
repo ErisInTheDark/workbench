@@ -1,49 +1,74 @@
 /*
  * Exports:
  * - WorkbenchPermissionSubjectSchema/WorkbenchPermissionSubject: what one permission questionnaire asks about: an MCP tool to enable, a
- *   server link to open, a server to connect or register, an MCP event subscription, or a remote network target.
- * - WorkbenchPermissionSubject: namespace reading a stored subject JSON and keeping only what answered history may keep.
+ *   server link to open, a server to connect or register, an MCP event subscription, or a remote network target; a forwarded one
+ *   names the subagent it is for.
+ * - WorkbenchPermissionSubject: namespace conforming a received subject, and keeping only what answered history may keep.
  */
 import { z } from "workbench-shared/schema";
 
 import { NetworkTargetSchema } from "../network/network-access.ts";
+import { conformToZodSchema } from "../zod-schema-conformer.ts";
+
+/** The subagent thread a forwarded request is for; absent when the asking thread asks for itself. */
+const requester = z.string().min(1).optional();
 
 export const WorkbenchPermissionSubjectSchema = z.discriminatedUnion("kind", [
   /** The MCP server tool an enable request is about. */
   z.object({
     kind: z.literal("mcpTool"), server: z.string().min(1), tool: z.string().min(1), title: z.string().nullable(), description: z.string(),
+    requester,
   }).strict(),
   /** The server link a sign-in request asks the user to open; `url` is kept only while pending. */
-  z.object({ kind: z.literal("mcpAuthorization"), server: z.string().min(1), host: z.string().min(1), url: z.string().url().optional() }).strict(),
+  z.object({
+    kind: z.literal("mcpAuthorization"), server: z.string().min(1), host: z.string().min(1), url: z.string().url().optional(), requester,
+  }).strict(),
   /** The server URL an agent asks to connect for its turn. */
-  z.object({ kind: z.literal("mcpConnection"), server: z.string().min(1), url: z.string().url() }).strict(),
+  z.object({ kind: z.literal("mcpConnection"), server: z.string().min(1), url: z.string().url(), requester }).strict(),
   /** The cli server command line an agent asks to add for good; `project` runs from the asking thread's folder, `global` from home. */
   z.object({
     kind: z.literal("mcpRegistration"), server: z.string().min(1), commandLine: z.string().min(1), scope: z.enum(["project", "global"]),
+    requester,
   }).strict(),
   /**
    * The MCP event an agent asks to subscribe its thread to, with its canonical arguments JSON and hourly delivery limit, whether it would
-   * keep the daemon awake, and the filter command it would run as the thread on each batch.
+   * keep the daemon awake, and the filter command it would run as the thread on each batch. Workbench's own events add `presentation`:
+   * what their arguments mean, so the request draws commands, times and threads instead of raw JSON.
    */
   z.object({
     kind: z.literal("mcpSubscription"), server: z.string().min(1), event: z.string().min(1), description: z.string(),
     arguments: z.string(), maxPerHour: z.number().int().positive(), keepAwake: z.literal(true).optional(), filter: z.string().min(1).optional(),
+    presentation: z.object({
+      /** Shell command run as the subscriber on each interval. */
+      command: z.string().min(1).optional(),
+      /** Repeat interval, such as 20m. */
+      every: z.string().min(1).optional(),
+      /** One-shot ISO time. */
+      at: z.string().min(1).optional(),
+      /** Threads the event watches. */
+      threads: z.array(z.string().min(1)).optional(),
+    }).strict().optional(),
+    requester,
   }).strict(),
   /** The remote thread, folder or feedback source a network prompt asks to reach. */
-  z.object({ kind: z.literal("network"), target: NetworkTargetSchema }).strict(),
+  z.object({ kind: z.literal("network"), target: NetworkTargetSchema, requester }).strict(),
 ]);
 export type WorkbenchPermissionSubject = z.infer<typeof WorkbenchPermissionSubjectSchema>;
 
 export namespace WorkbenchPermissionSubject {
-  /** A stored subject, or null when it no longer conforms. */
-  export function read(json: string | null | undefined): WorkbenchPermissionSubject | null {
-    if (!json) return null;
-    try {
-      const parsed = WorkbenchPermissionSubjectSchema.safeParse(JSON.parse(json));
-      return parsed.success ? parsed.data : null;
-    } catch {
-      return null;
+  /** A received or stored subject (object or JSON text) with unknown or broken fields dropped, or null when nothing conforms. */
+  export function read(value: unknown): WorkbenchPermissionSubject | null {
+    if (value === null || value === undefined || value === "") return null;
+    let parsed: unknown = value;
+    if (typeof value === "string") {
+      try {
+        parsed = JSON.parse(value);
+      } catch {
+        return null;
+      }
     }
+    const conformed = conformToZodSchema(WorkbenchPermissionSubjectSchema, parsed);
+    return conformed.success ? conformed.data : null;
   }
 
   /** What answered history keeps: a sign-in link is one-time, so only its host stays. */

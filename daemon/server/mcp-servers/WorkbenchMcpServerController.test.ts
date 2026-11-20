@@ -1206,6 +1206,7 @@ test("Workbench's own events subscribe as server wb: asked about with their stor
       accepted.push({ event, args, caller });
       return { at: "2026-11-14T09:00:00.000Z" };
     },
+    present: (_event: string, args: Record<string, unknown>) => ({ at: String(args.at) }),
     port: (): McpServerEventsPort => ({
       heartbeats: false,
       list: async () => [{ name: "timer", description: "Fires once", delivery: ["push"], inputSchema: {}, payloadSchema: {} }],
@@ -1235,7 +1236,8 @@ test("Workbench's own events subscribe as server wb: asked about with their stor
     assert.deepEqual(accepted, [{ event: "timer", args: { in: "2h" }, caller }]);
     assert.deepEqual(asked, [{
       kind: "mcpSubscription", server: "wb", event: "timer", description: "Fires once", arguments: "{\"at\":\"2026-11-14T09:00:00.000Z\"}", maxPerHour: 3,
-    }], "the user approves the arguments as they will be stored");
+      presentation: { at: "2026-11-14T09:00:00.000Z" },
+    }], "the user approves the arguments as they will be stored, presented from those stored arguments");
     assert.deepEqual(streams[0]!.request, { name: "timer", arguments: { at: "2026-11-14T09:00:00.000Z" }, cursor: null });
     assert.deepEqual((await owner.threadSubscriptions("thread-a")).map(subscription => subscription.server), ["wb"]);
     assert.deepEqual((await owner.read({ configuredOnly: true })).workbench?.events, { allowed: ["timer"], subscriptions: 1, failure: null });

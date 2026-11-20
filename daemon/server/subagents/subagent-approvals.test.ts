@@ -32,6 +32,7 @@ function child(pending: ChildUserDecision[], answer: ChildUserDecisionAnswer = a
     asked, decided, told,
     input: {
       name: "Marigold",
+      threadId: "marigold-thread",
       read: async () => pending,
       decide: async (requestKey: string, decided_: ChildUserDecisionAnswer) => { decided.push([requestKey, decided_]); },
       ask: async (forwarded: ChildUserDecision) => { asked.push(forwarded); return answer; },
@@ -42,28 +43,28 @@ function child(pending: ChildUserDecision[], answer: ChildUserDecisionAnswer = a
 
 const signal = new AbortController().signal;
 
-test("forwarding an approval names the child in the user's prompt unless replaced, saves no rule, and passes the user's decision on", async () => {
+test("forwarding an approval names the child as its requester, keeps its reason unless replaced, saves no rule, and passes the user's decision on", async () => {
   const kept = child([{ kind: "approval", requestKey: "key", subject: command }]);
   assert.match(await resolveSubagentApproval(kept.input, { kind: "forward", justification: null }, signal), /approved/u);
-  assert.deepEqual(kept.asked, [{ kind: "approval", requestKey: "key", subject: { ...command, justification: "Marigold: Install deps.", rememberable: false } }]);
+  assert.deepEqual(kept.asked, [{ kind: "approval", requestKey: "key", subject: { ...command, requester: "marigold-thread", rememberable: false } }]);
   assert.deepEqual(kept.decided, [["key", allowOnce]]);
 
   const patch: WorkbenchApprovalSubject = { kind: "patch", reason: null, grantRoot: null, paths: ["a"] };
   const replaced = child([{ kind: "approval", requestKey: "key", subject: patch }], { kind: "approval", decision: { kind: "decline" } });
   assert.match(await resolveSubagentApproval(replaced.input, { kind: "forward", justification: "Needs the generated file." }, signal), /denied/u);
-  assert.deepEqual(replaced.asked, [{ kind: "approval", requestKey: "key", subject: { ...patch, reason: "Needs the generated file." } }]);
+  assert.deepEqual(replaced.asked, [{ kind: "approval", requestKey: "key", subject: { ...patch, reason: "Needs the generated file.", requester: "marigold-thread" } }]);
   assert.deepEqual(replaced.decided, [["key", { kind: "approval", decision: { kind: "decline" } }]]);
 });
 
-test("forwarding a permission asks the user the same permission, attributed to the child, and hands their exact answer back", async () => {
+test("forwarding a permission asks the user the same permission for the child, and hands their exact answer back", async () => {
   const always: ChildUserDecisionAnswer = { kind: "permission", response: { answers: { decision: { answers: ["Always allow"] } } } };
   const kept = child([{ kind: "permission", requestKey: "child-key", request: subscribe }], always);
   assert.match(await resolveSubagentApproval(kept.input, { kind: "forward", justification: null }, signal), /Always allow/u);
   const [forwarded] = kept.asked;
   assert.equal(forwarded?.kind, "permission");
   if (forwarded?.kind !== "permission") return;
-  assert.deepEqual(forwarded.request.permission, subscribe.permission);
-  assert.equal(forwarded.request.questions[0]?.question, "Marigold: Resume my queue.");
+  assert.deepEqual(forwarded.request.permission, { ...subscribe.permission, requester: "marigold-thread" });
+  assert.equal(forwarded.request.questions[0]?.question, "Resume my queue.");
   assert.deepEqual(forwarded.request.questions[0]?.options, subscribe.questions[0]?.options);
   assert.deepEqual(kept.decided, [["child-key", always]]);
 

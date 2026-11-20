@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - buildWorkbenchApprovalPresentation: render one approval subject, and any reviewer verdict, as the shared approval questionnaire
- *   request; file writes and machine claims carry every path as structured context.
+ *   request; file writes and machine claims carry every path as structured context, and a forwarded subject names its requester.
  */
 import type { WorkbenchApprovalReviewContext, WorkbenchUserInputOption, WorkbenchUserInputRequest } from "workbench-shared/types";
 import type { WorkbenchApprovalSubject } from "workbench-shared/workbench/provider/provider-approval";
@@ -26,21 +26,22 @@ export function buildWorkbenchApprovalPresentation(input: {
 }): WorkbenchUserInputRequest {
   const { subject, review } = input;
   const common = { id: input.id, allowSession: input.allowSession, rememberOptions: input.rememberOptions, summary: input.summary };
-  const reviewed = review ? { review } : {};
+  const context = { ...review ? { review } : {}, ...subject.requester ? { requester: subject.requester } : {} };
+  const hasContext = Boolean(review || subject.requester);
   switch (subject.kind) {
     case "command": {
       const command = subject.command.trim();
       return buildWorkbenchApprovalRequest({
         ...common,
         actionLabel: "command",
-        ...(command || review ? {
+        ...(command || hasContext ? {
           approval: {
             ...(command ? { command: {
               command, commandActions: subject.commandActions, cwd: subject.cwd.trim(),
               justification: subject.justification ?? "",
               ...(subject.networkTarget ? { networkTarget: subject.networkTarget } : {}),
             } } : {}),
-            ...reviewed,
+            ...context,
           },
         } : {}),
         details: command ? [] : [
@@ -57,7 +58,7 @@ export function buildWorkbenchApprovalPresentation(input: {
       return buildWorkbenchApprovalRequest({
         ...common,
         actionLabel: "file change",
-        ...(review ? { approval: reviewed } : {}),
+        ...(hasContext ? { approval: context } : {}),
         details: [detail("Reason", subject.reason), detail("Grant root", subject.grantRoot)],
         prompt: "Should the agent write these file changes?",
         title: "Approve file changes",
@@ -66,7 +67,7 @@ export function buildWorkbenchApprovalPresentation(input: {
       return buildWorkbenchApprovalRequest({
         ...common,
         actionLabel: "permission request",
-        ...(review ? { approval: reviewed } : {}),
+        ...(hasContext ? { approval: context } : {}),
         details: [
           detail("Working directory", subject.cwd),
           detail("Reason", subject.reason),
@@ -79,7 +80,7 @@ export function buildWorkbenchApprovalPresentation(input: {
       return buildWorkbenchApprovalRequest({
         ...common,
         actionLabel: "patch",
-        approval: { files: { action: "write", paths: subject.paths }, ...reviewed },
+        approval: { files: { action: "write", paths: subject.paths }, ...context },
         details: [detail("Grant root", subject.grantRoot)],
         prompt: subject.reason?.trim() || "Should the agent apply this patch?",
         title: `Allow writing ${count(subject.paths, "file")}`,
@@ -88,7 +89,7 @@ export function buildWorkbenchApprovalPresentation(input: {
       return buildWorkbenchApprovalRequest({
         ...common,
         actionLabel: "claim",
-        approval: { files: { action: "claim", paths: subject.paths }, ...reviewed },
+        approval: { files: { action: "claim", paths: subject.paths }, ...context },
         details: [],
         prompt: subject.reason?.trim() || CLAIMS_FALLBACK_REASON,
         title: `Allow editing ${count(subject.paths, "machine file")}`,

@@ -9,6 +9,8 @@ import { z } from "workbench-shared/schema";
 import { CommandActionSchema } from "../thread/thread-state.ts";
 
 const text = z.string().max(100_000);
+/** The subagent thread a forwarded request is for; absent when the asking thread asks for itself. */
+const requester = z.string().min(1).optional();
 
 export const WorkbenchApprovalSubjectSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -20,12 +22,13 @@ export const WorkbenchApprovalSubjectSchema = z.discriminatedUnion("kind", [
     networkTarget: text.nullable(),
     /** Whether saved command rules may decide or be offered for this request. */
     rememberable: z.boolean(),
+    requester,
   }).strict(),
-  z.object({ kind: z.literal("fileChange"), reason: text.nullable(), grantRoot: text.nullable() }).strict(),
-  z.object({ kind: z.literal("permissions"), cwd: text, reason: text.nullable(), permissions: text.nullable() }).strict(),
-  z.object({ kind: z.literal("patch"), reason: text.nullable(), grantRoot: text.nullable(), paths: z.array(text) }).strict(),
+  z.object({ kind: z.literal("fileChange"), reason: text.nullable(), grantRoot: text.nullable(), requester }).strict(),
+  z.object({ kind: z.literal("permissions"), cwd: text, reason: text.nullable(), permissions: text.nullable(), requester }).strict(),
+  z.object({ kind: z.literal("patch"), reason: text.nullable(), grantRoot: text.nullable(), paths: z.array(text), requester }).strict(),
   /** New live ownership of machine paths: write permission for later edits, writing nothing itself. */
-  z.object({ kind: z.literal("claims"), reason: text.nullable(), paths: z.array(text) }).strict(),
+  z.object({ kind: z.literal("claims"), reason: text.nullable(), paths: z.array(text), requester }).strict(),
 ]);
 export type WorkbenchApprovalSubject = z.infer<typeof WorkbenchApprovalSubjectSchema>;
 

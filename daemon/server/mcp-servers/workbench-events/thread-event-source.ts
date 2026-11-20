@@ -38,6 +38,7 @@ const ThreadsDoneArgumentsSchema = z.object({
 export default defineWorkbenchEventSource({
   name: "threads.done",
   description: "Fires once any or all of these threads on this daemon are at rest (completed, blocked, needing input or attention, failed, stopped, settled or gone), including already, then ends. Interrupted and usage-limited turns still count as working, since they resume by themselves.",
+  present: args => ({ threads: args.threads }),
   arguments: ThreadsDoneArgumentsSchema,
   payload: z.object({
     mode: z.enum(["any", "all"]),

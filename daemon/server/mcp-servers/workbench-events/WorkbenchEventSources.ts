@@ -3,7 +3,7 @@
  * - WORKBENCH_EVENT_SOURCES: every event Workbench offers as server `wb`: timers, thread completion, accumulated feedback, Git arc
  *   proposals and sandboxed scripts.
  * - default WorkbenchEventSources: Workbench's own events as an in-process MCP events server: validates and normalises subscribe
- *   arguments, and streams each subscription from its source.
+ *   arguments, presents them for permission requests, and streams each subscription from its source.
  */
 import type { McpServerEventsPort } from "../McpServerConnection";
 import feedbackAccumulatedEventSource from "./feedback-event-source";
@@ -27,6 +27,11 @@ export default class WorkbenchEventSources {
   /** Subscribe arguments as stored, validated by their source; throws why when an event is unknown or its arguments are invalid. */
   accept(event: string, args: Record<string, unknown>, caller: { threadId: string }) {
     return this.#source(event).accept(args, caller, this.environment.now());
+  }
+
+  /** What accepted arguments mean to the person approving the subscription; null when the event says it all. */
+  present(event: string, args: Record<string, unknown>) {
+    return this.#source(event).present(args);
   }
 
   /** The events surface for subscriptions made from one folder (daemon project). */

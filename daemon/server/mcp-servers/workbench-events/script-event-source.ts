@@ -4,17 +4,11 @@
  *   and any other outcome, including failing to run, fires with the exit code and output.
  */
 import { z } from "workbench-shared/schema";
-import { defineWorkbenchEventSource, parseWorkbenchEventDuration, WorkbenchEventDurationSchema } from "./workbench-event-source";
-
-const MIN_INTERVAL_MS = 30_000;
-const MAX_INTERVAL_MS = 86_400_000;
+import { defineWorkbenchEventSource, parseWorkbenchEventDuration, WorkbenchEventIntervalSchema } from "./workbench-event-source";
 
 const ScriptArgumentsSchema = z.object({
   command: z.string().min(1).max(4000).describe("Shell command run in this thread's sandbox: its folder writable, no network."),
-  every: WorkbenchEventDurationSchema.refine(value => {
-    const ms = parseWorkbenchEventDuration(value);
-    return ms >= MIN_INTERVAL_MS && ms <= MAX_INTERVAL_MS;
-  }, "every must be from 30s to 1d.").describe("How often to run it, such as 5m."),
+  every: WorkbenchEventIntervalSchema.describe("How often to run it, such as 5m."),
   /** Set at subscribe time: scripts run as their own subscriber, never as another thread sharing the feed. */
   thread: z.string().min(1).optional(),
 }).strict();
@@ -25,6 +19,7 @@ export default defineWorkbenchEventSource({
   arguments: ScriptArgumentsSchema,
   payload: z.object({ exitCode: z.number().nullable(), output: z.string() }),
   normalize: (args, caller) => ({ ...args, thread: caller.threadId }),
+  present: args => ({ command: args.command, every: args.every }),
   stream: async (args, { cursor, listener, signal }, environment) => {
     if (!args.thread) throw new Error("script subscriptions run as their subscriber.");
     const interval = parseWorkbenchEventDuration(args.every);

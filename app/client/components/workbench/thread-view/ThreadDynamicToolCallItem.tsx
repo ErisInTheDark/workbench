@@ -36,7 +36,8 @@ import { ThreadCommandSummary } from "./thread-view-primitives";
 import ThreadUserInputRequest from "./ThreadUserInputRequest";
 import { ThreadPermissionDecisionCard, type ThreadPermissionRequestSubject } from "./ThreadPermissionRequest";
 import { isMcpToolRequestApproved } from "workbench-shared/workbench/mcp/mcp-tool-request";
-import { WorkbenchPermissionSubjectSchema } from "workbench-shared/workbench/thread/thread-permission-subject";
+import { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
+import { useTranscript } from "../use-transcript";
 import { formatDynamicToolInvocation, formatToolCallOutput } from "./format-thread-tool-call";
 import { humanizeThreadLabel } from "./thread-view-formatters";
 import { useThreadItemLiveDuration } from "./use-thread-live-duration";
@@ -120,10 +121,10 @@ function parseQuestionnaireRequest (value: unknown, requestId: string) {
 
 /** What a permission request was about, when this questionnaire was one. */
 function parseMcpRequestSubject (value: unknown): ThreadPermissionRequestSubject | null {
-  const permission = WorkbenchPermissionSubjectSchema.safeParse(asRecord(value)?.permission);
-  if (!permission.success) return null;
+  const permission = WorkbenchPermissionSubject.read(asRecord(value)?.permission);
+  if (!permission) return null;
   // An answered prompt shows what was decided; reachability only gated the live approval.
-  return permission.data.kind === "network" ? { ...permission.data, reachable: true } : permission.data;
+  return permission.kind === "network" ? { ...permission, reachable: true } : permission;
 }
 
 function parseQuestionnaireResponse (item: DynamicToolCallItem) {
@@ -390,6 +391,16 @@ function ThreadCodeModeItem ({ item }: { item: DynamicToolCallItem }) {
   );
 }
 
+/** An answered permission request, naming the threads it involves from this transcript's thread. */
+function ThreadPermissionHistoryItem ({ item, subject }: { item: DynamicToolCallItem; subject: ThreadPermissionRequestSubject }) {
+  const transcript = useTranscript();
+  const request = parseQuestionnaireRequest(item.arguments, `history:${item.id}`);
+  return <div className="py-2">
+    <ThreadPermissionDecisionCard agents={{ threadId: transcript.threadId, subagents: transcript.subagents }} subject={subject}
+      reason={request?.questions[0]?.question ?? ""} approved={isMcpToolRequestApproved(parseQuestionnaireResponse(item).response)} />
+  </div>;
+}
+
 export default function ThreadDynamicToolCallItem ({
   activeStartedAtMs,
   answeredAt = null,
@@ -404,13 +415,7 @@ export default function ThreadDynamicToolCallItem ({
     ? item
     : { ...item, durationMs: visibleDurationMs ?? null };
   const mcpSubject = item.tool === WORKBENCH_QUESTIONNAIRE_TOOL_NAME ? parseMcpRequestSubject(item.arguments) : null;
-  if (mcpSubject) {
-    const request = parseQuestionnaireRequest(item.arguments, `history:${item.id}`);
-    return <div className="py-2">
-      <ThreadPermissionDecisionCard subject={mcpSubject} reason={request?.questions[0]?.question ?? ""}
-        approved={isMcpToolRequestApproved(parseQuestionnaireResponse(item).response)} />
-    </div>;
-  }
+  if (mcpSubject) return <ThreadPermissionHistoryItem item={item} subject={mcpSubject} />;
   if (item.tool === WORKBENCH_QUESTIONNAIRE_TOOL_NAME) {
     return <ThreadQuestionnaireToolCallItem answeredAt={answeredAt} item={presentedItem} />;
   }

@@ -5,7 +5,8 @@
  * - ThreadPermissionRequestPanel: the composer's pending permission request; Approve, Always (event subscriptions only) and Deny
  *   (Shift: Stop) render into the composer's action slot. Network requests show the target as the app draws it and what each side gets
  *   instead of the agent's reason; approval stays disabled when this app cannot reach the target's daemon. Register requests warn that
- *   the command runs unsandboxed.
+ *   the command runs unsandboxed. A forwarded request names its subagent beside the title; event subscriptions carry a help button
+ *   opening MCP server settings, and Workbench's own events show their icon, a plain summary and what their arguments mean.
  * - ThreadPermissionDecisionCard: the transcript's record of an answered permission request.
  * - ThreadMcpDownloadCard: the transcript's record of an `mcp_download`: status and server, then the file name and source URL.
  */
@@ -16,13 +17,23 @@ import { createPortal } from "react-dom";
 import type { NetworkTarget } from "workbench-shared/workbench/network/network-access";
 import type { McpToolRequestDecision } from "workbench-shared/workbench/mcp/mcp-tool-request";
 import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
+import { WORKBENCH_MCP_SERVER_NAME } from "workbench-shared/workbench/mcp/mcp-server-settings";
+import IconButton from "../../ui/IconButton";
+import Tooltip from "../../ui/Tooltip";
 import { mcpToolLabel } from "../../../workbench/mcp-tool-label";
+import type { CommandAction } from "workbench-shared/workbench/thread/workbench-thread-items";
+import { getThreadCommandDisplay } from "../../../workbench/thread/thread-command-matchers";
+import { useProject } from "../use-projects";
+import { ThreadInlineList } from "./ThreadAgentNameList";
+import ThreadRequester, { type ThreadPermissionAgents } from "./ThreadRequester";
+import ThreadCommandDisplay from "./ThreadCommandDisplay";
 import { openCenteredMcpSignInPopup } from "../../../workbench/mcp-sign-in-popup";
 import MarkdownRender from "../../ui/MarkdownRender";
 import PrimaryButton from "../../ui/PrimaryButton";
 import {
-  BookBookmarkIcon, BotIcon, CheckCheckIcon, CheckIcon, ChevronDownIcon, DownloadIcon, HomeIcon, KeyRoundIcon, LockIcon, MegaphoneIcon,
-  NetworkIcon, ProjectIcon, SendHorizontalIcon, ShieldAlertIcon, SquareIcon, TerminalIcon, XIcon, ZapIcon, type IconProps,
+  AlarmClockIcon, BookBookmarkIcon, BotIcon, CheckCheckIcon, CheckIcon, ChevronDownIcon, CircleQuestionMarkIcon, ClockIcon, DownloadIcon,
+  GitArcWaitIcon, GitCommitIcon, HomeIcon, KeyRoundIcon, LockIcon, MegaphoneIcon, NetworkIcon, ProjectIcon, RefreshCwIcon,
+  SendHorizontalIcon, ShieldAlertIcon, SquareIcon, TerminalIcon, XIcon, ZapIcon, type IconProps,
 } from "../workbench-icons";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import NetworkTargetDisplay from "./NetworkTargetDisplay";
@@ -46,6 +57,7 @@ const DECISION_LABELS = {
   mcpSubscription: { approved: "Subscribed to MCP event", denied: "Denied MCP event" },
   network: { approved: "Allowed network access", denied: "Denied network access" },
 } as const;
+const SUBSCRIPTION_HELP = "Each event starts or steers this thread, marked untrusted. Remove subscriptions any time in MCP server settings.";
 const UNREACHABLE_NETWORK_TARGET = "You don't have access to the daemon this agent wants to network with. Either gain access or approve this prompt from another device.";
 
 type Capability = { Icon: ComponentType<IconProps>; label: string };
@@ -112,31 +124,85 @@ function McpRegistrationCard({ registration, rounded = true }: { registration: S
   </div>;
 }
 
+const NO_COMMAND_ACTIONS: CommandAction[] = [];
+
 /**
- * The event an agent asks to subscribe its thread to: server and event, the arguments it filters by, its hourly limit, whether it keeps
- * the daemon awake, and the filter command it would run as the thread on each batch.
+ * Workbench's own events, which present their arguments and need no server name or delivery limit; `summary` replaces the agent-facing
+ * event description for the person deciding.
  */
-function McpSubscriptionCard({ subscription, rounded = true }: { subscription: Subject<"mcpSubscription">; rounded?: boolean }) {
+const WORKBENCH_EVENTS: Record<string, { Icon: ComponentType<IconProps>; summary: string }> = {
+  timer: { Icon: AlarmClockIcon, summary: "Wake at the time shown, or on the schedule shown." },
+  script: { Icon: TerminalIcon, summary: "Wake when this sandboxed command exits other than code 0." },
+  "threads.done": { Icon: GitArcWaitIcon, summary: "Wake once the threads below stop working." },
+  "feedback.accumulated": { Icon: MegaphoneIcon, summary: "Wake when unaddressed feedback piles up." },
+  proposals: { Icon: GitCommitIcon, summary: "Wake when proposals are made or accepted." },
+};
+
+function SubscriptionAgents({ threadIds, agents }: { threadIds: readonly string[]; agents: ThreadPermissionAgents | null }) {
+  return <ThreadInlineList items={threadIds.map(threadId => ({ key: threadId, label: <ThreadRequester agents={agents} threadId={threadId} /> }))} />;
+}
+
+/** A subscription's command, drawn as approvals draw theirs. */
+function SubscriptionCommand({ command }: { command: string }) {
+  const project = useProject.contextual();
+  const input = { command, commandActions: NO_COMMAND_ACTIONS, cwd: "" };
+  const display = project?.commandDisplay(input) ?? getThreadCommandDisplay(input);
+  return <ThreadCommandDisplay command={command} display={display} previewHeight="auto" />;
+}
+
+function Chip({ children }: { children: ReactNode }) {
+  return <span className="inline-flex items-center gap-1 rounded-full bg-fg/6 px-2 py-0.5 text-[0.78rem] text-text">{children}</span>;
+}
+
+function timeLabel(at: string) {
+  return new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** The command as a step row, then the threads it watches. */
+function PresentationRows({ presentation, agents }: {
+  presentation: NonNullable<Subject<"mcpSubscription">["presentation"]>;
+  agents: ThreadPermissionAgents | null;
+}) {
+  return <>
+    {presentation.command ? <SubscriptionCommand command={presentation.command} /> : null}
+    {presentation.threads?.length ? <p className="m-0 flex min-w-0 gap-1 text-sm text-fg/muted">
+      <span className="shrink-0">Watches</span><SubscriptionAgents agents={agents} threadIds={presentation.threads} />
+    </p> : null}
+  </>;
+}
+
+/**
+ * The event an agent asks to subscribe its thread to: server and event, its hourly limit, whether it keeps the daemon awake, what its
+ * arguments mean (Workbench's own events) or the raw arguments (other servers), and the filter command it would run on each batch.
+ */
+function McpSubscriptionCard({ subscription, agents, rounded = true }: {
+  subscription: Subject<"mcpSubscription">;
+  agents: ThreadPermissionAgents | null;
+  rounded?: boolean;
+}) {
+  const presentation = subscription.presentation;
+  const workbench = subscription.server === WORKBENCH_MCP_SERVER_NAME ? WORKBENCH_EVENTS[subscription.event] ?? null : null;
+  const description = workbench?.summary ?? subscription.description;
   return <div className={`flex flex-col gap-2 bg-recess px-3.5 py-3 ${rounded ? "rounded-[0.9rem]" : ""}`}>
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+        {workbench ? <workbench.Icon className="shrink-0 text-fg/72" size={16} /> : null}
         <span className="break-all text-base font-semibold text-text">{subscription.event}</span>
-        <code className="break-all text-[0.8rem] text-fg/muted">{subscription.server}</code>
+        {workbench ? null : <code className="break-all text-[0.8rem] text-fg/muted">{subscription.server}</code>}
       </span>
       <span className="flex shrink-0 flex-wrap items-center gap-1">
-        {subscription.keepAwake ? (
-          <span className="inline-flex items-center rounded-full bg-fg/6 px-2 py-0.5 text-[0.78rem] text-text">keeps the daemon awake</span>
-        ) : null}
-        <span className="inline-flex items-center gap-1 rounded-full bg-fg/6 px-2 py-0.5 text-[0.78rem] text-text">
-          <ZapIcon className="text-fg/72" size={12} />up to {subscription.maxPerHour}/hour
-        </span>
+        {presentation?.every ? <Chip><RefreshCwIcon className="text-fg/72" size={12} />every {presentation.every}</Chip> : null}
+        {presentation?.at ? <Chip><ClockIcon className="text-fg/72" size={12} />{timeLabel(presentation.at)}</Chip> : null}
+        {subscription.keepAwake ? <Chip>keeps the daemon awake</Chip> : null}
+        {workbench ? null : <Chip><ZapIcon className="text-fg/72" size={12} />up to {subscription.maxPerHour}/hour</Chip>}
       </span>
     </div>
-    {subscription.description ? <p className="m-0 text-sm text-fg/muted">{subscription.description}</p> : null}
-    {subscription.arguments !== "{}" ? <code className={`
-      min-w-0 whitespace-pre-wrap rounded-[0.6rem] bg-fg/4 px-2.5 py-2 font-mono text-[0.8rem] leading-[1.55] text-text
-      [overflow-wrap:anywhere]
-    `}>{subscription.arguments}</code> : null}
+    {description ? <p className="m-0 text-sm text-fg/muted">{description}</p> : null}
+    {presentation ? <PresentationRows agents={agents} presentation={presentation} />
+      : subscription.arguments !== "{}" ? <code className={`
+        min-w-0 whitespace-pre-wrap rounded-[0.6rem] bg-fg/4 px-2.5 py-2 font-mono text-[0.8rem] leading-[1.55] text-text
+        [overflow-wrap:anywhere]
+      `}>{subscription.arguments}</code> : null}
     {subscription.filter ? <div className="flex min-w-0 flex-col gap-1">
       <span className="text-[0.78rem] text-fg/muted">Runs as this thread on each batch; exit 0 sleeps through it</span>
       <code className={`
@@ -147,12 +213,17 @@ function McpSubscriptionCard({ subscription, rounded = true }: { subscription: S
   </div>;
 }
 
-function SubjectCard({ subject, rounded, onOpen }: { subject: ThreadPermissionRequestSubject; rounded?: boolean; onOpen?: (() => void) | undefined }) {
+function SubjectCard({ subject, agents, rounded, onOpen }: {
+  subject: ThreadPermissionRequestSubject;
+  agents: ThreadPermissionAgents | null;
+  rounded?: boolean;
+  onOpen?: (() => void) | undefined;
+}) {
   switch (subject.kind) {
     case "mcpTool": return <McpToolCard tool={subject} rounded={rounded} />;
     case "mcpConnection": return <McpConnectionCard connection={subject} rounded={rounded} />;
     case "mcpRegistration": return <McpRegistrationCard registration={subject} rounded={rounded} />;
-    case "mcpSubscription": return <McpSubscriptionCard subscription={subject} rounded={rounded} />;
+    case "mcpSubscription": return <McpSubscriptionCard agents={agents} subscription={subject} rounded={rounded} />;
     case "network": return <NetworkTargetCard compact={rounded === false} target={subject.target} rounded={rounded} />;
     case "mcpAuthorization": return <McpAuthorizationCard authorization={subject} rounded={rounded} onOpen={onOpen} />;
   }
@@ -205,8 +276,13 @@ function McpAuthorizationCard({ authorization, rounded = true, onOpen }: {
   </div>;
 }
 
-export function ThreadPermissionRequestPanel({ subject, reason, actionTarget, onDecide, stop }: {
+export function ThreadPermissionRequestPanel({
+  subject, agents = null, onOpenMcpSettings = null, reason, actionTarget, onDecide, stop,
+}: {
   subject: ThreadPermissionRequestSubject;
+  agents?: ThreadPermissionAgents | null;
+  /** Opens this thread's machine's MCP server settings, where subscriptions are removed; null where settings cannot open. */
+  onOpenMcpSettings?: (() => void) | null;
   reason: string;
   /** The composer's action slot, where Send normally sits. */
   actionTarget: HTMLElement | null;
@@ -256,19 +332,26 @@ export function ThreadPermissionRequestPanel({ subject, reason, actionTarget, on
   const url = subject.kind === "mcpAuthorization" ? subject.url : undefined;
   const network = subject.kind === "network" ? subject.target : null;
   return <div className="flex flex-col gap-3 px-1 py-1">
-    <h3 className="m-0 flex items-center gap-2 text-[1.02em] font-semibold leading-[1.35] text-text">
-      {network ? <NetworkIcon className="shrink-0 text-fg/72" size={18} /> : null}
-      {network ? NETWORK_HEADINGS[network.kind](network.hostname) : PANEL_TITLES[subject.kind]}
-    </h3>
-    <SubjectCard subject={subject} onOpen={url ? () => openLink(url) : undefined} />
+    <div className="flex items-center justify-between gap-2">
+      <h3 className="m-0 flex min-w-0 flex-wrap items-center gap-x-2 text-[1.02em] font-semibold leading-[1.35] text-text">
+        {network ? <NetworkIcon className="shrink-0 text-fg/72" size={18} /> : null}
+        {network ? NETWORK_HEADINGS[network.kind](network.hostname) : PANEL_TITLES[subject.kind]}
+        {subject.requester && subject.requester !== agents?.threadId ? <span className="font-normal text-fg/muted">
+          for <ThreadRequester agents={agents} threadId={subject.requester} />
+        </span> : null}
+      </h3>
+      {subject.kind === "mcpSubscription" ? <Tooltip content={SUBSCRIPTION_HELP} placement="top">
+        <IconButton display="hover-border" label="Open MCP server settings" size="compact"
+          onClick={onOpenMcpSettings ?? undefined} title="">
+          <CircleQuestionMarkIcon size={16} />
+        </IconButton>
+      </Tooltip> : null}
+    </div>
+    <SubjectCard agents={agents} subject={subject} onOpen={url ? () => openLink(url) : undefined} />
     {network ? <NetworkGrants kind={network.kind} /> : reason
       ? <p className="m-0 whitespace-pre-wrap break-words text-[0.95rem] leading-[1.6] text-text">{reason}</p> : null}
     {network?.kind === "thread" && network.daemonProject ? <p className="m-0 flex items-start gap-1.5 px-1 text-sm text-danger">
       <ShieldAlertIcon className="mt-0.5 shrink-0" size={14} />This thread can run commands outside the sandbox on {network.hostname}.
-    </p> : null}
-    {subject.kind === "mcpSubscription" ? <p className="m-0 flex items-start gap-1.5 px-1 text-sm text-fg/muted">
-      <ZapIcon className="mt-0.5 shrink-0" size={14} />
-      <span>Each event starts or steers this thread, marked untrusted. Remove subscriptions any time in Settings &gt; Agents &gt; MCP servers.</span>
     </p> : null}
     {subject.kind === "mcpRegistration" ? <p className="m-0 flex items-start gap-1.5 px-1 text-sm text-danger">
       <ShieldAlertIcon className="mt-0.5 shrink-0" size={14} />
@@ -312,8 +395,9 @@ export function ThreadMcpDownloadCard({ server, url, name, outcome, output }: {
   </div>;
 }
 
-export function ThreadPermissionDecisionCard({ subject, reason, approved }: {
+export function ThreadPermissionDecisionCard({ subject, agents = null, reason, approved }: {
   subject: ThreadPermissionRequestSubject;
+  agents?: ThreadPermissionAgents | null;
   reason: string;
   approved: boolean;
 }) {
@@ -323,8 +407,11 @@ export function ThreadPermissionDecisionCard({ subject, reason, approved }: {
       <span className={`inline-flex shrink-0 items-center gap-1 font-medium ${approved ? "text-success" : "text-danger"}`}>
         {approved ? <CheckIcon size={14} /> : <XIcon size={14} />}{approved ? labels.approved : labels.denied}
       </span>
+      {subject.requester && subject.requester !== agents?.threadId ? <span className="shrink-0 text-fg/muted">
+        for <ThreadRequester agents={agents} threadId={subject.requester} />
+      </span> : null}
       {reason && subject.kind !== "network" ? <span className="min-w-0 flex-1 truncate text-fg/muted" title={reason}>{reason}</span> : null}
     </div>
-    <SubjectCard subject={subject} rounded={false} />
+    <SubjectCard agents={agents} subject={subject} rounded={false} />
   </div>;
 }

@@ -25,22 +25,23 @@ export type SubagentApprovalChoice =
 const DENIED_PERMISSION: WorkbenchUserInputResponse = { answers: {} };
 
 /**
- * The user sees the child's request on the parent's thread, attributed to the child unless the parent words it itself. Saved
- * command rules would bind the parent's project, never the child's, so a forwarded command cannot be remembered. A forwarded
- * permission keeps its subject and options, so the user's answer means to the child exactly what it means on the parent.
+ * The user sees the child's request on the parent's thread, its subject naming the child as requester, with the child's reason unless
+ * the parent words it itself. Saved command rules would bind the parent's project, never the child's, so a forwarded command cannot be
+ * remembered. A forwarded permission keeps its subject and options, so the user's answer means to the child exactly what it means on
+ * the parent.
  */
-function forwarded(decision: ChildUserDecision, name: string, justification: string | null): ChildUserDecision {
-  const reason = (original: string | null) => justification ?? `${name}: ${original ?? "(no justification given)"}`;
+function forwarded(decision: ChildUserDecision, requester: string, justification: string | null): ChildUserDecision {
   if (decision.kind === "permission") {
-    const questions = decision.request.questions.map(question => ({ ...question, question: reason(question.question) }));
-    return { ...decision, request: { ...decision.request, questions } };
+    const { request } = decision;
+    const questions = justification === null ? request.questions : request.questions.map(question => ({ ...question, question: justification }));
+    return { ...decision, request: { ...request, questions, ...request.permission ? { permission: { ...request.permission, requester } } : {} } };
   }
   const { subject } = decision;
   return {
     ...decision,
     subject: subject.kind === "command"
-      ? { ...subject, justification: reason(subject.justification), rememberable: false }
-      : { ...subject, reason: reason(subject.reason) },
+      ? { ...subject, ...justification === null ? {} : { justification }, rememberable: false, requester }
+      : { ...subject, ...justification === null ? {} : { reason: justification }, requester },
   };
 }
 
@@ -54,6 +55,7 @@ function describeOutcome(name: string, answer: ChildUserDecisionAnswer) {
 
 export async function resolveSubagentApproval(child: {
   name: string;
+  threadId: string;
   read(): Promise<readonly ChildUserDecision[]>;
   decide(requestKey: string, answer: ChildUserDecisionAnswer): Promise<unknown>;
   /** Ask the user on the parent's thread. */
@@ -76,7 +78,7 @@ export async function resolveSubagentApproval(child: {
     if (request.kind === "permission" && choice.feedback) await child.tell(choice.feedback);
     return `Denied ${child.name}'s request.`;
   }
-  const answer = await child.ask(forwarded(request, child.name, choice.justification), signal);
+  const answer = await child.ask(forwarded(request, child.threadId, choice.justification), signal);
   if (answer.kind !== request.kind) throw new Error(`The user's answer does not fit ${child.name}'s request.`);
   await child.decide(request.requestKey, answer);
   return describeOutcome(child.name, answer);
