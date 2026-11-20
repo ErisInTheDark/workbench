@@ -4,6 +4,7 @@
  * - WorkbenchStatsHydrationResultSchema/WorkbenchStatsHydrationResult: one harness hydration result.
  * - WorkbenchStatsRangeSchema/WorkbenchStatsRange: bounded selectable stats windows.
  * - STATS_TOKEN_TYPES/StatsTokenType: independently selectable billing categories.
+ * - STATS_PRICINGS/StatsPricingSchema/StatsPricing: whether cost uses API list prices or subscription plan value.
  * - WORKBENCH_STATS_SECTIONS/WorkbenchStatsSectionSchema/WorkbenchStatsSection: independently observed parts of the stats view.
  * - WorkbenchStatsReadRequestSchema/WorkbenchStatsReadRequest: one section of a project-scoped, filtered stats request, or the feedback section narrowed to one report.
  * - WorkbenchStatsSectionSchemas/WorkbenchStatsResponseSchema/WorkbenchStatsResponse/WorkbenchStatsSectionData: one section's data: usage, limits, claims, feedback, tools, runs, or status.
@@ -42,7 +43,12 @@ const StatsTokenTypesSchema = z.preprocess(
   z.array(z.enum(STATS_TOKEN_TYPES)).max(STATS_TOKEN_TYPES.length),
 );
 
-export const WORKBENCH_STATS_SECTIONS = ["usage", "limits", "claims", "feedback", "tools", "runs", "status"] as const;
+/** `api` prices every model at list price; `subscription` scales harness-billed models to what their plan bought. */
+export const STATS_PRICINGS = ["api", "subscription"] as const;
+export const StatsPricingSchema = z.enum(STATS_PRICINGS);
+export type StatsPricing = z.infer<typeof StatsPricingSchema>;
+
+export const WORKBENCH_STATS_SECTIONS =["usage", "limits", "claims", "feedback", "tools", "runs", "status"] as const;
 export const WorkbenchStatsSectionSchema = z.enum(WORKBENCH_STATS_SECTIONS);
 export type WorkbenchStatsSection = z.infer<typeof WorkbenchStatsSectionSchema>;
 
@@ -58,6 +64,8 @@ export const WorkbenchStatsReadRequestSchema = z.object({
   period: z.object({ from: timestamp, to: timestamp }).strict().refine(({ from, to }) => from <= to).nullable().default(null),
   /** Null reads every project on the daemon; an empty list reads nothing. */
   projectIds: z.array(z.string().min(1)).max(500).nullable(),
+  /** How usage and runs price cost; callers that never chose keep plan-scaled prices. */
+  pricing: StatsPricingSchema.default("subscription"),
   provider: harness.nullable().default(null),
   range: WorkbenchStatsRangeSchema,
   section: WorkbenchStatsSectionSchema,

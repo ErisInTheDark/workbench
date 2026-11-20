@@ -1,10 +1,11 @@
 /*
  * Exports:
  * - default WorkbenchRunStatsRepository: read threads' recorded turn work, usage and edited files in scope, subagents
- *   included, price them on read, and summarise their finished workflow loops per model and effort.
+ *   included, price them on read at the requested pricing, and summarise their finished workflow loops per model and effort.
  */
 import type Database from "better-sqlite3";
 import type { WorkbenchHarness } from "workbench-shared/types";
+import type { StatsPricing } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import type { WorkbenchStatsRuns } from "workbench-shared/workbench/stats/workbench-stats-runs-contract";
 import {
   WORKBENCH_STATS_USAGE_DATA_VERSION, cumulativeUsage, usageDelta,
@@ -34,7 +35,7 @@ type TurnRow = { [Key in keyof WorkbenchCumulativeUsageColumns]: number | null }
 export default class WorkbenchRunStatsRepository {
   constructor(private readonly database: Database.Database) {}
 
-  read(projectIds: readonly string[] | null, period: RunPeriod): WorkbenchStatsRuns {
+  read(projectIds: readonly string[] | null, period: RunPeriod, pricing: StatsPricing): WorkbenchStatsRuns {
     const rows = this.database.prepare(`
       SELECT turn.thread_id, turn.id turn_id, turn.turn_index, turn.harness_id,
         COALESCE(turn.ended_at, turn.started_at, turn.created_at) ended_at,
@@ -102,7 +103,7 @@ export default class WorkbenchRunStatsRepository {
           if (!delta.totalTokens) return { ...identity, ...work, costUsd: 0 };
           const { estimate } = estimateUsageCost(delta, {
             model, occurredAt: turn.ended_at, provider: turn.harness_id, serviceTier: turn.service_tier,
-          });
+          }, pricing);
           return { ...identity, ...work, costUsd: estimate?.totalUsd ?? null };
         }),
       };

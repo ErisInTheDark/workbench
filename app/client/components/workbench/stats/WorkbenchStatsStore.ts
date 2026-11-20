@@ -1,12 +1,13 @@
 /*
  * Exports:
  * - StatsActivityMetric: activity and breakdown measure.
+ * - DEFAULT_STATS_PREFERENCES: the window and price mode shown until the user picks others.
  * - StatsSectionName: independently observed stats panels; `overview` is usage over the whole range, ignoring a picked period.
  * - StatsSectionSnapshot: one panel's latest data, retained across request changes, with its loading and refinement state.
  * - StatsState: the view's filters, derived scope, and actions.
  * - StatsThreadLocation/StatsProjectLocation: where a stats row's thread or project lives once merged across machines.
  * - StatsFeedbackReport/StatsFeedbackReportSnapshot: one feedback report addressed through the thread that filed it, and its read state.
- * - StatsInputs: app-owned facts the stats view feeds the store (project scope, thread routes).
+ * - StatsInputs: app-owned facts the stats view feeds the store (project scope, thread routes, persisted window and price mode).
  * - default WorkbenchStatsStore: app-wide stats owner; own stats filters, lease one cross-machine workspace observation per demanded
  *   section request, and lease single feedback report reads.
  */
@@ -20,6 +21,7 @@ import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbenc
 import type { z } from "workbench-shared/schema";
 import {
   STATS_TOKEN_TYPES,
+  type StatsPricing,
   type StatsTokenType,
   type WorkbenchStatsRange,
   type WorkbenchStatsReadRequestSchema,
@@ -32,6 +34,7 @@ import { nextStatsPeriod, type StatsPeriodSelection } from "./stats-period";
 import { statsLocationKey, type StatsProjectGroup, type StatsProjectScope } from "./stats-project-scope";
 
 export type StatsActivityMetric = "cost" | "tokens";
+export const DEFAULT_STATS_PREFERENCES: { readonly range: WorkbenchStatsRange; readonly pricing: StatsPricing } = { range: "7d", pricing: "api" };
 type SectionRequest = Omit<z.output<typeof WorkbenchStatsReadRequestSchema>, "projectIds">;
 interface StatsQuery { projects: WorkspaceProjectReference[] | null; request: SectionRequest }
 
@@ -89,6 +92,11 @@ export interface StatsInputs {
   readonly addressFeedback: (projectId: string, references: readonly WorkbenchThreadAddressedFeedback[]) => void;
   /** Local threads open in their project; others open by id through their logical project. */
   readonly threadRoute: (thread: StatsThreadLocation, logicalProjectId: string | null) => WorkbenchRoute;
+  /** Persisted preferences, so every tab and reload shares the window and price mode. */
+  readonly range: WorkbenchStatsRange;
+  readonly pricing: StatsPricing;
+  readonly saveRange: (range: WorkbenchStatsRange) => void;
+  readonly savePricing: (pricing: StatsPricing) => void;
 }
 
 interface FocusedProject {
@@ -104,7 +112,6 @@ interface Filters {
   model: string | null;
   period: StatsPeriodSelection | null;
   provider: WorkbenchHarness | null;
-  range: WorkbenchStatsRange;
   tokenTypes: StatsTokenType[];
   workspaceProject: string | null;
 }
@@ -112,6 +119,7 @@ interface Filters {
 export interface StatsState {
   readonly mode: "selected" | "all";
   readonly range: WorkbenchStatsRange;
+  readonly pricing: StatsPricing;
   readonly period: StatsPeriodSelection | null;
   readonly focusedProject: FocusedProject | null;
   readonly provider: WorkbenchHarness | null;
@@ -141,6 +149,7 @@ export interface StatsState {
   threadRoute(thread: StatsThreadLocation): WorkbenchRoute;
   setMode(mode: "selected" | "all"): void;
   setRange(range: WorkbenchStatsRange): void;
+  setPricing(pricing: StatsPricing): void;
   pickPeriod(startedAt: number, extend: boolean): void;
   clearPeriod(): void;
   focusProject(project: StatsProjectLocation | null): void;
@@ -209,11 +218,12 @@ function sameSnapshot(left: StatsSectionSnapshot, right: StatsSectionSnapshot) {
 export default class WorkbenchStatsStore {
   #filters: Filters = {
     chosenMode: null, focusedProject: null, metric: "cost", model: null, period: null,
-    provider: null, range: "7d", tokenTypes: [...STATS_TOKEN_TYPES], workspaceProject: null,
+    provider: null, tokenTypes: [...STATS_TOKEN_TYPES], workspaceProject: null,
   };
   #inputs: StatsInputs = {
     scope: EMPTY_SCOPE, projects: [], addressFeedback: () => {},
     threadRoute: () => { throw new Error("Stats threads cannot open before the view supplies routes."); },
+    ...DEFAULT_STATS_PREFERENCES, saveRange: () => {}, savePricing: () => {},
   };
   readonly #workspace: WorkbenchWorkspaceClient | null;
   #state: StatsState;
@@ -250,10 +260,13 @@ export default class WorkbenchStatsStore {
     const selection = (scope: StatsProjectScope) => `${scope.attachedDaemonId}\0${JSON.stringify(scope.references)}`;
     const changed = previous.projects !== inputs.projects
       || previous.scope.names !== inputs.scope.names || previous.scope.labels.join("\0") !== inputs.scope.labels.join("\0")
-      || previous.threadRoute !== inputs.threadRoute || selection(previous.scope) !== selection(inputs.scope);
+      || previous.threadRoute !== inputs.threadRoute || selection(previous.scope) !== selection(inputs.scope)
+      || previous.range !== inputs.range || previous.pricing !== inputs.pricing;
     if (!changed) return;
     // A changed sidebar selection replaces any project drilled into from the old one.
     if (selection(previous.scope) !== selection(inputs.scope)) this.#filters = { ...this.#filters, focusedProject: null };
+    // A picked period names buckets of the old window, whichever tab changed it.
+    if (previous.range !== inputs.range) this.#filters = { ...this.#filters, period: null };
     this.#update();
   }
 
@@ -321,7 +334,7 @@ export default class WorkbenchStatsStore {
             kind: "stats",
             projects: [{ kind: "location", location }],
             request: {
-              feedbackId: report.feedbackId, model: null, period: null, provider: null,
+              feedbackId: report.feedbackId, model: null, period: null, pricing: "subscription", provider: null,
               range: "7d", section: "feedback", tokenTypes: [...STATS_TOKEN_TYPES],
             },
           });
@@ -442,8 +455,9 @@ export default class WorkbenchStatsStore {
       period: filters.period,
       references,
       projects: inputs.projects,
+      pricing: inputs.pricing,
       provider: filters.provider,
-      range: filters.range,
+      range: inputs.range,
       ready: Boolean(this.#workspace),
       scope: inputs.scope,
       showProjects: references === null || references.length > 1 || references.some(({ kind }) => kind === "logical"),
@@ -464,7 +478,8 @@ export default class WorkbenchStatsStore {
       workspaceProjects: this.#workspaceProjects(),
       projectName,
       setMode: (chosenMode) => this.#setFilters({ chosenMode, focusedProject: null }),
-      setRange: (range) => this.#setFilters({ range, period: null }),
+      setRange: (range) => this.#inputs.saveRange(range),
+      setPricing: (pricing) => this.#inputs.savePricing(pricing),
       pickPeriod: (startedAt, extend) => this.#setFilters({ period: nextStatsPeriod(this.#filters.period, startedAt, extend) }),
       clearPeriod: () => this.#setFilters({ period: null }),
       focusProject: (project) => this.#setFilters({ focusedProject: project ? this.#focus(project) : null }),
@@ -477,10 +492,14 @@ export default class WorkbenchStatsStore {
     };
   }
 
-  /** Provider, model and token types narrow usage only; activity, limits and status always span the whole range. */
+  /**
+   * Provider, model and token types narrow usage only; activity, limits and status always span the whole range.
+   * Only usage and runs carry cost, so other sections keep one request whatever the price mode.
+   */
   #request(name: StatsSectionName): StatsQuery | null {
     if (!this.#state.ready) return null;
     const filters = this.#filters;
+    const { pricing, range } = this.#inputs;
     const usage = name === "usage" || name === "overview";
     const wholeRange = name === "overview" || name === "limits" || name === "status";
     // Contention and feedback read as one project's story, so the workspaces tab shows a single project.
@@ -492,8 +511,9 @@ export default class WorkbenchStatsStore {
         feedbackId: null,
         model: usage ? filters.model : null,
         period: wholeRange || !filters.period ? null : { from: filters.period.from, to: filters.period.to },
+        pricing: usage || name === "runs" ? pricing : "subscription",
         provider: usage ? filters.provider : null,
-        range: filters.range,
+        range,
         section: name === "overview" ? "usage" : name,
         tokenTypes: usage ? [...filters.tokenTypes] : [...STATS_TOKEN_TYPES],
       },

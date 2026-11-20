@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests protect cumulative token arithmetic/filtering, distinct claimants, pricing attribution, nullable rate
+ * No production exports. Tests protect cumulative token arithmetic/filtering, distinct claimants, pricing attribution and mode, nullable rate
  * windows, per-account limit history, and which threads' recorded turns runs are read from.
  */
 import assert from "node:assert/strict";
@@ -13,7 +13,7 @@ import type { WorkbenchTranscriptAtomicObservation } from "../transcript/workben
 import WorkbenchStatsRepository from "./WorkbenchStatsRepository.ts";
 import WorkbenchTurnWorkRepository, { TURN_SEGMENTS_VERSION } from "./WorkbenchTurnWorkRepository.ts";
 import { estimateTokenCost } from "../../stats/token-cost.ts";
-import { STATS_TOKEN_TYPES, WorkbenchStatsResponseSchema } from "workbench-shared/workbench/stats/workbench-stats-contract";
+import { STATS_TOKEN_TYPES, WorkbenchStatsResponseSchema, type StatsPricing } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import type { WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
@@ -163,7 +163,7 @@ test("selected output applies to totals, pricing basis, and usage drivers", () =
     assert.equal(result.cost.totalUsd, estimateTokenCost({
       cacheWriteInputTokens: 100, cachedInputTokens: 200, inputTokens: 1_000, outputTokens: 300,
       model: "gpt-5.4", provider: "codex", serviceTier: "standard",
-    })!.byTokenType.output);
+    }, "subscription")!.byTokenType.output);
     assert.equal(result.cost.basis.exactModelTokens, 300);
     assert.equal(result.models[0]?.tokens, 300);
     assert.equal(result.topThreads[0]?.tokens, 300);
@@ -665,10 +665,10 @@ function seedUsage(database: Database.Database, options: {
 }
 
 /** What the estimator charges one uncached usage fact, so these tests protect aggregation rather than price lists. */
-function priced(model: string, provider: "codex" | "claude", input: number, output: number) {
+function priced(model: string, provider: "codex" | "claude", input: number, output: number, pricing: StatsPricing = "subscription") {
   return estimateTokenCost({
     cacheWriteInputTokens: 0, cachedInputTokens: 0, inputTokens: input, outputTokens: output, model, provider, serviceTier: null,
-  })!.totalUsd;
+  }, pricing)!.totalUsd;
 }
 
 test("project scope reads exactly the selected projects and breaks usage down by project and provider", () => {
@@ -690,6 +690,11 @@ test("project scope reads exactly the selected projects and breaks usage down by
       [testProjectIds.other, claude],
     ]));
     assert.deepEqual(new Set(scoped.providers.map(({ provider }) => provider)), new Set(["codex", "claude"]));
+    const api = repository.read({ pricing: "api", projectIds: [testProjectIds.project, testProjectIds.other], range: "7d", section: "usage" }, now);
+    assert.deepEqual(new Map(api.projects.map(({ projectId, costUsd }) => [projectId, costUsd])), new Map([
+      [testProjectIds.project, priced("gpt-5.4", "codex", 200_000, 0, "api")],
+      [testProjectIds.other, priced("claude-opus-5-5", "claude", 0, 1_000_000, "api")],
+    ]));
     assert.equal(repository.read({ projectIds: null, range: "7d", section: "usage" }, now).tokens.totals.all, 1_450_000);
     assert.equal(repository.read({ projectIds: [], range: "7d", section: "usage" }, now).tokens.totals.all, 0);
   } finally { database.close(); }
@@ -736,6 +741,8 @@ test("runs are full loops of any thread, subagents included, whose turns have wo
     assert.deepEqual(result.runs.models.map(({ all, model, provider }) => [provider, model, all.runs]), [["codex", "gpt-5.4", 4]]);
     assert.equal(result.runs.models[0]!.all.binFiles.workMs.sized.reduce((sum, count) => sum + count, 0), 3);
     assert.equal(result.runs.models[0]!.all.costUsd?.median, priced("gpt-5.4", "codex", 200_000, 0));
+    const api = new WorkbenchStatsRepository(database).read({ pricing: "api", projectIds: [testProjectIds.project], range: "7d", section: "runs" }, now);
+    assert.equal(api.runs.models[0]!.all.costUsd?.median, priced("gpt-5.4", "codex", 200_000, 0, "api"));
     assert.equal(new WorkbenchStatsRepository(database).read({ projectIds: [], range: "7d", section: "runs" }, now).runs.models.length, 0);
   } finally { database.close(); }
 });

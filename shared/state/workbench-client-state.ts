@@ -51,6 +51,12 @@ import { WorkbenchProjectAliasSchema } from "../workbench/project/project-state.
 import { DaemonIdSchema, LogicalProjectIdSchema, type LogicalProjectId } from "../workbench/identity.ts";
 import { ProviderKeySchema } from "../workbench/provider/provider-key.ts";
 import {
+  StatsPricingSchema,
+  WorkbenchStatsRangeSchema,
+  type StatsPricing,
+  type WorkbenchStatsRange,
+} from "../workbench/stats/workbench-stats-contract.ts";
+import {
   PresentationDraftReferenceSchema,
   type PresentationDraftReference,
 } from "./workbench-presentation-state.ts";
@@ -118,6 +124,8 @@ export type WorkbenchGlobalPreference =
   | { key: "transcriptProjectionMode"; value: WorkbenchTranscriptModeValue }
   | { key: "userName"; value: string }
   | { key: "markTags"; value: readonly MarkTag[] }
+  | { key: "statsPricing"; value: StatsPricing }
+  | { key: "statsRange"; value: WorkbenchStatsRange }
   | { key: "threadAnimationStyle"; value: WorkbenchThreadAnimationStyle };
 
 export type WorkbenchProjectPreference =
@@ -296,6 +304,8 @@ const GlobalPreferenceSchema = z.union([
   z.object({ key: z.literal("userName"), value: UserNameSchema }),
   z.object({ key: z.literal("markTags"), value: MarkTagsSchema }),
   z.object({ key: z.literal("threadAnimationStyle"), value: ThreadAnimationStyleSchema }),
+  z.object({ key: z.literal("statsPricing"), value: StatsPricingSchema }),
+  z.object({ key: z.literal("statsRange"), value: WorkbenchStatsRangeSchema }),
 ]);
 const ProjectPreferenceSchema = z.union([
   z.object({ enabled: z.boolean(), key: z.enum([
@@ -392,6 +402,7 @@ export const WorkbenchClientStateIdentitySchema = z.discriminatedUnion("kind", [
     "harness", "theme", "transcriptProjectionMode", "gitPeerSyncMode",
     "openMarkdownFilesWith", "openSvgFilesWith", "openOtherFilesWith", "userName", "markTags", "threadAnimationStyle",
     "threadAnimationPerParagraph", "threadModeDenials", "threadUnknownToolCalls", "composerLimitsDetailed",
+    "statsPricing", "statsRange",
   ]) }),
   z.object({ kind: z.literal("logicalProjectPreference"), logicalProjectId: LogicalProjectIdSchema,
     key: z.enum(logicalProjectPreferenceKeys) }),

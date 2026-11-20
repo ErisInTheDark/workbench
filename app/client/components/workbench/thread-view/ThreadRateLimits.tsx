@@ -7,10 +7,9 @@
  */
 "use client";
 
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
-import type { WorkbenchClientStateRecord } from "workbench-shared/state/workbench-client-state";
 import type {
   WorkbenchRateLimitSnapshot as RateLimitSnapshot, WorkbenchRateLimitWindow,
 } from "workbench-shared/workbench/provider/provider-account";
@@ -23,7 +22,7 @@ import useMinuteClock from "../../../workbench/use-minute-clock";
 import Tooltip from "../../ui/Tooltip";
 import RateLimitIdentityLabel from "../RateLimitIdentityLabel";
 import RateLimitPaceTrend from "../RateLimitPaceTrend";
-import { useWorkbenchClientState, useWorkbenchClientStateController } from "../workbench-client-state-context";
+import { useWorkbenchGlobalPreference } from "../workbench-client-state-context";
 import ThreadHarnessControl from "./ThreadHarnessControl";
 
 function percent(value: number) {
@@ -102,32 +101,6 @@ function Expanded({ credits, now, windows }: { credits: string | null; now: numb
   );
 }
 
-function readDetailed(records: readonly WorkbenchClientStateRecord[]) {
-  for (const record of records) {
-    if (record.kind === "globalPreference" && record.preference.key === "composerLimitsDetailed") return record.preference.value;
-  }
-  return false;
-}
-
-/** Whether every window shows, persisted across tabs once app state can hold it. */
-function useDetailedLimits() {
-  const controller = useWorkbenchClientStateController();
-  const canPersist = useWorkbenchClientState(state => state.schemaVersion >= appStateReleases.composerLimitsDetailed.version);
-  const stored = useWorkbenchClientState(state => readDetailed(state.records));
-  const [unpersisted, setUnpersisted] = useState(false);
-  const detailed = canPersist ? stored : unpersisted;
-  const setDetailed = (next: boolean) => {
-    if (!canPersist) {
-      setUnpersisted(next);
-      return;
-    }
-    void controller.put({ kind: "globalPreference", preference: { key: "composerLimitsDetailed", value: next } }).catch((error) => {
-      console.error("Workbench composer limits detail persistence failed.", error);
-    });
-  };
-  return [detailed, setDetailed] as const;
-}
-
 export default function ThreadRateLimits ({
   harness,
   leadingContent = null,
@@ -142,7 +115,7 @@ export default function ThreadRateLimits ({
   trailingContent?: ReactNode;
 }) {
   const now = useMinuteClock();
-  const [detailed, setDetailed] = useDetailedLimits();
+  const [detailed, setDetailed] = useWorkbenchGlobalPreference("composerLimitsDetailed", false, appStateReleases.composerLimitsDetailed.version);
   const windows = rateLimits?.windows ?? [];
   if (!leadingContent && !trailingContent && !windows.length && !rateLimits?.limitName) {
     return null;

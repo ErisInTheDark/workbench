@@ -1,7 +1,7 @@
 /*
  * Test support only.
  * Exports:
- * - TEST_STATS_DAEMON_ID/testStatsScope/testStatsRoutes: the attached test daemon, an empty selection on it, and plain thread routes.
+ * - TEST_STATS_DAEMON_ID/testStatsScope/testStatsInputs: the attached test daemon, an empty selection on it, and full view facts with plain thread routes.
  * - testFeedbackItem/testFeedbackReportSection/TEST_STATS_THREAD_LOCATION: one stored feedback report, the feedback section narrowed to it, and its thread's folder.
  * - createFakeStatsWorkspace: a workspace client double that resolves thread owners, records stats observations, and lets tests publish or fail section data.
  * - renderWithStats: render stats panels to markup against a store whose sections already hold the given data.
@@ -15,7 +15,7 @@ import type WorkbenchWorkspaceClient from "../../../workbench/app/WorkbenchWorks
 import type { WorkspaceProjectReference } from "workbench-shared/workbench/workspace/workspace-observation";
 import type { StatsProjectScope } from "./stats-project-scope";
 import { WorkbenchStatsProvider } from "./use-stats";
-import WorkbenchStatsStore, { type StatsInputs, type StatsSectionName } from "./WorkbenchStatsStore";
+import WorkbenchStatsStore, { DEFAULT_STATS_PREFERENCES, type StatsInputs, type StatsSectionName } from "./WorkbenchStatsStore";
 
 export const TEST_STATS_DAEMON_ID = "502902c0-9512-40be-bb06-c65d86ef2029";
 
@@ -24,9 +24,13 @@ export function testStatsScope(overrides: Partial<StatsProjectScope> = {}): Stat
   return { attachedDaemonId: TEST_STATS_DAEMON_ID, groups: [], labels: [], logical: new Map(), names: new Map(), references: [], ...overrides };
 }
 
-export const testStatsRoutes = {
-  threadRoute: (thread: { projectId: string; threadId: string }) => createThreadRoute(thread.projectId, thread.threadId),
-};
+/** View facts for an empty selection with plain thread routes and default preferences that save nowhere. */
+export function testStatsInputs(overrides: Partial<StatsInputs> = {}): StatsInputs {
+  return {
+    ...DEFAULT_STATS_PREFERENCES, addressFeedback: () => {}, projects: [], savePricing: () => {}, saveRange: () => {},
+    scope: testStatsScope(), threadRoute: (thread) => createThreadRoute(thread.projectId, thread.threadId), ...overrides,
+  };
+}
 
 /** A stored report as the daemon returns it. */
 export function testFeedbackItem(overrides: Partial<WorkbenchFeedbackItem> = {}): WorkbenchFeedbackItem {
@@ -103,10 +107,7 @@ export function renderWithStats(
 ) {
   const { open, workspace } = createFakeStatsWorkspace();
   const store = new WorkbenchStatsStore(workspace);
-  store.setInputs({
-    addressFeedback: () => {}, ...testStatsRoutes, projects: [], scope: testStatsScope(),
-    ...inputs,
-  });
+  store.setInputs(testStatsInputs(inputs));
   for (const [name, data] of Object.entries(sections) as Array<[StatsSectionName, WorkbenchStatsResponse]>) {
     store.subscribeSection(name, () => {});
     const section = name === "overview" ? "usage" : name;

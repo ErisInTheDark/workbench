@@ -11,6 +11,7 @@ import {
   WORKBENCH_STATS_MAX_LIMIT_SAMPLES as MAX_RATE_LIMIT_SAMPLES,
   statsPeriodShape,
   statsRangeShape,
+  WorkbenchStatsReadRequestSchema,
   type WorkbenchStatsReadRequest,
   type WorkbenchStatsResponse,
   type WorkbenchStatsSection,
@@ -161,8 +162,9 @@ export default class WorkbenchStatsRepository {
     renames: readonly WorkbenchGitClaimRename[] = [],
     workbenchProjectId: string | null = null,
   ): WorkbenchStatsSectionData<Section> {
-    const request = { ...input, projectIds: this.resolveProjects(input.projectIds) };
-    const period = statsPeriodShape(request.range, request.period ?? null, now);
+    const parsed = WorkbenchStatsReadRequestSchema.parse(input);
+    const request = { ...parsed, projectIds: this.resolveProjects(parsed.projectIds) };
+    const period = statsPeriodShape(request.range, request.period, now);
     const read = (): WorkbenchStatsResponse => {
       switch (request.section) {
         case "usage": return {
@@ -192,7 +194,7 @@ export default class WorkbenchStatsRepository {
         };
         case "runs": return {
           generatedAt: now, section: "runs",
-          runs: new WorkbenchRunStatsRepository(this.database).read(request.projectIds, period),
+          runs: new WorkbenchRunStatsRepository(this.database).read(request.projectIds, period, request.pricing),
         };
       }
       throw new Error(`Stats section ${String(request.section)} is not stored in SQLite.`);

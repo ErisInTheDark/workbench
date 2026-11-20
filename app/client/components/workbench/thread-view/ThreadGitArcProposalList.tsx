@@ -8,7 +8,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
-import type { WorkbenchClientStateRecord } from "workbench-shared/state/workbench-client-state";
 import {
   getWorkbenchLiveCommittedGitCommitKeys,
   workbenchThreadGitCommitKey,
@@ -22,7 +21,7 @@ import { threadGitCommitHistoryFor, type ThreadGitCommitDetail } from "../../../
 import { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
 import PrimaryButton from "../../ui/PrimaryButton";
 import { CheckCheckIcon, EllipsisIcon, GitArcProposalIcon, GitArcStackIcon } from "../workbench-icons";
-import { useWorkbenchClientState, useWorkbenchClientStateController } from "../workbench-client-state-context";
+import { useWorkbenchGlobalPreference } from "../workbench-client-state-context";
 import { ThreadCheckpointCommitActionsContext, type ThreadCheckpointStoredProposal } from "./ThreadCheckpointCommitActions";
 import type ThreadCheckpointCommitActions from "./ThreadCheckpointCommitActions";
 import ThreadCheckpointCommitController from "./ThreadCheckpointCommitController";
@@ -67,15 +66,6 @@ function useAcceptedCommitRefs(threadId: string, history: WorkbenchThreadGitComm
     if (revision) void store.loadRefs(threadId, revision);
   }, [revision, store, threadId]);
   return revision ? { refs: store.getRefs(threadId), retry: () => void store.loadRefs(threadId, revision) } : null;
-}
-
-function readProposalsOpen(records: readonly WorkbenchClientStateRecord[]) {
-  for (const record of records) {
-    if (record.kind === "globalPreference" && record.preference.key === "threadGitArcProposalsOpen") {
-      return record.preference.value;
-    }
-  }
-  return true;
 }
 
 /**
@@ -177,10 +167,7 @@ export default function ThreadGitArcProposalList({
   standalone?: boolean;
 }) {
   const daemon = useWorkbenchDaemonClient();
-  const clientStateController = useWorkbenchClientStateController();
-  const canPersist = useWorkbenchClientState(state => state.schemaVersion >= appStateReleases.threadGitArcProposalsOpen.version);
-  const storedOpen = useWorkbenchClientState(state => readProposalsOpen(state.records));
-  const [unpersistedOpen, setUnpersistedOpen] = useState(true);
+  const [open, persistOpen] = useWorkbenchGlobalPreference("threadGitArcProposalsOpen", true, appStateReleases.threadGitArcProposalsOpen.version);
   const [committingAll, setCommittingAll] = useState(false);
   const [showAllLayers, setShowAllLayers] = useState(false);
   const pendingIdsOf = (values: typeof proposals) => values
@@ -204,7 +191,6 @@ export default function ThreadGitArcProposalList({
     : unsealedProposals;
   // Only the lowest layer with pending work can commit; higher layers wait on it.
   const lowestPendingGroup = layerGroups.find(({ pendingIds }) => pendingIds.length);
-  const open = canPersist ? storedOpen : unpersistedOpen;
   const storedFailure = useObservedProposalCommits(commitActions, proposals.filter(({ status }) => status === "proposed"));
   const readSnapshot = () => commitActions.isReady(proposedIds);
   const commitAllReady = useSyncExternalStore(commitActions.subscribe, readSnapshot, readSnapshot);
@@ -218,17 +204,7 @@ export default function ThreadGitArcProposalList({
   const showCommitAll = proposedIds.length > (open ? 1 : 0);
 
   const setOpen = (next: boolean) => {
-    if (next === open) return;
-    if (!canPersist) {
-      setUnpersistedOpen(next);
-      return;
-    }
-    void clientStateController.put({
-      kind: "globalPreference",
-      preference: { key: "threadGitArcProposalsOpen", value: next },
-    }).catch((error) => {
-      console.error("Workbench proposal disclosure persistence failed.", error);
-    });
+    if (next !== open) persistOpen(next);
   };
   /** One commit run at a time, whether started from the header or a layer. */
   const commitInOrder = async (ids: readonly string[]) => {

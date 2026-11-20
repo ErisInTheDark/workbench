@@ -45,7 +45,7 @@ export default function WorkbenchStatsActivity() {
   const limits = limitsSection.data;
   // Plan use has no cost or token split, so breakdowns keep measuring by the shared metric while this chart shows it.
   const [planUsage, setPlanUsage] = useState(false);
-  const { metric, period, tokenTypes } = filters;
+  const { metric, period, pricing, tokenTypes } = filters;
   const measure: ActivityMeasure = planUsage ? "usage" : metric;
   // Machines answer one by one; until the last does, the chart shows only part of the picture.
   const pending = overview.loading || overview.refining || (planUsage && (limitsSection.loading || limitsSection.refining));
@@ -81,7 +81,7 @@ export default function WorkbenchStatsActivity() {
         : stats?.tokens.buckets.map(entry.count) ?? [],
     }));
   const chart = {
-    cost: { emptyLabel: "No usage in this period", formatValue: formatMoney, label: "Estimated API cost per period" },
+    cost: { emptyLabel: "No usage in this period", formatValue: formatMoney, label: pricing === "api" ? "Estimated API cost per period" : "Estimated plan cost per period" },
     tokens: { emptyLabel: "No usage in this period", formatValue: compactNumber, label: "Tokens per period" },
     usage: { emptyLabel: "No plan limit use in this period", formatValue: formatPercent, label: "Plan limit use over time, as a share of a week's allowance" },
   }[measure];

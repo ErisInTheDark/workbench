@@ -826,8 +826,8 @@ const statsFeedback = (total: number) => ({
   section: "feedback", generatedAt: 1, feedback: { ...EMPTY_WORKBENCH_STATS_FEEDBACK, total },
 });
 const feedbackRequest = {
-  feedbackId: null, model: null, period: null, provider: null, range: "7d" as const, section: "feedback" as const,
-  tokenTypes: ["input" as const, "output" as const],
+  feedbackId: null, model: null, period: null, pricing: "subscription" as const, provider: null, range: "7d" as const,
+  section: "feedback" as const, tokenTypes: ["input" as const, "output" as const],
 };
 
 test("stats leave out a daemon the app cannot see, without waiting on it or reporting it, and take it back once it answers", async context => {
@@ -863,7 +863,7 @@ test("stats fan out to every daemon, merge once all answer, combine refinement, 
     get: (id) => [here, there].find((candidate) => candidate.id === id), all: () => [here, there], attached: here,
   });
   const subscriptionId = randomUUID();
-  const request = { feedbackId: null, model: null, period: null, provider: null, range: "7d" as const, section: "feedback" as const, tokenTypes: ["input" as const, "output" as const] };
+  const request = feedbackRequest;
   const initial = f.owner.observe({ subscriptionId, generation: 1, query: { kind: "stats", projects: null, request } });
   assert.ok(initial.kind === "stats" && initial.phase === "pending");
   // Every project on every daemon, including ones no catalogue registers.

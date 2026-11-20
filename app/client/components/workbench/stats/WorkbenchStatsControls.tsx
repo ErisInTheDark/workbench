@@ -2,11 +2,11 @@
 
 /*
  * Exports:
- * - default WorkbenchStatsControls: the scope, range and filter row every stats tab shares, with the view's status slot.
+ * - default WorkbenchStatsControls: the scope, range and filter row every stats tab shares (plus the price mode on usage), with the view's status slot.
  */
 import type { ReactNode } from "react";
 import type { WorkbenchStatsTab } from "workbench-shared/workbench/navigation/workbench-route";
-import type { WorkbenchStatsRange } from "workbench-shared/workbench/stats/workbench-stats-contract";
+import type { StatsPricing, WorkbenchStatsRange } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import RadioRow from "../../ui/RadioRow";
 import WorkbenchProjectControl from "../WorkbenchProjectControl";
 import useStats from "./use-stats";
@@ -19,6 +19,11 @@ const RANGES: ReadonlyArray<{ label: string; title: string; value: WorkbenchStat
   { label: "30d", title: "Last 30 days", value: "30d" },
   { label: "90d", title: "Last 90 days", value: "90d" },
   { label: "1y", title: "Last year, by week", value: "365d" },
+];
+
+const PRICINGS: ReadonlyArray<{ label: string; title: string; value: StatsPricing }> = [
+  { label: "API prices", title: "Every model at its API list price", value: "api" },
+  { label: "Sub prices", title: "Subscription models scaled to what their plan bought", value: "subscription" },
 ];
 
 function FilterChip({ children, onClear }: { children: ReactNode; onClear: () => void }) {
@@ -79,6 +84,9 @@ export default function WorkbenchStatsControls({ error, tab }: { error: string; 
           options={RANGES.map(({ label, title, value }) => ({ ariaLabel: title, label, title, value }))}
           value={range}
         />
+        {usageFilters ? (
+          <RadioRow ariaLabel="Cost prices" onChange={stats.setPricing} options={PRICINGS} value={stats.pricing} />
+        ) : null}
         <div aria-label="Active filters" className="flex min-h-6 flex-wrap items-center gap-1.5" role="group">
           {periodLabel ? <FilterChip onClear={stats.clearPeriod}>Period: {periodLabel}</FilterChip> : null}
           {!workspaces && focusedProject ? <FilterChip onClear={() => stats.focusProject(null)}>Project: {focusedProject.label}</FilterChip> : null}

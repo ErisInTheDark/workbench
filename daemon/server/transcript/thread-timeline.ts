@@ -174,7 +174,7 @@ function normaliseCommand(command: string) {
 function priceTurn(turn: ThreadTimelineTurn, usage: WorkbenchCumulativeTokenUsage) {
   const cost = estimateUsageCost(usage, {
     model: turn.model, occurredAt: turn.endedAt, provider: turn.provider, serviceTier: null,
-  });
+  }, "subscription");
   return { ...cost, input: usage.inputTokens, output: usage.outputTokens };
 }
 

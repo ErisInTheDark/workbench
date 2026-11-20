@@ -42,6 +42,7 @@ const appStateReleases = Object.freeze({
   threadHiddenDetails: release(32, "c235be8fdf6cd191b72a23d62a6d9b3d07798be08a983bad8a6c4b0e1dc75b3d"),
   knownDaemons: release(33, "b9ea71d7a6b76e286a861068acf0d4a211ddbb41e11392d5a86126471fa76085"),
   composerLimitsDetailed: release(34, "2ef1e6b79a615039b2a5f1023bf70d4e11d4212abbadd3ff46c1a399e1504447"),
+  statsPreferences: release(35, "0b31860b8558710013c73f8d3d0e55353611f4d64c2acad55092f01ee6c5d056"),
 });
 
 export default appStateReleases;

@@ -2,18 +2,20 @@
 
 /*
  * Exports:
- * - default WorkbenchStatsView: feed the app's stats store its view facts, nudge limit refresh, and render the stats tab row, the routed tab's lead, the shared controls, and the tab.
+ * - default WorkbenchStatsView: feed the app's stats store its view facts and persisted window and price mode, nudge limit refresh, and render the stats tab row, the routed tab's lead, the shared controls, and the tab.
  */
 import { useContext, useEffect, useLayoutEffect, useState, type ComponentType } from "react";
 
+import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import type { WorkbenchProjectOption } from "workbench-shared/types";
 import type { WorkbenchStatsTab } from "workbench-shared/workbench/navigation/workbench-route";
+import { useWorkbenchGlobalPreference } from "../workbench-client-state-context";
 import WorkbenchWorkspaceContext, { WorkbenchOperationsContext as WorkbenchDaemonClientContext } from "../WorkbenchWorkspaceContext";
 import type { StatsProjectScope } from "./stats-project-scope";
 import useStats from "./use-stats";
 import WorkbenchStatsControls from "./WorkbenchStatsControls";
 import WorkbenchStatsTabs from "./WorkbenchStatsTabs";
-import type { StatsInputs } from "./WorkbenchStatsStore";
+import { DEFAULT_STATS_PREFERENCES, type StatsInputs } from "./WorkbenchStatsStore";
 import WorkbenchStatsToolsTab from "./tools/WorkbenchStatsToolsTab";
 import WorkbenchStatsLimits from "./usage/WorkbenchStatsLimits";
 import WorkbenchStatsUsageTab from "./usage/WorkbenchStatsUsageTab";
@@ -39,10 +41,13 @@ export default function WorkbenchStatsView({ onAddressFeedback, projects, scope,
   const workspace = useContext(WorkbenchWorkspaceContext);
   const store = useStats.store();
   const [actionError, setActionError] = useState("");
+  const since = appStateReleases.statsPreferences.version;
+  const [range, saveRange] = useWorkbenchGlobalPreference("statsRange", DEFAULT_STATS_PREFERENCES.range, since);
+  const [pricing, savePricing] = useWorkbenchGlobalPreference("statsPricing", DEFAULT_STATS_PREFERENCES.pricing, since);
 
   // Panels lease sections during render-time subscription, so app facts must land before they paint.
   useLayoutEffect(() => {
-    store.setInputs({ addressFeedback: onAddressFeedback, projects, scope, threadRoute });
+    store.setInputs({ addressFeedback: onAddressFeedback, pricing, projects, range, savePricing, saveRange, scope, threadRoute });
   });
 
   // Commands only nudge the daemon; their effects stream back through the observations. They run on every

@@ -1,5 +1,6 @@
 /*
- * No production exports. Protect section leasing: one observation per distinct request, filter relevance per section, retention while reloading, and release.
+ * No production exports. Protect section leasing: one observation per distinct request, filter and price-mode relevance per section,
+ * persisted window changes clearing the period, retention while reloading, and release.
  * Protect feedback report leasing: the narrowed feedback section on the thread's own folder, ready/deleted/failed states, and release.
  */
 import assert from "node:assert/strict";
@@ -9,14 +10,14 @@ import { EMPTY_WORKBENCH_STATS_SECTIONS } from "workbench-shared/workbench/stats
 import type WorkbenchWorkspaceClient from "../../../workbench/app/WorkbenchWorkspaceClient";
 import { LogicalProjectIdSchema } from "workbench-shared/workbench/identity";
 import {
-  createFakeStatsWorkspace as fakeWorkspace, TEST_STATS_THREAD_LOCATION, testFeedbackItem, testFeedbackReportSection, testStatsRoutes, testStatsScope,
+  createFakeStatsWorkspace as fakeWorkspace, TEST_STATS_THREAD_LOCATION, testFeedbackItem, testFeedbackReportSection, testStatsInputs, testStatsScope,
 } from "./stats-test-store";
 import type { StatsProjectScope } from "./stats-project-scope";
 import WorkbenchStatsStore from "./WorkbenchStatsStore";
 
 function storeWith(workspace: WorkbenchWorkspaceClient, scope: StatsProjectScope = testStatsScope()) {
   const store = new WorkbenchStatsStore(workspace);
-  store.setInputs({ addressFeedback: () => {}, ...testStatsRoutes, projects: [], scope });
+  store.setInputs(testStatsInputs({ scope }));
   return store;
 }
 
@@ -41,6 +42,28 @@ test("usage-only filters re-request usage but leave other sections' observations
   store.getState().setProvider("claude");
   assert.ok(tools && open.has(tools), "the tools observation survives a provider filter");
   assert.equal([...open.values()].find(({ request }) => request.section === "usage")?.request.provider, "claude");
+});
+
+test("the price mode re-requests only the sections that carry cost", () => {
+  const { open, workspace } = fakeWorkspace();
+  const store = storeWith(workspace);
+  for (const name of ["overview", "usage", "runs", "tools"] as const) store.subscribeSection(name, () => {});
+  const tools = [...open.keys()].find((key) => key.includes("\"tools\""));
+  const pricing = () => new Map([...open.values()].map(({ request }) => [request.section, request.pricing]));
+  assert.deepEqual(pricing(), new Map([["usage", "api"], ["runs", "api"], ["tools", "subscription"]]));
+  store.setInputs(testStatsInputs({ pricing: "subscription" }));
+  assert.ok(tools && open.has(tools), "the tools observation survives a price mode change");
+  assert.deepEqual(pricing(), new Map([["usage", "subscription"], ["runs", "subscription"], ["tools", "subscription"]]));
+});
+
+test("a window change from any tab clears the picked period and reads the new window", () => {
+  const { open, workspace } = fakeWorkspace();
+  const store = storeWith(workspace);
+  store.subscribeSection("usage", () => {});
+  store.getState().pickPeriod(1_000, false);
+  store.setInputs(testStatsInputs({ range: "30d" }));
+  assert.equal(store.getState().period, null);
+  assert.deepEqual([...open.values()].map(({ request }) => [request.range, request.period]), [["30d", null]]);
 });
 
 test("workspace sections read one selected project on every machine while usage reads the whole selection", () => {
@@ -83,7 +106,7 @@ test("a section keeps showing its last data while a new request loads, then rele
   const data = { ...EMPTY_WORKBENCH_STATS_SECTIONS.feedback, generatedAt: 5 };
   [...open.values()][0]!.publish(data);
   assert.deepEqual(store.getSectionSnapshot("feedback"), { data, failure: null, loading: false, refining: false });
-  store.getState().setRange("30d");
+  store.setInputs(testStatsInputs({ range: "30d" }));
   assert.deepEqual(store.getSectionSnapshot("feedback"), { data, failure: null, loading: true, refining: false });
   stop();
   await settle();

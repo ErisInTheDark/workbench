@@ -1,17 +1,17 @@
 /*
  * Exports:
- * - default WorkbenchUsageStatsRepository: derive selected usage, priced spend, comparisons, and breakdowns from ordered cumulative facts.
+ * - default WorkbenchUsageStatsRepository: derive selected usage, spend at the requested pricing, comparisons, and breakdowns from ordered cumulative facts.
  */
 import type Database from "better-sqlite3";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import {
   STATS_TOKEN_TYPES,
   statsPeriodShape,
-  WorkbenchStatsReadRequestSchema,
   type StatsTokenType,
-  type WorkbenchStatsReadRequest,
+  type WorkbenchStatsReadRequestSchema,
   type WorkbenchStatsResponse,
 } from "workbench-shared/workbench/stats/workbench-stats-contract";
+import type { z } from "workbench-shared/schema";
 import {
   WORKBENCH_STATS_USAGE_DATA_VERSION,
   cumulativeUsage,
@@ -40,6 +40,8 @@ interface TokenRow {
   title: string;
   turn_index: number;
 }
+
+type WorkbenchStatsReadRequest = z.output<typeof WorkbenchStatsReadRequestSchema>;
 
 interface Share { costUsd: number; threads: Set<string>; tokens: number; unpricedTokens: number }
 
@@ -78,8 +80,7 @@ function resolvedModel(row: TokenRow) {
 export default class WorkbenchUsageStatsRepository {
   constructor(private readonly database: Database.Database) {}
 
-  read(input: WorkbenchStatsReadRequest, now: number) {
-    const request = WorkbenchStatsReadRequestSchema.parse(input);
+  read(request: WorkbenchStatsReadRequest, now: number) {
     const shape = statsPeriodShape(request.range, request.period, now);
     const previousStartedAt = shape.startedAt - shape.count * shape.bucketMs;
     const selected = new Set(request.tokenTypes);
@@ -140,7 +141,7 @@ export default class WorkbenchUsageStatsRepository {
       // Rate tiers use the complete fact, not only the visible categories.
       const { cachedInput: cached, cacheWriteInput: written, freshInput: fresh, estimate } = estimateUsageCost(usage, {
         model, modelSource: source, occurredAt: row.occurred_at, provider: row.harness_id, serviceTier: row.service_tier,
-      });
+      }, request.pricing);
       const values = {
         ...emptyTotals(),
         cachedInput: selected.has("cacheRead") ? cached : 0,

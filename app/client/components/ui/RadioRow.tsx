@@ -6,11 +6,14 @@
 
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 
+import Tooltip from "./Tooltip";
+
 type RadioRowOption<T extends string> = {
   ariaLabel?: string;
   disabled?: boolean;
   icon?: ReactNode;
   label: ReactNode;
+  /** Hover text, shown in a Workbench tooltip. */
   title?: string;
   value: T;
 };
@@ -58,30 +61,30 @@ export default function RadioRow<T extends string>({
       {options.map((option, index) => {
         const selected = option.value === value;
         return (
-          <button
-            type="button"
-            aria-checked={selected}
-            aria-label={option.ariaLabel}
-            className={`
-              inline-flex min-w-0 items-center gap-1 rounded-full border font-medium leading-none transition
-              focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft disabled:cursor-not-allowed disabled:opacity-45
-              ${size === "comfortable" ? "px-2.5 py-1.5 text-detail" : "px-2 py-1 text-[0.78em]"}
-              ${selected
-                ? "border-[color-mix(in_srgb,var(--text)_22%,transparent)] bg-[color-mix(in_srgb,var(--bg)_82%,transparent)] text-text"
-                : "border-transparent hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:text-text"}
-            `}
-            disabled={disabled || option.disabled}
-            key={option.value}
-            onClick={() => onChange(option.value)}
-            onKeyDown={(event) => selectFromKeyboard(event, index)}
-            ref={(node) => { optionRefs.current[index] = node; }}
-            role="radio"
-            tabIndex={index === selectedIndex ? 0 : -1}
-            title={option.title}
-          >
-            {option.icon ?? null}
-            <span className="-my-[0.15em] truncate py-[0.15em]">{option.label}</span>
-          </button>
+          <Tooltip content={option.title} enabled={Boolean(option.title)} key={option.value}>
+            <button
+              type="button"
+              aria-checked={selected}
+              aria-label={option.ariaLabel}
+              className={`
+                inline-flex min-w-0 items-center gap-1 rounded-full border font-medium leading-none transition
+                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft disabled:cursor-not-allowed disabled:opacity-45
+                ${size === "comfortable" ? "px-2.5 py-1.5 text-detail" : "px-2 py-1 text-[0.78em]"}
+                ${selected
+                  ? "border-[color-mix(in_srgb,var(--text)_22%,transparent)] bg-[color-mix(in_srgb,var(--bg)_82%,transparent)] text-text"
+                  : "border-transparent hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:text-text"}
+              `}
+              disabled={disabled || option.disabled}
+              onClick={() => onChange(option.value)}
+              onKeyDown={(event) => selectFromKeyboard(event, index)}
+              ref={(node) => { optionRefs.current[index] = node; }}
+              role="radio"
+              tabIndex={index === selectedIndex ? 0 : -1}
+            >
+              {option.icon ?? null}
+              <span className="-my-[0.15em] truncate py-[0.15em]">{option.label}</span>
+            </button>
+          </Tooltip>
         );
       })}
     </div>
