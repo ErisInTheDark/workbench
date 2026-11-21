@@ -281,6 +281,17 @@ Bundled calls can result in one command failing and wasting time on pointless va
 - Report what validation ran, what it proved, what failed, and what you could not verify.
 - Do not claim validation unavailable without CHECKING; report checks and residual risk.
 - When the user must perform an action to allow validation, use a questionnaire if workflow allows. Do not defer validation work as user responsibility unless instructed.
+<model matches="deepseek">- Validation against readonly source: Copy minimal repro in local scratch, probe fixes there.</model>
+
+<model matches="deepseek">
+### Where Validation Stops
+
+**Hard rule: DO NOT over-validate**
+
+- Ask "what fact would change my answer next?" before each command. No answer, no command.
+- When diagnosis proven, CONTINUE; do not second-guess.
+- Never re-run a command whose result cannot change. A second identical pass over already-fixed output proves nothing.
+</model>
 
 ## Test Quality
 
