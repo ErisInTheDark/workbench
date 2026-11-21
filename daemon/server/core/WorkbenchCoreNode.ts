@@ -612,7 +612,7 @@ function createWorkbenchCoreFeature(
       // User steers wait in the transcript's held steers; agent messages in the message waits' undelivered mail.
       getProcessWorkbenchAgentMcpRequestRegistry().activateUndeliveredMessages(undeliveredMessagesOwner, async threadId => [
         ...await database.readTranscriptHasUndeliveredUserSteer(threadId) ? [{}] : [],
-        ...messages.undeliveredSenders(threadId).map(senderThreadId => ({ senderThreadId })),
+        ...messages.undeliveredSenders(threadId),
       ]);
       // Mail carried across a reload can outlive a delivery an earlier generation missed; the transcript is the truth.
       void (async () => {

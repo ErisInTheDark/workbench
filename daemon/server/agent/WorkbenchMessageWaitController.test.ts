@@ -76,7 +76,7 @@ test("a steer delivered while still admitting never becomes mail, across a reloa
     successor.admitted(seen, true);
     assert.deepEqual(successor.undeliveredSenders("caller"), []);
     successor.admitted(unseen, true);
-    assert.deepEqual(successor.undeliveredSenders("caller"), ["first"]);
+    assert.deepEqual(successor.undeliveredSenders("caller"), [{ senderThreadId: "first" }]);
   } finally {
     successor.dispose();
   }
@@ -126,7 +126,10 @@ test("another sender's undelivered mail interrupts a new wait, unless a selected
   owner.receive("caller", message("first", "selected reply"));
   assert.deepEqual(await waited, { kind: "interrupted" }, "the caller has not seen the earlier mail, so it must not sit waiting");
   assert.deepEqual(await owner.wait(input("again", "caller", ["first"]), signal), received("first", "selected reply"));
-  assert.deepEqual(owner.undeliveredSenders("caller"), ["unselected"]);
+  assert.deepEqual(owner.undeliveredSenders("caller"), [{ senderThreadId: "unselected" }]);
+  owner.receive("caller", { ...message("mcp:wb", "events"), senderServer: "wb" });
+  assert.deepEqual(owner.undeliveredSenders("caller").at(-1), { senderThreadId: "mcp:wb", senderServer: "wb" },
+    "undelivered events keep their server, so a shell yield attaching later still yields to them");
   owner.dispose();
 });
 

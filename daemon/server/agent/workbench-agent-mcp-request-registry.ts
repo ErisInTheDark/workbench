@@ -7,7 +7,8 @@
  * - WorkbenchAgentMcpYieldedShell: one transcript reference naming a still-running yielded shell, with its command.
  * - WorkbenchAgentMcpShellLimit/WorkbenchAgentMcpShellPolicyStop: a parent's policy cap on one subagent shell, and a command it stopped.
  * - WorkbenchAgentBatchTurn: how a serial call's turn in its provider tool batch ended.
- * - WorkbenchAgentMcpUndeliveredMessage: one message admitted for a thread that its agent has not received; a sender marks an agent message.
+ * - WorkbenchAgentMcpUndeliveredMessage: one message admitted for a thread that its agent has not received; a sender marks an agent message,
+ *   a server MCP events.
  * - WorkbenchAgentMcpRequestRegistry: own MCP request cancellation, steer interruption of waits and shell yield windows (including those
  *   attaching while a message is undelivered), user stops of shells and stoppable calls, shell queue skips, agent stops of yielded shells, yielded shells running on until collected or their turn ends, provider tool batches
  *   and serial call turns, wait, shell-queue and windowed live shell output and yield observation, reload-safe command re-entry, the current MCP
@@ -106,6 +107,8 @@ type WorkbenchAgentMcpShellRunner = (
 
 export interface WorkbenchAgentMcpUndeliveredMessage {
   senderThreadId?: string;
+  /** The MCP server whose events the message carries. */
+  senderServer?: string;
 }
 
 type WorkbenchAgentMcpUndeliveredMessageReader = (threadId: WorkbenchThreadId) => Promise<readonly WorkbenchAgentMcpUndeliveredMessage[]>;
@@ -267,6 +270,8 @@ const STEER_INTERRUPTION_KEY = Symbol.for("workbench.agentMcpSteerInterruption.v
 const BACKGROUND_CLIENT_SCOPE = "background-shells";
 /** Message waits answer agent messages themselves; shell time is command work, never a wait on other agents. */
 const AGENT_MESSAGE_IGNORED_TOOLS = ["message_wait", "shell", "shell_wait", "shell_stop"] as const;
+/** Events are what a listening thread waits for, so they reach shells like a user steer; message waits still answer them. */
+const MCP_EVENT_IGNORED_TOOLS = ["message_wait"] as const;
 
 /** Agents only receive input once their call returns; a Code mode cell retrying the wait in place never would. */
 function describeSteerInterruption(source: string) {
@@ -1133,8 +1138,13 @@ export class WorkbenchAgentMcpRequestRegistry {
     return interrupted + this.interruptQueuedWaits(workbenchThreadId, reason, excludedToolNames);
   }
 
-  /** A message admitted for the thread interrupts its waits; an agent message skips `AGENT_MESSAGE_IGNORED_TOOLS`. */
-  interruptForSteer(threadId: WorkbenchThreadId, senderThreadId?: string) {
+  /** A message admitted for the thread interrupts its waits; no sender marks a user steer, which skips none. */
+  interruptForSteer(threadId: WorkbenchThreadId, { senderThreadId, senderServer }: WorkbenchAgentMcpUndeliveredMessage = {}) {
+    if (senderServer) {
+      return this.interruptThreadWaits(
+        threadId, describeSteerInterruption(`events from MCP server ${JSON.stringify(senderServer)}`), MCP_EVENT_IGNORED_TOOLS,
+      );
+    }
     return senderThreadId
       ? this.interruptThreadWaits(
         threadId, describeSteerInterruption(`an agent message from thread ${senderThreadId}`), AGENT_MESSAGE_IGNORED_TOOLS,
@@ -1152,7 +1162,7 @@ export class WorkbenchAgentMcpRequestRegistry {
     if (!threadId || !source) return;
     void source.read(threadId).then(messages => {
       if (!takesSteer(entry)) return;
-      for (const { senderThreadId } of messages) this.interruptForSteer(threadId, senderThreadId);
+      for (const message of messages) this.interruptForSteer(threadId, message);
     }, (error: unknown) => {
       logProcess({ source: "MCP", subject: `thread ${threadId.slice(0, 8)} wait undelivered-message check`, status: "failed", error });
     });

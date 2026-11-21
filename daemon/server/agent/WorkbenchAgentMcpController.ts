@@ -240,7 +240,7 @@ const USER_MESSAGE_TOOL: Tool = {
 
 const SHELL_WAIT_TOOL: Tool = {
   name: WORKBENCH_SHELL_WAIT_MCP_TOOL_NAME,
-  description: "Wait for a shell that yield_ms backgrounded, then return its result. Workbench Long Wait; user steers interrupt it.",
+  description: "Wait for a shell that yield_ms backgrounded, then return its result. Workbench Long Wait; user steers and MCP events interrupt it.",
   inputSchema: toolJsonSchema(getWorkbenchMcpShellWaitInputSchema(), "input") as Tool["inputSchema"],
   annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: false, readOnlyHint: true },
   _meta: CODE_MODE_META,
@@ -756,7 +756,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
   }
 
   /**
-   * `shell_wait` and `shell_stop` are long waits: user steers interrupt them, `shell_wait`'s `timeoutMs` ends it, and they
+   * `shell_wait` and `shell_stop` are long waits: user steers and MCP events interrupt them, `shell_wait`'s `timeoutMs` ends it, and they
    * outlive reloads. Only the caller's own thread can stop or collect a shell, so the caller resolves before the wait
    * detaches; `shell_stop` stops the shell first, then collects its stopped (or already finished) result.
    */

@@ -56,7 +56,8 @@ export interface WorkbenchProviderNativeLocations {
 }
 
 export interface WorkbenchProviderHandleOptions {
-  interruptSteerWaits: (threadId: string, senderThreadId?: string) => void;
+  /** No sender marks a user steer. */
+  interruptSteerWaits: (threadId: string, sender?: Pick<WorkbenchAgentMessage, "senderThreadId" | "senderServer">) => void;
   nativeLocations?: WorkbenchProviderNativeLocations;
   instructionSelection?: Pick<WorkbenchThreadInstructionSelectionController, "resolve" | "activateSkills" | "record">;
   messageAdmission?: WorkbenchThreadAutoCompactController["run"];
@@ -85,8 +86,8 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
     private readonly options: WorkbenchProviderHandleOptions,
   ) {}
 
-  private admitted<T extends { kind: "started" | "steered" }>(threadId: string, result: T, senderThreadId?: string): T {
-    if (result.kind === "steered") this.options.interruptSteerWaits(threadId, senderThreadId);
+  private admitted<T extends { kind: "started" | "steered" }>(threadId: string, result: T, message?: WorkbenchAgentMessage): T {
+    if (result.kind === "steered") this.options.interruptSteerWaits(threadId, message);
     return result;
   }
 
@@ -239,7 +240,7 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
         await tracking?.settle(steered);
       }
       if (result.kind === "held" || result.kind === "queued") return result;
-      const admitted = this.admitted(input.threadId, result, input.message.senderThreadId);
+      const admitted = this.admitted(input.threadId, result, input.message);
       await this.publishMessageAdmission(input.threadId, admitted);
       return admitted;
     },

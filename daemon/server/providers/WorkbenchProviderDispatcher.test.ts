@@ -163,10 +163,24 @@ test("only steered agent messages wait in undelivered mail; one that starts a tu
     assert.deepEqual(owner.undeliveredSenders(threadId), []);
     kind = "steered";
     await send();
-    assert.deepEqual(owner.undeliveredSenders(threadId), ["child"]);
+    assert.deepEqual(owner.undeliveredSenders(threadId), [{ senderThreadId: "child" }]);
   } finally {
     owner.dispose();
   }
+});
+
+test("a steered MCP event interrupts waits as its server's events, not as an agent message", async () => {
+  const threadId = WorkbenchThreadIdSchema.parse("listener");
+  const provider = { threads: { messageAgent: async () => ({ kind: "steered", turnId: "turn" }) } } as unknown as WorkbenchProvider;
+  let server: string | undefined;
+  const handle = new WorkbenchProviderDispatcher(
+    async (_definition, operation) => operation(provider),
+    { interruptSteerWaits: (_threadId, sender) => { server = sender?.senderServer; } },
+  ).get("claude");
+  await handle.threads.messageAgent({
+    threadId, cwd: "C:/repo", message: { senderThreadId: "mcp:wb", senderServer: "wb", senderName: "wb", message: "timer fired" },
+  });
+  assert.equal(server, "wb");
 });
 
 test("a steer its model saw before admission returned never becomes undelivered mail", async () => {

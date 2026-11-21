@@ -14,9 +14,9 @@ import WorkbenchProviderHandle from "./WorkbenchProviderHandle";
 import type { WorkbenchProviderHandleOptions, WorkbenchProviderHiddenTurn } from "./WorkbenchProviderHandle";
 import { getProcessWorkbenchAgentMcpRequestRegistry } from "../agent/workbench-agent-mcp-request-registry";
 
-function interruptSteerWaits(threadId: string, senderThreadId?: string) {
-  getProcessWorkbenchAgentMcpRequestRegistry().interruptForSteer(WorkbenchThreadIdSchema.parse(threadId), senderThreadId);
-}
+const interruptSteerWaits: WorkbenchProviderHandleOptions["interruptSteerWaits"] = (threadId, sender) => {
+  getProcessWorkbenchAgentMcpRequestRegistry().interruptForSteer(WorkbenchThreadIdSchema.parse(threadId), sender);
+};
 
 export type WorkbenchProviderDispatcherOptions = Partial<WorkbenchProviderHandleOptions>;
 

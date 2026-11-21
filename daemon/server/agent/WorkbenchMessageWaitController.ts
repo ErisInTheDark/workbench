@@ -132,8 +132,10 @@ export default class WorkbenchMessageWaitController {
   }
 
   /** Senders of mail admitted for `threadId` that its model has not seen yet. */
-  undeliveredSenders(threadId: string) {
-    return (this.inbox.get(threadId) ?? []).map(message => message.senderThreadId);
+  undeliveredSenders(threadId: string): Pick<WorkbenchAgentMessage, "senderThreadId" | "senderServer">[] {
+    return (this.inbox.get(threadId) ?? []).map(({ senderThreadId, senderServer }) => ({
+      senderThreadId, ...(senderServer ? { senderServer } : {}),
+    }));
   }
 
   /** A selected sender's mail answers the wait; any other mail the caller has not seen interrupts it. */
