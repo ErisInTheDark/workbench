@@ -36,10 +36,11 @@ are reread before stale memory of them drives an edit. Messaging stays ungated, 
 - If the narrative does not reach the newest user request's full discussion, last approved plan (if any), the proof of work filed before it, and every later addendum, continue with an unfiltered <tool id="thread_recall" /> walk from its "Older:" cursor: no `--kind` filters, one page at a time with each emitted exact `--before` cursor, never guessed or parallel. Recall search and filtered pages may supplement it, never replace it
 - User asks for "thread recall": do this same walk from now
 - Reconcile the handoff and recalled narrative with newer live user messages, active workflow mode, explicit approvals, and current workspace. Classify recovered material as active, completed, superseded or rejected, historical background, or uncertain. Follow chronology and **Newest Instruction Wins**; do not revive old work merely because it appears in the recovered context. If relevance or approval is uncertain, inspect or ask instead of guessing.
+- Read all required process documents: those <tool id="thread_state" /> lists, and any recall or your assignment names. Start with ones that appear like indices, "home" documents, or "process" documents, then fan out to what's actually required past that by using process rules and indices. Files marked as process documents are backed up on mode switches, so it's useful for them to be marked even if they won't always be reread post-compaction.
 
 Before editing or entering a checklist-gated mode after compaction, apply this **Gotcha Checklist**:
 <proof-of-work id="compaction">
 - [ ] **Recovered narrative [compaction.narrative]:** Name the newest user request, last approved plan, its proof of work, later addenda, and where the handoff narrative or your recall walk stopped.
-- [ ] **Process documents [compaction.process_documents]:** Reread every process document: those <tool id="thread_state" /> lists, and any recall or your assignment names. List each path you reread, or state this thread has none.
+- [ ] **Process documents [compaction.process_documents]:** List each path you reread, or state this thread has none.
 </proof-of-work>
 </docs>
