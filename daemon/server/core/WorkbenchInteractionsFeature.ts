@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchInteractionsFeature: build questionnaires, approval review, live approvals (daemon-thread patches inside
- *   approved machine claims auto-allow), questionnaire-held steers and questionnaire responses, and read a thread's shown
- *   approval prompt.
+ *   approved machine claims auto-allow), the admission holds user messages and answers wait in, questionnaire-held steers and
+ *   questionnaire responses, and read a thread's shown approval prompt.
  */
 import path from "node:path";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -25,6 +25,8 @@ import type WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDisp
 import WorkbenchQuestionnaireController from "../interactions/WorkbenchQuestionnaireController";
 import WorkbenchQuestionnaireResponseController from "../interactions/WorkbenchQuestionnaireResponseController";
 import WorkbenchQuestionnaireSteerController from "../interactions/WorkbenchQuestionnaireSteerController";
+import WorkbenchInputAdmissionController from "../thread/WorkbenchInputAdmissionController";
+import type { ThreadAutoCompactCause } from "workbench-shared/workbench/settings/thread-auto-compact";
 import type WorkbenchThreadStateFeature from "../thread/WorkbenchThreadStateFeature";
 import type WorkbenchThreadTurnLiveness from "../turn/WorkbenchThreadTurnLiveness";
 import type WorkbenchTranscriptReader from "../transcript/WorkbenchTranscriptReader";
@@ -38,6 +40,7 @@ export default class WorkbenchInteractionsFeature {
   readonly approvals: WorkbenchApprovalController;
   readonly questionnaireSteers: WorkbenchQuestionnaireSteerController;
   readonly questionnaireResponses: WorkbenchQuestionnaireResponseController;
+  readonly admissions: WorkbenchInputAdmissionController;
 
   constructor(ports: {
     context: Pick<DaemonProcessContext, "broadcastProviderNotification">;
@@ -58,6 +61,7 @@ export default class WorkbenchInteractionsFeature {
     transcriptReader: Pick<WorkbenchTranscriptReader, "heldSteers">;
     publishRuntime(threadId: string, change: Partial<ThreadRuntime>): void;
     gitArc: Pick<WorkbenchGitArcFeature, "checkActiveClaimPaths">;
+    knownAutoCompactCause(threadId: string): ThreadAutoCompactCause | null;
     log: ProcessLogPort;
   }) {
     const { identities, lookup, projectCatalog, threadState, agentContext, transcript } = ports;
@@ -120,6 +124,12 @@ export default class WorkbenchInteractionsFeature {
         return (await ports.gitArc.checkActiveClaimPaths(identity.projectRoot, identity.threadId, absolute)).allowed;
       },
     }, ports.approvalHandoff);
+    const admissions = this.admissions = new WorkbenchInputAdmissionController({
+      record: transcript.record.bind(transcript),
+      readHeldSteers: threadId => ports.transcriptReader.heldSteers(threadId),
+      now: Date.now,
+      log: ports.log,
+    });
     const questionnaireSteers = this.questionnaireSteers = new WorkbenchQuestionnaireSteerController({
       hasPendingQuestionnaire: async threadId => {
         const entry = await lookup.entry(threadId);
@@ -153,6 +163,13 @@ export default class WorkbenchInteractionsFeature {
         return turnId ? WorkbenchTurnIdSchema.parse(turnId) : null;
       },
       state: threadState.controller,
+      admissions,
+      readHeldSteers: threadId => ports.transcriptReader.heldSteers(threadId),
+      readPendingQuestionnaire: async threadId => {
+        const entry = await lookup.entry(threadId);
+        return entry && "pendingQuestionnaire" in entry ? entry.pendingQuestionnaire ?? null : null;
+      },
+      knownAutoCompactCause: threadId => ports.knownAutoCompactCause(threadId),
     });
   }
 

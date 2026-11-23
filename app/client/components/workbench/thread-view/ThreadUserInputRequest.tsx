@@ -50,6 +50,7 @@ import AutoCompactSendBadge, { autoCompactSendLabel } from "./AutoCompactSendBad
 import AutoCompactSendMenu from "./AutoCompactSendMenu";
 import { getQuestionnaireEnterAction } from "./thread-composer-controls";
 import useCompactSendHold, { COMPACT_SEND_HOLD_MS } from "./use-compact-send-hold";
+import { questionnaireDraftResponse } from "./questionnaire-draft-response";
 
 function joinClasses (...values: Array<string | false | null | undefined>) {
   return values.filter(Boolean).join(" ");
@@ -298,20 +299,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
   };
 
   const handleSubmit = async (skipAutoCompact = isShiftPressed) => {
-    const answers: WorkbenchUserInputResponse["answers"] = {};
-    for (const question of request.questions) {
-      const selectedQuestionValues = selectedValues[question.id] ?? [];
-      const customValue = customValues[question.id]?.trim();
-
-      answers[question.id] = {
-        answers: [
-          ...selectedQuestionValues,
-          ...(customValue ? [customValue] : []),
-        ],
-      };
-    }
-
-    await submitResponse({ answers }, attachments, customValues, skipAutoCompact);
+    await submitResponse(questionnaireDraftResponse(request, { selectedValues, customValues }), attachments, customValues, skipAutoCompact);
   };
 
   const handleQuickResponse = async (

@@ -162,7 +162,7 @@ async function verifyOpenCodeSteerCuts(input: {
         threadId, clientMessageId: randomUUID(), intent: "steer", expectedTurnId: turnId,
         input: [{ type: "text", text: steer, text_elements: [] }],
       });
-      assert.deepEqual(steered, { kind: "steered", turnId });
+      assert.deepEqual(steered, { kind: "queued" }, "a steer is held the moment it arrives, before any routing");
       if (cut) assert.equal(await cut, wire, "The steer must end the held reasoning response");
       const projection = await owner.waitTurn(turnId);
       assert.equal(projection.turns[0]?.id, turnId, "A cut must continue the same Workbench turn");
@@ -421,9 +421,12 @@ async function verifyCodexFirstTurn(
     assert.equal(read.thread.model, thread.model);
     assert.equal(read.thread.reasoningEffort, profile.reasoningEffort);
     const items = read.thread.turns.flatMap(turn => turn.items);
+    // The shell's output reaches the agent as structured stdout beside its exit-code text.
+    const shells = items.flatMap(item => item.type === "mcpToolCall" && item.tool === "shell"
+      ? [{ status: item.status, result: JSON.stringify(item.result ?? null).slice(0, 400) }] : []);
     assert.ok(items.some(item => item.type === "mcpToolCall" && item.tool === "shell"
-      && item.status === "completed" && JSON.stringify(item.result?.content).includes(gate.gateProof)),
-    "Held Workbench shell result must contain the command proof");
+      && item.status === "completed" && JSON.stringify(item.result).includes(gate.gateProof)),
+    `Held Workbench shell result must contain the command proof; shells: ${JSON.stringify(shells)}`);
     assert.ok(items.some(item => item.type === "mcpToolCall" && item.tool === "shell"
       && item.status === "completed" && JSON.stringify(item.result?.content).includes("Exit code: 0")),
     "Held Workbench shell must exit successfully");
@@ -746,11 +749,16 @@ test("selected providers complete the shared thread boundary journey in one clon
     const steerIntoActiveTurn = async (id: string) => {
       await waitHeldTool(id, activeProof);
       if (attachmentInput.length) fakeModel!.expectNextClaudeImages(steerProof, attachmentData);
+      const clientMessageId = randomUUID();
       const result = await runtime.daemon.threads.message({
-        threadId: threadId!, clientMessageId: randomUUID(), intent: "steer", expectedTurnId: id,
+        threadId: threadId!, clientMessageId, intent: "steer", expectedTurnId: id,
         input: [{ type: "text", text: steerText, text_elements: [] }, ...attachmentInput],
       });
-      assert.deepEqual(result, { kind: "steered", turnId: id });
+      assert.deepEqual(result, { kind: "queued" }, "a steer is held the moment it arrives, before any routing");
+      // Routing hands that one hold to the provider's steer: never a second copy, never left admission-owned.
+      await waitForFact(async () => (await runtime.daemon.threads.history.steers({ threadId: threadId! })).data
+        .filter(entry => entry.clientUserMessageId === clientMessageId),
+      entries => entries.length === 1 && !entries[0]!.entryKey.startsWith("admission:") && entries[0]!.turnId === id);
       assert.ok(journeyGate);
       const releasedAt = Date.now();
       await journeyGate.release(activeProof);
@@ -830,7 +838,8 @@ test("selected providers complete the shared thread boundary journey in one clon
         "Provider attachment labels must not become canonical user text");
       assert.equal(delivered.content.filter(part => part.type === "image").length, attachmentInput.length);
     }
-    assert.equal((await answer(liveQuestion, "live-answer", liveProof)).route, "live");
+    // Admitted at once, then delivered to the live waiter: its history entry stays on the active turn.
+    assert.equal((await answer(liveQuestion, "live-answer", liveProof)).route, "admitted");
     const heldQuestion = await pending("held-answer");
     assert.equal(heldQuestion.turnId, activeTurn);
     assert.ok(JSON.stringify(await durable()).includes(liveProof));
@@ -912,8 +921,9 @@ test("selected providers complete the shared thread boundary journey in one clon
     const stopText = journey.stop(stopProof);
     fakeModel?.expectNextConversationText(skillProof, "<wb:skills-changed>", listedSkillName);
     if (attachmentInput.length) fakeModel!.expectNextClaudeImages(stopProof, attachmentData);
-    const started = await runtime.daemon.threads.message({
-      threadId, clientMessageId: randomUUID(), intent: "continue",
+    const stopMessageId = randomUUID();
+    const admitted = await runtime.daemon.threads.message({
+      threadId, clientMessageId: stopMessageId, intent: "continue",
       input: [
         { type: "text", text: stopText, text_elements: [] },
         { type: "skill", name: skillName, path: skillPath },
@@ -921,8 +931,8 @@ test("selected providers complete the shared thread boundary journey in one clon
       ],
       context: { workflowIds: [] },
     });
-    assert.ok(started.kind === "started");
-    const stoppedTurn = started.turn.id;
+    assert.equal(admitted.kind, "queued");
+    const stoppedTurn = await owner.turnCarrying(stopMessageId);
     await waitHeldTool(stoppedTurn, stopProof);
     if (attachmentInput.length) {
       const userMessage = (await durable()).turns.find(turn => turn.id === stoppedTurn)?.items.find(item => item.type === "userMessage");

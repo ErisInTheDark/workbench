@@ -5,9 +5,11 @@
  * - CompactionQueueHandoff: queued messages a retiring generation hands to the current one.
  * - heldSteerInput: convert message input to held-steer history input with explicit placeholders.
  * - default WorkbenchThreadCompactionController: own canonical compaction admission (the agent's hidden compaction turn runs inside it),
- *   failure settlement and the compaction queue: in-admission delivery, generation handoff and stranded-hold retirement.
+ *   failure settlement and the compaction queue: in-admission delivery that opens the fresh session before any triggering hidden
+ *   turn, adoption of admission holds, generation handoff and stranded-hold retirement.
  */
 import { randomUUID } from "node:crypto";
+import { heldSteerEntryKey } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
 import type WorkbenchThreadAdmissionController from "../thread/WorkbenchThreadAdmissionController";
@@ -17,7 +19,7 @@ import type { WorkbenchThreadMessage } from "workbench-shared/workbench/thread/t
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
 import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import {
-  WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId, type WorkbenchTurnId,
+  WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchItemId, type WorkbenchThreadId, type WorkbenchTurnId,
 } from "workbench-shared/workbench/identity";
 
 type CompactionProvider = {
@@ -25,7 +27,10 @@ type CompactionProvider = {
 };
 
 export type QueuedThreadMessage = Pick<Extract<WorkbenchThreadMessage, { intent: "continue" | "newTurn" }>,
-  "clientMessageId" | "input" | "intent" | "context">;
+  "clientMessageId" | "input" | "intent" | "context"> & {
+  /** The admission hold this message already shows as; the queue's hold adopts it instead of adding a second bubble. */
+  heldItemId?: WorkbenchItemId;
+};
 
 export type CompactionQueueDelivery = (message: QueuedThreadMessage, ticket: WorkbenchThreadAdmissionTicket) => Promise<unknown>;
 
@@ -38,10 +43,15 @@ export interface CompactionQueueHandoff {
 
 type HeldEntry = Extract<Parameters<DaemonTranscriptRegistration["record"]>[0][number], { kind: "steer" }>;
 
+interface HeldCopy {
+  entry: HeldEntry["entry"];
+  publicItemId: WorkbenchItemId | undefined;
+}
+
 interface QueuedSlot {
   message: QueuedThreadMessage;
   /** The pending held steer once recorded; null while recording or after recording failed. */
-  held: HeldEntry["entry"] | null;
+  held: HeldCopy | null;
   recording: Promise<void>;
 }
 
@@ -62,7 +72,10 @@ interface QueueRun<T> {
   /** The agent compacts inside its live turn instead of a hidden one; settles when that compaction ends. */
   live?: Promise<void>;
   signal?: AbortSignal;
-  /** The admission that triggered compaction; it runs after compaction and before the queue, in send order. */
+  /**
+   * The Workbench admission that triggered compaction (a hidden turn). It runs after the queue opened the fresh session, so a
+   * continuation sees that newer input and stands down; senders that must open the session join the queue instead.
+   */
   then?: () => Promise<T>;
   adopted?: { handoff: CompactionQueueHandoff; deliver: CompactionQueueDelivery };
 }
@@ -221,7 +234,7 @@ export default class WorkbenchThreadCompactionController {
       const entry: HeldEntry["entry"] = {
         threadId: WorkbenchThreadIdSchema.parse(threadId),
         turnId: await queue.turnId,
-        entryKey: `compaction:${message.clientMessageId}`,
+        entryKey: heldSteerEntryKey("compaction", message.clientMessageId),
         input: heldSteerInput(message.input),
         status: "pending",
         attemptedAt: this.ports.now(),
@@ -233,8 +246,9 @@ export default class WorkbenchThreadCompactionController {
         dispatchSequence,
         error: null,
       };
-      await this.ports.record([{ kind: "steer", entry, observedAt: this.ports.now() }], { source: "workbench" });
-      slot.held = entry;
+      const publicItemId = message.heldItemId;
+      await this.ports.record([{ kind: "steer", entry, ...(publicItemId ? { publicItemId } : {}), observedAt: this.ports.now() }], { source: "workbench" });
+      slot.held = { entry, publicItemId };
     })();
     slot.recording = recording.catch(() => {});
     queue.slots.push(slot);
@@ -288,18 +302,13 @@ export default class WorkbenchThreadCompactionController {
     }
     queue.closed = true;
     if (native) this.ports.setCompacting?.(threadId, false);
-    let result: T | undefined;
     try {
-      if (!failure && options.then) result = await options.then();
+      await this.settle(threadId, queue, outcome, ticket);
     } finally {
-      try {
-        await this.settle(threadId, queue, outcome, ticket);
-      } finally {
-        if (this.queues.get(threadId) === queue) this.queues.delete(threadId);
-      }
+      if (this.queues.get(threadId) === queue) this.queues.delete(threadId);
     }
     if (failure) throw failure;
-    return result;
+    return options.then ? await options.then() : undefined;
   }
 
   /** Completed compaction delivers the queue in its own admission; failure leaves it undelivered; retirement hands it off. */
@@ -311,9 +320,9 @@ export default class WorkbenchThreadCompactionController {
         source: "THREAD", subject: `${threadId} compaction queue`, status: "refused", detail: `${lost} queued message(s) could not be held`,
       });
     }
-    const held = queue.slots.flatMap(slot => slot.held ? [{ message: slot.message, entry: slot.held }] : []);
+    const held = queue.slots.flatMap(slot => slot.held ? [{ message: slot.message, copy: slot.held }] : []);
     if (!held.length) return;
-    const entries = held.map(({ entry }) => entry);
+    const entries = held.map(({ copy }) => copy);
     const messages = held.map(({ message }) => message);
     if (outcome === "failed") {
       await this.resolveHeld(threadId, entries, "failed", COMPACTION_FAILED_ERROR);
@@ -340,7 +349,7 @@ export default class WorkbenchThreadCompactionController {
   }
 
   /** The current generation adopts the queue; only when nothing can is it left undelivered for resend. */
-  private handOff(threadId: string, entries: readonly HeldEntry["entry"][], handoff: CompactionQueueHandoff) {
+  private handOff(threadId: string, entries: readonly HeldCopy[], handoff: CompactionQueueHandoff) {
     const adopted = this.ports.handoff?.(threadId, handoff)
       ?? Promise.reject(new Error("No current admission can adopt this compaction queue."));
     void adopted.catch(async (error: unknown) => {
@@ -351,15 +360,16 @@ export default class WorkbenchThreadCompactionController {
 
   private async resolveHeld(
     threadId: string,
-    entries: readonly HeldEntry["entry"][],
+    entries: readonly HeldCopy[],
     status: "dismissed" | "failed" | "interrupted",
     error: string | null,
   ) {
     const now = this.ports.now();
     try {
-      await this.ports.record(entries.map(entry => ({
+      await this.ports.record(entries.map(({ entry, publicItemId }) => ({
         kind: "steer" as const,
         entry: { ...entry, status, resolvedAt: now, error: status === "failed" ? error : null },
+        ...(publicItemId ? { publicItemId } : {}),
         observedAt: now,
       })), { source: "workbench" });
     } catch (recordError) {

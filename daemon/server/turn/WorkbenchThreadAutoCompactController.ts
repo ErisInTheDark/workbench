@@ -4,12 +4,14 @@
  * - ThreadAutoCompactTarget: observed thread identity for status publication.
  * - ThreadAutoCompactRuntime: latest turn, status and liveness a decision weighs.
  * - AutoCompactAdmissionOptions/AutoCompactDueError: a send's compaction policy and expectation, and the bounce when it expected none.
- * - AutoCompactRunOptions: one admission's policy, held lane ticket, per-cause choice, and hold run instead of compacting a due thread.
+ * - AutoCompactRunOptions: one admission's policy, held lane ticket, per-cause choice, hold run instead of compacting a due thread, and
+ *   the queued message a compacting admission becomes instead.
  * - QueuedMessageDelivery: admit one message directly, or inside the admission whose ticket it carries.
  * - default WorkbenchThreadAutoCompactController: own observed eligibility and its cause (singly or from batched facts; size, idle or stale-prefix due) and
- *   compact-before-message policy, including held questionnaire answers, user and agent messages queued behind compaction, queues handed over by a
- *   retiring generation, bouncing sends that expected no compaction, and holding messages whose sender holds rather than compacts;
- *   also answers whether a thread's provider cache is cold, for compaction's route and auto resume.
+ *   compact-before-message policy, including held questionnaire answers, user and agent messages that head or join a compaction's queue,
+ *   queues handed over by a retiring generation, bouncing sends that expected no compaction, and holding messages whose sender holds
+ *   rather than compacts; also answers the cause it last published, and whether a thread's provider cache is cold, for compaction's
+ *   route and auto resume.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import {
@@ -77,11 +79,21 @@ export interface AutoCompactAdmissionOptions {
 /**
  * One admission's options: its compaction policy, the lane ticket it already holds, `whenDue` choosing by cause, and `hold`,
  * which a held thread runs inside the admission instead of compacting, returning what it returns. Without `whenDue`, `hold` holds every cause.
+ * `queueWhenDue` makes a compacting admission join the compaction's queue as its first message, so it opens the fresh session together
+ * with everything queued after it; the sender gets `queued` at once.
  */
 export type AutoCompactRunOptions<T> = AutoCompactAdmissionOptions & {
   admission?: WorkbenchThreadAdmissionTicket;
   whenDue?: (cause: ThreadAutoCompactCause) => ThreadAutoCompactAction;
   hold?: () => Promise<T>;
+  queueWhenDue?: {
+    message: QueuedThreadMessage;
+    deliver: QueuedMessageDelivery;
+    queued: T;
+    /** Asked inside the admission: true when the admission itself will hold the message, so it compacts and admits instead. */
+    heldInstead?: () => Promise<boolean>;
+  };
+  mark?: (phase: string) => void;
 };
 
 /** A send expected no compaction but one is due; nothing was delivered, and the thread now reports it will compact. */
@@ -203,7 +215,7 @@ export default class WorkbenchThreadAutoCompactController {
   async run<T>(
     threadId: string,
     provider: AdmissionProvider,
-    admit: () => Promise<T>,
+    admit: (ticket: WorkbenchThreadAdmissionTicket) => Promise<T>,
     options: AutoCompactRunOptions<T> = {},
   ): Promise<T> {
     this.lifetime.signal.throwIfAborted();
@@ -211,28 +223,51 @@ export default class WorkbenchThreadAutoCompactController {
       if (!this.admission.admits(threadId, options.admission)) {
         throw new Error("This admission ticket no longer holds the thread's message admission.");
       }
-      return await admit();
+      return await admit(options.admission);
     }
-    return await this.admission.run(threadId, async ticket => {
+    const mark = options.mark ?? (() => {});
+    // A queued sender is answered while its compaction still holds the lane.
+    const answered = Promise.withResolvers<T>();
+    const lane = this.admission.run(threadId, async ticket => {
+      mark("admission");
       const signal = this.lifetime.signal;
       signal.throwIfAborted();
       await this.compaction.retireStranded(threadId);
       // Choosing by cause needs the exact answer even when the thread is already due for size.
       const cause = options.skipAutoCompact ? null : (await this.decide(threadId, provider, undefined, options.whenDue ? "always" : "unlessDue")).cause;
+      mark("decision");
       const action = !cause ? "admit" : options.whenDue?.(cause) ?? (options.hold ? "hold" : "compact");
       if (action === "hold" || (action === "compact" && options.expectAutoCompact === false)) {
         await this.refreshAfterAdmission(threadId, provider);
-        if (options.hold) return await options.hold();
+        if (options.hold) {
+          answered.resolve(await options.hold());
+          return;
+        }
         throw new AutoCompactDueError();
       }
-      const result = action === "compact"
-        ? await this.compaction.compactInsideAdmission(threadId, provider, ticket, {
-          signal, then: async () => { signal.throwIfAborted(); return await admit(); },
-        }) as T
-        : await admit();
+      if (action === "compact" && options.queueWhenDue && !await options.queueWhenDue.heldInstead?.()) {
+        const { message, deliver, queued } = options.queueWhenDue;
+        const compacting = this.compaction.compactInsideAdmission(threadId, provider, ticket, { signal });
+        if (!await this.compaction.enqueue(threadId, message, (merged, queueTicket) => deliver(merged, { admission: queueTicket }))) {
+          throw new Error("The compaction queue closed before the message could join it.");
+        }
+        answered.resolve(queued);
+        await compacting;
+      } else {
+        answered.resolve(action === "compact"
+          ? await this.compaction.compactInsideAdmission(threadId, provider, ticket, {
+            signal, then: async () => { signal.throwIfAborted(); return await admit(ticket); },
+          }) as T
+          : await admit(ticket));
+      }
       await this.refreshAfterAdmission(threadId, provider);
-      return result;
     });
+    // After a queued answer, the queue settles its own messages: delivered by another generation, or left undelivered.
+    void lane.catch(error => {
+      answered.reject(error);
+      if (!this.lifetime.signal.aborted && !(error instanceof WorkbenchAdmissionDrainingError)) this.warn(threadId, error);
+    });
+    return await answered.promise;
   }
 
   /** Join the thread's running compaction queue, releasing the sender at once; false when nothing compacts. */
@@ -243,7 +278,7 @@ export default class WorkbenchThreadAutoCompactController {
 
   /**
    * A user message joins a running compaction's queue, or starts a due compaction as that queue's first message;
-   * either way the sender is released at once while compaction keeps admission. Otherwise it is delivered now.
+   * either way the sender is released at once while compaction keeps admission. Otherwise the admission that decided delivers it.
    */
   async submit(
     threadId: string,
@@ -253,48 +288,25 @@ export default class WorkbenchThreadAutoCompactController {
     options: AutoCompactAdmissionOptions & { mark?: (phase: string) => void } = {},
   ): Promise<WorkbenchThreadMessageSubmitResult> {
     this.lifetime.signal.throwIfAborted();
-    const mark = options.mark ?? (() => {});
-    const deliverQueued = (merged: QueuedThreadMessage, ticket: WorkbenchThreadAdmissionTicket) => deliver(merged, { admission: ticket });
     const joinedQueue = await this.queueBehindCompaction(threadId, message, deliver);
-    mark("compaction-queue");
+    options.mark?.("compaction-queue");
     if (joinedQueue) return { kind: "queued" };
     if (options.skipAutoCompact) return await deliver(message, { skipAutoCompact: true });
-    const queued = Promise.withResolvers<boolean | "due">();
-    const compaction = this.admission.run(threadId, async ticket => {
-      mark("admission");
-      const signal = this.lifetime.signal;
-      signal.throwIfAborted();
-      await this.compaction.retireStranded(threadId);
-      mark("stranded");
-      const decision = await this.decide(threadId, provider, undefined, "unlessDue");
-      mark("decision");
-      if (!decision.cause) {
-        queued.resolve(false);
-        return;
-      }
-      if (options.expectAutoCompact === false) {
-        await this.refreshAfterAdmission(threadId, provider);
-        queued.resolve("due");
-        return;
-      }
-      const compacting = this.compaction.compactInsideAdmission(threadId, provider, ticket, { signal });
-      try {
-        queued.resolve(await this.compaction.enqueue(threadId, message, deliverQueued));
-      } catch (error) {
-        queued.reject(error);
-      }
-      await compacting;
-      await this.refreshAfterAdmission(threadId, provider);
-    });
-    // A failure after queueing is settled by the queue itself: delivered by another generation, or left undelivered.
-    void compaction.catch(error => {
-      queued.reject(error);
-      if (!this.lifetime.signal.aborted && !(error instanceof WorkbenchAdmissionDrainingError)) this.warn(threadId, error);
-    });
-    const outcome = await queued.promise;
-    if (outcome === "due") return { kind: "autoCompactDue" };
-    if (outcome) return { kind: "queued" };
-    return await deliver(message, {});
+    try {
+      return await this.run<WorkbenchThreadMessageSubmitResult>(threadId, provider, ticket => deliver(message, { admission: ticket }), {
+        ...(options.expectAutoCompact !== undefined ? { expectAutoCompact: options.expectAutoCompact } : {}),
+        ...(options.mark ? { mark: options.mark } : {}),
+        queueWhenDue: { message, deliver, queued: { kind: "queued" } },
+      });
+    } catch (error) {
+      if (error instanceof AutoCompactDueError) return { kind: "autoCompactDue" };
+      throw error;
+    }
+  }
+
+  /** The cause this daemon last published for an observed thread, which is what its senders saw; null when unobserved. */
+  knownCause(threadId: string) {
+    return this.observed.get(threadId)?.cause ?? null;
   }
 
   /**

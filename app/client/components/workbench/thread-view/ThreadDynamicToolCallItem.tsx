@@ -20,11 +20,10 @@ import {
   getQuestionnaireTopicLabel,
   getSingleQuestionnaireSummaryLabel,
 } from "workbench-shared/workbench/thread/thread-questionnaire-transcript";
-import ThreadBubbleCopyButton from "./ThreadBubbleCopyButton";
 import Disclosure from "../../ui/Disclosure";
 import ThreadDurationText from "./ThreadDurationText";
-import MarkdownRender from "../../ui/MarkdownRender";
 import ThreadMessageTimestamp from "./ThreadMessageTimestamp";
+import ThreadQuestionnaireAnswerPairs from "./ThreadQuestionnaireAnswerPairs";
 import ThreadStepRow from "./ThreadStepRow";
 import ThreadSummaryText from "./ThreadSummaryText";
 import { ThreadHydratedToolCallDetails } from "./ThreadToolCallDetails";
@@ -225,40 +224,6 @@ function renderQuestionnaireHistorySummary (request: WorkbenchUserInputRequest |
   );
 }
 
-function ThreadQuestionnaireTranscriptPreview ({
-  answeredAt,
-  pairs,
-}: {
-  answeredAt: number | null;
-  pairs: Array<{ answerMarkdown: string; promptText: string }>;
-}) {
-  if (!pairs.length) {
-    return null;
-  }
-
-  return (
-    <div className="mt-2 flex w-full flex-col gap-2">
-      {pairs.map((pair, index) => (
-        <div key={`pair:${index}`} className="flex w-full flex-col gap-1.5">
-          {pair.promptText ? (
-            <div className="max-w-[34rem] whitespace-pre-wrap break-words text-[0.86em] leading-[1.55] text-text">
-              {pair.promptText}
-            </div>
-          ) : null}
-          <div className="group/thread-bubble relative ml-auto w-fit max-w-[min(42rem,86%)] rounded-[1.15rem] bg-fg/6 px-4 py-3 text-left leading-[1.55] text-text">
-            <MarkdownRender
-              className="text-[0.98em] leading-[1.55] [&_h3]:mb-[0.2em] [&_h3]:text-[1.15em] [&_p]:leading-[1.55]"
-              markdown={pair.answerMarkdown}
-            />
-            <ThreadBubbleCopyButton markdown={pair.answerMarkdown} side="right" />
-          </div>
-          <ThreadMessageTimestamp align="right" timestampSeconds={answeredAt === null ? null : answeredAt / 1_000} />
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function ThreadQuestionnaireHistorySummary ({
   answeredAt,
   isOpen,
@@ -276,7 +241,7 @@ function ThreadQuestionnaireHistorySummary ({
     <div className="flex min-w-0 flex-1 flex-col">
       <div className="min-w-0">{renderQuestionnaireHistorySummary(request)}</div>
       {!isOpen ? (
-        <ThreadQuestionnaireTranscriptPreview answeredAt={answeredAt} pairs={transcriptPairs} />
+        <ThreadQuestionnaireAnswerPairs answeredAt={answeredAt} pairs={transcriptPairs} />
       ) : null}
     </div>
   );

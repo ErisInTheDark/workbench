@@ -1,6 +1,7 @@
 /* No exports. Protect shared compaction admission (hidden-turn and live), failure settlement, in-admission queue delivery, generation handoff and stranded holds. */
 import assert from "node:assert/strict";
 import test from "node:test";
+import { WorkbenchItemIdSchema } from "workbench-shared/workbench/identity";
 import WorkbenchThreadAdmissionController, { WorkbenchAdmissionDrainingError } from "../thread/WorkbenchThreadAdmissionController";
 import WorkbenchThreadCompactionController, {
   type CompactionQueueHandoff, type QueuedThreadMessage,
@@ -12,7 +13,9 @@ const turnId = "00000000-0000-4000-8000-000000000002";
 function fixture() {
   const admission = new WorkbenchThreadAdmissionController();
   const observations: Array<{ phase?: string }> = [];
-  const steers: Array<{ entryKey: string; status: string; clientUserMessageId?: string | null; error: string | null }> = [];
+  const steers: Array<{
+    entryKey: string; status: string; clientUserMessageId?: string | null; error: string | null; publicItemId?: string | undefined;
+  }> = [];
   const retirements: string[] = [];
   const retired: Array<{ threadId: string; before: number }> = [];
   let stranded: string[] = [];
@@ -29,7 +32,7 @@ function fixture() {
     record: async entries => {
       for (const entry of entries) {
         if (entry.kind === "contextCompaction") observations.push(entry);
-        if (entry.kind === "steer") steers.push(entry.entry);
+        if (entry.kind === "steer") steers.push({ ...entry.entry, publicItemId: entry.publicItemId });
         if (entry.kind === "abandonedHolds") {
           retirements.push(entry.scope ?? "all");
           retired.push({ threadId: entry.threadId, before: entry.before });
@@ -201,6 +204,32 @@ test("queued messages are admitted inside the compaction's own admission, ahead 
   await Promise.all([operation, later]);
   assert.deepEqual(order, ["queued", "later"]);
   assert.deepEqual(f.steers.map(steer => steer.status), ["pending", "dismissed"]);
+});
+
+test("the queue opens the fresh session before the admission that triggered compaction, so that admission sees newer input", async () => {
+  const f = fixture();
+  const held = heldCompaction(f);
+  const order: string[] = [];
+  const operation = f.admission.run(threadId, ticket => f.owner.compactInsideAdmission(threadId, f.provider, ticket, {
+    then: async () => { order.push("then"); },
+  }));
+  await held.entered;
+  assert.equal(await f.owner.enqueue(threadId, message("first", "one"), async () => { order.push("queued"); }), true);
+  held.release();
+  await operation;
+  assert.deepEqual(order, ["queued", "then"]);
+});
+
+test("a queued message adopts the admission hold it already shows as", async () => {
+  const f = fixture();
+  const held = heldCompaction(f);
+  const operation = f.owner.compact(threadId, f.provider);
+  await held.entered;
+  await f.owner.enqueue(threadId, { ...message("first", "one"), heldItemId: WorkbenchItemIdSchema.parse("admission-item") }, async () => {});
+  held.release();
+  await operation;
+  await f.resolved;
+  assert.deepEqual(f.steers.map(steer => [steer.publicItemId, steer.status]), [["admission-item", "pending"], ["admission-item", "dismissed"]]);
 });
 
 test("a generation retiring mid-compaction hands its queue to the current one with holds still pending", async () => {

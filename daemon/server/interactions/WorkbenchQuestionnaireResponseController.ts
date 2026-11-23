@@ -1,9 +1,10 @@
 /*
  * Exports:
  * - WorkbenchQuestionnaireResponseStatePort: atomic durable questionnaire settlement boundary.
- * - WorkbenchQuestionnaireResponseControllerOptions: approval owner, questionnaire waiter, harness, virtual-steer, and durable-state ports.
- * - default WorkbenchQuestionnaireResponseController: route one answer to its live approval, live delivery, or managed continuation (carrying virtual steers), recording skills it activates;
- *   a continuation bounced for due compaction leaves the questionnaire pending.
+ * - WorkbenchQuestionnaireResponseControllerOptions: approval owner, questionnaire waiter, harness, virtual-steer, admission, and durable-state ports.
+ * - default WorkbenchQuestionnaireResponseController: admit a durable questionnaire's answer as a hold before routing (or bounce it on a
+ *   published compaction cause), resend a failed one, and route one answer to its live approval, live delivery, or managed continuation
+ *   (carrying virtual steers), recording skills it activates; a continuation bounced for due compaction leaves the questionnaire pending.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type {
@@ -38,7 +39,16 @@ import type WorkbenchHarnessController from "../providers/WorkbenchHarnessContro
 import type WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { AutoCompactDueError } from "../turn/WorkbenchThreadAutoCompactController";
+import { heldSteerInput } from "../turn/WorkbenchThreadCompactionController";
+import type WorkbenchInputAdmissionController from "../thread/WorkbenchInputAdmissionController";
 import withSlowPhaseLog from "../lib/slow-phase-log";
+import { randomUUID } from "node:crypto";
+import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
+import { WorkbenchUserInputSchema } from "workbench-shared/workbench/provider/provider-input";
+import type { ThreadAutoCompactCause } from "workbench-shared/workbench/settings/thread-auto-compact";
+import {
+  createQuestionnaireAnswerHoldInput, heldSteerEntryKey, isQuestionnaireAnswerHold, readQuestionnaireAnswerHoldInput,
+} from "workbench-shared/workbench/thread/thread-held-steer-owners";
 
 export interface WorkbenchQuestionnaireResponseStatePort {
   resolvePendingQuestionnaire<TDelivery>(
@@ -81,6 +91,12 @@ export interface WorkbenchQuestionnaireResponseControllerOptions {
   readSkills(threadId: WorkbenchThreadId): Promise<readonly WorkbenchSkillSummary[]>;
   /** Record skills an accepted answer activated; failure never undoes the answer. */
   recordSkillActivations?(threadId: string, paths: readonly string[]): Promise<void>;
+  /** Durable answers become admission holds before any routing. */
+  admissions: Pick<WorkbenchInputAdmissionController, "admit">;
+  readHeldSteers(threadId: WorkbenchThreadId): Promise<readonly WorkbenchSteerHistoryEntry[]>;
+  readPendingQuestionnaire(threadId: WorkbenchThreadId): Promise<WorkbenchDurableQuestionnaire | null>;
+  /** The compaction cause the sender saw published, so a bounce needs no decision of its own. */
+  knownAutoCompactCause(threadId: WorkbenchThreadId): ThreadAutoCompactCause | null;
 }
 
 /** Answers the user typed: those that are not one of their question's option labels. */
@@ -111,13 +127,73 @@ export default class WorkbenchQuestionnaireResponseController {
     return interactions;
   }
 
-  /** Answers keep the user's questionnaire card waiting, so slow ones log which phase held them. */
+  /**
+   * A durable questionnaire's answer is admitted as a hold, shown in the thread at once, and routed after; live approvals and
+   * provider-native requests answer directly. Slow answers log which phase held the sender.
+   */
   async respond(request: WorkbenchQuestionnaireRespondRequest): Promise<WorkbenchQuestionnaireRespondResult> {
     return await withSlowPhaseLog({ source: "THREAD", subject: `${request.threadId} questionnaire respond` },
-      mark => this.respondMarked(request, mark));
+      mark => this.admit(request, mark));
   }
 
-  private async respondMarked(request: WorkbenchQuestionnaireRespondRequest, mark: (phase: string) => void): Promise<WorkbenchQuestionnaireRespondResult> {
+  /** Deliver one answer to its live waiter, provider or managed continuation, settling durable state once accepted. */
+  async route(request: WorkbenchQuestionnaireRespondRequest): Promise<WorkbenchQuestionnaireRespondResult> {
+    return await withSlowPhaseLog({ source: "THREAD", subject: `${request.threadId} questionnaire route` },
+      mark => this.routeMarked(request, mark));
+  }
+
+  /** Answer again with what a failed or interrupted answer hold carried. */
+  async resendAnswer(input: { projectId: string; threadId: WorkbenchThreadId; hold: WorkbenchSteerHistoryEntry }) {
+    const answer = readQuestionnaireAnswerHoldInput(input.hold.input);
+    const requestKey = input.hold.clientUserMessageId;
+    if (!answer || !requestKey) throw new Error("This answer can no longer be read back.");
+    return await this.respond({
+      projectId: input.projectId, threadId: input.threadId, requestKey, response: answer.response,
+      ...(answer.supplementalInput.length ? { supplementalInput: WorkbenchUserInputSchema.array().parse(answer.supplementalInput) } : {}),
+    });
+  }
+
+  private async admit(request: WorkbenchQuestionnaireRespondRequest, mark: (phase: string) => void): Promise<WorkbenchQuestionnaireRespondResult> {
+    const threadId = WorkbenchThreadIdSchema.parse(request.threadId);
+    const projectId = ProjectIdSchema.parse(request.projectId);
+    const questionnaire = this.options.approvals.owns(threadId, request.requestKey) ? null
+      : await this.options.readPendingQuestionnaire(threadId);
+    if (questionnaire?.requestKey !== request.requestKey) return await this.routeMarked(request, mark);
+    mark("pending");
+    if ((await this.options.readHeldSteers(threadId)).some(entry => entry.status === "pending" && isQuestionnaireAnswerHold(entry)
+      && entry.clientUserMessageId === request.requestKey)) {
+      throw new Error("This answer is already on its way.");
+    }
+    if (!request.skipAutoCompact && request.expectAutoCompact === false && this.options.knownAutoCompactCause(threadId)
+      && !await this.canDeliverLive(request)) {
+      return { ok: false, reason: "autoCompactDue" };
+    }
+    const turnId = await this.resolveLiveTurn(projectId, threadId);
+    mark("turn");
+    // Routing never bounces: a compaction found due only now runs, with the answer waiting in the thread meanwhile.
+    const { expectAutoCompact: _expected, ...routed } = request;
+    await this.options.admissions.admit({
+      threadId, turnId, entryKey: heldSteerEntryKey("answer", `${request.requestKey}:${randomUUID()}`), clientId: request.requestKey,
+      input: createQuestionnaireAnswerHoldInput(questionnaire.request, request.response, heldSteerInput(request.supplementalInput ?? [])),
+    }, async () => {
+      const result = await this.route(routed);
+      if (!result.ok) throw new Error("The answer could not be delivered.");
+      if (result.warning) logProcess({ source: "THREAD", subject: `${threadId} questionnaire route`, status: "warning", detail: result.warning });
+    });
+    mark("admitted");
+    return { ok: true, route: "admitted" };
+  }
+
+  private async canDeliverLive(request: WorkbenchQuestionnaireRespondRequest) {
+    const identity = await this.options.harnesses.resolveThreadIdentity({
+      threadId: WorkbenchThreadIdSchema.parse(request.threadId),
+      projectId: ProjectIdSchema.parse(request.projectId),
+    });
+    const harness = identity?.bindings[0]?.harness;
+    return identity && harness ? await this.interactions(harness).canDeliver(identity.threadId, request.requestKey) : false;
+  }
+
+  private async routeMarked(request: WorkbenchQuestionnaireRespondRequest, mark: (phase: string) => void): Promise<WorkbenchQuestionnaireRespondResult> {
     const identity = await this.options.harnesses.resolveThreadIdentity({
       threadId: WorkbenchThreadIdSchema.parse(request.threadId),
       projectId: ProjectIdSchema.parse(request.projectId),

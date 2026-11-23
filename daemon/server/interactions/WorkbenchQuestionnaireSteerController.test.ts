@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
 import type { WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
+import { WorkbenchItemIdSchema } from "workbench-shared/workbench/identity";
 import WorkbenchQuestionnaireSteerController, { joinUserInputs } from "./WorkbenchQuestionnaireSteerController";
 
 const text = (value: string, elements: Array<{ start: number; end: number }> = []): WorkbenchUserInput => ({
@@ -18,6 +19,7 @@ function setup(options: {
 } = {}) {
   const state = { questionnaire: options.questionnaire ?? true, live: options.live ?? false };
   const steers: WorkbenchSteerHistoryEntry[] = [];
+  const publicItemIds: Array<string | undefined> = [];
   let now = 100;
   const controller = new WorkbenchQuestionnaireSteerController({
     hasPendingQuestionnaire: async () => state.questionnaire,
@@ -26,6 +28,7 @@ function setup(options: {
     record: async observations => {
       for (const observation of observations) {
         if (observation.kind !== "steer") continue;
+        if (observation.entry.status === "pending") publicItemIds.push(observation.publicItemId);
         const index = steers.findIndex(entry => entry.entryKey === observation.entry.entryKey);
         const next = { ...observation.entry, itemId: `item:${observation.entry.entryKey}` } as WorkbenchSteerHistoryEntry;
         if (index === -1) steers.push(next);
@@ -37,7 +40,7 @@ function setup(options: {
     log: () => {},
   });
   const message = (id: string, value: string) => ({ clientMessageId: id, intent: "continue" as const, input: [text(value)] });
-  return { controller, steers, state, message };
+  return { controller, steers, state, message, publicItemIds };
 }
 
 test("empty virtual-steer cleanup and delivery do not require readable provider history", async () => {
@@ -120,6 +123,36 @@ test("once no questionnaire waits, virtual steers end undelivered while live-tur
   await controller.release("thread");
   assert.deepEqual(steers.map(({ entryKey, status }) => `${entryKey}:${status}`),
     ["questionnaire:a:interrupted", "live-steer:pending", "compaction:queued:pending"]);
+});
+
+test("admitted answers and messages not yet routed never ride an answer's continuation as virtual steers", async () => {
+  const { controller, steers } = setup();
+  const pending = (entryKey: string): WorkbenchSteerHistoryEntry => ({
+    entryKey, turnId: "turn", itemId: `item:${entryKey}`, threadId: "thread", input: [text(entryKey)], status: "pending",
+    attemptedAt: 1, resolvedAt: null, requestId: null, canonicalItemId: null, error: null,
+  });
+  steers.push(pending("admission:m"), pending("answer:request:1"));
+  let delivered: WorkbenchUserInput[][] = [];
+  await controller.deliverWith("thread", async input => { delivered = input; });
+  assert.deepEqual(delivered, []);
+  assert.deepEqual(steers.map(({ status }) => status), ["pending", "pending"]);
+});
+
+test("once no questionnaire waits, its admitted answer is dismissed with the virtual steers", async () => {
+  const { controller, steers, state } = setup();
+  steers.push({
+    entryKey: "answer:request:1", turnId: "turn", itemId: "item:answer", threadId: "thread", input: [text("{}")], status: "failed",
+    attemptedAt: 1, resolvedAt: 2, requestId: null, canonicalItemId: null, error: "provider unavailable",
+  });
+  state.questionnaire = false;
+  await controller.release("thread");
+  assert.deepEqual(steers.map(({ entryKey, status }) => `${entryKey}:${status}`), ["answer:request:1:dismissed"]);
+});
+
+test("a virtual steer adopts the admission hold its message already shows as", async () => {
+  const { controller, message, publicItemIds } = setup();
+  await controller.hold("thread", { ...message("a", "first"), heldItemId: WorkbenchItemIdSchema.parse("admission-item") });
+  assert.deepEqual(publicItemIds, ["admission-item"]);
 });
 
 test("release keeps virtual steers while their questionnaire still waits", async () => {

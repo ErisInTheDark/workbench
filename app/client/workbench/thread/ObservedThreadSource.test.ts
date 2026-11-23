@@ -11,9 +11,17 @@ import type { ThreadStoreState } from "./ThreadStore";
 
 const threadId = WorkbenchThreadIdSchema.parse("thread");
 
-function projection(turns: Array<{ id: string; status?: string; clientIds?: string[] }>, hasPreviousTurns = false) {
+function projection(
+  turns: Array<{ id: string; status?: string; clientIds?: string[] }>, hasPreviousTurns = false,
+  steers: Array<{ entryKey: string; clientId: string; status?: string }> = [],
+) {
   return {
-    approvalEntries: [], browseResultEntries: [], questionnaireEntries: [], steerEntries: [],
+    approvalEntries: [], browseResultEntries: [], questionnaireEntries: [],
+    steerEntries: steers.map(steer => ({
+      threadId, turnId: turns.at(-1)?.id ?? "turn", itemId: `held-${steer.entryKey}`, entryKey: steer.entryKey, input: [],
+      status: steer.status ?? "pending", attemptedAt: 1, resolvedAt: null, requestId: null, canonicalItemId: null,
+      clientUserMessageId: steer.clientId, error: null,
+    })),
     display: { orderedItems: [], segments: [] }, hasPreviousTurns, turnHistory: [],
     thread: { activityAt: 1, createdAt: 1, cwd: "C:/project", id: threadId, projectId: "project", projectRoot: "C:/project", title: "Thread", updatedAt: 1 },
     turns: turns.map((turn, turnIndex) => ({
@@ -28,7 +36,9 @@ function fixture(
   runtime: Record<string, object> = {},
   lifecycle: object = { kind: "needsAttention", reason: "noActiveTurn", settled: false },
   snoozed = false,
-  { gitArc = null, interest = "view" }: { gitArc?: object | null; interest?: "summary" | "view" } = {},
+  { gitArc = null, interest = "view", pendingQuestionnaire = null }: {
+    gitArc?: object | null; interest?: "summary" | "view"; pendingQuestionnaire?: object | null;
+  } = {},
 ) {
   const proposalReads: Array<{ cwd: string; proposalId: string }> = [];
   const stops: object[] = [];
@@ -38,13 +48,13 @@ function fixture(
   const historyDemands: number[] = [];
   const submits: Array<{ clientMessageId: string }> = [];
   let onState!: (state: ThreadTranscriptProjectionState) => void;
-  let resolveSubmit!: (result: { kind: "started"; turn: { id: string } } | { kind: "steered"; turnId: string }) => void;
+  let resolveSubmit!: (result: { kind: "started"; turn: { id: string } } | { kind: "steered"; turnId: string } | { kind: "queued" }) => void;
   let resolveOlder!: (turnIds: readonly string[] | null) => void;
   let published: Partial<ThreadStoreState> = {};
   const entry = {
     activityAt: 1, title: "Thread", entryKind: "thread", provider: "codex", threadId,
     metadata: { archived: false, pinned: false, snoozed },
-    lifecycle, gitArc,
+    lifecycle, gitArc, pendingQuestionnaire,
   };
   const ports = {
     projectId: "project",
@@ -215,6 +225,44 @@ test("an optimistic input stays local until the transcript delivers it, then lea
   f.publish(projection([{ id: "turn-1" }, { id: "turn-2", status: "inProgress", clientIds: [clientId] }]));
   assert.equal(f.selections.length, selectionsBeforeDelivery + 1);
   assert.deepEqual(f.selections.at(-1)!.thread.turns, []);
+  f.release();
+});
+
+test("an admitted message keeps its place until the transcript shows where routing took it, even after its sender heard back", async () => {
+  for (const [routed, expectation] of [
+    [{ entryKey: "turn-steer-client:m", status: "pending" }, "a provider steer hold"],
+    [{ entryKey: "compaction:m", status: "pending" }, "a compaction queue hold"],
+    [{ entryKey: "admission:m", status: "failed" }, "its own failed hold"],
+  ] as const) {
+    const f = fixture();
+    f.publish(projection([{ id: "turn-1" }]));
+    const sending = f.source.actions.send([{ type: "text", text: "hello", text_elements: [] }]);
+    await flush();
+    const clientId = f.submits[0]!.clientMessageId;
+    f.resolveSubmit({ kind: "queued" });
+    await sending;
+    f.publish(projection([{ id: "turn-1" }], false, [{ entryKey: "admission:m", clientId }]));
+    assert.equal(f.selections.at(-1)!.thread.turns.length, 1, "the admission hold alone keeps the overlay");
+    f.publish(projection([{ id: "turn-1" }], false, [{ entryKey: routed.entryKey, clientId, status: routed.status }]));
+    assert.deepEqual(f.selections.at(-1)!.thread.turns, [], `${expectation} takes over`);
+    f.release();
+  }
+});
+
+test("an admitted questionnaire answer takes the question out of the composer, and dismissing it brings the question back", () => {
+  const request = { id: "request", questions: [], submitLabel: "", summary: "", title: "Q" };
+  const f = fixture({}, { kind: "needsAttention", reason: "pendingInput", requestKey: "question", settled: false }, false, {
+    pendingQuestionnaire: { itemId: null, request, requestKey: "question", turnId: null },
+  });
+  const asked = () => f.published.questionnaire?.pending?.requestKey ?? null;
+  f.publish(projection([{ id: "turn-1" }]));
+  assert.equal(asked(), "question");
+  f.publish(projection([{ id: "turn-1" }], false, [{ entryKey: "answer:question:1", clientId: "question" }]));
+  assert.equal(asked(), null);
+  f.publish(projection([{ id: "turn-1" }], false, [{ entryKey: "answer:question:1", clientId: "question", status: "failed" }]));
+  assert.equal(asked(), null, "an undelivered answer still waits in the thread");
+  f.publish(projection([{ id: "turn-1" }]));
+  assert.equal(asked(), "question");
   f.release();
 });
 

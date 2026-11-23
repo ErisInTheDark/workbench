@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchTranscriptRepository: own atomic item admission and body settlement, held steers (virtual while a questionnaire waits) and whether a running agent still awaits one, agent messages held for the user, context compaction, abandoned-hold retirement, usage facts, stale-usage discovery and turn native-session listing, provider evidence reconciliation, turn-anchored capture gaps, bounded reads, and batched latest-turn and usage reads.
+ * - default WorkbenchTranscriptRepository: own atomic item admission and body settlement, held steers (virtual while a questionnaire waits; admission holds adopted by the owner that routes them) and whether a running agent still awaits one, agent messages held for the user, context compaction, abandoned-hold retirement, usage facts, stale-usage discovery and turn native-session listing, provider evidence reconciliation, turn-anchored capture gaps, bounded reads, and batched latest-turn and usage reads.
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -96,12 +96,15 @@ import type {
   WorkbenchTranscriptSnapshot,
   WorkbenchTranscriptSnapshotRows,
 } from "./workbench-transcript-types.ts";
-import { AGENT_HOLD_ENTRY_PREFIX } from "./workbench-transcript-types.ts";
+import { HELD_STEER_ENTRY_PREFIXES, heldSteerOwner } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import type { WorkbenchTranscriptItemCursor } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
 import { selectNewestTranscriptRows } from "workbench-shared/workbench/transcript/transcript-row-credit";
 
 const SQLITE_ITEM_ID_BATCH_SIZE = 500;
-const AGENT_HOLD_PATTERN = `${AGENT_HOLD_ENTRY_PREFIX}%`;
+const AGENT_HOLD_PATTERN = `${HELD_STEER_ENTRY_PREFIXES.agentHold}%`;
+const COMPACTION_HOLD_PATTERN = `${HELD_STEER_ENTRY_PREFIXES.compaction}%`;
+const ADMISSION_HOLD_PATTERN = `${HELD_STEER_ENTRY_PREFIXES.admission}%`;
+const ANSWER_HOLD_PATTERN = `${HELD_STEER_ENTRY_PREFIXES.answer}%`;
 
 type TableRow<Table extends CurrentTableDefinition> = SelectRow<Table>;
 type TranscriptThreadRow = TableRow<typeof coreTables.workbenchThreads>;
@@ -656,9 +659,9 @@ export default class WorkbenchTranscriptRepository {
     if (scope === "compactionQueue") {
       return (this.#database.prepare(`
         SELECT DISTINCT thread_id FROM thread_held_steers
-        WHERE state = 'pending' AND attempted_at < @before AND entry_key LIKE 'compaction:%'
+        WHERE state = 'pending' AND attempted_at < @before AND entry_key LIKE @compaction
         ORDER BY thread_id
-      `).all({ before }) as Array<{ thread_id: string }>).map(row => row.thread_id);
+      `).all({ before, compaction: COMPACTION_HOLD_PATTERN }) as Array<{ thread_id: string }>).map(row => row.thread_id);
     }
     const { steers, compactions } = this.#abandonedHolds(before, null);
     return [...new Set([...steers, ...compactions].map(row => row.thread_id))].sort();
@@ -715,8 +718,8 @@ export default class WorkbenchTranscriptRepository {
       FROM thread_held_steers s
       JOIN thread_turns t ON t.id = s.turn_id AND t.thread_id = s.thread_id
       WHERE s.thread_id = @threadId AND s.state = 'pending' AND t.state IN ('admitted', 'inProgress')
-        AND s.entry_key NOT LIKE 'compaction:%'
-    `).all({ threadId }) as Array<{ id: number }>;
+        AND s.entry_key NOT LIKE @compaction
+    `).all({ threadId, compaction: COMPACTION_HOLD_PATTERN }) as Array<{ id: number }>;
     if (!steers.length) return false;
     const agentMessageIds = new Set(this.#all(selectRows(heldSteerTables.threadHeldSteerParts, {
       whereIn: { steer_id: steers.map(({ id }) => id) },
@@ -1914,16 +1917,24 @@ export default class WorkbenchTranscriptRepository {
 
   /**
    * A provider can record delivery under its own message identity rather than the held steer's, so the
-   * held steer is found by its own identity first and its stable entry key second.
+   * held steer is found by its own identity first and its stable entry key second. A message's admission hold
+   * is the same message too: the first hold recorded under its client id takes it over.
    */
   #findHeldSteer(entry: WorkbenchSteerHistoryEntry, publicItemId: string | undefined) {
     for (const id of new Set([publicItemId, entry.itemId].filter((id): id is string => Boolean(id)))) {
       const held = this.#one(selectRows(heldSteerTables.threadHeldSteers, { where: { public_id: id } }));
       if (held) return held;
     }
-    return this.#one(selectRows(heldSteerTables.threadHeldSteers, {
+    const keyed = this.#one(selectRows(heldSteerTables.threadHeldSteers, {
       where: { thread_id: entry.threadId, entry_key: entry.entryKey },
     }));
+    if (keyed || !entry.clientUserMessageId) return keyed;
+    return this.#database.prepare(`
+      SELECT * FROM thread_held_steers
+      WHERE thread_id = @threadId AND client_id = @clientId AND state = 'pending' AND entry_key LIKE @admission
+      ORDER BY id LIMIT 1
+    `).get({ threadId: entry.threadId, clientId: entry.clientUserMessageId, admission: ADMISSION_HOLD_PATTERN }) as
+      TableRow<typeof heldSteerTables.threadHeldSteers> | undefined ?? null;
   }
 
   /**
@@ -1959,7 +1970,11 @@ export default class WorkbenchTranscriptRepository {
     };
     let steerId = existing?.id;
     if (existing) {
-      this.#run(updateRows(heldSteerTables.threadHeldSteers, values, { id: existing.id }));
+      // The owner that routes an admitted message takes its hold under its own key and turn.
+      const adopted = heldSteerOwner({ entryKey: existing.entry_key }) === "admission" && existing.entry_key !== entry.entryKey;
+      this.#run(updateRows(heldSteerTables.threadHeldSteers, {
+        ...values, ...(adopted ? { entry_key: entry.entryKey, turn_id: entry.turnId } : {}),
+      }, { id: existing.id }));
     } else {
       steerId = Number(this.#run(insertRow(heldSteerTables.threadHeldSteers, {
         ...values,
@@ -1977,23 +1992,25 @@ export default class WorkbenchTranscriptRepository {
   /**
    * A turn that ends can no longer deliver the steers it still holds; they become undelivered, not lost.
    * While its thread holds a pending questionnaire they stay pending as virtual steers, delivered with the answer.
+   * Admission and answer holds belong to the router delivering them, never to the turn they were recorded on.
    */
   #interruptHeldSteers(turnId: string, endedAt: number) {
     this.#database.prepare(`
       UPDATE thread_held_steers SET state = 'interrupted', resolved_at = @endedAt
       WHERE turn_id = @turnId AND state = 'pending'
+        AND entry_key NOT LIKE @admission AND entry_key NOT LIKE @answer
         AND NOT EXISTS (
           SELECT 1 FROM workbench_thread_questionnaires q
           WHERE q.thread_id = thread_held_steers.thread_id AND q.state = 'pending'
         )
-    `).run({ turnId, endedAt });
+    `).run({ turnId, endedAt, admission: ADMISSION_HOLD_PATTERN, answer: ANSWER_HOLD_PATTERN });
     this.#settlementChanges?.heldSteerTurnIds.add(turnId);
   }
 
   /**
    * Running turns own their holds until they settle; on a settled turn a hold is a virtual steer while its thread
    * holds a pending questionnaire, an agent message waiting for the user's next turn, and otherwise a leftover nobody
-   * will deliver.
+   * will deliver. Admission and answer holds have no owner left once their daemon is gone, whatever their turn.
    */
   #abandonedHolds(before: number, threadId: string | null) {
     const steers = this.#database.prepare(`
@@ -2001,14 +2018,21 @@ export default class WorkbenchTranscriptRepository {
       FROM thread_held_steers s
       JOIN thread_turns t ON t.id = s.turn_id AND t.thread_id = s.thread_id
       WHERE s.state = 'pending' AND s.attempted_at < @before
-        AND t.state NOT IN ('admitted', 'inProgress')
         AND (@threadId IS NULL OR s.thread_id = @threadId)
-        AND s.entry_key NOT LIKE @agentHold
-        AND NOT EXISTS (
-          SELECT 1 FROM workbench_thread_questionnaires q WHERE q.thread_id = s.thread_id AND q.state = 'pending'
+        AND (
+          s.entry_key LIKE @admission OR s.entry_key LIKE @answer
+          OR (
+            t.state NOT IN ('admitted', 'inProgress')
+            AND s.entry_key NOT LIKE @agentHold
+            AND NOT EXISTS (
+              SELECT 1 FROM workbench_thread_questionnaires q WHERE q.thread_id = s.thread_id AND q.state = 'pending'
+            )
+          )
         )
       ORDER BY s.id
-    `).all({ before, threadId, agentHold: AGENT_HOLD_PATTERN }) as Array<{ id: number; thread_id: string; turn_id: string }>;
+    `).all({
+      before, threadId, agentHold: AGENT_HOLD_PATTERN, admission: ADMISSION_HOLD_PATTERN, answer: ANSWER_HOLD_PATTERN,
+    }) as Array<{ id: number; thread_id: string; turn_id: string }>;
     const compactions = this.#database.prepare(`
       SELECT i.*
       FROM thread_items i
@@ -2027,9 +2051,9 @@ export default class WorkbenchTranscriptRepository {
     const steers = this.#database.prepare(`
       SELECT id, thread_id, turn_id
       FROM thread_held_steers
-      WHERE state = 'pending' AND attempted_at < @before AND thread_id = @threadId AND entry_key LIKE 'compaction:%'
+      WHERE state = 'pending' AND attempted_at < @before AND thread_id = @threadId AND entry_key LIKE @compaction
       ORDER BY id
-    `).all({ before, threadId }) as Array<{ id: number; thread_id: string; turn_id: string }>;
+    `).all({ before, threadId, compaction: COMPACTION_HOLD_PATTERN }) as Array<{ id: number; thread_id: string; turn_id: string }>;
     return { steers, compactions: [] as TranscriptItemRow[] };
   }
 

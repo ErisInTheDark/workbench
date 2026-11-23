@@ -358,9 +358,10 @@ function createWorkbenchCoreFeature(
     projectCatalog, threadState: threadStateFeature, agentContext, facts, harnesses, providers, turnLiveness, transcriptReader,
     publishRuntime: (threadId, change) => turns.publish(threadId, change),
     gitArc,
+    knownAutoCompactCause: threadId => autoCompact.knownCause(threadId),
     log: logProcess,
   });
-  const { approvalReview, approvals, questionnaires, questionnaireSteers, questionnaireResponses } = interactions;
+  const { approvalReview, approvals, questionnaires, questionnaireSteers, questionnaireResponses, admissions: inputAdmissions } = interactions;
   const mcpDownloads = new McpDownloadStore({
     directory: path.join(context.dataRootPath, ".cache", "mcp-downloads"),
     database,
@@ -444,6 +445,8 @@ function createWorkbenchCoreFeature(
   });
   const threadActions = new WorkbenchThreadActionController({
     questionnaireSteers,
+    admissions: inputAdmissions,
+    questionnaireAnswers: questionnaireResponses,
     autoCompact,
     compaction,
     approvals,
@@ -594,7 +597,7 @@ function createWorkbenchCoreFeature(
     },
   };
   return new WorkbenchCoreFeature({
-    hasPendingWork: () => admission.hasPendingWork() || compaction.hasPendingWork()
+    hasPendingWork: () => admission.hasPendingWork() || inputAdmissions.hasPendingWork() || compaction.hasPendingWork()
       || autoCompact.hasPendingWork() || autoResume.hasPendingWork() || threadHandoffs.hasPendingWork()
       || launches.hasPendingWork() || stats.hasPendingWork() || transcriptReconciliation.hasPendingWork()
       // Subscriptions that asked to keep the daemon awake; others catch up on its next wake.

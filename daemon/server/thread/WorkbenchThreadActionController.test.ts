@@ -5,9 +5,10 @@ import { test } from "node:test";
 import WorkbenchThreadActionController, { type WorkbenchThreadActionOwners } from "./WorkbenchThreadActionController";
 import { WorkbenchThreadCreationNotDispatchedError } from "workbench-shared/workbench/provider/provider-thread";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
-import { NativeThreadIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
+import { NativeThreadIdSchema, ProjectIdSchema, WorkbenchItemIdSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import { createWorkbenchAgentMessageText, readWorkbenchAgentMessageInput } from "workbench-shared/workbench/thread/thread-agent-message";
-import { AGENT_HOLD_ENTRY_PREFIX } from "../database/transcript/workbench-transcript-types";
+import { HELD_STEER_ENTRY_PREFIXES } from "workbench-shared/workbench/thread/thread-held-steer-owners";
+import type { WorkbenchAdmissionHold } from "./WorkbenchInputAdmissionController";
 import { WorkbenchSkillActivationMismatchError } from "workbench-shared/workbench/thread/thread-skill-mentions";
 
 const review = { name: "review", description: "", path: "C:/skills/review/SKILL.md", relativePath: "skills/review/SKILL.md" };
@@ -45,23 +46,39 @@ function fixture(providerWarning?: string) {
   const recorded: object[] = [];
   /** What the stop had done by the time each virtual-steer release ran. */
   const releases: string[] = [];
+  /** Holds admitted with their routes, which run only when a test runs them. */
+  const admitted: Array<{ hold: WorkbenchAdmissionHold; route: () => Promise<void> }> = [];
+  /** The thread's latest turn; a thread without one routes its first message before answering. */
+  const history = { turnId: null as string | null, knownCause: null as "noCache" | null };
   const owners: WorkbenchThreadActionOwners = {
     components: { extensions: unused, images: unused, keep: unused, kept: unused, results: unused },
     questionnaireSteers: {
       hold: async () => false,
       release: async threadId => { releases.push(`${threadId}:${stopOrder.join(",")}`); },
+      awaitsAnswer: async () => false,
     },
+    admissions: {
+      admit: async (hold, route) => {
+        admitted.push({ hold, route: () => route(WorkbenchItemIdSchema.parse(`item:${hold.entryKey}`)) });
+        return WorkbenchItemIdSchema.parse(`item:${hold.entryKey}`);
+      },
+    },
+    questionnaireAnswers: { resendAnswer: unused },
     autoCompact: {
       observe: async () => "noCache",
       submit: async (_threadId, _provider, message, deliver, options) => deliver(message, options ?? {}),
       adopt: unused,
       queueBehindCompaction: unused,
+      knownCause: () => history.knownCause,
     },
     compaction: { compact: unused },
     approvals: { list: () => [] },
     reconciliation: { reconcile: unused },
     transcripts: { readPage: unused, history: unused, heldSteers: unused, readItem: unused },
-    transcript: { record: async observations => { recorded.push(...observations); return undefined as never; }, read: unused },
+    transcript: {
+      record: async observations => { recorded.push(...observations); return undefined as never; },
+      read: async () => (history.turnId ? { turns: [{ id: history.turnId }] } : null) as never,
+    },
     shells: {
       stopCall: () => { throw new Error("Unexpected call stop."); },
       startShellNow: () => { throw new Error("Unexpected shell start."); },
@@ -106,6 +123,7 @@ function fixture(providerWarning?: string) {
   return {
     provider, owners,
     controller: new WorkbenchThreadActionController(owners), messages, connections, warnings, stops, mutations, stopOrder, recorded, releases,
+    admitted, history,
     failInterrupt: () => { interruptFailure = true; },
     failTitle: () => { titleFailure = true; },
   };
@@ -318,6 +336,52 @@ test("a message to a held questionnaire's ended turn is held as a virtual steer,
   assert.deepEqual(held, [{ threadId: "wb-thread", message: {
     clientMessageId: "message", input: [{ type: "text", text: "later", text_elements: [] }], intent: "continue",
   } }]);
+});
+
+test("a message to a thread with history is held before any routing, its sender answered at once, and routed afterwards", async () => {
+  const f = fixture();
+  f.history.turnId = "wb-turn";
+  let checkedSkills = false;
+  f.owners.readSkills = async () => { checkedSkills = true; return [review]; };
+  const result = await f.controller.handle("thread/message/submit", {
+    threadId: "wb-thread", clientMessageId: "message", intent: "continue",
+    input: [{ type: "text", text: "/review please", text_elements: [] }], context: { activatedSkillPaths: [review.path] },
+  });
+  assert.deepEqual(result, { kind: "queued" });
+  assert.deepEqual([f.messages, checkedSkills], [[], false], "nothing but the hold happens before the sender hears back");
+  const [{ hold, route }] = f.admitted as [typeof f.admitted[number]];
+  assert.deepEqual([hold.entryKey, hold.clientId, hold.turnId], ["admission:message", "message", "wb-turn"]);
+  await route();
+  assert.equal(checkedSkills, true);
+  assert.deepEqual(f.messages.map(message => (message as { clientMessageId: string }).clientMessageId), ["message"]);
+  assert.ok(f.messages.every(message => !("heldItemId" in message)), "the hold's id never reaches the provider");
+});
+
+test("a held message that fails routing fails its hold, never its already-answered sender", async () => {
+  const f = fixture();
+  f.history.turnId = "wb-turn";
+  await f.controller.handle("thread/message/submit", {
+    threadId: "wb-thread", clientMessageId: "message", intent: "continue",
+    input: [{ type: "text", text: "/review", text_elements: [] }], context: { activatedSkillPaths: ["C:/gone/stale/SKILL.md"] },
+  });
+  await assert.rejects(f.admitted[0]!.route(), WorkbenchSkillActivationMismatchError);
+});
+
+test("a badge-less send bounces only on the published cause, and never while a questionnaire takes it as a virtual steer", async () => {
+  const f = fixture();
+  f.history.turnId = "wb-turn";
+  f.history.knownCause = "noCache";
+  const send = () => f.controller.handle("thread/message/submit", {
+    threadId: "wb-thread", clientMessageId: "message", intent: "continue", input: [], expectAutoCompact: false,
+  });
+  assert.deepEqual(await send(), { kind: "autoCompactDue" });
+  assert.deepEqual(f.admitted, []);
+  f.owners.questionnaireSteers.awaitsAnswer = async () => true;
+  assert.deepEqual(await send(), { kind: "queued" });
+  f.history.knownCause = null;
+  f.owners.questionnaireSteers.awaitsAnswer = async () => false;
+  assert.deepEqual(await send(), { kind: "queued" });
+  assert.equal(f.admitted.length, 2);
 });
 
 test("stopping releases virtual steers only after the questionnaire is dismissed", async () => {
@@ -582,14 +646,14 @@ test("a held agent message is recorded pending on the latest turn, needs the use
   assert.equal(held?.kind, "steer");
   assert.equal(held!.entry.status, "pending");
   assert.equal(held!.entry.turnId, "ended-turn");
-  assert.ok(held!.entry.entryKey.startsWith(AGENT_HOLD_ENTRY_PREFIX));
+  assert.ok(held!.entry.entryKey.startsWith(HELD_STEER_ENTRY_PREFIXES.agentHold));
   assert.deepEqual(readWorkbenchAgentMessageInput(held!.entry.input as never)?.message, "review is done");
   assert.deepEqual(attention, ["project:wb-thread"]);
 
   const next = fixture();
   next.provider.threads.isTurnLive = async () => true;
   next.owners.transcripts.heldSteers = async () => [
-    { ...agentSteer("waiting", "pending", 1), entryKey: `${AGENT_HOLD_ENTRY_PREFIX}waiting` },
+    { ...agentSteer("waiting", "pending", 1), entryKey: `${HELD_STEER_ENTRY_PREFIXES.agentHold}waiting` },
     agentSteer("other-pending", "pending", 2),
   ] as never;
   await next.controller.resendUndeliveredAgentMessages("wb-thread", "new-turn");

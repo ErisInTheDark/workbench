@@ -14,6 +14,7 @@ import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchToolTranscriptReference } from "./provider-execution";
 import WorkbenchThreadAutoCompactController from "../turn/WorkbenchThreadAutoCompactController";
 import WorkbenchThreadAdmissionController from "../thread/WorkbenchThreadAdmissionController";
+import WorkbenchThreadCompactionController from "../turn/WorkbenchThreadCompactionController";
 import { THREAD_AUTO_COMPACT_DEFAULTS } from "workbench-shared/workbench/settings/thread-auto-compact";
 import WorkbenchMessageWaitController from "../agent/WorkbenchMessageWaitController";
 import type { WorkbenchAgentMessage } from "workbench-shared/workbench/thread/thread-agent-message";
@@ -55,13 +56,18 @@ test("hold policies: `user` holds for a due compaction or awaited questionnaire,
       messageAgent: async () => { effects.push("provider"); return { kind: "started", turnId: "turn" }; },
     } } as unknown as WorkbenchProvider;
     const dispatcher = new WorkbenchProviderDispatcher(async (_definition, operation) => operation(provider), {
-      // A due compaction takes the run options' hold when one is given, and otherwise compacts before admitting.
-      messageAdmission: async (_thread, _provider, admit, options) => {
+      // A due compaction takes the run options' hold when one is given, heads its queue with a queueable message nothing holds,
+      // and otherwise compacts before admitting.
+      messageAdmission: async (thread, _provider, admit, options) => {
         inAdmission = true;
         try {
           if (due && options?.hold) return await options.hold();
+          if (due && options?.queueWhenDue && !await options.queueWhenDue.heldInstead?.()) {
+            effects.push("queued");
+            return options.queueWhenDue.queued;
+          }
           if (due) effects.push("compact");
-          return await admit();
+          return await admit(Object.freeze({ threadId: thread }));
         } finally { inAdmission = false; }
       },
       awaitsQuestionnaireAnswer: async () => { assert.equal(inAdmission, true); return awaiting; },
@@ -77,8 +83,12 @@ test("hold policies: `user` holds for a due compaction or awaited questionnaire,
   assert.deepEqual(await send({ awaiting: true, hold: "user" }), { kind: "held", effects: ["hold"] });
   assert.deepEqual(await send({ hold: "user" }), { kind: "started", effects: ["provider", "admitted"] });
   assert.deepEqual(await send({ due: true, hold: "user" }), { kind: "held", effects: ["hold"] });
-  assert.deepEqual(await send({ due: true, hold: "questionnaire" }), { kind: "started", effects: ["compact", "provider", "admitted"] },
-    "an MCP event reaches a due thread after compacting it");
+  assert.deepEqual(await send({ due: true, hold: "questionnaire" }), { kind: "queued", effects: ["queued"] },
+    "an MCP event heads a due thread's compaction queue, reaching it with the fresh session");
+  assert.deepEqual(await send({ due: true }), { kind: "queued", effects: ["queued"] },
+    "a sibling's message opens the fresh session together with everything queued behind it");
+  assert.deepEqual(await send({ due: true, awaiting: true, hold: "questionnaire" }), { kind: "held", effects: ["compact", "hold"] },
+    "a questionnaire awaiting its answer holds the message instead of queueing a turn over it");
   assert.deepEqual(await send({ awaiting: true, hold: "questionnaire" }), { kind: "held", effects: ["hold"] });
   assert.deepEqual(await send({ awaiting: true }), { kind: "started", effects: ["provider", "admitted"] },
     "a subagent's question ends only when its parent's message settles it");
@@ -230,7 +240,12 @@ test("user and agent messages on every provider share compact-before-start admis
         },
       } } as unknown as WorkbenchProvider;
       const admission = new WorkbenchThreadAdmissionController();
-      const owner = new WorkbenchThreadAutoCompactController(admission, compaction, {
+      const queue = new WorkbenchThreadCompactionController(admission, {
+        compactInTurn: async () => await (provider.threads as unknown as { compactNow(): Promise<void> }).compactNow(),
+        record: async () => ({ changedThreadIds: [] }),
+        now: () => 1,
+      });
+      const owner = new WorkbenchThreadAutoCompactController(admission, queue, {
         readSettings: async () => THREAD_AUTO_COMPACT_DEFAULTS,
         readEvidence: async () => ({ harness: "opencode", activityAt: 0, contextTokens: 200_000 }),
         readRuntime: async () => ({ latestTurn: { id: "previous" }, status: active ? "active" : "idle", turnLive: active }),
@@ -250,12 +265,18 @@ test("user and agent messages on every provider share compact-before-start admis
         : dispatcher.get(harness).threads.messageAgent({ threadId: "thread", cwd: "C:/repo",
           message: { message: "next", senderName: "luna", senderThreadId: "sender" } });
       const first = send(firstRoute);
-      await Promise.race([compacting.promise, first.then(() => assert.fail("inactive message started before compaction"))]);
+      if (firstRoute === "agent") {
+        assert.equal((await first).kind, "queued", "the agent message heads the compaction's queue and its sender moves on");
+        await compacting.promise;
+      } else {
+        await Promise.race([compacting.promise, first.then(() => assert.fail("inactive message started before compaction"))]);
+      }
       const next = send(firstRoute === "user" ? "agent" : "user");
       assert.deepEqual(calls, ["compact"]);
       completed.resolve();
       await Promise.all([first, next]);
-      assert.deepEqual(calls, ["compact", firstRoute, firstRoute === "user" ? "agent" : "user"]);
+      // A queued agent message opens the fresh session as input; the user's message then steers that turn.
+      assert.deepEqual(calls, firstRoute === "user" ? ["compact", "user", "agent"] : ["compact", "user", "user"]);
       assert.deepEqual(waits, ["thread"]);
       await owner.dispose();
       await admission.dispose();

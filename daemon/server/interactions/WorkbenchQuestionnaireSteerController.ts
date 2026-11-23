@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - joinUserInputs: join messages into one input, adjacent text separated by a blank line.
- * - default WorkbenchQuestionnaireSteerController: own virtual steers: report when a held questionnaire's turn is not live, hold messages sent meanwhile, hand them to the answer's continuation, and release them undelivered once no questionnaire waits.
+ * - default WorkbenchQuestionnaireSteerController: own virtual steers: report when a held questionnaire's turn is not live, hold messages sent meanwhile (adopting their admission holds), hand them to the answer's continuation, and release them undelivered, with any admitted answer dismissed, once no questionnaire waits.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
@@ -9,13 +9,11 @@ import {
   WorkbenchItemIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema,
 } from "workbench-shared/workbench/identity";
 import { WorkbenchUserInputSchema, type WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
+import { heldSteerEntryKey, heldSteerOwner } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import type { DaemonTranscriptRegistration } from "../daemon-runtime-objects";
-import { AGENT_HOLD_ENTRY_PREFIX } from "../database/transcript/workbench-transcript-types";
 import { heldSteerInput, type QueuedThreadMessage } from "../turn/WorkbenchThreadCompactionController";
 
 const STEER_SEPARATOR = "\n\n";
-/** The compaction queue's held steers deliver when its compaction ends, never with an answer. */
-const COMPACTION_ENTRY_PREFIX = "compaction:";
 
 /** Each message's leading text joins the previous message's trailing text, so the agent reads `<first>\n\n<second>`. */
 export function joinUserInputs(messages: readonly (readonly WorkbenchUserInput[])[]): WorkbenchUserInput[] {
@@ -85,10 +83,11 @@ export default class WorkbenchQuestionnaireSteerController {
         kind: "steer",
         entry: {
           threadId: WorkbenchThreadIdSchema.parse(threadId), turnId: WorkbenchTurnIdSchema.parse(turnId),
-          entryKey: `questionnaire:${message.clientMessageId}`, input: heldSteerInput(message.input),
+          entryKey: heldSteerEntryKey("questionnaire", message.clientMessageId), input: heldSteerInput(message.input),
           status: "pending", attemptedAt: now, resolvedAt: null, requestId: null, canonicalItemId: null,
           clientUserMessageId: message.clientMessageId, dispatchSequence: pending.length, error: null,
         },
+        ...(message.heldItemId ? { publicItemId: message.heldItemId } : {}),
         observedAt: now,
       }], { source: "workbench" });
       return true;
@@ -110,22 +109,27 @@ export default class WorkbenchQuestionnaireSteerController {
     });
   }
 
-  /** Once no questionnaire waits (stopped, dropped by other accepted work), its virtual steers end undelivered with resend/dismiss. */
+  /**
+   * Once no questionnaire waits (stopped, dropped by other accepted work), its virtual steers end undelivered with resend/dismiss,
+   * and an answer admitted for it has nothing left to answer.
+   */
   release(threadId: string) {
     return this.serial(threadId, async () => {
       if (await this.ports.hasPendingQuestionnaire(threadId)) return;
+      const steers = await this.ports.readSteers(threadId);
+      await this.resolve(steers.filter(entry => entry.itemId && entry.status !== "dismissed" && heldSteerOwner(entry) === "answer"), "dismissed");
       await this.resolve(await this.virtualSteers(threadId), "interrupted");
     });
   }
 
   /**
-   * Pending held steers outside the live turn, in send order. The live turn's steers, the compaction queue and agent
-   * messages held for the user belong to other owners.
+   * Pending held steers outside the live turn, in send order. The live turn's steers, the compaction queue, agent
+   * messages held for the user, admitted answers and messages not yet routed belong to other owners.
    */
   private async virtualSteers(threadId: string) {
     const pending = (await this.ports.readSteers(threadId))
       .filter(entry => entry.status === "pending" && entry.itemId
-        && !entry.entryKey.startsWith(COMPACTION_ENTRY_PREFIX) && !entry.entryKey.startsWith(AGENT_HOLD_ENTRY_PREFIX));
+        && (heldSteerOwner(entry) === null || heldSteerOwner(entry) === "questionnaire"));
     if (!pending.length) return [];
     const turn = await this.ports.latestTurn(threadId);
     return pending.filter(entry => !(turn?.live && entry.turnId === turn.id))

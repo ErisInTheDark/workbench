@@ -333,11 +333,14 @@ export default class ThreadTranscriptProjectionController {
         item.type === "userMessage" && item.clientId && canonicalClients.has(item.clientId)
       )),
     })).filter(entry => entry.items.length > 0);
-    // Held steers live beside the transcript until delivered; they wait at the loaded tail.
+    // Held steers live beside the transcript until delivered; they wait at the loaded tail. This view's own pending input
+    // already stands for the admission hold of the message it sent.
     const tailTurnId = projection.turns.at(-1)?.id;
+    const overlayClients = new Set(this.#selection.thread.turns.filter(isLocallyProjectedTurn).flatMap(turn => turn.items.flatMap(item =>
+      item.type === "userMessage" && item.clientId ? [item.clientId] : [])));
     const heldItems = tailTurnId
       ? createUndeliveredSteerItems(canonicalItems as ThreadItem[], projection.steerEntries.filter(entry => entry.threadId === projection.thread.id))
-        .filter(item => !canonicalIds.has(item.id) && !(item.clientId && canonicalClients.has(item.clientId)))
+        .filter(item => !canonicalIds.has(item.id) && !(item.clientId && (canonicalClients.has(item.clientId) || overlayClients.has(item.clientId))))
       : [];
     const steers = tailTurnId && heldItems.length ? [{ turnId: tailTurnId, items: heldItems }] : [];
     // Local pre-admission input is not provider transcript truth. Keep it visible until admission.

@@ -8,8 +8,7 @@
  * - default WorkbenchProviderHandle: forward operations through the current definition lease, move a merged thread's native session
  *   before its next turn, supply thread instruction selections, admit compaction-queue deliveries and the hidden compaction turn inside
  *   their compaction's admission, hold agent messages for the user instead of compacting (MCP events compact instead) or dropping their
- *   held questionnaire, and wake
- *   waits after accepted steers.
+ *   held questionnaire, queue other agent messages that find compaction due at the head of its queue, and wake waits after accepted steers.
  */
 import { randomUUID } from "node:crypto";
 import { logProcess } from "workbench-shared/process/process-log";
@@ -21,9 +20,11 @@ import type { WorkbenchThreadAdmissionTicket } from "../thread/WorkbenchThreadAd
 import type WorkbenchThreadAutoCompactController from "../turn/WorkbenchThreadAutoCompactController";
 import type { AutoCompactRunOptions } from "../turn/WorkbenchThreadAutoCompactController";
 import type WorkbenchThreadInstructionSelectionController from "../thread/WorkbenchThreadInstructionSelectionController";
-import type { WorkbenchAgentMessage } from "workbench-shared/workbench/thread/thread-agent-message";
+import { createWorkbenchAgentMessageText, type WorkbenchAgentMessage } from "workbench-shared/workbench/thread/thread-agent-message";
 import type { WorkbenchAgentMessageResult } from "workbench-shared/workbench/provider/provider-thread";
-import type { WorkbenchMessageContext, WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
+import {
+  createWorkbenchTextInput, type WorkbenchMessageContext, type WorkbenchUserInput,
+} from "workbench-shared/workbench/provider/provider-input";
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 
 export interface WorkbenchProviderMessageAdmission {
@@ -233,7 +234,18 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
           async () => holdMessage && await this.options.awaitsQuestionnaireAnswer?.(input.threadId)
             ? await holdMessage()
             : await this.withSelection(input.threadId, input.context, context => provider.threads.messageAgent({ ...input, ...(context ? { context } : {}) })),
-          holdMessage && policy === "user" ? { hold: holdMessage } : undefined,
+          // Anything not held for its user opens the fresh session together with what queues behind a compaction it finds due.
+          holdMessage && policy === "user" ? { hold: holdMessage } : {
+            queueWhenDue: {
+              message: {
+                clientMessageId: randomUUID(), intent: "continue", ...(input.context ? { context: input.context } : {}),
+                input: [createWorkbenchTextInput(createWorkbenchAgentMessageText(input.message))],
+              },
+              deliver: (merged, options) => this.submitUserMessage({ ...merged, threadId: input.threadId }, options),
+              queued: { kind: "queued" },
+              ...(holdMessage ? { heldInstead: async () => await this.options.awaitsQuestionnaireAnswer?.(input.threadId) ?? false } : {}),
+            },
+          },
         ), `${this.key}: threads.messageAgent`);
         steered = result.kind === "steered";
       } finally {

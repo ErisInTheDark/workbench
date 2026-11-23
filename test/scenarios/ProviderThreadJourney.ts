@@ -129,13 +129,21 @@ export default class ProviderThreadJourney {
   }
 
   async submit(text: string, intent: "newTurn" | "continue" = "continue") {
+    const clientMessageId = randomUUID();
     const result = await this.runtime.daemon.threads.message({
-      threadId: this.threadId, clientMessageId: randomUUID(), intent,
+      threadId: this.threadId, clientMessageId, intent,
       input: [{ type: "text", text, text_elements: [] }], context: { workflowIds: [] },
     });
-    assert.equal(result.kind, "started");
-    assert.ok(result.kind === "started");
-    return result.turn.id;
+    assert.equal(result.kind, "queued", "a message is held the moment it arrives, before any routing");
+    return await this.turnCarrying(clientMessageId);
+  }
+
+  /** The turn the transcript delivered one sent message into. */
+  async turnCarrying(clientMessageId: string) {
+    const carries = (turn: Awaited<ReturnType<ProviderThreadJourney["durable"]>>["turns"][number]) =>
+      turn.items.some(item => item.type === "userMessage" && item.clientId === clientMessageId);
+    const projection = await this.waitForFact(() => this.durable(), value => value.turns.some(carries));
+    return projection.turns.find(carries)!.id;
   }
 
   async waitTurn(turnId: string, status: "completed" | "interrupted" = "completed") {
@@ -210,6 +218,11 @@ export default class ProviderThreadJourney {
       } : {}),
     });
     if (!result.ok) throw new Error(`${this.provider} bounced an answer that expected nothing: ${result.reason}.`);
+    // An admitted answer is delivered after its sender hears back; journeys read on from its settled history.
+    if (result.route === "admitted") {
+      await this.waitForFact(() => this.runtime.daemon.threads.history.questionnaires({ threadId: this.threadId }),
+        history => history.data.some(entry => entry.requestKey === question.requestKey));
+    }
     return result;
   }
 

@@ -17,6 +17,7 @@ import WorkbenchQuestionnaireResponseController, {
 import {
   NativeThreadIdSchema,
   NativeTurnIdSchema,
+  WorkbenchItemIdSchema,
   WorkbenchThreadIdSchema,
   WorkbenchTurnIdSchema,
 } from "workbench-shared/workbench/identity";
@@ -26,6 +27,9 @@ import type {
 } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
 import { WorkbenchSkillActivationMismatchError } from "workbench-shared/workbench/thread/thread-skill-mentions";
+import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
+import { readQuestionnaireAnswerHoldInput } from "workbench-shared/workbench/thread/thread-held-steer-owners";
+import type { WorkbenchAdmissionHold } from "../thread/WorkbenchInputAdmissionController";
 
 const projectId = testProjectIds.project;
 const threadId = WorkbenchThreadIdSchema.parse("thread");
@@ -72,8 +76,12 @@ function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
   virtualSteers?: WorkbenchUserInput[][];
   optionLabel?: string;
   providerPendingKey?: string;
+  /** The cause the daemon last published for the thread. */
+  knownCause?: "noCache";
+  heldSteers?: WorkbenchSteerHistoryEntry[];
 } = {}) {
   const events: string[] = [];
+  const admitted: Array<{ hold: WorkbenchAdmissionHold; route: () => Promise<void> }> = [];
   const requests: JsonRpcRequest[] = [];
   let historyTurnId: string | null = null;
   let settled = false;
@@ -186,8 +194,19 @@ function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
       },
     },
     state,
+    admissions: {
+      admit: async (hold, route) => {
+        const itemId = WorkbenchItemIdSchema.parse(`item:${hold.entryKey}`);
+        admitted.push({ hold, route: () => route(itemId) });
+        events.push("admitted");
+        return itemId;
+      },
+    },
+    readHeldSteers: async () => options.heldSteers ?? [],
+    readPendingQuestionnaire: async () => pendingRequestKey ? { ...questionnaire, requestKey: pendingRequestKey } : null,
+    knownAutoCompactCause: () => options.knownCause ?? null,
   });
-  return { controller, events, historyTurnId: () => historyTurnId, requests, settled: () => settled };
+  return { controller, events, admitted, historyTurnId: () => historyTurnId, requests, settled: () => settled };
 }
 
 function request() {
@@ -265,8 +284,12 @@ test("admitted native turns settle questionnaire history under SQLite canonical 
           return { delivery: accepted.delivery, historyEntry };
         },
       },
+      admissions: { admit: unused },
+      readHeldSteers: unused,
+      readPendingQuestionnaire: unused,
+      knownAutoCompactCause: () => null,
     });
-    await controller.respond({ ...request(), threadId: thread.threadId });
+    await controller.route({ ...request(), threadId: thread.threadId });
     const stored = repository.read(thread.threadId);
     assert.equal(stored.pending, null);
     assert.equal(stored.history[0]?.turnId, turn.turnId);
@@ -285,7 +308,7 @@ test("interrupted lifecycle admits even when the daemon still exposes an orphan 
     settled: false,
   });
 
-  const result = await harness.controller.respond(request());
+  const result = await harness.controller.route(request());
 
   assert.equal(result.ok && result.route,"admitted");
   assert.equal(harness.events.includes("waiter"), false);
@@ -310,7 +333,7 @@ test("blocked and completed questionnaires retain live answer delivery", async (
     { agent: { agentStatus: "completed" as const, turnId }, kind: "completed" as const, reason: "agentCompleted" as const, settled: false },
   ] satisfies WorkbenchThreadLifecycle[]) {
     const harness = createHarness(lifecycle);
-    const result = await harness.controller.respond({ ...request(), supplementalInput: undefined, activatedSkillPaths: undefined });
+    const result = await harness.controller.route({ ...request(), supplementalInput: undefined, activatedSkillPaths: undefined });
     assert.equal(result.ok && result.route,"live");
     assert.deepEqual(harness.events, ["waiter", "settled", "record"]);
   }
@@ -325,7 +348,7 @@ test("matching pending-input lifecycle resolves its live waiter before settlemen
     turnId,
   }, { pendingTurnId: null });
 
-  const result = await harness.controller.respond({ ...request(), activatedSkillPaths: undefined, supplementalInput: undefined });
+  const result = await harness.controller.route({ ...request(), activatedSkillPaths: undefined, supplementalInput: undefined });
 
   assert.equal(result.ok && result.route,"live");
   assert.deepEqual(harness.events, ["waiter", "settled", "record"]);
@@ -344,7 +367,7 @@ test("missing live history placement leaves the ordinary questionnaire pending",
   }, { latestTurnId: null, pendingTurnId: null });
 
   await assert.rejects(
-    harness.controller.respond({ ...request(), activatedSkillPaths: undefined, supplementalInput: undefined }),
+    harness.controller.route({ ...request(), activatedSkillPaths: undefined, supplementalInput: undefined }),
     /no history point/u,
   );
 
@@ -360,7 +383,7 @@ test("detached admission stamps a steered response onto the accepted active turn
     settled: false,
   }, { admissionKind: "steered", deliverable: false });
 
-  const result = await harness.controller.respond(request());
+  const result = await harness.controller.route(request());
 
   assert.equal(result.ok && result.route,"admitted");
   const recorded = harness.requests.find(({ method }) => method === "record");
@@ -376,7 +399,7 @@ test("detached provider admission stamps its response onto the started turn", as
     settled: false,
   }, { requestKey, deliverable: false });
 
-  const result = await harness.controller.respond({
+  const result = await harness.controller.route({
     ...request(),
     requestKey,
   });
@@ -396,7 +419,7 @@ test("provider questionnaire with pending lifecycle but no live waiter admits a 
     turnId,
   }, { deliverable: false, requestKey });
 
-  const result = await harness.controller.respond({ ...request(), requestKey });
+  const result = await harness.controller.route({ ...request(), requestKey });
 
   assert.equal(result.ok && result.route,"admitted");
   assert.deepEqual(harness.events.slice(0, 2), ["submit", "settled"]);
@@ -410,7 +433,7 @@ test("a held questionnaire's continuation is one message: the answer, then each 
     kind: "needsAttention", reason: "pendingInput", requestKey, settled: false, turnId,
   }, { deliverable: false, requestKey, virtualSteers: [[text("first")], [text("second")]] });
 
-  await harness.controller.respond({ ...request(), requestKey, supplementalInput: [] });
+  await harness.controller.route({ ...request(), requestKey, supplementalInput: [] });
 
   const submitted = harness.requests.find(({ method }) => method === "submit")?.params as { input: WorkbenchUserInput[] };
   assert.equal(submitted.input.length, 1);
@@ -425,7 +448,7 @@ test("claimed skill activations in free-text answers are checked before any deli
     kind: "needsAttention", reason: "pendingInput", requestKey: questionnaire.requestKey, settled: false, turnId,
   });
   const answer = (...answers: string[]) => ({ answers: { route: { answers } } });
-  const rejected = await harness.controller.respond({
+  const rejected = await harness.controller.route({
     ...request(), activatedSkillPaths: ["C:/gone/stale/SKILL.md"], response: answer("approve", "use /review"),
   }).catch(error => error);
   assert.ok(rejected instanceof WorkbenchSkillActivationMismatchError);
@@ -434,7 +457,7 @@ test("claimed skill activations in free-text answers are checked before any deli
   const optionLabel = createHarness({
     kind: "needsAttention", reason: "pendingInput", requestKey: questionnaire.requestKey, settled: false, turnId,
   }, { optionLabel: "/review" });
-  await optionLabel.controller.respond({ ...request(), activatedSkillPaths: [], response: answer("/review") });
+  await optionLabel.controller.route({ ...request(), activatedSkillPaths: [], response: answer("/review") });
   assert.equal(optionLabel.settled(), true);
 });
 
@@ -444,16 +467,16 @@ test("live approval and provider-native answers check claimed skill activations 
   } as const;
   const stale = { ...request(), activatedSkillPaths: ["C:/gone/stale/SKILL.md"] };
   const approval = createHarness(lifecycle, { liveApprovalKey: questionnaire.requestKey });
-  assert.ok(await approval.controller.respond(stale).catch(error => error) instanceof WorkbenchSkillActivationMismatchError);
+  assert.ok(await approval.controller.route(stale).catch(error => error) instanceof WorkbenchSkillActivationMismatchError);
   assert.deepEqual(approval.events, []);
 
   const native = createHarness(lifecycle, { providerPendingKey: "native-question" });
-  assert.ok(await native.controller.respond({ ...stale, requestKey: "native-question" }).catch(error => error)
+  assert.ok(await native.controller.route({ ...stale, requestKey: "native-question" }).catch(error => error)
     instanceof WorkbenchSkillActivationMismatchError);
   assert.deepEqual(native.events, []);
 
   const accepted = createHarness(lifecycle, { providerPendingKey: "native-question" });
-  const routed = await accepted.controller.respond({ ...request(), requestKey: "native-question" });
+  const routed = await accepted.controller.route({ ...request(), requestKey: "native-question" });
   assert.equal(routed.ok && routed.route, "provider");
 });
 
@@ -466,7 +489,7 @@ test("live approvals answer through their owner and never touch durable question
     turnId,
   }, { liveApprovalKey: questionnaire.requestKey });
 
-  const result = await live.controller.respond(request());
+  const result = await live.controller.route(request());
   assert.equal(result.ok && result.route,"live");
   assert.deepEqual(live.events, ["supplement", "approval"]);
   const steer = live.requests.find(({ method }) => method === "supplement");
@@ -483,7 +506,7 @@ test("failed detached admission leaves durable settlement untouched", async () =
     settled: false,
   }, { admissionError: "admission failed", deliverable: false });
 
-  await assert.rejects(harness.controller.respond(request()), /admission failed/u);
+  await assert.rejects(harness.controller.route(request()), /admission failed/u);
 
   assert.equal(harness.settled(), false);
   assert.deepEqual(harness.events, ["submit"]);
@@ -497,9 +520,9 @@ test("an answer bounced for due compaction leaves the questionnaire pending for 
     settled: false,
   }, { autoCompactDue: true, deliverable: false });
 
-  assert.deepEqual(await harness.controller.respond({ ...request(), expectAutoCompact: false }), { ok: false, reason: "autoCompactDue" });
+  assert.deepEqual(await harness.controller.route({ ...request(), expectAutoCompact: false }), { ok: false, reason: "autoCompactDue" });
   assert.equal(harness.settled(), false);
-  const resent = await harness.controller.respond({ ...request(), expectAutoCompact: true });
+  const resent = await harness.controller.route({ ...request(), expectAutoCompact: true });
   assert.equal(resent.ok && resent.route, "admitted");
   assert.equal(harness.settled(), true);
 });
@@ -508,7 +531,7 @@ test("missing accepted turn identity cannot settle history with a native id", as
   const harness = createHarness({
     kind: "stopped", reason: "userMarkedStopped", settled: false,
   }, { missingTurnIdentity: true });
-  await assert.rejects(harness.controller.respond(request()), /no canonical identity/u);
+  await assert.rejects(harness.controller.route(request()), /no canonical identity/u);
   assert.equal(harness.settled(), false);
   assert.equal(harness.requests.some(({ method }) => method === "record"), false);
 });
@@ -521,7 +544,7 @@ test("a replaced request key cannot deliver or settle the old answer", async () 
     settled: false,
   }, { requestKey: "workbench-mcp:replacement" });
 
-  await assert.rejects(harness.controller.respond(request()), /no longer pending/u);
+  await assert.rejects(harness.controller.route(request()), /no longer pending/u);
 
   assert.equal(harness.settled(), false);
   assert.deepEqual(harness.events, []);
@@ -537,8 +560,8 @@ test("concurrent duplicate answers admit and settle exactly once", async () => {
   }, { deliverable: false });
 
   const results = await Promise.allSettled([
-    harness.controller.respond(request()),
-    harness.controller.respond(request()),
+    harness.controller.route(request()),
+    harness.controller.route(request()),
   ]);
 
   assert.equal(results.filter(({ status }) => status === "fulfilled").length, 1);
@@ -552,8 +575,54 @@ test("accepted continuation warnings survive successful history recording withou
   const harness = createHarness({
     kind: "stopped", reason: "userMarkedStopped", settled: false,
   }, { admissionWarning: "Accepted, but provider metadata settlement failed." });
-  const result = await harness.controller.respond(request());
+  const result = await harness.controller.route(request());
   assert.equal(result.ok && result.warning, "Accepted, but provider metadata settlement failed.");
   assert.equal(harness.requests.filter(({ method }) => method === "submit").length, 1);
   assert.equal(harness.settled(), true);
+});
+
+const held = { kind: "stopped", reason: "userMarkedStopped", settled: false } as const;
+
+test("a durable questionnaire's answer is admitted as a hold before any routing, and routes after its sender is answered", async () => {
+  const harness = createHarness(held);
+  assert.deepEqual(await harness.controller.respond(request()), { ok: true, route: "admitted" });
+  assert.deepEqual(harness.events, ["admitted"], "nothing is delivered before the sender hears back");
+  const [{ hold, route }] = harness.admitted as [typeof harness.admitted[number]];
+  assert.ok(hold.entryKey.startsWith("answer:"));
+  assert.equal(hold.clientId, questionnaire.requestKey, "the continuation's own client id replaces the hold once delivered");
+  assert.deepEqual(readQuestionnaireAnswerHoldInput(hold.input)?.response, response);
+  assert.equal(hold.turnId, latestTurnId);
+  await route();
+  assert.deepEqual(harness.events.slice(1), ["submit", "settled", "record"]);
+});
+
+test("a routed answer that cannot be delivered fails its hold instead of its sender", async () => {
+  const harness = createHarness(held, { admissionError: "provider unavailable" });
+  assert.deepEqual(await harness.controller.respond(request()), { ok: true, route: "admitted" });
+  await assert.rejects(harness.admitted[0]!.route(), /provider unavailable/u);
+});
+
+test("an answer already on its way cannot be sent twice", async () => {
+  const harness = createHarness(held, { heldSteers: [{
+    threadId, turnId, itemId: "item", entryKey: `answer:${questionnaire.requestKey}:1`, input: [], status: "pending",
+    attemptedAt: 1, resolvedAt: null, requestId: null, canonicalItemId: null, clientUserMessageId: questionnaire.requestKey, error: null,
+  }] });
+  await assert.rejects(harness.controller.respond(request()), /already on its way/u);
+  assert.deepEqual(harness.admitted, []);
+});
+
+test("a badge-less answer that would start a turn bounces on the published cause before admission; a live waiter never bounces", async () => {
+  const bounced = createHarness(held, { knownCause: "noCache", deliverable: false });
+  assert.deepEqual(await bounced.controller.respond({ ...request(), expectAutoCompact: false }), { ok: false, reason: "autoCompactDue" });
+  assert.deepEqual(bounced.admitted, []);
+
+  const live = createHarness({ kind: "needsAttention", reason: "pendingInput", requestKey: questionnaire.requestKey, settled: false, turnId },
+    { knownCause: "noCache" });
+  assert.deepEqual(await live.controller.respond({ ...request(), expectAutoCompact: false }), { ok: true, route: "admitted" });
+});
+
+test("live approvals are answered at once without an admission hold", async () => {
+  const harness = createHarness(held, { liveApprovalKey: "approval" });
+  assert.deepEqual(await harness.controller.respond({ ...request(), requestKey: "approval" }), { ok: true, route: "live" });
+  assert.deepEqual(harness.admitted, []);
 });

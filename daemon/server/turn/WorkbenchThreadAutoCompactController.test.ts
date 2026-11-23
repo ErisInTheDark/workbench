@@ -569,9 +569,45 @@ test("a queued message cut off by a generation swap is delivered by the replacem
   await retiring.owner.dispose();
 });
 
-test("a send with nothing to compact is delivered directly", async () => {
+test("a send with nothing to compact is delivered inside the admission that decided so, without deciding twice", async () => {
   const f = queueFixture(false);
   assert.deepEqual(await f.owner.submit(queueThreadId, f.provider, f.message("direct"), f.deliver), { kind: "steered", turnId: "turn" });
-  assert.deepEqual(f.direct.map(message => message.clientMessageId), ["direct"]);
+  assert.equal((await f.delivered).clientMessageId, "direct");
+  assert.deepEqual(f.direct, []);
+  await f.owner.dispose();
+});
+
+test("an admission that finds compaction due joins the queue first and returns its queued result at once", async () => {
+  const f = queueFixture();
+  let admitted = false;
+  const result = await f.owner.run(queueThreadId, f.provider, async () => { admitted = true; return "admitted"; }, {
+    queueWhenDue: { message: f.message("trigger"), deliver: f.deliver, queued: "queued" },
+  });
+  assert.equal(result, "queued");
+  await f.entered;
+  assert.deepEqual(await f.owner.submit(queueThreadId, f.provider, f.message("sibling"), f.deliver), { kind: "queued" });
+  f.release();
+  const merged = await f.delivered;
+  assert.deepEqual(merged.input.map(part => part.type === "text" ? part.text : part.type), ["trigger", "sibling"],
+    "the trigger and everything queued open the fresh session together");
+  assert.equal(admitted, false);
+  await f.owner.dispose();
+});
+
+test("an admission with a queue fallback admits normally when nothing is due", async () => {
+  const f = queueFixture(false);
+  assert.equal(await f.owner.run(queueThreadId, f.provider, async () => "admitted", {
+    queueWhenDue: { message: f.message("trigger"), deliver: f.deliver, queued: "queued" },
+  }), "admitted");
+  await f.owner.dispose();
+});
+
+test("the cause a sender saw is known without deciding again", async () => {
+  const f = fixture();
+  assert.equal(f.owner.knownCause("thread"), null, "unobserved threads report nothing");
+  assert.equal(await f.owner.observe({ harness: "opencode", threadId: "thread" }), "noCache");
+  const reads = f.settingsReads();
+  assert.equal(f.owner.knownCause("thread"), "noCache");
+  assert.equal(f.settingsReads(), reads);
   await f.owner.dispose();
 });

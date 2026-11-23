@@ -24,11 +24,8 @@ import WorkbenchTranscriptRepository from "./WorkbenchTranscriptRepository.ts";
 import WorkbenchTranscriptRetentionRepository from "../retention/WorkbenchTranscriptRetentionRepository.ts";
 import WorkbenchThreadIdentityRepository from "../thread-identity/WorkbenchThreadIdentityRepository.ts";
 import WorkbenchTranscriptIdentityRepository from "./WorkbenchTranscriptIdentityRepository.ts";
-import {
-  AGENT_HOLD_ENTRY_PREFIX,
-  type WorkbenchTranscriptAtomicObservation,
-  type WorkbenchTranscriptObservation,
-} from "./workbench-transcript-types.ts";
+import type { WorkbenchTranscriptAtomicObservation, WorkbenchTranscriptObservation } from "./workbench-transcript-types.ts";
+import { HELD_STEER_ENTRY_PREFIXES, heldSteerEntryKey } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import WorkbenchTurnProfileRepository from "../thread-state/WorkbenchTurnProfileRepository";
@@ -3408,17 +3405,17 @@ test("agent messages held for the user survive a restart's abandoned-hold sweep 
     });
     repository.settle([threadObservation(), turnObservation("first", 0)]);
     repository.settle([
-      { kind: "steer", entry: held(`${AGENT_HOLD_ENTRY_PREFIX}one`, 110), observedAt: 110 },
-      { kind: "steer", entry: held(`${AGENT_HOLD_ENTRY_PREFIX}two`, 120), observedAt: 120 },
+      { kind: "steer", entry: held(`${HELD_STEER_ENTRY_PREFIXES.agentHold}one`, 110), observedAt: 110 },
+      { kind: "steer", entry: held(`${HELD_STEER_ENTRY_PREFIXES.agentHold}two`, 120), observedAt: 120 },
       { kind: "steer", entry: held("stale", 130), observedAt: 130 },
     ]);
     assert.equal(repository.countHeldAgentMessages(thread), 2);
     assert.deepEqual(repository.heldAgentMessageCounts(), { [thread]: 2 });
     repository.settle([{ kind: "abandonedHolds", threadId: thread, before: 200, endedAt: 250 }]);
     assert.deepEqual(heldSteerRows(database).map(({ entry_key, state }) => `${entry_key}:${state}`),
-      [`${AGENT_HOLD_ENTRY_PREFIX}one:pending`, `${AGENT_HOLD_ENTRY_PREFIX}two:pending`, "stale:interrupted"]);
+      [`${HELD_STEER_ENTRY_PREFIXES.agentHold}one:pending`, `${HELD_STEER_ENTRY_PREFIXES.agentHold}two:pending`, "stale:interrupted"]);
     assert.deepEqual(repository.readAbandonedHoldThreadIds(200), []);
-    repository.settle([{ kind: "steer", entry: { ...held(`${AGENT_HOLD_ENTRY_PREFIX}one`, 110), status: "dismissed", resolvedAt: 300 },
+    repository.settle([{ kind: "steer", entry: { ...held(`${HELD_STEER_ENTRY_PREFIXES.agentHold}one`, 110), status: "dismissed", resolvedAt: 300 },
       publicItemId: fixtureIdentitySchemas.WorkbenchItemIdSchema.parse(heldSteerRows(database)[0]!.public_id), observedAt: 300 }]);
     assert.equal(repository.countHeldAgentMessages(thread), 1);
   } finally {
@@ -3492,6 +3489,82 @@ test("steers on a turn that ends while a questionnaire waits stay virtual until 
     assert.deepEqual(repository.readAbandonedHoldThreadIds(200), [thread]);
     repository.settle([{ kind: "abandonedHolds", threadId: thread, before: 200, endedAt: 250 }]);
     assert.deepEqual(steerState(), ["interrupted"], "once nothing will answer it, it ends undelivered");
+  } finally {
+    database.close();
+  }
+});
+
+test("the owner that routes a message adopts its admission hold, so one hold shows from receipt to delivery", () => {
+  const { database, repository } = createRepository();
+  try {
+    const thread = fixtureIdentityValues.WorkbenchThreadId.thread;
+    const live = fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("live");
+    const held = (entryKey: string, clientUserMessageId: string | null): StoredSteerEntry => ({
+      attemptedAt: 110, canonicalItemId: null, clientUserMessageId, entryKey, error: null,
+      input: [{ type: "text", text: "steer", text_elements: [] }], requestId: null, resolvedAt: null,
+      status: "pending", threadId: thread, turnId: live,
+    });
+    const rows = () => database.prepare("SELECT public_id, entry_key, state, client_id FROM thread_held_steers ORDER BY id").all() as {
+      public_id: string; entry_key: string; state: string; client_id: string | null;
+    }[];
+    repository.settle([threadObservation(), liveTurn("live", 0)]);
+
+    repository.settle([{ kind: "steer", entry: held(heldSteerEntryKey("admission", "m1"), "m1"), observedAt: 110 }]);
+    const [admitted] = rows();
+    repository.settle([{ kind: "steer", entry: held("turn-steer-client:m1", "m1"), observedAt: 120 }]);
+    assert.deepEqual(rows(), [{ ...admitted!, entry_key: "turn-steer-client:m1" }], "a provider's hold adopts it by client id");
+    repository.settle([{ kind: "steer", entry: { ...held("turn-steer-client:m1", "m1"), status: "sent", canonicalItemId: "delivered", resolvedAt: 130 }, observedAt: 130 }]);
+    assert.deepEqual(rows(), [], "delivery retires the adopted hold");
+
+    repository.settle([{ kind: "steer", entry: held(heldSteerEntryKey("admission", "m2"), "m2"), observedAt: 140 }]);
+    const [queued] = rows();
+    repository.settle([{
+      kind: "steer", entry: held(heldSteerEntryKey("compaction", "m2"), "queue"),
+      publicItemId: fixtureIdentitySchemas.WorkbenchItemIdSchema.parse(queued!.public_id), observedAt: 150,
+    }]);
+    assert.deepEqual(rows(), [{ ...queued!, entry_key: heldSteerEntryKey("compaction", "m2"), client_id: "queue" }],
+      "a Workbench owner adopts it by item id under its own key and delivery identity");
+
+    repository.settle([{ kind: "steer", entry: held("other-steer", "m2"), observedAt: 160 }]);
+    assert.equal(rows().length, 2, "only admission holds are adopted by client id");
+  } finally {
+    database.close();
+  }
+});
+
+test("admission and answer holds outlive their turn's end, and a restart's sweep ends them undelivered even beside a waiting questionnaire", () => {
+  const { database, repository } = createRepository();
+  try {
+    const thread = fixtureIdentityValues.WorkbenchThreadId.thread;
+    const live = fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("live");
+    const held = (entryKey: string): StoredSteerEntry => ({
+      attemptedAt: 110, canonicalItemId: null, clientUserMessageId: entryKey, entryKey, error: null,
+      input: [{ type: "text", text: entryKey, text_elements: [] }], requestId: null, resolvedAt: null,
+      status: "pending", threadId: thread, turnId: live,
+    });
+    const states = () => heldSteerRows(database).map(({ entry_key, state }) => `${entry_key}:${state}`);
+    repository.settle([threadObservation(), liveTurn("live", 0)]);
+    repository.settle([
+      { kind: "steer", entry: held(heldSteerEntryKey("admission", "m")), observedAt: 110 },
+      { kind: "steer", entry: held(heldSteerEntryKey("answer", "request")), observedAt: 110 },
+      { kind: "steer", entry: held("steer"), observedAt: 110 },
+    ]);
+    repository.settle([{ ...turnObservation("live", 0), state: "interrupted", endedAt: 150 }]);
+    assert.deepEqual(states(), ["admission:m:pending", "answer:request:pending", "steer:interrupted"],
+      "the turn never owned what its router has not routed yet");
+
+    database.prepare(`
+      INSERT INTO workbench_thread_states (thread_id, thread_kind, title, activity_at, provider_observed)
+      SELECT thread_id, 'topLevel', '', 0, 1 FROM thread_turns WHERE id = ?
+    `).run(live);
+    database.prepare(`
+      INSERT INTO workbench_thread_questionnaires (id, thread_id, state, turn_id, request_key, request_id, title, summary, submit_label)
+      VALUES ('question', ?, 'pending', ?, 'request', 'request', 'Question', '', 'Submit')
+    `).run(thread, live);
+    assert.deepEqual(repository.readAbandonedHoldThreadIds(100), [], "newer holds are still routed");
+    assert.deepEqual(repository.readAbandonedHoldThreadIds(200), [thread]);
+    repository.settle([{ kind: "abandonedHolds", threadId: thread, before: 200, endedAt: 250 }]);
+    assert.deepEqual(states(), ["admission:m:interrupted", "answer:request:interrupted", "steer:interrupted"]);
   } finally {
     database.close();
   }

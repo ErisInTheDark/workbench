@@ -57,7 +57,7 @@ export default class WorkbenchCoreSubagentsFeature {
     approvals: () => Pick<WorkbenchApprovalController, "list" | "pendingFor" | "decide" | "request">;
     questionnaires: () => Pick<WorkbenchQuestionnaireController, "canDeliver" | "deliver" | "request">;
     /** Built after this feature, read at call time. */
-    questionnaireResponses: () => Pick<WorkbenchQuestionnaireResponseController, "respond">;
+    questionnaireResponses: () => Pick<WorkbenchQuestionnaireResponseController, "route">;
     threadActions: () => Pick<WorkbenchThreadActionController, "stopThread">;
     network: WorkbenchCoreNetworkFeature;
     workbenchOrigin: string;
@@ -117,8 +117,9 @@ export default class WorkbenchCoreSubagentsFeature {
           if (answer.kind === "approval") return await ports.approvals().decide({ threadId, requestKey, decision: answer.decision });
           const identity = await identities.resolve({ threadId });
           if (!identity) throw new Error("The subagent is not on this daemon.");
-          // The answer goes the way the user's own would, so the child's waiting call takes it and its transcript records it.
-          const result = await ports.questionnaireResponses().respond({
+          // The answer routes the way the user's own would, so the child's waiting call takes it and its transcript records it;
+          // the parent waits for delivery instead of an admission hold, so a refusal reaches it.
+          const result = await ports.questionnaireResponses().route({
             threadId, projectId: identity.projectId, requestKey, response: answer.response, skipAutoCompact: true,
           });
           if (!result.ok) throw new Error("The subagent must compact before it can take the answer; try again.");

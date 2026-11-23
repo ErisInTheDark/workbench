@@ -57,15 +57,21 @@ function storedUndeliveredSteerIds(items: readonly UserMessageItem[]) {
   });
 }
 
-export function UndeliveredSteerActions({ items }: { items: readonly UserMessageItem[] }) {
+/** `subject` names what was not delivered; `beforeDismiss` keeps what dismissing would lose. */
+export function UndeliveredSteerActions({ items, subject = "steer", beforeDismiss }: {
+  items: readonly UserMessageItem[];
+  subject?: string;
+  beforeDismiss?: () => Promise<void>;
+}) {
   const actions = useContext(ThreadItemActionsContext);
   const { busy, error, run } = useThreadItemActionRun();
   const itemIds = storedUndeliveredSteerIds(items);
   if (!actions || !itemIds.length) return null;
-  const runAll = (action: (itemId: string) => Promise<void>) => run(async () => {
+  const runAll = (action: (itemId: string) => Promise<void>, before?: () => Promise<void>) => run(async () => {
+    await before?.();
     for (const itemId of itemIds) await action(itemId);
   });
-  const label = itemIds.length > 1 ? "steers" : "steer";
+  const label = itemIds.length > 1 ? `${subject}s` : subject;
   return (
     <>
       <button
@@ -83,7 +89,7 @@ export function UndeliveredSteerActions({ items }: { items: readonly UserMessage
         aria-label={`Dismiss ${label}`}
         className={`${threadBubbleControlClassName} disabled:opacity-50`}
         disabled={busy}
-        onClick={() => runAll(actions.dismissSteer)}
+        onClick={() => runAll(actions.dismissSteer, beforeDismiss)}
         title={`Dismiss ${label}`}
       >
         <XIcon size={16} />

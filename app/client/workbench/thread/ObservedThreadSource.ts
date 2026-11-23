@@ -3,7 +3,9 @@
  * - ObservedThreadSourcePorts: daemon channels, transports and app-owned context the observed feed needs.
  * - default createObservedThreadSource: feed one thread store from the family thread observation (entry + runtime) and the transcript subscription, with a store-local optimistic overlay and id-based actions.
  */
-import type { WorkbenchHarness, WorkbenchPendingUserInputRequest, WorkbenchSubagentSummary } from "workbench-shared/types";
+import type {
+  WorkbenchHarness, WorkbenchPendingUserInputRequest, WorkbenchSteerHistoryEntry, WorkbenchSubagentSummary,
+} from "workbench-shared/types";
 import type WorkbenchDaemonClient from "workbench-shared/workbench/daemon/WorkbenchDaemonClient";
 import { createWorkbenchTextInput, type WorkbenchMessageContext, type WorkbenchUserInput as UserInput } from "workbench-shared/workbench/provider/provider-input";
 import type { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
@@ -14,6 +16,7 @@ import {
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import { withWorkbenchTurnAdmission } from "workbench-shared/workbench/thread/thread-admission";
 import { isWorkbenchMcpQuestionnaireRequestKey } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
+import { heldSteerOwner, isQuestionnaireAnswerHold } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import {
   getWorkbenchApprovalSupplementalSteerText, hasWorkbenchApprovalDecisionSelection, isWorkbenchApprovalRequest,
 } from "workbench-shared/workbench/thread/thread-user-input-requests";
@@ -76,6 +79,10 @@ interface PendingInput {
   turn: Turn;
   /** Set once the provider started a turn for it; the overlay stays until the transcript delivers the input. */
   startedTurnId: string | null;
+  /** Set once the daemon held it; the overlay stands in for that admission hold until anything else carries the message. */
+  admitted: boolean;
+  /** The transcript showed its admission hold, so that hold leaving means routing finished. */
+  sawHold: boolean;
 }
 
 function statusOf(entry: ThreadEntry) {
@@ -206,16 +213,28 @@ export default function createObservedThreadSource(
     transcript?.controller.select({ thread: localThread(entry), turnLimit });
   };
 
-  /** Drops overlay inputs the transcript now carries; true when the overlay changed (and was re-selected). */
+  /**
+   * Drops overlay inputs the transcript now carries: delivered, held by the owner that routed them, or settled out of their
+   * admission hold. True when the overlay changed (and was re-selected).
+   */
   const settleDelivered = (state: ThreadTranscriptProjectionState) => {
     const current = "projection" in state ? state.projection : null;
     if (!current || !pending.size) return false;
     const delivered = new Set(current.turns.flatMap(turn => turn.items.flatMap(item =>
       item.type === "userMessage" && item.clientId ? [item.clientId] : [])));
+    const admissionHolds = new Map<string, WorkbenchSteerHistoryEntry>();
+    for (const entry of current.steerEntries) {
+      if (!entry.clientUserMessageId) continue;
+      if (heldSteerOwner(entry) === "admission") admissionHolds.set(entry.clientUserMessageId, entry);
+      else delivered.add(entry.clientUserMessageId);
+    }
     let changed = false;
     for (const [clientId, entry] of pending) {
       const startedTurn = entry.startedTurnId ? current.turns.find(turn => turn.id === entry.startedTurnId) : null;
-      if (delivered.has(clientId) || (startedTurn && startedTurn.status !== "inProgress")) {
+      const hold = admissionHolds.get(clientId);
+      if (hold) entry.sawHold = true;
+      const routed = entry.admitted && ((hold && hold.status !== "pending") || (!hold && entry.sawHold));
+      if (delivered.has(clientId) || routed || (startedTurn && startedTurn.status !== "inProgress")) {
         pending.delete(clientId);
         changed = true;
       }
@@ -269,7 +288,10 @@ export default function createObservedThreadSource(
         ? [[candidate.threadId, candidate.gitArc.claimedPaths]] : []));
     // The observation computes intersections for its root only.
     const claimIntersections = entry?.entryKind === "thread" ? state.observation?.claimIntersections ?? null : null;
-    const pendingQuestionnaire = pendingOf(entry, runtime[threadId]);
+    const asked = pendingOf(entry, runtime[threadId]);
+    // An admitted answer shows in the thread, so the composer no longer asks.
+    const pendingQuestionnaire = asked && current?.steerEntries.some(steer => isQuestionnaireAnswerHold(steer)
+      && steer.clientUserMessageId === asked.requestKey && steer.status !== "dismissed") ? null : asked;
     publish({
       summary: {
         status: failure ? "failed" : entry ? "ready" : "loading", error: failure, head, entry,
@@ -320,7 +342,7 @@ export default function createObservedThreadSource(
           id: `pending:${clientId}`, items: [item], status: "inProgress", error: null,
           startedAt: Math.floor(Date.now() / 1000), completedAt: null, durationMs: null, itemsView: "full",
         } satisfies Turn, "providerPending");
-        pending.set(clientId, { clientId, turn, startedTurnId: null });
+        pending.set(clientId, { clientId, turn, startedTurnId: null, admitted: false, sawHold: false });
         select(entry);
         try {
           const result = await ports.daemon.threads.message({
@@ -343,9 +365,12 @@ export default function createObservedThreadSource(
           const overlay = pending.get(clientId);
           if (result.kind === "started" && overlay) {
             overlay.startedTurnId = result.turn.id;
-            options.onTurnAdmitted?.(result.turn.id);
+          } else if (result.kind === "queued" && overlay) {
+            // The daemon holds it now; the overlay keeps its place until the transcript shows where it went.
+            overlay.admitted = true;
+            if (settleDelivered(transcriptState)) select(entry);
           } else {
-            // Steers and messages queued behind compaction reach the transcript as held or delivered steer history.
+            // Steers reach the transcript as held or delivered steer history.
             pending.delete(clientId);
             select(entry);
           }

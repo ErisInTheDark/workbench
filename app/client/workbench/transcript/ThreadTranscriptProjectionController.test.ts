@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { ThreadPayload } from "workbench-shared/types";
+import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import type { WorkspaceTranscriptState } from "workbench-shared/workbench/workspace/workspace-observation";
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import { withWorkbenchTurnAdmission } from "workbench-shared/workbench/thread/thread-admission";
@@ -768,6 +769,34 @@ test("held steers render pending at the thread tail until their delivered messag
     view.receive(delivered);
     assert.equal(steerItem(), undefined, "Delivery replaces the held row");
     assert.deepEqual(view.projection().turns[0]!.items.map(item => item.id), [baselineItemId, deliveredItemId]);
+    assert.deepEqual(view.errors, []);
+  } finally { await view.controller.dispose(); }
+});
+
+test("a view's own pending input stands for its message's admission hold, which shows once the input leaves", async () => {
+  const view = await patchViewer();
+  const heldId = "0b7d6f0e-5d41-4d8c-9a7e-3c1f2a9b8e12";
+  const heldShown = () => view.projection().turns.flatMap(turn => turn.items).some(item => item.id === heldId);
+  try {
+    const held = streamBaseline("thread");
+    assert.ok(held.kind === "structure");
+    held.snapshot.rows.threadHeldSteers.push({
+      id: 8, public_id: heldId, thread_id: "thread", turn_id: "turn", entry_key: "admission:sent", request_id: null,
+      client_id: "sent", dispatch_sequence: null, state: "pending", error_text: null, attempted_at: 5, resolved_at: null,
+    });
+    held.snapshot.rows.threadHeldSteerParts.push({
+      steer_id: 8, part_index: 0, part_type: "text", text: "hello", url: null, path: null, name: null, image_detail: null,
+    });
+    const local = withWorkbenchTurnAdmission({
+      id: "pending:sent", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null, itemsView: "full",
+      items: [createOptimisticItem({ handle: "sent", clientUserMessageId: "sent", input: [], placement: "initial", status: "pending" })],
+    } satisfies Turn, "providerPending");
+    const base = thread("thread");
+    view.controller.select({ thread: { ...base, turns: [...base.turns, local] } });
+    view.receive(held);
+    assert.equal(heldShown(), false, "one bubble while the view still shows what it sent");
+    view.controller.select({ thread: base });
+    assert.equal(heldShown(), true, "the durable hold remains once the view's input is gone");
     assert.deepEqual(view.errors, []);
   } finally { await view.controller.dispose(); }
 });

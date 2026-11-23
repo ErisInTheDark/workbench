@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, full thread stop, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, questionnaire hold, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause), full thread stop, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, questionnaire hold, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -38,21 +38,27 @@ import type WorkbenchTaskSliceController from "./WorkbenchTaskSliceController";
 import type WorkbenchThreadAutoCompactController from "../turn/WorkbenchThreadAutoCompactController";
 import type { QueuedMessageDelivery } from "../turn/WorkbenchThreadAutoCompactController";
 import type WorkbenchThreadCompactionController from "../turn/WorkbenchThreadCompactionController";
-import type { CompactionQueueHandoff } from "../turn/WorkbenchThreadCompactionController";
+import { heldSteerInput, type CompactionQueueHandoff, type QueuedThreadMessage } from "../turn/WorkbenchThreadCompactionController";
 import type WorkbenchQuestionnaireSteerController from "../interactions/WorkbenchQuestionnaireSteerController";
 import { assertWorkbenchSkillActivations } from "workbench-shared/workbench/thread/thread-skill-mentions";
 import {
   createWorkbenchAgentMessageText, readWorkbenchAgentMessageInput, type WorkbenchAgentMessage,
 } from "workbench-shared/workbench/thread/thread-agent-message";
-import { AGENT_HOLD_ENTRY_PREFIX } from "../database/transcript/workbench-transcript-types";
+import { heldSteerEntryKey, heldSteerOwner, isQuestionnaireAnswerHold } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import { findPromotedChild } from "workbench-shared/workbench/subagent/subagent-promotion";
 import withSlowPhaseLog from "../lib/slow-phase-log";
+import type WorkbenchInputAdmissionController from "./WorkbenchInputAdmissionController";
+import type WorkbenchQuestionnaireResponseController from "../interactions/WorkbenchQuestionnaireResponseController";
 
 export interface WorkbenchThreadActionOwners {
   components: Pick<import("../skills/WorkbenchComponentsController").default, "extensions" | "images" | "keep" | "kept" | "results">;
   /** Messages a held questionnaire keeps for its answer, released undelivered when stop dismisses it. */
-  questionnaireSteers: Pick<WorkbenchQuestionnaireSteerController, "hold" | "release">;
-  autoCompact: Pick<WorkbenchThreadAutoCompactController, "observe" | "submit" | "adopt" | "queueBehindCompaction">;
+  questionnaireSteers: Pick<WorkbenchQuestionnaireSteerController, "hold" | "release" | "awaitsAnswer">;
+  /** Received messages show as holds before any routing work. */
+  admissions: Pick<WorkbenchInputAdmissionController, "admit">;
+  /** Resends a failed admitted questionnaire answer. */
+  questionnaireAnswers: Pick<WorkbenchQuestionnaireResponseController, "resendAnswer">;
+  autoCompact: Pick<WorkbenchThreadAutoCompactController, "observe" | "submit" | "adopt" | "queueBehindCompaction" | "knownCause">;
   compaction: Pick<WorkbenchThreadCompactionController, "compact">;
   approvals: Pick<WorkbenchApprovalController, "list">;
   reconciliation: Pick<WorkbenchTranscriptReconciliationController, "reconcile">;
@@ -328,35 +334,66 @@ export default class WorkbenchThreadActionController {
       mark => this.submitMessage(input, mark));
   }
 
+  /**
+   * A thread with history holds the message the moment it arrives, answers its sender, and routes it after every earlier
+   * admission; a thread's first message (a launch) has nowhere to hold it, so it routes before answering.
+   */
   private async submitMessage(input: WorkbenchThreadMessage, mark: (phase: string) => void): Promise<WorkbenchThreadMessageSubmitResult> {
     const { identity, harness, provider } = await this.target(input.threadId);
     mark("identity");
     const threadId = identity.threadId;
-    // Senders that track skills claim them; the claim must match what this daemon would activate.
-    const claimed = input.context?.activatedSkillPaths;
-    if (claimed) {
-      assertWorkbenchSkillActivations(claimed, input.input.flatMap(part => part.type === "text" ? [part.text] : []),
-        await this.owners.readSkills(threadId));
-      mark("skills");
-    }
-    const message = {
+    const message: QueuedThreadMessage = {
       clientMessageId: input.clientMessageId,
       input: input.input,
-      intent: input.intent === "newTurn" ? "newTurn" as const : "continue" as const,
+      intent: input.intent === "newTurn" ? "newTurn" : "continue",
       ...(input.context ? { context: input.context } : {}),
     };
-    // A held questionnaire whose turn ended keeps the message as a virtual steer for the answer's continuation.
-    // Otherwise browser steer classification is advisory; the provider decides whether a continuation steers.
-    // Admission activates and records the skills the admitted input names.
-    const held = await this.owners.questionnaireSteers.hold(threadId, message);
-    mark("questionnaire-hold");
-    if (held) return { kind: "queued" };
-    const result = await this.owners.autoCompact.submit(threadId, provider, message, this.delivery(harness, threadId), {
-      mark,
+    const route = (routed: QueuedThreadMessage, expectAutoCompact?: boolean) => this.routeMessage(threadId, harness, provider, routed, {
       ...(input.skipAutoCompact ? { skipAutoCompact: true } : {}),
-      ...(input.expectAutoCompact !== undefined ? { expectAutoCompact: input.expectAutoCompact } : {}),
+      ...(expectAutoCompact !== undefined ? { expectAutoCompact } : {}),
+      mark,
     });
-    mark("delivered");
+    const turn = (await this.owners.transcript.read({ threadId, turnLimit: 1 }))?.turns.at(-1);
+    mark("turn");
+    if (!turn) return await route(message, input.expectAutoCompact);
+    // Only the cause the sender could have seen bounces; one found later compacts with the message waiting in the thread.
+    if (!input.skipAutoCompact && input.expectAutoCompact === false && this.owners.autoCompact.knownCause(threadId)
+      && !await this.owners.questionnaireSteers.awaitsAnswer(threadId)) {
+      return { kind: "autoCompactDue" };
+    }
+    await this.owners.admissions.admit({
+      threadId, turnId: WorkbenchTurnIdSchema.parse(turn.id), entryKey: heldSteerEntryKey("admission", input.clientMessageId),
+      clientId: input.clientMessageId, input: heldSteerInput(input.input),
+    }, async heldItemId => {
+      const result = await route({ ...message, heldItemId });
+      if ("warning" in result && result.warning) this.owners.log({ source: "THREAD", subject: `${threadId} message route`, status: "warning", detail: result.warning });
+    });
+    mark("admitted");
+    return { kind: "queued" };
+  }
+
+  /**
+   * Senders that track skills claim them; the claim must match what this daemon would activate. A held questionnaire whose
+   * turn ended keeps the message as a virtual steer for the answer's continuation; otherwise the provider decides whether
+   * it steers, and admission activates and records the skills the input names.
+   */
+  private async routeMessage(
+    threadId: WorkbenchThreadId,
+    harness: WorkbenchHarness,
+    provider: ActionTarget["provider"],
+    message: QueuedThreadMessage,
+    options: { skipAutoCompact?: boolean; expectAutoCompact?: boolean; mark: (phase: string) => void },
+  ): Promise<WorkbenchThreadMessageSubmitResult> {
+    const claimed = message.context?.activatedSkillPaths;
+    if (claimed) {
+      assertWorkbenchSkillActivations(claimed, message.input.flatMap(part => part.type === "text" ? [part.text] : []),
+        await this.owners.readSkills(threadId));
+      options.mark("skills");
+    }
+    if (await this.owners.questionnaireSteers.hold(threadId, message)) return { kind: "queued" };
+    options.mark("questionnaire-hold");
+    const result = await this.owners.autoCompact.submit(threadId, provider, message, this.delivery(harness, threadId), options);
+    options.mark("delivered");
     return result;
   }
 
@@ -377,7 +414,7 @@ export default class WorkbenchThreadActionController {
   /** Direct sends go through the provider's own admission; queued deliveries reuse the admission their compaction holds. */
   private delivery(harness: WorkbenchHarness, threadId: string): QueuedMessageDelivery {
     const key = this.providerKey(harness);
-    return (message, options) => options.admission
+    return ({ heldItemId: _held, ...message }, options) => options.admission
       ? this.owners.providers.submitWithinAdmission(key, { ...message, threadId }, options.admission)
       : this.owners.providers.get(key).threads.submit({
         ...message, threadId, ...(options.skipAutoCompact ? { skipAutoCompact: true } : {}),
@@ -528,9 +565,17 @@ export default class WorkbenchThreadActionController {
     return { ok: true as const };
   }
 
-  /** Submit the held input as a fresh message, then retire the undelivered copy it replaces. */
-  private async resendSteer(input: WorkbenchThreadSteerTarget) {
+  /** Submit the held input afresh (an answer as an answer), then retire the undelivered copy it replaces. */
+  private async resendSteer(input: WorkbenchThreadSteerTarget): Promise<WorkbenchThreadMessageSubmitResult> {
     const steer = await this.undeliveredSteer(input);
+    if (isQuestionnaireAnswerHold(steer.entry)) {
+      const answered = await this.owners.questionnaireAnswers.resendAnswer({
+        projectId: steer.identity.projectId, threadId: steer.identity.threadId, hold: steer.entry,
+      });
+      if (!answered.ok) return { kind: "autoCompactDue" };
+      await this.recordDismissed(steer);
+      return { kind: "queued" };
+    }
     const result = await this.message({
       threadId: steer.identity.threadId, clientMessageId: randomUUID(), intent: "continue",
       input: WorkbenchUserInputSchema.array().parse(steer.entry.input),
@@ -544,7 +589,7 @@ export default class WorkbenchThreadActionController {
     const { identity } = await this.target(threadId);
     return (await this.owners.transcripts.heldSteers(identity.threadId))
       .filter(entry => (entry.status === "failed" || entry.status === "interrupted") && entry.turnId === turnId
-        && entry.itemId && !readWorkbenchAgentMessageInput(entry.input))
+        && entry.itemId && !readWorkbenchAgentMessageInput(entry.input) && !isQuestionnaireAnswerHold(entry))
       .sort((left, right) => left.attemptedAt - right.attemptedAt)
       .map(entry => ({ itemId: entry.itemId!, input: WorkbenchUserInputSchema.array().parse(entry.input) }));
   }
@@ -586,7 +631,7 @@ export default class WorkbenchThreadActionController {
       kind: "steer",
       entry: {
         threadId: identity.threadId, turnId: WorkbenchTurnIdSchema.parse(turn.id),
-        entryKey: `${AGENT_HOLD_ENTRY_PREFIX}${randomUUID()}`, input: [createWorkbenchTextInput(createWorkbenchAgentMessageText(message))],
+        entryKey: heldSteerEntryKey("agentHold", randomUUID()), input: [createWorkbenchTextInput(createWorkbenchAgentMessageText(message))],
         status: "pending", attemptedAt: now, resolvedAt: null, requestId: null, canonicalItemId: null,
         clientUserMessageId: null, dispatchSequence: null, error: null,
       },
@@ -599,7 +644,7 @@ export default class WorkbenchThreadActionController {
     const { identity, provider } = await this.target(threadId);
     const stranded = (await this.owners.transcripts.heldSteers(identity.threadId))
       .filter(entry => (entry.status === "failed" || entry.status === "interrupted"
-          || (entry.status === "pending" && entry.entryKey.startsWith(AGENT_HOLD_ENTRY_PREFIX)))
+          || (entry.status === "pending" && heldSteerOwner(entry) === "agentHold"))
         && entry.itemId && readWorkbenchAgentMessageInput(entry.input))
       .sort((left, right) => left.attemptedAt - right.attemptedAt);
     if (!stranded.length || !await provider.threads.isTurnLive(identity.threadId, turnId)) return;
