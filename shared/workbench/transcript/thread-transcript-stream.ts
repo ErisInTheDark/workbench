@@ -182,11 +182,11 @@ export function applyTranscriptStructure(
     if (entry.commandItemId && (removed.has(entry.commandItemId) || touched.has(entry.commandItemId))) browse.delete(key);
   }
   for (const entry of incoming.browseResultEntries) browse.set(entry.entryKey, entry);
-  // Side history follows its source: an item's entry is replaced when the item is, a held steer when its row is.
-  const heldKeys = new Set(update.snapshot.rows.threadHeldSteers.map(steer => steer.entry_key));
-  const stale = (entry: { itemId?: string | null; entryKey?: string | null }) =>
-    (!!entry.itemId && (removed.has(entry.itemId) || touched.has(entry.itemId)))
-    || (!!entry.entryKey && heldKeys.has(entry.entryKey));
+  // Side history follows its source: an item's entry is replaced when the item is, a held steer when its row is,
+  // even when an adopting owner re-keys it.
+  const heldIds = new Set(update.snapshot.rows.threadHeldSteers.map(steer => steer.public_id));
+  const stale = (entry: { itemId?: string | null }) =>
+    !!entry.itemId && (removed.has(entry.itemId) || touched.has(entry.itemId) || heldIds.has(entry.itemId));
   const questionnaireEntries = [
     ...(retained?.questionnaireEntries ?? []).filter(entry => !stale(entry)), ...incoming.questionnaireEntries,
   ];

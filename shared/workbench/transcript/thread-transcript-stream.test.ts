@@ -122,3 +122,38 @@ test("a current-turn structural update leaves historical render inputs stable", 
   assert.equal(redelivered.turns[1]?.items[0]?.id, removedId);
   assert.equal(redelivered.display.segments[1]?.items[0]?.id, removedId);
 });
+
+test("a held steer re-keyed by the owner that adopts it replaces its retained entry", () => {
+  const rows = Object.fromEntries(Object.keys(transcriptSnapshotTables).map(name => [name, []])) as unknown as WorkbenchTranscriptSnapshot["rows"];
+  const heldId = "0b7d6f0e-5d41-4d8c-9a7e-3c1f2a9b8e12";
+  const held = {
+    id: 1, public_id: heldId, thread_id: "thread", turn_id: "turn", entry_key: "admission:sent", request_id: null,
+    client_id: "sent", dispatch_sequence: null, state: "pending" as const, error_text: null, attempted_at: 1, resolved_at: null,
+  };
+  rows.threadHeldSteers.push(held);
+  rows.threadHeldSteerParts.push({
+    steer_id: 1, part_index: 0, part_type: "text", text: "hello", url: null, path: null, name: null, image_detail: null,
+  });
+  const snapshot: WorkbenchTranscriptSnapshot = {
+    hasPreviousTurns: false, loadedTurnIds: ["turn"], rows,
+    thread: {
+      activity_at: 1, archived: 0, created_at: 1, id: "thread", identity_origin: "legacy",
+      next_turn_index: 1, pinned: 0, project_id: "project", project_root: "C:/project",
+      snoozed: 0, title: "Thread", transcript_content_version: 1, updated_at: 1,
+    },
+    turns: [{
+      id: "turn", identity_origin: "legacy", thread_id: "thread", turn_index: 0, harness_id: "codex",
+      native_location: "C:/project", native_thread_id: "thread", native_turn_id: "turn",
+      state: "inProgress", created_at: 1, started_at: 1, ended_at: null, duration_ms: null,
+    }],
+  };
+  const baseline = projectWorkbenchTranscript(snapshot);
+  assert.ok(baseline.success);
+  const layout = createTranscriptLayout(baseline.data);
+  const adopted = applyTranscriptStructure(baseline.data, {
+    kind: "structure", reset: false,
+    snapshot: { ...snapshot, rows: { ...rows, threadHeldSteers: [{ ...held, entry_key: "provider-steer" }] } },
+    removedItemIds: [], layout: {}, hasPreviousTurns: false,
+  }, layout);
+  assert.deepEqual(adopted.steerEntries.map(entry => [entry.itemId, entry.entryKey]), [[heldId, "provider-steer"]]);
+});
