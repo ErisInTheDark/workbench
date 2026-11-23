@@ -8,6 +8,7 @@ import ReloadableNode from "../../runtime/ReloadableNode";
 import OpenCodeBridgeNode from "./OpenCodeBridgeNode";
 import OpenCodeServiceController from "./OpenCodeServiceController";
 import OpenCodeProvider from "./OpenCodeProvider";
+import OpenCodeWebSearchNode from "./OpenCodeWebSearchNode";
 import { resolveProviderRuntime } from "../provider-runtimes";
 import { logProcess } from "workbench-shared/process/process-log";
 import type { DaemonProcessContext } from "../../daemon-process-context";
@@ -19,7 +20,7 @@ interface OpenCodeServiceHandoff {
 
 export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects, DaemonProviderNotification>()({
   access: "cli",
-  children: [OpenCodeBridgeNode, OpenCodeProvider],
+  children: [OpenCodeBridgeNode, OpenCodeProvider, OpenCodeWebSearchNode],
   create: (context, build) => {
     const inherited = build.handoffState as OpenCodeServiceHandoff | undefined;
     const service = new OpenCodeServiceController({

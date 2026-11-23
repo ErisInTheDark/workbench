@@ -20,8 +20,9 @@ interface FixtureTool {
 }
 
 async function fixture(options: {
-  fail?: string; claim?: () => Response; cwd?: string; catalogue?: string[]; toolFails?: boolean;
+  fail?: string; claim?: () => Response; cwd?: string; catalogue?: string[]; toolFails?: boolean; websearchDefault?: string | false;
 } = {}) {
+  let websearchDefault = options.websearchDefault;
   const hooks = new Map<string, (input: never) => Promise<void>>();
   const registered: string[] = [];
   const disposed: string[] = [];
@@ -69,8 +70,17 @@ async function fixture(options: {
       },
     },
     permission: { hook: register },
+    websearch: {
+      transform: async (edit: (editor: { default: { get(): string | false | undefined; set(value: string | false): void } }) => void) => {
+        edit({ default: { get: () => websearchDefault, set: value => { websearchDefault = value; } } });
+        return register("websearch");
+      },
+    },
   } as never);
-  return { setup, hooks, registered, disposed, observations, checks, tools, synthetic, closed: () => closed };
+  return {
+    setup, hooks, registered, disposed, observations, checks, tools, synthetic, closed: () => closed,
+    websearchDefault: () => websearchDefault,
+  };
 }
 
 test("companion hooks attach write evidence to the native result without replacing the native tool", async () => {
@@ -152,6 +162,16 @@ test("unavailable claim admission denies native mutation with a bounded agent-vi
   assert.equal(warnings.length, 2);
 });
 
+test("searches naming no provider rotate between providers unless the user's OpenCode config chose a default", async () => {
+  for (const [configured, expected] of [[undefined, "random"], ["exa", "exa"], [false, false]] as const) {
+    const owner = await fixture({ websearchDefault: configured });
+    const cleanup = await owner.setup();
+    try {
+      assert.equal(owner.websearchDefault(), expected);
+    } finally { if (typeof cleanup === "function") await cleanup(); }
+  }
+});
+
 for (const failure of ["rpc", "http.response"]) {
   test(`failed ${failure} registration disposes every successful registration and client`, async () => {
     const owner = await fixture({ fail: failure });
@@ -167,7 +187,9 @@ test("managed sessions keep only allowlisted native tools while ordinary session
   try {
     const retained = [...MANAGED_NATIVE_TOOLS, "wb_shell", "wbex_thread_state", OPENCODE_COMMENTARY_TOOL_NAME,
       OPENCODE_END_TURN_TOOL_NAME];
-    const unlisted = ["shell", "read", "grep", "glob", "question", "skill", "subagent", "opencode_worktree_create", "future_native"];
+    const unlisted = [
+      "shell", "read", "grep", "glob", "question", "skill", "subagent", "webfetch", "websearch", "opencode_worktree_create", "future_native",
+    ];
     const tools = Object.fromEntries([...unlisted, ...retained].map(name => [name, { description: name }]));
     await owner.hooks.get("context")!({ sessionID: "managed", tools } as never);
     assert.deepEqual(Object.keys(tools), retained);

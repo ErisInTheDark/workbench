@@ -361,6 +361,9 @@ importers:
       js-tiktoken:
         specifier: 1.0.21
         version: 1.0.21
+      parse5:
+        specifier: 8.0.1
+        version: 8.0.1
       quickjs-emscripten-core:
         specifier: 0.32.0
         version: 0.32.0

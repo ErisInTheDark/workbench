@@ -31,6 +31,7 @@ import WorkbenchBrowseNode from "../browse/WorkbenchBrowseNode";
 import WorkbenchExecReaperNode from "../exec/WorkbenchExecReaperNode";
 import WorkbenchInstructionsNode from "../agent/WorkbenchInstructionsNode";
 import WorkbenchCodexInstructionNode from "../providers/codex/WorkbenchCodexInstructionNode";
+import WorkbenchWebNode from "../lib/workbench/web/WorkbenchWebNode";
 
 interface DatabaseReloadState {
   checkpointPath: string | null;
@@ -43,7 +44,7 @@ export default ReloadableNode.define<
   DaemonProviderNotification
 >()({
   access: "agent",
-  children: [CodexConfigurationNode,WorkbenchInstructionsNode, WorkbenchCodexInstructionNode, WorkbenchCoreNode, WorkbenchAgentCommandNode, CodexBridgeNode, OpenCodeBridgeNode, ClaudeBridgeNode, WorkbenchWebSocketNode, WorkbenchMcpNode, WorkbenchBrowseNode, WorkbenchExecReaperNode],
+  children: [CodexConfigurationNode,WorkbenchInstructionsNode, WorkbenchCodexInstructionNode, WorkbenchCoreNode, WorkbenchWebNode, WorkbenchAgentCommandNode, CodexBridgeNode, OpenCodeBridgeNode, ClaudeBridgeNode, WorkbenchWebSocketNode, WorkbenchMcpNode, WorkbenchBrowseNode, WorkbenchExecReaperNode],
   create: (context, build) => {
     const databasePath = join(context.dataRootPath, "daemon", "workbench.sqlite3");
     const handoffState = build.handoffState as DatabaseReloadState | undefined;

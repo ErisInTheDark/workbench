@@ -8,7 +8,7 @@
  * - WorkbenchCommandAudienceRule: declarative harness, root-only and local-capability gates a definition places on its callers.
  * - WorkbenchLocalCapability: a local capability setting a command can require.
  * - defineWorkbenchAgentCommand: preserve schema inference at the registry boundary, refuse root-only input from other callers and invalid
- *   tool markup in agent-facing input, and keep capability-gated commands deferred.
+ *   tool markup in agent-facing input, keep capability-gated commands deferred and CLI-open commands read-only and idempotent.
  * - getWorkbenchAgentCommandToolName: canonical MCP command name.
  * - isWorkbenchAgentCommandOnMcp: whether the wb MCP server offers a command at all.
  * - getWorkbenchAgentCommand/postWorkbenchAgentCommand/queryWorkbenchAgentCommandPath: request construction.
@@ -59,7 +59,8 @@ export type WorkbenchAgentCommandResponseKind =
   | "thread-status"
   | "thread-refresh"
   | "thread-title-get"
-  | "thread-title";
+  | "thread-title"
+  | "tool-result";
 
 export interface WorkbenchAgentCommandRequest {
   body?: { [key: string]: JsonValue };
@@ -130,6 +131,8 @@ export interface WorkbenchAgentCommandDefinition {
   audience?: WorkbenchCommandAudienceRule;
   buildRequestFromCli(args: string[], context: WorkbenchAgentCommandContext): Promise<WorkbenchAgentCommandRequest>;
   buildRequestFromJson(input: object, context: WorkbenchAgentCommandContext): Promise<WorkbenchAgentCommandRequest>;
+  /** MCP-only agents may also run it through the wb CLI: it is read-only and idempotent, so skipping MCP batch ordering is harmless. */
+  cliOpen?: true;
   description: string;
   effects: WorkbenchAgentCommandEffects;
   /** Not preloaded as an MCP tool; agents find it with `mcp_tools` and run it with `mcp_call` on server `wb`. */
@@ -165,6 +168,7 @@ interface TypedWorkbenchAgentCommandDefinition<TSchema extends z.ZodType<object>
   aliases?: readonly (readonly string[])[];
   audience?: WorkbenchCommandAudienceRule;
   buildRequest(input: z.output<TSchema>, context: WorkbenchAgentCommandContext): Promise<WorkbenchAgentCommandRequest> | WorkbenchAgentCommandRequest;
+  cliOpen?: true;
   description: string;
   effects?: WorkbenchAgentCommandEffects;
   mcpDeferred?: boolean;
@@ -196,6 +200,9 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
   if (definition.audience?.requiresCapability && !definition.mcpDeferred) {
     throw new Error(`Capability-gated command ${definition.words.join(" ")} must be MCP-deferred.`);
   }
+  if (definition.cliOpen && !(definition.effects?.readOnly && definition.effects.idempotent)) {
+    throw new Error(`CLI-open command ${definition.words.join(" ")} must be read-only and idempotent.`);
+  }
   const buildValidatedRequest = async (input: unknown, context: WorkbenchAgentCommandContext) => {
     const parsed = definition.inputSchema.parse(input);
     const rootOnly = context.workbenchRoot ? undefined : definition.rootOnlyInput?.find(field => Boolean(parsed[field]));
@@ -219,6 +226,7 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
     audience: definition.audience,
     buildRequestFromCli: async (args, context) => await buildValidatedRequest(definition.parseCliArgs(args), context),
     buildRequestFromJson: buildValidatedRequest,
+    cliOpen: definition.cliOpen,
     description: definition.description,
     effects: definition.effects ?? {},
     mcpDeferred: definition.mcpDeferred,

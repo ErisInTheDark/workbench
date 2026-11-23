@@ -24,6 +24,7 @@
     "esbuild": "0.28.1",
     "eventsource-parser": "4.1.0",
     "js-tiktoken": "1.0.21",
+    "parse5": "8.0.1",
     "quickjs-emscripten-core": "0.32.0",
     "tsx": "4.23.13",
     "workbench-shared": "workspace:*",

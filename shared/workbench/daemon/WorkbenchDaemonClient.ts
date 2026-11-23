@@ -72,6 +72,11 @@ class WorkbenchDaemonClient {
     setUp: () => this.request("windows-sandbox/set-up", {}),
   };
 
+  readonly webSearch = {
+    read: () => this.request("web-search/read", {}),
+    update: (provider: string | null) => this.request("web-search/update", { provider }),
+  };
+
   readonly providerAccounts = {
     read: (provider: string) => this.request("provider/account/read", { provider }),
     start: (params: WorkbenchDaemonParams<"provider/account/sign-in/start">) => this.request("provider/account/sign-in/start", params),

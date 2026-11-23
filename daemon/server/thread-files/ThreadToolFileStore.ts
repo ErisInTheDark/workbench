@@ -1,11 +1,11 @@
 /*
  * Exports:
- * - McpDownload: one saved download, with its file name, absolute path, content type and size.
- * - McpKeptResult: one kept tool result's name, JSON file path and size.
- * - McpDownloadStoreOptions: cache directory, database, thread lifecycle and network ports.
- * - default McpDownloadStore: single owner of a thread's tool files: downloads of links servers sent (refusing local and
- *   private addresses, re-checked on every redirect, size-capped), kept tool results (one per name) and spilled tool output,
- *   the last two capped per thread together; all are deleted when their thread settles.
+ * - ThreadDownload: one saved download, with its file name, absolute path, final url, content type and size.
+ * - ThreadKeptResult: one kept tool result's name, JSON file path and size.
+ * - ThreadToolFileStoreOptions: cache directory, database, thread lifecycle and network ports.
+ * - default ThreadToolFileStore: single owner of a thread's tool files: downloads of links servers sent or agents fetched
+ *   (refusing local and private addresses, re-checked on every redirect, size-capped, findable again by link), kept tool results
+ *   (one per name) and spilled tool output, the last two capped per thread together; all are deleted when their thread settles.
  */
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
@@ -21,20 +21,30 @@ import {
 import { mcpDownloads } from "../lib/workbench/database/schema/mcp-server-schema";
 import { fetchPublicHttps, type PublicHttpsFetchPorts } from "../lib/public-https-fetch";
 
-export interface McpDownload {
+export interface ThreadDownload {
   name: string;
   path: string;
+  /** Where the file came from after redirects. */
+  url: string;
   contentType: string;
   bytes: number;
 }
 
-export interface McpKeptResult {
+/** Written beside every download so a file can be found again by its link and its relative links resolve. */
+interface DownloadSource {
+  requestedUrl: string;
+  url: string;
+  name: string;
+  contentType: string;
+}
+
+export interface ThreadKeptResult {
   name: string;
   path: string;
   bytes: number;
 }
 
-export interface McpDownloadStoreOptions extends PublicHttpsFetchPorts {
+export interface ThreadToolFileStoreOptions extends PublicHttpsFetchPorts {
   directory: string;
   database: {
     executeTransaction(statements: readonly WorkbenchDatabaseMutation[]): Promise<{ changes: number }>;
@@ -60,6 +70,7 @@ const KEPT_PREFIX = "kept-";
 const KEPT_SUFFIX_LENGTH = 37;
 const SPILL_PREFIX = "spill-";
 const SPILL_FILE = "output.txt";
+const SOURCE_FILE = ".source.json";
 const MAX_KEPT_BYTES = 4 * 1024 * 1024;
 const MAX_KEPT_BYTES_PER_THREAD = 256 * 1024 * 1024;
 
@@ -86,13 +97,13 @@ function urlName(url: URL) {
   try { return decodeURIComponent(path.posix.basename(url.pathname)); } catch { return path.posix.basename(url.pathname); }
 }
 
-export default class McpDownloadStore {
+export default class ThreadToolFileStore {
   /** Threads that own downloads; mirrors the table so settle events skip a query for the many threads without any. */
   readonly #owners = new Set<string>();
   #unsubscribe: (() => void) | null = null;
   readonly #releases = new Set<Promise<void>>();
 
-  constructor(private readonly options: McpDownloadStoreOptions) {}
+  constructor(private readonly options: ThreadToolFileStoreOptions) {}
 
   /** Follows settlement, then drops downloads whose thread already settled or vanished and folders no row owns; failures go to `onError`. */
   start() {
@@ -131,8 +142,13 @@ export default class McpDownloadStore {
     await this.idle();
   }
 
-  /** `suggestedName` (e.g. a document title the server reported) wins over names derived from the response. */
-  async download(threadId: string, link: string, suggestedName: string | undefined, signal: AbortSignal): Promise<McpDownload> {
+  /**
+   * `suggestedName` (e.g. a document title the server reported) wins over names derived from the response. `replace` drops the
+   * thread's earlier downloads of the same link once this one is saved.
+   */
+  async download(
+    threadId: string, link: string, suggestedName: string | undefined, signal: AbortSignal, { replace = false } = {},
+  ): Promise<ThreadDownload> {
     const { response, url } = await fetchPublicHttps(link, signal, this.options);
     const maxBytes = this.options.maxBytes ?? MAX_BYTES;
     const declared = Number(response.headers.get("content-length"));
@@ -152,6 +168,8 @@ export default class McpDownloadStore {
       });
       const body = response.body ? Readable.fromWeb(response.body as WebReadableStream) : Readable.from([]);
       await pipeline(body, counter, createWriteStream(file), { signal });
+      const source: DownloadSource = { requestedUrl: link, url: url.href, name, contentType };
+      await writeFile(path.join(directory, SOURCE_FILE), JSON.stringify(source));
       await this.options.database.executeTransaction([insertRow(mcpDownloads, {
         id: path.basename(directory), thread_id: threadId, directory, created_at: (this.options.now ?? Date.now)(),
       })]);
@@ -160,14 +178,58 @@ export default class McpDownloadStore {
       throw error;
     }
     this.#owners.add(threadId);
-    return { name, path: file, contentType, bytes };
+    if (replace) {
+      await this.#remove((await this.#downloads(threadId))
+        .filter(entry => entry.directory !== directory && (entry.source.requestedUrl === link || entry.source.url === link)));
+    }
+    return { name, path: file, url: url.href, contentType, bytes };
+  }
+
+  /** The thread's newest download of `link`, matched by the link it asked for or where it landed; null when there is none. */
+  async findDownload(threadId: string, link: string): Promise<ThreadDownload | null> {
+    const entry = (await this.#downloads(threadId))
+      .findLast(candidate => candidate.source.requestedUrl === link || candidate.source.url === link);
+    if (!entry) return null;
+    const file = path.join(entry.directory, entry.source.name);
+    const bytes = await stat(file).then(info => info.size, () => null);
+    return bytes === null ? null : { name: entry.source.name, path: file, url: entry.source.url, contentType: entry.source.contentType, bytes };
+  }
+
+  /** Where a downloaded file came from; null for files this store did not download. */
+  async sourceUrl(file: string): Promise<string | null> {
+    const resolved = path.resolve(file);
+    const relative = path.relative(this.options.directory, resolved);
+    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return null;
+    return (await this.#readSource(path.dirname(resolved)))?.url ?? null;
+  }
+
+  /** A thread's downloads with their sources, oldest first; downloads saved before sources were recorded are skipped. */
+  async #downloads(threadId: string) {
+    const rows = await this.options.database.query(selectRows(mcpDownloads, { where: { thread_id: threadId } }));
+    const entries = await Promise.all(rows
+      .filter(row => !row.id.startsWith(KEPT_PREFIX) && !row.id.startsWith(SPILL_PREFIX))
+      .map(async row => {
+        const source = await this.#readSource(row.directory);
+        return source ? [{ id: row.id, directory: row.directory, createdAt: row.created_at, source }] : [];
+      }));
+    return entries.flat().sort((left, right) => left.createdAt - right.createdAt);
+  }
+
+  async #readSource(directory: string): Promise<DownloadSource | null> {
+    try {
+      const value = JSON.parse(await readFile(path.join(directory, SOURCE_FILE), "utf8")) as Partial<DownloadSource>;
+      return typeof value.requestedUrl === "string" && typeof value.url === "string" && typeof value.name === "string"
+        && typeof value.contentType === "string" ? value as DownloadSource : null;
+    } catch {
+      return null;
+    }
   }
 
   /**
    * Keep a tool result so agents can read slices of it with file tools and components can take it as a prop: text stays raw so its
    * lines survive, anything else is pretty-printed JSON. A name holds one result; keeping it again replaces the old file.
    */
-  async keep(threadId: string, name: string, value: unknown): Promise<McpKeptResult> {
+  async keep(threadId: string, name: string, value: unknown): Promise<ThreadKeptResult> {
     if (!KEPT_NAME.test(name)) throw new Error("Kept result names use 1-64 letters, digits, - or _.");
     const text = typeof value === "string";
     const body = Buffer.from(text ? value : `${JSON.stringify(value, null, 2)}\n`, "utf8");

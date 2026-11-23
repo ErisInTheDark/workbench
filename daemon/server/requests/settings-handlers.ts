@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - settingsRequestHandlers: daemon handlers for command approvals, auto-approve review, MCP servers, local capabilities, auto-compaction, auto resume
- *   and composer profiles, including context-window validation and thread profile target resolution.
+ * - settingsRequestHandlers: daemon handlers for command approvals, auto-approve review, MCP servers, local capabilities, the web search
+ *   provider, auto-compaction, auto resume and composer profiles, including context-window validation and thread profile target resolution.
  */
 import type { WorkbenchComposerProfileSlot, WorkbenchComposerSettings } from "workbench-shared/types";
 import { ApprovalReviewSettingsUpdateSchema } from "workbench-shared/workbench/approval-review/approval-review-settings";
@@ -12,6 +12,7 @@ import { installedProviderKeys } from "workbench-shared/workbench/provider/provi
 import { CommandApprovalPatchSchema, CommandApprovalRemoveSchema } from "workbench-shared/workbench/settings/command-approvals";
 import { ThreadAutoCompactUpdateSchema } from "workbench-shared/workbench/settings/thread-auto-compact";
 import { ThreadAutoResumePatchSchema } from "workbench-shared/workbench/settings/thread-auto-resume";
+import { WebSearchSettingsUpdateSchema } from "workbench-shared/workbench/web/web-search-settings";
 import { isSelectableContextWindow } from "workbench-shared/workbench/thread/thread-profile";
 import { WorkbenchComposerProfileSelectionSchema, WorkbenchComposerProfileSlotInputSchema } from "workbench-shared/workbench/thread/thread-state";
 import {
@@ -37,6 +38,12 @@ async function commandApprovals(method: "read" | "remove" | "patch", params: Rec
 function approvalReview({ owners }: DaemonRequestContext) {
   if (!owners.approvalReview) throw new Error("Auto-approve settings are unavailable.");
   return owners.approvalReview;
+}
+
+function webSearch(context: DaemonRequestContext) {
+  const port = context.webSearch();
+  if (!port) throw new Error("Web search settings are unavailable while they reload.");
+  return port;
 }
 
 function mcpServers({ owners }: DaemonRequestContext) {
@@ -120,6 +127,12 @@ export const settingsRequestHandlers = defineDaemonRequestHandlers({
       ...current,
       ...(typeof local.browseRawCommandsEnabled === "boolean" ? { browseRawCommandsEnabled: local.browseRawCommandsEnabled } : {}),
     })) };
+  },
+  "web-search/read": async (_params, context) => ({ settings: await webSearch(context).readSettings(context.signal) }),
+  "web-search/update": async (params, context) => {
+    const update = WebSearchSettingsUpdateSchema.safeParse(params);
+    if (!update.success) throw new InvalidParamsError("Invalid web search settings.");
+    return { settings: await webSearch(context).updateSettings(update.data, context.signal) };
   },
   "thread-auto-compact/read": async (_params, { owners }) => ({ settings: await owners.settings.readThreadAutoCompact() }),
   "thread-auto-compact/update": async (params, { owners }) => {

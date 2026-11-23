@@ -4,11 +4,11 @@
  */
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
 import type WorkbenchDaemonClient from "workbench-shared/workbench/daemon/WorkbenchDaemonClient";
 import type { VirtualRepoAvailability } from "workbench-shared/workbench/repo/virtual-repo-contract";
-import { ExternalLinkIcon, RefreshCwIcon } from "./workbench-icons";
-import IconButton from "../ui/IconButton";
+import { ExternalLinkIcon } from "./workbench-icons";
+import SettingsRecheckButton from "./SettingsRecheckButton";
+import useDaemonCheck from "./use-daemon-check";
 import WorkbenchLinkButton from "./WorkbenchLinkButton";
 import WorkbenchSettingsStatusRow, { type WorkbenchSettingsStatusTone } from "./WorkbenchSettingsStatusRow";
 
@@ -36,30 +36,7 @@ function present (availability: VirtualRepoAvailability): { tone: WorkbenchSetti
 }
 
 export default function WorkbenchRepoPrerequisiteSettings ({ daemon }: { daemon: WorkbenchDaemonClient }) {
-  const [availability, setAvailability] = useState<VirtualRepoAvailability | null>(null);
-  const [checking, setChecking] = useState(true);
-  const [error, setError] = useState("");
-  const generation = useRef(0);
-
-  const check = useCallback(() => {
-    const current = ++generation.current;
-    setChecking(true);
-    setError("");
-    void daemon.virtualRepos.availability().then(next => {
-      if (current === generation.current) setAvailability(next);
-    }).catch((failure: unknown) => {
-      if (current === generation.current) setError((failure instanceof Error ? failure.message : "Availability check failed.").slice(0, 500));
-    }).finally(() => {
-      if (current === generation.current) setChecking(false);
-    });
-  }, [daemon]);
-
-  useEffect(() => {
-    check();
-    // Invalidate responses that arrive after this daemon's row unmounts.
-    return () => { generation.current++; };
-  }, [check]);
-
+  const { value: availability, checking, error, check } = useDaemonCheck(daemon.virtualRepos.availability, "Availability check failed.");
   const view = availability ? present(availability)
     : { tone: "pending" as const, status: "Checking", detail: "Checking this daemon's prerequisites..." };
   const showWinFsp = availability?.status === "missing" && availability.requirement === "winfsp";
@@ -67,10 +44,6 @@ export default function WorkbenchRepoPrerequisiteSettings ({ daemon }: { daemon:
     {showWinFsp ? <WorkbenchLinkButton href={WINFSP_DOWNLOAD_URL} target="_blank" rel="noreferrer">
       Download WinFsp<ExternalLinkIcon aria-hidden="true" className="size-4" />
     </WorkbenchLinkButton> : null}
-    <IconButton display="hover-border" size="small"
-      label={checking ? "Checking prerequisites" : "Recheck prerequisites"}
-      disabled={checking} aria-busy={checking} onClick={check}>
-      <RefreshCwIcon className={`size-4 ${checking ? "animate-spin motion-reduce:animate-none" : ""}`} />
-    </IconButton>
+    <SettingsRecheckButton subject="prerequisites" checking={checking} onClick={check} />
   </WorkbenchSettingsStatusRow>;
 }

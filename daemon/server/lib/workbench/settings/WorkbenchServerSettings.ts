@@ -2,7 +2,8 @@
  * Exports:
  * - DEFAULT_WORKBENCH_LOCAL_CAPABILITY_SETTINGS: safe defaults for local server capabilities.
  * - normalizeWorkbenchLocalCapabilitySettings: conform capability inputs at the owner boundary.
- * - default WorkbenchServerSettings: own serialised daemon capabilities, auto-compaction, auto resume and discovery settings.
+ * - default WorkbenchServerSettings: own serialised daemon capabilities, web search provider, auto-compaction, auto resume and
+ *   discovery settings.
  */
 import type WorkbenchDatabaseController from "../../../database/WorkbenchDatabaseController";
 import { deleteRows, insertRow, selectRows, upsertRow } from "workbench-shared/database/workbench-database-statements";
@@ -109,6 +110,21 @@ export default class WorkbenchServerSettings {
         ...previous.map(row => deleteRows(projectDiscoveryRoots, { position: row.position })),
         ...roots.map((root, position) => insertRow(projectDiscoveryRoots, { path: root, position })),
       ]);
+    });
+  }
+
+  /** The web search provider the user picked; null lets each search pick one at random. */
+  async readWebSearchProvider(): Promise<string | null> {
+    const [row] = await this.database.query(selectRows(localCapabilities, { where: { id: "global" } }));
+    return row?.web_search_provider ?? null;
+  }
+
+  async writeWebSearchProvider(provider: string | null) {
+    await this.enqueueWrite(async () => {
+      const { browseRawCommandsEnabled } = await this.readLocalCapabilities();
+      await this.database.executeTransaction([upsertRow(localCapabilities, {
+        id: "global", browse_raw_commands_enabled: browseRawCommandsEnabled ? 1 : 0, web_search_provider: provider,
+      }, { conflictColumns: ["id"], updateColumns: ["web_search_provider"] })]);
     });
   }
 

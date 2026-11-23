@@ -8,9 +8,11 @@
  * - parseWorkbenchFeedbackCommand: parse one titled feedback report for its dedicated disclosure.
  * - parseWorkbenchVisCommand: parse vis file commands and markup tests for their vis item.
  * - parseWorkbenchTodoCommand: parse `wb todo` list, add and remove calls for their todo row.
+ * - parseWorkbenchWebCommand/parseWorkbenchHtmlCommand: parse a `wb web` search or fetch, or a `wb html` outline, find or read, for
+ *   their run steps.
  * - WorkbenchSubagentCommandAction: supported subagent command actions.
  * - WORKBENCH_CLI_COMMAND_MATCHERS: shell-neutral matchers for wb help requests (before any command's own matcher), toc, rm,
- *   feedback, vis, todo, mcp (external calls an active skill presents first), task, token, message, subagent, and reload
+ *   feedback, vis, web, html, todo, mcp (external calls an active skill presents first), task, token, message, subagent, and reload
  *   commands.
  */
 import type { CommandAction, JsonValue } from "workbench-shared/workbench/thread/workbench-thread-items";
@@ -26,8 +28,9 @@ import { tokenizeCommand } from "./helpers";
 import { getSkillMcpMatcherResult, matchSkillMcpCall, readSkillMcpInvocation } from "./skill-mcp";
 import type { CommandMatcherDefinition } from "./types";
 import {
-  getWorkbenchCommandRendering, WORKBENCH_VIS_ACTIONS,
-  type WorkbenchFeedbackOperation, type WorkbenchTodoOperation, type WorkbenchVisOperation,
+  getWorkbenchCommandRendering, readWorkbenchHtmlOperation, readWorkbenchWebOperation, WORKBENCH_VIS_ACTIONS,
+  type WorkbenchFeedbackOperation, type WorkbenchHtmlOperation, type WorkbenchTodoOperation, type WorkbenchVisOperation,
+  type WorkbenchWebOperation,
 } from "./workbench-command-rendering";
 
 export type WorkbenchSubagentCommandAction = "create" | "list" | "profiles" | "settle" | "stop" | "wait";
@@ -99,6 +102,40 @@ export function parseWorkbenchVisCommand(command: string): WorkbenchVisOperation
   const paths = rest.filter((token, index) => token !== "--" && (projectAt < 0 || (index !== projectAt && index !== projectAt + 1)));
   const known = WORKBENCH_VIS_ACTIONS.find(candidate => candidate === action);
   return known && paths.length === 1 ? { action: known, path: paths[0]! } : null;
+}
+
+const VALUE_FLAGS = new Set(["--name", "--limit", "--section", "--format", "--offset"]);
+
+/** `wb <group> <action> …` operands and `--section` values; other flags and their values drop. */
+function parseGroupCommand(command: string, group: "html" | "web") {
+  const tokens = tokenizeCommand(command.trim());
+  if (!tokens || !/^wb(?:\.cmd)?$/iu.test(tokens[0] ?? "") || tokens[1] !== group || tokens.includes("--help")) return null;
+  const operands: string[] = [];
+  const sections: string[] = [];
+  const rest = tokens.slice(3);
+  for (let index = 0; index < rest.length; index += 1) {
+    const token = rest[index]!;
+    if (!token.startsWith("--")) { operands.push(token); continue; }
+    if (!VALUE_FLAGS.has(token)) continue;
+    if (token === "--section" && rest[index + 1]) sections.push(rest[index + 1]!);
+    index += 1;
+  }
+  return { action: tokens[2] ?? "", operands, sections };
+}
+
+/** `wb web search <query>` or `wb web fetch <url>`. */
+export function parseWorkbenchWebCommand(command: string): WorkbenchWebOperation | null {
+  const parsed = parseGroupCommand(command, "web");
+  if (!parsed) return null;
+  return readWorkbenchWebOperation(parsed.action, parsed.action === "search" ? { query: parsed.operands.join(" ") } : { url: parsed.operands[0] ?? "" });
+}
+
+/** `wb html <outline|find|read> <path|url> [pattern]`. */
+export function parseWorkbenchHtmlCommand(command: string): WorkbenchHtmlOperation | null {
+  const parsed = parseGroupCommand(command, "html");
+  if (!parsed) return null;
+  const [target = "", ...pattern] = parsed.operands;
+  return readWorkbenchHtmlOperation(parsed.action, { target, pattern: pattern.join(" "), sections: parsed.sections });
 }
 
 /** `wb todo [--required|--optional] [-- <text>]` lists or adds; `wb todo remove -- <id>...` removes. */
@@ -502,6 +539,22 @@ export const WORKBENCH_CLI_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
       if (summaryParts.length) return null;
       const operation = parseWorkbenchVisCommand(stage.text);
       return operation ? getWorkbenchCommandRendering(`vis_${operation.action}`, { path: operation.path })?.result ?? null : null;
+    },
+  }),
+  CommandMatcher({
+    id: "workbench-cli.web",
+    match: ({ stage, summaryParts }) => {
+      if (summaryParts.length) return null;
+      const operation = parseWorkbenchWebCommand(stage.text);
+      return operation ? getWorkbenchCommandRendering(`web_${operation.action}`, operation)?.result ?? null : null;
+    },
+  }),
+  CommandMatcher({
+    id: "workbench-cli.html",
+    match: ({ stage, summaryParts }) => {
+      if (summaryParts.length) return null;
+      const operation = parseWorkbenchHtmlCommand(stage.text);
+      return operation ? getWorkbenchCommandRendering(`html_${operation.action}`, operation)?.result ?? null : null;
     },
   }),
   CommandMatcher({

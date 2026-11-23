@@ -73,7 +73,7 @@ test("the root knows only direct roots and parents declare every dependant", () 
   assert.deepEqual(nodes.get("server:cli")!.requires, []);
   assert.deepEqual(
     [...parents.get("server:commands")!].sort(),
-    ["server:codex/tools", "server:core", "server:database", "server:repo", "server:turns"],
+    ["server:codex/tools", "server:core", "server:database", "server:repo", "server:turns", "server:web"],
   );
   assert.deepEqual([...parents.get("server:mcp")!].sort(), ["server:commands", "server:core", "server:database", "server:repo", "server:topology", "server:turns"]);
   assert.deepEqual([...parents.get("server:repo")!], ["server:turns"]);

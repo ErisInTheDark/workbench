@@ -139,6 +139,7 @@ const databaseReleases = Object.freeze({
   retiredHistoryImports: release(129, "595127c98fab5ea2ff62b3842d3b2dd67d2d67df68fe30a504c50893d18c048f"),
   keyedRateLimitWindows: release(130, "8cbc39cefb9285fdffb6a6e72dc833512d42c05b9301bd4a471667a95591513e"),
   taskSlices: release(131, "e4a08a75d640348aff8f8e24f3e4b461e456adfe66018b86407395327efbe61c"),
+  webSearchProvider: release(132, "218cea560156bf6e15c2737392eeed16ac78b05cbdb1697af6b38a4d90228228"),
 });
 
 export default databaseReleases;

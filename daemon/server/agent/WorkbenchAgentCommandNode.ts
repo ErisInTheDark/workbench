@@ -60,6 +60,8 @@ import type { NetworkCaller } from "../network/WorkbenchNetworkAccessController"
 import WorkbenchRemoteCallController from "../network/WorkbenchRemoteCallController";
 import { formatUntrustedRemoteOutput } from "../network/network-untrusted-output";
 import { WorkbenchNetworkRequestSchema } from "../lib/workbench/commands/network-command-definitions";
+import { WebCommandRequestSchema } from "../lib/workbench/commands/web-command-definitions";
+import { HtmlCommandRequestSchema } from "../lib/workbench/commands/html-command-definitions";
 
 const ThreadSummaryRequestSchema = z.object({ threadIds: z.array(z.string().trim().min(1)).min(1).max(64) }).passthrough();
 
@@ -146,6 +148,15 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     const plainText = (text: string, status = 200) => new Response(text, {
       status, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" },
     });
+    /** A `tool-result` envelope, or the failure the agent should read; a cancelled call stays cancelled. */
+    const toolResultResponse = async (signal: AbortSignal, run: () => Promise<{ text: string; structuredContent: object }>) => {
+      try {
+        return Response.json(await run());
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+      }
+    };
     /** The local managed thread behind an outbound networked command. */
     const networkCaller = async (threadId: string, cwd: string): Promise<NetworkCaller> => {
       const { project } = await projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, { endpointName: "Agent networking", ownerThreadId: threadId });
@@ -702,6 +713,19 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           : new Response(`${value}\n`, { headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" } });
       },
       executeRepoWarm: async (body, signal) => await repo.warm(body, signal),
+      executeWebRequest: async (body, signal) => {
+        const request = WebCommandRequestSchema.parse(body);
+        const { identity } = await nativeTarget(request.threadId, request.cwd);
+        const web = build.get("web");
+        return await toolResultResponse(signal, async () => request.action === "search"
+          ? await web.search(request.query, signal)
+          : await web.fetch(identity.threadId, request.url, request.name, signal));
+      },
+      executeHtmlRequest: async (body, signal) => {
+        const request = HtmlCommandRequestSchema.parse(body);
+        const threadId = request.threadId ? (await nativeTarget(request.threadId, request.cwd)).identity.threadId : null;
+        return await toolResultResponse(signal, async () => await build.get("html").execute({ ...request, threadId }, signal));
+      },
       readLocalCapabilities: () => settings.readLocalCapabilities(),
       hydrateRepoPath: async (absolutePath, signal) => await repo.hydrate(absolutePath, signal),
       executeSkillRequest: async (body, signal) => {
@@ -804,7 +828,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload shared wb CLI and MCP command execution without replacing core state.",
   lifecycle: "atomic",
   provides: ["agentCommand"],
-  requires: ["daemonRequests", "database", "gitArc", "harnesses", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadGit", "threadHandoffs", "threadSkills", "threadState", "threadTodos", "threadWorkflow", "transcript", "threadIdentity", "vis"],
+  requires: ["daemonRequests", "database", "gitArc", "harnesses", "html", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadGit", "threadHandoffs", "threadSkills", "threadState", "threadTodos", "threadWorkflow", "transcript", "threadIdentity", "vis", "web"],
   safeAll: true,
   scope: "server:commands",
 });

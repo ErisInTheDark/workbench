@@ -15,6 +15,7 @@ import ThreadStepRow from "./ThreadStepRow";
 import ThreadSummaryText from "./ThreadSummaryText";
 import { truncateThreadText } from "./thread-view-formatters";
 import { isNonEmptyString, isThreadWebSearchPlaceholder } from "./thread-web-search-state";
+import { formatWebUrlLabel, ThreadExternalUrl, ThreadWebDetailLine, ThreadWebSource, ThreadWebSourceList } from "./thread-web-parts";
 
 type WebSearchItem = Extract<ThreadItem, { type: "webSearch" }>;
 
@@ -73,7 +74,7 @@ function formatSearchScope(value: string) {
   }
 
   try {
-    return formatUrlLabel(trimmedValue.match(/^https?:\/\//iu) ? trimmedValue : `https://${trimmedValue}`);
+    return formatWebUrlLabel(trimmedValue.match(/^https?:\/\//iu) ? trimmedValue : `https://${trimmedValue}`);
   } catch {
     return truncateThreadText(trimmedValue.replace(/^https?:\/\//iu, ""), 96);
   }
@@ -124,16 +125,6 @@ function formatSearchQueryLabel(query: string) {
     : truncateThreadText(parsedQuery.terms, 96);
 }
 
-function formatUrlLabel(url: string) {
-  try {
-    const parsedUrl = new URL(url);
-    const path = `${parsedUrl.pathname}${parsedUrl.search}`.replace(/\/$/, "");
-    return truncateThreadText(`${parsedUrl.host}${path || ""}`, 96);
-  } catch {
-    return truncateThreadText(url, 96);
-  }
-}
-
 function getWebSearchSummary(item: WebSearchItem): ReactNode {
   const action = item.action;
 
@@ -167,7 +158,7 @@ function getWebSearchSummary(item: WebSearchItem): ReactNode {
     return (
       <>
         <span>Opened page: </span>
-        <span className="font-medium text-text">{formatUrlLabel(action.url)}</span>
+        <span className="font-medium text-text">{formatWebUrlLabel(action.url)}</span>
       </>
     );
   }
@@ -191,38 +182,6 @@ function getWebSearchSummary(item: WebSearchItem): ReactNode {
   }
 
   return <ThreadSummaryText text="Used web search" />;
-}
-
-function ThreadExternalUrl ({
-  url,
-}: {
-  url: string;
-}) {
-  return (
-    <a
-      className="break-all text-accent underline-offset-3 hover:underline focus-visible:underline focus-visible:outline-none"
-      href={url}
-      rel="noreferrer"
-      target="_blank"
-    >
-      {formatUrlLabel(url)}
-    </a>
-  );
-}
-
-function ThreadDetailLine ({
-  label,
-  value,
-}: {
-  label: string;
-  value: ReactNode;
-}) {
-  return (
-    <p className="m-0 flex flex-wrap items-baseline gap-2 text-[0.78em] leading-[1.6] text-fg/muted">
-      <span>{label}</span>
-      <span className="min-w-0 text-text">{value}</span>
-    </p>
-  );
 }
 
 function ThreadQueriesList ({
@@ -319,7 +278,7 @@ function ThreadWebSearchOutputDetails ({
   return (
     <div className="space-y-3">
       {isNonEmptyString(output.status) ? (
-        <ThreadDetailLine
+        <ThreadWebDetailLine
           label="Status:"
           value={<span>{output.status}</span>}
         />
@@ -333,25 +292,12 @@ function ThreadWebSearchOutputDetails ({
       {sources.length ? (
         <div className="space-y-2">
           <p className="m-0 text-[0.67em] uppercase tracking-[0.18em] text-fg/muted">Sources</p>
-          <div className="space-y-2">
+          <ThreadWebSourceList>
             {sources.map((source, index) => (
-              <div
-                key={`${source.url ?? ""}:${source.title ?? ""}:${index}`}
-                className="rounded-[0.9rem] bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-3 py-2"
-              >
-                <p className="m-0 text-[0.84em] leading-[1.5] text-text">
-                  {isNonEmptyString(source.url) ? (
-                    <ThreadExternalUrl url={source.url} />
-                  ) : (
-                    source.title?.trim()
-                  )}
-                </p>
-                {isNonEmptyString(source.snippet) ? (
-                  <p className="m-0 mt-1 text-[0.78em] leading-[1.6] text-fg/muted">{source.snippet.trim()}</p>
-                ) : null}
-              </div>
+              <ThreadWebSource key={`${source.url ?? ""}:${source.title ?? ""}:${index}`}
+                snippet={source.snippet} title={source.title} url={source.url} />
             ))}
-          </div>
+          </ThreadWebSourceList>
         </div>
       ) : null}
     </div>
@@ -379,7 +325,7 @@ function ThreadWebSearchDetails ({
       {action?.type === "openPage" && isNonEmptyString(action.url) && !hasOutput ? (
         <ThreadWebSearchActionRow item={item} />
       ) : action?.type === "openPage" && isNonEmptyString(action.url) ? (
-        <ThreadDetailLine
+        <ThreadWebDetailLine
           label="URL:"
           value={<ThreadExternalUrl url={action.url} />}
         />
@@ -387,13 +333,13 @@ function ThreadWebSearchDetails ({
       {action?.type === "findInPage" ? (
         <>
           {isNonEmptyString(action.url) ? (
-            <ThreadDetailLine
+            <ThreadWebDetailLine
               label="URL:"
               value={<ThreadExternalUrl url={action.url} />}
             />
           ) : null}
           {isNonEmptyString(action.pattern) ? (
-            <ThreadDetailLine
+            <ThreadWebDetailLine
               label="Pattern:"
               value={<code className={INLINE_CODE_CLASS}>{action.pattern.trim()}</code>}
             />

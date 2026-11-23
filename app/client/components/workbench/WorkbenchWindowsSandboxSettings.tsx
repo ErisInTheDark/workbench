@@ -5,12 +5,12 @@
  */
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type WorkbenchDaemonClient from "workbench-shared/workbench/daemon/WorkbenchDaemonClient";
 import type { WindowsSandboxStatus } from "workbench-shared/workbench/provider/windows-sandbox";
-import IconButton from "../ui/IconButton";
 import PrimaryButton from "../ui/PrimaryButton";
-import { RefreshCwIcon } from "./workbench-icons";
+import SettingsRecheckButton from "./SettingsRecheckButton";
+import useDaemonCheck from "./use-daemon-check";
 import WorkbenchSettingsStatusRow, { type WorkbenchSettingsStatusTone } from "./WorkbenchSettingsStatusRow";
 
 const BASIC_DETAIL = "Sandboxed commands run as you, and blocked network access is only advisory.";
@@ -44,46 +44,16 @@ function present(status: WindowsSandboxRowStatus | null): { tone: WorkbenchSetti
 }
 
 export default function WorkbenchWindowsSandboxSettings({ daemon }: { daemon: WorkbenchDaemonClient }) {
-  const [status, setStatus] = useState<WindowsSandboxStatus | null>(null);
-  const [checking, setChecking] = useState(true);
-  const [error, setError] = useState("");
-  /** Newer reads and settled setups invalidate older in-flight reads. */
-  const generation = useRef(0);
+  const { value: status, checking, error, check, act } = useDaemonCheck(daemon.windowsSandbox.read, "Sandbox check failed.");
   /** The setting-up status this row already waits on; a fresh one from a read means a setup started elsewhere. */
   const joined = useRef<WindowsSandboxStatus | null>(null);
 
-  const check = useCallback(() => {
-    const current = ++generation.current;
-    setChecking(true);
-    setError("");
-    void daemon.windowsSandbox.read().then(next => {
-      if (current === generation.current) setStatus(next);
-    }).catch((failure: unknown) => {
-      if (current === generation.current) setError((failure instanceof Error ? failure.message : "Sandbox check failed.").slice(0, 500));
-    }).finally(() => {
-      if (current === generation.current) setChecking(false);
-    });
-  }, [daemon]);
-
-  /** Starts or joins the daemon-owned setup; it keeps going if this view closes. */
+  /** Starts or joins the daemon-owned setup; it keeps going if this view closes, and a dropped reply rereads its real state. */
   const setUp = useCallback(() => {
-    const current = ++generation.current;
     const pending: WindowsSandboxStatus = { state: "setting-up" };
     joined.current = pending;
-    setStatus(pending);
-    setError("");
-    void daemon.windowsSandbox.setUp().then(next => {
-      if (current === generation.current) setStatus(next);
-    }).catch(() => {
-      // A dropped socket or a Codex reload doesn't settle the setup; reread its real state instead of reporting failure.
-      if (current === generation.current) check();
-    });
-  }, [check, daemon]);
-
-  useEffect(() => {
-    check();
-    return () => { generation.current++; };
-  }, [check]);
+    act(daemon.windowsSandbox.setUp, { optimistic: pending, onFailure: "recheck" });
+  }, [act, daemon]);
 
   useEffect(() => {
     if (status?.state === "setting-up" && joined.current !== status) setUp();
@@ -94,10 +64,6 @@ export default function WorkbenchWindowsSandboxSettings({ daemon }: { daemon: Wo
   const failure = status?.state === "failed" ? status.error : error;
   return <WorkbenchSettingsStatusRow label="Windows sandbox" tone={view.tone} status={view.status} detail={view.detail} error={failure}>
     {view.action ? <PrimaryButton shape="compact" onClick={setUp}>{view.action}</PrimaryButton> : null}
-    <IconButton display="hover-border" size="small"
-      label={checking ? "Checking the Windows sandbox" : "Recheck the Windows sandbox"}
-      disabled={checking || status?.state === "setting-up"} aria-busy={checking} onClick={check}>
-      <RefreshCwIcon className={`size-4 ${checking ? "animate-spin motion-reduce:animate-none" : ""}`} />
-    </IconButton>
+    <SettingsRecheckButton subject="the Windows sandbox" checking={checking} disabled={status?.state === "setting-up"} onClick={check} />
   </WorkbenchSettingsStatusRow>;
 }

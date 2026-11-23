@@ -52,6 +52,9 @@ export function getCodexAppServerArgs() {
     // Every provider runs commands through the Workbench shell, which owns sandbox networking such as the Linux relay.
     "--config",
     "features.shell_tool=false",
+    // Every provider reaches the web through wb web and wb html.
+    "--config",
+    "web_search=\"disabled\"",
     "--config",
     "features.apply_patch_streaming_events=true",
     "--config",

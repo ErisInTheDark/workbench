@@ -9,6 +9,9 @@
  * - WORKBENCH_VIS_ACTIONS/WorkbenchVisOperation: one vis session start, end, answer read, browser snapshot/screenshot, component
  *   test or MCP matcher test shared by CLI and MCP presentation.
  * - WorkbenchTodoOperation: one wb todo list, add or remove intent.
+ * - WorkbenchWebOperation/readWorkbenchWebOperation: one `wb web` search or raw page fetch.
+ * - WorkbenchHtmlOperation/readWorkbenchHtmlOperation/isWorkbenchHtmlUrlTarget: one `wb html` outline, text search or section read of
+ *   a file or url, and whether its target is a url it may fetch.
  * - WorkbenchSubagentOperation: subagent operation intent.
  * - WorkbenchCommandRendering: shared renderer result.
  * - isWorkbenchCommandPresentationName: recognise supported presentation names.
@@ -26,6 +29,8 @@ import {
   type WorkbenchFeedbackChannel,
 } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
 import { VirtualRepoWarmRequestSchema } from "workbench-shared/workbench/repo/virtual-repo-contract";
+import { WEB_TOOL_ACTIONS } from "workbench-shared/workbench/web/web-tool-results";
+import { HTML_TOOL_ACTIONS } from "workbench-shared/workbench/html/html-tool-results";
 import type { SkillMcpMatchers } from "workbench-shared/workbench/skills/SkillMcpMatcherRuntime";
 import { mcpToolLabel } from "../../mcp-tool-label";
 
@@ -160,6 +165,11 @@ export const WORKBENCH_COMMAND_PRESENTATION_NAMES = [
   "browse_sessions",
   "browse_stop",
   "browse_forget",
+  "web_search",
+  "web_fetch",
+  "html_outline",
+  "html_find",
+  "html_read",
 ] as const;
 
 export type WorkbenchCommandPresentationName = typeof WORKBENCH_COMMAND_PRESENTATION_NAMES[number];
@@ -251,8 +261,63 @@ export type WorkbenchTodoOperation =
   | { action: "list" }
   | { action: "remove"; ids: number[] };
 
+/** A `wb web` call: a search or a raw page fetch. */
+export type WorkbenchWebOperation =
+  | { action: "search"; query: string }
+  | { action: "fetch"; url: string };
+
+/** A `wb html` call on a file path or url: an outline, a text search, or a read of chosen sections. */
+export type WorkbenchHtmlOperation =
+  | { action: "outline"; target: string }
+  | { action: "find"; target: string; pattern: string }
+  | { action: "read"; target: string; sections: string[] };
+
+const WEB_ONGOING: Record<WorkbenchWebOperation["action"], string> = { search: "Searching the web", fetch: "Fetching page" };
+const HTML_ONGOING: Record<WorkbenchHtmlOperation["action"], string> = { outline: "Outlining page", find: "Searching page", read: "Reading page" };
+
+/** Whether an html call names a url, which it fetches unless the thread already has the page. */
+export function isWorkbenchHtmlUrlTarget(target: string) {
+  return /^https?:\/\//iu.test(target);
+}
+
+/** CLI and MCP calls name a web operation by the same arguments; null when the required ones are missing. */
+export function readWorkbenchWebOperation(action: string, args: { [key: string]: JsonValue | undefined }): WorkbenchWebOperation | null {
+  switch (WEB_TOOL_ACTIONS.find(candidate => candidate === action)) {
+    case "search": {
+      const query = readString(args.query)?.trim();
+      return query ? { action: "search", query } : null;
+    }
+    case "fetch": {
+      const url = readString(args.url)?.trim();
+      return url ? { action: "fetch", url } : null;
+    }
+    case undefined:
+      return null;
+  }
+}
+
+/** CLI and MCP calls name an html operation by the same arguments; null when the required ones are missing. */
+export function readWorkbenchHtmlOperation(action: string, args: { [key: string]: JsonValue | undefined }): WorkbenchHtmlOperation | null {
+  const target = readString(args.target)?.trim();
+  if (!target) return null;
+  switch (HTML_TOOL_ACTIONS.find(candidate => candidate === action)) {
+    case "outline":
+      return { action: "outline", target };
+    case "find": {
+      const pattern = readString(args.pattern);
+      return pattern ? { action: "find", target, pattern } : null;
+    }
+    case "read":
+      return { action: "read", target, sections: readStringArray(args.sections) };
+    case undefined:
+      return null;
+  }
+}
+
 export type WorkbenchSpecializedOperation =
   | { kind: "feedback"; operation: WorkbenchFeedbackOperation }
+  | { kind: "web"; operation: WorkbenchWebOperation }
+  | { kind: "html"; operation: WorkbenchHtmlOperation }
   | { kind: "todo"; operation: WorkbenchTodoOperation }
   | { kind: "taskSlice"; title: string }
   | { kind: "vis"; operation: WorkbenchVisOperation }
@@ -827,6 +892,19 @@ export function getWorkbenchCommandRoute(
   if (name === "message_agent" || name === "message") return renderMessage(args);
   if (name.startsWith("subagent_")) return renderSubagent(name, args);
   if (name.startsWith("browse_")) return renderBrowse(name, args);
+  if (name.startsWith("web_")) {
+    const operation = readWorkbenchWebOperation(name.slice("web_".length), args);
+    return operation
+      ? specialized("workbench-cli.web", { kind: "web", operation }, WEB_ONGOING[operation.action], { webRequests: 1 })
+      : null;
+  }
+  if (name.startsWith("html_")) {
+    const operation = readWorkbenchHtmlOperation(name.slice("html_".length), args);
+    return operation
+      ? specialized("workbench-cli.html", { kind: "html", operation }, HTML_ONGOING[operation.action],
+        isWorkbenchHtmlUrlTarget(operation.target) ? { webRequests: 1 } : undefined)
+      : null;
+  }
   switch (name) {
     case "message_wait": {
       const senders = [

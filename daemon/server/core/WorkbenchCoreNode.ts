@@ -48,7 +48,8 @@ import { getProcessWorkbenchAgentMcpRequestRegistry } from "../agent/workbench-a
 import { readDeviceIdentity } from "../store/device-identity";
 import type { WorkbenchApprovalHandoff } from "../interactions/WorkbenchApprovalController";
 import WorkbenchMcpServerController from "../mcp-servers/WorkbenchMcpServerController";
-import McpDownloadStore from "../mcp-servers/McpDownloadStore";
+import ThreadToolFileStore from "../thread-files/ThreadToolFileStore";
+import WorkbenchWebNode from "../lib/workbench/web/WorkbenchWebNode";
 import McpPackageInstaller from "../mcp-servers/McpPackageInstaller";
 import McpProjectServerLifetime from "../mcp-servers/McpProjectServerLifetime";
 import createMcpEventFilter, { MCP_EVENT_SCRIPT_TIMEOUT_MS } from "../mcp-servers/mcp-event-filter";
@@ -195,7 +196,7 @@ function createWorkbenchCoreFeature(
     context, database, lookup, projectCatalog, settings, run, lease,
     providers: () => providers,
     harnesses: () => harnesses,
-    keptResults: () => mcpDownloads,
+    keptResults: () => threadFiles,
     eventRemovals: () => mcpServers.eventsContextSource,
     publishRuntime: (threadId, change) => turns.publish(threadId, change),
     setSummaryFacts,
@@ -362,7 +363,7 @@ function createWorkbenchCoreFeature(
     log: logProcess,
   });
   const { approvalReview, approvals, questionnaires, questionnaireSteers, questionnaireResponses, admissions: inputAdmissions } = interactions;
-  const mcpDownloads = new McpDownloadStore({
+  const threadFiles = new ThreadToolFileStore({
     directory: path.join(context.dataRootPath, ".cache", "mcp-downloads"),
     database,
     threads: {
@@ -397,7 +398,7 @@ function createWorkbenchCoreFeature(
     },
   }));
   const mcpServers = new WorkbenchMcpServerController({
-    database, readDeviceIdentity, downloads: mcpDownloads, packages: mcpPackages, workbenchEvents,
+    database, readDeviceIdentity, downloads: threadFiles, packages: mcpPackages, workbenchEvents,
     resolveProject: async projectId => {
       const project = await projectCatalog.resolveProjectById(projectId);
       const location = projectCatalog.getFacts().locations?.data.find(entry => entry.project.id === project.id);
@@ -405,7 +406,7 @@ function createWorkbenchCoreFeature(
     },
     events: {
       deliver: async (threadId, input) => await messages.sendEvents({ threadId: WorkbenchThreadIdSchema.parse(threadId), ...input }),
-      present: async (threadId, text) => await spillText(text, { save: async body => await mcpDownloads.spill(threadId, body) }),
+      present: async (threadId, text) => await spillText(text, { save: async body => await threadFiles.spill(threadId, body) }),
       isLive: async threadId => (await lookup.entry(threadId))?.lifecycle.settled === false,
       filter: createMcpEventFilter({
         scratchDirectory: path.join(context.dataRootPath, "daemon", "event-filters"),
@@ -571,6 +572,7 @@ function createWorkbenchCoreFeature(
     accountLimits,
     threadRuntime: turns.threadRuntime,
     threadSummaries: summaries,
+    threadFiles,
     projectFiles,
     providerObservations: {
       observe: async (harness, observed) => {
@@ -704,7 +706,7 @@ function createWorkbenchCoreFeature(
       reportPhase("MCP server disposal");
       await mcpPackages.dispose();
       await mcpServers.dispose();
-      await mcpDownloads.dispose();
+      await threadFiles.dispose();
       reportPhase("stats disposal");
       await stats.dispose();
       reportPhase("questionnaire disposal");
@@ -734,7 +736,7 @@ function createWorkbenchCoreFeature(
         reportPhase("validate retained project catalog");
         await projectCatalog.start();
         ready("project catalogue");
-        mcpDownloads.start();
+        threadFiles.start();
         ready("core");
         return;
       }
@@ -742,7 +744,7 @@ function createWorkbenchCoreFeature(
       await projectCatalog.start();
       ready("project catalogue");
       // Settlement lookups resolve threads through the catalog, so cleanup waits for it.
-      mcpDownloads.start();
+      threadFiles.start();
       reportPhase("composer profile startup");
       await profileStore.start();
       reportPhase("browse session cleanup startup");
@@ -755,7 +757,7 @@ function createWorkbenchCoreFeature(
 
 export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects, import("../daemon-runtime-objects").DaemonProviderNotification>()({
   access: "agent",
-  children: [WorkbenchTopologyNode, WorkbenchAgentCommandNode, WorkbenchMcpNode, WorkbenchCodexInstructionNode, CodexBridgeNode, OpenCodeBridgeNode, ClaudeBridgeNode, ProviderRuntimeNode, WorkbenchBrowseNode, WorkbenchVoiceNode, WorkbenchInstallationUpdateNode, WorkbenchWebSocketNode],
+  children: [WorkbenchTopologyNode, WorkbenchWebNode, WorkbenchAgentCommandNode, WorkbenchMcpNode, WorkbenchCodexInstructionNode, CodexBridgeNode, OpenCodeBridgeNode, ClaudeBridgeNode, ProviderRuntimeNode, WorkbenchBrowseNode, WorkbenchVoiceNode, WorkbenchInstallationUpdateNode, WorkbenchWebSocketNode],
   create: (context, { get, run, lease, handoffState, isReplacing, mode }) => {
     const reloadState = handoffState as WorkbenchCoreReloadState | undefined;
     return createWorkbenchCoreFeature(

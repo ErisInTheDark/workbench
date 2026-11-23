@@ -752,18 +752,20 @@ export type CommandSequenceRenderSegment =
  */
 const RUN_STEP_GIT_ARC_ACTIONS: ReadonlySet<string> = new Set(["claims", "compare", "continue", "diff", "edit", "plan"]);
 
-/** Dedicated rows that join the surrounding run as steps: arc reads, vis sessions, history recall and queue checks. */
+const RUN_STEP_OWN_ROWS = new Set(["workbench-cli.vis", "workbench-cli.web", "workbench-cli.html"]);
+
+/** Dedicated rows that join the surrounding run as steps: arc reads, vis sessions, web and html calls, history recall and queue checks. */
 export function isRunStepSegment(segment: CommandSequenceRenderSegment): segment is Extract<
   CommandSequenceRenderSegment, { kind: "gitArc" | "ownRow" | "subagentQueueCheck" | "threadContext" }
 > {
   return segment.kind === "threadContext" || segment.kind === "subagentQueueCheck"
     || (segment.kind === "gitArc" && RUN_STEP_GIT_ARC_ACTIONS.has(segment.action))
-    || (segment.kind === "ownRow" && segment.claimedBy === "workbench-cli.vis");
+    || (segment.kind === "ownRow" && RUN_STEP_OWN_ROWS.has(segment.claimedBy ?? ""));
 }
 
 /** The same rule for MCP calls, whose specialized routes would otherwise render as standalone items. */
 function isRunStepMcpOperation(operation: WorkbenchSpecializedOperation) {
-  return operation.kind === "threadRecall" || operation.kind === "vis"
+  return operation.kind === "threadRecall" || operation.kind === "vis" || operation.kind === "web" || operation.kind === "html"
     || (operation.kind === "gitArc" && RUN_STEP_GIT_ARC_ACTIONS.has(operation.operation.action));
 }
 

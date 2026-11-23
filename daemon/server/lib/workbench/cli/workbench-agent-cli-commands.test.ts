@@ -424,6 +424,10 @@ test("managed Claude agents are sent to the wb MCP server for every command it o
   assert.equal((await parseWorkbenchAgentCliCommand(["debug", "socket"], {
     ...claude, cwd: "C:/workbench", projectRoot: "C:/workbench",
   })).kind, "request", "CLI-only commands stay on the CLI");
+  assert.equal((await parseWorkbenchAgentCliCommand(["html", "outline", "page.html"], claude)).kind, "request",
+    "read-only idempotent commands are CLI-open: skipping MCP batch ordering cannot change their result");
+  const fetch = await parseWorkbenchAgentCliCommand(["web", "fetch", "https://example.test"], claude);
+  assert.match(fetch.kind === "error" ? fetch.error : "", /call mcp_call with server wb and tool web_fetch/u);
 });
 
 test("cross-project feedback reads need the wb channel and a Workbench-root thread or a direct user", async () => {

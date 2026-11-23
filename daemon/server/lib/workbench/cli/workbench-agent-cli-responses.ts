@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - WorkbenchAgentCliAdaptedResponse: semantic stdout, stderr, exit status and optional typed MCP facts.
- * - adaptWorkbenchAgentCliResponse: convert known server envelopes into command-oriented output.
+ * - adaptWorkbenchAgentCliResponse: convert known server envelopes into command-oriented output; a `tool-result` envelope
+ *   (`{ text, structuredContent }`) prints its text and carries its structure to MCP.
  */
 import type { WorkbenchAgentCliRequest } from "./workbench-agent-cli-commands.ts";
 import { renderGitArcResponse } from "./git-arc-output";
@@ -18,6 +19,8 @@ export interface WorkbenchAgentCliAdaptedResponse {
   stderr: string;
   stdout: string;
   structuredContent?: GitArcMcpResult;
+  /** A `tool-result` envelope's structured result, for its transcript row. */
+  toolResult?: { [key: string]: unknown };
 }
 
 export function adaptWorkbenchAgentCliResponse({
@@ -100,6 +103,10 @@ export function adaptWorkbenchAgentCliResponse({
       return adaptBrowseSessionControl(request, payload);
     case "daemon-reload":
       return adaptDaemonReload(payload, text);
+    case "tool-result": {
+      const toolResult = isRecord(payload?.structuredContent) ? payload.structuredContent : undefined;
+      return { ...succeeded(readString(payload, "text")), ...toolResult ? { toolResult } : {} };
+    }
     case "json":
       return raw(formatJson(payload, text));
     case "native":

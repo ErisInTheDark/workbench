@@ -45,7 +45,7 @@ import McpServerConnection, {
 import McpServerOAuthProvider, { McpServerSignInRequiredError, type McpServerOAuthStore } from "./McpServerOAuthProvider";
 import { describeMcpKeptValue, formatMcpToolListing, formatMcpToolResult, readMcpResultValue, type McpToolListing } from "./mcp-tool-search";
 import { matchesMcpResultLink, mcpResultLinks } from "./mcp-result-links";
-import type McpDownloadStore from "./McpDownloadStore";
+import type ThreadToolFileStore from "../thread-files/ThreadToolFileStore";
 import type McpPackageInstaller from "./McpPackageInstaller";
 import WrappedMcpConnection from "./WrappedMcpConnection";
 import { formatMcpPackageArgs, parseMcpCliCommand } from "workbench-shared/workbench/mcp/mcp-package-command";
@@ -69,7 +69,7 @@ export interface WorkbenchMcpServerOptions {
    */
   resolveProject?: (projectId: string) => Promise<{ id: string; rootPath: string; identityKey: string | null }>;
   /** Fetches links servers sent; absent where downloads are not offered. */
-  downloads?: Pick<McpDownloadStore, "download" | "keep" | "spill">;
+  downloads?: Pick<ThreadToolFileStore, "download" | "keep" | "spill">;
   /** Installs and launches npm-packaged stdio servers; absent where they are not offered. */
   packages?: Pick<McpPackageInstaller, "state" | "install" | "launch" | "remove">;
   /** Delivers MCP events to subscribed threads and runs their filters; absent where events are not offered. */

@@ -200,6 +200,11 @@ export interface DaemonRuntimeObjects {
   codexBridge: CodexStdioBridge;
   toolRevision: WorkbenchToolRevisionController;
   repo: import("./git/WorkbenchRepoController").default;
+  /** A thread's tool files: downloads, fetched pages, kept results and spilled output. */
+  threadFiles: import("./thread-files/ThreadToolFileStore").default;
+  webSearchBackend: import("./lib/workbench/web/web-search-backend").WebSearchBackend;
+  web: import("./lib/workbench/web/WorkbenchWebController").default;
+  html: import("./lib/workbench/html/WorkbenchHtmlController").default;
   codexSandboxNetwork: WorkbenchCodexSandboxNetworkController;
   codexInstructions: WorkbenchCodexInstructionAdapter;
   database: DaemonDatabaseRegistration;

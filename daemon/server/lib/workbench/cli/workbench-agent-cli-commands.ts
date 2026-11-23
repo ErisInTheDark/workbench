@@ -102,6 +102,7 @@ const ROOT_HELP_COMMAND_ORDER = [
   "todo", "todo remove",
   "mcp tools", "mcp request", "mcp call", "mcp authorize", "mcp download",
   "thread recall", "thread recall search", "thread summary",
+  "web search", "web fetch", "html outline", "html find", "html read",
   "git add", "git unstage", "git commit", "git thread", "git repo", "git plan claims", "git plan start", "git arc start", "git arc wait", "git arc continue", "git arc claims",
   "git arc status", "git arc edit start", "git arc edit view", "git arc edit apply", "git arc edit revert", "git arc edit end", "git arc release", "git arc compare", "git arc diff", "git arc propose", "git arc reword", "git arc restore",
   "browse run", "browse raw", "browse sessions", "browse stop", "browse forget",
@@ -197,6 +198,19 @@ const HELP_GROUPS: readonly HelpGroupDefinition[] = [
     commandOrder: ["mcp tools", "mcp request", "mcp call", "mcp authorize", "mcp download"],
     footer: "Only tools the user enabled are callable. --include-disabled lists the rest; mcp request asks the user to enable one; mcp authorize asks them to open a link a server sent; mcp download fetches one.",
     key: "mcp", usage: "wb mcp <tools|request|call> [options]", words: ["mcp"],
+  },
+  {
+    commandOrder: ["web search", "web fetch"],
+    footer: "Fetch saves the raw page among this thread's files; read it with wb html. Files go when the thread settles.",
+    key: "web", usage: "wb web <search|fetch> [options]", words: ["web"],
+  },
+  {
+    commandOrder: ["html outline", "html find", "html read"],
+    footer: [
+      "Targets are html file paths (relative to cwd) or https urls. A url is fetched on first use and reused after; wb web fetch refreshes it.",
+      "Start with outline, then read only the sections you need by ref.",
+    ].join("\n"),
+    key: "html", usage: "wb html <outline|find|read> <path|url> [options]", words: ["html"],
   },
   {
     commandOrder: ["thread state", "thread recall", "thread recall search", "thread summary"],
@@ -422,7 +436,9 @@ export async function parseWorkbenchAgentCliCommand(
   if (modeDenial) return { error: modeDenial, kind: "error" };
   if (
     callerThreadId !== null && !managedScript
-    && !isWorkbenchAgentCliOpenTo(callerHarness, { onMcp: isWorkbenchAgentCommandOnMcp(matched.definition) })
+    && !isWorkbenchAgentCliOpenTo(callerHarness, {
+      cliOpen: matched.definition.cliOpen === true, onMcp: isWorkbenchAgentCommandOnMcp(matched.definition),
+    })
   ) {
     const tool = getWorkbenchAgentCommandToolName(matched.definition);
     const route = matched.definition.mcpDeferred ? `mcp_call with server wb and tool ${tool}` : `the ${tool} tool`;

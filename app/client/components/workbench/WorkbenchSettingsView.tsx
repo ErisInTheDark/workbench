@@ -34,6 +34,7 @@ import WorkbenchProjectPreferenceSettings from "./WorkbenchProjectPreferenceSett
 import WorkbenchThemeSetting from "./WorkbenchThemeSetting";
 import WorkbenchThreadAnimationSetting from "./WorkbenchThreadAnimationSetting";
 import WorkbenchWindowsSandboxSettings from "./WorkbenchWindowsSandboxSettings";
+import WorkbenchWebSearchSettings from "./WorkbenchWebSearchSettings";
 import { WorkbenchOperationsContext } from "./WorkbenchWorkspaceContext";
 import ChevronIcon from "./ChevronIcon";
 import { ComputerIcon } from "./workbench-icons";
@@ -269,6 +270,7 @@ export default function WorkbenchSettingsView({
           {withDaemon((client, id) => <div key={id}>
             <WorkbenchWindowsSandboxSettings daemon={client} />
             <WorkbenchRepoPrerequisiteSettings daemon={client} />
+            <WorkbenchWebSearchSettings daemon={client} />
           </div>)}
         </FormSection>
         <FormSection id="settings-auto-approve" title="Auto-approve">

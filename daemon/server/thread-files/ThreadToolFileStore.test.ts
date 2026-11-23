@@ -1,6 +1,6 @@
 /*
- * No production exports. Protects that MCP downloads save exactly what was fetched, never reach local or private
- * addresses (even through redirects), stop at the size cap without leaving partial files, and live only until their
+ * No production exports. Protects that downloads save exactly what was fetched, never reach local or private addresses (even
+ * through redirects), stop at the size cap without leaving partial files, are found again by link, and live only until their
  * thread settles, including across restarts.
  */
 import assert from "node:assert/strict";
@@ -12,20 +12,20 @@ import Database from "better-sqlite3";
 import { compileWorkbenchDatabaseStatement, type WorkbenchDatabaseRow } from "workbench-shared/database/workbench-database-statements";
 import { renderCreateTable } from "workbench-shared/database/schema/schema-definition";
 import { mcpDownloads } from "../lib/workbench/database/schema/mcp-server-schema";
-import McpDownloadStore, { type McpDownloadStoreOptions } from "./McpDownloadStore";
+import ThreadToolFileStore, { type ThreadToolFileStoreOptions } from "./ThreadToolFileStore";
 
 const PUBLIC = "203.0.113.10";
 
 async function setup(
   responses: Record<string, () => Response>, addresses: Record<string, string> = {},
-  overrides: Partial<McpDownloadStoreOptions> = {},
+  overrides: Partial<ThreadToolFileStoreOptions> = {},
 ) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "mcp-downloads-"));
   const sqlite = new Database(":memory:");
   sqlite.exec(renderCreateTable(mcpDownloads));
   const tables = { [mcpDownloads.name]: mcpDownloads };
-  const database: McpDownloadStoreOptions["database"] = {
-    query: async <Row extends WorkbenchDatabaseRow>(query: Parameters<McpDownloadStoreOptions["database"]["query"]>[0]) => {
+  const database: ThreadToolFileStoreOptions["database"] = {
+    query: async <Row extends WorkbenchDatabaseRow>(query: Parameters<ThreadToolFileStoreOptions["database"]["query"]>[0]) => {
       const compiled = compileWorkbenchDatabaseStatement(tables, query);
       return sqlite.prepare(compiled.sql).all(...compiled.parameters) as Row[];
     },
@@ -42,7 +42,7 @@ async function setup(
   const errors: unknown[] = [];
   const settledThreads = new Map<string, boolean>();
   const listeners = new Set<(threadId: string) => void>();
-  const create = () => new McpDownloadStore({
+  const create = () => new ThreadToolFileStore({
     directory, database,
     maxBytes: 64,
     onError: error => { errors.push(error); },
@@ -64,7 +64,8 @@ async function setup(
   return {
     store, create, directory, fetched, settledThreads,
     settle: (threadId: string) => { settledThreads.set(threadId, true); for (const listener of listeners) listener(threadId); },
-    files: async () => (await readdir(directory, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile()).map(entry => entry.name),
+    files: async () => (await readdir(directory, { recursive: true, withFileTypes: true }))
+      .filter(entry => entry.isFile() && entry.name !== ".source.json").map(entry => entry.name),
     rows: () => sqlite.prepare("SELECT thread_id FROM mcp_downloads ORDER BY thread_id").all(),
     close: async () => {
       sqlite.close();
@@ -190,6 +191,28 @@ test("spills are raw text, share kept results' cap, are no @result value, and go
 });
 
 const textFile = (body: string) => () => new Response(body, { headers: { "content-type": "text/plain" } });
+
+test("a download is found again by the link asked for or where it landed, and a replacing refetch drops the earlier copy", async () => {
+  let version = 0;
+  let clock = 0;
+  const { store, close } = await setup({
+    "https://site.example.test/page": () => new Response(null, { status: 302, headers: { location: "/final" } }),
+    "https://site.example.test/final": () => new Response(`<p>v${++version}</p>`, { headers: { "content-type": "text/html" } }),
+  }, {}, { now: () => ++clock });
+  try {
+    const first = await store.download(THREAD, "https://site.example.test/page", undefined, signal(), { replace: true });
+    assert.equal(first.url, "https://site.example.test/final");
+    assert.equal((await store.findDownload(THREAD, "https://site.example.test/page"))?.path, first.path);
+    assert.equal((await store.findDownload(THREAD, "https://site.example.test/final"))?.path, first.path);
+    assert.equal(await store.findDownload("thread-b", "https://site.example.test/page"), null, "another thread's copy is not shared");
+    assert.equal(await store.sourceUrl(first.path), "https://site.example.test/final");
+    assert.equal(await store.sourceUrl(path.join(os.tmpdir(), "elsewhere", "page.html")), null, "only files this store saved have a source");
+    const second = await store.download(THREAD, "https://site.example.test/page", undefined, signal(), { replace: true });
+    assert.equal((await store.findDownload(THREAD, "https://site.example.test/page"))?.path, second.path);
+    assert.equal(await readFile(second.path, "utf8"), "<p>v2</p>");
+    await assert.rejects(readFile(first.path, "utf8"), { code: "ENOENT" });
+  } finally { await close(); }
+});
 
 test("settling a thread deletes its downloads, and only its own", async () => {
   const { store, settle, settledThreads, files, rows, close } = await setup({

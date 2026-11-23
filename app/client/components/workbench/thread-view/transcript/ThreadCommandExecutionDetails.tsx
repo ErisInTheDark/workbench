@@ -61,6 +61,9 @@ import ThreadSubagentWaitItem from "../ThreadSubagentWaitItem";
 import ThreadSummaryText from "../ThreadSummaryText";
 import ThreadTodoCommandItem from "../ThreadTodoCommandItem";
 import ThreadVisCommandItem from "../ThreadVisCommandItem";
+import ThreadWebCommandItem from "../ThreadWebCommandItem";
+import ThreadHtmlCommandItem from "../ThreadHtmlCommandItem";
+import { parseWorkbenchHtmlCommand, parseWorkbenchWebCommand } from "../../../../workbench/thread/command-matchers/workbench-cli";
 import { getBrowseItemSteps } from "../thread-browse-steps";
 import { readThreadGitArcProposalTranscriptItem } from "../thread-git-arc-presentation";
 import type { CommandItem } from "../thread-render-blocks";
@@ -241,6 +244,30 @@ export default function ThreadCommandExecutionDetails ({
         outcome={commandOutcome === "inProgress" ? "inProgress" : commandOutcome === "completed" ? "completed" : "failed"}
         output={item.aggregatedOutput ?? ""}
         threadId={transcript.threadId}
+      />
+    );
+  }
+  const webCommand = parseWorkbenchWebCommand(commandDisplay.unwrappedCommand);
+  if (webCommand) {
+    return (
+      <ThreadWebCommandItem
+        durationMs={visibleDurationMs ?? null}
+        operation={webCommand}
+        output={item.aggregatedOutput ?? ""}
+        state={commandOutcome}
+        structured={null}
+      />
+    );
+  }
+  const htmlCommand = parseWorkbenchHtmlCommand(commandDisplay.unwrappedCommand);
+  if (htmlCommand) {
+    return (
+      <ThreadHtmlCommandItem
+        durationMs={visibleDurationMs ?? null}
+        operation={htmlCommand}
+        output={item.aggregatedOutput ?? ""}
+        state={commandOutcome}
+        structured={null}
       />
     );
   }

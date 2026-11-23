@@ -37,7 +37,10 @@ export function isWorkbenchToolVisibleTo(tool: string, subagent: boolean) {
 // These agents call Workbench tools only through the wb MCP server, where calls are ordered and failures skip the rest.
 const MCP_ONLY_HARNESSES: ReadonlySet<string> = new Set<WorkbenchProviderKey>(["claude"]);
 
-/** Whether a managed agent of `harness` may run a command through the wb CLI rather than its MCP tool. */
-export function isWorkbenchAgentCliOpenTo(harness: string, { onMcp }: { onMcp: boolean }) {
-  return !onMcp || !MCP_ONLY_HARNESSES.has(harness);
+/**
+ * Whether a managed agent of `harness` may run a command through the wb CLI rather than its MCP tool. `cliOpen` commands are
+ * read-only and idempotent, so running them outside MCP batch ordering cannot change what the batch does.
+ */
+export function isWorkbenchAgentCliOpenTo(harness: string, { cliOpen = false, onMcp }: { cliOpen?: boolean; onMcp: boolean }) {
+  return !onMcp || cliOpen || !MCP_ONLY_HARNESSES.has(harness);
 }

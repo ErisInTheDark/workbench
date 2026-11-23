@@ -30,6 +30,7 @@ import {
   type WorkbenchDaemonRequestOwners,
   type WorkbenchNetworkPort,
   type WindowsSandboxPort,
+  type WebSearchSettingsPort,
 } from "../requests/daemon-request-handler";
 import { networkRequestHandlers } from "../requests/network-handlers";
 import { projectRequestHandlers } from "../requests/project-handlers";
@@ -70,6 +71,7 @@ export default class WorkbenchDaemonRequestController {
   private readonly installationUpdateRegistrations = new Set<InstallationUpdatePort>();
   private readonly providerRuntimeRegistrations = new Set<ProviderRuntimePort>();
   private readonly windowsSandboxRegistrations = new Set<WindowsSandboxPort>();
+  private readonly webSearchRegistrations = new Set<WebSearchSettingsPort>();
   private readonly context: Omit<DaemonRequestContext, "signal">;
 
   constructor(private readonly owners: WorkbenchDaemonRequestOwners) {
@@ -80,6 +82,7 @@ export default class WorkbenchDaemonRequestController {
       installationUpdate: () => [...this.installationUpdateRegistrations].at(-1) ?? null,
       providerRuntimes: () => [...this.providerRuntimeRegistrations].at(-1) ?? null,
       windowsSandbox: () => [...this.windowsSandboxRegistrations].at(-1) ?? null,
+      webSearch: () => [...this.webSearchRegistrations].at(-1) ?? null,
     };
   }
 
@@ -97,6 +100,10 @@ export default class WorkbenchDaemonRequestController {
   registerWindowsSandbox(port: WindowsSandboxPort) {
     this.windowsSandboxRegistrations.add(port);
     return () => { this.windowsSandboxRegistrations.delete(port); };
+  }
+  registerWebSearch(port: WebSearchSettingsPort) {
+    this.webSearchRegistrations.add(port);
+    return () => { this.webSearchRegistrations.delete(port); };
   }
 
   /** `signal` aborts when the caller cancels; Git arc requests stop their work, other handlers finish regardless. */

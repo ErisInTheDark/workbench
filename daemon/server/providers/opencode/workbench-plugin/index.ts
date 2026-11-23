@@ -29,10 +29,10 @@ const MANAGED_CODE_MODE_SCOPE =
   "Call the nested Workbench tools listed here only. Native OpenCode tools such as edit, write, and patch and direct `wbex_*` tools remain direct OpenCode tools outside this catalogue.";
 /**
  * Managed sessions expose only these native tools, so new OpenCode tools stay hidden until listed. wb replaces shell,
- * search, skills, questions and subagents; native read hangs on missing paths and directories, so agents read through
- * the wb shell. `execute` hosts the nested code-mode wb tools.
+ * search, web access, skills, questions and subagents; native read hangs on missing paths and directories, so agents read
+ * through the wb shell. `execute` hosts the nested code-mode wb tools.
  */
-export const MANAGED_NATIVE_TOOLS: ReadonlySet<string> = new Set(["edit", "write", "patch", "execute", "webfetch", "websearch"]);
+export const MANAGED_NATIVE_TOOLS: ReadonlySet<string> = new Set(["edit", "write", "patch", "execute"]);
 const OPENCODE_HOSTED_PROVIDERS = new Set(["opencode", "opencode-go"]);
 
 function isManagedTool(tool: string) {
@@ -150,6 +150,10 @@ export function createOpenCodeWorkbenchPlugin(
         }),
         context.session.hook("experimental.ws.send", input => patches.websocketSend(input)),
         context.session.hook("experimental.ws.receive", input => patches.websocketReceive(input)),
+        // Workbench's web search names no provider unless the user picked one, so this service's default rotates between them.
+        context.websearch.transform(editor => {
+          if (editor.default.get() === undefined) editor.default.set("random");
+        }),
         context.tool.transform(editor => {
           tools.register(editor);
           registerOpenCodeCommentaryTool(editor, sessionID => cuts.hasTaskStatus(sessionID));

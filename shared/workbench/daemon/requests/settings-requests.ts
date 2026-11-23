@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - settingsDaemonRequests: daemon requests for command approvals, auto-approve review, MCP servers, local capabilities, auto-compaction,
- *   auto resume and composer profiles.
+ * - settingsDaemonRequests: daemon requests for command approvals, auto-approve review, MCP servers, local capabilities, the web search
+ *   provider, auto-compaction, auto resume and composer profiles.
  */
 import { z } from "workbench-shared/schema";
 import type {
@@ -31,9 +31,11 @@ import {
 import { ThreadAutoCompactSettingsSchema, type ThreadAutoCompactSettings, type ThreadAutoCompactUpdate } from "../../settings/thread-auto-compact.ts";
 import { ThreadAutoResumeSettingsSchema, type ThreadAutoResumePatch, type ThreadAutoResumeSettings } from "../../settings/thread-auto-resume.ts";
 import { WorkbenchComposerProfileSelectionSchema } from "../../thread/thread-state.ts";
+import { WebSearchSettingsSchema, type WebSearchSettings, type WebSearchSettingsUpdate } from "../../web/web-search-settings.ts";
 import { defineDaemonRequest } from "../define-daemon-request.ts";
 
 const localCapabilities = z.object({ localCapabilities: z.object({ browseRawCommandsEnabled: z.boolean() }).strict() }).strict();
+const webSearch = z.object({ settings: WebSearchSettingsSchema }).strict();
 const autoCompact = z.object({ settings: ThreadAutoCompactSettingsSchema }).strict();
 const autoResume = z.object({ settings: ThreadAutoResumeSettingsSchema }).strict();
 const profiles = z.object({ profiles: z.array(z.object({
@@ -78,6 +80,10 @@ export const settingsDaemonRequests = {
   "local-capabilities/read": defineDaemonRequest<object, WorkbenchLocalCapabilitySettingsResponse>()({ route: "installation", result: localCapabilities }),
   "local-capabilities/update": defineDaemonRequest<WorkbenchLocalCapabilitySettingsUpdateRequest, WorkbenchLocalCapabilitySettingsResponse>()({
     route: "installation", result: localCapabilities,
+  }),
+  "web-search/read": defineDaemonRequest<object, { settings: WebSearchSettings }>()({ route: "installation", result: webSearch }),
+  "web-search/update": defineDaemonRequest<WebSearchSettingsUpdate, { settings: WebSearchSettings }>()({
+    route: "installation", result: webSearch,
   }),
   "thread-auto-compact/read": defineDaemonRequest<object, { settings: ThreadAutoCompactSettings }>()({ route: "installation", result: autoCompact }),
   "thread-auto-compact/update": defineDaemonRequest<ThreadAutoCompactUpdate, { settings: ThreadAutoCompactSettings }>()({

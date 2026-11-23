@@ -32,7 +32,7 @@ import WorkbenchVisHttpController from "../vis/WorkbenchVisHttpController";
 import WorkbenchVisListener from "../vis/WorkbenchVisListener";
 import WorkbenchComponentsController from "../skills/WorkbenchComponentsController";
 import loadQuickJS from "../skills/load-quickjs";
-import type McpDownloadStore from "../mcp-servers/McpDownloadStore";
+import type ThreadToolFileStore from "../thread-files/ThreadToolFileStore";
 import { fetchPublicHttps, readBoundedBody } from "../lib/public-https-fetch";
 import { requireWorkbenchPowerShellExecutable } from "../runtime/windows-powershell-runtime";
 import createThreadSandboxRunner, { type ThreadSandboxRunner } from "../exec/thread-sandbox-runner";
@@ -93,7 +93,7 @@ export default class WorkbenchThreadFactsFeature {
     lease: ReloadableNodeLease;
     /** Built after this feature, read at call time. */
     providers: () => WorkbenchProviderDispatcher;
-    keptResults: () => Pick<McpDownloadStore, "readKept">;
+    keptResults: () => Pick<ThreadToolFileStore, "readKept">;
     /** Notices of MCP event subscriptions the user removed; built after this feature, hence lazy. */
     eventRemovals: () => WorkbenchAgentContextSource | null;
     harnesses: () => WorkbenchHarnessController;

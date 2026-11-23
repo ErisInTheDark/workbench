@@ -1157,7 +1157,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     return {
       content: [{ type: "text" as const, text: success ? adapted.stdout : adapted.stderr }],
       isError: !success,
-      ...(adapted.structuredContent ? { structuredContent: adapted.structuredContent } : {}),
+      ...(adapted.structuredContent ?? adapted.toolResult ? { structuredContent: adapted.structuredContent ?? adapted.toolResult } : {}),
     };
   }
 

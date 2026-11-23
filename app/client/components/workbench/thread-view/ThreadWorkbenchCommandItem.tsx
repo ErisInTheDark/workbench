@@ -52,6 +52,8 @@ import ThreadSubagentWaitItem from "./ThreadSubagentWaitItem";
 import ThreadTitleCommandItem from "./ThreadTitleCommandItem";
 import ThreadTodoCommandItem from "./ThreadTodoCommandItem";
 import ThreadVisCommandItem from "./ThreadVisCommandItem";
+import ThreadWebCommandItem from "./ThreadWebCommandItem";
+import ThreadHtmlCommandItem from "./ThreadHtmlCommandItem";
 import { formatToolCallOutput } from "./format-thread-tool-call";
 import { useThreadItemLiveDuration } from "./use-thread-live-duration";
 
@@ -137,6 +139,28 @@ export default function ThreadWorkbenchCommandItem({
         outcome={outcome === "inProgress" ? "inProgress" : outcome === "completed" ? "completed" : "failed"}
         output={output}
         threadId={threadId}
+      />
+    );
+  }
+  if (operation.kind === "web") {
+    return (
+      <ThreadWebCommandItem
+        durationMs={visibleDurationMs ?? null}
+        operation={operation.operation}
+        output={output}
+        state={outcome}
+        structured={item.result?.structuredContent ?? null}
+      />
+    );
+  }
+  if (operation.kind === "html") {
+    return (
+      <ThreadHtmlCommandItem
+        durationMs={visibleDurationMs ?? null}
+        operation={operation.operation}
+        output={output}
+        state={outcome}
+        structured={item.result?.structuredContent ?? null}
       />
     );
   }

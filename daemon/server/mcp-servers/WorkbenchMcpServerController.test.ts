@@ -539,7 +539,7 @@ test("downloads fetch, without asking, only links the server itself sent", async
         spill: async () => { throw new Error("unexpected spill"); },
         download: async (threadId, url, name) => {
           fetched.push(`${threadId} ${url} ${name}`);
-          return { name: "Doc.html", path: "/cache/Doc.html", contentType: "text/html", bytes: 9 };
+          return { name: "Doc.html", path: "/cache/Doc.html", url, contentType: "text/html", bytes: 9 };
         },
         keep: async () => { throw new Error("unexpected keep"); },
       },
