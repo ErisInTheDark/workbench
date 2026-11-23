@@ -3,6 +3,8 @@
  * - APP_DEPENDENCY_IMPORTERS/DAEMON_DEPENDENCY_IMPORTERS: workspace importers each process shell loads.
  * - lockfileClosure: snapshot keys reachable from importers in pnpm lockfile text.
  * - readDependencyFingerprint: hash the wanted or installed closure of importers.
+ * - readDependencyClosure: the wanted or installed closure of importers.
+ * - fingerprintDependencyClosure: the hash readDependencyFingerprint gives a closure.
  * - hasDependencyDrift: whether installed dependencies differ from the lockfile.
  */
 import { createHash } from "node:crypto";
@@ -103,13 +105,22 @@ async function readLockfile(root, which) {
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
 
+export function fingerprintDependencyClosure(closure) {
+  return createHash("sha256").update(closure.join("\n")).digest("hex");
+}
+
 function fingerprint(text, importers) {
-  return createHash("sha256").update(lockfileClosure(text, importers).join("\n")).digest("hex");
+  return fingerprintDependencyClosure(lockfileClosure(text, importers));
 }
 
 export async function readDependencyFingerprint(root, which, importers) {
   const text = await readLockfile(root, which);
   return text === null ? null : fingerprint(text, importers);
+}
+
+export async function readDependencyClosure(root, which, importers) {
+  const text = await readLockfile(root, which);
+  return text === null ? null : lockfileClosure(text, importers);
 }
 
 export async function hasDependencyDrift(root, importers) {

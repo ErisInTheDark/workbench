@@ -16,6 +16,7 @@ import ReloadDirtController, {
   type ReloadDirtSourceState,
 } from "./ReloadDirtController.ts";
 import WorkbenchTemporaryDirectory from "../WorkbenchTemporaryDirectory.ts";
+import { fingerprintDependencyClosure, lockfileClosure } from "../pnpm-dependency-state.mjs";
 import type { ReloadDirtSnapshotRepositoryPort } from "./ReloadDirtSnapshotRepository.ts";
 import { createReloadContentController, RELOAD_DIRT_FIXTURE } from "./ReloadDirt.test.fixtures.ts";
 import { claimPreparedGitTestFixture } from "../workbench/git/git-test-fixture.ts";
@@ -101,13 +102,17 @@ function transferredState(pendingScopes: string[] = []): ReloadDirtControllerSta
 }
 
 /** Wanted and installed pnpm lockfiles where `app` and `daemon` each depend on one package. */
-async function writeLockfiles(root: string, versions: Record<"wanted" | "installed", { app: string }>) {
-  const lockfile = ({ app }: { app: string }) => [
+function lockfile({ app, added = false }: { app: string; added?: boolean }) {
+  return [
     "lockfileVersion: '9.0'", "", "importers:", "",
-    "  app:", "    dependencies:", "      left:", `        specifier: ${app}`, `        version: ${app}`, "",
+    "  app:", "    dependencies:", "      left:", `        specifier: ${app}`, `        version: ${app}`,
+    ...added ? ["      extra:", "        specifier: 1.0.0", "        version: 1.0.0"] : [], "",
     "  daemon:", "    dependencies:", "      right:", "        specifier: 1.0.0", "        version: 1.0.0", "",
-    "snapshots:", "", `  left@${app}: {}`, "", "  right@1.0.0: {}", "",
+    "snapshots:", "", `  left@${app}: {}`, "", "  right@1.0.0: {}", "", ...added ? ["  extra@1.0.0: {}", ""] : [],
   ].join("\n");
+}
+
+async function writeLockfiles(root: string, versions: Record<"wanted" | "installed", { app: string; added?: boolean }>) {
   await fs.mkdir(path.join(root, "node_modules", ".pnpm"), { recursive: true });
   await fs.writeFile(path.join(root, "pnpm-lock.yaml"), lockfile(versions.wanted));
   await fs.writeFile(path.join(root, "node_modules", ".pnpm", "lock.yaml"), lockfile(versions.installed));
@@ -536,7 +541,10 @@ test("Git reload content shares one repository across source graphs", async (con
   await context.test("Git content truth preserves unapplied owners and detects deletion plus recreation", child => checkContentTruth(child, target));
 });
 
-async function dependencyController(context: test.TestContext, sources: ReloadDirtControllerOptions["dependencySources"]) {
+async function dependencyController(
+  context: test.TestContext, sources: ReloadDirtControllerOptions["dependencySources"],
+  transfer: { repository?: ControlledRepository; state?: ReloadDirtControllerState } = {},
+) {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-dependency-reload-dirt-");
   const app = { ...descriptor, scope: "client:app", paths: [] };
   const daemon = { ...descriptor, scope: "client:daemon", paths: [] };
@@ -545,10 +553,10 @@ async function dependencyController(context: test.TestContext, sources: ReloadDi
     dependencySources: sources,
     getSourceState: () => sourceState([app, daemon, install]),
     repoRoot: temporary.path,
-    repository: new ControlledRepository(),
+    repository: transfer.repository ?? new ControlledRepository(),
     snapshotRef: "refs/worktree/workbench/dependency-test-reload-snapshot",
     watchSource: (() => ({ close: () => {}, on: () => {} })) as never,
-  });
+  }, transfer.state ?? null);
   context.after(async () => {
     await controller.dispose();
     await temporary.dispose();
@@ -584,4 +592,32 @@ test("an installed dependency change dirties only processes whose importers load
   // Only a process restart, which starts from fresh state, adopts the new installed closure.
   await controller.completeReload(["client:app"]);
   assert.deepEqual(controller.getSnapshot().dirtyScopes.map(({ scope }) => scope), ["client:app"]);
+});
+
+test("a package added to a process's closure leaves it clean, since the process never loaded it", async (context) => {
+  const { controller, root } = await dependencyController(context, [{ kind: "loaded", scope: "client:app", importers: ["app"] }]);
+  await writeLockfiles(root, { wanted: { app: "1.0.0" }, installed: { app: "1.0.0" } });
+  await controller.start();
+  await writeLockfiles(root, { wanted: { app: "1.0.0", added: true }, installed: { app: "1.0.0", added: true } });
+  assert.deepEqual(await dirtyScopes(controller), []);
+  await writeLockfiles(root, { wanted: { app: "2.0.0", added: true }, installed: { app: "2.0.0", added: true } });
+  assert.deepEqual(await dirtyScopes(controller), ["client:app"], "a replaced version may still be loaded");
+});
+
+test("a fingerprint baseline from older code is recovered from a snapshot's lockfile, so added packages stay clean", async (context) => {
+  const repository = new ControlledRepository();
+  repository.files.set("base-snapshot:pnpm-lock.yaml", lockfile({ app: "1.0.0" }));
+  const app = { ...descriptor, scope: "client:app", paths: [] };
+  const state: ReloadDirtControllerState = {
+    ...transferredState(),
+    baselines: new Map([["client:app", "base-snapshot"]]),
+    descriptors: new Map([["client:app", app]]),
+    dependencyBaselines: new Map([["client:app", fingerprintDependencyClosure(lockfileClosure(lockfile({ app: "1.0.0" }), ["app"]))]]),
+  };
+  const { controller, root } = await dependencyController(context, [{ kind: "loaded", scope: "client:app", importers: ["app"] }], { repository, state });
+  await writeLockfiles(root, { wanted: { app: "1.0.0", added: true }, installed: { app: "1.0.0", added: true } });
+  await controller.start();
+  assert.deepEqual(await dirtyScopes(controller), []);
+  await writeLockfiles(root, { wanted: { app: "2.0.0" }, installed: { app: "2.0.0" } });
+  assert.deepEqual(await dirtyScopes(controller), ["client:app"]);
 });

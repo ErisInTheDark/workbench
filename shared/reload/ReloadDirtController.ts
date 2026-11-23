@@ -2,14 +2,17 @@
  * Exports:
  * - ReloadDirtSourceDescriptor/ReloadDirtSourceState: current source ownership and dependant metadata.
  * - ReloadDirtControllerState: transferable snapshots, baselines, pending scopes and refresh lifecycle.
- * - ReloadDependencySource: dependency-backed dirt; `loaded` closures changed since process start, `install` lockfile drift.
+ * - ReloadDependencySource: dependency-backed dirt; `loaded` closures that lost a package since process start (added packages
+ *   are never stale), `install` lockfile drift.
  * - ReloadDirtControllerOptions: snapshot, watcher, dependency, schema manifest and dynamic-source ports.
  * - default ReloadDirtController: reconcile source content against per-scope Git baselines, mark schema migrations a
  *   reload would apply, and predict the dirt an incoming change set would cause.
  */
 import { type watch } from "node:fs";
 
-import { hasDependencyDrift, readDependencyFingerprint } from "../pnpm-dependency-state.mjs";
+import {
+  fingerprintDependencyClosure, hasDependencyDrift, lockfileClosure, readDependencyClosure, readDependencyFingerprint,
+} from "../pnpm-dependency-state.mjs";
 import { logProcess } from "../process/process-log.ts";
 import type {
   WorkbenchReloadScope,
@@ -37,8 +40,11 @@ export interface ReloadDirtSourceState {
 
 export interface ReloadDirtControllerState {
   baselines: Map<WorkbenchReloadScope, string>;
-  /** Installed closure fingerprints first seen by this process; absent in states transferred from older code. */
-  dependencyBaselines?: Map<WorkbenchReloadScope, string | null>;
+  /**
+   * Installed closures first seen by this process, kept raw so later rules can reread them; absent in states transferred from
+   * older code, and a fingerprint string in states from code that hashed them until a snapshot's lockfile recovers it.
+   */
+  dependencyBaselines?: Map<WorkbenchReloadScope, readonly string[] | string | null>;
   descriptors: Map<WorkbenchReloadScope, ReloadDirtSourceDescriptor>;
   error: string | null;
   pendingScopes: WorkbenchReloadScope[];
@@ -409,11 +415,41 @@ export default class ReloadDirtController {
         if (await hasDependencyDrift(this.options.repoRoot)) dirty.push(source.scope);
         continue;
       }
-      const current = await readDependencyFingerprint(this.options.repoRoot, "installed", source.importers);
-      if (!baselines.has(source.scope)) baselines.set(source.scope, current);
-      else if (baselines.get(source.scope) !== current) dirty.push(source.scope);
+      const current = await readDependencyClosure(this.options.repoRoot, "installed", source.importers);
+      if (!baselines.has(source.scope)) {
+        baselines.set(source.scope, current);
+        continue;
+      }
+      let baseline = baselines.get(source.scope) ?? null;
+      if (typeof baseline === "string") {
+        const recovered = await this.recoverClosure(baseline, source.importers);
+        if (!recovered) {
+          if (baseline !== await readDependencyFingerprint(this.options.repoRoot, "installed", source.importers)) dirty.push(source.scope);
+          continue;
+        }
+        baselines.set(source.scope, recovered);
+        baseline = recovered;
+      }
+      // Only a package the process may have loaded can be stale; one added since it started loads fresh on its first reload.
+      const installed = new Set(current ?? []);
+      if (baseline?.some((key: string) => !installed.has(key))) dirty.push(source.scope);
     }
     return dirty;
+  }
+
+  /**
+   * The closure behind a fingerprint older code recorded, read from the lockfile in a reload snapshot it may have come from; only
+   * an exact hash match proves it, so a miss returns null.
+   */
+  private async recoverClosure(fingerprint: string, importers: readonly string[]) {
+    const state = this.requireState();
+    for (const commit of new Set([...state.baselines.values(), state.snapshotCommit])) {
+      const text = await this.repository.readFile(commit, "pnpm-lock.yaml");
+      if (text === null) continue;
+      const closure = lockfileClosure(text, importers);
+      if (fingerprintDependencyClosure(closure) === fingerprint) return closure;
+    }
+    return null;
   }
 
   /**
