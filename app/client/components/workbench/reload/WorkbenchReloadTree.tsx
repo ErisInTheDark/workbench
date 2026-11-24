@@ -1,26 +1,27 @@
 /*
  * Exports:
  * - default WorkbenchReloadTree: a device's dirty scopes nested under their nearest dirty ancestor, collapsed to roots, each
- *   node reloading itself and everything beneath it on a hover action.
+ *   row picked for the device's selected reload; a picked row covers everything beneath it, and with nothing picked every
+ *   row shows as faintly included.
  */
 "use client";
 
 import { useState } from "react";
 
 import type { ReloadDirtNode } from "workbench-shared/reload/reload-dirt-tree";
-import type { WorkbenchReloadDirtScope } from "workbench-shared/types";
-import PrimaryButton from "../../ui/PrimaryButton";
 import Tooltip from "../../ui/Tooltip";
+import WorkbenchCheckbox from "../WorkbenchCheckbox";
 import { ChevronDownIcon } from "../workbench-icons";
 import ReloadImpactChips from "./ReloadImpactChips";
-import { DANGER_HOLD_MS, RELOAD_HOLD_MS, reloadImpact } from "./reload-device";
-
-const SIDEBAR_BUTTON = "!shrink-0 [&>span:first-of-type]:!inset-[3px]";
+import { reloadImpact } from "./reload-device";
 
 interface TreeProps {
   disabled: boolean;
+  /** Nothing is picked, so the device reloads every row; a click starts picking. */
+  everything: boolean;
   pendingScopes: ReadonlySet<string>;
-  onReload(scope: WorkbenchReloadDirtScope): void;
+  picked: ReadonlySet<string>;
+  onPick(scope: string, picked: boolean): void;
 }
 
 /** A child named under its parent reads as the remaining suffix, such as `/tools` under `server:codex`. */
@@ -29,14 +30,21 @@ function nodeLabel(node: ReloadDirtNode, parent: ReloadDirtNode | null) {
   return parent && name.startsWith(`${parent.scope.scope}/`) ? name.slice(parent.scope.scope.length) : name;
 }
 
-function TreeNode({ node, parent, depth, ...props }: TreeProps & { node: ReloadDirtNode; parent: ReloadDirtNode | null; depth: number }) {
+function TreeNode({ node, parent, depth, covered, ...props }: TreeProps & {
+  node: ReloadDirtNode;
+  parent: ReloadDirtNode | null;
+  depth: number;
+  /** A picked ancestor already reloads this row. */
+  covered: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const { scope } = node;
   const pending = props.pendingScopes.has(scope.scope);
+  const picked = props.picked.has(scope.scope);
   return (
     <li>
       <div
-        className="group flex min-h-7 items-center gap-1 rounded-lg pr-0.5 hover:bg-fg/3"
+        className="flex min-h-7 items-center gap-1 rounded-lg pr-0.5 hover:bg-fg/3"
         style={{ paddingLeft: `${depth * 0.85}rem` }}
       >
         <button
@@ -49,8 +57,19 @@ function TreeNode({ node, parent, depth, ...props }: TreeProps & { node: ReloadD
         >
           <ChevronDownIcon className={`transition-transform ${open ? "" : "-rotate-90"}`} size={12} />
         </button>
+        <WorkbenchCheckbox
+          checked={picked || covered || props.everything}
+          className={`block! shrink-0 px-1! py-0.5! ${props.everything ? "opacity-45 hover:opacity-100" : ""}`}
+          disabled={props.disabled || covered}
+          label={<span className="sr-only">Reload {scope.scope}</span>}
+          onChange={next => props.onPick(scope.scope, props.everything || next)}
+        />
         <Tooltip content={<span className="block max-w-60">{scope.description}</span>}>
-          <span className={`min-w-0 truncate text-[0.8rem] text-text ${depth === 0 ? "font-medium" : ""}`}>
+          <span className={`
+            min-w-0 truncate text-[0.8rem] text-text
+            ${depth === 0 ? "font-medium" : ""}
+            ${pending ? "animate-pulse" : ""}
+          `}>
             {nodeLabel(node, parent)}
           </span>
         </Tooltip>
@@ -58,26 +77,18 @@ function TreeNode({ node, parent, depth, ...props }: TreeProps & { node: ReloadD
         {node.children.length && !open ? (
           <span className="shrink-0 text-[0.72rem] text-fg/muted">+{node.size - 1}</span>
         ) : null}
-        <span className="flex-1" />
-        <PrimaryButton
-          className={`
-            ${SIDEBAR_BUTTON}
-            ${pending ? "" : "opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100"}
-          `}
-          disabled={props.disabled || pending}
-          holdToConfirmMs={scope.destructive ? DANGER_HOLD_MS : RELOAD_HOLD_MS}
-          onClick={() => props.onReload(scope)}
-          pendingHalo={pending}
-          shape="compact"
-          tone={scope.destructive ? "danger" : "default"}
-        >
-          {scope.destructive ? "Restart" : "Reload"}
-        </PrimaryButton>
       </div>
       {open && node.children.length ? (
         <ul className="m-0 list-none p-0">
           {node.children.map(child => (
-            <TreeNode key={child.scope.scope} node={child} parent={node} depth={depth + 1} {...props} />
+            <TreeNode
+              covered={covered || picked}
+              depth={depth + 1}
+              key={child.scope.scope}
+              node={child}
+              parent={node}
+              {...props}
+            />
           ))}
         </ul>
       ) : null}
@@ -88,7 +99,7 @@ function TreeNode({ node, parent, depth, ...props }: TreeProps & { node: ReloadD
 export default function WorkbenchReloadTree({ nodes, ...props }: TreeProps & { nodes: readonly ReloadDirtNode[] }) {
   return (
     <ul className="m-0 list-none p-0">
-      {nodes.map(node => <TreeNode key={node.scope.scope} node={node} parent={null} depth={0} {...props} />)}
+      {nodes.map(node => <TreeNode covered={false} depth={0} key={node.scope.scope} node={node} parent={null} {...props} />)}
     </ul>
   );
 }

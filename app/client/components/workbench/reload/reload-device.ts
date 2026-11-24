@@ -9,6 +9,7 @@
  * - reloadImpact: restarts and migrations across dirty scopes, naming only the outermost restarted process.
  * - restartSummary: restarted processes as words, "all" when the app and host both restart.
  * - planReloadDevice: derive one device's dirt tree, reload impact and update action.
+ * - ReloadSelectionPlan/planReloadSelection: what reloading the picked tree rows sends and risks.
  */
 import { buildReloadDirtTree, type ReloadDirtNode } from "workbench-shared/reload/reload-dirt-tree";
 import type { WorkbenchReloadDirtScope, WorkbenchReloadDirtSnapshot } from "workbench-shared/types";
@@ -116,6 +117,37 @@ function updatePlan(facts: ReloadDeviceFacts, dirty: readonly WorkbenchReloadDir
   ]) : null;
   const danger = !impact || impact.restarts.length > 0;
   return { count: update.behind, impact, danger, holdMs: danger ? DANGER_HOLD_MS : UPDATE_HOLD_MS, blocked: null };
+}
+
+export interface ReloadSelectionPlan extends ReloadImpact {
+  /** Picked rows still dirty, excluding rows a picked ancestor already covers. */
+  count: number;
+  scopes: string[];
+  danger: boolean;
+  holdMs: number;
+}
+
+/**
+ * Picks that are no longer dirty drop out. A picked row sends every dirty scope beneath it by name: the tree promises
+ * an ancestor covers them, but a reload host only accepts some, such as a topology change, when named.
+ */
+export function planReloadSelection(tree: readonly ReloadDirtNode[], picked: ReadonlySet<string>): ReloadSelectionPlan | null {
+  const sent: WorkbenchReloadDirtScope[] = [];
+  let count = 0;
+  const collect = (node: ReloadDirtNode) => {
+    sent.push(node.scope);
+    node.children.forEach(collect);
+  };
+  const visit = (node: ReloadDirtNode) => {
+    if (!picked.has(node.scope.scope)) return node.children.forEach(visit);
+    count += 1;
+    collect(node);
+  };
+  tree.forEach(visit);
+  if (!count) return null;
+  const impact = reloadImpact(sent);
+  const danger = impact.restarts.length > 0;
+  return { ...impact, count, scopes: sent.map(scope => scope.scope), danger, holdMs: danger ? DANGER_HOLD_MS : RELOAD_HOLD_MS };
 }
 
 export function planReloadDevice(facts: ReloadDeviceFacts): ReloadDevicePlan {

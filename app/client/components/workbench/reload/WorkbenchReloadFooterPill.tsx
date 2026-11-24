@@ -14,13 +14,10 @@ import Tooltip from "../../ui/Tooltip";
 import { threadStatusPressedClassName } from "../thread-view/ThreadStatusRow";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import WorkbenchSpinningBorder from "../WorkbenchSpinningBorder";
-import {
-  ArrowDownIcon, BotIcon, ComputerIcon, DatabaseArrowUpIcon, RefreshCwIcon, ReloadIcon, ResetIcon,
-} from "../workbench-icons";
+import { ArrowDownIcon, BotIcon, ComputerIcon, RefreshCwIcon } from "../workbench-icons";
 import ReloadImpactChips from "./ReloadImpactChips";
-import { restartSummary } from "./reload-device";
 import { useReloadRequest, type ReloadDeviceState } from "./use-reload-devices";
-import { UpdateImpactTip } from "./WorkbenchReloadDevice";
+import { ReloadWords, UpdateImpactTip } from "./WorkbenchReloadDevice";
 
 /** One fixed height so word and icon segments line up; the fill insets to leave the halo its gutter. */
 const SEGMENT = "!h-8 !shrink-0 !py-0 [&>span:first-of-type]:!inset-[3px]";
@@ -92,17 +89,6 @@ function DevicesButton({ attention, joined, afterDisabled, pressed, onOpen }: {
         </IconButton>
       )}
     </Tooltip>
-  );
-}
-
-/** "Reload", or what it restarts, so the button is its own warning; a database glyph when a store migrates. */
-function ReloadWords({ reload }: { reload: NonNullable<ReloadDeviceState["plan"]["reload"]> }) {
-  return (
-    <span className="flex min-w-0 items-center whitespace-nowrap">
-      {reload.danger ? <ResetIcon className="mr-1 shrink-0" size={14} /> : <ReloadIcon className="mr-1 shrink-0" size={14} />}
-      <span className="truncate">{reload.danger ? `Restart ${restartSummary(reload.restarts)}` : "Reload"}</span>
-      {reload.migrates ? <DatabaseArrowUpIcon className="ml-1 shrink-0" size={12} /> : null}
-    </span>
   );
 }
 

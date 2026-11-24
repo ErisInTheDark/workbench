@@ -1,8 +1,10 @@
 /*
  * Exports:
  * - UpdateImpactTip: what pulling an update then reloading does, for the update button's tooltip.
- * - default WorkbenchReloadDevice: one device as a disclosure: its name with tiny impact chips, a joined Reload | update pill
- *   (or one plain "Update & reload" for update-only devices), and its dirt tree when open.
+ * - ReloadWords: a reload button's label, naming what it restarts and whether it migrates.
+ * - default WorkbenchReloadDevice: one device as a disclosure: its name, a joined Reload | update pill (or one plain
+ *   "Update & reload" with impact chips for update-only devices), and its dirt tree when open; picked tree rows turn
+ *   Reload into reloading just those.
  */
 "use client";
 
@@ -11,9 +13,11 @@ import { useState } from "react";
 import PrimaryButton from "../../ui/PrimaryButton";
 import Tooltip from "../../ui/Tooltip";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
-import { ArrowDownIcon, BotIcon, ChevronDownIcon, ReloadIcon } from "../workbench-icons";
+import { ArrowDownIcon, BotIcon, ChevronDownIcon, DatabaseArrowUpIcon, ReloadIcon, ResetIcon } from "../workbench-icons";
 import ReloadImpactChips from "./ReloadImpactChips";
-import { restartSummary, type ReloadDevicePlan } from "./reload-device";
+import {
+  planReloadSelection, restartSummary, type ReloadDevicePlan, type ReloadImpact, type ReloadSelectionPlan,
+} from "./reload-device";
 import { useReloadRequest, type ReloadDevicePorts, type ReloadDeviceState } from "./use-reload-devices";
 import WorkbenchReloadTree from "./WorkbenchReloadTree";
 
@@ -31,9 +35,21 @@ export function UpdateImpactTip({ plan }: { plan: NonNullable<ReloadDevicePlan["
   );
 }
 
-function DeviceActions({ local, plan, disabled, running, ports, onResolve, onRequest }: {
+/** "Reload", or what it restarts, so the button is its own warning; a database glyph when a store migrates. */
+export function ReloadWords({ reload }: { reload: ReloadImpact & { danger: boolean } }) {
+  return (
+    <span className="flex min-w-0 items-center whitespace-nowrap">
+      {reload.danger ? <ResetIcon className="mr-1 shrink-0" size={14} /> : <ReloadIcon className="mr-1 shrink-0" size={14} />}
+      <span className="truncate">{reload.danger ? `Restart ${restartSummary(reload.restarts)}` : "Reload"}</span>
+      {reload.migrates ? <DatabaseArrowUpIcon className="ml-1 shrink-0" size={12} /> : null}
+    </span>
+  );
+}
+
+function DeviceActions({ local, plan, selection, disabled, running, ports, onResolve, onRequest }: {
   local: boolean;
   plan: ReloadDevicePlan;
+  selection: ReloadSelectionPlan | null;
   disabled: boolean;
   running: string | null;
   ports: ReloadDevicePorts;
@@ -44,7 +60,7 @@ function DeviceActions({ local, plan, disabled, running, ports, onResolve, onReq
   if (running) {
     return <PrimaryButton className={SIDEBAR_BUTTON} disabled pendingHalo shape="compact">{running}</PrimaryButton>;
   }
-  const reload = plan.reload;
+  const reload = selection ?? plan.reload;
   const update = plan.update && !plan.update.blocked && !plan.issue ? plan.update : null;
   // Shift pulls without reloading; only this device's app can sequence that.
   const pullOnly = local && shift;
@@ -53,22 +69,23 @@ function DeviceActions({ local, plan, disabled, running, ports, onResolve, onReq
       className={SIDEBAR_BUTTON}
       disabled={disabled}
       holdToConfirmMs={reload.holdMs}
-      onClick={() => onRequest(ports.reloadAll)}
+      onClick={() => onRequest(selection ? () => ports.reloadScopes(selection.scopes) : ports.reloadAll)}
       segment={update ? "start" : undefined}
       shape="compact"
-      title={reload.danger ? `Reload all, restarting ${restartSummary(reload.restarts)}` : "Reload all"}
+      title={selection ? "Reload selected" : "Reload all"}
       tone={reload.danger ? "danger" : "default"}
     >
-      <ReloadIcon className="mr-1" size={14} />Reload
+      <ReloadWords reload={reload} />
     </PrimaryButton>
   ) : null;
-  const updateDanger = Boolean(update && !pullOnly && (update.danger || reload?.danger));
+  // Update & reload reloads everything, whatever is picked.
+  const updateDanger = Boolean(update && !pullOnly && (update.danger || plan.reload?.danger));
   const updateButton = update ? (
     <Tooltip content={<UpdateImpactTip plan={update} />}>
       <PrimaryButton
         className={SIDEBAR_BUTTON}
         disabled={disabled}
-        holdToConfirmMs={updateDanger ? Math.max(update.holdMs, reload?.holdMs ?? 0) : update.holdMs}
+        holdToConfirmMs={updateDanger ? Math.max(update.holdMs, plan.reload?.holdMs ?? 0) : update.holdMs}
         onClick={() => onRequest(() => ports.pull(!pullOnly))}
         segment={reload ? "end" : undefined}
         shape="compact"
@@ -107,13 +124,22 @@ export default function WorkbenchReloadDevice({ device, startOpen = false }: {
 }) {
   const { name, local, plan, pendingScopes, running, blockedBy, error, unavailable, ports, resolve: onResolve } = device;
   const [open, setOpen] = useState(startOpen);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const { request, requesting, error: requestError } = useReloadRequest();
   const pending = new Set(pendingScopes);
   const hasTree = plan.tree.length > 0;
   const expanded = open && hasTree;
-  // Open devices show the tree instead; update-only devices preview what the update would do.
-  const impact = plan.reload ?? plan.update?.impact ?? null;
-  const chips = !expanded && impact && (impact.restarts.length || impact.migrates) ? <ReloadImpactChips impact={impact} /> : null;
+  const selection = planReloadSelection(plan.tree, picked);
+  const pick = (scope: string, next: boolean) => {
+    // Picks that went clean must not revive if their scope dirties again.
+    const updated = new Set(selection ? picked : []);
+    if (next) updated.add(scope);
+    else updated.delete(scope);
+    setPicked(updated);
+  };
+  // The Reload button names its own impact; update-only devices preview what the update would do.
+  const impact = plan.reload ? null : plan.update?.impact ?? null;
+  const chips = impact && (impact.restarts.length || impact.migrates) ? <ReloadImpactChips impact={impact} /> : null;
   const quiet = unavailable ?? (!plan.reload && !plan.update && !plan.issue && !running ? "up to date" : null);
   const blocked = blockedBy !== null || requesting;
   const shownError = requestError || error;
@@ -126,6 +152,7 @@ export default function WorkbenchReloadDevice({ device, startOpen = false }: {
       plan={plan}
       ports={ports}
       running={running}
+      selection={expanded ? selection : null}
     />
   );
   return (
@@ -160,9 +187,11 @@ export default function WorkbenchReloadDevice({ device, startOpen = false }: {
         <div className="pb-1 pt-0.5">
           <WorkbenchReloadTree
             disabled={blocked}
+            everything={selection === null}
             nodes={plan.tree}
-            onReload={scope => request(() => ports.reloadScope(scope))}
+            onPick={pick}
             pendingScopes={pending}
+            picked={picked}
           />
         </div>
       ) : null}

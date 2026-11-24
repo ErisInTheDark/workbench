@@ -17,7 +17,7 @@ import {
   IDLE_DEVICE_RELOAD_OPERATION, type DeviceReloadOperation,
 } from "workbench-shared/reload/device-reload-operation";
 import { partitionReloadScopes } from "workbench-shared/reload/reload-scope-partition";
-import type { WorkbenchAppRuntimeStore, WorkbenchDaemonRuntimeStore, WorkbenchReloadDirtScope } from "workbench-shared/types";
+import type { WorkbenchAppRuntimeStore, WorkbenchDaemonRuntimeStore } from "workbench-shared/types";
 import { DaemonIdSchema, type DaemonId } from "workbench-shared/workbench/identity";
 import type { WorkspaceDaemonFact } from "workbench-shared/workbench/workspace/workspace-observation";
 import { WorkbenchRpcRequestInterruptedError } from "workbench-shared/workbench/WorkbenchRpcSocketClient";
@@ -31,7 +31,7 @@ import { updateConflictPrompt, updateFailurePrompt } from "./update-issue-prompt
 type AskAgent = (projectId: string, references: readonly PresentationDraftReference[]) => void;
 
 export interface ReloadDevicePorts {
-  reloadScope(scope: WorkbenchReloadDirtScope): Promise<unknown>;
+  reloadScopes(scopes: readonly string[]): Promise<unknown>;
   reloadAll(): Promise<unknown>;
   pull(reload: boolean): Promise<unknown>;
 }
@@ -181,8 +181,8 @@ export function useLocalReloadDevice({ appRuntime, daemonRuntime, sources, onAsk
   const mine = operationFor(sources, sources.attachedId);
   const pendingScopes = dirt?.pendingScopes ?? [];
   const ports: ReloadDevicePorts = {
-    reloadScope: scope => ignoringInterruption(async () => {
-      const owners = partitionReloadScopes([scope.scope]);
+    reloadScopes: scopes => ignoringInterruption(async () => {
+      const owners = partitionReloadScopes(scopes);
       await Promise.all([
         owners.client.length ? appRuntime?.reloadScopes(owners.client)
           ?? Promise.reject(new Error("Workbench app reload controls are not ready.")) : undefined,
@@ -287,7 +287,7 @@ export function useRemoteReloadDevices({ appRuntime, sources }: {
       local: false,
       plan: planReloadDevice({ local: false, dirt, update }),
       ports: {
-        reloadScope: scope => ignoringInterruption(() => runtime.reloadScopes([scope.scope]))(),
+        reloadScopes: scopes => ignoringInterruption(() => runtime.reloadScopes(partitionReloadScopes(scopes).server))(),
         reloadAll: async () => {
           if (!appRuntime) throw new Error("Workbench app reload controls are not ready.");
           await appRuntime.reloadAll({ daemonId });

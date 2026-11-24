@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkbenchReloadDirtScope } from "workbench-shared/types";
 import type { PredictedInstallationUpdate as InstallationUpdate } from "workbench-shared/workbench/installation-update-prediction";
-import { DANGER_HOLD_MS, UPDATE_HOLD_MS, mergeReloadDirt, planReloadDevice, reloadImpact, restartSummary } from "./reload-device";
+import {
+  DANGER_HOLD_MS, RELOAD_HOLD_MS, UPDATE_HOLD_MS, mergeReloadDirt, planReloadDevice, planReloadSelection, reloadImpact,
+  restartSummary,
+} from "./reload-device";
 
 const scope = (name: string, extra: Partial<WorkbenchReloadDirtScope> = {}): WorkbenchReloadDirtScope => ({
   scope: name, description: name, destructive: false, dependantScopes: [], ...extra,
@@ -71,6 +74,33 @@ test("a restart names only the outermost process it restarts", () => {
   assert.deepEqual(restarts("client:process", "server:codex"), ["app", "codex"]);
   assert.equal(restartSummary(restarts("client:process", "host:process", "server:process")), "all");
   assert.equal(restartSummary(restarts("client:process", "server:process")), "app, daemon");
+});
+
+const selectionTree = () => planReloadDevice({ local: false, update: null, dirt: dirt(
+  scope("server:turns", { dependantScopes: ["server:core", "server:topology"] }),
+  scope("server:core", { dependantScopes: ["server:topology"] }),
+  scope("server:topology"),
+  scope("harness:codex", { destructive: true }),
+  scope("server:database", { migration: { label: "database", from: 1, to: 2 } }),
+) }).tree;
+
+test("a picked row reloads every dirty scope beneath it by name, so covered topology changes are accepted", () => {
+  const plan = planReloadSelection(selectionTree(), new Set(["server:turns", "server:core"]));
+  assert.deepEqual(new Set(plan?.scopes), new Set(["server:turns", "server:core", "server:topology"]));
+  assert.equal(plan?.count, 1);
+  assert.equal(plan?.danger, false);
+  assert.equal(plan?.holdMs, RELOAD_HOLD_MS);
+});
+
+test("a selection warns only for what its own rows restart or migrate", () => {
+  const plan = planReloadSelection(selectionTree(), new Set(["harness:codex", "server:database"]));
+  assert.deepEqual(plan?.restarts, ["codex"]);
+  assert.equal(plan?.migrates, true);
+  assert.equal(plan?.holdMs, DANGER_HOLD_MS);
+});
+
+test("picks that are no longer dirty fall away, leaving no selection", () => {
+  assert.equal(planReloadSelection(selectionTree(), new Set(["server:voice"])), null);
 });
 
 test("migrations surface on reloads and on updates that bring them", () => {
