@@ -1,6 +1,7 @@
 /*
  * No production exports. Tests protect the MCP server allow boundary (only allowed, currently offered tools are
- * forwarded), link requests and downloads limited to links the server sent, credential sealing, OAuth sign-in over real transport,
+ * forwarded), link requests and downloads limited to links the server sent, credential sealing, OAuth sign-in over real transport
+ * (codes redeemed only at the issuer the sign-in started at, credentials stored bound to it),
  * per-server failure isolation, settings validation, npm servers' background install, version pinning, arguments, sealed
  * environment, kept install failures and install removal, project-scoped visibility and caller identity, stdio launch folders,
  * project release and reload, approved per-turn thread servers, approved agent-registered cli servers, and event subscriptions:
@@ -27,6 +28,7 @@ import type {
 } from "./McpServerConnection";
 import type { McpPackageSource, McpPackageState } from "./McpPackageInstaller";
 import WorkbenchMcpServerController, { type McpPermissionAsk, type WorkbenchMcpServerOptions } from "./WorkbenchMcpServerController";
+import { installMcpSdkDiagnostics } from "./mcp-sdk-diagnostics";
 
 const tool = (name: string, description = `${name} tool`): McpServerTool => ({ name, description, inputSchema: { type: "object" } });
 const approve = async () => "approve" as const;
@@ -704,8 +706,11 @@ test("a hostname-named server adopts its reported name once it connects, and rep
   } finally { close(); }
 });
 
-/** A local MCP server behind an OAuth authorization server with dynamic registration, PKCE and refresh, like Composio Connect. */
-async function startOAuthServer() {
+/**
+ * A local MCP server behind an OAuth authorization server with dynamic registration, PKCE and refresh, like Composio Connect;
+ * `issInCallback` makes it promise RFC 9207's `iss` on every authorization callback.
+ */
+async function startOAuthServer({ issInCallback = false } = {}) {
   const registrations: Record<string, unknown>[] = [];
   const codes = new Map<string, { challenge: string; clientId: string; redirectUri: string }>();
   const access = new Set<string>();
@@ -738,6 +743,7 @@ async function startOAuthServer() {
         registration_endpoint: `${base}/register`, response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"],
         token_endpoint_auth_methods_supported: ["none"],
+        ...issInCallback ? { authorization_response_iss_parameter_supported: true } : {},
       });
     }
     if (url.pathname === "/register") {
@@ -785,7 +791,7 @@ async function startOAuthServer() {
   assert.ok(address && typeof address !== "string");
   base = `http://127.0.0.1:${address.port}`;
   return {
-    url: `${base}/mcp`, registrations, counts,
+    url: `${base}/mcp`, issuer: base, registrations, counts,
     /** Stand in for the user approving the provider's login page. */
     approve(authorizationUrl: string) {
       const params = new URL(authorizationUrl).searchParams;
@@ -803,7 +809,7 @@ async function startOAuthServer() {
 
 const REDIRECT = "http://127.0.0.1:43210/api/mcp-sign-in/daemon-a";
 
-test("OAuth sign-in registers, exchanges a PKCE code once, refreshes silently and asks for sign-in again when refresh dies", async () => {
+test("OAuth sign-in registers, exchanges a PKCE code once, refreshes silently and asks for sign-in again when refresh dies", async context => {
   const provider = await startOAuthServer();
   const { create, database, close } = setup({});
   const owner = create({ connect: undefined });
@@ -840,9 +846,43 @@ test("OAuth sign-in registers, exchanges a PKCE code once, refreshes silently an
 
     provider.expireAccess();
     provider.revokeRefresh();
+    // The patched SDK hands the refresh failure it recovers from to the diagnostics hook, naming the server, never the console.
+    const warnings: [string | null, string][] = [];
+    installMcpSdkDiagnostics((server, message) => { warnings.push([server, message]); });
+    const consoleWarnings = context.mock.method(console, "warn", () => undefined);
     await owner.update({ action: "refresh", id: server!.id });
     assert.deepEqual((await owner.read()).servers[0]?.catalog, { status: "signInRequired" });
     await assert.rejects(owner.call({ server: "composio", tool: "whoami", arguments: {} }, null, signal()), /needs sign-in/u);
+    assert.ok(warnings.some(([server, message]) => server === "composio" && message.includes("invalid_grant")), JSON.stringify(warnings));
+    assert.equal(consoleWarnings.mock.callCount(), 0);
+  } finally {
+    await owner.dispose();
+    close();
+    await provider.close();
+  }
+});
+
+test("a sign-in's code is exchanged only at the authorization server it started at, and its credentials stay bound to that issuer", async () => {
+  const provider = await startOAuthServer({ issInCallback: true });
+  const { create, database, close } = setup({});
+  const owner = create({ connect: undefined });
+  const issuers = (table: string) => database.prepare(`SELECT issuer FROM ${table}`).all() as { issuer: string | null }[];
+  try {
+    const { servers: [server] } = await owner.update({ action: "add", url: provider.url });
+    const begin = async () => {
+      const { authorizationUrl } = await owner.startSignIn({ id: server!.id, redirectUri: REDIRECT });
+      return { state: new URL(authorizationUrl).searchParams.get("state")!, code: provider.approve(authorizationUrl) };
+    };
+    const mixedUp = await owner.finishSignIn({ ...await begin(), iss: "https://attacker.example" });
+    assert.equal(mixedUp.outcome, "failed");
+    const missing = await owner.finishSignIn(await begin());
+    assert.equal(missing.outcome, "failed", "a server promising iss must send it");
+    assert.equal(provider.counts.tokens, 0, "no refused callback redeems its code");
+
+    assert.deepEqual(await owner.finishSignIn({ ...await begin(), iss: provider.issuer }), { outcome: "signedIn", server: "127.0.0.1" });
+    assert.deepEqual(issuers("mcp_server_oauth_tokens"), [{ issuer: provider.issuer }]);
+    assert.deepEqual(issuers("mcp_server_oauth_clients"), [{ issuer: provider.issuer }]);
+    assert.equal((await owner.read()).servers[0]?.catalog?.status, "ready", "the stamped tokens authenticate");
   } finally {
     await owner.dispose();
     close();

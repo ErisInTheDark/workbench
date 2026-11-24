@@ -140,6 +140,7 @@ const databaseReleases = Object.freeze({
   keyedRateLimitWindows: release(130, "8cbc39cefb9285fdffb6a6e72dc833512d42c05b9301bd4a471667a95591513e"),
   taskSlices: release(131, "e4a08a75d640348aff8f8e24f3e4b461e456adfe66018b86407395327efbe61c"),
   webSearchProvider: release(132, "218cea560156bf6e15c2737392eeed16ac78b05cbdb1697af6b38a4d90228228"),
+  mcpOAuthIssuers: release(133, "8f63990d63f53a16812051bf11c702cb95262add6e791f21f4ef2e793eee904e"),
 });
 
 export default databaseReleases;

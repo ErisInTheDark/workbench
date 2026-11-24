@@ -13,14 +13,15 @@
  *   reload, held open by event subscriptions); answers settings reads/updates, stdio environment reads/updates, sign-in steps and agent
  *   tool listing, enable/connect/register requests, event listing and subscribe/unsubscribe requests (Workbench's own events included,
  *   as server `wb`), user subscription removals (noticed at the thread's next input), each thread's subscriptions for its views, whether
- *   a subscription keeps the daemon awake, calls, requests to open or download links a server sent, and `wb debug mcp`.
+ *   a subscription keeps the daemon awake, calls, requests to open or download links a server sent, and `wb debug mcp`; routes the
+ *   MCP SDK's warnings into the process log by server.
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { auth } from "@modelcontextprotocol/sdk/client/auth.js";
-import type { OAuthClientInformationMixed, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
+import { auth, type OAuthDiscoveryState, type StoredOAuthClientInformation, type StoredOAuthTokens } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "workbench-shared/schema";
 import {
   McpServerEnvReadParamsSchema, McpServerEnvUpdateSchema, McpServerNameSchema, McpServerSettingsUpdateSchema, McpServerSignInFinishParamsSchema,
   McpServerSignInStartParamsSchema, McpServerUrlSchema, type McpServerEnvReadParams, type McpServerEnvSnapshot, type McpServerEnvUpdate,
@@ -43,6 +44,7 @@ import McpServerConnection, {
   type McpServerConnectionPort, type McpServerEndpoint, type McpServerLaunch, type McpServerTool, type McpServerTrafficFrame,
 } from "./McpServerConnection";
 import McpServerOAuthProvider, { McpServerSignInRequiredError, type McpServerOAuthStore } from "./McpServerOAuthProvider";
+import { installMcpSdkDiagnostics, withMcpSdkDiagnosticSource } from "./mcp-sdk-diagnostics";
 import { describeMcpKeptValue, formatMcpToolListing, formatMcpToolResult, readMcpResultValue, type McpToolListing } from "./mcp-tool-search";
 import { matchesMcpResultLink, mcpResultLinks } from "./mcp-result-links";
 import type ThreadToolFileStore from "../thread-files/ThreadToolFileStore";
@@ -165,6 +167,15 @@ function catalogStatus(catalog: Catalog) {
   return catalog.status === "error" ? `It is not answering yet: ${catalog.detail}` : "It asks for a sign-in.";
 }
 
+const OAuthDiscoveryStateSchema = z.object({ authorizationServerUrl: z.string() }).passthrough();
+
+/** The discovery a started sign-in recorded; the SDK produced it, so only its anchor is checked. */
+function readDiscoveryState(text: string | null): OAuthDiscoveryState | null {
+  if (!text) return null;
+  const parsed = OAuthDiscoveryStateSchema.safeParse(JSON.parse(text));
+  return parsed.success ? parsed.data as OAuthDiscoveryState : null;
+}
+
 function httpUrl(server: StoredServer) {
   if (server.source.kind !== "http") throw new Error(`${server.name} runs locally; it takes no sign-in or API key.`);
   return server.source.url;
@@ -218,6 +229,9 @@ export default class WorkbenchMcpServerController {
   readonly #events: McpServerEvents | null;
 
   constructor(private readonly options: WorkbenchMcpServerOptions) {
+    installMcpSdkDiagnostics((server, message) => logProcess({
+      source: "MCP", subject: server ? `${server} sdk` : "sdk", status: "warning", detail: message,
+    }));
     const events = options.events;
     this.#events = events ? new McpServerEvents({
       ...events,
@@ -586,7 +600,7 @@ export default class WorkbenchMcpServerController {
     const state = randomBytes(32).toString("base64url");
     const provider = new McpServerOAuthProvider(this.#oauthStore(server.id), { kind: "start", redirectUri, state });
     try {
-      await auth(provider, { serverUrl });
+      await withMcpSdkDiagnosticSource(server.name, () => auth(provider, { serverUrl }));
     } catch (error) {
       throw new Error(`Sign-in to ${server.name} couldn't start: ${sanitize(error)}`, { cause: error });
     }
@@ -599,6 +613,7 @@ export default class WorkbenchMcpServerController {
       insertRow(mcpServerOAuthPending, {
         state, server_id: server.id, redirect_uri: redirectUri,
         verifier_nonce: sealed.nonce, verifier_ciphertext: sealed.ciphertext, created_at: this.#now(),
+        discovery_state: authorization.discovery ? JSON.stringify(authorization.discovery) : null,
       }),
     ]);
     return { authorizationUrl: authorization.url.href };
@@ -619,10 +634,12 @@ export default class WorkbenchMcpServerController {
     });
     if (verifier === null) return { outcome: "failed", server: server.name, detail: "The sign-in started on another device or OS user." };
     const provider = new McpServerOAuthProvider(this.#oauthStore(server.id), {
-      kind: "finish", redirectUri: pending.redirect_uri, verifier,
+      kind: "finish", redirectUri: pending.redirect_uri, verifier, discovery: readDiscoveryState(pending.discovery_state),
     });
     try {
-      await auth(provider, { serverUrl, authorizationCode: params.code });
+      await withMcpSdkDiagnosticSource(server.name, () => auth(provider, {
+        serverUrl, authorizationCode: params.code, ...params.iss ? { iss: params.iss } : {},
+      }));
     } catch (error) {
       return { outcome: "failed", server: server.name, detail: sanitize(error) || "The provider refused the sign-in." };
     }
@@ -1110,14 +1127,14 @@ export default class WorkbenchMcpServerController {
     const record = (frame: McpServerTrafficFrame) => this.#traffic.record({ ...frame, connection: label, label: `${label} ${frame.label}` });
     const source = server.source;
     const endpoint: McpServerEndpoint = source.kind !== "http"
-      ? { transport: "stdio", record, launch: () => this.#launch(server.id, folderProjectId) }
+      ? { transport: "stdio", label, record, launch: () => this.#launch(server.id, folderProjectId) }
       // An agent-supplied URL gets no sign-in and a bounded response size.
       : server.scope.kind === "thread"
-      ? { transport: "http", url: source.url, headers: {}, record, maxResponseBytes: THREAD_SERVER_MAX_RESPONSE_BYTES }
+      ? { transport: "http", label, url: source.url, headers: {}, record, maxResponseBytes: THREAD_SERVER_MAX_RESPONSE_BYTES }
       : server.header
-      ? { transport: "http", url: source.url, headers: server.header.value ? { [server.header.name]: server.header.value } : {}, record }
+      ? { transport: "http", label, url: source.url, headers: server.header.value ? { [server.header.name]: server.header.value } : {}, record }
       : {
-        transport: "http", url: source.url, headers: {}, record,
+        transport: "http", label, url: source.url, headers: {}, record,
         authProvider: new McpServerOAuthProvider(this.#oauthStore(server.id), {
           kind: "background", redirectUri: server.oauth.redirectUri ?? undefined,
         }),
@@ -1168,15 +1185,17 @@ export default class WorkbenchMcpServerController {
         const [row] = await database.query(selectRows(mcpServerOAuthClients, { where: { server_id: serverId } }));
         if (!row) return null;
         const secret = await open("oauth-client-secret", row.secret_nonce, row.secret_ciphertext);
-        const client: OAuthClientInformationMixed = { client_id: row.client_id, ...secret ? { client_secret: secret } : {} };
+        const client: StoredOAuthClientInformation = {
+          client_id: row.client_id, ...secret ? { client_secret: secret } : {}, ...row.issuer ? { issuer: row.issuer } : {},
+        };
         return { redirectUri: row.redirect_uri, client };
       },
       saveClient: async (redirectUri, client) => {
         const secret = client.client_secret ? await seal("oauth-client-secret", client.client_secret) : null;
         await database.executeTransaction([upsertRow(mcpServerOAuthClients, {
           server_id: serverId, redirect_uri: redirectUri, client_id: client.client_id,
-          secret_nonce: secret?.nonce ?? null, secret_ciphertext: secret?.ciphertext ?? null,
-        }, { conflictColumns: ["server_id"], updateColumns: ["redirect_uri", "client_id", "secret_nonce", "secret_ciphertext"] })]);
+          secret_nonce: secret?.nonce ?? null, secret_ciphertext: secret?.ciphertext ?? null, issuer: client.issuer ?? null,
+        }, { conflictColumns: ["server_id"], updateColumns: ["redirect_uri", "client_id", "secret_nonce", "secret_ciphertext", "issuer"] })]);
       },
       readTokens: async () => {
         const [row] = await database.query(selectRows(mcpServerOAuthTokens, { where: { server_id: serverId } }));
@@ -1184,11 +1203,12 @@ export default class WorkbenchMcpServerController {
         const access = await open("oauth-access", row.access_nonce, row.access_ciphertext);
         if (access === null) return null;
         const refresh = await open("oauth-refresh", row.refresh_nonce, row.refresh_ciphertext);
-        const tokens: OAuthTokens = {
+        const tokens: StoredOAuthTokens = {
           access_token: access, token_type: row.token_type,
           ...refresh ? { refresh_token: refresh } : {},
           ...row.scope ? { scope: row.scope } : {},
           ...row.expires_at !== null ? { expires_in: Math.max(0, Math.floor((row.expires_at - this.#now()) / 1000)) } : {},
+          ...row.issuer ? { issuer: row.issuer } : {},
         };
         return tokens;
       },
@@ -1200,10 +1220,12 @@ export default class WorkbenchMcpServerController {
           access_nonce: access.nonce, access_ciphertext: access.ciphertext,
           refresh_nonce: refresh?.nonce ?? null, refresh_ciphertext: refresh?.ciphertext ?? null,
           expires_at: tokens.expires_in === undefined ? null : this.#now() + tokens.expires_in * 1000,
-          scope: tokens.scope ?? null, updated_at: this.#now(),
+          scope: tokens.scope ?? null, issuer: tokens.issuer ?? null, updated_at: this.#now(),
         }, {
           conflictColumns: ["server_id"],
-          updateColumns: ["token_type", "access_nonce", "access_ciphertext", "refresh_nonce", "refresh_ciphertext", "expires_at", "scope", "updated_at"],
+          updateColumns: [
+            "token_type", "access_nonce", "access_ciphertext", "refresh_nonce", "refresh_ciphertext", "expires_at", "scope", "issuer", "updated_at",
+          ],
         })]);
       },
       clearTokens: async () => { await database.executeTransaction([deleteRows(mcpServerOAuthTokens, { server_id: serverId })]); },

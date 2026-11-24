@@ -12,7 +12,8 @@
  *   feed's cursor, and received events from storage until delivery (kept a day after for dedupe).
  * - mcpEventNotices: subscriptions the user removed and events filters let threads sleep through, until their thread's next input.
  * - mcpServerAuth: optional per-server credential header, sealed per device and user.
- * - mcpServerOAuthClients/mcpServerOAuthTokens/mcpServerOAuthPending: OAuth sign-in registration, sealed tokens and started sign-ins awaiting their callback.
+ * - mcpServerOAuthClients/mcpServerOAuthTokens/mcpServerOAuthPending: OAuth sign-in registration and sealed tokens, each bound to its
+ *   issuing authorization server, and started sign-ins awaiting their callback with the discovery they started against.
  * - mcpDownloads: files agents downloaded from server links, owned by the downloading thread until it settles.
  * - mcpServerSchemaHistory: MCP server settings and download schema.
  */
@@ -297,7 +298,7 @@ const authHistory = defineTableHistory({
 });
 
 /** The dynamically registered client for the redirect URI of its latest sign-in. */
-const oauthClients = defineTable("mcp_server_oauth_clients", {
+const oauthClientsV1 = defineTable("mcp_server_oauth_clients", {
   server_id: text().primaryKey().references(servers.name, "id", { onDelete: "CASCADE" }),
   redirect_uri: text().notNull(),
   client_id: text().notNull(),
@@ -305,7 +306,7 @@ const oauthClients = defineTable("mcp_server_oauth_clients", {
   secret_ciphertext: blob(),
 });
 
-const oauthTokens = defineTable("mcp_server_oauth_tokens", {
+const oauthTokensV1 = defineTable("mcp_server_oauth_tokens", {
   server_id: text().primaryKey().references(servers.name, "id", { onDelete: "CASCADE" }),
   token_type: text().notNull(),
   access_nonce: blob().notNull(),
@@ -318,7 +319,7 @@ const oauthTokens = defineTable("mcp_server_oauth_tokens", {
 });
 
 /** One started sign-in awaiting its provider callback, keyed by its OAuth state. */
-const oauthPending = defineTable("mcp_server_oauth_pending", {
+const oauthPendingV1 = defineTable("mcp_server_oauth_pending", {
   state: text().primaryKey(),
   server_id: text().notNull().references(servers.name, "id", { onDelete: "CASCADE" }),
   redirect_uri: text().notNull(),
@@ -327,18 +328,24 @@ const oauthPending = defineTable("mcp_server_oauth_pending", {
   created_at: integer().notNull().nonNegative(),
 });
 
-const oauthClientHistory = defineTableHistory({
-  current: oauthClients,
-  versions: [tableVersion({ schemaVersion: releases.mcpServerOAuth.version, table: oauthClients, migration: createTable(oauthClients) })],
-});
-const oauthTokenHistory = defineTableHistory({
-  current: oauthTokens,
-  versions: [tableVersion({ schemaVersion: releases.mcpServerOAuth.version, table: oauthTokens, migration: createTable(oauthTokens) })],
-});
-const oauthPendingHistory = defineTableHistory({
-  current: oauthPending,
-  versions: [tableVersion({ schemaVersion: releases.mcpServerOAuth.version, table: oauthPending, migration: createTable(oauthPending) })],
-});
+// `issuer` binds a registration or token set to the authorization server that issued it (null: saved before binding existed);
+// `discovery_state` is the JSON discovery a started sign-in's callback must exchange its code against.
+const oauthClients = evolveTable(oauthClientsV1, { add: { issuer: text() } });
+const oauthTokens = evolveTable(oauthTokensV1, { add: { issuer: text() } });
+const oauthPending = evolveTable(oauthPendingV1, { add: { discovery_state: text() } });
+
+function oauthHistory<From extends TableDefinition, To extends TableDefinition>(from: From, to: To, column: string) {
+  return defineTableHistory({
+    current: to,
+    versions: [
+      tableVersion({ schemaVersion: releases.mcpServerOAuth.version, table: from, migration: createTable(from) }),
+      tableVersion({ schemaVersion: releases.mcpOAuthIssuers.version, table: to, migration: addColumns({ from, to, columns: [column] }) }),
+    ],
+  });
+}
+const oauthClientHistory = oauthHistory(oauthClientsV1, oauthClients, "issuer");
+const oauthTokenHistory = oauthHistory(oauthTokensV1, oauthTokens, "issuer");
+const oauthPendingHistory = oauthHistory(oauthPendingV1, oauthPending, "discovery_state");
 
 /** One file an agent downloaded from a link an MCP server sent; it lives until its thread settles. */
 const downloads = defineTable("mcp_downloads", {

@@ -2,7 +2,8 @@
  * No production exports. Tests protect the real streamable-HTTP edge: the credential header reaches the server,
  * calls are forwarded with their _meta, oversized responses fail, recorded traffic holds the exact replies, and a refused credential is reported plainly instead of as a raw transport error;
  * and the real stdio edge: launch arguments and environment reach the process, and a crashed process is explained by the reason on its stderr, including JSON logs;
- * and the events extension: declared capability, listing, polling, push streams routed by request id, and server termination.
+ * and the events extension: declared capability, listing, polling, push streams routed by request id, and server termination,
+ * from draft sketch servers on 2025 sessions and final-spec servers on 2026-07-28 sessions (granted heartbeat, ending error codes).
  */
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -11,8 +12,10 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { ProtocolError, Server as ModernServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { z } from "workbench-shared/schema";
 import McpServerConnection, { McpEventSubscriptionTerminatedError, stderrReason } from "./McpServerConnection";
+import { MCP_EVENTS_EXTENSION } from "./mcp-events-protocol";
 
 const KEY = "consumer-key";
 
@@ -339,6 +342,113 @@ test("a subscription the server terminates rejects as terminated", async () => {
     );
   } finally {
     await connection.close();
+  }
+});
+
+/**
+ * A strict 2026-07-28 server (no `initialize` serving) declaring the final events extension. `message.mention` grants a 90 s
+ * heartbeat and streams one event; channel `forbidden` is refused with Forbidden; channel `schema` is terminated as changed in place.
+ */
+async function startModernEventsServer() {
+  const streamParams: Record<string, unknown>[] = [];
+  const passthrough = z.object({}).passthrough();
+  const handler = createMcpHandler(() => {
+    const server = new ModernServer({ name: "modern-events", version: "1.0.0" }, {
+      capabilities: { extensions: { [MCP_EVENTS_EXTENSION]: {} } },
+    });
+    server.setRequestHandler("events/list", { params: passthrough }, async () => ({
+      resultType: "complete",
+      events: [{ name: "message.mention", description: "Pings", delivery: ["push", "poll"], inputSchema: { type: "object" } }],
+    }));
+    server.setRequestHandler("events/poll", { params: passthrough }, async () => ({
+      resultType: "complete", events: [], cursor: "p0", truncated: false, hasMore: false, nextPollMs: 5,
+    }));
+    server.setRequestHandler("events/stream", { params: passthrough }, async (params, ctx) => {
+      streamParams.push(params);
+      const channel = (params.arguments as { channel?: string } | undefined)?.channel;
+      if (channel === "forbidden") throw ProtocolError.fromError(-32024, "Forbidden");
+      const send = (method: string, body: Record<string, unknown>) => ctx.mcpReq.notify({
+        method, params: { ...body, _meta: { "io.modelcontextprotocol/subscriptionId": ctx.mcpReq.id } },
+      });
+      await send("notifications/events/active", { cursor: "c0", truncated: false, heartbeatMs: 90_000 });
+      if (channel === "schema") {
+        await send("notifications/events/terminated", {
+          error: { code: -32026, message: "Unsupported", data: { feature: "payloadSchema", reason: "schema_changed" } },
+        });
+        return { resultType: "complete" };
+      }
+      await send("notifications/events/event", { eventId: "m-1", name: "message.mention", timestamp: "t", data: {}, cursor: "c1" });
+      await new Promise(resolve => ctx.mcpReq.signal.addEventListener("abort", resolve));
+      return { resultType: "complete" };
+    });
+    return server;
+  }, { legacy: "reject" });
+  const server = http.createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => void (async () => {
+      const aborted = new AbortController();
+      response.on("close", () => aborted.abort());
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(request.headers)) if (typeof value === "string") headers.set(name, value);
+      const reply = await handler.fetch(new Request(`http://127.0.0.1${request.url}`, {
+        method: request.method, headers, signal: aborted.signal,
+        ...request.method === "POST" ? { body: Buffer.concat(chunks) } : {},
+      }));
+      response.writeHead(reply.status, Object.fromEntries(reply.headers));
+      if (reply.body) for await (const chunk of reply.body) response.write(chunk);
+      response.end();
+    })().catch(() => response.destroy()));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  return {
+    streamParams,
+    url: `http://127.0.0.1:${address.port}/mcp`,
+    close: async () => {
+      await handler.close();
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    },
+  };
+}
+
+test("a 2026-07-28 server declaring the final events extension lists, polls and streams with the heartbeat it grants", async () => {
+  const server = await startModernEventsServer();
+  const connection = new McpServerConnection({ transport: "http", url: server.url, headers: {} });
+  const inbox = streamInbox();
+  const stop = new AbortController();
+  try {
+    assert.deepEqual((await connection.events.list())?.map(type => type.name), ["message.mention"]);
+    const polled = await connection.events.poll({ name: "message.mention", arguments: {}, cursor: null }, new AbortController().signal);
+    assert.deepEqual([polled.cursor, polled.nextPollMs], ["p0", 5]);
+    const stream = connection.events.stream({ name: "message.mention", arguments: {}, cursor: null }, inbox.listener, stop.signal);
+    await inbox.events.next(id => id === "m-1");
+    assert.deepEqual(inbox.actives, [{ cursor: "c0", truncated: false, heartbeatMs: 90_000 }]);
+    assert.equal(server.streamParams[0]?.heartbeatMs, 30_000, "the stream suggests a heartbeat interval");
+    stop.abort();
+    await stream;
+  } finally {
+    await connection.close();
+    await server.close();
+  }
+});
+
+test("a final-spec server forbidding a stream ends the subscription, while a schema changed in place asks for a resubscribe", async () => {
+  const server = await startModernEventsServer();
+  const connection = new McpServerConnection({ transport: "http", url: server.url, headers: {} });
+  const stream = (channel: string) => connection.events.stream(
+    { name: "message.mention", arguments: { channel }, cursor: "c0" }, streamInbox().listener, new AbortController().signal,
+  );
+  try {
+    await assert.rejects(stream("forbidden"), (error: unknown) => error instanceof McpEventSubscriptionTerminatedError && /-32024/u.test(String(error)));
+    await assert.rejects(stream("schema"), (error: unknown) =>
+      error instanceof Error && !(error instanceof McpEventSubscriptionTerminatedError) && /-32026/u.test(error.message));
+    assert.equal((await connection.events.list())?.length, 1, "neither ending closes the session");
+  } finally {
+    await connection.close();
+    await server.close();
   }
 });
 

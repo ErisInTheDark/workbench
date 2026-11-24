@@ -221,7 +221,8 @@ export type McpServerSignInStartResult = z.infer<typeof McpServerSignInStartResu
 
 const signInState = z.string().min(16).max(256);
 export const McpServerSignInFinishParamsSchema = z.union([
-  z.object({ state: signInState, code: z.string().min(1).max(4096) }).strict(),
+  /** `iss` names the authorization server that answered, checked against the one the sign-in started at. */
+  z.object({ state: signInState, code: z.string().min(1).max(4096), iss: z.string().min(1).max(2048).optional() }).strict(),
   z.object({ state: signInState, error: z.string().min(1).max(500) }).strict(),
 ]);
 export type McpServerSignInFinishParams = z.infer<typeof McpServerSignInFinishParamsSchema>;

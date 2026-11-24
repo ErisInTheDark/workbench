@@ -1,7 +1,10 @@
 /*
  * Exports:
- * - MCP_EVENTS_*: method names of the draft MCP events extension (modelcontextprotocol/ext-events), and its stream correlation key;
- *   `events/list` is read fresh on every use, so `notifications/events/list_changed` needs no handling.
+ * - MCP_EVENTS_*: method names of the MCP events extension (SEP-3415), its capability key and its stream correlation key;
+ *   `events/list` is read fresh on every use, so `notifications/events/list_changed` needs no handling. Servers built on the
+ *   draft sketch, which declared a top-level `capabilities.events`, speak the same methods.
+ * - MCP_EVENTS_ERROR_CODES: the extension's error codes a client branches on.
+ * - MCP_EVENTS_HEARTBEAT_SUGGESTION_MS: the heartbeat interval a push stream asks for; the server grants its own.
  * - McpEventDelivery: a delivery mode an event type offers; Workbench uses push and poll, never webhook.
  * - McpEventType/McpEventsListResultSchema: one listed event type and an `events/list` page.
  * - McpEventOccurrence/McpEventOccurrenceSchema: one event as a poll reply or push notification carries it.
@@ -12,6 +15,7 @@
  */
 import { z } from "workbench-shared/schema";
 
+export const MCP_EVENTS_EXTENSION = "io.modelcontextprotocol/events";
 export const MCP_EVENTS_LIST = "events/list";
 export const MCP_EVENTS_POLL = "events/poll";
 export const MCP_EVENTS_STREAM = "events/stream";
@@ -23,6 +27,8 @@ export const MCP_EVENTS_TERMINATED = "notifications/events/terminated";
 /** Every push notification names its stream's request id under this `_meta` key. */
 export const MCP_EVENTS_SUBSCRIPTION_META = "io.modelcontextprotocol/subscriptionId";
 export const MCP_EVENT_DATA_MAX_BYTES = 1_048_576;
+export const MCP_EVENTS_ERROR_CODES = Object.freeze({ notFound: -32023, forbidden: -32024, unsupported: -32026 });
+export const MCP_EVENTS_HEARTBEAT_SUGGESTION_MS = 30_000;
 
 const cursor = z.string().max(4096).nullable().optional().transform(value => value ?? null);
 const meta = z.object({ [MCP_EVENTS_SUBSCRIPTION_META]: z.union([z.string(), z.number()]) }).passthrough();
@@ -72,7 +78,12 @@ export const McpEventsStreamResultSchema = z.object({}).passthrough();
 export const McpEventStreamNotificationSchemas = {
   active: z.object({
     method: z.literal(MCP_EVENTS_ACTIVE),
-    params: z.object({ cursor, truncated: z.boolean().optional().transform(value => value ?? false), _meta: meta }).passthrough(),
+    params: z.object({
+      cursor,
+      truncated: z.boolean().optional().transform(value => value ?? false),
+      heartbeatMs: z.number().int().positive().optional(),
+      _meta: meta,
+    }).passthrough(),
   }),
   event: z.object({
     method: z.literal(MCP_EVENTS_EVENT),

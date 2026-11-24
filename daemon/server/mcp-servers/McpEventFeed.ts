@@ -5,8 +5,8 @@
  * - MCP_EVENT_FEED_TIMING: watchdog, backoff and poll timings.
  * - waitAbortably: resolve after a delay, or reject when a signal aborts first.
  * - default McpEventFeed: the single owner of one upstream subscription's lifetime: holds its push stream or poll loop, persists
- *   every batch in order before moving its cursor, treats a silent stream as dead unless its port sends no heartbeats, and reconnects
- *   from its cursor with one capped backoff.
+ *   every batch in order before moving its cursor, treats a stream silent for three granted heartbeats (60 s without a grant) as dead
+ *   unless its port sends no heartbeats, and reconnects from its cursor with one capped backoff.
  */
 import {
   McpEventSubscriptionTerminatedError, type McpEventRequest, type McpServerEventsPort,
@@ -39,8 +39,10 @@ export interface McpEventFeedOptions {
 }
 
 export const MCP_EVENT_FEED_TIMING = Object.freeze({
-  /** A stream with no event or heartbeat for this long is dead; servers heartbeat at least every 30 s. */
+  /** A stream with no event or heartbeat for this long is dead, until its server grants a heartbeat interval. */
   silenceMs: 60_000,
+  /** A stream silent for this many granted heartbeat intervals is dead. */
+  grantedHeartbeatsOfSilence: 3,
   backoffBaseMs: 5_000,
   backoffMaxMs: 5 * 60_000,
   /** Floors a server's `nextPollMs`, so a misbehaving server cannot induce a tight loop. */
@@ -153,6 +155,7 @@ export default class McpEventFeed {
     const end = () => stream.abort(lifetime.reason);
     lifetime.addEventListener("abort", end, { once: true });
     let heardAt = this.#now();
+    let silenceMs: number = MCP_EVENT_FEED_TIMING.silenceMs;
     // Batches are stored one at a time in arrival order; a failed store ends the stream so it resumes from the last stored cursor.
     let stored = Promise.resolve();
     let storeFailure: unknown = null;
@@ -168,18 +171,19 @@ export default class McpEventFeed {
     const watchdog = (async () => {
       while (watched && !stream.signal.aborted) {
         const silentFor = this.#now() - heardAt;
-        if (silentFor >= MCP_EVENT_FEED_TIMING.silenceMs) {
+        if (silentFor >= silenceMs) {
           stream.abort(new StreamSilentError(`The event stream was silent for ${Math.round(silentFor / 1000)} s.`));
           return;
         }
-        await this.#wait(MCP_EVENT_FEED_TIMING.silenceMs - silentFor, stream.signal).catch(() => undefined);
+        await this.#wait(silenceMs - silentFor, stream.signal).catch(() => undefined);
       }
     })();
     try {
       const port = await this.options.events();
       if (port.heartbeats === false) watched = false;
       await port.stream({ ...this.options.subscription, cursor: this.#cursor }, {
-        active: ({ cursor, truncated }) => {
+        active: ({ cursor, truncated, heartbeatMs }) => {
+          if (heartbeatMs !== undefined) silenceMs = heartbeatMs * MCP_EVENT_FEED_TIMING.grantedHeartbeatsOfSilence;
           this.#confirmOnce();
           store({ occurrences: [], cursor, truncated });
         },

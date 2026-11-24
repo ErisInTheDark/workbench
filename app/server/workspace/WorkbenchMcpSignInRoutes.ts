@@ -61,6 +61,7 @@ export default class WorkbenchMcpSignInRoutes {
     const daemonId = DaemonIdSchema.safeParse(decodeURIComponent(url.pathname.slice(MCP_SIGN_IN_PATH_PREFIX.length)));
     const state = url.searchParams.get("state");
     const code = url.searchParams.get("code");
+    const iss = url.searchParams.get("iss");
     const error = url.searchParams.get("error_description") ?? url.searchParams.get("error");
     if (request.method !== "GET" || !daemonId.success || !state || (!code && !error)) {
       page(response, 400, "Sign-in failed", "This sign-in link is incomplete. Start sign-in again from Workbench settings.", false);
@@ -73,7 +74,9 @@ export default class WorkbenchMcpSignInRoutes {
     }
     let result: McpServerSignInFinishResult;
     try {
-      result = await source.daemon.mcpServers.finishSignIn(code ? { state, code } : { state, error: error!.slice(0, 500) });
+      result = await source.daemon.mcpServers.finishSignIn(code
+        ? { state, code, ...iss ? { iss: iss.slice(0, 2048) } : {} }
+        : { state, error: error!.slice(0, 500) });
     } catch (failure) {
       const detail = failure instanceof Error ? failure.message.slice(0, 300) : "The daemon could not finish sign-in.";
       this.options.log({ source: "MCP", subject: "sign-in callback", status: "failed", error: detail });

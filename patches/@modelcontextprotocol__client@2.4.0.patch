@@ -1,0 +1,168 @@
+diff --git a/dist/esm-disabled.mjs b/dist/esm-disabled.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..cb84b8a525fdbb6fefddeaf94a9312e80c706eb7
+--- /dev/null
++++ b/dist/esm-disabled.mjs
+@@ -0,0 +1,2 @@
++// workbench patch: only the CommonJS build routes `[mcp-sdk]` warnings through globalThis[Symbol.for("workbench.mcpSdkDiagnostics")].
++throw new Error("workbench patch: the ESM build of @modelcontextprotocol/client is disabled; load it through require, whose CommonJS build carries the diagnostics hook.");
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 76d647d0a6bc38e852f160f999aff70ccfab8ca4..03dc9f7e80c97786eccf598823ccd8b80453d28f 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -61,7 +61,7 @@ function createPrivateKeyJwtAuth(options) {
+ * deprecated: nothing else says which authorization server such credentials belong to.
+ */
+ function checkedExpectedIssuer(expectedIssuer) {
+-	if (expectedIssuer === void 0) console.warn("[mcp-sdk] Omitting `expectedIssuer` is deprecated. Without it, the MCP server decides which authorization server receives this client's credentials; pass your authorization server's issuer URL as `expectedIssuer` so they are only sent there.");
++	if (expectedIssuer === void 0) (globalThis[Symbol.for("workbench.mcpSdkDiagnostics")] ?? console.warn)("[mcp-sdk] Omitting `expectedIssuer` is deprecated. Without it, the MCP server decides which authorization server receives this client's credentials; pass your authorization server's issuer URL as `expectedIssuer` so they are only sent there.");
+ 	else if (typeof expectedIssuer !== "string" || !expectedIssuer) throw new Error("expectedIssuer must be the authorization server's issuer URL");
+ 	return expectedIssuer;
+ }
+diff --git a/dist/public-C-9H-ftO.cjs b/dist/public-C-9H-ftO.cjs
+index 2427ea1fbf85eccf15bfb804aa80a8d7381232e7..09597808c69ed14a013060554564a11745c17dcf 100644
+--- a/dist/public-C-9H-ftO.cjs
++++ b/dist/public-C-9H-ftO.cjs
+@@ -216,7 +216,7 @@ var InsufficientScopeError = class extends OAuthClientFlowError {
+ function discardIfIssuerMismatch(stored, issuer, opts) {
+ 	if (!stored) return void 0;
+ 	if (typeof stored.issuer !== "string") {
+-		if (opts?.canPersistStamp !== false) console.warn("[mcp-sdk] SEP-2352: stored OAuth credential has no 'issuer' stamp (pre-upgrade storage or provider not round-tripping the value). SEP-2352 isolation is inactive for this read; ensure your provider round-trips the issuer field.");
++		if (opts?.canPersistStamp !== false) (globalThis[Symbol.for("workbench.mcpSdkDiagnostics")] ?? console.warn)("[mcp-sdk] SEP-2352: stored OAuth credential has no 'issuer' stamp (pre-upgrade storage or provider not round-tripping the value). SEP-2352 isolation is inactive for this read; ensure your provider round-trips the issuer field.");
+ 		return stored.issuer === void 0 ? stored : {
+ 			...stored,
+ 			issuer: void 0
+@@ -632,7 +632,7 @@ async function parseErrorResponse(input) {
+ */
+ function warnCredentialInvalidation(provider, error, invalidated) {
+ 	const action = provider.invalidateCredentials === void 0 ? `retrying authorization without discarding the stored ${invalidated} (provider implements no invalidateCredentials())` : `invalidating the stored ${invalidated} and retrying authorization`;
+-	console.warn(`[mcp-sdk] OAuth ${JSON.stringify(error.code)} — ${action}. Cause: ${JSON.stringify(error.message)}`);
++	(globalThis[Symbol.for("workbench.mcpSdkDiagnostics")] ?? console.warn)(`[mcp-sdk] OAuth ${JSON.stringify(error.code)} — ${action}. Cause: ${JSON.stringify(error.message)}`);
+ }
+ /**
+ * Orchestrates the full auth flow with a server.
+@@ -718,7 +718,7 @@ async function authInternal(provider, { serverUrl, authorizationCode, iss, scope
+ 		const recordedIssuer = cachedState?.authorizationServerMetadata?.issuer ?? cachedState?.authorizationServerUrl;
+ 		if (recordedIssuer === void 0) {
+ 			if (provider.saveDiscoveryState !== void 0) throw new AuthorizationServerMismatchError("discoveryState was not available on the callback leg; ensure your provider persists discoveryState alongside codeVerifier", issuer);
+-			console.warn("[mcp-sdk] OAuthClientProvider does not implement saveDiscoveryState()/discoveryState(); the SEP-2352 callback-leg authorization-server binding cannot be checked. Implement discoveryState (persist alongside codeVerifier) — see docs/migration/upgrade-to-v2.md §SEP-2352.");
++			(globalThis[Symbol.for("workbench.mcpSdkDiagnostics")] ?? console.warn)("[mcp-sdk] OAuthClientProvider does not implement saveDiscoveryState()/discoveryState(); the SEP-2352 callback-leg authorization-server binding cannot be checked. Implement discoveryState (persist alongside codeVerifier) — see docs/migration/upgrade-to-v2.md §SEP-2352.");
+ 		} else if (!issuersMatch(recordedIssuer, issuer)) throw new AuthorizationServerMismatchError(recordedIssuer, issuer);
+ 	}
+ 	if (freshDiscoveryState) await provider.saveDiscoveryState?.(freshDiscoveryState);
+@@ -811,7 +811,7 @@ async function authInternal(provider, { serverUrl, authorizationCode, iss, scope
+ 			});
+ 		} catch (error) {
+ 			if (error instanceof InsecureTokenEndpointError) throw error;
+-			if (!(error instanceof require_src.OAuthError) || error.code === require_src.OAuthErrorCode.ServerError) console.warn(`[mcp-sdk] Could not refresh OAuth tokens; falling back to a new authorization request. Cause: ${JSON.stringify(error instanceof Error ? error.message : String(error))}`);
++			if (!(error instanceof require_src.OAuthError) || error.code === require_src.OAuthErrorCode.ServerError) (globalThis[Symbol.for("workbench.mcpSdkDiagnostics")] ?? console.warn)(`[mcp-sdk] Could not refresh OAuth tokens; falling back to a new authorization request. Cause: ${JSON.stringify(error instanceof Error ? error.message : String(error))}`);
+ 			else throw error;
+ 		}
+ 		if (newTokens) {
+@@ -3994,7 +3994,7 @@ var Client = class extends require_src.Protocol {
+ 		const filtered = result.tools.filter((tool) => {
+ 			const scan = require_src.scanXMcpHeaderDeclarations(tool.inputSchema);
+ 			if (!scan.valid) {
+-				console.warn(`[mcp-sdk] excluding tool '${tool.name}' from tools/list: invalid x-mcp-header declaration — ${scan.reason}`);
++				(globalThis[Symbol.for("workbench.mcpSdkDiagnostics")] ?? console.warn)(`[mcp-sdk] excluding tool '${tool.name}' from tools/list: invalid x-mcp-header declaration — ${scan.reason}`);
+ 				return false;
+ 			}
+ 			return true;
+diff --git a/dist/src-ohtppAR3.cjs b/dist/src-ohtppAR3.cjs
+index 7d9314447f98b6aea72649b4fed009fd306b8919..d1ec75cbce58eed77bee181ff7b3c2ed57f6cb4d 100644
+--- a/dist/src-ohtppAR3.cjs
++++ b/dist/src-ohtppAR3.cjs
+@@ -4802,7 +4802,7 @@ function standardSchemaToJsonSchema(schema, io = "input") {
+ 		if (!("_zod" in schema)) throw new Error("Schema appears to be from zod 3, which the SDK cannot convert to JSON Schema. Upgrade to zod >=4.2.0, or wrap your JSON Schema with fromJsonSchema().");
+ 		if (!warnedZodFallback) {
+ 			warnedZodFallback = true;
+-			console.warn("[mcp-sdk] Your zod version does not implement `~standard.jsonSchema` (added in zod 4.2.0). Falling back to z.toJSONSchema(). Upgrade to zod >=4.2.0 to silence this warning.");
++			(globalThis[Symbol.for("workbench.mcpSdkDiagnostics")] ?? console.warn)("[mcp-sdk] Your zod version does not implement `~standard.jsonSchema` (added in zod 4.2.0). Falling back to z.toJSONSchema(). Upgrade to zod >=4.2.0 to silence this warning.");
+ 		}
+ 		result = zod_v4.toJSONSchema(schema, {
+ 			target: JSON_SCHEMA_CONVERSION_TARGET,
+diff --git a/package.json b/package.json
+index 6a77a83bccf2f886adc5af8244dfc62de810e3be..5e5df2d9d7536819cf592b5c0906009c8abf8398 100644
+--- a/package.json
++++ b/package.json
+@@ -23,7 +23,7 @@
+     ".": {
+       "import": {
+         "types": "./dist/index.d.mts",
+-        "default": "./dist/index.mjs"
++        "default": "./dist/esm-disabled.mjs"
+       },
+       "require": {
+         "types": "./dist/index.d.cts",
+@@ -33,7 +33,7 @@
+     "./stdio": {
+       "import": {
+         "types": "./dist/stdio.d.mts",
+-        "default": "./dist/stdio.mjs"
++        "default": "./dist/esm-disabled.mjs"
+       },
+       "require": {
+         "types": "./dist/stdio.d.cts",
+@@ -43,7 +43,7 @@
+     "./ext/skills": {
+       "import": {
+         "types": "./dist/ext/skills/index.d.mts",
+-        "default": "./dist/ext/skills/index.mjs"
++        "default": "./dist/esm-disabled.mjs"
+       },
+       "require": {
+         "types": "./dist/ext/skills/index.d.cts",
+@@ -53,7 +53,7 @@
+     "./validators/ajv": {
+       "import": {
+         "types": "./dist/validators/ajv.d.mts",
+-        "default": "./dist/validators/ajv.mjs"
++        "default": "./dist/esm-disabled.mjs"
+       },
+       "require": {
+         "types": "./dist/validators/ajv.d.cts",
+@@ -63,7 +63,7 @@
+     "./validators/cf-worker": {
+       "import": {
+         "types": "./dist/validators/cfWorker.d.mts",
+-        "default": "./dist/validators/cfWorker.mjs"
++        "default": "./dist/esm-disabled.mjs"
+       },
+       "require": {
+         "types": "./dist/validators/cfWorker.d.cts",
+@@ -74,7 +74,7 @@
+       "workerd": {
+         "import": {
+           "types": "./dist/shimsWorkerd.d.mts",
+-          "default": "./dist/shimsWorkerd.mjs"
++          "default": "./dist/esm-disabled.mjs"
+         },
+         "require": {
+           "types": "./dist/shimsWorkerd.d.cts",
+@@ -84,7 +84,7 @@
+       "browser": {
+         "import": {
+           "types": "./dist/shimsBrowser.d.mts",
+-          "default": "./dist/shimsBrowser.mjs"
++          "default": "./dist/esm-disabled.mjs"
+         },
+         "require": {
+           "types": "./dist/shimsBrowser.d.cts",
+@@ -94,7 +94,7 @@
+       "node": {
+         "import": {
+           "types": "./dist/shimsNode.d.mts",
+-          "default": "./dist/shimsNode.mjs"
++          "default": "./dist/esm-disabled.mjs"
+         },
+         "require": {
+           "types": "./dist/shimsNode.d.cts",
+@@ -104,7 +104,7 @@
+       "default": {
+         "import": {
+           "types": "./dist/shimsNode.d.mts",
+-          "default": "./dist/shimsNode.mjs"
++          "default": "./dist/esm-disabled.mjs"
+         },
+         "require": {
+           "types": "./dist/shimsNode.d.cts",

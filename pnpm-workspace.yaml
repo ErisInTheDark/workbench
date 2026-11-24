@@ -46,5 +46,6 @@ overrides:
   react-doctor: 0.9.18
   react-grab: 0.2.0
 patchedDependencies:
+  '@modelcontextprotocol/client@2.4.0': patches/@modelcontextprotocol__client@2.4.0.patch
   tsx@4.23.13: patches/tsx@4.23.13.patch
   zod@4.3.6: patches/zod@4.3.6.patch
