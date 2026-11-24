@@ -17,6 +17,9 @@ const turnId = WorkbenchTurnIdSchema.parse("turn");
 const failed = (resumeAt?: number): WorkbenchThreadLifecycle => ({
   kind: "needsAttention", reason: "providerFailed", settled: false, turnId, error: "boom", ...(resumeAt === undefined ? {} : { resumeAt }),
 });
+const reconnecting: WorkbenchThreadLifecycle = {
+  kind: "needsAttention", reason: "providerFailed", settled: false, turnId, error: "boom", resumeWhenReachable: true,
+};
 const interrupted: WorkbenchThreadLifecycle = { kind: "needsAttention", reason: "interrupted", settled: false, turnId };
 const question: WorkbenchThreadLifecycle = { kind: "needsAttention", reason: "pendingInput", requestKey: "key", settled: false, turnId };
 
@@ -50,6 +53,8 @@ function harness(options: {
   const state = {
     limits: options.limits ?? null, expiredCache: options.expiredCache ?? "compact",
     readThreadFailure: null as Error | null,
+    reachable: true as boolean | null | Error,
+    probes: 0,
   };
   const read = (id: string): AutoResumeThread | null => {
     const thread = threads.get(id);
@@ -66,10 +71,16 @@ function harness(options: {
     readLimits: async () => state.limits,
     readModel: async thread => options.models?.[thread.threadId] ?? null,
     cacheExpiredBy: async (_id, at) => options.cacheExpiresAt !== undefined && at >= options.cacheExpiresAt,
+    reachable: async () => {
+      state.probes += 1;
+      if (state.reachable instanceof Error) throw state.reachable;
+      return state.reachable;
+    },
     readTurnStatuses: async () => options.statuses ?? ["failed"],
-    setResumeAt: async (thread, _turn, resumeAt) => {
-      const { resumeAt: _old, ...lifecycle } = thread.lifecycle as Extract<WorkbenchThreadLifecycle, { reason: "providerFailed" }>;
-      threads.get(thread.threadId)!.lifecycle = resumeAt === null ? lifecycle : { ...lifecycle, resumeAt };
+    setResume: async (thread, _turn, resume) => {
+      const { resumeAt: _at, resumeWhenReachable: _reachable, ...lifecycle } = thread.lifecycle as Extract<WorkbenchThreadLifecycle, { reason: "providerFailed" }>;
+      threads.get(thread.threadId)!.lifecycle = resume === null ? lifecycle
+        : resume === "whenReachable" ? { ...lifecycle, resumeWhenReachable: true } : { ...lifecycle, resumeAt: resume };
     },
     resume: async (thread, _turn, outcome) => {
       onFailed.set(thread.threadId, outcome.onFailed);
@@ -94,6 +105,12 @@ function harness(options: {
       controller.observe({ turnStarted: null, displayLabel: null, lifecycle: {
         threadId: WorkbenchThreadIdSchema.parse(id),
         event: { kind: "turnCompleted", status: "failed", turnId, error: "boom", ...(usageLimit ? { usageLimit } : {}) },
+      } });
+    },
+    failTransiently(id: string) {
+      threads.get(id)!.lifecycle = failed();
+      controller.observe({ turnStarted: null, displayLabel: null, lifecycle: {
+        threadId: WorkbenchThreadIdSchema.parse(id), event: { kind: "turnCompleted", status: "failed", turnId, error: "boom", transient: true },
       } });
     },
     async advance(ms: number) {
@@ -335,6 +352,69 @@ test("a resume that never ran tries again later", async () => {
   run.onFailed.get("a")!();
   await run.advance(6 * MINUTE);
   assert.deepEqual(run.resumed, ["a", "a"]);
+});
+
+test("a transient failure waits out a long outage without spending turns, then resumes once its provider is reachable", async () => {
+  const run = harness({ threads: { a: failed() } });
+  run.state.reachable = false;
+  run.failTransiently("a");
+  await run.advance(120 * MINUTE);
+  assert.deepEqual(run.resumed, []);
+  assert.deepEqual(run.threads.get("a")!.lifecycle, reconnecting, "the card says it will resume");
+  assert.ok(run.state.probes >= 200, `asked ${run.state.probes} times while offline`);
+  run.state.reachable = true;
+  await run.advance(MINUTE);
+  assert.deepEqual(run.resumed, ["a"]);
+});
+
+test("a reachable provider failing again backs off, then gives up as a plain thread error", async () => {
+  const again = harness({ threads: { a: failed() }, statuses: ["failed", "failed", "failed"] });
+  again.failTransiently("a");
+  await again.advance(1.9 * MINUTE);
+  assert.deepEqual(again.resumed, [], "the third failure in a row waits two minutes");
+  await again.advance(0.2 * MINUTE);
+  assert.deepEqual(again.resumed, ["a"]);
+
+  const spent = harness({ threads: { a: failed() }, statuses: Array.from({ length: 6 }, () => "failed") });
+  spent.failTransiently("a");
+  await spent.advance(60 * MINUTE);
+  assert.deepEqual(spent.resumed, []);
+  assert.deepEqual(spent.threads.get("a")!.lifecycle, failed());
+  assert.equal(spent.controller.hasPendingWork(), false);
+});
+
+test("a provider that cannot probe is resumed on the backoff alone, and a failing probe never strands the thread", async () => {
+  const blind = harness({ threads: { a: failed() } });
+  blind.state.reachable = null;
+  blind.failTransiently("a");
+  await blind.advance(MINUTE);
+  assert.deepEqual(blind.resumed, ["a"]);
+
+  const broken = harness({ threads: { a: failed() } });
+  broken.state.reachable = new Error("probe crashed");
+  broken.failTransiently("a");
+  await broken.advance(MINUTE);
+  assert.deepEqual(broken.resumed, ["a"]);
+  assert.equal(broken.warnings.length, 1);
+});
+
+test("a thread waiting for reachability survives a restart, and a held or disabled one stops promising", async () => {
+  const restarted = harness({ threads: { a: reconnecting } });
+  await restarted.controller.start();
+  await restarted.advance(MINUTE);
+  assert.deepEqual(restarted.resumed, ["a"]);
+
+  const held = harness({ threads: { a: reconnecting }, expiredCache: "wait", dueCause: "noCache" });
+  await held.controller.start();
+  await held.advance(MINUTE);
+  assert.deepEqual(held.held, ["a"]);
+  assert.deepEqual(held.threads.get("a")!.lifecycle, failed());
+
+  const disabled = harness({ threads: { a: reconnecting }, enabled: false });
+  await disabled.controller.start();
+  await disabled.advance(MINUTE);
+  assert.deepEqual(disabled.resumed, []);
+  assert.deepEqual(disabled.threads.get("a")!.lifecycle, failed());
 });
 
 test("countEndedAlike counts only the unbroken latest run", () => {

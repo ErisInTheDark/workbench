@@ -823,6 +823,40 @@ test("settles an OpenCode execution failure with the provider error message", as
   ]);
 });
 
+test("a lost connection, timeout or server-side failure is transient; a refused request is not", async () => {
+  for (const [error, transient] of [
+    [{ type: "provider.transport", message: "fetch failed" }, true],
+    [{ type: "provider.timeout", message: "timed out" }, true],
+    [{ type: "AI.Error", message: "Bad gateway", status: 502 }, true],
+    [{ type: "provider.auth", message: "fetch failed" }, false],
+    [{ type: "provider.invalid-request", message: "fetch failed", status: 400 }, false],
+  ] as const) {
+    const completions: unknown[] = [];
+    const controller = new OpenCodeEventController({
+      threads: {
+        ...executionLifecycle,
+        currentTurn: () => ({ threadId, turnId }),
+        consumeRequestedInterrupt: () => false,
+        syncNative: async () => ({ threadId, hasPendingSteers: false, turn: turn() }),
+      },
+      transcript: {
+        recordTurnState: async () => undefined,
+        recordItem: async () => "00000000-0000-4000-8000-000000000003" as never,
+        appendText: () => undefined,
+      },
+      observe: async facts => {
+        if (facts.lifecycle?.event.kind === "turnCompleted") completions.push(facts.lifecycle.event);
+      },
+    });
+    await controller.accept(event({
+      id: "execution-failed", created: 3, type: "session.execution.failed", durable, data: { sessionID: "session", error },
+    }));
+    assert.deepEqual(completions, [{
+      kind: "turnCompleted", turnId: turn().id, status: "failed", error: error.message, ...(transient ? { transient: true } : {}),
+    }], error.type);
+  }
+});
+
 test("a 429 execution failure reports a usage limit, resuming after any retry delay it names", async () => {
   for (const [retry, resumeAt] of [[{ retryAfterMs: 60_000 }, 60_003], [{}, null]] as const) {
     const completions: unknown[] = [];

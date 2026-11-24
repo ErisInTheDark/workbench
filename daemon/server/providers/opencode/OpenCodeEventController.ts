@@ -1,10 +1,10 @@
 /*
  * Exports:
  * - OpenCodeEventControllerOptions: provider-local event, transcript, and lifecycle ports.
- * - default OpenCodeEventController: translate OpenCode events (commentary-tool input as exact commentary; synthetic hint deliveries as no user intent) into direct live facts and one terminal canonical settlement; apply per-session activity baselines.
+ * - default OpenCodeEventController: translate OpenCode events (commentary-tool input as exact commentary; synthetic hint deliveries as no user intent) into direct live facts and one terminal canonical settlement with usage-limit or transient failure causes; apply per-session activity baselines.
  */
 import { logProcess } from "workbench-shared/process/process-log";
-import type { OpenCodeEvent, SessionInfo, SessionToolFailed, SessionToolSuccess } from "@opencode/client";
+import type { OpenCodeEvent, SessionInfo, SessionStructuredError, SessionToolFailed, SessionToolSuccess } from "@opencode/client";
 import type { WorkbenchProviderObservation, WorkbenchTranscriptNotification } from "workbench-shared/workbench/provider/provider-observation";
 import type { JsonValue, ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { ThreadStatus, Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
@@ -22,6 +22,14 @@ import type { OpenCodeNativeActivity } from "./OpenCodeThreadOperations";
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 
 type ActiveTurn = { threadId: WorkbenchThreadId; turnId: WorkbenchTurnId };
+
+/** OpenCode's own classification of a lost connection, a timeout or a temporary provider failure. */
+const TRANSIENT_ERROR_TYPES: ReadonlySet<string> = new Set(["provider.transport", "provider.timeout", "provider.internal"]);
+const SERVER_ERROR_STATUS = 500;
+
+function isTransientOpenCodeError(error: SessionStructuredError) {
+  return TRANSIENT_ERROR_TYPES.has(error.type) || (error.status !== undefined && error.status >= SERVER_ERROR_STATUS);
+}
 
 export interface OpenCodeEventControllerOptions {
   broadcast?(notification: WorkbenchTranscriptNotification): void;
@@ -430,6 +438,7 @@ export default class OpenCodeEventController {
                 ...(event.data.error.status === 429 ? { usageLimit: {
                   resumeAt: event.data.error.retryAfterMs === undefined ? null : event.created + event.data.error.retryAfterMs,
                 } } : {}),
+                ...(isTransientOpenCodeError(event.data.error) ? { transient: true as const } : {}),
               } : {}),
             },
           },

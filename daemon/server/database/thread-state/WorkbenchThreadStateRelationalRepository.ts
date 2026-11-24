@@ -68,6 +68,7 @@ interface ThreadStateRow {
   agent_status: "working" | "completed" | "blocked" | null;
   error_text: string | null;
   resume_at: number | null;
+  resume_when_reachable: 0 | 1 | null;
   task_slice_id: string | null;
   settled_at: number | null;
   git_history_cleaned_at: number | null;
@@ -86,8 +87,8 @@ const SELECT_THREAD_STATES = `
     child.parent_thread_id, child.parent_daemon_id, child.parent_hostname, child.cwd, child.name, child.profile_id,
     child.profile_name, child.direct_subagent_index, child.created_at, child.updated_at, child.pinned AS child_pinned,
     lifecycle.lifecycle_kind, lifecycle.reason, lifecycle.settled, lifecycle.turn_id,
-    lifecycle.request_key, lifecycle.agent_status, lifecycle.error_text, lifecycle.resume_at, lifecycle.task_slice_id,
-    retention.settled_at, retention.git_history_cleaned_at, retention.mcp_generation
+    lifecycle.request_key, lifecycle.agent_status, lifecycle.error_text, lifecycle.resume_at, lifecycle.resume_when_reachable,
+    lifecycle.task_slice_id, retention.settled_at, retention.git_history_cleaned_at, retention.mcp_generation
   FROM workbench_thread_states state
   JOIN workbench_threads thread ON thread.id = state.thread_id
   LEFT JOIN workbench_thread_lifecycle lifecycle ON lifecycle.thread_id = state.thread_id
@@ -581,10 +582,11 @@ export default class WorkbenchThreadStateRelationalRepository {
       agent_status: agent?.agentStatus ?? null,
       error_text: "error" in lifecycle ? lifecycle.error : null,
       resume_at: "resumeAt" in lifecycle ? lifecycle.resumeAt ?? null : null,
+      resume_when_reachable: "resumeWhenReachable" in lifecycle && lifecycle.resumeWhenReachable ? 1 : 0,
       task_slice_id: "sliceId" in lifecycle ? lifecycle.sliceId : null,
     };
     const previousLifecycle = this.database.prepare(`
-      SELECT thread_id, lifecycle_kind, reason, settled, turn_id, request_key, agent_status, error_text, resume_at, task_slice_id
+      SELECT thread_id, lifecycle_kind, reason, settled, turn_id, request_key, agent_status, error_text, resume_at, resume_when_reachable, task_slice_id
       FROM workbench_thread_lifecycle WHERE thread_id = ?
     `).get(threadId);
     if (!isDeepStrictEqual(previousLifecycle, lifecycleFacts)) {
@@ -693,6 +695,7 @@ export default class WorkbenchThreadStateRelationalRepository {
       ...(row.request_key === null ? {} : { requestKey: row.request_key }),
       ...(row.error_text === null ? {} : { error: row.error_text }),
       ...(row.resume_at === null ? {} : { resumeAt: row.resume_at }),
+      ...(row.resume_when_reachable ? { resumeWhenReachable: true } : {}),
       ...(row.task_slice_id === null ? {} : { sliceId: row.task_slice_id }),
     });
     const { profile, questionnaires, titles } = related;

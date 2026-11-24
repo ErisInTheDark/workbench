@@ -83,7 +83,8 @@ function fixture(
       log.push(`observe:${facts.lifecycle.event.kind}${
         facts.lifecycle.event.kind === "turnCompleted"
           ? `:${facts.lifecycle.event.status}${facts.lifecycle.event.error ? `:${facts.lifecycle.event.error}` : ""}${
-            facts.lifecycle.event.usageLimit ? `:limit:${facts.lifecycle.event.usageLimit.resumeAt}` : ""}` : ""}`);
+            facts.lifecycle.event.usageLimit ? `:limit:${facts.lifecycle.event.usageLimit.resumeAt}` : ""}${
+            facts.lifecycle.event.transient ? ":transient" : ""}` : ""}`);
       if (facts.lifecycle.event.kind === "acceptedIntent") {
         log.push(`prompts:${queue.pushed.length}`);
         onAccepted?.(turn, log);
@@ -238,6 +239,26 @@ test("a failure after a rejected rate limit reports the limit and its reset; a r
   recovered.push(result({ subtype: "error_during_execution", is_error: true, errors: ["Overloaded"] }));
   await second.task;
   assert.ok(recovered.log.includes("observe:turnCompleted:failed:Overloaded"), recovered.log.join(" | "));
+});
+
+test("a failure on a lost connection or server error is transient; other API errors and recovered ones are not", async () => {
+  const apiError = (error: string, parent: string | null = null) => ({
+    type: "assistant", parent_tool_use_id: parent, error,
+    message: { role: "assistant", content: [{ type: "text", text: "API Error: Can't reach the API server (ENOTFOUND)" }] },
+  });
+  const failure = result({ subtype: "success", is_error: true, result: "API Error" });
+  const run = async (...messages: object[]) => {
+    const { turn, push, log } = fixture();
+    const { task } = await turn.start("hi");
+    for (const message of messages) push(message);
+    await task;
+    return log.find(entry => entry.startsWith("observe:turnCompleted")) ?? "";
+  };
+  assert.equal(await run(apiError("server_error"), failure), "observe:turnCompleted:failed:API Error:transient");
+  assert.equal(await run(apiError("overloaded"), failure), "observe:turnCompleted:failed:API Error:transient");
+  assert.equal(await run(apiError("invalid_request"), failure), "observe:turnCompleted:failed:API Error");
+  assert.equal(await run(apiError("server_error"), assistant(10), failure), "observe:turnCompleted:failed:API Error", "a later answer recovered");
+  assert.equal(await run(apiError("server_error", "tool"), failure), "observe:turnCompleted:failed:API Error", "a subagent's error is its own");
 });
 
 test("interruption settles exactly once as interrupted and retires undelivered steers", async () => {

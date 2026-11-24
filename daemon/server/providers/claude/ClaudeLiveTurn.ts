@@ -4,9 +4,9 @@
  * - ClaudeLiveTurnSnapshot: plain turn state a reloading bridge hands to its replacement.
  * - ClaudeLiveTurnCollaborators: bridge-generation collaborators one live turn needs.
  * - ClaudeLiveTurnOptions: identity, launch usage, and collaborators for a new turn.
- * - default ClaudeLiveTurn: drive one Claude session from start to its single settlement, including steer (refused once the turn is ending), context delivery and context usage; it pauses and restores across bridge reloads, signals when billing usage changed, reports a rejected rate limit with its failure, and reports settlement before observing it.
+ * - default ClaudeLiveTurn: drive one Claude session from start to its single settlement, including steer (refused once the turn is ending), context delivery and context usage; it pauses and restores across bridge reloads, signals when billing usage changed, reports a rejected rate limit or a transient API error with its failure, and reports settlement before observing it.
  */
-import type { SDKResultMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { SDKAssistantMessageError, SDKResultMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
 import { logProcess } from "workbench-shared/process/process-log";
 import type { ProjectId, WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
@@ -24,6 +24,9 @@ import type { ClaudeSession } from "./ClaudeSessionHost";
 
 type Breakdown = ThreadTokenUsage["total"];
 type Settlement = "completed" | "failed" | "interrupted";
+
+/** Claude labels lost connections, unreachable hosts and server-side failures `server_error`, and capacity `overloaded`. */
+const TRANSIENT_API_ERRORS: ReadonlySet<SDKAssistantMessageError> = new Set<SDKAssistantMessageError>(["server_error", "overloaded"]);
 
 export function claudePrompt(
   content: ClaudePromptContent, options: { synthetic?: boolean; uuid?: string } = {},
@@ -118,6 +121,8 @@ export default class ClaudeLiveTurn {
   private settled = false;
   private failure: string | null = null;
   private usageLimit: { resumeAt: number | null } | null = null;
+  /** The latest main-thread API error Claude reported after its own retries; a turn failing on one of these was transient. */
+  private apiError: SDKAssistantMessageError | null = null;
   private closing: Promise<void> | null = null;
   private task: Promise<void> = Promise.resolve();
   /** True while run() reads the session; false before start, after a pause, and after settlement. */
@@ -285,6 +290,7 @@ export default class ClaudeLiveTurn {
         await transcript.recordStreamEvent(this.threadId, this.turnId, message);
       } else if (message.type === "assistant") {
         await transcript.recordAssistant(this.threadId, this.turnId, message);
+        if (!message.parent_tool_use_id) this.apiError = message.error ?? null;
         if (!message.parent_tool_use_id && message.message.usage) {
           this.last = claudeTokenBreakdown(message.message.usage);
           await this.recordUsage();
@@ -362,6 +368,7 @@ export default class ClaudeLiveTurn {
       lifecycle: { threadId: this.threadId, event: {
         kind: "turnCompleted", turnId: this.turnId, status, ...(status === "failed" && this.failure ? { error: this.failure } : {}),
         ...(status === "failed" && this.usageLimit ? { usageLimit: this.usageLimit } : {}),
+        ...(status === "failed" && this.apiError && TRANSIENT_API_ERRORS.has(this.apiError) ? { transient: true as const } : {}),
       } },
     });
     const turn = await this.options.readTurn();

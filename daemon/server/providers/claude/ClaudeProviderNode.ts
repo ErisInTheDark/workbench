@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ClaudeProviderNode: expose native Claude sessions, managed tools, Browse screenshot delivery, unfinished-turn continuation, model choices with context bounds, plan limits, account sign-in, and session-log usage hydration.
+ * - default ClaudeProviderNode: expose native Claude sessions, managed tools, Browse screenshot delivery, unfinished-turn continuation, model choices with context bounds, plan limits, account sign-in, API reachability, and session-log usage hydration.
  */
 import ReloadableNode from "../../runtime/ReloadableNode";
 import type { DaemonProcessContext } from "../../daemon-process-context";
@@ -10,6 +10,16 @@ import ClaudeToolsController from "./ClaudeToolsController";
 import ClaudeSignInController from "./ClaudeSignInController";
 import ProviderSignInSession from "../ProviderSignInSession";
 import { resolveProviderRuntime } from "../provider-runtimes";
+import { probeHttpsHosts } from "../provider-reachability";
+
+const DEFAULT_API_HOST = "api.anthropic.com";
+
+/** Claude Code honours the user's base URL, so its host is the one that must answer. */
+function apiHost() {
+  const configured = process.env.ANTHROPIC_BASE_URL?.trim();
+  if (!configured || !URL.canParse(configured)) return DEFAULT_API_HOST;
+  return new URL(configured).hostname || DEFAULT_API_HOST;
+}
 
 export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects, DaemonProviderNotification>()({
   access: "agent",
@@ -32,6 +42,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         claudeProvider: {
           threads, tools, interactions: threads.interactions, context: threads.context, browse: threads.browse,
           account: { limits: { read: () => configuration.accountLimits() }, signIn },
+          reachability: { probe: () => probeHttpsHosts([apiHost()]) },
           configuration: {
             modelContext: { read: () => configuration.modelContext() },
             models: { read: () => configuration.models() },

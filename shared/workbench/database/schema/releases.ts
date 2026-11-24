@@ -141,6 +141,7 @@ const databaseReleases = Object.freeze({
   taskSlices: release(131, "e4a08a75d640348aff8f8e24f3e4b461e456adfe66018b86407395327efbe61c"),
   webSearchProvider: release(132, "218cea560156bf6e15c2737392eeed16ac78b05cbdb1697af6b38a4d90228228"),
   mcpOAuthIssuers: release(133, "8f63990d63f53a16812051bf11c702cb95262add6e791f21f4ef2e793eee904e"),
+  threadTransientResume: release(134, "9d773f168acca9dccf190f97ce2a5bc68abdc8125bc1147d4aee55b2c45ad72e"),
 });
 
 export default databaseReleases;

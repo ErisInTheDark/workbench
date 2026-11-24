@@ -632,13 +632,19 @@ test("a failed turn holds its provider error as the thread error until the threa
   assert.equal(reduceWorkbenchThreadLifecycle(working, { kind: "turnCompleted", status: "failed", turnId }).reason, "providerFailed");
 
   // Auto resume's time belongs to the failed turn it was attributed for; any continuation drops it with the lifecycle.
-  const armed = reduceWorkbenchThreadLifecycle(failed, { kind: "autoResumeScheduled", turnId, resumeAt: 5_000 });
+  const armed = reduceWorkbenchThreadLifecycle(failed, { kind: "autoResumeScheduled", turnId, resume: 5_000 });
   assert.deepEqual(armed, { ...failed, resumeAt: 5_000 });
   assert.equal(getWorkbenchAutoResumeCause(armed), "usageLimit");
   assert.equal(getWorkbenchAutoResumeCause(failed), null);
-  assert.deepEqual(reduceWorkbenchThreadLifecycle(armed, { kind: "autoResumeScheduled", turnId, resumeAt: null }), failed);
+  assert.deepEqual(reduceWorkbenchThreadLifecycle(armed, { kind: "autoResumeScheduled", turnId, resume: null }), failed);
+  // Waiting for reachability replaces a promised time, and either arm is the one cause the lifecycle reports.
+  const reconnecting = reduceWorkbenchThreadLifecycle(armed, { kind: "autoResumeScheduled", turnId, resume: "whenReachable" });
+  assert.deepEqual(reconnecting, { ...failed, resumeWhenReachable: true });
+  assert.deepEqual(WorkbenchThreadLifecycleSchema.parse(reconnecting), reconnecting);
+  assert.equal(getWorkbenchAutoResumeCause(reconnecting), "transient");
+  assert.deepEqual(reduceWorkbenchThreadLifecycle(reconnecting, { kind: "autoResumeScheduled", turnId, resume: null }), failed);
   const otherTurn = fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("other-turn");
-  assert.deepEqual(reduceWorkbenchThreadLifecycle(armed, { kind: "autoResumeScheduled", turnId: otherTurn, resumeAt: 9_000 }), armed);
+  assert.deepEqual(reduceWorkbenchThreadLifecycle(armed, { kind: "autoResumeScheduled", turnId: otherTurn, resume: 9_000 }), armed);
   assert.equal(reduceWorkbenchThreadLifecycle(armed, { kind: "acceptedIntent", turnId: otherTurn }).kind, "working");
   assert.equal(getWorkbenchAutoResumeCause(reduceWorkbenchThreadLifecycle(armed, { kind: "userStopped" })), null);
   assert.equal(getWorkbenchAutoResumeCause({ kind: "needsAttention", reason: "interrupted", settled: false, turnId }), "interrupted");

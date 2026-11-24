@@ -4,9 +4,9 @@
  * - countEndedAlike: how many of a thread's latest turns in a row ended this way.
  * - default WorkbenchThreadAutoResumeController: own when threads auto resume: attribute failed turns to usage limits by the provider's
  *   word or the cap of the quota the thread's model spends, wait for that quota, spread resumes out, re-gate that quota's threads when
- *   one fails on the limit again, and apply the user's settings, except to threads listening for MCP events, which always resume and
- *   compact. The thread's lifecycle is the durable arm, so this only holds
- *   timing, rebuilt each generation.
+ *   one fails on the limit again; resume failures the provider calls transient once it is reachable again; and apply the user's
+ *   settings, except to threads listening for MCP events, which always resume and compact. The thread's lifecycle is the durable arm,
+ *   so this only holds timing, rebuilt each generation.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -16,7 +16,8 @@ import type { WorkbenchProviderObservation } from "workbench-shared/workbench/pr
 import type { ThreadAutoCompactAction, ThreadAutoCompactCause } from "workbench-shared/workbench/settings/thread-auto-compact";
 import { ThreadAutoResumeRules, type ThreadAutoResumeSettings } from "workbench-shared/workbench/settings/thread-auto-resume";
 import {
-  getWorkbenchAutoResumeCause, getWorkbenchLifecycleTurnId, type WorkbenchThreadLifecycle,
+  getWorkbenchAutoResumeCause, getWorkbenchLifecycleTurnId, type WorkbenchAutoResumeArm, type WorkbenchLifecycleEvent,
+  type WorkbenchThreadLifecycle,
 } from "workbench-shared/workbench/thread/thread-state";
 
 export interface AutoResumeThread {
@@ -25,7 +26,8 @@ export interface AutoResumeThread {
   lifecycle: WorkbenchThreadLifecycle;
 }
 
-type Cause = "usageLimit" | "interrupted";
+type Cause = NonNullable<ReturnType<typeof getWorkbenchAutoResumeCause>>;
+type TurnCompleted = Extract<WorkbenchLifecycleEvent, { kind: "turnCompleted" }>;
 
 /** The quota a thread's turns spend: its provider, narrowed by the model's provider where one provider fronts several. */
 interface QuotaSource {
@@ -47,11 +49,23 @@ const RESET_GRACE_MS = 30_000;
 const RESUME_SPACING_MS = 15_000;
 const RETRY_BASE_MS = 300_000;
 const RETRY_MAX_MS = 3_600_000;
+/** Providers already retried inside a transiently failed turn, so the first look follows shortly. */
+const TRANSIENT_GRACE_MS = 15_000;
+/** Asking whether a provider is reachable spends no turn, so an unreachable one is asked often. */
+const REACHABILITY_INTERVAL_MS = 30_000;
+/** A reachable provider failing again is likely a real outage: later resumes back off. */
+const TRANSIENT_RETRY_BASE_MS = 60_000;
+const TRANSIENT_RETRY_MAX_MS = 480_000;
 /** Timers run late across OS sleep, so a wait never trusts one long timer. */
 const MAX_TIMER_MS = 300_000;
 /** How many latest turns in a row may end this way, the original turn included, before auto resume stops trying. */
-const GIVE_UP_AFTER: Record<Cause, number> = { usageLimit: 7, interrupted: 4 };
+const GIVE_UP_AFTER: Record<Cause, number> = { usageLimit: 7, interrupted: 4, transient: 6 };
 const LISTENING_SETTINGS: ThreadAutoResumeSettings = Object.freeze({ enabled: true, expiredCache: "compact" });
+
+/** The first look follows the failure shortly; each later failure in a row waits twice as long, up to a cap. */
+function transientDelay(attempts: number) {
+  return attempts <= 1 ? TRANSIENT_GRACE_MS : Math.min(TRANSIENT_RETRY_BASE_MS * 2 ** (attempts - 2), TRANSIENT_RETRY_MAX_MS);
+}
 
 export function countEndedAlike(statuses: readonly string[], status: "failed" | "interrupted") {
   const last = statuses.findLastIndex(candidate => candidate !== status);
@@ -80,10 +94,12 @@ export default class WorkbenchThreadAutoResumeController {
     readLimits(harness: WorkbenchHarness): Promise<WorkbenchAccountLimits | null>;
     /** The model the thread's applied settings run, which a resume keeps; null when unknown. */
     readModel(thread: AutoResumeThread): Promise<string | null>;
+    /** Whether the provider can reach its service now; null when it cannot tell. */
+    reachable(harness: WorkbenchHarness): Promise<boolean | null>;
     /** Every turn's status, oldest first. */
     readTurnStatuses(threadId: WorkbenchThreadId): Promise<readonly string[]>;
-    /** Saves when this failed turn resumes, or null to leave it a plain thread error. */
-    setResumeAt(thread: AutoResumeThread, turnId: WorkbenchTurnId, resumeAt: number | null): Promise<void>;
+    /** Saves what this failed turn's resume waits for, or null to leave it a plain thread error. */
+    setResume(thread: AutoResumeThread, turnId: WorkbenchTurnId, resume: WorkbenchAutoResumeArm | null): Promise<void>;
     /** Whether this thread's cache will have expired by then, going by its size and activity now. */
     cacheExpiredBy(threadId: WorkbenchThreadId, at: number): Promise<boolean>;
     /** Starts the resume; `onFailed` means it never ran, `onHeld` that a due compaction left it for the user. Throws only when not scheduled. */
@@ -117,7 +133,10 @@ export default class WorkbenchThreadAutoResumeController {
       if (!cause || this.tracked.has(thread.threadId)) continue;
       const source = await this.source(thread);
       if (this.retired || this.tracked.has(thread.threadId)) continue;
-      this.track(thread, source, cause === "interrupted" ? now + INTERRUPTED_GRACE_MS : (this.resumeAt(thread) ?? now) + RESET_GRACE_MS);
+      const dueAt = cause === "interrupted" ? now + INTERRUPTED_GRACE_MS
+        : cause === "transient" ? now + TRANSIENT_GRACE_MS
+        : (this.resumeAt(thread) ?? now) + RESET_GRACE_MS;
+      this.track(thread, source, dueAt);
     }
     this.kick();
   }
@@ -127,7 +146,7 @@ export default class WorkbenchThreadAutoResumeController {
     const event = facts.lifecycle?.event;
     if (!facts.lifecycle || event?.kind !== "turnCompleted" || event.status === "completed" || this.retired) return;
     const { threadId } = facts.lifecycle;
-    void this.arm(threadId, event.turnId, event.status, event.usageLimit).catch(error => this.warn(threadId, error));
+    void this.arm(threadId, event).catch(error => this.warn(threadId, error));
   }
 
   /** A different account may have quota: whatever waits on this provider looks again now. */
@@ -170,16 +189,15 @@ export default class WorkbenchThreadAutoResumeController {
     return selected ? WorkbenchAccountLimits.usageCap(selected) : null;
   }
 
-  private async arm(
-    threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, status: "failed" | "interrupted", signal: { resumeAt: number | null } | undefined,
-  ) {
+  private async arm(threadId: WorkbenchThreadId, event: TurnCompleted) {
+    const { turnId, usageLimit: signal } = event;
     const settings = this.settingsFor(threadId, await this.ports.readSettings());
     if (!settings.enabled) return;
     const thread = await this.ports.readThread(threadId);
     // A held question keeps its lifecycle through a turn's end, so that thread never reads as armed or failed here.
     if (!thread || getWorkbenchLifecycleTurnId(thread.lifecycle) !== turnId) return;
     const source = await this.source(thread);
-    if (status === "interrupted") {
+    if (event.status === "interrupted") {
       if (getWorkbenchAutoResumeCause(thread.lifecycle) !== "interrupted") return;
       this.track(thread, source, this.ports.now() + INTERRUPTED_GRACE_MS);
       this.kick();
@@ -187,6 +205,14 @@ export default class WorkbenchThreadAutoResumeController {
     }
     if (thread.lifecycle.kind !== "needsAttention" || thread.lifecycle.reason !== "providerFailed") return;
     const attempts = await this.attempts(threadId, "failed");
+    if (!signal && event.transient) {
+      if (attempts >= GIVE_UP_AFTER.transient) return;
+      await this.ports.setResume(thread, turnId, "whenReachable");
+      if (this.retired) return;
+      this.track(thread, source, this.ports.now() + transientDelay(attempts));
+      this.kick();
+      return;
+    }
     if (attempts >= GIVE_UP_AFTER.usageLimit) return;
     const cap = signal?.resumeAt ? null : await this.usageCap(thread.harness, source);
     if (!signal && !cap) return;
@@ -195,7 +221,7 @@ export default class WorkbenchThreadAutoResumeController {
     this.gate(source, resumeAt);
     // Waiting for its user after the reset, this thread must never promise a time it will not keep.
     if (settings.expiredCache === "wait" && await this.ports.cacheExpiredBy(threadId, resumeAt + RESET_GRACE_MS)) return;
-    await this.ports.setResumeAt(thread, turnId, resumeAt);
+    await this.ports.setResume(thread, turnId, resumeAt);
     if (this.retired) return;
     this.track(thread, source, resumeAt + RESET_GRACE_MS);
     this.kick();
@@ -238,6 +264,7 @@ export default class WorkbenchThreadAutoResumeController {
 
   private async pass() {
     const shared = await this.ports.readSettings();
+    const reachability = new Map<WorkbenchHarness, Promise<boolean | null>>();
     for (const tracked of [...this.tracked.values()].sort((left, right) => left.dueAt - right.dueAt)) {
       if (this.retired) return;
       const settings = this.settingsFor(tracked.threadId, shared);
@@ -249,11 +276,11 @@ export default class WorkbenchThreadAutoResumeController {
       const resumeAt = this.resumeAt(thread);
       const gate = this.gates.get(tracked.source.key);
       if (cause === "usageLimit" && gate !== undefined && resumeAt !== null && resumeAt < gate) {
-        await this.ports.setResumeAt(thread, turnId, gate);
+        await this.ports.setResume(thread, turnId, gate);
       }
       if (!settings.enabled) {
         this.tracked.delete(tracked.threadId);
-        if (cause === "usageLimit") await this.ports.setResumeAt(thread, turnId, null);
+        if (cause !== "interrupted") await this.ports.setResume(thread, turnId, null);
         continue;
       }
       if (this.earliest(tracked) > this.ports.now()) continue;
@@ -262,12 +289,13 @@ export default class WorkbenchThreadAutoResumeController {
         continue;
       }
       if (cause === "usageLimit" && await this.moveToLaterReset(thread, turnId, tracked)) continue;
+      if (cause === "transient" && await this.stillUnreachable(tracked, reachability)) continue;
       this.tracked.delete(tracked.threadId);
       this.lastResumeAt.set(tracked.harness, this.ports.now());
       await this.ports.resume(thread, turnId, {
         whenCompactionDue: dueCause => ThreadAutoResumeRules.whenCompactionDue(settings, dueCause),
-        // Its promised time can no longer hold; an interrupted thread promised nothing and is asked again next generation.
-        onHeld: async () => { if (cause === "usageLimit") await this.ports.setResumeAt(thread, turnId, null); },
+        // Its promise can no longer hold; an interrupted thread promised nothing and is asked again next generation.
+        onHeld: async () => { if (cause !== "interrupted") await this.ports.setResume(thread, turnId, null); },
         onFailed: () => {
           // A compaction or admission failure: the lifecycle still arms this thread, so only the timing moves.
           if (this.retired) return;
@@ -282,9 +310,24 @@ export default class WorkbenchThreadAutoResumeController {
   private async moveToLaterReset(thread: AutoResumeThread, turnId: WorkbenchTurnId, tracked: Tracked) {
     const reset = (await this.usageCap(thread.harness, tracked.source))?.resumeAt;
     if (!reset || reset <= this.ports.now()) return false;
-    await this.ports.setResumeAt(thread, turnId, reset);
+    await this.ports.setResume(thread, turnId, reset);
     tracked.dueAt = reset + RESET_GRACE_MS;
     this.gate(tracked.source, reset);
+    return true;
+  }
+
+  /** Spending a turn on an unreachable provider would only fail it again, so look again later; one look per provider per pass. */
+  private async stillUnreachable(tracked: Tracked, reachability: Map<WorkbenchHarness, Promise<boolean | null>>) {
+    let probe = reachability.get(tracked.harness);
+    if (!probe) {
+      probe = this.ports.reachable(tracked.harness).catch((error: unknown) => {
+        this.ports.log({ source: "THREAD", subject: `${tracked.harness} auto resume reachability`, status: "failed", error });
+        return null;
+      });
+      reachability.set(tracked.harness, probe);
+    }
+    if (await probe !== false) return false;
+    tracked.dueAt = this.ports.now() + REACHABILITY_INTERVAL_MS;
     return true;
   }
 

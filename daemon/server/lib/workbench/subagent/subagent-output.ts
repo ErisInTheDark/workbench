@@ -97,7 +97,9 @@ export function renderSubagentQuestionnaireOutput(thread: { turns: Turn[] }, req
 function renderLifecycleEnding(lifecycle: WorkbenchThreadLifecycle | null) {
   if (lifecycle?.kind !== "needsAttention") return "";
   if (lifecycle.reason === "providerFailed") {
-    const resume = lifecycle.resumeAt === undefined ? "" : ` Usage limit reached; Workbench resumes this subagent by itself around ${new Date(lifecycle.resumeAt).toLocaleString()}.`;
+    const resume = lifecycle.resumeAt !== undefined
+      ? ` Usage limit reached; Workbench resumes this subagent by itself around ${new Date(lifecycle.resumeAt).toLocaleString()}.`
+      : lifecycle.resumeWhenReachable ? " Provider unreachable; Workbench resumes this subagent by itself once it is reachable again." : "";
     return `Thread error: ${lifecycle.error}${resume}`;
   }
   return lifecycle.reason === "interrupted" ? "Turn was interrupted. Unless its cache expired while auto resume is set to wait, Workbench resumes this subagent by itself shortly." : "";

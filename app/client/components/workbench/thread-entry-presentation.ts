@@ -65,13 +65,17 @@ export function describeThreadEntry(entry: ThreadListEntry, { attentionLabel = "
   const stashed = !claimCount && stashCount > 0;
   const hasProposedCommit = Boolean(gitArc?.proposals.some(({ status }) => status === "proposed"));
   const wait = describeThreadWait(entry, facts);
-  const resumeAt = lifecycle?.kind === "needsAttention" && lifecycle.reason === "providerFailed" ? lifecycle.resumeAt : undefined;
-  const waiting = wait.waiting || resumeAt !== undefined;
+  const failed = lifecycle?.kind === "needsAttention" && lifecycle.reason === "providerFailed" ? lifecycle : null;
+  const resumeAt = failed?.resumeAt;
+  const reconnecting = failed?.resumeWhenReachable === true;
+  const waiting = wait.waiting || resumeAt !== undefined || reconnecting;
   const showProposedCommit = !waiting && lifecycle?.kind === "completed" && hasProposedCommit;
   // A launching draft stands in for its working thread, so it already reads as one.
   const launching = isLaunchingDraftEntry(entry);
   const status = resumeAt !== undefined && !wait.waiting
     ? `Resumes ${formatRateLimitResetTime(resumeAt)}`
+    : reconnecting && !wait.waiting
+    ? "Reconnecting"
     : waiting
     ? wait.label
     : showProposedCommit

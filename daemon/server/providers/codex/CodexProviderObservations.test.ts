@@ -137,8 +137,15 @@ test("a failed turn completion forwards the provider error", () => {
   assert.deepEqual(complete({ status: "failed", error: { message: "Limit.", codexErrorInfo: "usageLimitExceeded" } }), {
     kind: "turnCompleted", status: "failed", turnId: "turn", error: "Limit.", usageLimit: { resumeAt: null },
   });
-  assert.deepEqual(complete({ status: "failed", error: { message: "Busy.", codexErrorInfo: "serverOverloaded" } }), {
-    kind: "turnCompleted", status: "failed", turnId: "turn", error: "Busy.",
-  });
+  const transient = { kind: "turnCompleted", status: "failed", turnId: "turn", error: "Lost.", transient: true };
+  for (const codexErrorInfo of [
+    "serverOverloaded", "internalServerError", { httpConnectionFailed: { httpStatusCode: null } },
+    { responseStreamDisconnected: { httpStatusCode: null } }, { responseStreamConnectionFailed: { httpStatusCode: 502 } },
+  ]) assert.deepEqual(complete({ status: "failed", error: { message: "Lost.", codexErrorInfo } }), transient, JSON.stringify(codexErrorInfo));
+  for (const codexErrorInfo of ["badRequest", "unauthorized", { httpConnectionFailed: { httpStatusCode: 401 } }]) {
+    assert.deepEqual(complete({ status: "failed", error: { message: "No.", codexErrorInfo } }), {
+      kind: "turnCompleted", status: "failed", turnId: "turn", error: "No.",
+    }, JSON.stringify(codexErrorInfo));
+  }
   assert.deepEqual(complete({ status: "completed", error: { message: "ignored" } }), { kind: "turnCompleted", status: "completed", turnId: "turn" });
 });

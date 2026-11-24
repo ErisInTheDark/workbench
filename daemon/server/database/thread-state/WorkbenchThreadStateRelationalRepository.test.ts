@@ -566,6 +566,11 @@ test("a thread error persists with its failed turn and disappears when the lifec
     assert.deepEqual(read(), failed);
     repository.writeRecords([record({ ...failed, error: "Different failure." })]);
     assert.deepEqual(read(), { ...failed, error: "Different failure." });
+    // Auto resume's arm is the lifecycle, so a restart must read back exactly what it waits for.
+    for (const armed of [{ ...failed, resumeAt: 5_000 }, { ...failed, resumeWhenReachable: true as const }, failed]) {
+      repository.writeRecords([record(armed)]);
+      assert.deepEqual(read(), armed);
+    }
     repository.writeRecords([record({ kind: "working", reason: "acceptedIntent", agent: { agentStatus: "working", turnId }, settled: false })]);
     assert.equal(read()?.kind, "working");
     assert.equal(database.prepare("SELECT error_text FROM workbench_thread_lifecycle WHERE thread_id = ?").pluck().get(threadId), null);

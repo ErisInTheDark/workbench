@@ -8,7 +8,8 @@
  * - default WorkbenchProviderHandle: forward operations through the current definition lease, move a merged thread's native session
  *   before its next turn, supply thread instruction selections, admit compaction-queue deliveries and the hidden compaction turn inside
  *   their compaction's admission, hold agent messages for the user instead of compacting (MCP events compact instead) or dropping their
- *   held questionnaire, queue other agent messages that find compaction due at the head of its queue, and wake waits after accepted steers.
+ *   held questionnaire, queue other agent messages that find compaction due at the head of its queue, wake waits after accepted steers,
+ *   and probe whether the provider's service is reachable.
  */
 import { randomUUID } from "node:crypto";
 import { logProcess } from "workbench-shared/process/process-log";
@@ -392,6 +393,10 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
         return provider.account.limits.read();
       }, `${this.key}: account.limits.read`),
     },
+  };
+
+  readonly reachability: Required<WorkbenchProvider>["reachability"] = {
+    probe: () => this.run(providerRegistrations[this.key], provider => provider.reachability?.probe() ?? null, `${this.key}: reachability.probe`),
   };
 
   private tool<T>(operation: (tools: NonNullable<WorkbenchProvider["tools"]>) => Promise<T>, label: string) {

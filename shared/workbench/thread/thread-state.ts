@@ -29,6 +29,7 @@
  * - DraftReferenceKindSchema/DraftReferenceKind: composer reference kinds an app draft can carry.
  * - WorkbenchThreadStateSnapshot/WorkbenchThreadStateRequest/WorkbenchThreadStateMutationResult/WorkbenchThreadTitleMutationResult: notification, intent, and acknowledgement types.
  * - WorkbenchLifecycleEvent/getWorkbenchLifecycleTurnId: lifecycle inputs, including provider failure text, and owning turn identity.
+ * - WorkbenchAutoResumeArm: what a failed turn's auto resume waits for: a time, or the provider becoming reachable.
  * - getWorkbenchAutoResumeCause: why auto resume may continue a lifecycle, if it may.
  * - WorkbenchThreadTargetSchema/WorkbenchThreadTarget: canonical blank, draft, provider, and parent-owned subagent identity.
  * - fromLegacyThreadIdentity: read an older daemon's `identity: { harness, threadId }` as a thread id and its provider.
@@ -280,6 +281,8 @@ const CanonicalNeedsAttentionLifecycleSchema = z.discriminatedUnion("reason", [
     settled: z.literal(false), turnId: z.string().min(1).brand<"WorkbenchTurnId">(),
     /** Set once the failure is attributed to a usage limit: when auto resume continues this thread, in ms. */
     resumeAt: z.number().int().nonnegative().optional(),
+    /** Set once the failure is attributed to a lost connection or temporary outage: auto resume continues once the provider is reachable. */
+    resumeWhenReachable: z.literal(true).optional(),
   }).strict(),
   z.object({ agent: AgentStatusSchema.extend({ agentStatus: z.literal("blocked") }), kind: z.literal("needsAttention"), reason: z.literal("agentBlocked"), settled: z.literal(false) }).strict(),
   /** The live turn waits only on a task slice the user must run. */
@@ -1102,6 +1105,8 @@ export function projectWorkbenchThreadClaimIntersections(
   return { plan: scoped("plan"), stashed: scoped("stashed") };
 }
 
+export type WorkbenchAutoResumeArm = number | "whenReachable";
+
 export type WorkbenchLifecycleEvent =
   | { kind: "acceptedIntent"; turnId: WorkbenchTurnId }
   | { kind: "userInputDelivered"; turnId: WorkbenchTurnId }
@@ -1115,11 +1120,13 @@ export type WorkbenchLifecycleEvent =
     kind: "turnCompleted"; status: "completed" | "interrupted" | "failed"; turnId: WorkbenchTurnId; error?: string;
     /** The provider's own word that this failure hit a usage limit; auto resume attributes it, the lifecycle ignores it. */
     usageLimit?: { resumeAt: number | null };
+    /** The provider's own word that this failure was a lost connection or temporary provider outage; auto resume attributes it. */
+    transient?: true;
     /** The thread holds MCP event subscriptions: ending without a status leaves it waiting for events, as a subagent's completes. */
     listening?: true;
   }
-  /** Auto resume attributed this failed turn to a usage limit (a time), or gave up on it (null). */
-  | { kind: "autoResumeScheduled"; turnId: WorkbenchTurnId; resumeAt: number | null }
+  /** Auto resume armed this failed turn for a usage limit (a time) or for the provider becoming reachable, or gave up on it (null). */
+  | { kind: "autoResumeScheduled"; turnId: WorkbenchTurnId; resume: WorkbenchAutoResumeArm | null }
   /** Live provider items arrived in this running turn. */
   | { kind: "providerTurnActive"; turnId: WorkbenchTurnId }
   | { kind: "recoveryFailed" }
@@ -1136,7 +1143,9 @@ export type WorkbenchLifecycleEvent =
 export function getWorkbenchAutoResumeCause(lifecycle: WorkbenchThreadLifecycle | null) {
   if (lifecycle?.kind !== "needsAttention") return null;
   if (lifecycle.reason === "interrupted") return "interrupted" as const;
-  return lifecycle.reason === "providerFailed" && lifecycle.resumeAt !== undefined ? "usageLimit" as const : null;
+  if (lifecycle.reason !== "providerFailed") return null;
+  if (lifecycle.resumeAt !== undefined) return "usageLimit" as const;
+  return lifecycle.resumeWhenReachable ? "transient" as const : null;
 }
 
 export function getWorkbenchLifecycleTurnId(lifecycle: WorkbenchThreadLifecycle | null) {
@@ -1248,8 +1257,9 @@ export function reduceWorkbenchThreadLifecycle(
     }
     case "autoResumeScheduled": {
       if (current?.kind !== "needsAttention" || current.reason !== "providerFailed" || current.turnId !== event.turnId) return current!;
-      const { resumeAt: _previous, ...failed } = current;
-      return event.resumeAt === null ? failed : { ...failed, resumeAt: event.resumeAt };
+      const { resumeAt: _previousAt, resumeWhenReachable: _previousReachable, ...failed } = current;
+      if (event.resume === null) return failed;
+      return event.resume === "whenReachable" ? { ...failed, resumeWhenReachable: true } : { ...failed, resumeAt: event.resume };
     }
     case "providerTurnActive": {
       if (current?.kind === "working" && currentTurnId === event.turnId) return current;

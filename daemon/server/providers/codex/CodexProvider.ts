@@ -12,6 +12,10 @@ import CodexApprovalReviewer, { codexReviewAvailability } from "./CodexApprovalR
 import createCodexIsolatedTransport from "./CodexIsolatedAppServerTransport";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import path from "node:path";
+import { probeHttpsHosts } from "../provider-reachability";
+
+/** Codex reaches ChatGPT's backend when signed in with ChatGPT and the OpenAI API with a key; either answering means the network is back. */
+const API_HOSTS = ["chatgpt.com", "api.openai.com"] as const;
 
 export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects, DaemonProviderNotification>()({
   access: "agent",
@@ -65,6 +69,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           guidance: { contains: sections => local.containsGlobalGuidance(sections) },
         },
         account: { limits: { read: () => configuration.accountLimits() }, signIn },
+        reachability: { probe: () => probeHttpsHosts(API_HOSTS) },
       } },
       start: () => undefined,
       hasPendingWork: () => singleFile.hasPendingWork(),

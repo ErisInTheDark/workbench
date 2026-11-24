@@ -64,6 +64,7 @@ import {
   workbenchThreadGitCommitKey,
   getWorkbenchThreadGitCommitHistory,
   projectWorkbenchThreadClaimIntersections,
+  type WorkbenchAutoResumeArm,
   type WorkbenchLifecycleEvent,
   type WorkbenchComposerProfileSelectionState,
   type WorkbenchDurableQuestionnaire,
@@ -704,8 +705,8 @@ export default class WorkbenchThreadStateController {
     return await this.applyLifecycle(projectId, threadId, { kind: "recoveryFailed" });
   }
 
-  async reportAutoResume(projectId: ProjectId, threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, resumeAt: number | null) {
-    return await this.applyLifecycle(projectId, threadId, { kind: "autoResumeScheduled", turnId, resumeAt });
+  async reportAutoResume(projectId: ProjectId, threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, resume: WorkbenchAutoResumeArm | null) {
+    return await this.applyLifecycle(projectId, threadId, { kind: "autoResumeScheduled", turnId, resume });
   }
 
   async reportAgentMessageHeld(projectId: ProjectId, threadId: WorkbenchThreadId) {

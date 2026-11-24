@@ -35,6 +35,7 @@ type ScenarioProcessEvent = Parameters<NonNullable<IsolatedWorkbenchOptions["pro
 
 /** A migrating boot checkpoints, verifies and migrates the whole copied database before it reports ready. */
 const MIGRATING_BOOT_READINESS_MS = 600_000;
+const ROUTINE_REQUEST = /^(?:reader|writer) /u;
 
 function reportLifecycleProcessEvent(event: ScenarioProcessEvent) {
   if (event.kind !== "diagnostic") return;
@@ -45,6 +46,8 @@ function reportLifecycleProcessEvent(event: ScenarioProcessEvent) {
     process.stdout.write(`[scenario:startup] reload source baseline ${status}\n`);
     return;
   }
+  // Slow ordinary requests while thousands of threads load are not migration evidence.
+  if (ROUTINE_REQUEST.test(event.diagnostic.operation)) return;
   const line = formatWorkbenchDatabaseDiagnostic(event.diagnostic);
   if (event.diagnostic.level === "warn") process.stderr.write(`[scenario:database] ${line}\n`);
   else process.stdout.write(`[scenario:database] ${line}\n`);

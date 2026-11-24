@@ -2,7 +2,7 @@
  * Exports:
  * - default CodexProviderObservations: translate admitted Codex ingress and quota snapshots into Workbench facts.
  * - CodexProviderPublication: public notification and typed shared-state facts beside retained native input.
- * - mapProviderLifecycleNotification: decode compatible Codex lifecycle events, including failed-turn messages, at the provider edge.
+ * - mapProviderLifecycleNotification: decode compatible Codex lifecycle events, including failed-turn messages and usage-limit or transient causes, at the provider edge.
  * - mapProviderTurnStartedNotification: decode compatible Codex turn starts at the provider edge.
  * - admitCodexTranscriptObservations/mapCodexTranscriptObservation: supply Codex identity evidence to shared admission.
  */
@@ -49,6 +49,24 @@ function timestamp(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? normalizeWorkbenchTimestampMs(value) : null;
 }
 
+const TRANSIENT_SERVER_ERRORS: ReadonlySet<string> = new Set(["serverOverloaded", "internalServerError"]);
+/** Connection variants carry the upstream status when one arrived: none, or a server-side one, means the failure was transient. */
+const TRANSIENT_CONNECTION_ERRORS: ReadonlySet<string> = new Set([
+  "httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts",
+]);
+const SERVER_ERROR_STATUS = 500;
+
+/** Codex already retried within the turn; these failures are a lost connection or a temporary provider outage. */
+function isTransientCodexError(info: unknown) {
+  if (typeof info === "string") return TRANSIENT_SERVER_ERRORS.has(info);
+  const variant = record(info);
+  if (!variant) return false;
+  const [key] = Object.keys(variant);
+  if (!key || !TRANSIENT_CONNECTION_ERRORS.has(key)) return false;
+  const status = record(variant[key])?.httpStatusCode;
+  return typeof status !== "number" || status >= SERVER_ERROR_STATUS;
+}
+
 /** User messages and Workbench agent messages both hand a thread new input; other tool output is passive context. */
 function isDeliveredInput(item: Record<string, unknown> | null) {
   return item?.type === "userMessage"
@@ -84,9 +102,11 @@ export function mapProviderLifecycleNotification(
     const message = turnError?.message;
     const error = status === "failed" && typeof message === "string" && message.trim() ? message.trim() : null;
     const usageLimited = status === "failed" && turnError?.codexErrorInfo === "usageLimitExceeded";
+    const transient = status === "failed" && isTransientCodexError(turnError?.codexErrorInfo);
     return turnId && (status === "completed" || status === "interrupted" || status === "failed")
       ? { event: {
         kind: "turnCompleted", status, turnId, ...(error ? { error } : {}), ...(usageLimited ? { usageLimit: { resumeAt: null } } : {}),
+        ...(transient ? { transient: true as const } : {}),
       }, threadId } : null;
   }
   if (notification.method === "questionnaire/requested") {

@@ -276,10 +276,11 @@ export default class WorkbenchTurnRuntimeFeature {
         return applied?.settings.model.trim() || null;
       },
       cacheExpiredBy: (threadId, at) => autoCompact.cacheExpiredBy(threadId, at),
+      reachable: async harness => await lookup.provider(harness).reachability?.probe() ?? null,
       readTurnStatuses: async threadId => (await transcriptReader.readPage({ threadId, cursor: null })).thread.turnHistory.flatMap(turn => turn.status ?? []),
-      setResumeAt: async (thread, turnId, resumeAt) => {
+      setResume: async (thread, turnId, resume) => {
         const identity = await lookup.identity(thread.threadId);
-        if (identity) await lookup.requireThreadState().controller.reportAutoResume(identity.projectId, thread.threadId, turnId, resumeAt);
+        if (identity) await lookup.requireThreadState().controller.reportAutoResume(identity.projectId, thread.threadId, turnId, resume);
       },
       resume: async ({ harness, threadId }, turnId, { whenCompactionDue, onHeld, onFailed }) => {
         const steers = await ports.run("threadActions", actions => actions.undeliveredUserSteers(threadId, turnId), "auto resume steers");

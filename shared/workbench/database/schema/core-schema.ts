@@ -485,8 +485,11 @@ export function defineThreadDomainCoreSchema(schemaVersion: number) {
       ],
     }),
   });
+  const transientResumeLifecycle = evolveTable(taskSliceLifecycle, {
+    add: { resume_when_reachable: booleanInteger().notNull().default(0) },
+  });
   const lifecycleHistory = defineTableHistory({
-    current: taskSliceLifecycle,
+    current: transientResumeLifecycle,
     versions: [
       ...workbenchThreadLifecycleHistory.versions,
       tableVersion({
@@ -523,6 +526,10 @@ export function defineThreadDomainCoreSchema(schemaVersion: number) {
       tableVersion({
         schemaVersion: databaseReleases.taskSlices.version, table: taskSliceLifecycle,
         migration: rebuildTable({ from: autoResumeLifecycle, to: taskSliceLifecycle }),
+      }),
+      tableVersion({
+        schemaVersion: databaseReleases.threadTransientResume.version, table: transientResumeLifecycle,
+        migration: addColumns({ from: taskSliceLifecycle, to: transientResumeLifecycle, columns: ["resume_when_reachable"] }),
       }),
     ],
   });

@@ -29,6 +29,8 @@ export default interface WorkbenchProvider {
   readonly interactions?: WorkbenchProviderInteractions;
   readonly tools?: WorkbenchProviderTools;
   readonly browse?: WorkbenchProviderBrowse;
+  /** Whether the provider's service answers connections right now, without spending a turn; null when it cannot tell. */
+  readonly reachability?: { probe(): Promise<boolean | null> };
   readonly account?: {
     limits: { read(): Promise<WorkbenchAccountLimits> };
     /** Sign the provider's own accounts in and out, writing the stores its native clients use. */
