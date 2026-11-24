@@ -9,6 +9,7 @@
 import type { WorkbenchApprovalFilesContext, WorkbenchApprovalReviewContext, WorkbenchUserInputRequest } from "workbench-shared/types";
 import { getThreadCommandDisplay, isBrowseCommandMatcherClaim } from "../../../workbench/thread/thread-command-matchers";
 import { useProject } from "../use-projects";
+import AlertBubble from "../AlertBubble";
 import { ShieldAlertIcon } from "../workbench-icons";
 import ThreadClaimedFileList from "./ThreadClaimedFileList";
 import ThreadCommandDisplay from "./ThreadCommandDisplay";
@@ -51,14 +52,9 @@ function ApprovalReview ({ review }: { review: WorkbenchApprovalReviewContext })
   const manual = review.outcome === "manual";
   const explanation = manual ? review.rationale : review.error;
   return (
-    <div className="flex items-start gap-2 rounded-[0.9rem] bg-danger/8 px-3 py-2.5">
-      <ShieldAlertIcon className="mt-0.5 shrink-0 text-danger" size={16} />
-      <div className="min-w-0 text-[0.88em] leading-[1.55]">
-        <span className="font-semibold text-danger">{manual ? "Auto-review sent this to you" : "Auto-review failed"}</span>
-        {manual ? <span className="text-fg/muted"> · {review.assessment}</span> : null}
-        {explanation ? <p className="m-0 mt-0.5 whitespace-pre-wrap break-words text-text">{explanation}</p> : null}
-      </div>
-    </div>
+    <AlertBubble level={manual ? "warning" : "error"} icon={<ShieldAlertIcon size={16} />}
+      title={manual ? "Auto-review sent this to you" : "Auto-review failed"} badge={manual ? review.assessment : null}
+      detail={explanation ? <span className="whitespace-pre-wrap break-words">{explanation}</span> : null} />
   );
 }
 

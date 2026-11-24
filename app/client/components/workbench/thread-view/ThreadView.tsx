@@ -15,6 +15,7 @@ import { useThread } from "../use-thread";
 import { useTranscript } from "../use-transcript";
 import { resolveThreadViewHandoff, type ThreadViewDisplay } from "./thread-view-handoff";
 import ThreadViewContent from "./ThreadViewContent";
+import ThreadViewUnavailable from "./ThreadViewUnavailable";
 import ThreadAnimationStyleContext from "./ThreadAnimationStyleContext";
 import { THREAD_ANIMATION_STYLES } from "../../../workbench/thread/thread-animation-styles";
 import WorkbenchLoadingSpinner from "../WorkbenchLoadingSpinner";
@@ -85,25 +86,15 @@ export default function ThreadView({ thread: fallbackThread, routeOwned = false,
   const missingDaemons = ThreadNetworkAccess.missing(shownSummary?.summary.facts.networkDaemonIds, reach);
   if (missingDaemons.length && !holdingDraft) {
     return (
-      <div className="flex h-full min-h-0 items-center justify-center px-6 py-8">
-        <div className="flex min-w-[16rem] max-w-full flex-col gap-2 rounded-[1.4rem] border border-fg-alpha/16 bg-fg/4 px-5 py-4 text-left">
-          <p className="m-0 flex items-center gap-2 text-[1rem] font-semibold leading-tight text-text"><NetworkIcon size={16} />Networked thread</p>
-          <p className="m-0 break-words text-sm text-text">
-            {shownSummary?.summary.row.title ? `"${shownSummary.summary.row.title}" is` : "This thread is"} networked with {missingDaemons.map(hostname).join(", ")}, which this app cannot reach. Open it from an app that reaches all of them.
-          </p>
-        </div>
-      </div>
+      <ThreadViewUnavailable icon={<NetworkIcon size={16} />} level="info" title="Can't open here"
+        detail={`Open it from an app that reaches ${missingDaemons.map(hostname).join(", ")}.`} />
     );
   }
   if (error && !holdingDraft) {
     return (
-      <div className="flex h-full min-h-0 items-center justify-center px-6 py-8">
-        <div role="alert" className="flex min-w-[16rem] max-w-full flex-col gap-2 rounded-[1.4rem] border border-danger bg-danger/10 px-5 py-4 text-left">
-          <p className="m-0 text-[1rem] font-semibold leading-tight text-text">Unable to open thread</p>
-          <p className="m-0 break-words text-sm text-text">{error}</p>
-          {props.threadOwnerContent ? <p className="m-0 text-sm">{props.threadOwnerContent}</p> : null}
-        </div>
-      </div>
+      <ThreadViewUnavailable level="error" title="Unable to open thread" detail={error}>
+        {props.threadOwnerContent}
+      </ThreadViewUnavailable>
     );
   }
   if (!display || !props.projectId || (!holdingDraft && (thread.status !== "ready" || !thread.head || active.status !== "ready" || !active.head))) return <WorkbenchLoadingSpinner label="Loading thread" />;

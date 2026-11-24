@@ -7,6 +7,7 @@
 import { useContext } from "react";
 
 import { describeGitArcFailure, type GitArcFailure } from "workbench-shared/workbench/git/git-arc-failures";
+import AlertBubble from "../AlertBubble";
 import ContextualProjectProvider from "../ContextualProjectProvider";
 import { useProject } from "../use-projects";
 import ProjectFileLinkList from "../ProjectFileLinkList";
@@ -101,39 +102,25 @@ export default function ThreadGitArcFailure({
       ? <>Commit <span className="font-medium">{failure.proposalTitle}</span> already exists at <ThreadInlineCode>{failure.commitSha.slice(0, 8)}</ThreadInlineCode>.</>
     : presentation.message;
 
+  const intersections = hasIntersectionFacts ? (
+    <div className="min-w-0" data-thread-git-arc-failure-intersections="inside-panel">
+      {failure.code === "planDrift" && failure.commits.length ? (
+        <ContextualProjectProvider id={resolvedProjectId}><ThreadGitArcCommitList commits={failure.commits} /></ContextualProjectProvider>
+      ) : null}
+      {conflicts.length && presentationContext?.threadId && hasClient ? (
+        <LiveConflictOwners conflicts={conflicts} threadId={presentationContext.threadId} />
+      ) : <MissingConflictOwners owners={conflicts.map(({ owner }) => owner)} />}
+    </div>
+  ) : null;
+
   return (
     <section
       className="mt-1.5"
       data-thread-git-arc-failure={failure.code}
     >
-      <div
-        className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 rounded-[0.45rem] bg-[color-mix(in_srgb,var(--danger)_6%,transparent)] px-2.5 py-1.5 text-danger"
-        data-thread-git-arc-failure-panel="true"
-      >
-        <GitArcConflictIcon className="col-start-1 row-start-1 shrink-0 self-center" size={16} />
-        <p className="col-start-2 row-start-1 m-0 min-w-0 leading-[1.45]" data-thread-git-arc-failure-message="true">{message}</p>
-        {presentation.userHint ? (
-          <p className="col-start-2 row-start-2 m-0 text-[0.78em] italic leading-[1.45] text-[color:color-mix(in_srgb,var(--danger)_78%,var(--text)_22%)]" data-thread-git-arc-failure-hint="true">
-            {presentation.userHint}
-          </p>
-        ) : null}
-        {hasIntersectionFacts ? (
-          <div
-            className="col-start-2 min-w-0 text-text"
-            data-thread-git-arc-failure-intersections="inside-panel"
-          >
-            {failure.code === "planDrift" && failure.commits.length ? (
-              <ContextualProjectProvider id={resolvedProjectId}><ThreadGitArcCommitList commits={failure.commits} /></ContextualProjectProvider>
-            ) : null}
-            {conflicts.length && presentationContext?.threadId && hasClient ? (
-              <LiveConflictOwners
-                conflicts={conflicts}
-                threadId={presentationContext.threadId}
-              />
-            ) : <MissingConflictOwners owners={conflicts.map(({ owner }) => owner)} />}
-          </div>
-        ) : null}
-      </div>
+      <AlertBubble level="error" icon={<GitArcConflictIcon size={16} />} title={message} detail={presentation.userHint}>
+        {intersections}
+      </AlertBubble>
       {hasOutsideFacts ? (
         <div className="mt-1 text-text" data-thread-git-arc-failure-facts="true">
           {rejectedPaths.length ? (

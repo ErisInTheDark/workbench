@@ -18,12 +18,12 @@ import { stepLabel, stepLabels } from "./thread-step";
 import ThreadStepRow from "./ThreadStepRow";
 import { isWorkbenchTaskSlicePending, type WorkbenchTaskSlice } from "workbench-shared/workbench/thread/thread-task-slice";
 import { shimmerTextClassName } from "../../../tailwind/shimmer-text-classes";
-import Disclosure from "../../ui/Disclosure";
 import FlushTextArea from "../../ui/FlushTextArea";
 import MarkdownRender from "../../ui/MarkdownRender";
 import PrimaryButton from "../../ui/PrimaryButton";
 import Tabs from "../../ui/Tabs";
 import Tooltip from "../../ui/Tooltip";
+import { AlertBubbleCard } from "../AlertBubble";
 import ProjectFilePath from "../ProjectFilePath";
 import {
   CheckIcon, LoaderIcon, PennantIcon, PennantOffIcon, SendHorizontalIcon, ShieldAlertIcon, SquareIcon, XIcon,
@@ -44,7 +44,8 @@ function outcomeLabel(slice: WorkbenchTaskSlice, runName: string | null) {
   }
 }
 
-function StopHeader({ agentName, onDone, onDrop, outcome, slice }: {
+/** The provider's stop as the card's alert rows: who stopped whom, its category and reason, then Done and Drop until resolved. */
+function stopRows({ agentName, onDone, onDrop, outcome, slice }: {
   agentName: string;
   onDone: () => void;
   onDrop: () => void;
@@ -53,26 +54,15 @@ function StopHeader({ agentName, onDone, onDrop, outcome, slice }: {
 }) {
   const stop = slice.stop;
   const provider = stop?.provider ?? "The provider";
-  const reason = stop?.explanation ?? (stop?.category ? null : `${provider} gave no reason.`);
-  return (
-    <div className="flex min-w-0 items-center gap-3 text-[0.86em] leading-[1.6]">
-      <div className="min-w-0 flex-1">
-        <p className="m-0 flex flex-wrap items-center gap-x-2">
-          <span className="font-semibold text-text">{provider} stopped {agentName}&apos;s response.</span>
-          {stop?.category ? (
-            <span className="rounded-full bg-amber-500/15 px-2 py-px text-[0.92em] text-amber-800 dark:text-amber-200">{stop.category}</span>
-          ) : null}
-        </p>
-        {reason ? <p className="m-0 text-fg/muted">{reason}</p> : null}
-      </div>
-      {outcome ? <span className="shrink-0 text-fg/muted">{outcome}</span> : (
-        <span className="flex shrink-0 items-center gap-1.5">
-          <PrimaryButton onClick={onDone} shape="compact"><CheckIcon className="mr-1.5" size={14} />Done</PrimaryButton>
-          <PrimaryButton holdToConfirmMs={DROP_HOLD_MS} onClick={onDrop} shape="compact" tone="danger"><XIcon className="mr-1.5" size={14} />Drop</PrimaryButton>
-        </span>
-      )}
-    </div>
-  );
+  return {
+    title: `${provider} stopped ${agentName}'s response.`,
+    badge: stop?.category,
+    detail: stop?.explanation ?? (stop?.category ? null : `${provider} gave no reason.`),
+    actions: outcome ? <span className="text-fg/muted">{outcome}</span> : <>
+      <PrimaryButton onClick={onDone} shape="compact"><CheckIcon className="mr-1.5" size={14} />Done</PrimaryButton>
+      <PrimaryButton holdToConfirmMs={DROP_HOLD_MS} onClick={onDrop} shape="compact" tone="danger"><XIcon className="mr-1.5" size={14} />Drop</PrimaryButton>
+    </>,
+  };
 }
 
 function Claims({ claims, held }: { claims: readonly string[]; held: boolean }) {
@@ -280,46 +270,40 @@ export default function ThreadTaskSlice({
   const pending = isWorkbenchTaskSlicePending(slice);
   const outcome = outcomeLabel(slice, runName);
   return (
-    <article
-      className="my-1.5 w-full overflow-hidden rounded-[1.15rem] border border-amber-500/25 bg-fg/2"
+    <AlertBubbleCard
+      {...stopRows({ agentName, onDone: () => { void onResolve("doneByUser"); }, onDrop: () => { void onResolve("dropped"); }, outcome, slice })}
       data-thread-task-slice={slice.state}
+      defaultOpen={pending}
+      icon={<ShieldAlertIcon size={16} />}
+      level="warning"
+      stateId={`task-slice:${slice.id}`}
     >
-      <Disclosure
-        chevronSide="end"
-        defaultOpen={pending}
-        leading={<ShieldAlertIcon className="text-amber-600 dark:text-amber-400" size={16} />}
-        leadingClassName="self-start mt-[0.2rem]"
-        stateId={`task-slice:${slice.id}`}
-        summary={<StopHeader agentName={agentName} onDone={() => { void onResolve("doneByUser"); }} onDrop={() => { void onResolve("dropped"); }} outcome={outcome} slice={slice} />}
-        summaryClassName={`bg-amber-500/10 ${PAD} py-2.5 [details[open]>&]:(border-b border-amber-500/20)`}
-      >
-        <div className={`space-y-1.5 ${PAD} py-3`}>
-          <p className="m-0 text-[0.9em] text-text"><span className="text-fg/muted">Sliced for you:</span> <span className="font-semibold">{slice.title}</span></p>
-          <Claims claims={slice.claims} held={pending} />
-        </div>
-        {!pending ? (
-          <div className={`bg-fg/4 ${PAD} py-3`}><MarkdownRender className="text-[0.86em]" markdown={slice.brief} /></div>
-        ) : run ? (
-          <Running
-            fallbackHarness={fallbackHarness}
-            getRunHref={getRunHref}
-            onOpen={() => onOpenRun(run.id)}
-            onStop={() => { void onStopRun(); }}
-            projectId={projectId}
-            tab={run}
-          />
-        ) : (
-          <Composer
-            brief={slice.brief}
-            fallbackHarness={fallbackHarness}
-            onListModels={onListModels}
-            onStart={onStart}
-            parentThreadId={parentThreadId}
-            projectId={projectId}
-            subscribeModelUpdates={subscribeModelUpdates}
-          />
-        )}
-      </Disclosure>
-    </article>
+      <div className={`space-y-1.5 ${PAD} py-3`}>
+        <p className="m-0 text-[0.9em] text-text"><span className="text-fg/muted">Sliced for you:</span> <span className="font-semibold">{slice.title}</span></p>
+        <Claims claims={slice.claims} held={pending} />
+      </div>
+      {!pending ? (
+        <div className={`bg-fg/4 ${PAD} py-3`}><MarkdownRender className="text-[0.86em]" markdown={slice.brief} /></div>
+      ) : run ? (
+        <Running
+          fallbackHarness={fallbackHarness}
+          getRunHref={getRunHref}
+          onOpen={() => onOpenRun(run.id)}
+          onStop={() => { void onStopRun(); }}
+          projectId={projectId}
+          tab={run}
+        />
+      ) : (
+        <Composer
+          brief={slice.brief}
+          fallbackHarness={fallbackHarness}
+          onListModels={onListModels}
+          onStart={onStart}
+          parentThreadId={parentThreadId}
+          projectId={projectId}
+          subscribeModelUpdates={subscribeModelUpdates}
+        />
+      )}
+    </AlertBubbleCard>
   );
 }

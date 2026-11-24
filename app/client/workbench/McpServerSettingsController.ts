@@ -36,14 +36,17 @@ export function mergeMcpServerChange(
 
 export interface McpServerSettingsState {
   settings: McpServerSettingsSnapshot | null;
-  /** The app's loopback origin when this browser runs on the app's machine; sign-in callbacks only reach it from there. */
-  loopbackOrigin: string | null;
+  /**
+   * The app's loopback origin when this browser runs on the app's machine, null elsewhere, undefined until known; sign-in
+   * callbacks only reach the loopback origin.
+   */
+  loopbackOrigin: string | null | undefined;
   busy: boolean;
   error: string;
 }
 
 export default class McpServerSettingsController {
-  private snapshot: McpServerSettingsState = { settings: null, loopbackOrigin: null, busy: false, error: "" };
+  private snapshot: McpServerSettingsState = { settings: null, loopbackOrigin: undefined, busy: false, error: "" };
   private readonly listeners = new Set<() => void>();
   private readonly stopSignInEvents: () => void;
   private generation = 0;

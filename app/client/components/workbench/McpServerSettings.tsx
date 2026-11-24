@@ -4,6 +4,7 @@
  *   API key, pick allowed tools, review always-allowed events and remove event subscriptions, edit a stdio (npm or cli) server's
  *   arguments and sealed environment, and add servers by URL, npm package or command; Workbench's own events get a row of their own
  *   once agents use them.
+ * - McpServerCard: one server's status card; away from the computer running Workbench, a sign-in it needs says where to do it.
  */
 "use client";
 
@@ -23,6 +24,7 @@ import { mcpToolLabel, mcpToolSharedPrefix } from "../../workbench/mcp-tool-labe
 import { readWorkbenchAppPort } from "../../workbench/app/workbench-app-port-client";
 import { useWorkbenchAppRpc } from "../../workbench/app/WorkbenchAppRpcContext";
 import IconButton, { iconButtonClassName } from "../ui/IconButton";
+import AlertBubble from "./AlertBubble";
 import FlushInput from "../ui/FlushInput";
 import MarkdownRender from "../ui/MarkdownRender";
 import PressDragMenu from "../ui/PressDragMenu";
@@ -230,8 +232,8 @@ function WorkbenchEventsCard({ events, controller, busy }: Omit<EventProps, "ser
   </WorkbenchSettingsStatusRow>;
 }
 
-function ServerCard({ server, controller, busy, loopbackOrigin, daemon, projectNamed }: ServerProps & {
-  loopbackOrigin: string | null;
+export function McpServerCard({ server, controller, busy, loopbackOrigin, daemon, projectNamed }: ServerProps & {
+  loopbackOrigin: string | null | undefined;
   daemon: WorkbenchDaemonClient;
   /** Whether the server's project, if any, is listed in this view under its own name. */
   projectNamed: boolean;
@@ -242,6 +244,7 @@ function ServerCard({ server, controller, busy, loopbackOrigin, daemon, projectN
   const [launchOpen, setLaunchOpen] = useState(false);
   const { tone, status } = presentStatus(server);
   const ready = server.catalog.status === "ready";
+  const signInElsewhere = server.catalog.status === "signInRequired" && loopbackOrigin === null;
   // Only offered tools count; picks the server no longer offers stay listed below but are not "enabled".
   const enabledCount = server.catalog.status === "ready"
     ? server.catalog.tools.filter(tool => server.allowedTools.includes(tool.name)).length : 0;
@@ -266,14 +269,15 @@ function ServerCard({ server, controller, busy, loopbackOrigin, daemon, projectN
     detail={`${sourceDetail(server.source)}${server.projectId && !projectNamed ? " · for a project not in the sidebar" : ""}`}
     error={server.catalog.status === "error" ? server.catalog.detail : ""}
     body={<>
+      {signInElsewhere ? <AlertBubble className="mt-2" level="info" icon={<KeyRoundIcon size={16} />}
+        title="Can't sign in here" detail="Authenticate from the computer running Workbench." /> : null}
       {keyOpen ? <ApiKeyFields server={server} controller={controller} busy={busy} onDone={() => setKeyOpen(false)} /> : null}
       {launchOpen && isStdio(server.source) ? <LaunchSettings server={server} source={server.source} controller={controller}
         busy={busy} daemon={daemon} onDone={() => setLaunchOpen(false)} /> : null}
       {toolsOpen && ready ? <ToolList server={server} controller={controller} busy={busy} /> : null}
       {eventsOpen ? <EventList serverId={server.id} events={server.events} controller={controller} busy={busy} /> : null}
     </>}>
-    {server.catalog.status === "signInRequired" ? <PrimaryButton shape="compact" disabled={busy || !loopbackOrigin}
-      title={loopbackOrigin ? undefined : "Sign in from the computer running Workbench"}
+    {server.catalog.status === "signInRequired" && !signInElsewhere ? <PrimaryButton shape="compact" disabled={busy || !loopbackOrigin}
       onClick={() => { void controller.startSignIn(server.id); }}><IconLabel icon={<KeyRoundIcon size={14} />}>Authenticate</IconLabel></PrimaryButton> : null}
     {ready ? <button type="button" aria-expanded={toolsOpen} onClick={() => setToolsOpen(open => !open)}
       className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[0.82em] text-text hover:bg-fg/6">
@@ -418,7 +422,7 @@ export default function McpServerSettings({ daemon, daemonId, projects }: {
           ? <WorkbenchEventsCard events={state.settings.workbench.events} controller={controller} busy={state.busy} /> : null}
         {servers.filter(server => scopeOf(server) === projectId).map(server =>
           <div key={server.id} className={entering.has(server.id) ? enterMotionClassName : ""}>
-            <ServerCard server={server} controller={controller} busy={state.busy} loopbackOrigin={state.loopbackOrigin} daemon={daemon}
+            <McpServerCard server={server} controller={controller} busy={state.busy} loopbackOrigin={state.loopbackOrigin} daemon={daemon}
               projectNamed={scopeOf(server) !== null} />
           </div>)}
         <AddServerCard controller={controller} busy={state.busy} projectId={projectId} onAdded={ids => setEntering(new Set(ids))} />
