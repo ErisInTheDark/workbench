@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchAppRuntimeOptions: process-owned compiler, database, logging, and port configuration.
- * - default WorkbenchAppRuntime: own the stable graph host, runtime facts, the relayed launch URL, reload ingress and its busy reason,
+ * - default WorkbenchAppRuntime: own the stable graph host, runtime facts, the relayed launch URL, reload operation wiring and its busy reason,
  *   and the process-lifetime vis origin listener.
  */
 import { createRequire } from "node:module";
@@ -15,11 +15,7 @@ import ReloadableNodeHost from "workbench-shared/reload/ReloadableNodeHost";
 import { createReloadableNodeModuleLoader } from "workbench-shared/reload/reloadable-node-loader";
 import type WorkbenchProcessLogger from "workbench-shared/process/WorkbenchProcessLogger";
 import resolveWorkbenchDataRoot from "workbench-shared/workbench-data-root";
-import {
-  WORKBENCH_RELOAD_SCOPE_PATTERN,
-  type WorkbenchReloadDirtSnapshot,
-  type WorkbenchReloadScope,
-} from "workbench-shared/reload/workbench-reload";
+import type { WorkbenchReloadDirtSnapshot } from "workbench-shared/reload/workbench-reload";
 
 import type { WorkbenchAppPortControl } from "../WorkbenchApp.ts";
 import type WorkbenchFrontendCompiler from "../WorkbenchFrontendCompiler.ts";
@@ -29,8 +25,6 @@ import type { AppRuntimeObjects } from "./app-runtime-objects.ts";
 import { projectWorkbenchAppRuntimeSnapshot } from "./workbench-app-runtime-snapshot.ts";
 import type WorkbenchDaemonSource from "../workspace/WorkbenchDaemonSource";
 
-const RUNTIME_PATH = "/api/workbench-app-runtime";
-const MAX_RELOAD_BODY_BYTES = 16_000;
 const requiredRegistrations = [
   "compiler", "database", "http", "logger", "network", "reloadController", "reloadDirt", "reloadOrchestrator", "state", "topology",
 ] as const satisfies readonly (keyof AppRuntimeObjects)[];
@@ -47,38 +41,6 @@ export interface WorkbenchAppRuntimeOptions {
   outputDirectoryPath: string;
   repositoryRootPath: string;
   requestProcessRestart?: () => Promise<void> | void;
-}
-
-function sendJson(response: ServerResponse, status: number, value: object) {
-  response.writeHead(status, {
-    "Cache-Control": "no-store",
-    "Content-Type": "application/json; charset=utf-8",
-  });
-  response.end(JSON.stringify(value));
-}
-
-async function readReloadScopes(request: IncomingMessage) {
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  for await (const chunk of request) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    bytes += buffer.length;
-    if (bytes > MAX_RELOAD_BODY_BYTES) throw new Error("App reload request is too large.");
-    chunks.push(buffer);
-  }
-  const value = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("App reload request is invalid.");
-  const record = value as Record<string, unknown>;
-  if (Object.keys(record).some((key) => key !== "scopes") || !Array.isArray(record.scopes)) {
-    throw new Error("App reload request is invalid.");
-  }
-  const scopes = record.scopes;
-  if (
-    !scopes.length
-    || scopes.length > 32
-    || scopes.some((scope) => typeof scope !== "string" || (!scope.startsWith("client:") && !scope.startsWith("host:")) || !WORKBENCH_RELOAD_SCOPE_PATTERN.test(scope))
-  ) throw new Error("App reload scopes are invalid.");
-  return [...new Set(scopes as string[])] as WorkbenchReloadScope[];
 }
 
 export default class WorkbenchAppRuntime {
@@ -155,6 +117,7 @@ export default class WorkbenchAppRuntime {
         read: () => host.get("reloadOrchestrator").read(),
         subscribe: listener => host.get("reloadOrchestrator").subscribe(listener),
         admitReloadAll: daemonId => host.get("reloadOrchestrator").admitReloadAll(daemonId),
+        admitReloadScopes: (daemonId, scopes) => host.get("reloadOrchestrator").admitReloadScopes(daemonId, scopes),
         admitPull: (daemonId, reload) => host.get("reloadOrchestrator").admitPull(daemonId, reload),
       },
       readControlDaemonFacts: () => {
@@ -428,51 +391,6 @@ export default class WorkbenchAppRuntime {
   async handleRequest(request: IncomingMessage, response: ServerResponse) {
     if (!await this.host.get("http").admitHttp(request, response)) return;
     const url = new URL(request.url ?? "/", "http://workbench.local");
-    if (url.pathname === RUNTIME_PATH && request.method === "POST") {
-      try {
-        const scopes = await readReloadScopes(request);
-        const hostScopes = scopes.filter(scope => scope.startsWith("host:"));
-        const clientScopes = scopes.filter(scope => scope.startsWith("client:"));
-        if (clientScopes.length && !clientScopes.includes("client:process") && !clientScopes.includes("client:install")) this.host.validateReloadScopes(clientScopes);
-        const admission = clientScopes.length ? this.host.get("reloadController").admit(
-          clientScopes,
-          this.options.requestProcessRestart,
-        ) : null;
-        if (hostScopes.length) {
-          try { await this.host.get("network").reloadHost(hostScopes); }
-          catch (error) { admission?.cancel(); throw error; }
-          if (!clientScopes.length) {
-            sendJson(response, 202, {
-              ok: true, state: "running", requestedScopes: hostScopes, queuedScopes: hostScopes,
-              appliedScopes: [], startedAt: Date.now(), completedAt: null, error: null,
-            });
-            return;
-          }
-        }
-        if (!admission) throw new Error("No app reload scopes were admitted.");
-        let acknowledged = false;
-        response.once("finish", () => {
-          acknowledged = true;
-          void admission.start().catch((error) => {
-            this.options.logger.log("app", { source: "RELOAD", subject: "app reload", status: "failed", error });
-          });
-        });
-        response.once("close", () => {
-          if (acknowledged || response.writableFinished) return;
-          admission.cancel();
-        });
-        sendJson(response, 202, {
-          ...admission.response,
-          requestedScopes: scopes,
-          queuedScopes: [...hostScopes, ...admission.response.queuedScopes],
-        });
-      } catch (error) {
-        sendJson(response, 400, {
-          error: error instanceof Error ? error.message.slice(0, 500) : "App reload request failed.",
-        });
-      }
-      return;
-    }
     await this.host.run(
       "http",
       async (router) => await router.handle(request, response),

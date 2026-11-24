@@ -35,6 +35,7 @@ test("connected devices can admit reload and update operations without app-manag
         read: () => IDLE_DEVICE_RELOAD_OPERATION,
         subscribe: () => () => {},
         admitReloadAll: () => admission("reload"),
+        admitReloadScopes: (_daemonId, scopes) => admission(`reload ${scopes.join(",")}`),
         admitPull: (_daemonId, reload) => admission(reload ? "pull-and-reload" : "pull"),
       },
     },
@@ -54,7 +55,7 @@ test("connected devices can admit reload and update operations without app-manag
   const client = new WebSocket(`${origin.replace(/^http/u, "ws")}/api/workbench-network/socket`, { origin });
   context.after(() => client.terminate());
   await once(client, "open");
-  const request = async (id: number, method: "app/reload/all" | "app/update/pull", params: object) => {
+  const request = async (id: number, method: "app/reload/all" | "app/reload/scopes" | "app/update/pull", params: object) => {
     const reply = once(client, "message");
     client.send(JSON.stringify({ id, method, params }));
     return JSON.parse((await reply)[0].toString()) as { result?: object; error?: { message: string } };
@@ -62,8 +63,9 @@ test("connected devices can admit reload and update operations without app-manag
   assert.deepEqual((await request(1, "app/reload/all", {})).result, { admitted: true });
   assert.deepEqual((await request(2, "app/update/pull", { reload: false })).result, { admitted: true });
   assert.deepEqual((await request(3, "app/update/pull", { reload: true })).result, { admitted: true });
+  assert.deepEqual((await request(4, "app/reload/scopes", { scopes: ["host:database", "client:runtime"] })).result, { admitted: true });
   await new Promise<void>(resolve => setImmediate(resolve));
-  assert.deepEqual(admitted, ["reload", "pull", "pull-and-reload"]);
+  assert.deepEqual(admitted, ["reload", "pull", "pull-and-reload", "reload host:database,client:runtime"]);
 });
 
 test("an idle app socket closes on grant revocation and state mutations cannot switch browser identity", async context => {

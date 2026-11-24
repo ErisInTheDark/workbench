@@ -1,5 +1,5 @@
 /*
- * No exports. Protect reload ordering, admission exclusivity and update failure/repair boundaries.
+ * No exports. Protect reload ordering (reload-all and picked scopes), admission exclusivity and update failure/repair boundaries.
  */
 import assert from "node:assert/strict";
 import { plainProcessLog } from "workbench-shared/process/process-log";
@@ -95,6 +95,36 @@ test("reload all completes daemon, host and client in order", async () => {
   await work;
   assert.deepEqual(events, ["daemon:server:workspace", "host:host:network", "client:client:http"]);
   assert.equal(owner.read().phase, "idle");
+});
+
+test("picked scopes reload exactly those scopes in daemon, host, client order without reading dirt", async () => {
+  const { owner, events } = harness({ readDaemonDirt: async () => { throw new Error("picked reloads must not read dirt"); } });
+  await owner.admitReloadScopes(undefined, ["client:runtime", "host:database", "server:turns", "server:topology"]).start();
+  assert.deepEqual(events, ["daemon:server:turns,server:topology", "host:host:database", "client:client:runtime"]);
+  assert.equal(owner.read().phase, "idle");
+});
+
+test("a failed picked step admits no app batch and frees the operation for a retry", async () => {
+  let admitted = 0;
+  const { owner, events, ports } = harness({ reloadHost: async () => { throw new Error("host rejected"); } });
+  const admitClient = ports.admitClient;
+  ports.admitClient = scopes => { admitted++; return admitClient(scopes); };
+  await owner.admitReloadScopes(undefined, ["host:database", "client:runtime"]).start();
+  assert.equal(admitted, 0);
+  assert.equal(owner.read().phase, "failed");
+  assert.equal(owner.read().error, "host rejected");
+  ports.reloadHost = async scopes => { events.push(`host:${scopes.join(",")}`); };
+  await owner.admitReloadScopes(undefined, ["host:database", "client:runtime"]).start();
+  assert.equal(admitted, 1);
+  assert.equal(owner.read().phase, "idle");
+});
+
+test("another device's picks keep only its server scopes", async () => {
+  const remote = DaemonIdSchema.parse("67e323d5-949a-4c41-956f-1fa28905f034");
+  const { owner, events } = harness({ isLocalDaemon: () => false });
+  await owner.admitReloadScopes(remote, ["host:network", "server:core", "client:http"]).start();
+  assert.deepEqual(events, ["daemon:server:core"]);
+  assert.throws(() => owner.admitReloadScopes(remote, ["client:http"]), /No reload scopes/u);
 });
 
 test("process restart is published before client execution and subsumes client nodes", async () => {

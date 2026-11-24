@@ -16,7 +16,6 @@ import type { PresentationDraftReference } from "workbench-shared/state/workbenc
 import {
   IDLE_DEVICE_RELOAD_OPERATION, type DeviceReloadOperation,
 } from "workbench-shared/reload/device-reload-operation";
-import { partitionReloadScopes } from "workbench-shared/reload/reload-scope-partition";
 import type { WorkbenchAppRuntimeStore, WorkbenchDaemonRuntimeStore } from "workbench-shared/types";
 import { DaemonIdSchema, type DaemonId } from "workbench-shared/workbench/identity";
 import type { WorkspaceDaemonFact } from "workbench-shared/workbench/workspace/workspace-observation";
@@ -182,13 +181,8 @@ export function useLocalReloadDevice({ appRuntime, daemonRuntime, sources, onAsk
   const pendingScopes = dirt?.pendingScopes ?? [];
   const ports: ReloadDevicePorts = {
     reloadScopes: scopes => ignoringInterruption(async () => {
-      const owners = partitionReloadScopes(scopes);
-      await Promise.all([
-        owners.client.length ? appRuntime?.reloadScopes(owners.client)
-          ?? Promise.reject(new Error("Workbench app reload controls are not ready.")) : undefined,
-        owners.server.length ? daemonRuntime?.reloadScopes(owners.server)
-          ?? Promise.reject(new Error("Workbench daemon reload controls are not ready.")) : undefined,
-      ]);
+      if (!appRuntime) throw new Error("Workbench app reload controls are not ready.");
+      await appRuntime.reloadScopes({ scopes });
     })(),
     reloadAll: ignoringInterruption(async () => {
       if (!appRuntime) throw new Error("Workbench app reload controls are not ready.");
@@ -287,7 +281,10 @@ export function useRemoteReloadDevices({ appRuntime, sources }: {
       local: false,
       plan: planReloadDevice({ local: false, dirt, update }),
       ports: {
-        reloadScopes: scopes => ignoringInterruption(() => runtime.reloadScopes(partitionReloadScopes(scopes).server))(),
+        reloadScopes: async scopes => {
+          if (!appRuntime) throw new Error("Workbench app reload controls are not ready.");
+          await appRuntime.reloadScopes({ scopes, daemonId });
+        },
         reloadAll: async () => {
           if (!appRuntime) throw new Error("Workbench app reload controls are not ready.");
           await appRuntime.reloadAll({ daemonId });

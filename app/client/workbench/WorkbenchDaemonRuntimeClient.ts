@@ -1,12 +1,10 @@
 /*
  * Exports:
  * - WorkbenchDaemonRuntimeClientOptions: app workspace and optional installation selection.
- * - default WorkbenchDaemonRuntimeClient: project source runtime facts and the checkout update position, and send app-routed reload intent.
+ * - default WorkbenchDaemonRuntimeClient: project source runtime facts and the checkout update position, and dismiss update failures.
  */
-import type { WorkbenchReloadResponse, WorkbenchReloadScope } from "workbench-shared/reload/workbench-reload";
 import type { ReloadDirtSnapshot as WorkbenchReloadDirtSnapshot } from "workbench-shared/reload/reload-dirt-scope";
 
-import { DaemonReloadResponseSchema } from "workbench-shared/workbench/daemon-reload";
 import { DaemonReloadDirtEnvelopeSchema } from "workbench-shared/reload/reload-dirt-scope";
 import reportClientSchemaError from "workbench-shared/workbench/report-client-schema-error";
 import type WorkbenchWorkspaceClient from "./app/WorkbenchWorkspaceClient";
@@ -93,27 +91,6 @@ export default class WorkbenchDaemonRuntimeClient {
         ...(this.options.daemonId ? { scope: { kind: "installation", daemonId: this.options.daemonId } } : {}),
       },
     });
-  }
-
-  async reloadScopes(scopes: readonly WorkbenchReloadScope[]): Promise<WorkbenchReloadResponse> {
-    const response = await this.options.workspace.rpc.requestRaw({
-      method: "workspace/daemon/reload", params: { daemonId: this.options.daemonId, request: { scopes: [...scopes] } },
-    });
-    const parsed = DaemonReloadResponseSchema.safeParse(response);
-    if (!parsed.success) {
-      reportClientSchemaError("Rejected Workbench reload admission response", parsed.error);
-      throw new Error("The Workbench reload admission response was invalid.");
-    }
-    return {
-      appliedScopes: parsed.data.appliedScopes,
-      completedAt: parsed.data.completedAt ?? null,
-      error: parsed.data.error ?? null,
-      ok: true,
-      queuedScopes: parsed.data.queuedScopes,
-      requestedScopes: parsed.data.requestedScopes,
-      startedAt: parsed.data.startedAt ?? null,
-      state: parsed.data.state,
-    };
   }
 
   dispose() {

@@ -31,7 +31,6 @@ import type { WorkbenchAppNetworkEvent } from "workbench-shared/http/workbench-a
 import { z } from "workbench-shared/schema";
 import { WorkbenchRpcRequestInterruptedError } from "workbench-shared/workbench/WorkbenchRpcSocketClient";
 import { WorkbenchRpcCancelSchema, WorkbenchRpcInflight } from "workbench-shared/workbench/rpc-cancellation";
-import { WORKBENCH_RELOAD_METHOD } from "workbench-shared/workbench/daemon-reload";
 import { workbenchNetworkActionKeepsAppConnection } from "workbench-shared/http/workbench-network";
 import type WorkbenchNetworkController from "../network/WorkbenchNetworkController.ts";
 import type WorkbenchNetworkRoutes from "../network/WorkbenchNetworkRoutes.ts";
@@ -159,7 +158,7 @@ export default class WorkbenchAppEventSocketController {
     runtime?: {
       read(): object;
       subscribe(listener: () => void): () => void;
-      operations?: Pick<WorkbenchAppReloadOrchestrator, "read" | "subscribe" | "admitReloadAll" | "admitPull">;
+      operations?: Pick<WorkbenchAppReloadOrchestrator, "read" | "subscribe" | "admitReloadAll" | "admitReloadScopes" | "admitPull">;
     };
     sources?: WorkbenchDaemonSources;
     workspace?: WorkbenchWorkspaceController;
@@ -345,12 +344,12 @@ export default class WorkbenchAppEventSocketController {
       const operation = inflight.run(input.id, async signal => {
         signal.addEventListener("abort", () => { cancelled = true; }, { once: true });
         if (!this.options.routes.admitSocket(request)) throw new Error("App network grant was revoked.");
-        if (input.method === "app/reload/all" || input.method === "app/update/pull") {
+        if (input.method === "app/reload/all" || input.method === "app/reload/scopes" || input.method === "app/update/pull") {
           const operations = this.options.runtime?.operations;
           if (!operations) throw new Error("App reload controls are unavailable.");
-          const admission = input.method === "app/reload/all"
-            ? operations.admitReloadAll(input.params.daemonId)
-            : operations.admitPull(input.params.daemonId, input.params.reload);
+          const admission = input.method === "app/reload/all" ? operations.admitReloadAll(input.params.daemonId)
+            : input.method === "app/reload/scopes" ? operations.admitReloadScopes(input.params.daemonId, input.params.scopes)
+              : operations.admitPull(input.params.daemonId, input.params.reload);
           // Do not retain this in pendingRequests: HTTP quiescence is part of the
           // reload being admitted, so awaiting its execution here would deadlock.
           setImmediate(() => {
@@ -365,11 +364,6 @@ export default class WorkbenchAppEventSocketController {
         if (input.method === "workspace/layout") {
           if (!workspace) throw new Error("Workspace layouts are unavailable.");
           return workspace.layout(input.params);
-        }
-        if (input.method === "workspace/daemon/reload") {
-          const source = input.params.daemonId ? this.options.sources?.get(input.params.daemonId) : this.options.sources?.attached;
-          if (!source) throw new WorkbenchRpcRequestInterruptedError("Selected daemon is unavailable; reload was not sent.", false);
-          return source.request<Json>(WORKBENCH_RELOAD_METHOD, input.params.request);
         }
         if (input.method === "workspace/thread/mutate") {
           if (!workspace) throw new Error("Workspace thread mutations are unavailable.");

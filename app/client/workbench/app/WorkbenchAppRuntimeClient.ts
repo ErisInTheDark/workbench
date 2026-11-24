@@ -1,10 +1,10 @@
 /*
  * Exports:
- * - WorkbenchAppRuntimeClientOptions: workspace facts, loaded bundle identity and reload handoff transport.
+ * - WorkbenchAppRuntimeClientOptions: workspace facts and loaded bundle identity.
  * - default WorkbenchAppRuntimeClient: project pushed runtime facts (incl. the update's predicted app scopes) and the app's
- *   reload/pull operation, and send reload, per-device reload-all and pull intents.
+ *   reload/pull operation, and send per-device picked-scope reload, reload-all and pull intents.
  */
-import type { WorkbenchReloadResponse, WorkbenchReloadScope } from "workbench-shared/reload/workbench-reload";
+import type { WorkbenchReloadScope } from "workbench-shared/reload/workbench-reload";
 import {
   IDLE_DEVICE_RELOAD_OPERATION, type DeviceReloadOperation,
 } from "workbench-shared/reload/device-reload-operation";
@@ -14,7 +14,6 @@ import type {
   WorkbenchAppRuntimeSnapshot,
   WorkbenchFrontendGeneration,
 } from "workbench-shared/types";
-import { DaemonReloadResponseSchema } from "workbench-shared/workbench/daemon-reload";
 import reportClientSchemaError from "workbench-shared/workbench/report-client-schema-error";
 import type WorkbenchWorkspaceClient from "./WorkbenchWorkspaceClient";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
@@ -29,13 +28,11 @@ const EMPTY: WorkbenchAppRuntimeSnapshot = {
 };
 
 export interface WorkbenchAppRuntimeClientOptions {
-  fetcher?: typeof fetch;
   loadedFrontendGeneration?: WorkbenchFrontendGeneration | null;
   workspace: WorkbenchWorkspaceClient;
 }
 
 export default class WorkbenchAppRuntimeClient {
-  readonly #fetcher: typeof fetch;
   readonly #listeners = new Set<() => void>();
   readonly #loadedFrontendGeneration: WorkbenchFrontendGeneration | null;
   readonly #workspace: WorkbenchWorkspaceClient;
@@ -46,8 +43,6 @@ export default class WorkbenchAppRuntimeClient {
   #operation: DeviceReloadOperation = IDLE_DEVICE_RELOAD_OPERATION;
 
   constructor(options: WorkbenchAppRuntimeClientOptions) {
-    const fetcher = options.fetcher ?? globalThis.fetch;
-    this.#fetcher = (input, init) => fetcher.call(globalThis, input, init);
     this.#loadedFrontendGeneration = options.loadedFrontendGeneration ?? null;
     this.#workspace = options.workspace;
   }
@@ -70,11 +65,15 @@ export default class WorkbenchAppRuntimeClient {
     await this.#admit({ method: "app/reload/all", params: daemonId ? { daemonId } : {} });
   }
 
+  async reloadScopes({ scopes, daemonId }: { scopes: readonly WorkbenchReloadScope[]; daemonId?: DaemonId }) {
+    await this.#admit({ method: "app/reload/scopes", params: daemonId ? { scopes: [...scopes], daemonId } : { scopes: [...scopes] } });
+  }
+
   async pull({ reload, daemonId }: { reload: boolean; daemonId?: DaemonId }) {
     await this.#admit({ method: "app/update/pull", params: daemonId ? { reload, daemonId } : { reload } });
   }
 
-  async #admit(intent: Extract<WorkbenchAppRpcIntent, { method: "app/reload/all" | "app/update/pull" }>) {
+  async #admit(intent: Extract<WorkbenchAppRpcIntent, { method: "app/reload/all" | "app/reload/scopes" | "app/update/pull" }>) {
     const parsed = WorkbenchAppOperationAdmissionSchema.safeParse(await this.#workspace.rpc.requestRaw(intent));
     if (!parsed.success) {
       reportClientSchemaError("Rejected Workbench app operation admission", parsed.error);
@@ -112,30 +111,6 @@ export default class WorkbenchAppRuntimeClient {
     this.#operationObservation = operationObservation;
     operationChanged();
     return this.#snapshot;
-  }
-
-  async reloadScopes(scopes: readonly WorkbenchReloadScope[]): Promise<WorkbenchReloadResponse> {
-    const response = await this.#fetcher("/api/workbench-app-runtime", {
-      body: JSON.stringify({ scopes }),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    });
-    if (!response.ok) throw new Error((await response.text()).slice(0, 1_000) || `App reload failed with ${response.status}.`);
-    const parsed = DaemonReloadResponseSchema.safeParse(await response.json());
-    if (!parsed.success) {
-      reportClientSchemaError("Rejected Workbench app reload response", parsed.error);
-      throw new Error("The Workbench app reload response was invalid.");
-    }
-    return {
-      appliedScopes: parsed.data.appliedScopes,
-      completedAt: parsed.data.completedAt ?? null,
-      error: parsed.data.error ?? null,
-      ok: true,
-      queuedScopes: parsed.data.queuedScopes,
-      requestedScopes: parsed.data.requestedScopes,
-      startedAt: parsed.data.startedAt ?? null,
-      state: parsed.data.state,
-    };
   }
 
   dispose() {

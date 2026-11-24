@@ -1,4 +1,4 @@
-/* No exports. Protect source-scoped runtime facts, ordered reload completion and app-routed intent. */
+/* No exports. Protect source-scoped runtime facts and ordered reload completion. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DaemonIdSchema } from "workbench-shared/workbench/identity";
@@ -40,21 +40,4 @@ test("newer runtime facts cannot be replaced by an old response and only success
   await update(8, ["server:core"]);
   assert.deepEqual(owner.getSnapshot().pendingScopes, []);
   assert.equal(socket.readyState, WebSocket.OPEN);
-});
-
-test("reload commands retain the selected daemon and do not infer completion from admission", async context => {
-  const f = createWorkspaceClientFixture();
-  const daemonId = DaemonIdSchema.parse("00000000-0000-4000-8000-000000000002");
-  const owner = new WorkbenchDaemonRuntimeClient({ workspace: f.workspace, daemonId });
-  context.after(() => { owner.dispose(); f.dispose(); });
-  const socket = await f.open();
-  let completed = false;
-  owner.subscribeServerReloadCompleted(() => { completed = true; });
-  const reload = owner.reloadScopes(["server:core"]);
-  const request = await socket.request("workspace/daemon/reload");
-  assert.deepEqual(request.params, { daemonId, request: { scopes: ["server:core"] } });
-  socket.reply(request, { appliedScopes: [], completedAt: null, error: null, ok: true,
-    queuedScopes: ["server:core"], requestedScopes: ["server:core"], startedAt: 1, state: "running" });
-  assert.equal((await reload).state, "running");
-  assert.equal(completed, false);
 });

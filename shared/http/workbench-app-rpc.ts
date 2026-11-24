@@ -4,7 +4,8 @@
  *   folder clones, and agent network approvals and grants).
  * - WorkbenchAppRuntimeResponseSchema: validated app reload and frontend projection.
  * - WorkbenchPresentationIntent/WorkbenchPresentationIntentSchema: browser-owned draft edits only.
- * - WorkbenchAppReloadAllRequestSchema/WorkbenchAppPullRequestSchema/WorkbenchAppOperationAdmissionSchema: app-sequenced reload-all and pull intents.
+ * - WorkbenchAppReloadAllRequestSchema/WorkbenchAppReloadScopesRequestSchema/WorkbenchAppPullRequestSchema/WorkbenchAppOperationAdmissionSchema:
+ *   app-sequenced reload-all, picked-scope reload and pull intents.
  */
 import { z } from "workbench-shared/schema";
 import { WorkbenchNetworkActionSchema } from "./workbench-network";
@@ -13,7 +14,6 @@ import { WORKBENCH_RELOAD_SCOPE_PATTERN } from "../reload/workbench-reload";
 import { ReloadDirtScopeSchema } from "../reload/reload-dirt-scope";
 import { PresentationMutationSchema, type PresentationMutation } from "../state/workbench-presentation-state";
 import { WorkbenchAppSettingsUpdateRequestSchema } from "./workbench-app-settings";
-import { DaemonReloadRequestSchema } from "../workbench/daemon-reload";
 import { DaemonIdSchema } from "../workbench/identity";
 import { GitPeerCloneSchema, GitPeerTransferSchema } from "../workbench/git/git-peer-contracts";
 import { WorkspaceObserveSchema, WorkspaceReleaseSchema, WorkspaceRetargetSchema } from "../workbench/workspace/workspace-observation";
@@ -43,6 +43,10 @@ export const WorkbenchAppRuntimeResponseSchema = z.object({
 
 /** `daemonId` selects whose server scopes and checkout; omitted means the attached daemon. */
 export const WorkbenchAppReloadAllRequestSchema = z.object({ daemonId: DaemonIdSchema.optional() }).strict();
+export const WorkbenchAppReloadScopesRequestSchema = z.object({
+  daemonId: DaemonIdSchema.optional(),
+  scopes: z.array(z.string().regex(WORKBENCH_RELOAD_SCOPE_PATTERN)).min(1).max(200),
+}).strict();
 export const WorkbenchAppPullRequestSchema = z.object({ daemonId: DaemonIdSchema.optional(), reload: z.boolean() }).strict();
 export const WorkbenchAppOperationAdmissionSchema = z.object({ admitted: z.literal(true) }).strict();
 
@@ -57,9 +61,6 @@ export const WorkbenchPresentationIntentSchema = PresentationMutationSchema.refi
 
 export const WorkbenchAppRpcRequestSchema = z.discriminatedUnion("method", [
   z.object({ id, method: z.literal("workspace/thread/action"), params: WorkspaceThreadActionSchema }).strict(),
-  z.object({ id, method: z.literal("workspace/daemon/reload"), params: z.object({
-    daemonId: DaemonIdSchema.optional(), request: DaemonReloadRequestSchema,
-  }).strict() }).strict(),
   z.object({ id, method: z.literal("workspace/command"), params: WorkspaceCommandSchema }).strict(),
   z.object({ id, method: z.literal("workspace/transcript"), params: WorkspaceTranscriptRequestSchema }).strict(),
   z.object({ id, method: z.literal("workspace/thread/mutate"), params: WorkspaceThreadMutationSchema }).strict(),
@@ -96,8 +97,9 @@ export const WorkbenchAppRpcRequestSchema = z.discriminatedUnion("method", [
     id, method: z.literal("app/port/read"),
     params: z.object({}).strict(),
   }).strict(),
-  // Both admit one app-owned sequence and answer immediately; progress is the `reloadOperation` observation.
+  // Each admits one app-owned sequence and answers immediately; progress is the `reloadOperation` observation.
   z.object({ id, method: z.literal("app/reload/all"), params: WorkbenchAppReloadAllRequestSchema }).strict(),
+  z.object({ id, method: z.literal("app/reload/scopes"), params: WorkbenchAppReloadScopesRequestSchema }).strict(),
   z.object({ id, method: z.literal("app/update/pull"), params: WorkbenchAppPullRequestSchema }).strict(),
 ]);
 export type WorkbenchAppRpcRequest = z.infer<typeof WorkbenchAppRpcRequestSchema>;

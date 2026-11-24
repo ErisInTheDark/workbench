@@ -3,14 +3,11 @@
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { EventEmitter } from "node:events";
 import { once } from "node:events";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import WorkbenchTemporaryDirectory from "../../../shared/WorkbenchTemporaryDirectory";
-import { Socket } from "node:net";
 import path from "node:path";
-import { Readable } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -74,34 +71,6 @@ async function observeWorkspace(socket: WebSocket, id: number, query: WorkspaceQ
   assert.ok(observation);
   assert.equal(observation.phase, "current", observation.failure ?? "Workspace observation failed.");
   return observation;
-}
-
-function localRequest(chunks: string[]) {
-  const request = Readable.from(chunks) as import("node:http").IncomingMessage;
-  const socket = new Socket();
-  Object.defineProperty(socket, "remoteAddress", { value: "127.0.0.1", configurable: true });
-  request.socket = socket;
-  request.headers = {};
-  return request;
-}
-class TestResponse extends EventEmitter {
-  body = "";
-  statusCode = 0;
-  writableFinished = false;
-
-  write(body: string) { this.body += body; return true; }
-
-  end(body?: string | Buffer) {
-    if (body !== undefined) this.body += body.toString();
-    this.writableFinished = true;
-    this.emit("finish");
-    return this;
-  }
-
-  writeHead(statusCode: number) {
-    this.statusCode = statusCode;
-    return this;
-  }
 }
 
 function runtime() {
@@ -251,6 +220,12 @@ test("reloads the database with a fresh repository constructor and no process re
     resolveReload = resolve;
     rejectReload = reject;
   });
+  // A failed reload never starts the replacement, so both waits must end with the logged failure.
+  const failReload = (line: string) => {
+    const failure = new Error(line.trim());
+    rejectReload(failure);
+    replacementStart.reject(failure);
+  };
   const daemonId = randomUUID();
   const target = new WorkbenchAppRuntime({
     appPort: {
@@ -341,10 +316,9 @@ test("reloads the database with a fresh repository constructor and no process re
     daemonEndpointPath: path.join(rootPath, "daemon", "runtime.json"),
     logger: new WorkbenchProcessLogger({
       color: false,
-      writeError: (line) => {
-        if (line.includes("RELOAD app reload failed")) rejectReload(new Error(line.trim()));
-      },
+      writeError: (line) => { if (line.includes("RELOAD")) failReload(line); },
       writeOutput: (line) => {
+        if (line.includes("RELOAD") && line.includes("failed")) failReload(line);
         if (!line.includes("RELOAD app nodes reloaded")) return;
         reloadLine = line;
         resolveReload();
@@ -415,13 +389,9 @@ test("reloads the database with a fresh repository constructor and no process re
     appSocket.send(JSON.stringify({ id: 5, method: "app/settings/update", params: { reactDevelopmentMode: true } }));
     assert.equal((await settingsResponse).error, undefined);
 
-    const request = localRequest([JSON.stringify({ scopes: ["client:database"] })]);
-    request.method = "POST";
-    request.url = "/api/workbench-app-runtime";
-    const response = new TestResponse();
+    // Replacing the HTTP node drops this socket, so the admission reply may never arrive; the reload is the evidence.
     const appClosed = once(appSocket, "close");
-    await target.handleRequest(request, response as unknown as import("node:http").ServerResponse);
-    assert.equal(response.statusCode, 202);
+    appSocket.send(JSON.stringify({ id: 8, method: "app/reload/scopes", params: { scopes: ["client:database"] } }));
     await replacementStart.promise;
     appSocket.terminate();
     await appClosed;

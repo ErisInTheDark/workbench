@@ -31,7 +31,7 @@ export interface AppProcessContext {
     key: Key, operation: (owner: AppRuntimeObjects[Key]) => Promise<Result> | Result,
   ): Promise<Result>;
   admitAppReload(scopes: string[], options?: { installFromSha?: string }): WorkbenchAppReloadAdmission;
-  reloadOperations: Pick<WorkbenchAppReloadOrchestrator, "read" | "subscribe" | "admitReloadAll" | "admitPull">;
+  reloadOperations: Pick<WorkbenchAppReloadOrchestrator, "read" | "subscribe" | "admitReloadAll" | "admitReloadScopes" | "admitPull">;
   readControlDaemonFacts(): { dirt: WorkbenchReloadDirtSnapshot | null; update: InstallationUpdate | null };
   isLocalDaemon(daemonId: DaemonId): boolean;
   outputDirectoryPath: string;

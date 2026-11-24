@@ -45,6 +45,8 @@ export interface WorkbenchAppReloadOrchestratorState {
   cancellation: AbortController | null;
 }
 
+const untimed = <Value>(_label: string, work: () => Promise<Value>) => work();
+
 export default class WorkbenchAppReloadOrchestrator {
   private readonly state: WorkbenchAppReloadOrchestratorState;
 
@@ -82,6 +84,17 @@ export default class WorkbenchAppReloadOrchestrator {
   admitReloadAll(daemonId?: DaemonId) {
     const remote = this.isRemote(daemonId);
     return this.admit("reloadAll", signal => this.reloadAll(daemonId, undefined, signal, remote), daemonId);
+  }
+
+  /** Reload exactly the picked scopes in reload-all's order; a remote daemon receives only its server scopes. */
+  admitReloadScopes(daemonId: DaemonId | undefined, scopes: readonly string[]) {
+    const remote = this.isRemote(daemonId);
+    const picked = remote ? scopes.filter(scope => scope.startsWith("server:")) : [...scopes];
+    if (!picked.length) throw new Error("No reload scopes were picked for this device.");
+    return this.admit("reloadAll", async signal => {
+      this.phase("reloading");
+      await this.reloadPartition(picked, untimed, daemonId, undefined, signal);
+    }, daemonId);
   }
 
   /**
@@ -172,6 +185,15 @@ export default class WorkbenchAppReloadOrchestrator {
     const app = remote ? [] : this.ports.readAppDirt().dirtyScopes;
     const scopes = [...app, ...daemon?.dirtyScopes ?? []].map(item => item.scope);
     if (pulled?.lockfileChanged && !remote) scopes.push("client:install");
+    await this.reloadPartition(scopes, timed, daemonId, pulled, signal);
+  }
+
+  /** Daemon, then host, then app: the app batch is admitted only once everything it may depend on has reloaded. */
+  private async reloadPartition(
+    scopes: string[],
+    timed: <Value>(label: string, work: () => Promise<Value>) => Promise<Value>,
+    daemonId?: DaemonId, pulled?: InstallationPullResult, signal?: AbortSignal,
+  ) {
     const partition = partitionReloadScopes(scopes, {
       installRestartsHost: scopes.includes("client:install") && await this.ports.installRestartsHost(),
     });
