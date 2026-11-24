@@ -170,9 +170,9 @@ export default function ThreadCommandSequence ({
                   cwd: segment.item.cwd,
                   durationMs: segment.item.durationMs,
                   exitCode: segment.item.exitCode,
-                  id: segment.item.id,
+                  item: segment.item,
                   outcome: getThreadCommandExecutionOutcome(segment.item.status, segment.item.exitCode),
-                  output: segment.item.aggregatedOutput ?? "",
+                  output: (item) => item.aggregatedOutput ?? "",
                 }}
               />
             );

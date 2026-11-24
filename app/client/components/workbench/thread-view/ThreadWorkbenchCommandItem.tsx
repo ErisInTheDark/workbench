@@ -182,7 +182,7 @@ export default function ThreadWorkbenchCommandItem({
         activeStartedAtMs={activeStartedAtMs}
         operation={operation.operation}
         renderRecord={renderRecallRecord}
-        source={{ cwd: threadCwdPath, durationMs: item.durationMs, exitCode: null, id: item.id, outcome, output }}
+        source={{ cwd: threadCwdPath, durationMs: item.durationMs, exitCode: null, item, outcome, output: getMcpOutput }}
       />
     );
   }

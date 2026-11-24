@@ -1,15 +1,17 @@
 /*
  * Exports:
  * - default ThreadContextCommandItem: a Thread Recall command or context alias as one step line (its recall glyph, summary,
- *   exit and duration) that opens into the recalled records. Keywords: thread recall, context, records, step.
- * - ThreadContextCommandSource: transport-neutral Thread Recall lifecycle and output data. Keywords: thread recall, CLI, MCP, source.
+ *   exit and duration) that opens into the recalled records, hydrating a deferred output body on open.
+ * - ThreadContextCommandSource: transport-neutral Thread Recall lifecycle data, its item and how to read its output.
  */
 "use client";
 
 import type { ReactNode } from "react";
 
+import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import ContextualProjectProvider from "../ContextualProjectProvider";
 import { useProject } from "../use-projects";
+import { useTranscript } from "../use-transcript";
 import {
   summarizeWorkbenchThreadRecallOutput,
   type WorkbenchThreadRecallOutputRecord,
@@ -29,18 +31,22 @@ import {
   BookSearchIcon,
 } from "../workbench-icons";
 import ThreadStepRow from "./ThreadStepRow";
+import ThreadDeferredBodyAlert from "./ThreadDeferredBodyAlert";
 import ThreadPreviewFrame from "./ThreadPreviewFrame";
 import ThreadRecallOutput from "./ThreadRecallOutput";
 import ThreadSummaryText from "./ThreadSummaryText";
 import { ThreadCommandSummary } from "./thread-view-primitives";
 
-export interface ThreadContextCommandSource {
+type RecordRenderer = (record: WorkbenchThreadRecallOutputRecord, index: number) => ReactNode;
+
+export interface ThreadContextCommandSource<Item extends ThreadItem> {
   cwd: string;
   durationMs: number | null;
   exitCode: number | null;
-  id: string;
+  item: Item;
   outcome: ThreadCommandExecutionOutcome;
-  output: string;
+  /** Reads an item's output; a deferred body reads empty until the step opens and hydrates it. */
+  output: (item: Item) => string;
 }
 
 function ThreadRecallIcon({
@@ -58,7 +64,41 @@ function ThreadRecallIcon({
   return <Icon size={16} />;
 }
 
-export default function ThreadContextCommandItem ({
+/** Mounts only when the step opens: mounting is what loads a deferred body. */
+function ThreadContextCommandBody<Item extends ThreadItem>({
+  renderRecord,
+  source,
+}: {
+  renderRecord: RecordRenderer;
+  source: ThreadContextCommandSource<Item>;
+}) {
+  const project = useProject.contextual();
+  const body = useTranscript.item(source.item);
+  const markdown = body.status === "ready" ? source.output(body.item).trim() : "";
+  return (
+    <ThreadPreviewFrame
+      backgroundClassName="before:bg-[linear-gradient(to_right,transparent,#8882_10%,#8882_90%,transparent)]"
+      contentClassName="mb-8 px-4 py-8"
+      edgeBleed="wide"
+      edgeOffset="none"
+      mode="panel"
+    >
+      {markdown ? (
+        <ContextualProjectProvider cwd={project?.cwd ?? source.cwd}>
+          <ThreadRecallOutput markdown={markdown} renderRecord={renderRecord} />
+        </ContextualProjectProvider>
+      ) : body.status === "loading" ? (
+        <p className="m-0 text-[0.92em] leading-[1.6] text-fg/muted">Loading recalled records…</p>
+      ) : body.status === "ready" ? (
+        <p className="m-0 text-[0.92em] leading-[1.6] text-fg/muted">No Thread Recall output captured.</p>
+      ) : (
+        <ThreadDeferredBodyAlert body={body} noun="Thread Recall output" />
+      )}
+    </ThreadPreviewFrame>
+  );
+}
+
+export default function ThreadContextCommandItem<Item extends ThreadItem> ({
   activeStartedAtMs,
   defaultOpen = false,
   operation,
@@ -68,12 +108,10 @@ export default function ThreadContextCommandItem ({
   activeStartedAtMs?: number | null;
   defaultOpen?: boolean;
   operation: WorkbenchThreadRecallOperation;
-  source: ThreadContextCommandSource;
-  renderRecord: (record: WorkbenchThreadRecallOutputRecord, index: number) => ReactNode;
+  source: ThreadContextCommandSource<Item>;
+  renderRecord: RecordRenderer;
 }) {
-  const project = useProject.contextual();
-  const markdown = source.output.trim();
-  const outputSummary = summarizeWorkbenchThreadRecallOutput(markdown);
+  const outputSummary = summarizeWorkbenchThreadRecallOutput(source.output(source.item).trim());
   const summaryDisplay = getThreadCommandOutcomeDisplay(
     getWorkbenchThreadRecallSummaryDisplay(operation, outputSummary),
     source.outcome,
@@ -95,23 +133,8 @@ export default function ThreadContextCommandItem ({
           ? <ThreadSummaryText key="exit" text={`exit ${source.exitCode}`} /> : null,
       ]}
       progress={{ durationMs: source.durationMs, startedAtMs: activeStartedAtMs, state: source.outcome }}
+      renderContent={() => <ThreadContextCommandBody renderRecord={renderRecord} source={source} />}
       summary={<ThreadCommandSummary display={summaryDisplay} />}
-    >
-      <ThreadPreviewFrame
-        backgroundClassName="before:bg-[linear-gradient(to_right,transparent,#8882_10%,#8882_90%,transparent)]"
-        contentClassName="mb-8 px-4 py-8"
-        edgeBleed="wide"
-        edgeOffset="none"
-        mode="panel"
-      >
-        {markdown ? (
-          <ContextualProjectProvider cwd={project?.cwd ?? source.cwd}>
-            <ThreadRecallOutput markdown={markdown} renderRecord={renderRecord} />
-          </ContextualProjectProvider>
-        ) : (
-          <p className="m-0 text-[0.92em] leading-[1.6] text-fg/muted">No Thread Recall output captured.</p>
-        )}
-      </ThreadPreviewFrame>
-    </ThreadStepRow>
+    />
   );
 }
