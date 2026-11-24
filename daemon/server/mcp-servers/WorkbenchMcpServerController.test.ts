@@ -890,6 +890,35 @@ test("a sign-in's code is exchanged only at the authorization server it started 
   }
 });
 
+test("credentials stored before issuer stamps still refresh silently, gaining the stamp without a new registration", async () => {
+  const provider = await startOAuthServer();
+  const { create, database, close } = setup({});
+  const owner = create({ connect: undefined });
+  const issuers = (table: string) => database.prepare(`SELECT issuer FROM ${table}`).all() as { issuer: string | null }[];
+  try {
+    const { servers: [server] } = await owner.update({ action: "add", url: provider.url });
+    const { authorizationUrl } = await owner.startSignIn({ id: server!.id, redirectUri: REDIRECT });
+    const state = new URL(authorizationUrl).searchParams.get("state")!;
+    await owner.finishSignIn({ state, code: provider.approve(authorizationUrl) });
+    database.exec("UPDATE mcp_server_oauth_clients SET issuer = NULL; UPDATE mcp_server_oauth_tokens SET issuer = NULL;");
+    provider.expireAccess();
+    const warnings: string[] = [];
+    installMcpSdkDiagnostics((_server, message) => { warnings.push(message); });
+
+    await owner.update({ action: "refresh", id: server!.id });
+    assert.equal((await owner.read()).servers[0]?.catalog?.status, "ready");
+    assert.ok(warnings.every(message => message.includes("no 'issuer' stamp")), JSON.stringify(warnings));
+    assert.equal(provider.counts.refreshes, 1);
+    assert.equal(provider.registrations.length, 1);
+    assert.deepEqual(issuers("mcp_server_oauth_clients"), [{ issuer: provider.issuer }]);
+    assert.deepEqual(issuers("mcp_server_oauth_tokens"), [{ issuer: provider.issuer }]);
+  } finally {
+    await owner.dispose();
+    close();
+    await provider.close();
+  }
+});
+
 test("a sign-in expires, a provider refusal stores nothing, and sign-out or a header credential drops OAuth rows", async () => {
   const provider = await startOAuthServer();
   const { create, database, close } = setup({});

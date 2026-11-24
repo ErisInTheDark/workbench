@@ -75,8 +75,11 @@ export default class McpServerOAuthProvider implements OAuthClientProvider {
   }
 
   async saveClientInformation(client: StoredOAuthClientInformation) {
-    if (this.mode.kind === "background") throw new McpServerSignInRequiredError();
-    await this.store.saveClient(this.mode.redirectUri, client);
+    if (this.mode.kind !== "background") return this.store.saveClient(this.mode.redirectUri, client);
+    // Background reads may restamp the stored registration (the SDK's issuer stamp), never register a new client.
+    const stored = await this.store.readClient();
+    if (stored?.client.client_id !== client.client_id) throw new McpServerSignInRequiredError();
+    await this.store.saveClient(stored.redirectUri, client);
   }
 
   tokens() {
