@@ -431,18 +431,18 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           // Another daemon's thread, reached only through that daemon's grant.
           if (!callerId || !callerCwd) throw new Error("Thread Recall of another daemon's thread needs its calling thread.");
           const caller = await networkCaller(callerId, callerCwd);
-          return plainText(await remoteThreadCall(caller, located.target, "read the history of", target => ({
+          return Response.json({ text: await remoteThreadCall(caller, located.target, "read the history of", target => ({
             kind: "recall", threadId: target.threadId, search: request.method === "POST", query: searchParams.toString(),
             body: request.method === "POST" && request.body ? JSON.stringify(request.body) : null,
-          }), signal));
+          }), signal) });
         }
         signal.throwIfAborted();
-        return await threadRecall.execute({
+        return await toolResultResponse(signal, async () => await threadRecall.execute({
           body: request.body,
           method: request.method,
           searchParams,
           threadId: located.identity.threadId,
-        }, signal);
+        }, signal));
       },
       executeNetworkRequest: async (body, signal) => {
         const request = WorkbenchNetworkRequestSchema.parse(body);
@@ -773,10 +773,10 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       roster: threadId => subagents.readRoster(threadId),
       isRemoteChild: async (parentThreadId, caller) => (await subagents.remote.parentsOf(caller)).includes(parentThreadId),
       remoteParentsOf: caller => subagents.remote.parentsOf(caller),
-      recall: async (call, signal) => await (await threadRecall.execute({
+      recall: async (call, signal) => (await threadRecall.execute({
         body: call.body === null ? undefined : JSON.parse(call.body) as unknown, method: call.search ? "POST" : "GET",
         relayed: true, searchParams: new URLSearchParams(call.query), threadId: call.threadId,
-      }, signal)).text(),
+      }, signal)).text,
       transcript: async (body, signal) => await (await transcriptCommands.execute({
         ...body, cwd: context.legacyMigrationProjectRoot, callerThreadId: null, provider: undefined,
       }, signal)).text(),

@@ -667,7 +667,7 @@ before(async () => {
     executeThreadRecallRequest: async (request) => {
       const body = JSON.stringify(request.body ?? {});
       requests.push({ body, method: request.method, url: request.path });
-      return Response.json({ method: request.method, ok: true, url: request.path });
+      return Response.json({ text: `recall page via ${request.method}`, structuredContent: { recordKinds: [], matches: null } });
     },
     getReloadScopeCatalog: () => reloadCatalog,
   }, undefined, undefined, new WorkbenchAgentCommandLogger({ writeLine: () => {} }));
@@ -826,7 +826,7 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
     body: { action: "search", cursor: "next-page", kinds: ["user-message", "commentary"], limit: 12, query: "normal commentary" },
     method: "POST",
     path: "/api/thread-context/thread%2F1?caller=ambient%2Fthread&cwd=C%3A%2Fworkspace",
-    responseKind: "native",
+    responseKind: "tool-result",
   });
   assert.equal((await parseWorkbenchAgentCliCommand([
     "thread", "recall", "search", "--thread", "thread/1", "--query", "needle", "--limit", "0",
@@ -1509,7 +1509,7 @@ test("runs the launcher transport and preserves the server response", async () =
     cwd: temporaryDirectoryPath,
     env,
   });
-  assert.match(result.stdout, /"ok":true/u);
+  assert.equal(result.stdout, "recall page via POST\n");
   assert.equal(result.stderr, "");
   assert.equal(requests.at(-1)?.url, `/api/thread-context/${recalledThreadId}`);
   assert.deepEqual(JSON.parse(requests.at(-1)?.body ?? "{}"), {

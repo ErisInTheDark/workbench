@@ -2,12 +2,13 @@
  * Exports:
  * - WorkbenchThreadRecallControllerRequest/WorkbenchThreadRecallControllerOptions: platform-neutral Thread Recall request and history ports.
  * - default WorkbenchThreadRecallController: read or search one thread's narrative through the history engine, recovering
- *   missing turns of the read window and any named expired turn from the provider once per request, and render bounded Markdown;
- *   and read a compaction handoff's narrative back to a named record or the latest brief.
+ *   missing turns of the read window and any named expired turn from the provider once per request, and render bounded Markdown
+ *   with its structured result; and read a compaction handoff's narrative back to a named record or the latest brief.
  */
 import { z } from "workbench-shared/schema";
 import { WORKBENCH_THREAD_RECALL_KINDS, type WorkbenchThreadRecallKind } from "workbench-shared/types";
 import type { ProofOfWorkChecklist } from "workbench-shared/workbench/thread/proof-of-work";
+import type { ThreadRecallResult } from "workbench-shared/workbench/thread/thread-recall-result";
 import {
   HistoryQuerySchema,
   readHistoryAnchor,
@@ -45,17 +46,6 @@ export interface WorkbenchThreadRecallControllerOptions {
 
 function readString(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
-}
-
-function markdownResponse(markdown: string) {
-  return new Response(markdown, { headers: { "Cache-Control": "no-store", "Content-Type": "text/markdown; charset=utf-8" } });
-}
-
-function errorResponse(error: unknown) {
-  return Response.json({ error: error instanceof Error ? error.message : "Unable to read Thread Recall." }, {
-    headers: { "Cache-Control": "no-store" },
-    status: 400,
-  });
 }
 
 function readKinds(values: readonly string[]) {
@@ -204,24 +194,28 @@ export default class WorkbenchThreadRecallController {
     return renderThreadRecallNarrative({ records, threadId: storedId, older });
   }
 
-  async execute(request: WorkbenchThreadRecallControllerRequest, signal: AbortSignal) {
-    try {
-      const threadId = readString(request.threadId);
-      if (!threadId) throw new Error("Thread Recall requires a threadId.");
-      signal.throwIfAborted();
-      if (request.method === "GET") {
-        const { kinds, query, walk } = this.#historyRequest(threadId, request.searchParams);
-        const { hiddenChecklists, storedId } = await this.#prepare(threadId, signal);
-        const { page, warnings } = await this.#readWindow({ ...query, hiddenChecklists, threads: [storedId] }, request.relayed ?? false, signal);
-        return markdownResponse(renderThreadRecallHistory({ kinds, page, threadId: storedId, turn: query.turn, walk, warnings }));
-      }
-      const { kinds, limit, query, text } = this.#searchRequest(threadId, await request.body);
-      const { hiddenChecklists, storedId } = await this.#prepare(threadId, signal);
-      const page = await this.options.queryHistory({ ...query, hiddenChecklists, threads: [storedId] });
-      return markdownResponse(renderThreadRecallSearch({ kinds, limit, page, query: text, threadId: storedId }));
-    } catch (error) {
-      if (signal.aborted) throw error;
-      return errorResponse(error);
-    }
+  /** One page as agent-facing Markdown and its structured result; rejects invalid requests before any history work. */
+  async execute(request: WorkbenchThreadRecallControllerRequest, signal: AbortSignal): Promise<{ text: string; structuredContent: ThreadRecallResult }> {
+    const threadId = readString(request.threadId);
+    if (!threadId) throw new Error("Thread Recall requires a threadId.");
+    signal.throwIfAborted();
+    const page = request.method === "GET"
+      ? await this.#history(threadId, request, signal)
+      : await this.#search(threadId, await request.body, signal);
+    return { text: page.text, structuredContent: page.result };
+  }
+
+  async #history(threadId: string, request: WorkbenchThreadRecallControllerRequest, signal: AbortSignal) {
+    const { kinds, query, walk } = this.#historyRequest(threadId, request.searchParams);
+    const { hiddenChecklists, storedId } = await this.#prepare(threadId, signal);
+    const { page, warnings } = await this.#readWindow({ ...query, hiddenChecklists, threads: [storedId] }, request.relayed ?? false, signal);
+    return renderThreadRecallHistory({ kinds, page, threadId: storedId, turn: query.turn, walk, warnings });
+  }
+
+  async #search(threadId: string, body: unknown, signal: AbortSignal) {
+    const { kinds, limit, query, text } = this.#searchRequest(threadId, body);
+    const { hiddenChecklists, storedId } = await this.#prepare(threadId, signal);
+    const page = await this.options.queryHistory({ ...query, hiddenChecklists, threads: [storedId] });
+    return renderThreadRecallSearch({ kinds, limit, page, query: text, threadId: storedId });
   }
 }

@@ -1,4 +1,4 @@
-/* Exports: none. Tests protect bounded narrative pages, provider recovery limits, search output and request validation. */
+/* Exports: none. Tests protect bounded narrative pages and their structured results, provider recovery limits, search output and request validation. */
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -25,6 +25,11 @@ type TurnObservation = Extract<WorkbenchTranscriptAtomicObservation, { kind: "tu
 type ItemObservation = Extract<WorkbenchTranscriptAtomicObservation, { kind: "item" }>;
 
 const threadId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-one");
+
+/** The kinds of the record tags a rendered page shows, in page order. */
+function recordKindsShown(page: string) {
+  return [...page.matchAll(/^<([a-z-]+) id="ref:/gmu)].map(match => match[1]);
+}
 
 function narrativeRecord(ref: string, kind: HistoryRecord["kind"] = "commentary"): HistoryRecord {
   return { ref, itemId: ref, kind, threadId, turnId: "turn", text: `content-${ref}`, retained: false };
@@ -196,7 +201,7 @@ test("recall shows filed proofs in order, by kind, by ref and by search, without
     { ...item("turn-new", "agent-after", "words after filing", "agent"), itemPosition: 4 },
   ] });
   try {
-    const page = await (await harness.get()).text();
+    const page = await (await harness.get()).text;
     const opening = page.indexOf("<proof-of-work ");
     assert.ok(page.indexOf("words before filing") < opening && opening < page.indexOf("words after filing"), page);
     assert.equal(page.split("<proof-of-work ").length, 2, "only the filing with visible proofs is a record");
@@ -204,28 +209,29 @@ test("recall shows filed proofs in order, by kind, by ref and by search, without
     assert.match(page, /Not applicable: plan\.dead_code/u);
     assert.doesNotMatch(page, /hiddentonenote|onlyhiddennote/u);
 
-    const filtered = await (await harness.get({ kind: "proof-of-work" })).text();
+    const filtered = await (await harness.get({ kind: "proof-of-work" })).text;
     assert.match(filtered, /zebrafinding/u);
     assert.doesNotMatch(filtered, /words before filing/u);
 
     const ref = /<proof-of-work id="ref:([^"]+)"/u.exec(page)![1]!;
-    assert.match(await (await harness.get({ around: ref })).text(), /zebrafinding/u);
+    assert.match(await (await harness.get({ around: ref })).text, /zebrafinding/u);
 
-    assert.match(await (await harness.search({ action: "search", query: "zebrafinding" })).text(), /<proof-of-work [^>]*>\n[^\n]*zebrafinding/u);
-    assert.doesNotMatch(await (await harness.search({ action: "search", query: "onlyhiddennote" })).text(), /<proof-of-work /u);
+    assert.match(await (await harness.search({ action: "search", query: "zebrafinding" })).text, /<proof-of-work [^>]*>\n[^\n]*zebrafinding/u);
+    assert.doesNotMatch(await (await harness.search({ action: "search", query: "onlyhiddennote" })).text, /<proof-of-work /u);
   } finally { harness.close(); }
 });
 
 test("an oversized newest record splits inside the budget and its older continuation resumes the unshown head", async () => {
   const harness = createHarness({ latestText: `LATEST_HEAD\n${"N".repeat(WORKBENCH_THREAD_RECALL_MAX_RESPONSE_CHARACTERS + 2_000)}\nLATEST_TAIL` });
   try {
-    const first = await (await harness.get()).text();
+    const { text: first, structuredContent } = await harness.get();
     assert.ok(first.length <= WORKBENCH_THREAD_RECALL_MAX_RESPONSE_CHARACTERS);
+    assert.deepEqual(structuredContent, { recordKinds: recordKindsShown(first), matches: null });
     assert.match(first, /LATEST_TAIL/u);
     assert.doesNotMatch(first, /LATEST_HEAD/u);
     const older = /Older: `wb thread recall --thread \S+ --before (\S+@\d+)`/u.exec(first)?.[1];
     assert.ok(older, first.slice(0, 600));
-    const second = await (await harness.get({ before: older })).text();
+    const second = await (await harness.get({ before: older })).text;
     assert.match(second, /LATEST_HEAD/u);
     assert.doesNotMatch(second, /LATEST_TAIL/u);
   } finally { harness.close(); }
@@ -234,7 +240,7 @@ test("an oversized newest record splits inside the budget and its older continua
 test("a never-materialised turn in the window is recovered once, then read from storage", async () => {
   const harness = createHarness();
   try {
-    const text = await (await harness.get()).text();
+    const text = await (await harness.get()).text;
     assert.match(text, /older matching user/u);
     assert.deepEqual(harness.materializations, ["turn-old"]);
     await harness.get();
@@ -249,7 +255,7 @@ test("retention-expired turns are never recovered from the provider and the page
     harness.database.prepare(`INSERT INTO thread_turn_payload_retention(turn_id, expired_at)
       SELECT turn_id, 1 FROM thread_items WHERE id = (SELECT MIN(id) FROM thread_items WHERE type = 'userMessage')`).run();
     harness.database.prepare("DELETE FROM thread_items WHERE type = 'userMessage'").run();
-    const text = await (await harness.get()).text();
+    const text = await (await harness.get()).text;
     assert.match(text, /expired by retention/u);
     assert.deepEqual(harness.materializations, ["turn-old"]);
   } finally { harness.close(); }
@@ -273,12 +279,12 @@ test("naming an expired turn recovers it and links its neighbours; unscoped walk
   const harness = createHarness();
   try {
     const oldTurnId = await expireOldTurn(harness);
-    const unscoped = await (await harness.get()).text();
+    const unscoped = await (await harness.get()).text;
     assert.deepEqual(harness.materializations, []);
     assert.ok(unscoped.includes(`--turn ${oldTurnId}`), unscoped);
     assert.doesNotMatch(unscoped, /wb transcript/u);
 
-    const named = await (await harness.get({ turn: oldTurnId })).text();
+    const named = await (await harness.get({ turn: oldTurnId })).text;
     assert.deepEqual(harness.materializations, ["turn-old"]);
     assert.match(named, /older matching user/u);
     assert.doesNotMatch(named, /latest agent words/u);
@@ -291,7 +297,7 @@ test("a relayed caller never recovers an expired turn", async () => {
   const harness = createHarness();
   try {
     const oldTurnId = await expireOldTurn(harness);
-    const text = await (await harness.get({ turn: oldTurnId }, true)).text();
+    const text = await (await harness.get({ turn: oldTurnId }, true)).text;
     assert.deepEqual(harness.materializations, []);
     assert.match(text, /own daemon/u);
   } finally { harness.close(); }
@@ -301,9 +307,7 @@ test("a failed recovery of a named turn still links its neighbours", async () =>
   const harness = createHarness({ failRecovery: true });
   try {
     await harness.get();
-    const response = await harness.get({ turn: oldTurnOf(harness) });
-    const text = await response.text();
-    assert.equal(response.status, 200, text);
+    const { text } = await harness.get({ turn: oldTurnOf(harness) });
     assert.match(text, /Provider recovery failed/u);
     assert.match(text, /Newer turn:/u);
   } finally { harness.close(); }
@@ -314,7 +318,7 @@ test("search admits that expired turns are outside its reach", async () => {
   try {
     await expireOldTurn(harness);
     while (harness.index.backfillStep());
-    const text = await (await harness.search({ action: "search", query: "nothing-like-this" })).text();
+    const text = await (await harness.search({ action: "search", query: "nothing-like-this" })).text;
     assert.match(text, /1 turn\(s\) expired by retention/u);
   } finally { harness.close(); }
 });
@@ -322,9 +326,7 @@ test("search admits that expired turns are outside its reach", async () => {
 test("a failed provider recovery still renders the page and names the failure", async () => {
   const harness = createHarness({ failRecovery: true });
   try {
-    const response = await harness.get();
-    const text = await response.text();
-    assert.equal(response.status, 200);
+    const { text } = await harness.get();
     assert.match(text, /latest agent words/u);
     assert.match(text, /Provider recovery failed for turn .*provider unavailable/u);
   } finally { harness.close(); }
@@ -334,14 +336,14 @@ test("search matches words in any order and prints an around command, while inva
   const harness = createHarness();
   try {
     while (harness.index.backfillStep());
-    const response = await harness.search({ action: "search", query: "words latest" });
-    const text = await response.text();
-    assert.equal(response.status, 200, text);
+    const { text, structuredContent } = await harness.search({ action: "search", query: "words latest" });
     assert.match(text, /latest agent words/u);
     assert.match(text, /Context: `wb thread recall --thread \S+ --around \S+`/u);
+    assert.deepEqual(structuredContent.recordKinds, recordKindsShown(text));
+    const matches = /^Matches: (\d+) with every term · (\d+) with some/mu.exec(text);
+    assert.deepEqual(structuredContent.matches, { complete: Number(matches?.[1]), partial: Number(matches?.[2]) });
     const before = harness.queries();
-    const invalid = await harness.search({ action: "search", query: "" });
-    assert.equal(invalid.status, 400);
+    await assert.rejects(harness.search({ action: "search", query: "" }), /Invalid Thread Recall search/u);
     assert.equal(harness.queries(), before);
   } finally { harness.close(); }
 });
@@ -349,8 +351,7 @@ test("search matches words in any order and prints an around command, while inva
 test("an unknown historical thread bootstraps through one null-turn materialisation", async () => {
   const harness = createHarness({ seeded: false });
   try {
-    const response = await harness.get();
-    assert.equal(response.status, 200, await response.clone().text());
+    await harness.get();
     assert.equal(harness.materializations[0], null);
   } finally { harness.close(); }
 });

@@ -4,9 +4,11 @@
  * - WorkbenchThreadRecallOutputSummary/WorkbenchThreadRecallRecordGroup: compact parsed result statistics for recall disclosures.
  * - parseWorkbenchThreadRecallOutput: split Markdown chrome from strict kind-tagged narrative records. Keywords: parser, HTML tags, fallback.
  * - summarizeWorkbenchThreadRecallOutput: count captured records and strict search-page metadata without inventing fallback semantics.
+ * - summarizeWorkbenchThreadRecallResult: the same statistics from a call's structured result, which ships even when its output does not.
  */
 
 import { WORKBENCH_THREAD_RECALL_KINDS, type WorkbenchThreadRecallKind } from "workbench-shared/types";
+import type { ThreadRecallResult } from "workbench-shared/workbench/thread/thread-recall-result";
 
 export interface WorkbenchThreadRecallOutputRecord {
   kind: WorkbenchThreadRecallKind;
@@ -22,7 +24,6 @@ export type WorkbenchThreadRecallOutputSegment =
 export type WorkbenchThreadRecallRecordGroup = "agent" | "plan" | "proof" | "questionnaire" | "user";
 
 export interface WorkbenchThreadRecallOutputSummary {
-  mode: "context" | "history" | "record" | "search";
   recordCount: number;
   recordCounts: Record<WorkbenchThreadRecallRecordGroup, number>;
   searchMatches: { shown: number; total: number } | null;
@@ -111,6 +112,25 @@ function getRecordGroup(kind: WorkbenchThreadRecallKind): WorkbenchThreadRecallR
   return "agent";
 }
 
+function summarize(
+  kinds: readonly WorkbenchThreadRecallKind[],
+  searchMatches: { shown: number; total: number } | null,
+): WorkbenchThreadRecallOutputSummary {
+  const recordCounts: WorkbenchThreadRecallOutputSummary["recordCounts"] = {
+    agent: 0,
+    plan: 0,
+    proof: 0,
+    questionnaire: 0,
+    user: 0,
+  };
+  for (const kind of kinds) recordCounts[getRecordGroup(kind)] += 1;
+  return {
+    recordCount: kinds.length,
+    recordCounts,
+    searchMatches: searchMatches && searchMatches.shown <= searchMatches.total ? searchMatches : null,
+  };
+}
+
 function parseCount(value: string | undefined) {
   if (!value) return null;
   const parsed = Number(value.replaceAll(",", ""));
@@ -138,31 +158,17 @@ export function summarizeWorkbenchThreadRecallOutput(markdown: string): Workbenc
   }).length;
   if (records.length !== expectedRecordCount) return null;
 
-  const recordCounts: WorkbenchThreadRecallOutputSummary["recordCounts"] = {
-    agent: 0,
-    plan: 0,
-    proof: 0,
-    questionnaire: 0,
-    user: 0,
-  };
-  for (const record of records) {
-    recordCounts[getRecordGroup(record.kind)] += 1;
-  }
-
   const current = mode === "search" ? SEARCH_MATCHES_PATTERN.exec(normalized) : null;
   const legacy = mode === "search" && !current ? LEGACY_SEARCH_MATCHES_PATTERN.exec(normalized) : null;
   const complete = parseCount(current?.[1]);
   const partial = parseCount(current?.[2]);
   const total = current ? (complete !== null && partial !== null ? complete + partial : null) : parseCount(legacy?.[1]);
   const shown = current ? records.length : parseCount(legacy?.[2]);
-  const searchMatches = total !== null && shown !== null && shown <= total
-    ? { shown, total }
-    : null;
+  return summarize(records.map(record => record.kind), total !== null && shown !== null ? { shown, total } : null);
+}
 
-  return {
-    mode,
-    recordCount: records.length,
-    recordCounts,
-    searchMatches,
-  };
+export function summarizeWorkbenchThreadRecallResult(result: ThreadRecallResult): WorkbenchThreadRecallOutputSummary {
+  return summarize(result.recordKinds, result.matches
+    ? { shown: result.recordKinds.length, total: result.matches.complete + result.matches.partial }
+    : null);
 }

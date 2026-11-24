@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - No production exports; Node tests cover strict Thread Recall output segmentation and fallback. Keywords: recall, parser, tags, test.
+ * - No production exports; Node tests cover strict Thread Recall output segmentation, fallback and summaries. Keywords: recall, parser, tags, test.
  */
 
 import assert from "node:assert/strict";
@@ -9,6 +9,7 @@ import { test } from "node:test";
 import {
   parseWorkbenchThreadRecallOutput,
   summarizeWorkbenchThreadRecallOutput,
+  summarizeWorkbenchThreadRecallResult,
 } from "./thread-recall-output.ts";
 
 test("parses tagged records between Markdown chrome in source order", () => {
@@ -47,33 +48,32 @@ test("leaves malformed and unknown tags as Markdown", () => {
   assert.deepEqual(parseWorkbenchThreadRecallOutput(markdown), [{ markdown, type: "markdown" }]);
 });
 
-test("summarises captured recall records by semantic speaker group", () => {
-  const summary = summarizeWorkbenchThreadRecallOutput([
-    "# Thread Recall History",
-    "",
-    '<user-message id="ref:user:one">',
-    "Question",
-    "</user-message>",
-    "",
-    '<user-steer id="ref:user:two">',
-    "Correction",
-    "</user-steer>",
-    "",
-    '<commentary id="ref:agent:one">',
-    "Progress",
-    "</commentary>",
-    "",
-    '<plan id="ref:plan:one">',
-    "Plan",
-    "</plan>",
-    "",
-    '<proof-of-work id="ref:call:one">',
-    "- **plan.verification:** ran it",
-    "</proof-of-work>",
-  ].join("\n"));
+const HISTORY_PAGE = [
+  "# Thread Recall History",
+  "",
+  '<user-message id="ref:user:one">',
+  "Question",
+  "</user-message>",
+  "",
+  '<user-steer id="ref:user:two">',
+  "Correction",
+  "</user-steer>",
+  "",
+  '<commentary id="ref:agent:one">',
+  "Progress",
+  "</commentary>",
+  "",
+  '<plan id="ref:plan:one">',
+  "Plan",
+  "</plan>",
+  "",
+  '<proof-of-work id="ref:call:one">',
+  "- **plan.verification:** ran it",
+  "</proof-of-work>",
+].join("\n");
 
-  assert.deepEqual(summary, {
-    mode: "history",
+test("summarises captured recall records by semantic speaker group", () => {
+  assert.deepEqual(summarizeWorkbenchThreadRecallOutput(HISTORY_PAGE), {
     recordCount: 5,
     recordCounts: {
       agent: 1,
@@ -114,7 +114,20 @@ test("summarises ranked search pages from complete and partial match counts", ()
   ].join("\n"));
   assert.ok(summary);
   assert.deepEqual(summary.searchMatches, { shown: 1, total: 1_207 });
-  assert.equal(summarizeWorkbenchThreadRecallOutput("# Thread Recall Context\n\nNo records in this window.")?.mode, "context");
+  assert.equal(summarizeWorkbenchThreadRecallOutput("# Thread Recall Context\n\nNo records in this window.")?.recordCount, 0);
+});
+
+test("a structured result summarises exactly like the page it describes, so deferred rows keep their counts", () => {
+  assert.deepEqual(
+    summarizeWorkbenchThreadRecallResult({
+      recordKinds: ["user-message", "user-steer", "commentary", "plan", "proof-of-work"], matches: null,
+    }),
+    summarizeWorkbenchThreadRecallOutput(HISTORY_PAGE),
+  );
+  assert.deepEqual(
+    summarizeWorkbenchThreadRecallResult({ recordKinds: ["commentary"], matches: { complete: 3, partial: 1_204 } }).searchMatches,
+    { shown: 1, total: 1_207 },
+  );
 });
 
 test("does not invent result semantics for malformed fallback output", () => {

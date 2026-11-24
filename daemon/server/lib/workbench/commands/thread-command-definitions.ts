@@ -81,7 +81,7 @@ const recallSearch = defineWorkbenchAgentCommand({
       ...(input.kinds?.length ? { kinds: input.kinds } : {}),
       ...(input.limit !== undefined ? { limit: input.limit } : {}),
       ...(input.cursor ? { cursor: input.cursor } : {}),
-    });
+    }, "tool-result");
   },
 });
 
@@ -120,7 +120,7 @@ const recall = defineWorkbenchAgentCommand({
         after: input.after ?? null, around: input.around ?? null, before: input.before ?? null, kind: input.kinds ?? [], turn: input.turn ?? null,
         ...recallCaller(callerThreadId, cwd),
       },
-    ));
+    ), "tool-result");
   },
 });
 

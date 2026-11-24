@@ -2,6 +2,7 @@
  * Exports:
  * - ThreadRecallWalk: which way a history page reads from its anchor.
  * - threadRecallTurnCommand: the exact command reading one turn.
+ * - ThreadRecallPage: a rendered page's Markdown and the structured result describing what it shows.
  * - renderThreadRecallHistory: fit one chronological narrative window into the response budget, splitting an oversized
  *   record at newline-preferred offsets, with exact older/newer continuation commands and adjacent-turn links.
  * - renderThreadRecallNarrative: render whole narrative records, unbudgeted, with the command reading older narrative.
@@ -11,6 +12,7 @@ import {
   WORKBENCH_THREAD_RECALL_MAX_RESPONSE_CHARACTERS,
   type WorkbenchThreadRecallKind,
 } from "workbench-shared/types";
+import type { ThreadRecallResult } from "workbench-shared/workbench/thread/thread-recall-result";
 import type { HistoryPage, HistoryRecord } from "../../../database/history/history-query-contract.ts";
 
 const MIN_PREFERRED_CHUNK_CHARACTERS = 1_000;
@@ -22,6 +24,8 @@ export type ThreadRecallWalk =
   | { direction: "before" | "after" | "around"; ref: string; offset: number | null };
 
 interface Chunk { record: HistoryRecord; start: number; end: number }
+
+export interface ThreadRecallPage { text: string; result: ThreadRecallResult }
 
 function commandValue(value: string) {
   return /^[A-Za-z0-9_./:@+-]+$/u.test(value) ? value : JSON.stringify(value);
@@ -116,7 +120,7 @@ export function renderThreadRecallHistory({ kinds, page, threadId, turn, walk, w
   turn: string | null;
   walk: ThreadRecallWalk;
   warnings: readonly string[];
-}) {
+}): ThreadRecallPage {
   const records = page.records;
   const anchorIndex = walk.direction === "latest" ? -1 : records.findIndex(record => record.ref === walk.ref);
   let chunks: Chunk[] = records.map(record => ({ record, start: 0, end: record.text.length }));
@@ -154,7 +158,7 @@ export function renderThreadRecallHistory({ kinds, page, threadId, turn, walk, w
       ? [{ ...only, start: cut(only.record.text, only.end, only.start, start => fits([{ ...only, start }])) }]
       : [{ ...only, end: cut(only.record.text, only.start, only.end, end => fits([{ ...only, end }])) }];
   }
-  return render(chunks);
+  return { text: render(chunks), result: { recordKinds: chunks.map(chunk => chunk.record.kind), matches: null } };
 }
 
 /** Whole records in order, with the command reading what precedes them when older narrative exists. */
@@ -180,7 +184,7 @@ export function renderThreadRecallSearch({ kinds, limit, page, query, threadId }
   page: Pick<HistoryPage, "records" | "nextCursor" | "search" | "coverage">;
   query: string;
   threadId: string;
-}) {
+}): ThreadRecallPage {
   const summary = page.search!;
   const perHit = Math.floor((WORKBENCH_THREAD_RECALL_MAX_RESPONSE_CHARACTERS - SEARCH_CHROME_CHARACTERS) / Math.max(1, page.records.length)) - SEARCH_HIT_CHROME_CHARACTERS;
   const excerpt = (text: string) => text.length > perHit ? `${text.slice(0, Math.max(0, perHit - 3))}...` : text;
@@ -203,5 +207,8 @@ export function renderThreadRecallSearch({ kinds, limit, page, query, threadId }
   if (markdown.length > WORKBENCH_THREAD_RECALL_MAX_RESPONSE_CHARACTERS) {
     throw new Error("Thread Recall search page exceeds the safe response budget.");
   }
-  return markdown;
+  return {
+    text: markdown,
+    result: { recordKinds: page.records.map(record => record.kind), matches: { complete: summary.complete, partial: summary.partial } },
+  };
 }

@@ -12,6 +12,7 @@ import { parseGitArcEditText } from "workbench-shared/workbench/git/git-arc-edit
 import { parseGitArcRestackText } from "workbench-shared/workbench/git/git-arc-restack";
 import { parseGitArcHistoryText } from "workbench-shared/workbench/git/git-arc-history";
 import reportClientSchemaError from "workbench-shared/workbench/report-client-schema-error";
+import { readThreadRecallResult } from "workbench-shared/workbench/thread/thread-recall-result";
 import type { WorkbenchSubagentSummary } from "workbench-shared/types";
 import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
 import { parseGitArcReceipt } from "workbench-shared/workbench/git/git-arc-receipts";
@@ -182,7 +183,10 @@ export default function ThreadWorkbenchCommandItem({
         activeStartedAtMs={activeStartedAtMs}
         operation={operation.operation}
         renderRecord={renderRecallRecord}
-        source={{ cwd: threadCwdPath, durationMs: item.durationMs, exitCode: null, item, outcome, output: getMcpOutput }}
+        source={{
+          cwd: threadCwdPath, durationMs: item.durationMs, exitCode: null, item, outcome, output: getMcpOutput,
+          result: readThreadRecallResult(item.result?.structuredContent),
+        }}
       />
     );
   }

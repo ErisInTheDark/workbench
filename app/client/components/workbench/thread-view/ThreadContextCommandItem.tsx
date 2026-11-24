@@ -2,18 +2,20 @@
  * Exports:
  * - default ThreadContextCommandItem: a Thread Recall command or context alias as one step line (its recall glyph, summary,
  *   exit and duration) that opens into the recalled records, hydrating a deferred output body on open.
- * - ThreadContextCommandSource: transport-neutral Thread Recall lifecycle data, its item and how to read its output.
+ * - ThreadContextCommandSource: transport-neutral Thread Recall lifecycle data, its item, how to read its output, and its structured result.
  */
 "use client";
 
 import type { ReactNode } from "react";
 
+import type { ThreadRecallResult } from "workbench-shared/workbench/thread/thread-recall-result";
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import ContextualProjectProvider from "../ContextualProjectProvider";
 import { useProject } from "../use-projects";
 import { useTranscript } from "../use-transcript";
 import {
   summarizeWorkbenchThreadRecallOutput,
+  summarizeWorkbenchThreadRecallResult,
   type WorkbenchThreadRecallOutputRecord,
 } from "../../../workbench/thread/thread-recall-output";
 import {
@@ -47,6 +49,8 @@ export interface ThreadContextCommandSource<Item extends ThreadItem> {
   outcome: ThreadCommandExecutionOutcome;
   /** Reads an item's output; a deferred body reads empty until the step opens and hydrates it. */
   output: (item: Item) => string;
+  /** The call's structured result, which ships even when its output is deferred; null falls back to parsing the output. */
+  result: ThreadRecallResult | null;
 }
 
 function ThreadRecallIcon({
@@ -111,7 +115,9 @@ export default function ThreadContextCommandItem<Item extends ThreadItem> ({
   source: ThreadContextCommandSource<Item>;
   renderRecord: RecordRenderer;
 }) {
-  const outputSummary = summarizeWorkbenchThreadRecallOutput(source.output(source.item).trim());
+  const outputSummary = source.result
+    ? summarizeWorkbenchThreadRecallResult(source.result)
+    : summarizeWorkbenchThreadRecallOutput(source.output(source.item).trim());
   const summaryDisplay = getThreadCommandOutcomeDisplay(
     getWorkbenchThreadRecallSummaryDisplay(operation, outputSummary),
     source.outcome,
