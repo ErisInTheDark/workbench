@@ -46,6 +46,10 @@ function snippet(text: string | undefined) {
   return collapsed.length > SNIPPET_CHARS ? `${collapsed.slice(0, SNIPPET_CHARS - 1)}…` : collapsed;
 }
 
+function isHtmlContentType(contentType: string) {
+  return contentType.includes("html");
+}
+
 function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
@@ -96,7 +100,8 @@ export default class WorkbenchWebController {
 
   async fetch(threadId: string, url: string, name: string | undefined, signal: AbortSignal): Promise<WebToolOutput<WebFetchResult>> {
     const fetched = await this.#fetch(threadId, url, name, signal);
-    return { text: `${formatWebFetchReceipt(fetched)}\nRead html with the html tools: outline, find, read.`, structuredContent: fetched };
+    const hint = isHtmlContentType(fetched.contentType) ? "\nRead html with the html tools: outline, find, read." : "";
+    return { text: `${formatWebFetchReceipt(fetched)}${hint}`, structuredContent: fetched };
   }
 
   /** The thread's copy of `url`, fetching it only when the thread has none. */
@@ -133,7 +138,7 @@ export default class WorkbenchWebController {
 
   async #fetch(threadId: string, url: string, name: string | undefined, signal: AbortSignal): Promise<WebFetchResult> {
     const download = await this.options.files.download(threadId, url, name, signal, { replace: true });
-    const title = download.contentType.includes("html") ? await this.#title(download.path) : undefined;
+    const title = isHtmlContentType(download.contentType) ? await this.#title(download.path) : undefined;
     return {
       path: download.path, url: download.url, contentType: download.contentType, bytes: download.bytes, ...title ? { title } : {},
     };
