@@ -44,7 +44,12 @@ export default function WorkbenchThreadPriorityDropZone({
       {({ selected }) => (
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 rounded-full transition-colors ${selected ? "bg-accent" : "bg-transparent"}`}
+          className={`
+            pointer-events-none absolute inset-0 rounded-full
+            transition-[background-color,transform,opacity] duration-200 ease-out
+            starting:(scale-x-0 opacity-0) motion-reduce:transition-none
+            ${selected ? "scale-y-150 bg-accent" : "bg-fg/10"}
+          `}
           data-thread-priority-drop-target={priority}
         />
       )}

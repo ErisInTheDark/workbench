@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchFolderSidebar: folder-scoped sidebar panel content with its folder picker above the children.
+ * - default WorkbenchFolderSidebar: folder-scoped sidebar panel content with its folder picker above the children, which
+ *   ease in when another folder is picked.
  */
 "use client";
 
@@ -9,6 +10,7 @@ import type { ReactNode } from "react";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import type { ProjectFolderOption } from "workbench-shared/workbench/project/project-folder-address";
 import WorkbenchProjectLocationMenu from "./WorkbenchProjectLocationMenu";
+import { textSwapMotionClassName } from "../../tailwind/enter-motion-classes";
 
 export default function WorkbenchFolderSidebar({
   children,
@@ -33,7 +35,7 @@ export default function WorkbenchFolderSidebar({
           selected={selected}
         />
       </div>
-      {children}
+      <div className={textSwapMotionClassName} key={selected ? `${selected.daemonId}/${selected.projectId}` : ""}>{children}</div>
     </section>
   );
 }

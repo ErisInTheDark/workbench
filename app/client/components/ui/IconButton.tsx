@@ -14,7 +14,8 @@ type IconButtonProps = {
   shape?: "circle" | "pill";
   size?: "compact" | "small" | "medium" | "font";
   tone?: "default" | "danger";
-  display?: "bordered" | "hover-border";
+  /** `bare` draws no border or hover fill, for controls whose surroundings show hover and selection. */
+  display?: "bordered" | "hover-border" | "bare";
   pendingHalo?: boolean;
 } & (
   | (Omit<ComponentPropsWithRef<"button">, "aria-label"> & { as?: "button" })
@@ -35,13 +36,16 @@ export function iconButtonClassName({
   return `
       inline-flex shrink-0 items-center justify-center rounded-full border bg-transparent text-fg/muted transition enabled:cursor-pointer
       ${pendingHalo ? "relative isolate" : ""}
-      [&:not(:disabled)]:hover:border-[color-mix(in_srgb,var(--text)_18%,transparent)] [&:not(:disabled)]:hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)]
+      ${display === "bare" ? "" : `
+        [&:not(:disabled)]:hover:border-[color-mix(in_srgb,var(--text)_18%,transparent)]
+        [&:not(:disabled)]:hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)]
+      `}
       focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft disabled:cursor-not-allowed disabled:opacity-45
       aria-pressed:text-text data-[thread-codeblock-toggle-state=active]:text-text
       data-[invalid=true]:bg-[color-mix(in_srgb,var(--danger)_14%,transparent)] data-[invalid=true]:text-danger
       data-[invalid=true]:hover:bg-[color-mix(in_srgb,var(--danger)_18%,transparent)] data-[invalid=true]:focus-visible:bg-[color-mix(in_srgb,var(--danger)_18%,transparent)]
       [&[data-invalid=true]_.save-icon-slash]:opacity-100 [&[data-invalid=true]_.save-icon-main]:opacity-45
-      ${display === "hover-border" ? "border-transparent" : "border-[color-mix(in_srgb,var(--text)_10%,transparent)]"}
+      ${display === "bordered" ? "border-[color-mix(in_srgb,var(--text)_10%,transparent)]" : "border-transparent"}
       ${sizeClassName}
       ${tone === "danger" ? "[&:not(:disabled)]:hover:text-danger" : "[&:not(:disabled)]:hover:text-text"}
     `;

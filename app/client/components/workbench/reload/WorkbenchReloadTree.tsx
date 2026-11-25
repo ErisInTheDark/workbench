@@ -2,7 +2,7 @@
  * Exports:
  * - default WorkbenchReloadTree: a device's dirty scopes nested under their nearest dirty ancestor, collapsed to roots, each
  *   row picked for the device's selected reload; a picked row covers everything beneath it, and with nothing picked every
- *   row shows as faintly included.
+ *   row shows as faintly included. Rows opening and closing animate their children.
  */
 "use client";
 
@@ -13,6 +13,9 @@ import Tooltip from "../../ui/Tooltip";
 import WorkbenchCheckbox from "../WorkbenchCheckbox";
 import { ChevronDownIcon } from "../workbench-icons";
 import ReloadImpactChips from "./ReloadImpactChips";
+import TickText from "../../ui/TickText";
+import { swapMotionClassName } from "../../../tailwind/enter-motion-classes";
+import useSidebarMotion from "../sidebar/use-sidebar-motion";
 import { reloadImpact } from "./reload-device";
 
 interface TreeProps {
@@ -38,11 +41,14 @@ function TreeNode({ node, parent, depth, covered, ...props }: TreeProps & {
   covered: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  // Each row owns its open state, so each row animates its own children.
+  const motion = useSidebarMotion();
   const { scope } = node;
   const pending = props.pendingScopes.has(scope.scope);
   const picked = props.picked.has(scope.scope);
   return (
-    <li>
+    <li ref={motion.container} className="relative" {...motion.motionKey(`scope:${scope.scope}`)}>
+      <div ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
       <div
         className="flex min-h-7 items-center gap-1 rounded-lg pr-0.5 hover:bg-fg/3"
         style={{ paddingLeft: `${depth * 0.85}rem` }}
@@ -59,7 +65,7 @@ function TreeNode({ node, parent, depth, covered, ...props }: TreeProps & {
         </button>
         <WorkbenchCheckbox
           checked={picked || covered || props.everything}
-          className={`block! shrink-0 px-1! py-0.5! ${props.everything ? "opacity-45 hover:opacity-100" : ""}`}
+          className={`shrink-0 px-1! py-0.5! ${props.everything ? "opacity-45 hover:opacity-100" : ""}`}
           disabled={props.disabled || covered}
           label={<span className="sr-only">Reload {scope.scope}</span>}
           onChange={next => props.onPick(scope.scope, props.everything || next)}
@@ -75,7 +81,7 @@ function TreeNode({ node, parent, depth, covered, ...props }: TreeProps & {
         </Tooltip>
         <ReloadImpactChips impact={reloadImpact([scope])} named={false} />
         {node.children.length && !open ? (
-          <span className="shrink-0 text-[0.72rem] text-fg/muted">+{node.size - 1}</span>
+          <TickText className={`shrink-0 text-[0.72rem] text-fg/muted ${swapMotionClassName}`} text={`+${node.size - 1}`} />
         ) : null}
       </div>
       {open && node.children.length ? (

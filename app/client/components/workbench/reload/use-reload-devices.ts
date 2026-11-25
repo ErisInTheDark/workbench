@@ -229,19 +229,31 @@ interface RemoteFacts {
   update: ReturnType<WorkbenchDaemonRuntimeClient["getUpdate"]>;
 }
 
-/** One runtime client per remote daemon, opened while mounted; workspace interests are shared across observers. */
+/**
+ * One runtime client per remote daemon, opened while mounted; workspace interests are shared across observers. A device
+ * joining or leaving keeps every other device's client, so their facts never blank and re-arrive.
+ */
 function useRemoteFacts(workspace: WorkbenchWorkspaceClient | null, remotes: readonly WorkspaceDaemonFact[]) {
   const ids = remotes.map(source => source.daemonId).join(",");
+  const opened = useRef<{ workspace: WorkbenchWorkspaceClient | null; runtimes: Map<DaemonId, WorkbenchDaemonRuntimeClient> }>(
+    { workspace: null, runtimes: new Map() });
   const runtimes = useMemo(() => new Map(workspace && ids
     ? ids.split(",").map(id => {
       const daemonId = DaemonIdSchema.parse(id);
-      return [daemonId, new WorkbenchDaemonRuntimeClient({ workspace, daemonId })] as const;
+      const kept = opened.current.workspace === workspace ? opened.current.runtimes.get(daemonId) : undefined;
+      return [daemonId, kept ?? new WorkbenchDaemonRuntimeClient({ workspace, daemonId })] as const;
     })
     : []), [ids, workspace]);
   useEffect(() => {
-    for (const runtime of runtimes.values()) void runtime.open();
-    return () => { for (const runtime of runtimes.values()) runtime.dispose(); };
-  }, [runtimes]);
+    const previous = opened.current.runtimes;
+    for (const [daemonId, runtime] of previous) if (runtimes.get(daemonId) !== runtime) runtime.dispose();
+    for (const [daemonId, runtime] of runtimes) if (previous.get(daemonId) !== runtime) void runtime.open();
+    opened.current = { workspace, runtimes };
+  }, [runtimes, workspace]);
+  useEffect(() => () => {
+    for (const runtime of opened.current.runtimes.values()) runtime.dispose();
+    opened.current = { workspace: null, runtimes: new Map() };
+  }, []);
   const subscribe = useCallback((listener: () => void) => {
     const releases = [...runtimes.values()].flatMap(runtime => [runtime.subscribe(listener), runtime.subscribeUpdate(listener)]);
     return () => { for (const release of releases) release(); };

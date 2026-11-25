@@ -21,6 +21,7 @@ import {
 import type { WorkbenchPinnedThreadSummaryEntry } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import Disclosure from "../ui/Disclosure";
+import { swapMotionClassName, textSwapMotionClassName } from "../../tailwind/enter-motion-classes";
 import WorkbenchRelativeTime from "./WorkbenchRelativeTime";
 import { workbenchThreadListLabelClassName } from "./workbench-class-names";
 import {
@@ -212,7 +213,6 @@ export default function WorkbenchThreadFolder({
       className={`${workbenchThreadListLabelClassName} pointer-events-auto min-w-0 flex-1 border-0 bg-transparent p-0 text-text [appearance:textfield] outline-none`}
       readOnly={isSaving}
       spellCheck={false}
-      title={error || "Edit folder name"}
       value={draftTitle}
       onBlur={() => {
         if (skipBlurCommitRef.current) {
@@ -234,13 +234,17 @@ export default function WorkbenchThreadFolder({
     <WorkbenchThreadListFullRowContent
       action={errorLabel}
       eyebrow={project ? <WorkbenchProjectLabel project={project} variant="thread" /> : undefined}
-      statusIcon={<StatusIcon className={status.statusClassName} size={14} />}
-      statusLabel={<span className={`truncate ${status.statusClassName}`}>{status.label}</span>}
+      statusIcon={<span className={`inline-flex ${swapMotionClassName}`} key={`icon:${status.label}`}>
+        <StatusIcon className={`transition-colors ${status.statusClassName}`} size={14} />
+      </span>}
+      statusLabel={<span className={`truncate transition-colors ${status.statusClassName} ${textSwapMotionClassName}`} key={`label:${status.label}`}>{status.label}</span>}
       metadata={priorityMarker}
-      timestamp={latestActivityAt === null ? null : <WorkbenchRelativeTime timestampMs={latestActivityAt} tooltip={false} />}
+      timestamp={latestActivityAt === null ? null : <WorkbenchRelativeTime tick timestampMs={latestActivityAt} tooltip={false} />}
       title={(
         <span className="flex min-w-0 items-center gap-1.5">
-          {open ? <FolderOpenIcon className="shrink-0" size={14} /> : <FolderClosedIcon className="shrink-0" size={14} />}
+          {open
+            ? <FolderOpenIcon className={`shrink-0 ${swapMotionClassName}`} key="open" size={14} />
+            : <FolderClosedIcon className={`shrink-0 ${swapMotionClassName}`} key="closed" size={14} />}
           {titleInput}
         </span>
       )}
@@ -291,9 +295,10 @@ export default function WorkbenchThreadFolder({
             targetTitle={folder.title}
           />
           <Disclosure
+            animated
             chevronClassName="hidden"
             className={`
-              relative z-10 rounded-[0.8rem] transition-[background-color,opacity]
+              relative z-10 rounded-[0.8rem] transition-[background-color,opacity] duration-200
               open:bg-[color-mix(in srgb, var(--text) 4%, transparent)]
               ${folder.section === "snoozed" ? "opacity-50 hover:opacity-100 open:opacity-100" : ""}
             `}

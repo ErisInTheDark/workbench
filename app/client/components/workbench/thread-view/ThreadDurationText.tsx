@@ -5,6 +5,7 @@
 "use client";
 
 import { formatDuration } from "workbench-shared/workbench/format-duration";
+import TickText from "../../ui/TickText";
 
 function joinClasses(...values: Array<string | undefined>) {
   return values.filter(Boolean).join(" ");
@@ -28,16 +29,7 @@ export default function ThreadDurationText({
     <span className={joinClasses(className)}>
       {value.split(" ").map((part, index, parts) => (
         <span key={index}>
-          <span className={EMPHASIS_CLASS}>
-            {[...part].map((character, characterIndex) => (
-              <span
-                className="inline-block animate-tick motion-reduce:animate-none"
-                key={`${characterIndex}:${character}`}
-              >
-                {character}
-              </span>
-            ))}
-          </span>
+          <TickText className={EMPHASIS_CLASS} text={part} />
           {index < parts.length - 1 ? " " : null}
         </span>
       ))}

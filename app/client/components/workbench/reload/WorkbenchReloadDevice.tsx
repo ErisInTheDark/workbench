@@ -4,7 +4,8 @@
  * - ReloadWords: a reload button's label, naming what it restarts and whether it migrates.
  * - default WorkbenchReloadDevice: one device as a disclosure: its name, a joined Reload | update pill (or one plain
  *   "Update & reload" with impact chips for update-only devices), and its dirt tree when open; picked tree rows turn
- *   Reload into reloading just those.
+ *   Reload into reloading just those. Its tree, status and actions animate as they change; an unreachable device says
+ *   why in its actions' place.
  */
 "use client";
 
@@ -20,6 +21,8 @@ import {
 } from "./reload-device";
 import { useReloadRequest, type ReloadDevicePorts, type ReloadDeviceState } from "./use-reload-devices";
 import WorkbenchReloadTree from "./WorkbenchReloadTree";
+import { swapMotionClassName, textSwapMotionClassName } from "../../../tailwind/enter-motion-classes";
+import useSidebarMotion from "../sidebar/use-sidebar-motion";
 
 const SIDEBAR_BUTTON = "!shrink-0 [&>span:first-of-type]:!inset-[3px]";
 
@@ -58,7 +61,9 @@ function DeviceActions({ local, plan, selection, disabled, running, ports, onRes
 }) {
   const shift = useNonTextInputShiftKey({ allowWhileTextInputFocused: true });
   if (running) {
-    return <PrimaryButton className={SIDEBAR_BUTTON} disabled pendingHalo shape="compact">{running}</PrimaryButton>;
+    return <PrimaryButton className={`${SIDEBAR_BUTTON} ${swapMotionClassName}`} disabled key={running} pendingHalo shape="compact">
+      {running}
+    </PrimaryButton>;
   }
   const reload = selection ?? plan.reload;
   const update = plan.update && !plan.update.blocked && !plan.issue ? plan.update : null;
@@ -118,10 +123,13 @@ function DeviceActions({ local, plan, selection, disabled, running, ports, onRes
   );
 }
 
-export default function WorkbenchReloadDevice({ device, startOpen = false }: {
+export default function WorkbenchReloadDevice({ device, motionKey, startOpen = false }: {
   device: ReloadDeviceState;
+  /** The key the device list animates it by. */
+  motionKey: string;
   startOpen?: boolean;
 }) {
+  const motion = useSidebarMotion();
   const { name, local, plan, pendingScopes, running, blockedBy, error, unavailable, ports, resolve: onResolve } = device;
   const [open, setOpen] = useState(startOpen);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
@@ -140,8 +148,14 @@ export default function WorkbenchReloadDevice({ device, startOpen = false }: {
   // The Reload button names its own impact; update-only devices preview what the update would do.
   const impact = plan.reload ? null : plan.update?.impact ?? null;
   const chips = impact && (impact.restarts.length || impact.migrates) ? <ReloadImpactChips impact={impact} /> : null;
-  const quiet = unavailable ?? (!plan.reload && !plan.update && !plan.issue && !running ? "up to date" : null);
+  const quiet = !unavailable && !plan.reload && !plan.update && !plan.issue && !running ? "up to date" : null;
   const blocked = blockedBy !== null || requesting;
+  const offered = expanded && selection ? selection : plan.reload;
+  const slotKey = unavailable && !running ? `off:${unavailable}` : running ? "running" : [
+    offered ? offered.danger ? "restart" : "reload" : "",
+    plan.update ? plan.update.blocked || plan.issue && !onResolve ? "quiet-update" : plan.issue ? "" : "update" : "",
+    plan.issue && onResolve ? "resolve" : "",
+  ].join(".");
   const shownError = requestError || error;
   const actions = (
     <DeviceActions
@@ -156,8 +170,9 @@ export default function WorkbenchReloadDevice({ device, startOpen = false }: {
     />
   );
   return (
-    <section className="border-b border-fg/8 py-1.5 last:border-b-0">
-      <div className="flex min-h-9 min-w-0 items-center gap-2">
+    <section ref={motion.container} className="relative border-b border-fg/8 py-1.5 last:border-b-0" {...motion.motionKey(motionKey)}>
+      <div ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
+      <div className="flex min-h-9 min-w-0 items-center gap-2" {...motion.motionKey("device:head")}>
         <button
           aria-expanded={hasTree ? expanded : undefined}
           className="flex min-w-0 flex-1 items-start gap-1 rounded-lg text-left enabled:cursor-pointer"
@@ -174,17 +189,23 @@ export default function WorkbenchReloadDevice({ device, startOpen = false }: {
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="truncate text-[0.92rem] font-semibold leading-6 text-text">{name}</span>
             {chips || quiet ? (
-              <span className="flex min-h-3 items-center text-[0.72rem] text-fg/muted">{chips ?? quiet}</span>
+              <span className={`flex min-h-3 items-center text-[0.72rem] text-fg/muted ${textSwapMotionClassName}`}
+                key={quiet ?? "chips"}>{chips ?? quiet}</span>
             ) : null}
           </span>
         </button>
-        {/* A running operation keeps its label even after its device drops off, so the wait stays visible. */}
-        {unavailable && !running ? null : blockedBy && !running ? (
-          <Tooltip content={blockedBy}><span className="flex shrink-0">{actions}</span></Tooltip>
-        ) : actions}
+        {/* One slot: what the device offers, or why it can't be reached; a change swaps it as a whole. */}
+        <span className="flex shrink-0" key={slotKey} {...motion.motionKey(`device:actions:${slotKey}`)}>
+          {/* A running operation keeps its label even after its device drops off, so the wait stays visible. */}
+          {unavailable && !running ? (
+            <span className="pr-1 text-[0.74rem] text-fg/muted">{unavailable}</span>
+          ) : blockedBy && !running ? (
+            <Tooltip content={blockedBy}><span className="flex shrink-0">{actions}</span></Tooltip>
+          ) : actions}
+        </span>
       </div>
       {expanded ? (
-        <div className="pb-1 pt-0.5">
+        <div className="pb-1 pt-0.5" {...motion.motionKey("device:tree")}>
           <WorkbenchReloadTree
             disabled={blocked}
             everything={selection === null}
@@ -195,7 +216,7 @@ export default function WorkbenchReloadDevice({ device, startOpen = false }: {
           />
         </div>
       ) : null}
-      {shownError ? <p className="m-0 pl-6 pt-1 text-[0.74rem] leading-4 text-danger">{shownError}</p> : null}
+      {shownError ? <p className="m-0 pl-6 pt-1 text-[0.74rem] leading-4 text-danger" {...motion.motionKey("device:error")}>{shownError}</p> : null}
     </section>
   );
 }

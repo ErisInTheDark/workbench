@@ -2,6 +2,7 @@
  * Exports:
  * - GitObjectOpen: opens a commit, stash or the changes in a git tab, replacing the preview tab or as a kept one.
  * - GitMenuObject: the commit or stash a sidebar row was right-clicked on.
+ * - StashLeaving: hears a stash the user restores or drops, from the request to its answer.
  * - default useGitObjectMenu: right-click menus for history and stash rows: open (here or kept), restore and hold-drop for
  *   stashes, copy sha and message. A restore that leaves conflicts opens the changes; a failed move opens the stash itself.
  */
@@ -19,7 +20,10 @@ export type GitMenuObject = { kind: "commit" | "stash"; sha: string; named: bool
 
 const DROP_HOLD_MS = 1_000;
 
-export default function useGitObjectMenu(location: ProjectLocationReference, open: GitObjectOpen) {
+/** A stash the user moved away: it leaves the list at once, `done` once the folder answered, `failed` to bring it back. */
+export type StashLeaving = (sha: string, phase: "pending" | "done" | "failed") => void;
+
+export default function useGitObjectMenu(location: ProjectLocationReference, open: GitObjectOpen, onStashLeaving: StashLeaving) {
   const menu = useWorkbenchContextMenu();
   const daemon = useWorkbenchDaemonClient();
   return useCallback((event: MouseEvent, object: GitMenuObject) => {
@@ -27,10 +31,13 @@ export default function useGitObjectMenu(location: ProjectLocationReference, ope
     const target = { kind: object.kind, sha: object.sha };
     const copy = (text: string) => { void navigator.clipboard.writeText(text); };
     const move = async (action: "restoreStash" | "dropStash") => {
+      onStashLeaving(object.sha, "pending");
       try {
         const result = await daemon.git.mutateRef({ projectId: location.projectId, action, sha: object.sha });
+        onStashLeaving(object.sha, "done");
         if (result.status === "complete" && result.conflicts.length) open({ kind: "changes" }, "preview");
       } catch {
+        onStashLeaving(object.sha, "failed");
         open(target, "preview");
       }
     };
@@ -55,5 +62,5 @@ export default function useGitObjectMenu(location: ProjectLocationReference, ope
       x: event.clientX, y: event.clientY,
       menu: { id: `git-${object.kind}:${object.sha}`, label: object.kind === "stash" ? "Stash" : "Commit", items },
     });
-  }, [daemon, location, menu, open]);
+  }, [daemon, location, menu, onStashLeaving, open]);
 }

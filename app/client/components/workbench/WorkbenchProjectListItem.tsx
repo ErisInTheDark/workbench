@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchProjectListItem: canonical compact project row with status counts or relative time and an optional
- *   context menu, or a non-navigating preview of the same row that keeps its project tooltip.
+ * - default WorkbenchProjectListItem: canonical compact project row with status counts or a ticking relative time (easing
+ *   between them) and an optional context menu, or a non-navigating preview of the same row that keeps its project tooltip.
  */
 "use client";
 
@@ -12,6 +12,7 @@ import { useWorkbenchProjectNavigation } from "../../workbench/navigation/use-wo
 import type { DisplaySidebarProject, LogicalSidebarProject, ProjectSidebarProject } from "./project-sidebar-groups";
 import WorkbenchProjectLabel from "./WorkbenchProjectLabel";
 import WorkbenchRelativeTime from "./WorkbenchRelativeTime";
+import { textSwapMotionClassName } from "../../tailwind/enter-motion-classes";
 import { getWorkbenchThreadStatusClassName } from "./workbench-thread-status-colors";
 import Tooltip from "../ui/Tooltip";
 import WorkbenchThreadStatusCounts from "./WorkbenchThreadStatusCounts";
@@ -73,8 +74,12 @@ function ProjectRowContent({ active, entry }: { active: boolean; entry: DisplayS
       <span className="min-w-0 overflow-hidden"><WorkbenchProjectLabel active={active} project={project} /></span>
       <span className="ml-2 text-[0.72rem] text-fg/muted">
         {/* Pointer-transparent row text; the project tooltip carries the full time. */}
-        {WorkbenchThreadStatusCounts.hasCounts(counts) ? <WorkbenchThreadStatusCounts counts={counts} />
-          : activityAt === null ? null : <WorkbenchRelativeTime timestampMs={activityAt} tooltip={false} />}
+        {WorkbenchThreadStatusCounts.hasCounts(counts) ? <WorkbenchThreadStatusCounts counts={counts} key="counts" />
+          : activityAt === null ? null : (
+            <span className={`inline-block ${textSwapMotionClassName}`} key="time">
+              <WorkbenchRelativeTime tick timestampMs={activityAt} tooltip={false} />
+            </span>
+          )}
       </span>
     </div>
   );

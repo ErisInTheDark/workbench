@@ -51,6 +51,7 @@ export default function WorkbenchSidebarSectionDisclosure({
   const disclosureSummaryClassName = ["-ml-3", "h-11 text-fg/muted md:h-8", summaryClassName].filter(Boolean).join(" ");
   return (
     <Disclosure
+      animated
       className={disclosureClassName}
       compactSummary
       leading={<Icon size={16} />}

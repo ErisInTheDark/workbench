@@ -1,12 +1,18 @@
 /*
  * Exports:
- * - default WorkbenchThreadEntryBadge: show ordered draft, held agent message, required-todo, feedback, proposal, live-claim, and saved-stash indicators.
+ * - default WorkbenchThreadEntryBadge: show ordered draft, held agent message, required-todo, feedback, proposal, live-claim, and saved-stash indicators; each eases in and out, and its count ticks when it changes.
  * - heldAgentMessageLabel: name a thread's count of agent messages waiting for the user.
  */
 "use client";
 
+import { useRef, type ComponentType } from "react";
+import {
+  presenceHiddenClassName, presenceMotionClassName, presenceShownClassName,
+} from "../../tailwind/enter-motion-classes";
+import TickText from "../ui/TickText";
 import {
   ArchiveIcon, ClipboardListIcon, ComposerDraftIcon, GitArcProposalIcon, MegaphoneIcon, MessageCircleMoreIcon, PennantIcon,
+  type IconProps,
 } from "./workbench-icons";
 import { FEEDBACK_TEXT_TONE_CLASS_NAME } from "./feedback-presentation";
 
@@ -14,23 +20,34 @@ export function heldAgentMessageLabel(count: number) {
   return `${count} waiting agent ${count === 1 ? "message" : "messages"}`;
 }
 
-function FileCount({ count, kind }: { count: number; kind: "claimed" | "stashed" }) {
-  const Icon = kind === "stashed" ? ArchiveIcon : PennantIcon;
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/**
+ * One indicator, kept mounted so it can ease out. While it leaves it keeps showing its last count rather than zero.
+ * `count` null shows the icon alone.
+ */
+function Indicator({ className = "", count, Icon, label, role }: {
+  className?: string;
+  count: number | null;
+  Icon: ComponentType<IconProps>;
+  label: (count: number) => string;
+  role: string;
+}) {
+  const shown = count === null || count > 0;
+  const last = useRef(count ?? 0);
+  if (count) last.current = count;
   return (
     <span
-      aria-label={`${count} ${kind} ${count === 1 ? "file" : "files"}`}
-      className="inline-flex items-center gap-0.5"
-      data-role={kind === "stashed" ? "thread-file-stash" : "thread-file-claim"}
+      aria-label={shown ? label(last.current) : undefined}
+      className={`
+        items-center gap-0.5 ${presenceMotionClassName} ${className}
+        ${shown ? `inline-flex ${presenceShownClassName}` : presenceHiddenClassName}
+      `}
+      data-role={shown ? role : undefined}
+      data-shown={shown}
     >
-      <Icon size={16} /><span>{count}</span>
-    </span>
-  );
-}
-
-function ProposalCount({ count }: { count: number }) {
-  return (
-    <span aria-label={`${count} ${count === 1 ? "proposal" : "proposals"}`} className="inline-flex items-center gap-0.5" data-role="thread-git-proposal">
-      <GitArcProposalIcon size={16} /><span>{count}</span>
+      <Icon size={16} />
+      {count === null ? null : <TickText text={String(last.current)} />}
     </span>
   );
 }
@@ -57,41 +74,17 @@ export default function WorkbenchThreadEntryBadge({
   /** Required follow-up todos the thread still holds; optional ones stay in the thread's own panel. */
   requiredTodoCount?: number;
 }) {
-  if (!hasComposerDraft && !heldAgentMessageCount && !requiredTodoCount && !feedbackCount && !proposalCount && !claimedCount && !stashedCount) return null;
   return (
-    <span className="inline-flex items-center gap-1.5">
-      {hasComposerDraft ? (
-        <span data-role="thread-composer-draft" className="inline-flex size-4 items-center justify-center" title="Unsent draft">
-          <ComposerDraftIcon size={16} />
-        </span>
-      ) : null}
-      {heldAgentMessageCount ? (
-        <span
-          aria-label={heldAgentMessageLabel(heldAgentMessageCount)}
-          className="inline-flex items-center gap-0.5"
-          data-role="thread-held-agent-messages"
-          title={heldAgentMessageLabel(heldAgentMessageCount)}
-        >
-          <MessageCircleMoreIcon size={16} /><span>{heldAgentMessageCount}</span>
-        </span>
-      ) : null}
-      {requiredTodoCount ? (
-        <span aria-label={`${requiredTodoCount} required ${requiredTodoCount === 1 ? "todo" : "todos"}`} className="inline-flex items-center gap-0.5" data-role="thread-todos">
-          <ClipboardListIcon size={16} /><span>{requiredTodoCount}</span>
-        </span>
-      ) : null}
-      {feedbackCount ? (
-        <span
-          aria-label={`${feedbackCount} addressed feedback ${feedbackCount === 1 ? "report" : "reports"}`}
-          className={`inline-flex items-center gap-0.5 ${FEEDBACK_TEXT_TONE_CLASS_NAME}`}
-          data-role="thread-feedback"
-        >
-          <MegaphoneIcon size={16} /><span>{feedbackCount}</span>
-        </span>
-      ) : null}
-      {proposalCount ? <ProposalCount count={proposalCount} /> : null}
-      {claimedCount ? <FileCount count={claimedCount} kind="claimed" /> : null}
-      {stashedCount ? <FileCount count={stashedCount} kind="stashed" /> : null}
+    // Hidden while nothing shows, so it adds no gap; its display lingers while the last indicator eases out.
+    <span className="hidden items-center gap-1.5 has-[>[data-shown=true]]:inline-flex [transition:display_var(--transition-duration-surface)_allow-discrete]">
+      <Indicator count={hasComposerDraft ? null : 0} Icon={ComposerDraftIcon} label={() => "Unsent draft"} role="thread-composer-draft" />
+      <Indicator count={heldAgentMessageCount} Icon={MessageCircleMoreIcon} label={heldAgentMessageLabel} role="thread-held-agent-messages" />
+      <Indicator count={requiredTodoCount} Icon={ClipboardListIcon} label={count => `${plural(count, "required todo", "required todos")}`} role="thread-todos" />
+      <Indicator className={FEEDBACK_TEXT_TONE_CLASS_NAME} count={feedbackCount} Icon={MegaphoneIcon}
+        label={count => plural(count, "addressed feedback report", "addressed feedback reports")} role="thread-feedback" />
+      <Indicator count={proposalCount} Icon={GitArcProposalIcon} label={count => plural(count, "proposal", "proposals")} role="thread-git-proposal" />
+      <Indicator count={claimedCount} Icon={PennantIcon} label={count => plural(count, "claimed file", "claimed files")} role="thread-file-claim" />
+      <Indicator count={stashedCount} Icon={ArchiveIcon} label={count => plural(count, "stashed file", "stashed files")} role="thread-file-stash" />
     </span>
   );
 }

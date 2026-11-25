@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchThreadStatusCounts: render compact shared lifecycle counts and own canonical status metadata plus count helpers.
+ * - default WorkbenchThreadStatusCounts: render compact shared lifecycle counts (each easing in, its number ticking) and own
+ *   canonical status metadata plus count helpers.
  */
 
 import type { ComponentType } from "react";
@@ -11,6 +12,8 @@ import type {
   WorkbenchProjectThreadSummaryEntry,
 } from "workbench-shared/workbench/thread/thread-state";
 import { getWorkbenchThreadStatusClassName, type WorkbenchThreadStatusTone } from "./workbench-thread-status-colors";
+import TickText from "../ui/TickText";
+import { swapMotionClassName } from "../../tailwind/enter-motion-classes";
 import {
   CompletedThreadIcon,
   NeedsAttentionThreadIcon,
@@ -106,12 +109,14 @@ const WorkbenchThreadStatusCounts = Object.assign(function WorkbenchThreadStatus
       {WORKBENCH_THREAD_STATUS_ITEMS.flatMap(({ Icon, key, label, tone }) => key !== excludeKey && counts[key] ? [(
         <span
           aria-label={`${label}: ${counts[key]}`}
-          className={`inline-flex min-w-0 items-center gap-0.5 text-[0.72rem] font-semibold ${getWorkbenchThreadStatusClassName(tone)}`}
+          className={`
+            inline-flex min-w-0 items-center gap-0.5 text-[0.72rem] font-semibold ${swapMotionClassName}
+            ${getWorkbenchThreadStatusClassName(tone)}
+          `}
           key={key}
-          title={`${label}: ${counts[key]}`}
         >
           <Icon className="shrink-0" size={14} />
-          <span>{counts[key]}</span>
+          <TickText text={String(counts[key])} />
         </span>
       )] : [])}
     </span>

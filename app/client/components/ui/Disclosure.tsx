@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default Disclosure: render a styled details/summary disclosure with controlled or uncontrolled open state and a leading or trailing chevron;
+ * - default Disclosure: render a styled details/summary disclosure, optionally easing open and shut, with controlled or uncontrolled open state and a leading or trailing chevron;
  *   uncontrolled open state syncs to a control-state store (a vis page) by `stateId` or a plain-text summary.
  * - DisclosureStaticRow: disclosure-aligned static row or optional accessible action with a supplied marker.
  */
@@ -8,6 +8,7 @@
 
 import { useEffect, useState, type ComponentPropsWithoutRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 
+import { disclosureMotionClassName } from "../../tailwind/enter-motion-classes";
 import ChevronIcon from "../workbench/ChevronIcon";
 import { useControlState } from "./control-state";
 import { useThreadWindowPin } from "../workbench/thread-view/ThreadMeasuredContent";
@@ -17,6 +18,8 @@ function joinClasses (...values: Array<string | undefined>) {
 }
 
 type DisclosureProps = Omit<ComponentPropsWithoutRef<"details">, "children"> & {
+  /** Ease the content open and shut. */
+  animated?: boolean;
   chevronClassName?: string;
   /** `end` puts the chevron after the summary, pointing left while closed. */
   chevronSide?: "start" | "end";
@@ -51,6 +54,7 @@ function shouldPreventSummaryActionDefault(target: EventTarget | null) {
 }
 
 export default function Disclosure ({
+  animated = false,
   chevronClassName,
   chevronSide = "start",
   hideChevron = false,
@@ -143,7 +147,11 @@ export default function Disclosure ({
 
   return (
     <details
-      className={joinClasses("min-w-0 max-w-full [&>summary::-webkit-details-marker]:hidden", className)}
+      className={joinClasses(
+        "min-w-0 max-w-full [&>summary::-webkit-details-marker]:hidden",
+        animated ? disclosureMotionClassName : undefined,
+        className,
+      )}
       open={isOpen}
       onToggle={(event) => {
         if (!isControlled) {

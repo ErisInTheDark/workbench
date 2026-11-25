@@ -49,10 +49,6 @@ import {
   type WorkbenchThreadRowDragPayload,
 } from "../../workbench/layout/workbench-drag";
 import { useWorkbenchProjectNavigation } from "../../workbench/navigation/use-workbench-project-navigation";
-import {
-  mergeContextMenuPlacementEntries,
-  useContextMenuPlacementSnapshot,
-} from "./context-menu-placement";
 import DropTarget from "./drag/DropTarget";
 import DropTargetBoundary from "./drag/DropTargetBoundary";
 import { useWorkbenchDrag } from "./drag/workbench-drag-context";
@@ -66,6 +62,7 @@ import WorkbenchThreadListRow, { targetForRowEntry, type ThreadListRowContext, t
 import { threadAttentionLabels } from "./thread-attention";
 import WorkbenchThreadPriorityDropZone from "./WorkbenchThreadPriorityDropZone";
 import WorkbenchThreadSidebarActionsProvider from "./WorkbenchThreadSidebarActions";
+import useSidebarMotion from "./sidebar/use-sidebar-motion";
 
 const SETTLED_THREAD_PAGE_SIZE = 50;
 const THREAD_ORDER_DROP_RANGE = { x: 24, y: 100_000 } as const;
@@ -149,33 +146,6 @@ function itemKey (item: ListDisplayItem) {
     : item.entry.threadKey;
 }
 
-function listEntries (list: ThreadListShape) {
-  return [
-    ...list.archivedEntries,
-    ...list.mainEntries,
-    ...list.workingEntries,
-    ...list.pinnedItems.flatMap(item => item.itemKind === "folder" ? item.entries : [item.entry]),
-    ...list.settledItems.flatMap(item => item.itemKind === "folder" ? item.entries : [item.entry]),
-    ...list.snoozedItems.flatMap(item => item.itemKind === "folder" ? item.entries : [item.entry]),
-  ];
-}
-
-function mergeDisplayItems (
-  items: ListDisplayItem[],
-  currentEntries: readonly ListHomeEntry[],
-) {
-  const placementEntries = items.flatMap(item => item.itemKind === "folder" ? item.entries : [item.entry]);
-  const mergedByKey = new Map(mergeContextMenuPlacementEntries(
-    placementEntries,
-    currentEntries,
-    entry => entry.threadKey,
-  ).map(entry => [entry.threadKey, entry]));
-  const current = (entry: ListHomeEntry) => mergedByKey.get(entry.threadKey) ?? entry;
-  return items.map((item): ListDisplayItem => item.itemKind === "folder"
-    ? { ...item, entries: item.entries.map(current) }
-    : { ...item, entry: current(item.entry) });
-}
-
 
 export default function WorkbenchThreadList ({
   actions,
@@ -229,7 +199,7 @@ export default function WorkbenchThreadList ({
 }) {
   const rowRefs = useRef(new Map<string, HTMLAnchorElement>());
   const references = useReferenceLanding();
-  const [layoutError, setLayoutError] = useState("");
+  const motion = useSidebarMotion();
   const [workingThreadsOpen, setWorkingThreadsOpen] = useState(false);
   const isShiftPressed = useNonTextInputShiftKey();
   const activeDragPayload = useWorkbenchDrag.activePayload();
@@ -278,63 +248,9 @@ export default function WorkbenchThreadList ({
     const row = rowForPayload(payload);
     return row ? getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry) : null;
   };
-  const moveHome = async (
-    sourceKey: string, section: WorkbenchThreadDisplaySection,
-    destinationFolderKey: string | null, beforeKey: string | null,
-  ) => {
-    if (!controls) {
-      actions.onHomeMove(sourceKey, section, destinationFolderKey, beforeKey);
-      return;
-    }
-    try {
-      await controls.updatePresentationHomeLayout({ sourceKey, section, destinationFolderKey, beforeKey });
-      setLayoutError("");
-    } catch (error) {
-      const message = error instanceof Error ? error.message.slice(0, 500) : "Home layout could not be saved.";
-      setLayoutError(message);
-      console.error("Home layout move failed", message);
-    }
-  };
-  const updateProjectLayout = async (
-    logicalProjectId: WorkbenchLogicalProject["id"],
-    intent: Parameters<WorkbenchControls["updatePresentationProjectLayout"]>[1],
-  ) => {
-    if (!controls) return false;
-    try {
-      await controls.updatePresentationProjectLayout(logicalProjectId, intent);
-      setLayoutError("");
-      return true;
-    } catch (error) {
-      const message = error instanceof Error ? error.message.slice(0, 500) : "Project folder could not be saved.";
-      setLayoutError(message);
-      console.error("Project folder update failed", message);
-      return false;
-    }
-  };
-  const placementList = useContextMenuPlacementSnapshot("thread-list", currentList);
-  const currentEntries = listEntries(currentList);
-  const list = {
-    ...placementList,
-    archivedEntries: mergeContextMenuPlacementEntries(
-      placementList.archivedEntries,
-      currentEntries,
-      entry => entry.threadKey,
-    ),
-    mainEntries: mergeContextMenuPlacementEntries(
-      placementList.mainEntries,
-      currentEntries,
-      entry => entry.threadKey,
-    ),
-    pinnedItems: mergeDisplayItems(placementList.pinnedItems, currentEntries),
-    settledItems: mergeDisplayItems(placementList.settledItems, currentEntries),
-    snoozedItems: mergeDisplayItems(placementList.snoozedItems, currentEntries),
-    workingEntries: mergeContextMenuPlacementEntries(
-      placementList.workingEntries,
-      currentEntries,
-      entry => entry.threadKey,
-    ),
-  };
-  const archivedPlacementKeys = new Set(placementList.archivedEntries.map(entry => entry.threadKey));
+  const moveHome = actions.onHomeMove;
+  const list = currentList;
+  const archivedPlacementKeys = new Set(list.archivedEntries.map(entry => entry.threadKey));
   const settledLimit = preferences.settledThreadItemLimit;
   const historyItems: ListDisplayItem[] = [
     ...list.settledItems,
@@ -394,7 +310,7 @@ export default function WorkbenchThreadList ({
     references,
     projectHref, projectsById, readRowForPayload: rowForPayload,
     registerRow: (threadKey, node) => { if (node) rowRefs.current.set(threadKey, node); else rowRefs.current.delete(threadKey); },
-    renderThreadTooltipDetails, selectedOwnerProjectId, setLayoutError, showProjectEyebrow, updateProjectLayout,
+    renderThreadTooltipDetails, selectedOwnerProjectId, showProjectEyebrow,
   };
 
   const renderEntry = (
@@ -438,16 +354,20 @@ export default function WorkbenchThreadList ({
       onDrop={(payload) => {
         if (isWorkbenchThreadRowDragPayload(payload)) {
           const dropKey = keyForPayload(payload);
-          if (dropKey) void moveHome(dropKey, section, destinationFolderKey, beforeKey);
+          if (dropKey) moveHome(dropKey, section, destinationFolderKey, beforeKey);
         } else if (payload.type === "home-thread-folder") {
-          void moveHome(payload.sourceKey, section, destinationFolderKey, beforeKey);
+          moveHome(payload.sourceKey, section, destinationFolderKey, beforeKey);
         }
       }}
       preview={(payload) => isWorkbenchThreadRowDragPayload(payload) && section !== "settled"
         ? { action: section, label: `move to ${section}` }
         : null}
     >
-      {({ selected }) => <div aria-hidden="true" className={`pointer-events-none relative z-30 h-px rounded-full transition-colors${selected ? " bg-accent" : " bg-transparent"}`} data-thread-insertion-target={section} />}
+      {({ selected }) => <div aria-hidden="true" className={`
+        pointer-events-none relative z-30 h-px rounded-full transition-[background-color,transform] duration-150 ease-out
+        motion-reduce:transition-none
+        ${selected ? "scale-y-200 bg-accent" : "bg-transparent"}
+      `} data-thread-insertion-target={section} />}
     </DropTarget>
   ) : null;
 
@@ -523,7 +443,7 @@ export default function WorkbenchThreadList ({
         if (!project && showProjectEyebrow) return [];
         return [
           renderDropMarker(key, beforeKey, section, null, null),
-          <li className="m-0 list-none" key={key}>
+          <li className="m-0 list-none" key={key} {...motion.motionKey(key)}>
             <ListedThreadFolder
               autoFocusName={actions.autoFocusFolderId === item.folder.folderId}
               canPrependThread={(payload) => canMoveWorkbenchThreadRowToSection(payload, section, item.projectId)
@@ -535,20 +455,9 @@ export default function WorkbenchThreadList ({
               onOpenChange={(open) => setFolderOpen(item.projectId, item.folder.folderId, open)}
               onPrependThread={(payload) => {
                 const sourceKey = keyForPayload(payload);
-                if (sourceKey) void moveHome(sourceKey, section, key, item.entries[0]?.threadKey ?? null);
+                if (sourceKey) moveHome(sourceKey, section, key, item.entries[0]?.threadKey ?? null);
               }}
-              onRename={async (title) => {
-                if (!logicalProjects) {
-                  return await actions.onRenameFolder(
-                    item.folder.folderId, title, ProjectIdSchema.parse(item.projectId),
-                  );
-                }
-                const project = logicalProjects.find(candidate => candidate.id === item.projectId);
-                if (!project || !await updateProjectLayout(project.id, {
-                  kind: "rename", folderId: item.folder.folderId, title,
-                })) throw new Error("Project folder rename could not be saved.");
-                return title.trim();
-              }}
+              onRename={title => actions.onRenameFolder(item.folder.folderId, title, ProjectIdSchema.parse(item.projectId))}
               open={openFolderKeys.has(key)}
               project={project ?? undefined}
               tooltip={renderFolderTooltip(item)}
@@ -567,27 +476,10 @@ export default function WorkbenchThreadList ({
     <WorkbenchThreadPriorityDropZone
       activePayload={activeDragPayload}
       onDrop={(payload) => {
-        if (!logicalProjects || !controls) {
-          actions.onSetPriority(payload, priority);
-          return;
-        }
-        const row = rowForPayload(payload);
-        if (!row) return;
-        const key = getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry);
-        if (priority !== "main") {
-          void moveHome(key, priority, null, null);
-          return;
-        }
-        const mutation = row.entry.entryKind === "draft"
-          ? controls.setPresentationDraftPriority(row.entry.draft.draftId, {
-            pinned: false, snoozed: false,
-          })
-          : controls.threadAction(row.entry.threadId, { kind: "priority", priority });
-        void mutation.catch(error => {
-          const message = error instanceof Error ? error.message.slice(0, 500) : "Thread priority could not be saved.";
-          setLayoutError(message);
-          console.error("Thread priority failed", message);
-        });
+        // Logical pinned and snoozed drops also choose a position: the home layout move changes priority first.
+        const row = logicalProjects ? rowForPayload(payload) : null;
+        if (row && priority !== "main") moveHome(getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry), priority, null, null);
+        else actions.onSetPriority(payload, priority);
       }}
       priority={priority}
     />
@@ -657,7 +549,8 @@ export default function WorkbenchThreadList ({
         {client.mounted?.presentationClient && logicalProjects?.length
           ? "Project folder unavailable" : "Waiting for project identities"}
       </div>}
-      <div role="tablist" aria-label="Threads" className="min-w-0">
+      <div ref={motion.container} role="tablist" aria-label="Threads" className="relative min-w-0">
+        <div ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
         {list.pinnedItems.length ? renderSection(list.pinnedItems, "pinned") : priorityTarget("pinned")}
         {priorityTarget("main")}
         {list.mainEntries.length
@@ -665,6 +558,8 @@ export default function WorkbenchThreadList ({
           : null}
         {list.workingEntries.length ? (
           <Disclosure
+            {...motion.motionKey("section:working")}
+            animated
             className="mt-2"
             keepMounted
             hideChevron
@@ -680,6 +575,8 @@ export default function WorkbenchThreadList ({
         ) : null}
         {list.snoozedItems.length ? (
           <Disclosure
+            {...motion.motionKey("section:snoozed")}
+            animated
             className="mt-2"
             keepMounted
             hideChevron={true}
@@ -693,6 +590,8 @@ export default function WorkbenchThreadList ({
         ) : priorityTarget("snoozed")}
         {historyThreadCount ? (
           <Disclosure
+            {...motion.motionKey("section:settled")}
+            animated
             className="mt-2"
             hideChevron={true}
             open={preferences.settledThreadsOpen}
@@ -702,13 +601,14 @@ export default function WorkbenchThreadList ({
           >
             {renderSection(displayedHistoryItems.filter(item => item.itemKind === "folder" || !archivedPlacementKeys.has(item.entry.threadKey)), "settled")}
             {displayedHistoryItems.some(item => item.itemKind === "thread" && archivedPlacementKeys.has(item.entry.threadKey)) ? (
-              <h3 className="mt-4 mb-1 text-[0.72rem] font-medium text-fg/muted">Archived threads</h3>
+              <h3 {...motion.motionKey("section:archived")} className="mt-4 mb-1 text-[0.72rem] font-medium text-fg/muted">Archived threads</h3>
             ) : null}
             <ul className="m-0 flex flex-col gap-1 p-0 thread-rows:content-visibility-row">
               {displayedHistoryItems.flatMap(item => item.itemKind === "thread" && archivedPlacementKeys.has(item.entry.threadKey) ? [renderEntry(item.entry, undefined, null, "archived")] : [])}
             </ul>
             {remainingSettledThreadCount > 0 ? (
               <button
+                {...motion.motionKey("settled:load-more")}
                 type="button"
                 aria-label={`Load ${nextSettledThreadCount} more historical threads`}
                 className={`${workbenchThreadListButtonClassName} mt-1 justify-center text-center text-[0.72rem] font-medium text-fg/muted`}
@@ -720,7 +620,6 @@ export default function WorkbenchThreadList ({
           </Disclosure>
         ) : null}
       </div>
-      {layoutError ? <p role="alert" className="m-0 pr-2 text-[0.84rem] leading-6 text-danger">{layoutError}</p> : null}
     </DropTargetBoundary>
   );
 }

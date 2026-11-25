@@ -2,11 +2,11 @@
  * Exports:
  * - default WorkbenchExplorerSection: the browsed folder's explorer sidebar section: its file tree with unsaved new
  *   files, the unopenable-file toggle, and the menus that create markdown and svg drafts, reveal entries and delete files
- *   (holding to confirm what git cannot restore).
+ *   (holding to confirm what git cannot restore). Deleted files and discarded drafts leave the tree at once.
  */
 "use client";
 
-import { useCallback, useContext, useMemo, useState, type MouseEvent } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState, type MouseEvent } from "react";
 
 import type { TreeNode } from "workbench-shared/types";
 import {
@@ -26,6 +26,7 @@ import { BinIcon, ExternalLinkIcon, EyeIcon, EyeOffIcon, FilePlusIcon, FolderOpe
 import { useWorkbenchContextMenu, type WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import WorkbenchSidebarSectionDisclosure from "../WorkbenchSidebarSectionDisclosure";
 import ExplorerTree from "./ExplorerTree";
+import { textSwapMotionClassName } from "../../../tailwind/enter-motion-classes";
 import { useWorkbenchExplorer } from "./workbench-explorer-context";
 
 /** What git cannot bring back is only removed by a deliberate hold. */
@@ -51,6 +52,12 @@ function filterOpenableNodes(nodes: readonly TreeNode[]): TreeNode[] {
     const children = filterOpenableNodes(node.children);
     return children.length ? [{ ...node, children }] : [];
   });
+}
+
+function withoutPaths(nodes: readonly TreeNode[], paths: ReadonlySet<string>): TreeNode[] {
+  if (!paths.size) return [...nodes];
+  return nodes.flatMap((node): TreeNode[] => paths.has(node.path) ? []
+    : node.type === "directory" ? [{ ...node, children: withoutPaths(node.children, paths) }] : [node]);
 }
 
 /** New files exist only as drafts; they sit in their folders beside the files on disk until saved or discarded. */
@@ -85,7 +92,14 @@ export default function WorkbenchExplorerSection({ currentPath, onFileDeleted, r
   const browseSettings = useSettings.forLocation(browseLocation);
   const fileOpenPolicyFor = useSettings.fileOpenPolicy();
   const [actionError, setActionError] = useState("");
-  const [deletingPath, setDeletingPath] = useState<string | null>(null);
+  // Files being deleted and drafts being discarded leave the tree at once; a refusal or failure brings them back.
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(() => new Set());
+  const remove = useCallback((path: string, gone: boolean) => setRemoving(current => {
+    const next = new Set(current);
+    if (gone) next.add(path);
+    else next.delete(path);
+    return next;
+  }), []);
   const projectId = explorer.currentProjectId || route.projectId;
   const isProjectIdentityLoading = Boolean(route.projectId) && route.projectId !== explorer.currentProjectId;
   const isTreeLoading = isProjectIdentityLoading || (explorer.isProjectLoading && explorer.tree.length === 0);
@@ -93,8 +107,16 @@ export default function WorkbenchExplorerSection({ currentPath, onFileDeleted, r
   const visibilityLabel = showUnopenableFiles ? "Hide files the workbench can't open" : "Show files the workbench can't open";
   const newFileDraftPaths = useMemo(() => new Set(explorer.newFileDraftPaths), [explorer.newFileDraftPaths]);
   const visibleTree = useMemo(() => isTreeLoading ? []
-    : withNewFileDrafts(showUnopenableFiles ? explorer.tree : filterOpenableNodes(explorer.tree), explorer.newFileDraftPaths),
-  [explorer.newFileDraftPaths, explorer.tree, isTreeLoading, showUnopenableFiles]);
+    : withoutPaths(withNewFileDrafts(showUnopenableFiles ? explorer.tree : filterOpenableNodes(explorer.tree),
+      explorer.newFileDraftPaths), removing),
+  [explorer.newFileDraftPaths, explorer.tree, isTreeLoading, removing, showUnopenableFiles]);
+  // A removal stays hidden only until the tree itself stops listing it.
+  useEffect(() => {
+    const listed = new Set([...flattenProjectTreeFiles(explorer.tree), ...explorer.newFileDraftPaths]);
+    if ([...removing].some(path => !listed.has(path))) {
+      setRemoving(current => new Set([...current].filter(path => listed.has(path))));
+    }
+  }, [explorer.newFileDraftPaths, explorer.tree, removing]);
 
   const isFileOpenable = useCallback((path: string) => (
     resolveFileOpenDestination({ path }, fileOpenPolicyFor(browseLocation)) !== null
@@ -114,33 +136,35 @@ export default function WorkbenchExplorerSection({ currentPath, onFileDeleted, r
   }, [browseLocation, workspace]);
 
   const deleteFile = useCallback(async (path: string, confirmUntracked: boolean) => {
-    if (!controls || deletingPath) return;
-    setDeletingPath(path);
+    if (!controls || removing.has(path)) return;
+    remove(path, true);
     setActionError("");
     try {
       const result = await controls.deleteFile(path, { confirmUntracked });
       if (result.confirmationRequired) {
+        remove(path, false);
         setActionError(`Git doesn't track ${result.path}, so it was kept. Hold "Delete permanently" in its menu to remove it.`);
         return;
       }
       onFileDeleted(result.path);
     } catch (error) {
+      remove(path, false);
       setActionError(error instanceof Error ? error.message : "Unable to delete that file.");
-    } finally {
-      setDeletingPath(null);
     }
-  }, [controls, deletingPath, onFileDeleted]);
+  }, [controls, onFileDeleted, remove, removing]);
 
   const discardDraft = useCallback(async (path: string) => {
     if (!controls) return;
+    remove(path, true);
     setActionError("");
     try {
       await controls.discardFileDraft(path);
       onFileDeleted(path);
     } catch (error) {
+      remove(path, false);
       setActionError(error instanceof Error ? error.message : "Unable to discard that draft.");
     }
-  }, [controls, onFileDeleted]);
+  }, [controls, onFileDeleted, remove]);
 
   const createDraft = useCallback((folderPath: string, extension: ".md" | ".svg") => {
     if (!controls) return;
@@ -288,7 +312,7 @@ export default function WorkbenchExplorerSection({ currentPath, onFileDeleted, r
           </nav>
         )}
         {actionError ? (
-          <p className="m-0 pr-2 text-[0.84rem] leading-6 text-danger md:pr-4.5">{actionError}</p>
+          <p className={`m-0 pr-2 text-[0.84rem] leading-6 text-danger md:pr-4.5 ${textSwapMotionClassName}`} key={actionError}>{actionError}</p>
         ) : null}
       </WorkbenchSidebarSectionDisclosure>
     </section>

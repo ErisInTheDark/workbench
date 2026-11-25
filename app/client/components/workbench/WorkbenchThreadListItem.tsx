@@ -40,21 +40,28 @@ import { formatLongTimestamp } from "./thread-view/thread-view-formatters";
 import WorkbenchThreadListFullRowContent from "./WorkbenchThreadListFullRowContent";
 import LoaderIcon from "./LoaderIcon";
 import { getThreadRowActions, type ThreadRowAction } from "./thread-row-actions";
+import { SIDEBAR_MOTION_KEY_ATTRIBUTE } from "./sidebar/SidebarMotionController";
+import { swapMotionClassName, textSwapMotionClassName } from "../../tailwind/enter-motion-classes";
 
 /**
  * A placed row whose thread summary has not landed: its title and activity show at once, a spinner holds the status
  * slot, and badges, actions and tooltip details wait for the summary. Its identity-only menu works meanwhile, so a
  * row whose summary never lands can still be identified.
  */
-export function WorkbenchPendingThreadListItem({ activityAt, contextMenu = null, href, project, title }: {
+export function WorkbenchPendingThreadListItem({ activityAt, compact = false, contextMenu = null, href, motionKey, project, title }: {
   activityAt: number;
+  /** Lay out like the compact row it becomes, so the row keeps its height when its summary lands. */
+  compact?: boolean;
   contextMenu?: WorkbenchContextMenuDefinition | null;
   href?: string;
+  motionKey?: string;
   project?: WorkbenchProjectOption | WorkbenchLogicalProject;
   title: string;
 }) {
+  const time = <WorkbenchRelativeTime tick timestampMs={activityAt} tooltip={false} />;
   return (
-    <li className="group/thread-row relative isolate m-0 min-h-11 list-none md:min-h-0" aria-busy="true">
+    <li className="group/thread-row relative isolate m-0 min-h-11 list-none md:min-h-0" aria-busy="true"
+      {...(motionKey ? { [SIDEBAR_MOTION_KEY_ATTRIBUTE]: motionKey } : {})}>
       <ContextMenuCapability menu={contextMenu}>
         <a
           data-workbench-sidebar-thread-link="true"
@@ -64,11 +71,21 @@ export function WorkbenchPendingThreadListItem({ activityAt, contextMenu = null,
           className="absolute inset-0 z-10 cursor-pointer rounded-[0.8rem] border border-transparent outline-none"
         />
       </ContextMenuCapability>
-      <div className="pointer-events-none relative z-10 grid min-h-11 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center py-1 pr-2 pl-2 md:min-h-8">
-        <LoaderIcon className="mr-1.5 text-fg/muted" size={16} />
-        <span className={`${workbenchThreadListLabelClassName} min-w-0 truncate text-fg/muted`}>{title}</span>
-        <span className="ml-2 text-[0.72rem] text-fg/muted"><WorkbenchRelativeTime timestampMs={activityAt} tooltip={false} /></span>
-      </div>
+      {compact ? (
+        <div className="pointer-events-none relative z-10 grid min-h-11 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center py-1 pr-2 pl-2 md:min-h-0">
+          <LoaderIcon className="mr-1.5 text-fg/muted" size={16} />
+          <span className={`${workbenchThreadListLabelClassName} min-w-0 truncate text-fg/muted`}>{title}</span>
+          <span className="ml-2 text-[0.72rem] text-fg/muted">{time}</span>
+        </div>
+      ) : (
+        <WorkbenchThreadListFullRowContent
+          eyebrow={project ? <WorkbenchProjectLabel project={project} variant="thread" /> : undefined}
+          statusIcon={<LoaderIcon className="text-fg/muted" size={16} />}
+          statusLabel={<span className="truncate">Loading</span>}
+          timestamp={time}
+          title={<span className={`${workbenchThreadListLabelClassName} text-fg/muted`}>{title}</span>}
+        />
+      )}
     </li>
   );
 }
@@ -114,6 +131,7 @@ export default function WorkbenchThreadListItem({
   id,
   isDragActive = false,
   isShiftPressed = false,
+  motionKey,
   onAction,
   onActivate,
   onDragStart,
@@ -149,6 +167,8 @@ export default function WorkbenchThreadListItem({
   id?: string;
   isDragActive?: boolean;
   isShiftPressed?: boolean;
+  /** The key its list animates it by. */
+  motionKey?: string;
   onAction?: (action: ThreadAction) => void;
   onActivate?: (target: WorkbenchThreadTarget) => void;
   onDragStart?: DragEventHandler<HTMLAnchorElement>;
@@ -187,7 +207,7 @@ export default function WorkbenchThreadListItem({
     stashCount, stashed, status, statusClassName, statusTone, tooltipStatus, waiting,
   } = describeThreadEntry(entry, { attentionLabel, facts, hasTooltipDetails: Boolean(tooltipDetails) });
   // Row text is pointer-transparent under the link overlay; the row tooltip's own time carries the full form.
-  const rowTime = <WorkbenchRelativeTime timestampMs={activityAt} tooltip={false} />;
+  const rowTime = <WorkbenchRelativeTime tick timestampMs={activityAt} tooltip={false} />;
   const subagentClaims = useWorkbenchSubagentClaims(entry.entryKind === "thread" ? entry.threadId : null);
   const activeClaimCount = claimCount + subagentClaims.reduce((total, child) => total + child.claimCount, 0);
   const proposalCount = entry.entryKind === "draft"
@@ -204,7 +224,7 @@ export default function WorkbenchThreadListItem({
     : isPinnedDraftSummaryEntry(entry) ? entry.referenceKinds : entry.draft.referenceKinds;
   const titleContent = <span className="inline-flex min-w-0 items-center gap-1">
     <WorkbenchDraftTitleIcons hasImages={hasDraftImages} referenceKinds={draftReferenceKinds} />
-    <span className="truncate">{entry.title}</span>
+    <span className={`truncate ${textSwapMotionClassName}`} key={entry.title}>{entry.title}</span>
   </span>;
   const archived = entry.entryKind === "thread" && group === "archived";
   // A settled thread keeps its stored pin only for restoring, so it never shows as pinned.
@@ -237,8 +257,12 @@ export default function WorkbenchThreadListItem({
   const actionReplacesPriority = Boolean(actionOverride) || (showActions && Boolean(action));
   const visibleAction = actionOverride ?? (showActions ? actionDisplay : null);
   const actionClassName = `
-      pointer-events-auto z-20 row-start-1 -mt-1 -mb-1 ml-0 mr-0 hidden cursor-pointer items-center rounded-lg text-fg/muted focus-visible:flex focus-visible:text-text
-      ${isDragActive ? "" : "hover:text-text group-hover/thread-row:flex group-has-[:focus-visible]/thread-row:flex"}
+      pointer-events-auto z-20 row-start-1 -mt-1 -mb-1 ml-0 mr-0 hidden cursor-pointer items-center rounded-lg text-fg/muted
+      opacity-0 focus-visible:(flex text-text opacity-100) starting:opacity-0
+      transition-[opacity,color] duration-150 ease-out motion-reduce:transition-none
+      ${isDragActive ? "" : `
+        hover:text-text group-hover/thread-row:(flex opacity-100) group-has-[:focus-visible]/thread-row:(flex opacity-100)
+      `}
       ${compact ? "col-start-3 self-center" : "col-start-2 self-start"}
       ${!actionOverride && action === "discard" ? "p-1" : "gap-1 px-1.5 py-1 text-[0.72rem] font-medium"}
     `;
@@ -263,7 +287,11 @@ export default function WorkbenchThreadListItem({
     <button
       type="button"
       aria-label={`More actions for ${entry.title}`}
-      className="pointer-events-auto absolute right-0 top-1/2 z-30 hidden size-11 -translate-y-1/2 items-center justify-center rounded-lg text-fg/muted transition coarse-touch:inline-flex hover:bg-accent-soft hover:text-accent focus-visible:bg-accent-soft focus-visible:text-accent focus-visible:outline-none"
+      className={`
+        pointer-events-auto absolute right-0 top-1/2 z-30 hidden size-11 -translate-y-1/2 items-center justify-center rounded-lg
+        text-fg/muted transition coarse-touch:inline-flex hover:(bg-accent-soft text-accent)
+        focus-visible:(bg-accent-soft text-accent outline-none)
+      `}
       onClick={(event) => {
         event.stopPropagation();
         const rect = event.currentTarget.getBoundingClientRect();
@@ -279,11 +307,13 @@ export default function WorkbenchThreadListItem({
     <Container
       className={`
         group/thread-row relative isolate m-0 min-h-11 list-none md:min-h-0
+        transition-opacity duration-200 ease-out motion-reduce:transition-none
         ${dimmed ? `opacity-50 ${isDragActive ? "" : "hover:opacity-100 has-[:focus-visible]:opacity-100"}` : ""}
         ${className}
       `}
       data-thread-status-tone={restingDraft ? "draft" : statusTone}
       role={role === "option" ? "presentation" : undefined}
+      {...(motionKey ? { [SIDEBAR_MOTION_KEY_ATTRIBUTE]: motionKey } : {})}
     >
       {showFrame ? <svg aria-hidden="true" className={`pointer-events-none absolute inset-0 z-0 size-full transition-opacity duration-75 ease-out ${statusClassName} ${selected ? "opacity-100" : `opacity-0${isDragActive ? "" : " group-hover/thread-row:opacity-100 group-has-[:focus-visible]/thread-row:opacity-100"}`}`}>
         <rect x="0.5" y="0.5" width="calc(100% - 1px)" height="calc(100% - 1px)" rx="12.8" fill="color-mix(in srgb, var(--text) 4%, transparent)" stroke="currentColor" strokeWidth="1" strokeOpacity={strokeOpacity} strokeDasharray={hasDashedBorder ? "6 4" : undefined} vectorEffect="non-scaling-stroke" />
@@ -339,11 +369,18 @@ export default function WorkbenchThreadListItem({
             ${contextMenu ? "coarse-touch:pr-12" : ""}
           `}
         >
-          <Icon className={`mr-1.5 ${statusClassName}`} size={16} />
+          <span className={`mr-1.5 inline-flex ${swapMotionClassName}`} key={`icon:${status}`}><Icon className={`transition-colors ${statusClassName}`} size={16} /></span>
           <span className={`${workbenchThreadListLabelClassName} min-w-0 truncate${selected ? " font-semibold text-text" : ""}`}>{titleContent}</span>
-          <span className={`col-start-3 row-start-1 ml-2 inline-flex items-center gap-1.5 text-[0.72rem] text-fg/muted${actionReplacesPriority && !isDragActive ? " group-hover/thread-row:invisible group-has-[:focus-visible]/thread-row:invisible" : ""}`}>
+          <span className={`
+            col-start-3 row-start-1 ml-2 inline-flex items-center gap-1.5 text-[0.72rem] text-fg/muted
+            [transition:opacity_150ms_ease-out,visibility_150ms_allow-discrete] motion-reduce:[transition:none]
+            ${actionReplacesPriority && !isDragActive ? `
+              group-hover/thread-row:invisible group-hover/thread-row:opacity-0
+              group-has-[:focus-visible]/thread-row:invisible group-has-[:focus-visible]/thread-row:opacity-0
+            ` : ""}
+          `}>
             <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} proposalCount={proposalCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
-            {PriorityIcon ? <span data-role="thread-priority-icon" data-thread-priority={priority} className="inline-flex size-4 shrink-0 items-center justify-center"><PriorityIcon size={16} /></span> : null}
+            {PriorityIcon ? <span data-role="thread-priority-icon" data-thread-priority={priority} className={`inline-flex size-4 shrink-0 items-center justify-center ${swapMotionClassName}`} key={priority}><PriorityIcon size={16} /></span> : null}
             {trailing ?? rowTime}
           </span>
           {actionButton}
@@ -357,7 +394,15 @@ export default function WorkbenchThreadListItem({
                 <span
                   data-role="thread-priority-icon"
                   data-thread-priority={priority}
-                  className={`col-start-2 row-start-1 inline-flex size-4 shrink-0 items-center justify-center self-center${actionReplacesPriority && !isDragActive ? " group-hover/thread-row:hidden group-has-[:focus-visible]/thread-row:hidden" : ""}`}
+                  key={priority}
+                  className={`
+                    col-start-2 row-start-1 inline-flex size-4 shrink-0 items-center justify-center self-center
+                    ${swapMotionClassName}
+                    ${actionReplacesPriority && !isDragActive ? `
+                      group-hover/thread-row:invisible group-hover/thread-row:opacity-0
+                      group-has-[:focus-visible]/thread-row:invisible group-has-[:focus-visible]/thread-row:opacity-0
+                    ` : ""}
+                  `}
                 >
                   <PriorityIcon size={16} />
                 </span>
@@ -376,8 +421,8 @@ export default function WorkbenchThreadListItem({
               <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} proposalCount={proposalCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
             </span>
           )}
-          statusIcon={<Icon className={statusClassName} size={16} />}
-          statusLabel={<span className={`truncate ${statusClassName}`}>{status}</span>}
+          statusIcon={<span className={`inline-flex ${swapMotionClassName}`} key={`icon:${status}`}><Icon className={`transition-colors ${statusClassName}`} size={16} /></span>}
+          statusLabel={<span className={`truncate transition-colors ${statusClassName} ${textSwapMotionClassName}`} key={`label:${status}`}>{status}</span>}
           statusLeading={statusLeading}
           timestamp={trailing ?? rowTime}
           title={<span className={`${workbenchThreadListLabelClassName}${selected ? " font-semibold text-text" : ""}`}>{titleContent}</span>}

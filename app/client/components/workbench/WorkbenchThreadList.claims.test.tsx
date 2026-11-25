@@ -128,6 +128,7 @@ function createActions(): ComponentProps<typeof WorkbenchThreadList>["actions"] 
     onRenamePinnedFolder: async (_folderId, title) => title,
     onSetPriority: () => undefined,
     onSnoozeUntil: () => undefined,
+    reportError: () => undefined,
   };
 }
 
@@ -454,7 +455,7 @@ test("thread rows render counts only for active file claims", () => {
     title: "Claimed work",
   })]);
   assert.match(claimedHtml, /aria-label="Claimed work, Done, 3 claimed files,/u);
-  assert.match(claimedHtml, /data-role="thread-file-claim"[\s\S]*?<span>3<\/span>/u);
+  assert.match(claimedHtml, /aria-label="3 claimed files"[^>]*data-role="thread-file-claim"/u);
 
   const unclaimedHtml = renderThreads([createThreadEntry({ threadId: "planned", title: "Planned work" })]);
   assert.doesNotMatch(unclaimedHtml, /data-role="thread-file-claim"|claimed files/u);
@@ -467,7 +468,7 @@ test("stashed arcs show the archive icon count and retained paths instead of liv
     title: "Stashed work",
   })]);
   assert.match(html, /aria-label="Stashed work, Done, 2 stashed files,/u);
-  assert.match(html, /data-role="thread-file-stash"[\s\S]*?<span>2<\/span>/u);
+  assert.match(html, /aria-label="2 stashed files"[^>]*data-role="thread-file-stash"/u);
   assert.doesNotMatch(html, /data-role="thread-file-claim"/u);
 
   const mixedHtml = renderThreads([createThreadEntry({
@@ -477,8 +478,8 @@ test("stashed arcs show the archive icon count and retained paths instead of liv
     title: "Mixed work",
   })]);
   assert.match(mixedHtml, /aria-label="Mixed work, Done, 3 claimed files, 2 stashed files,/u);
-  assert.match(mixedHtml, /data-role="thread-file-claim"[\s\S]*?<span>3<\/span>/u);
-  assert.match(mixedHtml, /data-role="thread-file-stash"[\s\S]*?<span>2<\/span>/u);
+  assert.match(mixedHtml, /aria-label="3 claimed files"[^>]*data-role="thread-file-claim"/u);
+  assert.match(mixedHtml, /aria-label="2 stashed files"[^>]*data-role="thread-file-stash"/u);
 });
 
 test("thread tooltip hides stashed paths but keeps active claim links leased from the thread observation", () => {
@@ -579,7 +580,7 @@ test("thread rows count stacked proposals and order every work indicator", async
 
   assert.equal(roleIndexes.every(index => index >= 0), true);
   assert.deepEqual(roleIndexes, [...roleIndexes].sort((left, right) => left - right));
-  assert.match(html, /data-role="thread-git-proposal"[\s\S]*?<span>3<\/span>/u);
+  assert.match(html, /aria-label="3 proposals"[^>]*data-role="thread-git-proposal"/u);
   assert.match(html, /aria-label="Stacked proposals, Proposed commit, unsent draft, 3 proposals, 2 claimed files, 1 stashed file,/u);
 
   const compactHtml = renderThreadItem({
@@ -590,7 +591,7 @@ test("thread rows count stacked proposals and order every work indicator", async
       settled: true,
     },
   });
-  assert.match(compactHtml, /data-role="thread-git-proposal"[\s\S]*?<span>3<\/span>/u);
+  assert.match(compactHtml, /aria-label="3 proposals"[^>]*data-role="thread-git-proposal"/u);
 });
 
 test("only completed parent thread rows show addressed feedback counts", () => {
@@ -620,7 +621,7 @@ test("only completed parent thread rows show addressed feedback counts", () => {
   };
 
   assert.match(renderThreadItemWithFacts(completed, { addressedFeedbackCount: 3 }),
-    /data-role="thread-feedback"[\s\S]*?<span>3<\/span>/u);
+    /aria-label="3 addressed feedback reports"[^>]*data-role="thread-feedback"/u);
   assert.doesNotMatch(renderThreadItemWithFacts(working, { addressedFeedbackCount: 3 }), /data-role="thread-feedback"/u);
   assert.doesNotMatch(renderThreadItemWithFacts(subagent, { addressedFeedbackCount: 3 }), /data-role="thread-feedback"/u);
 });

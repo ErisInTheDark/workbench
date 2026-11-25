@@ -29,6 +29,8 @@ import WorkbenchSidebarSectionDisclosure from "./WorkbenchSidebarSectionDisclosu
 import WorkbenchThreadStatusCounts from "./WorkbenchThreadStatusCounts";
 import WorkbenchThreadStatusCountsButton from "./WorkbenchThreadStatusCountsButton";
 import { useWorkbenchClientController } from "./workbench-client-context";
+import useSidebarMotion from "./sidebar/use-sidebar-motion";
+import { swapMotionClassName } from "../../tailwind/enter-motion-classes";
 
 type FolderTarget = { daemonId: DaemonId; projectId: ProjectId };
 
@@ -39,6 +41,8 @@ type FolderTarget = { daemonId: DaemonId; projectId: ProjectId };
  */
 function projectFolderMenu(
   project: WorkbenchLogicalProject,
+  /** Folders the user just showed or hid, by `daemonId/projectId`, before the app confirms it. */
+  pendingHidden: ReadonlyMap<string, boolean>,
   onToggle: (targets: FolderTarget[], hidden: boolean) => void,
 ): WorkbenchContextMenuDefinition {
   const id = `project-folders:${project.id}`;
@@ -74,7 +78,9 @@ function projectFolderMenu(
             label: `${labels.get(folder) ?? folder.rootPath}${folder.offline ? " · offline" : ""}`,
             title: [folder.rootPath, folder.offline ? `${folder.hostname} is offline; this folder stays listed until it reconnects.` : null, folder.lock]
               .filter(Boolean).join("\n"),
-            checked: folder.checked, disabled: folder.lock !== null })),
+            checked: pendingHidden.has(`${folder.daemonId}/${folder.projectId}`)
+              ? !pendingHidden.get(`${folder.daemonId}/${folder.projectId}`) : folder.checked,
+            disabled: folder.lock !== null })),
       })),
       onToggle: (ids, checked) => onToggle(ids.flatMap(id => targets.get(id) ?? []), !checked),
     }],
@@ -89,9 +95,14 @@ function SelectedProjectIcons({ entries }: { entries: readonly DisplaySidebarPro
   const shown = overflow ? entries.slice(0, SUMMARY_ICON_LIMIT - 1) : entries;
   return (
     <span className="flex shrink-0 items-center gap-1.5">
-      {shown.map(entry => <WorkbenchProjectIcon key={entry.project.id} project={entry.project} />)}
+      {shown.map(entry => (
+        <span className={`inline-flex ${swapMotionClassName}`} key={entry.project.id}><WorkbenchProjectIcon project={entry.project} /></span>
+      ))}
       {overflow ? (
-        <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-[0.3rem] border border-fg/10 text-[0.6rem] font-semibold leading-none text-fg/muted">
+        <span className={`
+          inline-flex size-5 shrink-0 items-center justify-center rounded-[0.3rem] border border-fg/10
+          text-[0.6rem] font-semibold leading-none text-fg/muted ${swapMotionClassName}
+        `} key={entries.length}>
           +{entries.length - shown.length}
         </span>
       ) : null}
@@ -114,7 +125,6 @@ function ProjectSectionLink({ href, icon: Icon, label, selected }: {
         ${selected ? `${workbenchOptionSelectedClassName} font-semibold text-text` : `${workbenchOptionHoverClassName} border-transparent text-fg/muted hover:text-text`}
       `}
       href={href}
-      title={label}
     >
       <Icon className="shrink-0" size={16} />
       <span className={workbenchThreadListLabelClassName}>{label}</span>
@@ -156,16 +166,31 @@ export default function ProjectSidebar ({
 }) {
   const { preferences } = useWorkbenchSidebarPreferences();
   const client = useWorkbenchClientController();
+  const motion = useSidebarMotion();
   const folders = useProjects.folders();
   const presentation = client.mounted?.presentationClient ?? null;
   const [folderError, setFolderError] = useState<string | null>(null);
+  // Shown or hidden folders tick at once; the project facts take over once they agree, and a failure undoes them.
+  const [pendingHidden, setPendingHidden] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  useEffect(() => {
+    if (!pendingHidden.size) return;
+    const hiddenNow = new Map<string, boolean>((logicalProjects ?? []).flatMap(project => [
+      ...project.locations.map(location => [`${location.target.daemonId}/${location.target.projectId}`, false] as const),
+      ...(project.hiddenLocations ?? []).map(location => [`${location.daemonId}/${location.projectId}`, true] as const),
+    ]));
+    const settled = [...pendingHidden].filter(([key, hidden]) => hiddenNow.get(key) === hidden);
+    if (settled.length) setPendingHidden(current => new Map([...current].filter(([key]) => !settled.some(([done]) => done === key))));
+  }, [logicalProjects, pendingHidden]);
   const folderMenus = useMemo(() => new Map<string, WorkbenchContextMenuDefinition>((logicalProjects ?? []).map(project =>
-    [project.id, projectFolderMenu(project, (targets, hidden) => {
+    [project.id, projectFolderMenu(project, pendingHidden, (targets, hidden) => {
+      const keys = targets.map(target => `${target.daemonId}/${target.projectId}`);
       setFolderError(null);
+      setPendingHidden(current => new Map([...current, ...keys.map(key => [key, hidden] as const)]));
       void presentation?.setLocationsHidden(project.id, targets, hidden).catch((error: unknown) => {
+        setPendingHidden(current => new Map([...current].filter(([key]) => !keys.includes(key))));
         setFolderError(error instanceof Error ? error.message : "Unable to change this project's folders.");
       });
-    })] as const)), [logicalProjects, presentation]);
+    })] as const)), [logicalProjects, pendingHidden, presentation]);
   const summaries = useProjects.threads();
   const logicalSummaries = useProjects.summaries();
   const displayedProjects = logicalProjects ?? projects;
@@ -234,7 +259,8 @@ export default function ProjectSidebar ({
         }}
         title="Projects"
       >
-        <nav aria-label="Projects" className="flex flex-col gap-1">
+        <nav ref={motion.container} aria-label="Projects" className="relative flex flex-col gap-1">
+          <div ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
           <div className="mt-1 flex min-w-0 gap-1">
             <ProjectSectionLink href="/" icon={HomeIcon} label="Home" selected={homeSelected} />
             <ProjectSectionLink
@@ -245,22 +271,23 @@ export default function ProjectSidebar ({
             />
           </div>
           {visibleProjects.map((entry) => (
-            <WorkbenchProjectListItem
-              active={entry.project.id === activeProjectId}
-              contextMenu={folderMenus.get(entry.project.id) ?? null}
-              entry={entry}
-              key={entry.project.id}
-              onProjectLinkClick={(event, projectId) => {
-                if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-                event.preventDefault();
-                onToggleProject(projectId);
-              }}
-              selected={selectedSet.has(entry.project.id)}
-            />
+            <div key={entry.project.id} {...motion.motionKey(`project:${entry.project.id}`)}>
+              <WorkbenchProjectListItem
+                active={entry.project.id === activeProjectId}
+                contextMenu={folderMenus.get(entry.project.id) ?? null}
+                entry={entry}
+                onProjectLinkClick={(event, projectId) => {
+                  if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                  event.preventDefault();
+                  onToggleProject(projectId);
+                }}
+                selected={selectedSet.has(entry.project.id)}
+              />
+            </div>
           ))}
           {emptySelectionMessage ? <p className="m-0 px-2 py-1 text-[0.8rem] text-fg/muted">{emptySelectionMessage}</p> : null}
           {nextTier !== null ? (
-            <div className="flex min-w-0 items-center">
+            <div className="flex min-w-0 items-center" {...motion.motionKey("projects:reveal")}>
               <button
                 className="group/reveal flex min-h-11 min-w-0 flex-1 items-center rounded-lg px-2 py-1 text-left text-[0.78rem] text-fg/muted/70 transition hover:text-fg/muted focus-visible:text-fg/muted focus-visible:outline-none md:min-h-8"
                 onClick={() => setRevealedTier(nextTier)}

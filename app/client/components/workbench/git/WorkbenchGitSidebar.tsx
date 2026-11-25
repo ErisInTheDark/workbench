@@ -1,10 +1,12 @@
 /*
  * Exports:
  * - default WorkbenchGitSidebar: the sidebar git panel for the browsed folder: its sync card, the unclaimed-changes row,
- *   the folder's stashes, then its commit history; each row opens a git tab for what it names.
+ *   the folder's stashes, then its commit history; each row opens a git tab for what it names. Stashes the user restores
+ *   or drops leave at once.
  */
 "use client";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { swapMotionClassName, textSwapMotionClassName } from "../../../tailwind/enter-motion-classes";
 import type { GitPeerAddress } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import type { WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
@@ -15,7 +17,7 @@ import { useWorkbenchClientController } from "../workbench-client-context";
 import { workbenchOptionHoverClassName, workbenchOptionRowClassName, workbenchOptionSelectedClassName, workbenchThreadListLabelClassName } from "../workbench-class-names";
 import { GitArcCleanClaimIcon, GitArcDirtyClaimIcon } from "../workbench-icons";
 import { useWorkbenchWorkspace, WorkbenchOperationsContext } from "../WorkbenchWorkspaceContext";
-import useGitObjectMenu, { type GitObjectOpen } from "./use-git-object-menu";
+import useGitObjectMenu, { type GitObjectOpen, type StashLeaving } from "./use-git-object-menu";
 import WorkbenchGitHistoryList from "./WorkbenchGitHistoryList";
 import WorkbenchGitStashRows from "./WorkbenchGitStashRows";
 import WorkbenchGitSyncCard, { type WorkbenchGitAskAgent } from "./WorkbenchGitSyncCard";
@@ -41,8 +43,8 @@ function UnclaimedRow({ active, href }: { active: boolean; href: string | undefi
       ${workbenchOptionRowClassName} mb-1 min-h-9 w-full md:min-h-8
       ${active ? `${workbenchOptionSelectedClassName} text-text` : `${workbenchOptionHoverClassName} border-transparent text-fg/muted hover:text-text`}
     `}>
-      <Icon size={16} />
-      <span className={workbenchThreadListLabelClassName}>{label}</span>
+      <span className={`inline-flex ${swapMotionClassName}`} key={`icon:${unclaimed ? "dirty" : "clean"}`}><Icon size={16} /></span>
+      <span className={`${workbenchThreadListLabelClassName} ${textSwapMotionClassName}`} key={`label:${label}`}>{label}</span>
     </a>
   );
 }
@@ -104,9 +106,21 @@ function ObjectRows({ location, object, open, commitHref, stashHref, peers }: {
   stashHref(sha: string): string | undefined;
   peers: readonly GitPeerAddress[];
 }) {
-  const onMenu = useGitObjectMenu(location, open);
+  // Restored and dropped stashes leave at once; once answered, the next stash list decides whether they stay gone.
+  const [leaving, setLeaving] = useState<ReadonlyMap<string, "pending" | "done">>(() => new Map());
+  const onStashLeaving = useCallback<StashLeaving>((sha, phase) => setLeaving(current => {
+    const next = new Map(current);
+    if (phase === "failed") next.delete(sha);
+    else next.set(sha, phase);
+    return next;
+  }), []);
+  const onListed = useCallback(() => setLeaving(current => [...current.values()].includes("done")
+    ? new Map([...current].filter(([, phase]) => phase === "pending")) : current), []);
+  const leavingShas = useMemo(() => new Set(leaving.keys()), [leaving]);
+  const onMenu = useGitObjectMenu(location, open, onStashLeaving);
   return <>
-    <WorkbenchGitStashRows location={location} activeSha={object?.kind === "stash" ? object.sha : null} href={stashHref} onMenu={onMenu} />
+    <WorkbenchGitStashRows location={location} activeSha={object?.kind === "stash" ? object.sha : null} href={stashHref}
+      leaving={leavingShas} onListed={onListed} onMenu={onMenu} />
     <WorkbenchGitHistoryList
       activeSha={object?.kind === "commit" ? object.sha : null}
       href={commitHref}

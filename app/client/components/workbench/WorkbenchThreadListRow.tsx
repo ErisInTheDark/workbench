@@ -75,10 +75,7 @@ export interface ThreadListRowContext {
   registerRow: (threadKey: string, node: HTMLAnchorElement | null) => void;
   renderThreadTooltipDetails?: (entry: WorkbenchThreadSidebarEntry) => ReactNode;
   selectedOwnerProjectId: string;
-  setLayoutError: (message: string) => void;
   showProjectEyebrow: boolean;
-  updateProjectLayout: (logicalProjectId: WorkbenchLogicalProject["id"],
-    intent: Parameters<WorkbenchControls["updatePresentationProjectLayout"]>[1]) => Promise<boolean>;
 }
 
 function targetForEntry(entry: ListedEntry): ListedTarget {
@@ -147,6 +144,8 @@ export default function WorkbenchThreadListRow({
         href={ctx.getThreadHref ? ctx.getThreadHref(target, sourceProjectId) : ctx.projectHref(target.kind === "provider"
           ? createLogicalExistingThreadRoute(null, target)
           : createLogicalThreadRoute(null, LogicalProjectIdSchema.parse(entryProjectId), member.location, target))}
+        compact={placementSection === "archived" || reorderSection === "settled"}
+        motionKey={presentation === "row" ? threadKey : undefined}
         project={ctx.showProjectEyebrow ? logicalProject ?? project ?? undefined : undefined}
         title={member.title}
       />
@@ -209,13 +208,11 @@ export default function WorkbenchThreadListRow({
           if (ctx.logicalProjects && qualified) {
             const source = ctx.readRowForPayload(payload);
             if (source?.logicalProjectId !== qualified.logicalProjectId) {
-              ctx.setLayoutError("A folder cannot combine different project identities.");
+              ctx.actions.reportError("A folder cannot combine different project identities.");
               return;
             }
-            void ctx.updateProjectLayout(qualified.logicalProjectId, {
-              kind: "drop", section: reorderSection, sourceKey: payload.projectSourceKey,
-              targetKey: projectSourceKey, destinationFolderId: placementFolder?.folderId ?? null,
-            });
+            ctx.actions.onProjectFolderDrop(payload, ProjectIdSchema.parse(qualified.logicalProjectId), projectSourceKey,
+              reorderSection, placementFolder?.folderId ?? null);
           } else if (!ctx.logicalProjects) {
             ctx.actions.onProjectFolderDrop(
               payload, sourceProjectId, projectSourceKey, reorderSection, placementFolder?.folderId ?? null,
@@ -225,22 +222,11 @@ export default function WorkbenchThreadListRow({
         : undefined}
       onSnoozeUntilDrop={targetIdentity
         ? (payload) => {
-          if (!ctx.logicalProjects) {
-            ctx.actions.onSnoozeUntil(payload, sourceProjectId, targetIdentity);
+          if (ctx.logicalProjects && (!ctx.readRowForPayload(payload) || !qualified)) {
+            ctx.actions.reportError("Dependent snooze needs two existing threads.");
             return;
           }
-          const source = ctx.readRowForPayload(payload);
-          if (!source || !qualified || payload.target.kind !== "provider") {
-            ctx.setLayoutError("Dependent snooze needs two existing threads.");
-            return;
-          }
-          void ctx.controls?.threadAction(payload.target.threadId, {
-            kind: "snoozeUntil", targetThreadId: targetIdentity.threadId,
-          }).catch(error => {
-            const message = error instanceof Error ? error.message.slice(0, 500) : "Dependent snooze failed.";
-            ctx.setLayoutError(message);
-            console.error("Dependent snooze failed", message);
-          });
+          ctx.actions.onSnoozeUntil(payload, sourceProjectId, targetIdentity);
         }
         : undefined}
       targetIdentity={targetIdentity}
@@ -257,7 +243,7 @@ export default function WorkbenchThreadListRow({
       onDrop={(reference) => {
         void landing.onThread(ProjectIdSchema.parse(entryProjectId), target, reference).catch(error => {
           const message = error instanceof Error ? error.message.slice(0, 500) : "Unable to drop onto the thread.";
-          ctx.setLayoutError(message);
+          ctx.actions.reportError(message);
           console.error("Unable to drop onto the thread", message);
         });
       }}
@@ -287,6 +273,7 @@ export default function WorkbenchThreadListRow({
       href={href}
       isDragActive={Boolean(activeDragPayload)}
       isShiftPressed={ctx.isShiftPressed}
+      motionKey={threadKey}
       onKeyDown={(event) => ctx.focusRow(event, threadKey)}
       onAction={(action) => readOnly ? undefined : qualified
         ? ctx.actions.onActionFor(entry, action)

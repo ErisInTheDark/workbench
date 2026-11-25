@@ -2,7 +2,8 @@
  * Exports:
  * - default WorkbenchGitHistoryList: a folder's HEAD history, newest first, growing as it scrolls; each row opens its commit
  *   in a git tab, hovers a commit card and right-clicks a commit menu. An accent bar and arrow mark commits not on the
- *   upstream, and a send glyph marks commits not pushed to a peer folder.
+ *   upstream, and a send glyph marks commits not pushed to a peer folder. New, moved and dropped commits animate, and
+ *   commit times tick.
  */
 "use client";
 
@@ -17,6 +18,10 @@ import { ArrowUpIcon, SendHorizontalIcon } from "../workbench-icons";
 import { useWorkbenchWorkspace } from "../WorkbenchWorkspaceContext";
 import type { GitMenuObject } from "./use-git-object-menu";
 import WorkbenchGitObjectTooltip from "./WorkbenchGitObjectTooltip";
+import TickText from "../../ui/TickText";
+import { swapMotionClassName } from "../../../tailwind/enter-motion-classes";
+import { sidebarMotionKey as motionKey } from "../sidebar/SidebarMotionController";
+import useSidebarMotion from "../sidebar/use-sidebar-motion";
 
 const PAGE = 50;
 
@@ -58,24 +63,25 @@ const HistoryRow = memo(function HistoryRow({ location, commit, active, href, on
 }) {
   const object = useMemo<GitMenuObject>(() => ({ kind: "commit", sha: commit.commit, named: Boolean(commit.subject) }),
     [commit.commit, commit.subject]);
-  return <li>
+  return <li {...motionKey(`commit:${commit.commit}`)}>
     <Tooltip placement="right" content={<WorkbenchGitObjectTooltip location={location} object={object} subject={commit.subject}
       author={commit.author} at={commit.authoredAt} unpushed={commit.unpushed} unsent={commit.unsent} />}>
       <a
         aria-current={active ? "page" : undefined}
         className={`
-          relative block rounded-lg py-1.5 pl-3 pr-2
+          relative block rounded-lg py-1.5 pl-3 pr-2 transition-colors duration-150
+          before:(absolute inset-y-2 left-0 w-[3px] rounded-full bg-accent content-[''] transition-opacity duration-200)
           ${active ? "bg-fg/5" : "hover:bg-fg/3"}
-          ${commit.unpushed ? "before:(absolute inset-y-2 left-0 w-[3px] rounded-full bg-accent content-[''])" : ""}
+          ${commit.unpushed ? "" : "before:opacity-0"}
         `}
         href={href}
         onContextMenu={event => onMenu(event, object)}
       >
         <span className="line-clamp-2 block text-[0.88rem] leading-snug text-text">{commit.subject}</span>
         <span className="mt-0.5 flex items-center gap-1.5 text-[0.74rem] text-fg/muted">
-          <span className="truncate">{commit.author} · {formatThreadRelativeTimestamp(commit.authoredAt / 1000, Date.now())}</span>
-          {commit.unpushed ? <span className="inline-flex items-center text-accent"><ArrowUpIcon size={12} /></span> : null}
-          {commit.unsent ? <span className="inline-flex items-center text-accent"><SendHorizontalIcon size={12} /></span> : null}
+          <span className="truncate">{commit.author} · <TickText text={formatThreadRelativeTimestamp(commit.authoredAt / 1000, Date.now())} /></span>
+          {commit.unpushed ? <span className={`inline-flex items-center text-accent ${swapMotionClassName}`} key="unpushed"><ArrowUpIcon size={12} /></span> : null}
+          {commit.unsent ? <span className={`inline-flex items-center text-accent ${swapMotionClassName}`} key="unsent"><SendHorizontalIcon size={12} /></span> : null}
         </span>
       </a>
     </Tooltip>
@@ -93,6 +99,7 @@ export default function WorkbenchGitHistoryList({ location, peers, href, activeS
 }) {
   const [limit, setLimit] = useState(PAGE);
   const { data, loading, failure } = useGitHistory(location, peers, limit);
+  const motion = useSidebarMotion();
   const sentinel = useRef<HTMLDivElement>(null);
   const more = Boolean(data && !data.complete && limit < GIT_HISTORY_MAX_LIMIT);
   useEffect(() => {
@@ -113,11 +120,12 @@ export default function WorkbenchGitHistoryList({ location, peers, href, activeS
   }
   if (!data.commits.length) return <p className="m-0 px-3 py-1 text-[0.8rem] text-fg/muted">No commits yet.</p>;
   return (
-    <ol aria-label="Commit history" className="m-0 list-none p-0">
+    <ol ref={motion.container} aria-label="Commit history" className="relative m-0 list-none p-0">
+      <li ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
       {data.commits.map(commit => <HistoryRow key={commit.commit} location={location} commit={commit}
         active={activeSha === commit.commit} href={href(commit.commit)} onMenu={onMenu} />)}
       {more ? (
-        <li>
+        <li {...motion.motionKey("history:more")}>
           <div ref={sentinel} aria-label="Loading older commits" className="space-y-2 px-3 py-2">
             <div className="h-3.5 w-4/5 rounded workbench-skeleton" /><div className="h-2.5 w-1/3 rounded workbench-skeleton" />
           </div>

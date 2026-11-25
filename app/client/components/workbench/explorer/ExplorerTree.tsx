@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default ExplorerTree: the selected folder's recursive file tree with current, modified, change-count and new-draft
- *   state; folders and files carry their context menus.
+ *   state; folders and files carry their context menus. Folders opening and closing, and entries arriving, leaving or
+ *   moving, animate.
  */
 "use client";
 
@@ -22,6 +23,11 @@ import {
 import { FilePlusIcon } from "../workbench-icons";
 import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import { useWorkbenchExplorer } from "./workbench-explorer-context";
+import TickText from "../../ui/TickText";
+import {
+  presenceHiddenClassName, presenceMotionClassName, presenceShownClassName, swapMotionClassName,
+} from "../../../tailwind/enter-motion-classes";
+import useSidebarMotion from "../sidebar/use-sidebar-motion";
 
 interface ExplorerTreeDerivedState {
   changeSummariesByPath: ReadonlyMap<string, ChangeSummary>;
@@ -71,8 +77,10 @@ function ExplorerModifiedDot({ hidden }: { hidden: boolean }) {
   return (
     <span
       data-role="tree-modified"
-      hidden={hidden}
-      className="inline-block h-2 w-2 shrink-0 rounded-full bg-attention"
+      className={`
+        h-2 w-2 shrink-0 rounded-full bg-attention ${presenceMotionClassName}
+        ${hidden ? presenceHiddenClassName : `inline-block ${presenceShownClassName}`}
+      `}
       aria-hidden="true"
     />
   );
@@ -81,9 +89,9 @@ function ExplorerModifiedDot({ hidden }: { hidden: boolean }) {
 function ExplorerChangeSummary({ summary }: { summary: ChangeSummary | null }) {
   if (!summary || (!summary.additions && !summary.deletions)) return null;
   return (
-    <span data-role="tree-change" className="inline-flex shrink-0 items-center gap-1.5 text-[0.8rem]">
-      {summary.additions ? <span className="text-[var(--explorer-change-add)]">+{summary.additions}</span> : null}
-      {summary.deletions ? <span className="text-[var(--explorer-change-del)]">-{summary.deletions}</span> : null}
+    <span data-role="tree-change" className={`inline-flex shrink-0 items-center gap-1.5 text-[0.8rem] ${swapMotionClassName}`}>
+      {summary.additions ? <TickText className="text-[var(--explorer-change-add)]" text={`+${summary.additions}`} /> : null}
+      {summary.deletions ? <TickText className="text-[var(--explorer-change-del)]" text={`-${summary.deletions}`} /> : null}
     </span>
   );
 }
@@ -109,6 +117,7 @@ export default function ExplorerTree({
 }) {
   const explorer = useWorkbenchExplorer();
   const controls = useWorkbenchClientController().controls;
+  const motion = useSidebarMotion();
   const expandedDirectories = useMemo(() => new Set(explorer.expandedDirectories), [explorer.expandedDirectories]);
   const derived = useMemo(() => deriveTreeState(nodes, explorer.changes, new Set(explorer.locallyModifiedPaths)),
     [explorer.changes, explorer.locallyModifiedPaths, nodes]);
@@ -119,7 +128,10 @@ export default function ExplorerTree({
         {level.map((node) => {
           const changeSummary = derived.changeSummariesByPath.get(node.path) ?? null;
           const isModified = derived.modifiedPathsWithDescendants.has(node.path);
-          const item = { "data-path": node.path, "data-tree-key": `${node.type}:${node.path}`, "data-tree-type": node.type };
+          const item = {
+            "data-path": node.path, "data-tree-key": `${node.type}:${node.path}`, "data-tree-type": node.type,
+            ...motion.motionKey(`${node.type}:${node.path}`),
+          };
 
           if (node.type === "directory") {
             const isExpanded = expandedDirectories.has(node.path);
@@ -200,5 +212,10 @@ export default function ExplorerTree({
     );
   }
 
-  return renderNodes(nodes, false);
+  return (
+    <div ref={motion.container} className="relative">
+      <div ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
+      {renderNodes(nodes, false)}
+    </div>
+  );
 }

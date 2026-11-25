@@ -3,7 +3,7 @@
  * - default WorkbenchGitSyncCard: a folder's sync card: branch menu, a Copy to device entry, then its upstream and every
  *   other connected folder of its project as remotes, each with its one next step (Pull while it holds commits this
  *   folder lacks, else a fast-forward Push once nothing anywhere waits to be pulled, or a Shift-revealed force Push over
- *   rewritten copies), with ask-agent prompts for blocked transfers.
+ *   rewritten copies), with ask-agent prompts for blocked transfers. Rows, steps and outcomes animate as they change.
  * - WorkbenchGitAskAgent: hands a blocked transfer's prompt to a new agent draft in the folder's project.
  */
 "use client";
@@ -22,6 +22,9 @@ import WorkbenchGitBranchMenu from "./WorkbenchGitBranchMenu";
 import WorkbenchGitCopyMenu from "./WorkbenchGitCopyMenu";
 import WorkbenchGitPeerTransferButton from "./WorkbenchGitPeerTransferButton";
 import WorkbenchGitSyncButton from "./WorkbenchGitSyncButton";
+import TickText from "../../ui/TickText";
+import { swapMotionClassName } from "../../../tailwind/enter-motion-classes";
+import useSidebarMotion from "../sidebar/use-sidebar-motion";
 
 const SYNC_ROW = "flex min-h-8 items-center gap-2 px-1 text-[0.84rem] leading-5";
 const BUTTON = "!shrink-0 [&>span:first-of-type]:!inset-[3px]";
@@ -82,6 +85,7 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
   const { state, snapshot } = useGitPeerState(useWorkbenchWorkspace(), location);
   const client = useWorkbenchClientController();
   const shiftHeld = useNonTextInputShiftKey();
+  const motion = useSidebarMotion();
   const data = snapshot.data;
   if (!state || !data) return null;
   const upstream = data.upstream ?? null;
@@ -98,7 +102,7 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
   const label = (text: string, detail: string, tone: string) => <Tooltip interactive content={<span className="break-all">{detail}</span>}>
     <span className={`min-w-0 flex-1 truncate ${tone}`}>{text}</span>
   </Tooltip>;
-  const outcomeRow = (outcome: WorkbenchGitPeerOutcome) => <div className={`${SYNC_ROW} flex-wrap`}>
+  const outcomeRow = (outcome: WorkbenchGitPeerOutcome) => <div className={`${SYNC_ROW} flex-wrap`} {...motion.motionKey("sync:outcome")}>
     <Tooltip interactive enabled={outcome.conflicts.length > 0} content={<ConflictList paths={outcome.conflicts} />}>
       <span className="min-w-0 flex-1 text-[0.8rem] text-text" role="status">{outcome.reason}</span>
     </Tooltip>
@@ -110,8 +114,9 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
   // Disconnected devices stay out of view, as everywhere in Workbench.
   const peers = data.peers.filter(peer => peer.state !== "offline");
   return (
-    <div className="mb-2 space-y-1 rounded-[0.9rem] border border-fg-alpha/16 bg-fg/3 p-2">
-      <div className="flex min-w-0 items-start gap-2 px-1 text-[0.8rem] text-fg/muted">
+    <div ref={motion.container} className="relative mb-2 space-y-1 rounded-[0.9rem] border border-fg-alpha/16 bg-fg/3 p-2">
+      <div ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute! inset-0 m-0! z-20" />
+      <div className="flex min-w-0 items-start gap-2 px-1 text-[0.8rem] text-fg/muted" {...motion.motionKey("sync:branch")}>
         <div className="min-w-0 flex-1">
           <WorkbenchGitBranchMenu location={location} current={data.branch}
             openFolder={worktree => { const folder = folderAt(worktree); if (folder) openGit(folder); }}
@@ -121,20 +126,20 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
           <CopyIcon size={12} className="shrink-0" />Copy to
         </WorkbenchGitCopyMenu>
       </div>
-      {upstream ? <div className={SYNC_ROW}>
+      {upstream ? <div className={SYNC_ROW} {...motion.motionKey("sync:upstream")}>
         {label(remote, upstream.name, "text-text")}
-        {upstream.behind || pulling ? <WorkbenchGitSyncButton className={BUTTON} location={location}
+        {upstream.behind || pulling ? <WorkbenchGitSyncButton key="pull" className={`${BUTTON} ${swapMotionClassName}`} location={location}
           menuId={`git-upstream-pull-${location.daemonId}-${location.projectId}`}
           fastForward={upstream.ahead === 0} busyMode={pulling ? snapshot.upstreamBusy?.mode ?? null : null}
           disabled={snapshot.upstreamBusy !== null} onTransfer={mode => void state.pull(mode)}
           tooltip={(mode, unavailable) => <UpstreamPullTooltip mode={mode} upstream={upstream.name} remote={remote} unavailable={unavailable} />} />
-          : upstream.ahead && !waiting || pushing ? <PrimaryButton className={BUTTON} disabled={snapshot.upstreamBusy !== null}
-            onClick={() => void state.push()} pendingHalo={pushing} shape="compact">
-            <ArrowUpIcon className="mr-1" size={14} />Push {upstream.ahead || ""}
+          : upstream.ahead && !waiting || pushing ? <PrimaryButton key="push" className={`${BUTTON} ${swapMotionClassName}`}
+            disabled={snapshot.upstreamBusy !== null} onClick={() => void state.push()} pendingHalo={pushing} shape="compact">
+            <ArrowUpIcon className="mr-1" size={14} />Push {upstream.ahead ? <TickText className="ml-1" text={String(upstream.ahead)} /> : null}
           </PrimaryButton> : null}
       </div> : null}
       {upstreamOutcome ? (
-        <div className={`${SYNC_ROW} flex-wrap`}>
+        <div className={`${SYNC_ROW} flex-wrap`} {...motion.motionKey("sync:upstream-outcome")}>
           <Tooltip interactive enabled={upstreamOutcome.conflicts.length > 0} content={<ConflictList paths={upstreamOutcome.conflicts} />}>
             <span className={`
               min-w-0 flex-1 text-[0.8rem] leading-4
@@ -158,13 +163,13 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
           : waiting ? null
           : force ? shiftHeld ? "push" : null
           : peer.ahead ? "push" : null);
-        return <div key={key} className={SYNC_ROW}>
+        return <div key={key} className={SYNC_ROW} {...motion.motionKey(`sync:peer:${key}`)}>
           {label(`${peer.hostname}:${displayFolderPath(peer.rootPath)}`, problem ?? `${peer.hostname}:${peer.rootPath}`, "text-fg/muted")}
           {force && peer.state === "current" ? <Tooltip content="History was rewritten here. Hold Shift to force push.">
-            <span className="inline-flex shrink-0 text-attention" aria-label="Rewritten history"><TriangleAlertIcon size={14} /></span>
+            <span className={`inline-flex shrink-0 text-attention ${swapMotionClassName}`} aria-label="Rewritten history"><TriangleAlertIcon size={14} /></span>
           </Tooltip> : null}
-          {action ? <WorkbenchGitPeerTransferButton className={BUTTON} location={location} peer={peer} action={action}
-            force={action === "push" && force} /> : null}
+          {action ? <WorkbenchGitPeerTransferButton key={action} className={`${BUTTON} ${swapMotionClassName}`} location={location}
+            peer={peer} action={action} force={action === "push" && force} /> : null}
         </div>;
       })}
       {snapshot.outcome ? outcomeRow(snapshot.outcome) : null}

@@ -14,6 +14,7 @@ import { useWorkbenchProjectNavigation } from "../../workbench/navigation/use-wo
 import type { WorkbenchThreadRouteTarget as WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import { ProjectIdSchema, type FolderId, type ProjectId } from "workbench-shared/workbench/identity";
+import { textSwapMotionClassName } from "../../tailwind/enter-motion-classes";
 import SidebarLoadingSkeleton from "./SidebarLoadingSkeleton";
 import WorkbenchThreadList from "./WorkbenchThreadList";
 import { useWorkbenchClientController } from "./workbench-client-context";
@@ -152,7 +153,11 @@ export default memo(function WorkbenchThreadSidebar({
       {errors.map(error => (
         <p className="m-0 pr-2 text-[0.84rem] leading-6 text-danger" key={error}>{error}</p>
       ))}
-      {actions.error ? <p className="m-0 pr-2 text-[0.84rem] leading-6 text-fg/muted">{actions.error}</p> : null}
+      {actions.error ? (
+        <p role="alert" className={`m-0 pr-2 text-[0.84rem] leading-6 text-danger ${textSwapMotionClassName}`} key={actions.error}>
+          {actions.error}
+        </p>
+      ) : null}
     </>
   );
 });
