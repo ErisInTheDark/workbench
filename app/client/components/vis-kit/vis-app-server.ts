@@ -1,7 +1,8 @@
 /*
  * Exports:
- * - default VisAppServer: answer one fake app socket's requests from a VisWorld like the app server would, and record
- *   every request the world does not model so a mockup can show its gaps.
+ * - default VisAppServer: answer one fake app socket's requests from a VisWorld like the app server would, after the
+ *   world's latency for sidebar changes, run requested reloads and pulls for a moment, republish observed queries whenever the world changes, and record every request
+ *   the world does not model so a mockup can show its gaps.
  */
 import type { WorkbenchAppRpcRequest } from "workbench-shared/http/workbench-app-rpc";
 import { applyThreadSummariesPatch } from "workbench-shared/workbench/workspace/workspace-observation";
@@ -15,6 +16,8 @@ const APP_PORT = {
   stableOrigin: null, loopbackReachable: false, visOrigin: null,
 };
 const APP_SETTINGS = { appliedReactDevelopmentMode: false, requestedReactDevelopmentMode: false };
+/** How long a fake reload runs at least, so its running state shows. */
+const RELOAD_RUN_MS = 2_000;
 
 export default class VisAppServer {
   private readonly observed = new Map<string, { request: Observe; revision: number }>();
@@ -24,9 +27,28 @@ export default class VisAppServer {
   private readonly stop: () => void;
 
   constructor(private readonly socket: WorkspaceTestSocket, private readonly world: VisWorld) {
-    this.stop = socket.onRequest(request => { void this.answer(request); });
+    const stopRequests = socket.onRequest(request => { void this.answer(request); });
+    const stopWorld = world.subscribe(() => this.republish());
+    this.stop = () => { stopRequests(); stopWorld(); };
     // The socket may open before the server attaches; answer what it already sent.
     for (const request of socket.sent) void this.answer(request);
+  }
+
+  /** Every observed query hears the world's change, after the world's latency, as the app server would publish it. */
+  private republish() {
+    const publish = () => {
+      for (const held of this.observed.values()) {
+        const payload = this.world.observe(held.request.params.query);
+        if (payload) void this.socket.observation(held.request, payload, ++held.revision);
+      }
+    };
+    if (this.world.latencyMs) setTimeout(publish, this.world.latencyMs);
+    else publish();
+  }
+
+  private later(answer: () => void) {
+    if (this.world.latencyMs) setTimeout(answer, this.world.latencyMs);
+    else answer();
   }
 
   /** Requests the world could not answer, as `method` or `workspace/observe kind`, each listed once. */
@@ -65,13 +87,33 @@ export default class VisAppServer {
         this.socket.reply(request, { revision: held.revision });
         return await this.socket.observation(held.request, payload, held.revision);
       }
-      case "workspace/command": {
+      case "workspace/command": return this.later(() => {
         const scope = request.params.scope;
         const result = this.world.command(request.params.method, request.params.params,
           scope?.kind === "folder" ? scope.location : null, scope?.kind === "installation" ? scope.daemonId ?? null : null);
-        return result ? this.socket.reply(request, result) : this.miss(request, `workspace/command ${request.params.method}`);
-      }
+        if (result) this.socket.reply(request, result);
+        else this.miss(request, `workspace/command ${request.params.method}`);
+      });
       case "app/state/mutate": return this.socket.reply(request, this.world.appState(++this.appStateRevision));
+      case "workspace/thread/action": return this.later(() => {
+        const accepted = this.world.threadAction(request.params.threadId, request.params.intent);
+        this.socket.reply(request, { accepted });
+      });
+      case "workspace/layout": return this.later(() => {
+        this.world.layout(request.params);
+        const payload = this.world.observe({ kind: "presentation" });
+        this.socket.reply(request, payload?.kind === "presentation" ? payload.data ?? {} : {});
+      });
+      case "app/reload/all":
+      case "app/reload/scopes":
+      case "app/update/pull": {
+        const finish = this.world.startOperation(request.params.daemonId ?? null,
+          request.method === "app/update/pull" ? { kind: "pull", reload: request.params.reload }
+            : { kind: "reload", scopes: request.method === "app/reload/scopes" ? request.params.scopes : null });
+        if (!finish) return this.miss(request, request.method);
+        this.socket.reply(request, { admitted: true });
+        return void setTimeout(finish, Math.max(this.world.latencyMs, RELOAD_RUN_MS));
+      }
       default: return this.miss(request, request.method);
     }
   }

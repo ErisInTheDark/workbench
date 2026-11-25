@@ -1,30 +1,44 @@
 /*
  * Exports:
- * - VisWorldInput: a declarative fake workspace for vis mockups: devices, projects with folders per device, git facts,
- *   sidebar threads (including snoozed and event-listening ones) and stats sections.
+ * - VisWorldInput/VisWorldDaemon/VisWorldThread: a declarative fake workspace for vis mockups: devices (the first is this
+ *   tab's), projects with folders per device,
+ *   git facts, sidebar threads (any status, settled, archived, snoozed, event-listening, with claims and todos), saved
+ *   sidebar folders and stats sections.
  * - VisWorldPayload: one observation payload as the app server would publish it, minus its subscription envelope.
- * - default VisWorld: resolve an input into stable ids, answer workspace queries and daemon commands with schema-shaped
- *   payloads, and name folders and daemons for the vis file. Wrap real components in VisProviders to feed them.
+ * - default VisWorld: resolve an input into stable ids, answer workspace queries, daemon commands, thread actions and
+ *   layout edits, git ref changes and reloads with schema-shaped payloads, change threads, folder git facts, device reload
+ *   dirt, connections and pairing as agents and devices would, and name folders and daemons for the vis
+ *   file. Wrap real components in VisProviders to feed them.
  */
+import type { WorkbenchLogicalThreadRow, WorkbenchThreadListing } from "workbench-shared/types";
+import { projectWorkbenchThreadMembership } from "workbench-shared/workbench/project/workbench-project-projection";
+import type { WorkspaceLayoutRequest } from "workbench-shared/workbench/workspace/workspace-commands";
+import type { WorkspaceThreadPlacement } from "workbench-shared/workbench/workspace/workspace-observation";
+import { resolveSidebarIntent, type SidebarThreadAction } from "../../workbench/thread/sidebar-intents";
+import { SidebarPlacement } from "../../workbench/thread/sidebar-placement-edits";
 import { createEmptyWorkbenchClientStateRows } from "workbench-shared/state/workbench-client-state";
 import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
 import type { GitPeerStatus } from "workbench-shared/workbench/git/git-peer-contracts";
 import {
-  DaemonIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema, WorkbenchThreadIdSchema,
+  DaemonIdSchema, FolderIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema, WorkbenchThreadIdSchema,
   type DaemonId, type LogicalProjectId, type ProjectId,
 } from "workbench-shared/workbench/identity";
 import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import type { WorkbenchProjectOption } from "workbench-shared/types";
 import type { WorkbenchStatsSection, WorkbenchStatsSectionData } from "workbench-shared/workbench/stats/workbench-stats-contract";
-import type { WorkspaceObservation, WorkspaceProjects, WorkspaceQuery } from "workbench-shared/workbench/workspace/workspace-observation";
+import type {
+  WorkspaceDaemonFact, WorkspaceObservation, WorkspaceProjects, WorkspaceQuery,
+} from "workbench-shared/workbench/workspace/workspace-observation";
+import { IDLE_DEVICE_RELOAD_OPERATION, type DeviceReloadOperation } from "workbench-shared/reload/device-reload-operation";
 import { getProjectQualifiedThreadDisplayKey, getThreadDisplayThreadKey } from "workbench-shared/workbench/thread/thread-display-layout";
 import { WorkbenchThreadSidebarThreadRowSchema, type WorkbenchThreadSidebarThreadRow } from "workbench-shared/workbench/thread/thread-sidebar-row";
 
 export interface VisWorldInput {
   /** `roots` are its project discovery folders; `dirs` are extra plain folders the folder picker lists. */
-  daemons: Array<{ id: string; hostname?: string; asleep?: boolean; roots?: string[]; dirs?: string[] }>;
+  /** The first is the device this tab runs on. */
+  daemons: VisWorldDaemon[];
   projects: Array<{
     name: string;
     /** Network origin; omitted projects key by their first folder's path, like origin-less repositories. */
@@ -45,31 +59,69 @@ export interface VisWorldInput {
   /** Commits each folder has that another same-project folder lacks, by `daemon:path` keys. */
   sync?: Array<{ from: string; to: string; ahead: number; behind?: number }>;
   /** Top-level sidebar threads, in the folder named by its `daemon:path` key; `id` is a UUID. */
-  threads?: Array<{
-    folder: string;
-    id: string;
-    title: string;
-    status?: "working" | "needsAttention" | "completed";
-    minutesAgo?: number;
-    pinned?: boolean;
-    snoozed?: boolean;
-    claimedPaths?: string[];
-    /** Holds MCP event subscriptions; reads as waiting for events unless working. */
-    listening?: boolean;
-  }>;
+  threads?: VisWorldThread[];
+  /** Saved sidebar folders, each holding threads of one project by id. */
+  threadFolders?: Array<{ id: string; title: string; section: "pinned" | "snoozed" | "settled"; threads: string[] }>;
   /** The answer to each stats section, whatever its scope, range or filters. */
   stats?: { [Section in WorkbenchStatsSection]?: WorkbenchStatsSectionData<Section> };
 }
 
-type VisThread = { folder: Folder; row: WorkbenchThreadSidebarThreadRow; key: string };
+export interface VisWorldDaemon {
+  id: string; hostname?: string; roots?: string[]; dirs?: string[];
+  /** Shorthand for `connection: "sleeping"`. */
+  asleep?: boolean;
+  /** How the app reaches that device; current unless asleep. */
+  connection?: WorkspaceDaemonFact["connection"];
+  /**
+   * Scopes waiting for a reload on that device, as `area:name` (optionally `/sub`, nesting under `area:name`); `restarts`
+   * makes reloading it restart a process, `migrates` names a store it migrates.
+   */
+  reloadScopes?: Array<string | { scope: string; restarts?: boolean; migrates?: string }>;
+  /** Commits that device could pull: clean, conflicting, or failed last time; `install` when dependencies changed. */
+  update?: { behind: number; state?: "available" | "conflict"; failed?: boolean; install?: boolean } | null;
+}
+
+type VisReloadScope = NonNullable<VisWorldDaemon["reloadScopes"]>[number];
+
+const scopeName = (scope: VisReloadScope) => typeof scope === "string" ? scope : scope.scope;
+
+/** A dirt scope as a daemon reports it; reloading `area:name` also reloads every `area:name/...` beside it. */
+function dirtScope(scope: VisReloadScope, beside: readonly VisReloadScope[] = []) {
+  const { scope: name, restarts = false, migrates } = typeof scope === "string" ? { scope } : scope;
+  return {
+    scope: name, description: `${name} changed`, destructive: restarts,
+    dependantScopes: beside.map(scopeName).filter(other => other.startsWith(`${name}/`)),
+    ...migrates ? { migration: { label: migrates, from: 1, to: 2 } } : {},
+  };
+}
+
+export interface VisWorldThread {
+  folder: string;
+  id: string;
+  title: string;
+  status?: "working" | "needsAttention" | "completed" | "stopped";
+  settled?: boolean;
+  archived?: boolean;
+  minutesAgo?: number;
+  pinned?: boolean;
+  snoozed?: boolean;
+  claimedPaths?: string[];
+  requiredTodos?: number;
+  /** Holds MCP event subscriptions; reads as waiting for events unless working. */
+  listening?: boolean;
+}
+
+type VisThread = { folder: Folder; row: WorkbenchThreadSidebarThreadRow; key: string; requiredTodos: number };
 
 export type VisWorldPayload = {
   [Kind in WorkspaceObservation["kind"]]: Omit<Extract<WorkspaceObservation, { kind: Kind }>, "subscriptionId" | "generation" | "revision">;
 }[WorkspaceObservation["kind"]];
 
+interface Daemon { id: DaemonId; name: string; hostname: string; input: VisWorldDaemon }
+
 interface Folder {
   key: string;
-  daemon: { id: DaemonId; name: string; hostname: string; asleep: boolean };
+  daemon: Daemon;
   projectId: ProjectId;
   logicalProjectId: LogicalProjectId;
   identityKey: string;
@@ -102,18 +154,28 @@ const LIFECYCLES = {
   working: { kind: "working", reason: "acceptedIntent", settled: false, agent: { agentStatus: "working" } },
   needsAttention: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
   completed: { kind: "completed", reason: "userCompleted", settled: false },
+  stopped: { kind: "stopped", reason: "userMarkedStopped", settled: false },
 } as const;
+
+/** Where a status leaves a thread that was settled: only finished work stays settled. */
+function lifecycleFor(status: NonNullable<VisWorldThread["status"]>, settled: boolean) {
+  const lifecycle = LIFECYCLES[status];
+  return settled && (status === "completed" || status === "stopped") ? { ...lifecycle, settled: true } : lifecycle;
+}
 
 export default class VisWorld {
   readonly folders: readonly Folder[];
-  private readonly daemons: Folder["daemon"][];
-  private readonly threads: readonly VisThread[];
+  private daemons: Daemon[];
+  private addedDaemons = 0;
+  private operation: DeviceReloadOperation = IDLE_DEVICE_RELOAD_OPERATION;
+  private threads: VisThread[];
+  private placement: WorkspaceThreadPlacement;
+  private readonly listeners = new Set<() => void>();
+  /** How long the fake app server takes to answer and publish a sidebar change. */
+  latencyMs = 0;
 
   constructor(readonly input: VisWorldInput) {
-    this.daemons = input.daemons.map((daemon, index) => ({
-      id: DaemonIdSchema.parse(uuid(1, index + 1)), name: daemon.id, hostname: daemon.hostname ?? daemon.id,
-      asleep: Boolean(daemon.asleep),
-    }));
+    this.daemons = input.daemons.map(daemon => this.visDaemon(daemon));
     this.folders = input.projects.flatMap((project, projectIndex) => {
       const logicalProjectId = LogicalProjectIdSchema.parse(uuid(2, projectIndex + 1));
       const identityKey = ProjectIdentityKeySchema.parse(project.origin
@@ -133,22 +195,219 @@ export default class VisWorld {
         };
       });
     });
+    this.threads = (input.threads ?? []).map(thread => this.visThread(thread));
+    this.placement = this.projected().placement;
+    for (const folder of input.threadFolders ?? []) {
+      const keys = folder.threads.map(id => this.thread(id)?.key).filter((key): key is string => Boolean(key));
+      const [first, ...rest] = keys;
+      const owner = this.thread(folder.threads[0] ?? "");
+      if (!first || !owner) continue;
+      const folderId = FolderIdSchema.parse(folder.id);
+      this.placement = SidebarPlacement.createFolder(this.placement, {
+        folderId, projectId: owner.folder.logicalProjectId, targetKey: first, title: folder.title,
+      });
+      for (const key of rest) this.placement = SidebarPlacement.move(this.placement, key, { section: folder.section, folderId });
+    }
+  }
+
+  /** Hear every change the world makes, so the fake app server republishes what it observes. */
+  subscribe(listener: () => void) {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  /** Change a thread as its agent or another device would; the change is not the viewer's. */
+  updateThread(id: string, patch: Partial<Omit<VisWorldThread, "id">>) {
+    const index = this.threads.findIndex(thread => thread.row.threadId === id);
+    const current = this.input.threads?.find(thread => thread.id === id);
+    if (index < 0 || !current) return;
+    Object.assign(current, patch);
+    this.threads[index] = this.visThread(current);
+    this.reconcile([this.threads[index]!.key]);
+  }
+
+  /** Change a folder's git facts, as work on that device would. */
+  updateFolder(key: string, patch: Partial<VisWorldInput["projects"][number]["folders"][number]>) {
+    Object.assign(this.folder(key).input, patch);
+    this.notify();
+  }
+
+  /** Change what waits for a reload on a device, or how the app reaches it. */
+  updateDaemon(name: string, patch: Pick<VisWorldDaemon, "reloadScopes" | "connection" | "update">) {
+    Object.assign(this.daemon(name).input, patch);
+    this.notify();
+  }
+
+  /** A device joins the workspace, as pairing one would. */
+  addDaemon(daemon: VisWorldDaemon) {
+    this.input.daemons.push(daemon);
+    this.daemons.push(this.visDaemon(daemon));
+    this.notify();
+  }
+
+  /** A device leaves the workspace; only devices without folders may. */
+  removeDaemon(name: string) {
+    const daemon = this.daemon(name);
+    if (this.folders.some(folder => folder.daemon === daemon)) throw new Error(`Vis world daemon ${name} still has folders.`);
+    this.daemons = this.daemons.filter(item => item !== daemon);
+    this.input.daemons = this.input.daemons.filter(item => item !== daemon.input);
+    this.notify();
+  }
+
+  /**
+   * Start an operation the viewer asked for: reload all of a device's dirt or the picked scopes, or pull its update
+   * (then reload). It runs until the returned finish is called; null without a device to run it on.
+   */
+  startOperation(daemonId: DaemonId | null, intent: { kind: "reload"; scopes: readonly string[] | null } | { kind: "pull"; reload: boolean }) {
+    const daemon = daemonId ? this.daemons.find(item => item.id === daemonId) : this.daemons[0];
+    if (!daemon) return null;
+    const pulling = intent.kind === "pull";
+    this.operation = {
+      action: pulling ? intent.reload ? "pullAndReload" : "pull" : "reloadAll", phase: pulling ? "pulling" : "reloading",
+      error: null, startedAt: NOW, daemonId: daemonId ?? null,
+    };
+    this.notify();
+    return () => {
+      const scopes = intent.kind === "reload" ? intent.scopes : null;
+      if (pulling) daemon.input.update = null;
+      if (!pulling || intent.reload) {
+        daemon.input.reloadScopes = scopes
+          ? daemon.input.reloadScopes?.filter(scope => !scopes.includes(scopeName(scope))) : [];
+      }
+      this.operation = IDLE_DEVICE_RELOAD_OPERATION;
+      this.notify();
+    };
+  }
+
+  private visDaemon(input: VisWorldDaemon): Daemon {
+    return { id: DaemonIdSchema.parse(uuid(1, ++this.addedDaemons)), name: input.id, hostname: input.hostname ?? input.id, input };
+  }
+
+  private daemon(name: string) {
+    const daemon = this.daemons.find(item => item.name === name);
+    if (!daemon) throw new Error(`Vis world has no daemon ${name}.`);
+    return daemon;
+  }
+
+  private connection(daemon: Daemon): WorkspaceDaemonFact["connection"] {
+    return daemon.input.connection ?? (daemon.input.asleep ? "sleeping" : "current");
+  }
+
+  private offline(daemon: Daemon) {
+    return this.connection(daemon) !== "current";
+  }
+
+  private notify() {
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  addThread(thread: VisWorldThread) {
+    (this.input.threads ??= []).push(thread);
+    const added = this.visThread(thread);
+    this.threads.push(added);
+    this.reconcile([added.key]);
+  }
+
+  removeThread(id: string) {
+    const removed = this.thread(id);
+    if (!removed) return;
+    this.threads = this.threads.filter(thread => thread !== removed);
+    this.input.threads = this.input.threads?.filter(thread => thread.id !== id);
+    this.reconcile([removed.key]);
+  }
+
+  /** The app server's answer to the viewer's thread action: the change it makes, and whether it accepted it. */
+  threadAction(threadId: string, action: SidebarThreadAction) {
+    const thread = this.thread(threadId);
+    const intent = resolveSidebarIntent({ kind: "thread", threadId, action }, this.listing());
+    const next = thread && intent?.row ? intent.row(thread.key, thread.row) : null;
+    if (!thread || !next || next.entryKind !== "thread") return false;
+    thread.row = next;
+    const input = this.input.threads?.find(candidate => candidate.id === threadId);
+    if (input) Object.assign(input, {
+      status: next.lifecycle.kind === "working" ? "working" : next.lifecycle.kind,
+      settled: next.lifecycle.settled, archived: next.metadata.archived, pinned: next.metadata.pinned, snoozed: next.metadata.snoozed,
+    });
+    this.reconcile([thread.key]);
+    return true;
+  }
+
+  /** The app server's answer to the viewer's layout edit: the world takes the same placement. */
+  layout(request: WorkspaceLayoutRequest) {
+    const input = request.action === "homeEdit" ? { kind: "homeLayout" as const, intent: request.intent }
+      : request.action === "projectEdit" ? { kind: "projectLayout" as const, logicalProjectId: request.logicalProjectId, intent: request.intent }
+        : request.action === "pinnedEdit" ? { kind: "pinnedLayout" as const, intent: request.intent } : null;
+    const intent = input ? resolveSidebarIntent(input, this.listing()) : null;
+    if (!intent?.placement) return;
+    const rows = new Map(this.threads.map(thread => [thread.key, thread.row] as const));
+    for (const thread of this.threads) {
+      const row = intent.row?.(thread.key, thread.row);
+      if (row && row !== thread.row && row.entryKind === "thread") thread.row = row;
+    }
+    this.placement = intent.placement(this.placement, rows);
+    this.reconcile([]);
+  }
+
+  private visThread(thread: VisWorldThread): VisThread {
     // Sidebar times read relative to the viewer's clock, so threads are placed against it, to the whole second rows carry.
     const now = Math.floor(Date.now() / 1_000) * 1_000;
-    this.threads = (input.threads ?? []).map(thread => {
-      const folder = this.folder(thread.folder);
-      const threadId = WorkbenchThreadIdSchema.parse(thread.id);
-      const row = WorkbenchThreadSidebarThreadRowSchema.parse({
-        activityAt: now - (thread.minutesAgo ?? 1) * 60_000, entryKind: "thread", title: thread.title,
-        provider: "codex", threadId, lifecycle: LIFECYCLES[thread.status ?? "completed"],
-        metadata: { archived: false, pinned: Boolean(thread.pinned), snoozed: Boolean(thread.snoozed) },
-        ...(thread.listening ? { listening: true, ...thread.status === "working" ? {} : { waitingFor: "events" } } : {}),
-        ...(thread.claimedPaths?.length ? { gitArc: {
-          phase: "active", checkpointCommit: sha(`${thread.id}/checkpoint`), claimCount: thread.claimedPaths.length, proposals: [],
-        } } : {}),
-      });
-      return { folder, row, key: getProjectQualifiedThreadDisplayKey(folder.logicalProjectId, getThreadDisplayThreadKey(threadId)) };
+    const folder = this.folder(thread.folder);
+    const threadId = WorkbenchThreadIdSchema.parse(thread.id);
+    const row = WorkbenchThreadSidebarThreadRowSchema.parse({
+      activityAt: now - (thread.minutesAgo ?? 1) * 60_000, entryKind: "thread", title: thread.title,
+      provider: "codex", threadId, lifecycle: lifecycleFor(thread.status ?? "completed", Boolean(thread.settled)),
+      metadata: thread.archived ? { archived: true, pinned: false, snoozed: false }
+        : { archived: false, pinned: Boolean(thread.pinned), snoozed: Boolean(thread.snoozed) },
+      ...(thread.listening ? { listening: true, ...thread.status === "working" ? {} : { waitingFor: "events" } } : {}),
+      ...(thread.claimedPaths?.length ? { gitArc: {
+        phase: "active", checkpointCommit: sha(`${thread.id}/checkpoint`), claimCount: thread.claimedPaths.length, proposals: [],
+      } } : {}),
     });
+    return {
+      folder, row, requiredTodos: thread.requiredTodos ?? 0,
+      key: getProjectQualifiedThreadDisplayKey(folder.logicalProjectId, getThreadDisplayThreadKey(threadId)),
+    };
+  }
+
+  private rows(): WorkbenchLogicalThreadRow[] {
+    return this.threads.map(({ folder, row }) => ({
+      logicalProjectId: folder.logicalProjectId, location: { daemonId: folder.daemon.id, projectId: folder.projectId },
+      hostname: folder.daemon.hostname, rootPath: folder.input.path, entry: row,
+    }));
+  }
+
+  private projected() {
+    return projectWorkbenchThreadMembership(this.rows(), this.presentation());
+  }
+
+  /** Saved orders stay; changed keys take the server projection's place, and main and working re-sort. */
+  private reconcile(keys: readonly string[]) {
+    const projected = this.projected().placement;
+    const listed = new Set(SidebarPlacement.keys(projected));
+    const stale = SidebarPlacement.keys(this.placement).filter(key => !listed.has(key));
+    const added = [...listed].filter(key => !SidebarPlacement.keys(this.placement).includes(key));
+    const moved = [...listed].filter(key => SidebarPlacement.sectionOf(this.placement, key) !== SidebarPlacement.sectionOf(projected, key));
+    let placement = SidebarPlacement.adopt(this.placement, projected, [...new Set([...keys, ...stale, ...added, ...moved])]);
+    placement = { ...placement, main: projected.main, working: projected.working ?? [], settledCount: projected.settledCount };
+    this.placement = placement;
+    this.notify();
+  }
+
+  private listing(): WorkbenchThreadListing {
+    const members = this.threads.map(thread => this.member(thread));
+    return {
+      members: Object.fromEntries(members.map(member => [member.key, member])),
+      rows: this.rows(), placement: this.placement, archivedCount: 0,
+      status: { listed: true, loading: false, error: "" },
+    };
+  }
+
+  private member({ folder, row, key }: VisThread) {
+    return {
+      key, homeKey: key, logicalProjectId: folder.logicalProjectId, location: { daemonId: folder.daemon.id, projectId: folder.projectId },
+      hostname: folder.daemon.hostname, rootPath: folder.input.path, title: row.title, activityAt: row.activityAt,
+      ref: { kind: "thread" as const, threadId: row.threadId, provider: row.provider },
+    };
   }
 
   /** The folder named `daemon:path`. */
@@ -164,9 +423,7 @@ export default class VisWorld {
   }
 
   daemonId(name: string) {
-    const daemon = this.daemons.find(item => item.name === name);
-    if (!daemon) throw new Error(`Vis world has no daemon ${name}.`);
-    return daemon.id;
+    return this.daemon(name).id;
   }
 
   /** The payload for a query, or null when the world does not model it. */
@@ -178,26 +435,26 @@ export default class VisWorld {
       case "projects": return { ...current, kind: "projects", data: this.projects() };
       case "projectGroups": {
         const ids = [...new Set(this.folders.map(folder => folder.logicalProjectId))];
-        return { ...current, kind: "projectGroups", data: { orderedProjectIds: ids, unsettledProjectIds: [], unarchivedProjectIds: [] } };
+        const holding = (keep: (row: WorkbenchThreadSidebarThreadRow) => boolean) => ids.filter(projectId =>
+          this.threads.some(thread => thread.folder.logicalProjectId === projectId && keep(thread.row)));
+        return { ...current, kind: "projectGroups", data: {
+          orderedProjectIds: ids,
+          unsettledProjectIds: holding(row => row.entryKind === "thread" && !row.metadata.archived && !row.lifecycle.settled),
+          unarchivedProjectIds: holding(row => row.entryKind === "thread" && !row.metadata.archived),
+        } };
       }
       case "projectSelection": return { ...current, kind: "projectSelection" };
       case "projectThreads": {
         const listed = this.threads.filter(thread => !query.projects
           || query.projects.some(project => project.kind === "logical" ? project.projectId === thread.folder.logicalProjectId
             : project.location.daemonId === thread.folder.daemon.id && project.location.projectId === thread.folder.projectId));
-        const keys = (pinned: boolean) => listed.filter(thread => thread.row.entryKind === "thread" && thread.row.metadata.pinned === pinned)
-          .map(thread => thread.key);
+        const keys = new Set(listed.map(thread => thread.key));
+        const placement = SidebarPlacement.keys(this.placement).filter(key => !keys.has(key))
+          .reduce((kept, key) => SidebarPlacement.remove(kept, key), this.placement);
         return { ...current, kind: "projectThreads", data: {
-          members: listed.map(({ folder, row, key }) => ({
-            key, homeKey: key, logicalProjectId: folder.logicalProjectId, location: { daemonId: folder.daemon.id, projectId: folder.projectId },
-            hostname: folder.daemon.hostname, rootPath: folder.input.path, title: row.title, activityAt: row.activityAt,
-            ref: { kind: "thread" as const, threadId: row.threadId, provider: row.provider },
-          })),
+          members: listed.map(thread => this.member(thread)),
           folders: { pinned: [], projects: {} },
-          placement: {
-            main: keys(false), archived: [], pinned: keys(true).map(key => ({ kind: "thread" as const, key })), snoozed: [], settled: [],
-            settledCount: 0,
-          },
+          placement: { ...placement, settledCount: SidebarPlacement.keys({ ...placement, main: [], archived: [], pinned: [], snoozed: [], working: [] }).length },
           projects: this.folders.map(folder => ({ location: { daemonId: folder.daemon.id, projectId: folder.projectId }, ...current, archivedCount: 0 })),
         } };
       }
@@ -206,7 +463,7 @@ export default class VisWorld {
         const thread = this.thread(threadId);
         return [threadId, thread ? {
           location: { daemonId: thread.folder.daemon.id, projectId: thread.folder.projectId }, logicalProjectId: thread.folder.logicalProjectId,
-          summary: { facts: {}, row: thread.row },
+          summary: { facts: thread.requiredTodos ? { requiredTodoCount: thread.requiredTodos } : {}, row: thread.row },
         } : null];
       })) };
       case "thread": {
@@ -217,12 +474,47 @@ export default class VisWorld {
           identity: { provider: thread.row.provider, projectId: thread.folder.projectId, threadId: thread.row.threadId },
         } : { phase: "unavailable", failure: "This vis world has no such thread." } };
       }
-      case "runtime": return { ...current, kind: "runtime", data: null };
-      case "reloadOperation": return { ...current, kind: "reloadOperation",
-        data: { action: null, phase: "idle", error: null, startedAt: null, daemonId: null } };
-      case "daemonRuntime": return { ...current, kind: "daemonRuntime", daemonId: query.daemonId ?? null, data: null };
-      case "daemonUpdate": return { ...current, kind: "daemonUpdate", daemonId: query.daemonId ?? null, data: null };
-      case "network": return { ...current, kind: "network", data: null };
+      case "runtime": return { ...current, kind: "runtime", data: {
+        frontendGeneration: null, reloadDirt: { dirtyScopes: [], error: null, pendingScopes: [] },
+        updateScopes: this.daemons[0]?.input.update ? [] : null,
+      } };
+      case "reloadOperation": return { ...current, kind: "reloadOperation", data: this.operation };
+      case "daemonRuntime": {
+        // Without a daemon id the query asks for this device's daemon.
+        const daemon = query.daemonId ? this.daemons.find(item => item.id === query.daemonId) : this.daemons[0];
+        return { ...current, kind: "daemonRuntime", daemonId: query.daemonId ?? null, data: {
+          dirtyScopes: (daemon?.input.reloadScopes ?? []).map((scope, _, all) => dirtScope(scope, all)), error: null, pendingScopes: [],
+        } };
+      }
+      case "daemonUpdate": {
+        const daemon = query.daemonId ? this.daemons.find(item => item.id === query.daemonId) : this.daemons[0];
+        if (!daemon) return { ...current, kind: "daemonUpdate", daemonId: query.daemonId ?? null, data: null };
+        // Like a daemon, "nothing to pull" is a current update, not a missing one.
+        const update = daemon.input.update ?? { behind: 0 };
+        return { ...current, kind: "daemonUpdate", daemonId: query.daemonId ?? null, data: {
+          state: !update.behind ? "current" : update.state ?? "available", reason: null, upstream: "origin/main",
+          behind: update.behind, ahead: 0, conflicts: update.state === "conflict" ? ["app/client/index.tsx"] : [],
+          lockfileChanged: Boolean(update.install), checkedAt: NOW,
+          projectId: this.folders.find(folder => folder.daemon === daemon)?.projectId ?? null,
+          failure: update.failed ? { at: NOW, logPath: "/tmp/update.log", message: "Install failed." } : null,
+          predictedScopes: update.behind ? [dirtScope("server:core")] : null,
+        } };
+      }
+      case "network": {
+        const here = this.daemons[0];
+        return { ...current, kind: "network", data: here ? {
+          daemon: { protocol: 1, daemonId: here.id, hostname: here.hostname, state: "ready", wakeEnabled: false },
+          configuration: { mode: "localhost", hostServe: { enabled: false, port: 8080 }, members: [], privateAccess: null },
+          runtime: {
+            hostServe: { phase: "off", message: null, url: null },
+            privateAccess: {
+              phase: "off", message: null, url: null, hostname: null, nodeId: null, keyFingerprint: null, loginUrl: null,
+              addresses: [], rootCertificate: null, rootFingerprint: null, certificateExpiresAt: null, pending: [],
+            },
+          },
+          executable: { available: true, message: null }, hostPlatform: "win32", busy: false, failure: null,
+        } : null };
+      }
       case "accountLimits": return { ...current, kind: "accountLimits", data: null };
       case "stats": {
         const data = this.input.stats?.[query.request.section];
@@ -269,7 +561,7 @@ export default class VisWorld {
       case "gitStashes": {
         const folder = this.at(query.location);
         return folder ? { ...current, kind: "gitStashes", data: { stashes: (folder.input.stashes ?? []).map((message, index) => ({
-          sha: sha(`${folder.key}/stash/${index}`), index, message, createdAt: NOW - (index + 1) * HOUR,
+          sha: sha(`${folder.key}/stash/${message}`), index, message, createdAt: NOW - (index + 1) * HOUR,
         })) } } : null;
       }
       default: return null;
@@ -297,6 +589,17 @@ export default class VisWorld {
           path: parent, parentPath: parent === "/" ? null : parent.slice(0, parent.lastIndexOf("/")) || "/", truncated: false,
           entries: names.map(name => ({ name, path: `${prefix}${name}`, isGitRepository: repositories.has(`${prefix}${name}`) })),
         };
+      }
+      case "git/ref/mutate": {
+        const folder = location ? this.at(location) : null;
+        if (!folder) return null;
+        if (params.action === "dropStash" || params.action === "restoreStash") {
+          const stashes = folder.input.stashes ?? [];
+          const index = stashes.findIndex(message => sha(`${folder.key}/stash/${message}`) === params.sha);
+          if (index >= 0) this.updateFolder(folder.key, { stashes: stashes.filter((_message, at) => at !== index) });
+        }
+        if (params.action === "switchBranch" && typeof params.branch === "string") this.updateFolder(folder.key, { branch: params.branch });
+        return { status: "complete", warnings: [], conflicts: [], worktree: null };
       }
       case "git/working-tree/read": {
         const folder = location ? this.at(location) : null;
@@ -354,7 +657,7 @@ export default class VisWorld {
       .map(other => {
         const base = { daemonId: other.daemon.id, projectId: other.projectId, hostname: other.daemon.hostname,
           rootPath: other.input.path, replaced: 0, failure: null };
-        if (other.daemon.asleep) return { ...base, state: "offline", ahead: 0, behind: 0 };
+        if (this.offline(other.daemon)) return { ...base, state: "offline", ahead: 0, behind: 0 };
         if (this.branch(other) !== this.branch(folder)) return { ...base, state: "otherBranch", ahead: 0, behind: 0 };
         return { ...base, state: "current", ...this.relation(folder, other) };
       });
@@ -384,16 +687,16 @@ export default class VisWorld {
           locations: members.map(folder => ({
             target: { daemonId: folder.daemon.id, projectId: folder.projectId }, daemonId: folder.daemon.id,
             hostname: folder.daemon.hostname, name: folder.option.name, rootPath: folder.input.path,
-            project: folder.daemon.asleep ? null : folder.option,
+            project: this.offline(folder.daemon) ? null : folder.option,
           })),
         };
       }),
       observedProjects: [],
       summaries: {},
       sources: this.daemons.map(daemon => ({
-        daemonId: daemon.id, hostname: daemon.hostname, connection: daemon.asleep ? "sleeping" : "current", generation: 1, failure: null,
+        daemonId: daemon.id, hostname: daemon.hostname, connection: this.connection(daemon), generation: 1, failure: null,
       })),
-      catalogues: this.daemons.map(daemon => ({ daemonId: daemon.id, phase: daemon.asleep ? "unavailable" : "current", failure: null })),
+      catalogues: this.daemons.map(daemon => ({ daemonId: daemon.id, phase: this.offline(daemon) ? "unavailable" : "current", failure: null })),
       navigation: [],
     };
   }

@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default VisProviders: give real Workbench components in a vis mockup the contexts they read (workspace client,
- *   mounted Workbench client, memory app state, context menus), all answered from one VisWorld on a fake app socket.
+ *   mounted Workbench client and its controls, memory app state, drag, context menus), all answered from one VisWorld on
+ *   a fake app socket.
  *   Render any real component inside it; the strip above names queries or commands the world does not model yet.
  */
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -11,6 +12,7 @@ import WorkbenchClientStateController from "../../workbench/state/WorkbenchClien
 import WorkbenchClientProvider from "../workbench/WorkbenchClientProvider";
 import WorkbenchClientStateProvider from "../workbench/WorkbenchClientStateProvider";
 import WorkbenchContextMenuProvider from "../workbench/WorkbenchContextMenuProvider";
+import WorkbenchDragProvider from "../workbench/drag/WorkbenchDragProvider";
 import WorkbenchWorkspaceContext, { WorkbenchOperationsContext } from "../workbench/WorkbenchWorkspaceContext";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import VisAppServer from "./vis-app-server";
@@ -56,9 +58,9 @@ export default function VisProviders({ world, folder, children }: { world: VisWo
     <Unhandled server={server} />
     <WorkbenchWorkspaceContext.Provider value={mounted.fixture.workspace}>
       <WorkbenchClientStateProvider controller={mounted.state}>
-        <WorkbenchClientProvider client={{ controls: null, mounted: mounted.client }}>
+        <WorkbenchClientProvider client={{ controls: mounted.client.controls, mounted: mounted.client }}>
           <WorkbenchOperationsContext.Provider value={operations}>
-            <WorkbenchContextMenuProvider>{children}</WorkbenchContextMenuProvider>
+            <WorkbenchDragProvider><WorkbenchContextMenuProvider>{children}</WorkbenchContextMenuProvider></WorkbenchDragProvider>
           </WorkbenchOperationsContext.Provider>
         </WorkbenchClientProvider>
       </WorkbenchClientStateProvider>
