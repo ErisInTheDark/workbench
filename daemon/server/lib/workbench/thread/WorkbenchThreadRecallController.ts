@@ -5,6 +5,7 @@
  *   missing turns of the read window and any named expired turn from the provider once per request, and render bounded Markdown
  *   with its structured result; and read a compaction handoff's narrative back to a named record or the latest brief.
  */
+import { describeErrorCauseChain } from "workbench-shared/process/error-cause-chain";
 import { z } from "workbench-shared/schema";
 import { WORKBENCH_THREAD_RECALL_KINDS, type WorkbenchThreadRecallKind } from "workbench-shared/types";
 import type { ProofOfWorkChecklist } from "workbench-shared/workbench/thread/proof-of-work";
@@ -119,7 +120,7 @@ export default class WorkbenchThreadRecallController {
           await this.options.materializeTurn(query.threads[0]!, turnId, signal);
         } catch (error) {
           if (signal.aborted) throw error;
-          failures.push(`turn ${turnId}: ${error instanceof Error ? error.message.slice(0, 200) : "recovery failed"}`);
+          failures.push(`turn ${turnId}: ${describeErrorCauseChain(error, 300)}`);
         }
         signal.throwIfAborted();
       }

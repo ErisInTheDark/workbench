@@ -1,5 +1,5 @@
 /*
- * Exports: none. Tests protect access and own-thread scope, one history read per request, rendering and continuation.
+ * Exports: none. Tests protect access and own-thread scope, one history read per request, rendering, continuation and stored reads surviving failed provider recovery.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -175,4 +175,33 @@ test("explicit provider recovery materializes the demanded turn before reading S
   }, new AbortController().signal);
   assert.equal(response.status, 200);
   assert.deepEqual(events, ["materialize:wb-id:turn-id", "read"]);
+});
+
+test("a failed provider recovery still answers from stored history and names its cause", async () => {
+  const cause = new Error("Transcript item source does not belong to its admitted identity.");
+  const controller = new WorkbenchTranscriptCommandController({
+    ...access,
+    materializeTurn: async () => { throw new Error("SQLite transcript settlement failed.", { cause }); },
+    read: async () => ({ ...empty, nextCursor: null }),
+  });
+  const run = async (json: boolean) => await controller.execute({
+    ...input, action: "read", provider: true, query: null, turn: "turn-id", json,
+  }, new AbortController().signal);
+  const data = await (await run(true)).json() as ReturnType<typeof transcriptPageOutput>;
+  assert.equal(data.warnings.length, 1);
+  assert.match(data.warnings[0]!, /settlement failed.*does not belong to its admitted identity/u);
+  const text = await (await run(false)).text();
+  assert.match(text, /does not belong to its admitted identity/u);
+});
+
+test("an aborted provider recovery aborts the read", async () => {
+  const abort = new AbortController();
+  let reads = 0;
+  const controller = new WorkbenchTranscriptCommandController({
+    ...access,
+    materializeTurn: async () => { abort.abort(new Error("stopped")); throw new Error("interrupted"); },
+    read: async () => { reads++; return empty; },
+  });
+  await assert.rejects(controller.execute({ ...input, action: "read", provider: true, query: null, turn: "turn-id" }, abort.signal), /stopped/u);
+  assert.equal(reads, 0);
 });

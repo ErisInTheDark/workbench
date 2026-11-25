@@ -2,8 +2,8 @@
  * Exports:
  * - TranscriptCommandSelection: a query as its caller wrote it, before caller scope is applied.
  * - transcriptCommand: build native-shell commands from validated query selections.
- * - transcriptPageOutput: attach exact continuation commands to bounded item data.
- * - renderTranscriptPage: render compact grouped item data, search evidence and incomplete-storage warnings.
+ * - transcriptPageOutput: attach exact continuation commands and caller warnings to bounded item data.
+ * - renderTranscriptPage: render compact grouped item data, search evidence, caller warnings and incomplete-storage warnings.
  */
 import path from "node:path";
 import type { HistoryField, HistoryPage, HistoryQuery, HistoryScope } from "../database/history/history-query-contract";
@@ -46,12 +46,13 @@ export function transcriptCommand(query: TranscriptCommandSelection) {
   return args.join(" ");
 }
 
-export function transcriptPageOutput(query: TranscriptCommandSelection, page: HistoryPage) {
+export function transcriptPageOutput(query: TranscriptCommandSelection, page: HistoryPage, warnings: readonly string[] = []) {
   const anchors = { before: null, after: null, around: null, cursor: null };
   const first = page.rows[0]?.id;
   const last = page.rows.at(-1)?.id;
   return {
     ...page,
+    warnings,
     nextCommand: page.nextCursor ? transcriptCommand({ ...query, cursor: page.nextCursor }) : null,
     olderCommand: query.action === "read" && page.older && first ? transcriptCommand({ ...query, ...anchors, before: first }) : null,
     newerCommand: query.action === "read" && page.newer && last ? transcriptCommand({ ...query, ...anchors, after: last }) : null,
@@ -127,9 +128,9 @@ function searchLines(page: HistoryPage) {
   ];
 }
 
-export function renderTranscriptPage(query: TranscriptCommandSelection, page: HistoryPage, cwd?: string) {
-  const output = transcriptPageOutput(query, page);
-  const lines: string[] = [];
+export function renderTranscriptPage(query: TranscriptCommandSelection, page: HistoryPage, cwd?: string, warnings: readonly string[] = []) {
+  const output = transcriptPageOutput(query, page, warnings);
+  const lines: string[] = [...warnings];
   let thread: string | null = null;
   let turn: string | null = null;
   // Ranked search results jump between threads and turns; only chronological pages group by them.

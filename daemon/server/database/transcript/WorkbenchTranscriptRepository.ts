@@ -1269,8 +1269,10 @@ export default class WorkbenchTranscriptRepository {
         const existingItem = existingRoot && enrichedItemIds.has(existingRoot.id)
           ? projectedByItemId.get(existingRoot.public_id)
           : undefined;
+        // An observation named by its own public id loses that id once merged into a survivor.
+        const sourceItemId = entry.observation.item.id === entry.entry.incomingItemId ? entry.entry.item.id : entry.observation.item.id;
         const replacementItem = entry.observation.publicItemId
-          ? { ...entry.entry.item, id: entry.observation.item.id }
+          ? { ...entry.entry.item, id: sourceItemId }
           : entry.entry.item;
         this.#settleObservation(
           {

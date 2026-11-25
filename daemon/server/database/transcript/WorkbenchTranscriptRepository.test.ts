@@ -2118,6 +2118,34 @@ for (const targetHasBody of [false, true]) {
   });
 }
 
+test("recovery merges a same-fact item named by its own public id into the live survivor", () => {
+  const { database, repository } = createRepository();
+  try {
+    const turn = turnObservation("turn", 0);
+    repository.settle([threadObservation(), turn]);
+    const identities = new WorkbenchTranscriptIdentityRepository(database);
+    const threadId = fixtureIdentityValues.WorkbenchThreadId["thread"];
+    const turnId = fixtureIdentityValues.WorkbenchTurnId["turn"];
+    const admit = (reference: string) => identities.admit({ threadId, sources: [{ turnId, reference, kind: "stable" }] }).itemId;
+    const observation = (itemId: string): WorkbenchTranscriptAtomicObservation => ({
+      kind: "item", threadId, turnId, publicItemId: fixtureIdentitySchemas.WorkbenchItemIdSchema.parse(itemId),
+      lifecycle: "completed", observedAt: 3,
+      item: { id: itemId, type: "agentMessage", text: "API Error: offline", phase: null, memoryCitation: null, delivery: null, questions: null },
+    });
+    const live = admit("assistant:line-uuid:text:0");
+    repository.settle([observation(live)]);
+    // Like the provider adapter, each recovery admits its reference afresh before naming the item.
+    const recover = () => repository.settle([providerTurnScope([turn, observation(admit("assistant:message-id:0"))], ["turn"])]);
+    recover();
+    recover();
+    const snapshot = repository.read({ threadId: "thread", turnLimit: 1 })!;
+    assert.deepEqual(snapshot.rows.threadItems.map(({ public_id }) => public_id), [live]);
+    assert.equal(identities.resolve({ threadId, turnId, itemId: fixtureIdentitySchemas.ItemReferenceSchema.parse("assistant:message-id:0") })?.itemId, live);
+  } finally {
+    database.close();
+  }
+});
+
 for (const scenario of [
   { current: ["before", "after"], evidence: ["before", "missing", "after"], expected: ["before", "missing", "after"] },
   { current: ["before", "local", "after"], evidence: ["before", "missing", "after"], expected: ["before", "local", "after", "missing"] },

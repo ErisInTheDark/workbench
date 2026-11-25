@@ -2,9 +2,11 @@
  * Exports:
  * - default WorkbenchTranscriptCommandController: answer `wb transcript` with one history query in the items view per
  *   request, or one bounded timeline analysis of one thread, reading what Thread Recall reaches for named threads and the
- *   caller's own thread otherwise, widened only by an explicit scope to its subagents or project.
+ *   caller's own thread otherwise, widened only by an explicit scope to its subagents or project; a failed provider
+ *   recovery warns and still reads stored history.
  */
 import { z } from "workbench-shared/schema";
+import { describeErrorCauseChain } from "workbench-shared/process/error-cause-chain";
 import { logProcess } from "workbench-shared/process/process-log";
 import {
   HistoryCommandQuerySchema,
@@ -80,9 +82,15 @@ export default class WorkbenchTranscriptCommandController {
             headers: { ...headers, "Content-Type": "text/markdown; charset=utf-8" },
           });
       }
+      const warnings: string[] = [];
       if (provider) {
         if (scoped.threads.length !== 1) throw new HistoryQueryError("--provider requires exactly one thread and one --turn.");
-        await this.options.materializeTurn(scoped.threads[0]!, query.turn!, signal);
+        try {
+          await this.options.materializeTurn(scoped.threads[0]!, query.turn!, signal);
+        } catch (error) {
+          if (signal.aborted) throw error;
+          warnings.push(`provider recovery failed; showing stored history: ${describeErrorCauseChain(error, 500)}`);
+        }
         signal.throwIfAborted();
       }
       const page = await this.options.read(scoped);
@@ -90,8 +98,8 @@ export default class WorkbenchTranscriptCommandController {
       const headers = { "Cache-Control": "no-store" };
       const written = { ...query, allProjects, scope };
       return query.json
-        ? Response.json(transcriptPageOutput(written, page), { headers })
-        : new Response(renderTranscriptPage(written, page, cwd), { headers: { ...headers, "Content-Type": "text/markdown; charset=utf-8" } });
+        ? Response.json(transcriptPageOutput(written, page, warnings), { headers })
+        : new Response(renderTranscriptPage(written, page, cwd, warnings), { headers: { ...headers, "Content-Type": "text/markdown; charset=utf-8" } });
     } catch (error) {
       if (signal.aborted) throw signal.reason;
       if (HistoryQueryError.is(error)) return new Response(`${error.message.slice(0, 2000)}\n`, { status: 400 });
