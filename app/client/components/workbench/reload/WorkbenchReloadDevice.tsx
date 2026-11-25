@@ -148,10 +148,11 @@ export default function WorkbenchReloadDevice({ device, motionKey, startOpen = f
   // The Reload button names its own impact; update-only devices preview what the update would do.
   const impact = plan.reload ? null : plan.update?.impact ?? null;
   const chips = impact && (impact.restarts.length || impact.migrates) ? <ReloadImpactChips impact={impact} /> : null;
-  const quiet = !unavailable && !plan.reload && !plan.update && !plan.issue && !running ? "up to date" : null;
+  // Why nothing is offered sits where the actions would: unreachable, or nothing waiting.
+  const quiet = running ? null : unavailable ?? (!plan.reload && !plan.update && !plan.issue ? "up to date" : null);
   const blocked = blockedBy !== null || requesting;
   const offered = expanded && selection ? selection : plan.reload;
-  const slotKey = unavailable && !running ? `off:${unavailable}` : running ? "running" : [
+  const slotKey = quiet ? `quiet:${quiet}` : running ? "running" : [
     offered ? offered.danger ? "restart" : "reload" : "",
     plan.update ? plan.update.blocked || plan.issue && !onResolve ? "quiet-update" : plan.issue ? "" : "update" : "",
     plan.issue && onResolve ? "resolve" : "",
@@ -188,17 +189,16 @@ export default function WorkbenchReloadDevice({ device, motionKey, startOpen = f
           </span>
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="truncate text-[0.92rem] font-semibold leading-6 text-text">{name}</span>
-            {chips || quiet ? (
-              <span className={`flex min-h-3 items-center text-[0.72rem] text-fg/muted ${textSwapMotionClassName}`}
-                key={quiet ?? "chips"}>{chips ?? quiet}</span>
+            {chips ? (
+              <span className={`flex min-h-3 items-center text-[0.72rem] text-fg/muted ${textSwapMotionClassName}`}>{chips}</span>
             ) : null}
           </span>
         </button>
-        {/* One slot: what the device offers, or why it can't be reached; a change swaps it as a whole. */}
+        {/* One slot: what the device offers, or why it offers nothing; a change swaps it as a whole. */}
         <span className="flex shrink-0" key={slotKey} {...motion.motionKey(`device:actions:${slotKey}`)}>
           {/* A running operation keeps its label even after its device drops off, so the wait stays visible. */}
-          {unavailable && !running ? (
-            <span className="pr-1 text-[0.74rem] text-fg/muted">{unavailable}</span>
+          {quiet ? (
+            <span className="pr-1 text-[0.74rem] text-fg/muted">{quiet}</span>
           ) : blockedBy && !running ? (
             <Tooltip content={blockedBy}><span className="flex shrink-0">{actions}</span></Tooltip>
           ) : actions}

@@ -1,17 +1,29 @@
 /*
  * Exports:
- * - default Disclosure: render a styled details/summary disclosure, optionally easing open and shut, with controlled or uncontrolled open state and a leading or trailing chevron;
+ * - DISCLOSURE_EASING_ATTRIBUTE: set on an animated disclosure's `details` while its content eases open or shut.
+ * - default Disclosure: render a styled details/summary disclosure, optionally easing open and shut (reporting when closed
+ *   content stops showing), with controlled or uncontrolled open state and a leading or trailing chevron;
  *   uncontrolled open state syncs to a control-state store (a vis page) by `stateId` or a plain-text summary.
  * - DisclosureStaticRow: disclosure-aligned static row or optional accessible action with a supplied marker.
  */
 "use client";
 
-import { useEffect, useState, type ComponentPropsWithoutRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentPropsWithoutRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 
 import { disclosureMotionClassName } from "../../tailwind/enter-motion-classes";
 import ChevronIcon from "../workbench/ChevronIcon";
 import { useControlState } from "./control-state";
 import { useThreadWindowPin } from "../workbench/thread-view/ThreadMeasuredContent";
+
+export const DISCLOSURE_EASING_ATTRIBUTE = "data-disclosure-easing";
+
+/** The content ease's longest duration plus delay; browsers expose no events or animations for `::details-content`. */
+function contentEaseMs(details: HTMLDetailsElement) {
+  const style = getComputedStyle(details, "::details-content");
+  const seconds = (value: string) => value.split(",").map(part => Number.parseFloat(part) * (part.trim().endsWith("ms") ? 0.001 : 1) || 0);
+  const delays = seconds(style.transitionDelay);
+  return Math.max(0, ...seconds(style.transitionDuration).map((duration, index) => duration + (delays[index] ?? 0))) * 1_000;
+}
 
 function joinClasses (...values: Array<string | undefined>) {
   return values.filter(Boolean).join(" ");
@@ -32,6 +44,8 @@ type DisclosureProps = Omit<ComponentPropsWithoutRef<"details">, "children"> & {
   leading?: ReactNode;
   leadingClassName?: string;
   leadingLabel?: string;
+  /** Closed content stopped showing: an animated close finished easing shut, or any other close happened. */
+  onContentHidden?: () => void;
   renderContent?: () => ReactNode;
   keepMounted?: boolean;
   /** Under a control-state store (a vis page), syncs the open state by this id; a plain-text summary is the default id. */
@@ -68,6 +82,7 @@ export default function Disclosure ({
   leading,
   leadingClassName,
   leadingLabel,
+  onContentHidden,
   onToggle,
   open,
   renderContent,
@@ -86,6 +101,27 @@ export default function Disclosure ({
   );
   const isOpen = isControlled ? Boolean(open) : uncontrolledOpen;
   const [hasMountedContent, setHasMountedContent] = useState(isOpen);
+  // Content mounts in the render that opens it, so an easing open measures the real content from its first frame.
+  const showContent = keepMounted || hasMountedContent || isOpen;
+  const easeEnd = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const contentHidden = useRef(onContentHidden);
+  contentHidden.current = onContentHidden;
+  useEffect(() => () => { if (easeEnd.current) clearTimeout(easeEnd.current); }, []);
+  /**
+   * Mark the content easing for as long as its transition runs, so list motion leaves the rows inside to it; a close
+   * reports hidden content once that ease ends. A toggle mid-ease restarts the wait.
+   */
+  function eased (details: HTMLDetailsElement) {
+    if (easeEnd.current) clearTimeout(easeEnd.current);
+    const settle = () => {
+      details.removeAttribute(DISCLOSURE_EASING_ATTRIBUTE);
+      if (!details.open) contentHidden.current?.();
+    };
+    const ms = animated ? contentEaseMs(details) : 0;
+    if (!ms) return settle();
+    details.setAttribute(DISCLOSURE_EASING_ATTRIBUTE, "");
+    easeEnd.current = setTimeout(settle, ms);
+  }
   // Only user-changed disclosures pin their windowed ancestors. Untouched controlled/default state remounts identically.
   const windowPin = useThreadWindowPin();
   useEffect(() => {
@@ -158,6 +194,7 @@ export default function Disclosure ({
           setUncontrolledOpen(event.currentTarget.open);
         }
         onToggle?.(event);
+        eased(event.currentTarget);
       }}
       {...props}
     >
@@ -196,7 +233,7 @@ export default function Disclosure ({
           size={18}
         /> : null}
       </summary>
-      {hasMountedContent || keepMounted ? (
+      {showContent ? (
         <div className={joinClasses("min-w-0 max-w-full", contentClassName)}>{renderContent ? renderContent() : children}</div>
       ) : null}
     </details>

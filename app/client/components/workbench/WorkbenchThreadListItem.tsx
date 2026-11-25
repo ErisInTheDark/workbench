@@ -72,7 +72,8 @@ export function WorkbenchPendingThreadListItem({ activityAt, compact = false, co
         />
       </ContextMenuCapability>
       {compact ? (
-        <div className="pointer-events-none relative z-10 grid min-h-11 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center py-1 pr-2 pl-2 md:min-h-0">
+        // A loaded compact row is as tall as its action button's cell, which this row lacks.
+        <div className="pointer-events-none relative z-10 grid min-h-11 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center py-1 pr-2 pl-2">
           <LoaderIcon className="mr-1.5 text-fg/muted" size={16} />
           <span className={`${workbenchThreadListLabelClassName} min-w-0 truncate text-fg/muted`}>{title}</span>
           <span className="ml-2 text-[0.72rem] text-fg/muted">{time}</span>

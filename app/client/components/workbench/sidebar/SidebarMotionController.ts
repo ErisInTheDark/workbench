@@ -7,6 +7,7 @@
  *   height between them.
  */
 import { prefersReducedMotion, surfaceMotionTiming } from "../../../tailwind/motion-timing";
+import { DISCLOSURE_EASING_ATTRIBUTE } from "../../ui/Disclosure";
 import { planSidebarMotion, type SidebarMotionBox } from "./sidebar-motion-plan";
 
 export const SIDEBAR_MOTION_KEY_ATTRIBUTE = "data-sidebar-motion-key";
@@ -110,7 +111,7 @@ export default class SidebarMotionController {
     const visible = this.visibleBand();
     const timing = surfaceMotionTiming();
     // A disclosure easing open or shut moves everything after it itself; sliding those rows too would move them twice.
-    const disclosing = this.disclosureEasing();
+    const disclosing = Boolean(this.container?.querySelector(`details[${DISCLOSURE_EASING_ATTRIBUTE}]`));
     const moves = disclosing ? [] : plan.moves;
     if (!disclosing && !options.first) this.resize(timing);
     for (const { key, dx, dy } of moves) {
@@ -140,6 +141,11 @@ export default class SidebarMotionController {
       // A nested list (a device's scope tree) animates its own keys, which may repeat its siblings' keys.
       if (element.parentElement?.closest(`[${CONTAINER_ATTRIBUTE}]`) !== container) continue;
       if (!key || seen.has(key) || this.overlay?.contains(element)) continue;
+      // Rows a disclosure hides or is easing ride with it as a whole: no reads, no motion of their own.
+      if (this.withinDisclosure(element)) {
+        seen.set(key, { element, parent: null, box: null });
+        continue;
+      }
       const rect = element.getBoundingClientRect();
       const parent = element.parentElement?.closest<HTMLElement>(`[${SIDEBAR_MOTION_KEY_ATTRIBUTE}]`);
       seen.set(key, {
@@ -174,10 +180,14 @@ export default class SidebarMotionController {
     this.resizing = container.animate([{ height: `${from}px` }, { height: `${to}px` }], timing);
   }
 
-  private disclosureEasing() {
-    return Boolean(this.container?.getAnimations({ subtree: true }).some(animation =>
-      typeof CSSTransition === "function" && animation instanceof CSSTransition && animation.playState === "running"
-      && animation.transitionProperty === "height"));
+  /** Inside a disclosure of this list that is shut or easing; the summary itself stays outside. */
+  private withinDisclosure(element: HTMLElement) {
+    for (let details = element.parentElement?.closest("details"); details && this.container!.contains(details);
+      details = details.parentElement?.closest("details")) {
+      if (details.querySelector(":scope > summary")?.contains(element)) continue;
+      if (!details.open || details.hasAttribute(DISCLOSURE_EASING_ATTRIBUTE)) return true;
+    }
+    return false;
   }
 
   /** The scrolled band of the nearest scrolling ancestor; motion wholly outside it is skipped. */

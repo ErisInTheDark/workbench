@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchThreadList: render pinned, main, snoozed-working, snoozed, and settled sections from listing structure or folder sidebars,
- *   with a create-new-thread row that also opens a new thread seeded with a dropped reference.
+ *   with a create-new-thread row that also opens a new thread seeded with a dropped reference. Settled rows load while
+ *   that section shows, placeholders holding their room until they land.
  */
 "use client";
 
@@ -63,6 +64,7 @@ import { threadAttentionLabels } from "./thread-attention";
 import WorkbenchThreadPriorityDropZone from "./WorkbenchThreadPriorityDropZone";
 import WorkbenchThreadSidebarActionsProvider from "./WorkbenchThreadSidebarActions";
 import useSidebarMotion from "./sidebar/use-sidebar-motion";
+import SidebarLoadingSkeleton from "./SidebarLoadingSkeleton";
 
 const SETTLED_THREAD_PAGE_SIZE = 50;
 const THREAD_ORDER_DROP_RANGE = { x: 24, y: 100_000 } as const;
@@ -270,9 +272,14 @@ export default function WorkbenchThreadList ({
   const listedSettledThreadCount = list.settledItems.reduce((count, item) => count + itemThreadCount(item), 0);
   const settledThreadTotal = Math.max(listedSettledThreadCount, structure.placement?.settledCount ?? 0);
   const historyThreadCount = settledThreadTotal + archivedThreadCount;
-  const settledDemand = preferences.settledThreadsOpen ? settledLimit : 0;
+  // Closing keeps settled rows loaded until the section has eased shut; unloading mid-ease collapses it at once.
+  const [settledEasingShut, setSettledEasingShut] = useState(false);
+  const settledDemand = preferences.settledThreadsOpen || settledEasingShut ? settledLimit : 0;
   useEffect(() => { controls?.setSettledThreadLimit(settledDemand); }, [controls, settledDemand]);
   const remainingSettledThreadCount = historyThreadCount - displayedSettledThreadCount;
+  // Settled rows arrive a roundtrip after the section opens; placeholders hold their room meanwhile.
+  const settledRowsLoading = preferences.settledThreadsOpen
+    ? Math.max(0, Math.min(settledLimit, structure.placement?.settledCount ?? 0) - listedSettledThreadCount) : 0;
   const archivedDemand = preferences.settledThreadsOpen && archivedThreadCount ? settledLimit : null;
   useEffect(() => {
     if (!controls || archivedDemand === null) return;
@@ -595,11 +602,16 @@ export default function WorkbenchThreadList ({
             className="mt-2"
             hideChevron={true}
             open={preferences.settledThreadsOpen}
-            onToggle={(event) => setDisclosureOpen("settledThreadsOpen", event.currentTarget.open)}
+            onContentHidden={() => setSettledEasingShut(false)}
+            onToggle={(event) => {
+              setSettledEasingShut(!event.currentTarget.open);
+              setDisclosureOpen("settledThreadsOpen", event.currentTarget.open);
+            }}
             summary={<span className="inline-flex items-center gap-2"><CheckIcon /><span>Settled threads</span></span>}
             summaryClassName="pl-2 text-[0.72rem] font-medium leading-[1.5] text-fg/muted"
           >
             {renderSection(displayedHistoryItems.filter(item => item.itemKind === "folder" || !archivedPlacementKeys.has(item.entry.threadKey)), "settled")}
+            {settledRowsLoading ? <SidebarLoadingSkeleton ariaLabel="Loading settled threads" rows={settledRowsLoading} threadRows /> : null}
             {displayedHistoryItems.some(item => item.itemKind === "thread" && archivedPlacementKeys.has(item.entry.threadKey)) ? (
               <h3 {...motion.motionKey("section:archived")} className="mt-4 mb-1 text-[0.72rem] font-medium text-fg/muted">Archived threads</h3>
             ) : null}
