@@ -1339,6 +1339,8 @@ export interface WorkbenchThreadSidebarStore {
   getProjectThreadSummaries?: () => WorkbenchProjectThreadSummaries;
   getSnapshot: () => WorkbenchThreadSidebarRowSnapshot | null;
   subscribe: (listener: () => void) => () => void;
+  /** Hold listing placement against changes the user did not cause, for an active pointer or an open thread menu. */
+  setHold?: (reason: "pointer" | "menu", active: boolean) => void;
 }
 
 export interface WorkbenchThreadRuntimeSnapshot {

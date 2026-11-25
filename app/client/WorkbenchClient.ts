@@ -868,16 +868,19 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     return parsed.data.accepted;
   }
 
+  /** Every thread action shows in the sidebar at once; the listing reconciles with the daemon's answer. */
   async function threadAction(threadId: Parameters<WorkbenchControls["threadAction"]>[0],
     intent: Parameters<WorkbenchControls["threadAction"]>[1]) {
-    const result = WorkspaceThreadActionResultSchema.safeParse(await workspace.rpc.requestRaw({
-      method: "workspace/thread/action", params: { threadId, intent },
-    }));
-    if (!result.success) {
-      reportClientSchemaError(`Rejected workspace thread action (${intent.kind})`, result.error);
-      throw new Error("The app returned invalid action data.");
-    }
-    return result.data.accepted;
+    return await sidebar.optimistic({ kind: "thread", threadId, action: intent }, async () => {
+      const result = WorkspaceThreadActionResultSchema.safeParse(await workspace.rpc.requestRaw({
+        method: "workspace/thread/action", params: { threadId, intent },
+      }));
+      if (!result.success) {
+        reportClientSchemaError(`Rejected workspace thread action (${intent.kind})`, result.error);
+        throw new Error("The app returned invalid action data.");
+      }
+      return result.data.accepted;
+    });
   }
 
   const controls: MountedControls = {
@@ -914,6 +917,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       if (!saved) throw new Error("Save this draft before starting it.");
       const route = navigation.getSnapshot().route;
       const launched = await workspace.launchDraft(saved.id, saved.revision, options);
+      sidebar.expect({ kind: "reveal", matches: member => member.ref.kind === "thread" && member.ref.threadId === launched.threadId });
       localThreadLocations.set(launched.threadId, saved.target);
       // The applied identity comes from the launch: a saved snapshot can predate the linked profile's provider.
       const harness = launched.harness ?? saved.selection.settings.harness;
@@ -952,6 +956,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     setSettledThreadLimit: limit => {
       const next = Math.max(0, Math.floor(limit));
       if (next === settledLimit) return;
+      if (next > settledLimit) sidebar.expect({ kind: "revealSettled", limit: next });
       settledLimit = next;
       if (rowSelection !== undefined) selectRows(rowSelection, true);
     },
@@ -977,16 +982,18 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     },
     deleteThreadDraft: (id, projectId) => sidebar.delete(id, Date.now(), projectId),
     moveThreadDraft: (source, destination, id) => sidebar.moveDraft(source, destination, id),
-    deletePresentationDraft: id => presentation.removeDraft(id),
+    deletePresentationDraft: id => sidebar.optimistic({ kind: "draftDiscard", draftId: id }, () => presentation.removeDraft(id)),
     // Saving a known destination does not require a live daemon. Launch validates capabilities.
     retargetPresentationDraft,
-    setPresentationDraftPriority: (...args) => presentation.setDraftPriority(...args),
+    setPresentationDraftPriority: (id, priority) => sidebar.optimistic({ kind: "draftPriority", draftId: id, ...priority },
+      () => presentation.setDraftPriority(id, priority)),
     savePresentationProjectLayout: (...args) => presentation.saveProjectLayout(...args),
     savePresentationHomeLayout: (...args) => presentation.saveHomeLayout(...args),
     savePresentationHomeAndProjectLayouts: (...args) => presentation.saveHomeAndProjectLayouts(...args),
-    updatePresentationProjectLayout: (...args) => presentation.updateProjectLayout(...args),
-    updatePresentationHomeLayout: intent => presentation.updateHomeLayout(intent),
-    updatePresentationPinnedLayout: (...args) => presentation.updatePinnedLayout(...args),
+    updatePresentationProjectLayout: (logicalProjectId, intent) => sidebar.optimistic(
+      { kind: "projectLayout", logicalProjectId, intent }, () => presentation.updateProjectLayout(logicalProjectId, intent)),
+    updatePresentationHomeLayout: intent => sidebar.optimistic({ kind: "homeLayout", intent }, () => presentation.updateHomeLayout(intent)),
+    updatePresentationPinnedLayout: intent => sidebar.optimistic({ kind: "pinnedLayout", intent }, () => presentation.updatePinnedLayout(intent)),
     createTextFileDocumentPort: (path, explicitLocation) => {
       const location = explicitLocation ?? browseLocation;
       if (!location) throw new Error("Choose a folder before opening an editor.");

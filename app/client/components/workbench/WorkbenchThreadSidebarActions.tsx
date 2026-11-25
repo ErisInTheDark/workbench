@@ -26,7 +26,7 @@ import type {
   WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry,
 } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import { getNeedsAttentionThreadStatusTone } from "./workbench-thread-status-colors";
-import { getThreadStopIntent } from "./thread-row-actions";
+import { getThreadStopIntent, type ThreadRowAction } from "./thread-row-actions";
 import { isLaunchingDraftEntry, isPinnedDraftSummaryEntry, type ThreadListEntry } from "./thread-entry-presentation";
 import {
   ArchiveIcon,
@@ -61,6 +61,15 @@ function boundedFolderMutationError(error: unknown) {
   return (error instanceof Error ? error.message : "The thread folder mutation failed.").slice(0, 500);
 }
 
+const THREAD_ACTION_FAILURES = {
+  archive: "The thread could not be archived.",
+  pin: "The thread's pin could not be saved.",
+  restore: "The thread could not be restored.",
+  settle: "The thread could not be settled.",
+  snooze: "The thread's snooze could not be saved.",
+  status: "The thread's status could not be saved.",
+} as const;
+
 interface WorkbenchThreadSidebarActionsValue {
   autoFocusFolderId: string | null;
   /** The last failed action; sidebar load errors live with the sidebar. */
@@ -69,8 +78,10 @@ interface WorkbenchThreadSidebarActionsValue {
   getThreadContextMenuFor: (entry: ThreadListEntry,
     folderScope?: "pinned" | "project") => WorkbenchContextMenuDefinition | null;
   getPendingThreadContextMenu: (threadId: string, title: string) => WorkbenchContextMenuDefinition;
-  onAction: (entry: ThreadListEntry, action: import("./thread-row-actions").ThreadRowAction, ownerProjectId: ProjectId) => void;
-  onActionFor: (entry: ThreadListEntry, action: import("./thread-row-actions").ThreadRowAction) => void;
+  onAction: (entry: ThreadListEntry, action: ThreadRowAction, ownerProjectId: ProjectId) => void;
+  onActionFor: (entry: ThreadListEntry, action: ThreadRowAction) => void;
+  /** Show a sidebar failure the caller detected itself. */
+  reportError: (message: string) => void;
   onAutoFocusFolderComplete: () => void;
   onMove: (sourceKey: ThreadDisplayKey, section: WorkbenchThreadDisplaySection, destinationFolderId: string | null, beforeKey: string | null, ownerProjectId?: ProjectId) => void;
   onProjectFolderDrop: (payload: WorkbenchThreadRowDragPayload, targetProjectId: ProjectId, targetKey: ThreadDisplayKey, section: WorkbenchThreadDisplaySection, destinationFolderId: string | null) => void;
@@ -145,17 +156,32 @@ function WorkbenchThreadSidebarActionsProvider({
     return getProjectQualifiedThreadDisplayKey(layoutProject(qualified.projectId), qualified.threadKey);
   }, [layoutProject]);
 
-  const mutateEntry = useCallback(async (entry: ThreadListEntry, ownerProjectId: ProjectId, method: "archive/set" | "pin/set" | "restore" | "settle" | "snooze/set" | "status/set", value?: boolean | "completed" | "needsAttention" | "stopped", source?: ProjectLocationReference) => {
+  /**
+   * Every sidebar mutation runs here: the sidebar already shows it, so a refusal or failure is the only thing left to
+   * tell the user. `failure` names what could not happen.
+   */
+  const runDragMutation = useCallback((operation: () => Promise<void | boolean>, failure: string, folderId?: string) => {
+    if (!controls) return;
+    void Promise.resolve().then(operation).then((accepted) => {
+      if (accepted === false) throw new Error(failure);
+      setActionError("");
+    }).catch((error: unknown) => {
+      if (folderId) setAutoFocusFolderId((current) => current === folderId ? null : current);
+      const message = error instanceof Error && error.message !== failure ? `${failure} ${boundedFolderMutationError(error)}` : failure;
+      setActionError(message.slice(0, 500));
+      console.error(failure, message);
+    });
+  }, [controls]);
+
+  const mutateEntry = useCallback((entry: ThreadListEntry, ownerProjectId: ProjectId, method: "archive/set" | "pin/set" | "restore" | "settle" | "snooze/set" | "status/set", value?: boolean | "completed" | "needsAttention" | "stopped") => {
     if (!controls || !ownerProjectId) return;
     if (entry.entryKind === "draft") {
       const draftId = isPinnedDraftSummaryEntry(entry) ? entry.draftId : entry.draft.draftId;
-      if (method === "pin/set" || method === "snooze/set") {
-        await controls.setPresentationDraftPriority(draftId, {
-          pinned: method === "pin/set" ? Boolean(value) : entry.metadata.pinned,
-          snoozed: method === "snooze/set" ? Boolean(value) : entry.metadata.snoozed,
-        });
-        return;
-      }
+      if (method !== "pin/set" && method !== "snooze/set") return;
+      runDragMutation(() => controls.setPresentationDraftPriority(draftId, {
+        pinned: method === "pin/set" ? Boolean(value) : entry.metadata.pinned,
+        snoozed: method === "snooze/set" ? Boolean(value) : entry.metadata.snoozed,
+      }), "The draft's priority could not be saved.");
       return;
     }
     const { threadId } = entry;
@@ -169,24 +195,10 @@ function WorkbenchThreadSidebarActionsProvider({
               ? { kind: "status" as const, status: value === "needsAttention" ? "needsAttention" as const
                 : value === "stopped" ? "stopped" as const : "completed" as const }
               : { kind: method === "restore" ? "restore" as const : "settle" as const };
-    const accepted = await controls.threadAction(threadId, intent);
-    if (method === "settle" && accepted) {
-      onThreadSettled({ kind: "provider", threadId }, ownerProjectId);
-    }
-  }, [controls, onThreadSettled]);
-
-  const runDragMutation = useCallback((operation: () => Promise<void | boolean>, failureLabel: string, folderId?: string) => {
-    if (!controls) return;
-    void Promise.resolve().then(operation).then((accepted) => {
-      if (accepted === false) throw new Error("The owning daemon rejected this action.");
-      setActionError("");
-    }).catch((error: unknown) => {
-      if (folderId) setAutoFocusFolderId((current) => current === folderId ? null : current);
-      const message = boundedFolderMutationError(error);
-      setActionError(message);
-      console.error(failureLabel, message);
-    });
-  }, [controls]);
+    // The sidebar shows the settle at once, so the open thread leaves at once too.
+    if (method === "settle") onThreadSettled({ kind: "provider", threadId }, ownerProjectId);
+    runDragMutation(() => controls.threadAction(threadId, intent), THREAD_ACTION_FAILURES[intent.kind]);
+  }, [controls, onThreadSettled, runDragMutation]);
 
   const getThreadContextMenu = useCallback((entry: ThreadListEntry, ownerProjectId: ProjectId,
     folderScope?: "pinned" | "project", source?: ProjectLocationReference,
@@ -224,7 +236,7 @@ function WorkbenchThreadSidebarActionsProvider({
         icon: <RestoreThreadIcon size={16} />,
         id: "restore",
         label: "Restore",
-        onSelect: () => mutateEntry(entry, ownerProjectId, "restore", undefined, source),
+        onSelect: () => mutateEntry(entry, ownerProjectId, "restore"),
       });
     }
 
@@ -260,7 +272,7 @@ function WorkbenchThreadSidebarActionsProvider({
           setAutoFocusFolderId(folderId);
           if (source) {
             if (!qualifiedRow) return;
-            const mutation = useProjectFolder
+            runDragMutation(() => useProjectFolder
               ? controls.updatePresentationProjectLayout(qualifiedRow.logicalProjectId, {
                 kind: "drop", section: group === "snoozed" ? "snoozed"
                   : group === "settled" ? "settled" : "pinned",
@@ -270,11 +282,7 @@ function WorkbenchThreadSidebarActionsProvider({
               : controls.updatePresentationPinnedLayout({
                 kind: "drop", sourceKey: displayKey, targetKey: displayKey,
                 destinationFolderId: null, folderId,
-              });
-            void mutation.catch(error => {
-              setAutoFocusFolderId(current => current === folderId ? null : current);
-              console.error("Unable to create the thread folder.", boundedFolderMutationError(error));
-            });
+              }), "The thread folder could not be created.", folderId);
             return;
           }
           runDragMutation(() => group === "pinned" && !useProjectFolder
@@ -285,7 +293,7 @@ function WorkbenchThreadSidebarActionsProvider({
             : controls.updatePresentationProjectLayout(layoutProject(ownerProjectId), {
               kind: "drop", section: group === "snoozed" ? "snoozed" : group === "settled" ? "settled" : "pinned",
               sourceKey: localDisplayKey, targetKey: localDisplayKey, destinationFolderId: null, folderId,
-            }), "Unable to create the thread folder.", folderId);
+            }), "The thread folder could not be created.", folderId);
         },
       });
     }
@@ -298,7 +306,7 @@ function WorkbenchThreadSidebarActionsProvider({
       icon: <PinIcon size={16} />,
       id: "pin",
       label: pinned ? "Unpin thread" : "Pin thread",
-      onSelect: () => mutateEntry(entry, ownerProjectId, "pin/set", !pinned, source),
+      onSelect: () => mutateEntry(entry, ownerProjectId, "pin/set", !pinned),
     }];
     items.push({ id: "priority-separator", kind: "separator" }, {
       closeOnSelect: false,
@@ -308,7 +316,7 @@ function WorkbenchThreadSidebarActionsProvider({
         icon: <SnoozedThreadIcon size={16} />,
         id: "snooze",
         label: snoozed ? "Wake" : "Snooze thread",
-        onSelect: () => mutateEntry(entry, ownerProjectId, "snooze/set", !snoozed, source),
+        onSelect: () => mutateEntry(entry, ownerProjectId, "snooze/set", !snoozed),
       }],
       id: "priority",
       kind: "control-group",
@@ -329,14 +337,12 @@ function WorkbenchThreadSidebarActionsProvider({
                 if (!stopEntry) throw new Error("The thread's current sidebar state is unavailable.");
                 return controls.threadAction(entry.threadId, getThreadStopIntent(stopEntry));
               },
-              "Unable to stop owning thread",
+              "The thread could not be stopped.",
             );
           }
           return;
         }
-        if (entry.lifecycle.kind !== status) void mutateEntry(
-          entry, ownerProjectId, "status/set", status, source,
-        ).catch(error => console.error("Thread status failed", boundedFolderMutationError(error)));
+        if (entry.lifecycle.kind !== status) mutateEntry(entry, ownerProjectId, "status/set", status);
       };
       items.push({ id: "status-separator", kind: "separator" }, {
         closeOnSelect: false,
@@ -382,21 +388,21 @@ function WorkbenchThreadSidebarActionsProvider({
           icon: <RestoreThreadIcon size={16} />,
           id: "restore",
           label: "Restore",
-          onSelect: () => mutateEntry(entry, ownerProjectId, "restore", undefined, source),
+          onSelect: () => mutateEntry(entry, ownerProjectId, "restore"),
         }] : [
           {
             checked: false,
             icon: <SettleThreadIcon size={16} />,
             id: "settle",
             label: "Settle",
-            onSelect: () => mutateEntry(entry, ownerProjectId, "settle", undefined, source),
+            onSelect: () => mutateEntry(entry, ownerProjectId, "settle"),
           },
           {
             checked: false,
             icon: <ArchiveIcon size={16} />,
             id: "archive",
             label: "Archive",
-            onSelect: () => mutateEntry(entry, ownerProjectId, "archive/set", true, source),
+            onSelect: () => mutateEntry(entry, ownerProjectId, "archive/set", true),
           },
         ],
         id: "conclude",
@@ -412,11 +418,10 @@ function WorkbenchThreadSidebarActionsProvider({
         id: "discard",
         label: "Discard draft",
         onSelect: () => {
-          const deletion = source ? controls?.deletePresentationDraft(draftId)
-            : controls?.deleteThreadDraft(draftId, ownerProjectId);
-          void deletion?.then(() => {
-            if (source && logicalProjectId) onPresentationDraftDeleted?.(draftId, logicalProjectId);
-          }).catch(error => console.error("Draft discard failed", boundedFolderMutationError(error)));
+          if (!controls) return;
+          if (source && logicalProjectId) onPresentationDraftDeleted?.(draftId, logicalProjectId);
+          runDragMutation(() => source ? controls.deletePresentationDraft(draftId)
+            : controls.deleteThreadDraft(draftId, ownerProjectId), "The draft could not be discarded.");
         },
         tone: "danger",
       });
@@ -424,6 +429,13 @@ function WorkbenchThreadSidebarActionsProvider({
     return { id: `thread:${identifier}`, items, label: `Thread actions for ${entry.title}`, placementScope: "thread-list" };
   }, [controls, mutateEntry, onOpenQualifiedThread, onOpenThread, onPresentationDraftDeleted, projectId, readRows,
     runtime, sidebarStore, layoutKey, layoutProject, runDragMutation]);
+
+  const rowAction = useCallback((entry: ThreadListEntry, action: Exclude<ThreadRowAction, "discard">, ownerProjectId: ProjectId) => {
+    if (action === "archive") mutateEntry(entry, ownerProjectId, "archive/set", true);
+    else if (action === "complete") mutateEntry(entry, ownerProjectId, "status/set", "completed");
+    else if (action === "restore" || action === "settle") mutateEntry(entry, ownerProjectId, action);
+    else mutateEntry(entry, ownerProjectId, "snooze/set", action === "snooze");
+  }, [mutateEntry]);
 
   const value = useMemo<WorkbenchThreadSidebarActionsValue>(() => ({
     autoFocusFolderId,
@@ -437,50 +449,29 @@ function WorkbenchThreadSidebarActionsProvider({
     },
     onAction: (entry, action, ownerProjectId) => {
       if (entry.entryKind === "draft") {
-        if (action === "discard" && !isPinnedDraftSummaryEntry(entry)) void controls?.deleteThreadDraft(entry.draft.draftId);
+        if (action === "discard" && !isPinnedDraftSummaryEntry(entry) && controls) {
+          const { draftId } = entry.draft;
+          runDragMutation(() => controls.deleteThreadDraft(draftId), "The draft could not be discarded.");
+        }
         return;
       }
-      if (action === "discard") return;
-      const mutations = {
-        archive: () => mutateEntry(entry, ownerProjectId, "archive/set", true),
-        complete: () => mutateEntry(entry, ownerProjectId, "status/set", "completed"),
-        restore: () => mutateEntry(entry, ownerProjectId, "restore"),
-        settle: () => mutateEntry(entry, ownerProjectId, "settle"),
-        snooze: () => mutateEntry(entry, ownerProjectId, "snooze/set", true),
-        wake: () => mutateEntry(entry, ownerProjectId, "snooze/set", false),
-      };
-      void mutations[action]().catch(error => console.error("Thread action failed", boundedFolderMutationError(error)));
+      if (action !== "discard") rowAction(entry, action, ownerProjectId);
     },
     onActionFor: (entry, action) => {
       const row = qualifiedForEntry(entry);
-      if (!row) return;
-      const source = row.location;
-      const logicalProjectId = row.logicalProjectId;
+      if (!row || !controls) return;
       if (entry.entryKind === "draft") {
         const draftId = isPinnedDraftSummaryEntry(entry) ? entry.draftId : entry.draft.draftId;
         if (action === "discard") {
-          void controls?.deletePresentationDraft(draftId).then(() =>
-            onPresentationDraftDeleted?.(draftId, logicalProjectId)).catch(error =>
-            console.error("Draft deletion failed", boundedFolderMutationError(error)));
+          onPresentationDraftDeleted?.(draftId, row.logicalProjectId);
+          runDragMutation(() => controls.deletePresentationDraft(draftId), "The draft could not be discarded.");
         }
-        if (action === "snooze" || action === "wake") {
-          void mutateEntry(entry, source.projectId, "snooze/set", action === "snooze", source)
-            .catch(error => console.error("Draft priority failed", boundedFolderMutationError(error)));
-        }
+        if (action === "snooze" || action === "wake") mutateEntry(entry, row.location.projectId, "snooze/set", action === "snooze");
         return;
       }
-      if (action === "discard") return;
-      const projectId = source.projectId;
-      const mutations = {
-        archive: () => mutateEntry(entry, projectId, "archive/set", true, source),
-        complete: () => mutateEntry(entry, projectId, "status/set", "completed", source),
-        restore: () => mutateEntry(entry, projectId, "restore", undefined, source),
-        settle: () => mutateEntry(entry, projectId, "settle", undefined, source),
-        snooze: () => mutateEntry(entry, projectId, "snooze/set", true, source),
-        wake: () => mutateEntry(entry, projectId, "snooze/set", false, source),
-      };
-      void mutations[action]().catch(error => console.error("Thread action failed", boundedFolderMutationError(error)));
+      if (action !== "discard") rowAction(entry, action, row.location.projectId);
     },
+    reportError: (message: string) => setActionError(message.slice(0, 500)),
     onAutoFocusFolderComplete: () => setAutoFocusFolderId(null),
     onMove: (sourceKey, section, destinationFolderId, beforeKey, ownerProjectId = projectId || undefined) => {
       if (!ownerProjectId || !controls) return;
@@ -550,7 +541,7 @@ function WorkbenchThreadSidebarActionsProvider({
       return title.trim();
     },
   }), [actionError, autoFocusFolderId, controls, getThreadContextMenu, mutateEntry, onPresentationDraftDeleted, projectId,
-    qualifiedForEntry, runDragMutation, layoutKey, layoutProject]);
+    qualifiedForEntry, rowAction, runDragMutation, layoutKey, layoutProject]);
 
   return (
     <WorkbenchComposerDraftPresenceProvider>

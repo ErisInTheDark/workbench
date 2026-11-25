@@ -15,7 +15,6 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-import type { ContextMenuPlacementScope } from "./context-menu-placement";
 import type { WorkbenchThreadStatusControlTone } from "./workbench-thread-status-colors";
 
 export interface WorkbenchContextMenuAction {
@@ -80,7 +79,8 @@ export interface WorkbenchContextMenuDefinition {
   id: string;
   items: WorkbenchContextMenuItem[];
   label: string;
-  placementScope?: ContextMenuPlacementScope;
+  /** An open menu over this list holds its placement, so the row it acts on stays under it. */
+  placementScope?: "thread-list";
 }
 
 export interface WorkbenchContextMenuRequest {

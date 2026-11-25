@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - ThreadSidebarClientOptions: app-owned draft mutation ports and view publication.
- * - default ThreadSidebarClient: source-qualified sidebar facts, the combined thread listing and its activity-free structure, selected-folder view and app draft actions.
+ * - default ThreadSidebarClient: source-qualified sidebar facts, the displayed thread listing (with its placement hold
+ *   and optimistic user intents) and its activity-free structure, selected-folder view and app draft actions.
  */
 import type {
   WorkbenchLogicalThreadRow, WorkbenchThreadListing, WorkbenchThreadListingStructure, WorkbenchThreadSidebarStore,
@@ -19,6 +20,8 @@ import type {
   WorkbenchProjectThreadRowSidebars as WorkbenchProjectThreadSidebars,
   WorkbenchThreadSidebarRowSnapshot as WorkbenchThreadSidebarSnapshot,
 } from "workbench-shared/workbench/thread/thread-sidebar-row";
+import type { SidebarIntentInput } from "./sidebar-intents";
+import ThreadListingDisplayController, { type SidebarHoldReason } from "./ThreadListingDisplayController";
 
 export interface ThreadSidebarClientOptions {
   onChange(snapshot: WorkbenchThreadSidebarSnapshot | null): void;
@@ -46,6 +49,7 @@ export default class ThreadSidebarClient implements WorkbenchThreadSidebarStore 
   private structure: WorkbenchThreadListingStructure = { slots: {} };
   private readonly listingListeners = new Set<() => void>();
   private disposed = false;
+  private readonly display = new ThreadListingDisplayController(listing => this.publishListing(listing));
   private readonly home: WorkbenchHomeThreadDisplayOrderSnapshot = {
     displayOrder: {}, revision: 0, updateKind: "homeThreadDisplayOrder",
   };
@@ -74,8 +78,27 @@ export default class ThreadSidebarClient implements WorkbenchThreadSidebarStore 
     return () => { this.listingListeners.delete(listener); };
   };
 
-  /** Unchanged members, rows, placement and folders keep their identity; listeners hear only real changes. */
+  /** The server's listing; what shows is it with the placement hold and pending user intents applied. */
   acceptListing(next: WorkbenchThreadListing) {
+    if (this.disposed) return;
+    this.display.accept(next);
+  }
+
+  /** Show a user-caused change at once while `request` runs; see ThreadListingDisplayController.run. */
+  optimistic<Value>(input: SidebarIntentInput, request: () => Promise<Value>, isAccepted?: (value: Value) => boolean) {
+    return this.display.run(input, request, isAccepted);
+  }
+
+  expect(input: SidebarIntentInput) {
+    this.display.expect(input);
+  }
+
+  setHold = (reason: SidebarHoldReason, active: boolean) => {
+    if (!this.disposed) this.display.setHold(reason, active);
+  };
+
+  /** Unchanged members, rows, placement and folders keep their identity; listeners hear only real changes. */
+  private publishListing(next: WorkbenchThreadListing) {
     if (this.disposed) return;
     const previous = this.listing;
     const members = reuseEntries(previous.members, next.members);
@@ -150,6 +173,7 @@ export default class ThreadSidebarClient implements WorkbenchThreadSidebarStore 
   dispose() {
     if (this.disposed) return Promise.resolve();
     this.disposed = true;
+    this.display.dispose();
     this.listeners.clear();
     this.listingListeners.clear();
     return Promise.resolve();
