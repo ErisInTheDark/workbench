@@ -74,19 +74,8 @@ export default class VisAppServer {
         this.observed.set(request.params.subscriptionId, { request, revision: 1 });
         return await this.socket.observation(request, payload);
       }
-      case "workspace/retarget": {
-        const held = this.observed.get(request.params.subscriptionId);
-        if (!held) return this.miss(request, "workspace/retarget");
-        const prior = held.request.params.query;
-        const query = "query" in request.params ? request.params.query
-          : prior.kind === "threadSummaries" ? { ...prior, threadIds: applyThreadSummariesPatch(prior.threadIds, request.params.patch) } : prior;
-        const payload = this.world.observe(query);
-        if (!payload) return this.miss(request, `workspace/retarget ${query.kind}`);
-        held.revision++;
-        held.request = { ...held.request, params: { ...held.request.params, query } };
-        this.socket.reply(request, { revision: held.revision });
-        return await this.socket.observation(held.request, payload, held.revision);
-      }
+      // A changed query (a bigger settled page) answers after the roundtrip, as the app server would.
+      case "workspace/retarget": return this.later(() => { void this.retarget(request); });
       case "workspace/command": return this.later(() => {
         const scope = request.params.scope;
         const result = this.world.command(request.params.method, request.params.params,
@@ -116,6 +105,20 @@ export default class VisAppServer {
       }
       default: return this.miss(request, request.method);
     }
+  }
+
+  private async retarget(request: Extract<WorkbenchAppRpcRequest, { method: "workspace/retarget" }>) {
+    const held = this.observed.get(request.params.subscriptionId);
+    if (!held) return this.miss(request, "workspace/retarget");
+    const prior = held.request.params.query;
+    const query = "query" in request.params ? request.params.query
+      : prior.kind === "threadSummaries" ? { ...prior, threadIds: applyThreadSummariesPatch(prior.threadIds, request.params.patch) } : prior;
+    const payload = this.world.observe(query);
+    if (!payload) return this.miss(request, `workspace/retarget ${query.kind}`);
+    held.revision++;
+    held.request = { ...held.request, params: { ...held.request.params, query } };
+    this.socket.reply(request, { revision: held.revision });
+    await this.socket.observation(held.request, payload, held.revision);
   }
 
   private miss(request: WorkbenchAppRpcRequest, label: string) {

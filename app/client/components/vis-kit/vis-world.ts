@@ -449,12 +449,17 @@ export default class VisWorld {
           || query.projects.some(project => project.kind === "logical" ? project.projectId === thread.folder.logicalProjectId
             : project.location.daemonId === thread.folder.daemon.id && project.location.projectId === thread.folder.projectId));
         const keys = new Set(listed.map(thread => thread.key));
-        const placement = SidebarPlacement.keys(this.placement).filter(key => !keys.has(key))
+        const placed = SidebarPlacement.keys(this.placement).filter(key => !keys.has(key))
           .reduce((kept, key) => SidebarPlacement.remove(kept, key), this.placement);
+        // Like the app server, only the settled page the query asks for crosses; the count still covers them all.
+        const settledKeys = SidebarPlacement.keys({ ...placed, main: [], archived: [], pinned: [], snoozed: [], working: [] });
+        const unpaged = query.settledLimit === undefined ? [] : settledKeys.slice(query.settledLimit);
+        const placement = unpaged.reduce((kept, key) => SidebarPlacement.remove(kept, key), placed);
+        const paged = new Set(unpaged);
         return { ...current, kind: "projectThreads", data: {
-          members: listed.map(thread => this.member(thread)),
+          members: listed.filter(thread => !paged.has(thread.key)).map(thread => this.member(thread)),
           folders: { pinned: [], projects: {} },
-          placement: { ...placement, settledCount: SidebarPlacement.keys({ ...placement, main: [], archived: [], pinned: [], snoozed: [], working: [] }).length },
+          placement: { ...placement, settledCount: settledKeys.length },
           projects: this.folders.map(folder => ({ location: { daemonId: folder.daemon.id, projectId: folder.projectId }, ...current, archivedCount: 0 })),
         } };
       }
