@@ -46,7 +46,6 @@ import { useThread } from "./workbench/use-thread";
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import { useWorkbenchAppRpc } from "../workbench/app/WorkbenchAppRpcContext";
 import { WorkbenchNetworkClientContext } from "../workbench/app/WorkbenchNetworkClient";
-import WorkbenchBrowseSessionController from "../workbench/browse/WorkbenchBrowseSessionController";
 import { installBrowserRandomUuidPolyfill } from "../workbench/browser-random-uuid-polyfill";
 import {
   FileActionContext, FileScopeContext, useFileActions,
@@ -286,10 +285,6 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
   const activeProjectId = explorer.currentProjectId || route.projectId;
   const viewedProjectId = route.logical ? route.logical.projectId ?? "" : activeProjectId;
   const browseProjectId = browseLocation?.projectId ?? explorer.currentProjectId;
-  const attachedProjectId = route.logical
-    ? browseProjectId && browseLocation?.daemonId === workbenchClient.mounted?.networkClient?.snapshot().snapshot?.daemon?.daemonId
-      ? browseProjectId : ""
-    : browseProjectId;
   const attachedDaemonId = workbenchClient.mounted?.networkClient?.snapshot().snapshot?.daemon?.daemonId ?? null;
   const statsScope = useMemo(() => resolveStatsProjectScope({
     attachedDaemonId,
@@ -297,29 +292,6 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     projects: explorer.projects,
     selectedProjectIds: selectionProjectIds,
   }), [attachedDaemonId, displayedLogicalProjects, explorer.projects, selectionProjectIds]);
-  const browseSessionController = useMemo(() => new WorkbenchBrowseSessionController({
-    mutate: async (action, input) => {
-      if (!controls) return {};
-      return await controls.daemon.browse.sessions[action](input);
-    },
-    read: async (projectId) => {
-      if (!controls) return [];
-      const payload = await controls.daemon.browse.sessions.read({
-        cwd: null,
-        includeRuntime: true,
-        projectId,
-        threadId: null,
-        timeoutMs: 5_000,
-      });
-      return payload.sessions;
-    },
-  }), [controls]);
-  useEffect(() => () => {
-    browseSessionController.dispose();
-  }, [browseSessionController]);
-  useEffect(() => {
-    browseSessionController.selectProject(attachedProjectId);
-  }, [attachedProjectId, browseSessionController]);
   const routeProviderTarget = route.view === "thread" && route.threadTarget?.kind === "provider" ? route.threadTarget : null;
   const routeSubagent = useThread.subagent(routeProviderTarget?.threadId ?? null, workbenchClient);
   useEffect(() => {
@@ -867,7 +839,6 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
               activeProjectId={activeProjectId}
               appRuntime={appRuntime}
               askAgentWithReferences={askAgentWithReferences}
-              browseSessionController={browseSessionController}
               collapsed={isEffectiveDesktopSidebarCollapsed}
               createThread={createThreadFromSidebar}
               currentFilePath={activeFilePath}

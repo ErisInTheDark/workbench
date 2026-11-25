@@ -17,7 +17,6 @@ import type { WorkbenchSidebarPanel } from "./sidebar/sidebar-panel";
 import { useWorkbenchClientState, useWorkbenchClientStateController } from "./workbench-client-state-context";
 
 export type WorkbenchSidebarDisclosurePreferenceKey =
-  | "browseSessionsOpen"
   | "explorerOpen"
   | "pinnedThreadsOpen"
   | "projectsOpen"
