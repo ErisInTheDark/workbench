@@ -42,6 +42,7 @@
     "WorkbenchConfigError.mjs",
     "WorkbenchArcTree.mjs",
     "WorkbenchArcTree.d.mts",
+    "ArcTreeClaimWatch.mjs",
     "arc-held-wire.mjs",
     "arc-held-wire.d.mts",
     "arc-tree-fetch.mjs",

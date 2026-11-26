@@ -4,8 +4,8 @@
  * - selectTypecheckConfigs: resolves filter flags to unique configs; no flags selects every project.
  * - boundTypecheckOutput: keep every diagnostic's header, chain ends, code frame and related locations, trimming inferred-type essays.
  * - summarizeTypecheckDiagnostics: retains bounded unique compiler diagnostics across project runs.
- * - runProjectTypechecks: runs selected compiler projects, through an arc tree overlay when one holds paths, and
- *   preserves failure after the complete sequence.
+ * - runProjectTypechecks: runs selected compiler projects, through an arc tree overlay when one holds paths, rechecking a
+ *   project once when other threads claimed paths during its check, and preserves failure after the complete sequence.
  */
 import { spawn } from "node:child_process";
 import path from "node:path";
@@ -99,9 +99,7 @@ function runCompiler(configPath) {
     const finish = (code) => {
       if (settled) return;
       settled = true;
-      if (output) process.stdout.write(`${boundTypecheckOutput(output).trimEnd()}\n`);
-      if (errors) process.stderr.write(errors);
-      resolve({ code, output: boundTypecheckOutput(output) });
+      resolve({ code, output: boundTypecheckOutput(output), errors });
     };
     child.once("error", (error) => {
       console.error(`Unable to start local TypeScript for ${configPath}: ${error.message}`);
@@ -130,20 +128,29 @@ async function runOverlayCompiler(configPath, overlay) {
   try {
     const { typecheckWithArcOverlay } = await import("../test/arc-overlay/arc-overlay-typecheck.ts");
     const result = typecheckWithArcOverlay(projectRoot, configPath, overlay);
-    const output = boundTypecheckOutput(result.output);
-    if (output.trim()) process.stdout.write(`${output.trimEnd()}\n`);
-    return { ...result, output };
+    return { ...result, output: boundTypecheckOutput(result.output), errors: "" };
   } catch (error) {
     console.error(`arc overlay typecheck failed (${error instanceof Error ? error.message : String(error)}); checking ${configPath} with plain tsc, including other threads' live edits.`);
     return await runCompiler(configPath);
   }
 }
 
+async function checkConfig(configPath, overlay) {
+  return overlay && !overlay.isEmpty ? await runOverlayCompiler(configPath, overlay) : await runCompiler(configPath);
+}
+
 export async function runProjectTypechecks(configPaths, overlay = null) {
   let failed = false;
   const outputs = [];
   for (const configPath of configPaths) {
-    const result = overlay && !overlay.isEmpty ? await runOverlayCompiler(configPath, overlay) : await runCompiler(configPath);
+    let result = await checkConfig(configPath, overlay);
+    // The check may have read paths other threads claimed meanwhile from disk; once taken in, they check as held.
+    if (overlay?.syncClaims()) {
+      process.stdout.write(`${configPath}: rechecking with paths other threads claimed during the check\n`);
+      result = await checkConfig(configPath, overlay);
+    }
+    if (result.output.trim()) process.stdout.write(`${result.output.trimEnd()}\n`);
+    if (result.errors) process.stderr.write(result.errors);
     const passed = result.code === 0;
     const status = passed ? "\x1b[32mpass\x1b[0m" : "\x1b[31mfail\x1b[0m";
     process.stdout.write(`${configPath}: ${status}\n`);

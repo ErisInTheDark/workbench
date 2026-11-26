@@ -1,4 +1,4 @@
-/* No exports. Protect arc tree loading: held paths read the daemon's view bytes and shape reads; outside agent threads or on failure the filesystem shows through. */
+/* No exports. Protect arc tree loading: held paths, and paths claimed after the load, read the daemon's view bytes and shape reads; outside agent threads or on failure the filesystem shows through. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -7,6 +7,7 @@ import test from "node:test";
 import WorkbenchTemporaryDirectory from "../shared/WorkbenchTemporaryDirectory";
 import { publishDaemonEndpoint } from "../shared/process/workbench-daemon-endpoint";
 import { ARC_HELD_FRAME_TYPE, encodeArcHeldFrame } from "./arc-held-wire.mjs";
+import { startArcTreeDaemon } from "./arc-tree-daemon-fixture";
 import WorkbenchArcTree from "./WorkbenchArcTree.mjs";
 
 const digest = (bytes: Buffer | null) => bytes === null ? null : createHash("sha256").update(bytes).digest("hex");
@@ -72,6 +73,34 @@ test("only bytes differing from disk travel, and held disk bytes stay as hashed 
   assert.equal(warnings.length, 1, warnings.join("\n"));
   assert.match(warnings[0]!, /3 of 4 held paths differ from disk/u);
   assert.match(warnings[0]!, /thread other: 3 differ, 1 absent here: changed\.txt, created\.txt, deleted\.txt/u);
+});
+
+test("paths other threads claim after the load read at its baseline, while unclaimed later writes still read disk", async t => {
+  const temporary = await WorkbenchTemporaryDirectory.create("arc-tree-late-claims-");
+  t.after(() => temporary.dispose());
+  const root = path.join(temporary.path, "repo");
+  await fs.mkdir(root);
+  const baseline = { "held.txt": "held\n", "late.txt": "baseline late\n", "new.txt": null, "unclaimed.txt": "first\n" };
+  for (const [name, contents] of Object.entries(baseline)) if (contents !== null) await fs.writeFile(path.join(root, name), contents);
+  const daemon = await startArcTreeDaemon(t, { root, data: path.join(temporary.path, "data"), held: [{ threadId: "other", paths: ["held.txt"] }], baseline });
+  await using arc = await WorkbenchArcTree.load({ cwd: root, env: daemon.env });
+  const listings = () => daemon.requests.filter(({ action }) => action === "arcHeld").length;
+  const loaded = listings();
+
+  await fs.writeFile(path.join(root, "unclaimed.txt"), "an unclaimed later write\n");
+  assert.equal(await arc.readFile("unclaimed.txt", "utf8"), "an unclaimed later write\n");
+  assert.equal(listings(), loaded, "no stamp changed, so nothing relists");
+
+  await daemon.claim("sibling", ["late.txt", "new.txt"]);
+  await fs.writeFile(path.join(root, "late.txt"), "the sibling's edit\n");
+  await fs.writeFile(path.join(root, "new.txt"), "the sibling's new file\n");
+  assert.equal(await arc.readFile("late.txt", "utf8"), "baseline late\n");
+  assert.equal(arc.exists("new.txt"), false);
+  await assert.rejects(arc.readFile("new.txt"), { code: "ENOENT" });
+  assert.equal(await arc.readFile("unclaimed.txt", "utf8"), "an unclaimed later write\n");
+  assert.equal(arc.files.get(path.join(root, "late.txt"))?.toString(), "baseline late\n", "builds layering `files` see the claim too");
+  assert.equal(listings(), loaded + 1, "one changed stamp relists once");
+  assert.deepEqual(daemon.requests.filter(({ action }) => action === "arcTreeFiles").map(({ paths }) => paths?.toSorted()), [["late.txt", "new.txt"]]);
 });
 
 test("a daemon predating digests answers with whole contents, capped mixing notices and never under hold-own", async t => {

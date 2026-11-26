@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - No production exports; feature tests prove repository-wide Git arc transition serialization, thread timestamp injection, card-read coalescing, HTTP caller disconnect cancellation, typed failures including unmanaged repositories, nested worktree owner resolution, and machine claim approval.
+ * - No production exports; feature tests prove repository-wide Git arc transition serialization, thread timestamp injection, card-read coalescing, HTTP caller disconnect cancellation, typed failures including unmanaged repositories, nested worktree owner resolution, held-path write stamps, and machine claim approval.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -22,6 +22,7 @@ import { GitArcAcceptedProposalsError } from "../lib/workbench/git/GitArcProposa
 import { GitCheckpointIgnoredPathsError } from "../lib/workbench/git/GitArcPlanController";
 import { GitArcCollisionError } from "../lib/workbench/git/GitArcRegistry";
 import { GitCheckpointMissingObjectError } from "../lib/workbench/git/GitCheckpointStore";
+import { decodeArcHeldFrame } from "../../../package/arc-held-wire.mjs";
 import WorkbenchGitArcFeature from "./WorkbenchGitArcFeature";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import { WorkspaceGitArcMemberError } from "./WorkbenchWorkspaceGitArcController";
@@ -339,6 +340,23 @@ test("held contents stream as the same JSON a single serialisation would give, e
     ...repository,
     contents: { "a \"quoted\".txt": Buffer.from("one\n").toString("base64"), "gone.txt": null, "ü.txt": Buffer.from([0, 255]).toString("base64") },
   }] });
+});
+
+test("held listings and digest frames name the write stamps of the project and every repository they list", async () => {
+  const feature = waitFeature({ writeStamps: { stampPath: (worktreePath: string) => `stamp of ${worktreePath}` } });
+  const internal = feature as unknown as {
+    controller: { readHeldPaths: () => Promise<object>; readHeldContents: () => Promise<Map<string, Buffer | null>> };
+  };
+  const repository = { repoRoot: "C:/Git/Project/nested", baseline: "b".repeat(40), held: [{ threadId: "other", paths: ["a.txt"] }] };
+  internal.controller.readHeldPaths = async () => repository;
+  internal.controller.readHeldContents = async () => new Map();
+  const expected = ["stamp of C:/Git/Project", "stamp of C:/Git/Project/nested"];
+  const listing = await feature.executeRequest({ action: "arcHeld", cwd: "C:/Git/Project", threadId: "thread" });
+  assert.deepEqual((await listing.json() as { writeStamps?: string[] }).writeStamps, expected);
+  const contents = await feature.executeRequest({ action: "arcHeld", cwd: "C:/Git/Project", threadId: "thread", contents: true });
+  assert.deepEqual((await contents.json() as { writeStamps?: string[] }).writeStamps, expected);
+  const frame = await feature.executeRequest({ action: "arcHeld", cwd: "C:/Git/Project", threadId: "thread", diskDigests: {} });
+  assert.deepEqual(decodeArcHeldFrame(Buffer.from(await frame.arrayBuffer())).header.writeStamps, expected);
 });
 
 test("conflicted unstash passively informs the owner without changing the successful result", async () => {

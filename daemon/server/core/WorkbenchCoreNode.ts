@@ -71,6 +71,7 @@ import WorkbenchVoiceNode from "../voice/WorkbenchVoiceNode";
 import WorkbenchInstallationUpdateNode from "../runtime/WorkbenchInstallationUpdateNode";
 import { createWorktreeGitTransitions } from "../git/worktree-git-transitions";
 import GitArcStorageLayout from "../lib/workbench/git/GitArcStorageLayout";
+import GitWorktreeWriteStamps from "../git/GitWorktreeWriteStamps";
 import { startGitObjectMaintenance } from "../lib/workbench/git/git-object-maintenance";
 import WorkbenchCoreGitFeature from "./WorkbenchCoreGitFeature";
 import WorkbenchCoreProjectsFeature from "./WorkbenchCoreProjectsFeature";
@@ -132,7 +133,9 @@ function createWorkbenchCoreFeature(
   const { catalog: projectCatalog, settings } = projects;
   // The Git arc feature resolves owners at repository boundaries; it exists before any gated transition runs.
   const arcStorage = new GitArcStorageLayout(async input => await git.gitArc.resolveLegacyOwner(input));
+  const writeStamps = new GitWorktreeWriteStamps(path.join(context.dataRootPath, "daemon", "git-write-stamps"), logProcess);
   const worktreeGitTransitions = createWorktreeGitTransitions(threadTransitions, process.platform, {
+    beforeWrite: worktreePath => writeStamps.bump(worktreePath),
     afterWrite: worktreePath => void startGitObjectMaintenance(worktreePath),
     prepare: async (worktreePath, exclusive) => await arcStorage.ensure(worktreePath, exclusive),
   });
@@ -259,7 +262,7 @@ function createWorkbenchCoreFeature(
   const voiceSettings = new VoiceSettingsStore(database);
   const projectCreation = new WorkbenchProjectCreationController({ catalog: projectCatalog });
   const git = new WorkbenchCoreGitFeature({
-    database, transcript, identities: threadIdentity, projectCatalog, projectCreation, transitions: worktreeGitTransitions, agentContext, threadWorkflow,
+    database, transcript, identities: threadIdentity, projectCatalog, projectCreation, transitions: worktreeGitTransitions, writeStamps, agentContext, threadWorkflow,
     // Git arc ingress is live before task slices are built; nothing fences until then.
     taskSlices: () => taskSlicesBuilt,
     threadState: () => threadState,

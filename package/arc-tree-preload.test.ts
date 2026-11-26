@@ -1,15 +1,12 @@
-/* No exports. Protect the Node preload: held reads, hidden paths and Node descendants all see the arc tree. */
+/* No exports. Protect the Node preload: held reads, hidden paths, later claims and Node descendants all see the arc tree. */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
-import http from "node:http";
-import type { AddressInfo } from "node:net";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import WorkbenchTemporaryDirectory from "../shared/WorkbenchTemporaryDirectory";
-import { publishDaemonEndpoint } from "../shared/process/workbench-daemon-endpoint";
-import { ARC_HELD_FRAME_TYPE, encodeArcHeldFrame } from "./arc-held-wire.mjs";
+import { startArcTreeDaemon } from "./arc-tree-daemon-fixture";
 import WorkbenchArcTree from "./WorkbenchArcTree.mjs";
 
 const PROBE = `
@@ -41,52 +38,71 @@ console.log(JSON.stringify({
 }));
 `;
 
+/** A child as test runners start it: no agent identity, and a data root that may point elsewhere. */
+async function runChild(temporary: string, environment: Record<string, string>, script: string, ...args: string[]) {
+  const probe = path.join(temporary, "probe.mjs");
+  await fs.writeFile(probe, script);
+  const { WORKBENCH_THREAD_ID: _thread, CODEX_THREAD_ID: _codex, WORKBENCH_HARNESS: _harness, ...ambient } = process.env;
+  const childEnv = { ...ambient, ...environment, WORKBENCH_DATA_ROOT: path.join(temporary, "elsewhere") };
+  return await promisify(execFile)(process.execPath, [probe, ...args], { env: childEnv });
+}
+
 test("disk-verified held paths read disk while they still match, and one daemon fetch serves every path siblings edited", async t => {
   const temporary = await WorkbenchTemporaryDirectory.create("arc-tree-verified-");
   t.after(() => temporary.dispose());
   const root = path.join(temporary.path, "repo");
-  const data = path.join(temporary.path, "data");
   await fs.mkdir(root);
   const baseline: Record<string, string> = { "edited.txt": "baseline edited", "also-edited.txt": "baseline also edited", "kept.txt": "baseline kept" };
   for (const [name, contents] of Object.entries(baseline)) await fs.writeFile(path.join(root, name), contents);
-  const repository = { baseline: "a".repeat(40), head: null, held: [{ threadId: "other", paths: Object.keys(baseline) }], repoRoot: root };
-  const treeReads: Array<{ paths: string[]; threadId: string }> = [];
-  const server = http.createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString()) as { paths: string[]; threadId: string };
-    treeReads.push({ paths: body.paths, threadId: body.threadId });
-    response.setHeader("Content-Type", ARC_HELD_FRAME_TYPE);
-    response.end(Buffer.concat(encodeArcHeldFrame({
-      repositories: [], files: body.paths.map(relative => ({ repository: 0, path: relative, contents: Buffer.from(baseline[relative]!) })),
-    })));
-  });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  await publishDaemonEndpoint(path.join(data, "daemon/runtime.json"), {
-    version: 1, pid: 1, instanceId: "00000000-0000-4000-8000-000000000001", origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-  });
-  const env = { WORKBENCH_DATA_ROOT: data, WORKBENCH_THREAD_ID: "caller" };
-  await using tree = await WorkbenchArcTree.load({ cwd: root, env, fetch: async (_url, init) => {
-    const request = JSON.parse(String(init?.body)) as { diskDigests?: object };
-    return request.diskDigests
-      ? new Response(Buffer.concat(encodeArcHeldFrame({ repositories: [repository], files: [] })), { headers: { "Content-Type": ARC_HELD_FRAME_TYPE } })
-      : Response.json({ repositories: [repository] });
-  } });
+  const daemon = await startArcTreeDaemon(t, { root, data: path.join(temporary.path, "data"), held: [{ threadId: "other", paths: Object.keys(baseline) }], baseline });
+  await using tree = await WorkbenchArcTree.load({ cwd: root, env: daemon.env });
   const environment = await tree.nodeEnvironment({ directory: path.join(temporary.path, "manifests") });
   await fs.writeFile(path.join(root, "edited.txt"), "a sibling's live edit");
   await fs.writeFile(path.join(root, "also-edited.txt"), "another live edit");
 
-  const probe = path.join(temporary.path, "probe.mjs");
-  await fs.writeFile(probe, `import fs from "node:fs";
+  // The fetch must still reach the caller's daemon as the caller.
+  const { stderr, stdout } = await runChild(temporary.path, environment, `import fs from "node:fs";
 const [directory] = process.argv.slice(2);
-console.log(JSON.stringify(["edited.txt", "kept.txt", "also-edited.txt"].map(name => fs.readFileSync(directory + "/" + name, "utf8"))));`);
-  // Test processes carry no agent identity and may point the data root elsewhere; the fetch must still reach the caller's daemon as the caller.
-  const { WORKBENCH_THREAD_ID: _thread, CODEX_THREAD_ID: _codex, WORKBENCH_HARNESS: _harness, ...ambient } = process.env;
-  const childEnv = { ...ambient, ...environment, WORKBENCH_DATA_ROOT: path.join(temporary.path, "elsewhere") };
-  const { stderr, stdout } = await promisify(execFile)(process.execPath, [probe, root], { env: childEnv });
+console.log(JSON.stringify(["edited.txt", "kept.txt", "also-edited.txt"].map(name => fs.readFileSync(directory + "/" + name, "utf8"))));`, root);
   assert.equal(stderr, "");
   assert.deepEqual(JSON.parse(stdout), ["baseline edited", "baseline kept", "baseline also edited"], "a child never sees a sibling's edit to a held path");
-  assert.deepEqual(treeReads.map(({ paths, threadId }) => ({ paths: paths.toSorted(), threadId })), [{ paths: ["also-edited.txt", "edited.txt"], threadId: "caller" }],
+  assert.deepEqual(daemon.requests.filter(({ action }) => action === "arcTreeFiles").map(({ paths, threadId }) => ({ paths: paths?.toSorted(), threadId })),
+    [{ paths: ["also-edited.txt", "edited.txt"], threadId: "caller" }],
     "one fetch, as the loading caller, serves every edited path; a still-matching one reads from disk");
+});
+
+test("children of a view that held nothing read paths other threads claim later at its baseline, relisting once", async t => {
+  const temporary = await WorkbenchTemporaryDirectory.create("arc-tree-late-");
+  t.after(() => temporary.dispose());
+  const root = path.join(temporary.path, "repo");
+  await fs.mkdir(root);
+  await fs.writeFile(path.join(root, "late.txt"), "baseline late");
+  await fs.writeFile(path.join(root, "plain.txt"), "plain");
+  const daemon = await startArcTreeDaemon(t, { root, data: path.join(temporary.path, "data"), held: [], baseline: { "late.txt": "baseline late", "new.txt": null } });
+  await using tree = await WorkbenchArcTree.load({ cwd: root, env: daemon.env });
+  const environment = await tree.nodeEnvironment({ directory: path.join(temporary.path, "manifests") });
+  assert.ok(environment.NODE_OPTIONS, "an empty view still preloads, so its children can notice later claims");
+  await daemon.claim("sibling", ["late.txt", "new.txt"]);
+  await fs.writeFile(path.join(root, "late.txt"), "the sibling's edit");
+  await fs.writeFile(path.join(root, "new.txt"), "the sibling's new file");
+  const listings = daemon.requests.filter(({ action }) => action === "arcHeld").length;
+
+  const { stderr, stdout } = await runChild(temporary.path, environment, `import fs from "node:fs";
+import { readFile } from "node:fs/promises";
+const [directory] = process.argv.slice(2);
+const at = name => directory + "/" + name;
+console.log(JSON.stringify({
+  late: fs.readFileSync(at("late.txt"), "utf8"),
+  latePromise: await readFile(at("late.txt"), "utf8"),
+  newExists: fs.existsSync(at("new.txt")),
+  listing: fs.readdirSync(directory).sort(),
+  plain: fs.readFileSync(at("plain.txt"), "utf8"),
+}));`, root);
+  assert.equal(stderr, "");
+  assert.deepEqual(JSON.parse(stdout), { late: "baseline late", latePromise: "baseline late", newExists: false, listing: ["late.txt", "plain.txt"], plain: "plain" });
+  assert.equal(daemon.requests.filter(({ action }) => action === "arcHeld").length, listings + 1, "one changed stamp relists once");
+  assert.deepEqual(daemon.requests.filter(({ action }) => action === "arcTreeFiles").map(({ paths, threadId }) => ({ paths: paths?.toSorted(), threadId })),
+    [{ paths: ["late.txt", "new.txt"], threadId: "caller" }]);
 });
 
 test("node processes and their node children read held paths from the arc tree", async t => {

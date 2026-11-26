@@ -13,7 +13,7 @@
  * - GitArcStackResultSchema/GitArcStackResult: sealed or reopened stack layer receipt.
  * - GitArcRestackEditsSchema/GitArcRestackEdits: drops, path strips and folds one restack applies together, optionally partially or as a dry run.
  * - GitArcClaimViewSchema/GitArcClaimView/GitArcClaimViewResultSchema/GitArcClaimViewResult: per-repository build view tree, held owners and mirror counts.
- * - GitArcHeldPathsSchema/GitArcHeldPaths/GitArcHeldPathsResultSchema/GitArcHeldPathsResult: per-repository held owners, the baseline tree holding their view bytes, and those bytes on request.
+ * - GitArcHeldPathsSchema/GitArcHeldPaths/GitArcHeldPathsResultSchema/GitArcHeldPathsResult: per-repository held owners, the baseline tree holding their view bytes, those bytes on request, and the write stamps that change when those claims may.
  * - GitArcClaimCheckPathSchema/GitArcClaimCheckPath/GitArcClaimCheckResultSchema/GitArcClaimCheckResult: per-path claim state for tools writing from an agent shell, plus any denial.
  * - GitCheckpointProposalSchema/GitCheckpointProposal: durable proposal presentation.
  * - GitArcProposalCommitEntry: one proposal's commit choices inside a batched acceptance.
@@ -477,7 +477,11 @@ export const GitArcHeldPathsSchema = GitArcClaimViewSchema.pick({ head: true, he
   contents: z.record(z.string().min(1), z.string().nullable()).optional(),
 }).strict();
 export type GitArcHeldPaths = z.infer<typeof GitArcHeldPathsSchema>;
-export const GitArcHeldPathsResultSchema = z.object({ repositories: z.array(GitArcHeldPathsSchema) }).strict();
+export const GitArcHeldPathsResultSchema = z.object({
+  repositories: z.array(GitArcHeldPathsSchema),
+  /** Files that change whenever a write lease gating these claims is granted, so readers can notice later claims. */
+  writeStamps: z.array(nonEmptyString).optional(),
+}).strict();
 export type GitArcHeldPathsResult = z.infer<typeof GitArcHeldPathsResultSchema>;
 
 export const GitArcClaimCheckPathSchema = z.discriminatedUnion("state", [

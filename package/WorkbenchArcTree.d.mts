@@ -4,7 +4,8 @@
  * - WorkbenchArcTreeRepository: one repository's daemon view: HEAD, other threads' held paths and the baseline holding their bytes.
  * - WorkbenchArcTreeNodeEnvironmentOptions: base environment and manifest parent directory for Node children.
  * - default WorkbenchArcTree: the worktree as the calling agent thread builds it, readable in process and by Node
- *   children; the plain filesystem outside agent threads or when the daemon view fails.
+ *   children, taking in paths other threads claim after it loads; the plain filesystem outside agent threads or when the
+ *   daemon view fails.
  */
 export interface WorkbenchArcTreeOptions {
   /** Directory whose repositories to view; relative reads resolve from it. Defaults to `process.cwd()`. */
@@ -52,18 +53,27 @@ export default class WorkbenchArcTree implements AsyncDisposable {
 
   readonly source: "arc" | "filesystem";
   readonly cwd: string;
-  /** Absolute held paths mapped to arc tree bytes, or null where the arc tree lacks them. Unlisted paths read from disk. */
+  /**
+   * Absolute held paths mapped to arc tree bytes, or null where the arc tree lacks them. Unlisted paths read from disk.
+   * Grows as reads or `syncClaims` take in paths other threads claimed after the load.
+   */
   readonly files: ReadonlyMap<string, Buffer | null>;
   readonly repositories: readonly WorkbenchArcTreeRepository[];
   readonly isEmpty: boolean;
 
-  /** Held bytes, ENOENT where the arc tree lacks the path, otherwise disk. */
+  /**
+   * Held bytes, ENOENT where the arc tree lacks the path, otherwise disk; a path another thread claimed since the load
+   * reads as held. Throws EIO when the daemon cannot say which paths were claimed or what they held.
+   */
   readFile(path: string): Promise<Buffer>;
   readFile(path: string, encoding: BufferEncoding): Promise<string>;
   exists(path: string): boolean;
+  /** Takes in paths other threads claimed since the last check, at the loaded baseline; true when `files` grew. */
+  syncClaims(): boolean;
   /**
    * Variables to merge into a Node child's environment so it and its Node descendants read this tree, including held
-   * files another thread deleted on disk, which still read, resolve and load as modules. Empty when nothing is held. Names a content-addressed manifest holding only bytes that differed from disk, written once per
+   * files another thread deleted on disk, which still read, resolve and load as modules, and paths other threads claim
+   * later. Empty when nothing is held and no later claim could be noticed. Names a content-addressed manifest holding only bytes that differed from disk, written once per
    * view and reused by later runs; children use a held path's disk bytes only while they still hash to the baseline.
    */
   nodeEnvironment(options?: WorkbenchArcTreeNodeEnvironmentOptions): Promise<Record<string, string>>;

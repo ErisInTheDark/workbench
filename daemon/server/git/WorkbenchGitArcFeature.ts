@@ -4,7 +4,8 @@
  * - WorkbenchGitArcLifecycleState: public lifecycle with canonical owner and member identities.
  * - WorkbenchGitArcPlanState: public plan with canonical owner and member identities.
  * - default WorkbenchGitArcFeature: own Git arc dispatch, canonical identity ingress and registry owner resolution, nested
- *   worktree and machine roots, machine claim approval, proposal diff lifecycle, slow-operation usage lines, and observable mutation-driven waits. Thread-state
+ *   worktree and machine roots, machine claim approval, proposal diff lifecycle, held-path answers naming their write stamps,
+ *   slow-operation usage lines, and observable mutation-driven waits. Thread-state
  *   reads name their project by id; cwd requests resolve shared roots toward the acting thread's project.
  */
 import type http from "node:http";
@@ -131,6 +132,8 @@ export interface WorkbenchGitArcFeatureOptions {
     & Partial<Pick<WorkbenchThreadTransitionCoordinator, "read" | "readMany" | "runMany">>
     & Pick<ReturnType<typeof createWorktreeGitTransitions>, "ownership">
     & Partial<Pick<ReturnType<typeof createWorktreeGitTransitions>, "prepare">>;
+  /** The stamps those transitions' write leases bump; held-path answers name them. Absent names none. */
+  writeStamps?: Pick<import("./GitWorktreeWriteStamps").default, "stampPath">;
 }
 
 type PublicGitOwner<T extends { threadId: string }> = Omit<T, "threadId"> & { threadId: WorkbenchThreadId };
@@ -313,10 +316,14 @@ function streamedResponse(chunks: readonly Uint8Array[], contentType: string) {
  * The `--contents` held view as JSON, one file per pull: encoding and serialising every held file in one go held the daemon's
  * event loop for seconds on large arcs.
  */
-function heldContentsJson(repositories: readonly { repository: GitArcHeldPathsResult["repositories"][number]; contents: ReadonlyMap<string, Buffer | null> }[]) {
+function heldContentsJson(
+  repositories: readonly { repository: GitArcHeldPathsResult["repositories"][number]; contents: ReadonlyMap<string, Buffer | null> }[],
+  fields: Omit<GitArcHeldPathsResult, "repositories">,
+) {
   const encoder = new TextEncoder();
   function* parts() {
-    yield "{\"repositories\":[";
+    const head = JSON.stringify(fields);
+    yield `${head.slice(0, -1)}${head.length > 2 ? "," : ""}"repositories":[`;
     for (const [index, { repository, contents }] of repositories.entries()) {
       const fields = JSON.stringify(Object.fromEntries(Object.entries(repository).filter(([key]) => key !== "contents")));
       yield `${index ? "," : ""}${fields.slice(0, -1)}${fields.length > 2 ? "," : ""}"contents":{`;
@@ -790,17 +797,8 @@ export default class WorkbenchGitArcFeature {
           }
           let response: Response;
           try {
-            // Held bytes ride the held listing; keeping it an object skips serialising and reparsing a listing that
-            // spans every other thread's claims, which held the event loop for seconds on big projects.
-            const heldWithBytes = effectiveRequest.action === "arcHeld" && Boolean(effectiveRequest.contents || effectiveRequest.diskDigests)
-              && !usesWorkspaceController(project, effectiveRequest);
-            response = heldWithBytes && effectiveRequest.action === "arcHeld"
-              ? await this.withHeldContents(effectiveRequest.diskDigests ?? null, await this.readUnderGate(project.cwd, async () => ({
-                repositories: [await this.controller.readHeldPaths({
-                  cwd: effectiveRequest.cwd, threadId: effectiveRequest.threadId, holdOwn: effectiveRequest.holdOwn,
-                  signal: this.lifecycleSignal(signal), stackParentThreadId: stackFamily?.parentThreadId ?? null,
-                })],
-              })), this.lifecycleSignal(signal))
+            response = effectiveRequest.action === "arcHeld"
+              ? await this.respondHeld(project, effectiveRequest, stackFamily, signal)
               : effectiveRequest.action === "arcTransferClaims" && transferDestination
               ? Response.json(withIdentities(await this.options.transitions.ownership([owner.threadId, transferDestination.threadId], async () => await this.workspaceController.releaseToChild(project, {
                 cwd: project.cwd, threadId: owner.threadId,
@@ -864,10 +862,6 @@ export default class WorkbenchGitArcFeature {
                   into, paths, repoRoot: view.repoRoot, signal: this.lifecycleSignal(signal), tree: view.tree,
                 }) }],
               } satisfies GitArcClaimViewResult);
-            }
-            // Held bytes come from immutable baselines, so they too are read after the Git gate is released.
-            if (!heldWithBytes && response.ok && effectiveRequest.action === "arcHeld" && (effectiveRequest.contents || effectiveRequest.diskDigests)) {
-              response = await this.withHeldContents(effectiveRequest.diskDigests ?? null, await response.json() as GitArcHeldPathsResult, this.lifecycleSignal(signal));
             }
             // Only an owner reading its own status has viewed its accepted rows; the stamp takes its own lease.
             if (response.ok && effectiveRequest.action === "arcStatus" && !effectiveRequest.targetThreadId) {
@@ -1509,8 +1503,37 @@ export default class WorkbenchGitArcFeature {
   }
 
   /**
-   * Held paths with their baseline bytes. Without disk digests, every path as base64 JSON (older clients and the CLI);
-   * with them, an arc-held frame of only the paths whose bytes differ from the caller's disk.
+   * Held paths as the caller's arc tree has them, naming the write stamps of every lease that gates their claims; with
+   * `contents` or disk digests, their bytes too. The listing stays an object: serialising and reparsing one spanning every
+   * other thread's claims held the event loop for seconds on big projects.
+   */
+  private async respondHeld(
+    project: AgentEndpointProjectResolution,
+    request: Extract<GitCheckpointRequest, { action: "arcHeld" }>,
+    stackFamily: GitArcStackFamily | undefined,
+    signal?: AbortSignal,
+  ) {
+    const view = usesWorkspaceController(project, request)
+      ? await this.workspaceController.readHeldPaths(project, request, { signal: this.lifecycleSignal(signal), stackFamily })
+      : await this.readUnderGate(project.cwd, async () => ({
+        repositories: [await this.controller.readHeldPaths({
+          cwd: request.cwd, threadId: request.threadId, holdOwn: request.holdOwn,
+          signal: this.lifecycleSignal(signal), stackParentThreadId: stackFamily?.parentThreadId ?? null,
+        })],
+      }));
+    const { writeStamps } = this.options;
+    const answer: GitArcHeldPathsResult = writeStamps ? {
+      ...view,
+      writeStamps: [...new Set([project.cwd, ...view.repositories.map(({ repoRoot }) => repoRoot)].map(root => writeStamps.stampPath(root)))],
+    } : view;
+    if (!request.contents && !request.diskDigests) return Response.json(answer);
+    return await this.withHeldContents(request.diskDigests ?? null, answer, this.lifecycleSignal(signal));
+  }
+
+  /**
+   * Held paths with their baseline bytes, read after the Git gate is released since baselines are immutable. Without disk
+   * digests, every path as base64 JSON (older clients and the CLI); with them, an arc-held frame of only the paths whose
+   * bytes differ from the caller's disk.
    */
   private async withHeldContents(diskDigests: Record<string, Record<string, string | null>> | null, view: GitArcHeldPathsResult, signal?: AbortSignal) {
     const digestsByRoot = diskDigests ? new Map(Object.entries(diskDigests).map(([root, digests]) => [comparablePath(root), digests])) : null;
@@ -1521,8 +1544,10 @@ export default class WorkbenchGitArcFeature {
         ...digests ? { diskDigests: digests } : {},
       }) };
     }));
-    if (!digestsByRoot) return heldContentsJson(repositories);
+    const stamps = view.writeStamps ? { writeStamps: view.writeStamps } : {};
+    if (!digestsByRoot) return heldContentsJson(repositories, stamps);
     return streamedResponse(encodeArcHeldFrame({
+      ...stamps,
       repositories: repositories.map(({ repository }) => repository),
       files: repositories.flatMap(({ contents }, index) => [...contents].map(([relative, bytes]) => ({ repository: index, path: relative, contents: bytes }))),
     }), ARC_HELD_FRAME_TYPE);
@@ -1554,9 +1579,7 @@ export default class WorkbenchGitArcFeature {
       case "arcTree": return Response.json({
         repositories: [await this.controller.readClaimView({ ...common, holdOwn: input.holdOwn, signal, stackParentThreadId })],
       } satisfies GitArcClaimViewResult);
-      case "arcHeld": return Response.json({
-        repositories: [await this.controller.readHeldPaths({ ...common, holdOwn: input.holdOwn, signal, stackParentThreadId })],
-      } satisfies GitArcHeldPathsResult);
+      case "arcHeld": throw new Error("Held-path reads answer with their write stamps through their own ingress.");
       case "plan": return Response.json(await this.controller.createPlan({
         ...common, adoptPaths: input.adoptPaths, intentDescription: input.intentDescription, intentName: input.intentName, paths: input.paths, stackParentThreadId,
       }));

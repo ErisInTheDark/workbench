@@ -50,6 +50,8 @@ export default class WorkbenchCoreGitFeature {
     /** The installation's one creation owner, which also places folders cloned from peers. */
     projectCreation: Pick<WorkbenchProjectCreationController, "checkPlacement" | "createWith">;
     transitions: ReturnType<typeof createWorktreeGitTransitions>;
+    /** The stamps those transitions' write leases bump. */
+    writeStamps: NonNullable<WorkbenchGitArcFeatureOptions["writeStamps"]>;
     agentContext: Pick<WorkbenchAgentContextController, "publish">;
     threadWorkflow: Pick<WorkbenchThreadWorkflowReader, "readEditDenial">;
     /** Built after this feature, read at call time. */
@@ -136,6 +138,7 @@ export default class WorkbenchCoreGitFeature {
         }, signal, invocation);
       },
       transitions,
+      writeStamps: ports.writeStamps,
     });
     const resolveGitArcIdentity: GitArcThreadIdentityResolver = async input => await gitArc.resolveThreadIdentity(input);
     this.threadGit = new WorkbenchThreadGitFeature({

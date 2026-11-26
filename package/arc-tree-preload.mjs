@@ -6,52 +6,31 @@
  * first one a sibling has since edited settles every such path of its baseline tree: those still matching keep their
  * disk bytes, and one daemon request, as the manifest's loading caller, fetches the baselines of all the rest, so a live
  * edit never shows through and a busy sibling costs one fetch rather than one per file.
+ * Paths no thread held at load read from disk, then ask the manifest's claim watch whether another thread has claimed
+ * any since; those it has answer from the loaded baseline instead, so their later writes never show through either.
  * Node's module resolver stats files internally, so it still finds hidden files; reading them then fails as missing.
  * Held files another thread deleted on disk still resolve and load as modules, so the caller's baseline stays whole.
  */
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import module, { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { decodeArcHeldFrame } from "./arc-held-wire.mjs";
+import ArcTreeClaimWatch from "./ArcTreeClaimWatch.mjs";
+import { fetchTreeFilesSync } from "./arc-tree-fetch.mjs";
 import { ARC_TREE_MANIFEST_ENV, arcTreePathKey, readArcTreeManifest } from "./arc-tree-manifest.mjs";
 
 /** @typedef {(error: NodeJS.ErrnoException | null, value?: unknown) => void} Callback */
 /** @typedef {(...values: unknown[]) => unknown} LooseFunction */
 /** @typedef {ReturnType<typeof readArcTreeManifest>} Overlay */
 
-const PRELOAD_OPTION = `--import ${import.meta.url}`;
-const FETCH_SCRIPT = fileURLToPath(new URL("./arc-tree-fetch.mjs", import.meta.url));
 /** What Node and TypeScript loaders try after an extensionless or `.js` specifier. */
 const MODULE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".json"];
 
-/**
- * Held paths' bytes in one immutable baseline tree, through the daemon in one request; throws rather than ever falling
- * back to disk.
- * @param {Pick<import("./arc-tree-manifest.mjs").FetchableVerifiedPath, "repoRoot" | "baseline" | "daemon">} tree
- * @param {string[]} relatives
- * @returns {Map<string, Buffer | null>}
- */
-function fetchBaselines({ repoRoot, baseline, daemon }, relatives) {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [FETCH_SCRIPT], {
-    env: { ...process.env, [ARC_TREE_MANIFEST_ENV]: "", NODE_OPTIONS: (process.env.NODE_OPTIONS ?? "").replace(PRELOAD_OPTION, "").trim() },
-    input: JSON.stringify({ repoRoot, tree: baseline, paths: relatives, daemon }),
-    maxBuffer: 1024 * 1024 * 1024,
-  });
-  const files = new Map(status === 0 ? decodeArcHeldFrame(stdout).files.map(({ path: relative, contents }) => [String(relative), contents]) : []);
-  const unread = relatives.filter(relative => !files.has(relative));
-  if (unread.length) {
-    const more = unread.length > 1 ? ` and ${unread.length - 1} more` : "";
-    throw Object.assign(new Error(`EIO: arc tree could not read ${path.resolve(repoRoot, unread[0])}${more} at its baseline (${String(stderr ?? "").trim() || "no answer"})`), { code: "EIO" });
-  }
-  return files;
-}
-
 /** @param {Overlay} overlay */
-function install({ held: shipped, verified }) {
+function install({ held: shipped, verified, watch: watchState }) {
+  const watch = watchState ? new ArcTreeClaimWatch(watchState) : null;
   /** @param {unknown} target */
   const keyOf = (target) => {
     if (typeof target === "string") return arcTreePathKey(target);
@@ -101,11 +80,65 @@ function install({ held: shipped, verified }) {
    */
   const settleTree = (tree) => {
     const diverged = [...verified].filter(([key, check]) => check.repoRoot === tree.repoRoot && check.baseline === tree.baseline && !shipDisk(key, check));
-    const baselines = fetchBaselines(tree, diverged.map(([, { relative }]) => relative));
+    const baselines = fetchTreeFilesSync(tree, diverged.map(([, { relative }]) => relative));
     for (const [key, { relative }] of diverged) {
       shipped.set(key, baselines.get(relative) ?? null);
       verified.delete(key);
     }
+  };
+  /** @type {import("./ArcTreeClaimWatch.mjs").ArcTreeClaimView} */
+  const claimView = {
+    has: key => shipped.has(key) || verified.has(key),
+    add: (target, contents) => { shipped.set(arcTreePathKey(target), contents); },
+  };
+  /** Takes in every path other threads claimed since the last check, at the loaded baseline. */
+  const syncClaims = () => { watch?.sync(claimView); };
+  /**
+   * Whether another thread claimed an unheld path since the last check. Asked after the disk operation: a claim precedes
+   * the writes it permits, so any write that operation saw has already changed a stamp.
+   * @param {unknown} target
+   */
+  const claimedSince = (target) => {
+    if (!watch || keyOf(target) === null) return false;
+    syncClaims();
+    return presence(target) !== undefined;
+  };
+  /**
+   * Runs a synchronous disk operation on a path no other thread held, then answers from the arc tree instead when one
+   * has claimed it since.
+   * @template T @param {unknown} target @param {() => T} disk @param {() => T} tree @returns {T}
+   */
+  const fromDisk = (target, disk, tree) => {
+    /** @type {{ value: T } | { error: unknown }} */
+    let outcome;
+    try { outcome = { value: disk() }; } catch (error) { outcome = { error }; }
+    if (claimedSince(target)) return tree();
+    if ("error" in outcome) throw outcome.error;
+    return outcome.value;
+  };
+  /**
+   * The asynchronous `fromDisk`.
+   * @template T @param {unknown} target @param {() => Promise<T>} disk @param {() => Promise<T>} tree @returns {Promise<T>}
+   */
+  const fromDiskAsync = async (target, disk, tree) => {
+    /** @type {{ value: T } | { error: unknown }} */
+    let outcome;
+    try { outcome = { value: await disk() }; } catch (error) { outcome = { error }; }
+    if (claimedSince(target)) return await tree();
+    if ("error" in outcome) throw outcome.error;
+    return outcome.value;
+  };
+  /**
+   * The callback `fromDisk`: `disk` receives the callback the original method answers.
+   * @param {unknown} target @param {Callback} callback @param {(callback: Callback) => void} disk @param {(callback: Callback) => void} tree
+   */
+  const fromDiskCallback = (target, callback, disk, tree) => {
+    disk((error, value) => {
+      let claimed;
+      try { claimed = claimedSince(target); } catch (failure) { return callback(/** @type {NodeJS.ErrnoException} */ (failure)); }
+      if (claimed) tree(callback);
+      else callback(error, value);
+    });
   };
   /** @param {string} syscall @param {unknown} target */
   const missing = (syscall, target) => Object.assign(
@@ -120,13 +153,16 @@ function install({ held: shipped, verified }) {
     return encoding ? content.toString(encoding) : Buffer.from(content);
   };
   /** @param {unknown} directory @param {unknown[]} entries */
-  const visible = (directory, entries) => entries.filter((entry) => {
-    const dirent = entry instanceof fs.Dirent ? entry : null;
-    const name = dirent ? dirent.name : entry;
-    if (typeof name !== "string") return true;
-    const parent = dirent ? dirent.parentPath : directory instanceof URL ? fileURLToPath(directory) : String(directory);
-    return presence(path.join(parent, name)) !== null;
-  });
+  const visible = (directory, entries) => {
+    syncClaims();
+    return entries.filter((entry) => {
+      const dirent = entry instanceof fs.Dirent ? entry : null;
+      const name = dirent ? dirent.name : entry;
+      if (typeof name !== "string") return true;
+      const parent = dirent ? dirent.parentPath : directory instanceof URL ? fileURLToPath(directory) : String(directory);
+      return presence(path.join(parent, name)) !== null;
+    });
+  };
   /** @param {unknown[]} args */
   const callbackOf = (args) => /** @type {Callback} */ (args.at(-1));
   /** @param {Callback} callback @param {NodeJS.ErrnoException | null} error @param {unknown} [value] */
@@ -153,20 +189,39 @@ function install({ held: shipped, verified }) {
     statSync: /** @type {LooseFunction} */ (fs.statSync),
   };
   /** @param {string} syscall @param {LooseFunction} sync */
-  const statSync = (syscall, sync) => (/** @type {unknown} */ target, /** @type {fs.StatSyncOptions | undefined} */ options) => {
-    if (presence(target) !== null) return sync.call(fs, target, options);
-    if (options?.throwIfNoEntry === false) return undefined;
-    throw missing(syscall, target);
+  const statSync = (syscall, sync) => {
+    /** @param {unknown} target @param {fs.StatSyncOptions | undefined} options @returns {unknown} */
+    const patched = (target, options) => {
+      const present = presence(target);
+      if (present === true) return sync.call(fs, target, options);
+      if (present === undefined) return fromDisk(target, () => sync.call(fs, target, options), () => patched(target, options));
+      if (options?.throwIfNoEntry === false) return undefined;
+      throw missing(syscall, target);
+    };
+    return patched;
   };
   /** @param {string} syscall @param {LooseFunction} callbackStat */
-  const statCallback = (syscall, callbackStat) => (/** @type {unknown} */ target, /** @type {unknown[]} */ ...args) => {
-    if (presence(target) !== null) return callbackStat.call(fs, target, ...args);
-    later(callbackOf(args), missing(syscall, target));
+  const statCallback = (syscall, callbackStat) => {
+    const patched = (/** @type {unknown} */ target, /** @type {unknown[]} */ ...args) => {
+      const present = presence(target);
+      if (present === true) return callbackStat.call(fs, target, ...args);
+      if (present === null) return later(callbackOf(args), missing(syscall, target));
+      fromDiskCallback(target, callbackOf(args),
+        callback => callbackStat.call(fs, target, ...args.slice(0, -1), callback),
+        callback => patched(target, ...args.slice(0, -1), callback));
+    };
+    return patched;
   };
   /** @param {string} syscall @param {LooseFunction} promiseStat */
-  const statPromise = (syscall, promiseStat) => async (/** @type {unknown} */ target, /** @type {unknown} */ options) => {
-    if (presence(target) === null) throw missing(syscall, target);
-    return await promiseStat.call(promises, target, options);
+  const statPromise = (syscall, promiseStat) => {
+    /** @param {unknown} target @param {unknown} options @returns {Promise<unknown>} */
+    const patched = async (target, options) => {
+      const present = presence(target);
+      if (present === null) throw missing(syscall, target);
+      if (present === true) return await promiseStat.call(promises, target, options);
+      return await fromDiskAsync(target, async () => await promiseStat.call(promises, target, options), async () => await patched(target, options));
+    };
+    return patched;
   };
 
   /**
@@ -205,7 +260,7 @@ function install({ held: shipped, verified }) {
     /** @param {unknown} target @param {unknown} [options] */
     readFileSync(target, options) {
       const content = held(target);
-      if (content === undefined) return original.readFileSync.call(fs, target, options);
+      if (content === undefined) return fromDisk(target, () => original.readFileSync.call(fs, target, options), () => fs.readFileSync(/** @type {fs.PathOrFileDescriptor} */ (target), /** @type {undefined} */ (options)));
       if (content === null) throw missing("open", target);
       return encoded(content, options);
     },
@@ -218,19 +273,25 @@ function install({ held: shipped, verified }) {
         later(callbackOf(args), /** @type {NodeJS.ErrnoException} */ (error));
         return;
       }
-      if (content === undefined) return original.readFile.call(fs, target, ...args);
-      if (content === null) later(callbackOf(args), missing("open", target));
+      if (content === undefined) {
+        fromDiskCallback(target, callbackOf(args),
+          callback => original.readFile.call(fs, target, ...args.slice(0, -1), callback),
+          callback => /** @type {LooseFunction} */ (fs.readFile)(target, ...args.slice(0, -1), callback));
+      } else if (content === null) later(callbackOf(args), missing("open", target));
       else later(callbackOf(args), null, encoded(content, args.length > 1 ? args[0] : undefined));
     },
     /** @param {fs.PathLike} target */
     existsSync(target) {
       const present = presence(target);
-      return present === null ? false : present === true || original.existsSync(target);
+      if (present === undefined) return fromDisk(target, () => original.existsSync(target), () => fs.existsSync(target));
+      return present === true;
     },
     /** @param {fs.PathLike} target @param {number} [mode] */
     accessSync(target, mode) {
-      if (presence(target) === null) throw missing("access", target);
-      original.accessSync(target, mode);
+      const present = presence(target);
+      if (present === null) throw missing("access", target);
+      if (present === true) return original.accessSync(target, mode);
+      fromDisk(target, () => original.accessSync(target, mode), () => fs.accessSync(target, mode));
     },
     access: statCallback("access", original.access),
     statSync: statSync("stat", original.statSync),
@@ -245,7 +306,10 @@ function install({ held: shipped, verified }) {
     readdir(directory, ...args) {
       const callback = callbackOf(args);
       original.readdir.call(fs, directory, ...args.slice(0, -1), /** @type {Callback} */ ((error, entries) => {
-        callback(error, error ? undefined : visible(directory, /** @type {unknown[]} */ (entries ?? [])));
+        if (error) return callback(error);
+        let listed;
+        try { listed = visible(directory, /** @type {unknown[]} */ (entries ?? [])); } catch (failure) { return callback(/** @type {NodeJS.ErrnoException} */ (failure)); }
+        callback(null, listed);
       }));
     },
   });
@@ -253,14 +317,19 @@ function install({ held: shipped, verified }) {
     /** @param {unknown} target @param {unknown} [options] */
     async readFile(target, options) {
       const content = held(target);
-      if (content === undefined) return await original.promisesReadFile.call(promises, target, options);
+      if (content === undefined) {
+        return await fromDiskAsync(target, async () => await original.promisesReadFile.call(promises, target, options),
+          async () => await /** @type {LooseFunction} */ (promises.readFile)(target, options));
+      }
       if (content === null) throw missing("open", target);
       return encoded(content, options);
     },
     /** @param {fs.PathLike} target @param {number} [mode] */
     async access(target, mode) {
-      if (presence(target) === null) throw missing("access", target);
-      await original.promisesAccess(target, mode);
+      const present = presence(target);
+      if (present === null) throw missing("access", target);
+      if (present === true) return await original.promisesAccess(target, mode);
+      await fromDiskAsync(target, async () => await original.promisesAccess(target, mode), async () => await promises.access(target, mode));
     },
     stat: statPromise("stat", original.promisesStat),
     lstat: statPromise("lstat", original.promisesLstat),

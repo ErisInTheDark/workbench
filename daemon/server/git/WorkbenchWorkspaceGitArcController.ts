@@ -651,6 +651,20 @@ export default class WorkbenchWorkspaceGitArcController {
     }), undefined, "write");
   }
 
+  /** Every joined member's held paths, each under its own read lease. */
+  async readHeldPaths(
+    project: AgentEndpointProjectResolution,
+    request: Extract<GitCheckpointRequest, { action: "arcHeld" }>,
+    options: { signal?: AbortSignal; stackFamily?: GitArcStackFamily } = {},
+  ): Promise<GitArcHeldPathsResult> {
+    const members = await this.joinedMembers(await this.resolveRepoMembers(project), request.threadId);
+    const values = await this.runMembers(members, async member => await this.local.readHeldPaths({
+      cwd: member.repoRoot, threadId: request.threadId, holdOwn: request.holdOwn,
+      signal: options.signal, stackParentThreadId: options.stackFamily?.parentThreadId ?? null,
+    }), undefined, "read");
+    return { repositories: values.map(({ result }) => result) };
+  }
+
   async execute(
     project: AgentEndpointProjectResolution,
     request: GitCheckpointRequest,
@@ -706,13 +720,7 @@ export default class WorkbenchWorkspaceGitArcController {
         }), undefined, "read");
         return { repositories: values.map(({ result }) => result) } satisfies GitArcClaimViewResult;
       }
-      case "arcHeld": {
-        const values = await this.runMembers(await this.joinedMembers(members, request.threadId), async member => await this.local.readHeldPaths({
-          cwd: member.repoRoot, threadId: request.threadId, holdOwn: request.holdOwn,
-          signal: options.signal, stackParentThreadId: options.stackFamily?.parentThreadId ?? null,
-        }), undefined, "read");
-        return { repositories: values.map(({ result }) => result) } satisfies GitArcHeldPathsResult;
-      }
+      case "arcHeld": return await this.readHeldPaths(project, request, options);
       case "planClaims":
       case "arcClaims": return await this.executeClaimChanges(project, members, request, options.stackFamily);
       case "arcScope": {
