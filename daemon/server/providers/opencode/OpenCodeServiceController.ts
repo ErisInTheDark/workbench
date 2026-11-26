@@ -12,12 +12,16 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import resolveWorkbenchDataRoot from "workbench-shared/workbench-data-root";
+import type { WorkbenchListModelsOptions } from "workbench-shared/types";
 
 export type WorkbenchOpenCodeClient = OpenCodeClient;
 type OpenCodeModelCatalog = {
   defaultModel: Awaited<ReturnType<WorkbenchOpenCodeClient["model"]["default"]>>["data"];
   models: Awaited<ReturnType<WorkbenchOpenCodeClient["model"]["list"]>>["data"];
 };
+type OpenCodeModelCatalogEntry =
+  | { kind: "loading"; reading: Promise<OpenCodeModelCatalog> }
+  | { kind: "ready"; catalog: OpenCodeModelCatalog };
 
 export interface OpenCodeServiceControllerOptions {
   ensureService?: (options?: EnsureOptions) => Promise<Endpoint>;
@@ -146,7 +150,7 @@ export default class OpenCodeServiceController {
   private readonly dataRoot: string;
   private readonly serviceStateHome: string;
   private readonly serviceFile: string;
-  private readonly modelCatalogs = new Map<string, Promise<OpenCodeModelCatalog>>();
+  private readonly modelCatalogs = new Map<string, OpenCodeModelCatalogEntry>();
 
   constructor(private readonly options: OpenCodeServiceControllerOptions) {
     const dataRoot = this.dataRoot = resolveWorkbenchDataRoot({ environment: options.environment ?? process.env });
@@ -165,15 +169,18 @@ export default class OpenCodeServiceController {
     return await awaitWhileActive(acquiring, signal);
   }
 
-  async readModelCatalog(directory?: string) {
+  async readModelCatalog(directory?: string, options?: WorkbenchListModelsOptions) {
     const client = await this.acquire();
     const key = directory ?? "";
-    const first = this.modelCatalogs.get(key)
-      ?? this.startModelCatalogRead(client, key, this.lifetime.signal, directory);
-    const catalog = await first;
+    const read = (forceRefresh = false) => {
+      const entry = this.modelCatalogs.get(key);
+      if (entry?.kind === "loading") return entry.reading;
+      if (entry?.kind === "ready" && !forceRefresh) return entry.catalog;
+      return this.startModelCatalogRead(client, key, this.lifetime.signal, directory);
+    };
+    const catalog = await read(options?.forceRefresh);
     if (catalog.models.length) return catalog;
-    return await (this.modelCatalogs.get(key)
-      ?? this.startModelCatalogRead(client, key, this.lifetime.signal, directory));
+    return await read();
   }
 
   private startModelCatalogRead(
@@ -183,21 +190,24 @@ export default class OpenCodeServiceController {
     directory?: string,
   ) {
     const location = directory ? { location: { directory } } : undefined;
-    let reading: Promise<OpenCodeModelCatalog>;
-    reading = Promise.resolve().then(async () => {
+    const reading = Promise.resolve().then(async () => {
       const [models, defaultModel] = await Promise.all([
         client.model.list(location, { signal }),
         client.model.default(location, { signal }),
       ]);
       return { models: models.data, defaultModel: defaultModel.data };
     }).then(catalog => {
-      if (!catalog.models.length && this.modelCatalogs.get(key) === reading) this.modelCatalogs.delete(key);
+      if (this.modelCatalogs.get(key) === loading) {
+        if (catalog.models.length) this.modelCatalogs.set(key, { kind: "ready", catalog });
+        else this.modelCatalogs.delete(key);
+      }
       return catalog;
     }).catch(error => {
-      if (this.modelCatalogs.get(key) === reading) this.modelCatalogs.delete(key);
+      if (this.modelCatalogs.get(key) === loading) this.modelCatalogs.delete(key);
       throw error;
     });
-    this.modelCatalogs.set(key, reading);
+    const loading: OpenCodeModelCatalogEntry = { kind: "loading", reading };
+    this.modelCatalogs.set(key, loading);
     return reading;
   }
 
@@ -302,7 +312,7 @@ export default class OpenCodeServiceController {
   private async retireGeneration(reason: Error, options: { drain: boolean; renew: boolean }) {
     const shouldResume = this.active || this.client !== null || this.acquiring !== null;
     const acquiring = this.acquiring;
-    const catalogues = [...this.modelCatalogs.values()];
+    const catalogues = [...this.modelCatalogs.values()].flatMap(entry => entry.kind === "loading" ? [entry.reading] : []);
     this.lifetime.abort(reason);
     this.client = null;
     if (!options.drain) this.acquiring = null;

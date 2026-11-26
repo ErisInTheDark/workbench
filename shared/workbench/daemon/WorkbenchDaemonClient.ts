@@ -116,7 +116,8 @@ class WorkbenchDaemonClient {
   }
 
   readonly models = {
-    list: (provider: string) => this.request("models/list", { provider }),
+    list: (provider: string, options?: Omit<WorkbenchDaemonParams<"models/list">, "provider">) =>
+      this.request("models/list", options?.forceRefresh ? { provider, forceRefresh: true } : { provider }),
     context: (params: WorkbenchDaemonParams<"models/context/read">) => this.request("models/context/read", params),
   };
 

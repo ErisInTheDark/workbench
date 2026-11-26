@@ -183,6 +183,16 @@ test("provider catalogue events invalidate only their model cache and notify mou
   assert.deepEqual(updates, ["opencode"]);
 }));
 
+test("forced model reads carry freshness past the browser cache", withClient(async (client, edge) => {
+  await client.listModels("opencode");
+  await client.listModels("opencode");
+  await client.listModels("opencode", { forceRefresh: true });
+  assert.deepEqual(edge.requests, [
+    { method: "models/list", params: { provider: "opencode" } },
+    { method: "models/list", params: { provider: "opencode", forceRefresh: true } },
+  ]);
+}));
+
 test("published runtime reads stay stable until the client publishes new state", withClient(async client => {
   const initial = client.getPublishedSnapshot();
   assert.strictEqual(client.getPublishedSnapshot(), initial);

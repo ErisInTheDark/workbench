@@ -137,6 +137,7 @@ function createController(options: {
   modelUsage?: ConstructorParameters<typeof WorkbenchDaemonRequestController>[0]["modelUsage"];
   accountLimits?: ConstructorParameters<typeof WorkbenchDaemonRequestController>[0]["accountLimits"];
   models?: WorkbenchModelOption[];
+  readModels?: (options?: { forceRefresh?: boolean }) => Promise<WorkbenchModelOption[]>;
 } = {}) {
   let globalNetworkEnabled = false;
   const projectNetworkOverrides = new Map<string, boolean>();
@@ -166,7 +167,7 @@ function createController(options: {
     providers: options.providers ?? { get: () => ({
       threads: { reconcile: unused, readLatest: unused, messageAgent: unused, history: { materialize: unused }, admitTurn: unused, latestTurn: unused, create: unused, list: unused, read: unused, submit: unused, rename: unused, replaceSession: unused, relocate: unused, interrupt: unused, isTurnLive: unused, materialize: unused },
       configuration: {
-        modelContext: { read: unused }, models: { read: async () => options.models ?? [] }, guidance: { contains: unused },
+        modelContext: { read: unused }, models: { read: options.readModels ?? (async () => options.models ?? []) }, guidance: { contains: unused },
         sandboxNetwork: {
           read: readNetwork,
           update: async ({ enabled, projectId, scope }) => {
@@ -297,6 +298,14 @@ test("model catalogue includes durable accepted use without a second request", a
     { id: "opencode-go/model", lastUsedAt: now[0] },
     { id: "opencode-go/unused", lastUsedAt: null },
   ] });
+});
+
+test("model catalogue refresh requests reach the selected provider", async () => {
+  const { controller } = createController({
+    readModels: async options => [options?.forceRefresh ? { id: "fresh" } : { id: "cached" }] as WorkbenchModelOption[],
+  });
+  const response = await controller.handle({ id: 1, method: "models/list", params: { provider: "opencode", forceRefresh: true } });
+  assert.deepEqual(response.result, { data: [{ id: "fresh", lastUsedAt: null }] });
 });
 
 test("model catalogue credits provider-reported alias use to its canonical model", async () => {

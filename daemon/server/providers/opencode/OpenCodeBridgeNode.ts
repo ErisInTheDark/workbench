@@ -155,9 +155,9 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       registrations: {
         openCodeThreadOperations: threads,
         openCodeModelCatalog: {
-          read: async (directory?: string) => {
+          read: async (directory, options) => {
             stream.start();
-            return service.readModelCatalog(directory);
+            return service.readModelCatalog(directory, options);
           },
         },
       },

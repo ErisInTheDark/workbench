@@ -3,7 +3,7 @@
  * - default WorkbenchProvider: provider-neutral daemon capabilities.
  * - WorkbenchProviderOperation: graph entry for one awaited provider operation.
  */
-import type { WorkbenchModelContextCapability, WorkbenchModelOption } from "workbench-shared/types";
+import type { WorkbenchListModelsOptions, WorkbenchModelContextCapability, WorkbenchModelOption } from "workbench-shared/types";
 import type { WorkbenchProviderRegistration } from "workbench-shared/workbench/provider/provider-registrations";
 import type { WorkbenchProviderThreads } from "workbench-shared/workbench/provider/provider-thread";
 import type { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
@@ -41,7 +41,7 @@ export default interface WorkbenchProvider {
     readonly modelContext: {
       read(): Promise<WorkbenchModelContextCapability[]>;
     };
-    readonly models: { read(): Promise<WorkbenchModelOption[]> };
+    readonly models: { read(options?: WorkbenchListModelsOptions): Promise<WorkbenchModelOption[]> };
     readonly guidance: { contains(sections: string[]): Promise<boolean[]> };
   };
 }

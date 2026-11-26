@@ -275,6 +275,35 @@ test("coalesces model catalogues by directory and invalidates provider changes",
   }
 });
 
+test("explicit model refresh replaces a ready catalogue and shares the next native read", async () => {
+  let lists = 0;
+  const next = Promise.withResolvers<{ data: Array<{ id: string }> }>();
+  const client = {
+    plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) },
+    model: {
+      list: async () => ++lists === 1 ? { data: [{ id: "old" }] } : next.promise,
+      default: async () => ({ data: null }),
+    },
+  };
+  const controller = new OpenCodeServiceController({ resolveRuntime: testRuntime,
+    prepareServiceDirectory: async () => undefined,
+    ensureService: async () => ({ url: "http://127.0.0.1:4096" }),
+    createClient: () => client as never,
+    stopService: async () => undefined,
+  });
+  try {
+    assert.equal((await controller.readModelCatalog()).models[0]?.id, "old");
+    const first = controller.readModelCatalog(undefined, { forceRefresh: true });
+    const second = controller.readModelCatalog(undefined, { forceRefresh: true });
+    next.resolve({ data: [{ id: "new" }] });
+    assert.deepEqual((await Promise.all([first, second])).map(catalog => catalog.models[0]?.id), ["new", "new"]);
+    assert.equal((await controller.readModelCatalog()).models[0]?.id, "new");
+    assert.equal(lists, 2);
+  } finally {
+    await controller.dispose();
+  }
+});
+
 test("service acquisition warms models before a picker asks, and an empty warm result is reread", async () => {
   const first = Promise.withResolvers<{ data: Array<{ id: string }> }>();
   let lists = 0;

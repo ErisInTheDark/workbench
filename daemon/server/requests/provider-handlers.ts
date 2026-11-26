@@ -51,7 +51,7 @@ function installationUpdate(context: DaemonRequestContext) {
 export const providerRequestHandlers = defineDaemonRequestHandlers({
   "models/list": async (params, context) => {
     const { key, provider: selected } = provider(params, context);
-    const models = await selected.configuration.models.read();
+    const models = await selected.configuration.models.read({ forceRefresh: params.forceRefresh === true });
     let used = new Map<string, number>();
     try {
       used = new Map((await context.owners.modelUsage.read(Date.now()))

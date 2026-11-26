@@ -4,7 +4,7 @@
  *   networking, Windows sandbox setup, provider runtime installs, installation updates and records, and the virtual repository runtime.
  */
 import { z } from "workbench-shared/schema";
-import type { WorkbenchModelContextCapability } from "../../../types.ts";
+import type { WorkbenchListModelsOptions, WorkbenchModelContextCapability } from "../../../types.ts";
 import { InstallationRecordStatusSchema, type InstallationRecordStatus } from "../../installation-record.ts";
 import { InstallationPullResultSchema, type InstallationPullResult } from "../../installation-update.ts";
 import type { InstallationPullOptions } from "../../installation-update-prediction.ts";
@@ -29,7 +29,7 @@ import { defineDaemonRequest } from "../define-daemon-request.ts";
 const ok = z.object({ ok: z.literal(true) }).strict();
 
 export const providerDaemonRequests = {
-  "models/list": defineDaemonRequest<{ provider: string }, { data: WorkbenchModelOption[] }>()({
+  "models/list": defineDaemonRequest<{ provider: string } & WorkbenchListModelsOptions, { data: WorkbenchModelOption[] }>()({
     route: "installation", result: z.object({ data: z.array(WorkbenchModelOptionSchema) }), parsed: true,
   }),
   "models/context/read": defineDaemonRequest<{ provider: string }, { data: WorkbenchModelContextCapability[] }>()({

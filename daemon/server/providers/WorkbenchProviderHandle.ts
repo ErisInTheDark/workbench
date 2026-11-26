@@ -195,7 +195,7 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
       ),
     },
     models: {
-      read: () => this.run(providerRegistrations[this.key], provider => provider.configuration.models.read(), `${this.key}: configuration.models.read`),
+      read: options => this.run(providerRegistrations[this.key], provider => provider.configuration.models.read(options), `${this.key}: configuration.models.read`),
     },
     guidance: {
       contains: sections => this.run(providerRegistrations[this.key], provider => provider.configuration.guidance.contains(sections), `${this.key}: configuration.guidance.contains`),

@@ -33,7 +33,7 @@ export type WorkbenchRateLimitObservation = {
 type RateLimitWatch = { observation: WorkbenchRateLimitObservation | null; failure: string | null };
 
 export interface WorkbenchAccountClientOptions {
-  listModels: (harness: WorkbenchHarness) => Promise<WorkbenchModelOption[]>;
+  listModels: (harness: WorkbenchHarness, options: WorkbenchListModelsOptions) => Promise<WorkbenchModelOption[]>;
   now?: () => number;
   reportError?: (message: string) => void;
   observeRateLimits: (harness: WorkbenchHarness, changed: () => void) => WorkbenchRateLimitObservation;
@@ -125,7 +125,7 @@ export default class WorkbenchAccountClient {
     const pending = this.modelReads.get(harness);
     if (pending && !options.forceRefresh) return pending;
     const generation = this.contextGeneration;
-    const read = this.options.listModels(harness).then(models => {
+    const read = this.options.listModels(harness, options).then(models => {
       if (this.disposed || generation !== this.contextGeneration || this.modelReads.get(harness) !== read) {
         const current = this.models.get(harness);
         if (current && !this.disposed) return current;

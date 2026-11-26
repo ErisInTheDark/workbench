@@ -85,8 +85,8 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
               },
             },
             models: {
-              read: async () => {
-                const catalog = await modelCatalog.read();
+              read: async options => {
+                const catalog = await modelCatalog.read(undefined, options);
                 return catalog.models.map(model => openCodeModelOption(model, catalog.defaultModel?.id));
               },
             },

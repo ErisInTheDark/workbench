@@ -153,7 +153,7 @@ function WorkbenchThreadClient(
     },
   });
   const account = new WorkbenchAccountClient({
-    listModels: async (harness) => (await daemon.models.list(harness)).data,
+    listModels: async (harness, options) => (await daemon.models.list(harness, options)).data,
     reportError: message => options.onStatusMessage?.(message),
     observeRateLimits: (harness, changed) => {
       const handle = workspace.observe({
