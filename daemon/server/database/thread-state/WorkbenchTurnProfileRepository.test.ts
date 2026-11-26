@@ -1,5 +1,6 @@
 /*
- * No production exports. Protect immutable turn attribution, native-history inheritance and thread isolation.
+ * No production exports. Protect immutable turn attribution, native-history inheritance, the latest profile per provider and
+ * thread isolation.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -24,7 +25,7 @@ function fixture() {
   const database = new Database(":memory:");
   installWorkbenchDatabaseSchema(database);
   database.pragma("foreign_keys = ON");
-  database.prepare("INSERT INTO workbench_harnesses(id) VALUES ('codex')").run();
+  database.prepare("INSERT INTO workbench_harnesses(id) VALUES ('codex'), ('claude')").run();
   database.prepare("INSERT INTO workbench_projects(id) VALUES (?)").run(testProjectIds.project);
   for (const id of ["thread", "other"]) {
     database.prepare(`INSERT INTO workbench_threads(id, project_id, project_root, title, transcript_content_version, created_at, updated_at, activity_at)
@@ -32,9 +33,9 @@ function fixture() {
     database.prepare(`INSERT INTO workbench_thread_states(thread_id, thread_kind, title, activity_at, provider_observed)
       VALUES (?, 'topLevel', 'work', 1, 1)`).run(id);
   }
-  const turn = (id: string, index: number, threadId = "thread") => {
+  const turn = (id: string, index: number, threadId = "thread", harness = "codex") => {
     database.prepare(`INSERT INTO thread_turns(id, thread_id, turn_index, harness_id, native_location, native_thread_id, state, created_at)
-      VALUES (?, ?, ?, 'codex', '/project', ?, 'completed', 1)`).run(id, threadId, index, `native-${threadId}`);
+      VALUES (?, ?, ?, ?, '/project', ?, 'completed', 1)`).run(id, threadId, index, harness, `native-${threadId}-${harness}`);
   };
   const current = (selection: WorkbenchComposerProfileTargetSelection, threadId = "thread") => {
     const row = { thread_id: threadId, ...profileRow(selection) };
@@ -93,6 +94,24 @@ test("history imports inherit the first later snapshot before current settings, 
       "late actual admission replaces only an inherited snapshot, never the reverse");
     assert.equal(repository.read("thread", ["first"])[0]?.profile.settings.model, "actual-admission");
     assert.deepEqual(repository.read("other", ["foreign"]), [], "an import never fills another thread");
+  } finally { database.close(); }
+});
+
+test("the latest applied profile is per provider and per thread", () => {
+  const { database, repository, turn } = fixture();
+  try {
+    turn("codex-old", 0);
+    turn("codex-new", 1);
+    turn("claude", 2, "thread", "claude");
+    turn("foreign", 3, "other");
+    repository.record("thread", "codex-old", profile("old"));
+    repository.record("thread", "codex-new", profile("new"));
+    const claude: WorkbenchComposerProfileTargetSelection = { kind: "custom", settings: { ...profile("opus").settings, harness: "claude" } };
+    repository.record("thread", "claude", claude);
+    repository.record("other", "foreign", profile("foreign"));
+    assert.equal(repository.latest("thread", "codex")?.settings.model, "new", "a later turn on another provider never hides it");
+    assert.deepEqual(repository.latest("thread", "claude"), claude);
+    assert.equal(repository.latest("thread", "opencode"), null);
   } finally { database.close(); }
 });
 

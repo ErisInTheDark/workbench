@@ -17,7 +17,7 @@ import type {
 import { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
 import { useWorkbenchComposerProfiles } from "../WorkbenchComposerProfileContext";
 import WorkbenchModelQuickPicker from "../WorkbenchModelQuickPicker";
-import { getComposerProfileDisplayLabel } from "./composer-profile-label";
+import { getComposerProfileDisplayLabel, getComposerProfileDisplayParts } from "./composer-profile-label";
 import { formatHarnessLabel } from "./harness-label";
 import ThreadAgentQuickPicker from "./ThreadAgentQuickPicker";
 import ThreadComposerRibbon from "./ThreadComposerRibbon";
@@ -95,6 +95,7 @@ export default function useThreadComposerSettings({
     ?? getWorkbenchAgentPathLabel(source.agentPath)
     ?? "Default agent";
   const selectedProfile = slot ? composerProfileController.getSelectedProfile(slot) : null;
+  const profileButtonParts = selectedProfile ? getComposerProfileDisplayParts(selectedProfile, agentButtonLabel, modelButtonLabel) : null;
   const profileButtonLabel = selectedProfile
     ? getComposerProfileDisplayLabel(selectedProfile, agentButtonLabel, modelButtonLabel)
     : "Custom";
@@ -232,7 +233,7 @@ export default function useThreadComposerSettings({
           agents={availableAgents}
           models={availableModels}
           label={profileButtonLabel}
-          selectedLabel={selectedProfile ? profileButtonLabel : null}
+          selectedLabel={profileButtonParts}
           onOpen={profileEditor.close}
           onEdit={(trigger, ribbonElement) => {
             setEditorAnchor({ trigger, ribbon: ribbonElement });

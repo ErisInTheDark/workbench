@@ -33,7 +33,7 @@ function fixture() {
   let now = 30 * 60_000;
   let rules: ThreadAutoCompactRules = { ...THREAD_AUTO_COMPACT_DEFAULTS.opencode };
   let evidence: ThreadAutoCompactEvidence | null = {
-    harness: "opencode", activityAt: 0, contextTokens: 200_000,
+    harness: "opencode", nextHarness: null, activityAt: 0, contextTokens: 200_000,
   };
   let active = false;
   let waitingOnInput = false;
@@ -98,8 +98,11 @@ function fixture() {
         idle: rules.idle && { ...rules.idle, minutes: next.idleMinutes ?? rules.idle.minutes },
       };
     },
-    evidence: (next: Omit<ThreadAutoCompactEvidence, "harness"> | null, harness: ThreadAutoCompactEvidence["harness"] = "opencode") => {
-      evidence = next && { harness, ...next };
+    evidence: (
+      next: Omit<ThreadAutoCompactEvidence, "harness" | "nextHarness"> & Partial<Pick<ThreadAutoCompactEvidence, "nextHarness">> | null,
+      harness: ThreadAutoCompactEvidence["harness"] = "opencode",
+    ) => {
+      evidence = next && { harness, nextHarness: null, ...next };
     },
     active: () => { active = true; },
     inactive: () => { active = false; },
@@ -300,9 +303,9 @@ test("observing many threads decides from supplied facts with one settings read 
   });
   const settled = { latestTurn: { id: "turn" }, status: "idle", turnLive: false };
   const decisions = await owner.observeMany([
-    { target: { harness: "opencode", threadId: "due" }, evidence: { harness: "opencode", activityAt: 0, contextTokens: 200_000 }, runtime: settled },
-    { target: { harness: "opencode", threadId: "small" }, evidence: { harness: "opencode", activityAt: 0, contextTokens: 10 }, runtime: settled },
-    { target: { harness: "opencode", threadId: "live" }, evidence: { harness: "opencode", activityAt: 0, contextTokens: 200_000 },
+    { target: { harness: "opencode", threadId: "due" }, evidence: { harness: "opencode", nextHarness: null, activityAt: 0, contextTokens: 200_000 }, runtime: settled },
+    { target: { harness: "opencode", threadId: "small" }, evidence: { harness: "opencode", nextHarness: null, activityAt: 0, contextTokens: 10 }, runtime: settled },
+    { target: { harness: "opencode", threadId: "live" }, evidence: { harness: "opencode", nextHarness: null, activityAt: 0, contextTokens: 200_000 },
       runtime: { ...settled, status: "active", turnLive: true } },
   ]);
   assert.deepEqual(Object.fromEntries(decisions), { due: "noCache", small: null, live: null });
@@ -387,6 +390,21 @@ test("explicit bypass skips compaction without changing the next ordinary admiss
   assert.equal(await f.owner.run("thread", f.provider, f.admit), "started");
   assert.deepEqual(f.calls, ["admit", "compact", "admit"]);
   assert.equal(f.settingsReads(), 1);
+  await f.owner.dispose();
+});
+
+test("a staged provider switch compacts whatever the rules and measurements say, even for a skipping send, but never into a live turn", async () => {
+  const f = fixture();
+  f.settings({ enabled: false });
+  f.latest("completed");
+  f.evidence({ activityAt: 30 * 60_000, contextTokens: null, nextHarness: "codex" });
+  assert.equal(await f.owner.observe({ harness: "opencode", threadId: "thread" }), "providerSwitch");
+  assert.equal(await f.owner.run("thread", f.provider, f.admit, { skipAutoCompact: true }), "started");
+  assert.deepEqual(f.calls, ["compact", "admit"]);
+  assert.equal(await f.owner.observe({ harness: "opencode", threadId: "thread" }), null, "a live turn keeps its steers on the old provider");
+  f.inactive();
+  f.evidence({ activityAt: 30 * 60_000, contextTokens: null, nextHarness: "opencode" });
+  assert.equal(await f.owner.observe({ harness: "opencode", threadId: "thread" }), null, "a selection on the running provider is no switch");
   await f.owner.dispose();
 });
 
@@ -475,7 +493,7 @@ function queueFixture(due = true) {
   });
   const owner = new WorkbenchThreadAutoCompactController(admission, compaction, {
     readSettings: async () => THREAD_AUTO_COMPACT_DEFAULTS,
-    readEvidence: async () => ({ harness: "opencode", activityAt: 0, contextTokens: due ? 200_000 : 0 }),
+    readEvidence: async () => ({ harness: "opencode", nextHarness: null, activityAt: 0, contextTokens: due ? 200_000 : 0 }),
     readRuntime: async () => ({ latestTurn: null, status: "idle", turnLive: false }),
     publish: () => {},
     now: () => 30 * 60_000,
@@ -536,7 +554,7 @@ test("a queued message cut off by a generation swap is delivered by the replacem
     });
     const owner = new WorkbenchThreadAutoCompactController(admission, compaction, {
       readSettings: async () => THREAD_AUTO_COMPACT_DEFAULTS,
-      readEvidence: async () => ({ harness: "opencode", activityAt: 0, contextTokens: 200_000 }),
+      readEvidence: async () => ({ harness: "opencode", nextHarness: null, activityAt: 0, contextTokens: 200_000 }),
       readRuntime: async () => ({ latestTurn: null, status: "idle", turnLive: false }),
       publish: () => {},
       now: () => 30 * 60_000,

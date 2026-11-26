@@ -469,7 +469,10 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     }
     const activeTurn = execution.active ? execution.turn : null;
     const delivery = input.intent === "newTurn" || !activeTurn ? "queue" : "steer";
-    const settings = entry && entry.entryKind !== "draft" ? entry.profile?.settings : undefined;
+    const applied = entry && entry.entryKind !== "draft" ? await this.options.state.controller.readComposerProfileSnapshot({
+      kind: "thread", projectId: identity.projectId, threadId: identity.threadId,
+    }, "opencode") : null;
+    const settings = applied?.settings;
     const subagentName = entry?.entryKind === "subagent" ? entry.name : null;
     await this.options.managed.refresh({
       sessionID: binding.nativeThreadId,
@@ -585,9 +588,11 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     const turn = (await this.read(identity.threadId)).turns.at(-1);
     if (!turn) throw new Error("OpenCode accepted a root intent without materialising its Workbench turn.");
     try {
-      if (entry && entry.entryKind !== "draft" && entry.profile) {
-        await this.options.state.recordAppliedTurnProfile(identity.threadId, turn.id, entry.profile);
-        await this.options.state.controller.recordAcceptedSelection(entry.profile, Date.now());
+      if (applied) {
+        await this.options.state.recordAppliedTurnProfile(identity.threadId, turn.id, applied);
+        if (entry?.entryKind !== "draft" && applied.settings.harness === entry?.profile?.settings.harness) {
+          await this.options.state.controller.recordAcceptedSelection(applied, Date.now());
+        }
       }
       return { kind: "started", turn };
     } catch (error) {
@@ -616,17 +621,20 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     await this.sync(threadId);
   }
 
-  /** A new OpenCode session in the same folder, created with current managed instructions, waits as the thread's next binding. */
+  /**
+   * A new OpenCode session in the folder the thread runs in, whichever provider runs it now, created with current managed instructions;
+   * it waits as the thread's next binding.
+   */
   async replaceSession(threadId: string) {
-    const { binding: current, identity } = await this.native(threadId);
+    const identity = await this.identity(threadId);
+    const current = identity.bindings[0];
+    if (!current) throw new Error("The thread has no native session identity.");
     const client = await this.options.acquire();
-    const previous = this.sessions.get(current.nativeThreadId)
-      ?? await client.session.get({ sessionID: current.nativeThreadId }, { signal: this.options.signal });
     const entry = await this.options.state.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId);
     if (!entry || entry.entryKind === "draft") throw new Error("OpenCode thread state is unavailable for a fresh session.");
     const settings = entry.profile?.settings;
     const session = await client.session.create({
-      location: { directory: previous.location.directory },
+      location: { directory: current.nativeLocation },
       ...(settings?.model ? { model: modelRef(settings.model, settings.reasoningEffort) } : {}),
       ...this.options.managed.creation(),
     });

@@ -7,7 +7,9 @@
  * - THREAD_AUTO_COMPACT_DEFAULTS: initial per-provider rules.
  * - ThreadAutoCompactPatchSchema/ThreadAutoCompactPatch: validated partial edits to one provider's rules.
  * - ThreadAutoCompactUpdateSchema/ThreadAutoCompactUpdate: one provider's edit request.
- * - ThreadAutoCompactCauseSchema/ThreadAutoCompactCause: why compaction is due: the provider's cache expired, or the context is simply too large.
+ * - ThreadAutoCompactCauseSchema/ThreadAutoCompactCause: why compaction is due: the provider's cache expired, the context is simply too
+ *   large, or the selection moved the thread to another provider.
+ * - ThreadAutoCompactCauses: which causes a send may skip.
  * - ThreadAutoCompactAssessment: a thread's current compaction cause, and when that answer next changes.
  * - ThreadAutoCompactAction: what one admission does about a due compaction.
  */
@@ -60,8 +62,15 @@ export const ThreadAutoCompactUpdateSchema = z.object({
 }).strict();
 export type ThreadAutoCompactUpdate = z.infer<typeof ThreadAutoCompactUpdateSchema>;
 
-export const ThreadAutoCompactCauseSchema = z.enum(["noCache", "tooMuchContext"]);
+export const ThreadAutoCompactCauseSchema = z.enum(["noCache", "tooMuchContext", "providerSwitch"]);
 export type ThreadAutoCompactCause = z.infer<typeof ThreadAutoCompactCauseSchema>;
+
+export const ThreadAutoCompactCauses = {
+  /** A staged provider switch only happens through compaction: skipping it would run the new selection on the old provider. */
+  skippable(cause: ThreadAutoCompactCause) {
+    return cause !== "providerSwitch";
+  },
+};
 
 export type ThreadAutoCompactAssessment = { cause: ThreadAutoCompactCause | null; changesAt: number | null };
 

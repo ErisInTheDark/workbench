@@ -4,11 +4,13 @@
  * - WorkbenchProviderLifecycleObservation: provider event plus its persisted lifecycle result.
  * - normalizeProviderSidebarEntry: normalize provider sidebar rows.
  * - normalizeSubagentProviderLifecycle: resolve subagent lifecycle defaults.
- * - default WorkbenchThreadStateFeature: own reconciliation, SQLite state, workbench-owned titles, launched-thread launch links and first-message names, thread-owned status commands, item-owned activity time, and provider notifications.
+ * - default WorkbenchThreadStateFeature: own reconciliation, SQLite state, workbench-owned titles, launched-thread launch links and first-message names, thread-owned status commands, item-owned activity time, provider notifications, the profile each provider's turns apply, and the provider switch a compaction makes.
  */
 import type { ThreadPayload, WorkbenchComposerProfileStorePayload, WorkbenchComposerProfileTargetSelection, WorkbenchHarness, WorkbenchProjectsPayload, WorkbenchSubagentRelationship, WorkbenchThreadCreationProfile } from "workbench-shared/types";
 import { getWorkbenchLifecycleTurnId, normalizeWorkbenchTimestampMs, resolveWorkbenchThreadTitle, WorkbenchGitArcLifecycleStateSchema, type WorkbenchDurableQuestionnaire, type WorkbenchGitArcLifecycleState, type WorkbenchThreadLifecycle, type WorkbenchThreadSettlementHold } from "workbench-shared/workbench/thread/thread-state";
 import { currentThreadTitleName } from "workbench-shared/workbench/thread/thread-title-history";
+import type { ContextCompactionProviderSwitch, ThreadProfileSnapshot } from "workbench-shared/workbench/thread/workbench-thread-items";
+import { getWorkbenchAgentPathLabel } from "workbench-shared/workbench/agent-paths";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import { describeObservationRepairs } from "workbench-shared/workbench/workspace/workspace-observation-conformance";
@@ -75,7 +77,7 @@ export interface WorkbenchThreadStateFeatureContext {
   readComposerProfiles?: () => Promise<WorkbenchComposerProfileStorePayload>;
   recordComposerProfileUsage?: (profileId: string, at: number) => Promise<void>;
   recordComposerModelUsage?: (harness: WorkbenchHarness, modelId: string, at: number) => Promise<void>;
-  database: WorkbenchThreadStateStoreDatabase & Pick<WorkbenchDatabaseController, "recordTurnProfile">;
+  database: WorkbenchThreadStateStoreDatabase & Pick<WorkbenchDatabaseController, "recordTurnProfile" | "readLatestTurnProfile">;
   /** Keyed by project id: one root can belong to several projects, so a root path cannot name the project. */
   gitArcs: {
     blocksThreadSettlement(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<boolean>;
@@ -201,6 +203,7 @@ export default class WorkbenchThreadStateFeature {
         .flatMap(record => record.parentThreadId === parentThreadId && record.location && record.location.settledAt === null
           ? [{ daemonId: record.location.daemonId, threadId: record.threadId, name: record.name }] : []),
       readComposerProfiles: context.readComposerProfiles,
+      readLatestTurnProfile: (threadId, harness) => context.database.readLatestTurnProfile(threadId, harness),
       recordComposerProfileUsage: context.recordComposerProfileUsage,
       recordComposerModelUsage: context.recordComposerModelUsage,
       log: context.log,
@@ -460,11 +463,37 @@ export default class WorkbenchThreadStateFeature {
   }
 
   async readProviderProfile(harness: WorkbenchHarness, thread: ThreadPayload) {
-    return await this.readProfile(await this.providerProfileTarget(harness, thread));
+    return await this.readProfile(await this.providerProfileTarget(harness, thread), harness);
   }
 
   recordAppliedTurnProfile(threadId: string, turnId: string, selection: WorkbenchComposerProfileTargetSelection) {
     return this.context.database.recordTurnProfile(threadId, turnId, selection);
+  }
+
+  /**
+   * The provider a compaction's fresh session runs on: the selection's. When that is not `running`, also the profile the thread last
+   * applied there and the one it moves to, frozen with display labels so later profile or model edits never rewrite the item.
+   */
+  async readProviderSwitch(
+    threadId: string,
+    running: WorkbenchHarness,
+    modelLabel: (harness: WorkbenchHarness, model: string) => Promise<string | null>,
+  ): Promise<{ target: WorkbenchHarness; providerSwitch: ContextCompactionProviderSwitch | null }> {
+    const canonical = this.context.identities.threads.knownThread(ThreadReferenceSchema.parse(threadId));
+    const slot = { kind: "thread" as const, projectId: canonical.projectId, threadId: canonical.threadId };
+    const to = await this.controller.readComposerProfileSnapshot(slot);
+    const target = to?.settings.harness ?? running;
+    const from = to && target !== running ? await this.controller.readComposerProfileSnapshot(slot, running) : null;
+    if (!to || !from) return { target, providerSwitch: null };
+    const names = new Map(((await this.context.readComposerProfiles?.())?.profiles ?? []).map(profile => [profile.id, profile.name.trim()]));
+    const snapshot = async ({ settings, ...selection }: WorkbenchComposerProfileTargetSelection): Promise<ThreadProfileSnapshot> => ({
+      harness: settings.harness,
+      name: selection.kind === "profile" ? names.get(selection.profileId) ?? "" : "",
+      agentPath: settings.agentPath, agentLabel: getWorkbenchAgentPathLabel(settings.agentPath),
+      model: settings.model, modelLabel: await modelLabel(settings.harness, settings.model),
+      reasoningEffort: settings.reasoningEffort, serviceTier: settings.serviceTier === "fast" ? "fast" : null,
+    });
+    return { target, providerSwitch: { from: await snapshot(from), to: await snapshot(to) } };
   }
 
   /**
@@ -479,8 +508,8 @@ export default class WorkbenchThreadStateFeature {
     });
   }
 
-  private async readProfile(target: Awaited<ReturnType<WorkbenchThreadStateFeature["providerProfileTarget"]>>) {
-    const selection = await this.controller.readComposerProfileSnapshot(target.slot);
+  private async readProfile(target: Awaited<ReturnType<WorkbenchThreadStateFeature["providerProfileTarget"]>>, harness?: WorkbenchHarness) {
+    const selection = await this.controller.readComposerProfileSnapshot(target.slot, harness);
     if (!selection) throw new Error("The thread has no available daemon composer profile.");
     const entry = await this.controller.getThreadEntry(target.projectId, target.slot.threadId);
     return { selection, subagentName: entry?.entryKind === "subagent" ? entry.name : null, cwd: target.cwd, projectId: target.projectId };
@@ -549,7 +578,7 @@ export default class WorkbenchThreadStateFeature {
   ) {
     const target = await this.providerProfileTarget(harness, thread);
     signal.throwIfAborted();
-    return this.controller.withComposerProfileAdmission(target.slot, (profile) => admit({
+    return this.controller.withComposerProfileAdmission(target.slot, harness, (profile) => admit({
       ...profile, cwd: target.cwd, projectId: target.projectId,
     }), signal, refresh);
   }

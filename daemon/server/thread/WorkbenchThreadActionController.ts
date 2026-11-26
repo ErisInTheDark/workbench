@@ -339,7 +339,7 @@ export default class WorkbenchThreadActionController {
    * admission; a thread's first message (a launch) has nowhere to hold it, so it routes before answering.
    */
   private async submitMessage(input: WorkbenchThreadMessage, mark: (phase: string) => void): Promise<WorkbenchThreadMessageSubmitResult> {
-    const { identity, harness, provider } = await this.target(input.threadId);
+    const { identity } = await this.target(input.threadId);
     mark("identity");
     const threadId = identity.threadId;
     const message: QueuedThreadMessage = {
@@ -348,7 +348,7 @@ export default class WorkbenchThreadActionController {
       intent: input.intent === "newTurn" ? "newTurn" : "continue",
       ...(input.context ? { context: input.context } : {}),
     };
-    const route = (routed: QueuedThreadMessage, expectAutoCompact?: boolean) => this.routeMessage(threadId, harness, provider, routed, {
+    const route = (routed: QueuedThreadMessage, expectAutoCompact?: boolean) => this.routeMessage(threadId, routed, {
       ...(input.skipAutoCompact ? { skipAutoCompact: true } : {}),
       ...(expectAutoCompact !== undefined ? { expectAutoCompact } : {}),
       mark,
@@ -379,8 +379,6 @@ export default class WorkbenchThreadActionController {
    */
   private async routeMessage(
     threadId: WorkbenchThreadId,
-    harness: WorkbenchHarness,
-    provider: ActionTarget["provider"],
     message: QueuedThreadMessage,
     options: { skipAutoCompact?: boolean; expectAutoCompact?: boolean; mark: (phase: string) => void },
   ): Promise<WorkbenchThreadMessageSubmitResult> {
@@ -392,33 +390,50 @@ export default class WorkbenchThreadActionController {
     }
     if (await this.owners.questionnaireSteers.hold(threadId, message)) return { kind: "queued" };
     options.mark("questionnaire-hold");
-    const result = await this.owners.autoCompact.submit(threadId, provider, message, this.delivery(harness, threadId), options);
+    const result = await this.owners.autoCompact.submit(threadId, this.runningProvider(threadId), message, this.delivery(threadId), options);
     options.mark("delivered");
     return result;
   }
 
   /** The current generation delivers a compaction queue a retiring generation could not. */
   async adoptCompactionQueue(threadId: WorkbenchThreadId, handoff: CompactionQueueHandoff) {
-    const { identity, harness, provider } = await this.target(threadId);
-    await this.owners.autoCompact.adopt(identity.threadId, provider, handoff, this.delivery(harness, identity.threadId));
+    const { identity } = await this.target(threadId);
+    await this.owners.autoCompact.adopt(identity.threadId, this.runningProvider(identity.threadId), handoff, this.delivery(identity.threadId));
   }
 
   /** An agent message to a compacting thread waits in its compaction queue, encoded as held agent messages are; false when nothing compacts. */
   async queueAgentMessage(threadId: string, message: WorkbenchAgentMessage) {
-    const { identity, harness } = await this.target(threadId);
+    const { identity } = await this.target(threadId);
     return await this.owners.autoCompact.queueBehindCompaction(identity.threadId, {
       clientMessageId: randomUUID(), intent: "continue", input: [createWorkbenchTextInput(createWorkbenchAgentMessageText(message))],
-    }, this.delivery(harness, identity.threadId));
+    }, this.delivery(identity.threadId));
   }
 
-  /** Direct sends go through the provider's own admission; queued deliveries reuse the admission their compaction holds. */
-  private delivery(harness: WorkbenchHarness, threadId: string): QueuedMessageDelivery {
-    const key = this.providerKey(harness);
-    return ({ heldItemId: _held, ...message }, options) => options.admission
-      ? this.owners.providers.submitWithinAdmission(key, { ...message, threadId }, options.admission)
-      : this.owners.providers.get(key).threads.submit({
-        ...message, threadId, ...(options.skipAutoCompact ? { skipAutoCompact: true } : {}),
-      });
+  /**
+   * The provider running the thread at each call: a compaction inside the admission can move the thread to another provider, and
+   * everything after it must reach the new one.
+   */
+  private runningProvider(threadId: string): { threads: Pick<ActionTarget["provider"]["threads"], "read" | "latestTurn" | "isTurnLive"> } {
+    const threads = async () => (await this.target(threadId)).provider.threads;
+    return {
+      threads: {
+        read: async (...args) => await (await threads()).read(...args),
+        latestTurn: async (...args) => await (await threads()).latestTurn(...args),
+        isTurnLive: async (...args) => await (await threads()).isTurnLive(...args),
+      },
+    };
+  }
+
+  /** Direct sends go through the running provider's own admission; queued deliveries reuse the admission their compaction holds. */
+  private delivery(threadId: string): QueuedMessageDelivery {
+    return async ({ heldItemId: _held, ...message }, options) => {
+      const key = this.providerKey((await this.target(threadId)).harness);
+      return options.admission
+        ? await this.owners.providers.submitWithinAdmission(key, { ...message, threadId }, options.admission)
+        : await this.owners.providers.get(key).threads.submit({
+          ...message, threadId, ...(options.skipAutoCompact ? { skipAutoCompact: true } : {}),
+        });
+    };
   }
 
   private async withAutoCompactStatus<Thread extends ThreadPayload>(thread: Thread): Promise<Thread> {

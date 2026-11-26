@@ -3,7 +3,8 @@
  * - default ThreadContextCompactionItem: render compaction activity, outcome, and elapsed duration in one label; a Workbench
  *   compaction's label opens onto the agent's work producing the handoff and the handoff its fresh session received, one disclosure
  *   per section with the narrative rendered as Thread Recall shows it and included tool results collapsed. A cold-cache compaction's
- *   label reads as recovery and opens onto the automatic handoff it received, then the recovery work.
+ *   label reads as recovery and opens onto the automatic handoff it received, then the recovery work. A provider-switching
+ *   compaction shows the profile change beneath its label.
  */
 "use client";
 
@@ -16,6 +17,7 @@ import {
 
 import Disclosure from "../../ui/Disclosure";
 import { tooltip } from "../../ui/tooltip-attributes";
+import ThreadProfileChange from "./ThreadProfileChange";
 import ThreadRecallOutput from "./ThreadRecallOutput";
 import ThreadRecallItem from "./transcript/ThreadRecallItem";
 import { shimmerTextClassName } from "../../../tailwind/shimmer-text-classes";
@@ -46,25 +48,33 @@ export default function ThreadContextCompactionItem ({
   const visibleDurationMs = useThreadLiveDuration(durationMs, isActive ? startedAt : null);
   const duration = formatDuration(visibleDurationMs ?? null);
   const recovered = item.handoff !== undefined && isRecoveredCompactionHandoff(item.handoff.text);
+  const failed = !isActive && item.status === "failed";
+  const switching = item.providerSwitch ?? null;
   const label = recovered
-    ? isActive ? "Recovering context" : item.status === "failed" ? "Context recovery failed" : "Context recovered"
-    : isActive ? "Compacting context" : item.status === "failed" ? "Context compaction failed" : "Context compacted";
-  const line = (
-    <div
-      className={`
-        flex items-center gap-2 text-[0.9em]
-        ${isActive ? "" : "italic text-fg/muted"}
-      `}
-      {...tooltip(item.id)}
-    >
-      <div className="h-[1px] grow bg-fg/muted opacity-10" />
-      <p className={isActive ? `${shimmerTextClassName} m-0 text-[0.92em] font-medium leading-[1.6]` : "m-0 text-[0.92em] leading-[1.6]"}>
-        {label}
-        {duration ? ` ${duration}` : ""}
-      </p>
-      <div className="h-[1px] grow bg-fg/muted opacity-10" />
+    ? isActive ? "Recovering context" : failed ? "Context recovery failed" : "Context recovered"
+    : isActive ? "Compacting context" : failed ? "Context compaction failed" : "Context compacted";
+  const textClassName = isActive ? `${shimmerTextClassName} m-0 text-[0.92em] font-medium leading-[1.6]` : "m-0 text-[0.92em] leading-[1.6]";
+  const rule = <div className="h-[1px] grow bg-fg/muted opacity-10" />;
+  const lineClassName = `
+    flex items-center gap-2 text-[0.9em]
+    ${isActive ? "" : "italic text-fg/muted"}
+  `;
+  const timed = `${duration ? ` ${duration}` : ""}`;
+  const plainLine = (
+    <div className={lineClassName} {...tooltip(item.id)}>
+      {rule}
+      <p className={textClassName}>{label}{timed}</p>
+      {rule}
     </div>
   );
+  const line = switching ? (
+    <div className="flex flex-col gap-0.5">
+      {plainLine}
+      <div className="flex justify-center text-[0.84em] text-fg/muted">
+        <ThreadProfileChange from={switching.from} to={switching.to} />
+      </div>
+    </div>
+  ) : plainLine;
   if (!work && !item.handoff) return <section className="py-2">{line}</section>;
   const workSection = work ? (
     <Disclosure defaultOpen={isActive} stateId={`compaction-work:${item.id}`} summary={<span className={SECTION_SUMMARY_CLASS}>{recovered ? "Recovery work" : "Generated handoff"}</span>}>

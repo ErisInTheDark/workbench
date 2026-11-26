@@ -3854,7 +3854,7 @@ test("profile admission publishes only accepted candidates and orders later edit
   await controller.ensureProviderEntry(slot.projectId, pinnedRecord("existing", "Existing"));
   await controller.setComposerProfileTarget(slot, original);
   const signal = new AbortController().signal;
-  const rejected = await controller.withComposerProfileAdmission(slot, async ({ selection }) => {
+  const rejected = await controller.withComposerProfileAdmission(slot, "codex", async ({ selection }) => {
     assert.equal(selection.settings.model, latest.model);
     assert.equal(selection.approvalMode, "skip");
     return { accepted: false, result: "not sent" };
@@ -3863,14 +3863,14 @@ test("profile admission publishes only accepted candidates and orders later edit
   assert.deepEqual(await controller.readComposerProfileSnapshot(slot), original);
   assert.deepEqual((await controller.readComposerProfileTarget(slot))?.settings, latest);
   assert.equal((await controller.readComposerProfileSnapshot(slot))?.approvalMode, "skip");
-  await assert.rejects(controller.withComposerProfileAdmission(slot, async () => {
+  await assert.rejects(controller.withComposerProfileAdmission(slot, "codex", async () => {
     throw new Error("Native start failed");
   }, signal), /Native start failed/);
   assert.deepEqual(await controller.readComposerProfileSnapshot(slot), original);
   assert.deepEqual((await controller.readComposerProfileTarget(slot))?.settings, latest);
   assert.deepEqual(usage, []);
   assert.deepEqual(modelUsage, []);
-  const accepted = await controller.withComposerProfileAdmission(slot, async () => ({ accepted: true, result: "sent" }), signal);
+  const accepted = await controller.withComposerProfileAdmission(slot, "codex", async () => ({ accepted: true, result: "sent" }), signal);
   assert.equal(accepted.profilePersistenceError, null);
   assert.deepEqual(usage, [{ id: "named", at: 1234 }]);
   assert.deepEqual(modelUsage, [{ harness: "codex", model: "new", at: 1234 }]);
@@ -3881,7 +3881,7 @@ test("profile admission publishes only accepted candidates and orders later edit
   const entered = new Promise<void>((resolve) => { enter = resolve; });
   const gate = new Promise<void>((resolve) => { release = resolve; });
   context.after(() => release());
-  const admission = controller.withComposerProfileAdmission(slot, async () => {
+  const admission = controller.withComposerProfileAdmission(slot, "codex", async () => {
     enter();
     await gate;
     return { accepted: true, result: "sent again" };
@@ -3893,6 +3893,36 @@ test("profile admission publishes only accepted candidates and orders later edit
   release();
   await Promise.all([admission, edit]);
   assert.deepEqual(await controller.readComposerProfileTarget(slot), edited);
+});
+
+test("a selection staged on another provider admits that provider's last applied profile and is never saved over", async context => {
+  const applied = { kind: "custom" as const, settings: { ...EMPTY_CODEX_SETTINGS, model: "codex-applied" } };
+  const claudeSettings = { ...EMPTY_CODEX_SETTINGS, harness: "claude" as const, model: "opus" };
+  const usage: string[] = [];
+  const controller = new WorkbenchThreadStateController({
+    storageRoot: "staged-switch", threadStateStore: new MemoryThreadStatePersistence(),
+    getProjectCatalog: projectCatalog, reconcileProject: async () => [],
+    readLatestTurnProfile: async (_threadId, harness) => harness === "codex" ? applied : null,
+    readComposerProfiles: async () => ({ profiles: [{ ...claudeSettings, id: "deep", name: "Deep", scope: { kind: "global" }, createdAt: 1, updatedAt: 1 }] }),
+    recordComposerModelUsage: async (_harness, model) => { usage.push(model); },
+  });
+  context.after(() => controller.dispose());
+  const slot = { kind: "thread" as const, projectId: fixtureProjectIds["project"], threadId: fixtureThreadIds["existing"] };
+  await controller.ensureProviderEntry(slot.projectId, pinnedRecord("existing", "Existing"));
+  const staged = { kind: "profile" as const, profileId: "deep", settings: claudeSettings };
+  assert.equal(await controller.setComposerProfileTarget(slot, staged), true, "a codex thread accepts a claude selection");
+  assert.equal((await controller.readComposerProfileTarget(slot))?.kind, "profile",
+    "a linked profile on the saved selection's provider stays linked while the thread still runs elsewhere");
+
+  const outcome = await controller.withComposerProfileAdmission(slot, "codex", async ({ selection }) => {
+    assert.deepEqual(selection, applied, "the running provider's turns keep their last applied settings");
+    return { accepted: true, result: "compaction turn" };
+  }, new AbortController().signal);
+  assert.equal(outcome.profilePersistenceError, null);
+  assert.deepEqual(await controller.readComposerProfileSnapshot(slot), staged, "the staged pick survives the old provider's turn");
+  assert.deepEqual(await controller.readComposerProfileSnapshot(slot, "codex"), applied);
+  assert.deepEqual(await controller.readComposerProfileSnapshot(slot, "claude"), staged);
+  assert.deepEqual(usage, [], "a fallback turn never counts as using the selection");
 });
 
 test("approval selections survive provider observations, accepted turns and controller recreation", async context => {
@@ -3917,7 +3947,7 @@ test("approval selections survive provider observations, accepted turns and cont
     await controller.setComposerProfileTarget(slot, selection);
     await controller.ensureProviderEntry(slot.projectId, pinnedRecord("existing", "Observed"));
     assert.deepEqual(await controller.readComposerProfileSnapshot(slot), selection);
-    const accepted = await controller.withComposerProfileAdmission(slot, async ({ selection: applied }) => {
+    const accepted = await controller.withComposerProfileAdmission(slot, "codex", async ({ selection: applied }) => {
       assert.equal(applied.settings.model, "latest");
       assert.equal(applied.approvalMode, approvalMode);
       return { accepted: true, result: "sent" };
@@ -3946,18 +3976,18 @@ test("usage failure retains accepted success and still saves the applied profile
   const slot = { kind: "thread" as const, projectId: fixtureProjectIds["project"], threadId: fixtureThreadIds["existing"] };
   await controller.ensureProviderEntry(slot.projectId, pinnedRecord("existing", "Existing"));
   await controller.setComposerProfileTarget(slot, original);
-  const outcome = await controller.withComposerProfileAdmission(slot, async () => ({ accepted: true, result: "native" }), new AbortController().signal);
+  const outcome = await controller.withComposerProfileAdmission(slot, "codex", async () => ({ accepted: true, result: "native" }), new AbortController().signal);
   assert.equal(outcome.accepted, true);
   assert.equal(outcome.result, "native");
   assert.ok(outcome.profilePersistenceError);
   assert.ok(logs.length);
   assert.equal((await controller.readComposerProfileSnapshot(slot))?.settings.model, "new");
   await controller.setComposerProfileTarget(slot, { kind: "custom", settings: original.settings });
-  await controller.withComposerProfileAdmission(slot, async () => ({ accepted: true, result: "custom" }), new AbortController().signal);
+  await controller.withComposerProfileAdmission(slot, "codex", async () => ({ accepted: true, result: "custom" }), new AbortController().signal);
   assert.equal(usages, 1);
   await controller.setComposerProfileTarget(slot, original);
   persistence.writeChanges = async () => { throw new Error("Snapshot unavailable"); };
-  const bothFailed = await controller.withComposerProfileAdmission(slot, async () => ({ accepted: true, result: "native-again" }), new AbortController().signal);
+  const bothFailed = await controller.withComposerProfileAdmission(slot, "codex", async () => ({ accepted: true, result: "native-again" }), new AbortController().signal);
   assert.equal(bothFailed.accepted, true);
   assert.match(bothFailed.profilePersistenceError ?? "", /Snapshot unavailable/);
   assert.match(bothFailed.profilePersistenceError ?? "", /Usage unavailable/);
@@ -3977,7 +4007,7 @@ test("profile persistence failure after native acceptance retains success and ex
   const original = { kind: "custom" as const, settings: { ...EMPTY_CODEX_SETTINGS, model: "saved" } };
   await controller.setComposerProfileTarget(slot, original);
   persistence.writeChanges = async () => { throw new Error("Disk unavailable"); };
-  const accepted = await controller.withComposerProfileAdmission(slot, async () => ({ accepted: true, result: "native-turn" }), new AbortController().signal);
+  const accepted = await controller.withComposerProfileAdmission(slot, "codex", async () => ({ accepted: true, result: "native-turn" }), new AbortController().signal);
   assert.equal(accepted.accepted, true);
   assert.equal(accepted.result, "native-turn");
   assert.ok(accepted.profilePersistenceError);

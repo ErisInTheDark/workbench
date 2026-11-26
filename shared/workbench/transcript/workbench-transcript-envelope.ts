@@ -35,6 +35,7 @@ const itemRowTableNames = [
   "threadFileChangeCandidates",
   "threadItemContextCompactions",
   "threadItemContextCompactionHandoffs",
+  "threadItemContextCompactionSwitchProfiles",
   "threadItemUnknown",
   "threadItemToolOutputs",
   "threadToolOutputParts",

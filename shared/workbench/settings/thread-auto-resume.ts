@@ -20,9 +20,13 @@ export const ThreadAutoResumePatchSchema = ThreadAutoResumeSettingsSchema.partia
 export type ThreadAutoResumePatch = z.infer<typeof ThreadAutoResumePatchSchema>;
 
 export const ThreadAutoResumeRules = {
-  /** Size-only compaction exists for the user's next turn, so it never delays a resume; an expired cache is the user's call. */
+  /**
+   * Size-only compaction exists for the user's next turn, so it never delays a resume; a staged provider switch always happens first;
+   * an expired cache is the user's call.
+   */
   whenCompactionDue(settings: Pick<ThreadAutoResumeSettings, "expiredCache">, cause: ThreadAutoCompactCause): ThreadAutoCompactAction {
     if (cause === "tooMuchContext") return "admit";
+    if (cause === "providerSwitch") return "compact";
     return settings.expiredCache === "compact" ? "compact" : "hold";
   },
 };

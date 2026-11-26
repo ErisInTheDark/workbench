@@ -241,7 +241,7 @@ export default function ThreadViewComposer ({
         before: bottomBefore,
         after: (
           <ThreadRateLimits
-            harness={harness}
+            harness={activeThread.harness}
             leadingContent={threadOwnerContent}
             rateLimits={rateLimits}
             trailingContent={(

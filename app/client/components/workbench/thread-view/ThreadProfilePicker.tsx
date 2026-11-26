@@ -13,7 +13,8 @@ import { OptionCard } from "../../ui/OptionCards";
 import { BinIcon, SparkleIcon } from "../workbench-icons";
 import PlaintextEditable from "./PlaintextEditable";
 import ThreadPickerGroupMoveButton from "./ThreadPickerGroupMoveButton";
-import { getComposerProfileDisplayLabel } from "./composer-profile-label";
+import ComposerProfileLabel from "./ComposerProfileLabel";
+import { getComposerProfileDisplayLabel, getComposerProfileDisplayParts } from "./composer-profile-label";
 import { orderComposerProfiles } from "./composer-profile-order";
 import { tooltip } from "../../ui/tooltip-attributes";
 
@@ -55,7 +56,7 @@ export default function ThreadProfilePicker ({ agents, currentSettings, models, 
   const { controller, snapshot } = useWorkbenchComposerProfiles();
   const selection = controller.getSelection(slot);
   const selectedProfile = selection.kind === "profile" ? controller.getProfile(selection.profileId) : null;
-  const visible = controller.getVisibleProfiles(projectId, controller.getThreadProvider(slot));
+  const visible = controller.getVisibleProfiles(projectId);
   const profiles = orderComposerProfiles(selectedProfile && !visible.some(({ id }) => id === selectedProfile.id) ? [selectedProfile, ...visible] : visible, "newest");
   const globals = profiles.filter(({ scope }) => scope.kind === "global");
   const projects = profiles.filter(({ scope }) => scope.kind === "project");
@@ -71,7 +72,7 @@ export default function ThreadProfilePicker ({ agents, currentSettings, models, 
       density="tight"
       isChecked={active}
       showMarker={false}
-      label={label}
+      label={<ComposerProfileLabel label={getComposerProfileDisplayParts(profile, agent?.name, model?.displayName)} />}
       onClick={() => controller.selectProfile(slot, profile.id)}
       labelEditor={active ? <span className="inline-block min-w-[8ch] max-w-full" onClick={(event) => event.stopPropagation()}>
         <FlushInput ariaLabel="Profile name" placeholder={label} value={profile.name}

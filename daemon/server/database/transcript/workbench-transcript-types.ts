@@ -23,7 +23,7 @@
  * - WorkbenchTranscriptIdentityDatabase: structural identity operations on the existing database worker.
  * - AGENT_HOLD_ENTRY_PREFIX: held-steer key prefix of agent messages a sidebar thread holds for its user's next running turn.
  */
-import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
+import type { ContextCompactionProviderSwitch, ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { ContextCompactionHandoff } from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import type {
   WorkbenchBrowseResultEntry,
@@ -238,6 +238,8 @@ export interface WorkbenchTranscriptContextCompactionObservation<ThreadId extend
   handoff?: ContextCompactionHandoff;
   /** The fresh session already received `handoff` in the compaction's own turn, so it is never pending. */
   handoffDelivered?: boolean;
+  /** The applied profiles this compaction moves the thread between, when its fresh session runs on another provider. */
+  providerSwitch?: ContextCompactionProviderSwitch;
   /** Native maintenance execution evidence; it never becomes a canonical conversation turn. */
   execution?: {
     harnessId: string;

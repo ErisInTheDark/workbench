@@ -107,12 +107,14 @@ export function createThreadStateTestDatabase(sqlite = new Database(":memory:"))
       }
     }
   };
-  const database: WorkbenchThreadStateStoreDatabase & WorkbenchSubagentPersistence & Pick<WorkbenchDatabaseController, "recordTurnProfile"> & {
+  const database: WorkbenchThreadStateStoreDatabase & WorkbenchSubagentPersistence
+    & Pick<WorkbenchDatabaseController, "recordTurnProfile" | "readLatestTurnProfile"> & {
     commitThreadState(changes: WorkbenchThreadStateCommit): Promise<void>;
   } = {
     recordTurnProfile: async (threadId, turnId, profile) => {
       new WorkbenchTurnProfileRepository(sqlite).record(threadId, turnId, profile);
     },
+    readLatestTurnProfile: async (threadId, harness) => new WorkbenchTurnProfileRepository(sqlite).latest(threadId, harness),
     readThreadStateProject: async projectId => {
       operations.push("read:project");
       return repository.readProject(projectId);

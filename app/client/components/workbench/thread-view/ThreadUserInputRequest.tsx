@@ -45,7 +45,7 @@ import { renderThreadInlineMarkdown } from "./thread-markdown-render";
 import type { DraftUpdate } from "./DraftSessionController";
 import { useDraftSession } from "./use-draft-session";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
-import type { ThreadAutoCompactCause } from "workbench-shared/workbench/settings/thread-auto-compact";
+import { ThreadAutoCompactCauses, type ThreadAutoCompactCause } from "workbench-shared/workbench/settings/thread-auto-compact";
 import AutoCompactSendBadge, { autoCompactSendLabel } from "./AutoCompactSendBadge";
 import AutoCompactSendMenu from "./AutoCompactSendMenu";
 import { getQuestionnaireEnterAction } from "./thread-composer-controls";
@@ -249,7 +249,10 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
   const error = localError || editing.error;
   const { isSubmitting, isAttaching } = editing;
   const isShiftPressed = useNonTextInputShiftKey({ allowWhileTextInputFocused: true });
-  const submitCompactCause = isShiftPressed ? null : interactiveProps?.autoCompactCause ?? null;
+  const autoCompactCause = interactiveProps?.autoCompactCause ?? null;
+  // Shift skips compaction, except a staged provider switch, which only compaction can make.
+  const autoCompactSkippable = !autoCompactCause || ThreadAutoCompactCauses.skippable(autoCompactCause);
+  const submitCompactCause = isShiftPressed && autoCompactSkippable ? null : autoCompactCause;
   const willAutoCompactOnSubmit = Boolean(submitCompactCause);
   const compactSubmitHold = useCompactSendHold(
     willAutoCompactOnSubmit && !isSubmitting && !isAttaching, interactiveProps?.onCompactSendHoldChange);
@@ -354,7 +357,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
   };
   const submitLabel = isSubmitting ? "Submitting..." : isAttaching ? "Attaching..."
     : autoCompactSendLabel("Submit", submitCompactCause);
-  const renderSubmitButton = () => submitCompactCause && isMobileTextInput && !isSubmitting && !isAttaching ? (
+  const renderSubmitButton = () => submitCompactCause && autoCompactSkippable && isMobileTextInput && !isSubmitting && !isAttaching ? (
     <span className="justify-self-end" data-thread-questionnaire-submit="true">
       <AutoCompactSendMenu label="Submit" cause={submitCompactCause} onSend={skipAutoCompact => { void handleSubmit(skipAutoCompact); }} />
     </span>

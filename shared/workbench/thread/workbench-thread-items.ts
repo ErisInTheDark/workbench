@@ -15,9 +15,12 @@
  * - SubAgentActivityKind/HookPromptFragment: retained activity and prompt evidence.
  * - ImageGenerationItem/ImageGenerationFailure/SleepItem: image generation and waits.
  * - ContextCompactionStatus: Workbench-owned context compaction lifecycle.
+ * - ContextCompactionProviderSwitch: the applied profiles a switching compaction moves its thread between.
+ * - ThreadProfileSnapshot: applied profile settings and display labels frozen into a transcript item.
  */
 import type { ToolPatchPreviewFile } from "./tool-patch-preview.ts";
 import type { ContextCompactionHandoff } from "./thread-compaction-handoff.ts";
+import type { ProviderKey } from "../provider/provider-key.ts";
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key in string]?: JsonValue };
 export type ImageDetail = "auto" | "low" | "high" | "original";
@@ -173,6 +176,26 @@ export type ThreadItem =
     status?: ContextCompactionStatus;
     /** What the fresh native session received; only completed Workbench-owned compactions have one. */
     handoff?: ContextCompactionHandoff;
+    /** Present when the compaction moves the thread onto another provider's fresh session. */
+    providerSwitch?: ContextCompactionProviderSwitch;
   };
 
 export type ContextCompactionStatus = "inProgress" | "completed" | "failed";
+
+export type ContextCompactionProviderSwitch = {
+  from: ThreadProfileSnapshot;
+  to: ThreadProfileSnapshot;
+};
+
+/** Applied profile settings with their display labels as of an item, so later model or profile edits never rewrite history. */
+export type ThreadProfileSnapshot = {
+  harness: ProviderKey;
+  /** Stored profile name; empty for Custom settings. */
+  name: string;
+  agentPath: string | null;
+  agentLabel: string | null;
+  model: string;
+  modelLabel: string | null;
+  reasoningEffort: string | null;
+  serviceTier: "fast" | null;
+};

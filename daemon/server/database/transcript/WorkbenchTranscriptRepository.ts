@@ -1857,10 +1857,11 @@ export default class WorkbenchTranscriptRepository {
     const startedAt = phase === "started" ? observedAt
       : !existing && durationMs !== null ? Math.max(0, observedAt - durationMs) : null;
     const itemId = this.#writeItem({
-      createTransform: (id) => transformContextCompaction(
-        id, phase === "started" ? "inProgress" : phase, phase === "failed" ? undefined : observation.handoff,
-        observation.handoffDelivered ? observedAt : null,
-      ),
+      createTransform: (id) => transformContextCompaction(id, phase === "started" ? "inProgress" : phase, {
+        handoff: phase === "failed" ? undefined : observation.handoff,
+        handoffDeliveredAt: observation.handoffDelivered ? observedAt : null,
+        providerSwitch: observation.providerSwitch,
+      }),
       observedAt,
       ...(publicItemId ? { publicItemId } : {}),
       replaceTimeline: false,
@@ -2554,6 +2555,7 @@ export default class WorkbenchTranscriptRepository {
       threadFileChangeCandidates: itemRows(itemTables.threadFileChangeCandidates),
       threadItemContextCompactions: itemRows(itemTables.threadItemContextCompactions),
       threadItemContextCompactionHandoffs: itemRows(itemTables.threadItemContextCompactionHandoffs),
+      threadItemContextCompactionSwitchProfiles: itemRows(itemTables.threadItemContextCompactionSwitchProfiles),
       threadItemUnknown: itemRows(itemTables.threadItemUnknown),
       threadItemToolOutputs: itemRows(itemTables.threadItemToolOutputs),
       threadToolOutputParts: itemRows(itemTables.threadToolOutputParts),

@@ -6,8 +6,9 @@
  * - threadItemAssistantMessages: assistant-message storage.
  * - threadItemReasoning/threadReasoningSections: reasoning storage.
  * - threadItemFileChanges/threadFileChanges/threadFileChangeHunks/threadFileChangeCandidates: file-change storage.
- * - threadItemContextCompactions/threadItemContextCompactionExecutions/threadItemContextCompactionHandoffs/threadItemUnknown: compaction, native
- *   execution evidence, the handoff a Workbench compaction delivers to its fresh session, and opaque item storage.
+ * - threadItemContextCompactions/threadItemContextCompactionExecutions/threadItemContextCompactionHandoffs/
+ *   threadItemContextCompactionSwitchProfiles/threadItemUnknown: compaction, native execution evidence, the handoff a Workbench
+ *   compaction delivers to its fresh session, the applied profiles a provider-switching compaction moved between, and opaque item storage.
  * - threadItemToolOutputs/threadToolOutputParts: tool-output storage.
  * - threadItemTimelines/threadItemTimelineAliases: item timing and model-response evidence.
  * - itemTables/ItemSchemaRows: current item inventory and row types.
@@ -647,6 +648,26 @@ const threadItemContextCompactionHandoffsHistory = initialHistory(
 );
 export const threadItemContextCompactionHandoffs = threadItemContextCompactionHandoffsHistory.current;
 
+const threadItemContextCompactionSwitchProfilesV1 = defineTable("thread_item_context_compaction_switch_profiles", {
+  item_id: integer().notNull().references("thread_item_context_compactions", "item_id", { onDelete: "CASCADE" }),
+  side: enumText("from", "to").notNull(),
+  harness_id: text().notNull(),
+  profile_name: text().notNull(),
+  agent_path: text(),
+  agent_label: text(),
+  model: text().notNull(),
+  model_label: text(),
+  reasoning_effort: text(),
+  service_tier: enumText("fast"),
+}, (table) => ({
+  constraints: [primaryKey([table.item_id, table.side])],
+}));
+const threadItemContextCompactionSwitchProfilesHistory = initialHistory(
+  threadItemContextCompactionSwitchProfilesV1,
+  databaseReleases.compactionProviderSwitches.version,
+);
+export const threadItemContextCompactionSwitchProfiles = threadItemContextCompactionSwitchProfilesHistory.current;
+
 const threadItemUnknownV1 = defineTable("thread_item_unknown", {
   item_id: integer().primaryKey(),
   item_type: enumText("unknown").notNull().default("unknown"),
@@ -749,6 +770,7 @@ export const itemTables = Object.freeze({
   threadItemContextCompactions,
   threadItemContextCompactionExecutions,
   threadItemContextCompactionHandoffs,
+  threadItemContextCompactionSwitchProfiles,
   threadItemUnknown,
   threadItemToolOutputs,
   threadToolOutputParts,
@@ -780,6 +802,7 @@ export const itemSchemaHistory = defineSubsystemHistory([
   threadItemContextCompactionsHistory,
   threadItemContextCompactionExecutionsHistory,
   threadItemContextCompactionHandoffsHistory,
+  threadItemContextCompactionSwitchProfilesHistory,
   threadItemUnknownHistory,
   threadItemToolOutputsHistory,
   threadToolOutputPartsHistory,

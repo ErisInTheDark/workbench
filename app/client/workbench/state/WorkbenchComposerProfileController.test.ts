@@ -415,9 +415,21 @@ test("materialization copies only compatible profile links to durable destinatio
   controller.materializeSelection(sourceSlot, fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread-b"), "copilot");
   assert.equal(controller.getSelectedProfile({ kind: "thread", projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-a"] })?.id, "profile-a");
   assert.equal(controller.getSelection({ kind: "thread", projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-b"] }).kind, "custom");
-  // A materialized thread runs on its saved selection's provider, so another provider's profile cannot link to it.
-  assert.equal(controller.selectProfile({ kind: "thread", projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-a"] }, "copilot-profile"), false);
   assert.equal(targets.selections.size, 1);
+  controller.dispose();
+});
+
+test("a materialized thread stages another provider's profile, which stays linked while the thread still runs elsewhere", async () => {
+  const { controller } = await createController([profile(), profile({ id: "copilot-profile", harness: "copilot" })]);
+  const slot = { kind: "thread" as const, projectId: fixtureIdentityValues.ProjectId["project-a"], threadId: fixtureIdentityValues.WorkbenchThreadId["thread-a"] };
+  controller.selectProfile(slot, "profile-a");
+  await controller.loadSelection(slot);
+  assert.equal(controller.selectProfile(slot, "copilot-profile"), true);
+  await controller.loadSelection(slot);
+  assert.equal(controller.getSelectedProfile(slot)?.id, "copilot-profile");
+  assert.equal(controller.resolveSettings(slot)?.harness, "copilot", "the composer previews the next turn's provider");
+  assert.deepEqual(controller.getVisibleProfiles(slot.projectId).map(({ id }) => id).sort(), ["copilot-profile", "profile-a"],
+    "pickers offer every provider's profiles");
   controller.dispose();
 });
 

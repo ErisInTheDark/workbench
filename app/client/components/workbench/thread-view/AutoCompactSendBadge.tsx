@@ -10,6 +10,7 @@ import SendActionBadge from "./SendActionBadge";
 const causeLabels: Record<ThreadAutoCompactCause, string> = {
   noCache: "compacts first, cache expired",
   tooMuchContext: "compacts first, context too large",
+  providerSwitch: "compacts first, switching provider",
 };
 
 export function autoCompactSendLabel(label: string, cause: ThreadAutoCompactCause | null) {

@@ -8,6 +8,8 @@
  * - fakeCodexTool: script a Workbench tool through Codex code mode.
  * - fakeOpenCodeTool: script a Workbench tool through OpenCode's execute tool.
  * - fakeOpenCodeDirectTool: script a non-code-mode tool through OpenCode's wbex namespace.
+ * - fakeCompletedTurn: the shortest scripted turn each provider accepts as completed.
+ * - fakeCompactionTurn: a scripted hidden compaction turn that leaves one handoff note.
  * - createProviderBoundaryJourney: build one ordered behavioural journey for every real provider, including agent-driven compaction
  *   between turns and inside a live turn.
  */
@@ -80,6 +82,34 @@ export function fakeOpenCodeDirectTool(name: string, args: Record<string, unknow
   return { ...(textValue === undefined ? {} : { text: textValue }), tool: { nameSuffix: `wbex_${name}`, arguments: args } };
 }
 
+type Provider = "codex" | "opencode" | "claude";
+
+/** The shortest scripted turn each provider accepts as completed, quoting `proof`. */
+export function fakeCompletedTurn(provider: Provider, proof: string): FakeThreadAction[] {
+  if (provider === "codex") return [{ tool: { nameSuffix: "thread_state", arguments: SCENARIO_COMPLETION } }, { text: proof }];
+  // OpenCode samples again after the completion tool's result; an empty answer ends its loop, as in the shared final turn.
+  if (provider === "opencode") return [fakeOpenCodeDirectTool("thread_state", SCENARIO_COMPLETION, proof), { text: "" }];
+  return [
+    { text: proof, tool: { nameSuffix: "thread_state", arguments: SCENARIO_COMPLETION } },
+    { text: "Done.", bare: true },
+    { text: WORKBENCH_TURN_END_MARKER, bare: true, requiredPromptText: [CLAUDE_COMMENTARY_HINT] },
+  ];
+}
+
+/** A hidden compaction turn: start compacting, leave one handoff note, then end the turn, which completes the compaction. */
+export function fakeCompactionTurn(provider: Provider, noteProof: string): FakeThreadAction[] {
+  const mcp = (tool: string, args: Record<string, unknown>) => {
+    const call = { server: "wb", tool, arguments: args };
+    return provider === "codex" ? fakeCodexTool("mcp_call", call)
+      : provider === "opencode" ? fakeOpenCodeTool("mcp_call", call) : { tool: { nameSuffix: "mcp_call", arguments: call } };
+  };
+  return [
+    mcp("compaction_start", {}),
+    mcp("compaction_note", { text: noteProof }),
+    provider === "claude" ? { text: WORKBENCH_TURN_END_MARKER, bare: true } : { text: provider === "codex" ? noteProof : "" },
+  ];
+}
+
 export function createProviderBoundaryJourney(
   provider: "codex" | "opencode" | "claude",
   tools: ProviderBoundaryToolNames,
@@ -126,12 +156,7 @@ export function createProviderBoundaryJourney(
         call("request_user_input", question("dismiss-preserved"), `${heldProof} ${prefixProof}`),
       ],
       stop: (proof: string): FakeThreadAction[] => [call("shell", { command: holdCommand(proof) })],
-      /** Start compacting, leave one handoff note, then end the turn, which completes the compaction with what was recorded. */
-      compaction: (noteProof: string): FakeThreadAction[] => [
-        call("mcp_call", { server: "wb", tool: "compaction_start", arguments: {} }),
-        call("mcp_call", { server: "wb", tool: "compaction_note", arguments: { text: noteProof } }),
-        endTurn(noteProof),
-      ],
+      compaction: (noteProof: string): FakeThreadAction[] => fakeCompactionTurn(provider, noteProof),
       /** On a cold cache: read the thread's own tool items back, then end the turn, which completes the recovery. */
       recovery: (): FakeThreadAction[] => [
         call("mcp_call", { server: "wb", tool: "transcript_read", arguments: { kinds: ["tool"] } }),

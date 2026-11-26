@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - TurnProfileSnapshot: a frozen selection and whether it was captured or inherited.
- * - default WorkbenchTurnProfileRepository: own applied turn profiles and one-time native-history filling.
+ * - default WorkbenchTurnProfileRepository: own applied turn profiles, the latest one a provider applied, and one-time native-history
+ *   filling.
  */
 import type Database from "better-sqlite3";
 import { isDeepStrictEqual } from "node:util";
@@ -47,6 +48,15 @@ export default class WorkbenchTurnProfileRepository {
       WHERE t.thread_id = ? AND t.id IN (SELECT value FROM json_each(?)) ORDER BY t.turn_index`)
       .all(threadId, JSON.stringify(turnIds)) as ProfileRow[];
     return rows.map(row => ({ turnId: row.turn_id, profile: decodeProfileRow(row), profileSource: row.source }));
+  }
+
+  /** The profile the thread's newest turn on `harness` applied; null when none ran there. */
+  latest(threadId: string, harness: string): WorkbenchComposerProfileTargetSelection | null {
+    const row = this.database.prepare(`SELECT p.* FROM workbench_turn_profiles p
+      JOIN thread_turns t ON t.id = p.turn_id
+      WHERE t.thread_id = ? AND t.harness_id = ? ORDER BY t.turn_index DESC LIMIT 1`)
+      .get(threadId, harness) as ProfileRow | undefined;
+    return row ? decodeProfileRow(row) : null;
   }
 
   fillImported(threadId: string, turnIds: readonly string[]) {

@@ -7,7 +7,8 @@
  * - AutoCompactRunOptions: one admission's policy, held lane ticket, per-cause choice, hold run instead of compacting a due thread, and
  *   the queued message a compacting admission becomes instead.
  * - QueuedMessageDelivery: admit one message directly, or inside the admission whose ticket it carries.
- * - default WorkbenchThreadAutoCompactController: own observed eligibility and its cause (singly or from batched facts; size, idle or stale-prefix due) and
+ * - default WorkbenchThreadAutoCompactController: own observed eligibility and its cause (singly or from batched facts; size, idle,
+ *   stale-prefix or provider-switch due; skipped sends still switch) and
  *   compact-before-message policy, including held questionnaire answers, user and agent messages that head or join a compaction's queue,
  *   queues handed over by a retiring generation, bouncing sends that expected no compaction, and holding messages whose sender holds
  *   rather than compacts; also answers the cause it last published, and whether a thread's provider cache is cold, for compaction's
@@ -15,7 +16,8 @@
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import {
-  ThreadAutoCompactRules, type ThreadAutoCompactAction, type ThreadAutoCompactCause, type ThreadAutoCompactSettings,
+  ThreadAutoCompactRules, type ThreadAutoCompactAction, type ThreadAutoCompactAssessment,
+  type ThreadAutoCompactCause, type ThreadAutoCompactSettings,
 } from "workbench-shared/workbench/settings/thread-auto-compact";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -33,6 +35,8 @@ import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-tu
 export interface ThreadAutoCompactEvidence {
   /** Picks the provider's rules; a provider without rules never compacts. */
   harness: WorkbenchHarness;
+  /** The provider the thread's next-turn selection runs on; another one than `harness` stages a switch. */
+  nextHarness: WorkbenchHarness | null;
   activityAt: number;
   contextTokens: number | null;
 }
@@ -233,8 +237,8 @@ export default class WorkbenchThreadAutoCompactController {
       const signal = this.lifetime.signal;
       signal.throwIfAborted();
       await this.compaction.retireStranded(threadId);
-      // Choosing by cause needs the exact answer even when the thread is already due for size.
-      const cause = options.skipAutoCompact ? null : (await this.decide(threadId, provider, undefined, options.whenDue ? "always" : "unlessDue")).cause;
+      // Choosing by cause needs the exact answer even when the thread is already due for size; a skipping send only asks about switches.
+      const cause = (await this.decide(threadId, provider, undefined, options.whenDue ? "always" : "unlessDue", options.skipAutoCompact)).cause;
       mark("decision");
       const action = !cause ? "admit" : options.whenDue?.(cause) ?? (options.hold ? "hold" : "compact");
       if (action === "hold" || (action === "compact" && options.expectAutoCompact === false)) {
@@ -291,9 +295,9 @@ export default class WorkbenchThreadAutoCompactController {
     const joinedQueue = await this.queueBehindCompaction(threadId, message, deliver);
     options.mark?.("compaction-queue");
     if (joinedQueue) return { kind: "queued" };
-    if (options.skipAutoCompact) return await deliver(message, { skipAutoCompact: true });
     try {
       return await this.run<WorkbenchThreadMessageSubmitResult>(threadId, provider, ticket => deliver(message, { admission: ticket }), {
+        ...(options.skipAutoCompact ? { skipAutoCompact: true } : {}),
         ...(options.expectAutoCompact !== undefined ? { expectAutoCompact: options.expectAutoCompact } : {}),
         ...(options.mark ? { mark: options.mark } : {}),
         queueWhenDue: { message, deliver, queued: { kind: "queued" } },
@@ -351,23 +355,17 @@ export default class WorkbenchThreadAutoCompactController {
     facts?: ThreadAutoCompactFacts,
     /** When to pay for an exact prefix check; otherwise only what the last one found counts. */
     exactPrefix: "never" | "unlessDue" | "always" = "never",
+    /** The sender skips compaction: only a cause it may not skip counts, and the provider's rules are never read. */
+    skipping = false,
   ): Promise<ThreadAutoCompactDecision> {
     const signal = this.lifetime.signal;
     signal.throwIfAborted();
-    const settings = facts?.settings ?? await this.ports.readSettings();
     const evidence = facts ? facts.evidence : await this.ports.readEvidence(threadId);
     signal.throwIfAborted();
-    const providerKey = evidence && installedProviderKeys.find(key => key === evidence.harness);
-    const rules = providerKey ? settings[providerKey] : undefined;
-    const assessed = evidence && ThreadAutoCompactRules.assess(rules, evidence, this.ports.now());
-    if (!evidence || !assessed) return { changesAt: null, cause: null };
-    // A prefix that changed since the last build misses the provider's cache just like an expired one.
-    const stale = assessed.changesAt !== null
-      && (exactPrefix === "always" || (exactPrefix === "unlessDue" && !assessed.cause)
-        ? await this.ports.prefixStale?.(threadId) ?? false
-        : this.ports.knownPrefixStale?.(threadId) ?? false);
-    signal.throwIfAborted();
-    const { cause, changesAt } = stale ? ThreadAutoCompactRules.assess(rules, evidence, this.ports.now(), true)! : assessed;
+    const { cause, changesAt } = !evidence ? { cause: null, changesAt: null }
+      : evidence.nextHarness && evidence.nextHarness !== evidence.harness ? { cause: "providerSwitch" as const, changesAt: null }
+        : skipping ? { cause: null, changesAt: null }
+          : await this.assess(threadId, facts?.settings ?? await this.ports.readSettings(), evidence, exactPrefix);
     if (!cause) return { changesAt, cause: null };
     const target = this.observed.get(threadId)?.target;
     const runtime = facts ? facts.runtime : provider
@@ -377,6 +375,25 @@ export default class WorkbenchThreadAutoCompactController {
     // A held questionnaire keeps the thread waiting on input after its turn ended; only a live turn blocks compaction.
     const settled = runtime && (!isThreadStatusActive(runtime.status) || hasThreadActiveFlag(runtime.status, "waitingOnUserInput"));
     return { changesAt, cause: runtime?.latestTurn && settled && !runtime.turnLive ? cause : null };
+  }
+
+  /** The provider's rules decide; a prefix that changed since the last build misses the cache just like an expired one. */
+  private async assess(
+    threadId: string,
+    settings: ThreadAutoCompactSettings,
+    evidence: ThreadAutoCompactEvidence,
+    exactPrefix: "never" | "unlessDue" | "always",
+  ): Promise<ThreadAutoCompactAssessment> {
+    const providerKey = installedProviderKeys.find(key => key === evidence.harness);
+    const rules = providerKey ? settings[providerKey] : undefined;
+    const assessed = ThreadAutoCompactRules.assess(rules, evidence, this.ports.now());
+    if (!assessed) return { cause: null, changesAt: null };
+    const stale = assessed.changesAt !== null
+      && (exactPrefix === "always" || (exactPrefix === "unlessDue" && !assessed.cause)
+        ? await this.ports.prefixStale?.(threadId) ?? false
+        : this.ports.knownPrefixStale?.(threadId) ?? false);
+    this.lifetime.signal.throwIfAborted();
+    return stale ? ThreadAutoCompactRules.assess(rules, evidence, this.ports.now(), true)! : assessed;
   }
 
   private async refreshAfterAdmission(

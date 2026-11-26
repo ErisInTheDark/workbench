@@ -77,7 +77,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           kind: "thread",
           projectId: identity.projectId,
           threadId: identity.threadId,
-        });
+        }, "opencode");
         if (profile?.settings.contextWindowTokens) return profile.settings.contextWindowTokens;
         const catalog = await service.readModelCatalog(directory);
         return catalog.models.find(candidate =>

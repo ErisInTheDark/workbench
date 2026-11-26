@@ -2,8 +2,8 @@
  * No production exports. Tests protect agent-driven compaction: reminders and force by context pressure, the handoff built from the
  * agent's tools (or defaults when its turn just ends), completion recorded before the turn stops, the move to a fresh session with a
  * continuation only when the agent was stopped mid-task, a hidden compaction turn completing only at its own end however late the
- * provider reports it, failure of a hidden compaction turn, that compaction work turns are known, and the cold-cache route that never
- * replays the old session and recovers on the fresh one.
+ * provider reports it, a failed hidden compaction turn resuming once then recovering, that compaction work turns are known, the
+ * cold-cache route that never replays the old session and recovers on the fresh one, and the move to the selection's provider.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -11,6 +11,7 @@ import { WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared
 import {
   isRecoveredCompactionHandoff, splitCompactionHandoff, type CompactionHandoffSection,
 } from "workbench-shared/workbench/thread/thread-compaction-handoff";
+import type { ContextCompactionProviderSwitch } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { WorkbenchTranscriptContextCompactionObservation } from "../database/transcript/workbench-transcript-types";
 import WorkbenchThreadHandoffController, { type WorkbenchThreadHandoffPorts } from "./WorkbenchThreadHandoffController";
 
@@ -26,7 +27,16 @@ const sectionText = (text: string, name: CompactionHandoffSection) =>
 const liveTurn = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000002");
 const workTurn = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000003");
 
-function fixture({ fullTokens = 1_000_000, selectedTokens = null as number | null, reportsWorkTurn = true, cold = false } = {}) {
+const resumeTurn = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000004");
+const recoveryTurn = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000005");
+const providerSwitch: ContextCompactionProviderSwitch = {
+  from: { harness: "claude", name: "Deep Claude", agentPath: null, agentLabel: null, model: "opus", modelLabel: "Opus", reasoningEffort: "high", serviceTier: null },
+  to: { harness: "codex", name: "", agentPath: null, agentLabel: null, model: "gpt", modelLabel: "GPT", reasoningEffort: "medium", serviceTier: "fast" },
+};
+
+function fixture({
+  fullTokens = 1_000_000, selectedTokens = null as number | null, reportsWorkTurn = true, cold = false, switching = false,
+} = {}) {
   const events: string[] = [];
   const waiters = new Map<string, Array<() => void>>();
   const log = (entry: string) => {
@@ -42,6 +52,10 @@ function fixture({ fullTokens = 1_000_000, selectedTokens = null as number | nul
   let latest: { id: typeof liveTurn; live: boolean } | null = { id: liveTurn, live: true };
   const queued: Array<Promise<void>> = [];
   const openings: string[] = [];
+  const replacedOn: string[] = [];
+  const startedTurns = [workTurn, resumeTurn, recoveryTurn];
+  let starts = 0;
+  let isCold = cold;
   const ports: WorkbenchThreadHandoffPorts = {
     isCurrent: () => true,
     latestTurn: async () => latest,
@@ -49,15 +63,20 @@ function fixture({ fullTokens = 1_000_000, selectedTokens = null as number | nul
       log("interrupt");
       if (latest) latest = { ...latest, live: false };
     },
-    replaceSession: async () => { log("replaceSession"); },
-    cacheCold: async () => cold,
+    replaceSession: async (_threadId, provider) => {
+      replacedOn.push(provider);
+      log("replaceSession");
+    },
+    readSwitch: async () => switching ? { target: "codex", providerSwitch } : { target: "claude", providerSwitch: null },
+    cacheCold: async () => isCold,
     observeFreshSession: async () => { log("freshSession"); },
     revealTools: async (_threadId, toolIds) => `revealed ${toolIds.join(",")}`,
     startCompactionTurn: async (_threadId, input) => {
       openings.push(input[0]?.type === "text" ? input[0].text : "");
       log(`startCompactionTurn:${input[0]?.type === "text" && input[0].text.startsWith("<wb:compaction-request>")}`);
-      if (reportsWorkTurn) latest = { id: workTurn, live: true };
-      return workTurn;
+      const turnId = startedTurns[starts++] ?? workTurn;
+      if (reportsWorkTurn) latest = { id: turnId, live: true };
+      return turnId;
     },
     continueTurn: async (_threadId, input, after) => {
       log(`continue after ${after === liveTurn ? "live" : after === workTurn ? "work" : after}:${input[0]?.type === "text" && input[0].text.startsWith("<wb:compaction-continue>")}`);
@@ -89,7 +108,13 @@ function fixture({ fullTokens = 1_000_000, selectedTokens = null as number | nul
   };
   const owner = new WorkbenchThreadHandoffController(ports);
   return {
-    owner, ports, events, records, offers, narratives, openings, until,
+    owner, ports, events, records, offers, narratives, openings, until, replacedOn,
+    /** The hidden turn's start is recorded and its opening has finished, so turn ends reach the session directly. */
+    opened: async () => {
+      await until("record:started");
+      await new Promise(resolve => setImmediate(resolve));
+    },
+    cold: (next: boolean) => { isCold = next; },
     settled: () => Promise.all(queued),
     endTurn: (state: "completed" | "interrupted" | "failed", turnId = latest?.id ?? liveTurn) => {
       if (latest) latest = { ...latest, live: false };
@@ -192,21 +217,89 @@ test("a hidden compaction turn waits for its own end, even before the provider r
   assert.equal(sectionText(f.records.at(-1)!.handoff!.text, "notes"), "the provider was slow to report this turn");
 });
 
-test("a hidden compaction turn that ends without the tools still hands off, and one that fails fails the compaction", async () => {
+test("a hidden compaction turn that ends without the tools still hands off", async () => {
   const quiet = fixture();
   const quietWork = quiet.owner.compactInTurn(threadId, Object.freeze({ threadId }));
   await quiet.until("record:started");
   await quiet.endTurn("completed", workTurn);
   await quietWork;
   assert.ok(quiet.records.at(-1)?.handoff, "a mechanical handoff carries narrative and state");
+});
 
-  const failing = fixture();
-  const failingWork = failing.owner.compactInTurn(threadId, Object.freeze({ threadId }));
-  await failing.until("record:started");
-  await failing.endTurn("failed", workTurn);
-  await assert.rejects(failingWork, /compaction turn failed/u);
-  assert.equal(failing.records.at(-1)?.phase, "failed");
-  assert.equal(failing.events.includes("replaceSession"), false, "the old session stays");
+test("a failed hidden compaction turn resumes once on a warm cache, keeping what the agent recorded", async () => {
+  const f = fixture();
+  const work = f.owner.compactInTurn(threadId, Object.freeze({ threadId }));
+  await f.opened();
+  await f.owner.start(threadId);
+  f.owner.note(threadId, "recorded before the provider error");
+  await f.endTurn("failed", workTurn);
+  assert.match(f.openings[1]!, /body of wb\/compaction\/resume\.md/u);
+  assert.equal(f.owner.isCompactionTurn(threadId, resumeTurn), true, "the resume turn is compaction work too");
+  assert.equal(f.events.includes("replaceSession"), false, "a resume stays on the warm session");
+  await f.endTurn("completed", resumeTurn);
+  await work;
+  const completed = f.records.at(-1)!;
+  assert.deepEqual([completed.phase, completed.turnId], ["completed", workTurn], "the item stays on its own turn");
+  assert.equal(sectionText(completed.handoff!.text, "notes"), "recorded before the provider error");
+  assert.deepEqual(f.events.filter(event => event === "replaceSession"), ["replaceSession"]);
+});
+
+test("a hidden compaction turn failing again, or once the cache is cold, recovers context on the fresh session", async () => {
+  for (const route of ["twice", "cold"] as const) {
+    const f = fixture();
+    const work = f.owner.compactInTurn(threadId, Object.freeze({ threadId }));
+    await f.opened();
+    if (route === "cold") f.cold(true);
+    await f.endTurn("failed", workTurn);
+    if (route === "twice") await f.endTurn("failed", resumeTurn);
+    const recovering = f.records.at(-1)!;
+    assert.equal(recovering.phase, "started");
+    assert.equal(recovering.turnId, workTurn, "the same item turns into a recovery");
+    assert.ok(recovering.handoff && isRecoveredCompactionHandoff(recovering.handoff.text) && recovering.handoffDelivered);
+    assert.ok(f.openings.at(-1)!.includes(recovering.handoff.text), "the recovery turn opens with the Workbench-built handoff");
+    assert.ok(f.events.indexOf("freshSession") < f.events.lastIndexOf("startCompactionTurn:true"), "recovery runs on the fresh session");
+    await f.endTurn("completed", route === "twice" ? recoveryTurn : resumeTurn);
+    await work;
+    assert.equal(f.records.at(-1)!.phase, "completed");
+    assert.deepEqual(f.events.filter(event => event === "replaceSession"), ["replaceSession"], route);
+  }
+});
+
+test("a recovery after a failed compaction turn that cannot start leaves its handoff pending on the same item", async () => {
+  const f = fixture();
+  const work = f.owner.compactInTurn(threadId, Object.freeze({ threadId }));
+  await f.opened();
+  f.cold(true);
+  const start = f.ports.startCompactionTurn;
+  f.ports.startCompactionTurn = async () => { throw new Error("provider refused"); };
+  await f.endTurn("failed", workTurn);
+  await work;
+  f.ports.startCompactionTurn = start;
+  assert.deepEqual(f.records.map(record => [record.phase, record.turnId]),
+    [["started", workTurn], ["started", workTurn], ["completed", workTurn]]);
+  assert.ok(f.records[1]!.handoff && !f.records[1]!.handoffDelivered, "the next admission delivers it");
+  assert.equal(f.owner.isCompacting(threadId), false);
+});
+
+test("a compaction moves the thread to its selection's provider and records both applied profiles", async () => {
+  for (const cold of [false, true]) {
+    const f = fixture({ switching: true, cold });
+    const work = f.owner.compactInTurn(threadId, Object.freeze({ threadId }));
+    await f.until("record:started");
+    assert.deepEqual(f.records[0]!.providerSwitch, providerSwitch);
+    if (!cold) {
+      await f.owner.start(threadId);
+      await f.owner.finish(threadId, null);
+    } else await f.endTurn("completed", workTurn);
+    await work;
+    assert.deepEqual(f.replacedOn, ["codex"], cold ? "a cold switch recovers on the new provider" : "the warm handoff moves to it");
+  }
+  const live = fixture({ switching: true });
+  await live.owner.start(threadId);
+  await live.owner.finish(threadId, null);
+  await live.settled();
+  assert.deepEqual(live.replacedOn, ["codex"], "a live compaction switches too");
+  assert.deepEqual(live.records[0]!.providerSwitch, providerSwitch);
 });
 
 test("a cold cache moves to the fresh session before its hidden turn, which recovers from a Workbench-built handoff", async () => {

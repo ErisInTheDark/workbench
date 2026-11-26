@@ -128,7 +128,7 @@ export default class WorkbenchTurnRuntimeFeature {
         if (!entry) return null;
         const usage = await database.readThreadContextUsage(entry.threadId);
         return {
-          harness: WorkbenchHarnessSchema.parse(entry.provider),
+          harness: WorkbenchHarnessSchema.parse(entry.provider), nextHarness: entry.profile?.settings.harness ?? null,
           activityAt: entry.activityAt, contextTokens: usage?.tokenUsage?.last.inputTokens ?? null,
         };
       },
@@ -160,7 +160,10 @@ export default class WorkbenchTurnRuntimeFeature {
         return turn ? { id: WorkbenchTurnIdSchema.parse(turn.id), live: await threads.isTurnLive(threadId, turn.id) } : null;
       },
       interrupt: async threadId => { await (await threadsOf(threadId)).interrupt(threadId); },
-      replaceSession: async threadId => { await (await threadsOf(threadId)).replaceSession(threadId); },
+      replaceSession: async (threadId, provider) => { await providers().get(installedProvider(provider)).threads.replaceSession(threadId); },
+      readSwitch: async threadId => lookup.requireThreadState().readProviderSwitch(threadId, await providerKey(threadId), async (harness, model) =>
+        (await providers().get(installedProvider(harness)).configuration.models.read())
+          .find(option => matchesWorkbenchModelOption(option, model))?.displayName ?? null),
       cacheCold: threadId => autoCompact.cacheCold(threadId),
       observeFreshSession: threadId => ports.observeFreshSession(threadId),
       revealTools: (threadId, toolIds) => ports.toolReveals.reveal(threadId, toolIds),
@@ -185,10 +188,14 @@ export default class WorkbenchTurnRuntimeFeature {
       threadState: threadId => ports.handoffParts().threadState(threadId),
       readResult: (threadId, itemId) => ports.handoffParts().readResult(threadId, itemId),
       readWindow: async threadId => {
-        const entry = await lookup.entry(threadId);
-        const settings = entry?.profile?.settings;
-        if (!entry || !settings?.model) return null;
-        const models = await providers().get(installedProvider(entry.provider)).configuration.models.read();
+        const [entry, identity] = await Promise.all([lookup.entry(threadId), lookup.identity(threadId)]);
+        if (!entry || !identity) return null;
+        const harness = WorkbenchHarnessSchema.parse(entry.provider);
+        const settings = (await lookup.requireThreadState().controller.readComposerProfileSnapshot({
+          kind: "thread", projectId: identity.projectId, threadId: identity.threadId,
+        }, harness))?.settings;
+        if (!settings?.model) return null;
+        const models = await providers().get(installedProvider(harness)).configuration.models.read();
         const fullTokens = models.find(model => matchesWorkbenchModelOption(model, settings.model!))?.maxContextWindowTokens ?? null;
         return fullTokens ? { fullTokens, selectedTokens: settings.contextWindowTokens ?? null } : null;
       },
@@ -272,7 +279,7 @@ export default class WorkbenchTurnRuntimeFeature {
         if (!identity) return null;
         const applied = await lookup.requireThreadState().controller.readComposerProfileSnapshot({
           kind: "thread", projectId: identity.projectId, threadId: thread.threadId,
-        });
+        }, thread.harness);
         return applied?.settings.model.trim() || null;
       },
       cacheExpiredBy: (threadId, at) => autoCompact.cacheExpiredBy(threadId, at),
@@ -336,7 +343,10 @@ export default class WorkbenchTurnRuntimeFeature {
           const harness = WorkbenchHarnessSchema.parse(entry.provider);
           return {
             target: { harness, threadId: entry.threadId },
-            evidence: { harness, activityAt: entry.activityAt, contextTokens: facts[index]!.tokenUsage?.last.inputTokens ?? null },
+            evidence: {
+              harness, nextHarness: entry.profile?.settings.harness ?? null,
+              activityAt: entry.activityAt, contextTokens: facts[index]!.tokenUsage?.last.inputTokens ?? null,
+            },
             runtime: { latestTurn: facts[index]!.latestTurn, status: threadPayloadStatus(entry), turnLive: turnLive[index] ?? false },
           };
         }));

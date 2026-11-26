@@ -170,6 +170,8 @@ function reconcileProviderLifecycle(
 export interface WorkbenchThreadStateControllerOptions {
   resolveProjectId: (projectId: ProjectId) => ProjectId;
   readComposerProfiles?: () => Promise<WorkbenchComposerProfileStorePayload>;
+  /** The profile the thread's newest turn on `harness` applied; null when none ran there. */
+  readLatestTurnProfile?: (threadId: WorkbenchThreadId, harness: WorkbenchHarness) => Promise<WorkbenchComposerProfileTargetSelection | null>;
   recordComposerProfileUsage?: (profileId: string, at: number) => Promise<void>;
   recordComposerModelUsage?: (harness: WorkbenchHarnessId, modelId: string, at: number) => Promise<void>;
   getProjectCatalog: () => WorkbenchProjectsPayload;
@@ -772,18 +774,33 @@ export default class WorkbenchThreadStateController {
     return this.readComposerProfile(slot, true);
   }
 
-  readComposerProfileSnapshot(slot: WorkbenchComposerProfileSlot): Promise<WorkbenchComposerProfileTargetSelection | null> {
-    return this.readComposerProfile(slot, false);
+  /** The saved selection; with `harness`, what a turn on that provider applies (see `resolveAppliedProfile`). */
+  readComposerProfileSnapshot(slot: WorkbenchComposerProfileSlot, harness?: WorkbenchHarness): Promise<WorkbenchComposerProfileTargetSelection | null> {
+    return this.readComposerProfile(slot, false, harness);
   }
 
-  private readComposerProfile(slot: WorkbenchComposerProfileSlot, refresh: boolean) {
+  private readComposerProfile(slot: WorkbenchComposerProfileSlot, refresh: boolean, harness?: WorkbenchHarness) {
     slot = { ...slot, projectId: this.canonicalProjectId(slot.projectId) };
     const key = `${slot.projectId}:profiles`;
     const pending = this.previousOperation(key);
     return this.enqueue(key, async () => {
       await pending;
-      return await this.resolveComposerProfileTarget(await this.getProject(slot.projectId), slot, refresh);
+      const state = await this.getProject(slot.projectId);
+      return harness
+        ? (await this.resolveAppliedProfile(state, slot, harness, refresh)).selection
+        : await this.resolveComposerProfileTarget(state, slot, refresh);
     });
+  }
+
+  /**
+   * What a turn on `harness` applies: the selection when it runs there; while a selection staged on another provider waits for the
+   * compaction that switches the thread, the profile the thread's last turn on `harness` applied, which is never saved over the selection.
+   */
+  private async resolveAppliedProfile(state: ProjectState, slot: WorkbenchComposerProfileSlot, harness: WorkbenchHarness, refresh: boolean) {
+    const selection = await this.resolveComposerProfileTarget(state, slot, refresh);
+    if (!selection || slot.kind !== "thread" || selection.settings.harness === harness) return { selection, staged: false };
+    const applied = await this.options.readLatestTurnProfile?.(slot.threadId, harness) ?? null;
+    return { selection: applied && WorkbenchComposerProfileSelectionSchema.parse(applied), staged: true };
   }
 
   setComposerProfileTarget(slot: WorkbenchComposerProfileSlot, selection: WorkbenchComposerProfileTargetSelection) {
@@ -809,8 +826,10 @@ export default class WorkbenchThreadStateController {
     });
   }
 
+  /** Admit a turn on `harness` with the profile it applies; only a turn that applied the selection saves it back. */
   withComposerProfileAdmission<Result>(
     slot: Extract<WorkbenchComposerProfileSlot, { kind: "thread" }>,
+    harness: WorkbenchHarness,
     admit: (profile: { selection: WorkbenchComposerProfileTargetSelection; subagentName: string | null }) => Promise<{ accepted: boolean; result: Result }>,
     signal: AbortSignal,
     refresh = true,
@@ -821,12 +840,12 @@ export default class WorkbenchThreadStateController {
       await pending;
       signal.throwIfAborted();
       const state = await this.getProject(slot.projectId);
-      const selection = await this.resolveComposerProfileTarget(state, slot, refresh);
+      const { selection, staged } = await this.resolveAppliedProfile(state, slot, harness, refresh);
       if (!selection) throw new Error("The thread has no available daemon composer profile.");
       if (!selection.settings.model.trim()) throw new Error("The thread has no available daemon composer model.");
       const entry = state.entries.get(getThreadDisplayThreadKey(slot.threadId));
       const outcome = await admit({ selection, subagentName: entry?.entryKind === "subagent" ? entry.name : null });
-      if (!outcome.accepted) return { ...outcome, profilePersistenceError: null };
+      if (!outcome.accepted || staged) return { ...outcome, profilePersistenceError: null };
       const acceptedAt = this.now();
       // Native acceptance is irreversible. A failed snapshot write must never turn it into an unsent message.
       try {
@@ -871,15 +890,14 @@ export default class WorkbenchThreadStateController {
         ? { profileId: entry.profileId, settings: null } : null;
     if (refresh && link) {
       if (!this.options.readComposerProfiles) throw new Error("The daemon composer profile catalogue is unavailable.");
-      // A deleted definition, or a linked thread definition whose provider drifted, previews the saved Custom snapshot.
+      // A deleted definition, or a linked thread definition whose provider drifted from the saved selection, previews the saved
+      // Custom snapshot: editing a profile never moves the threads linked to it onto another provider.
+      const savedHarness = link.settings?.harness ?? threadProvider;
       selection = resolveLinkedProfileSelection((await this.options.readComposerProfiles()).profiles, link,
-        threadProvider ? { harness: threadProvider } : undefined);
+        slot.kind === "thread" && savedHarness ? { harness: savedHarness } : undefined);
     }
     if (!selection || !selection.settings.model.trim()
       && (slot.kind === "thread" || selection.kind !== "custom" || selection.settings.harness !== "opencode")) return null;
-    if (threadProvider && selection.settings.harness !== threadProvider) {
-      throw new Error("The daemon composer profile harness does not match the thread.");
-    }
     return WorkbenchComposerProfileSelectionSchema.parse(selection);
   }
 
@@ -902,8 +920,7 @@ export default class WorkbenchThreadStateController {
     } else {
       const key = getThreadDisplayThreadKey(slot.threadId);
       const entry = state.entries.get(key);
-      if (!entry || entry.entryKind === "draft" || selection.settings.harness !== entry.provider
-        || !selection.settings.model.trim()) return false;
+      if (!entry || entry.entryKind === "draft" || !selection.settings.model.trim()) return false;
       state.entries.set(key, { ...entry, profile: selection });
     }
     return true;

@@ -1,9 +1,12 @@
 /*
  * Exports:
  * - transformCoreTranscriptItem: convert core transcript items to relational mutations.
- * - transformContextCompaction: write one context compaction's Workbench-owned state, with the handoff a completion delivers.
+ * - transformContextCompaction: write one context compaction's Workbench-owned state, with the handoff a completion delivers and the
+ *   profiles a provider-switching compaction moves between.
  */
-import type { ContextCompactionStatus, ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
+import type {
+  ContextCompactionProviderSwitch, ContextCompactionStatus, ThreadItem,
+} from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { ContextCompactionHandoff } from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import type { WorkbenchFileChangeItem } from "workbench-shared/workbench/thread/workbench-file-change";
 import { itemTables } from "../workbench-database-schema.ts";
@@ -26,8 +29,11 @@ function itemLifecycleState(lifecycle: WorkbenchTranscriptItemTransformContext["
 export function transformContextCompaction(
   itemId: number,
   outcome: ContextCompactionStatus | "interrupted",
-  handoff?: ContextCompactionHandoff,
-  handoffDeliveredAt: number | null = null,
+  { handoff, handoffDeliveredAt = null, providerSwitch }: {
+    handoff?: ContextCompactionHandoff | undefined;
+    handoffDeliveredAt?: number | null;
+    providerSwitch?: ContextCompactionProviderSwitch | undefined;
+  } = {},
 ): WorkbenchTranscriptItemTransform {
   return {
     itemType: "contextCompaction",
@@ -45,6 +51,17 @@ export function transformContextCompaction(
       ...handoff ? [insertRow(itemTables.threadItemContextCompactionHandoffs, {
         item_id: itemId, narrative_from: handoff.narrativeFrom, handoff_text: handoff.text, delivered_at: handoffDeliveredAt,
       })] : [],
+      ...providerSwitch ? (["from", "to"] as const).map(side => {
+        const profile = providerSwitch[side];
+        return upsertRow(itemTables.threadItemContextCompactionSwitchProfiles, {
+          item_id: itemId, side, harness_id: profile.harness, profile_name: profile.name,
+          agent_path: profile.agentPath, agent_label: profile.agentLabel, model: profile.model, model_label: profile.modelLabel,
+          reasoning_effort: profile.reasoningEffort, service_tier: profile.serviceTier,
+        }, {
+          conflictColumns: ["item_id", "side"],
+          updateColumns: ["harness_id", "profile_name", "agent_path", "agent_label", "model", "model_label", "reasoning_effort", "service_tier"],
+        });
+      }) : [],
     ],
   };
 }

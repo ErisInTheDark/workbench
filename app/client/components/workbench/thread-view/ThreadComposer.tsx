@@ -48,6 +48,7 @@ import { NetworkAccessDecision } from "workbench-shared/workbench/network/networ
 import { useThread } from "../use-thread";
 import AutoCompactSendBadge, { autoCompactSendLabel } from "./AutoCompactSendBadge";
 import AutoCompactSendMenu from "./AutoCompactSendMenu";
+import { ThreadAutoCompactCauses } from "workbench-shared/workbench/settings/thread-auto-compact";
 import SendActionBadge from "./SendActionBadge";
 import useComposer from "../use-composer";
 import { DraftIdSchema, ThreadReferenceSchema } from "workbench-shared/workbench/identity";
@@ -332,10 +333,13 @@ export default function ThreadComposer ({
   const hasSendableInput = Boolean(trimmedValue || attachments.length || references.length);
   const willStayInCreate = thread.isDraft && isShiftPressed && hasSendableInput && !isSendDisabled;
   const autoCompactCause = thread.autoCompactCause ?? null;
-  const sendCompactCause = hasSendableInput && !isSendDisabled && !isShiftPressed ? autoCompactCause : null;
+  // Shift skips compaction, except a staged provider switch, which only compaction can make.
+  const autoCompactSkippable = !autoCompactCause || ThreadAutoCompactCauses.skippable(autoCompactCause);
+  const compactsDespiteShift = !isShiftPressed || !autoCompactSkippable;
+  const sendCompactCause = hasSendableInput && !isSendDisabled && compactsDespiteShift ? autoCompactCause : null;
   const willAutoCompactOnSend = Boolean(sendCompactCause);
   const compactSendHold = useCompactSendHold(willAutoCompactOnSend, onCompactSendHoldChange);
-  const resumeCompactCause = canRecoverInterruptedTurn && !isRecoveringInterruptedTurn && hasEffectiveProfile && !isShiftPressed
+  const resumeCompactCause = canRecoverInterruptedTurn && !isRecoveringInterruptedTurn && hasEffectiveProfile && compactsDespiteShift
     ? autoCompactCause : null;
   const willAutoCompactOnResume = Boolean(resumeCompactCause);
   const sendButtonLabel = isSending
@@ -558,7 +562,7 @@ export default function ThreadComposer ({
   const resumeButtonLabel = isRecoveringInterruptedTurn ? "Resuming thread"
     : autoCompactSendLabel("Resume thread", resumeCompactCause);
   const resumeButton = !canRecoverInterruptedTurn ? null
-    : resumeCompactCause && isMobileTextInput ? (
+    : resumeCompactCause && autoCompactSkippable && isMobileTextInput ? (
       <AutoCompactSendMenu label="Resume" cause={resumeCompactCause} Icon={PlayIcon} iconSize={18}
         onSend={skipAutoCompact => { void recoverInterruptedTurn(skipAutoCompact); }} />
     ) : (
@@ -776,7 +780,7 @@ export default function ThreadComposer ({
                   {composerSettings.ribbon}
                   <div className="flex shrink-0 items-center gap-2">
                     {leadingActions}
-                    {sendCompactCause && isMobileTextInput ? (
+                    {sendCompactCause && autoCompactSkippable && isMobileTextInput ? (
                       <AutoCompactSendMenu label={sendLabel} cause={sendCompactCause} onSend={skipAutoCompact => { void submit(skipAutoCompact); }} />
                     ) : <PrimaryButton
                       type="submit"

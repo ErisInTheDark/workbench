@@ -389,7 +389,10 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     }
     mark("history");
     const entry = await this.options.state.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId);
-    const settings = entry && entry.entryKind !== "draft" ? entry.profile?.settings : null;
+    const applied = entry && entry.entryKind !== "draft" ? await this.options.state.controller.readComposerProfileSnapshot({
+      kind: "thread", projectId: identity.projectId, threadId: identity.threadId,
+    }, "claude") : null;
+    const settings = applied?.settings ?? null;
     const contextWindow = await this.launchContextWindow(settings);
     const instructionInput = this.instructionInputFor(identity, binding, settings, input.context ?? {}, entry?.entryKind === "subagent" ? entry.name : null);
     const instructions = await this.options.buildInstructions(instructionInput);
@@ -476,9 +479,11 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     if (!turn) throw new Error("Claude turn admission did not materialise a turn.");
     const warnings = started.warning ? [started.warning] : [];
     try {
-      if (entry && entry.entryKind !== "draft" && entry.profile) {
-        await this.options.state.recordAppliedTurnProfile(identity.threadId, turnId, entry.profile);
-        await this.options.state.controller.recordAcceptedSelection(entry.profile, Date.now());
+      if (applied) {
+        await this.options.state.recordAppliedTurnProfile(identity.threadId, turnId, applied);
+        if (entry && entry.entryKind !== "draft" && applied.settings.harness === entry.profile?.settings.harness) {
+          await this.options.state.controller.recordAcceptedSelection(applied, Date.now());
+        }
       }
     } catch (error) {
       const warning = `Turn accepted, but its profile history or recency could not be saved: ${
@@ -525,12 +530,15 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     });
   }
 
-  /** A new Claude session id in the same folder; the CLI creates its log at the first launch, with that launch's instructions. */
+  /**
+   * A new Claude session id in the folder the thread runs in, whichever provider runs it now; the CLI creates its log at the first
+   * launch, with that launch's instructions.
+   */
   async replaceSession(threadId: string) {
     const identity = await this.identity(threadId);
     if (this.live.has(identity.threadId)) throw new Error("Claude cannot change sessions during an active turn.");
-    const binding = identity.bindings.find(value => value.harness === "claude");
-    if (!binding) throw new Error("Claude thread has no native session identity.");
+    const binding = identity.bindings[0];
+    if (!binding) throw new Error("The thread has no native session identity.");
     // An unused fresh session from an earlier compaction is superseded by this one.
     if (binding.pending) await this.options.identities.releaseReplacementBinding({ threadId: identity.threadId, native: binding });
     await this.options.identities.reserveReplacementBinding({

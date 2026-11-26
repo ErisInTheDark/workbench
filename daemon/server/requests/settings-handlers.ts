@@ -167,6 +167,8 @@ export const settingsRequestHandlers = defineDaemonRequestHandlers({
     await validateContextWindow(context, selection.data.settings, previous?.settings ?? null);
     const ok = await context.owners.profileTargets.setComposerProfileTarget(target, selection.data);
     if (!ok) throw new InvalidParamsError("The composer profile target does not exist or rejects these settings.");
+    // A selection on another provider stages a switch, which the send button shows as a due compaction.
+    if (target.kind === "thread") await context.owners.autoCompact?.refreshObserved([target.threadId]);
     return { ok: true };
   },
   "profiles/delete": async (params, { owners }) => await owners.profiles.mutate({ kind: "delete", profileId: requiredString(params, "profileId") }),

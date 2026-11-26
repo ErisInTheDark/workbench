@@ -230,6 +230,17 @@ test("a fresh session is created in the current folder with the profile's model 
   assert.deepEqual((created[0] as { model: object }).model, { providerID: "openai", id: "gpt", variant: "high" });
 });
 
+/** Fixture entries hold the selection an OpenCode turn applies, as the real state controller answers for its own provider. */
+function withAppliedProfile<State extends { controller: { getCanonicalThreadEntry: () => Promise<{ profile?: unknown } | null> } }>(state: State) {
+  return {
+    ...state,
+    controller: {
+      readComposerProfileSnapshot: async () => (await state.controller.getCanonicalThreadEntry())?.profile ?? null,
+      ...state.controller,
+    },
+  };
+}
+
 function operations(
   client: object,
   transcript: object,
@@ -303,12 +314,12 @@ function operations(
         },
       }),
     } as never,
-    state: {
+    state: withAppliedProfile({
       controller: { getCanonicalThreadEntry: async () => null },
       installCreatedProfile: async () => undefined,
       recordAppliedTurnProfile: async () => undefined,
       ...state,
-    } as never,
+    }) as never,
     managed: {
       creation: () => ({
         metadata: { workbench: { managed: true, provider: "opencode", version: 1 } },

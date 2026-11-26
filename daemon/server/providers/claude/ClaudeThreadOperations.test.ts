@@ -146,6 +146,7 @@ function fixture({
         entryKind: subagentName ? "subagent" : "thread", name: subagentName,
         lifecycle: { kind: "working" }, profile,
       }),
+      readComposerProfileSnapshot: async () => profile,
       recordAcceptedSelection: async (applied: typeof selection) => {
         usage.push(applied.settings.model);
         if (failUsage) throw new Error("history unavailable");

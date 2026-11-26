@@ -170,13 +170,9 @@ export default class WorkbenchComposerProfileController {
     return linked && linked.harness === selection.settings?.harness
       ? selection : withApprovalMode({ kind: "custom", settings: selection.settings }, selection.approvalMode);
   }
-  /** A materialized thread's provider, which its saved selection runs on; null for drafts and new threads. */
-  getThreadProvider(slot: WorkbenchComposerProfileSlot): WorkbenchHarness | null {
-    return slot.kind === "thread" ? this.getSelection(slot).settings?.harness ?? null : null;
-  }
   getSelectedProfile(slot: WorkbenchComposerProfileSlot) { const selection = this.getDisplaySelection(slot); return selection.kind === "profile" ? this.getProfile(selection.profileId) : null; }
-  getVisibleProfiles(projectId: string | null, harness?: WorkbenchHarness | null) {
-    return this.profiles.filter((profile) => (!harness || profile.harness === harness) && (profile.scope.kind === "global" || profile.scope.projectId === projectId));
+  getVisibleProfiles(projectId: string | null) {
+    return this.profiles.filter((profile) => profile.scope.kind === "global" || profile.scope.projectId === projectId);
   }
 
   resolveSettings(slot: WorkbenchComposerProfileSlot) {
@@ -323,9 +319,8 @@ export default class WorkbenchComposerProfileController {
   }
   selectProfile(slot: WorkbenchComposerProfileSlot, profileId: string) {
     const profile = this.getProfile(profileId);
-    // A materialized thread cannot change provider; a draft retargets to the profile's provider.
-    const threadProvider = this.getThreadProvider(slot);
-    if (!profile || (threadProvider && profile.harness !== threadProvider)) return false;
+    // A draft retargets to the profile's provider; a materialized thread's next turn or compaction moves it there.
+    if (!profile) return false;
     void this.persistSelection(slot, { kind: "profile", profileId, settings: cloneSettings(profile) });
     return true;
   }

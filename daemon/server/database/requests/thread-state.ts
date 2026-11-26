@@ -41,6 +41,9 @@ export const threadStateRequests = {
       new WorkbenchTurnProfileRepository(database).record(threadId, turnId, profile);
     },
   }),
+  readLatestTurnProfile: defineDatabaseRequest({
+    ...stateRead, run: ({ database }, threadId: string, harness: string) => new WorkbenchTurnProfileRepository(database).latest(threadId, harness),
+  }),
   readThreadStateNavigationSummary: defineDatabaseRequest({
     ...stateRead, run: (context, projectId: ProjectId) => inTransaction(context, state => state.readNavigationSummary(projectId)),
   }),

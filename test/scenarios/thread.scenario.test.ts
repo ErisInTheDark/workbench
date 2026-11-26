@@ -23,6 +23,7 @@ import IsolatedWorkbench, {
 import FakeThreadModelServer, { type FakeThreadWire } from "./FakeThreadModelServer";
 import ProviderThreadJourney, { SharedRuntimeCheckpoints } from "./ProviderThreadJourney";
 import { runProviderRelocation } from "./provider-relocation-journey";
+import { runProviderSwitch } from "./provider-switch-journey";
 import { parseThreadTestArguments, type ThreadTestMode } from "../thread-test-arguments";
 import {
   createProviderBoundaryJourney, PROVIDER_SEARCH_PROOF, PROVIDER_SEARCH_PROOF_FILE, PROVIDER_SHELL_PROOF_FILE,
@@ -1192,6 +1193,24 @@ test("selected providers complete the shared thread boundary journey in one clon
     }));
     const relocationFailures = relocations.filter(result => result.status === "rejected").map(result => result.reason);
     if (relocationFailures.length) throw new AggregateError(relocationFailures, "Provider relocations failed.");
+    // Scripted models only, one at a time around the ring, so each provider's script stays in order.
+    const switchable = selectedProviders.filter(provider => fakeModels[provider]);
+    const side = (provider: Provider) => {
+      const { agentPath, agentSource, harness, model, reasoningEffort, serviceTier, contextWindowTokens } = profiles[provider]!;
+      return {
+        provider, fakeModel: fakeModels[provider]!,
+        selection: { kind: "profile" as const, profileId: profiles[provider]!.id,
+          settings: { agentPath, agentSource, harness, model, reasoningEffort, serviceTier, contextWindowTokens } },
+      };
+    };
+    if (switchable.length > 1) {
+      for (const [index, provider] of switchable.entries()) {
+        await runProviderSwitch({
+          runtime, projectId: project.id, signal: scenarioSignal,
+          from: side(provider), to: side(switchable[(index + 1) % switchable.length]!),
+        });
+      }
+    }
   } catch (error) {
     failed = true;
     const failure = error instanceof Error ? error : new Error("Shared provider scenario failed.");

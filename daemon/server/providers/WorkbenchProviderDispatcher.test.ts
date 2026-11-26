@@ -247,7 +247,7 @@ test("user and agent messages on every provider share compact-before-start admis
       });
       const owner = new WorkbenchThreadAutoCompactController(admission, queue, {
         readSettings: async () => THREAD_AUTO_COMPACT_DEFAULTS,
-        readEvidence: async () => ({ harness: "opencode", activityAt: 0, contextTokens: 200_000 }),
+        readEvidence: async () => ({ harness: "opencode", nextHarness: null, activityAt: 0, contextTokens: 200_000 }),
         readRuntime: async () => ({ latestTurn: { id: "previous" }, status: active ? "active" : "idle", turnLive: active }),
         publish: () => {},
         now: () => 30 * 60_000,
@@ -299,7 +299,7 @@ test("user bypass skips Workbench compaction and is stripped before provider sub
   const admission = new WorkbenchThreadAdmissionController();
   const owner = new WorkbenchThreadAutoCompactController(admission, compaction, {
     readSettings: async () => THREAD_AUTO_COMPACT_DEFAULTS,
-    readEvidence: async () => ({ harness: "opencode", activityAt: 0, contextTokens: 200_000 }),
+    readEvidence: async () => ({ harness: "opencode", nextHarness: null, activityAt: 0, contextTokens: 200_000 }),
     readRuntime: async () => ({ latestTurn: { id: "previous" }, status: "idle", turnLive: false }),
     publish: () => {},
     now: () => 30 * 60_000,
@@ -338,7 +338,7 @@ test("a compaction queue's delivery admits inside the admission its compaction h
   const admission = new WorkbenchThreadAdmissionController();
   const owner = new WorkbenchThreadAutoCompactController(admission, compaction, {
     readSettings: async () => THREAD_AUTO_COMPACT_DEFAULTS,
-    readEvidence: async () => ({ harness: "opencode", activityAt: 0, contextTokens: 200_000 }),
+    readEvidence: async () => ({ harness: "opencode", nextHarness: null, activityAt: 0, contextTokens: 200_000 }),
     readRuntime: async () => ({ latestTurn: { id: "previous" }, status: "idle", turnLive: false }),
     publish: () => {},
     now: () => 30 * 60_000,

@@ -10,7 +10,8 @@ import { getWorkbenchAgentPathLabel } from "workbench-shared/workbench/agent-pat
 import { useWorkbenchComposerProfiles } from "../WorkbenchComposerProfileContext";
 import PressDragMenu, { type PressDragMenuItem } from "../../ui/PressDragMenu";
 import { BotIcon, ZapIcon } from "../workbench-icons";
-import { getComposerProfileDisplayLabel } from "./composer-profile-label";
+import ComposerProfileLabel from "./ComposerProfileLabel";
+import { getComposerProfileDisplayParts, type ComposerProfileDisplayParts } from "./composer-profile-label";
 import { composerProfileRecency, orderComposerProfiles } from "./composer-profile-order";
 import ThreadHarnessControl from "./ThreadHarnessControl";
 import { formatProfileContext } from "./ThreadProfileEditor";
@@ -23,8 +24,9 @@ export default function ThreadProfileQuickPicker({
   fallbackSettings: WorkbenchComposerSettings;
   agents: readonly WorkbenchAgentOption[];
   models: readonly WorkbenchModelOption[];
+  /** Plain text naming the selection for its accessible name. */
   label: string;
-  selectedLabel: string | null;
+  selectedLabel: ComposerProfileDisplayParts | null;
   onEdit: (trigger: HTMLElement, ribbon: HTMLElement) => void;
   onOpen: () => void;
 }) {
@@ -36,7 +38,7 @@ export default function ThreadProfileQuickPicker({
   const getItems = (): PressDragMenuItem[] => {
     const selection = profiles.controller.getDisplaySelection(slot);
     const selected = profiles.controller.getSelectedProfile(slot);
-    const visible = profiles.controller.getVisibleProfiles(slot.projectId, profiles.controller.getThreadProvider(slot));
+    const visible = profiles.controller.getVisibleProfiles(slot.projectId);
     const available = selected && !visible.some(profile => profile.id === selected.id) ? [...visible, selected] : visible;
     return [
       { id: "edit", content: "Edit profiles" },
@@ -44,14 +46,14 @@ export default function ThreadProfileQuickPicker({
         const agent = agents.find(entry => entry.path === profile.agentPath)?.name
           ?? getWorkbenchAgentPathLabel(profile.agentPath) ?? "Default agent";
         const model = profile.harness === fallbackSettings.harness ? models.find(entry => entry.id === profile.model) : null;
-        const name = getComposerProfileDisplayLabel(profile, agent, model?.displayName);
+        const name = getComposerProfileDisplayParts(profile, agent, model?.displayName);
         const recency = composerProfileRecency(profile);
         return {
           id: `profile:${profile.id}`,
           checked: selection.kind === "profile" && selection.profileId === profile.id,
           content: <>
             <span className="flex w-full min-w-0 items-baseline gap-3">
-              <span className="min-w-0 truncate font-semibold text-text">{name}</span>
+              <ComposerProfileLabel className="font-semibold text-text" label={name} />
               <span className="ml-auto shrink-0 text-xs font-normal text-fg/muted">
                 <WorkbenchRelativeTime label={profile.lastUsedAt == null ? "Last edited" : "Last used"} timestampMs={recency} />
               </span>
@@ -86,6 +88,6 @@ export default function ThreadProfileQuickPicker({
     }}
   >
     <BotIcon className="shrink-0" size={18} />
-    {selectedLabel ? <span className="truncate font-semibold">{selectedLabel}</span> : null}
+    {selectedLabel ? <ComposerProfileLabel className="font-semibold" label={selectedLabel} /> : null}
   </PressDragMenu>;
 }

@@ -10,7 +10,7 @@
  * - projectWorkbenchToolOutput: reconstruct typed context for persistence and projection.
  * - projectWorkbenchFileChange: reconstruct attempted changes and owned recovery findings.
  */
-import type { JsonValue, ThreadItem } from "../../thread/workbench-thread-items.ts";
+import type { JsonValue, ThreadItem, ThreadProfileSnapshot } from "../../thread/workbench-thread-items.ts";
 import { readRetainedTranscriptIdentityKind } from "../../thread/retained-transcript-identity.ts";
 import type {
   WorkbenchUserInputRequest,
@@ -561,9 +561,13 @@ function projectItem(
     case "contextCompaction": {
       const owner = one(indexes.contextCompactions.get(itemId) ?? [], "threadItemContextCompactions", itemId);
       const handoff = indexes.contextCompactionHandoffs.get(itemId)?.[0];
+      const switched = indexes.contextCompactionSwitchProfiles.get(itemId) ?? [];
+      const from = switched.find(row => row.side === "from");
+      const to = switched.find(row => row.side === "to");
       return {
         id: itemId, type: "contextCompaction", status: owner.state,
         ...handoff ? { handoff: { narrativeFrom: handoff.narrative_from, text: handoff.handoff_text } } : {},
+        ...from && to ? { providerSwitch: { from: switchProfile(from), to: switchProfile(to) } } : {},
       };
     }
     case "unknown": {
@@ -578,6 +582,13 @@ function projectItem(
   }
 }
 
+function switchProfile(row: NonNullable<Rows["threadItemContextCompactionSwitchProfiles"]>[number]): ThreadProfileSnapshot {
+  return {
+    harness: row.harness_id, name: row.profile_name, agentPath: row.agent_path, agentLabel: row.agent_label,
+    model: row.model, modelLabel: row.model_label, reasoningEffort: row.reasoning_effort, serviceTier: row.service_tier,
+  };
+}
+
 function createIndexes(rows: Rows, sourceIdsByItemId: ReadonlyMap<number, string>) {
   return {
     approvalActions: byItem(rows.threadApprovalCommandActions, sourceIdsByItemId),
@@ -590,6 +601,7 @@ function createIndexes(rows: Rows, sourceIdsByItemId: ReadonlyMap<number, string
     collaborationStates: byItem(rows.threadCollaborationAgentStates, sourceIdsByItemId),
     contextCompactions: byItem(rows.threadItemContextCompactions, sourceIdsByItemId),
     contextCompactionHandoffs: byItem(rows.threadItemContextCompactionHandoffs ?? [], sourceIdsByItemId),
+    contextCompactionSwitchProfiles: byItem(rows.threadItemContextCompactionSwitchProfiles ?? [], sourceIdsByItemId),
     dynamicContent: byItem(rows.threadCallableDynamicContent, sourceIdsByItemId),
     fileChangeItems: byItem(rows.threadItemFileChanges, sourceIdsByItemId),
     fileChanges: byItem(rows.threadFileChanges, sourceIdsByItemId),

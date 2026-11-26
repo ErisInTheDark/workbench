@@ -55,6 +55,7 @@ export const transcriptSnapshotTables = Object.freeze({
   threadFileChangeCandidates: itemTables.threadFileChangeCandidates,
   threadItemContextCompactions: itemTables.threadItemContextCompactions,
   threadItemContextCompactionHandoffs: itemTables.threadItemContextCompactionHandoffs,
+  threadItemContextCompactionSwitchProfiles: itemTables.threadItemContextCompactionSwitchProfiles,
   threadItemUnknown: itemTables.threadItemUnknown,
   threadItemToolOutputs: itemTables.threadItemToolOutputs,
   threadToolOutputParts: itemTables.threadToolOutputParts,
