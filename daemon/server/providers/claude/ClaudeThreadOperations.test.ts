@@ -1,7 +1,10 @@
-/* Exports: none. Protect Claude admission, missing-runtime rejection, a lifecycle-stable system prompt, context, fresh sessions after compaction, pre-history rename/delete, thread interruption, turn liveness and reload adoption identity. */
+/* Exports: none. Protect Claude admission, missing-runtime rejection, a lifecycle-stable system prompt, context, fresh sessions after compaction, pre-history and post-compaction rename/delete, thread interruption, turn liveness and reload adoption identity. */
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { test } from "node:test";
-import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { getSessionInfo, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import {
   NativeThreadIdSchema, NativeTurnIdSchema, ProjectIdSchema, TurnReferenceSchema, WorkbenchItemIdSchema,
   WorkbenchThreadIdSchema, WorkbenchTurnIdSchema,
@@ -445,7 +448,7 @@ test("a Claude thread without native history renames and deletes without its unw
   Object.assign(owner, {
     identity: async () => ({
       threadId, projectId, projectRoot: "C:/repo",
-      bindings: [{ harness: "claude", nativeLocation: "C:/repo", nativeThreadId: "00000000-0000-4000-8000-0000000000aa" }],
+      bindings: [{ harness: "claude", nativeLocation: "C:/repo", nativeThreadId: "00000000-0000-4000-8000-0000000000aa", pending: true }],
     }),
     read: async () => ({ turns: [], createdAt: 1 }),
   });
@@ -453,6 +456,48 @@ test("a Claude thread without native history renames and deletes without its unw
   assert.deepEqual(titles, ["Child task"]);
   assert.deepEqual(observed, ["Child task"]);
   await owner.delete(threadId);
+});
+
+test("a compacted Claude thread renames and deletes its written session, not the unlaunched replacement", async (t) => {
+  const config = await WorkbenchTemporaryDirectory.create("claude-config-");
+  const previousConfig = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = config.path;
+  t.after(async () => {
+    if (previousConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = previousConfig;
+    await config.dispose();
+  });
+  const cwd = path.join(config.path, "repo");
+  const written = "00000000-0000-4000-8000-0000000000bb";
+  const sessionFile = path.join(config.path, "projects", cwd.replace(/[^A-Za-z0-9]/gu, "-"), `${written}.jsonl`);
+  await fs.mkdir(path.dirname(sessionFile), { recursive: true });
+  await fs.writeFile(sessionFile, `${JSON.stringify({
+    type: "user", uuid: "00000000-0000-4000-8000-0000000000cc", sessionId: written, cwd,
+    timestamp: new Date(0).toISOString(), message: { role: "user", content: "hello" },
+  })}\n`);
+  const titles: string[] = [];
+  const owner = new ClaudeThreadOperations({
+    daemonOrigin: "http://127.0.0.1:1",
+    sessions: new ClaudeSessionHost({ viewsRoot: null }),
+    signal: new AbortController().signal,
+    transcript: { rename: async (_threadId: string, _project: unknown, title: string) => { titles.push(title); } },
+    identities: { observe: async () => {} },
+  } as never);
+  Object.assign(owner, {
+    identity: async () => ({
+      threadId, projectId, projectRoot: cwd,
+      bindings: [
+        { harness: "claude", nativeLocation: cwd, nativeThreadId: "00000000-0000-4000-8000-0000000000aa", pending: true },
+        { harness: "claude", nativeLocation: cwd, nativeThreadId: written, pending: false },
+      ],
+    }),
+    read: async () => ({ turns: [{ id: turnId }], createdAt: 1 }),
+  });
+  await owner.rename(threadId, "Reverted title");
+  assert.deepEqual(titles, ["Reverted title"]);
+  assert.equal((await getSessionInfo(written, { dir: cwd }))?.customTitle, "Reverted title");
+  await owner.delete(threadId);
+  assert.equal(await getSessionInfo(written, { dir: cwd }), undefined);
 });
 
 for (const fails of [false, true]) {

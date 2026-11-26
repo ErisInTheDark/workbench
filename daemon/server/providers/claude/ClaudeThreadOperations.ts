@@ -504,8 +504,8 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     const binding = identity.bindings.find(value => value.harness === "claude");
     if (!binding) throw new Error("Claude thread has no native session identity.");
     const thread = await this.read(threadId);
-    // The CLI writes the native session file on the first turn; before that only the canonical title exists.
-    if (thread.turns.at(-1)) await renameSession(binding.nativeThreadId, title, { dir: binding.nativeLocation });
+    const written = writtenSession(identity);
+    if (written) await renameSession(written.nativeThreadId, title, { dir: written.nativeLocation });
     // Public thread timestamps are seconds; canonical transcript observations use integer milliseconds.
     const createdAt = Math.round(thread.createdAt * 1000);
     try {
@@ -551,9 +551,9 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
 
   async delete(threadId: string) {
     const identity = await this.identity(threadId);
-    const binding = identity.bindings.find(value => value.harness === "claude");
-    if (!binding) throw new Error("Claude thread has no native session identity.");
-    if ((await this.read(threadId)).turns.at(-1)) await deleteSession(binding.nativeThreadId, { dir: binding.nativeLocation });
+    if (!identity.bindings.some(value => value.harness === "claude")) throw new Error("Claude thread has no native session identity.");
+    const written = writtenSession(identity);
+    if (written) await deleteSession(written.nativeThreadId, { dir: written.nativeLocation });
   }
 
   async interrupt(threadId: string) {
@@ -665,3 +665,11 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
 }
 
 type ClaudeIdentity = Awaited<ReturnType<ClaudeThreadOperations["identity"]>>;
+
+/**
+ * The newest Claude session that ran a turn. The CLI writes a session's log only at its first launch, so a pending binding
+ * (fresh thread, or compaction replacement awaiting its first turn) has no native session to rename or delete.
+ */
+function writtenSession(identity: ClaudeIdentity) {
+  return identity.bindings.find(value => value.harness === "claude" && !value.pending) ?? null;
+}
