@@ -11,6 +11,7 @@
  * - FlameIcon: agent feedback importance glyph.
  * - StarIcon/StarOffIcon: emphasise and de-emphasise model choices.
  * - BotIcon: composer profile glyph.
+ * - BotCreateIcon/BotStopIcon/BotSettleIcon: subagent create, stop and settle glyphs.
  * - CodexIcon/CopilotIcon/OpenCodeIcon/ClaudeIcon/HarnessIcon: harness identity glyphs.
  * - CommandCodeIcon/SyntheticIcon: brand glyphs of providers reached through OpenCode.
  * - BookIcon/BookBookmarkIcon/BookSearchIcon and dashed variants: Thread Recall activity and empty-result glyphs.
@@ -312,7 +313,26 @@ export function BookSearchDashedIcon(props: IconProps) {
 
 export function BotIcon(props: IconProps) {
   return <SvgIcon {...props}>
-    <path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" />
+    <path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" />
+    <path d="M15 13v2" /><path d="M9 13v2" />
+  </SvgIcon>;
+}
+export function BotCreateIcon(props: IconProps) {
+  return <SvgIcon {...props}>
+    <path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" />
+    <line x1="9" y1="14" x2="15" y2="14" /><line x1="12" y1="16" x2="12" y2="12" />
+  </SvgIcon>;
+}
+export function BotStopIcon(props: IconProps) {
+  return <SvgIcon {...props}>
+    <path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" />
+    <line x1="9" y1="12" x2="15" y2="16" /><line x1="9" y1="16" x2="15" y2="12" />
+  </SvgIcon>;
+}
+export function BotSettleIcon(props: IconProps) {
+  return <SvgIcon {...props}>
+    <path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" />
+    <line x1="9" y1="14" x2="11" y2="16" /><line x1="11" y1="16" x2="15" y2="12" />
   </SvgIcon>;
 }
 

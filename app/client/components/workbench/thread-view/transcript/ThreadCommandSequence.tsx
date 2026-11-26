@@ -71,7 +71,7 @@ export function ThreadMcpItem ({ itemTimeline, item }: { item: McpItem; itemTime
       renderRecallRecord={(record) => <ThreadRecallItem record={record} />}
       renderSubagentActivity={({ subagent, thread }) => <SubagentActivity fallbackThread={thread} subagent={subagent} />}
       route={specialized}
-      subagents={transcript.subagents}
+      subagentScope={transcript}
       threadId={transcript.threadId}
     />
   ) : (

@@ -56,6 +56,7 @@ export type WorkbenchAgentCommandResponseKind =
   | "subagent-create"
   | "subagent-list"
   | "subagent-settle"
+  | "subagent-wait"
   | "thread-status"
   | "thread-refresh"
   | "thread-title-get"

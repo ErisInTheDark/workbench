@@ -373,7 +373,7 @@ function renderSpecialized(
                 relatedThreadsById: {},
                 renderRecallRecord: () => null,
                 route,
-                subagents: [],
+                subagentScope: { subagentIdentities: [], subagents: [] },
                 threadId: "thread-one",
               }),
               cwd: "C:/workspace",

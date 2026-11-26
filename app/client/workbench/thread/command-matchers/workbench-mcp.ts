@@ -13,6 +13,7 @@
  * - readMcpTextContent: one MCP result content part's text.
  * - isWorkbenchFileRemoval/getWorkbenchFileRemovalChanges: present wb rm calls as file-change deletes.
  * - isUserStoppableWorkbenchMcpCall: a running wb call the user can stop from its own row.
+ * - isWorkbenchMcpServer: whether an MCP server name is Workbench's own.
  */
 import type { JsonValue, ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { readWorkbenchDeferredCall } from "workbench-shared/workbench/mcp/mcp-server-settings";
@@ -74,7 +75,7 @@ export type WorkbenchMcpShellWaitCommandItem = CommandExecutionItem & { shell: C
 
 const ShellCallInputSchema = getWorkbenchShellInputSchema({ parallel: false, yields: true });
 
-function isWorkbenchMcpServer(server: string) {
+export function isWorkbenchMcpServer(server: string) {
   return server === "wb" || server === "wbex";
 }
 

@@ -231,14 +231,15 @@ for (const order of ["child-first", "parent-first", "during-read", "cancel", "re
       lifecycle: { kind: "completed", reason: "agentCompleted", settled: false, agent: { agentStatus: "completed" } },
     });
     const result = await parentWait;
-    assert.deepEqual(result, { id: 1, result: { output: "mira is waiting for a message from you." } });
+    const mira = { directSubagentIndex: 0, name: "mira", parentThreadId: callerThreadId, threadId: childId };
+    assert.deepEqual(result, { id: 1, result: { output: "mira is waiting for a message from you.", subagentIdentities: [mira] } });
     assert.equal(messages.isWaitingFor(childId, callerThreadId), true);
     assert.equal(stateListener, undefined);
     assert.equal(messageSubscriptions, 0);
     assert.deepEqual(await controller.handleRequest({
       id: 3, method: "workbench/subagent/wait",
       params: { callerThreadId, cwd, threadIds: [childId], yieldUntil: Date.now() + 60_000 },
-    }), { id: 3, result: { output: "mira is waiting for a message from you." } });
+    }), { id: 3, result: { output: "mira is waiting for a message from you.", subagentIdentities: [mira] } });
     messages.receive(childId, { senderThreadId: callerThreadId, senderName: "parent", message: "continue" });
     assert.equal((await childWait)?.kind, "message");
   });

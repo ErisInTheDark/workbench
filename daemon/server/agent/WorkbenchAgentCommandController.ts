@@ -6,6 +6,7 @@ import { defaultProviderKey } from "workbench-shared/workbench/provider/provider
 import type http from "node:http";
 import { requestDisconnectAbort } from "workbench-shared/http/request-disconnect-abort";
 import type { NativeThreadId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import { SUBAGENT_IDENTITIES_KEY } from "workbench-shared/workbench/thread/subagent-identity";
 
 import {
   parseWorkbenchAgentCliCommand,
@@ -613,10 +614,14 @@ export default class WorkbenchAgentCommandController {
       return Response.json({ error: response.error.message }, { status: 400 });
     }
     const result = response.result && typeof response.result === "object"
-      ? response.result as { output?: unknown }
+      ? response.result as { output?: unknown; [SUBAGENT_IDENTITIES_KEY]?: unknown }
       : null;
     if (typeof result?.output !== "string") {
       return Response.json({ error: `Workbench subagent ${action} returned no output.` }, { status: 400 });
+    }
+    // A text answer naming children travels with their identities; the CLI adapter prints only the text.
+    if (Array.isArray(result[SUBAGENT_IDENTITIES_KEY])) {
+      return Response.json({ text: result.output, [SUBAGENT_IDENTITIES_KEY]: result[SUBAGENT_IDENTITIES_KEY] });
     }
     return new Response(result.output, {
       headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" },

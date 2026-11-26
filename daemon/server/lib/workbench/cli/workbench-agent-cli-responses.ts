@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchAgentCliAdaptedResponse: semantic stdout, stderr, exit status and optional typed MCP facts.
  * - adaptWorkbenchAgentCliResponse: convert known server envelopes into command-oriented output; a `tool-result` envelope
- *   (`{ text, structuredContent }`) prints its text and carries its structure to MCP.
+ *   (`{ text, structuredContent }`) prints its text and carries its structure to MCP, as do subagent identities in any answer.
  */
 import type { WorkbenchAgentCliRequest } from "./workbench-agent-cli-commands.ts";
 import { renderGitArcResponse } from "./git-arc-output";
@@ -10,6 +10,7 @@ import { renderSubagentListOutput, renderSubagentSettleOutput, type SubagentLane
 import type { WorkbenchSubagentSummary } from "workbench-shared/types";
 import { createGitArcOperationRejected, formatGitArcFailureReceipt, GitArcFailureEnvelopeSchema } from "workbench-shared/workbench/git/git-arc-failures";
 import type { GitArcMcpResult } from "workbench-shared/workbench/git/git-arc-mcp-result";
+import { SUBAGENT_IDENTITIES_KEY } from "workbench-shared/workbench/thread/subagent-identity";
 
 /** JSON answers up to this size print indented; larger ones print as the daemon sent them. */
 const PRETTY_JSON_MAX_CHARS = 256 * 1_024;
@@ -23,18 +24,28 @@ export interface WorkbenchAgentCliAdaptedResponse {
   toolResult?: { [key: string]: unknown };
 }
 
-export function adaptWorkbenchAgentCliResponse({
-  formatTool = id => `\`${id}\``,
-  httpOk,
-  request,
-  text,
-}: {
+type AdaptInput = {
   /** One Workbench tool as this caller invokes it, for outputs that point at another tool; bare ids by default. */
   formatTool?: (id: string) => string;
   httpOk: boolean;
   request: WorkbenchAgentCliRequest;
   text: string;
-}): WorkbenchAgentCliAdaptedResponse {
+};
+
+/**
+ * Subagent identities are for the transcript, not the agent: they move into MCP structured content and the printed answer
+ * is what it was without them.
+ */
+export function adaptWorkbenchAgentCliResponse(input: AdaptInput): WorkbenchAgentCliAdaptedResponse {
+  const payload = input.httpOk ? parseRecord(input.text) : null;
+  const identities = payload?.[SUBAGENT_IDENTITIES_KEY];
+  if (!payload || !Array.isArray(identities)) return adaptResponse(input);
+  const { [SUBAGENT_IDENTITIES_KEY]: _identities, ...rest } = payload;
+  const adapted = adaptResponse({ ...input, text: JSON.stringify(rest) });
+  return { ...adapted, toolResult: { ...adapted.toolResult, [SUBAGENT_IDENTITIES_KEY]: identities } };
+}
+
+function adaptResponse({ formatTool = id => `\`${id}\``, httpOk, request, text }: AdaptInput): WorkbenchAgentCliAdaptedResponse {
   // Re-indenting megabytes of JSON (held file contents, say) blocked the daemon's event loop for seconds.
   if (httpOk && request.responseKind === "json" && text.length > PRETTY_JSON_MAX_CHARS) return raw(text.endsWith("\n") ? text : `${text}\n`);
   const payload = parseRecord(text);
@@ -97,6 +108,9 @@ export function adaptWorkbenchAgentCliResponse({
       const lanes = readSubagentLanes(payload?.lanes);
       return succeeded(renderSubagentSettleOutput({ settled, blocked: [], ...lanes ? { lanes } : {} }));
     }
+    case "subagent-wait":
+      // A wait that named children answers `{ text }`; a yielded or slice wait answers plain text.
+      return raw(payload && typeof payload.text === "string" ? payload.text : text);
     case "browse-command":
       return adaptBrowseCommand(payload, text);
     case "browse-session-control":

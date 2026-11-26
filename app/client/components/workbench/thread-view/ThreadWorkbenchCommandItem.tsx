@@ -28,7 +28,7 @@ import {
   getThreadSubagentWaitMcpOutcome,
   type WorkbenchCommandRoute,
 } from "../../../workbench/thread/thread-command-matchers";
-import { resolveWorkbenchSubagentCommandTargets } from "../../../workbench/thread/thread-subagents";
+import { resolveWorkbenchSubagentCommandTargets, type WorkbenchSubagentResolutionScope } from "../../../workbench/thread/thread-subagents";
 import ThreadGitArcProposalItem from "./ThreadGitArcProposalItem";
 import ThreadCheckpointCompareItem from "./ThreadCheckpointCompareItem";
 import ThreadCheckpointDiffItem from "./ThreadCheckpointDiffItem";
@@ -77,7 +77,7 @@ export default function ThreadWorkbenchCommandItem({
   renderRecallRecord,
   renderSubagentActivity,
   route,
-  subagents,
+  subagentScope,
   threadId,
   unwrapSubagentCreate = false,
 }: {
@@ -87,7 +87,7 @@ export default function ThreadWorkbenchCommandItem({
   renderRecallRecord: (record: WorkbenchThreadRecallOutputRecord, index: number) => ReactNode;
   renderSubagentActivity?: (target: { subagent: WorkbenchSubagentSummary | null | undefined; thread: RelatedThread | undefined }) => ReactNode;
   route: SpecializedRoute;
-  subagents: readonly WorkbenchSubagentSummary[];
+  subagentScope: WorkbenchSubagentResolutionScope;
   threadId: string;
   unwrapSubagentCreate?: boolean;
 }) {
@@ -280,7 +280,7 @@ export default function ThreadWorkbenchCommandItem({
     const target = messageCommand.target;
     const resolved = target.kind === "parent" || !target.value
       ? null
-      : resolveWorkbenchSubagentCommandTargets(subagents, [{
+      : resolveWorkbenchSubagentCommandTargets(subagentScope, [{
         kind: target.kind === "name" ? "name" : "id",
         value: target.value,
       }])[0] ?? null;
@@ -289,7 +289,7 @@ export default function ThreadWorkbenchCommandItem({
         durationMs={visibleDurationMs ?? null}
         sending={outcome === "inProgress"}
         fallbackName={target.kind === "parent" ? "parent" : resolved?.fallbackName ?? target.value}
-        subagent={resolved?.subagent}
+        identity={resolved?.identity}
         target={target.kind === "parent"
           ? { relation: "parent", threadId }
           : resolved?.threadId ? { relation: "self", threadId: resolved.threadId } : null}
@@ -303,7 +303,7 @@ export default function ThreadWorkbenchCommandItem({
   }
   if (operation.kind !== "subagent") return null;
   const subagentCommand = operation.operation;
-  const targets = resolveWorkbenchSubagentCommandTargets(subagents, subagentCommand.targets, { live: item.status === "inProgress" });
+  const targets = resolveWorkbenchSubagentCommandTargets(subagentScope, subagentCommand.targets, { live: item.status === "inProgress" });
   if (
     subagentCommand.action === "create"
     && subagentCommand.message
@@ -313,7 +313,7 @@ export default function ThreadWorkbenchCommandItem({
     && outcome !== "failed"
   ) {
     const createdThreadId = outcome === "completed" ? output.trim() || null : null;
-    const createdTarget = resolveWorkbenchSubagentCommandTargets(subagents, [{
+    const createdTarget = resolveWorkbenchSubagentCommandTargets(subagentScope, [{
       kind: createdThreadId ? "id" : "name",
       value: createdThreadId ?? subagentCommand.name,
     }])[0] ?? null;
@@ -322,6 +322,7 @@ export default function ThreadWorkbenchCommandItem({
         active={outcome === "inProgress"}
         fallbackName={subagentCommand.name}
         fallbackTitle={subagentCommand.title}
+        identity={createdTarget?.identity}
         profileId={subagentCommand.profileId}
         subagent={createdTarget?.subagent}
         unwrapped={unwrapSubagentCreate}
@@ -339,12 +340,7 @@ export default function ThreadWorkbenchCommandItem({
     return (
       <ThreadSubagentPromoteItem
         durationMs={visibleDurationMs ?? null}
-        entries={targets.map((target) => ({
-          fallbackName: target.fallbackName,
-          subagent: target.subagent,
-          targetKey: target.targetKey,
-          thread: target.threadId ? relatedThreadsById[target.threadId] : undefined,
-        }))}
+        entries={targets.map((target) => ({ ...target, thread: target.threadId ? relatedThreadsById[target.threadId] : undefined }))}
         outcome={outcome}
         itemId={item.id}
         output={outcome === "inProgress" ? "" : output}
@@ -356,12 +352,7 @@ export default function ThreadWorkbenchCommandItem({
       <ThreadSubagentTargetActionItem
         action={subagentCommand.action}
         active={outcome === "inProgress"}
-        entries={targets.map((target) => ({
-          fallbackName: target.fallbackName,
-          subagent: target.subagent,
-          targetKey: target.targetKey,
-          thread: target.threadId ? relatedThreadsById[target.threadId] : undefined,
-        }))}
+        entries={targets.map((target) => ({ ...target, thread: target.threadId ? relatedThreadsById[target.threadId] : undefined }))}
       />
     );
   }
@@ -375,16 +366,10 @@ export default function ThreadWorkbenchCommandItem({
         ) : outcome === "failed" ? output : undefined}
         activeStartedAtMs={activeStartedAtMs}
         durationMs={activeStartedAtMs === null || activeStartedAtMs === undefined ? visibleDurationMs : 0}
-        entries={targets.map((target) => ({
-          content: renderSubagentActivity?.({
-            subagent: target.subagent,
-            thread: target.threadId ? relatedThreadsById[target.threadId] : undefined,
-          }),
-          fallbackName: target.fallbackName,
-          subagent: target.subagent,
-          targetKey: target.targetKey,
-          thread: target.threadId ? relatedThreadsById[target.threadId] : undefined,
-        }))}
+        entries={targets.map((target) => {
+          const thread = target.threadId ? relatedThreadsById[target.threadId] : undefined;
+          return { ...target, content: renderSubagentActivity?.({ subagent: target.subagent, thread }), thread };
+        })}
         outcome={waitOutcome}
       />
     );

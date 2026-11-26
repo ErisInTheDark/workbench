@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - TranscriptBodiesContext: the nearest rendered transcript's deferred item body owner; absent where bodies arrive eagerly.
- * - TranscriptScope/TranscriptScopeContext: the thread a rendered transcript shows, with its related threads and subagents.
+ * - TranscriptScope/TranscriptScopeContext: the thread a rendered transcript shows, with its related threads, subagents and
+ *   the subagent identities its loaded results recorded.
  * - TranscriptTurnScope/TranscriptTurnContext: the turn a transcript renderer is inside.
  * - useTranscript: the nearest rendered transcript's scope. Members: `turn` its current turn;
  *   `turns/approvals` read a leased store's transcript slices; `presentedText` subscribes to one exact streaming text field;
@@ -14,6 +15,7 @@ import type { WorkbenchBrowseResultEntry, WorkbenchSubagentSummary } from "workb
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import type ThreadStore from "../../workbench/thread/ThreadStore";
+import type { WorkbenchSubagentResolutionScope } from "../../workbench/thread/thread-subagents";
 import {
   EMPTY_THREAD_STORE_STATE, type RelatedThread, type ThreadSliceName, type ThreadStoreState,
 } from "../../workbench/thread/ThreadStore";
@@ -28,7 +30,7 @@ import WorkbenchClientContext from "./workbench-client-context";
 export const TranscriptBodiesContext = createContext<ThreadTranscriptBodies | null>(null);
 
 /** The thread a transcript shows; its project facts belong to the contextual project (`useProject.contextual()`). */
-export interface TranscriptScope {
+export interface TranscriptScope extends WorkbenchSubagentResolutionScope {
   relatedThreadsById: Readonly<Record<string, RelatedThread | undefined>>;
   subagents: readonly WorkbenchSubagentSummary[];
   threadId: string;

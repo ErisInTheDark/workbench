@@ -1,172 +1,53 @@
 /*
  * Exports:
- * - default ThreadSubagentCoordination: a turn's subagent coordination as one conversation card: creates, messages each way,
- *   settles with their coordination proofs, queue checks and waits, headed by every participant.
- * - ThreadSubagentWaitExchange: settled waits that ping-ponged with incoming messages: one wait row for every target, then one message group.
+ * - default ThreadSubagentCoordination: what was said in subagent coordination (create briefs, messages either way) as an
+ *   activity card's steps: one step box per run, sent on the left and replies on the right.
+ * - ThreadCoordinationStatusLine: a message, create, reply or wait as the one line an activity card's status slot holds.
  * Keep runtime exports component-only for React Refresh.
  */
 "use client";
 
-import type { ReactNode } from "react";
-
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { WorkbenchThreadItemTimelineEntry } from "workbench-shared/workbench/thread/thread-item-timeline";
 import { readWorkbenchAgentMessageItem } from "workbench-shared/workbench/thread/thread-agent-message";
-import {
-  getThreadCommandExecutionOutcome,
-  getWorkbenchMcpCommandRoute,
-  isThreadMcpWaitInterruptedBySteer,
-} from "../../../../workbench/thread/thread-command-matchers";
+import { getWorkbenchMcpCommandRoute } from "../../../../workbench/thread/thread-command-matchers";
 import { resolveWorkbenchSubagentCommandTargets } from "../../../../workbench/thread/thread-subagents";
-import MarkdownRender from "../../../ui/MarkdownRender";
 import { useTranscript, type TranscriptScope } from "../../use-transcript";
-import { ThreadAgentMessageBubble, ThreadAgentMessageClaimAction, ThreadAgentMessageTarget } from "../ThreadAgentMessageItem";
+import { BotCreateIcon, BotIcon, GitArcWaitIcon } from "../../workbench-icons";
+import { ThreadAgentMessageBubble, ThreadAgentMessageTarget } from "../ThreadAgentMessageItem";
 import ThreadAgentMessageBody from "../ThreadAgentMessageBody";
-import ThreadAgentName from "../ThreadAgentName";
-import ThreadIncomingAgentMessageGroup from "../ThreadIncomingAgentMessageGroup";
-import ThreadProofOfWorkItem from "../ThreadProofOfWorkItem";
-import ThreadSubagentCoordinationItem from "../ThreadSubagentCoordinationItem";
-import ThreadSubagentWaitItem from "../ThreadSubagentWaitItem";
+import ThreadAgentNameList from "../ThreadAgentNameList";
+import ThreadAgentReference from "../ThreadAgentReference";
+import ThreadStepRow from "../ThreadStepRow";
 import ThreadWorkbenchCommandItem from "../ThreadWorkbenchCommandItem";
-import { formatToolCallOutput } from "../format-thread-tool-call";
-import type { SubagentWaitItem, ThreadRenderableBlock } from "../thread-render-blocks";
+import { ThreadRowChromeContext } from "../thread-row-chrome";
+import { stepLabel, stepLabels } from "../thread-step";
 import {
-  groupThreadSubagentCoordinationConversation,
-  readThreadSubagentCoordinationClaimAction,
+  groupThreadSubagentCoordinationMessages,
   readThreadSubagentCoordinationCreate,
-  readThreadSubagentCoordinationTargetAction,
   readThreadSubagentCoordinationOutgoingMessage,
   readThreadSubagentCoordinationWait,
+  type ThreadSubagentCoordinationMessageRun,
   type ThreadSubagentCoordinationTarget,
 } from "../thread-subagent-coordination";
-import { getThreadSubagentWaitTiming, type ThreadSubagentWaitRenderEntry } from "../thread-subagent-wait-groups";
 import { ThreadIncomingAgentMessageRuns } from "./ThreadAgentMessageItems";
 import ThreadCommandExecutionDetails from "./ThreadCommandExecutionDetails";
-import { ThreadRegularCommandItem } from "./ThreadCommandSequence";
 import { getActiveItemStartedAtMs } from "./transcript-blocks";
 
 type Timeline = readonly WorkbenchThreadItemTimelineEntry[] | undefined;
-type Subagents = TranscriptScope["subagents"];
 
-/** Text a settled wait returned for the user; a wait an incoming message cut short returned agent guidance only. */
-function getSubagentWaitResultText(item: SubagentWaitItem) {
-  if (item.type === "commandExecution") {
-    return getThreadCommandExecutionOutcome(item.status, item.exitCode) === "completed" ? item.aggregatedOutput?.trim() || null : null;
-  }
-  if (item.status !== "completed" || item.error || isThreadMcpWaitInterruptedBySteer(item)) return null;
-  return formatToolCallOutput({ content: item.result?.content, fallback: item.result?.structuredContent ?? item.result?._meta })?.trim() || null;
-}
-
-export function ThreadSubagentWaitExchange ({
-  block,
-  itemTimeline,
-}: {
-  block: Extract<ThreadRenderableBlock, { kind: "subagentWaitExchange" }>;
-  itemTimeline: Timeline;
-}) {
-  const transcript = useTranscript();
-  const entries = block.waits.map((item) => ({ item, outcome: block.outcome, targetKeys: [] }));
-  const timing = getThreadSubagentWaitTiming({ anchor: entries.at(-1)!, entries }, itemTimeline ?? []);
-  const results = block.waits.flatMap((item) => {
-    const text = getSubagentWaitResultText(item);
-    return text ? [{ id: item.id, text }] : [];
-  });
-  return (
-    <>
-      <ThreadSubagentWaitItem
-        disclosureContent={results.length ? (
-          <div className="space-y-3">
-            {results.map((result) => <MarkdownRender key={result.id} markdown={result.text} />)}
-          </div>
-        ) : undefined}
-        durationMs={timing.durationMs}
-        entries={resolveWorkbenchSubagentCommandTargets(transcript.subagents, block.targets).map((target) => ({
-          fallbackName: target.fallbackName,
-          subagent: target.subagent,
-          targetKey: target.targetKey,
-          thread: target.threadId ? transcript.relatedThreadsById[target.threadId] : undefined,
-        }))}
-        outcome={block.outcome}
-      />
-      {block.messages.length ? (
-        <ThreadIncomingAgentMessageGroup items={block.messages} state="delivered" subagents={transcript.subagents}>
-          <ThreadIncomingAgentMessageRuns itemTimeline={itemTimeline} items={block.messages} />
-        </ThreadIncomingAgentMessageGroup>
-      ) : null}
-    </>
-  );
-}
-
-function getCoordinationParticipants(items: readonly ThreadItem[], transcript: TranscriptScope) {
-  const participants = new Map<string, { key: string; label: ReactNode }>();
-  const add = ({ fallbackName, kind, value }: { fallbackName: string; kind: "id" | "name" | "parent"; value: string | null }) => {
-    const resolved = kind === "parent" || !value
-      ? null
-      : resolveWorkbenchSubagentCommandTargets(transcript.subagents, [{ kind, value }])[0] ?? null;
-    const key = resolved?.threadId ?? `${kind}:${value ?? ""}`;
-    if (participants.has(key)) return;
-    participants.set(key, {
-      key,
-      label: (
-        <ThreadAgentName
-          subagent={resolved?.subagent}
-          thread={resolved?.threadId
-            ? transcript.relatedThreadsById[resolved.threadId] ?? { agentNickname: resolved.fallbackName, agentRole: null }
-            : { agentNickname: fallbackName, agentRole: null }}
-        />
-      ),
-    });
-  };
-
-  for (const item of items) {
-    const outgoing = readThreadSubagentCoordinationOutgoingMessage(item);
-    if (outgoing) {
-      add({
-        fallbackName: outgoing.target.kind === "parent" ? "parent" : outgoing.target.value ?? "thread",
-        kind: outgoing.target.kind === "thread" ? "id" : outgoing.target.kind,
-        value: outgoing.target.value,
-      });
-      continue;
-    }
-    const claimAction = readThreadSubagentCoordinationClaimAction(item);
-    if (claimAction) {
-      add({ fallbackName: claimAction.target.value, kind: claimAction.target.kind, value: claimAction.target.value });
-      continue;
-    }
-    const create = readThreadSubagentCoordinationCreate(item);
-    if (create) {
-      add({ fallbackName: create.name, kind: "name", value: create.name });
-      continue;
-    }
-    const targeted = readThreadSubagentCoordinationWait(item) ?? readThreadSubagentCoordinationTargetAction(item);
-    if (targeted) {
-      for (const target of targeted.targets) add({ fallbackName: target.value, kind: target.kind, value: target.value });
-      continue;
-    }
-    const incoming = readWorkbenchAgentMessageItem(item);
-    if (incoming) add({ fallbackName: incoming.senderName, kind: "id", value: incoming.senderThreadId });
-  }
-  return [...participants.values()];
-}
-
-function resolveCoordinationTarget(target: ThreadSubagentCoordinationTarget, subagents: Subagents) {
+function resolveTarget(target: ThreadSubagentCoordinationTarget, transcript: TranscriptScope) {
   if (target.kind === "parent" || !target.value) return null;
-  return resolveWorkbenchSubagentCommandTargets(subagents, [{ kind: target.kind, value: target.value }])[0] ?? null;
+  return resolveWorkbenchSubagentCommandTargets(transcript, [{ kind: target.kind, value: target.value }])[0] ?? null;
 }
 
-function ThreadCoordinationOutgoingChannel({
-  items,
-  target,
-}: {
-  items: readonly ThreadItem[];
-  target: ThreadSubagentCoordinationTarget;
-}) {
+function ThreadCoordinationOutgoing({ items, target }: { items: readonly ThreadItem[]; target: ThreadSubagentCoordinationTarget }) {
   const transcript = useTranscript();
-  const resolved = resolveCoordinationTarget(target, transcript.subagents);
+  const resolved = resolveTarget(target, transcript);
   const recipient = (
     <ThreadAgentMessageTarget
       fallbackName={target.kind === "parent" ? "parent" : resolved?.fallbackName ?? target.value}
-      subagent={resolved?.subagent}
+      identity={resolved?.identity}
       target={target.kind === "parent"
         ? { relation: "parent", threadId: transcript.threadId }
         : resolved?.threadId ? { relation: "self", threadId: resolved.threadId } : null}
@@ -177,21 +58,11 @@ function ThreadCoordinationOutgoingChannel({
     <ThreadAgentMessageBubble recipient={recipient}>
       {items.map((item) => {
         const outgoing = readThreadSubagentCoordinationOutgoingMessage(item);
-        if (outgoing) {
-          return (
-            <ThreadAgentMessageBody
-              cwd={item.type === "commandExecution" ? item.cwd : undefined}
-              key={item.id}
-              parts={[{ markdown: outgoing.message, userVisibleSimpleVersion: outgoing.userVisibleSimpleVersion }]}
-            />
-          );
-        }
-        const claimAction = readThreadSubagentCoordinationClaimAction(item);
-        return claimAction ? (
-          <ThreadAgentMessageClaimAction
-            action={claimAction.action}
+        return outgoing ? (
+          <ThreadAgentMessageBody
+            cwd={item.type === "commandExecution" ? item.cwd : undefined}
             key={item.id}
-            paths={claimAction.paths}
+            parts={[{ markdown: outgoing.message, userVisibleSimpleVersion: outgoing.userVisibleSimpleVersion }]}
           />
         ) : null;
       })}
@@ -199,10 +70,7 @@ function ThreadCoordinationOutgoingChannel({
   );
 }
 
-function ThreadCoordinationCreate({
-  activeStartedAtMs,
-  item,
-}: {
+function ThreadCoordinationCreate({ activeStartedAtMs, item }: {
   activeStartedAtMs: number | null;
   item: Extract<ThreadItem, { type: "commandExecution" | "mcpToolCall" }>;
 }) {
@@ -219,61 +87,85 @@ function ThreadCoordinationCreate({
       relatedThreadsById={transcript.relatedThreadsById}
       renderRecallRecord={() => null}
       route={route}
-      subagents={transcript.subagents}
+      subagentScope={transcript}
       threadId={transcript.threadId}
       unwrapSubagentCreate
     />
   );
 }
 
-export default function ThreadSubagentCoordination({
-  block,
-  itemTimeline,
-}: {
-  block: Extract<ThreadRenderableBlock, { kind: "subagentCoordination" }>;
+function renderRun(run: ThreadSubagentCoordinationMessageRun, itemTimeline: Timeline) {
+  if (run.kind === "incoming") return <ThreadIncomingAgentMessageRuns itemTimeline={itemTimeline} items={run.items} key={run.items[0]!.id} />;
+  if (run.kind === "create") {
+    return <ThreadCoordinationCreate activeStartedAtMs={getActiveItemStartedAtMs(run.items[0], itemTimeline)} item={run.items[0]} key={run.items[0].id} />;
+  }
+  return <ThreadCoordinationOutgoing items={run.items} key={run.items[0]!.id} target={run.target} />;
+}
+
+const MESSAGE_LABELS = stepLabels("Messaging", "Messaged", "Failed messaging");
+const CREATE_LABELS = stepLabels("Creating", "Created", "Failed creating");
+const REPLY_LABELS = stepLabels("Hearing from", "Heard from", "Failed hearing from");
+const WAIT_LABELS = stepLabels("Waiting for", "Waited for", "Failed waiting for");
+
+/**
+ * The card's status slot holds one line, so a message, create or reply (a box when open) and a wait (each child's work
+ * when open) show as the line naming who they reached; stops and settles are already one line.
+ */
+export function ThreadCoordinationStatusLine({ item }: { item: ThreadItem }) {
+  const transcript = useTranscript();
+  const state = "status" in item && item.status === "inProgress" ? "inProgress" : "completed";
+  const agent = (target: ThreadSubagentCoordinationTarget, fallbackName: string) => {
+    const resolved = resolveTarget(target, transcript);
+    return (
+      <ThreadAgentReference
+        fallbackName={resolved?.fallbackName ?? fallbackName}
+        identity={resolved?.identity}
+        relation={target.kind === "parent" ? "parent" : "self"}
+        thread={resolved?.threadId ? transcript.relatedThreadsById[resolved.threadId] : undefined}
+        threadId={target.kind === "parent" ? transcript.threadId : resolved?.threadId ?? null}
+      />
+    );
+  };
+  const wait = readThreadSubagentCoordinationWait(item);
+  const outgoing = readThreadSubagentCoordinationOutgoingMessage(item);
+  const create = readThreadSubagentCoordinationCreate(item);
+  const incoming = readWorkbenchAgentMessageItem(item);
+  const line = wait ? {
+    Icon: GitArcWaitIcon, labels: WAIT_LABELS,
+    subject: (
+      <ThreadAgentNameList entries={resolveWorkbenchSubagentCommandTargets(transcript, wait.targets).map(target => ({
+        ...target, thread: target.threadId ? transcript.relatedThreadsById[target.threadId] : undefined,
+      }))} />
+    ),
+  } : outgoing ? {
+    Icon: BotIcon, labels: MESSAGE_LABELS,
+    subject: agent({ kind: outgoing.target.kind === "thread" ? "id" : outgoing.target.kind, value: outgoing.target.value },
+      outgoing.target.kind === "parent" ? "parent" : outgoing.target.value ?? "thread"),
+  } : create ? {
+    Icon: BotCreateIcon, labels: CREATE_LABELS, subject: agent({ kind: "name", value: create.name }, create.name),
+  } : incoming ? {
+    Icon: BotIcon, labels: REPLY_LABELS, subject: agent({ kind: "id", value: incoming.senderThreadId }, incoming.senderName),
+  } : null;
+  if (!line) return null;
+  return <ThreadStepRow icon={<line.Icon size={16} />} label={stepLabel(line.labels, state)} subject={line.subject} />;
+}
+
+export default function ThreadSubagentCoordination({ itemTimeline, items, status = false }: {
   itemTimeline: Timeline;
+  items: readonly ThreadItem[];
+  /** Draw only the newest item, as the card's status line. */
+  status?: boolean;
 }) {
   const transcript = useTranscript();
-  const waits = block.items.flatMap(item => {
-    const wait = readThreadSubagentCoordinationWait(item);
-    return wait ? [{
-      item: wait.item,
-      outcome: wait.outcome,
-      targetKeys: wait.targetKeys,
-    } satisfies ThreadSubagentWaitRenderEntry<SubagentWaitItem>] : [];
-  });
-  const waitGroup = waits.length ? { anchor: waits.at(-1)!, entries: waits } : null;
-  const timing = waitGroup ? getThreadSubagentWaitTiming(waitGroup, itemTimeline ?? []) : null;
-  const conversation = groupThreadSubagentCoordinationConversation(
-    block.items,
-    (target) => resolveCoordinationTarget(target, transcript.subagents)?.threadId ?? `${target.kind}:${target.value ?? ""}`,
+  const last = items.at(-1);
+  if (status) return last ? <ThreadCoordinationStatusLine item={last} /> : null;
+  const runs = groupThreadSubagentCoordinationMessages(
+    items, target => resolveTarget(target, transcript)?.threadId ?? `${target.kind}:${target.value ?? ""}`,
   );
   return (
-    <ThreadSubagentCoordinationItem
-      active={waitGroup?.anchor.outcome === "inProgress"}
-      activeStartedAtMs={timing?.activeStartedAtMs}
-      durationMs={timing?.durationMs}
-      participants={getCoordinationParticipants(block.items, transcript)}
-    >
-      {conversation.map((run) => {
-        if (run.kind === "incoming") {
-          return <ThreadIncomingAgentMessageRuns itemTimeline={itemTimeline} items={run.items} key={run.items[0]!.id} />;
-        }
-        if (run.kind === "create") {
-          return (
-            <ThreadCoordinationCreate
-              activeStartedAtMs={getActiveItemStartedAtMs(run.items[0], itemTimeline)}
-              item={run.items[0]}
-              key={run.items[0].id}
-            />
-          );
-        }
-        if (run.kind === "queueCheck" || run.kind === "targetAction") {
-          return <ThreadRegularCommandItem item={run.items[0]} itemTimeline={itemTimeline} key={run.items[0].id} />;
-        }
-        if (run.kind === "coordinationProof") return <ThreadProofOfWorkItem items={run.items} key={run.items[0].id} />;
-        return <ThreadCoordinationOutgoingChannel items={run.items} key={run.items[0]!.id} target={run.target} />;
-      })}
-    </ThreadSubagentCoordinationItem>
+    <ThreadRowChromeContext.Provider value="step">
+      {/* Boxes sit apart by the gap an opened card's content starts with. */}
+      <div className="space-y-1.5">{runs.map(run => renderRun(run, itemTimeline))}</div>
+    </ThreadRowChromeContext.Provider>
   );
 }

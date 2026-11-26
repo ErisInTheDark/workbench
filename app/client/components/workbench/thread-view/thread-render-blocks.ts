@@ -61,20 +61,9 @@ import { getWorkbenchSubagentCommandTargetKey } from "../../../workbench/thread/
 import { omitThreadReasoningStep, type ThreadReasoningStepReference } from "./thread-reasoning-display";
 import { isThreadWebSearchPlaceholder } from "./thread-web-search-state";
 import {
-  findThreadSubagentWaitExchanges, groupThreadSubagentWaitRenderEntries,
-  type ThreadSubagentWaitExchangeRole, type ThreadSubagentWaitRenderEntry, type ThreadSubagentWaitRenderGroup,
+  groupThreadSubagentWaitRenderEntries, type ThreadSubagentWaitRenderEntry, type ThreadSubagentWaitRenderGroup,
 } from "./thread-subagent-wait-groups";
-import {
-  findThreadSubagentCoordinationSpans,
-  readThreadSubagentCoordinationClaimAction,
-  readThreadSubagentCoordinationCreate,
-  readThreadSubagentCoordinationProof,
-  readThreadSubagentCoordinationTargetAction,
-  readThreadSubagentCoordinationOutgoingMessage,
-  readThreadSubagentCoordinationQueueCheck,
-  readThreadSubagentCoordinationWait,
-  type ThreadSubagentCoordinationRole,
-} from "./thread-subagent-coordination";
+import { readThreadSubagentCoordinationQueueCheck } from "./thread-subagent-coordination";
 import { formatToolCallOutput } from "./format-thread-tool-call";
 
 const TASK_TITLE_ALREADY_MATCHES_OUTPUT = "Task title already matches";
@@ -108,7 +97,7 @@ export type ContextCompactionItem = Extract<ThreadItem, { type: "contextCompacti
 type FileOperationBlockItem = Extract<ThreadItem, { type: "fileChange" | "dynamicToolCall" | "mcpToolCall" }>;
 /**
  * One group inside an activity run: a reasoning step, consecutive plain commands, consecutive file changes, web searches,
- * or a code-mode execution shown as its own step.
+ * a code-mode execution shown as its own step, or subagent coordination.
  */
 export type ActivitySegment =
   | { kind: "reasoning"; item: Extract<ThreadItem, { type: "reasoning" }> }
@@ -117,7 +106,11 @@ export type ActivitySegment =
   | { kind: "files"; items: FileOperationBlockItem[] }
   /** A wait on the clock (a sleep command or provider sleep item): a step of the run, drawn untinted like reasoning. */
   | { durationMs: number; item: CommandItem | Extract<ThreadItem, { type: "generic" }>; kind: "sleep" }
-  | { kind: "webSearch"; items: Extract<ThreadItem, { type: "webSearch" }>[] };
+  | { kind: "webSearch"; items: Extract<ThreadItem, { type: "webSearch" }>[] }
+  /** What was said in subagent coordination (create briefs, messages each way), drawn as the coordination conversation. */
+  | { kind: "coordination"; items: ThreadItem[] }
+  /** Subagent waits, stops and settles: plain rows, untinted like file edits. */
+  | { kind: "coordinationSteps"; items: CommandSequenceItem[] };
 export type ThreadRenderableBlock =
   /** The filing that left every reported checklist complete, shown with the incomplete filings before it that drew as rows. */
   | { earlier: Extract<ThreadItem, { type: "mcpToolCall" }>[]; kind: "proofOfWork"; items: [Extract<ThreadItem, { type: "mcpToolCall" }>] }
@@ -136,22 +129,6 @@ export type ThreadRenderableBlock =
   | { kind: "agentMessageSequence"; items: IncomingAgentMessageItem[]; state: "delivered" | "held" }
   /** Consecutive non-final agent messages, which share copy runs. */
   | { kind: "agentCommentarySequence"; items: AgentCommentaryItem[] }
-  | {
-    /** Existing render blocks absorbed by the priority two-way coordination disclosure. */
-    blocks: ThreadRenderableBlock[];
-    items: ThreadItem[];
-    kind: "subagentCoordination";
-  }
-  | {
-    /** Chronological waits and messages, which render as one wait row then one message group. */
-    items: Array<SubagentWaitItem | IncomingAgentMessageItem>;
-    kind: "subagentWaitExchange";
-    messages: IncomingAgentMessageItem[];
-    outcome: ThreadCommandExecutionOutcome;
-    /** Every waited-for target, first-seen order. */
-    targets: WorkbenchSubagentCommandTarget[];
-    waits: SubagentWaitItem[];
-  }
   | { kind: "commandSequence"; items: CommandSequenceItem[] }
   /** A call an active skill draws as its own card; `family` (skill and card name) decides which neighbours it stitches with. */
   | { family: string; items: [CommandSequenceItem]; kind: "skillMcpCard"; open: boolean }
@@ -352,177 +329,6 @@ export function groupIncomingAgentMessageRuns(items: readonly IncomingAgentMessa
   return [...runs.values()];
 }
 
-/** A block that is nothing but settled subagent waits, with what it waited for and how the last one ended. */
-function readSettledSubagentWaits(block: ThreadRenderableBlock) {
-  if (block.kind === "item" && block.item.type === "mcpToolCall") {
-    const route = getWorkbenchMcpCommandRoute({ argumentsValue: block.item.arguments, server: block.item.server, tool: block.item.tool });
-    if (route?.kind !== "specialized" || route.operation.kind !== "subagent") return null;
-    const operation = route.operation.operation;
-    const outcome = getThreadSubagentWaitMcpOutcome(block.item);
-    return operation.action === "wait" && operation.targets.length && outcome !== "inProgress"
-      ? { items: [block.item] as SubagentWaitItem[], outcome, targets: operation.targets } : null;
-  }
-  if (block.kind !== "commandSequence" || !block.items.length) return null;
-  const items: SubagentWaitItem[] = [];
-  const targets: WorkbenchSubagentCommandTarget[] = [];
-  let outcome: ThreadCommandExecutionOutcome = "completed";
-  for (const item of block.items) {
-    if (item.type !== "commandExecution") return null;
-    const display = getThreadCommandDisplay({ command: item.command, commandActions: item.commandActions, cwd: item.cwd, shell: item.shell });
-    const command = parseWorkbenchSubagentCommand(display.unwrappedCommand, item.commandActions);
-    outcome = getThreadCommandExecutionOutcome(item.status, item.exitCode);
-    if (command?.action !== "wait" || !command.targets.length || outcome === "inProgress") return null;
-    items.push(item);
-    targets.push(...command.targets);
-  }
-  return { items, outcome, targets };
-}
-
-/** Settled waits ping-ponging with delivered messages read as one wait row and one message group. */
-function foldSubagentWaitExchanges(blocks: ThreadRenderableBlock[]): ThreadRenderableBlock[] {
-  const waits = blocks.map(readSettledSubagentWaits);
-  const roles = blocks.map<ThreadSubagentWaitExchangeRole>((block, index) => waits[index] ? "wait"
-    : block.kind === "agentMessageSequence" && block.state === "delivered" ? "messages" : "other");
-  const spans = findThreadSubagentWaitExchanges(roles);
-  if (!spans.length) return blocks;
-  const folded: ThreadRenderableBlock[] = [];
-  let cursor = 0;
-  for (const { end, start } of spans) {
-    folded.push(...blocks.slice(cursor, start));
-    const exchange: Extract<ThreadRenderableBlock, { kind: "subagentWaitExchange" }> = {
-      items: [], kind: "subagentWaitExchange", messages: [], outcome: "completed", targets: [], waits: [],
-    };
-    const targetKeys = new Set<string>();
-    for (let index = start; index < end; index += 1) {
-      const block = blocks[index]!;
-      const wait = waits[index];
-      if (wait) {
-        exchange.waits.push(...wait.items);
-        exchange.items.push(...wait.items);
-        exchange.outcome = wait.outcome;
-        for (const target of wait.targets) {
-          const key = getWorkbenchSubagentCommandTargetKey(target);
-          if (!targetKeys.has(key)) { targetKeys.add(key); exchange.targets.push(target); }
-        }
-      } else if (block.kind === "agentMessageSequence") {
-        exchange.messages.push(...block.items);
-        exchange.items.push(...block.items);
-      }
-    }
-    folded.push(exchange);
-    cursor = end;
-  }
-  folded.push(...blocks.slice(cursor));
-  return folded;
-}
-
-function splitCoordinationCommandSequence(
-  block: Extract<ThreadRenderableBlock, { kind: "commandSequence" }>,
-): ThreadRenderableBlock[] {
-  const segments = buildCommandSequenceRenderSegments({ items: block.items });
-  if (!segments.some(segment => segment.kind === "message"
-    || segment.kind === "subagentWait"
-    || segment.kind === "subagentQueueCheck"
-    || segment.kind === "subagent" && readThreadSubagentCoordinationCreate(segment.item)
-    || segment.kind === "gitArc" && readThreadSubagentCoordinationClaimAction(segment.item)
-    || segment.kind === "commands" && segment.items.every(item => readThreadSubagentCoordinationProof(item)))) return [block];
-  return segments.map(segment => {
-    if (segment.kind === "approval" || segment.kind === "commands") {
-      return { items: segment.items, kind: "commandSequence" };
-    }
-    if (segment.kind === "subagentWait") {
-      return { items: segment.group.entries.map(entry => entry.item), kind: "commandSequence" };
-    }
-    return { items: [segment.item], kind: "commandSequence" };
-  });
-}
-
-function getCoordinationBlockRole(block: ThreadRenderableBlock): ThreadSubagentCoordinationRole | null {
-  // thread_state filings outside mode switches draw as command rows, so a coordination filing arrives as a sequence of its own.
-  if (block.kind === "commandSequence" && block.items.length && block.items.every(item => readThreadSubagentCoordinationProof(item))) {
-    return { incoming: false, itemCount: 1, outgoing: false };
-  }
-  if (block.kind === "agentMessageSequence") {
-    return block.state === "delivered" ? { incoming: true, itemCount: block.items.length, outgoing: false } : null;
-  }
-  if (block.kind === "subagentWaitExchange") {
-    return { incoming: block.messages.length > 0, itemCount: block.items.length, outgoing: false };
-  }
-  if (block.kind === "commandSequence" && block.items.length) {
-    const segments = buildCommandSequenceRenderSegments({ items: block.items });
-    if (segments.length !== 1) return null;
-    const [segment] = segments;
-    if (segment?.kind === "message") return readThreadSubagentCoordinationOutgoingMessage(segment.item)
-      ? { incoming: false, itemCount: 1, outgoing: true }
-      : null;
-    if (segment?.kind === "subagentWait") return {
-      incoming: false,
-      itemCount: segment.group.entries.length,
-      outgoing: false,
-    };
-    if (segment?.kind === "subagentQueueCheck") {
-      return { incoming: false, itemCount: 1, outgoing: false };
-    }
-    if (segment?.kind === "gitArc") return readThreadSubagentCoordinationClaimAction(segment.item)
-      ? { incoming: false, itemCount: 1, outgoing: false }
-      : null;
-    if (segment?.kind === "subagent") {
-      return readThreadSubagentCoordinationCreate(segment.item) || readThreadSubagentCoordinationTargetAction(segment.item)
-        ? { incoming: false, itemCount: 1, outgoing: false }
-        : null;
-    }
-    return null;
-  }
-  if (block.kind !== "item") return null;
-  if (readThreadSubagentCoordinationOutgoingMessage(block.item)) return { incoming: false, itemCount: 1, outgoing: true };
-  if (readThreadSubagentCoordinationClaimAction(block.item)) return { incoming: false, itemCount: 1, outgoing: false };
-  if (readThreadSubagentCoordinationCreate(block.item)) return { incoming: false, itemCount: 1, outgoing: false };
-  if (readThreadSubagentCoordinationTargetAction(block.item)) return { incoming: false, itemCount: 1, outgoing: false };
-  if (readThreadSubagentCoordinationQueueCheck(block.item)) return { incoming: false, itemCount: 1, outgoing: false };
-  return readThreadSubagentCoordinationWait(block.item)
-    ? { incoming: false, itemCount: 1, outgoing: false }
-    : null;
-}
-
-function coalesceCommandSequences(blocks: ThreadRenderableBlock[]) {
-  const coalesced: ThreadRenderableBlock[] = [];
-  for (const block of blocks) {
-    const previous = coalesced.at(-1);
-    if (previous?.kind === "commandSequence" && block.kind === "commandSequence") {
-      coalesced[coalesced.length - 1] = {
-        items: [...previous.items, ...block.items],
-        kind: "commandSequence",
-      };
-    } else {
-      coalesced.push(block);
-    }
-  }
-  return coalesced;
-}
-
-/** Preserve existing folds, then replace qualifying activity with one higher-priority coordination block. */
-function foldSubagentCoordination(blocks: ThreadRenderableBlock[]): ThreadRenderableBlock[] {
-  const expanded = blocks.flatMap(block => block.kind === "commandSequence"
-    ? splitCoordinationCommandSequence(block)
-    : [block]);
-  const spans = findThreadSubagentCoordinationSpans(expanded.map(getCoordinationBlockRole));
-  if (!spans.length) return blocks;
-  const folded: ThreadRenderableBlock[] = [];
-  let cursor = 0;
-  for (const { end, start } of spans) {
-    folded.push(...expanded.slice(cursor, start));
-    const coordinationBlocks = expanded.slice(start, end);
-    folded.push({
-      blocks: coordinationBlocks,
-      items: coordinationBlocks.flatMap(block => getRenderableBlockItems(block)),
-      kind: "subagentCoordination",
-    });
-    cursor = end;
-  }
-  folded.push(...expanded.slice(cursor));
-  return coalesceCommandSequences(folded);
-}
-
 /** The block a call an active skill presents claims: its own card, nothing when hidden, or null for an ordinary step. */
 function readSkillMcpPlacement(item: CommandSequenceItem, display: ThreadCommandSummaryDisplay | null): ThreadRenderableBlock | "hidden" | null {
   const skill = display?.skillMcp;
@@ -719,7 +525,7 @@ export function buildRenderableBlocks(
     const firstHeldSteer = blocks.findIndex(isHeldUserSteerBlock);
     blocks.splice(firstHeldSteer < 0 ? blocks.length : firstHeldSteer, 0, heldBlock);
   }
-  return foldSubagentCoordination(foldSubagentWaitExchanges(blocks));
+  return blocks;
 }
 
 type CommandContext = {

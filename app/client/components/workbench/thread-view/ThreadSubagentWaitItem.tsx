@@ -95,7 +95,7 @@ export default function ThreadSubagentWaitItem ({
                   type="button"
                 >
                   <ThreadAgentName
-                    subagent={entry.subagent}
+                    subagent={entry.identity}
                     thread={entry.thread ?? (entry.fallbackName ? { agentNickname: entry.fallbackName, agentRole: null } : null)}
                   />
                 </button>

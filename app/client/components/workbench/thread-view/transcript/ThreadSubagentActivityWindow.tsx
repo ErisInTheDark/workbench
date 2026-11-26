@@ -86,6 +86,7 @@ function ThreadSubagentActivityTail ({ thread }: { thread: RelatedThread | undef
   const currentTurn = thread?.turns?.at(-1) ?? null;
   const scope = useMemo<TranscriptScope>(() => ({
     relatedThreadsById: parent.relatedThreadsById,
+    subagentIdentities: [],
     subagents: NO_SUBAGENTS,
     threadId: thread?.id ?? "",
   }), [parent.relatedThreadsById, thread?.id]);

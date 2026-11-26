@@ -39,6 +39,7 @@ import type WorkbenchThreadIdentityController from "./WorkbenchThreadIdentityCon
 import type WorkbenchQuestionnaireController from "../interactions/WorkbenchQuestionnaireController";
 import type { WorkbenchQuestionnaireResponseStatePort } from "../interactions/WorkbenchQuestionnaireResponseController";
 import type { WorkbenchAgentMessage } from "workbench-shared/workbench/thread/thread-agent-message";
+import { SUBAGENT_IDENTITIES_KEY, subagentIdentity, type WorkbenchSubagentIdentity } from "workbench-shared/workbench/thread/subagent-identity";
 import WorkbenchMessageWaitController, {
   type WorkbenchAgentMessageAdmission, type WorkbenchMessageWaitHandoff,
 } from "../agent/WorkbenchMessageWaitController";
@@ -81,7 +82,7 @@ export interface WorkbenchThreadMessageControllerOptions {
  * What the sender learns: `held` when its message waits for the target's user instead of compacting their thread or dropping its
  * questionnaire; `queued` when it waits behind the target's running compaction.
  */
-type WorkbenchThreadMessageSendResult = { held?: true; queued?: true };
+type WorkbenchThreadMessageSendResult = { held?: true; queued?: true; [SUBAGENT_IDENTITIES_KEY]?: WorkbenchSubagentIdentity[] };
 
 /** Names no workflow, so the child keeps the one it was created with. */
 function buildSubagentPromptContext(name: string, workbenchOrigin: string | undefined): WorkbenchMessageContext {
@@ -303,8 +304,10 @@ export default class WorkbenchThreadMessageController {
     const callerRelationship = relationships.find(record => record.threadId === caller.threadId) ?? null;
     const directParent = callerRelationship?.parentThreadId === target.threadId ? callerRelationship : null;
     const senderName = directChild ? PARENT_AGENT_NAME : directParent?.name ?? callerName;
-    return await this.admit(target, { senderName, senderThreadId: caller.threadId }, directChild,
+    const sent = await this.admit(target, { senderName, senderThreadId: caller.threadId }, directChild,
       directParent ? this.withShellPolicyNote(caller.threadId, request) : request);
+    // A subagent recipient's identity rides along, so the sender's transcript keeps naming it after it settles.
+    return targetRelationship ? { ...sent, [SUBAGENT_IDENTITIES_KEY]: [subagentIdentity(targetRelationship)] } : sent;
   }
 
   /** A child's message to its parent carries the shell policy stops its parent has not heard about. */

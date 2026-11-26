@@ -254,9 +254,16 @@ test("older children remain listable and name-addressable before settled history
   assert.equal((await stopByName()).error, undefined);
   assert.deepEqual(stopped, [historicalId]);
   writeState(historical, true);
-  assert.deepEqual(await create(), { id: 1, result: { threadId: childThreadId } });
+  // Results carry the child's identity, so the parent's transcript keeps naming and colouring it once it settles.
+  const created = await create();
+  const identity = (created.result as { subagentIdentities: Array<{ directSubagentIndex: number }> }).subagentIdentities[0]!;
+  assert.deepEqual(created, { id: 1, result: {
+    threadId: childThreadId,
+    subagentIdentities: [{ directSubagentIndex: identity.directSubagentIndex, name: "mimi", parentThreadId: callerThreadId, threadId: childThreadId }],
+  } });
   assert.match((await create()).error?.message ?? "", /unsettled direct child/i);
-  assert.equal((await stopByName()).error, undefined);
+  const stoppedChild = await stopByName();
+  assert.deepEqual(stoppedChild.result, { subagentIdentities: [{ ...identity, name: "mimi", parentThreadId: callerThreadId, threadId: childThreadId }] });
   assert.deepEqual(stopped, [historicalId, childThreadId]);
   const readHistory = async (cursor?: string) => {
     const result = await controller.handleRequest({
@@ -312,7 +319,10 @@ test("creates with the selected profile and delivers attributed initial input", 
       userVisibleSimpleVersion: "Asked Mimi to inspect the code.",
     },
   });
-  assert.deepEqual(created, { id: 3, result: { threadId: childThreadId } });
+  assert.deepEqual(created, { id: 3, result: {
+    threadId: childThreadId,
+    subagentIdentities: [{ directSubagentIndex: 0, name: "Mimi", parentThreadId: callerThreadId, threadId: childThreadId }],
+  } });
   assert.deepEqual(committed.map(({ threadId }) => threadId), [childThreadId]);
   // A wait right after creation must see the first message's turn as running, not the empty thread as finished.
   assert.deepEqual(provider.calls.filter(({ method }) => method === "create" || method === "messageAgent").map(({ method }) => method), [
@@ -343,7 +353,9 @@ test("creates with the selected profile and delivers attributed initial input", 
     method: "workbench/subagent/stop",
     params: { callerThreadId, cwd, threadId: childThreadId },
   });
-  assert.deepEqual(stopped, { id: 6, result: {} });
+  assert.deepEqual(stopped, { id: 6, result: {
+    subagentIdentities: [{ directSubagentIndex: 0, name: "Mimi", parentThreadId: callerThreadId, threadId: childThreadId }],
+  } });
   const listedAfterStop = await controller.handleRequest({
     id: 7,
     method: "workbench/subagent/list",
@@ -397,7 +409,8 @@ test("keeps relationship storage independent from lifecycle through create and s
       userVisibleSimpleVersion: "Asked Mimi to inspect the code.",
     },
   });
-  assert.deepEqual(created, { id: 2, result: { threadId: childThreadId } });
+  const mimi = { directSubagentIndex: 0, name: "Mimi", parentThreadId: callerThreadId, threadId: childThreadId };
+  assert.deepEqual(created, { id: 2, result: { threadId: childThreadId, subagentIdentities: [mimi] } });
   const listedAfterCreate = await controller.handleRequest({
     id: 3,
     method: "workbench/subagent/list",
@@ -409,7 +422,7 @@ test("keeps relationship storage independent from lifecycle through create and s
     id: 4,
     method: "workbench/subagent/stop",
     params: { callerThreadId, cwd, threadId: childThreadId },
-  }), { id: 4, result: {} });
+  }), { id: 4, result: { subagentIdentities: [mimi] } });
   const listedAfterStop = await controller.handleRequest({
     id: 5,
     method: "workbench/subagent/list",
@@ -461,5 +474,7 @@ test("keeps a created child durable when its first turn fails to start", async (
     method: "workbench/subagent/stop",
     params: { callerThreadId, cwd, threadId: childThreadId },
   });
-  assert.deepEqual(stopped, { id: 4, result: {} });
+  assert.deepEqual(stopped, { id: 4, result: {
+    subagentIdentities: [{ directSubagentIndex: 0, name: "Poppy", parentThreadId: callerThreadId, threadId: childThreadId }],
+  } });
 });

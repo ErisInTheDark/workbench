@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default ThreadTranscriptProjection: render canonical SQLite transcript turns through the one turn renderer, providing the
- *   transcript scope, the thread's working directory, and skill matchers that remember across the loaded calls.
+ *   transcript scope (with the subagent identities the loaded calls recorded), the thread's working directory, and skill
+ *   matchers that remember across the loaded calls.
  */
 "use client";
 
@@ -20,6 +21,7 @@ import {
   isWorkbenchCompactionContinueInput, isWorkbenchCompactionRequestInput,
 } from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import SkillMcpMemoryMatchers from "../../../workbench/skills/SkillMcpMemoryMatchers";
+import { collectWorkbenchSubagentIdentities } from "../../../workbench/thread/thread-subagents";
 import { readSkillMcpItemCall } from "../../../workbench/thread/command-matchers/skill-mcp";
 import ContextualProjectProvider from "../ContextualProjectProvider";
 import { useProject } from "../use-projects";
@@ -104,9 +106,13 @@ export default function ThreadTranscriptProjection({
     return previousMatchers.current = new SkillMcpMemoryMatchers(baseMatchers, calls, previousMatchers.current);
   }, [baseMatchers, projection.display.segments]);
   const threadId = projection.thread.id;
+  const subagentIdentities = useMemo(
+    () => collectWorkbenchSubagentIdentities(projection.display.segments.flatMap(segment => segment.items)),
+    [projection.display.segments],
+  );
   const scope = useMemo<TranscriptScope>(
-    () => ({ relatedThreadsById, subagents, threadId }),
-    [relatedThreadsById, subagents, threadId],
+    () => ({ relatedThreadsById, subagentIdentities, subagents, threadId }),
+    [relatedThreadsById, subagentIdentities, subagents, threadId],
   );
 
   return (

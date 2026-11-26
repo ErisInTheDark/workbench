@@ -1,7 +1,8 @@
 /*
  * Exports:
- * - buildActivityRuns: fold consecutive reasoning, plain commands (Browse included), sleeps, file changes, web searches and
- *   code-mode executions into activity runs; screenshot steers a Browse step already shows fold away; every other block stays a boundary.
+ * - buildActivityRuns: fold consecutive reasoning, plain commands (Browse included), sleeps, file changes, web searches,
+ *   code-mode executions and subagent coordination (with replies from agents the run reached) into activity runs;
+ *   screenshot steers a Browse step already shows fold away; every other block stays a boundary.
  * - RUN_SEGMENT_KINDS: every run step kind's merge, prose and tint rules, in one table.
  * - getSettledActivitySegments: a run's steps without the running ones, for its summary.
  * - getActivityRunPresentation: whether a run shows as a card or as its one step.
@@ -23,6 +24,9 @@ import {
   type CommandSequenceItem,
   type ThreadRenderableBlock,
 } from "./thread-render-blocks";
+import { readWorkbenchAgentMessageItem } from "workbench-shared/workbench/thread/thread-agent-message";
+import { isCoordinationReplyIn } from "./thread-activity-coordination";
+import { isThreadSubagentCoordinationMessage, isThreadSubagentCoordinationStep } from "./thread-subagent-coordination";
 
 type ActivityRunBlock = Extract<ThreadRenderableBlock, { kind: "activityRun" }>;
 
@@ -38,8 +42,8 @@ interface HiddenMember { kind: "hidden"; item: ThreadItem }
 type Piece = ActivitySegment | HiddenMember | ThreadRenderableBlock;
 
 /**
- * Plain commands and run steps (arc reads, vis, recall, queue checks) join runs; lifecycle commands (arc changes,
- * subagents, titles, approvals) keep their own rows and end the run.
+ * Plain commands and run steps (arc reads, vis, recall, queue checks) join runs, as does subagent coordination; other
+ * lifecycle commands (arc changes, promotes, titles, approvals) keep their own rows and end the run.
  */
 function splitCommandBlock(block: Extract<ThreadRenderableBlock, { kind: "commandSequence" }>, context: CommandContext) {
   return buildCommandSequenceRenderSegments({ items: block.items, ...context }).map<Piece>(segment => {
@@ -47,9 +51,15 @@ function splitCommandBlock(block: Extract<ThreadRenderableBlock, { kind: "comman
     if (isRunStepSegment(segment)) return { items: [segment.item], kind: "commands" };
     if (segment.kind === "sleep") return segment;
     if (segment.kind === "approval") return { items: segment.items, kind: "commandSequence" };
-    if (segment.kind === "subagentWait") return { items: segment.group.entries.map(entry => entry.item), kind: "commandSequence" };
+    if (segment.kind === "subagentWait") return { items: segment.group.entries.map(entry => entry.item), kind: "coordinationSteps" };
+    if (isThreadSubagentCoordinationStep(segment.item)) return coordinationPiece(segment.item);
     return { items: [segment.item], kind: "commandSequence" };
   });
+}
+
+/** What was said joins the run as conversation; waits, stops and settles as plain coordination rows. */
+function coordinationPiece(item: Extract<ThreadItem, { type: "commandExecution" | "mcpToolCall" }>): Piece {
+  return isThreadSubagentCoordinationMessage(item) ? { items: [item], kind: "coordination" } : { items: [item], kind: "coordinationSteps" };
 }
 
 function isBrowseScreenshotDuplicate(block: ThreadRenderableBlock, urls: ReadonlySet<string> | undefined) {
@@ -79,9 +89,26 @@ function toPieces(block: ThreadRenderableBlock, context: CommandContext): Piece[
     case "fileChangeSequence": return [{ items: block.items, kind: "files" }];
     case "webSearchSequence": return [{ items: block.items, kind: "webSearch" }];
     case "commandSequence": return splitCommandBlock(block, context);
-    case "item": return [toCodeModePiece(block, context) ?? toSleepPiece(block) ?? block];
+    case "item": {
+      const { item } = block;
+      return [toCodeModePiece(block, context) ?? toSleepPiece(block)
+        ?? (item.type === "mcpToolCall" && isThreadSubagentCoordinationStep(item) ? coordinationPiece(item) : block)];
+    }
     default: return [block];
   }
+}
+
+/**
+ * Replies join the run whose coordination reached their senders; a message that opens a turn, answers someone else, or
+ * carries MCP server events stays its own block, as do held ones.
+ */
+function toReplyPiece(block: ThreadRenderableBlock, run: ActivityRunBlock | null): Piece | null {
+  if (!run || block.kind !== "agentMessageSequence" || block.state !== "delivered") return null;
+  const answers = block.items.every(item => {
+    const message = readWorkbenchAgentMessageItem(item);
+    return message !== null && isCoordinationReplyIn(message, run.items);
+  });
+  return answers ? { items: block.items, kind: "coordination" } : null;
 }
 
 function isRunPiece(piece: Piece): piece is ActivitySegment | HiddenMember {
@@ -95,10 +122,15 @@ function isRunPiece(piece: Piece): piece is ActivitySegment | HiddenMember {
  * A new kind adds its entry here and its renderer in the run.
  */
 export const RUN_SEGMENT_KINDS: {
-  readonly [Kind in ActivitySegment["kind"]]: { readonly merges: boolean; readonly prose: boolean; readonly tinted: boolean };
+  readonly [Kind in ActivitySegment["kind"]]: {
+    /** Draws its own step frames, so it lines up with tinted groups instead of with their text. */
+    readonly framed?: boolean; readonly merges: boolean; readonly prose: boolean; readonly tinted: boolean;
+  };
 } = {
   code: { merges: false, prose: false, tinted: true },
   commands: { merges: true, prose: false, tinted: true },
+  coordination: { framed: true, merges: true, prose: false, tinted: false },
+  coordinationSteps: { merges: true, prose: false, tinted: false },
   files: { merges: true, prose: false, tinted: false },
   reasoning: { merges: false, prose: true, tinted: false },
   sleep: { merges: false, prose: true, tinted: false },
@@ -132,16 +164,16 @@ function countVisibleSteps(segments: readonly ActivitySegment[], commandRows: (i
 }
 
 /**
- * A run is a card summarising several steps. Settled with one step it is just that step. A lone reasoning, sleep or
- * command step shows its own progress, so it stays bare even while live: one row from start to finish, until a second
- * step joins it.
+ * A run is a card summarising several steps. Settled with one step it is just that step. A lone reasoning, sleep,
+ * command or wait/stop/settle step shows its own progress, so it stays bare even while live: one row from start to
+ * finish, until a second step joins it.
  */
 export function getActivityRunPresentation(
   segments: readonly ActivitySegment[], live: boolean, commandRows: (item: ThreadItem) => number = () => 1,
 ): "bare" | "card" {
   if (countVisibleSteps(segments, commandRows) !== 1) return "card";
   const kind = segments[0]?.kind;
-  return !live || kind === "reasoning" || kind === "sleep" || kind === "commands" ? "bare" : "card";
+  return !live || kind === "reasoning" || kind === "sleep" || kind === "commands" || kind === "coordinationSteps" ? "bare" : "card";
 }
 
 type FileStepItem = Extract<ActivitySegment, { kind: "files" }>["items"][number];
@@ -180,7 +212,14 @@ export function buildActivityRuns(blocks: readonly ThreadRenderableBlock[], cont
   const result: ThreadRenderableBlock[] = [];
   let run: ActivityRunBlock | null = null;
   const visible = blocks.filter(block => !isBrowseScreenshotDuplicate(block, context.browseScreenshotUrls));
-  for (const piece of visible.flatMap(block => toPieces(block, context))) {
+  // Pieces come block by block, so a reply sees the run as it stands when the reply arrives.
+  const pieces = function* () {
+    for (const block of visible) {
+      const reply = toReplyPiece(block, run);
+      yield* reply ? [reply] : toPieces(block, context);
+    }
+  };
+  for (const piece of pieces()) {
     if (!isRunPiece(piece)) {
       run = null;
       result.push(piece);

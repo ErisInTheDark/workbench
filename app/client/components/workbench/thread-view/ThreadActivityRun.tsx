@@ -1,14 +1,15 @@
 /*
  * Exports:
  * - default ThreadActivityRun: one run of consecutive work as a tinted activity card (finished steps as counted chips, live
- *   duration, and while live its status: the step actually running or last done, drawn as its own row) that expands into
- *   its steps; a settled run holding one step, or a lone sleep or command, shows that step alone.
+ *   duration, a row naming the agents it coordinated with, and while live its status: the step actually running or last
+ *   done, drawn as the card's bottom band) that expands into its steps in a scrolling body; a settled run holding one
+ *   step, or a lone sleep or command, shows that step alone.
  * - ThreadActivitySteps: a run's steps laid out as the run lays them out, for other hosts of run segments.
  * - ThreadActivityRunRenderers: each step kind's renderer.
  */
 "use client";
 
-import { useContext, useMemo, type ReactNode } from "react";
+import { useContext, useMemo, useState, type ReactNode } from "react";
 
 import { getThreadItemTimelineDurationMs, type WorkbenchThreadItemTimelineEntry } from "workbench-shared/workbench/thread/thread-item-timeline";
 import { shimmerTextClassName } from "../../../tailwind/shimmer-text-classes";
@@ -19,6 +20,7 @@ import { getActivityChips, getCommandItemDisplay, type ActivityChip, type Comman
 import { getLiftedBrowseSteps } from "./thread-browse-steps";
 import type { ActivitySegment, ThreadRenderableBlock } from "./thread-render-blocks";
 import { ThreadFileChangeTotals } from "./ThreadFileChangeItem";
+import ThreadActivityCoordinationRows from "./ThreadActivityCoordinationRows";
 import ThreadDurationText from "./ThreadDurationText";
 import { ThreadRowChromeContext } from "./thread-row-chrome";
 import { ThreadStepEntryAnimation } from "./ThreadRevealText";
@@ -74,9 +76,13 @@ export function ThreadActivitySteps({ inset = false, renderers, segments }: {
   return segments.map((segment, index) => {
     const previous = segments[index - 1];
     const kind = RUN_SEGMENT_KINDS[segment.kind];
-    const gap = !previous ? "" : !kind.prose && !RUN_SEGMENT_KINDS[previous.kind].prose ? "mt-0.5" : "mt-2";
+    // Message boxes sit apart from neighbouring boxes by the gap an opened card's content starts with.
+    const gap = !previous ? ""
+      : !kind.prose && !RUN_SEGMENT_KINDS[previous.kind].prose
+        ? segment.kind === "coordination" || previous.kind === "coordination" ? "mt-1.5" : "mt-0.5"
+        : "mt-2";
     const content = renderSegment(renderers, segment, index === segments.length - 1, "step");
-    const className = kind.tinted ? `step-rows-packed rounded-lg bg-fg/4 px-3 py-1.5 ${gap}` : inset && !kind.prose ? `px-3 ${gap}` : gap;
+    const className = kind.tinted ? `step-rows-packed rounded-lg bg-fg/4 px-3 py-1.5 ${gap}` : inset && !kind.prose && !kind.framed ? `px-3 ${gap}` : gap;
     return (
       <div className={className} key={getActivitySegmentItems(segment)[0]?.id ?? index}>
         {kind.tinted ? <ThreadRowChromeContext.Provider value="step">{content}</ThreadRowChromeContext.Provider> : content}
@@ -121,6 +127,10 @@ export default function ThreadActivityRun({
   // re-expands from one step to the next.
   const live = running || (turnLive && isMostRecent);
   const durationMs = useThreadLiveDuration(live ? 0 : settledDurationMs, live ? startedAtMs : null);
+  // Opened while live, the body follows the newest step; opened after, it reads from the top. Fixed at opening, so the
+  // view never jumps when the turn ends.
+  const [opened, setOpened] = useState({ open: run.open, followsTail: run.open && live });
+  if (opened.open !== run.open) setOpened({ open: run.open, followsTail: run.open && live });
   const statusStep = live ? getActivityStatusStep(block.segments, itemId => shellQueue.get(itemId)?.admittedAt === null) : null;
   const statusItemId = statusStep ? getActivitySegmentItems(statusStep)[0]?.id : null;
   const commandRows = (item: ThreadItem) => (item.type === "commandExecution" || item.type === "mcpToolCall" || item.type === "dynamicToolCall")
@@ -147,17 +157,35 @@ export default function ThreadActivityRun({
           </span>
           {durationMs ? <ThreadDurationText className="shrink-0" durationMs={durationMs} /> : null}
         </button>
+        <ThreadActivityCoordinationRows animateEntries={animateEntries} currentItemId={statusItemId ?? null} segments={block.segments} />
         {statusStep ? (
           // The step itself, drawn as the opened card draws it, in a fixed one-row slot so steps of different heights
           // never shift the card. It is a preview: inert, and tapping it toggles the card like the line above.
-          <div className="-mt-1 mb-1 flex h-8 cursor-pointer items-center overflow-hidden" data-thread-expander="true" onClick={run.toggle}>
+          // Drawn as the card's bottom band, edge to edge and closing its corners; black overlays sink it in both schemes.
+          <div
+            className="-mx-3 flex h-8 cursor-pointer items-center overflow-hidden rounded-b-lg bg-black/3 px-3 dark:bg-black/10"
+            data-thread-expander="true"
+            onClick={run.toggle}
+          >
             <ThreadStepEntryAnimation className="step-rows-packed pointer-events-none min-w-0 flex-1" key={statusItemId} play={animateEntries}>
               <ThreadRowChromeContext.Provider value="step">{renderSegment(renderers, statusStep, true, "status")}</ThreadRowChromeContext.Provider>
             </ThreadStepEntryAnimation>
           </div>
         ) : null}
       </div>
-      {run.open ? <div className="px-5 pt-1.5">{steps}</div> : null}
+      {run.open ? (
+        // A long run scrolls inside the card; the edges fade only once scrolled away from them. The right padding gives
+        // up the scrollbar gutter so steps keep their place. A reversed column keeps the newest step in view as it grows.
+        <div
+          className={`
+            scrollbar-hover-reveal scroll-edge-fade-y max-h-[min(32rem,60vh)] overflow-y-auto pt-1.5 pr-[calc(1.25rem-0.7rem)] pl-5
+            ${opened.followsTail ? "flex flex-col-reverse" : ""}
+          `}
+          data-scroll-anchor={opened.followsTail ? "end" : "start"}
+        >
+          {opened.followsTail ? <div className="min-w-0">{steps}</div> : steps}
+        </div>
+      ) : null}
     </div>
   );
 }

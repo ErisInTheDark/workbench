@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { createAgentScreenshotSteerText } from "workbench-shared/workbench/thread/thread-steer-markers";
+import { createWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
 
 import {
   buildActivityRuns, getActivityRunPresentation, getActivitySegmentItems, getActivityStatusStep, getSettledActivitySegments,
@@ -95,7 +96,6 @@ test("conversation and lifecycle rows break runs and keep their own blocks", () 
     [command("boundary", 'wb task set --title "new title"'), "commandSequence"],
     [command("boundary", "wb task completed"), "commandSequence"],
     [command("boundary", "wb todo --required -- fix it"), "commandSequence"],
-    [command("boundary", "wb subagent create --profile luna --name luna --title task --message hello"), "commandSequence"],
     [command("boundary", "wb task blocked"), "commandSequence"],
     [mcp("boundary", "task_set", { title: "new" }), "item"],
     [mcp("boundary", "task_completed", {}), "item"],
@@ -112,6 +112,47 @@ test("conversation and lifecycle rows break runs and keep their own blocks", () 
       ["run", [["commands", ["after"]]]],
     ], JSON.stringify(boundary));
   }
+});
+
+function reply(id: string, senderName: string, senderThreadId: string, extra: { senderServer?: string } = {}): ThreadItem {
+  return {
+    clientId: null, id, type: "userMessage",
+    content: [{ text: createWorkbenchAgentMessageText({ message: id, senderName, senderThreadId, ...extra }), text_elements: [], type: "text" }],
+  };
+}
+
+test("subagent coordination joins the run: what was said as conversation, waits, stops and settles as plain rows", () => {
+  const create = mcp("create", "subagent_create", { message: "go", name: "Mira", profileId: "p", title: "Fix", userVisibleSimpleVersion: "Fixing." });
+  assert.deepEqual(shape([
+    command("read"), create, mcp("tell", "message_agent", { message: "hi", name: "Mira" }),
+    mcp("wait", "subagent_wait", { names: ["Mira"] }), mcp("settle", "subagent_settle", { names: ["Mira"] }), command("after"),
+  ]), [["run", [
+    ["commands", ["read"]], ["coordination", ["create", "tell"]], ["coordinationSteps", ["wait", "settle"]], ["commands", ["after"]],
+  ]]]);
+  // The CLI calls join the same way.
+  assert.deepEqual(shape([command("read"), command("cli-tell", "wb message --name Mira --message hi"), command("cli-stop", "wb subagent stop --name Mira")]), [["run", [
+    ["commands", ["read"]], ["coordination", ["cli-tell"]], ["coordinationSteps", ["cli-stop"]],
+  ]]]);
+});
+
+test("a reply joins the run that reached its sender; turn-opening, unrelated and MCP-event messages stay their own blocks", () => {
+  const tell = mcp("tell", "message_agent", { message: "hi", name: "Mira" });
+  assert.deepEqual(shape([command("read"), tell, reply("answer", "Mira", "mira-thread"), command("after")]), [["run", [
+    ["commands", ["read"]], ["coordination", ["tell", "answer"]], ["commands", ["after"]],
+  ]]]);
+  // Sent by id, answered from that thread.
+  assert.deepEqual(shape([mcp("tell-id", "message_agent", { message: "hi", threadId: "sibling" }), reply("answer", "Fern", "sibling")]), [["run", [
+    ["coordination", ["tell-id", "answer"]],
+  ]]]);
+  assert.deepEqual(shape([reply("opener", "Mira", "mira-thread"), command("read")]), [
+    ["agentMessageSequence", ["opener"]], ["run", [["commands", ["read"]]]],
+  ]);
+  assert.deepEqual(shape([tell, reply("stranger", "Juno", "juno-thread")]), [
+    ["run", [["coordination", ["tell"]]]], ["agentMessageSequence", ["stranger"]],
+  ]);
+  assert.deepEqual(shape([tell, reply("events", "Mira", "mira-thread", { senderServer: "calendar" })]), [
+    ["run", [["coordination", ["tell"]]]], ["agentMessageSequence", ["events"]],
+  ]);
 });
 
 test("arc reads, plans, vis, recall and queue checks are steps inside the surrounding command group, while proposals stay cards", () => {

@@ -6,7 +6,7 @@
 
 import type { ComponentProps, ReactNode } from "react";
 import type { WorkbenchAgentMessage } from "workbench-shared/workbench/thread/thread-agent-message";
-import type { WorkbenchSubagentSummary } from "workbench-shared/types";
+import type { ThreadAgentIdentitySubject } from "../../../workbench/thread/thread-subagents";
 import ThreadAgentIncomingMessage from "./ThreadAgentIncomingMessage";
 import ThreadAgentMessageBody from "./ThreadAgentMessageBody";
 import MarkdownRender from "../../ui/MarkdownRender";
@@ -25,7 +25,7 @@ export default function ThreadIncomingAgentMessageItem({
   /** Resend/dismiss controls for undelivered messages. */
   steerActions?: ReactNode;
   steerState?: ThreadSteerState;
-  subagent?: WorkbenchSubagentSummary | null;
+  subagent?: ThreadAgentIdentitySubject | null;
   timestamp?: ReactNode;
 }) {
   const [first] = messages;

@@ -170,7 +170,7 @@ const wait = defineWorkbenchAgentCommand({
       ...(input.sliceIds?.length ? { sliceIds: input.sliceIds } : {}),
       yieldUntil: Date.now() + input.yield_ms,
       ...(workbenchOrigin ? { workbenchOrigin } : {}),
-    });
+    }, "subagent-wait");
   },
 });
 

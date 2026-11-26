@@ -504,7 +504,8 @@ test("messages to a user's sidebar thread hold instead of compacting it, and rep
   assert.equal(held.hold, "user");
   assert.deepEqual(await due.controller.send({
     callerThreadId: "reviewer", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message: "Continue.", name: "luna",
-  }), {});
+  }), { subagentIdentities: [{ directSubagentIndex: 0, name: "luna", parentThreadId: "reviewer", threadId: "child" }] },
+  "a subagent recipient's identity rides along so the sender's transcript keeps naming it");
   const child = due.calls[1]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
   assert.equal(child.hold, undefined);
   await due.controller.dispose();

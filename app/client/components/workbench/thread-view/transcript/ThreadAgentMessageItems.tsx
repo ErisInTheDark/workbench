@@ -13,7 +13,7 @@ import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thr
 import { findWorkbenchThreadItemTimelineEntry, type WorkbenchThreadItemTimelineEntry } from "workbench-shared/workbench/thread/thread-item-timeline";
 import { stripWorkbenchTurnEndMarker } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { readWorkbenchToolOutput } from "workbench-shared/workbench/thread/thread-tool-output";
-import { getSubagentSummary } from "../../../../workbench/thread/thread-subagents";
+import { resolveWorkbenchSubagentCommandTargets } from "../../../../workbench/thread/thread-subagents";
 import MarkdownRender from "../../../ui/MarkdownRender";
 import { useTranscript } from "../../use-transcript";
 import { getThreadEntryMotionIdentity } from "../ThreadEntryMotionController";
@@ -137,7 +137,7 @@ export function ThreadIncomingAgentMessageRuns ({
             messages={run.messages}
             steerActions={run.deliveryState === "unsent" ? <UndeliveredSteerActions items={userItems} /> : undefined}
             steerState={run.deliveryState}
-            subagent={getSubagentSummary(transcript.subagents, run.messages[0].senderThreadId)}
+            subagent={resolveWorkbenchSubagentCommandTargets(transcript, [{ kind: "id", value: run.messages[0].senderThreadId }])[0]?.identity}
             timestamp={timestampMs === undefined || timestampMs === null
               ? undefined
               : <ThreadMessageTimestamp className="mt-1" timestampSeconds={timestampMs / 1_000} />}

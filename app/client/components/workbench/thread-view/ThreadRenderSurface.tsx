@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default ThreadRenderSurface: render standalone transcripts and their live verb inside the shared scroll owner,
- *   optionally with every activity run, step and card open.
+ *   optionally with every activity run (and every step and card) open.
  */
 "use client";
 
@@ -36,15 +36,15 @@ function createThreadProjectRoots(cwd: string | undefined): WorkbenchProjectRoot
   }];
 }
 
-/** Inside the viewport, so its run controller replaces the viewport's own with one that opens every run. */
-function ExpandedRuns({ children }: { children: ReactNode }) {
+/**
+ * Inside the viewport, so its run controller replaces the viewport's own with one that opens every run; `runs` leaves
+ * the steps and cards inside them as they start.
+ */
+function ExpandedRuns({ children, steps }: { children: ReactNode; steps: boolean }) {
   const context = useThreadScrollViewportContext();
   const [activityRuns] = useState(() => new ThreadActivityRunController({ defaultOpen: true }));
-  return (
-    <ThreadExpandedContext value>
-      <ThreadScrollViewportContext.Provider value={{ ...context, activityRuns }}>{children}</ThreadScrollViewportContext.Provider>
-    </ThreadExpandedContext>
-  );
+  const runs = <ThreadScrollViewportContext.Provider value={{ ...context, activityRuns }}>{children}</ThreadScrollViewportContext.Provider>;
+  return steps ? <ThreadExpandedContext value>{runs}</ThreadExpandedContext> : runs;
 }
 
 /** Every transcript, stored or pasted, renders through the one canonical projection renderer. */
@@ -61,8 +61,8 @@ export default function ThreadRenderSurface({
   expanded = false,
 }: {
   className?: string;
-  /** Every activity run, step and card starts open, for previews nobody can click. */
-  expanded?: boolean;
+  /** Every activity run, step and card starts open, for previews nobody can click; `runs` opens only the activity runs. */
+  expanded?: boolean | "runs";
   /** Skill matchers presenting the transcript's MCP calls. */
   skillMcpMatchers?: SkillMcpMatchers | null;
   emptyMessage?: string;
@@ -138,7 +138,7 @@ export default function ThreadRenderSurface({
           {sql.loading ? "Loading..." : "Load older turns"}
         </button>
       ) : null}
-      {transcript ? (expanded ? <ExpandedRuns>{transcript}</ExpandedRuns> : transcript)
+      {transcript ? (expanded ? <ExpandedRuns steps={expanded === true}>{transcript}</ExpandedRuns> : transcript)
         : <p className="text-fg/muted">{transcriptExpired ? "Transcript expired 3 days after settlement." : emptyMessage}</p>}
       {flags.showLiveActivity !== false && liveVerb ? <ThreadStatusRow liveVerb={liveVerb} /> : null}
     </div>

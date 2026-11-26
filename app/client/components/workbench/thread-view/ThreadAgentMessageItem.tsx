@@ -2,53 +2,49 @@
  * Exports:
  * - default ThreadAgentMessageItem: render a cross-thread message as a disclosure naming the target thread button (in progress with a
  *   live duration while it delivers, then how long it took), with a left-aligned user-style bubble.
- * - ThreadAgentMessageTarget: render a sent message's resolved destination name or thread link.
- * - ThreadAgentMessageBubble: render only the sent-message bubble, optionally with destination attribution.
+ * - ThreadAgentMessageTarget: render a sent message's destination as ThreadAgentReference draws it.
+ * - ThreadAgentMessageBubble: render only the sent-message bubble, optionally with destination attribution (with its bot
+ *   glyph among an activity card's steps).
  * - ThreadAgentMessageClaimAction: render a compact expandable release/adopt paragraph in a sent-message bubble.
  */
 "use client";
 
 import { useState, type ReactNode } from "react";
 
-import type { WorkbenchSubagentSummary } from "workbench-shared/types";
 import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
+import type { ThreadAgentIdentitySubject } from "../../../workbench/thread/thread-subagents";
 import { toWorkspaceDisplayPath } from "../../../workbench/markdown/markdown-links";
 import { useProject } from "../use-projects";
 import { isProjectDirectoryPath } from "../../../workbench/project/project-file-path";
 
 import ProjectFilePath from "../ProjectFilePath";
 import WorkbenchThreadButton from "../WorkbenchThreadButton";
-import { BotIcon, EllipsisIcon, SquareArrowRightEnterIcon, SquareArrowRightExitIcon } from "../workbench-icons";
-import ThreadAgentName from "./ThreadAgentName";
+import { BotCreateIcon, BotIcon, EllipsisIcon, SquareArrowRightEnterIcon, SquareArrowRightExitIcon } from "../workbench-icons";
+import ThreadAgentReference from "./ThreadAgentReference";
 import ThreadStepRow from "./ThreadStepRow";
-import ThreadSubagentUserMessage from "./ThreadSubagentUserMessage";
+import ThreadSubagentUserMessage, { ThreadMessageStepHeader, useThreadMessageStep } from "./ThreadSubagentUserMessage";
 import { stepLabel, stepLabels } from "./thread-step";
 
 const MESSAGE_LABELS = stepLabels("Messaging", "Messaged", "Failed to message");
 
 interface ThreadAgentMessageTargetProps {
   fallbackName?: string | null;
-  subagent?: WorkbenchSubagentSummary | null;
+  identity?: ThreadAgentIdentitySubject | null;
   /** The messaged thread, or `parent` of the messaging subagent; shown as a thread button once loaded. */
   target?: { relation: "self" | "parent"; threadId: string } | null;
   thread?: RelatedThread | null;
 }
 
-export function ThreadAgentMessageTarget({
-  fallbackName,
-  subagent,
-  target,
-  thread,
-}: ThreadAgentMessageTargetProps) {
-  const name = (
-    <ThreadAgentName
-      subagent={subagent}
-      thread={thread ?? (fallbackName ? { agentNickname: fallbackName, agentRole: null } : null)}
+export function ThreadAgentMessageTarget({ fallbackName, identity, target, thread }: ThreadAgentMessageTargetProps) {
+  return (
+    <ThreadAgentReference
+      fallbackName={fallbackName ?? null}
+      identity={identity}
+      relation={target?.relation}
+      thread={thread}
+      threadId={target?.threadId ?? null}
     />
   );
-  return target
-    ? <WorkbenchThreadButton fallback={name} label={subagent ? name : undefined} relation={target.relation} threadId={target.threadId} />
-    : name;
 }
 
 export function ThreadAgentMessageBubble({
@@ -61,6 +57,16 @@ export function ThreadAgentMessageBubble({
   /** What the message did to its recipient, such as creating it. */
   verb?: string;
 }) {
+  const step = useThreadMessageStep();
+  if (step) {
+    // Among a card's steps the header reads like a step: its bot glyph, in the step header style.
+    return (
+      <ThreadSubagentUserMessage>
+        {recipient ? <ThreadMessageStepHeader Icon={verb.startsWith("Creat") ? BotCreateIcon : BotIcon} incoming={false} name={recipient} verb={verb} /> : null}
+        {children}
+      </ThreadSubagentUserMessage>
+    );
+  }
   return (
     <ThreadSubagentUserMessage>
       {recipient ? (

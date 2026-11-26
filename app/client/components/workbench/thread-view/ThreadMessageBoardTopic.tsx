@@ -12,11 +12,11 @@ import { getSubagentSummary, resolveWorkbenchSubagentCommandTargets } from "../.
 import { describeThreadEntry } from "../thread-entry-presentation";
 import { useThread } from "../use-thread";
 import { useTranscript } from "../use-transcript";
-import WorkbenchThreadButton from "../WorkbenchThreadButton";
 import WorkbenchThreadListItem from "../WorkbenchThreadListItem";
 import { ArrowRightIcon } from "../workbench-icons";
 import ThreadAgentMessageBody from "./ThreadAgentMessageBody";
 import ThreadAgentName from "./ThreadAgentName";
+import ThreadAgentReference from "./ThreadAgentReference";
 import Disclosure from "../../ui/Disclosure";
 import ThreadMessageTimestamp from "./ThreadMessageTimestamp";
 import ThreadSteerDecoration from "./ThreadSteerDecoration";
@@ -32,10 +32,11 @@ function ThreadMessageBoardDestination({
   target: { kind: "name" | "thread"; value: string | null };
 }) {
   if (!target.value) return <span>another thread</span>;
-  const resolved = resolveWorkbenchSubagentCommandTargets(subagents, [{ kind: target.kind === "name" ? "name" : "id", value: target.value }])[0];
-  const name = <ThreadAgentName subagent={resolved?.subagent} thread={{ agentNickname: resolved?.fallbackName ?? target.value, agentRole: null }} />;
-  if (target.kind === "name") return name;
-  return <WorkbenchThreadButton fallback={name} label={resolved?.subagent ? name : undefined} threadId={resolved?.threadId ?? target.value} />;
+  // The board lists live children only; it has no transcript results to recall settled ones from.
+  const resolved = resolveWorkbenchSubagentCommandTargets(
+    { subagentIdentities: [], subagents }, [{ kind: target.kind === "name" ? "name" : "id", value: target.value }],
+  )[0];
+  return <ThreadAgentReference fallbackName={resolved?.fallbackName ?? target.value} identity={resolved?.identity} threadId={resolved?.threadId ?? null} />;
 }
 
 function ThreadMessageBoardBubbleHeader({

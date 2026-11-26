@@ -1,0 +1,40 @@
+/*
+ * No production exports. Tests protect that subagent identities reach MCP structured content while the answer an agent
+ * reads stays exactly what it was without them.
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { adaptWorkbenchAgentCliResponse } from "./workbench-agent-cli-responses";
+import type { WorkbenchAgentCliRequest } from "./workbench-agent-cli-commands";
+
+const identities = [{ directSubagentIndex: 2, name: "Mira", parentThreadId: "parent", threadId: "mira" }];
+const request = (responseKind: WorkbenchAgentCliRequest["responseKind"]): WorkbenchAgentCliRequest => ({
+  body: {}, method: "POST", path: "/api/subagents", responseKind,
+});
+
+function adapt(responseKind: WorkbenchAgentCliRequest["responseKind"], payload: object | string) {
+  const text = typeof payload === "string" ? payload : JSON.stringify(payload);
+  return adaptWorkbenchAgentCliResponse({ httpOk: true, request: request(responseKind), text });
+}
+
+test("identities move into structured content and leave every printed answer as it was", () => {
+  const cases: Array<[WorkbenchAgentCliRequest["responseKind"], object]> = [
+    ["subagent-create", { threadId: "mira" }],
+    ["subagent-settle", { settled: [{ name: "Mira", threadId: "mira" }], blocked: [], lanes: { working: [], waiting: [], idle: [] } }],
+    ["native", {}],
+    ["native", { held: true }],
+    ["subagent-wait", { text: "Mira finished its turn.\n" }],
+  ];
+  for (const [kind, payload] of cases) {
+    const without = adapt(kind, payload);
+    const withIdentities = adapt(kind, { ...payload, subagentIdentities: identities });
+    assert.equal(withIdentities.stdout, without.stdout, kind);
+    assert.deepEqual(withIdentities.toolResult, { ...without.toolResult, subagentIdentities: identities }, kind);
+  }
+});
+
+test("a wait that answered in plain text prints it unchanged", () => {
+  assert.equal(adapt("subagent-wait", "No selected child became ready before the yield time.").stdout,
+    "No selected child became ready before the yield time.");
+});

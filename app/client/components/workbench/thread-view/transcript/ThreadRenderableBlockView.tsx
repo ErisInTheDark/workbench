@@ -1,9 +1,9 @@
 /*
  * Exports:
  * - default ThreadRenderableBlockView: one renderable block through its renderer: activity runs (their steps through the
- *   command, file, reasoning and web-search renderers), cards with history (retried arc starts, proposals with their
+ *   command, file, reasoning, web-search and coordination renderers), cards with history (retried arc starts, proposals with their
  *   lead-in steps, todo changes after a listing, through the same renderers), skill-presented call cards, stitched cards,
- *   messages, coordination, compactions opening onto their handoff work, and single items. Memoised per block and timeline.
+ *   messages, compactions opening onto their handoff work, and single items. Memoised per block and timeline.
  */
 "use client";
 
@@ -39,7 +39,8 @@ import { ThreadCardGroup } from "../ThreadCard";
 import { ThreadAgentCommentarySequence, ThreadAgentMessageItem, ThreadIncomingAgentMessageRuns } from "./ThreadAgentMessageItems";
 import ThreadCommandSequence, { ThreadMcpItem } from "./ThreadCommandSequence";
 import ThreadReasoningSequence from "./ThreadReasoningSequence";
-import ThreadSubagentCoordination, { ThreadSubagentWaitExchange } from "./ThreadSubagentCoordination";
+import ThreadSubagentCoordination, { ThreadCoordinationStatusLine } from "./ThreadSubagentCoordination";
+import { readThreadSubagentCoordinationWait } from "../thread-subagent-coordination";
 import ThreadUserMessageItem, { ThreadUserMessageSequence } from "./ThreadUserMessageItem";
 import { getActiveItemStartedAtMs } from "./transcript-blocks";
 
@@ -78,6 +79,13 @@ function useActivityRunRenderers(animateEntries: boolean, isMostRecent: boolean,
         ? <ThreadCommandDetailRows icon={row => <ThreadBrowseStepIcon row={row} />} key={item.id} rows={shownSteps} />
         : <ThreadCommandSequence itemTimeline={itemTimeline} items={[item]} key={item.id} />;
     }),
+    coordination: ({ items }, _isLastSegment, mode) => (
+      <ThreadSubagentCoordination itemTimeline={itemTimeline} items={items} status={mode === "status"} />
+    ),
+    // Open, a live wait shows each child's work (timed-out retries folded into it); the status slot holds only its line.
+    coordinationSteps: ({ items }, _isLastSegment, mode) => mode === "status" && readThreadSubagentCoordinationWait(items.at(-1)!)
+      ? <ThreadCoordinationStatusLine item={items.at(-1)!} />
+      : <ThreadCommandSequence itemTimeline={itemTimeline} items={items} />,
     // Edits nothing has followed in a live turn are still being worked on: repeat calls on one file read as one edit.
     files: ({ items }, isLastSegment, mode) => (
       <ThreadFileChangeItem
@@ -303,8 +311,6 @@ function ThreadRenderableBlockViewComponent ({
       );
     case "skillMcpCard":
       return <ThreadSkillMcpCard item={block.items[0]} itemTimeline={itemTimeline} open={block.open} />;
-    case "subagentCoordination":
-      return <ThreadSubagentCoordination block={block} itemTimeline={itemTimeline} />;
     case "agentMessageSequence":
       return (
         <ThreadIncomingAgentMessageGroup items={block.items} state={block.state} subagents={transcript.subagents}>
@@ -320,8 +326,6 @@ function ThreadRenderableBlockViewComponent ({
           items={block.items}
         />
       );
-    case "subagentWaitExchange":
-      return <ThreadSubagentWaitExchange block={block} itemTimeline={itemTimeline} />;
     case "userMessageSequence": {
       const timeline = findWorkbenchThreadItemTimelineEntry(block.items.at(-1)!.id, itemTimeline);
       return <ThreadUserMessageSequence items={block.items} startedAt={timestampSeconds(timeline?.firstSeenAt ?? timeline?.startedAt)} />;

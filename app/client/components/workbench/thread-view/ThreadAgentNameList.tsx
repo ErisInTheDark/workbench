@@ -1,20 +1,18 @@
 /*
  * Exports:
  * - ThreadInlineList: labels joined as an English list ("A, B, and C").
- * - ThreadAgentNameListEntry: one subagent a command named, resolved or by its fallback name.
- * - default ThreadAgentNameList: identity-coloured subagent names as an English list.
+ * - ThreadAgentNameListEntry: one agent a command named, as its selector resolved.
+ * - default ThreadAgentNameList: the named agents as an English list, each drawn as ThreadAgentReference draws it.
  */
 "use client";
 
 import { Fragment, type ReactNode } from "react";
 
-import type { WorkbenchSubagentSummary } from "workbench-shared/types";
 import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
-import ThreadAgentName from "./ThreadAgentName";
+import type { WorkbenchSubagentCommandDisplayTarget } from "../../../workbench/thread/thread-subagents";
+import ThreadAgentReference from "./ThreadAgentReference";
 
-export interface ThreadAgentNameListEntry {
-  fallbackName?: string | null;
-  subagent?: WorkbenchSubagentSummary | null;
+export interface ThreadAgentNameListEntry extends Partial<Pick<WorkbenchSubagentCommandDisplayTarget, "fallbackName" | "identity" | "threadId">> {
   targetKey: string;
   thread?: RelatedThread | null;
 }
@@ -38,12 +36,7 @@ export default function ThreadAgentNameList({ entries }: { entries: readonly Thr
     <ThreadInlineList
       items={entries.map((entry, index) => ({
         key: `${entry.targetKey}:${index}`,
-        label: (
-          <ThreadAgentName
-            subagent={entry.subagent}
-            thread={entry.thread ?? (entry.fallbackName ? { agentNickname: entry.fallbackName, agentRole: null } : null)}
-          />
-        ),
+        label: <ThreadAgentReference fallbackName={entry.fallbackName ?? null} identity={entry.identity} thread={entry.thread} threadId={entry.threadId ?? null} />,
       }))}
     />
   );

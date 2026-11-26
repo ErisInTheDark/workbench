@@ -30,6 +30,62 @@
 }
 
 /*
+ * Fade sizes a scroller drives from its own scroll position (see scroll-edge-fade-y); registered so they animate as lengths.
+ */
+@property --scroll-edge-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --scroll-edge-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes scroll-edge-grow-top {
+  from { --scroll-edge-top: 0px; }
+  to { --scroll-edge-top: 2rem; }
+}
+
+@keyframes scroll-edge-shrink-bottom {
+  from { --scroll-edge-bottom: 2rem; }
+  to { --scroll-edge-bottom: 0px; }
+}
+
+/*
+ * Fades a scroller's content out at an edge only while there is more to scroll past it: each fade grows over the first
+ * 2rem scrolled away from its edge, driven by the scroller's own scroll position, so neither JS nor state is involved.
+ * Without scroll-driven animations, or with nothing to scroll, the content shows unfaded. A reversed column
+ * (`data-scroll-anchor="end"`) scrolls from its bottom, so its ranges swap. The gutter layer keeps the scrollbar crisp.
+ */
+@utility scroll-edge-fade-y {
+  --scroll-fade-gutter: 0.7rem;
+  mask-image:
+    linear-gradient(to bottom,
+      transparent,
+      black var(--scroll-edge-top),
+      black calc(100% - var(--scroll-edge-bottom)),
+      transparent),
+    linear-gradient(black, black);
+  mask-position: left top, right top;
+  mask-repeat: no-repeat;
+  mask-size: calc(100% - var(--scroll-fade-gutter)) 100%, var(--scroll-fade-gutter) 100%;
+
+  @supports (animation-timeline: scroll()) {
+    animation: scroll-edge-grow-top linear both, scroll-edge-shrink-bottom linear both;
+    animation-timeline: scroll(self), scroll(self);
+    animation-range: 0px 2rem, calc(100% - 2rem) 100%;
+
+    &[data-scroll-anchor="end"] {
+      animation-range: calc(100% - 2rem) 100%, 0px 2rem;
+      animation-direction: reverse, reverse;
+    }
+  }
+}
+
+/*
  * Fades a scroller's content out under fixed chrome above and below it. A second, fully opaque layer covers the
  * scrollbar gutter on the right, so the thumb stays crisp while content beside it fades.
  */

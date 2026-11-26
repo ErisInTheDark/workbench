@@ -111,14 +111,21 @@ async function createHarness() {
       subscribe: () => () => undefined,
     },
   });
-  const settle = (threadIds: string[] = [childThreadId], extra: Record<string, unknown> = {}): Promise<JsonRpcResponse> => controller.handleRequest({
-    id: 1, method: "workbench/subagent/settle", params: { callerThreadId, cwd, threadIds, ...extra },
+  const request = (method: string, params: Record<string, unknown> = {}) => controller.handleRequest({
+    id: 1, method, params: { callerThreadId, cwd, threadIds: [childThreadId], ...params },
   });
-  const stop = (extra: Record<string, unknown> = {}): Promise<JsonRpcResponse> => controller.handleRequest({
-    id: 1, method: "workbench/subagent/stop", params: { callerThreadId, cwd, threadIds: [childThreadId], ...extra },
-  });
+  // Receipts below compare outcomes; identities, which only the transcript reads, have their own test.
+  const receipt = (response: JsonRpcResponse): JsonRpcResponse => {
+    if (!response.result || typeof response.result !== "object") return response;
+    const { subagentIdentities: _identities, ...result } = response.result as Record<string, unknown>;
+    return { ...response, result };
+  };
+  const settle = (threadIds: string[] = [childThreadId], extra: Record<string, unknown> = {}): Promise<JsonRpcResponse> =>
+    request("workbench/subagent/settle", { threadIds, ...extra }).then(receipt);
+  const stop = (extra: Record<string, unknown> = {}): Promise<JsonRpcResponse> =>
+    request("workbench/subagent/stop", extra).then(receipt);
   return {
-    adoptions, child, controller, events, mutations, settle, stop,
+    adoptions, child, controller, events, mutations, request, settle, stop,
     handover: (threadIds: string[] = [childThreadId]) => settle(threadIds, { handover: true }),
     park: (threadId: string = childThreadId) => { parked.add(threadId); },
     setAdoptionFailure: (message: string | null) => { adoptionFailure = message; },
@@ -170,6 +177,17 @@ test("settle stops a child waiting for a message from its parent, including one 
     settled: [{ name: "Yuzu", threadId: childThreadId }, { name: "Mochi", threadId: secondThreadId }],
     blocked: [], lanes: { working: [], waiting: [], idle: [] },
   });
+});
+
+test("settle and stop results name the children they ended, so the parent's transcript can after the family list drops them", async (context) => {
+  const harness = await createHarness();
+  context.after(() => harness.controller.dispose());
+  const identity = (name: string, threadId: string, directSubagentIndex: number) => ({ directSubagentIndex, name, parentThreadId: callerThreadId, threadId });
+  const stopped = await harness.request("workbench/subagent/stop");
+  assert.deepEqual(stopped.result, { subagentIdentities: [identity("Yuzu", childThreadId, 0)] });
+  // Only the children that actually settled are named; Mochi is still working.
+  const settled = await harness.request("workbench/subagent/settle");
+  assert.deepEqual((settled.result as { subagentIdentities: unknown }).subagentIdentities, [identity("Yuzu", childThreadId, 0)]);
 });
 
 test("stop settles only when asked, and reports a child it stopped but could not settle", async (context) => {

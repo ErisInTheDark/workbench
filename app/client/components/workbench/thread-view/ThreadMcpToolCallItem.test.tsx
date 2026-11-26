@@ -152,7 +152,7 @@ test("expired MCP results keep invocation disclosure without pretending the body
   assert.match(html, /git_add/u);
 });
 
-test("claim transfers use Git arc cards outside coordination and file paragraphs inside it", () => {
+test("claim transfers between subagents stay Git arc cards, alone or in a row", () => {
   const render = (items: McpItem[]) => renderToStaticMarkup(createElement(ThreadTestTurn, {
     projectFilePaths: ["src/one.ts", "src/two.ts", "src/three.ts"],
     projectId: "project-one",
@@ -170,7 +170,7 @@ test("claim transfers use Git arc cards outside coordination and file paragraphs
     },
   }));
   const standalone = render([makeAdoptItem("adopt-one", "src/one.ts")]);
-  const coordinated = render([
+  const several = render([
     makeAdoptItem("adopt-one", "src/one.ts"),
     makeAdoptItem("adopt-two", "src/two.ts"),
     makeAdoptItem("adopt-three", "src/three.ts"),
@@ -178,10 +178,7 @@ test("claim transfers use Git arc cards outside coordination and file paragraphs
 
   assert.match(standalone, /data-thread-git-arc-card="adopt"/u);
   assert.doesNotMatch(standalone, /Messaged/u);
-  assert.doesNotMatch(coordinated, /data-thread-git-arc-card="adopt"/u);
-  assert.match(coordinated, /data-project-file-relative-path="src\/one\.ts"/u);
-  assert.match(coordinated, /data-project-file-relative-path="src\/two\.ts"/u);
-  assert.match(coordinated, /data-project-file-relative-path="src\/three\.ts"/u);
+  assert.equal(several.match(/data-thread-git-arc-card="adopt"/gu)?.length, 3);
 });
 
 test("typed ripgrep calls render the shared query and project path presentation", () => {

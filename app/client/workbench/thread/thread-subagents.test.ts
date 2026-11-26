@@ -13,6 +13,7 @@ import {
   filterSubagentThreadSummaries,
   mergeWorkbenchSubagentSummaries,
   reconcileWorkbenchSubagentPage,
+  collectWorkbenchSubagentIdentities,
   resolveWorkbenchSubagentCommandTargets,
   getThreadAgentAccentHue,
   getThreadAgentLabelParts,
@@ -72,20 +73,21 @@ test("resolves command selectors without guessing reused subagent names", () => 
     { kind: "name" as const, value: "Missing" },
   ];
 
-  assert.deepEqual(resolveWorkbenchSubagentCommandTargets([subagent], targets), [
-    { fallbackName: null, subagent, targetKey: "id:child", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child") },
-    { fallbackName: null, subagent: null, targetKey: "id:unknown-child", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("unknown-child") },
-    { fallbackName: "MIMI", subagent, targetKey: "name:mimi", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child") },
-    { fallbackName: "Missing", subagent: null, targetKey: "name:missing", threadId: null },
+  const live = (subagents: typeof subagent[]) => ({ subagentIdentities: [], subagents });
+  assert.deepEqual(resolveWorkbenchSubagentCommandTargets(live([subagent]), targets), [
+    { fallbackName: null, identity: subagent, subagent, targetKey: "id:child", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child") },
+    { fallbackName: null, identity: null, subagent: null, targetKey: "id:unknown-child", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("unknown-child") },
+    { fallbackName: "MIMI", identity: subagent, subagent, targetKey: "name:mimi", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child") },
+    { fallbackName: "Missing", identity: null, subagent: null, targetKey: "name:missing", threadId: null },
   ]);
-  assert.deepEqual(resolveWorkbenchSubagentCommandTargets([subagent, reusedName], [targets[2]!]), [
-    { fallbackName: "MIMI", subagent: null, targetKey: "name:mimi", threadId: null },
+  assert.deepEqual(resolveWorkbenchSubagentCommandTargets(live([subagent, reusedName]), [targets[2]!]), [
+    { fallbackName: "MIMI", identity: null, subagent: null, targetKey: "name:mimi", threadId: null },
   ]);
   // A running command's name can only mean its current holder; settled namesakes gave the name back.
-  assert.deepEqual(resolveWorkbenchSubagentCommandTargets([reusedName, subagent], [targets[2]!], { live: true }), [
-    { fallbackName: "MIMI", subagent, targetKey: "name:mimi", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child") },
+  assert.deepEqual(resolveWorkbenchSubagentCommandTargets(live([reusedName, subagent]), [targets[2]!], { live: true }), [
+    { fallbackName: "MIMI", identity: subagent, subagent, targetKey: "name:mimi", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child") },
   ]);
-  assert.equal(resolveWorkbenchSubagentCommandTargets([reusedName, { ...reusedName, threadId: subagent.threadId }],
+  assert.equal(resolveWorkbenchSubagentCommandTargets(live([reusedName, { ...reusedName, threadId: subagent.threadId }]),
     [targets[2]!], { live: true })[0]?.subagent, null);
   assert.equal(getWorkbenchSubagentCommandTargetKey({ kind: "id", value: "Case-Sensitive" }), "id:Case-Sensitive");
 });
@@ -94,8 +96,29 @@ test("a settled command's reused name shows as its newest namesake", () => {
   const first = { ...subagent, createdAt: 10, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("first-mimi") };
   const second = { ...subagent, createdAt: 50, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("second-mimi") };
   const name = [{ kind: "name" as const, value: "Mimi" }];
-  assert.equal(resolveWorkbenchSubagentCommandTargets([second, first], name)[0]?.subagent, second);
-  assert.equal(resolveWorkbenchSubagentCommandTargets([first, second], name)[0]?.subagent, second);
+  assert.equal(resolveWorkbenchSubagentCommandTargets({ subagentIdentities: [], subagents: [second, first] }, name)[0]?.subagent, second);
+  assert.equal(resolveWorkbenchSubagentCommandTargets({ subagentIdentities: [], subagents: [first, second] }, name)[0]?.subagent, second);
+});
+
+test("a child the live list dropped resolves through the identity its results recorded", () => {
+  const recorded = (threadId: string, directSubagentIndex: number) => ({ directSubagentIndex, name: "Mira", parentThreadId: "parent", threadId });
+  const scope = { subagentIdentities: [recorded("first-mira", 0), recorded("second-mira", 3)], subagents: [] };
+  const [byId] = resolveWorkbenchSubagentCommandTargets(scope, [{ kind: "id", value: "first-mira" }]);
+  assert.deepEqual([byId?.identity, byId?.subagent, byId?.threadId], [recorded("first-mira", 0), null, "first-mira"]);
+  // A reused name means the newest child the transcript recorded under it.
+  const [byName] = resolveWorkbenchSubagentCommandTargets(scope, [{ kind: "name", value: "mira" }]);
+  assert.deepEqual([byName?.identity, byName?.threadId], [recorded("second-mira", 3), "second-mira"]);
+  // The live list still wins while it holds the child.
+  const [live] = resolveWorkbenchSubagentCommandTargets({ ...scope, subagents: [subagent] }, [{ kind: "id", value: "child" }]);
+  assert.equal(live?.identity, subagent);
+});
+
+test("collects identities only from Workbench's own call results", () => {
+  const identity = { directSubagentIndex: 1, name: "Juno", parentThreadId: "parent", threadId: "juno" };
+  const call = (server: string) => ({
+    arguments: {}, id: server, result: { content: [], structuredContent: { subagentIdentities: [identity] } }, server, status: "completed", tool: "subagent_settle", type: "mcpToolCall",
+  }) as never;
+  assert.deepEqual(collectWorkbenchSubagentIdentities([call("wb"), call("someone-else")]), [identity]);
 });
 
 test("filters durable summaries to direct children without changing their order", () => {

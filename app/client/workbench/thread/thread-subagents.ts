@@ -3,6 +3,7 @@
  * Exports:
  * - ThreadAgentLabelParts: nickname, role, and combined display label.
  * - ThreadAgentIdentitySubject: the child fields naming and colouring need, shared by summaries and sidebar rows.
+ * - WorkbenchSubagentResolutionScope: the live list and recorded identities selectors resolve against.
  * - WorkbenchSubagentCommandDisplayTarget: durable identity for a command selector.
  * - sortWorkbenchSubagents: order children by lifecycle, Lock, and activity.
  * - SubagentTabOrder/reconcileSubagentTabOrder: stable tab order that only promotes new or unsettled children.
@@ -12,8 +13,10 @@
  * - reconcileWorkbenchSubagentPage: reconcile paged children with retained summaries.
  * - getSubagentSummary: find a child by thread ID.
  * - getWorkbenchSubagentCommandTargetKey: key an ID/name selector.
+ * - collectWorkbenchSubagentIdentities: identities wb call results recorded in transcript items.
  * - resolveWorkbenchSubagentCommandTargets: resolve selectors; a reused name resolves to its unsettled holder for running
- *   commands, else to its newest namesake; ties stay unresolved.
+ *   commands, else to its newest namesake; ties stay unresolved; children the live list dropped resolve through recorded
+ *   identities.
  * - filterSubagentsByParentThreadId: select a parent's children.
  * - filterSubagentThreadSummaries: exclude child IDs from thread summaries.
  * - getThreadAgentLabelParts: resolve metadata-first labels.
@@ -21,6 +24,10 @@
  * - getThreadAgentTabLabel: resolve combined tab label text.
  */
 import type { ThreadPayload, ThreadSummary, WorkbenchSubagentSummary } from "workbench-shared/types";
+import { readSubagentIdentities, type WorkbenchSubagentIdentity } from "workbench-shared/workbench/thread/subagent-identity";
+import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
+import type { WorkbenchProjectedTranscriptItem } from "workbench-shared/workbench/database/transcript/workbench-transcript-item-projection";
+import { isWorkbenchMcpServer } from "./command-matchers/workbench-mcp";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import { getIdentityAccentHue } from "../identity-accent-color";
 import type { WorkbenchSubagentCommandTarget } from "./command-matchers/workbench-cli";
@@ -31,10 +38,19 @@ export interface ThreadAgentLabelParts {
   text: string;
 }
 
-export type ThreadAgentIdentitySubject = Pick<WorkbenchSubagentSummary, "directSubagentIndex" | "name" | "parentThreadId">;
+/** What naming and colouring a child need; live summaries and recorded identities both carry it. */
+export interface ThreadAgentIdentitySubject { directSubagentIndex: number; name: string; parentThreadId: string }
+
+/** What resolving a subagent selector can see: the family's live list, and identities the transcript's results recorded. */
+export interface WorkbenchSubagentResolutionScope {
+  subagentIdentities: readonly WorkbenchSubagentIdentity[];
+  subagents: readonly WorkbenchSubagentSummary[];
+}
 
 export interface WorkbenchSubagentCommandDisplayTarget {
   fallbackName: string | null;
+  /** The live summary, else the identity a result recorded: enough to name and colour a child the list no longer holds. */
+  identity: (ThreadAgentIdentitySubject & { threadId: string }) | null;
   subagent: WorkbenchSubagentSummary | null;
   targetKey: string;
   threadId: string | null;
@@ -177,23 +193,40 @@ function latestHolder(namesakes: readonly WorkbenchSubagentSummary[]) {
   return holders.length === 1 ? holders[0]! : null;
 }
 
+/** Identities Workbench's own call results recorded, oldest first; other servers' results are never trusted for them. */
+export function collectWorkbenchSubagentIdentities(items: readonly (ThreadItem | WorkbenchProjectedTranscriptItem)[]): WorkbenchSubagentIdentity[] {
+  return items.flatMap(item => item.type === "mcpToolCall" && isWorkbenchMcpServer(item.server)
+    ? readSubagentIdentities(item.result?.structuredContent) : []);
+}
+
+function sameName(left: string, right: string) {
+  return left.localeCompare(right, undefined, { sensitivity: "accent" }) === 0;
+}
+
+/**
+ * The live list wins; a child it no longer holds (settled past the family view's cutoff) resolves through the newest
+ * identity the transcript's results recorded for that id or name.
+ */
 export function resolveWorkbenchSubagentCommandTargets(
-  subagents: readonly WorkbenchSubagentSummary[],
+  { subagentIdentities, subagents }: WorkbenchSubagentResolutionScope,
   targets: readonly WorkbenchSubagentCommandTarget[],
   { live = false }: { live?: boolean } = {},
 ): WorkbenchSubagentCommandDisplayTarget[] {
   return targets.map((target) => {
     const matches = target.kind === "id"
       ? subagents.filter((subagent) => subagent.threadId === target.value)
-      : subagents.filter((subagent) => subagent.name.localeCompare(target.value, undefined, { sensitivity: "accent" }) === 0);
+      : subagents.filter((subagent) => sameName(subagent.name, target.value));
     // Settled subagents release their names, so a running command's name means its one unsettled holder.
     const holders = live && matches.length > 1 ? matches.filter(subagent => !subagent.lifecycle?.settled) : matches;
     const subagent = holders.length === 1 ? holders[0]! : latestHolder(holders);
+    const recorded = subagent ? null : subagentIdentities.findLast(identity => target.kind === "id"
+      ? identity.threadId === target.value : sameName(identity.name, target.value)) ?? null;
     return {
       fallbackName: target.kind === "name" ? target.value : null,
+      identity: subagent ?? recorded,
       subagent,
       targetKey: getWorkbenchSubagentCommandTargetKey(target),
-      threadId: subagent?.threadId ?? (target.kind === "id" ? target.value : null),
+      threadId: subagent?.threadId ?? recorded?.threadId ?? (target.kind === "id" ? target.value : null),
     };
   });
 }
@@ -230,7 +263,7 @@ export function getThreadAgentLabelParts(
 }
 
 export function getThreadAgentAccentHue(
-  subagent: Pick<WorkbenchSubagentSummary, "directSubagentIndex" | "parentThreadId">,
+  subagent: Pick<ThreadAgentIdentitySubject, "directSubagentIndex" | "parentThreadId">,
 ) {
   return getIdentityAccentHue(
     subagent.parentThreadId,

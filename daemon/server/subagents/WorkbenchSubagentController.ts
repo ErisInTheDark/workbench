@@ -53,6 +53,7 @@ import {
 } from "../lib/workbench/subagent/subagent-shell-policy";
 import type { ShellAuditChildren } from "../transcript/WorkbenchShellAuditController";
 import { z } from "workbench-shared/schema";
+import { SUBAGENT_IDENTITIES_KEY, subagentIdentity, type WorkbenchSubagentIdentity } from "workbench-shared/workbench/thread/subagent-identity";
 import type { GitArcWait } from "workbench-shared/workbench/git/git-arc-wait";
 import type WorkbenchGitArcWaitController from "../git/WorkbenchGitArcWaitController";
 import type WorkbenchTaskSliceController from "../thread/WorkbenchTaskSliceController";
@@ -487,7 +488,7 @@ export default class WorkbenchSubagentController {
     const userMessage = requiredString(params, "message");
     const userVisibleSimpleVersion = requiredString(params, "userVisibleSimpleVersion");
     const workbenchOrigin = typeof params.workbenchOrigin === "string" ? params.workbenchOrigin : undefined;
-    let result: { threadId: WorkbenchThreadId } | null = null;
+    let result: { threadId: WorkbenchThreadId; [SUBAGENT_IDENTITIES_KEY]: WorkbenchSubagentIdentity[] } | null = null;
     const operation = this.createQueue.catch(() => undefined).then(async () => {
       await this.assertChildNameFree(caller.callerThreadId, caller.project.id, name);
       const profile = (await this.profileStore.read()).profiles.find((candidate) => candidate.id === profileId);
@@ -523,7 +524,7 @@ export default class WorkbenchSubagentController {
             userVisibleSimpleVersion,
           },
         });
-        result = { threadId: childId };
+        result = { threadId: childId, [SUBAGENT_IDENTITIES_KEY]: [subagentIdentity(record)] };
       } catch (error) {
         try {
           // Removal by reservation ID leaves an activated child's membership intact.
@@ -719,6 +720,10 @@ export default class WorkbenchSubagentController {
 
   private async wait(params: Record<string, unknown>, signal: AbortSignal) {
     const records = await this.ownedRecords(params);
+    return { ...await this.waitOn(records, params, signal), [SUBAGENT_IDENTITIES_KEY]: records.map(subagentIdentity) };
+  }
+
+  private async waitOn(records: WorkbenchSubagentRelationship[], params: Record<string, unknown>, signal: AbortSignal) {
     await this.assertUnlocked(records[0]!.projectId, records);
     signal.throwIfAborted();
     const waitingForParent = () => records.find(record => this.messageWaits?.isWaitingFor(record.threadId, record.parentThreadId));
@@ -1028,28 +1033,32 @@ export default class WorkbenchSubagentController {
     await this.assertUnlocked(records[0]!.projectId, records);
     for (const record of records) if (!record.location) await this.stopThread(record.threadId);
     if (records.some(record => record.location)) await this.requireRemote().stop(await this.remoteCaller(params), records, signal);
-    return params.settle === true ? await this.settle(params, signal) : {};
+    return params.settle === true ? await this.settle(params, signal) : { [SUBAGENT_IDENTITIES_KEY]: records.map(subagentIdentity) };
   }
 
   /**
    * Settles every selected child it can and reports each outcome with the lanes left after it; any child left unsettled fails
    * the call with the full receipt. Lanes that cannot be read say why rather than undo a settle that happened.
    */
-  private async settle(params: Record<string, unknown>, signal: AbortSignal): Promise<SubagentSettleReceipt> {
-    const outcome = await this.settleChildren(params, signal);
+  private async settle(params: Record<string, unknown>, signal: AbortSignal) {
+    // Settled children leave the family's lists, so the receipt keeps what names and colours them in the transcript.
+    const owned = await this.ownedRecords(params);
+    const outcome = await this.settleChildren(params, owned, signal);
+    const settledIds = new Set<string>(outcome.settled.map(entry => entry.threadId));
     const lanes = await this.summaries(params, signal).then(
       children => countSubagentLanes(children.filter(child => !child.lifecycle?.settled)),
       (error: unknown) => ({ unreadable: error instanceof Error ? error.message : "unknown failure" }),
     );
     const receipt = { ...outcome, lanes };
     if (receipt.blocked.length) throw new Error(renderSubagentSettleOutput(receipt));
-    return receipt;
+    return { ...receipt, [SUBAGENT_IDENTITIES_KEY]: owned.filter(record => settledIds.has(record.threadId)).map(subagentIdentity) };
   }
 
-  private async settleChildren(params: Record<string, unknown>, signal: AbortSignal): Promise<SubagentSettleReceipt> {
+  private async settleChildren(
+    params: Record<string, unknown>, owned: WorkbenchSubagentRelationship[], signal: AbortSignal,
+  ): Promise<SubagentSettleReceipt> {
     const threadState = this.threadState;
     if (!threadState) throw new Error("Subagent lifecycle state is unavailable.");
-    const owned = await this.ownedRecords(params);
     await this.assertUnlocked(owned[0]!.projectId, owned);
     const handover = params.handover === true;
     // Children in other folders settle on their own daemons; their Git claims cannot cross folders, so handover refuses them.
