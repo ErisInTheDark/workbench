@@ -2,7 +2,7 @@
  * Exports:
  * - SidebarIntentInput/SidebarThreadAction: a user-caused sidebar change, as the mutation that causes it describes it.
  * - SidebarIntent: one resolved change: the keys and sections it positions, its row and placement predictions, and
- *   when the server listing reflects it.
+ *   when the server listing reflects it or another change wins.
  * - resolveSidebarIntent: resolve an input against the current server listing; null when nothing it names is listed.
  */
 import type { WorkbenchControls, WorkbenchLogicalThreadRow, WorkbenchThreadListing } from "workbench-shared/types";
@@ -47,9 +47,13 @@ export interface SidebarIntent {
   placement?: (placement: Placement, rows: ReadonlyMap<string, Row>) => Placement;
   /** The server listing shows the change. */
   landed: (listing: WorkbenchThreadListing) => boolean;
-  /** What the server lists for its keys; once accepted, a changed answer that has not `landed` means another change won. */
-  signature: (listing: WorkbenchThreadListing) => string;
+  /** Once accepted, the server shows something that is neither the listing it was resolved against nor its prediction. */
+  diverged: (listing: WorkbenchThreadListing) => boolean;
 }
+
+interface KeyParts { section: SidebarPlacementSection | null; facts: string }
+
+const GONE = JSON.stringify(null);
 
 function rowKey(row: WorkbenchLogicalThreadRow) {
   return getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry) as string;
@@ -78,6 +82,33 @@ function rowFacts(row: Row | undefined) {
 
 function signatureOf(listing: WorkbenchThreadListing, keys: readonly string[]) {
   return JSON.stringify(keys.map(key => [key, SidebarPlacement.sectionOf(listing.placement, key), rowFacts(rowFor(listing, key)?.entry)]));
+}
+
+function partsOf(listing: WorkbenchThreadListing, key: string): KeyParts {
+  return { section: SidebarPlacement.sectionOf(listing.placement, key), facts: JSON.stringify(rowFacts(rowFor(listing, key)?.entry)) };
+}
+
+/** Settled and archived rows past the requested page leave the listing entirely. */
+function leavesListing(section: SidebarPlacementSection | null) {
+  return section === null || section === "settled" || section === "archived";
+}
+
+/**
+ * Row facts come from thread summaries and placement from the app server, so either half of an answer can arrive
+ * first: each part of each key may read as before or as predicted, and only anything else means another change won.
+ */
+function divergence(listing: WorkbenchThreadListing, keys: readonly string[],
+  predict: (key: string, before: KeyParts) => KeyParts = (_key, before) => before) {
+  const expected = keys.map(key => {
+    const before = partsOf(listing, key);
+    return { key, before, predicted: predict(key, before) };
+  });
+  return (server: WorkbenchThreadListing) => expected.some(({ key, before, predicted }) => {
+    const now = partsOf(server, key);
+    if (now.section === null && now.facts === GONE && leavesListing(predicted.section)) return false;
+    return (now.section !== before.section && now.section !== predicted.section)
+      || (now.facts !== before.facts && now.facts !== predicted.facts);
+  });
 }
 
 function withPriority(row: Row, metadata: { pinned: boolean; snoozed: boolean }): Row {
@@ -128,7 +159,7 @@ function threadActionRow(row: Row, action: ThreadAction): Row | null {
 }
 
 /** A row change: the predicted row, the section its group lands in, and landing once the server agrees on both. */
-function rowChange(key: string, next: Row): SidebarIntent {
+function rowChange(listing: WorkbenchThreadListing, key: string, next: Row): SidebarIntent {
   const section = placementSection(next);
   const expected = JSON.stringify(rowFacts(next));
   return {
@@ -145,17 +176,17 @@ function rowChange(key: string, next: Row): SidebarIntent {
       const row = rowFor(server, key)?.entry;
       if (row && JSON.stringify(rowFacts(row)) !== expected) return false;
       const placed = SidebarPlacement.sectionOf(server.placement, key);
-      // Settled and archived rows past the requested page leave the listing entirely.
-      return placed === section || (placed === null && (section === null || section === "settled" || section === "archived"));
+      return placed === section || (placed === null && leavesListing(section));
     },
-    signature: server => signatureOf(server, [key]),
+    diverged: divergence(listing, [key], () => ({ section, facts: expected })),
   };
 }
 
 /** A change the client cannot predict; it lands as soon as the server lists its keys differently. */
 function unpredicted(listing: WorkbenchThreadListing, keys: readonly string[]): SidebarIntent {
   const before = signatureOf(listing, keys);
-  return { keys: () => keys, landed: server => signatureOf(server, keys) !== before, signature: server => signatureOf(server, keys) };
+  const changed = (server: WorkbenchThreadListing) => signatureOf(server, keys) !== before;
+  return { keys: () => keys, landed: changed, diverged: changed };
 }
 
 function layoutMove(listing: WorkbenchThreadListing, input: {
@@ -168,7 +199,7 @@ function layoutMove(listing: WorkbenchThreadListing, input: {
       keys: () => movedFolder.keys,
       placement: placement => SidebarPlacement.move(placement, input.sourceKey, input),
       landed: server => SidebarPlacement.precedes(server.placement, input.sourceKey, input.beforeKey),
-      signature: server => signatureOf(server, movedFolder.keys),
+      diverged: divergence(listing, movedFolder.keys),
     };
   }
   const source = rowFor(listing, input.sourceKey)?.entry ?? null;
@@ -185,7 +216,9 @@ function layoutMove(listing: WorkbenchThreadListing, input: {
       if (!location || location.section !== input.section || (location.folderId ?? null) !== input.folderId) return false;
       return !input.beforeKey || SidebarPlacement.precedes(server.placement, input.sourceKey, input.beforeKey);
     },
-    signature: server => signatureOf(server, [input.sourceKey]),
+    diverged: divergence(listing, [input.sourceKey], (_key, before) => ({
+      section: input.section, facts: priority ? JSON.stringify(rowFacts(priority)) : before.facts,
+    })),
   };
 }
 
@@ -209,7 +242,8 @@ function layoutDrop(listing: WorkbenchThreadListing, input: {
       const target = SidebarPlacement.locate(server.placement, input.targetKey);
       return source?.folderId === folderId && target?.folderId === folderId;
     },
-    signature: server => signatureOf(server, [input.sourceKey, input.targetKey]),
+    diverged: divergence(listing, [input.sourceKey, input.targetKey], (key, before) =>
+      key === input.sourceKey ? { ...before, section: input.section } : before),
   };
 }
 
@@ -218,13 +252,14 @@ function folders(placement: Placement | undefined) {
     .flatMap(item => item.kind === "folder" ? [item] : []) : [];
 }
 
-function layoutRename(folderId: string, title: string): SidebarIntent {
+function layoutRename(listing: WorkbenchThreadListing, folderId: string, title: string): SidebarIntent {
   const titleOf = (server: WorkbenchThreadListing) => folders(server.placement).find(item => item.folder.folderId === folderId)?.folder.title ?? "";
+  const before = titleOf(listing);
   return {
     keys: () => [],
     placement: placement => SidebarPlacement.renameFolder(placement, folderId, title),
     landed: server => titleOf(server) === title.trim(),
-    signature: titleOf,
+    diverged: server => titleOf(server) !== before,
   };
 }
 
@@ -249,12 +284,12 @@ export function resolveSidebarIntent(input: SidebarIntentInput, listing: Workben
       if (!key) return null;
       const row = rowFor(listing, key)?.entry;
       const next = row ? threadActionRow(row, input.action) : null;
-      return next ? rowChange(key, next) : unpredicted(listing, [key]);
+      return next ? rowChange(listing, key, next) : unpredicted(listing, [key]);
     }
     case "draftPriority": {
       const key = memberKey(listing, member => member.ref.kind === "draft" && member.ref.draftId === input.draftId);
       const row = key ? rowFor(listing, key)?.entry : null;
-      return key && row ? rowChange(key, withPriority(row, input)) : null;
+      return key && row ? rowChange(listing, key, withPriority(row, input)) : null;
     }
     case "draftDiscard": {
       const key = memberKey(listing, member => member.ref.kind === "draft" && member.ref.draftId === input.draftId);
@@ -263,7 +298,7 @@ export function resolveSidebarIntent(input: SidebarIntentInput, listing: Workben
         keys: () => [key],
         placement: placement => SidebarPlacement.remove(placement, key),
         landed: server => !Object.values(server.members).some(member => member.homeKey === key),
-        signature: server => signatureOf(server, [key]),
+        diverged: divergence(listing, [key], () => ({ section: null, facts: GONE })),
       };
     }
     case "homeLayout":
@@ -273,7 +308,7 @@ export function resolveSidebarIntent(input: SidebarIntentInput, listing: Workben
       });
     case "projectLayout": {
       const { intent, logicalProjectId } = input;
-      if (intent.kind === "rename") return layoutRename(intent.folderId, intent.title);
+      if (intent.kind === "rename") return layoutRename(listing, intent.folderId, intent.title);
       if (intent.kind === "move") {
         return layoutMove(listing, {
           sourceKey: qualify(logicalProjectId, intent.sourceKey), section: intent.section,
@@ -289,7 +324,7 @@ export function resolveSidebarIntent(input: SidebarIntentInput, listing: Workben
     }
     case "pinnedLayout": {
       const { intent } = input;
-      if (intent.kind === "rename") return layoutRename(intent.folderId, intent.title);
+      if (intent.kind === "rename") return layoutRename(listing, intent.folderId, intent.title);
       if (intent.kind === "move") {
         return layoutMove(listing, {
           sourceKey: intent.sourceKey, section: "pinned", folderId: folderIdOf(intent.destinationFolderId), beforeKey: intent.beforeKey,
@@ -304,16 +339,18 @@ export function resolveSidebarIntent(input: SidebarIntentInput, listing: Workben
     case "reveal": {
       const matched = (server: WorkbenchThreadListing) => Object.values(server.members)
         .flatMap(member => member.homeKey && input.matches(member) ? [member.homeKey] : []);
-      return { keys: matched, landed: server => matched(server).length > 0, signature: server => matched(server).join("\n") };
+      const before = matched(listing).join("\n");
+      return { keys: matched, landed: server => matched(server).length > 0, diverged: server => matched(server).join("\n") !== before };
     }
     case "revealSettled": {
       const shown = (server: WorkbenchThreadListing) => (server.placement?.settled ?? [])
         .reduce((count, item) => count + (item.kind === "thread" ? 1 : item.keys.length), 0);
+      const before = shown(listing);
       return {
         keys: () => [],
         sections: ["settled", "archived"],
         landed: server => shown(server) >= Math.min(input.limit, server.placement?.settledCount ?? 0),
-        signature: server => String(shown(server)),
+        diverged: server => shown(server) !== before,
       };
     }
   }

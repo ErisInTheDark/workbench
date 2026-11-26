@@ -19,7 +19,6 @@ interface PendingIntent {
   accepted: boolean;
   /** The server answered (landed or another change won) while a menu held placement; it leaves when the menu closes. */
   answered: boolean;
-  registered: string;
 }
 
 interface Held {
@@ -103,7 +102,7 @@ export default class ThreadListingDisplayController {
   private register(input: SidebarIntentInput, accepted: boolean) {
     const intent = resolveSidebarIntent(input, this.server);
     if (!intent) return null;
-    const pending: PendingIntent = { intent, accepted, answered: false, registered: intent.signature(this.server) };
+    const pending: PendingIntent = { intent, accepted, answered: false };
     this.intents.push(pending);
     this.emit();
     return pending;
@@ -155,8 +154,7 @@ export default class ThreadListingDisplayController {
     const menuOpen = this.reasons.has("menu");
     for (const pending of [...this.intents]) {
       const { intent } = pending;
-      pending.answered ||= intent.landed(this.server)
-        || (pending.accepted && intent.signature(this.server) !== pending.registered);
+      pending.answered ||= intent.landed(this.server) || (pending.accepted && intent.diverged(this.server));
       if (!pending.answered || menuOpen) continue;
       this.remove(pending);
       if (this.held && this.server.placement) this.fold(intent);

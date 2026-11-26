@@ -86,6 +86,30 @@ test("an accepted intent stays shown until the server lists it, and yields when 
   assert.equal(row?.entryKind === "thread" && row.metadata.pinned, false);
 });
 
+/** Row facts come from thread summaries and placement from the app server, so either can arrive first. */
+function split(facts: Parameters<typeof sidebarListing>[0], placed: Parameters<typeof sidebarListing>[0]): WorkbenchThreadListing {
+  const placement = sidebarListing(placed);
+  const listed = sidebarListing(facts);
+  return { ...placement, rows: listed.rows, members: { ...placement.members, ...listed.members } };
+}
+
+for (const [order, halfway] of [
+  ["facts", split([sidebarThread(0, { lifecycle: settled }), b], [a, b])],
+  ["placement", split([a, b], [sidebarThread(0, { lifecycle: settled }), b])],
+] as const) {
+  test(`an accepted settle stays put while only its ${order} have arrived`, async () => {
+    const { display, main, settledKeys } = controller();
+    display.accept(sidebarListing([a, b]));
+    await display.run({ kind: "thread", threadId: a.threadId, action: { kind: "settle" } }, async () => true);
+    display.accept(halfway);
+    assert.deepEqual([main(), settledKeys()], [[kb], [ka]]);
+    const row = display.getDisplayed().rows.find(candidate => sidebarKey(candidate.entry) === ka)?.entry;
+    assert.equal(row?.entryKind === "thread" && row.lifecycle.settled, true);
+    display.accept(sidebarListing([sidebarThread(0, { lifecycle: settled }), b]));
+    assert.deepEqual([main(), settledKeys()], [[kb], [ka]]);
+  });
+}
+
 test("an open menu keeps even the user's own moves until it closes, while the row's facts change at once", async () => {
   const { display, main } = controller();
   display.accept(sidebarListing([a, b]));
