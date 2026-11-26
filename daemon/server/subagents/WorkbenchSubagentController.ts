@@ -620,7 +620,15 @@ export default class WorkbenchSubagentController {
     if (!record) throw new Error("The owned subagent is unavailable.");
     if (record.location) throw new Error(`Subagent ${record.name} works in another folder; Git claims cannot move between folders.`);
     await this.assertUnlocked(record.projectId, records);
-    return { threadId: record.threadId };
+    return { identity: subagentIdentity(record), threadId: record.threadId };
+  }
+
+  /** The identity of `threadId` when it is the caller's own child, settled or not; any other thread has none. */
+  async findOwnedSubagentIdentity(input: { cwd: string; parentThreadId: WorkbenchThreadId; threadId: WorkbenchThreadId }) {
+    const project = await this.resolveProjectFromCwd(input.cwd, { endpointName: "Workbench subagent", ownerThreadId: input.parentThreadId });
+    const records = await this.subagentStore.getOwnedMany(input.parentThreadId, project.project.id, [input.threadId]);
+    const record = records?.[0];
+    return record ? subagentIdentity(record) : null;
   }
 
   private async ownedRecords(params: Record<string, unknown>) {

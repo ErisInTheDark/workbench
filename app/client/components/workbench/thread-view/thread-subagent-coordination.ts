@@ -6,7 +6,10 @@
  * - readThreadSubagentCoordinationCreate: read one visible successful or active subagent creation with its brief.
  * - readThreadSubagentCoordinationQueueCheck: read one visible read-only CLI or MCP queue check.
  * - isThreadSubagentCoordinationMessage: whether an item is a create's brief or a message either way.
- * - isThreadSubagentCoordinationStep: whether an item is a create, outgoing message, wait, stop or settle an activity run carries.
+ * - readThreadSubagentCoordinationClaimTransfer: read one claim transfer with subagents (release to a child, adoption
+ *   from one) with its outcome and the children it involves.
+ * - isThreadSubagentCoordinationStep: whether an item is a create, message (not to the parent), wait, stop, settle or
+ *   claim transfer with subagents an activity run carries, whatever its outcome.
  * - ThreadSubagentCoordinationTarget/ThreadSubagentCoordinationMessageRun/groupThreadSubagentCoordinationMessages: what was
  *   said in coordination as runs: consecutive messages to one recipient share a run, as do consecutive replies, and each
  *   create stands alone.
@@ -14,11 +17,13 @@
 
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { readWorkbenchAgentMessageItem } from "workbench-shared/workbench/thread/thread-agent-message";
+import { readSubagentIdentities } from "workbench-shared/workbench/thread/subagent-identity";
 import {
   getThreadCommandDisplay,
   getThreadCommandExecutionOutcome,
   getThreadSubagentWaitMcpOutcome,
   getWorkbenchMcpCommandRoute,
+  parseGitArcCommand,
   parseWorkbenchMessageCommand,
   parseWorkbenchSubagentCommand,
   type CommandShell,
@@ -186,10 +191,60 @@ export function isThreadSubagentCoordinationMessage(item: ThreadItem) {
   return Boolean(readThreadSubagentCoordinationCreate(item) || readThreadSubagentCoordinationOutgoingMessage(item) || isIncoming(item));
 }
 
-/** One step of subagent coordination an activity run carries: a create, outgoing message, wait, stop or settle. */
+const COORDINATING_SUBAGENT_ACTIONS: ReadonlySet<string> = new Set(["create", "settle", "stop", "wait"]);
+
+function readMcpGitArcOperation(item: Extract<ThreadItem, { type: "mcpToolCall" }>) {
+  const route = getWorkbenchMcpCommandRoute({ argumentsValue: item.arguments, server: item.server, tool: item.tool });
+  return route?.kind === "specialized" && route.operation.kind === "gitArc" ? route.operation.operation : null;
+}
+
+function mcpOutcome(item: Extract<ThreadItem, { type: "mcpToolCall" }>): ThreadCommandExecutionOutcome {
+  return item.status === "inProgress" ? "inProgress" : item.status === "failed" || item.error ? "failed" : "completed";
+}
+
+/**
+ * A claim transfer with subagents: a release to a child, or an adoption from one (by name, or by an id its result names
+ * as a child), with the children it involves. Adopting from any other thread is not coordination, wherever its claims go.
+ */
+export function readThreadSubagentCoordinationClaimTransfer(
+  item: ThreadItem,
+): { item: CoordinationCallItem; outcome: ThreadCommandExecutionOutcome; targets: WorkbenchSubagentCommandTarget[] } | null {
+  if (item.type !== "commandExecution" && item.type !== "mcpToolCall") return null;
+  const intent = item.type === "commandExecution" ? parseGitArcCommand(getCommandDisplay(item).unwrappedCommand) : readMcpGitArcOperation(item);
+  const outcome = item.type === "commandExecution" ? getThreadCommandExecutionOutcome(item.status, item.exitCode) : mcpOutcome(item);
+  if (intent?.action === "release" && intent.toSubagent) return { item, outcome, targets: [{ kind: "name", value: intent.toSubagent }] };
+  if (intent?.action !== "adopt" || !intent.source) return null;
+  const { name, threadId } = intent.source;
+  const childId = threadId && item.type === "mcpToolCall"
+    && readSubagentIdentities(item.result?.structuredContent).some(identity => identity.threadId === threadId) ? threadId : null;
+  const source: WorkbenchSubagentCommandTarget | null = name ? { kind: "name", value: name } : childId ? { kind: "id", value: childId } : null;
+  if (!source) return null;
+  const recipient: WorkbenchSubagentCommandTarget[] = intent.releaseToSubagent ? [{ kind: "name", value: intent.releaseToSubagent }] : [];
+  return { item, outcome, targets: [source, ...recipient] };
+}
+
+/** A message to anyone but the parent: talking to the parent is talking to the user, never a step. */
+function isCoordinatingMessage(message: { message?: string | null; target: { kind: string } } | null | undefined) {
+  return Boolean(message?.message) && message!.target.kind !== "parent";
+}
+
+/**
+ * One step of subagent coordination an activity run carries: a create, message (except to the parent), wait, stop,
+ * settle or claim transfer with subagents, whatever its outcome; a failed attempt is still a step of the coordination
+ * around it.
+ */
 export function isThreadSubagentCoordinationStep(item: ThreadItem) {
-  return Boolean(readThreadSubagentCoordinationCreate(item) || readThreadSubagentCoordinationOutgoingMessage(item)
-    || readThreadSubagentCoordinationWait(item) || readThreadSubagentCoordinationTargetAction(item));
+  if (readThreadSubagentCoordinationClaimTransfer(item)) return true;
+  if (item.type === "commandExecution") {
+    const command = getCommandDisplay(item).unwrappedCommand;
+    const operation = parseWorkbenchSubagentCommand(command, item.commandActions);
+    return COORDINATING_SUBAGENT_ACTIONS.has(operation?.action ?? "")
+      || isCoordinatingMessage(parseWorkbenchMessageCommand(command, item.commandActions));
+  }
+  if (item.type !== "mcpToolCall") return false;
+  if (COORDINATING_SUBAGENT_ACTIONS.has(readMcpSubagentOperation(item)?.action ?? "")) return true;
+  const route = getWorkbenchMcpCommandRoute({ argumentsValue: item.arguments, server: item.server, tool: item.tool });
+  return route?.kind === "specialized" && route.operation.kind === "message" && isCoordinatingMessage(route.operation.operation);
 }
 
 export function groupThreadSubagentCoordinationMessages(

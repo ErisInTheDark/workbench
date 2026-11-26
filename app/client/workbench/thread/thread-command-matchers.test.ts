@@ -79,13 +79,17 @@ test("adoption commands retain the source selector in transcript intent", () => 
   assert.deepEqual(parseGitArcCommand("wb git arc adopt --name mira")?.source, { name: "mira" });
   assert.deepEqual(parseGitArcCommand("wb git arc adopt --thread child-id")?.source, { threadId: "child-id" });
   assert.equal(parseGitArcCommand("wb git arc adopt --name mira --thread child-id"), null);
+  const handed = parseGitArcCommand("wb git arc adopt --thread child-id --transfer-stash --release-to-subagent juno -- src/a.ts");
+  assert.deepEqual([handed?.source, handed?.releaseToSubagent, handed?.paths], [{ threadId: "child-id" }, "juno", ["src/a.ts"]]);
+  assert.deepEqual(parseGitArcCommand("wb git arc adopt --name mira --discard-stash")?.source, { name: "mira" });
   const route = getWorkbenchMcpCommandRoute({
-    server: "wbex", tool: "git_arc_adopt", argumentsValue: { name: "mira" },
+    server: "wbex", tool: "git_arc_adopt", argumentsValue: { name: "mira", releaseToSubagent: "juno" },
   });
   assert.equal(route?.kind, "specialized");
   if (route?.kind === "specialized" && route.operation.kind === "gitArc") {
     assert.equal(route.operation.operation.action, "adopt");
     assert.deepEqual(route.operation.operation.source, { name: "mira" });
+    assert.equal(route.operation.operation.releaseToSubagent, "juno");
   }
 });
 

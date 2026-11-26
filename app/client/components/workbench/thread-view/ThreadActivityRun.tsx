@@ -85,7 +85,7 @@ export function ThreadActivitySteps({ inset = false, renderers, segments }: {
     const className = kind.tinted ? `step-rows-packed rounded-lg bg-fg/4 px-3 py-1.5 ${gap}` : inset && !kind.prose && !kind.framed ? `px-3 ${gap}` : gap;
     return (
       <div className={className} key={getActivitySegmentItems(segment)[0]?.id ?? index}>
-        {kind.tinted ? <ThreadRowChromeContext.Provider value="step">{content}</ThreadRowChromeContext.Provider> : content}
+        {kind.tinted || kind.stepRows ? <ThreadRowChromeContext.Provider value="step">{content}</ThreadRowChromeContext.Provider> : content}
       </div>
     );
   });

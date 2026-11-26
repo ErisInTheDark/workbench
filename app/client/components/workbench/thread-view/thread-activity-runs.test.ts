@@ -135,24 +135,54 @@ test("subagent coordination joins the run: what was said as conversation, waits,
   ]]]);
 });
 
-test("a reply joins the run that reached its sender; turn-opening, unrelated and MCP-event messages stay their own blocks", () => {
+test("agent messages join or open a run; the parent's messages and MCP events stay their own blocks like steers", () => {
   const tell = mcp("tell", "message_agent", { message: "hi", name: "Mira" });
   assert.deepEqual(shape([command("read"), tell, reply("answer", "Mira", "mira-thread"), command("after")]), [["run", [
     ["commands", ["read"]], ["coordination", ["tell", "answer"]], ["commands", ["after"]],
   ]]]);
-  // Sent by id, answered from that thread.
-  assert.deepEqual(shape([mcp("tell-id", "message_agent", { message: "hi", threadId: "sibling" }), reply("answer", "Fern", "sibling")]), [["run", [
-    ["coordination", ["tell-id", "answer"]],
+  assert.deepEqual(shape([reply("opener", "Mira", "mira-thread"), command("read")]), [["run", [
+    ["coordination", ["opener"]], ["commands", ["read"]],
   ]]]);
-  assert.deepEqual(shape([reply("opener", "Mira", "mira-thread"), command("read")]), [
-    ["agentMessageSequence", ["opener"]], ["run", [["commands", ["read"]]]],
+  const parent = { parentThreadId: "parent-thread" };
+  assert.deepEqual(shape([reply("brief", "Lily", "parent-thread"), command("read")], parent), [
+    ["agentMessageSequence", ["brief"]], ["run", [["commands", ["read"]]]],
   ]);
-  assert.deepEqual(shape([tell, reply("stranger", "Juno", "juno-thread")]), [
-    ["run", [["coordination", ["tell"]]]], ["agentMessageSequence", ["stranger"]],
+  assert.deepEqual(shape([command("read"), reply("steer", "Lily", "parent-thread"), command("after")], parent), [
+    ["run", [["commands", ["read"]]]], ["agentMessageSequence", ["steer"]], ["run", [["commands", ["after"]]]],
   ]);
   assert.deepEqual(shape([tell, reply("events", "Mira", "mira-thread", { senderServer: "calendar" })]), [
     ["run", [["coordination", ["tell"]]]], ["agentMessageSequence", ["events"]],
   ]);
+});
+
+test("messages to the parent stay their own rows, wherever they are sent", () => {
+  for (const toParent of [mcp("up", "message_agent", { message: "done", parent: true }), command("up", "wb message agent --parent --message done")]) {
+    assert.deepEqual(shape([command("read"), toParent, command("after")]).map(([kind]) => kind), ["run", toParent.type === "mcpToolCall" ? "item" : "commandSequence", "run"]);
+  }
+});
+
+test("claim transfers with subagents and failed coordination calls are steps; transfers with other threads end the run", () => {
+  const failed = (item: Extract<ThreadItem, { type: "mcpToolCall" }>) => ({ ...item, status: "failed" as const, error: { message: "no plan" } });
+  const adoptById = (id: string, identities: object[]) => ({
+    ...mcp(id, "git_arc_adopt", { threadId: "child-thread" }),
+    result: { _meta: null, content: [], structuredContent: { subagentIdentities: identities } },
+  });
+  const child = { directSubagentIndex: 0, name: "Lovage", parentThreadId: "me", threadId: "child-thread" };
+  assert.deepEqual(shape([
+    command("read"), failed(mcp("give-failed", "git_arc_release", { paths: ["a.ts"], toSubagent: "Lovage" })),
+    command("search"), mcp("give", "git_arc_release", { paths: ["a.ts"], toSubagent: "Lovage" }),
+    mcp("take", "git_arc_adopt", { name: "Lovage" }), adoptById("take-id", [child]),
+    command("cli-give", "wb git arc release --to-subagent Lovage -- a.ts"),
+    failed(mcp("tell-failed", "message_agent", { message: "hi", name: "Mira" })), command("after"),
+  ]), [["run", [
+    ["commands", ["read"]], ["coordinationSteps", ["give-failed"]], ["commands", ["search"]],
+    ["coordinationSteps", ["give", "take", "take-id", "cli-give", "tell-failed"]], ["commands", ["after"]],
+  ]]]);
+  for (const boundary of [
+    adoptById("boundary", []), mcp("boundary", "git_arc_release", { paths: ["a.ts"] }), mcp("boundary", "git_arc_release", { disown: true }),
+  ]) {
+    assert.deepEqual(shape([command("before"), boundary, command("after")]).map(([kind]) => kind), ["run", "item", "run"], JSON.stringify(boundary.arguments));
+  }
 });
 
 test("arc reads, plans, vis, recall and queue checks are steps inside the surrounding command group, while proposals stay cards", () => {

@@ -43,7 +43,7 @@ import ThreadGitArcItem from "./ThreadGitArcItem";
 import ThreadGitArcWaitItem from "./ThreadGitArcWaitItem";
 import { ThreadMcpDownloadCard } from "./ThreadPermissionRequest";
 import ThreadAgentMessageBody from "./ThreadAgentMessageBody";
-import ThreadAgentMessageItem from "./ThreadAgentMessageItem";
+import ThreadAgentMessageItem, { ThreadAgentMessageBubble, ThreadAgentMessageTarget } from "./ThreadAgentMessageItem";
 import MarkdownRender from "../../ui/MarkdownRender";
 import ThreadStatusCommandItem from "./ThreadStatusCommandItem";
 import ThreadSubagentCreateItem from "./ThreadSubagentCreateItem";
@@ -278,7 +278,23 @@ export default function ThreadWorkbenchCommandItem({
     const messageCommand = operation.operation;
     if (!messageCommand.message || outcome === "failed") return null;
     const target = messageCommand.target;
-    const resolved = target.kind === "parent" || !target.value
+    const body = (
+      <ThreadAgentMessageBody
+        parts={[{ markdown: messageCommand.message, userVisibleSimpleVersion: messageCommand.userVisibleSimpleVersion }]}
+      />
+    );
+    // Talking to the parent is talking to the user: a plain bubble, like the parent's own messages, never a step.
+    if (target.kind === "parent") {
+      return (
+        <ThreadAgentMessageBubble
+          recipient={<ThreadAgentMessageTarget fallbackName="parent" target={{ relation: "parent", threadId }} />}
+          verb={outcome === "inProgress" ? "Messaging" : "Messaged"}
+        >
+          {body}
+        </ThreadAgentMessageBubble>
+      );
+    }
+    const resolved = !target.value
       ? null
       : resolveWorkbenchSubagentCommandTargets(subagentScope, [{
         kind: target.kind === "name" ? "name" : "id",
@@ -288,16 +304,12 @@ export default function ThreadWorkbenchCommandItem({
       <ThreadAgentMessageItem
         durationMs={visibleDurationMs ?? null}
         sending={outcome === "inProgress"}
-        fallbackName={target.kind === "parent" ? "parent" : resolved?.fallbackName ?? target.value}
+        fallbackName={resolved?.fallbackName ?? target.value}
         identity={resolved?.identity}
-        target={target.kind === "parent"
-          ? { relation: "parent", threadId }
-          : resolved?.threadId ? { relation: "self", threadId: resolved.threadId } : null}
+        target={resolved?.threadId ? { relation: "self", threadId: resolved.threadId } : null}
         thread={resolved?.threadId ? relatedThreadsById[resolved.threadId] : undefined}
       >
-        <ThreadAgentMessageBody
-          parts={[{ markdown: messageCommand.message, userVisibleSimpleVersion: messageCommand.userVisibleSimpleVersion }]}
-        />
+        {body}
       </ThreadAgentMessageItem>
     );
   }

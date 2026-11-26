@@ -61,7 +61,7 @@ export default class WorkbenchCoreGitFeature {
      * replacement instead of its retired database.
      */
     publishThreadState(operation: (state: WorkbenchThreadStateFeature) => Promise<void>): Promise<void>;
-    subagents: () => Pick<WorkbenchSubagentFeature, "resolveGitArcFamily" | "resolveGitArcPeer">;
+    subagents: () => Pick<WorkbenchSubagentFeature, "findOwnedSubagentIdentity" | "resolveGitArcFamily" | "resolveGitArcPeer">;
     stats: () => Pick<WorkbenchStatsController, "observeClaimSnapshot"> | null;
     /** Built after this feature, read at call time; decides new machine claims through the thread's approval mode. */
     approvals: () => Pick<WorkbenchApprovalController, "request">;
@@ -122,6 +122,7 @@ export default class WorkbenchCoreGitFeature {
         return harness ? await ports.agentContext.publish({ harness, threadId }, text) : "unsupported";
       },
       resolveSubagentPeer: input => ports.subagents().resolveGitArcPeer(input),
+      findOwnedSubagentIdentity: input => ports.subagents().findOwnedSubagentIdentity(input),
       resolveStackFamily: input => ports.subagents().resolveGitArcFamily(input),
       observeClaimSnapshot: (snapshot) => ports.stats()?.observeClaimSnapshot(snapshot),
       listCatalogProjects: async () => (await projectCatalog.readCatalog()).data,

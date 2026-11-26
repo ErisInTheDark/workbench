@@ -1,9 +1,9 @@
 /*
  * Exports:
  * - buildActivityRuns: fold consecutive reasoning, plain commands (Browse included), sleeps, file changes, web searches,
- *   code-mode executions and subagent coordination (with replies from agents the run reached) into activity runs;
- *   screenshot steers a Browse step already shows fold away; every other block stays a boundary.
- * - RUN_SEGMENT_KINDS: every run step kind's merge, prose and tint rules, in one table.
+ *   code-mode executions and subagent coordination (with delivered agent messages, except the parent's) into activity
+ *   runs; screenshot steers a Browse step already shows fold away; every other block stays a boundary.
+ * - RUN_SEGMENT_KINDS: every run step kind's merge, prose, tint and step-chrome rules, in one table.
  * - getSettledActivitySegments: a run's steps without the running ones, for its summary.
  * - getActivityRunPresentation: whether a run shows as a card or as its one step.
  * - getActivitySegmentItems: the items one run segment shows.
@@ -25,7 +25,6 @@ import {
   type ThreadRenderableBlock,
 } from "./thread-render-blocks";
 import { readWorkbenchAgentMessageItem } from "workbench-shared/workbench/thread/thread-agent-message";
-import { isCoordinationReplyIn } from "./thread-activity-coordination";
 import { isThreadSubagentCoordinationMessage, isThreadSubagentCoordinationStep } from "./thread-subagent-coordination";
 
 type ActivityRunBlock = Extract<ThreadRenderableBlock, { kind: "activityRun" }>;
@@ -35,6 +34,8 @@ type CommandContext = Omit<Parameters<typeof buildCommandSequenceRenderSegments>
   browseScreenshotUrls?: ReadonlySet<string>;
   /** Show code-mode executions as steps even when their calls already show as their own steps. */
   codeDetails?: boolean;
+  /** The shown thread's parent, whose messages never join runs. */
+  parentThreadId?: string | null;
 };
 
 /** A run member that adds no visible step: a code-mode execution whose calls show as their own steps. */
@@ -89,6 +90,7 @@ function toPieces(block: ThreadRenderableBlock, context: CommandContext): Piece[
     case "fileChangeSequence": return [{ items: block.items, kind: "files" }];
     case "webSearchSequence": return [{ items: block.items, kind: "webSearch" }];
     case "commandSequence": return splitCommandBlock(block, context);
+    case "agentMessageSequence": return [toIncomingPiece(block, context.parentThreadId ?? null)];
     case "item": {
       const { item } = block;
       return [toCodeModePiece(block, context) ?? toSleepPiece(block)
@@ -99,16 +101,16 @@ function toPieces(block: ThreadRenderableBlock, context: CommandContext): Piece[
 }
 
 /**
- * Replies join the run whose coordination reached their senders; a message that opens a turn, answers someone else, or
- * carries MCP server events stays its own block, as do held ones.
+ * Delivered agent messages are coordination, joining or opening a run. The parent's messages are the user's voice, so
+ * they stay their own blocks like steers, as do MCP server events and held messages.
  */
-function toReplyPiece(block: ThreadRenderableBlock, run: ActivityRunBlock | null): Piece | null {
-  if (!run || block.kind !== "agentMessageSequence" || block.state !== "delivered") return null;
-  const answers = block.items.every(item => {
+function toIncomingPiece(block: Extract<ThreadRenderableBlock, { kind: "agentMessageSequence" }>, parentThreadId: string | null): Piece {
+  if (block.state !== "delivered") return block;
+  const coordinating = block.items.every(item => {
     const message = readWorkbenchAgentMessageItem(item);
-    return message !== null && isCoordinationReplyIn(message, run.items);
+    return message !== null && !message.senderServer && message.senderThreadId !== parentThreadId;
   });
-  return answers ? { items: block.items, kind: "coordination" } : null;
+  return coordinating ? { items: block.items, kind: "coordination" } : block;
 }
 
 function isRunPiece(piece: Piece): piece is ActivitySegment | HiddenMember {
@@ -119,18 +121,19 @@ function isRunPiece(piece: Piece): piece is ActivitySegment | HiddenMember {
  * Every run step kind in one place. `merges`: adjacent pieces of the kind share one segment (commands one group, file
  * changes one list, searches one row). `tinted`: the segment sits in a tinted group whose rows are steps. `prose`: it
  * reads like the agent's own words (reasoning, sleeps), so it gets breathing room where action groups sit tight.
- * A new kind adds its entry here and its renderer in the run.
+ * `stepRows`: untinted, but its rows still draw as steps (as every tinted group's do). A new kind adds its entry here
+ * and its renderer in the run.
  */
 export const RUN_SEGMENT_KINDS: {
   readonly [Kind in ActivitySegment["kind"]]: {
     /** Draws its own step frames, so it lines up with tinted groups instead of with their text. */
-    readonly framed?: boolean; readonly merges: boolean; readonly prose: boolean; readonly tinted: boolean;
+    readonly framed?: boolean; readonly merges: boolean; readonly prose: boolean; readonly stepRows?: boolean; readonly tinted: boolean;
   };
 } = {
   code: { merges: false, prose: false, tinted: true },
   commands: { merges: true, prose: false, tinted: true },
   coordination: { framed: true, merges: true, prose: false, tinted: false },
-  coordinationSteps: { merges: true, prose: false, tinted: false },
+  coordinationSteps: { merges: true, prose: false, stepRows: true, tinted: false },
   files: { merges: true, prose: false, tinted: false },
   reasoning: { merges: false, prose: true, tinted: false },
   sleep: { merges: false, prose: true, tinted: false },
@@ -212,14 +215,7 @@ export function buildActivityRuns(blocks: readonly ThreadRenderableBlock[], cont
   const result: ThreadRenderableBlock[] = [];
   let run: ActivityRunBlock | null = null;
   const visible = blocks.filter(block => !isBrowseScreenshotDuplicate(block, context.browseScreenshotUrls));
-  // Pieces come block by block, so a reply sees the run as it stands when the reply arrives.
-  const pieces = function* () {
-    for (const block of visible) {
-      const reply = toReplyPiece(block, run);
-      yield* reply ? [reply] : toPieces(block, context);
-    }
-  };
-  for (const piece of pieces()) {
+  for (const piece of visible.flatMap(block => toPieces(block, context))) {
     if (!isRunPiece(piece)) {
       run = null;
       result.push(piece);

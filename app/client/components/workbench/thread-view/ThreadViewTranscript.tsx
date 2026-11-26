@@ -146,6 +146,7 @@ export default function ThreadViewTranscript ({
               presentationSource={sqliteThreadTextSource(projection.thread.id)}
               projection={projection}
               liveTurnId={turns.liveTurnId}
+              parentThreadId={active.entry?.entryKind === "subagent" ? active.entry.parentThreadId : null}
               relatedThreadsById={relatedThreadsById}
               subagents={subagents}
             />

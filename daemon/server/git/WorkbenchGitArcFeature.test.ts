@@ -135,6 +135,8 @@ function ownershipRecorder() {
   };
 }
 
+const childIdentity = (threadId: string, name = "mira") => ({ directSubagentIndex: 0, name, parentThreadId: wbThreadId("codex", "thread"), threadId });
+
 test("adoption resolves admitted source ids and preserves explicit stash intent", async () => {
   const captured: Array<{ threadId: string; source: { threadId: string }; transferStash?: boolean }> = [];
   const ownership = ownershipRecorder();
@@ -142,6 +144,7 @@ test("adoption resolves admitted source ids and preserves explicit stash intent"
   const feature = waitFeature({
     publishAgentContext: async () => "admitted",
     resolveSubagentPeer: async () => ({
+      identity: childIdentity(wbThreadId("opencode", "sibling")),
       threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(wbThreadId("opencode", "sibling")),
     }),
     transitions: ownership.transitions,
@@ -173,6 +176,38 @@ test("adoption resolves admitted source ids and preserves explicit stash intent"
   ]);
 });
 
+test("adoptions record the children they involve, by name or by id, and nothing for other threads", async () => {
+  const named = childIdentity(wbThreadId("opencode", "thread-one"));
+  const recipient = childIdentity(wbThreadId("opencode", "thread-two"), "juno");
+  const byId = childIdentity(wbThreadId("codex", "sibling"), "iris");
+  let siblingIsChild = false;
+  const feature = waitFeature({
+    publishAgentContext: async () => "admitted",
+    findOwnedSubagentIdentity: async () => siblingIsChild ? byId : null,
+    resolveSubagentPeer: async ({ name }: { name: string }) => {
+      const identity = name === "juno" ? recipient : named;
+      return { identity, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(identity.threadId) };
+    },
+    transitions: ownershipRecorder().transitions,
+  });
+  (feature as unknown as { workspaceController: { adopt: () => Promise<object> } }).workspaceController.adopt = async () => ({ adopted: true });
+  const identities = async (source: object, extra: object = {}) => {
+    const response = await feature.executeRequest({
+      action: "arcAdoptSource", cwd: "C:/Git/Project", threadId: "thread", source, transferStash: false, ...extra,
+    });
+    const body = await response.text();
+    assert.equal(response.ok, true, body);
+    return (JSON.parse(body) as { subagentIdentities?: unknown }).subagentIdentities ?? null;
+  };
+  const sibling = { kind: "thread", threadId: wbThreadId("codex", "sibling") };
+  assert.equal(await identities(sibling), null);
+  siblingIsChild = true;
+  assert.deepEqual(await identities(sibling), [byId]);
+  assert.deepEqual(await identities({ kind: "subagent", name: "mira" }, {
+    paths: ["one.txt"], releaseToSubagent: { kind: "subagent", name: "juno" },
+  }), [named, recipient]);
+});
+
 test("release to a named child keeps the parent as source and refreshes both owners", async () => {
   const refreshed: string[] = [];
   const notices: string[] = [];
@@ -182,6 +217,7 @@ test("release to a named child keeps the parent as source and refreshes both own
     refreshThreadGitArcState: async (_project: string, threadId: string) => { refreshed.push(threadId); },
     publishAgentContext: async (target: { threadId: string }) => { notices.push(target.threadId); return "admitted"; },
     resolveSubagentPeer: async () => ({
+      identity: childIdentity(childId),
       threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(childId),
     }),
     transitions: ownership.transitions,
@@ -203,7 +239,9 @@ test("release to a named child keeps the parent as source and refreshes both own
     action: "arcTransferClaims", cwd: "C:/Git/Project", threadId: "thread",
     destination: { kind: "subagent", name: "mira" }, paths: ["one.txt"], transferStash: false,
   });
-  assert.equal(response.ok, true, await response.text());
+  const body = await response.text();
+  assert.equal(response.ok, true, body);
+  assert.deepEqual((JSON.parse(body) as { subagentIdentities?: unknown }).subagentIdentities, [childIdentity(childId)]);
   assert.deepEqual(captured, {
     cwd: "C:/Git/Project", threadId: wbThreadId("codex", "thread"),
     destination: { threadId: childId }, paths: ["one.txt"], transferStash: false,
@@ -219,6 +257,7 @@ test("plan-selected release passes its edits to the workspace owner and tells th
   const feature = waitFeature({
     publishAgentContext: async (_target: { threadId: string }, text: string) => { notices.push(text); return "admitted"; },
     resolveSubagentPeer: async () => ({
+      identity: childIdentity(childId),
       threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(childId),
     }),
     transitions: ownershipRecorder().transitions,

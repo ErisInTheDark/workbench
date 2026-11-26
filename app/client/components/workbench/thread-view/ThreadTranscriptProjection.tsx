@@ -69,6 +69,7 @@ export default function ThreadTranscriptProjection({
   presentationSource,
   projection,
   liveTurnId,
+  parentThreadId = null,
   relatedThreadsById,
   subagents,
 }: {
@@ -79,6 +80,8 @@ export default function ThreadTranscriptProjection({
   projection: WorkbenchTranscriptProjection;
   /** The turn the thread is working on, or null; providers' own turn statuses never mark a turn live. */
   liveTurnId: string | null;
+  /** The thread's parent when it is a subagent. */
+  parentThreadId?: string | null;
   relatedThreadsById: Record<string, RelatedThread | undefined>;
   subagents: readonly WorkbenchSubagentSummary[];
 }) {
@@ -111,8 +114,8 @@ export default function ThreadTranscriptProjection({
     [projection.display.segments],
   );
   const scope = useMemo<TranscriptScope>(
-    () => ({ relatedThreadsById, subagentIdentities, subagents, threadId }),
-    [relatedThreadsById, subagentIdentities, subagents, threadId],
+    () => ({ parentThreadId, relatedThreadsById, subagentIdentities, subagents, threadId }),
+    [parentThreadId, relatedThreadsById, subagentIdentities, subagents, threadId],
   );
 
   return (

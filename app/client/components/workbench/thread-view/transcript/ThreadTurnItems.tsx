@@ -91,12 +91,13 @@ export default memo(function ThreadTurnItems({
   const yieldedShells = turnStatus === "inProgress" ? threadYieldedShells : NO_YIELDED_SHELLS;
   const hiddenProofOfWorkFamilies = useHiddenProofOfWorkFamilies();
   const shownRejections = useThreadShownRejections();
+  const { parentThreadId } = transcript;
   const entries = useMemo(
     () => buildTranscriptEntries(items, {
-      browseResultEntries, codeDetails, hiddenProofOfWorkFamilies, hiddenReasoningStep, project, shownRejections,
+      browseResultEntries, codeDetails, hiddenProofOfWorkFamilies, hiddenReasoningStep, parentThreadId, project, shownRejections,
       turnLive: turnStatus === "inProgress", yieldedShells,
     }),
-    [browseResultEntries, codeDetails, hiddenProofOfWorkFamilies, hiddenReasoningStep, items, project, shownRejections, turnStatus, yieldedShells],
+    [browseResultEntries, codeDetails, hiddenProofOfWorkFamilies, hiddenReasoningStep, items, parentThreadId, project, shownRejections, turnStatus, yieldedShells],
   );
   const stableBlocks = useStableRenderableBlocks(entries.flatMap(entry => entry.kind === "block" ? [entry.block] : []), "identity");
   let stableBlockIndex = 0;

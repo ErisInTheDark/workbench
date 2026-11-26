@@ -53,7 +53,7 @@ export default function ThreadTestTurn({
       skills={knownSkills}
       workspaceRoots={workspaceRoots}
     >
-      <TranscriptScopeContext.Provider value={{ relatedThreadsById, subagentIdentities: [], subagents, threadId }}>
+      <TranscriptScopeContext.Provider value={{ parentThreadId: null, relatedThreadsById, subagentIdentities: [], subagents, threadId }}>
         <ThreadTestOpenActivityRuns runIds={openActivityRunIds}>
           <ThreadTurnItems
             browseResultEntries={browseResultEntries}

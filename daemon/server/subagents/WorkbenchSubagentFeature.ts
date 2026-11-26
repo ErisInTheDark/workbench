@@ -179,6 +179,9 @@ export default class WorkbenchSubagentFeature {
   resolveGitArcPeer(input: { cwd: string; parentThreadId: WorkbenchThreadId; name: string }) {
     return this.controller.resolveGitArcPeer(input);
   }
+  findOwnedSubagentIdentity(input: Parameters<WorkbenchSubagentController["findOwnedSubagentIdentity"]>[0]) {
+    return this.controller.findOwnedSubagentIdentity(input);
+  }
   /** A thread's unsettled relatives in this folder: a remote parent or other-folder child never shares its Git arcs. */
   async resolveGitArcFamily(input: { projectId: ProjectId; threadId: WorkbenchThreadId }) {
     const { subagents } = await this.store.list({ projectId: input.projectId });

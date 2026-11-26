@@ -84,6 +84,7 @@ export interface GitArcCommandIntent {
   layerTitle?: string;
   paths: string[];
   proposalId?: string | null;
+  releaseToSubagent?: string;
   source?: { name?: string; threadId?: string };
   toSubagent?: string;
   ref: string | null;
@@ -278,6 +279,30 @@ export function getGitArcMatcherAction(claimedBy: string | null | undefined): Gi
   return null;
 }
 
+const ADOPT_STASH_FLAGS: ReadonlySet<string> = new Set(["--transfer-stash", "--leave-stash", "--discard-stash"]);
+
+/** `adopt (--thread <id> | --name <name>) [stash flag] [--release-to-subagent <name>] [-- <claim-path>...]`. */
+function parseAdopt(tokens: readonly string[]): GitArcCommandIntent | null {
+  let source: GitArcCommandIntent["source"] | null = null;
+  let releaseToSubagent: string | null = null;
+  let cursor = 0;
+  for (; cursor < tokens.length && tokens[cursor] !== "--"; cursor += 1) {
+    const flag = tokens[cursor]!;
+    if (ADOPT_STASH_FLAGS.has(flag)) continue;
+    const value = tokens[cursor + 1];
+    if (!value) return null;
+    if ((flag === "--name" || flag === "--thread") && !source) source = flag === "--name" ? { name: value } : { threadId: value };
+    else if (flag === "--release-to-subagent" && !releaseToSubagent) releaseToSubagent = value;
+    else return null;
+    cursor += 1;
+  }
+  if (!source) return null;
+  return {
+    action: "adopt", intentName: null, paths: tokens.slice(cursor + 1), ref: null, source,
+    ...releaseToSubagent ? { releaseToSubagent } : {},
+  };
+}
+
 export function parseGitArcCommand(command: string): GitArcCommandIntent | null {
   const tokens = tokenizeCommand(String(command ?? "").trim());
   if (!tokens || !/^wb(?:\.cmd)?$/iu.test(tokens[0] ?? "")) return null;
@@ -318,14 +343,7 @@ export function parseGitArcCommand(command: string): GitArcCommandIntent | null 
     return cursor === tokens.length ? { action, intentName: null, paths: [], ref: null } : null;
   }
   if (action === "restack") return { action, dryRun: tokens.slice(cursor).includes("--dry-run"), intentName: null, paths: [], ref: null };
-  if (action === "adopt") {
-    const [flag, value, ...extra] = tokens.slice(cursor);
-    if (extra.length || !value || (flag !== "--name" && flag !== "--thread")) return null;
-    return {
-      action, intentName: null, paths: [], ref: null,
-      source: flag === "--name" ? { name: value } : { threadId: value },
-    };
-  }
+  if (action === "adopt") return parseAdopt(tokens.slice(cursor));
 
   let disown = false;
   let fromPlan = false;

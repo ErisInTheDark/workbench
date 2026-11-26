@@ -77,6 +77,8 @@ export function buildTranscriptEntries(items: readonly WorkbenchProjectedTranscr
   codeDetails: boolean;
   hiddenProofOfWorkFamilies: ReadonlySet<string>;
   hiddenReasoningStep: ThreadReasoningStepReference | null;
+  /** The shown thread's parent, whose messages stay out of activity runs. */
+  parentThreadId?: string | null;
   project: ContextualProject | null;
   /** Rejected tool calls of other kinds never reach blocks, so cards and attempt counts skip them too. */
   shownRejections: ReadonlySet<RejectedToolCallKind>;
@@ -86,7 +88,7 @@ export function buildTranscriptEntries(items: readonly WorkbenchProjectedTranscr
   yieldedShells?: ThreadYieldedShells;
 }): TranscriptEntry[] {
   const {
-    browseResultEntries, codeDetails, hiddenProofOfWorkFamilies, hiddenReasoningStep, project, shownRejections, turnLive, yieldedShells,
+    browseResultEntries, codeDetails, hiddenProofOfWorkFamilies, hiddenReasoningStep, parentThreadId, project, shownRejections, turnLive, yieldedShells,
   } = options;
   const matchers = project?.matcherContext;
   const browseScreenshotUrls = getBrowseScreenshotUrls(items.flatMap(item => item.type === "commandExecution" ? [item] : []), browseResultEntries);
@@ -97,7 +99,7 @@ export function buildTranscriptEntries(items: readonly WorkbenchProjectedTranscr
     entries.push(...foldCardBlocks(buildActivityRuns(
       buildRenderableBlocks(pending, { proofOfWorkFamilies: hiddenProofOfWorkFamilies, reasoningStep: hiddenReasoningStep }, project?.cwd, yieldedShells, matchers),
       {
-        browseScreenshotUrls, codeDetails, knownSkills: matchers?.knownSkills, projectRootPath: matchers?.projectRootPath,
+        browseScreenshotUrls, codeDetails, knownSkills: matchers?.knownSkills, parentThreadId, projectRootPath: matchers?.projectRootPath,
         skillMcpMatchers: matchers?.skillMcpMatchers, workspaceRoots: matchers?.workspaceRoots,
       },
     )).map(block => ({ block, kind: "block" as const })));

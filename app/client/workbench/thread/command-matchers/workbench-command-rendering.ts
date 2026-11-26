@@ -208,6 +208,8 @@ export type WorkbenchGitArcOperation = {
   layerTitle?: string;
   paths: string[];
   proposalId?: string | null;
+  /** `adopt` hands the adopted claims to this owned child instead of the caller. */
+  releaseToSubagent?: string;
   source?: { name?: string; threadId?: string };
   toSubagent?: string;
   proposalIntent?: GitCheckpointCommitCommandIntent | null;
@@ -734,6 +736,7 @@ function renderGitArc(name: WorkbenchCommandPresentationName, args: { [key: stri
     ...(action === "history" && isGitArcHistoryStep(historyStep) ? { historyStep } : {}),
     paths,
     ...(proposalId ? { proposalId } : {}),
+    ...(action === "adopt" && readString(args.releaseToSubagent) ? { releaseToSubagent: readString(args.releaseToSubagent)! } : {}),
     ...(action === "adopt" ? { source: {
       ...(readString(args.name) ? { name: readString(args.name)! } : {}),
       ...(readString(args.threadId) ? { threadId: readString(args.threadId)! } : {}),

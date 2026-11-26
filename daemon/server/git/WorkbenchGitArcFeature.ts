@@ -17,6 +17,7 @@ import { comparablePath } from "../lib/comparable-path";
 import { logProcess } from "workbench-shared/process/process-log";
 import operationUsage, { SLOW_OPERATION_MS } from "../lib/operation-usage";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
+import { SUBAGENT_IDENTITIES_KEY, type WorkbenchSubagentIdentity } from "workbench-shared/workbench/thread/subagent-identity";
 import type { WorkbenchApprovalDecision, WorkbenchApprovalSubject } from "workbench-shared/workbench/provider/provider-approval";
 import { isDaemonWorkspacePath } from "../lib/daemon-workspace-paths";
 import { isPathWithinRoot } from "../lib/project-paths";
@@ -102,7 +103,11 @@ export interface WorkbenchGitArcFeatureOptions {
   ): Promise<void>;
   refreshThreadGitArcState(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<void>;
   publishAgentContext?(target: { threadId: WorkbenchThreadId }, text: string): Promise<WorkbenchContextAdmission | "failed">;
-  resolveSubagentPeer?(input: { cwd: string; parentThreadId: WorkbenchThreadId; name: string }): Promise<{ threadId: WorkbenchThreadId }>;
+  resolveSubagentPeer?(input: { cwd: string; parentThreadId: WorkbenchThreadId; name: string }): Promise<{
+    identity: WorkbenchSubagentIdentity; threadId: WorkbenchThreadId;
+  }>;
+  /** The identity of a thread that is the caller's own child; null for any other thread. */
+  findOwnedSubagentIdentity?(input: { cwd: string; parentThreadId: WorkbenchThreadId; threadId: WorkbenchThreadId }): Promise<WorkbenchSubagentIdentity | null>;
   resolveStackFamily?(input: { projectId: ProjectId; threadId: WorkbenchThreadId }): Promise<GitArcStackFamily>;
   onReloadEligibilityChanged?: () => void;
   observeClaimSnapshot?(snapshot: WorkbenchGitClaimSnapshot): void;
@@ -713,15 +718,23 @@ export default class WorkbenchGitArcFeature {
         ? { threadId: WorkbenchThreadIdSchema.parse(target.threadId) }
         : { threadId: request.threadId };
       const effectiveRequest = target ? { ...request, ...owner } : request;
-      const adoptionSource = effectiveRequest.action === "arcAdoptSource"
+      const adoption = effectiveRequest.action === "arcAdoptSource"
         ? await this.resolveAdoptionSource(project, effectiveRequest) : null;
-      const adoptionRecipient = effectiveRequest.action === "arcAdoptSource" && effectiveRequest.releaseToSubagent
+      const recipient = effectiveRequest.action === "arcAdoptSource" && effectiveRequest.releaseToSubagent
         ? await this.resolveOwnedSubagent(project, owner.threadId, effectiveRequest.releaseToSubagent.name) : null;
+      const adoptionSource = adoption?.owner ?? null;
+      const adoptionRecipient = recipient?.owner ?? null;
       if (adoptionSource && adoptionRecipient?.threadId === adoptionSource.threadId) {
         throw new Error("Adopted claims can't be released back to their source.");
       }
-      const transferDestination = effectiveRequest.action === "arcTransferClaims"
+      const transfer = effectiveRequest.action === "arcTransferClaims"
         ? await this.resolveOwnedSubagent(project, owner.threadId, effectiveRequest.destination.name) : null;
+      const transferDestination = transfer?.owner ?? null;
+      // Transfers record the children they involve, so transcripts name them after they settle.
+      const transferIdentities = [adoption?.subagent, recipient?.subagent, transfer?.subagent]
+        .filter((identity): identity is WorkbenchSubagentIdentity => Boolean(identity));
+      const withIdentities = (result: object) => transferIdentities.length
+        ? { ...result, [SUBAGENT_IDENTITIES_KEY]: transferIdentities } : result;
       const modifiedSince = effectiveRequest.action === "compare" || effectiveRequest.action === "diff"
         ? await this.options.getThreadCreatedAt(project.project.id, owner.threadId)
         : null;
@@ -789,7 +802,7 @@ export default class WorkbenchGitArcFeature {
                 })],
               })), this.lifecycleSignal(signal))
               : effectiveRequest.action === "arcTransferClaims" && transferDestination
-              ? Response.json(await this.options.transitions.ownership([owner.threadId, transferDestination.threadId], async () => await this.workspaceController.releaseToChild(project, {
+              ? Response.json(withIdentities(await this.options.transitions.ownership([owner.threadId, transferDestination.threadId], async () => await this.workspaceController.releaseToChild(project, {
                 cwd: project.cwd, threadId: owner.threadId,
                 destination: transferDestination, paths: effectiveRequest.paths,
                 ...(effectiveRequest.fromPlan ? { fromPlan: effectiveRequest.fromPlan } : {}),
@@ -802,9 +815,9 @@ export default class WorkbenchGitArcFeature {
                 if (!parent || parent.lifecycle.settled || !child || child.lifecycle.settled) {
                   throw new Error("Both ownership threads must be available and unsettled during claim transfer.");
                 }
-              })))
+              }))))
               : effectiveRequest.action === "arcAdoptSource" && adoptionSource
-              ? Response.json(await this.options.transitions.ownership([
+              ? Response.json(withIdentities(await this.options.transitions.ownership([
                 adoptionSource.threadId, adoptionRecipient?.threadId ?? owner.threadId,
               ], async () => await this.workspaceController.adopt(project, {
                 cwd: project.cwd, threadId: adoptionRecipient?.threadId ?? owner.threadId, source: adoptionSource,
@@ -817,7 +830,7 @@ export default class WorkbenchGitArcFeature {
                 if (owners.some(context => !context || context.lifecycle.settled)) {
                   throw new Error("A settled or unavailable thread cannot adopt Git arc ownership.");
                 }
-              }, effectiveRequest.paths)))
+              }, effectiveRequest.paths))))
               : effectiveRequest.action === "proposalCommitMany"
               ? Response.json(await this.commitProposals(project, effectiveRequest))
               : effectiveRequest.action === "readDiffArtifact"
@@ -1457,20 +1470,23 @@ export default class WorkbenchGitArcFeature {
     project: AgentEndpointProjectResolution,
     input: Extract<GitCheckpointRequest, { action: "arcAdoptSource" }>,
   ) {
-    if (input.source.kind === "subagent") {
-      return await this.resolveOwnedSubagent(project, WorkbenchThreadIdSchema.parse(input.threadId), input.source.name);
-    }
+    const parentThreadId = WorkbenchThreadIdSchema.parse(input.threadId);
+    if (input.source.kind === "subagent") return await this.resolveOwnedSubagent(project, parentThreadId, input.source.name);
     const source = await this.options.identities.resolveGitArcThreadOwner({
       projectId: project.project.id, repositoryRoot: project.cwd, threadId: input.source.threadId,
     });
     if (!source) throw new Error("The source thread has no admitted Git arc identity for this repository.");
-    return source;
+    const subagent = await this.options.findOwnedSubagentIdentity?.({
+      cwd: project.cwd, parentThreadId, threadId: WorkbenchThreadIdSchema.parse(source.threadId),
+    }) ?? null;
+    return { owner: source, subagent };
   }
 
+  /** A child's Git arc identity, with the subagent identity its transfer answers record. */
   private async resolveOwnedSubagent(project: AgentEndpointProjectResolution, parentThreadId: WorkbenchThreadId, name: string) {
     const child = await this.options.resolveSubagentPeer?.({ cwd: project.cwd, parentThreadId, name });
     if (!child) throw new Error("Owned subagent resolution is unavailable.");
-    return await this.gitThreadIdentity(project, child.threadId);
+    return { owner: await this.gitThreadIdentity(project, child.threadId), subagent: child.identity };
   }
 
   /** Reads take the repository's read gate when the transition owner offers one, else its exclusive gate. */

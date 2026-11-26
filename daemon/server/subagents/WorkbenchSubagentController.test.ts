@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import * as identitySchemas from "workbench-shared/workbench/identity";
 import type { WorkbenchSubagentRelationship } from "workbench-shared/types";
+import { subagentIdentity } from "workbench-shared/workbench/thread/subagent-identity";
 import type { RemoteCall } from "workbench-shared/workbench/network/network-remote-calls";
 import WorkbenchRemoteSubagents from "./WorkbenchRemoteSubagents";
 import WorkbenchSubagentController from "./WorkbenchSubagentController";
@@ -365,7 +366,12 @@ test("Git adoption names resolve only an unsettled unlocked direct child", async
     const select = (parent = parentThreadId) => controller.resolveGitArcPeer({
       cwd: "C:/repo", parentThreadId: parent, name: "mira",
     });
-    assert.deepEqual(await select(), { threadId: childThreadId });
+    assert.deepEqual(await select(), { identity: subagentIdentity(relationship), threadId: childThreadId });
+    const identityOf = (threadId: string) => controller.findOwnedSubagentIdentity({
+      cwd: "C:/repo", parentThreadId, threadId: identitySchemas.WorkbenchThreadIdSchema.parse(threadId),
+    });
+    assert.deepEqual(await identityOf(childThreadId), subagentIdentity(relationship));
+    assert.equal(await identityOf("stranger"), null);
     await assert.rejects(select(identitySchemas.WorkbenchThreadIdSchema.parse("other")), /not found|owned/i);
     settled = true;
     await assert.rejects(select(), /not found/i);

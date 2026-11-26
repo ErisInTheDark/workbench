@@ -84,12 +84,14 @@ function ThreadSubagentActivityTail ({ thread }: { thread: RelatedThread | undef
   const parent = useTranscript();
   const project = useProject.contextual();
   const currentTurn = thread?.turns?.at(-1) ?? null;
+  // The window shows a child inside its parent's transcript, so the transcript around it is the parent's.
   const scope = useMemo<TranscriptScope>(() => ({
+    parentThreadId: parent.threadId,
     relatedThreadsById: parent.relatedThreadsById,
     subagentIdentities: [],
     subagents: NO_SUBAGENTS,
     threadId: thread?.id ?? "",
-  }), [parent.relatedThreadsById, thread?.id]);
+  }), [parent.relatedThreadsById, parent.threadId, thread?.id]);
   const turnScope = useMemo<TranscriptTurnScope | null>(() => currentTurn ? {
     browseResultEntries: NO_BROWSE_RESULTS,
     completedAt: currentTurn.completedAt,
@@ -105,11 +107,12 @@ function ThreadSubagentActivityTail ({ thread }: { thread: RelatedThread | undef
   const shownRejections = useThreadShownRejections();
   const recentBlocks = useMemo(() => turnItems
     ? buildTranscriptEntries(turnItems, {
-      browseResultEntries: NO_BROWSE_RESULTS, codeDetails, hiddenProofOfWorkFamilies, hiddenReasoningStep: null, project, shownRejections, turnLive,
+      browseResultEntries: NO_BROWSE_RESULTS, codeDetails, hiddenProofOfWorkFamilies, hiddenReasoningStep: null,
+      parentThreadId: scope.parentThreadId, project, shownRejections, turnLive,
     })
       .flatMap(entry => entry.kind === "block" ? [entry.block] : [])
       .slice(-SUBAGENT_ACTIVITY_WINDOW_BLOCKS)
-    : NO_BLOCKS, [codeDetails, hiddenProofOfWorkFamilies, project, shownRejections, turnItems, turnLive]);
+    : NO_BLOCKS, [codeDetails, hiddenProofOfWorkFamilies, project, scope.parentThreadId, shownRejections, turnItems, turnLive]);
   const blocks = useStableRenderableBlocks(recentBlocks);
   if (!thread || !currentTurn || !turnScope) {
     return <ThreadContentLoadingSkeleton />;

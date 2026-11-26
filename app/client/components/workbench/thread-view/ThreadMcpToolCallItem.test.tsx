@@ -152,7 +152,7 @@ test("expired MCP results keep invocation disclosure without pretending the body
   assert.match(html, /git_add/u);
 });
 
-test("claim transfers between subagents stay Git arc cards, alone or in a row", () => {
+test("a lone claim transfer with a subagent stays its Git arc card, and several make one card naming the subagent", () => {
   const render = (items: McpItem[]) => renderToStaticMarkup(createElement(ThreadTestTurn, {
     projectFilePaths: ["src/one.ts", "src/two.ts", "src/three.ts"],
     projectId: "project-one",
@@ -178,7 +178,9 @@ test("claim transfers between subagents stay Git arc cards, alone or in a row", 
 
   assert.match(standalone, /data-thread-git-arc-card="adopt"/u);
   assert.doesNotMatch(standalone, /Messaged/u);
-  assert.equal(several.match(/data-thread-git-arc-card="adopt"/gu)?.length, 3);
+  assert.doesNotMatch(several, /data-thread-git-arc-card="adopt"/u);
+  assert.match(several, /Coordinated with/u);
+  assert.match(several, /Iris/u);
 });
 
 test("typed ripgrep calls render the shared query and project path presentation", () => {

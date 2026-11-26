@@ -6,12 +6,12 @@
  *   thread id it resolves to are one agent.
  * - CoordinationMarker/getCoordinationLifecyclePath: an agent's lifecycle within those items: created, ended (a settle
  *   wins over a stop), or created then ended.
- * - isCoordinationReplyIn: whether an incoming agent message answers an agent the items already coordinated with.
  */
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
-import { readWorkbenchAgentMessageItem, type WorkbenchAgentMessage } from "workbench-shared/workbench/thread/thread-agent-message";
+import { readWorkbenchAgentMessageItem } from "workbench-shared/workbench/thread/thread-agent-message";
 import { resolveWorkbenchSubagentCommandTargets, type WorkbenchSubagentResolutionScope } from "../../../workbench/thread/thread-subagents";
 import {
+  readThreadSubagentCoordinationClaimTransfer,
   readThreadSubagentCoordinationCreate,
   readThreadSubagentCoordinationOutgoingMessage,
   readThreadSubagentCoordinationTargetAction,
@@ -21,7 +21,10 @@ import {
 export type CoordinationVerb = "created" | "coordinated" | "stopped" | "settled";
 export interface CoordinationTarget { kind: "id" | "name" | "parent"; value: string | null }
 
-/** Messages each way and waits are all coordinating; a settling stop reads as a settle. */
+/**
+ * Messages each way, waits and completed claim transfers are all coordinating; a settling stop reads as a settle. A
+ * failed call is still a step but coordinated with nobody.
+ */
 export function readCoordinationTargets(item: ThreadItem): Array<{ target: CoordinationTarget; verb: CoordinationVerb }> {
   const create = readThreadSubagentCoordinationCreate(item);
   if (create) return [{ target: { kind: "name", value: create.name }, verb: "created" }];
@@ -33,6 +36,8 @@ export function readCoordinationTargets(item: ThreadItem): Array<{ target: Coord
   if (wait) return wait.targets.map(target => ({ target, verb: "coordinated" }));
   const action = readThreadSubagentCoordinationTargetAction(item);
   if (action) return action.targets.map(target => ({ target, verb: action.action === "settle" ? "settled" : "stopped" }));
+  const transfer = readThreadSubagentCoordinationClaimTransfer(item);
+  if (transfer) return transfer.outcome === "completed" ? transfer.targets.map(target => ({ target, verb: "coordinated" })) : [];
   const incoming = readWorkbenchAgentMessageItem(item);
   return incoming ? [{ target: { kind: "id", value: incoming.senderThreadId }, verb: "coordinated" }] : [];
 }
@@ -69,19 +74,4 @@ export function getCoordinationLifecyclePath(verbs: ReadonlySet<CoordinationVerb
   const ending = verbs.has("settled") ? "settled" : verbs.has("stopped") ? "stopped" : null;
   if (verbs.has("created")) return ending ? ["created", "then", ending] : ["created"];
   return ending ? [ending] : [];
-}
-
-function sameName(left: string, right: string) {
-  return left.localeCompare(right, undefined, { sensitivity: "accent" }) === 0;
-}
-
-/**
- * A reply belongs with the coordination that prompted it: the items already reached its sender, by thread id or by the
- * name the sender signs with. MCP server events answer nobody.
- */
-export function isCoordinationReplyIn(message: WorkbenchAgentMessage, items: readonly ThreadItem[]) {
-  if (message.senderServer) return false;
-  return items.some(item => readCoordinationTargets(item).some(({ target }) => target.value !== null && (target.kind === "id"
-    ? target.value === message.senderThreadId
-    : target.kind === "name" && sameName(target.value, message.senderName))));
 }

@@ -58,6 +58,25 @@ test("waits and replies count as coordinating, and a name and its thread id are 
   ]);
 });
 
+test("completed claim transfers coordinate with every child they involve; failed ones with nobody", () => {
+  const fern = { directSubagentIndex: 1, name: "Fern", parentThreadId: "parent", threadId: "fern-thread" };
+  assert.deepEqual(paths([
+    mcp("give", "git_arc_release", { paths: ["a.ts"], toSubagent: "Mira" }),
+    { ...mcp("give-failed", "git_arc_release", { paths: ["a.ts"], toSubagent: "Iris" }), status: "failed" },
+    mcp("hand-over", "git_arc_adopt", { name: "Juno", paths: ["b.ts"], releaseToSubagent: "Lovage" }),
+    {
+      ...mcp("take-id", "git_arc_adopt", { threadId: "fern-thread" }),
+      result: { _meta: null, content: [], structuredContent: { subagentIdentities: [fern] } },
+    },
+    mcp("take-stranger", "git_arc_adopt", { threadId: "stranger-thread" }),
+  ], [fern]), [
+    ["name:Mira", []],
+    ["name:Juno", []],
+    ["name:Lovage", []],
+    ["fern-thread", []],
+  ]);
+});
+
 test("messages to the parent and to other threads by id name those threads", () => {
   assert.deepEqual(paths([
     mcp("up", "message_agent", { message: "done", parent: true }),
