@@ -12,6 +12,7 @@ import ChevronIcon from "../ChevronIcon";
 import PlaintextEditable from "../thread-view/PlaintextEditable";
 import { ResetIcon, SaveIcon } from "../workbench-icons";
 import IconButton from "../../ui/IconButton";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 const editorClassName = `
   block min-h-[4lh] whitespace-pre-wrap wrap-anywhere px-3 py-2 font-mono text-[0.82rem] leading-5 outline-none
@@ -35,7 +36,7 @@ export default function WorkbenchEnvironmentFile({
       <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2 py-1.5 text-[0.83rem] text-text hover:bg-fg/5 [&::-webkit-details-marker]:hidden">
         <ChevronIcon size={14} className="shrink-0 -rotate-90 text-fg/muted transition-transform group-open/env-file:rotate-0 motion-reduce:transition-none" />
         <span className="min-w-0 truncate font-mono">{file.path}</span>
-        {file.dirty ? <span aria-label="Unsaved changes" title="Unsaved changes" className="size-1.5 shrink-0 rounded-full bg-accent" /> : null}
+        {file.dirty ? <span aria-label="Unsaved changes" {...tooltip("Unsaved changes")} className="size-1.5 shrink-0 rounded-full bg-accent" /> : null}
       </summary>
       <div className="ml-5 mt-1 space-y-2 pb-2">
         {file.status === "loading" || file.status === "idle" ? <p role="status" className="m-0 text-xs text-fg/muted">Loading...</p> : null}

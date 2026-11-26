@@ -13,7 +13,7 @@ import {
 } from "../../../../workbench/rate-limit-pace";
 import RadioRow from "../../../ui/RadioRow";
 import Sparkline from "../../../ui/Sparkline";
-import Tooltip from "../../../ui/Tooltip";
+import { tooltip } from "../../../ui/tooltip-attributes";
 import { formatRateLimitIdentity } from "../../../../workbench/rate-limit-display";
 import RateLimitIdentityLabel from "../../RateLimitIdentityLabel";
 import RateLimitPaceTrend from "../../RateLimitPaceTrend";
@@ -38,7 +38,7 @@ const TEXT_TONES: Record<LimitConcern, string> = { bad: "text-hue-25", warn: "te
 
 function Exact({ at, children }: { at: number | null; children: ReactNode }) {
   if (at === null) return <>{children}</>;
-  return <Tooltip content={formatLimitMomentExact(at)}><span className="cursor-default">{children}</span></Tooltip>;
+  return <span className="cursor-default" {...tooltip(formatLimitMomentExact(at), { placement: "right" })}>{children}</span>;
 }
 
 /** The moment that matters: running out before the reset, the next refill, or the reset once anything is used. */
@@ -228,14 +228,13 @@ export default function WorkbenchStatsLimitCard({
   return (
     <div className="min-w-0 space-y-2">
       <div className="flex items-start justify-between gap-2">
-        <Tooltip content={<AccountDetails machines={machines} name={name} now={now} updatedAt={updatedAt} />}>
-          <h3 className="m-0 flex min-w-0 cursor-default text-[0.84rem] font-semibold text-text">
-            <RateLimitIdentityLabel
-              detail={machines.length ? <span className="truncate text-[0.68rem] font-normal text-fg/muted">{machines.join(", ")}</span> : null}
-              harness={harness} limitId={limitId} limitName={limitName}
-            />
-          </h3>
-        </Tooltip>
+        <h3 className="m-0 flex min-w-0 cursor-default text-[0.84rem] font-semibold text-text"
+          {...tooltip(<AccountDetails machines={machines} name={name} now={now} updatedAt={updatedAt} />, { placement: "right" })}>
+          <RateLimitIdentityLabel
+            detail={machines.length ? <span className="truncate text-[0.68rem] font-normal text-fg/muted">{machines.join(", ")}</span> : null}
+            harness={harness} limitId={limitId} limitName={limitName}
+          />
+        </h3>
         <RadioRow<Mode>
           ariaLabel={`${formatRateLimitIdentity(harness, limitId, limitName).name} limit view`} onChange={setMode} value={mode}
           options={MODES.filter((option) => option.value !== "history" || hasHistory)}

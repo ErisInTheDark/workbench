@@ -11,6 +11,7 @@ import PressDragMenu from "../ui/PressDragMenu";
 import PrimaryButton from "../ui/PrimaryButton";
 import { useWorkbenchDaemonClient } from "./WorkbenchWorkspaceContext";
 import { FolderOpenIcon } from "./workbench-icons";
+import { tooltip } from "../ui/tooltip-attributes";
 
 const MERGE_HOLD_MS = 1_000;
 
@@ -70,7 +71,7 @@ export default function WorkbenchInaccessibleProjectSettings () {
             <li key={project.id} className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <span className="flex min-w-0 flex-1 basis-56 flex-col">
                 <span className="truncate text-[0.84rem] text-text">{project.name}</span>
-                <span className="truncate text-[0.72rem] text-fg/muted" title={project.rootPaths.join("\n")}>
+                <span className="truncate text-[0.72rem] text-fg/muted" {...tooltip(project.rootPaths.join("\n"))}>
                   {project.rootPaths[0] ?? ""} · {threadCountLabel(project.threadCount)}
                 </span>
               </span>
@@ -91,7 +92,7 @@ export default function WorkbenchInaccessibleProjectSettings () {
                 onSelect={id => setChosenTargets(current => ({ ...current, [project.id]: id }))}
               >
                 <FolderOpenIcon className="shrink-0" size={16} />
-                <span className="min-w-0 max-w-52 truncate" title={target?.rootPath}>{target?.name ?? "Choose project"}</span>
+                <span className="min-w-0 max-w-52 truncate" {...tooltip(target?.rootPath)}>{target?.name ?? "Choose project"}</span>
               </PressDragMenu>
               <PrimaryButton
                 shape="compact"

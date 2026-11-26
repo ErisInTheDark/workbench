@@ -183,7 +183,7 @@ export default function ThreadProfileEditor ({
           {showsFastMode ? <IconButton
             size="small"
             label={settings.serviceTier === "fast" ? "Turn fast mode off" : "Turn fast mode on"}
-            title={settings.serviceTier === "fast" ? "Fast mode is on" : "Fast mode is off"}
+            tooltip={settings.serviceTier === "fast" ? "Fast mode is on" : "Fast mode is off"}
             aria-pressed={settings.serviceTier === "fast"}
             className="row-span-2 self-center ml-auto text-text"
             onClick={() => update({ serviceTier: settings.serviceTier === "fast" ? null : "fast" })}

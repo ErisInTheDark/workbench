@@ -1,31 +1,25 @@
 /*
  * Exports:
- * - default Tooltip: clone a trigger without wrapper DOM and own a delayed, surface-styleable portal tooltip, opening right of or above it while isolating interactive surface events from the trigger tree. A context menu on the trigger closes it.
- *   Tooltips on triggers nested inside another trigger stack in the outermost tooltip's panel; tooltips on triggers
- *   inside tooltip content open one layer higher. Open state, exclusivity and pointer safety live in tooltip-layers.
+ * - default Tooltip: the delayed, surface-styleable portal tooltip DelegatedTooltips binds to one hovered anchor element,
+ *   opening right of, above or below it. A context menu on the anchor closes it; empty content never opens. An anchor
+ *   inside another tooltip's surface opens one layer higher and keeps that tooltip open while the pointer is on it.
+ *   Open state, exclusivity and pointer safety live in tooltip-layers. Hover content comes from `tooltip()`.
  */
 "use client";
 
 import {
-  cloneElement,
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useId,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type CSSProperties,
-  type ReactElement,
   type ReactNode,
-  type Ref,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
 
+import { TOOLTIP_SURFACE_ATTRIBUTE, tooltipAnchorLayer } from "./tooltip-attributes";
 import {
   getTooltipPosition,
   isTooltipPointerSupported,
@@ -35,7 +29,7 @@ import {
 import { tooltipLayers } from "./tooltip-layers";
 
 const DEFAULT_DELAY_MS = 500;
-const DEFAULT_HOVER_DISTANCE_PX = 12;
+const HOVER_DISTANCE_PX = 12;
 const BASE_LAYER_Z_INDEX = 90;
 
 interface TooltipPosition {
@@ -46,35 +40,10 @@ interface TooltipPosition {
   top: number;
 }
 
-interface TooltipTriggerProps {
-  "aria-controls"?: string;
-  "aria-describedby"?: string;
-  "aria-expanded"?: boolean;
-  "aria-haspopup"?: "dialog";
-  onContextMenu?: (event: ReactMouseEvent<HTMLElement>) => void;
-  onPointerEnter?: (event: ReactPointerEvent<HTMLElement>) => void;
-  onPointerLeave?: (event: ReactPointerEvent<HTMLElement>) => void;
-  ref?: Ref<HTMLElement>;
-}
-
-/** The tooltip whose trigger encloses this one; a nested tooltip renders into its parent's panel. */
-interface TooltipNesting {
-  id: symbol;
-  /** Where nested children portal their sections; null until the parent's panel is mounted. */
-  slot: HTMLElement | null;
-  showNow: () => void;
-}
-
-/** The layer a tooltip opens on, and which tooltip's content holds its trigger. */
-interface TooltipLayer {
-  layer: number;
-  owner: symbol | null;
-}
-
-const TooltipNestingContext = createContext<TooltipNesting | null>(null);
-const TooltipLayerContext = createContext<TooltipLayer>({ layer: 0, owner: null });
-
+const SURFACE_MARKER = { [TOOLTIP_SURFACE_ATTRIBUTE]: "" };
 const layerHosts = new Map<number, HTMLElement>();
+/** Which open tooltip each surface belongs to, so anchors inside it know their owner. */
+const surfaceOwners = new WeakMap<Element, symbol>();
 
 /** Each layer is one fixed, pointer-transparent host stacked above the layer below it. */
 function getLayerHost(layer: number) {
@@ -88,11 +57,6 @@ function getLayerHost(layer: number) {
   return host;
 }
 
-function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
-  if (typeof ref === "function") ref(value);
-  else if (ref) ref.current = value;
-}
-
 function viewport() {
   return {
     viewportHeight: window.visualViewport?.height ?? document.documentElement.clientHeight ?? window.innerHeight,
@@ -100,41 +64,36 @@ function viewport() {
   };
 }
 
+function anchorOwner(anchor: Element) {
+  const surface = anchor.closest(`[${TOOLTIP_SURFACE_ATTRIBUTE}]`);
+  return surface ? surfaceOwners.get(surface) ?? null : null;
+}
+
 export default function Tooltip({
-  children,
+  anchor,
   content,
   delayMs = DEFAULT_DELAY_MS,
-  enabled = true,
-  hoverDistancePx = DEFAULT_HOVER_DISTANCE_PX,
   interactive = false,
   placement = "right",
   surfaceClassName = "",
 }: {
-  children: ReactElement<TooltipTriggerProps>;
+  anchor: Element;
   content: ReactNode;
   delayMs?: number;
-  enabled?: boolean;
-  hoverDistancePx?: number;
   interactive?: boolean;
   placement?: TooltipPlacement;
   surfaceClassName?: string;
 }) {
+  const enabled = content !== null && content !== undefined && content !== false && content !== "";
   const ownerRef = useRef(Symbol("workbench-tooltip"));
   const id = ownerRef.current;
-  const parent = useContext(TooltipNestingContext);
-  const { layer, owner } = useContext(TooltipLayerContext);
-  const triggerRef = useRef<HTMLElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const showTimerRef = useRef<number | null>(null);
   const [mounted, setMounted] = useState(false);
   const [position, setPosition] = useState<TooltipPosition | null>(null);
   const [trackingPointer, setTrackingPointer] = useState(false);
   const [visible, setVisible] = useState(false);
-  const [slot, setSlot] = useState<HTMLElement | null>(null);
   const tooltipId = useId();
-  // Disabled parents pass their own parent through, so this is the nearest tooltip able to host a panel.
-  const nestedIn = parent;
-  const isRoot = nestedIn === null;
 
   const clearShowTimer = useCallback(() => {
     if (showTimerRef.current === null) return;
@@ -155,34 +114,27 @@ export default function Tooltip({
     else reset();
   }, [id, reset]);
 
-  const isPointerLocallySafe = useCallback((x: number, y: number) => {
-    const trigger = triggerRef.current;
-    if (!trigger) return false;
-    return isPointWithinTooltipArea(
-      x,
-      y,
-      trigger.getBoundingClientRect(),
-      surfaceRef.current?.getBoundingClientRect() ?? null,
-      Math.max(0, hoverDistancePx),
-      interactive,
-    );
-  }, [hoverDistancePx, interactive]);
+  const isPointerLocallySafe = useCallback((x: number, y: number) => isPointWithinTooltipArea(
+    x,
+    y,
+    anchor.getBoundingClientRect(),
+    surfaceRef.current?.getBoundingClientRect() ?? null,
+    HOVER_DISTANCE_PX,
+    interactive,
+  ), [anchor, interactive]);
 
   const show = useCallback(() => {
-    if (!enabled || !triggerRef.current) return;
+    if (!enabled) return;
     clearShowTimer();
     if (tooltipLayers.isOpen(id)) return;
-    nestedIn?.showNow();
-    tooltipLayers.open({ id, layer, owner, parent: nestedIn?.id ?? null }, { close: reset, isPointerLocallySafe });
-    if (!nestedIn) {
-      setPosition({
-        ...getTooltipPosition({ placement, tooltipHeight: 0, triggerRect: triggerRef.current.getBoundingClientRect(), ...viewport() }),
-        ready: false,
-      });
-    }
+    tooltipLayers.open({ id, layer: tooltipAnchorLayer(anchor), owner: anchorOwner(anchor) }, { close: reset, isPointerLocallySafe });
+    setPosition({
+      ...getTooltipPosition({ placement, tooltipHeight: 0, triggerRect: anchor.getBoundingClientRect(), ...viewport() }),
+      ready: false,
+    });
     setTrackingPointer(true);
     setVisible(true);
-  }, [clearShowTimer, enabled, id, isPointerLocallySafe, layer, nestedIn, owner, placement, reset]);
+  }, [anchor, clearShowTimer, enabled, id, isPointerLocallySafe, placement, reset]);
 
   const beginShowing = useCallback(() => {
     if (!enabled) return;
@@ -227,11 +179,10 @@ export default function Tooltip({
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [hide, interactive, visible]);
 
-  // Only the outermost tooltip positions; nested sections grow its panel, which the resize observer follows.
   useLayoutEffect(() => {
-    const trigger = triggerRef.current;
     const panel = surfaceRef.current;
-    if (!visible || !isRoot || !trigger || !panel) return;
+    if (!visible || !panel) return;
+    surfaceOwners.set(panel, id);
 
     const updatePosition = () => {
       const measured = panel.getBoundingClientRect();
@@ -240,7 +191,7 @@ export default function Tooltip({
           placement,
           tooltipHeight: panel.scrollHeight + measured.height - panel.clientHeight,
           tooltipWidth: measured.width,
-          triggerRect: trigger.getBoundingClientRect(),
+          triggerRect: anchor.getBoundingClientRect(),
           ...viewport(),
         }),
         ready: true,
@@ -261,65 +212,44 @@ export default function Tooltip({
       window.visualViewport?.removeEventListener("resize", updatePosition);
       window.visualViewport?.removeEventListener("scroll", updatePosition);
     };
-  }, [isRoot, placement, visible]);
+  }, [anchor, id, placement, visible]);
 
-  const childProps = children.props;
-  const childRef = childProps.ref;
-  const setTriggerRef = useCallback((node: HTMLElement | null) => {
-    triggerRef.current = node;
-    assignRef(childRef, node);
-  }, [childRef]);
-  const describedBy = [childProps["aria-describedby"], enabled && visible && !interactive ? tooltipId : null].filter(Boolean).join(" ") || undefined;
-  const controlledBy = [childProps["aria-controls"], enabled && visible && interactive ? tooltipId : null].filter(Boolean).join(" ") || undefined;
-  const trigger = cloneElement(children, {
-    "aria-controls": controlledBy,
-    "aria-describedby": describedBy,
-    "aria-expanded": enabled && interactive ? visible : childProps["aria-expanded"],
-    "aria-haspopup": enabled && interactive ? "dialog" : childProps["aria-haspopup"],
-    // A context menu opening on the trigger replaces its hover card instead of stacking under it.
-    onContextMenu: (event: ReactMouseEvent<HTMLElement>) => {
-      childProps.onContextMenu?.(event);
-      hide();
-    },
-    onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => {
-      childProps.onPointerEnter?.(event);
-      if (isTooltipPointerSupported(event.pointerType)) beginShowing();
-    },
-    onPointerLeave: (event: ReactPointerEvent<HTMLElement>) => {
-      childProps.onPointerLeave?.(event);
-      if (isTooltipPointerSupported(event.pointerType)) reconcilePointer(event.clientX, event.clientY);
-    },
-    ref: setTriggerRef,
-  });
+  const handlers = useRef({ beginShowing, hide, reconcilePointer });
+  handlers.current = { beginShowing, hide, reconcilePointer };
+  useLayoutEffect(() => {
+    const enter = (event: Event) => {
+      if (event instanceof PointerEvent && isTooltipPointerSupported(event.pointerType)) handlers.current.beginShowing();
+    };
+    const leave = (event: Event) => {
+      if (event instanceof PointerEvent && isTooltipPointerSupported(event.pointerType)) handlers.current.reconcilePointer(event.clientX, event.clientY);
+    };
+    // A context menu opening on the anchor replaces its hover card instead of stacking under it.
+    const contextMenu = () => handlers.current.hide();
+    anchor.addEventListener("pointerenter", enter);
+    anchor.addEventListener("pointerleave", leave);
+    anchor.addEventListener("contextmenu", contextMenu);
+    // DelegatedTooltips mounts this on the hover that found the anchor, after its pointerenter already fired.
+    if (anchor.matches(":hover")) handlers.current.beginShowing();
+    return () => {
+      anchor.removeEventListener("pointerenter", enter);
+      anchor.removeEventListener("pointerleave", leave);
+      anchor.removeEventListener("contextmenu", contextMenu);
+    };
+  }, [anchor]);
 
-  // Nested children see this tooltip only while it can host them; a disabled tooltip passes its own parent through.
-  const nesting = useMemo<TooltipNesting | null>(
-    () => enabled ? { id, slot: visible ? slot : null, showNow: show } : parent,
-    [enabled, id, parent, show, slot, visible],
-  );
-
-  const section = (
-    <div
-      className={nestedIn ? `mt-2 border-t border-fg/10 pt-2 ${interactive ? "pointer-events-auto" : ""}` : undefined}
-      onClick={interactive ? event => event.stopPropagation() : undefined}
-      onContextMenu={interactive ? event => event.stopPropagation() : undefined}
-      onKeyDown={interactive ? event => {
-        event.stopPropagation();
-        if (event.key === "Escape") hide();
-      } : undefined}
-      onKeyUp={interactive ? event => event.stopPropagation() : undefined}
-      onPointerDown={interactive ? event => event.stopPropagation() : undefined}
-      onPointerUp={interactive ? event => event.stopPropagation() : undefined}
-      ref={nestedIn ? surfaceRef : undefined}
-    >
-      <TooltipNestingContext.Provider value={null}>
-        <TooltipLayerContext.Provider value={{ layer: layer + 1, owner: id }}>
-          {content}
-        </TooltipLayerContext.Provider>
-      </TooltipNestingContext.Provider>
-      <div className="flex flex-col" ref={setSlot} />
-    </div>
-  );
+  useEffect(() => {
+    if (!enabled || !visible) return;
+    const reference = interactive ? "aria-controls" : "aria-describedby";
+    const previous = [reference, "aria-expanded"].map(name => [name, anchor.getAttribute(name)] as const);
+    anchor.setAttribute(reference, [anchor.getAttribute(reference), tooltipId].filter(Boolean).join(" "));
+    if (interactive) anchor.setAttribute("aria-expanded", "true");
+    return () => {
+      for (const [name, value] of previous) {
+        if (value === null) anchor.removeAttribute(name);
+        else anchor.setAttribute(name, value);
+      }
+    };
+  }, [anchor, enabled, interactive, tooltipId, visible]);
 
   const tooltipStyle: CSSProperties | undefined = position ? {
     left: position.left,
@@ -329,35 +259,32 @@ export default function Tooltip({
     visibility: position.ready ? "visible" : "hidden",
   } : undefined;
 
-  let tooltip: ReactNode = null;
-  if (enabled && visible && mounted) {
-    if (nestedIn) {
-      tooltip = nestedIn.slot ? createPortal(<div id={tooltipId} role={interactive ? "dialog" : "tooltip"}>{section}</div>, nestedIn.slot) : null;
-    } else if (position) {
-      tooltip = createPortal(
-        <div
-          id={tooltipId}
-          ref={surfaceRef}
-          role={interactive ? "dialog" : "tooltip"}
-          aria-modal={interactive ? false : undefined}
-          className={`
-            scrollbar-hover-reveal fixed flex w-max flex-col overflow-x-hidden overflow-y-auto rounded-[1.1rem] border border-[color-mix(in srgb, var(--text) 10%, transparent)] bg-overlay-glass px-3 py-2.5 text-sm text-text shadow-float backdrop-blur-xl
-            ${interactive ? "pointer-events-auto" : "pointer-events-none"}
-            ${surfaceClassName}
-          `}
-          style={tooltipStyle}
-        >
-          {section}
-        </div>,
-        getLayerHost(layer),
-      );
-    }
-  }
-
-  return (
-    <>
-      <TooltipNestingContext.Provider value={nesting}>{trigger}</TooltipNestingContext.Provider>
-      {tooltip}
-    </>
+  if (!enabled || !visible || !mounted || !position) return null;
+  return createPortal(
+    <div
+      id={tooltipId}
+      ref={surfaceRef}
+      role={interactive ? "dialog" : "tooltip"}
+      aria-modal={interactive ? false : undefined}
+      {...SURFACE_MARKER}
+      className={`
+        scrollbar-hover-reveal fixed flex w-max flex-col overflow-x-hidden overflow-y-auto rounded-[1.1rem] border border-[color-mix(in srgb, var(--text) 10%, transparent)] bg-overlay-glass px-3 py-2.5 text-sm text-text shadow-float backdrop-blur-xl
+        ${interactive ? "pointer-events-auto" : "pointer-events-none"}
+        ${surfaceClassName}
+      `}
+      style={tooltipStyle}
+      onClick={interactive ? event => event.stopPropagation() : undefined}
+      onContextMenu={interactive ? event => event.stopPropagation() : undefined}
+      onKeyDown={interactive ? event => {
+        event.stopPropagation();
+        if (event.key === "Escape") hide();
+      } : undefined}
+      onKeyUp={interactive ? event => event.stopPropagation() : undefined}
+      onPointerDown={interactive ? event => event.stopPropagation() : undefined}
+      onPointerUp={interactive ? event => event.stopPropagation() : undefined}
+    >
+      {content}
+    </div>,
+    getLayerHost(tooltipAnchorLayer(anchor)),
   );
 }

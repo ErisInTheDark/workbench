@@ -209,7 +209,7 @@ test("typed ripgrep calls render the shared query and project path presentation"
   assert.match(html, /workbench\.tsx/u);
   assert.match(html, /data-thread-command-pattern="regex"/u);
   assert.match(html, /data-thread-pattern-token="operator"[^>]*>\|</u);
-  assert.match(html, /title="needle\|thread"/u);
+  assert.match(html, /data-tooltip="needle\|thread"/u);
   assert.doesNotMatch(html, /&quot;needle/u);
 });
 
@@ -296,7 +296,7 @@ test("wb shell calls render through the ordinary command execution surface", () 
   }));
 
   assert.match(html, /Failed/u);
-  assert.match(html, /title="src"/u);
+  assert.match(html, /data-tooltip="src"/u);
   assert.doesNotMatch(html, /mcp__wb__shell/u);
 });
 

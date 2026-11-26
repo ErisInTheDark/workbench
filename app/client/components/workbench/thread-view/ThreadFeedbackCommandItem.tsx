@@ -13,7 +13,7 @@ import { WORKBENCH_REFERENCE_DROP_TARGET_IDS } from "../../../workbench/layout/w
 import type { WorkbenchFeedbackOperation } from "../../../workbench/thread/thread-command-matchers";
 import Draggable from "../drag/Draggable";
 import PrimaryButton from "../../ui/PrimaryButton";
-import Tooltip from "../../ui/Tooltip";
+import { tooltip } from "../../ui/tooltip-attributes";
 import { WorkbenchFeedbackAddressingContext } from "../address-feedback-context";
 import { FEEDBACK_TEXT_TONE_CLASS_NAME } from "../feedback-presentation";
 import useStats from "../stats/use-stats";
@@ -82,7 +82,7 @@ function ReportActions({ modelName, report }: { modelName: string | null; report
     ? !addressing.inNewThread ? "Open Workbench to address feedback in a new thread." : !newThreadProjectId ? "Workbench's project is not open here." : null
     : null;
   const address = (
-    <span className="inline-flex">
+    <span className="inline-flex" {...tooltip(addressBlocked)}>
       <Draggable {...feedbackDrag(reference())} disabled={workbenchFeedbackState(item) !== "open"}>
         {(drag) => (
           <PrimaryButton
@@ -110,7 +110,7 @@ function ReportActions({ modelName, report }: { modelName: string | null; report
         }}
         state={workbenchFeedbackState(item)}
       >
-        {addressBlocked ? <Tooltip content={addressBlocked} placement="top">{address}</Tooltip> : address}
+        {address}
       </WorkbenchStatsFeedbackStateButtons>
     </>
   );

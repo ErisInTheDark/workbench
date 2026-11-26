@@ -11,6 +11,7 @@ import ChevronIcon from "../ChevronIcon";
 import { shouldPinStickyComposer } from "./sticky-composer-pin";
 import { useThreadScrollViewportContext } from "./thread-scroll-viewport-context";
 import useHeightTransition from "./use-height-transition";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 function isInteractiveTarget(currentTarget: HTMLElement, target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false;
@@ -225,7 +226,7 @@ function StickyComposerSurface({
                 aria-label={collapseControlLabel}
                 className="inline-flex size-9 items-center justify-center rounded-full text-fg/muted transition hover:bg-[color-mix(in srgb, var(--text) 5%, transparent)] hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
                 onClick={() => onCollapsedChange(!collapsed)}
-                title={collapseControlLabel}
+                {...tooltip(collapseControlLabel)}
                 type="button"
               >
                 <ChevronIcon className={`transition-transform ${collapsed ? "rotate-180" : ""}`} size={16} />

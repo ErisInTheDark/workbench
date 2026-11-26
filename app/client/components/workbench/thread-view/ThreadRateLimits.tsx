@@ -19,7 +19,7 @@ import {
   compareLimitRelevance, formatLimitMoment, formatLimitMomentExact, refillOutlook, windowPace, windowVerdict, type PaceVerdict,
 } from "../../../workbench/rate-limit-pace";
 import useMinuteClock from "../../../workbench/use-minute-clock";
-import Tooltip from "../../ui/Tooltip";
+import { tooltip } from "../../ui/tooltip-attributes";
 import RateLimitIdentityLabel from "../RateLimitIdentityLabel";
 import RateLimitPaceTrend from "../RateLimitPaceTrend";
 import { useWorkbenchGlobalPreference } from "../workbench-client-state-context";
@@ -138,23 +138,22 @@ export default function ThreadRateLimits ({
         {(lead || credits) ? (
           <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 ${rateLimits?.stale ? "opacity-60" : ""}`}>
             {lead ? (
-              <Tooltip content={<Expanded credits={credits} now={now} windows={windows} />}>
-                <button
-                  aria-label={detailed ? "Show the most relevant limit only" : "Show every limit"}
-                  aria-pressed={detailed}
-                  className="-mx-1 flex cursor-pointer flex-wrap items-center gap-x-4 gap-y-1 rounded-md px-1 text-left hover:bg-fg/5"
-                  onClick={() => setDetailed(!detailed)}
-                  type="button"
-                >
-                  {detailed ? windows.map(window => <WindowText bar key={window.key} now={now} window={window} />) : <>
-                    <span className="inline-flex flex-col gap-px self-center">
-                      {windows.map(window => <MiniBar key={window.key} now={now} window={window} />)}
-                    </span>
-                    <WindowText now={now} window={lead} />
-                  </>}
-                  {detailed && credits ? <span className="whitespace-nowrap">{credits}</span> : null}
-                </button>
-              </Tooltip>
+              <button
+                aria-label={detailed ? "Show the most relevant limit only" : "Show every limit"}
+                aria-pressed={detailed}
+                className="-mx-1 flex cursor-pointer flex-wrap items-center gap-x-4 gap-y-1 rounded-md px-1 text-left hover:bg-fg/5"
+                onClick={() => setDetailed(!detailed)}
+                type="button"
+                {...tooltip(<Expanded credits={credits} now={now} windows={windows} />, { placement: "right" })}
+              >
+                {detailed ? windows.map(window => <WindowText bar key={window.key} now={now} window={window} />) : <>
+                  <span className="inline-flex flex-col gap-px self-center">
+                    {windows.map(window => <MiniBar key={window.key} now={now} window={window} />)}
+                  </span>
+                  <WindowText now={now} window={lead} />
+                </>}
+                {detailed && credits ? <span className="whitespace-nowrap">{credits}</span> : null}
+              </button>
             ) : credits ? <span className="whitespace-nowrap">{credits}</span> : null}
             {rateLimits?.stale ? <span className="whitespace-nowrap">Stale</span> : null}
           </div>

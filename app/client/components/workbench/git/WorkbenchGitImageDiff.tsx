@@ -2,7 +2,7 @@
 "use client";
 import { useRef, useState } from "react";
 import RadioRow from "../../ui/RadioRow";
-import TooltipIconButton from "../../ui/TooltipIconButton";
+import IconButton from "../../ui/IconButton";
 import { ZoomInIcon } from "../workbench-icons";
 import { useGitChangeset } from "./WorkbenchGitChangesetProvider";
 
@@ -33,7 +33,7 @@ export default function WorkbenchGitImageDiff() {
         { value: "dark", label: swatch("dark"), ariaLabel: "Dark backdrop", icon: null },
       ]} />
       <span className="ml-auto tabular-nums">{zoom === null ? "" : `${zoom}%`}</span>
-      {zoom !== null ? <TooltipIconButton size="small" label="Fit" onClick={reset}><ZoomInIcon size={16} /></TooltipIconButton> : null}
+      {zoom !== null ? <IconButton display="hover-border" size="small" label="Fit" onClick={reset}><ZoomInIcon size={16} /></IconButton> : null}
     </div>
     <div className={`grid grid-cols-1 gap-3 ${sides.length > 1 ? "sm:grid-cols-2" : ""}`}>
       {sides.map(side => <div key={side} className={`

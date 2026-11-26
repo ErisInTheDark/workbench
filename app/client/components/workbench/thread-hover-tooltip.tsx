@@ -1,15 +1,17 @@
 /*
  * Exports:
- * - default WorkbenchThreadHoverTooltip: give any thread link the sidebar's thread tooltip, optionally led by an agent name, leasing the thread's summary only while it shows.
+ * - threadHoverTooltip: `tooltip()` props giving any thread link the sidebar's thread card, optionally led by an agent
+ *   name, leasing the thread's summary only while it shows. Null threads (ones Workbench cannot open) get none.
  */
 "use client";
 
-import type { ComponentProps, ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import { tooltip } from "../ui/tooltip-attributes";
+import type { TooltipPlacement } from "../ui/tooltip-geometry";
 import { describeThreadEntry } from "./thread-entry-presentation";
 import { useThread } from "./use-thread";
 import ThreadTooltipContent from "./WorkbenchThreadTooltipContent";
-import Tooltip from "../ui/Tooltip";
 
 interface ThreadIdentity { projectId: ProjectId; threadId: WorkbenchThreadId }
 
@@ -39,19 +41,12 @@ function LoadedThreadTooltip({ agentName, projectId, threadId, title }: ThreadId
   );
 }
 
-export default function WorkbenchThreadHoverTooltip({ agentName, children, placement, thread, title }: {
+export function threadHoverTooltip({ agentName, placement = "right", thread, title }: {
   /** Shown before the thread title, e.g. a coloured subagent name. */
   agentName?: ReactNode;
-  children: ComponentProps<typeof Tooltip>["children"];
-  placement?: ComponentProps<typeof Tooltip>["placement"];
-  /** Null renders the trigger alone, for threads Workbench cannot open. */
+  placement?: TooltipPlacement;
   thread: ThreadIdentity | null;
   title: string;
 }) {
-  if (!thread) return children;
-  return (
-    <Tooltip content={<LoadedThreadTooltip {...thread} agentName={agentName} title={title} />} interactive placement={placement}>
-      {children}
-    </Tooltip>
-  );
+  return tooltip(thread ? <LoadedThreadTooltip {...thread} agentName={agentName} title={title} /> : null, { interactive: true, placement });
 }

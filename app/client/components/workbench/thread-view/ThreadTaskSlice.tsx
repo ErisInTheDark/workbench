@@ -22,7 +22,7 @@ import FlushTextArea from "../../ui/FlushTextArea";
 import MarkdownRender from "../../ui/MarkdownRender";
 import PrimaryButton from "../../ui/PrimaryButton";
 import Tabs from "../../ui/Tabs";
-import Tooltip from "../../ui/Tooltip";
+import { tooltip } from "../../ui/tooltip-attributes";
 import { AlertBubbleCard } from "../AlertBubble";
 import ProjectFilePath from "../ProjectFilePath";
 import {
@@ -70,11 +70,10 @@ function Claims({ claims, held }: { claims: readonly string[]; held: boolean }) 
   const Icon = held ? PennantIcon : PennantOffIcon;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1">
-      <Tooltip content={held ? "Held by this slice; the agent cannot touch them until it resolves" : "Returned to the agent"} placement="top">
-        <span aria-label={held ? "Held files" : "Returned files"} className="inline-flex size-5 shrink-0 items-center justify-center text-fg/muted" role="img" tabIndex={0}>
-          <Icon size={16} />
-        </span>
-      </Tooltip>
+      <span aria-label={held ? "Held files" : "Returned files"} className="inline-flex size-5 shrink-0 items-center justify-center text-fg/muted" role="img" tabIndex={0}
+        {...tooltip(held ? "Held by this slice; the agent cannot touch them until it resolves" : "Returned to the agent")}>
+        <Icon size={16} />
+      </span>
       {claims.map(path => <ProjectFilePath className="max-w-full shrink" key={path} path={path} targetType="file" />)}
     </div>
   );
@@ -124,19 +123,17 @@ function Composer({ brief, fallbackHarness, onListModels, onStart, parentThreadI
       />
       <div className="mt-2 flex min-w-0 items-center justify-end gap-2">
         {settings.ribbon}
-        <Tooltip content={profile ? `Start a locked subagent on ${profile.name}` : "Pick a saved profile to start a subagent"} placement="top">
-          <span className="inline-flex">
-            <PrimaryButton
-              aria-label={profile ? `Start on ${profile.name}` : "Pick a profile to start"}
-              disabled={!profile || !draft.trim() || starting}
-              onClick={() => { void start(); }}
-              pendingHalo={starting}
-              shape="circle"
-            >
-              <SendHorizontalIcon size={20} />
-            </PrimaryButton>
-          </span>
-        </Tooltip>
+        <span className="inline-flex" {...tooltip(profile ? `Start a locked subagent on ${profile.name}` : "Pick a saved profile to start a subagent")}>
+          <PrimaryButton
+            aria-label={profile ? `Start on ${profile.name}` : "Pick a profile to start"}
+            disabled={!profile || !draft.trim() || starting}
+            onClick={() => { void start(); }}
+            pendingHalo={starting}
+            shape="circle"
+          >
+            <SendHorizontalIcon size={20} />
+          </PrimaryButton>
+        </span>
       </div>
       {error ? <p className="m-0 mt-2 text-[0.8em] text-danger" role="alert">{error}</p> : null}
       {settings.editor}

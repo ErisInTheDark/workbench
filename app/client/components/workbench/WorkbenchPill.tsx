@@ -6,7 +6,7 @@
 
 import type { ReactNode } from "react";
 
-import Tooltip from "../ui/Tooltip";
+import { tooltip as tooltipFor } from "../ui/tooltip-attributes";
 import { XIcon } from "./workbench-icons";
 
 const fadeForRemove = `
@@ -25,7 +25,6 @@ export default function WorkbenchPill({
   pending = false,
   pressed,
   removeLabel,
-  title,
   tooltip,
 }: {
   children: ReactNode;
@@ -39,7 +38,6 @@ export default function WorkbenchPill({
   pending?: boolean;
   pressed?: boolean;
   removeLabel?: string;
-  title?: string;
   tooltip?: ReactNode;
 }) {
   const body = (
@@ -53,8 +51,8 @@ export default function WorkbenchPill({
     ${onRemove ? "pr-3" : ""}
     ${className}
   `;
-  const pill = (
-    <span className={`group/pill relative inline-flex max-w-full ${pending ? "opacity-50" : ""}`} title={tooltip ? undefined : title}>
+  return (
+    <span className={`group/pill relative inline-flex max-w-full ${pending ? "opacity-50" : ""}`} {...tooltipFor(tooltip, { interactive: true })}>
       {onClick ? (
         <button
           aria-label={label}
@@ -82,12 +80,11 @@ export default function WorkbenchPill({
           `}
           disabled={pending}
           onClick={onRemove}
-          title={removeLabel}
+          {...tooltipFor(removeLabel)}
         >
           <XIcon size={12} />
         </button>
       ) : null}
     </span>
   );
-  return tooltip ? <Tooltip content={tooltip} interactive placement="top">{pill}</Tooltip> : pill;
 }

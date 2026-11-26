@@ -24,6 +24,7 @@ import { feedbackImportanceTone } from "./stats-feedback-presentation";
 import WorkbenchStatsFeedbackTag from "./WorkbenchStatsFeedbackTag";
 import { statsThreadIdentity } from "../stats-thread-identity";
 import Skeleton from "../../../ui/Skeleton";
+import { tooltip } from "../../../ui/tooltip-attributes";
 
 /** Clamped text only offers expansion when it actually overflows at the current width. */
 function useClampOverflow(enabled: boolean, expanded: boolean) {
@@ -117,9 +118,9 @@ export function WorkbenchFeedbackImportance({ className = "", item }: { classNam
         inline-flex shrink-0 items-center gap-1 font-semibold tabular-nums
         ${feedbackImportanceTone(item.importance, item.scored)} ${className}
       `}
-      title={item.scored
+      {...tooltip(item.scored
         ? `Importance ${importance}: weighs the author's model, reasoning effort, and the report's category`
-        : `Importance ${importance}: this model is not in the trust registry yet, so it scored at the registry median`}
+        : `Importance ${importance}: this model is not in the trust registry yet, so it scored at the registry median`)}
     >
       {item.scored ? null : <span className="font-normal">unscored model</span>}
       <FlameIcon className={item.scored ? "" : "opacity-60"} size={14} />

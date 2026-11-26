@@ -20,6 +20,7 @@ import { isApplePlatform } from "../ui/Keybind";
 import PressDragMenu from "../ui/PressDragMenu";
 import InputList from "./InputList";
 import { InputListRows, type InputListRow } from "./input-list-rows";
+import { tooltip } from "../ui/tooltip-attributes";
 
 type MarkTagRow = InputListRow<{ color: MarkTagColor }>;
 
@@ -108,7 +109,7 @@ export default function MarkTagSettings({ disabled, label, onChange, value }: {
         renderLeading={(row, index) => (
           <kbd
             aria-label={describeKeybind(markTagKeybind(index), apple).join("+")}
-            title={`${describeKeybind(markTagKeybind(index), apple).join("+")} in suggest mode`}
+            {...tooltip(`${describeKeybind(markTagKeybind(index), apple).join("+")} in suggest mode`)}
             className={`
               inline-flex h-[1.35rem] min-w-[1.35rem] items-center justify-center rounded-[0.4rem] px-1 font-sans
               text-[0.72rem] font-medium leading-none tabular-nums

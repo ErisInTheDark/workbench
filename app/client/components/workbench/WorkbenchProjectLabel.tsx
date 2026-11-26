@@ -6,6 +6,7 @@
 
 import type { WorkbenchLogicalProject, WorkbenchProjectOption } from "workbench-shared/types";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
+import { tooltip } from "../ui/tooltip-attributes";
 import { workbenchThreadListLabelClassName } from "./workbench-class-names";
 import WorkbenchProjectIcon from "./WorkbenchProjectIcon";
 import WorkbenchProjectLocationLabel from "./WorkbenchProjectLocationLabel";
@@ -71,9 +72,9 @@ const WorkbenchProjectLabel = Object.assign(function WorkbenchProjectLabel({
   if ("matchKey" in project) {
     const { name, secondary } = describeLogicalProject(project, source);
     return (
-      <span className={`flex min-w-0 items-center ${variant === "tab" ? "gap-1" : "gap-2"}`} title={[
+      <span className={`flex min-w-0 items-center ${variant === "tab" ? "gap-1" : "gap-2"}`} {...tooltip([
         ...project.locations, ...(project.observedLocations ?? []),
-      ].map(item => `${item.hostname}: ${item.rootPath}`).join("\n") || project.matchKey}>
+      ].map(item => `${item.hostname}: ${item.rootPath}`).join("\n") || project.matchKey)}>
         <WorkbenchProjectIcon project={project} variant={variant} />
         <span className={`flex min-w-0 flex-1 items-baseline ${variant === "tab" ? "gap-1" : "gap-2"}`}>
           <span className={`${workbenchThreadListLabelClassName} min-w-0 truncate text-text${active || variant === "heading" ? " font-semibold" : ""}`}>
@@ -90,7 +91,7 @@ const WorkbenchProjectLabel = Object.assign(function WorkbenchProjectLabel({
   const projectName = `${project.name || project.id}${project.kind === "workspace" ? " workspace" : ""}`;
   if (variant === "thread" || variant === "tab") {
     return (
-      <span className="flex min-w-0 items-center gap-1.5 leading-tight" title={getWorkbenchProjectFullPath(project)}>
+      <span className="flex min-w-0 items-center gap-1.5 leading-tight" {...tooltip(getWorkbenchProjectFullPath(project))}>
         <WorkbenchProjectIcon project={project} variant={variant} />
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
           <span className="shrink-0 text-[0.68rem] font-medium text-fg/72">{projectName}</span>
@@ -101,7 +102,7 @@ const WorkbenchProjectLabel = Object.assign(function WorkbenchProjectLabel({
   }
   if (variant === "heading") {
     return (
-      <span className="flex min-w-0 items-center gap-2 leading-tight" title={getWorkbenchProjectFullPath(project)}>
+      <span className="flex min-w-0 items-center gap-2 leading-tight" {...tooltip(getWorkbenchProjectFullPath(project))}>
         <WorkbenchProjectIcon project={project} variant="heading" />
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
           <span className="shrink-0 truncate text-[1.05rem] font-semibold text-text">{projectName}</span>

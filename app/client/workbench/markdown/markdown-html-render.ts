@@ -75,14 +75,14 @@ function renderProjectFileLink(url: string, relativePath: string, {
       : "");
 
   if (!exists) {
-    return `<span class="${escapeHtml(className)}" data-project-file-missing-path="true" title="${escapeHtml(display.title)}">${content}</span>`;
+    return `<span class="${escapeHtml(className)}" data-project-file-missing-path="true" data-tooltip="${escapeHtml(display.title)}">${content}</span>`;
   }
 
   if (targetType === "directory") {
-    return `<span class="${escapeHtml(className)}" data-project-folder-path="true" title="${escapeHtml(display.title)}">${content}</span>`;
+    return `<span class="${escapeHtml(className)}" data-project-folder-path="true" data-tooltip="${escapeHtml(display.title)}">${content}</span>`;
   }
 
-  return `<a href="${escapeHtml(url)}" class="${escapeHtml(className)}" data-project-file-path="true" data-project-file-relative-path="${escapeHtml(openPath)}"${absolutePath ? ` data-project-file-absolute-path="${escapeHtml(absolutePath)}"` : ""} title="${escapeHtml(display.title)}">`
+  return `<a href="${escapeHtml(url)}" class="${escapeHtml(className)}" data-project-file-path="true" data-project-file-relative-path="${escapeHtml(openPath)}"${absolutePath ? ` data-project-file-absolute-path="${escapeHtml(absolutePath)}"` : ""} data-tooltip="${escapeHtml(display.title)}">`
     + content
     + "</a>";
 }
@@ -120,7 +120,7 @@ function renderInlineHtml(nodes: ParsedInlineNode[]) {
         html += `<sup>${renderInlineHtml(node.children)}</sup>`;
         break;
       case "markTag":
-        html += `<u ${REVIEW_ATTRIBUTES.markTag}="${escapeHtml(node.name)}" title="${escapeHtml(node.name)}">${renderInlineHtml(node.children)}</u>`;
+        html += `<u ${REVIEW_ATTRIBUTES.markTag}="${escapeHtml(node.name)}" data-tooltip="${escapeHtml(node.name)}">${renderInlineHtml(node.children)}</u>`;
         break;
       case "code":
         html += `<code>${escapeHtml(node.text)}</code>`;
@@ -142,7 +142,7 @@ function renderInlineHtml(nodes: ParsedInlineNode[]) {
         html += escapeHtml(node.text);
         break;
       case "knownSkillMention":
-        html += `<span data-known-skill-mention="true" title="${escapeHtml(node.title)}">${escapeHtml(node.text)}</span>`;
+        html += `<span data-known-skill-mention="true" data-tooltip="${escapeHtml(node.title)}">${escapeHtml(node.text)}</span>`;
         break;
       case "projectFileLink":
         html += renderProjectFileLink(node.href, node.relativePath, {

@@ -15,6 +15,7 @@ import { OptionCard } from "../../ui/OptionCards";
 import WorkbenchTag from "../WorkbenchTag";
 import { selectModelGroupDisclosures, type WorkbenchGroupedModel, type WorkbenchModelGroup } from "../workbench-model-groups";
 import Disclosure from "../../ui/Disclosure";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 function formatContextWindow (tokens: number | null) {
 	if (!tokens) {
@@ -153,7 +154,7 @@ export default function ThreadModelPicker ({
 						key={group.id}
 						type="button"
 						aria-label={group.label}
-						title={group.label}
+						{...tooltip(group.label, { placement: "right" })}
 						className="enabled:cursor-pointer flex size-9 shrink-0 items-center justify-center rounded-lg text-fg/muted hover:bg-fg/6 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
 						onClick={() => scrollToGroup(group.id)}
 					>

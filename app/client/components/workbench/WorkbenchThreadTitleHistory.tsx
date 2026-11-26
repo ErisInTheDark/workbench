@@ -6,6 +6,7 @@
 
 import { useState } from "react";
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import { tooltip } from "../ui/tooltip-attributes";
 import { useThread } from "./use-thread";
 import { PanelCloseIcon, ReapplyTitleIcon } from "./workbench-icons";
 
@@ -46,7 +47,7 @@ export default function WorkbenchThreadTitleHistory({ projectId, threadId }: {
                 <button
                   type="button"
                   aria-label={`Reapply title: ${title}`}
-                  title="Reapply title"
+                  {...tooltip("Reapply title")}
                   disabled={pending}
                   className={actionClassName}
                   onClick={() => void apply("reapply", title)}
@@ -56,7 +57,7 @@ export default function WorkbenchThreadTitleHistory({ projectId, threadId }: {
                 <button
                   type="button"
                   aria-label={`Dismiss previous title: ${title}`}
-                  title="Dismiss previous title"
+                  {...tooltip("Dismiss previous title")}
                   disabled={pending}
                   className={actionClassName}
                   onClick={() => void apply("dismiss", title)}

@@ -67,7 +67,7 @@ export default function WorkbenchThemeSetting({ logicalProjectId, onError }: {
       </span>
     </PressDragMenu>
     {settings.overridden("theme") ? <IconButton
-      type="button" display="hover-border" label="Reset Theme to global" title="Reset Theme to global"
+      type="button" display="hover-border" label="Reset Theme to global"
       className="absolute right-2 top-3 lg:-right-12" disabled={unavailable}
       onClick={() => { void settings.reset("theme").catch(report); }}
     ><ResetIcon size={18} /></IconButton> : null}

@@ -10,6 +10,7 @@ import { ZapIcon } from "../workbench-icons";
 import PressDragSlider from "../../ui/PressDragSlider";
 import { sliderAccentColour, sliderSpectrumColour } from "../../ui/slider-colours";
 import { formatProfileContext } from "./ThreadProfileEditor";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 export default function ThreadComposerRibbon({
   agentControl,
@@ -71,7 +72,7 @@ export default function ThreadComposerRibbon({
             aria-label={isFastModeEnabled ? "Turn fast mode off" : "Turn fast mode on"}
             aria-pressed={isFastModeEnabled}
             className="enabled:cursor-pointer relative isolate inline-flex shrink-0 items-center justify-center bg-transparent px-2.5 py-2 text-text transition before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-lg before:transition-colors before:content-[''] enabled:hover:before:bg-fg/6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-soft"
-            title={isFastModeEnabled ? "Fast mode is on" : "Fast mode is off"}
+            {...tooltip(isFastModeEnabled ? "Fast mode is on" : "Fast mode is off")}
             onClick={onFastModeToggle}
           >
             <ZapIcon size={18} className={isFastModeEnabled ? "fill-current" : undefined} />

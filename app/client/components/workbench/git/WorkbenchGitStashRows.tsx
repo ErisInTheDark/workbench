@@ -9,7 +9,7 @@ import type { GitStashEntry } from "workbench-shared/workbench/git/git-object-co
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { useGitStashes } from "../../../workbench/git/use-git-refs";
 import TickText from "../../ui/TickText";
-import Tooltip from "../../ui/Tooltip";
+import { tooltip } from "../../ui/tooltip-attributes";
 import { sidebarMotionKey } from "../sidebar/SidebarMotionController";
 import useSidebarMotion from "../sidebar/use-sidebar-motion";
 import { formatThreadRelativeTimestamp } from "../thread-view/thread-view-formatters";
@@ -29,16 +29,14 @@ const StashRow = memo(function StashRow({ location, stash, active, href, onMenu 
   const object = useMemo<GitMenuObject>(() => ({ kind: "stash", sha: stash.sha, named: Boolean(stash.message) }),
     [stash.message, stash.sha]);
   return <li {...sidebarMotionKey(`stash:${stash.sha}`)}>
-    <Tooltip placement="right" content={<WorkbenchGitObjectTooltip location={location} object={object} subject={stash.message} at={stash.createdAt} />}>
-      <a href={href} aria-current={active ? "page" : undefined} onContextMenu={event => onMenu(event, object)} className={`
-        flex min-h-8 items-center gap-2 rounded-lg px-2 text-[0.84rem] transition-colors duration-150
-        ${active ? "bg-fg/5 text-text" : "text-fg/muted hover:bg-fg/3 hover:text-text"}
-      `}>
-        <GitStashIcon size={14} className="shrink-0" />
-        <span className="min-w-0 flex-1 truncate">{stash.message || <em>unnamed stash</em>}</span>
-        <TickText className="shrink-0 text-[0.72rem] text-fg/muted" text={formatThreadRelativeTimestamp(stash.createdAt / 1000, Date.now(), "short")} />
-      </a>
-    </Tooltip>
+    <a href={href} aria-current={active ? "page" : undefined} onContextMenu={event => onMenu(event, object)} className={`
+      flex min-h-8 items-center gap-2 rounded-lg px-2 text-[0.84rem] transition-colors duration-150
+      ${active ? "bg-fg/5 text-text" : "text-fg/muted hover:bg-fg/3 hover:text-text"}
+    `} {...tooltip(<WorkbenchGitObjectTooltip location={location} object={object} subject={stash.message} at={stash.createdAt} />, { placement: "right" })}>
+      <GitStashIcon size={14} className="shrink-0" />
+      <span className="min-w-0 flex-1 truncate">{stash.message || <em>unnamed stash</em>}</span>
+      <TickText className="shrink-0 text-[0.72rem] text-fg/muted" text={formatThreadRelativeTimestamp(stash.createdAt / 1000, Date.now(), "short")} />
+    </a>
   </li>;
 });
 

@@ -216,8 +216,8 @@ export default function WorkbenchSearchDialog() {
               ariaLabel="Thread scope"
               onChange={scope => { controller.setProjectOnly(scope === "project"); inputRef.current?.focus(); }}
               options={[
-                { label: `In ${scopeName}`, title: `Threads in ${scopeName}`, value: "project" },
-                { label: "All projects", title: "Threads in every project", value: "all" },
+                { label: `In ${scopeName}`, tooltip: `Threads in ${scopeName}`, value: "project" },
+                { label: "All projects", tooltip: "Threads in every project", value: "all" },
               ]}
               value={snapshot.projectOnly ? "project" : "all"}
             />

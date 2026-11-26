@@ -58,5 +58,5 @@ test("a child's relative paths resolve against the child's working directory, no
     threadId: "parent",
     turn: turn("parent-turn", [command("wait", "wb subagent wait --id child")]),
   }));
-  assert.match(html, /title="packages\/child\/notes\.md"/u);
+  assert.match(html, /data-tooltip="packages\/child\/notes\.md"/u);
 });

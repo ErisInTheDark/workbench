@@ -13,6 +13,7 @@ import WorkbenchClientContext from "./workbench-client-context";
 import WorkbenchProjectLocationLabel from "./WorkbenchProjectLocationLabel";
 import WorkbenchThreadOwnerLabel from "./WorkbenchThreadOwnerLabel";
 import { FolderOpenIcon } from "./workbench-icons";
+import { tooltip } from "../ui/tooltip-attributes";
 
 const noSubscription = () => () => {};
 
@@ -60,7 +61,7 @@ export default function WorkbenchProjectLocationMenu({
       }}
     >
       <FolderOpenIcon className="shrink-0" size={16} />
-      <span className="min-w-0 max-w-52 truncate" title={current?.rootPath}>
+      <span className="min-w-0 max-w-52 truncate" {...tooltip(current?.rootPath)}>
         {current ? <WorkbenchProjectLocationLabel displayPath={folderDisplayPath(current)} hostname={current.hostname} /> : "Choose folder"}
       </span>
     </PressDragMenu>

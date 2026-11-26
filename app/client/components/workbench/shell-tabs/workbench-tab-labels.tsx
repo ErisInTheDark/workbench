@@ -7,7 +7,7 @@
  */
 "use client";
 
-import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ComponentType } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import type { IconProps } from "../SvgIcon";
 
 import type { DraftId } from "workbench-shared/workbench/identity";
@@ -26,8 +26,8 @@ import {
 } from "../workbench-icons";
 import FileKindIcon from "../file-kind-icon";
 import { folderOf } from "../../../workbench/file/use-folder-entries";
-import WorkbenchThreadHoverTooltip from "../WorkbenchThreadHoverTooltip";
-import Tooltip from "../../ui/Tooltip";
+import { threadHoverTooltip } from "../thread-hover-tooltip";
+import { tooltip } from "../../ui/tooltip-attributes";
 import WorkbenchGitTabLabel from "../git/WorkbenchGitTabLabel";
 import { WorkbenchGitTarget } from "workbench-shared/workbench/navigation/git-route-target";
 import WorkbenchShellTab, { type WorkbenchShellTabFrameProps } from "./WorkbenchShellTab";
@@ -38,7 +38,6 @@ export interface WorkbenchTabKindProps {
 }
 
 const ICON_SIZE = 14;
-type TooltipTrigger = ComponentProps<typeof WorkbenchThreadHoverTooltip>["children"];
 const noSubscription = () => () => {};
 
 function fileName(path: string) {
@@ -77,8 +76,8 @@ function FileTab({ frame, route }: WorkbenchTabKindProps) {
         {...frame}
         icon={<BookBookmarkIcon size={ICON_SIZE} />}
         label={folder ? fileName(folder) : "index"}
+        hover={tooltip(`Index of ${folder || "the project"}`, { placement: "bottom" })}
         project={<TabProjectRow location={location} />}
-        title={`Index of ${folder || "the project"}`}
       />
     );
   }
@@ -86,10 +85,10 @@ function FileTab({ frame, route }: WorkbenchTabKindProps) {
     <WorkbenchShellTab
       {...frame}
       dirty={dirty}
+      hover={tooltip(path, { placement: "bottom" })}
       icon={<FileKindIcon path={path} size={ICON_SIZE} />}
       label={fileName(path)}
       project={<TabProjectRow location={location} />}
-      title={path}
     />
   );
 }
@@ -140,12 +139,8 @@ function ThreadTab({ frame, route }: WorkbenchTabKindProps) {
         ? <ThreadTitleInput className="w-[12rem]" onDone={() => setRenaming(false)} onSave={rename} title={title} />
         : title}
       onSelectedActivate={rename ? () => setRenaming(true) : undefined}
+      hover={threadHoverTooltip({ thread: entryThreadId && projectId && !renaming ? { projectId, threadId: entryThreadId } : null, title })}
       project={location ? <TabProjectRow location={location} /> : null}
-      wrap={entryThreadId && projectId && !renaming ? (element: TooltipTrigger) => (
-        <WorkbenchThreadHoverTooltip thread={{ projectId, threadId: entryThreadId }} title={title}>
-          {element}
-        </WorkbenchThreadHoverTooltip>
-      ) : undefined}
     />
   );
 }
@@ -156,9 +151,8 @@ function GitTab({ frame, route }: WorkbenchTabKindProps) {
   const location = mounted?.projectNavigator.gitLocationFor(route) ?? null;
   const target = route.gitTarget;
   return <WorkbenchGitTabLabel location={location} object={target?.object ?? WorkbenchGitTarget.changes} path={target?.path ?? null}
-    render={({ icon, label, tooltip }) => <WorkbenchShellTab {...frame} icon={icon} label={label}
-      project={<TabProjectRow location={location} />}
-      wrap={(element: TooltipTrigger) => <Tooltip content={tooltip} placement="bottom">{element}</Tooltip>} />} />;
+    render={({ icon, label, tooltip: content }) => <WorkbenchShellTab {...frame} hover={tooltip(content, { placement: "bottom" })}
+      icon={icon} label={label} project={<TabProjectRow location={location} />} />} />;
 }
 
 /** Views that are tabs; home and project views are the selection itself. */

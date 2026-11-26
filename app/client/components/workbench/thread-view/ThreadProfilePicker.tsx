@@ -15,6 +15,7 @@ import PlaintextEditable from "./PlaintextEditable";
 import ThreadPickerGroupMoveButton from "./ThreadPickerGroupMoveButton";
 import { getComposerProfileDisplayLabel } from "./composer-profile-label";
 import { orderComposerProfiles } from "./composer-profile-order";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 function normalizeProfileDescription (value: string) {
   return value.replace(/\r\n?/gu, "\n").trim();
@@ -94,7 +95,7 @@ export default function ThreadProfilePicker ({ agents, currentSettings, models, 
       {projectId ? <><p className="mt-2 mb-0 px-1 text-[0.78em] font-semibold uppercase tracking-[0.12em] text-fg/muted">Project</p>{projects.map(renderProfile)}</> : null}
     </div>
     <div className="mt-4 flex items-center justify-end gap-2 text-[0.78em] text-fg/muted">
-      <button type="button" disabled={!currentSettings.model} aria-label="Create profile" title="Create profile" className="inline-flex items-center gap-2 rounded-md px-2 py-1 hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] disabled:cursor-not-allowed disabled:opacity-40" onClick={() => {
+      <button type="button" disabled={!currentSettings.model} aria-label="Create profile" {...tooltip("Create profile")} className="inline-flex items-center gap-2 rounded-md px-2 py-1 hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] disabled:cursor-not-allowed disabled:opacity-40" onClick={() => {
         void controller.createProfile({ ...currentSettings, name: "", scope: projectId ? { kind: "project", projectId } : { kind: "global" } }).then((profile) => {
           if (profile) controller.selectProfile(slot, profile.id);
         });

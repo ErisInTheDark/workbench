@@ -31,6 +31,7 @@ import DraftResetButton from "../markdown-editor/DraftResetButton";
 import { Redo2Icon, ResetIcon, Undo2Icon, WandSparklesIcon } from "../workbench-icons";
 import WorkbenchSvgCanvas, { type SvgCanvasAction, type SvgCanvasTool } from "./WorkbenchSvgCanvas";
 import WorkbenchSvgToolbar, { type SvgViewOptions } from "./WorkbenchSvgToolbar";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 type TextFileDocumentControls = WorkbenchControls & {
   createTextFileDocumentPort(path: string, location?: ProjectLocationReference | null): TextFileDocumentPort;
@@ -104,7 +105,7 @@ function RealSizePreview({ root, size }: { root: SvgSourceElement; size: number 
     preview.style.display = "block";
     shadow.replaceChildren(preview);
   }, [root, size]);
-  return <span ref={hostRef} role="img" aria-label={`${size}px`} title={`${size}px`} className="block text-text" style={{ width: size, height: size }} />;
+  return <span {...tooltip(`${size}px`, { ref: hostRef })} role="img" aria-label={`${size}px`} className="block text-text" style={{ width: size, height: size }} />;
 }
 
 function RealSizePreviews({ root }: { root: SvgSourceElement }) {
@@ -260,9 +261,9 @@ export default function WorkbenchSvgEditorView({
         canCirclify={canCirclify}
         canvasSize={shown ? readSvgViewBox(shown.root) : null}
         fileActions={<>
-          <IconButton label="Undo" title="Undo (Ctrl/Cmd+Z)" size="small" display="hover-border" disabled={!state.canUndo}
+          <IconButton label="Undo" tooltip="Undo (Ctrl/Cmd+Z)" size="small" display="hover-border" disabled={!state.canUndo}
             onClick={() => controller?.undo()}><Undo2Icon size={16} /></IconButton>
-          <IconButton label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)" size="small" display="hover-border" disabled={!state.canRedo}
+          <IconButton label="Redo" tooltip="Redo (Ctrl/Cmd+Shift+Z)" size="small" display="hover-border" disabled={!state.canRedo}
             onClick={() => controller?.redo()}><Redo2Icon size={16} /></IconButton>
           <IconButton label="Format source" size="small" display="hover-border" disabled={!parsed.ok || state.status !== "ready"}
             onClick={format}><WandSparklesIcon size={16} /></IconButton>
@@ -285,7 +286,7 @@ export default function WorkbenchSvgEditorView({
               savedDiffersFromHead={false}
             />
           ) : null) : (
-            <IconButton label="Revert to saved" title="Revert to saved (undoable)" size="small" display="hover-border" tone="danger"
+            <IconButton label="Revert to saved" tooltip="Revert to saved (undoable)" size="small" display="hover-border" tone="danger"
               disabled={!state.dirty} onClick={() => controller?.revert()}><ResetIcon size={16} /></IconButton>
           )}
         </>}

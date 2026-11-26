@@ -822,7 +822,6 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
               type="button"
               label={isEffectiveDesktopSidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
               display="hover-border"
-              title={isEffectiveDesktopSidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
               className={`fixed top-3 z-40 hidden md:inline-flex ${isEffectiveDesktopSidebarCollapsed ? "left-3" : "left-[calc(21rem_-_1.5rem)]"}`}
               onClick={() => sidebarPreferences.set("sidebarCollapsed", !isEffectiveDesktopSidebarCollapsed)}
             >
@@ -903,7 +902,6 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                     type="button"
                     label="Back to file explorer"
                     display="hover-border"
-                    title="Back to file explorer"
                     hidden={!isMobile || mobilePane !== "editor"}
                     className="shrink-0 md:hidden"
                     onClick={() => {

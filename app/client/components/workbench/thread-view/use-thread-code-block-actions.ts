@@ -18,7 +18,7 @@ function setCopyButtonState (button: HTMLButtonElement, state: CopyState) {
     "aria-label",
     state === "copied" ? "Copied code block" : state === "failed" ? "Code block copy failed" : "Copy code block",
   );
-  button.title = state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy code block";
+  button.setAttribute("data-tooltip", state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy code block");
 }
 
 function setToggleButtonState (button: HTMLButtonElement, isActive: boolean) {

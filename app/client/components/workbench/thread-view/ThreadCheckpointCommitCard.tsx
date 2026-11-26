@@ -28,6 +28,7 @@ import { ThreadFileChangeList, type ThreadFileChangeListChange } from "./ThreadF
 import ThreadGitArcChangeTotals from "./ThreadGitArcChangeTotals";
 import ChevronIcon from "../ChevronIcon";
 import { useThreadWindowPin } from "./ThreadMeasuredContent";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 export interface ThreadCommitSummary {
   /** Exact file count when a bounded receipt omits both its per-file list and line totals. */
@@ -440,7 +441,7 @@ export default function ThreadCheckpointCommitCard({
           disabled={!canCommit || controls.queued || Boolean(waitingForLayer && !committing)}
           onClick={controls.onCommit}
           pendingHalo={committing}
-          title={waitingForLayer && !committing && !controls.queued ? `Commit "${waitingForLayer}" first.` : undefined}
+          {...tooltip(waitingForLayer && !committing && !controls.queued ? `Commit "${waitingForLayer}" first.` : undefined)}
         >
           {committing ? (commitLabel === "Amend" ? "Amending..." : "Committing...") : controls.queued ? "Queued" : commitLabel}
         </PrimaryButton>

@@ -33,11 +33,10 @@ function DropSelectionEffect({ onChange, selected }: { onChange: (selected: bool
   return null;
 }
 
-function TargetCard({ children, hoverScope, kind, label, selected, targetProjectId }: {
+function TargetCard({ children, hoverScope, kind, selected, targetProjectId }: {
   children: ReactNode;
   hoverScope: "folder" | "row";
   kind: "dependent-snooze" | "folder";
-  label: string;
   selected: boolean;
   targetProjectId?: string;
 }) {
@@ -55,7 +54,6 @@ function TargetCard({ children, hoverScope, kind, label, selected, targetProject
       data-thread-drag-target={kind}
       data-thread-drag-target-project={targetProjectId || undefined}
       data-thread-drag-target-scope={hoverScope}
-      title={label}
     >
       {children}
     </div>
@@ -116,7 +114,7 @@ export default function WorkbenchThreadDragTargets({
             <>
               {onFolderSelectedChange ? <DropSelectionEffect onChange={onFolderSelectedChange} selected={selected} /> : null}
               <div className={folderTargetClassName ? "absolute left-0 top-1/2 size-9 -translate-y-1/2" : ""}>
-                <TargetCard hoverScope={hoverScope} kind="folder" label={folderLabel ?? "Add to folder"} selected={selected} targetProjectId={targetProjectId}>
+                <TargetCard hoverScope={hoverScope} kind="folder" selected={selected} targetProjectId={targetProjectId}>
                   <FolderInputIcon size={16} />
                 </TargetCard>
               </div>
@@ -134,7 +132,7 @@ export default function WorkbenchThreadDragTargets({
           selectionPriority={100}
         >
           {({ selected }) => (
-            <TargetCard hoverScope={hoverScope} kind="dependent-snooze" label={waitLabel} selected={selected} targetProjectId={targetProjectId}>
+            <TargetCard hoverScope={hoverScope} kind="dependent-snooze" selected={selected} targetProjectId={targetProjectId}>
               <GitArcWaitIcon size={16} />
             </TargetCard>
           )}

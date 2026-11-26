@@ -10,7 +10,7 @@ import { useState } from "react";
 import type { WorkbenchThreadSkill } from "workbench-shared/workbench/thread/thread-skill-state";
 import { getInlineMentionMarkClassName } from "../../../workbench/thread/inline-mention-styles";
 import WorkbenchPill from "../WorkbenchPill";
-import Tooltip from "../../ui/Tooltip";
+import { tooltip } from "../../ui/tooltip-attributes";
 import { EllipsisIcon } from "../workbench-icons";
 
 const VISIBLE_SKILLS = 4;
@@ -53,7 +53,7 @@ export default function ThreadSkillPills ({
             onRemove={() => { void deactivate(skill.path); }}
             pending={pendingPaths.includes(skill.path)}
             removeLabel={`Deactivate the ${skill.name} skill`}
-            title={`/${skill.name}, activated by ${skill.source === "agent" ? "the agent" : "you"}`}
+            tooltip={`/${skill.name}, activated by ${skill.source === "agent" ? "the agent" : "you"}`}
           >
             /{skill.name}
           </WorkbenchPill>
@@ -71,19 +71,18 @@ export default function ThreadSkillPills ({
     <span className="flex min-w-0 items-center gap-1">
       {list(skills.slice(0, VISIBLE_SKILLS), "Active skills")}
       {hidden.length ? (
-        <Tooltip content={<div className="max-w-[min(24rem,80vw)]">{list(hidden, "More active skills")}</div>} interactive placement="top">
-          <button
-            aria-label={`${hidden.length} more active skills`}
-            className={`
-              inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-[0.76em] font-medium
-              ${skillPillToneClassName} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
-            `}
-            type="button"
-          >
-            <EllipsisIcon size={14} />
-            <span className="tabular-nums">{hidden.length}</span>
-          </button>
-        </Tooltip>
+        <button
+          aria-label={`${hidden.length} more active skills`}
+          className={`
+            inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-[0.76em] font-medium
+            ${skillPillToneClassName} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
+          `}
+          type="button"
+          {...tooltip(<div className="max-w-[min(24rem,80vw)]">{list(hidden, "More active skills")}</div>, { interactive: true, placement: "top" })}
+        >
+          <EllipsisIcon size={14} />
+          <span className="tabular-nums">{hidden.length}</span>
+        </button>
       ) : null}
       {errorNote}
     </span>

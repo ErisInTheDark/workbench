@@ -52,6 +52,7 @@ import ThreadPlanSummary from "./ThreadPlanSummary";
 import ThreadPreviewFrame from "./ThreadPreviewFrame";
 import ThreadRevealText, { ThreadRevealBlock, ThreadStreamCaret, ThreadStreamCaretSlot } from "./ThreadRevealText";
 import ThreadVisFrame from "./ThreadVisFrame";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 const BLOCK_SPACING_CLASS = "mb-[0.9em] last:mb-0";
 const CODE_BLOCK_HEADER_BUTTON_CLASS = [
@@ -299,7 +300,7 @@ function renderThreadInlineNodes (
         return <sup key={key}>{renderThreadInlineNodes(node.children, key, options)}</sup>;
       case "markTag":
         return (
-          <u data-mark={node.name} key={key} title={node.name}>
+          <u data-mark={node.name} key={key} {...tooltip(node.name)}>
             {renderThreadInlineNodes(node.children, key, options)}
           </u>
         );
@@ -327,7 +328,7 @@ function renderThreadInlineNodes (
           </ThreadColorText>
         );
       case "attachmentMention":
-        return renderRevealedAtom(<span key={key} title={node.number === null ? "Removed attachment" : `Attachment ${node.number}`}
+        return renderRevealedAtom(<span key={key} {...tooltip(node.number === null ? "Removed attachment" : `Attachment ${node.number}`)}
           className={`${getInlineMentionMarkClassName("attachment")} rounded-[0.35rem] px-[0.34em] py-[0.08em] ${node.number === null ? "text-danger" : ""}`}>
           {node.text}
         </span>, node.text.length, options, key);
@@ -340,7 +341,7 @@ function renderThreadInlineNodes (
             `}
             data-known-skill-mention="true"
             key={key}
-            title={node.title}
+            {...tooltip(node.title)}
           >
             {node.text}
           </span>,
@@ -794,7 +795,6 @@ function ThreadCodeBlock ({
             className={`${CODE_BLOCK_HEADER_BUTTON_CLASS} group`}
             data-thread-codeblock-copy="true"
             data-thread-codeblock-copy-state="idle"
-            title="Copy code block"
           >
             <span className="block group-data-[thread-codeblock-copy-state=copied]:hidden" data-thread-codeblock-copy-icon="copy">
               <CopyIcon size={16} />
@@ -813,7 +813,6 @@ function ThreadCodeBlock ({
               className={CODE_BLOCK_HEADER_BUTTON_CLASS}
               data-thread-codeblock-toggle-state={isSvgPreviewing ? "active" : "idle"}
               onClick={() => setIsSvgPreviewing((current) => !current)}
-              title={isSvgPreviewing ? "Show SVG source" : "Preview SVG code block"}
             >
               <PreviewIcon size={16} />
             </IconButton>
@@ -827,7 +826,6 @@ function ThreadCodeBlock ({
             className={CODE_BLOCK_HEADER_BUTTON_CLASS}
             data-thread-codeblock-toggle-state="idle"
             data-thread-codeblock-wrap-toggle="true"
-            title="Toggle code block line wrapping"
           >
             <WrapTextIcon size={16} />
           </IconButton>

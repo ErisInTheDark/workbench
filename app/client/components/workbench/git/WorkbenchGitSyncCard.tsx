@@ -12,7 +12,7 @@ import { WorkspaceGitPeers, type GitPeerPullMode, type GitPeerStatus } from "wor
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { useGitPeerState, type WorkbenchGitPeerOutcome, type WorkbenchGitUpstreamOutcome } from "../../../workbench/git/WorkbenchGitPeerState";
 import PrimaryButton from "../../ui/PrimaryButton";
-import Tooltip from "../../ui/Tooltip";
+import { tooltip } from "../../ui/tooltip-attributes";
 import { displayFolderPath } from "../new-project/folder-picker-state";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import { useWorkbenchClientController } from "../workbench-client-context";
@@ -99,13 +99,14 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
     return client.mounted?.projectNavigator.folderOptions().find(folder => folder.target.daemonId === location.daemonId
       && folder.rootPath.replace(/\\/gu, "/").replace(/\/+$/u, "").toLowerCase() === key)?.target ?? null;
   };
-  const label = (text: string, detail: string, tone: string) => <Tooltip interactive content={<span className="break-all">{detail}</span>}>
-    <span className={`min-w-0 flex-1 truncate ${tone}`}>{text}</span>
-  </Tooltip>;
+  const label = (text: string, detail: string, tone: string) => (
+    <span className={`min-w-0 flex-1 truncate ${tone}`} {...tooltip(<span className="break-all">{detail}</span>, { interactive: true, placement: "right" })}>
+      {text}
+    </span>
+  );
+  const conflictTooltip = (paths: readonly string[]) => tooltip(paths.length ? <ConflictList paths={paths} /> : null, { interactive: true, placement: "right" });
   const outcomeRow = (outcome: WorkbenchGitPeerOutcome) => <div className={`${SYNC_ROW} flex-wrap`} {...motion.motionKey("sync:outcome")}>
-    <Tooltip interactive enabled={outcome.conflicts.length > 0} content={<ConflictList paths={outcome.conflicts} />}>
-      <span className="min-w-0 flex-1 text-[0.8rem] text-text" role="status">{outcome.reason}</span>
-    </Tooltip>
+    <span className="min-w-0 flex-1 text-[0.8rem] text-text" role="status" {...conflictTooltip(outcome.conflicts)}>{outcome.reason}</span>
     {outcome.progress !== "complete" ? <PrimaryButton className={BUTTON} shape="compact" tone="attention"
       onClick={() => onAskAgent(location.projectId, [{ kind: "updateIssue", text: blockedPrompt(outcome, data.branch) }])}>
       <BotIcon className="mr-1" size={14} />Ask agent
@@ -140,12 +141,10 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
       </div> : null}
       {upstreamOutcome ? (
         <div className={`${SYNC_ROW} flex-wrap`} {...motion.motionKey("sync:upstream-outcome")}>
-          <Tooltip interactive enabled={upstreamOutcome.conflicts.length > 0} content={<ConflictList paths={upstreamOutcome.conflicts} />}>
-            <span className={`
-              min-w-0 flex-1 text-[0.8rem] leading-4
-              ${upstreamOutcome.kind === "failed" ? "text-danger" : "text-text"}
-            `} role="status">{upstreamOutcome.reason}</span>
-          </Tooltip>
+          <span className={`
+            min-w-0 flex-1 text-[0.8rem] leading-4
+            ${upstreamOutcome.kind === "failed" ? "text-danger" : "text-text"}
+          `} role="status" {...conflictTooltip(upstreamOutcome.conflicts)}>{upstreamOutcome.reason}</span>
           {upstreamOutcome.kind === "blocked" && upstream ? <PrimaryButton className={BUTTON} shape="compact" tone="attention"
             onClick={() => onAskAgent(location.projectId, [{ kind: "updateIssue", text: upstreamBlockedPrompt(upstreamOutcome, data.branch, upstream.name) }])}>
             <BotIcon className="mr-1" size={14} />Ask agent
@@ -165,9 +164,12 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
           : peer.ahead ? "push" : null);
         return <div key={key} className={SYNC_ROW} {...motion.motionKey(`sync:peer:${key}`)}>
           {label(`${peer.hostname}:${displayFolderPath(peer.rootPath)}`, problem ?? `${peer.hostname}:${peer.rootPath}`, "text-fg/muted")}
-          {force && peer.state === "current" ? <Tooltip content="History was rewritten here. Hold Shift to force push.">
-            <span className={`inline-flex shrink-0 text-attention ${swapMotionClassName}`} aria-label="Rewritten history"><TriangleAlertIcon size={14} /></span>
-          </Tooltip> : null}
+          {force && peer.state === "current" ? (
+            <span className={`inline-flex shrink-0 text-attention ${swapMotionClassName}`} aria-label="Rewritten history"
+              {...tooltip("History was rewritten here. Hold Shift to force push.", { placement: "right" })}>
+              <TriangleAlertIcon size={14} />
+            </span>
+          ) : null}
           {action ? <WorkbenchGitPeerTransferButton key={action} className={`${BUTTON} ${swapMotionClassName}`} location={location}
             peer={peer} action={action} force={action === "push" && force} /> : null}
         </div>;

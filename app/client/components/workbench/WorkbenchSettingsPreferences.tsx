@@ -40,7 +40,6 @@ export default function WorkbenchSettingsPreferences({
     const unavailable = settings.unavailable(key);
     const resetButton = settings.overridden(key) ? <IconButton
       type="button" display="hover-border" label={`Reset ${definition.label} to global`}
-      title={`Reset ${definition.label} to global`}
       className={definition.type === "markTags"
         ? "absolute right-2 top-3 lg:-right-12"
         : "absolute right-2 top-1/2 -translate-y-1/2 lg:-right-12"}

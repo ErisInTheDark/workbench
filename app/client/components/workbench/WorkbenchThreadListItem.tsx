@@ -34,7 +34,7 @@ import { useThread } from "./use-thread";
 import WorkbenchDraftTitleIcons from "./WorkbenchDraftTitleIcons";
 import { useWorkbenchSubagentClaims } from "./use-workbench-subagent-claims";
 import { useWorkbenchContextMenu, type WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
-import Tooltip from "../ui/Tooltip";
+import { tooltip } from "../ui/tooltip-attributes";
 import WorkbenchRelativeTime from "./WorkbenchRelativeTime";
 import { formatLongTimestamp } from "./thread-view/thread-view-formatters";
 import WorkbenchThreadListFullRowContent from "./WorkbenchThreadListFullRowContent";
@@ -272,11 +272,11 @@ export default function WorkbenchThreadListItem({
     {!actionOverride && action === "discard" ? null : <span>{visibleAction.label}</span>}
   </> : null;
   const actionButton = actionOverride ? (
-    <a href={actionOverride.href} aria-label={actionOverride.label} title={actionOverride.label}
+    <a href={actionOverride.href} aria-label={actionOverride.label} {...tooltip(actionOverride.label)}
       className={actionClassName} onPointerDown={event => event.stopPropagation()}
       onClick={event => event.stopPropagation()}>{actionContent}</a>
   ) : showActions && actionDisplay ? (
-    <button type="button" aria-label={actionDisplay.label} title={actionDisplay.label} className={actionClassName} onClick={(event) => {
+    <button type="button" aria-label={actionDisplay.label} {...tooltip(actionDisplay.label)} className={actionClassName} onClick={(event) => {
       event.stopPropagation();
       const selectedAction = event.shiftKey && shiftAction ? shiftAction : baseAction;
       if (selectedAction) onAction?.(selectedAction);
@@ -320,18 +320,12 @@ export default function WorkbenchThreadListItem({
         <rect x="0.5" y="0.5" width="calc(100% - 1px)" height="calc(100% - 1px)" rx="12.8" fill="color-mix(in srgb, var(--text) 4%, transparent)" stroke="currentColor" strokeWidth="1" strokeOpacity={strokeOpacity} strokeDasharray={hasDashedBorder ? "6 4" : undefined} vectorEffect="non-scaling-stroke" />
       </svg> : null}
       {presentation === "row" ? <ContextMenuCapability menu={contextMenu}>
-        <Tooltip
-          content={showTooltip
-            ? <ThreadTooltipContent activityAt={activityAt} claimCount={claimCount} claimsTarget={claimsTargetFor(entry)} extraDetails={tooltipDetails} Icon={Icon} projectId={projectId} snoozed={group === "snoozed"} status={tooltipStatus} statusClassName={statusClassName} stashed={stashed} subagentClaims={subagentClaims} title={entry.title} identity={entry.entryKind === "draft" ? undefined : { threadId: entry.threadId }} />
-            // Without the rich tooltip, the row still offers the full time its pointer-transparent timestamp cannot.
-            : <span className="whitespace-nowrap">Last activity: {formatLongTimestamp(activityAt)}</span>}
-          enabled={!isDragActive && (showTooltip || trailing === undefined)}
-          interactive={showTooltip}
-          placement={showTooltip ? "right" : "top"}
-        >
           <a
             data-workbench-sidebar-thread-link="true"
-            ref={anchorRef}
+            {...tooltip(isDragActive || !(showTooltip || trailing === undefined) ? null : showTooltip
+              ? <ThreadTooltipContent activityAt={activityAt} claimCount={claimCount} claimsTarget={claimsTargetFor(entry)} extraDetails={tooltipDetails} Icon={Icon} projectId={projectId} snoozed={group === "snoozed"} status={tooltipStatus} statusClassName={statusClassName} stashed={stashed} subagentClaims={subagentClaims} title={entry.title} identity={entry.entryKind === "draft" ? undefined : { threadId: entry.threadId }} />
+              // Without the rich tooltip, the row still offers the full time its pointer-transparent timestamp cannot.
+              : `Last activity: ${formatLongTimestamp(activityAt)}`, { interactive: showTooltip, placement: showTooltip ? "right" : "top", ref: anchorRef })}
             draggable={draggable}
             href={href}
             id={id}
@@ -358,7 +352,6 @@ export default function WorkbenchThreadListItem({
             onDragStart={onDragStart}
             onPointerDown={onPointerDown}
           />
-        </Tooltip>
       </ContextMenuCapability> : null}
       {dragTargets}
       {contextMenuButton}

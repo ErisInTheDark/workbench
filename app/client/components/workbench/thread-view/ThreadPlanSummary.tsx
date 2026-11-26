@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { writeTextToClipboard } from "../../../workbench/dom/clipboard";
 import { CheckIcon, CopyIcon } from "../workbench-icons";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 const COPY_FEEDBACK_MS = 1500;
 
@@ -67,7 +68,7 @@ export default function ThreadPlanSummary ({ markdown }: { markdown: string }) {
         data-thread-plan-copy="true"
         data-thread-plan-copy-state={copyState}
         onClick={() => { void copyPlan(); }}
-        title={copyButtonLabel}
+        {...tooltip(copyButtonLabel)}
         type="button"
       >
         {copyState === "copied" ? <CheckIcon size={20} /> : <CopyIcon size={20} />}

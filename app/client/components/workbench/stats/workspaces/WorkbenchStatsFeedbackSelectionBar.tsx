@@ -10,7 +10,7 @@ import PrimaryButton from "../../../ui/PrimaryButton";
 import WorkbenchStatsFeedbackStateButtons from "./WorkbenchStatsFeedbackStateButtons";
 import WorkbenchStatsFeedbackTag from "./WorkbenchStatsFeedbackTag";
 import WorkbenchStickyCard from "../../WorkbenchStickyCard";
-import Tooltip from "../../../ui/Tooltip";
+import { tooltip } from "../../../ui/tooltip-attributes";
 import { BotIcon } from "../../workbench-icons";
 
 export default function WorkbenchStatsFeedbackSelectionBar({ addressBlocked, busy, error, onAddress, onSetState, selection, status }: {
@@ -26,7 +26,7 @@ export default function WorkbenchStatsFeedbackSelectionBar({ addressBlocked, bus
   status: WorkbenchFeedbackState;
 }) {
   const address = (
-    <span className="inline-flex">
+    <span className="inline-flex" {...tooltip(addressBlocked)}>
       <PrimaryButton shape="compact" disabled={busy || addressBlocked !== null} onClick={onAddress}>
         <BotIcon className="mr-1.5" size={14} />Address
       </PrimaryButton>
@@ -40,7 +40,7 @@ export default function WorkbenchStatsFeedbackSelectionBar({ addressBlocked, bus
           {selection?.counts.map(({ category, count }) => <WorkbenchStatsFeedbackTag category={category} count={count} key={category} />)}
         </div>
         <WorkbenchStatsFeedbackStateButtons disabled={busy} onSet={onSetState} state={status}>
-          {addressBlocked ? <Tooltip content={addressBlocked} placement="top">{address}</Tooltip> : address}
+          {address}
         </WorkbenchStatsFeedbackStateButtons>
       </div>
       {error ? <p className="m-0 mt-1.5 pl-1.5 text-[0.74rem] text-danger">{error}</p> : null}

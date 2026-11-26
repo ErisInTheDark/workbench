@@ -9,7 +9,7 @@ import { useState } from "react";
 import { workbenchThreadTodoTitle, type WorkbenchThreadTodo } from "workbench-shared/workbench/thread/thread-todo";
 import MarkdownRender from "../ui/MarkdownRender";
 import RevealChip from "../ui/RevealChip";
-import Tooltip from "../ui/Tooltip";
+import { tooltip } from "../ui/tooltip-attributes";
 import { ClipboardListIcon } from "./workbench-icons";
 
 /** Titled todos show their title; older free-form ones fall back to their first line without markdown marks. */
@@ -33,20 +33,18 @@ export default function WorkbenchThreadTooltipTodos({ todos }: { todos: readonly
       {shown.map((todo, index) => (
         <span className="flex h-6 min-w-0 max-w-full items-center whitespace-nowrap" key={todo.id}>
           <span className="shrink-0 text-fg/muted">{`#${todo.id} `}</span>
-          <Tooltip
-            content={(
+          {/* Untitled todos fall back to a first line that can run for a paragraph; the tooltip holds the rest. */}
+          <span
+            className="min-w-0 max-w-[14rem] truncate rounded-sm hover:bg-fg/6"
+            data-thread-tooltip-todo={todo.id}
+            {...tooltip((
               <div className="max-h-[min(24rem,60vh)] w-max max-w-[min(32rem,80vw)] text-[0.84rem] text-text">
                 <MarkdownRender markdown={todo.text} />
               </div>
-            )}
-            interactive
-            placement="top"
+            ), { interactive: true, placement: "top" })}
           >
-            {/* Untitled todos fall back to a first line that can run for a paragraph; the tooltip holds the rest. */}
-            <span className="min-w-0 max-w-[14rem] truncate rounded-sm hover:bg-fg/6" data-thread-tooltip-todo={todo.id}>
-              {todoLabel(todo.text)}
-            </span>
-          </Tooltip>
+            {todoLabel(todo.text)}
+          </span>
           {trailingComma(index) ? <span className="shrink-0 text-fg/muted">,</span> : null}
         </span>
       ))}

@@ -1,20 +1,17 @@
 /*
  * Exports:
- * - TooltipNode: one open tooltip's place among layers and nested triggers.
- * - TooltipLayers: own which tooltips are open, per-layer root exclusivity, cascading closes, and the pointer safe-area chain.
+ * - TooltipNode: one open tooltip's place among layers.
+ * - TooltipLayers: own which tooltips are open, per-layer exclusivity, cascading closes, and the pointer safe-area chain.
  * - tooltipLayers: the registry shared by every tooltip in the document.
  *
- * A tooltip whose trigger sits inside another tooltip's trigger is a nested child: it joins its parent's panel on the
- * same layer. A tooltip whose trigger sits inside another tooltip's content is owned by it and opens one layer higher.
+ * A tooltip whose anchor sits inside another tooltip's surface is owned by it and opens one layer higher.
  */
 
 export interface TooltipNode {
   id: symbol;
   layer: number;
-  /** The tooltip whose content holds this trigger, one layer below. */
+  /** The tooltip whose surface holds this anchor, one layer below. */
   owner: symbol | null;
-  /** The tooltip whose trigger holds this trigger, on the same layer. */
-  parent: symbol | null;
 }
 
 interface OpenTooltip extends TooltipNode {
@@ -29,17 +26,15 @@ export class TooltipLayers {
     return this.#open.has(id);
   }
 
-  /** Opening a root closes every other root on its layer, and with them everything they hold open. */
+  /** Opening a tooltip closes every other tooltip on its layer, and with them everything they hold open. */
   open(node: TooltipNode, ports: Pick<OpenTooltip, "close" | "isPointerLocallySafe">) {
-    if (node.parent === null) {
-      for (const other of [...this.#open.values()]) {
-        if (other.id !== node.id && other.layer === node.layer && other.parent === null && this.#open.has(other.id)) this.close(other.id);
-      }
+    for (const other of [...this.#open.values()]) {
+      if (other.id !== node.id && other.layer === node.layer && this.#open.has(other.id)) this.close(other.id);
     }
     this.#open.set(node.id, { ...node, ...ports });
   }
 
-  /** Closing a tooltip closes its nested children and every higher layer it owns. */
+  /** Closing a tooltip closes every higher layer it owns. */
   close(id: symbol) {
     const tooltip = this.#open.get(id);
     if (!tooltip) return;
@@ -56,7 +51,7 @@ export class TooltipLayers {
   }
 
   #children(id: symbol) {
-    return [...this.#open.values()].filter((tooltip) => tooltip.parent === id || tooltip.owner === id);
+    return [...this.#open.values()].filter((tooltip) => tooltip.owner === id);
   }
 }
 

@@ -6,7 +6,7 @@ import appStateReleases from "workbench-shared/state/workbench-app-state-release
 import type { GitPeerPullMode, GitPeerSyncMode } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import PrimaryButton from "../../ui/PrimaryButton";
-import Tooltip from "../../ui/Tooltip";
+import { tooltip as tooltipFor } from "../../ui/tooltip-attributes";
 import { useWorkbenchContextMenu } from "../WorkbenchContextMenuContext";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import { useSettings } from "../use-settings";
@@ -56,14 +56,12 @@ export default function WorkbenchGitSyncButton({
     } });
   };
   const unavailable = available ? null : !schemaReady ? "App database reload needed" : "Loading project";
-  return <Tooltip placement="top" interactive content={tooltip(selected, unavailable)}>
-    <span className="inline-flex shrink-0">
-      <PrimaryButton shape="compact" className={className} disabled={blocked} pendingHalo={busyMode !== null}
-        onContextMenu={openMenu}
-        onClick={event => transfer(fastForward ? "fastForward" : event.shiftKey ? alternate : defaultMode)}>
-        <Icon size={14} className="mr-1.5 shrink-0" />
-        Pull{count !== null ? ` ${count}` : ""}{selected !== "fastForward" ? ` · ${selected}` : ""}
-      </PrimaryButton>
-    </span>
-  </Tooltip>;
+  return <span className="inline-flex shrink-0" {...tooltipFor(tooltip(selected, unavailable), { interactive: true, placement: "top" })}>
+    <PrimaryButton shape="compact" className={className} disabled={blocked} pendingHalo={busyMode !== null}
+      onContextMenu={openMenu}
+      onClick={event => transfer(fastForward ? "fastForward" : event.shiftKey ? alternate : defaultMode)}>
+      <Icon size={14} className="mr-1.5 shrink-0" />
+      Pull{count !== null ? ` ${count}` : ""}{selected !== "fastForward" ? ` · ${selected}` : ""}
+    </PrimaryButton>
+  </span>;
 }

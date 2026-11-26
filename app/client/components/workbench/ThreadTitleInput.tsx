@@ -6,6 +6,8 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
+import { tooltip } from "../ui/tooltip-attributes";
+
 function boundedErrorMessage(error: unknown) {
   return (error instanceof Error ? error.message : "Unable to update the thread title.").slice(0, 500);
 }
@@ -76,7 +78,7 @@ export default function ThreadTitleInput({ className = "", onDone, onSave, title
 
   return (
     <input
-      ref={inputRef}
+      {...tooltip(error, { ref: inputRef })}
       aria-busy={isSaving || undefined}
       aria-invalid={Boolean(error) || undefined}
       aria-label="Thread title"
@@ -88,7 +90,6 @@ export default function ThreadTitleInput({ className = "", onDone, onSave, title
       `}
       readOnly={isSaving}
       spellCheck={false}
-      title={error || undefined}
       value={draftTitle}
       onBlur={() => {
         if (skipBlurCommitRef.current) {

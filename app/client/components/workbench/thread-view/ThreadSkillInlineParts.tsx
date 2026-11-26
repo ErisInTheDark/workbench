@@ -11,6 +11,7 @@ import type { CommandSkillComponentDisplayPart } from "../../../workbench/thread
 import ThreadComponentTree from "./ThreadComponentTree";
 import { ThreadSkillComponentPreviewContext } from "./ThreadSkillCallComponent";
 import { useThreadSkillComponent } from "./ThreadSkillExtensions";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 export const ThreadSkillItemContext = createContext<string | null>(null);
 
@@ -19,7 +20,7 @@ function ThreadSkillInlinePart({ fallback, part }: { fallback: ReactNode; part: 
   const state = useThreadSkillComponent(key, { kind: "inline", skillPath: part.skillPath, component: part.component, props: part.props });
   if (state.status === "ready") return <ThreadComponentTree fallback={fallback} inline tree={state.tree} />;
   // A failed render keeps the stand-in, saying why on hover.
-  return state.status === "failed" ? <span title={`${part.component} could not render: ${state.error.slice(0, 300)}`}>{fallback}</span> : fallback;
+  return state.status === "failed" ? <span {...tooltip(`${part.component} could not render: ${state.error.slice(0, 300)}`)}>{fallback}</span> : fallback;
 }
 
 export function useThreadSkillInlineParts(): (part: CommandSkillComponentDisplayPart, fallback: ReactNode) => ReactNode {

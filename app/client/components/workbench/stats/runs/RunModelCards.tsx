@@ -16,6 +16,7 @@ import RunHistogram from "./RunHistogram";
 import RunPhaseBar from "./RunPhaseBar";
 import { runAverages, runFigures, runModelKey, runVersusAverage, type RunModelsProps } from "./run-groups";
 import { formatRunBin, formatRunValue, runScale, type RunScale } from "./run-scale";
+import { tooltip } from "../../../ui/tooltip-attributes";
 
 function Figure({ average, label, metric, value }: { average: number | null; label: string; metric: StatsRunMetric; value: number | null }) {
   const change = runVersusAverage(value, average);
@@ -26,7 +27,7 @@ function Figure({ average, label, metric, value }: { average: number | null; lab
       <span className="text-[1.35rem] font-semibold leading-tight tabular-nums text-text">{value === null ? "unpriced" : formatRunValue(metric, value)}</span>
       <span
         className="flex min-h-4 items-center gap-1 text-[0.7rem] tabular-nums text-fg/muted"
-        title={average === null ? undefined : `Against ${formatRunValue(metric, average)}, the average of the models shown`}
+        {...tooltip(average === null ? undefined : `Against ${formatRunValue(metric, average)}, the average of the models shown`)}
       >
         {rounded === null ? null : (
           <>

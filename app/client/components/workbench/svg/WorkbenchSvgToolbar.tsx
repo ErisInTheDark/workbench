@@ -16,6 +16,7 @@ import {
   PaletteIcon, PenToolIcon, RulerIcon, SlashIcon, SquareIcon,
 } from "../workbench-icons";
 import type { SvgCanvasTool } from "./WorkbenchSvgCanvas";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 export type SvgSnapChoice = "off" | "1" | "0.5" | "0.25";
 
@@ -53,7 +54,7 @@ function CanvasSizeControl({ size, onResize }: {
   const [draft, setDraft] = useState<{ width: string; height: string } | null>(null);
   const format = (value: number) => String(Math.round(value * 1000) / 1000);
   if (!draft) {
-    return <button type="button" title="Canvas size" className="rounded-lg px-2 py-1 font-mono text-[0.78rem] text-fg/muted hover:bg-fg/5 hover:text-text"
+    return <button type="button" {...tooltip("Canvas size")} className="rounded-lg px-2 py-1 font-mono text-[0.78rem] text-fg/muted hover:bg-fg/5 hover:text-text"
       onClick={() => setDraft({ width: format(size.width), height: format(size.height) })}>
       {format(size.width)}x{format(size.height)}
     </button>;
@@ -75,9 +76,9 @@ function CanvasSizeControl({ size, onResize }: {
   return (
     <div className="flex items-center gap-1 text-[0.78rem]" role="group" aria-label="Canvas size">
       {input("width")}<span className="text-fg/muted">x</span>{input("height")}
-      <button type="button" disabled={!valid} title="Change the canvas, keeping shapes where they are"
+      <button type="button" disabled={!valid} {...tooltip("Change the canvas, keeping shapes where they are")}
         className="rounded-md px-1.5 py-0.5 text-accent hover:bg-accent-soft disabled:opacity-50" onClick={() => apply(false)}>Resize</button>
-      <button type="button" disabled={!valid} title="Scale shapes with the canvas (keeps the aspect ratio of the width)"
+      <button type="button" disabled={!valid} {...tooltip("Scale shapes with the canvas (keeps the aspect ratio of the width)")}
         className="rounded-md px-1.5 py-0.5 text-accent hover:bg-accent-soft disabled:opacity-50" onClick={() => apply(true)}>Scale</button>
       <button type="button" className="rounded-md px-1.5 py-0.5 text-fg/muted hover:bg-fg/5" onClick={() => setDraft(null)}>Cancel</button>
     </div>
@@ -114,13 +115,13 @@ export default function WorkbenchSvgToolbar({
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5 py-2">
       <RadioRow<SvgCanvasTool> ariaLabel="Canvas tool" value={tool} onChange={onToolChange}
-        options={TOOLS.map(item => ({ value: item.tool, label: item.icon, ariaLabel: item.label, title: item.label }))} />
+        options={TOOLS.map(item => ({ value: item.tool, label: item.icon, ariaLabel: item.label, tooltip: item.label }))} />
       <span aria-hidden="true" className="mx-1 h-5 w-px bg-fg/10" />
-      <IconButton label="Flip horizontally" title="Flip horizontally (selection, or everything)" size="small" display="hover-border"
+      <IconButton label="Flip horizontally" tooltip="Flip horizontally (selection, or everything)" size="small" display="hover-border"
         onClick={() => onFlip("horizontal")}><FlipHorizontalIcon size={16} /></IconButton>
-      <IconButton label="Flip vertically" title="Flip vertically (selection, or everything)" size="small" display="hover-border"
+      <IconButton label="Flip vertically" tooltip="Flip vertically (selection, or everything)" size="small" display="hover-border"
         onClick={() => onFlip("vertical")}><FlipVerticalIcon size={16} /></IconButton>
-      <IconButton label="Circlify" title="Replace selected circular arcs with circles" size="small" display="hover-border"
+      <IconButton label="Circlify" tooltip="Replace selected circular arcs with circles" size="small" display="hover-border"
         disabled={!canCirclify} onClick={onCirclify}><CircleDotIcon size={16} /></IconButton>
       <div className="ml-auto flex items-center gap-1">
         {canvasSize ? <CanvasSizeControl size={canvasSize} onResize={onResize} /> : null}

@@ -5,7 +5,7 @@
 import type { ParsedInlineNode } from "../../../workbench/markdown/markdown-parse";
 import { projectFilePathPillClassName } from "../../../workbench/project/project-file-path";
 import ProjectFilePath from "../ProjectFilePath";
-import Tooltip from "../../ui/Tooltip";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 type FileLink = Extract<ParsedInlineNode, { type: "projectFileLink" }>;
 
@@ -17,8 +17,10 @@ export default function ThreadFileList({
   projectId?: string | null;
 }) {
   return (
-    <Tooltip
-      content={(
+    <span
+      className={`${projectFilePathPillClassName} cursor-default select-none align-baseline`}
+      data-thread-file-list="true"
+      {...tooltip((
         <div className="flex min-w-0 flex-col items-start gap-1">
           {files.map((file, index) => (
             <ProjectFilePath
@@ -35,15 +37,9 @@ export default function ThreadFileList({
             />
           ))}
         </div>
-      )}
-      interactive
+      ), { interactive: true, placement: "right" })}
     >
-      <span
-        className={`${projectFilePathPillClassName} cursor-default select-none align-baseline`}
-        data-thread-file-list="true"
-      >
-        {files.length} files
-      </span>
-    </Tooltip>
+      {files.length} files
+    </span>
   );
 }

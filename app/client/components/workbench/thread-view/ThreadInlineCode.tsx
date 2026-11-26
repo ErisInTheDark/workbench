@@ -4,20 +4,22 @@
  */
 import type { ReactNode } from "react";
 
+import { tooltip as tooltipFor } from "../../ui/tooltip-attributes";
+
 export default function ThreadInlineCode({
   children,
   className = "",
-  title,
+  tooltip,
 }: {
   children: ReactNode;
   className?: string;
-  title?: string;
+  tooltip?: ReactNode;
 }) {
   return (
     <code
       className={`rounded-[0.35rem] bg-[color-mix(in_srgb,var(--text)_7%,transparent)] px-[0.34em] py-[0.08em] font-mono not-italic text-[0.94em]${className ? ` ${className}` : ""}`}
       data-thread-inline-code="true"
-      title={title}
+      {...tooltipFor(tooltip)}
     >
       {children}
     </code>

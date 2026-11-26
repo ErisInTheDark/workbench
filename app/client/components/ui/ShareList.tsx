@@ -5,6 +5,7 @@
  */
 import type { CSSProperties, ReactNode } from "react";
 import Skeleton, { statsRevealClassName } from "./Skeleton";
+import { tooltip } from "./tooltip-attributes";
 
 export interface StatsShareRow {
   key: string;
@@ -18,7 +19,7 @@ export interface StatsShareRow {
   barStyle?: CSSProperties;
   selected?: boolean;
   onSelect?: () => void;
-  title?: string;
+  tooltip?: ReactNode;
 }
 
 const rowClassName = "relative flex min-h-9 w-full min-w-0 items-center justify-between gap-3 rounded-md px-2 pb-1.5 text-left";
@@ -73,12 +74,12 @@ export default function ShareList({ barClassName = "bg-fg/40", empty, loadingRow
                 aria-pressed={row.selected ?? false}
                 className={`${className} hover:bg-fg/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft`}
                 onClick={row.onSelect}
-                title={row.title}
+                {...tooltip(row.tooltip)}
                 type="button"
               >
                 {content}
               </button>
-            ) : <div className={className} title={row.title}>{content}</div>}
+            ) : <div className={className} {...tooltip(row.tooltip)}>{content}</div>}
           </li>
         );
       })}

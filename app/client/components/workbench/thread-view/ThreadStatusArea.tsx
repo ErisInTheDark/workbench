@@ -18,7 +18,7 @@ import {
 } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkspaceFileLinkRoot } from "../../../workbench/markdown/markdown-links";
 import LoaderIcon from "../LoaderIcon";
-import Tooltip from "../../ui/Tooltip";
+import { tooltip } from "../../ui/tooltip-attributes";
 import WorkbenchRelativeTime from "../WorkbenchRelativeTime";
 import ThreadNetworkPanel from "./ThreadNetworkPill";
 import type { NetworkHistoryEntry } from "workbench-shared/workbench/network/network-access";
@@ -244,51 +244,45 @@ export default function ThreadStatusArea({
       inline={skills?.skills.length ? <ThreadSkillPills onDeactivate={skills.onDeactivate} skills={skills.skills} /> : null}
       leading={showPlanIntersectionStatus ? {
         content: (
-          <Tooltip
-            content={(
+          <span
+            className={`flex min-w-0 items-center gap-2 ${overlapCount ? amberClassName : ""}`}
+            data-thread-plan-intersection-status={overlapCount ? "active" : "clear"}
+            {...tooltip((
               <ThreadGitArcIntersectionCard
                 chrome="flush"
                 intersections={intersections}
                 logicalProjectId={logicalProjectId}
                 ownerProjectId={ownerProjectId}
               />
-            )}
-            interactive
-            placement="top"
-            surfaceClassName={`
-              !px-0 !py-0 !backdrop-blur-none
-              ${overlapCount
-                ? "!border-amber-500/55 !bg-[color-mix(in_srgb,var(--color-amber-500)_12%,var(--app-bg-solid))]"
-                : "!bg-[var(--app-bg-solid)]"}
-            `}
+            ), {
+              interactive: true,
+              placement: "top",
+              surfaceClassName: `
+                !px-0 !py-0 !backdrop-blur-none
+                ${overlapCount
+                  ? "!border-amber-500/55 !bg-[color-mix(in_srgb,var(--color-amber-500)_12%,var(--app-bg-solid))]"
+                  : "!bg-[var(--app-bg-solid)]"}
+              `,
+            })}
           >
-            <span
-              className={`flex min-w-0 items-center gap-2 ${overlapCount ? amberClassName : ""}`}
-              data-thread-plan-intersection-status={overlapCount ? "active" : "clear"}
-            >
-              <GitArcUnclaimIcon className="shrink-0" size={16} />
-              <span className="truncate">
-                {overlapCount
-                  ? `Planned changes overlap ${overlapCount} active ${overlapCount === 1 ? "thread" : "threads"}`
-                  : "No planned claims intersect active threads"}
-              </span>
+            <GitArcUnclaimIcon className="shrink-0" size={16} />
+            <span className="truncate">
+              {overlapCount
+                ? `Planned changes overlap ${overlapCount} active ${overlapCount === 1 ? "thread" : "threads"}`
+                : "No planned claims intersect active threads"}
             </span>
-          </Tooltip>
+          </span>
         ),
         panel: "arc",
       } : !liveVerb && listeningSummary ? {
         content: (
-          <Tooltip
-            content={<ThreadEventSubscriptionPanel subscriptions={subscriptions} />}
-            interactive
-            placement="top"
-            surfaceClassName="!px-0 !py-0 !backdrop-blur-none !bg-[var(--app-bg-solid)]"
-          >
-            <span className="flex min-w-0 items-center gap-2" data-thread-listening-status="true">
-              <CalendarClockIcon className="shrink-0" size={16} />
-              <span className="truncate">{listeningSummary}</span>
-            </span>
-          </Tooltip>
+          <span className="flex min-w-0 items-center gap-2" data-thread-listening-status="true" {...tooltip(
+            <ThreadEventSubscriptionPanel subscriptions={subscriptions} />,
+            { interactive: true, placement: "top", surfaceClassName: "!px-0 !py-0 !backdrop-blur-none !bg-[var(--app-bg-solid)]" },
+          )}>
+            <CalendarClockIcon className="shrink-0" size={16} />
+            <span className="truncate">{listeningSummary}</span>
+          </span>
         ),
         panel: "events",
       } : null}

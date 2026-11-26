@@ -14,11 +14,11 @@ import WorkbenchProjectLabel from "./WorkbenchProjectLabel";
 import WorkbenchRelativeTime from "./WorkbenchRelativeTime";
 import { textSwapMotionClassName } from "../../tailwind/enter-motion-classes";
 import { getWorkbenchThreadStatusClassName } from "./workbench-thread-status-colors";
-import Tooltip from "../ui/Tooltip";
 import WorkbenchThreadStatusCounts from "./WorkbenchThreadStatusCounts";
 import ContextMenuCapability from "./ContextMenuCapability";
 import WorkbenchContextMenuContext, { type WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
 import { MoreVerticalIcon } from "./workbench-icons";
+import { tooltip } from "../ui/tooltip-attributes";
 
 function ProjectTooltipContent({ entry }: { entry: DisplaySidebarProject }) {
   const { project, summary } = entry;
@@ -52,7 +52,7 @@ function ProjectTooltipContent({ entry }: { entry: DisplaySidebarProject }) {
           const status = WorkbenchThreadStatusCounts.itemsByKey.get(thread.status) ?? WorkbenchThreadStatusCounts.items.at(-1)!;
           return (
             <div className="flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-[0.76rem]" key={`${source ? `${source.daemonId}:${source.projectId}:` : ""}${thread.provider}:${thread.threadId}`}>
-              <span aria-label={status.label} className="inline-flex shrink-0" title={status.label}>
+              <span aria-label={status.label} className="inline-flex shrink-0" {...tooltip(status.label)}>
                 <status.Icon className={`size-3.5 ${getWorkbenchThreadStatusClassName(status.tone)}`} />
               </span>
               <span className="min-w-0 flex-1 truncate text-text">{thread.title}</span>
@@ -110,11 +110,9 @@ type ProjectPreviewProps = {
 export default function WorkbenchProjectListItem(props: ProjectRowProps | ProjectPreviewProps) {
   if (props.presentation !== "preview") return <ProjectRow {...props} />;
   return (
-    <Tooltip content={<ProjectTooltipContent entry={props.entry} />} interactive>
-      <div className="min-w-0">
-        <ProjectRowContent active={false} entry={props.entry} />
-      </div>
-    </Tooltip>
+    <div className="min-w-0" {...tooltip(<ProjectTooltipContent entry={props.entry} />, { interactive: true, placement: "right" })}>
+      <ProjectRowContent active={false} entry={props.entry} />
+    </div>
   );
 }
 
@@ -149,9 +147,9 @@ function ProjectRow({
     </button>
   ) : null;
   const row = (
-    <Tooltip content={<ProjectTooltipContent entry={entry} />} enabled={showTooltip} interactive>
       <div
         className="group/project-row relative isolate m-0 min-h-11 rounded-[0.8rem] md:min-h-0"
+        {...tooltip(showTooltip ? <ProjectTooltipContent entry={entry} /> : null, { interactive: true, placement: "right" })}
       >
         <svg
           aria-hidden="true"
@@ -186,7 +184,6 @@ function ProjectRow({
         <ProjectRowContent active={active} entry={entry} />
         {contextMenuButton}
       </div>
-    </Tooltip>
   );
   return contextMenu ? <ContextMenuCapability menu={contextMenu}>{row}</ContextMenuCapability> : row;
 }

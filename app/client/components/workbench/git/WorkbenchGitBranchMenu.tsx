@@ -12,7 +12,7 @@ import type { ProjectLocationReference } from "workbench-shared/workbench/projec
 import { useGitBranches } from "../../../workbench/git/use-git-refs";
 import PressDragMenu from "../../ui/PressDragMenu";
 import PrimaryButton from "../../ui/PrimaryButton";
-import TooltipIconButton from "../../ui/TooltipIconButton";
+import IconButton from "../../ui/IconButton";
 import { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
 import { ArrowUpIcon, ChevronDownIcon, FolderOpenIcon, GitBranchIcon, XIcon } from "../workbench-icons";
 import WorkbenchGitThreadChip from "./WorkbenchGitThreadChip";
@@ -104,7 +104,7 @@ export default function WorkbenchGitBranchMenu({ location, current, openFolder, 
           onClick={() => void run({ ...base, action: "switchBranch", branch: disturbs.branch, disturb: true })}>
           Switch anyway
         </PrimaryButton>
-        <TooltipIconButton size="small" label="Cancel" onClick={() => setDisturbs(null)}><XIcon size={14} /></TooltipIconButton>
+        <IconButton display="hover-border" size="small" label="Cancel" onClick={() => setDisturbs(null)}><XIcon size={14} /></IconButton>
       </div>
     </div> : null}
     {failure ? <p role="alert" className={`m-0 px-1 text-[0.76rem] leading-4 text-danger ${textSwapMotionClassName}`} key={failure}>{failure}</p> : null}

@@ -6,6 +6,7 @@
 "use client";
 
 import { useFile } from "../../workbench/file/use-file";
+import { tooltip } from "../ui/tooltip-attributes";
 
 import {
   projectFilePathInteractiveClassName,
@@ -27,8 +28,8 @@ type ProjectFilePathProps = ProjectFilePathDisplayOptions & {
   className?: string;
   exists?: boolean;
   interactive?: boolean;
-  /** Off when a Workbench tooltip describes the path instead; the browser's title would cover it. */
-  nativeTitle?: boolean;
+  /** Off when an enclosing tooltip already describes the path. */
+  pathTooltip?: boolean;
   openPath?: string | null;
   path: string;
   projectId?: string | null;
@@ -46,7 +47,7 @@ export default function ProjectFilePath ({
   interactive = false,
   label,
   lineNumber,
-  nativeTitle = true,
+  pathTooltip = true,
   openPath = null,
   path,
   projectId: givenProjectId,
@@ -74,7 +75,7 @@ export default function ProjectFilePath ({
     projectId,
     targetType,
   });
-  const title = nativeTitle ? display.title : undefined;
+  const hover = tooltip(pathTooltip ? display.title : undefined);
   const content = (
     <>
       {display.rootPrefix ? (
@@ -111,7 +112,7 @@ export default function ProjectFilePath ({
           event.stopPropagation();
           open();
         }}
-        title={title}
+        {...hover}
       >
         {content}
       </button>
@@ -129,7 +130,7 @@ export default function ProjectFilePath ({
       )}
       data-project-file-missing-path={exists ? undefined : "true"}
       data-project-folder-path={exists && targetType === "directory" ? "true" : undefined}
-      title={title}
+      {...hover}
     >
       {content}
     </span>

@@ -3,11 +3,13 @@
  * - default MarkdownEditorToolbar: the markdown editor's persistent toolbar: edit/suggest mode, formatting, links, code blocks,
  *   tables, comments, suggest-mode mark tags, the markdown source toggle and history, acting on the editor selection
  *   without taking it.
- * - CommandTooltip: an editor command's label and this platform's keybind chip, for buttons outside the toolbar too.
+ * - EDITOR_TOOLTIP: the delay and placement editor chrome tooltips share.
+ * - commandTooltip: tooltip content naming an editor command with this platform's keybind chip, for buttons outside the
+ *   toolbar too.
  */
 "use client";
 
-import { useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import type { MarkTag } from "workbench-shared/workbench/settings/mark-tags";
 import { describeKeybind, EDITOR_COMMANDS, markTagKeybind, shownKeybind, type EditorCommand } from "../../../workbench/editor/editor-commands";
 import { markTagColorValue } from "../../../workbench/editor/mark-tag-styles";
@@ -18,7 +20,6 @@ import IconButton from "../../ui/IconButton";
 import Keybind, { isApplePlatform } from "../../ui/Keybind";
 import PressDragMenu from "../../ui/PressDragMenu";
 import RotatorButton, { type RotatorOption } from "../../ui/RotatorButton";
-import Tooltip from "../../ui/Tooltip";
 import {
   BoldIcon,
   CodeIcon,
@@ -92,23 +93,18 @@ const MODE_OPTIONS: readonly RotatorOption<ReviewMode>[] = [
   { icon: <SparklesIcon size={16} />, label: "Suggest", value: "suggest" },
 ];
 
+/** Editor chrome tooltips open a little sooner than the default, below their toolbar. */
+export const EDITOR_TOOLTIP = { delayMs: 350, placement: "bottom" } as const;
+
 /** A command's label with the keybind chip this platform shows for it. */
-export function CommandTooltip({ children, command }: { children: ComponentProps<typeof Tooltip>["children"]; command: EditorCommand }) {
+export function commandTooltip(command: EditorCommand) {
   const { label } = EDITOR_COMMANDS[command];
   const keybind = shownKeybind(command, isApplePlatform());
   return (
-    <Tooltip
-      placement="bottom"
-      delayMs={350}
-      content={
-        <span className="flex items-center gap-2.5 whitespace-nowrap">
-          <span>{label}</span>
-          {keybind ? <Keybind keys={describeKeybind(keybind, isApplePlatform())} /> : null}
-        </span>
-      }
-    >
-      {children}
-    </Tooltip>
+    <span className="flex items-center gap-2.5 whitespace-nowrap">
+      <span>{label}</span>
+      {keybind ? <Keybind keys={describeKeybind(keybind, isApplePlatform())} /> : null}
+    </span>
   );
 }
 
@@ -185,21 +181,21 @@ export default function MarkdownEditorToolbar({
   );
 
   const commandButton = ({ command, disabled = false, icon, isActive }: ToolbarItem & { disabled?: boolean }) => (
-    <CommandTooltip command={command} key={command}>
-      <IconButton
-        label={EDITOR_COMMANDS[command].label}
-        title=""
-        size="small"
-        display="hover-border"
-        disabled={!state.editable || disabled}
-        aria-pressed={isActive ? isActive(state) : undefined}
-        className="aria-pressed:bg-fg/8"
-        data-editor-command={command}
-        onClick={() => client?.runCommand(command)}
-      >
-        {icon}
-      </IconButton>
-    </CommandTooltip>
+    <IconButton
+      key={command}
+      label={EDITOR_COMMANDS[command].label}
+      tooltip={commandTooltip(command)}
+      tooltipOptions={EDITOR_TOOLTIP}
+      size="small"
+      display="hover-border"
+      disabled={!state.editable || disabled}
+      aria-pressed={isActive ? isActive(state) : undefined}
+      className="aria-pressed:bg-fg/8"
+      data-editor-command={command}
+      onClick={() => client?.runCommand(command)}
+    >
+      {icon}
+    </IconButton>
   );
 
   return (
@@ -234,19 +230,18 @@ export default function MarkdownEditorToolbar({
       ))}
       <span className="ml-auto flex shrink-0 items-center gap-0.5 pl-2">
         {commandButton({ command: "source", disabled: !state.canEditSource, icon: <FileCodeCornerIcon size={16} />, isActive: (current) => current.source })}
-        <Tooltip placement="bottom" delayMs={350} content={state.showGitMarkers ? "Hide git change markers" : "Show git change markers"}>
-          <IconButton
-            label="Git change markers"
-            title=""
-            size="small"
-            display="hover-border"
-            aria-pressed={state.showGitMarkers}
-            className="aria-pressed:bg-fg/8"
-            onClick={() => client?.setShowGitMarkers(!state.showGitMarkers)}
-          >
-            <DiffIcon size={16} />
-          </IconButton>
-        </Tooltip>
+        <IconButton
+          label="Git change markers"
+          tooltip={state.showGitMarkers ? "Hide git change markers" : "Show git change markers"}
+          tooltipOptions={EDITOR_TOOLTIP}
+          size="small"
+          display="hover-border"
+          aria-pressed={state.showGitMarkers}
+          className="aria-pressed:bg-fg/8"
+          onClick={() => client?.setShowGitMarkers(!state.showGitMarkers)}
+        >
+          <DiffIcon size={16} />
+        </IconButton>
         <ToolbarDivider />
         {commandButton({ command: "undo", icon: <Undo2Icon size={16} /> })}
         {commandButton({ command: "redo", icon: <Redo2Icon size={16} /> })}

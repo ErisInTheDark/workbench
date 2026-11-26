@@ -8,6 +8,7 @@ import type { WorkbenchLocationOwner } from "../../WorkbenchClient";
 import type { WorkbenchThreadProject } from "../../workbench/WorkbenchThreadClient";
 import WorkbenchProjectIcon from "./WorkbenchProjectIcon";
 import WorkbenchProjectLocationLabel from "./WorkbenchProjectLocationLabel";
+import { tooltip } from "../ui/tooltip-attributes";
 import { ProjectIcon } from "./workbench-icons";
 
 export default function WorkbenchThreadOwnerLabel({ owner, project }: {
@@ -15,7 +16,7 @@ export default function WorkbenchThreadOwnerLabel({ owner, project }: {
   project: WorkbenchThreadProject | null | undefined;
 }) {
   return (
-    <span className="inline-flex max-w-full min-w-0 items-center gap-1.5 text-fg/muted" title={`${owner.hostname}: ${owner.rootPath}`}>
+    <span className="inline-flex max-w-full min-w-0 items-center gap-1.5 text-fg/muted" {...tooltip(`${owner.hostname}: ${owner.rootPath}`)}>
       {project && "kind" in project
         ? <WorkbenchProjectIcon project={project} assetSource={{ kind: "source", daemonId: owner.daemonId }} variant="thread" />
         : <ProjectIcon className="shrink-0" size={16} />}

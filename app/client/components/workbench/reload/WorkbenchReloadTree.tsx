@@ -9,7 +9,7 @@
 import { useState } from "react";
 
 import type { ReloadDirtNode } from "workbench-shared/reload/reload-dirt-tree";
-import Tooltip from "../../ui/Tooltip";
+import { tooltip } from "../../ui/tooltip-attributes";
 import WorkbenchCheckbox from "../WorkbenchCheckbox";
 import { ChevronDownIcon } from "../workbench-icons";
 import ReloadImpactChips from "./ReloadImpactChips";
@@ -70,15 +70,16 @@ function TreeNode({ node, parent, depth, covered, ...props }: TreeProps & {
           label={<span className="sr-only">Reload {scope.scope}</span>}
           onChange={next => props.onPick(scope.scope, props.everything || next)}
         />
-        <Tooltip content={<span className="block max-w-60">{scope.description}</span>}>
-          <span className={`
+        <span
+          className={`
             min-w-0 truncate text-[0.8rem] text-text
             ${depth === 0 ? "font-medium" : ""}
             ${pending ? "animate-pulse" : ""}
-          `}>
-            {nodeLabel(node, parent)}
-          </span>
-        </Tooltip>
+          `}
+          {...tooltip(<span className="block max-w-60">{scope.description}</span>, { placement: "right" })}
+        >
+          {nodeLabel(node, parent)}
+        </span>
         <ReloadImpactChips impact={reloadImpact([scope])} named={false} />
         {node.children.length && !open ? (
           <TickText className={`shrink-0 text-[0.72rem] text-fg/muted ${swapMotionClassName}`} text={`+${node.size - 1}`} />

@@ -77,7 +77,7 @@ export function createInlineMarkElement(mark: InlineMark) {
     element.setAttribute("href", mark.href);
   } else if (mark.tag === "u") {
     element.setAttribute(MARK_TAG_ATTRIBUTE, mark.name);
-    element.title = mark.name;
+    element.setAttribute("data-tooltip", mark.name);
   }
   return element;
 }

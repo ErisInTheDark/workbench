@@ -13,13 +13,14 @@ import WorkbenchCheckbox from "./WorkbenchCheckbox";
 import PrimaryButton from "../ui/PrimaryButton";
 import { SettingsCardRow } from "../ui/SettingsCard";
 import { ChevronDownIcon, HomeIcon, LockIcon, SaveIcon, ResetIcon, XIcon } from "./workbench-icons";
+import { tooltip } from "../ui/tooltip-attributes";
 
 type AvailabilityState = "running" | "connecting" | "node online" | "node offline" | "availability unknown";
 
 function Availability({ state }: { state: AvailabilityState }) {
   const tone = state === "running" || state === "node online" ? "bg-success"
     : state === "node offline" ? "bg-danger" : "bg-fg/40";
-  return <span role="img" aria-label={state} title={state} className={`inline-block size-1.5 shrink-0 rounded-full ${tone}`} />;
+  return <span role="img" aria-label={state} {...tooltip(state)} className={`inline-block size-1.5 shrink-0 rounded-full ${tone}`} />;
 }
 
 export default function WorkbenchNetworkAccessSettings() {
@@ -140,7 +141,7 @@ export default function WorkbenchNetworkAccessSettings() {
           {members.map(app => {
             const ownApp = device.nodeId === (app.nodeId === snapshot.runtime.privateAccess.nodeId
               ? snapshot.runtime.host?.nodeId ?? app.hostNodeId : app.hostNodeId);
-            return <td key={app.nodeId} className="px-2 py-1 text-center [&_label]:justify-center" title={ownApp ? "Always allowed on this device" : undefined}><WorkbenchCheckbox
+            return <td key={app.nodeId} className="px-2 py-1 text-center [&_label]:justify-center" {...tooltip(ownApp ? "Always allowed on this device" : undefined)}><WorkbenchCheckbox
             label={<span className="sr-only">{deviceLabel(device)} access to {app.label}{ownApp ? " - Always allowed on this device" : ""}</span>}
             checked={ownApp || policy.grants.some(grant => grant.deviceNodeId === device.nodeId && grant.appNodeId === app.nodeId)}
             disabled={ownApp || busy || !canEdit(app.nodeId) || stale} onChange={checked => {

@@ -5,6 +5,7 @@
 "use client";
 
 import { useWorkbenchAppConnectionInterrupted } from "../../workbench/app/WorkbenchAppRpcContext";
+import { tooltip } from "../ui/tooltip-attributes";
 import LoaderIcon from "./LoaderIcon";
 
 // Observations hold their last values through a drop, so this is the one place an outage is announced.
@@ -16,7 +17,7 @@ export default function WorkbenchConnectionSpinner() {
     <span
       className="inline-flex shrink-0 animate-delayed-fade-in text-danger motion-reduce:animate-none"
       role="status"
-      title="Reconnecting to Workbench…"
+      {...tooltip("Reconnecting to Workbench…")}
     >
       <LoaderIcon size={16} />
       <span className="sr-only">Reconnecting to Workbench</span>

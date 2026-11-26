@@ -7,12 +7,13 @@
 import { useState } from "react";
 import type { WorkbenchStatsSectionData } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import { useWorkbenchProjectNavigation } from "../../../../workbench/navigation/use-workbench-project-navigation";
-import WorkbenchThreadHoverTooltip from "../../WorkbenchThreadHoverTooltip";
+import { threadHoverTooltip } from "../../thread-hover-tooltip";
 import useStats from "../use-stats";
 import Skeleton, { statsRevealClassName } from "../../../ui/Skeleton";
 import { compactNumber, formatMoney, providerLabel, statsModelName } from "../stats-formatters";
 import { statsThreadIdentity } from "../stats-thread-identity";
 import { statsModelHueStyle } from "./stats-model-colours";
+import { tooltip } from "../../../ui/tooltip-attributes";
 
 type Thread = WorkbenchStatsSectionData<"usage">["topThreads"][number];
 
@@ -60,14 +61,13 @@ export default function WorkbenchStatsThreadRanking({ modelHues, threads }: {
           <li className="list-none rounded-md px-2 pb-2 pt-1.5" key={key}>
             <div className="flex min-w-0 items-baseline justify-between gap-3 text-[0.8rem]">
               <span className="flex min-w-0 items-baseline gap-2">
-                <WorkbenchThreadHoverTooltip thread={isLocal(thread.daemonId) ? statsThreadIdentity(thread) : null} title={thread.title || thread.threadId}>
-                  <a
-                    className="min-w-0 truncate rounded-sm font-medium text-text hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
-                    href={projectHref(threadRoute(thread))}
-                  >
-                    {thread.title || thread.threadId}
-                  </a>
-                </WorkbenchThreadHoverTooltip>
+                <a
+                  className="min-w-0 truncate rounded-sm font-medium text-text hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
+                  href={projectHref(threadRoute(thread))}
+                  {...threadHoverTooltip({ thread: isLocal(thread.daemonId) ? statsThreadIdentity(thread) : null, title: thread.title || thread.threadId })}
+                >
+                  {thread.title || thread.threadId}
+                </a>
                 <span className="min-w-0 shrink-[4] truncate text-[0.72rem] text-fg/muted">
                   {showProjects ? `${projectName(thread.projectId, thread.daemonId)} · ` : ""}
                   {names.map((name, index) => (
@@ -105,7 +105,7 @@ export default function WorkbenchStatsThreadRanking({ modelHues, threads }: {
                       key={segment.key}
                       onPointerEnter={() => setHovered({ thread: key, model: name })}
                       style={{ ...statsModelHueStyle(hue), flexGrow: measure(segment) }}
-                      title={`${statsModelName(segment.model)} · ${metric === "cost" ? formatMoney(segment.costUsd) : compactNumber(segment.tokens)}`}
+                      {...tooltip(`${statsModelName(segment.model)} · ${metric === "cost" ? formatMoney(segment.costUsd) : compactNumber(segment.tokens)}`)}
                     />
                   );
                 })}

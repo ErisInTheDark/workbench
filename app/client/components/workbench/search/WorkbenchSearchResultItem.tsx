@@ -10,6 +10,7 @@
 import type { ComponentType, ReactNode } from "react";
 import type { WorkbenchSearchKind, WorkbenchSearchResult } from "workbench-shared/workbench/search/workbench-search";
 import { FileIcon, GearIcon, MessagesCircleIcon, ProjectIcon, SparkleIcon, type IconProps } from "../workbench-icons";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 const RESULT_PRESENTATION: Record<WorkbenchSearchKind, {
   filter: string;
@@ -37,7 +38,7 @@ export function WorkbenchSearchExcerpt({ result }: { result: Extract<WorkbenchSe
   const text = result.excerpt?.text ?? result.detail;
   if (!text) return null;
   return (
-    <span className="line-clamp-2 break-words leading-[1.45]" title={text}>
+    <span className="line-clamp-2 break-words leading-[1.45]" {...tooltip(text)}>
       {result.excerpt ? <span className="font-medium text-text/80">{result.excerpt.role === "user" ? "You" : "Agent"} · </span> : null}
       {text}
     </span>
@@ -70,7 +71,7 @@ export default function WorkbenchSearchResultItem({
       id={id}
       onClick={onActivate}
       role="option"
-      title={thread ? undefined : result.detail || undefined}
+      {...tooltip(thread ? undefined : result.detail)}
       type="button"
     >
       <svg

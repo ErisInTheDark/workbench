@@ -80,7 +80,6 @@ export default function ThreadBubbleCopyButton({
         onClick={(event) => {
           copyMarkdown(event.currentTarget);
         }}
-        title="Copy message"
       >
         <span className="block group-data-[thread-bubble-copy-state=copied]:hidden group-data-[thread-bubble-copy-state=failed]:hidden">
           <CopyIcon size={16} />

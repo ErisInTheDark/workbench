@@ -18,6 +18,7 @@ import type {
 import WorkbenchMenuSurface from "./WorkbenchMenuSurface";
 import WorkbenchMenuAction from "./WorkbenchMenuAction";
 import { WorkbenchCheckboxMarker } from "./WorkbenchCheckbox";
+import { tooltip } from "../ui/tooltip-attributes";
 
 const CONTEXT_MENU_VIEWPORT_PADDING = 8;
 
@@ -205,7 +206,7 @@ export default function WorkbenchContextMenuSurface({
                           role="menuitemcheckbox"
                           aria-checked={entry.checked}
                           disabled={entry.disabled}
-                          title={entry.title ?? entry.label}
+                          {...tooltip(entry.tooltip ?? entry.label, { placement: "right" })}
                           className="!py-1.5 pl-9"
                           onClick={() => { if (!entry.disabled) item.onToggle([entry.id], !entry.checked); }}
                         >
@@ -235,7 +236,7 @@ export default function WorkbenchContextMenuSurface({
                     role={role}
                     aria-checked={item.presentation === "actions" ? undefined : control.checked}
                     aria-label={control.label}
-                    title={control.label}
+                    {...tooltip(control.label)}
                     disabled={control.disabled}
                     data-checked={control.checked}
                     data-tone={control.tone ?? "default"}

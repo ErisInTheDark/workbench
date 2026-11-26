@@ -100,7 +100,6 @@ export default function SandboxNetworkSettings ({
           type="button"
           label={`Reset ${setting.label} to global`}
           display="hover-border"
-          title={`Reset ${setting.label} to global`}
           className="absolute top-1/2 right-3 -translate-y-1/2 lg:-right-12"
           disabled={isLoading}
           onClick={() => {

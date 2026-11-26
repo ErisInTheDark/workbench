@@ -53,14 +53,14 @@ export interface WorkbenchContextMenuSeparator {
   kind: "separator";
 }
 
-/** One checkbox leaf; `note` is muted trailing text, `title` hover text (defaults to `label`). */
+/** One checkbox leaf; `note` is muted trailing text, `tooltip` hover text (defaults to `label`). */
 export interface WorkbenchContextMenuChecklistItem {
   checked: boolean;
   disabled?: boolean;
   id: string;
   label: string;
   note?: string;
-  title?: string;
+  tooltip?: string;
 }
 
 /** Scrollable two-level checklist; group rows show and toggle their enabled items. The menu stays open. */

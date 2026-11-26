@@ -1,10 +1,11 @@
 /*
  * Default export:
- * - WorkbenchBrowserApp: own the app-wide stats store and select the ordinary Workbench SPA (inside its drag, search and composer profile owners) or chrome-free
+ * - WorkbenchBrowserApp: own the app-wide stats store and delegated tooltips, and select the ordinary Workbench SPA (inside its drag, search and composer profile owners) or chrome-free
  *   thread rendering surface from browser location.
  */
 import { useEffect, useLayoutEffect, useState } from "react";
 
+import DelegatedTooltips from "./components/ui/DelegatedTooltips.tsx";
 import AgentThreadViewer from "./components/workbench/thread-view/AgentThreadViewer.tsx";
 import ThreadRenderLab from "./components/workbench/thread-view/ThreadRenderLab.tsx";
 import Workbench from "./components/workbench.tsx";
@@ -128,6 +129,7 @@ export default function WorkbenchBrowserApp({
       <WorkbenchClientStateProvider controller={controller}>
       <WorkbenchStatsProvider value={stats}>
         {content}
+        <DelegatedTooltips />
       </WorkbenchStatsProvider>
       </WorkbenchClientStateProvider>
     </WorkbenchAppRpcContext.Provider>

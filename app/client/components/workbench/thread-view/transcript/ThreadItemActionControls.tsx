@@ -14,6 +14,7 @@ import { getWorkbenchInputState } from "workbench-shared/workbench/thread/thread
 import { PlayIcon, RefreshCwIcon, StopIcon, XIcon } from "../../workbench-icons";
 import { threadBubbleControlClassName } from "../ThreadBubbleCopyButton";
 import ThreadItemActionsContext from "../ThreadItemActionsContext";
+import { tooltip } from "../../../ui/tooltip-attributes";
 
 type UserMessageItem = Extract<ThreadItem, { type: "userMessage" }>;
 
@@ -42,7 +43,7 @@ function ThreadItemActionError({ error }: { error: string | null }) {
     <span
       className="max-w-[18rem] truncate rounded-full bg-[color-mix(in_srgb,var(--text)_4%,var(--bg))] px-2 py-1 text-[0.72em] leading-tight text-danger"
       role="alert"
-      title={error}
+      {...tooltip(error)}
     >
       {error}
     </span>
@@ -80,7 +81,7 @@ export function UndeliveredSteerActions({ items, subject = "steer", beforeDismis
         className={`${threadBubbleControlClassName} disabled:opacity-50`}
         disabled={busy}
         onClick={() => runAll(actions.resendSteer)}
-        title={`Resend ${label}`}
+        {...tooltip(`Resend ${label}`)}
       >
         <RefreshCwIcon size={16} />
       </button>
@@ -90,7 +91,7 @@ export function UndeliveredSteerActions({ items, subject = "steer", beforeDismis
         className={`${threadBubbleControlClassName} disabled:opacity-50`}
         disabled={busy}
         onClick={() => runAll(actions.dismissSteer, beforeDismiss)}
-        title={`Dismiss ${label}`}
+        {...tooltip(`Dismiss ${label}`)}
       >
         <XIcon size={16} />
       </button>
@@ -112,7 +113,7 @@ export function ThreadShellStartNowAction({ itemId }: { itemId: string }) {
         className={`${threadBubbleControlClassName} disabled:opacity-50`}
         disabled={busy}
         onClick={() => run(() => actions.startShellNow(itemId))}
-        title={label}
+        {...tooltip(label)}
       >
         <PlayIcon size={14} />
       </button>
@@ -133,7 +134,7 @@ export function ThreadCallStopAction({ itemId, label }: { itemId: string; label:
         className={`${threadBubbleControlClassName} hover:text-danger focus-visible:text-danger disabled:opacity-50`}
         disabled={busy}
         onClick={() => run(() => actions.stopCall(itemId))}
-        title={label}
+        {...tooltip(label)}
       >
         <StopIcon size={14} />
       </button>

@@ -1,17 +1,16 @@
 /*
  * Exports:
- * - No production exports; regression wards protect tooltip wrapper markup, positioning clamps, and pointer-safe interaction. Keywords: tooltip, portal, hover, viewport.
+ * - No production exports; regression wards protect tooltip positioning clamps, mouse-only activation and pointer-safe
+ *   interaction.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderToStaticMarkup } from "react-dom/server";
 
 import {
   getTooltipPosition,
   isTooltipPointerSupported,
   isPointWithinTooltipArea,
 } from "./tooltip-geometry";
-import Tooltip from "./Tooltip";
 
 const triggerRect = {
   bottom: 140,
@@ -21,15 +20,6 @@ const triggerRect = {
   top: 100,
   width: 200,
 };
-
-test("tooltip clones its trigger without adding wrapper markup", () => {
-  const html = renderToStaticMarkup(
-    <Tooltip content={<span>Details</span>}>
-      <button type="button">Open</button>
-    </Tooltip>,
-  );
-  assert.equal(html, "<button type=\"button\">Open</button>");
-});
 
 test("hover tooltips activate only for mouse pointers", () => {
   assert.equal(isTooltipPointerSupported("mouse"), true);

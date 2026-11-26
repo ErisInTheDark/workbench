@@ -11,6 +11,7 @@ import { formatPercent, statsModelName } from "../stats-formatters";
 import { statsModelHueStyle } from "../usage/stats-model-colours";
 import { runAverages, runModelKey, runPhaseShade, type RunModelsProps } from "./run-groups";
 import { formatRunValue } from "./run-scale";
+import { tooltip } from "../../../ui/tooltip-attributes";
 
 /** Each column's value sits above it inside the plot, so columns and the average line scale within what is left. */
 const VALUE_LABEL_ROOM = "1.4rem";
@@ -110,7 +111,7 @@ export default function RunLeaderboard({ hues, metric, models }: RunModelsProps)
                   ))}
                 </span>
                 {/* Zero intrinsic width: the name wraps within its columns instead of widening the gap to the next model. */}
-                <span className="line-clamp-2 w-0 min-w-full text-center text-[0.72rem] font-medium leading-tight text-text wrap-anywhere" title={model.model ?? undefined}>
+                <span className="line-clamp-2 w-0 min-w-full text-center text-[0.72rem] font-medium leading-tight text-text wrap-anywhere" {...tooltip(model.model)}>
                   {statsModelName(model.model)}
                 </span>
               </li>

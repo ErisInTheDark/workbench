@@ -5,6 +5,7 @@
  */
 import type { StatsRunModel } from "workbench-shared/workbench/stats/workbench-stats-runs-contract";
 import PressDragMenu from "../../../ui/PressDragMenu";
+import { tooltip } from "../../../ui/tooltip-attributes";
 import { statsModelName, statsModelSource } from "../stats-formatters";
 import { statsModelHueStyle } from "../usage/stats-model-colours";
 
@@ -21,7 +22,7 @@ export default function RunGroupName({ effort, hue, model, onEffort }: {
   const name = statsModelName(model.model);
   const runs = (count: number) => <span className="pl-4 tabular-nums text-fg/muted">{count} {count === 1 ? "run" : "runs"}</span>;
   return (
-    <span className="flex min-w-0 items-center gap-2 text-[0.8rem]" title={`${model.model ?? "Unknown model"} · ${statsModelSource(model.provider, model.model)}`}>
+    <span className="flex min-w-0 items-center gap-2 text-[0.8rem]" {...tooltip(`${model.model ?? "Unknown model"} · ${statsModelSource(model.provider, model.model)}`)}>
       <span
         aria-hidden="true"
         className={`size-2 shrink-0 rounded-full [--hue-chroma:55%] ${hue === undefined ? "bg-fg/40" : "bg-hue-[var(--model-hue)]"}`}
@@ -29,7 +30,7 @@ export default function RunGroupName({ effort, hue, model, onEffort }: {
       />
       <span className="min-w-0 truncate font-medium text-text">{name}</span>
       {model.efforts.length === 1 ? (
-        <span className={PILL} title="Reasoning effort">{model.efforts[0]!.effort}</span>
+        <span className={PILL} {...tooltip("Reasoning effort")}>{model.efforts[0]!.effort}</span>
       ) : model.efforts.length ? (
         <PressDragMenu
           align="start"

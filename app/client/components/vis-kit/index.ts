@@ -1,6 +1,6 @@
 /*
  * Exports: the `workbench/kit` module that kit-context vis files import.
- * - Workbench UI: Disclosure/DisclosureStaticRow, MarkdownRender, IconButton, PrimaryButton, RadioRow, Tooltip,
+ * - Workbench UI: Disclosure/DisclosureStaticRow, MarkdownRender, IconButton, PrimaryButton, RadioRow, tooltip(),
  *   PressDragMenu, PressDragSlider, StepSlider, OptionCards/OptionCard, FormSection, Tabs/Tab, ShareList, Sparkline,
  *   StreamChart, LineChart, Skeleton, every Workbench icon, and SvgIcon for drawing others (outlined or filled).
  * - Kit: Options/Option (tabs over alternatives, the pick synced), Section, Compare, Stat, Callout, Table, Swatch.
@@ -22,7 +22,7 @@ export { default as Sparkline } from "../ui/Sparkline";
 export { default as StepSlider } from "../ui/StepSlider";
 export { default as StreamChart, type StatsStreamSeries as StreamSeries } from "../ui/StreamChart";
 export { default as Tabs, Tab } from "../ui/Tabs";
-export { default as Tooltip } from "../ui/Tooltip";
+export { tooltip } from "../ui/tooltip-attributes";
 export * from "../workbench/workbench-icons";
 export { default as SvgIcon, type SvgIconMode } from "../workbench/SvgIcon";
 export { default as Options, Option } from "./Options";

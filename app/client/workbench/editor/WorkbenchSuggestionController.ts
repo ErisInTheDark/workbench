@@ -278,7 +278,7 @@ function WorkbenchSuggestionController(options: WorkbenchSuggestionControllerOpt
   function createAction(id: string, action: "accept" | "reject", label: string) {
     const button = createElement(`${ROW_ATTRIBUTE}-action`, "button") as HTMLButtonElement;
     button.type = "button";
-    button.title = label;
+    button.setAttribute("data-tooltip", label);
     button.setAttribute("aria-label", label);
     button.dataset.suggestionAction = action;
     button.append(createCheckIcon());

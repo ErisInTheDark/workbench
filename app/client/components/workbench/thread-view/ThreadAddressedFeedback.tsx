@@ -13,7 +13,6 @@ import { composerReferenceKey } from "workbench-shared/workbench/thread/composer
 import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbench/thread/thread-addressed-feedback";
 import IconButton from "../../ui/IconButton";
 import PrimaryButton from "../../ui/PrimaryButton";
-import Tooltip from "../../ui/Tooltip";
 import { setFeedbackReportsState } from "../stats/workspaces/feedback-report-mutations";
 import { WorkbenchFeedbackReportDisplay } from "../stats/workspaces/WorkbenchStatsFeedbackReport";
 import WorkbenchStatsFeedbackTag from "../stats/workspaces/WorkbenchStatsFeedbackTag";
@@ -23,6 +22,7 @@ import { CheckIcon, MegaphoneIcon, UnlinkIcon } from "../workbench-icons";
 import ThreadReferenceDraggable from "./ThreadReferenceDraggable";
 import { threadTodoRowClassNames as row } from "./ThreadTodoPanel";
 import type { ThreadReferenceSelection } from "./use-thread-reference-selection";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 const BULK_HOLD_MS = 700;
 
@@ -70,7 +70,7 @@ export default function ThreadAddressedFeedback ({ feedback, onDetach, selection
               holdToConfirmMs={BULK_HOLD_MS}
               onClick={() => void run(feedback, false)}
               shape="compact"
-              title="Hold to detach every report from this thread; the reports stay open"
+              {...tooltip("Hold to detach every report from this thread; the reports stay open")}
             >
               <UnlinkIcon className="mr-1.5" size={14} />Detach all
             </PrimaryButton>
@@ -79,7 +79,7 @@ export default function ThreadAddressedFeedback ({ feedback, onDetach, selection
               holdToConfirmMs={BULK_HOLD_MS}
               onClick={() => void run(feedback, true)}
               shape="compact"
-              title="Hold to resolve every report and detach them from this thread"
+              {...tooltip("Hold to resolve every report and detach them from this thread")}
             >
               <CheckIcon className="mr-1.5" size={14} />Resolve all
             </PrimaryButton>
@@ -118,20 +118,15 @@ export default function ThreadAddressedFeedback ({ feedback, onDetach, selection
                   </button>
                 )}
               </ThreadReferenceDraggable>
-              <Tooltip
-                content={(
-                  <div className="max-h-[min(24rem,60vh)] w-max max-w-[min(32rem,80vw)] overflow-auto text-[0.84rem] text-text">
-                    <WorkbenchFeedbackReportDisplay category={report.category} clamp={false} report={report.report} title={report.title} />
-                    <p className="m-0 mt-2 text-[0.74rem] text-fg/muted">{report.author} · {report.thread}</p>
-                  </div>
-                )}
-                placement="top"
-              >
-                <span className={`${row.text} flex items-center gap-2`} tabIndex={0}>
-                  <WorkbenchStatsFeedbackTag category={report.category} size="compact" />
-                  <span className="min-w-0 truncate">{report.title}</span>
-                </span>
-              </Tooltip>
+              <span className={`${row.text} flex items-center gap-2`} tabIndex={0} {...tooltip((
+                <div className="max-h-[min(24rem,60vh)] w-max max-w-[min(32rem,80vw)] overflow-auto text-[0.84rem] text-text">
+                  <WorkbenchFeedbackReportDisplay category={report.category} clamp={false} report={report.report} title={report.title} />
+                  <p className="m-0 mt-2 text-[0.74rem] text-fg/muted">{report.author} · {report.thread}</p>
+                </div>
+              ), { placement: "top" })}>
+                <WorkbenchStatsFeedbackTag category={report.category} size="compact" />
+                <span className="min-w-0 truncate">{report.title}</span>
+              </span>
               <span className="flex shrink-0 items-center">
                 <IconButton
                   disabled={pending}

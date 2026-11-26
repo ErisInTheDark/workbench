@@ -7,7 +7,7 @@
 
 import type { WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
 import { paceHeadroom, refillOutlook, windowPace } from "../../workbench/rate-limit-pace";
-import Tooltip from "../ui/Tooltip";
+import { tooltip } from "../ui/tooltip-attributes";
 import StatsTrend from "./stats/StatsTrend";
 
 const percent = (value: number) => `${Math.round(Math.abs(value))}%`;
@@ -35,8 +35,8 @@ export default function RateLimitPaceTrend({ now, quiet = false, spentPerDay = n
   const arrow = <StatsTrend better="up" change={headroom} label={percent(headroom)} size={12} steady={1} />;
   if (quiet) return <span className="inline-flex self-center opacity-70 saturate-[.35]">{arrow}</span>;
   return (
-    <Tooltip content={<span className="text-[0.76rem]">{about}</span>}>
-      <span className="inline-flex cursor-default self-center">{arrow}</span>
-    </Tooltip>
+    <span className="inline-flex cursor-default self-center" {...tooltip(<span className="text-[0.76rem]">{about}</span>, { placement: "right" })}>
+      {arrow}
+    </span>
   );
 }

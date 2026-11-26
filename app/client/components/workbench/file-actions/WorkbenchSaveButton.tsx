@@ -6,7 +6,7 @@
 "use client";
 
 import IconButton from "../../ui/IconButton";
-import { CommandTooltip } from "../markdown-editor/MarkdownEditorToolbar";
+import { commandTooltip, EDITOR_TOOLTIP } from "../markdown-editor/MarkdownEditorToolbar";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import { SaveAsIcon, SaveIcon } from "../workbench-icons";
 
@@ -34,23 +34,22 @@ export default function WorkbenchSaveButton({
   const shiftHeld = useNonTextInputShiftKey({ allowWhileTextInputFocused: true });
   const saveAs = onSaveAs ? saveAsOnly || shiftHeld : false;
   return (
-    <CommandTooltip command={saveAs ? "save-as" : "save"}>
-      <IconButton
-        type="button"
-        title=""
-        label={saveAs ? "Save as" : "Save current file"}
-        size="small"
-        display="hover-border"
-        data-invalid={invalid ? "true" : "false"}
-        disabled={saveAs ? saveAsDisabled : saveDisabled}
-        pendingHalo={saving}
-        onClick={(event) => {
-          if (onSaveAs && (saveAs || event.shiftKey)) onSaveAs();
-          else onSave();
-        }}
-      >
-        {saveAs ? <SaveAsIcon size={16} /> : <SaveIcon size={16} />}
-      </IconButton>
-    </CommandTooltip>
+    <IconButton
+      type="button"
+      tooltip={commandTooltip(saveAs ? "save-as" : "save")}
+      tooltipOptions={EDITOR_TOOLTIP}
+      label={saveAs ? "Save as" : "Save current file"}
+      size="small"
+      display="hover-border"
+      data-invalid={invalid ? "true" : "false"}
+      disabled={saveAs ? saveAsDisabled : saveDisabled}
+      pendingHalo={saving}
+      onClick={(event) => {
+        if (onSaveAs && (saveAs || event.shiftKey)) onSaveAs();
+        else onSave();
+      }}
+    >
+      {saveAs ? <SaveAsIcon size={16} /> : <SaveIcon size={16} />}
+    </IconButton>
   );
 }

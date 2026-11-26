@@ -60,7 +60,7 @@ unsandboxed, so they never saw it. Pages now load from a dedicated vis origin th
 - Kit (`workbench/kit`):
   - layout: `Section`, `Compare` (columns 2-4), `Stat`, `Table`, `Swatch`, `Callout` (Markdown in thread notice style)
   - options: `Options label id?` wrapping direct `Option title value?` children (children = that option's preview)
-  - Workbench UI: `Disclosure`, `MarkdownRender`, `IconButton`, `PrimaryButton`, `RadioRow`, `Tooltip`, `PressDragMenu`, `PressDragSlider`, `StepSlider`, `OptionCards`/`OptionCard`, `FormSection`, `Tabs`/`Tab`, `ShareList`, `Sparkline`, `StreamChart`, `LineChart`, `Skeleton`, all icons (`XIcon`, ...), `SvgIcon size? mode?="stroke"|"fill" viewBox?` for other icons (children = paths)
+  - Workbench UI: `Disclosure`, `MarkdownRender`, `IconButton`, `PrimaryButton`, `RadioRow`, `{...tooltip(content, options?)}` (hover content, spread on the element), `PressDragMenu`, `PressDragSlider`, `StepSlider`, `OptionCards`/`OptionCard`, `FormSection`, `Tabs`/`Tab`, `ShareList`, `Sparkline`, `StreamChart`, `LineChart`, `Skeleton`, all icons (`XIcon`, ...), `SvgIcon size? mode?="stroke"|"fill" viewBox?` for other icons (children = paths)
   - state: `useVisState(id, initial)`
 - Transcript (`workbench/kit/thread`): `ThreadPreview items matchers? components?`, real Workbench transcript from render-lab shorthand items (command strings, `{ type: "userMessage" | "agentMessage", text }`, `{ type: "mcpToolCall", server, tool, arguments, result?, status?, error? }`); pass a skill's matcher files and components to preview its MCP calls. Your screenshots/snapshots show every card and step open; the user's view stays collapsed like the app
 

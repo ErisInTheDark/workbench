@@ -2,14 +2,14 @@
  * Exports:
  * - WorkbenchShellTabFrameProps: the strip's facts for one tab: destination, focus, preview state and its actions.
  * - default WorkbenchShellTab: one shell tab pill; a real link to its destination, italic while it is the preview tab,
- *   with a close control (an amber asterisk while unsaved), middle-click close, double-click or double-tap to keep open, and a
- *   context menu.
+ *   with a close control (an amber asterisk while unsaved), middle-click close, double-click or double-tap to keep open, a
+ *   context menu and optional hover content.
  */
 "use client";
 
-import { useRef, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
-import type Tooltip from "../../ui/Tooltip";
+import type { TooltipAttributes } from "../../ui/tooltip-attributes";
 import ContextMenuCapability from "../ContextMenuCapability";
 import type { WorkbenchContextMenuAction } from "../WorkbenchContextMenuContext";
 import { AsteriskIcon, XIcon } from "../workbench-icons";
@@ -25,8 +25,8 @@ export interface WorkbenchShellTabFrameProps {
 }
 
 export default function WorkbenchShellTab({
-  actions = [], dirty = false, href, icon, label, onClose, onKeepOpen, onSelectedActivate, preview, project, selected,
-  tab, title, wrap,
+  actions = [], dirty = false, hover, href, icon, label, onClose, onKeepOpen, onSelectedActivate, preview, project, selected,
+  tab,
 }: WorkbenchShellTabFrameProps & {
   /** Extra context-menu actions, such as renaming a thread. */
   actions?: WorkbenchContextMenuAction[];
@@ -37,9 +37,8 @@ export default function WorkbenchShellTab({
   project?: ReactNode;
   /** Double-activating an already kept, focused tab, such as starting a rename. */
   onSelectedActivate?: () => void;
-  title?: string;
-  /** Wraps the pill element, such as in a hover tooltip that needs the element itself as its trigger. */
-  wrap?: (tab: ComponentProps<typeof Tooltip>["children"]) => ReactElement;
+  /** `tooltip()` props for the whole pill. */
+  hover?: TooltipAttributes;
 }) {
   const lastTap = useRef<WorkbenchTabTap | null>(null);
   const activateTwice = () => {
@@ -55,8 +54,9 @@ export default function WorkbenchShellTab({
       { id: "close", label: "Close", onSelect: onClose },
     ],
   };
-  const element = (
+  return <ContextMenuCapability menu={menu}>
     <div
+      {...hover}
       className={`
         group/shell-tab relative flex min-h-[2.875rem] max-w-[11rem] shrink-0 md:max-w-[15rem] items-center rounded-lg py-1 pl-2.5 pr-1
         text-[0.88rem]
@@ -89,7 +89,6 @@ export default function WorkbenchShellTab({
           } else lastTap.current = tap;
         }}
         role="tab"
-        title={title}
       >
         <span className="inline-flex items-center">{icon}</span>
         <span className="truncate">{label}</span>
@@ -117,6 +116,5 @@ export default function WorkbenchShellTab({
         )}
       </button>
     </div>
-  );
-  return <ContextMenuCapability menu={menu}>{wrap ? wrap(element) : element}</ContextMenuCapability>;
+  </ContextMenuCapability>;
 }

@@ -11,7 +11,7 @@ import type { ReactNode } from "react";
 
 import IconButton from "../../ui/IconButton";
 import PrimaryButton from "../../ui/PrimaryButton";
-import Tooltip from "../../ui/Tooltip";
+import { tooltip } from "../../ui/tooltip-attributes";
 import {
   presenceHiddenClassName, presenceMotionClassName, presenceShownClassName, textSwapMotionClassName,
 } from "../../../tailwind/enter-motion-classes";
@@ -68,32 +68,32 @@ function DevicesButton({ attention, joined, afterDisabled, pressed, onOpen }: {
       `} />
     </span>
   );
-  return (
-    <Tooltip content={attention.length ? <DeviceAttention devices={attention} /> : "Every device's reloads and updates"}>
-      {joined ? (
-        <PrimaryButton
-          aria-label="Open reloads and updates"
-          aria-pressed={pressed}
-          className={`${SEGMENT} !pl-2 !pr-2.5 ${afterDisabled ? "after:!hidden" : ""}`}
-          onClick={onOpen}
-          segment="end"
-          shape="compact"
-        >
-          {glyph}
-        </PrimaryButton>
-      ) : (
-        <IconButton
-          aria-pressed={pressed}
-          display="bare"
-          label="Open reloads and updates"
-          onClick={onOpen}
-          shape="pill"
-          size="small"
-        >
-          <span className="inline-flex items-center px-1.5">{glyph}</span>
-        </IconButton>
-      )}
-    </Tooltip>
+  const hover = attention.length ? <DeviceAttention devices={attention} /> : "Every device's reloads and updates";
+  return joined ? (
+    <PrimaryButton
+      {...tooltip(hover, { placement: "right" })}
+      aria-label="Open reloads and updates"
+      aria-pressed={pressed}
+      className={`${SEGMENT} !pl-2 !pr-2.5 ${afterDisabled ? "after:!hidden" : ""}`}
+      onClick={onOpen}
+      segment="end"
+      shape="compact"
+    >
+      {glyph}
+    </PrimaryButton>
+  ) : (
+    <IconButton
+      aria-pressed={pressed}
+      display="bare"
+      label="Open reloads and updates"
+      tooltip={hover}
+      tooltipOptions={{ placement: "right" }}
+      onClick={onOpen}
+      shape="pill"
+      size="small"
+    >
+      <span className="inline-flex items-center px-1.5">{glyph}</span>
+    </IconButton>
   );
 }
 
@@ -145,20 +145,19 @@ export default function WorkbenchReloadFooterPill({ local, remotes, tabOutOfDate
           </PrimaryButton>
         ) : null}
         {update ? (
-          <Tooltip content={<UpdateImpactTip plan={update} />}>
-            <PrimaryButton
-              className={SEGMENT}
-              disabled={disabled}
-              holdToConfirmMs={updateDanger ? Math.max(update.holdMs, plan.reload?.holdMs ?? 0) : update.holdMs}
-              onClick={() => request(() => ports.pull(!pullOnly))}
-              segment={plan.reload ? "middle" : "start"}
-              shape="compact"
-              tone={updateDanger ? "danger" : "default"}
-            >
-              <ArrowDownIcon size={14} />
-              <span className="ml-0.5">{pullOnly ? `Pull ${update.count}` : plan.reload ? update.count : `Update ${update.count}`}</span>
-            </PrimaryButton>
-          </Tooltip>
+          <PrimaryButton
+            {...tooltip(<UpdateImpactTip plan={update} />, { placement: "right" })}
+            className={SEGMENT}
+            disabled={disabled}
+            holdToConfirmMs={updateDanger ? Math.max(update.holdMs, plan.reload?.holdMs ?? 0) : update.holdMs}
+            onClick={() => request(() => ports.pull(!pullOnly))}
+            segment={plan.reload ? "middle" : "start"}
+            shape="compact"
+            tone={updateDanger ? "danger" : "default"}
+          >
+            <ArrowDownIcon size={14} />
+            <span className="ml-0.5">{pullOnly ? `Pull ${update.count}` : plan.reload ? update.count : `Update ${update.count}`}</span>
+          </PrimaryButton>
         ) : null}
       </>;
     }
@@ -177,7 +176,7 @@ export default function WorkbenchReloadFooterPill({ local, remotes, tabOutOfDate
   const pill = <>
     {main ? (
       <span className={`flex ${textSwapMotionClassName}`} key={mainKind}>
-        {explanation ? <Tooltip content={explanation}><span className="flex">{main}</span></Tooltip> : main}
+        {explanation ? <span className="flex" {...tooltip(explanation, { placement: "right" })}>{main}</span> : main}
       </span>
     ) : null}
     <DevicesButton

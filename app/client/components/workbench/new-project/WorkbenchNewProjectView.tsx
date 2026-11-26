@@ -32,6 +32,7 @@ import WorkbenchSettingsContextRow from "../WorkbenchSettingsContextRow";
 import WorkbenchTextField from "../WorkbenchTextField";
 import { displayFolderPath, FolderPickerState } from "./folder-picker-state";
 import WorkbenchFolderPicker from "./WorkbenchFolderPicker";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 const TEMPLATES: readonly { id: ProjectTemplate; label: string }[] = [
   { id: "none", label: "None" },
@@ -183,7 +184,7 @@ export default function WorkbenchNewProjectView ({ route }: WorkbenchRouteViewPr
       <div className="mt-6 flex items-center justify-between gap-3 pb-10 pt-3">
         <p
           role={error ? "alert" : "status"}
-          title={error || status || shownDestination || undefined}
+          {...tooltip(error || status || shownDestination)}
           className={`m-0 min-w-0 truncate ${error ? "text-danger" : "text-fg/muted"}`}
         >{error || status || shownDestination}</p>
         <PrimaryButton type="submit" className="shrink-0" disabled={!destination || creating} pendingHalo={creating}>

@@ -12,7 +12,7 @@ import { useWorkbenchProjectNavigation } from "../../workbench/navigation/use-wo
 import { describeThreadEntry } from "./thread-entry-presentation";
 import { useThread } from "./use-thread";
 import WorkbenchClientContext from "./workbench-client-context";
-import WorkbenchThreadHoverTooltip from "./WorkbenchThreadHoverTooltip";
+import { threadHoverTooltip } from "./thread-hover-tooltip";
 import WorkbenchThreadListItem from "./WorkbenchThreadListItem";
 
 interface WorkbenchThreadButtonProps {
@@ -48,29 +48,31 @@ function LoadedWorkbenchThreadButton({ fallback, inline = false, label, relation
     : { kind: "provider", threadId: entry.threadId });
   if (label) {
     return (
-      <WorkbenchThreadHoverTooltip thread={{ projectId, threadId: entry.threadId }} title={entry.title}>
-        <a className="rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft" data-thread-button="label" href={projectHref(route)}>
-          {label}
-        </a>
-      </WorkbenchThreadHoverTooltip>
+      <a
+        className="rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
+        data-thread-button="label"
+        href={projectHref(route)}
+        {...threadHoverTooltip({ thread: { projectId, threadId: entry.threadId }, title: entry.title })}
+      >
+        {label}
+      </a>
     );
   }
   if (inline) {
     const shown = describeThreadEntry(entry, {});
     return (
-      <WorkbenchThreadHoverTooltip thread={{ projectId, threadId: entry.threadId }} title={entry.title}>
-        <a
-          className="
-            inline-flex max-w-64 items-baseline gap-1 rounded-[0.4rem] bg-fg/5 px-1.5 align-baseline text-[0.92em] text-text
-            no-underline transition hover:bg-fg/9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
-          "
-          data-thread-button="inline"
-          href={projectHref(route)}
-        >
-          <shown.Icon className={`shrink-0 self-center ${shown.statusClassName ?? ""}`} size={14} />
-          <span className="min-w-0 truncate">{entry.title || "Thread"}</span>
-        </a>
-      </WorkbenchThreadHoverTooltip>
+      <a
+        className="
+          inline-flex max-w-64 items-baseline gap-1 rounded-[0.4rem] bg-fg/5 px-1.5 align-baseline text-[0.92em] text-text
+          no-underline transition hover:bg-fg/9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
+        "
+        data-thread-button="inline"
+        href={projectHref(route)}
+        {...threadHoverTooltip({ thread: { projectId, threadId: entry.threadId }, title: entry.title })}
+      >
+        <shown.Icon className={`shrink-0 self-center ${shown.statusClassName ?? ""}`} size={14} />
+        <span className="min-w-0 truncate">{entry.title || "Thread"}</span>
+      </a>
     );
   }
   return (

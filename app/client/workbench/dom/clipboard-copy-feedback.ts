@@ -8,7 +8,6 @@ import { writeTextToClipboard } from "./clipboard";
 
 export interface CopyFeedbackNode {
   setAttribute(name: string, value: string): void;
-  title: string;
 }
 
 export interface CopyFeedbackController {
@@ -36,7 +35,7 @@ export function createCopyFeedbackController({
     const text = state === "idle" ? label : state === "copied" ? copiedLabel : "Copy failed";
     button.setAttribute("aria-label", text);
     button.setAttribute(attribute, state);
-    button.title = text;
+    button.setAttribute("data-tooltip", text);
   };
   const clear = (entry: { timer?: ReturnType<typeof setTimeout> }) => {
     if (entry.timer !== undefined) clearScheduled(entry.timer);

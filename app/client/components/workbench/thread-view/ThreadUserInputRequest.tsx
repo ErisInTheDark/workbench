@@ -51,6 +51,7 @@ import AutoCompactSendMenu from "./AutoCompactSendMenu";
 import { getQuestionnaireEnterAction } from "./thread-composer-controls";
 import useCompactSendHold, { COMPACT_SEND_HOLD_MS } from "./use-compact-send-hold";
 import { questionnaireDraftResponse } from "./questionnaire-draft-response";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 function joinClasses (...values: Array<string | false | null | undefined>) {
   return values.filter(Boolean).join(" ");
@@ -368,7 +369,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
       className="justify-self-end"
       shape="circle"
       aria-label={submitLabel}
-      title={submitLabel}
+      {...tooltip(submitLabel)}
       pendingHalo={isSubmitting || isAttaching}
       externalHold={interactiveProps?.onCompactSendHoldChange
         ? undefined : { holding: compactSubmitHold.holding, durationMs: COMPACT_SEND_HOLD_MS }}

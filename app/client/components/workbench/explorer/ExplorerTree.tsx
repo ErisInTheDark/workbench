@@ -10,6 +10,7 @@ import { useMemo, type MouseEvent } from "react";
 
 import type { ChangeSummary, TreeNode } from "workbench-shared/types";
 import IconButton from "../../ui/IconButton";
+import { tooltip } from "../../ui/tooltip-attributes";
 import ChevronIcon from "../ChevronIcon";
 import ContextMenuCapability from "../ContextMenuCapability";
 import FileKindIcon from "../file-kind-icon";
@@ -161,7 +162,6 @@ export default function ExplorerTree({
                       label={`Create in ${node.name}`}
                       display="hover-border"
                       size="small"
-                      title={`Create in ${node.name}`}
                       className={workbenchNewEntryButtonClassName}
                       onClick={(event) => onCreateIn(event, node)}
                     >
@@ -186,8 +186,8 @@ export default function ExplorerTree({
                     type="button"
                     aria-disabled={!isOpenable}
                     disabled={!isOpenable}
-                    title={!isOpenable ? `${node.name} can't be opened in the workbench`
-                      : isNewDraft ? `${node.name} (not saved yet)` : node.name}
+                    {...tooltip(!isOpenable ? `${node.name} can't be opened in the workbench`
+                      : isNewDraft ? `${node.name} (not saved yet)` : node.name)}
                     aria-current={isCurrent ? "page" : undefined}
                     className={`
                       ${workbenchOptionRowClassName} max-w-full

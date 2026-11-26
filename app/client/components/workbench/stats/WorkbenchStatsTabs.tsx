@@ -5,11 +5,12 @@
 import { createStatsRoute, WORKBENCH_STATS_TABS, type WorkbenchStatsTab } from "workbench-shared/workbench/navigation/workbench-route";
 import { useWorkbenchProjectNavigation } from "../../../workbench/navigation/use-workbench-project-navigation";
 import Tabs, { Tab } from "../../ui/Tabs";
+import { tooltip } from "../../ui/tooltip-attributes";
 
-const LABELS: Record<WorkbenchStatsTab, { label: string; title: string }> = {
-  usage: { label: "Usage", title: "Providers, models, cost, tokens and how models compare" },
-  workspaces: { label: "Workspaces", title: "Contended files and agent feedback" },
-  tools: { label: "Tools", title: "Tool calls against the prompt tokens they cost" },
+const LABELS: Record<WorkbenchStatsTab, { label: string; tooltip: string }> = {
+  usage: { label: "Usage", tooltip: "Providers, models, cost, tokens and how models compare" },
+  workspaces: { label: "Workspaces", tooltip: "Contended files and agent feedback" },
+  tools: { label: "Tools", tooltip: "Tool calls against the prompt tokens they cost" },
 };
 
 export default function WorkbenchStatsTabs({ tab }: { tab: WorkbenchStatsTab }) {
@@ -22,7 +23,7 @@ export default function WorkbenchStatsTabs({ tab }: { tab: WorkbenchStatsTab }) 
           href={href(createStatsRoute(null, candidate))}
           key={candidate}
           selected={candidate === tab}
-          title={LABELS[candidate].title}
+          {...tooltip(LABELS[candidate].tooltip, { placement: "bottom" })}
           variant="header"
         >
           {LABELS[candidate].label}

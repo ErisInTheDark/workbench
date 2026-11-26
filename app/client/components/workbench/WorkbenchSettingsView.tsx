@@ -38,6 +38,7 @@ import WorkbenchWebSearchSettings from "./WorkbenchWebSearchSettings";
 import { WorkbenchOperationsContext } from "./WorkbenchWorkspaceContext";
 import ChevronIcon from "./ChevronIcon";
 import { ComputerIcon } from "./workbench-icons";
+import { tooltip } from "../ui/tooltip-attributes";
 
 type AppPage = "general" | "network";
 type MachinePage = "agents" | "projects";
@@ -200,7 +201,7 @@ export default function WorkbenchSettingsView({
           </div>;
         })}
         {daemons.map(item => <div key={item.id} className="pt-3">
-          <button type="button" aria-expanded={!collapsed.has(item.id)} title={item.hostname}
+          <button type="button" aria-expanded={!collapsed.has(item.id)} {...tooltip(item.hostname)}
             onClick={() => setCollapsed(current => {
               const next = new Set(current);
               if (!next.delete(item.id)) next.add(item.id);

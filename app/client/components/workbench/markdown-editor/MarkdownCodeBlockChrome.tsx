@@ -86,7 +86,6 @@ export default function MarkdownCodeBlockChrome({ client }: { client: WorkbenchF
               <IconButton
                 type="button"
                 label="Copy code block"
-                title="Copy code block"
                 display="hover-border"
                 size="compact"
                 className={copied ? (copied.ok ? "text-success" : "text-danger") : ""}
@@ -98,7 +97,6 @@ export default function MarkdownCodeBlockChrome({ client }: { client: WorkbenchF
               <IconButton
                 type="button"
                 label="Toggle code block line wrapping"
-                title="Toggle code block line wrapping"
                 display="hover-border"
                 size="compact"
                 aria-pressed={snapshot.wrap}

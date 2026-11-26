@@ -30,6 +30,7 @@ import ThreadGitArcFailure from "./ThreadGitArcFailure";
 import { useThreadGitArcClaimChanges } from "./ThreadGitArcObservationContext";
 import { getGitArcClaimReleaseAction } from "./ThreadGitArcPresentationContext";
 import ThreadGitArcProposalList from "./ThreadGitArcProposalList";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 type ClaimAction = "discardStash" | "restore" | "restoreAndUnclaim" | "stash" | "unclaim" | "unstash";
 
@@ -237,7 +238,7 @@ export default function ThreadGitArcWork ({
                       </>
                     ) : null}
                     {sectionPhase === "active" ? (
-                      <PrimaryButton shape="compact" disabled={activeAction !== null || stashWouldReplace} title={stashWouldReplace ? "Restore or discard the existing stash first." : undefined} onClick={() => void runAction("stash")} pendingHalo={activeAction === "stash"}>
+                      <PrimaryButton shape="compact" disabled={activeAction !== null || stashWouldReplace} {...tooltip(stashWouldReplace ? "Restore or discard the existing stash first." : undefined)} onClick={() => void runAction("stash")} pendingHalo={activeAction === "stash"}>
                         <GitArcIcon action="stash" className="mr-1.5" size={14} />
                         {activeAction === "stash" ? "Stashing…" : "Stash"}
                       </PrimaryButton>

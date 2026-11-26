@@ -13,6 +13,7 @@ import SettingsCard, { SettingsCardRow } from "../../ui/SettingsCard";
 import WorkbenchCheckbox from "../WorkbenchCheckbox";
 import WorkbenchModelMenu from "../WorkbenchModelMenu";
 import { CheckIcon, ChevronDownIcon, HarnessIcon } from "../workbench-icons";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 function useVoiceSettings() {
   return useContext(WorkbenchClientContext)?.mounted?.voice?.settings ?? null;
@@ -65,7 +66,7 @@ function VoiceModel({ controller }: { controller: VoiceSettingsController }) {
         </span>
         <ChevronDownIcon size={14} className="shrink-0 text-fg/muted" />
       </WorkbenchModelMenu>
-      <span role="status" aria-label={`Voice ${state.status}`} title={state.status}
+      <span role="status" aria-label={`Voice ${state.status}`} {...tooltip(state.status)}
         className="inline-flex size-4 items-center justify-center text-fg/muted">
         {pending ? <LoaderIcon size={12} /> : state.status === "ready" ? <CheckIcon size={14} className="text-success" /> : null}
       </span>

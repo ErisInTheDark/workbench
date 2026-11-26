@@ -31,7 +31,7 @@ import {
 } from "./workbench-thread-status-colors";
 import LoaderIcon from "./LoaderIcon";
 import { CompletedThreadIcon, DraftThreadIcon, FolderClosedIcon, FolderOpenIcon, NeedsAttentionThreadIcon, PinIcon, ProposedCommitThreadIcon, SnoozedThreadIcon, StoppedThreadIcon, WorkingThreadIcon, type IconProps } from "./workbench-icons";
-import Tooltip from "../ui/Tooltip";
+import { tooltip as tooltipFor } from "../ui/tooltip-attributes";
 import Draggable from "./drag/Draggable";
 import WorkbenchProjectLabel from "./WorkbenchProjectLabel";
 import WorkbenchThreadDragTargets from "./WorkbenchThreadDragTargets";
@@ -251,19 +251,17 @@ export default function WorkbenchThreadFolder({
     />
   );
   const summary = (
-    <Tooltip content={tooltip} enabled={!isDragActive} interactive>
-      <div className="min-w-0">
-        {project ? fullSummary : open ? (
-          <div className="grid min-h-11 min-w-0 grid-cols-[auto minmax(0, 1fr) auto] items-center py-1 pr-2 pl-2 md:min-h-0">
-            <FolderOpenIcon className="mr-1.5 shrink-0" size={14} />
-            {titleInput}
-            <span className="inline-flex items-center gap-1">{priorityMarker}{errorLabel}</span>
-          </div>
-        ) : (
-          fullSummary
-        )}
-      </div>
-    </Tooltip>
+    <div className="min-w-0" {...tooltipFor(isDragActive ? null : tooltip, { interactive: true, placement: "right" })}>
+      {project ? fullSummary : open ? (
+        <div className="grid min-h-11 min-w-0 grid-cols-[auto minmax(0, 1fr) auto] items-center py-1 pr-2 pl-2 md:min-h-0">
+          <FolderOpenIcon className="mr-1.5 shrink-0" size={14} />
+          {titleInput}
+          <span className="inline-flex items-center gap-1">{priorityMarker}{errorLabel}</span>
+        </div>
+      ) : (
+        fullSummary
+      )}
+    </div>
   );
 
   return (

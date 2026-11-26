@@ -26,6 +26,7 @@ import WorkbenchStatsFeedbackReport, { WorkbenchFeedbackReportSkeleton } from ".
 import WorkbenchStatsFeedbackSelectionBar from "./WorkbenchStatsFeedbackSelectionBar";
 import { setFeedbackReportsState } from "./feedback-report-mutations";
 import Draggable from "../../drag/Draggable";
+import { tooltip } from "../../../ui/tooltip-attributes";
 import { WORKBENCH_REFERENCE_DROP_TARGET_IDS } from "../../../../workbench/layout/workbench-drag";
 import {
   FEEDBACK_CATEGORY_PRESENTATION,
@@ -174,9 +175,9 @@ export default function WorkbenchStatsFeedback() {
               ariaLabel="Feedback status"
               onChange={resetFor(setStatus)}
               options={[
-                { label: `Open ${feedback.total}`, title: "Reports still waiting to be handled", value: "open" },
-                { label: `Resolved ${resolvedCount}`, title: "Reports resolved in the last 7 days; they are deleted after that", value: "resolved" },
-                { label: `Archived ${archivedCount}`, title: "Reports set aside unresolved in the last 7 days; they are deleted after that", value: "archived" },
+                { label: `Open ${feedback.total}`, tooltip: "Reports still waiting to be handled", value: "open" },
+                { label: `Resolved ${resolvedCount}`, tooltip: "Reports resolved in the last 7 days; they are deleted after that", value: "resolved" },
+                { label: `Archived ${archivedCount}`, tooltip: "Reports set aside unresolved in the last 7 days; they are deleted after that", value: "archived" },
               ]}
               value={status}
             />
@@ -198,7 +199,7 @@ export default function WorkbenchStatsFeedback() {
                     disabled={!count}
                     key={category}
                     onClick={() => toggle(category)}
-                    title={count ? `${on ? "Stop showing only" : "Show only"} ${label.toLowerCase()} reports` : `No ${label.toLowerCase()} reports`}
+                    {...tooltip(count ? `${on ? "Stop showing only" : "Show only"} ${label.toLowerCase()} reports` : `No ${label.toLowerCase()} reports`)}
                     type="button"
                   >
                     {label}
@@ -213,8 +214,8 @@ export default function WorkbenchStatsFeedback() {
                   ariaLabel="Feedback display"
                   onChange={resetFor(setOwnership)}
                   options={[
-                    { label: "Unowned", title: "Reports not attached to a thread", value: "unowned" },
-                    { label: "All", title: "All reports, including ones attached to a thread", value: "all" },
+                    { label: "Unowned", tooltip: "Reports not attached to a thread", value: "unowned" },
+                    { label: "All", tooltip: "All reports, including ones attached to a thread", value: "all" },
                   ]}
                   value={ownership}
                 />
@@ -222,8 +223,8 @@ export default function WorkbenchStatsFeedback() {
                   ariaLabel="Feedback order"
                   onChange={setSort}
                   options={[
-                    { label: "Most important", title: "Strongest authors first", value: "importance" },
-                    { label: "Newest", title: "Latest reports first", value: "newest" },
+                    { label: "Most important", tooltip: "Strongest authors first", value: "importance" },
+                    { label: "Newest", tooltip: "Latest reports first", value: "newest" },
                   ]}
                   value={sort}
                 />

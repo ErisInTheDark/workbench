@@ -178,9 +178,9 @@ function RevisionHoverToolbarController(
     revisionHoverToolbar.dataset.revisionKind = context.kind;
     revisionHoverToolbar.style.background = appearance.background;
     revisionHoverAcceptButton.setAttribute("aria-label", appearance.accept);
-    revisionHoverAcceptButton.title = appearance.accept;
+    revisionHoverAcceptButton.setAttribute("data-tooltip", appearance.accept);
     revisionHoverRejectButton.setAttribute("aria-label", appearance.reject);
-    revisionHoverRejectButton.title = appearance.reject;
+    revisionHoverRejectButton.setAttribute("data-tooltip", appearance.reject);
     revisionHoverToolbar.hidden = false;
 
     const viewport = getVisualViewportMetrics();

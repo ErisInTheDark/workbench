@@ -6,15 +6,14 @@
 
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 
-import Tooltip from "./Tooltip";
+import { tooltip } from "./tooltip-attributes";
 
 type RadioRowOption<T extends string> = {
   ariaLabel?: string;
   disabled?: boolean;
   icon?: ReactNode;
   label: ReactNode;
-  /** Hover text, shown in a Workbench tooltip. */
-  title?: string;
+  tooltip?: string;
   value: T;
 };
 
@@ -61,8 +60,9 @@ export default function RadioRow<T extends string>({
       {options.map((option, index) => {
         const selected = option.value === value;
         return (
-          <Tooltip content={option.title} enabled={Boolean(option.title)} key={option.value}>
             <button
+              {...tooltip(option.tooltip, { placement: "right" })}
+              key={option.value}
               type="button"
               aria-checked={selected}
               aria-label={option.ariaLabel}
@@ -84,7 +84,6 @@ export default function RadioRow<T extends string>({
               {option.icon ?? null}
               <span className="-my-[0.15em] truncate py-[0.15em]">{option.label}</span>
             </button>
-          </Tooltip>
         );
       })}
     </div>

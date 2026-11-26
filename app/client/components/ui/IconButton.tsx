@@ -5,11 +5,15 @@
  */
 "use client";
 
-import type { ComponentPropsWithRef } from "react";
+import type { ComponentPropsWithRef, ReactNode } from "react";
 import WorkbenchSpinningBorder from "../workbench/WorkbenchSpinningBorder";
+import { tooltip as tooltipFor, type TooltipOptions } from "./tooltip-attributes";
 
 type IconButtonProps = {
   label: string;
+  /** Hover content; defaults to the label. Null when an enclosing element's tooltip covers the button. */
+  tooltip?: ReactNode;
+  tooltipOptions?: TooltipOptions;
   /** A pill holds several glyphs side by side at the circle's height. */
   shape?: "circle" | "pill";
   size?: "compact" | "small" | "medium" | "font";
@@ -18,8 +22,8 @@ type IconButtonProps = {
   display?: "bordered" | "hover-border" | "bare";
   pendingHalo?: boolean;
 } & (
-  | (Omit<ComponentPropsWithRef<"button">, "aria-label"> & { as?: "button" })
-  | (Omit<ComponentPropsWithRef<"a">, "aria-label"> & { as: "a" })
+  | (Omit<ComponentPropsWithRef<"button">, "aria-label" | "title"> & { as?: "button" })
+  | (Omit<ComponentPropsWithRef<"a">, "aria-label" | "title"> & { as: "a" })
 );
 
 type IconButtonLook = Pick<IconButtonProps, "shape" | "size" | "tone" | "display" | "pendingHalo">;
@@ -52,14 +56,15 @@ export function iconButtonClassName({
 }
 
 export default function IconButton({
-  label, shape = "circle", size = "medium", tone = "default", display = "bordered", pendingHalo = false, className = "", title = label, children, ...props
+  label, tooltip = label, tooltipOptions, shape = "circle", size = "medium", tone = "default", display = "bordered", pendingHalo = false,
+  className = "", children, ...props
 }: IconButtonProps) {
   const classes = `${iconButtonClassName({ shape, size, tone, display, pendingHalo })} ${className}`;
   const content = <>{pendingHalo ? <WorkbenchSpinningBorder radius="50cqb" /> : null}{children}</>;
   if (props.as === "a") {
-    const { as, ...linkProps } = props;
-    return <a {...linkProps} aria-label={label} title={title} className={classes}>{content}</a>;
+    const { as, ref, ...linkProps } = props;
+    return <a {...linkProps} {...tooltipFor(tooltip, { ...tooltipOptions, ref })} aria-label={label} className={classes}>{content}</a>;
   }
-  const { as, type = "button", ...buttonProps } = props;
-  return <button {...buttonProps} type={type} aria-label={label} title={title} className={classes}>{content}</button>;
+  const { as, ref, type = "button", ...buttonProps } = props;
+  return <button {...buttonProps} {...tooltipFor(tooltip, { ...tooltipOptions, ref })} type={type} aria-label={label} className={classes}>{content}</button>;
 }

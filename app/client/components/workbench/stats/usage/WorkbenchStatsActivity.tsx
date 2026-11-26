@@ -17,6 +17,7 @@ import type { StatsActivityMetric } from "../WorkbenchStatsStore";
 import StatsLoading from "../StatsLoading";
 import { limitResolution, providerWeeklyUsage } from "./stats-limit-usage";
 import { STATS_TOKEN_SERIES } from "./stats-token-series";
+import { tooltip } from "../../../ui/tooltip-attributes";
 
 // A deterministic stream silhouette for the loading chart, so it reads as a chart without pretending to be data.
 const SKELETON_HEIGHTS = [38, 52, 30, 64, 46, 72, 58, 41, 66, 49, 35, 57, 70, 44];
@@ -30,10 +31,10 @@ const PROVIDER_TEXT: Partial<Record<WorkbenchHarness, string>> = {
 const SPARE_TEXT = ["text-hue-320", "text-hue-100", "text-hue-290", "text-hue-130"] as const;
 
 type ActivityMeasure = StatsActivityMetric | "usage";
-const MEASURES: ReadonlyArray<{ label: string; title?: string; value: ActivityMeasure }> = [
+const MEASURES: ReadonlyArray<{ label: string; tooltip?: string; value: ActivityMeasure }> = [
   { label: "Cost", value: "cost" },
   { label: "Tokens", value: "tokens" },
-  { label: "Usage", title: "Plan limit use, as a share of a week's allowance", value: "usage" },
+  { label: "Usage", tooltip: "Plan limit use, as a share of a week's allowance", value: "usage" },
 ];
 
 /** Always the whole range: picking periods narrows every other usage panel. */
@@ -121,7 +122,7 @@ export default function WorkbenchStatsActivity() {
                 `}
                 key={key}
                 onClick={() => toggle(key)}
-                title={`${description}. ${on ? "Hide" : "Show"} ${label.toLowerCase()}.`}
+                {...tooltip(`${description}. ${on ? "Hide" : "Show"} ${label.toLowerCase()}.`)}
                 type="button"
               >
                 <Icon size={14} />{label}

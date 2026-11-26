@@ -19,6 +19,7 @@ import ThreadRenderSurface from "../workbench/thread-view/ThreadRenderSurface";
 import { withThreadRenderStatus, type ThreadRenderContext } from "../workbench/thread-view/thread-render-lab-options";
 import { ThreadSkillComponentPreviewContext, type ThreadSkillComponentPreview } from "../workbench/thread-view/ThreadSkillCallComponent";
 import StaticSkillMcpMatchers, { type SkillMcpMatcherFunction } from "./StaticSkillMcpMatchers";
+import { tooltip } from "../ui/tooltip-attributes";
 
 const PRESENTATION_SOURCE = { kind: "json" as const, sourceKey: "vis-preview" };
 
@@ -63,7 +64,7 @@ export default function ThreadPreview({ agentExpanded = true, components = {}, c
     const Component = components[component];
     if (!Component) {
       return inline
-        ? <span className="text-danger" title={`${component} isn't in ThreadPreview's components.`}>{fallback}</span>
+        ? <span className="text-danger" {...tooltip(`${component} isn't in ThreadPreview's components.`)}>{fallback}</span>
         : <><Problem>{`${component} isn't in ThreadPreview's components.`}</Problem>{fallback}</>;
     }
     return <ThreadComponentFrame inline={inline ?? false}>{createElement(Component, props)}</ThreadComponentFrame>;

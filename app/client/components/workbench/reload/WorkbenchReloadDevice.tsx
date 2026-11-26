@@ -12,7 +12,6 @@
 import { useState } from "react";
 
 import PrimaryButton from "../../ui/PrimaryButton";
-import Tooltip from "../../ui/Tooltip";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import { ArrowDownIcon, BotIcon, ChevronDownIcon, DatabaseArrowUpIcon, ReloadIcon, ResetIcon } from "../workbench-icons";
 import ReloadImpactChips from "./ReloadImpactChips";
@@ -23,6 +22,7 @@ import { useReloadRequest, type ReloadDevicePorts, type ReloadDeviceState } from
 import WorkbenchReloadTree from "./WorkbenchReloadTree";
 import { swapMotionClassName, textSwapMotionClassName } from "../../../tailwind/enter-motion-classes";
 import useSidebarMotion from "../sidebar/use-sidebar-motion";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 const SIDEBAR_BUTTON = "!shrink-0 [&>span:first-of-type]:!inset-[3px]";
 
@@ -77,7 +77,7 @@ function DeviceActions({ local, plan, selection, disabled, running, ports, onRes
       onClick={() => onRequest(selection ? () => ports.reloadScopes(selection.scopes) : ports.reloadAll)}
       segment={update ? "start" : undefined}
       shape="compact"
-      title={selection ? "Reload selected" : "Reload all"}
+      {...tooltip(selection ? "Reload selected" : "Reload all")}
       tone={reload.danger ? "danger" : "default"}
     >
       <ReloadWords reload={reload} />
@@ -86,8 +86,8 @@ function DeviceActions({ local, plan, selection, disabled, running, ports, onRes
   // Update & reload reloads everything, whatever is picked.
   const updateDanger = Boolean(update && !pullOnly && (update.danger || plan.reload?.danger));
   const updateButton = update ? (
-    <Tooltip content={<UpdateImpactTip plan={update} />}>
       <PrimaryButton
+        {...tooltip(<UpdateImpactTip plan={update} />, { placement: "right" })}
         className={SIDEBAR_BUTTON}
         disabled={disabled}
         holdToConfirmMs={updateDanger ? Math.max(update.holdMs, plan.reload?.holdMs ?? 0) : update.holdMs}
@@ -100,14 +100,14 @@ function DeviceActions({ local, plan, selection, disabled, running, ports, onRes
         {pullOnly ? <span className="ml-1">Pull {update.count}</span>
           : reload ? <span className="ml-0.5">{update.count}</span> : <span className="ml-1">Update & reload</span>}
       </PrimaryButton>
-    </Tooltip>
   ) : null;
   const quietUpdate = plan.update && (plan.update.blocked || plan.issue && !onResolve) ? (
-    <Tooltip content={plan.update.blocked ?? "This update conflicts with local work; resolve it on that device."}>
-      <span className="inline-flex items-center gap-0.5 pr-1 text-[0.74rem] text-fg/muted">
-        <ArrowDownIcon size={12} />{plan.update.count}
-      </span>
-    </Tooltip>
+    <span
+      className="inline-flex items-center gap-0.5 pr-1 text-[0.74rem] text-fg/muted"
+      {...tooltip(plan.update.blocked ?? "This update conflicts with local work; resolve it on that device.", { placement: "right" })}
+    >
+      <ArrowDownIcon size={12} />{plan.update.count}
+    </span>
   ) : null;
   const resolveButton = plan.issue && onResolve ? (
     <PrimaryButton className={SIDEBAR_BUTTON} disabled={disabled} onClick={onResolve} shape="compact" tone="attention">
@@ -200,7 +200,7 @@ export default function WorkbenchReloadDevice({ device, motionKey, startOpen = f
           {quiet ? (
             <span className="pr-1 text-[0.74rem] text-fg/muted">{quiet}</span>
           ) : blockedBy && !running ? (
-            <Tooltip content={blockedBy}><span className="flex shrink-0">{actions}</span></Tooltip>
+            <span className="flex shrink-0" {...tooltip(blockedBy, { placement: "right" })}>{actions}</span>
           ) : actions}
         </span>
       </div>

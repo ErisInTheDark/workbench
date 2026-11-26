@@ -8,7 +8,7 @@ import { useState } from "react";
 import type { GitCheckoutOwner, GitObjectDetail, GitRefMutation } from "workbench-shared/workbench/git/git-object-contracts";
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
 import PrimaryButton from "../../ui/PrimaryButton";
-import Tooltip from "../../ui/Tooltip";
+import { tooltip } from "../../ui/tooltip-attributes";
 import { formatLongTimestamp, formatThreadRelativeTimestamp } from "../thread-view/thread-view-formatters";
 import { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
 import { CheckIcon, CopyIcon, GitStashIcon, Trash2Icon, Undo2Icon } from "../workbench-icons";
@@ -19,12 +19,11 @@ const HOLD_MS = 1_000;
 
 function CopySha({ sha }: { sha: string }) {
   const [copied, setCopied] = useState(false);
-  return <Tooltip content={copied ? "Copied" : sha} placement="top">
-    <button type="button" className="inline-flex items-center gap-1 rounded-md px-1 font-mono text-fg/muted hover:bg-accent-soft hover:text-text"
-      onClick={() => { void navigator.clipboard.writeText(sha).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); }); }}>
-      {sha.slice(0, 7)}{copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
-    </button>
-  </Tooltip>;
+  return <button type="button" className="inline-flex items-center gap-1 rounded-md px-1 font-mono text-fg/muted hover:bg-accent-soft hover:text-text"
+    {...tooltip(copied ? "Copied" : sha)}
+    onClick={() => { void navigator.clipboard.writeText(sha).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); }); }}>
+    {sha.slice(0, 7)}{copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+  </button>;
 }
 
 export default function WorkbenchGitObjectHeader({ detail, onLeave }: {
@@ -68,21 +67,17 @@ export default function WorkbenchGitObjectHeader({ detail, onLeave }: {
             onClick={() => void run({ ...base, action: "restoreStash", sha: object.sha })}>
             <GitStashIcon size={14} className="mr-1" />Restore
           </PrimaryButton>
-          <Tooltip content="Hold to drop" placement="top">
-            <PrimaryButton shape="compact" tone="danger" holdToConfirmMs={HOLD_MS} disabled={busy !== null} pendingHalo={busy === "dropStash"}
-              aria-label="Drop stash" onClick={() => void run({ ...base, action: "dropStash", sha: object.sha })}>
-              <Trash2Icon size={14} />
-            </PrimaryButton>
-          </Tooltip>
+          <PrimaryButton shape="compact" tone="danger" holdToConfirmMs={HOLD_MS} disabled={busy !== null} pendingHalo={busy === "dropStash"}
+            aria-label="Drop stash" {...tooltip("Hold to drop")} onClick={() => void run({ ...base, action: "dropStash", sha: object.sha })}>
+            <Trash2Icon size={14} />
+          </PrimaryButton>
         </> : null}
       </div>
     </div>
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.8rem] text-fg/muted">
       {detail.threads.map(owner => <WorkbenchGitThreadChip key={owner.id} owner={owner} />)}
       <span>{detail.author}</span>
-      <Tooltip content={formatLongTimestamp(detail.authoredAt)} placement="top">
-        <span>{formatThreadRelativeTimestamp(detail.authoredAt / 1000, Date.now())}</span>
-      </Tooltip>
+      <span {...tooltip(formatLongTimestamp(detail.authoredAt))}>{formatThreadRelativeTimestamp(detail.authoredAt / 1000, Date.now())}</span>
       <CopySha sha={object.sha} />
     </div>
     {detail.body ? <p className="m-0 whitespace-pre-wrap text-sm text-fg/muted">{detail.body}</p> : null}

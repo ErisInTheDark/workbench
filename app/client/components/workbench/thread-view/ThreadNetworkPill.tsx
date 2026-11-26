@@ -11,6 +11,7 @@ import IconButton from "../../ui/IconButton";
 import PrimaryButton from "../../ui/PrimaryButton";
 import { UnlinkIcon } from "../workbench-icons";
 import NetworkTargetDisplay from "./NetworkTargetDisplay";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 const BULK_HOLD_MS = 700;
 
@@ -49,7 +50,7 @@ export default function ThreadNetworkPanel({ history, onRevoke }: {
           holdToConfirmMs={BULK_HOLD_MS}
           onClick={() => void revoke(active)}
           shape="compact"
-          title="Hold to revoke all of this thread's network access"
+          {...tooltip("Hold to revoke all of this thread's network access")}
         >
           <UnlinkIcon className="mr-1.5" size={14} />Revoke all
         </PrimaryButton>

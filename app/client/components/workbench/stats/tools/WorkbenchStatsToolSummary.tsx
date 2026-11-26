@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import useStats from "../use-stats";
 import Skeleton, { statsReloadingClassName, statsRevealClassName } from "../../../ui/Skeleton";
 import Sparkline from "../../../ui/Sparkline";
+import { tooltip } from "../../../ui/tooltip-attributes";
 import { compactNumber } from "../stats-formatters";
 import { summariseStatsTools } from "workbench-shared/workbench/stats/workbench-stats-tool-value";
 
@@ -61,7 +62,7 @@ export default function WorkbenchStatsToolSummary() {
         label="Tool waste per thread"
       >
         {summary ? summary.wastePerThread === null ? "-" : (
-          <span title="Each tool's prompt cost times the share of active threads that never called it">
+          <span {...tooltip("Each tool's prompt cost times the share of active threads that never called it")}>
             ≈{compactNumber(Math.round(summary.wastePerThread))}<span className="ml-1 text-[0.8rem] font-medium text-fg/muted">tokens</span>
           </span>
         ) : null}

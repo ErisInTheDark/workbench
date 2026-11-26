@@ -53,7 +53,7 @@ export default function WorkbenchSettingsRadioTable({
                       disabled={unavailable}
                       onChange={next => { void settings.set(key, next as never).catch(report); }}
                       options={(definition.options ?? []).map(option => ({
-                        label: option.label, title: option.description, value: String(option.value),
+                        label: option.label, tooltip: option.description, value: String(option.value),
                       }))}
                       value={String(value)}
                     />

@@ -7,7 +7,7 @@
  */
 import { useTime } from "../../workbench/time/use-time";
 import { formatLongTimestamp, formatThreadRelativeTimestamp } from "./thread-view/thread-view-formatters";
-import Tooltip from "../ui/Tooltip";
+import { tooltip as tooltipFor } from "../ui/tooltip-attributes";
 import TickText from "../ui/TickText";
 
 const RELATIVE_TIME_REFRESH_MS = 30_000;
@@ -30,10 +30,8 @@ export default function WorkbenchRelativeTime({ className, format = "relative", 
   const long = formatLongTimestamp(timestampMs);
   const text = formatThreadRelativeTimestamp(timestampMs / 1_000, now, format);
   return (
-    <Tooltip content={<span className="whitespace-nowrap">{label ? `${label}: ${long}` : long}</span>} enabled={tooltip} placement="top">
-      <time className={className} dateTime={date.toISOString()}>
-        {tick ? <TickText text={text} /> : text}
-      </time>
-    </Tooltip>
+    <time className={className} dateTime={date.toISOString()} {...tooltipFor(tooltip ? (label ? `${label}: ${long}` : long) : null)}>
+      {tick ? <TickText text={text} /> : text}
+    </time>
   );
 }

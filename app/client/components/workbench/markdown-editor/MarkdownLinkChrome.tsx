@@ -16,8 +16,8 @@ import type { LinkCardView, LinkChromeSnapshot, LinkDraftView } from "../../../w
 import { useWorkbenchSwapTab } from "../../../workbench/navigation/use-workbench-project-navigation";
 import type { WorkbenchFilePanelClient } from "../../../workbench/WorkbenchFilePanelClient";
 import IconButton from "../../ui/IconButton";
-import Tooltip from "../../ui/Tooltip";
-import { CommandTooltip } from "./MarkdownEditorToolbar";
+import { tooltip } from "../../ui/tooltip-attributes";
+import { commandTooltip, EDITOR_TOOLTIP } from "./MarkdownEditorToolbar";
 import { ArrowRightIcon, CheckIcon, CopyIcon, ExternalLinkIcon, FileTextIcon, LinkIcon, SquarePenIcon, UnlinkIcon } from "../workbench-icons";
 
 const EMPTY_SNAPSHOT: LinkChromeSnapshot = { card: null, draft: null, width: 0 };
@@ -77,12 +77,10 @@ function LinkCard({ card, links, route, width }: { card: LinkCardView; links: Li
     resetTimer.current = window.setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
   };
   const action = (name: string, glyph: ReactNode, onClick: () => void, options: { disabled?: boolean; tone?: "danger" } = {}) => (
-    <Tooltip placement="bottom" delayMs={350} content={name}>
-      <IconButton label={name} title="" size="compact" display="hover-border" disabled={options.disabled} tone={options.tone}
-        onMouseDown={keepEditorFocus} onClick={onClick}>
-        {glyph}
-      </IconButton>
-    </Tooltip>
+    <IconButton label={name} tooltipOptions={EDITOR_TOOLTIP} size="compact" display="hover-border"
+      disabled={options.disabled} tone={options.tone} onMouseDown={keepEditorFocus} onClick={onClick}>
+      {glyph}
+    </IconButton>
   );
 
   return (
@@ -98,7 +96,7 @@ function LinkCard({ card, links, route, width }: { card: LinkCardView; links: Li
     >
         <button
           type="button"
-          title={card.href}
+          {...tooltip(card.href, { placement: "bottom" })}
           disabled={!target}
           className="min-w-0 cursor-pointer truncate rounded-full px-2 py-0.5 text-left text-fg/80 transition-colors enabled:hover:(bg-fg/6 text-text) disabled:cursor-default"
           onMouseDown={keepEditorFocus}
@@ -111,11 +109,10 @@ function LinkCard({ card, links, route, width }: { card: LinkCardView; links: Li
         {card.editable ? (
           <>
             <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-fg/12" />
-            <CommandTooltip command="link">
-              <IconButton label="Edit link" title="" size="compact" display="hover-border" onMouseDown={keepEditorFocus} onClick={() => links.editCard()}>
-                <SquarePenIcon size={14} />
-              </IconButton>
-            </CommandTooltip>
+            <IconButton label="Edit link" tooltip={commandTooltip("link")} tooltipOptions={EDITOR_TOOLTIP} size="compact" display="hover-border"
+              onMouseDown={keepEditorFocus} onClick={() => links.editCard()}>
+              <SquarePenIcon size={14} />
+            </IconButton>
             {action("Remove link", <UnlinkIcon size={14} />, () => links.removeCardLink(), { tone: "danger" })}
           </>
         ) : null}
@@ -178,17 +175,14 @@ function LinkDraft({ draft, links, width }: { draft: LinkDraftView; links: Links
           />
           <span className="flex shrink-0 items-center">
             {draft.editing ? (
-              <Tooltip placement="bottom" delayMs={350} content="Remove link">
-                <IconButton label="Remove link" title="" size="small" display="hover-border" tone="danger" onClick={() => links.submitDraft("")}>
-                  <UnlinkIcon size={16} />
-                </IconButton>
-              </Tooltip>
-            ) : null}
-            <Tooltip placement="bottom" delayMs={350} content="Apply (Enter)">
-              <IconButton type="submit" label="Apply link" title="" size="small" display="hover-border">
-                <CheckIcon size={16} />
+              <IconButton label="Remove link" tooltipOptions={EDITOR_TOOLTIP} size="small" display="hover-border"
+                tone="danger" onClick={() => links.submitDraft("")}>
+                <UnlinkIcon size={16} />
               </IconButton>
-            </Tooltip>
+            ) : null}
+            <IconButton type="submit" label="Apply link" tooltip="Apply (Enter)" tooltipOptions={EDITOR_TOOLTIP} size="small" display="hover-border">
+              <CheckIcon size={16} />
+            </IconButton>
           </span>
         </label>
         {invalid ? <p role="alert" className="m-0 px-2.5 py-1 text-[0.75rem] text-danger">Links can't run scripts or hold data.</p> : null}

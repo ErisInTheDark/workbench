@@ -18,6 +18,7 @@ import { useThread } from "../use-thread";
 import WorkbenchProgressWheel from "../WorkbenchProgressWheel";
 import WorkbenchSpinningBorder from "../WorkbenchSpinningBorder";
 import { CompactIcon } from "../workbench-icons";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 function formatTokenCount (value: number) {
   return new Intl.NumberFormat([], {
@@ -94,7 +95,7 @@ export default function ThreadContextStatus ({
 
   return (
     <div className="min-w-0 text-right">
-      <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1" title={contextStatusTitle}>
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1" {...tooltip(contextStatusTitle)}>
         {usedPercent !== null ? (
           <span className="inline-flex items-center gap-2 whitespace-nowrap">
             <WorkbenchProgressWheel percent={usedPercent} />
@@ -107,7 +108,7 @@ export default function ThreadContextStatus ({
             type="button"
             className="relative isolate inline-flex h-8 items-center gap-2 rounded-full px-2.5 font-medium text-fg/muted transition hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent disabled:hover:text-fg/muted hold-filled:![color:var(--app-bg-solid)] hold-filled:duration-200 hold-filled:ease-hold"
             disabled={compactDisabled}
-            title={compactTitle}
+            {...tooltip(compactTitle)}
             aria-label={compactTitle}
             onClick={() => {
               if (compactDisabled) {

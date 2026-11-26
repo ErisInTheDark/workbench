@@ -17,6 +17,7 @@ import ThreadAgentNameList, { type ThreadAgentNameListEntry } from "./ThreadAgen
 import ThreadCard from "./ThreadCard";
 import ThreadItemActionsContext from "./ThreadItemActionsContext";
 import { stepLabel, stepLabels, type StepState } from "./thread-step";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 const LABELS = stepLabels("Promoting", "Promoted", "Failed to promote");
 const TAKE_BACK_HOLD_MS = 1_000;
@@ -43,7 +44,7 @@ function TakeBack({ child, itemId, named }: { child: Promoted; itemId: string; n
   if (!actions || returned) return null;
   return (
     <span className="flex min-w-0 items-center gap-2">
-      {error ? <span className="min-w-0 truncate text-danger" role="alert" title={error}>{error}</span> : null}
+      {error ? <span className="min-w-0 truncate text-danger" role="alert" {...tooltip(error)}>{error}</span> : null}
       <PrimaryButton
         disabled={busy}
         holdToConfirmMs={TAKE_BACK_HOLD_MS}
@@ -57,7 +58,7 @@ function TakeBack({ child, itemId, named }: { child: Promoted; itemId: string; n
         }}
         pendingHalo={busy}
         shape="compact"
-        title={`Hold to make ${child.name} this thread's subagent again`}
+        {...tooltip(`Hold to make ${child.name} this thread's subagent again`)}
       >
         <Undo2Icon className="mr-1.5" size={14} />{named ? `Take back ${child.name}` : "Take back"}
       </PrimaryButton>

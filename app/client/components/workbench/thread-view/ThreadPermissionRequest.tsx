@@ -19,7 +19,7 @@ import type { McpToolRequestDecision } from "workbench-shared/workbench/mcp/mcp-
 import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import { WORKBENCH_MCP_SERVER_NAME } from "workbench-shared/workbench/mcp/mcp-server-settings";
 import IconButton from "../../ui/IconButton";
-import Tooltip from "../../ui/Tooltip";
+import { tooltip } from "../../ui/tooltip-attributes";
 import { mcpToolLabel } from "../../../workbench/mcp-tool-label";
 import type { CommandAction } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { getThreadCommandDisplay } from "../../../workbench/thread/thread-command-matchers";
@@ -113,7 +113,7 @@ function McpRegistrationCard({ registration, rounded = true }: { registration: S
   return <div className={`flex flex-col gap-2 bg-recess px-3.5 py-3 ${rounded ? "rounded-[0.9rem]" : ""}`}>
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
       <span className="min-w-0 break-all text-base font-semibold text-text">{registration.server}</span>
-      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-fg/6 px-2 py-0.5 text-[0.78rem] text-text" title={scope.detail}>
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-fg/6 px-2 py-0.5 text-[0.78rem] text-text" {...tooltip(scope.detail)}>
         <scope.Icon className="text-fg/72" size={12} />{scope.label}
       </span>
     </div>
@@ -313,18 +313,18 @@ export function ThreadPermissionRequestPanel({
   };
   const unreachable = subject.kind === "network" && !subject.reachable;
   const actions: ReactNode = <>
-    <PrimaryButton type="button" shape="circle" aria-label="Approve" title={unreachable ? UNREACHABLE_NETWORK_TARGET : "Approve"}
+    <PrimaryButton type="button" shape="circle" aria-label="Approve" {...tooltip(unreachable ? UNREACHABLE_NETWORK_TARGET : "Approve")}
       disabled={Boolean(deciding) || unreachable} pendingHalo={deciding === "approve"} onClick={() => { void decide("approve"); }}>
       <CheckIcon size={20} />
     </PrimaryButton>
     {subject.kind === "mcpSubscription" ? <PrimaryButton type="button" shape="circle" aria-label="Always allow this event"
-      title="Always allow this event" disabled={Boolean(deciding)} pendingHalo={deciding === "always"} onClick={() => { void decide("always"); }}>
+      {...tooltip("Always allow this event")} disabled={Boolean(deciding)} pendingHalo={deciding === "always"} onClick={() => { void decide("always"); }}>
       <CheckCheckIcon size={20} />
     </PrimaryButton> : null}
     {shift && stop
-      ? <PrimaryButton type="button" shape="circle" aria-label={stop.label} title={stop.label} disabled={stop.disabled}
+      ? <PrimaryButton type="button" shape="circle" aria-label={stop.label} {...tooltip(stop.label)} disabled={stop.disabled}
         pendingHalo={stop.pending} onClick={stop.run}><SquareIcon size={18} /></PrimaryButton>
-      : <PrimaryButton type="button" shape="circle" aria-label="Deny" title={stop ? "Deny (hold Shift to stop)" : "Deny"}
+      : <PrimaryButton type="button" shape="circle" aria-label="Deny" {...tooltip(stop ? "Deny (hold Shift to stop)" : "Deny")}
         disabled={Boolean(deciding)} pendingHalo={deciding === "deny"} onClick={() => { void decide("deny"); }}>
         <XIcon size={20} />
       </PrimaryButton>}
@@ -340,12 +340,12 @@ export function ThreadPermissionRequestPanel({
           for <ThreadRequester agents={agents} threadId={subject.requester} />
         </span> : null}
       </h3>
-      {subject.kind === "mcpSubscription" ? <Tooltip content={SUBSCRIPTION_HELP} placement="top">
+      {subject.kind === "mcpSubscription" ? (
         <IconButton display="hover-border" label="Open MCP server settings" size="compact"
-          onClick={onOpenMcpSettings ?? undefined} title="">
+          onClick={onOpenMcpSettings ?? undefined} tooltip={SUBSCRIPTION_HELP} tooltipOptions={{ placement: "top" }}>
           <CircleQuestionMarkIcon size={16} />
         </IconButton>
-      </Tooltip> : null}
+      ) : null}
     </div>
     <SubjectCard agents={agents} subject={subject} onOpen={url ? () => openLink(url) : undefined} />
     {network ? <NetworkGrants kind={network.kind} /> : reason
@@ -410,7 +410,7 @@ export function ThreadPermissionDecisionCard({ subject, agents = null, reason, a
       {subject.requester && subject.requester !== agents?.threadId ? <span className="shrink-0 text-fg/muted">
         for <ThreadRequester agents={agents} threadId={subject.requester} />
       </span> : null}
-      {reason && subject.kind !== "network" ? <span className="min-w-0 flex-1 truncate text-fg/muted" title={reason}>{reason}</span> : null}
+      {reason && subject.kind !== "network" ? <span className="min-w-0 flex-1 truncate text-fg/muted" {...tooltip(reason)}>{reason}</span> : null}
     </div>
     <SubjectCard agents={agents} subject={subject} rounded={false} />
   </div>;

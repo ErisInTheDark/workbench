@@ -8,7 +8,7 @@ test("late clipboard results cannot overwrite a newer result or a remounted cont
   const scheduled = new Map<ReturnType<typeof setTimeout>, () => void>();
   let nextHandle = 0;
   const attributes = new Map<string, string>();
-  const button = { title: "", setAttribute: (name: string, value: string) => { attributes.set(name, value); } };
+  const button = { setAttribute:(name: string, value: string) => { attributes.set(name, value); } };
   const controller = createCopyFeedbackController({
     writeText: () => new Promise<boolean>(resolve => writes.push(resolve)),
     schedule: callback => {

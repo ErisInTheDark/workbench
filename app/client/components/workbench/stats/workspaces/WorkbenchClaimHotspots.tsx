@@ -8,7 +8,7 @@ import { LogicalProjectIdSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchStatsSectionData } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import ProjectFilePath from "../../ProjectFilePath";
 import WorkbenchThreadReferenceList from "../../WorkbenchThreadReferenceList";
-import Tooltip from "../../../ui/Tooltip";
+import { tooltip } from "../../../ui/tooltip-attributes";
 import useStats from "../use-stats";
 import Skeleton, { statsReloadingClassName, statsRevealClassName } from "../../../ui/Skeleton";
 import { compactNumber } from "../stats-formatters";
@@ -30,7 +30,7 @@ function ClaimantList({ hotspot, isLocal, path, project }: {
     const thread = statsThreadIdentity({ projectId: hotspot.projectId, threadId });
     const logicalProjectId = isLocal(daemonId) ? null : LogicalProjectIdSchema.safeParse(hotspot.logicalProjectId).data ?? null;
     return thread ? [{
-      detail: <span className="tabular-nums" title="Lifetime tokens">{tokens ? compactNumber(tokens) : "-"}</span>,
+      detail: <span className="tabular-nums" {...tooltip("Lifetime tokens")}>{tokens ? compactNumber(tokens) : "-"}</span>,
       threadId: thread.threadId, logicalProjectId,
       projectId: thread.projectId, title: title ?? "Untitled thread",
     }] : [];
@@ -95,35 +95,29 @@ export default function WorkbenchClaimHotspots() {
                 key={`${hotspot.projectId}:${hotspot.rootId}:${hotspot.path}`}
                 style={{ fontSize: `${0.78 + weight * 0.8}rem`, fontWeight: weight > 0.5 ? 600 : 500, opacity: 0.6 + weight * 0.4 }}
               >
-                <Tooltip
-                  content={(
-                    <ClaimantList
-                      hotspot={hotspot}
-                      isLocal={isLocal}
-                      path={qualify(hotspot.rootId, hotspot.path)}
-                      project={multipleProjects ? hotspot.logicalProjectId ? projectName(hotspot.logicalProjectId) : projectName(hotspot.projectId, hotspot.daemonId) : null}
-                    />
-                  )}
-                  interactive
-                  placement="top"
-                >
-                  <span className="inline-flex max-w-full">
-                    <ProjectFilePath
-                      className="min-w-0"
-                      nativeTitle={false}
-                      path={qualify(hotspot.rootId, hotspot.path)}
-                      projectId={rootKnown ? hotspot.projectId : null}
-                      disambiguationPaths={hotspots.filter((row) => row.projectId === hotspot.projectId).map((row) => qualify(row.rootId, row.path))}
-                    />
-                  </span>
-                </Tooltip>
+                <span className="inline-flex max-w-full" {...tooltip((
+                  <ClaimantList
+                    hotspot={hotspot}
+                    isLocal={isLocal}
+                    path={qualify(hotspot.rootId, hotspot.path)}
+                    project={multipleProjects ? hotspot.logicalProjectId ? projectName(hotspot.logicalProjectId) : projectName(hotspot.projectId, hotspot.daemonId) : null}
+                  />
+                ), { interactive: true, placement: "top" })}>
+                  <ProjectFilePath
+                    className="min-w-0"
+                    pathTooltip={false}
+                    path={qualify(hotspot.rootId, hotspot.path)}
+                    projectId={rootKnown ? hotspot.projectId : null}
+                    disambiguationPaths={hotspots.filter((row) => row.projectId === hotspot.projectId).map((row) => qualify(row.rootId, row.path))}
+                  />
+                </span>
               </li>
             );
           })}
         </ul>
       )}
       {stats?.historyFailures.length ? (
-        <p className={`m-0 text-[0.72rem] text-fg/muted ${statsRevealClassName}`} title={stats.historyFailures.join("\n")}>
+        <p className={`m-0 text-[0.72rem] text-fg/muted ${statsRevealClassName}`} {...tooltip(stats.historyFailures.join("\n"))}>
           Some rename history could not be read, so a renamed file may still count under its old and new names.
         </p>
       ) : null}

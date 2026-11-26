@@ -23,13 +23,14 @@ import Draggable, { type DraggableSourceProps } from "../drag/Draggable";
 import WorkbenchThreadOwnerLabel from "../WorkbenchThreadOwnerLabel";
 import { useWorkbenchComposerDraftPresence } from "../WorkbenchComposerDraftPresenceProvider";
 import WorkbenchThreadEntryBadge from "../WorkbenchThreadEntryBadge";
-import WorkbenchThreadHoverTooltip from "../WorkbenchThreadHoverTooltip";
+import { threadHoverTooltip } from "../thread-hover-tooltip";
 import { CompletedThreadIcon, LockIcon, MessagesCircleIcon, NeedsAttentionThreadIcon, RestoreThreadIcon, SettleThreadIcon, StoppedThreadIcon, UnlockIcon, WorkingThreadIcon } from "../workbench-icons";
 import { getThreadAgentAccentHue } from "../../../workbench/thread/thread-subagents";
 import type { IdentityAccentStyle } from "../../../workbench/identity-accent-color";
 import { useThread } from "../use-thread";
 import Tabs, { Tab, type TabUnderline } from "../../ui/Tabs";
 import ThreadAgentName from "./ThreadAgentName";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 export interface SubagentTabPlacement {
   owner: WorkbenchLocationOwner;
@@ -150,16 +151,16 @@ export function SubagentTabLink({
         ],
       }}
     >
-      <WorkbenchThreadHoverTooltip
-        agentName={tab.subagent ? <ThreadAgentName subagent={tab.subagent} thread={tab.thread} /> : undefined}
-        placement="top"
-        thread={parsedProjectId ? { projectId: parsedProjectId, threadId } : null}
-        title={tab.subagent?.title ?? tab.subagent?.name ?? "Subagent"}
-      >
         <ThreadIdDraggable label={tab.subagent?.name ?? "Subagent"} threadId={tab.id}>
           {(drag) => (
             <Tab
               {...drag}
+              {...threadHoverTooltip({
+                agentName: tab.subagent ? <ThreadAgentName subagent={tab.subagent} thread={tab.thread} /> : undefined,
+                placement: "top",
+                thread: parsedProjectId ? { projectId: parsedProjectId, threadId } : null,
+                title: tab.subagent?.title ?? tab.subagent?.name ?? "Subagent",
+              })}
               aria-busy={tab.isLoading}
               aria-label={`${tab.subagent?.name ?? "Subagent"}, ${tab.subagent?.lifecycle?.kind ?? "unknown"}${settled ? ", settled" : ""}${tab.isPinned ? ", locked" : ""}`}
               as="a"
@@ -184,7 +185,6 @@ export function SubagentTabLink({
             </Tab>
           )}
         </ThreadIdDraggable>
-      </WorkbenchThreadHoverTooltip>
     </ContextMenuCapability>
   );
 }
@@ -266,7 +266,7 @@ export default function ThreadAgentTabs ({
         as="button"
         onClick={onOpenMessageBoard}
         selected={isMessageBoardOpen}
-        title="Subagent message board"
+        {...tooltip("Subagent message board")}
         underline={MAIN_UNDERLINE}
         variant="inline"
       >
@@ -281,7 +281,7 @@ export default function ThreadAgentTabs ({
             as="button"
             className="text-[0.78em] text-fg/muted"
             onClick={() => onRevealSettledTier(section.tier - 1)}
-            title={`Hide settled subagents from ${section.label.toLowerCase()} and older`}
+            {...tooltip(`Hide settled subagents from ${section.label.toLowerCase()} and older`)}
             variant="inline"
           >
             {section.label}
@@ -297,7 +297,7 @@ export default function ThreadAgentTabs ({
           aria-label={`Show settled subagents from ${nextSettledTier.label.toLowerCase()}`}
           as="button"
           onClick={() => onRevealSettledTier(nextSettledTier.tier)}
-          title={`Show settled subagents from ${nextSettledTier.label.toLowerCase()}`}
+          {...tooltip(`Show settled subagents from ${nextSettledTier.label.toLowerCase()}`)}
           variant="inline"
         >
           <span aria-hidden="true" className="block relative -mt-2 py-1">&hellip;</span>

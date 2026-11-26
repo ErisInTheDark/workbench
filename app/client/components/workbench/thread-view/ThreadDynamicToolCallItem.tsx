@@ -40,6 +40,7 @@ import { useTranscript } from "../use-transcript";
 import { formatDynamicToolInvocation, formatToolCallOutput } from "./format-thread-tool-call";
 import { humanizeThreadLabel } from "./thread-view-formatters";
 import { useThreadItemLiveDuration } from "./use-thread-live-duration";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 type DynamicToolCallItem = Extract<ThreadItem, { type: "dynamicToolCall" }>;
 
@@ -346,7 +347,7 @@ function ThreadCodeModeItem ({ item }: { item: DynamicToolCallItem }) {
       icon={<CodeIcon size={16} />}
       iconClassName={failed ? "text-danger" : undefined}
       meta={buildMetaParts(item)}
-      summary={<span className="min-w-0 truncate font-mono text-[0.92em] text-text" title={code}>{code.split(/\r?\n/u)[0] || item.tool}</span>}
+      summary={<span className="min-w-0 truncate font-mono text-[0.92em] text-text" {...tooltip(code)}>{code.split(/\r?\n/u)[0] || item.tool}</span>}
       renderContent={() => <ThreadHydratedToolCallDetails
         invocation={code}
         item={item}

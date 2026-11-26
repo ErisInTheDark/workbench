@@ -8,7 +8,7 @@
 import type { ComponentProps, ComponentType, ReactNode } from "react";
 
 import Disclosure from "../ui/Disclosure";
-import Tooltip from "../ui/Tooltip";
+import { tooltip } from "../ui/tooltip-attributes";
 import type { IconProps } from "./workbench-icons";
 import {
   useWorkbenchSidebarPreferences,
@@ -42,7 +42,10 @@ export default function WorkbenchSidebarSectionDisclosure({
   const { preferences, setDisclosureOpen } = useWorkbenchSidebarPreferences();
   const open = preferences[preferenceKey];
   const summary = (
-    <div className="group/entry-row flex min-w-0 items-center justify-between gap-1">
+    <div
+      className="group/entry-row flex min-w-0 items-center justify-between gap-1"
+      {...tooltip(open ? null : collapsedTooltip, { interactive: true, placement: "right" })}
+    >
       <span className="min-w-0 truncate text-base font-semibold leading-tight text-text">{title}</span>
       {actions}
     </div>
@@ -60,9 +63,7 @@ export default function WorkbenchSidebarSectionDisclosure({
         onOpenChange?.(event.currentTarget.open);
       }}
       open={open}
-      summary={collapsedTooltip === undefined ? summary : (
-        <Tooltip content={collapsedTooltip} enabled={!open} interactive>{summary}</Tooltip>
-      )}
+      summary={summary}
       summaryClassName={disclosureSummaryClassName}
       {...props}
     />

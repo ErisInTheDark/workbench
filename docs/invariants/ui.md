@@ -10,7 +10,7 @@
 - Browser use is activated for UI validation; prefer it unless user instructions override
 - Leave disconnected daemons and their folders out of lists, pickers and menus.
 - Sidebar user actions show instantly and reconcile with daemon truth; placement changes the user did not cause wait while a mouse is over the sidebar and moved within the last second.
-- Never use HTML `title` attributes; use Workbench `Tooltip` for hover text.
+- Never use HTML `title` attributes. Hover content spreads `tooltip(content)` onto its element; markup React does not render sets `data-tooltip`.
 - Account labels are private: mask by default; reveal only on explicit user action. Never expose hidden full labels through tooltips or accessibility text.
 - Prefer workbench's extra tailwind features (they compose correctly)
   - nested variant grouping `motion-reduce:(transition-none stuck:(animate-none hover:bg-red-500))`

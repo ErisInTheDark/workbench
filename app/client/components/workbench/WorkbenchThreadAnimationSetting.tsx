@@ -11,6 +11,7 @@ import ThreadAnimationPreview from "./thread-view/ThreadAnimationPreview";
 import { useSettings } from "./use-settings";
 import RadioRow from "../ui/RadioRow";
 import { ChevronDownIcon } from "./workbench-icons";
+import { tooltip } from "../ui/tooltip-attributes";
 
 const definition = WORKBENCH_SETTING_DEFINITIONS.threadAnimationStyle;
 const streamDefinition = WORKBENCH_SETTING_DEFINITIONS.threadAnimationPerParagraph;
@@ -23,7 +24,7 @@ const MENU_MAX_HEIGHT = 760;
 /** The opener and every menu row render this same row; the description stays available as its tooltip. */
 function MotionRow({ perParagraph, selected, style }: { perParagraph: boolean; selected: boolean; style: WorkbenchThreadAnimationStyle }) {
   const option = definition.options?.find(candidate => candidate.value === style);
-  return <span title={option?.description} className={`
+  return <span {...tooltip(option?.description)} className={`
     flex w-[26.5rem] max-w-full items-center rounded-xl text-left
     ${selected ? "shadow-[inset_0_0_0_2px_var(--accent)]" : ""}
   `}>
@@ -51,7 +52,7 @@ export default function WorkbenchThreadAnimationSetting({ onError }: { onError: 
         disabled={perParagraphUnavailable}
         size="comfortable"
         value={perParagraph ? "blocks" : "tokens"}
-        options={STREAM_UNITS.map(unit => ({ label: unit.label, title: unit.description, value: unit.value ? "blocks" : "tokens" }))}
+        options={STREAM_UNITS.map(unit => ({ label: unit.label, tooltip: unit.description, value: unit.value ? "blocks" : "tokens" }))}
         onChange={unit => { void settings.set("threadAnimationPerParagraph", unit === "blocks").catch(report); }}
       />
     </div>

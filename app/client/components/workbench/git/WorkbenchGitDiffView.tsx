@@ -2,7 +2,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import RadioRow from "../../ui/RadioRow";
-import TooltipIconButton from "../../ui/TooltipIconButton";
+import IconButton from "../../ui/IconButton";
 import { PilcrowIcon, RefreshCwIcon } from "../workbench-icons";
 import { useGitChangeset } from "./WorkbenchGitChangesetProvider";
 import WorkbenchGitImageDiff from "./WorkbenchGitImageDiff";
@@ -46,16 +46,16 @@ export default function WorkbenchGitDiffView() {
           { value: "split", label: "Split", icon: null },
           ...markdown ? [{ value: "markdown" as const, label: "Rendered", icon: null }] : [],
         ]} />
-        {mode !== "markdown" ? <TooltipIconButton size="small" aria-pressed={whitespace} className="aria-pressed:bg-fg/8"
+        {mode !== "markdown" ? <IconButton display="hover-border" size="small" aria-pressed={whitespace} className="aria-pressed:bg-fg/8"
           label="Whitespace changes" tooltip={whitespace ? "Hide whitespace changes" : "Show whitespace changes"}
           onClick={() => { preference.whitespace = !whitespace; setWhitespace(!whitespace); }}>
           <PilcrowIcon size={16} />
-        </TooltipIconButton> : null}
+        </IconButton> : null}
       </> : null}
     </div>
     {snapshot.contentError ? <div role="alert" className="flex items-center gap-2 py-3 text-sm text-danger">
       <span className="min-w-0 flex-1">{snapshot.contentError}</span>
-      <TooltipIconButton size="small" label="Retry" onClick={() => { void changeset.loadContent(); }}><RefreshCwIcon size={16} /></TooltipIconButton>
+      <IconButton display="hover-border" size="small" label="Retry" onClick={() => { void changeset.loadContent(); }}><RefreshCwIcon size={16} /></IconButton>
     </div> : null}
     {loading ? <div role="status" aria-label="Loading diff" className="space-y-3 py-3">
       {Array.from({ length: 10 }, (_, index) => <div key={index} className="flex gap-4" aria-hidden="true">

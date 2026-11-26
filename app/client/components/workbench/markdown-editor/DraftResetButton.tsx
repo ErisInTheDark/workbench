@@ -9,8 +9,8 @@
 import { useEffect, useRef, useState } from "react";
 import IconButton from "../../ui/IconButton";
 import PrimaryButton from "../../ui/PrimaryButton";
-import Tooltip from "../../ui/Tooltip";
 import { BinIcon } from "../workbench-icons";
+import { EDITOR_TOOLTIP } from "./MarkdownEditorToolbar";
 
 const HOLD_MS = 1000;
 const FOLD_DELAY_MS = 1000;
@@ -95,18 +95,17 @@ export default function DraftResetButton({
           </span>
         </PrimaryButton>
       ) : (
-        <Tooltip placement="bottom" delayMs={350} content={action ? ACTION_LABELS[action] : "Matches git"}>
-          <IconButton
-            label={action ? ACTION_LABELS[action] : "Reset file"}
-            title=""
-            size="small"
-            display="hover-border"
-            disabled={action === null}
-            onClick={() => setOpen(true)}
-          >
-            <BinIcon size={16} />
-          </IconButton>
-        </Tooltip>
+        <IconButton
+          label={action ? ACTION_LABELS[action] : "Reset file"}
+          tooltip={action ? ACTION_LABELS[action] : "Matches git"}
+          tooltipOptions={EDITOR_TOOLTIP}
+          size="small"
+          display="hover-border"
+          disabled={action === null}
+          onClick={() => setOpen(true)}
+        >
+          <BinIcon size={16} />
+        </IconButton>
       )}
     </span>
   );

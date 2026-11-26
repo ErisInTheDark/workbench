@@ -18,6 +18,7 @@ import type { ThreadItemApprovalState } from "../../../workbench/thread/thread-i
 import ProjectFilePath from "../ProjectFilePath";
 import WorkbenchThreadButton from "../WorkbenchThreadButton";
 import { ArrowRightIcon, HourglassIcon, ShieldCheckIcon, ShieldCogCornerIcon, ShieldMinusIcon, ShieldQuestionIcon, WeightIcon } from "../workbench-icons";
+import { tooltip } from "../../ui/tooltip-attributes";
 import ThreadInlineCode from "./ThreadInlineCode";
 import { useThreadSkillInlineParts } from "./ThreadSkillInlineParts";
 import ThreadSummaryText from "./ThreadSummaryText";
@@ -108,7 +109,7 @@ function ThreadCommandPattern({ pattern, syntax }: { pattern: string; syntax: "l
     <span className="contents" data-thread-command-pattern={syntax}>
       <ThreadInlineCode
         className="inline-block shrink-1 min-w-0 max-w-full overflow-hidden text-ellipsis whitespace-nowrap align-bottom text-text [font-variant-ligatures:none]"
-        title={pattern}
+        tooltip={pattern}
       >
         {tokens.map((token, index) => (
           <span
@@ -177,7 +178,7 @@ function ThreadCommandStageParts ({
           <span
             key={`skill:${part.path}:${index}`}
             className={THREAD_SKILL_MENTION_CLASS}
-            title={part.path}
+            {...tooltip(part.path)}
           >
             /{part.name}
           </span>
@@ -201,11 +202,11 @@ function ThreadCommandStageParts ({
         ) : (
           <span key={`text:${index}`} className="contents">
             {part.variant === "code" && plainCode ? (
-              <span className={`min-w-0 truncate font-mono text-[0.92em] ${danger ? "text-danger" : "text-text"}`} title={part.text}>{part.text}</span>
+              <span className={`min-w-0 truncate font-mono text-[0.92em] ${danger ? "text-danger" : "text-text"}`} {...tooltip(part.text)}>{part.text}</span>
             ) : part.variant === "code" ? (
               <ThreadInlineCode
                 className={part.clamp ? "inline-block shrink-1 min-w-0 max-w-full overflow-hidden text-ellipsis whitespace-nowrap align-bottom" : ""}
-                title={part.clamp ? part.text : undefined}
+                tooltip={part.clamp ? part.text : undefined}
               >
                 {part.text}
               </ThreadInlineCode>
@@ -232,7 +233,7 @@ const APPROVAL_GLYPHS: Record<ThreadItemApprovalState, { Icon: typeof ShieldChec
 
 function ThreadSummaryGlyph ({ Icon, label }: { Icon: typeof ShieldCheckIcon; label: string }) {
   return (
-    <span className="inline-flex shrink-0 items-center text-fg/muted" role="img" aria-label={label} title={label}>
+    <span className="inline-flex shrink-0 items-center text-fg/muted" role="img" aria-label={label} {...tooltip(label)}>
       <Icon size={16} />
     </span>
   );

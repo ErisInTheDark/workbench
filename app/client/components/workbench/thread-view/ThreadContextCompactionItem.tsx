@@ -15,6 +15,7 @@ import {
 } from "workbench-shared/workbench/thread/thread-compaction-handoff";
 
 import Disclosure from "../../ui/Disclosure";
+import { tooltip } from "../../ui/tooltip-attributes";
 import ThreadRecallOutput from "./ThreadRecallOutput";
 import ThreadRecallItem from "./transcript/ThreadRecallItem";
 import { shimmerTextClassName } from "../../../tailwind/shimmer-text-classes";
@@ -54,7 +55,7 @@ export default function ThreadContextCompactionItem ({
         flex items-center gap-2 text-[0.9em]
         ${isActive ? "" : "italic text-fg/muted"}
       `}
-      title={item.id}
+      {...tooltip(item.id)}
     >
       <div className="h-[1px] grow bg-fg/muted opacity-10" />
       <p className={isActive ? `${shimmerTextClassName} m-0 text-[0.92em] font-medium leading-[1.6]` : "m-0 text-[0.92em] leading-[1.6]"}>

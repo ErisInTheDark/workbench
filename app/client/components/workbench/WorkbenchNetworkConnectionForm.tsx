@@ -12,6 +12,7 @@ import PrimaryButton from "../ui/PrimaryButton";
 import IconButton from "../ui/IconButton";
 import SettingsCard, { SettingsCardRow } from "../ui/SettingsCard";
 import { ExternalLinkIcon, HomeIcon, LockIcon, SaveIcon, ResetIcon } from "./workbench-icons";
+import { tooltip } from "../ui/tooltip-attributes";
 
 const modes = [
   { value: "localhost", label: "Localhost", ariaLabel: "Localhost only", icon: <HomeIcon className="size-4" /> },
@@ -64,7 +65,7 @@ export default function WorkbenchNetworkConnectionForm() {
       <SettingsCardRow label={<label htmlFor="workbench-machine-name">Device name</label>}>
         <WorkbenchTextField id="workbench-machine-name" variant="dotted" value={value.label} required maxLength={60}
           pattern="[a-z0-9]([a-z0-9-]{0,58}[a-z0-9])?" autoComplete="off" spellCheck={false}
-          title={namedService ? undefined : "Used once Tailnet service is turned on"}
+          {...tooltip(namedService ? undefined : "Used once Tailnet service is turned on")}
           className="field-sizing-content min-w-16 max-w-full" disabled={disabled || !namedService}
           onChange={event => edit({ label: event.currentTarget.value })} />
       </SettingsCardRow>
@@ -72,7 +73,7 @@ export default function WorkbenchNetworkConnectionForm() {
         <label className="flex items-center gap-2" htmlFor="workbench-local-port">Local
           <WorkbenchTextField id="workbench-local-port" variant="dotted" type="number" min={1} max={65535} required value={value.localPort}
             className="no-number-spinner field-sizing-content min-w-[5ch] font-mono font-semibold tabular-nums" disabled={disabled || !snapshot.localPort?.editable}
-            title={snapshot.localPort && !snapshot.localPort.editable ? "Set by WORKBENCH_APP_PORT" : undefined}
+            {...tooltip(snapshot.localPort && !snapshot.localPort.editable ? "Set by WORKBENCH_APP_PORT" : undefined)}
             onChange={event => edit({ localPort: event.currentTarget.value })} />
         </label>
         <label className={`ml-4 flex items-center gap-2 ${value.mode === "localhost" ? "text-fg/muted" : ""}`} htmlFor="workbench-tailnet-port">Tailnet

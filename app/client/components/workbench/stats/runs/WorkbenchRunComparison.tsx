@@ -17,9 +17,9 @@ import RunModelCards from "./RunModelCards";
 
 const MAX_MODELS = 6;
 
-const METRICS: ReadonlyArray<{ label: string; title: string; value: StatsRunMetric }> = [
-  { label: "Time", title: "Typical time spent working, waits left out, weighted toward runs that edited more files", value: "workMs" },
-  { label: "Cost", title: "Typical estimated cost per run, weighted toward runs that edited more files", value: "costUsd" },
+const METRICS: ReadonlyArray<{ label: string; tooltip: string; value: StatsRunMetric }> = [
+  { label: "Time", tooltip: "Typical time spent working, waits left out, weighted toward runs that edited more files", value: "workMs" },
+  { label: "Cost", tooltip: "Typical estimated cost per run, weighted toward runs that edited more files", value: "costUsd" },
 ];
 
 export default function WorkbenchRunComparison() {

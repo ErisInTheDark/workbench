@@ -15,6 +15,7 @@ import ThreadMeasuredContent from "./ThreadMeasuredContent";
 import ThreadUserImage from "./ThreadUserImage";
 import { truncateThreadText } from "./thread-view-formatters";
 import { ThreadCommandSummary } from "./thread-view-primitives";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 const THREAD_DETAIL_INLINE_CODE_CLASS = "rounded-[0.35rem] bg-[color-mix(in_srgb,var(--text)_7%,transparent)] px-[0.34em] py-[0.08em] font-mono text-[0.88em] leading-[1.6] text-text";
 
@@ -30,10 +31,10 @@ function ThreadCommandDetailTargetView({ line, target }: { line: boolean; target
   const fit = line ? "truncate" : "break-all";
   if (target.kind === "url") return (
     <a className={`min-w-0 ${fit} text-accent underline-offset-3 hover:underline focus-visible:underline focus-visible:outline-none`}
-      href={target.text} rel="noreferrer" target="_blank" title={target.text}>{formatThreadDetailUrlLabel(target.text)}</a>
+      href={target.text} rel="noreferrer" target="_blank" {...tooltip(target.text)}>{formatThreadDetailUrlLabel(target.text)}</a>
   );
   if (target.kind === "code") return (
-    <code className={`${THREAD_DETAIL_INLINE_CODE_CLASS} inline-block max-w-full overflow-hidden text-ellipsis whitespace-nowrap align-bottom`} title={target.text}>{target.text}</code>
+    <code className={`${THREAD_DETAIL_INLINE_CODE_CLASS} inline-block max-w-full overflow-hidden text-ellipsis whitespace-nowrap align-bottom`} {...tooltip(target.text)}>{target.text}</code>
   );
   return <span className={`min-w-0 ${line ? "truncate" : "break-words"} font-medium text-text`}>{target.text}</span>;
 }
@@ -48,7 +49,7 @@ function ThreadCommandDetailMeta({ row }: { row: ThreadCommandDetailRow }) {
       {hasDuration && hasDetailText ? <span aria-hidden="true">·</span> : null}
       {hasDetailText ? <span className="inline-flex min-w-0 max-w-full items-baseline gap-x-1">
         {row.detailLabel ? <span>{row.detailLabel}:</span> : null}
-        <span className={`min-w-0 max-w-[36rem] truncate ${row.detailKind === "error" ? "text-danger" : "text-fg/muted"}`} title={row.detailText ?? undefined}>{row.detailText}</span>
+        <span className={`min-w-0 max-w-[36rem] truncate ${row.detailKind === "error" ? "text-danger" : "text-fg/muted"}`} {...tooltip(row.detailText)}>{row.detailText}</span>
       </span> : null}
     </span>
   );

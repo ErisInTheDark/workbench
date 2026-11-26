@@ -13,7 +13,7 @@ import { GIT_HISTORY_MAX_LIMIT, type GitHistory, type GitHistoryCommit } from "w
 import type { GitPeerAddress } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { formatThreadRelativeTimestamp } from "../thread-view/thread-view-formatters";
-import Tooltip from "../../ui/Tooltip";
+import { tooltip } from "../../ui/tooltip-attributes";
 import { ArrowUpIcon, SendHorizontalIcon } from "../workbench-icons";
 import { useWorkbenchWorkspace } from "../WorkbenchWorkspaceContext";
 import type { GitMenuObject } from "./use-git-object-menu";
@@ -64,9 +64,9 @@ const HistoryRow = memo(function HistoryRow({ location, commit, active, href, on
   const object = useMemo<GitMenuObject>(() => ({ kind: "commit", sha: commit.commit, named: Boolean(commit.subject) }),
     [commit.commit, commit.subject]);
   return <li {...motionKey(`commit:${commit.commit}`)}>
-    <Tooltip placement="right" content={<WorkbenchGitObjectTooltip location={location} object={object} subject={commit.subject}
-      author={commit.author} at={commit.authoredAt} unpushed={commit.unpushed} unsent={commit.unsent} />}>
       <a
+        {...tooltip(<WorkbenchGitObjectTooltip location={location} object={object} subject={commit.subject}
+          author={commit.author} at={commit.authoredAt} unpushed={commit.unpushed} unsent={commit.unsent} />, { placement: "right" })}
         aria-current={active ? "page" : undefined}
         className={`
           relative block rounded-lg py-1.5 pl-3 pr-2 transition-colors duration-150
@@ -84,7 +84,6 @@ const HistoryRow = memo(function HistoryRow({ location, commit, active, href, on
           {commit.unsent ? <span className={`inline-flex items-center text-accent ${swapMotionClassName}`} key="unsent"><SendHorizontalIcon size={12} /></span> : null}
         </span>
       </a>
-    </Tooltip>
   </li>;
 });
 

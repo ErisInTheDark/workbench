@@ -19,7 +19,6 @@ import { MARK_TAG_SCOPE_ATTRIBUTE, markTagStyleSheet } from "../../../workbench/
 import { useSettings } from "../use-settings";
 import type MobileShellHeaderVisibilityController from "../MobileShellHeaderVisibilityController";
 import IconButton from "../../ui/IconButton";
-import Tooltip from "../../ui/Tooltip";
 import { useWorkbenchSwapTab } from "../../../workbench/navigation/use-workbench-project-navigation";
 import { withFileDestination, type WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import DocumentPager from "../markdown-editor/DocumentPager";
@@ -29,7 +28,7 @@ import MarkdownCodeBlockChrome from "../markdown-editor/MarkdownCodeBlockChrome"
 import MarkdownCommentMargin from "../markdown-editor/MarkdownCommentMargin";
 import MarkdownLinkChrome from "../markdown-editor/MarkdownLinkChrome";
 import MarkdownTableChrome from "../markdown-editor/MarkdownTableChrome";
-import MarkdownEditorToolbar from "../markdown-editor/MarkdownEditorToolbar";
+import MarkdownEditorToolbar, { EDITOR_TOOLTIP } from "../markdown-editor/MarkdownEditorToolbar";
 import WorkbenchSaveAsRow from "../file-actions/WorkbenchSaveAsRow";
 import WorkbenchSaveButton from "../file-actions/WorkbenchSaveButton";
 import useEditorMarginLayout from "../markdown-editor/use-editor-margin-layout";
@@ -321,18 +320,16 @@ export default function WorkbenchFilePanel ({
   /** The folder index, save and reset sit at the toolbar's end, beside undo and redo. */
   const fileActions = client && snapshot ? (
     <>
-      <Tooltip placement="bottom" delayMs={350} content="Folder index">
-        <IconButton
-          type="button"
-          title=""
-          label="Folder index"
-          size="small"
-          display="hover-border"
-          onClick={() => swapTab(withFileDestination(route, route.filePath, true))}
-        >
-          <BookBookmarkIcon size={16} />
-        </IconButton>
-      </Tooltip>
+      <IconButton
+        type="button"
+        tooltipOptions={EDITOR_TOOLTIP}
+        label="Folder index"
+        size="small"
+        display="hover-border"
+        onClick={() => swapTab(withFileDestination(route, route.filePath, true))}
+      >
+        <BookBookmarkIcon size={16} />
+      </IconButton>
       <WorkbenchSaveButton
         invalid={snapshot.hasSaveIssue}
         onSave={() => { void client.save(); }}

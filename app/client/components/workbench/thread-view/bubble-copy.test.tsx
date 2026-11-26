@@ -31,7 +31,6 @@ function createFeedbackNode() {
     setAttribute(name, value) {
       attributes[name] = value;
     },
-    title: "",
   };
   return { attributes, node };
 }
@@ -218,6 +217,7 @@ test("copy feedback writes exact Markdown and owns success, failure, and reset s
   assert.deepEqual(writes, [sourceMarkdown]);
   assert.equal(success.attributes["data-thread-bubble-copy-state"], "copied");
   assert.equal(success.attributes["aria-label"], "Copied message");
+  assert.equal(success.attributes["data-tooltip"], "Copied message");
   const [resetSuccess] = scheduled.values();
   assert.ok(resetSuccess);
   scheduled.clear();

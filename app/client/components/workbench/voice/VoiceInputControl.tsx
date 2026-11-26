@@ -8,6 +8,7 @@ import WorkbenchClientContext from "../workbench-client-context";
 import VoiceCaptureController from "../../../workbench/voice/VoiceCaptureController";
 import type { VoiceClientSnapshot } from "../../../workbench/voice/WorkbenchVoiceClient";
 import IconButton from "../../ui/IconButton";
+import { tooltip } from "../../ui/tooltip-attributes";
 import type { VoiceSelection } from "workbench-shared/workbench/voice/voice-document";
 
 const idle: VoiceClientSnapshot = { fieldId: null, state: "idle", error: "" };
@@ -73,14 +74,14 @@ export default function VoiceInputControl({ voice }: { voice: ReturnType<typeof 
     text-[length:var(--voice-field-font-size)] opacity-0
     group-hover/voice-field:opacity-100 group-focus-within/voice-field:opacity-100
   ">
-    {voice.state !== "idle" ? <span role={voice.error ? "alert" : "status"} className="max-w-48 truncate text-xs text-fg/muted" title={voice.error}>
+    {voice.state !== "idle" ? <span role={voice.error ? "alert" : "status"} className="max-w-48 truncate text-xs text-fg/muted" {...tooltip(voice.error)}>
       {voice.error || voice.state}
     </span> : null}
     <IconButton
       label="Hold to dictate" size="font" display="hover-border"
       pendingHalo={voice.locked}
       aria-pressed={voice.state === "listening"} aria-busy={voice.locked} disabled={voice.busy}
-      title={voice.error || "Hold to dictate. Release to finish. Escape to cancel."}
+      tooltip={voice.error || "Hold to dictate. Release to finish. Escape to cancel."}
       className="touch-none"
       onPointerDown={event => {
         if (event.button !== 0 || voice.locked) return;

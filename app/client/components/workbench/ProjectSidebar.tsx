@@ -76,7 +76,7 @@ function projectFolderMenu(
           .sort((left, right) => left.rootPath.localeCompare(right.rootPath))
           .map(folder => ({ id: `${folder.daemonId}/${folder.projectId}`,
             label: `${labels.get(folder) ?? folder.rootPath}${folder.offline ? " · offline" : ""}`,
-            title: [folder.rootPath, folder.offline ? `${folder.hostname} is offline; this folder stays listed until it reconnects.` : null, folder.lock]
+            tooltip: [folder.rootPath, folder.offline ? `${folder.hostname} is offline; this folder stays listed until it reconnects.` : null, folder.lock]
               .filter(Boolean).join("\n"),
             checked: pendingHidden.has(`${folder.daemonId}/${folder.projectId}`)
               ? !pendingHidden.get(`${folder.daemonId}/${folder.projectId}`) : folder.checked,

@@ -8,7 +8,7 @@ import { useState, type PointerEvent } from "react";
 import { LogicalProjectIdSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchStatsTools } from "workbench-shared/workbench/stats/workbench-stats-tools-contract";
 import WorkbenchThreadReferenceList from "../../WorkbenchThreadReferenceList";
-import Tooltip from "../../../ui/Tooltip";
+import { tooltip } from "../../../ui/tooltip-attributes";
 import useStats from "../use-stats";
 import Skeleton, { statsReloadingClassName, statsRevealClassName } from "../../../ui/Skeleton";
 import Sparkline from "../../../ui/Sparkline";
@@ -85,22 +85,21 @@ function CallTrend({ bucketStarts, row, threads, unit }: {
   };
   if (!row.calls || last < 1) return <span className="relative block h-7 min-w-0 flex-1" />;
   return (
-    <Tooltip
-      content={<PeriodDetail bucketStarts={bucketStarts} index={shown} row={row} threads={threads} unit={unit} />}
-      interactive
-      placement="top"
+    <span
+      className="relative block h-7 min-w-0 flex-1 cursor-crosshair"
+      onPointerLeave={() => setIndex(null)}
+      onPointerMove={scrub}
+      {...tooltip(<PeriodDetail bucketStarts={bucketStarts} index={shown} row={row} threads={threads} unit={unit} />, { interactive: true, placement: "top" })}
     >
-      <span className="relative block h-7 min-w-0 flex-1 cursor-crosshair" onPointerLeave={() => setIndex(null)} onPointerMove={scrub}>
-        <Sparkline className="text-hue-170" values={row.buckets} />
-        {index !== null ? (
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 w-px -translate-x-1/2 bg-hue-170/60"
-            style={{ left: `${index / last * 100}%` }}
-          />
-        ) : null}
-      </span>
-    </Tooltip>
+      <Sparkline className="text-hue-170" values={row.buckets} />
+      {index !== null ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 w-px -translate-x-1/2 bg-hue-170/60"
+          style={{ left: `${index / last * 100}%` }}
+        />
+      ) : null}
+    </span>
   );
 }
 
@@ -114,16 +113,17 @@ function Row({ bucketStarts, maxCost, row, threads, unit }: {
   return (
     <li className={`${columns} list-none rounded-md px-2 py-1 hover:bg-fg/4`}>
       <span className="flex min-w-0 items-center gap-2">
-        <span className="min-w-0 truncate font-mono text-[0.78rem] text-text" title={row.tool}>{row.tool}</span>
-        {row.retired ? <span className="shrink-0 rounded-full bg-fg/7 px-1.5 text-[0.64rem] font-medium text-fg/muted" title="No provider serves this tool any more; calls are from history.">retired</span> : null}
+        <span className="min-w-0 truncate font-mono text-[0.78rem] text-text" {...tooltip(row.tool)}>{row.tool}</span>
+        {row.retired ? <span className="shrink-0 rounded-full bg-fg/7 px-1.5 text-[0.64rem] font-medium text-fg/muted" {...tooltip("No provider serves this tool any more; calls are from history.")}>retired</span> : null}
       </span>
-      <span className="hidden min-w-0 items-center gap-3 sm:flex" title={`${row.calls.toLocaleString()} calls in ${row.threads.toLocaleString()} threads`}>
+      <span className="hidden min-w-0 items-center gap-3 sm:flex">
         <CallTrend bucketStarts={bucketStarts} row={row} threads={threads} unit={unit} />
-        <span className="w-10 shrink-0 text-right text-[0.74rem] tabular-nums text-text">{compactNumber(row.calls)}</span>
+        {/* The trend owns its own who-called tooltip, so the totals sit on the count alone. */}
+        <span className="w-10 shrink-0 text-right text-[0.74rem] tabular-nums text-text" {...tooltip(`${row.calls.toLocaleString()} calls in ${row.threads.toLocaleString()} threads`)}>{compactNumber(row.calls)}</span>
       </span>
       <span
         className="hidden min-w-0 items-center gap-2 sm:flex"
-        title={row.retired ? "Not in the served catalogue" : `≈${Math.round(row.specTokens)} spec + ≈${Math.round(row.docsTokens)} docs tokens, averaged across providers`}
+        {...tooltip(row.retired ? "Not in the served catalogue" : `≈${Math.round(row.specTokens)} spec + ≈${Math.round(row.docsTokens)} docs tokens, averaged across providers`)}
       >
         <span className="relative flex h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-fg/6">
           <span className="h-full bg-hue-210 transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${row.specTokens / maxCost * 100}%` }} />
@@ -133,7 +133,7 @@ function Row({ bucketStarts, maxCost, row, threads, unit }: {
       </span>
       <span
         className={`text-right text-[0.8rem] font-semibold tabular-nums ${valueTone(row.value)}`}
-        title={row.value === null ? "No always-on prompt cost to weigh" : `${row.calls.toLocaleString()} calls ÷ ≈${Math.round(row.cost)} tokens × 100`}
+        {...tooltip(row.value === null ? "No always-on prompt cost to weigh" : `${row.calls.toLocaleString()} calls ÷ ≈${Math.round(row.cost)} tokens × 100`)}
       >
         {formatValue(row.value)}
       </span>
@@ -177,7 +177,7 @@ export default function WorkbenchStatsToolValue() {
               `}
               key={key}
               onClick={() => setSort((current) => ({ key, descending: current.key === key ? !current.descending : firstDescending }))}
-              title={`Order by ${label.toLowerCase()}`}
+              {...tooltip(`Order by ${label.toLowerCase()}`)}
               type="button"
             >
               {label}

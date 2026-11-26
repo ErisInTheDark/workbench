@@ -10,6 +10,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { createPortal } from "react-dom";
 import ChevronIcon from "../workbench/ChevronIcon";
 import { getPressDragTouchIntent, transitionPressDragMenu, type PressDragMenuEvent, type PressDragMenuState, type PressDragTouchIntent } from "./press-drag-menu-state";
+import { tooltip } from "./tooltip-attributes";
 import { positionWorkbenchPopover } from "../workbench/workbench-popover-geometry";
 import WorkbenchMenuAction from "../workbench/WorkbenchMenuAction";
 import WorkbenchMenuSurface from "../workbench/WorkbenchMenuSurface";
@@ -233,10 +234,9 @@ export default function PressDragMenu ({
 
   return <>
     <button
-      ref={trigger}
+      {...tooltip(label, { ref: trigger })}
       type="button"
       aria-label={label}
-      title={label}
       aria-haspopup={open || !onActivate ? "menu" : "dialog"}
       aria-expanded={open}
       aria-controls={open ? menuId : undefined}
@@ -345,7 +345,7 @@ export default function PressDragMenu ({
             data-menu-group={group.id}
             tabIndex={-1}
             aria-label={group.label}
-            title={group.label}
+            {...tooltip(group.label, { placement: "right" })}
             className="enabled:cursor-pointer flex size-9 shrink-0 items-center justify-center rounded-lg text-fg/muted hover:bg-fg/6 hover:text-text"
             onPointerDown={event => event.preventDefault()}
             onPointerMove={() => { if (menu.interaction.kind === "open") scrollToGroup(group.id); }}

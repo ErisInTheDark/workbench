@@ -24,6 +24,7 @@ import ThreadAgentReference from "./ThreadAgentReference";
 import ThreadStepRow from "./ThreadStepRow";
 import ThreadSubagentUserMessage, { ThreadMessageStepHeader, useThreadMessageStep } from "./ThreadSubagentUserMessage";
 import { stepLabel, stepLabels } from "./thread-step";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 const MESSAGE_LABELS = stepLabels("Messaging", "Messaged", "Failed to message");
 
@@ -122,7 +123,7 @@ export function ThreadAgentMessageClaimAction({
           aria-label={showAll ? `Show fewer ${filesLabel}` : `Show all ${filesLabel}`}
           className="inline-flex size-6 items-center justify-center rounded-full text-fg/muted transition-colors hover:bg-fg/7 hover:text-text focus-visible:bg-fg/7 focus-visible:text-text focus-visible:outline-none motion-reduce:transition-none"
           onClick={() => setShowAll((current) => !current)}
-          title={showAll ? `Show fewer ${filesLabel}` : `Show all ${filesLabel}`}
+          {...tooltip(showAll ? `Show fewer ${filesLabel}` : `Show all ${filesLabel}`)}
         >
           <EllipsisIcon size={16} />
         </button>

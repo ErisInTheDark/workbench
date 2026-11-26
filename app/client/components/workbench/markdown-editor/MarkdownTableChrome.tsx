@@ -10,9 +10,9 @@ import { EDITOR_COMMANDS, type EditorCommand } from "../../../workbench/editor/e
 import type { TableChromeSnapshot } from "../../../workbench/editor/WorkbenchTableController";
 import type { WorkbenchFilePanelClient } from "../../../workbench/WorkbenchFilePanelClient";
 import IconButton from "../../ui/IconButton";
-import Tooltip from "../../ui/Tooltip";
 import WorkbenchContextMenuContext, { type WorkbenchContextMenuItem } from "../WorkbenchContextMenuContext";
 import { PlusIcon } from "../workbench-icons";
+import { EDITOR_TOOLTIP } from "./MarkdownEditorToolbar";
 
 const EMPTY_SNAPSHOT: TableChromeSnapshot = { activeId: null, tables: [] };
 const BUTTON_PX = 24;
@@ -50,21 +50,19 @@ export default function MarkdownTableChrome({ client }: { client: WorkbenchFileP
   if (!tables || !active) return null;
 
   const edgeButton = (label: string, left: number, top: number, onClick: () => void) => (
-    <Tooltip placement="top" delayMs={350} content={label}>
-      <IconButton
-        type="button"
-        label={label}
-        title=""
-        display="hover-border"
-        size="compact"
-        className="pointer-events-auto absolute bg-[var(--app-bg-solid)]"
-        style={{ left, top }}
-        onMouseDown={keepEditorFocus}
-        onClick={onClick}
-      >
-        <PlusIcon size={14} />
-      </IconButton>
-    </Tooltip>
+    <IconButton
+      type="button"
+      label={label}
+      tooltipOptions={{ ...EDITOR_TOOLTIP, placement: "top" }}
+      display="hover-border"
+      size="compact"
+      className="pointer-events-auto absolute bg-[var(--app-bg-solid)]"
+      style={{ left, top }}
+      onMouseDown={keepEditorFocus}
+      onClick={onClick}
+    >
+      <PlusIcon size={14} />
+    </IconButton>
   );
 
   return (

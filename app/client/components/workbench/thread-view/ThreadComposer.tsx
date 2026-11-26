@@ -78,6 +78,7 @@ import { getThreadUserInputRequestPreviewText } from "./thread-user-input-reques
 import { buildPendingUserInputRequestSubmissionOptions } from "./thread-user-input-request-submission";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import useCompactSendHold from "./use-compact-send-hold";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 function joinClasses (...values: Array<string | false | null | undefined>) {
   return values.filter(Boolean).join(" ");
@@ -543,7 +544,7 @@ export default function ThreadComposer ({
     <PrimaryButton
       type="button"
       aria-label={isStopping ? stopPresentation.pendingLabel : stopPresentation.label}
-      title={stopPresentation.label}
+      {...tooltip(stopPresentation.label)}
       disabled={isStopDisabled}
       pendingHalo={isStopping}
       shape="circle"
@@ -564,7 +565,7 @@ export default function ThreadComposer ({
       <PrimaryButton
         type="button"
         aria-label={resumeButtonLabel}
-        title={resumeButtonLabel}
+        {...tooltip(resumeButtonLabel)}
         disabled={isRecoveringInterruptedTurn || !hasEffectiveProfile}
         shape="circle"
         onClick={event => {
@@ -579,7 +580,7 @@ export default function ThreadComposer ({
     <button
       type="button"
       aria-label={showQuestionnairePanel ? "Show composer" : "Show questionnaire"}
-      title={showQuestionnairePanel ? "Show composer" : "Show questionnaire"}
+      {...tooltip(showQuestionnairePanel ? "Show composer" : "Show questionnaire")}
       className={joinClasses(
         "inline-flex size-10 items-center justify-center rounded-full border transition",
         showQuestionnairePanel
@@ -786,7 +787,7 @@ export default function ThreadComposer ({
                       disabled={!hasSendableInput || isSendDisabled}
                       shape="circle"
                       aria-label={sendButtonLabel}
-                      title={sendButtonLabel}
+                      {...tooltip(sendButtonLabel)}
                       pendingHalo={isSending && !isLaunchingDraft || isAttaching}
                     >
                       <SendHorizontalIcon size={20} />

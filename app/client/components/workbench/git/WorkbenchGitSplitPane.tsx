@@ -5,7 +5,7 @@
  */
 "use client";
 import { useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
-import TooltipIconButton from "../../ui/TooltipIconButton";
+import IconButton from "../../ui/IconButton";
 import { BackArrowIcon } from "../workbench-icons";
 
 const MIN = 180;
@@ -58,7 +58,7 @@ export default function WorkbenchGitSplitPane({ files, children, showDetail, onS
       ${showDetail ? "block" : "hidden"}
     `}>
       <div className="pb-1 md:hidden">
-        <TooltipIconButton size="small" label="Files" onClick={onShowFiles}><BackArrowIcon size={16} /></TooltipIconButton>
+        <IconButton display="hover-border" size="small" label="Files" onClick={onShowFiles}><BackArrowIcon size={16} /></IconButton>
       </div>
       {children}
     </div>

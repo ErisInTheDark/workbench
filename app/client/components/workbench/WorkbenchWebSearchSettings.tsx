@@ -37,7 +37,7 @@ function WebSearchProviderRow({ daemon }: { daemon: WorkbenchDaemonClient }) {
     body={<div className="mt-2 max-w-full overflow-x-auto">
       <RadioRow ariaLabel="Search provider" size="comfortable" disabled={busy !== null} value={settings.selection ?? RANDOM}
         onChange={choose} options={[
-          { value: RANDOM, label: "Random", title: "Each search picks a provider" },
+          { value: RANDOM, label: "Random", tooltip: "Each search picks a provider" },
           ...settings.providers.map(provider => ({ value: provider.id, label: provider.name })),
         ]} />
     </div>}>

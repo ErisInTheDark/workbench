@@ -8,7 +8,7 @@ import type { GitPeerAddress } from "workbench-shared/workbench/git/git-peer-con
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { useGitPeerState } from "../../../workbench/git/WorkbenchGitPeerState";
 import PrimaryButton from "../../ui/PrimaryButton";
-import Tooltip from "../../ui/Tooltip";
+import { tooltip } from "../../ui/tooltip-attributes";
 import { ArrowUpIcon } from "../workbench-icons";
 import { useWorkbenchWorkspace } from "../WorkbenchWorkspaceContext";
 import WorkbenchGitPeerTooltip from "./WorkbenchGitPeerTooltip";
@@ -41,12 +41,10 @@ export default function WorkbenchGitPeerTransferButton({ location, peer: address
       tooltip={preview}
     />;
   }
-  return <Tooltip placement="top" interactive content={preview("fastForward", null)}>
-    <span className="inline-flex shrink-0">
-      <PrimaryButton shape="compact" className={className} disabled={disabled} pendingHalo={running !== null}
-        onClick={() => { if (state && current) void state.transfer(current, { action: "push", force }); }}>
-        <ArrowUpIcon size={14} className="mr-1 shrink-0" />{force ? "Force push" : "Push"} {current?.ahead ?? ""}
-      </PrimaryButton>
-    </span>
-  </Tooltip>;
+  return <span className="inline-flex shrink-0" {...tooltip(preview("fastForward", null), { interactive: true, placement: "top" })}>
+    <PrimaryButton shape="compact" className={className} disabled={disabled} pendingHalo={running !== null}
+      onClick={() => { if (state && current) void state.transfer(current, { action: "push", force }); }}>
+      <ArrowUpIcon size={14} className="mr-1 shrink-0" />{force ? "Force push" : "Push"} {current?.ahead ?? ""}
+    </PrimaryButton>
+  </span>;
 }

@@ -14,6 +14,7 @@ import { getThreadCommandExecutionOutcome, type ThreadCommandSkillMcp } from "..
 import ThreadComponentTree from "./ThreadComponentTree";
 import { useThreadSkillComponent } from "./ThreadSkillExtensions";
 import type { CommandSequenceItem } from "./thread-render-blocks";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 type CallItem = Extract<CommandSequenceItem, { type: "commandExecution" | "mcpToolCall" }>;
 
@@ -59,7 +60,7 @@ function LiveSkillCallComponent({ fallback, item, skill }: SkillCallComponentPro
   } : null);
   if (state.status === "failed") {
     return <>
-      <p className="m-0 text-[0.78em] leading-[1.6] text-fg/muted" title={state.error}>{skill.component} could not render: {state.error.slice(0, 300)}</p>
+      <p className="m-0 text-[0.78em] leading-[1.6] text-fg/muted" {...tooltip(state.error)}>{skill.component} could not render: {state.error.slice(0, 300)}</p>
       {fallback}
     </>;
   }
