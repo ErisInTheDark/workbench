@@ -120,6 +120,9 @@ export default class WorkbenchTurnRuntimeFeature {
         WorkbenchThreadIdSchema.parse(threadId), handoff,
       ), "compaction queue handoff"),
       readStrandedThreadIds: before => transcript.readAbandonedHoldThreadIds(before, "compactionQueue"),
+      holdForAnswer: (threadId, messages) => ports.run("threadActions", actions => actions.holdForAnswer(
+        WorkbenchThreadIdSchema.parse(threadId), messages,
+      ), "compaction queue kept for questionnaire"),
     });
     const autoCompact = this.autoCompact = new WorkbenchThreadAutoCompactController(admission, compaction, {
       readSettings: () => ports.settings.readThreadAutoCompact(),

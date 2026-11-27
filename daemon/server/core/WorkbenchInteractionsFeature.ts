@@ -62,6 +62,8 @@ export default class WorkbenchInteractionsFeature {
     publishRuntime(threadId: string, change: Partial<ThreadRuntime>): void;
     gitArc: Pick<WorkbenchGitArcFeature, "checkActiveClaimPaths">;
     knownAutoCompactCause(threadId: string): ThreadAutoCompactCause | null;
+    /** Resolves once the thread's running compaction, if any, has settled. */
+    compactionSettled(threadId: string): Promise<void>;
     log: ProcessLogPort;
   }) {
     const { identities, lookup, projectCatalog, threadState, agentContext, transcript } = ports;
@@ -170,6 +172,7 @@ export default class WorkbenchInteractionsFeature {
         return entry && "pendingQuestionnaire" in entry ? entry.pendingQuestionnaire ?? null : null;
       },
       knownAutoCompactCause: threadId => ports.knownAutoCompactCause(threadId),
+      compactionSettled: threadId => ports.compactionSettled(threadId),
     });
   }
 

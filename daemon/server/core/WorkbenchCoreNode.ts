@@ -237,7 +237,7 @@ function createWorkbenchCoreFeature(
     holdAgentMessage: async (threadId, message) => await threadActions.holdAgentMessage(threadId, message),
     // A queue delivers by starting or steering a turn, which must never drop a held questionnaire.
     queueAgentMessage: async (threadId, message, { holds }) => (!holds || !await interactions.questionnaireSteers.awaitsAnswer(threadId))
-      && await threadActions.queueAgentMessage(threadId, message),
+      && await threadActions.queueAgentMessage(threadId, message, holds),
     awaitsQuestionnaireAnswer: async threadId => await interactions.questionnaireSteers.awaitsAnswer(threadId),
     onMessageAdmitted: async admitted => {
       const identity = await threadIdentity.resolve({
@@ -363,6 +363,7 @@ function createWorkbenchCoreFeature(
     publishRuntime: (threadId, change) => turns.publish(threadId, change),
     gitArc,
     knownAutoCompactCause: threadId => autoCompact.knownCause(threadId),
+    compactionSettled: threadId => compaction.settled(threadId),
     log: logProcess,
   });
   const { approvalReview, approvals, questionnaires, questionnaireSteers, questionnaireResponses, admissions: inputAdmissions } = interactions;
@@ -476,6 +477,8 @@ function createWorkbenchCoreFeature(
       }));
     }
     await turnSettlement.settleSuperseded(threadId, turnId);
+    // A hidden compaction turn's session is about to be replaced, so agent messages wait for the turn that follows.
+    if (threadHandoffs.isCompactionTurn(WorkbenchThreadIdSchema.parse(threadId), WorkbenchTurnIdSchema.parse(turnId))) return;
     if (lease.isCurrent()) await threadActions.resendUndeliveredAgentMessages(threadId, turnId);
   });
   // Message waits keep admitted mail until its recipient's model sees it.

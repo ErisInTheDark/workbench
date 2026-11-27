@@ -1,4 +1,4 @@
-/* No exports. Protect shared compaction admission (hidden-turn and live), failure settlement, in-admission queue delivery, generation handoff and stranded holds. */
+/* No exports. Protect shared compaction admission (hidden-turn and live), the queue opening on request, failure settlement, in-admission queue delivery, messages kept for a questionnaire's answer, generation handoff and stranded holds. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkbenchItemIdSchema } from "workbench-shared/workbench/identity";
@@ -26,8 +26,10 @@ function fixture() {
   const handoffs: CompactionQueueHandoff[] = [];
   let compact = async () => {};
   let handoff = async (_handoff: CompactionQueueHandoff) => {};
+  let holdForAnswer = async (_threadId: string, _messages: readonly QueuedThreadMessage[]) => false;
   const owner = new WorkbenchThreadCompactionController(admission, {
     compactInTurn: async () => compact(),
+    holdForAnswer: async (id, messages) => await holdForAnswer(id, messages),
     now: () => observations.length + 1,
     record: async entries => {
       for (const entry of entries) {
@@ -55,6 +57,7 @@ function fixture() {
     queueOpened: queueOpened.promise,
     compact: (next: () => Promise<void>) => { compact = next; },
     handoff: (next: (handoff: CompactionQueueHandoff) => Promise<void>) => { handoff = next; },
+    holdForAnswer: (next: typeof holdForAnswer) => { holdForAnswer = next; },
   };
 }
 
@@ -105,6 +108,79 @@ test("nothing queues when no compaction runs, or after it ends", async () => {
   await f.owner.compact(threadId, f.provider);
   assert.equal(await f.owner.enqueue(threadId, message("late", "x"), deliver), false);
   assert.deepEqual(f.steers, []);
+});
+
+test("compact opens its queue the moment it is requested, before its admission or preparation", async () => {
+  const f = fixture();
+  const busy = Promise.withResolvers<void>();
+  const blocker = f.admission.run(threadId, () => busy.promise);
+  const preparing = Promise.withResolvers<void>();
+  const prepared = Promise.withResolvers<void>();
+  const order: string[] = [];
+  f.compact(async () => { order.push("compact"); });
+  const operation = f.owner.compact(threadId, f.provider, {
+    prepare: async () => { order.push("prepare"); preparing.resolve(); await prepared.promise; },
+  });
+  assert.deepEqual(f.activity, [true], "the thread shows compacting at once");
+  const deliver = async () => { order.push("delivered"); };
+  assert.equal(await f.owner.enqueue(threadId, message("waiting-for-admission", "one"), deliver), true);
+  busy.resolve();
+  await blocker;
+  await preparing.promise;
+  assert.equal(await f.owner.enqueue(threadId, message("during-preparation", "two"), deliver), true);
+  prepared.resolve();
+  await operation;
+  assert.deepEqual(order, ["prepare", "compact", "delivered"]);
+});
+
+test("a failed preparation compacts nothing and leaves queued messages undelivered", async () => {
+  const f = fixture();
+  f.compact(async () => assert.fail("must not compact"));
+  const prepared = Promise.withResolvers<void>();
+  const operation = f.owner.compact(threadId, f.provider, {
+    prepare: async () => { await prepared.promise; throw new Error("questionnaire changed"); },
+  });
+  assert.equal(await f.owner.enqueue(threadId, message("first", "one"), async () => assert.fail("must not deliver")), true);
+  prepared.resolve();
+  await assert.rejects(operation, /questionnaire changed/u);
+  await f.resolved;
+  assert.deepEqual(f.steers.map(steer => steer.status), ["pending", "failed"]);
+  assert.deepEqual(f.activity, [true, false]);
+});
+
+test("a compaction ending while a questionnaire awaits its answer keeps marked messages for it instead of starting a turn", async () => {
+  for (const awaiting of [true, false]) {
+    const f = fixture();
+    const kept: string[][] = [];
+    f.holdForAnswer(async (_threadId, messages) => {
+      kept.push(messages.map(queued => queued.clientMessageId));
+      return awaiting;
+    });
+    const held = heldCompaction(f);
+    const operation = f.owner.compact(threadId, f.provider);
+    await held.entered;
+    const delivered: QueuedThreadMessage[] = [];
+    const deliver = async (merged: QueuedThreadMessage) => { delivered.push(merged); };
+    await f.owner.enqueue(threadId, {
+      ...message("user", "one"), heldForAnswer: "steer", heldItemId: WorkbenchItemIdSchema.parse("admission-item"),
+    }, deliver);
+    await f.owner.enqueue(threadId, { ...message("agent", "two"), heldForAnswer: "agentHold" }, deliver);
+    await f.owner.enqueue(threadId, message("parent", "three"), deliver);
+    held.release();
+    await operation;
+    await f.resolved;
+    assert.deepEqual(kept, [["user", "agent"]]);
+    const texts = delivered.map(merged => merged.input.map(part => part.type === "text" ? part.text : part.type));
+    if (awaiting) {
+      assert.deepEqual(texts, [["three"]], "only messages that may continue past the questionnaire are delivered");
+      // The kept user message's bubble now belongs to its new owner; the agent copy had none of its own, so it hides.
+      assert.deepEqual(f.steers.slice(3).map(steer => [steer.entryKey, steer.status]), [
+        ["compaction:agent", "dismissed"], ["compaction:parent", "dismissed"],
+      ]);
+    } else {
+      assert.deepEqual(texts, [["one", "two", "three"]]);
+    }
+  }
 });
 
 test("failed compaction leaves queued messages undelivered instead of sending them", async () => {

@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - joinUserInputs: join messages into one input, adjacent text separated by a blank line.
- * - default WorkbenchQuestionnaireSteerController: own virtual steers: report when a held questionnaire's turn is not live, hold messages sent meanwhile (adopting their admission holds), hand them to the answer's continuation, and release them undelivered, with any admitted answer dismissed, once no questionnaire waits.
+ * - default WorkbenchQuestionnaireSteerController: own virtual steers: report when a held questionnaire's turn is not live, hold messages sent meanwhile or kept by a finished compaction (adopting their admission holds), hand them to the answer's continuation, and release them undelivered, with any admitted answer dismissed, once no questionnaire waits.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
@@ -76,22 +76,35 @@ export default class WorkbenchQuestionnaireSteerController {
     return this.serial(threadId, async () => {
       const turn = await this.heldTurn(threadId);
       if (!turn) return false;
-      const turnId = turn.id;
-      const pending = (await this.ports.readSteers(threadId)).filter(entry => entry.status === "pending");
-      const now = this.ports.now();
-      await this.ports.record([{
-        kind: "steer",
-        entry: {
-          threadId: WorkbenchThreadIdSchema.parse(threadId), turnId: WorkbenchTurnIdSchema.parse(turnId),
-          entryKey: heldSteerEntryKey("questionnaire", message.clientMessageId), input: heldSteerInput(message.input),
-          status: "pending", attemptedAt: now, resolvedAt: null, requestId: null, canonicalItemId: null,
-          clientUserMessageId: message.clientMessageId, dispatchSequence: pending.length, error: null,
-        },
-        ...(message.heldItemId ? { publicItemId: message.heldItemId } : {}),
-        observedAt: now,
-      }], { source: "workbench" });
+      await this.record(threadId, turn.id, message);
       return true;
     });
+  }
+
+  /**
+   * Keep a message a finished compaction queued as a virtual steer, the caller having seen a questionnaire still awaiting its answer.
+   * Off the per-thread chain: it runs inside the compaction's admission, which an answer on that chain may be waiting for.
+   */
+  async keep(threadId: string, message: QueuedThreadMessage) {
+    const turn = await this.ports.latestTurn(threadId);
+    if (!turn) throw new Error("The thread has no turn to keep a message for its questionnaire on.");
+    await this.record(threadId, turn.id, message);
+  }
+
+  private async record(threadId: string, turnId: string, message: QueuedThreadMessage) {
+    const pending = (await this.ports.readSteers(threadId)).filter(entry => entry.status === "pending");
+    const now = this.ports.now();
+    await this.ports.record([{
+      kind: "steer",
+      entry: {
+        threadId: WorkbenchThreadIdSchema.parse(threadId), turnId: WorkbenchTurnIdSchema.parse(turnId),
+        entryKey: heldSteerEntryKey("questionnaire", message.clientMessageId), input: heldSteerInput(message.input),
+        status: "pending", attemptedAt: now, resolvedAt: null, requestId: null, canonicalItemId: null,
+        clientUserMessageId: message.clientMessageId, dispatchSequence: pending.length, error: null,
+      },
+      ...(message.heldItemId ? { publicItemId: message.heldItemId } : {}),
+      observedAt: now,
+    }], { source: "workbench" });
   }
 
   /** Admit the answer's continuation with each virtual steer's input in send order; they retire only once it is accepted. */

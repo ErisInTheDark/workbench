@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause), full thread stop, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, questionnaire hold, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause), full thread stop, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user, queued messages kept for a questionnaire's answer, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -53,7 +53,7 @@ import type WorkbenchQuestionnaireResponseController from "../interactions/Workb
 export interface WorkbenchThreadActionOwners {
   components: Pick<import("../skills/WorkbenchComponentsController").default, "extensions" | "images" | "keep" | "kept" | "results">;
   /** Messages a held questionnaire keeps for its answer, released undelivered when stop dismisses it. */
-  questionnaireSteers: Pick<WorkbenchQuestionnaireSteerController, "hold" | "release" | "awaitsAnswer">;
+  questionnaireSteers: Pick<WorkbenchQuestionnaireSteerController, "hold" | "keep" | "release" | "awaitsAnswer">;
   /** Received messages show as holds before any routing work. */
   admissions: Pick<WorkbenchInputAdmissionController, "admit">;
   /** Resends a failed admitted questionnaire answer. */
@@ -212,10 +212,10 @@ export default class WorkbenchThreadActionController {
     },
     "thread/compact": async (input, connectionId) => {
       const target = await this.target(input.threadId);
-      const entry = await this.owners.state.getCanonicalThreadEntry(target.identity.projectId, target.identity.threadId);
-      const requestKey = entry?.entryKind === "thread" ? entry.pendingQuestionnaire?.requestKey : undefined;
-      if (requestKey) await this.holdQuestionnaire(target, requestKey, connectionId ?? "");
-      await this.owners.compaction.compact(target.identity.threadId, target.provider);
+      // Compaction opens before the questionnaire's turn is interrupted, so nothing sent from now on reaches that turn.
+      await this.owners.compaction.compact(target.identity.threadId, target.provider, {
+        prepare: () => this.holdWaitingQuestionnaire(target, connectionId ?? ""),
+      });
       return { ok: true };
     },
     "thread/provider/delete": async input => {
@@ -347,6 +347,7 @@ export default class WorkbenchThreadActionController {
       input: input.input,
       intent: input.intent === "newTurn" ? "newTurn" : "continue",
       ...(input.context ? { context: input.context } : {}),
+      heldForAnswer: "steer",
     };
     const route = (routed: QueuedThreadMessage, expectAutoCompact?: boolean) => this.routeMessage(threadId, routed, {
       ...(input.skipAutoCompact ? { skipAutoCompact: true } : {}),
@@ -401,12 +402,31 @@ export default class WorkbenchThreadActionController {
     await this.owners.autoCompact.adopt(identity.threadId, this.runningProvider(identity.threadId), handoff, this.delivery(identity.threadId));
   }
 
-  /** An agent message to a compacting thread waits in its compaction queue, encoded as held agent messages are; false when nothing compacts. */
-  async queueAgentMessage(threadId: string, message: WorkbenchAgentMessage) {
+  /**
+   * An agent message to a compacting thread waits in its compaction queue, encoded as held agent messages are; false when nothing
+   * compacts. A holding sender's message stays an agent hold if the compaction ends with a questionnaire awaiting its answer.
+   */
+  async queueAgentMessage(threadId: string, message: WorkbenchAgentMessage, holds: boolean) {
     const { identity } = await this.target(threadId);
     return await this.owners.autoCompact.queueBehindCompaction(identity.threadId, {
       clientMessageId: randomUUID(), intent: "continue", input: [createWorkbenchTextInput(createWorkbenchAgentMessageText(message))],
+      ...(holds ? { heldForAnswer: "agentHold" as const } : {}),
     }, this.delivery(identity.threadId));
+  }
+
+  /**
+   * Inside a finished compaction's admission: keep its marked messages for a questionnaire still awaiting its answer, user
+   * messages as virtual steers and agent messages as agent holds; false when no questionnaire waits.
+   */
+  async holdForAnswer(threadId: WorkbenchThreadId, messages: readonly QueuedThreadMessage[]) {
+    const target = await this.target(threadId);
+    const entry = await this.owners.state.getCanonicalThreadEntry(target.identity.projectId, target.identity.threadId);
+    if (!entry || entry.entryKind === "draft" || !entry.pendingQuestionnaire) return false;
+    for (const message of messages) {
+      if (message.heldForAnswer === "agentHold") await this.recordAgentHold(target, message.input);
+      else await this.owners.questionnaireSteers.keep(target.identity.threadId, message);
+    }
+    return true;
   }
 
   /**
@@ -426,7 +446,7 @@ export default class WorkbenchThreadActionController {
 
   /** Direct sends go through the running provider's own admission; queued deliveries reuse the admission their compaction holds. */
   private delivery(threadId: string): QueuedMessageDelivery {
-    return async ({ heldItemId: _held, ...message }, options) => {
+    return async ({ heldItemId: _held, heldForAnswer: _kept, ...message }, options) => {
       const key = this.providerKey((await this.target(threadId)).harness);
       return options.admission
         ? await this.owners.providers.submitWithinAdmission(key, { ...message, threadId }, options.admission)
@@ -479,6 +499,13 @@ export default class WorkbenchThreadActionController {
     await this.mutateState(connectionId, "dismissed", {
       method: "workbench/thread-state/stop", ...stateTarget(target), ...(requestKey ? { requestKey } : {}),
     });
+  }
+
+  /** A sidebar thread's waiting questionnaire is held before compacting; a subagent's stays its parent's to settle. */
+  private async holdWaitingQuestionnaire(target: ActionTarget, connectionId: string) {
+    const entry = await this.owners.state.getCanonicalThreadEntry(target.identity.projectId, target.identity.threadId);
+    const requestKey = entry?.entryKind === "thread" ? entry.pendingQuestionnaire?.requestKey : undefined;
+    if (requestKey) await this.holdQuestionnaire(target, requestKey, connectionId);
   }
 
   /** Interrupt the questionnaire's turn, keeping the questionnaire waiting, for a snooze or a compaction. */
@@ -637,8 +664,10 @@ export default class WorkbenchThreadActionController {
    * user starts next always finds it.
    */
   async holdAgentMessage(threadId: string, message: WorkbenchAgentMessage) {
-    const target = await this.target(threadId);
-    const { identity } = target;
+    await this.recordAgentHold(await this.target(threadId), [createWorkbenchTextInput(createWorkbenchAgentMessageText(message))]);
+  }
+
+  private async recordAgentHold({ identity }: ActionTarget, input: QueuedThreadMessage["input"]) {
     const turn = (await this.owners.transcript.read({ threadId: identity.threadId, turnLimit: 1 }))?.turns.at(-1);
     if (!turn) throw new Error("The thread has no turn to hold an agent message on.");
     const now = Date.now();
@@ -646,7 +675,7 @@ export default class WorkbenchThreadActionController {
       kind: "steer",
       entry: {
         threadId: identity.threadId, turnId: WorkbenchTurnIdSchema.parse(turn.id),
-        entryKey: heldSteerEntryKey("agentHold", randomUUID()), input: [createWorkbenchTextInput(createWorkbenchAgentMessageText(message))],
+        entryKey: heldSteerEntryKey("agentHold", randomUUID()), input: heldSteerInput(input),
         status: "pending", attemptedAt: now, resolvedAt: null, requestId: null, canonicalItemId: null,
         clientUserMessageId: null, dispatchSequence: null, error: null,
       },

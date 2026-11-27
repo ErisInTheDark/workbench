@@ -5,8 +5,9 @@
  * - CompactionQueueHandoff: queued messages a retiring generation hands to the current one.
  * - heldSteerInput: convert message input to held-steer history input with explicit placeholders.
  * - default WorkbenchThreadCompactionController: own canonical compaction admission (the agent's hidden compaction turn runs inside it),
- *   failure settlement and the compaction queue: in-admission delivery that opens the fresh session before any triggering hidden
- *   turn, adoption of admission holds, generation handoff and stranded-hold retirement.
+ *   failure settlement and the compaction queue: opened the moment a compaction is requested, in-admission delivery that opens the
+ *   fresh session before any triggering hidden turn, messages kept for a questionnaire still awaiting its answer, adoption of admission
+ *   holds, generation handoff, stranded-hold retirement, and waiting for a thread's running compaction to settle.
  */
 import { randomUUID } from "node:crypto";
 import { heldSteerEntryKey } from "workbench-shared/workbench/thread/thread-held-steer-owners";
@@ -30,6 +31,11 @@ export type QueuedThreadMessage = Pick<Extract<WorkbenchThreadMessage, { intent:
   "clientMessageId" | "input" | "intent" | "context"> & {
   /** The admission hold this message already shows as; the queue's hold adopts it instead of adding a second bubble. */
   heldItemId?: WorkbenchItemId;
+  /**
+   * How the message waits when its compaction ends while a questionnaire still awaits its answer: a user message as a virtual
+   * steer, an agent message whose sender holds as an agent hold. Unmarked messages are delivered even then.
+   */
+  heldForAnswer?: "steer" | "agentHold";
 };
 
 export type CompactionQueueDelivery = (message: QueuedThreadMessage, ticket: WorkbenchThreadAdmissionTicket) => Promise<unknown>;
@@ -58,20 +64,28 @@ interface QueuedSlot {
 /** Messages held for one thread's compaction; delivered as one message under `id` before its admission ends. */
 interface CompactionQueue {
   id: string;
+  /** The thread's latest turn when the queue opened, read after stranded holds retire; holds wait at it. */
   turnId: Promise<WorkbenchTurnId>;
   slots: QueuedSlot[];
   deliver: CompactionQueueDelivery | null;
   closed: boolean;
+  /** Run compaction first; false only for a handed-off queue whose compaction already finished. */
+  native: boolean;
 }
 
 type CompactionOutcome = "completed" | "failed" | "aborted";
 
+interface HeldMessage {
+  message: QueuedThreadMessage;
+  copy: HeldCopy;
+}
+
 interface QueueRun<T> {
-  /** Run compaction first; false only for a handed-off queue whose compaction already finished. */
-  native: boolean;
   /** The agent compacts inside its live turn instead of a hidden one; settles when that compaction ends. */
   live?: Promise<void>;
   signal?: AbortSignal;
+  /** Runs inside the open compaction's admission before compacting, such as holding a questionnaire; failure fails the compaction. */
+  prepare?: () => Promise<void>;
   /**
    * The Workbench admission that triggered compaction (a hidden turn). It runs after the queue opened the fresh session, so a
    * continuation sees that newer input and stands down; senders that must open the session join the queue instead.
@@ -118,7 +132,8 @@ function errorText(error: unknown) {
 }
 
 export default class WorkbenchThreadCompactionController {
-  private readonly active = new Set<string>();
+  /** Each compacting thread's whole run, from its request until its queue settled. */
+  private readonly active = new Map<string, Promise<unknown>>();
   /** Queues this generation owns, from compaction start until their messages are delivered, failed or handed off. */
   private readonly queues = new Map<string, CompactionQueue>();
   private retiring = false;
@@ -136,6 +151,11 @@ export default class WorkbenchThreadCompactionController {
       handoff?(threadId: string, handoff: CompactionQueueHandoff): Promise<void>;
       /** Threads holding pending compaction-queue holds attempted before `before`. */
       readStrandedThreadIds?(before: number): Promise<readonly string[]>;
+      /**
+       * Keep messages marked `heldForAnswer` for a questionnaire that still awaits its answer instead of delivering them; false when
+       * none awaits, so they are delivered.
+       */
+      holdForAnswer?(threadId: string, messages: readonly QueuedThreadMessage[]): Promise<boolean>;
     },
   ) {}
 
@@ -144,11 +164,20 @@ export default class WorkbenchThreadCompactionController {
   /** A retiring generation hands its queues to the current one instead of delivering into its own drained admission. */
   beginRuntimeDrain() { this.retiring = true; }
 
-  compact(threadId: string, provider: CompactionProvider, signal?: AbortSignal) {
-    return this.exclusive(threadId, () => this.admission.run(
-      threadId,
-      ticket => this.runQueue(threadId, provider, ticket, { native: true, signal }),
-    ));
+  /** Resolves once the thread's running compaction, if any, has settled its queue, however it ended. */
+  async settled(threadId: string) {
+    await this.active.get(threadId)?.catch(() => {});
+  }
+
+  /**
+   * Compaction opens the moment it is requested: from then on the thread shows compacting and messages join its queue, while it
+   * waits for admission and runs `prepare` there before compacting.
+   */
+  compact(threadId: string, provider: CompactionProvider, options: Pick<QueueRun<void>, "prepare"> = {}) {
+    return this.exclusive(threadId, () => {
+      const queue = this.open(threadId, provider, { native: true });
+      return this.inAdmission(threadId, queue, ticket => this.runQueue(threadId, ticket, queue, options));
+    });
   }
 
   /**
@@ -156,10 +185,10 @@ export default class WorkbenchThreadCompactionController {
    * the fresh session; messages wait as held steers like any compaction's.
    */
   compactLive(threadId: string, provider: CompactionProvider, done: Promise<void>) {
-    return this.exclusive(threadId, () => this.admission.run(
-      threadId,
-      ticket => this.runQueue(threadId, provider, ticket, { native: true, live: done }),
-    ));
+    return this.exclusive(threadId, () => {
+      const queue = this.open(threadId, provider, { native: true });
+      return this.inAdmission(threadId, queue, ticket => this.runQueue(threadId, ticket, queue, { live: done }));
+    });
   }
 
   /** Compact inside the caller's admission, run `then`, and deliver what queued before the admission ends. */
@@ -167,9 +196,11 @@ export default class WorkbenchThreadCompactionController {
     threadId: string,
     provider: CompactionProvider,
     ticket: WorkbenchThreadAdmissionTicket,
-    options: Omit<QueueRun<T>, "native"> = {},
+    options: QueueRun<T> = {},
   ) {
-    return this.exclusive(threadId, () => this.runQueue(threadId, provider, ticket, { ...options, native: true }));
+    return this.exclusive(threadId, () => this.runQueue(
+      threadId, ticket, this.open(threadId, provider, { native: true, adopted: options.adopted }), options,
+    ));
   }
 
   /** Deliver a handed-off queue whose compaction already finished, inside the caller's admission. */
@@ -180,7 +211,8 @@ export default class WorkbenchThreadCompactionController {
     handoff: CompactionQueueHandoff,
     deliver: CompactionQueueDelivery,
   ) {
-    await this.runQueue(threadId, provider, ticket, { native: false, adopted: { handoff, deliver } });
+    const adopted = { handoff, deliver };
+    await this.runQueue(threadId, ticket, this.open(threadId, provider, { native: false, adopted }), { adopted });
   }
 
   /**
@@ -255,64 +287,115 @@ export default class WorkbenchThreadCompactionController {
     return recording;
   }
 
+  /** One compaction per thread; the operation starts synchronously, so a compaction it opens is open when this returns. */
   private async exclusive<T>(threadId: string, operation: () => Promise<T>) {
     if (this.active.has(threadId)) throw new Error("This thread is already compacting.");
-    this.active.add(threadId);
+    const run = operation();
+    this.active.set(threadId, run);
     try {
-      return await operation();
+      return await run;
     } finally {
-      this.active.delete(threadId);
+      if (this.active.get(threadId) === run) this.active.delete(threadId);
+    }
+  }
+
+  /**
+   * Register the thread's queue at once. Holds wait at the latest turn, read only after stranded holds retire: a handed-off queue's
+   * own holds are older than this run, and everything else left pending has no owner.
+   */
+  private open(
+    threadId: string,
+    provider: CompactionProvider,
+    { native, adopted }: { native: boolean; adopted?: QueueRun<unknown>["adopted"] },
+  ): CompactionQueue {
+    const before = this.ports.now();
+    const turnId = (async () => {
+      if (!adopted) await this.retireBefore(threadId, before);
+      const turn = await provider.threads.latestTurn(threadId);
+      if (!turn) throw new Error("Compaction requires an existing turn.");
+      return WorkbenchTurnIdSchema.parse(turn.id);
+    })();
+    turnId.catch(() => {});
+    const queue: CompactionQueue = {
+      id: adopted?.handoff.queueId ?? randomUUID(), turnId, slots: [], deliver: null, closed: false, native,
+    };
+    this.queues.set(threadId, queue);
+    for (const message of adopted?.handoff.messages ?? []) void this.hold(threadId, queue, message, adopted!.deliver).catch(() => {});
+    if (native) this.ports.setCompacting?.(threadId, true);
+    return queue;
+  }
+
+  /** Run an open queue in the thread's admission; an admission that never ran still settles the queue. */
+  private async inAdmission<T>(
+    threadId: string,
+    queue: CompactionQueue,
+    run: (ticket: WorkbenchThreadAdmissionTicket) => Promise<T>,
+  ) {
+    try {
+      return await this.admission.run(threadId, run);
+    } catch (error) {
+      if (!queue.closed) await this.close(threadId, queue, this.outcomeOf(error), null);
+      throw error;
     }
   }
 
   private async runQueue<T>(
     threadId: string,
-    provider: CompactionProvider,
     ticket: WorkbenchThreadAdmissionTicket,
+    queue: CompactionQueue,
     options: QueueRun<T>,
   ): Promise<T | undefined> {
-    const { native, signal, adopted } = options;
-    const before = this.ports.now();
-    const turnId = Promise.withResolvers<WorkbenchTurnId>();
-    turnId.promise.catch(() => {});
-    const queue: CompactionQueue = {
-      id: adopted?.handoff.queueId ?? randomUUID(), turnId: turnId.promise, slots: [], deliver: null, closed: false,
-    };
-    this.queues.set(threadId, queue);
-    for (const message of adopted?.handoff.messages ?? []) void this.hold(threadId, queue, message, adopted!.deliver).catch(() => {});
-    if (native) this.ports.setCompacting?.(threadId, true);
+    const { signal } = options;
     let outcome: CompactionOutcome = "failed";
     let failure: unknown = null;
     try {
-      // A handed-off queue's own holds are older than this run; everything else left pending has no owner.
-      if (!adopted) await this.retireBefore(threadId, before);
       signal?.throwIfAborted();
-      const turn = await provider.threads.latestTurn(threadId);
+      await queue.turnId;
       signal?.throwIfAborted();
-      if (!turn) throw new Error("Compaction requires an existing turn.");
-      turnId.resolve(WorkbenchTurnIdSchema.parse(turn.id));
+      await options.prepare?.();
+      signal?.throwIfAborted();
       if (options.live) await options.live;
-      else if (native) await this.ports.compactInTurn(WorkbenchThreadIdSchema.parse(threadId), ticket);
+      else if (queue.native) await this.ports.compactInTurn(WorkbenchThreadIdSchema.parse(threadId), ticket);
       signal?.throwIfAborted();
       outcome = "completed";
     } catch (error) {
-      turnId.reject(error);
       failure = error;
-      outcome = signal?.aborted || this.retiring || error instanceof WorkbenchAdmissionDrainingError ? "aborted" : "failed";
+      outcome = this.outcomeOf(error, signal);
     }
+    await this.close(threadId, queue, outcome, ticket);
+    if (failure) throw failure;
+    return options.then ? await options.then() : undefined;
+  }
+
+  private outcomeOf(error: unknown, signal?: AbortSignal): CompactionOutcome {
+    return signal?.aborted || this.retiring || error instanceof WorkbenchAdmissionDrainingError ? "aborted" : "failed";
+  }
+
+  private async close(
+    threadId: string,
+    queue: CompactionQueue,
+    outcome: CompactionOutcome,
+    ticket: WorkbenchThreadAdmissionTicket | null,
+  ) {
     queue.closed = true;
-    if (native) this.ports.setCompacting?.(threadId, false);
+    if (queue.native) this.ports.setCompacting?.(threadId, false);
     try {
       await this.settle(threadId, queue, outcome, ticket);
     } finally {
       if (this.queues.get(threadId) === queue) this.queues.delete(threadId);
     }
-    if (failure) throw failure;
-    return options.then ? await options.then() : undefined;
   }
 
-  /** Completed compaction delivers the queue in its own admission; failure leaves it undelivered; retirement hands it off. */
-  private async settle(threadId: string, queue: CompactionQueue, outcome: CompactionOutcome, ticket: WorkbenchThreadAdmissionTicket) {
+  /**
+   * Completed compaction delivers the queue in its own admission, except what a questionnaire still awaiting its answer keeps;
+   * failure leaves it undelivered; retirement hands it off.
+   */
+  private async settle(
+    threadId: string,
+    queue: CompactionQueue,
+    outcome: CompactionOutcome,
+    ticket: WorkbenchThreadAdmissionTicket | null,
+  ) {
     await Promise.all(queue.slots.map(slot => slot.recording));
     const lost = queue.slots.filter(slot => !slot.held).length;
     if (lost) {
@@ -320,19 +403,20 @@ export default class WorkbenchThreadCompactionController {
         source: "THREAD", subject: `${threadId} compaction queue`, status: "refused", detail: `${lost} queued message(s) could not be held`,
       });
     }
-    const held = queue.slots.flatMap(slot => slot.held ? [{ message: slot.message, copy: slot.held }] : []);
+    let held: HeldMessage[] = queue.slots.flatMap(slot => slot.held ? [{ message: slot.message, copy: slot.held }] : []);
     if (!held.length) return;
-    const entries = held.map(({ copy }) => copy);
-    const messages = held.map(({ message }) => message);
     if (outcome === "failed") {
-      await this.resolveHeld(threadId, entries, "failed", COMPACTION_FAILED_ERROR);
+      await this.resolveHeld(threadId, held.map(({ copy }) => copy), "failed", COMPACTION_FAILED_ERROR);
       return;
     }
-    if (outcome === "completed" && !this.retiring) {
+    if (outcome === "completed" && ticket && !this.retiring) {
+      held = await this.keepForAnswer(threadId, held);
+      if (!held.length) return;
+      const entries = held.map(({ copy }) => copy);
       let failure: unknown = null;
       try {
         if (!queue.deliver) throw new Error("Queued message delivery is unavailable.");
-        await queue.deliver(mergeQueuedMessages(queue.id, messages), ticket);
+        await queue.deliver(mergeQueuedMessages(queue.id, held.map(({ message }) => message)), ticket);
       } catch (error) {
         failure = error;
       }
@@ -345,7 +429,27 @@ export default class WorkbenchThreadCompactionController {
         return;
       }
     }
-    this.handOff(threadId, entries, { queueId: queue.id, messages, compacted: outcome === "completed" });
+    this.handOff(threadId, held.map(({ copy }) => copy), {
+      queueId: queue.id, messages: held.map(({ message }) => message), compacted: outcome === "completed",
+    });
+  }
+
+  /**
+   * Only its answer may continue a thread whose questionnaire still waits, so marked messages wait for it instead of starting a
+   * turn that would drop it. A kept message showing as its own bubble moved to its new owner; the other copies hide. Returns what
+   * is still to be delivered.
+   */
+  private async keepForAnswer(threadId: string, held: HeldMessage[]) {
+    const marked = held.filter(({ message }) => message.heldForAnswer);
+    if (!marked.length || !this.ports.holdForAnswer) return held;
+    try {
+      if (!await this.ports.holdForAnswer(threadId, marked.map(({ message }) => message))) return held;
+    } catch (error) {
+      await this.resolveHeld(threadId, marked.map(({ copy }) => copy), "failed", errorText(error) || "Message delivery failed.");
+      return held.filter(({ message }) => !message.heldForAnswer);
+    }
+    await this.resolveHeld(threadId, marked.flatMap(({ copy }) => copy.publicItemId ? [] : [copy]), "dismissed", null);
+    return held.filter(({ message }) => !message.heldForAnswer);
   }
 
   /** The current generation adopts the queue; only when nothing can is it left undelivered for resend. */
@@ -364,6 +468,7 @@ export default class WorkbenchThreadCompactionController {
     status: "dismissed" | "failed" | "interrupted",
     error: string | null,
   ) {
+    if (!entries.length) return;
     const now = this.ports.now();
     try {
       await this.ports.record(entries.map(({ entry, publicItemId }) => ({

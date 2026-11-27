@@ -1,4 +1,4 @@
-/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, questionnaire hold before compaction, undelivered steer resend/dismiss, user shell stops, agent messages queued behind compaction and agent-message redelivery. */
+/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, compaction opening before its questionnaire hold, queued messages kept for an answer, undelivered steer resend/dismiss, user shell stops, agent messages queued behind compaction and agent-message redelivery. */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
@@ -54,6 +54,7 @@ function fixture(providerWarning?: string) {
     components: { extensions: unused, images: unused, keep: unused, kept: unused, results: unused },
     questionnaireSteers: {
       hold: async () => false,
+      keep: unused,
       release: async threadId => { releases.push(`${threadId}:${stopOrder.join(",")}`); },
       awaitsAnswer: async () => false,
     },
@@ -334,7 +335,7 @@ test("a message to a held questionnaire's ended turn is held as a virtual steer,
   assert.equal(result.kind, "queued");
   assert.deepEqual(f.messages, []);
   assert.deepEqual(held, [{ threadId: "wb-thread", message: {
-    clientMessageId: "message", input: [{ type: "text", text: "later", text_elements: [] }], intent: "continue",
+    clientMessageId: "message", input: [{ type: "text", text: "later", text_elements: [] }], intent: "continue", heldForAnswer: "steer",
   } }]);
 });
 
@@ -487,25 +488,28 @@ test("interrupt holds the questionnaire it names without stopping the thread", a
 function compactFixture(entry: object | null) {
   const f = fixture();
   f.owners.state.getCanonicalThreadEntry = async () => entry as never;
-  f.owners.compaction.compact = (async () => { f.stopOrder.push("compact"); }) as never;
+  // Compaction is open from the moment it is requested; its preparation runs inside it.
+  f.owners.compaction.compact = async (_threadId, _provider, options) => {
+    f.stopOrder.push("compact");
+    await options?.prepare?.();
+  };
   return f;
 }
 
 const threadWaitingOnQuestion = { entryKind: "thread", pendingQuestionnaire: { requestKey: "live-question" } };
 
-test("compact holds a sidebar thread's waiting questionnaire before compacting", async () => {
+test("compact opens compaction first, then holds a sidebar thread's waiting questionnaire inside it", async () => {
   const f = compactFixture(threadWaitingOnQuestion);
   await f.controller.handle("thread/compact", { threadId: "wb-thread" });
-  assert.deepEqual(f.stopOrder, ["mutation", "compact"]);
+  assert.deepEqual(f.stopOrder, ["compact", "mutation"]);
   assert.ok("requestKey" in f.mutations[0]!);
   assert.equal(f.mutations[0].requestKey, "live-question");
 });
 
-test("compact never runs when the questionnaire changed before it could be held", async () => {
+test("compact fails when the questionnaire changed before it could be held", async () => {
   const f = compactFixture(threadWaitingOnQuestion);
   f.owners.state.handleRequest = async () => ({ result: { accepted: false, revision: 1 } });
-  await assert.rejects(f.controller.handle("thread/compact", { threadId: "wb-thread" }));
-  assert.deepEqual(f.stopOrder, []);
+  await assert.rejects(f.controller.handle("thread/compact", { threadId: "wb-thread" }), /changed before it could be held/u);
 });
 
 test("compact holds nothing without a waiting questionnaire or for a subagent's", async () => {
@@ -518,6 +522,29 @@ test("compact holds nothing without a waiting questionnaire or for a subagent's"
     await f.controller.handle("thread/compact", { threadId: "wb-thread" });
     assert.deepEqual(f.stopOrder, ["compact"]);
   }
+});
+
+test("messages a compaction kept for a waiting questionnaire become virtual steers and agent holds; none without one", async () => {
+  const f = fixture();
+  const kept: string[] = [];
+  f.owners.questionnaireSteers.keep = async (_threadId, message) => { kept.push(message.clientMessageId); };
+  f.owners.state.reportAgentMessageHeld = async () => null;
+  f.history.turnId = "wb-turn";
+  const agentInput = [{ type: "text" as const, text: createWorkbenchAgentMessageText({ message: "done", senderName: "child", senderThreadId: "child" }), text_elements: [] }];
+  const messages = [
+    { clientMessageId: "user", intent: "continue" as const, input: [{ type: "text" as const, text: "wait", text_elements: [] }], heldForAnswer: "steer" as const },
+    { clientMessageId: "agent", intent: "continue" as const, input: agentInput, heldForAnswer: "agentHold" as const },
+  ];
+  f.owners.questionnaireSteers.awaitsAnswer = async () => false;
+  f.owners.state.getCanonicalThreadEntry = async () => null;
+  assert.equal(await f.controller.holdForAnswer(WorkbenchThreadIdSchema.parse("wb-thread"), messages), false);
+  assert.deepEqual([kept, f.recorded], [[], []]);
+  f.owners.state.getCanonicalThreadEntry = async () => threadWaitingOnQuestion as never;
+  assert.equal(await f.controller.holdForAnswer(WorkbenchThreadIdSchema.parse("wb-thread"), messages), true);
+  assert.deepEqual(kept, ["user"]);
+  const holds = f.recorded as Array<{ entry: { entryKey: string; status: string; input: unknown } }>;
+  assert.deepEqual(holds.map(hold => [hold.entry.entryKey.startsWith(HELD_STEER_ENTRY_PREFIXES.agentHold), hold.entry.status]), [[true, "pending"]]);
+  assert.equal(readWorkbenchAgentMessageInput(holds[0]!.entry.input as never)?.message, "done");
 });
 
 function agentStopFixture(turnStatus: "inProgress" | "interrupted") {
@@ -680,12 +707,12 @@ test("an agent message to a compacting thread joins its queue as agent-message i
     return true;
   };
   const sent = { message: "audit pass ready", senderName: "parent agent", senderThreadId: "parent" };
-  assert.equal(await f.controller.queueAgentMessage("wb-thread", sent), true);
+  assert.equal(await f.controller.queueAgentMessage("wb-thread", sent, true), true);
   assert.equal(within.length, 1);
   assert.equal(within[0]!.admission, ticket);
   assert.equal(readWorkbenchAgentMessageInput(within[0]!.input as never)?.message, "audit pass ready");
   compacting = false;
-  assert.equal(await f.controller.queueAgentMessage("wb-thread", sent), false);
+  assert.equal(await f.controller.queueAgentMessage("wb-thread", sent, true), false);
 });
 
 test("overlapping turn starts resend each stranded agent message once", async () => {

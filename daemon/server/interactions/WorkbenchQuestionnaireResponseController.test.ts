@@ -79,8 +79,11 @@ function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
   /** The cause the daemon last published for the thread. */
   knownCause?: "noCache";
   heldSteers?: WorkbenchSteerHistoryEntry[];
+  /** The thread compacts when the answer routes; its hold releases the live waiter before it settles. */
+  compacting?: true;
 } = {}) {
   const events: string[] = [];
+  let deliverable = options.deliverable ?? true;
   const admitted: Array<{ hold: WorkbenchAdmissionHold; route: () => Promise<void> }> = [];
   const requests: JsonRpcRequest[] = [];
   let historyTurnId: string | null = null;
@@ -154,7 +157,7 @@ function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
       pending: async () => options.providerPendingKey ? [{
         harness: "codex", threadId, requestKey: options.providerPendingKey, turnId, itemId: null, request: questionnaire.request,
       }] : [],
-      canDeliver: async () => options.deliverable ?? true,
+      canDeliver: async () => deliverable,
       deliver: async () => { events.push("waiter"); return true; },
       respond: async input => { observe("respond", input); return {}; },
       supplement: async input => { observe("supplement", input); },
@@ -205,6 +208,11 @@ function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
     readHeldSteers: async () => options.heldSteers ?? [],
     readPendingQuestionnaire: async () => pendingRequestKey ? { ...questionnaire, requestKey: pendingRequestKey } : null,
     knownAutoCompactCause: () => options.knownCause ?? null,
+    compactionSettled: async () => {
+      if (!options.compacting) return;
+      events.push("compacted");
+      deliverable = false;
+    },
   });
   return { controller, events, admitted, historyTurnId: () => historyTurnId, requests, settled: () => settled };
 }
@@ -288,6 +296,7 @@ test("admitted native turns settle questionnaire history under SQLite canonical 
       readHeldSteers: unused,
       readPendingQuestionnaire: unused,
       knownAutoCompactCause: () => null,
+      compactionSettled: async () => {},
     });
     await controller.route({ ...request(), threadId: thread.threadId });
     const stored = repository.read(thread.threadId);
@@ -356,6 +365,15 @@ test("matching pending-input lifecycle resolves its live waiter before settlemen
   const recorded = harness.requests.find(({ method }) => method === "record");
   assert.equal((recorded?.params as { turnId?: string } | undefined)?.turnId, latestTurnId);
   assert.equal((recorded?.params as { insertAfterItemId?: string | null } | undefined)?.insertAfterItemId, null);
+});
+
+test("an answer sent while its thread compacts waits for the compaction, then continues instead of reaching the old turn", async () => {
+  const harness = createHarness({
+    kind: "needsAttention", reason: "pendingInput", requestKey: questionnaire.requestKey, settled: false, turnId,
+  }, { compacting: true });
+  const result = await harness.controller.route({ ...request(), activatedSkillPaths: undefined, supplementalInput: undefined });
+  assert.equal(result.ok && result.route, "admitted");
+  assert.deepEqual(harness.events, ["compacted", "submit", "settled", "record"]);
 });
 
 test("missing live history placement leaves the ordinary questionnaire pending", async () => {

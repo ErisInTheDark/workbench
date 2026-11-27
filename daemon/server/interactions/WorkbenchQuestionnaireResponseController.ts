@@ -3,8 +3,9 @@
  * - WorkbenchQuestionnaireResponseStatePort: atomic durable questionnaire settlement boundary.
  * - WorkbenchQuestionnaireResponseControllerOptions: approval owner, questionnaire waiter, harness, virtual-steer, admission, and durable-state ports.
  * - default WorkbenchQuestionnaireResponseController: admit a durable questionnaire's answer as a hold before routing (or bounce it on a
- *   published compaction cause), resend a failed one, and route one answer to its live approval, live delivery, or managed continuation
- *   (carrying virtual steers), recording skills it activates; a continuation bounced for due compaction leaves the questionnaire pending.
+ *   published compaction cause), resend a failed one, and route one answer to its live approval, or once any running compaction settled, to
+ *   live delivery or managed continuation (carrying virtual steers), recording skills it activates; a continuation bounced for due
+ *   compaction leaves the questionnaire pending.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type {
@@ -97,6 +98,8 @@ export interface WorkbenchQuestionnaireResponseControllerOptions {
   readPendingQuestionnaire(threadId: WorkbenchThreadId): Promise<WorkbenchDurableQuestionnaire | null>;
   /** The compaction cause the sender saw published, so a bounce needs no decision of its own. */
   knownAutoCompactCause(threadId: WorkbenchThreadId): ThreadAutoCompactCause | null;
+  /** Resolves once the thread's running compaction, if any, has settled. */
+  compactionSettled(threadId: WorkbenchThreadId): Promise<void>;
 }
 
 /** Answers the user typed: those that are not one of their question's option labels. */
@@ -214,6 +217,9 @@ export default class WorkbenchQuestionnaireResponseController {
       return { ok: true, route: "live" };
     }
     const interactions = this.interactions(input.harness);
+    // Compaction outranks the answer: it routes after the fresh session took over, so it never reaches the turn being compacted.
+    await this.options.compactionSettled(threadId);
+    mark("compaction");
     // A bounced continuation throws before resolution commits, so the questionnaire stays pending for the retry.
     const resolved = await this.options.state.resolvePendingQuestionnaire<QuestionnaireDelivery>({
       harness: input.harness,
