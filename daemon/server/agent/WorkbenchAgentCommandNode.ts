@@ -14,6 +14,7 @@ import { WorkbenchMcpRequestSchema, workbenchMcpFailure } from "../lib/workbench
 import { mcpToolRequestDecision, mcpToolRequestQuestions, mcpToolRequestResponse } from "workbench-shared/workbench/mcp/mcp-tool-request";
 import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
 import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
+import { UserAvailability } from "workbench-shared/workbench/thread/user-availability";
 import type { McpPermissionAsk } from "../mcp-servers/WorkbenchMcpServerController";
 import { WorkbenchVisRequestSchema } from "../lib/workbench/commands/vis-command-definitions";
 import { formatVisControls, formatVisSessionResult, parseVisProject } from "workbench-shared/workbench/vis/vis-contract";
@@ -385,7 +386,12 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       executeQuestionnaireRequest: async (body, signal) => {
         const request = WorkbenchRequestUserInputCommandSchema.parse(body);
         const { identity } = await nativeTarget(request.callerThreadId, request.cwd);
-        return Response.json(await questionnaires.request({ ...request, callerThreadId: identity.threadId }, signal));
+        try {
+          return Response.json(await questionnaires.request({ ...request, callerThreadId: identity.threadId }, signal));
+        } catch (error) {
+          if (!UserAvailability.isAway(error)) throw error;
+          return Response.json({ error: error.message }, { status: 409 });
+        }
       },
       executeThreadGitRequest: async (body, signal) => {
         signal.throwIfAborted();
@@ -403,7 +409,9 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
             const target = await network.access.resolveOne({ kind: "folder", address: send.to, callerProjectId: send.projectId }, sendSignal);
             if (target.kind !== "folder") throw new Error(`${send.to} is not a folder.`);
             const where = `${target.hostname}:${target.rootPath}`;
-            if (!await network.access.approve(caller, target, `"${caller.title}" wants to send ${send.contents} to ${where}.`, sendSignal)) {
+            if (!await network.access.approve(caller, target, `"${caller.title}" wants to send ${send.contents} to ${where}.`, sendSignal, {
+              confirmBlockUntilUserAvailability: send.confirmBlockUntilUserAvailability,
+            })) {
               throw new Error(`The user did not let this thread send arc work to ${where}.`);
             }
             const outcome = await network.relay.request({ kind: "gitArcSend", request: {
@@ -451,7 +459,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           ...request.threads.map(threadId => ({ kind: "thread" as const, threadId })),
           ...request.folders.map(address => ({ kind: "folder" as const, address, callerProjectId: caller.projectId })),
           ...request.feedback.map(address => ({ kind: "feedback" as const, address, callerProjectId: caller.projectId })),
-        ], request.reason, signal));
+        ], request.reason, signal, { confirmBlockUntilUserAvailability: request.confirmBlockUntilUserAvailability }));
       },
       executeThreadSummary: async (body, signal) => {
         const request = conformToZodSchema(ThreadSummaryRequestSchema.nullable(), body, null).data;
@@ -577,11 +585,12 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         /** Asks the calling thread's user about one permission subject, as a questionnaire of this kind. */
         const asker = (
           resolved: Awaited<ReturnType<typeof resolveCaller>>,
-          permissionRequest: { cwd: string; requestKey: string; reason: string },
+          permissionRequest: { cwd: string; requestKey: string; reason: string; confirmBlockUntilUserAvailability?: true },
           kind?: Parameters<typeof mcpToolRequestQuestions>[1],
         ): McpPermissionAsk => async permission => mcpToolRequestDecision(await questionnaires.request({
           callerThreadId: resolved.identity.threadId, cwd: permissionRequest.cwd, requestKey: permissionRequest.requestKey, permission,
           questions: mcpToolRequestQuestions(permissionRequest.reason, kind),
+          confirmBlockUntilUserAvailability: permissionRequest.confirmBlockUntilUserAvailability,
         }, signal));
         try {
           if (request.action === "tools") return new Response(await mcpServers.listTools(request, await optionalCaller(), signal), { headers });

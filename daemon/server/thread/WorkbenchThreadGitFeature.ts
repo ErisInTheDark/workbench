@@ -46,6 +46,8 @@ export interface WorkbenchThreadGitArcSend {
   transferId: string;
   /** What the approval prompt says is being sent. */
   contents: string;
+  /** The approval prompt may wait for an away user. */
+  confirmBlockUntilUserAvailability?: true;
 }
 
 /** Per-request ports the agent command host supplies: caller cancellation and the app-relayed peer fetch and arc send. */
@@ -408,6 +410,7 @@ export default class WorkbenchThreadGitFeature {
           const landed = await ports.sendArc({
             callerThreadId: threadId, cwd: resolved.cwd, projectId: project.id, to, branch: exported.manifest.branch,
             transferId: exported.transferId, contents,
+            ...body.confirmBlockUntilUserAvailability === true ? { confirmBlockUntilUserAvailability: true } : {},
           }, signal);
           return textResponse([
             `Sent arc transfer ${exported.transferId} to ${landed.hostname}:${landed.rootPath}: ${contents}.`,

@@ -10,6 +10,7 @@ import {
   WorkbenchShellInputSchema,
   type WorkbenchShell,
 } from "workbench-shared/workbench/commands/workbench-shell-command";
+import { UserAvailability } from "workbench-shared/workbench/thread/user-availability";
 
 function readPosixShell(executable: string): WorkbenchShell {
   const shell = path.basename(executable).toLowerCase();
@@ -66,6 +67,7 @@ export function prepareWorkbenchShellExecution(
     shell: shell.shell,
     outsideSandbox: request.outside_sandbox === true,
     ...(request.justification === undefined ? {} : { justification: request.justification }),
+    ...UserAvailability.body(request),
     ...(request.timeout_ms === undefined ? {} : { timeoutMs: request.timeout_ms }),
     ...(request.expensive ? { expensive: true } : {}),
   };

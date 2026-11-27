@@ -3,6 +3,9 @@
  * - WORKBENCH_SUBAGENT_COMMANDS: typed subagent lifecycle, wait, shell policy and queue command definitions shared by CLI and MCP.
  */
 import { z } from "workbench-shared/schema";
+import {
+  CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG, ConfirmBlockUntilUserAvailabilityField, UserAvailability,
+} from "workbench-shared/workbench/thread/user-availability";
 
 import {
   WorkbenchSubagentDequeueInputSchema,
@@ -236,21 +239,25 @@ const approval = defineWorkbenchAgentCommand({
   description: "Answer one direct child's pending approval or permission request (outside-sandbox, MCP or network): forward it to the user on this thread and wait for their decision, or deny it.",
   helpGroups: ["subagent"],
   words: ["subagent", "approval"],
-  usage: "wb subagent approval (--id <id> | --name <name>) (--forward [--justification <text>] | --deny [--feedback <text>])",
+  usage: `wb subagent approval (--id <id> | --name <name>) (--forward [--justification <text>] [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}] | --deny [--feedback <text>])`,
   inputSchema: z.object({
     name: requiredText.optional(),
     threadId: requiredText.optional(),
     decision: z.enum(["forward", "deny"]),
     justification: requiredText.optional().describe("Forward only: replaces the child's reason; otherwise the user sees `<name>: <its reason>`."),
     feedback: requiredText.optional().describe("Deny only: told to the child."),
+    ...ConfirmBlockUntilUserAvailabilityField,
   }).strict().superRefine((input, context) => {
     if (Boolean(input.name) === Boolean(input.threadId)) context.addIssue({ code: "custom", message: "Name exactly one subagent by name or thread ID." });
     if (input.justification && input.decision !== "forward") context.addIssue({ code: "custom", message: "justification needs forward." });
     if (input.feedback && input.decision !== "deny") context.addIssue({ code: "custom", message: "feedback needs deny." });
+    if (input.confirm_block_until_user_availability && input.decision !== "forward") {
+      context.addIssue({ code: "custom", message: "confirm_block_until_user_availability needs forward." });
+    }
   }),
   parseCliArgs(args) {
     const flags = new WorkbenchAgentCommandFlags(args, {
-      boolean: ["--forward", "--deny"], values: ["--id", "--name", "--justification", "--feedback"],
+      boolean: ["--forward", "--deny", CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG], values: ["--id", "--name", "--justification", "--feedback"],
     });
     if (flags.has("--forward") === flags.has("--deny")) {
       throw new WorkbenchCommandArgumentError("missingArgument", "--forward | --deny", "Choose exactly one of --forward or --deny.");
@@ -261,6 +268,7 @@ const approval = defineWorkbenchAgentCommand({
       decision: flags.has("--forward") ? "forward" as const : "deny" as const,
       justification: flags.optional("--justification") ?? undefined,
       feedback: flags.optional("--feedback") ?? undefined,
+      ...UserAvailability.cliInput(flags),
     };
   },
   buildRequest(input, { callerThreadId, cwd }) {
@@ -270,6 +278,7 @@ const approval = defineWorkbenchAgentCommand({
       decision: input.decision,
       ...(input.justification ? { justification: input.justification } : {}),
       ...(input.feedback ? { feedback: input.feedback } : {}),
+      ...UserAvailability.body(input),
     });
   },
 });

@@ -69,6 +69,7 @@
  * - Redo2Icon/Grid3x3Icon/WandSparklesIcon: editor redo, grid and format glyphs.
  * - MousePointerIcon/PenToolIcon/CircleIcon/CircleDotIcon/FlipHorizontalIcon/FlipVerticalIcon/PaletteIcon/RulerIcon/SaveAsIcon:
  *   svg editor tools, transforms, overlay toggles and save as.
+ * - MoonIcon: user away glyph; CircleIcon doubles as user available.
  * - KeyboardIcon/TextCursorInputIcon/HighlighterIcon: browser step input and highlight glyphs.
  * - MagnetIcon/MagnetOffIcon: point snapping on and off.
  * - BoldIcon/ItalicIcon/CodeIcon/Heading1Icon/Heading2Icon/Heading3Icon/TextQuoteIcon/ListOrderedIcon: markdown toolbar glyphs.
@@ -1196,6 +1197,12 @@ export function PenToolIcon(props: IconProps) {
 
 export function CircleIcon(props: IconProps) {
   return <SvgIcon {...props}><circle cx="12" cy="12" r="10" /></SvgIcon>;
+}
+
+export function MoonIcon(props: IconProps) {
+  return <SvgIcon {...props}>
+    <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" />
+  </SvgIcon>;
 }
 
 export function CircleDotIcon(props: IconProps) {

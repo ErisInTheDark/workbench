@@ -4,6 +4,9 @@
  *   the resumable `wb git integrate` session and `wb git transfer` arc work sends and receives between folders.
  */
 import { z } from "workbench-shared/schema";
+import {
+  CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG, ConfirmBlockUntilUserAvailabilityField, UserAvailability,
+} from "workbench-shared/workbench/thread/user-availability";
 
 import { preservePowerShellTrailingPaths, WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
@@ -211,14 +214,15 @@ const transferSend = defineWorkbenchAgentCommand({
   mcpDeferred: true,
   mcpWorkdir: true,
   words: ["git", "transfer", "send"],
-  usage: "wb git transfer send --to <host>[:<folder>]",
-  inputSchema: z.object({ to: requiredText }).strict(),
+  usage: `wb git transfer send --to <host>[:<folder>] [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
+  inputSchema: z.object({ to: requiredText, ...ConfirmBlockUntilUserAvailabilityField }).strict(),
   parseCliArgs(args) {
-    return { to: new WorkbenchAgentCommandFlags(args, { values: ["--to"] }).required("--to") };
+    const flags = new WorkbenchAgentCommandFlags(args, { values: ["--to"], boolean: [CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG] });
+    return { to: flags.required("--to"), ...UserAvailability.cliInput(flags) };
   },
   buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git", {
-      action: "transfer", operation: "send", cwd, to: input.to, threadId: requireCallerThreadId(callerThreadId),
+      action: "transfer", operation: "send", cwd, to: input.to, threadId: requireCallerThreadId(callerThreadId), ...UserAvailability.body(input),
     });
   },
 });

@@ -72,6 +72,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       approveHostedShell: (request, signal) => approvals.request({
         harness: WorkbenchHarnessSchema.parse(request.caller.harness),
         threadId: request.caller.threadId, turnId: request.turnId, itemId: request.itemId, subject: request.subject,
+        confirmBlockUntilUserAvailability: request.confirmBlockUntilUserAvailability,
       }, signal),
       isSubagentCaller: async caller => {
         const project = await build.get("projectCatalog").resolveAgentEndpointProjectFromCwd(caller.cwd, { endpointName: "MCP tool audience", ownerThreadId: caller.threadId });

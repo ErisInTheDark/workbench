@@ -3,7 +3,8 @@
  * - NetworkCaller: the local thread behind an outbound networked command.
  * - NetworkDeniedError: the user did not approve, or the target refused even after approval.
  * - default WorkbenchNetworkAccessController: resolve agents' remote targets, prompt the user when a target refuses for lack of a
- *   grant, record approvals in the caller's history, and dispatch each relayed call once per approval.
+ *   grant (pointing callers to an up-front network request while the user is away), record approvals in the caller's history, and
+ *   dispatch each relayed call once per approval.
  */
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { WorkbenchUserInputResponse } from "workbench-shared/types";
@@ -11,6 +12,7 @@ import { NetworkAccessDecision, type NetworkTarget } from "workbench-shared/work
 import { NetworkGrant } from "workbench-shared/workbench/network/network-grants";
 import type { RelayResolveTarget } from "workbench-shared/workbench/network/network-relay-contracts";
 import type { RemoteCall } from "workbench-shared/workbench/network/network-remote-calls";
+import { UserAvailability } from "workbench-shared/workbench/thread/user-availability";
 import type WorkbenchNetworkRelayController from "./WorkbenchNetworkRelayController";
 
 export interface NetworkCaller {
@@ -22,11 +24,14 @@ export interface NetworkCaller {
 
 export class NetworkDeniedError extends Error {}
 
+/** Whether a prompt may wait for an away user. */
+type Asking = { confirmBlockUntilUserAvailability?: true | undefined };
+
 export default class WorkbenchNetworkAccessController {
   constructor(private readonly ports: {
     relay: Pick<WorkbenchNetworkRelayController, "request">;
     /** Raises a network prompt on the caller's thread and waits for the user's answer. */
-    prompt(caller: NetworkCaller, target: NetworkTarget, reason: string, signal: AbortSignal): Promise<WorkbenchUserInputResponse>;
+    prompt(caller: NetworkCaller, target: NetworkTarget, reason: string, signal: AbortSignal, asking: Asking): Promise<WorkbenchUserInputResponse>;
     recordApproval(threadId: WorkbenchThreadId, target: NetworkTarget): Promise<unknown>;
   }) {}
 
@@ -42,8 +47,8 @@ export default class WorkbenchNetworkAccessController {
   }
 
   /** Asks the user; approval means an app wrote the grant onto the target before answering. */
-  async approve(caller: NetworkCaller, target: NetworkTarget, reason: string, signal: AbortSignal) {
-    const response = await this.ports.prompt(caller, target, reason, signal);
+  async approve(caller: NetworkCaller, target: NetworkTarget, reason: string, signal: AbortSignal, asking: Asking = {}) {
+    const response = await this.ports.prompt(caller, target, reason, signal, asking);
     if (!NetworkAccessDecision.approved(response)) return false;
     await this.ports.recordApproval(caller.threadId, target);
     return true;
@@ -66,7 +71,11 @@ export default class WorkbenchNetworkAccessController {
     if (first.kind === "ok") return first;
     if (first.kind === "failed" || !first.need) throw new Error(first.failure);
     const target = await input.target();
-    if (!await this.approve(caller, target, input.reason, signal)) {
+    // These calls cannot confirm blocking themselves; network_request asks for the same grant and can.
+    const approved = await this.approve(caller, target, input.reason, signal).catch((error: unknown) => {
+      throw UserAvailability.isAway(error) ? UserAvailability.awayForNetwork(`${NetworkGrant.targetLabel(target)} on ${target.hostname}`) : error;
+    });
+    if (!approved) {
       throw new NetworkDeniedError(`The user did not let this thread reach ${NetworkGrant.targetLabel(target)} on ${target.hostname}.`);
     }
     const second = await dispatch();
@@ -75,11 +84,11 @@ export default class WorkbenchNetworkAccessController {
   }
 
   /** `wb network request`: ask for every target up front; returns one line per target. */
-  async request(caller: NetworkCaller, targets: readonly RelayResolveTarget[], reason: string, signal: AbortSignal) {
+  async request(caller: NetworkCaller, targets: readonly RelayResolveTarget[], reason: string, signal: AbortSignal, asking: Asking = {}) {
     const resolved = await this.resolve(targets, signal);
     const lines: string[] = [];
     for (const target of resolved) {
-      const approved = await this.approve(caller, target, reason, signal);
+      const approved = await this.approve(caller, target, reason, signal, asking);
       lines.push(`${approved ? "Approved" : "Denied"}: ${describe(target)}`);
     }
     return `${lines.join("\n")}\n`;

@@ -60,6 +60,7 @@ function relay(sources: ReturnType<typeof source>[], workspaceProjects: never = 
     workspace: { getSnapshot: () => ({ projects: workspaceProjects }) },
     fetchPeer: async () => ({ kind: "failed", failure: "unused" }),
     sendArc: async () => ({ kind: "failed", failure: "unused" }),
+    userAvailable: () => true,
     signal: new AbortController().signal,
   });
 }

@@ -115,10 +115,10 @@ export interface WorkbenchSubagentControllerOptions {
   decisions?: {
     pendingFor(threadId: WorkbenchThreadId): Promise<ChildUserDecision[]>;
     decide(input: { threadId: WorkbenchThreadId; requestKey: string; answer: ChildUserDecisionAnswer }): Promise<unknown>;
-    /** `invocation` is the agent call a reload replays; its replay re-attaches to the same question. */
+    /** `invocation` is the agent call a reload replays; its replay re-attaches to the same question. `asking` may wait for an away user. */
     ask(
       parent: { harness: WorkbenchHarness; threadId: WorkbenchThreadId; cwd: string }, decision: ChildUserDecision, signal: AbortSignal,
-      invocation?: AbortSignal,
+      invocation?: AbortSignal, asking?: { confirmBlockUntilUserAvailability?: true },
     ): Promise<ChildUserDecisionAnswer>;
     /** A parent's message to its named child. */
     tell(parent: { threadId: WorkbenchThreadId; cwd: string }, childName: string, message: string): Promise<unknown>;
@@ -1031,7 +1031,8 @@ export default class WorkbenchSubagentController {
       decide: async (requestKey, answer) => remote
         ? await remote.owner.decide(remote.caller, record, requestKey, answer, signal)
         : await decisions.decide({ threadId: record.threadId, requestKey, answer }),
-      ask: (decision, askSignal) => decisions.ask(asker, decision, askSignal, invocation),
+      ask: (decision, askSignal) => decisions.ask(asker, decision, askSignal, invocation,
+        params.confirmBlockUntilUserAvailability === true ? { confirmBlockUntilUserAvailability: true } : {}),
       tell: feedback => decisions.tell(asker, record.name, feedback),
     }, choice, signal) };
   }

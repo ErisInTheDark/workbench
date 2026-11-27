@@ -2,7 +2,8 @@
  * Exports:
  * - WORKBENCH_SHELL_MCP_TOOL_NAME: canonical MCP registration and exposure name for the sandboxed shell.
  * - WorkbenchShellSchema/WorkbenchShell: define the shell families selected by the sandboxed shell owner.
- * - WorkbenchShellInputSchema/WorkbenchShellInput: define the MCP shell request, including its Workbench-approved outside-sandbox escalation.
+ * - WorkbenchShellInputSchema/WorkbenchShellInput: define the MCP shell request, including its Workbench-approved outside-sandbox escalation
+ *   and its away-user confirmation.
  * - WorkbenchParallelShellInputFields/WorkbenchYieldShellInputFields/getWorkbenchShellInputSchema: the opt-in `parallel` and `yield_ms` fields, and one provider's accepted shell input.
  * - WorkbenchShellResultSchema/WorkbenchShellResult: define resolved command output, queue wait and shell evidence shared by the daemon and transcript renderer.
  * - WorkbenchShellCallResultSchema: what a yielding shell call answers: a resolved result, or a still-running one with its shell id and output so far.
@@ -10,6 +11,7 @@
  *   yielded shell's result, or stop it first, named by its shell id.
  * - getWorkbenchShellAggregatedOutput: combine stdout and stderr with one boundary rule. */
 import { z } from "workbench-shared/schema";
+import { ConfirmBlockUntilUserAvailabilityField } from "../thread/user-availability";
 
 export const WORKBENCH_SHELL_MCP_TOOL_NAME = "shell";
 export const WorkbenchShellSchema = z.enum(["bash", "fish", "pwsh", "sh", "shell", "zsh"]);
@@ -23,6 +25,7 @@ export const WorkbenchShellInputSchema = z.object({
   expensive: z.boolean().optional().describe("Set true when running known-expensive tasks. DO NOT set for builds or tests already optimised to be good citizens. This queues tasks machine-wide. Mixing long, serial, low-cpu work with marking as expensive means a LOT of burnt time. Queue time is a Workbench Long Wait; steers interrupt it before the command starts."),
   outside_sandbox: z.boolean().optional().describe("Ask Workbench to approve this exact command outside the sandbox."),
   justification: z.string().optional().describe("Why this command must run outside the sandbox; shown to the user when approval is requested."),
+  ...ConfirmBlockUntilUserAvailabilityField,
 });
 
 export type WorkbenchShellInput = z.infer<typeof WorkbenchShellInputSchema>;

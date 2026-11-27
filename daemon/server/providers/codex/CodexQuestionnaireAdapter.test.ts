@@ -34,6 +34,7 @@ test("Codex questionnaire views translate identities without exposing another pr
       return { projectId: record.thread.projectId, turnId: record.turn.turnId };
     },
     subscribePending: () => () => {},
+    userAvailable: () => true,
   });
   const adapter = new CodexQuestionnaireAdapter(controller, identities);
   const cancellations = records.map(() => new AbortController());

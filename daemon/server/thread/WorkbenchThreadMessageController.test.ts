@@ -295,6 +295,7 @@ async function questionnaireFixture(childHarness: WorkbenchHarness, options: {
   let published!: () => void;
   const ready = new Promise<void>(resolve => { published = resolve; });
   const questionnaires = new WorkbenchQuestionnaireController({
+    userAvailable: () => true,
     beforeAnswer: options.replaceOnAnswer ? replace : undefined,
     clearPending: async (_threadId, requestKey, answered) => {
       await state.clearPendingQuestionnaire(projectId, threadId, requestKey, answered);

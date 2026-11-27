@@ -2,7 +2,8 @@
  * Exports:
  * - KnownDaemon: a daemon identity this app verified (or recognised) on one network peer, remembered across restarts.
  * - default WorkbenchDaemonSources: reconcile verified daemon publications and remembered daemons into independent retained
- *   connections, holding each on relay standby and routing every daemon's agent relay requests to the app's relay.
+ *   connections, holding each on relay standby, routing every daemon's agent relay requests to the app's relay, and resending
+ *   presence to all of them when it changes.
  */
 import { DaemonIdSchema, type DaemonId } from "workbench-shared/workbench/identity";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -226,6 +227,11 @@ export default class WorkbenchDaemonSources {
     this.entries.set(id, { source, descriptor, peers, unsubscribe: () => { releaseStandby(); subscription(); } });
   }
 
+  /** Tells every connected daemon this app's presence again, after what it reports changed. */
+  resendPresence() {
+    if (this.options.relay) for (const source of this.all()) source.sendPresence();
+  }
+
   private publish() {
     const next = { attachedId: this.attachedId, sources: this.all().map(source => source.getSnapshot()) };
     if (areDeeplyEqual(this.published, next)) return;
@@ -235,7 +241,7 @@ export default class WorkbenchDaemonSources {
     );
     this.published = next;
     // Every daemon learns which daemons this app reaches, so its agents' relays pick an app that can answer.
-    if (reachChanged && this.options.relay) for (const source of this.all()) source.sendPresence();
+    if (reachChanged) this.resendPresence();
     for (const listener of [...this.listeners]) {
       try { listener(); }
       catch (error) {

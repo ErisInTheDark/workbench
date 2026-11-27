@@ -8,6 +8,7 @@ import type { WorkbenchApprovalMode, WorkbenchHarness } from "workbench-shared/t
 import type { ApprovalReviewVerdict } from "workbench-shared/workbench/approval-review/approval-review-settings";
 import { ProjectIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchApprovalDecision, WorkbenchApprovalOutcomeEntry, WorkbenchApprovalSubject } from "workbench-shared/workbench/provider/provider-approval";
+import { UserAvailability } from "workbench-shared/workbench/thread/user-availability";
 import { COMMAND_APPROVAL_CONFIRMATION } from "../lib/workbench/command-approval-prefix";
 import WorkbenchApprovalController, { type WorkbenchApprovalHandoff } from "./WorkbenchApprovalController";
 
@@ -29,6 +30,7 @@ function harness(options: {
   /** Holds every `inputResolved` thread-state update open until it settles. */
   resolvingLifecycle?: Promise<void>;
   claimed?: readonly string[];
+  away?: boolean;
 } = {}) {
   const events: string[] = [];
   const delivered: WorkbenchApprovalDecision[] = [];
@@ -66,6 +68,7 @@ function harness(options: {
     },
     recordOutcome: async entry => { outcomes.push(entry); },
     resolveProject: async () => projectId,
+    userAvailable: () => !options.away,
     ...options.claimed ? { coveredByClaims: async (_thread, paths) => paths.every(candidate => options.claimed!.includes(candidate)) } : {},
   }, options.handoff);
   const open = (requestKey: string, subject = command()) => controller.open({
@@ -283,6 +286,41 @@ test("hosted waits settle in-process on response, and cancellation or shutdown r
   const stopping = await shownHostedRequest(h);
   h.controller.dispose();
   await assert.rejects(stopping.decision, /stopped/u);
+});
+
+test("an away user fails hosted approvals unshown, without deciding them, unless the caller confirms blocking", async () => {
+  const h = harness({ away: true });
+  await assert.rejects(
+    h.controller.request({ harness: "claude", threadId, turnId, itemId: "item-hosted", subject: command() }, new AbortController().signal),
+    error => UserAvailability.isAway(error),
+  );
+  assert.deepEqual(h.events, [], "nothing is shown");
+  assert.deepEqual(h.outcomes, []);
+  assert.deepEqual(h.controller.list(), []);
+
+  const confirmed = h.controller.request({
+    harness: "claude", threadId, turnId, itemId: "item-confirmed", subject: command(), confirmBlockUntilUserAvailability: true,
+  }, new AbortController().signal);
+  for (let attempt = 0; attempt < 20 && !h.controller.list().length; attempt++) await Promise.resolve();
+  const shown = h.controller.list()[0];
+  assert.ok(shown, "the confirmed approval was not shown");
+  await h.choose(shown.requestKey, ["Allow once"]);
+  assert.deepEqual(await confirmed, { kind: "allowOnce" });
+});
+
+test("an away user does not stop approvals the approval mode or saved rules decide", async () => {
+  const skipped = harness({ away: true, mode: "skip" });
+  assert.deepEqual(await skipped.controller.request({ harness: "claude", threadId, turnId, itemId: "item", subject: command() }, new AbortController().signal),
+    { kind: "allowOnce" });
+  const saved = harness({ away: true, saved: true });
+  const subject = command({ justification: `Run checks.\n${COMMAND_APPROVAL_CONFIRMATION}` });
+  assert.deepEqual(await saved.controller.request({ harness: "claude", threadId, turnId, itemId: "item", subject }, new AbortController().signal),
+    { kind: "allowOnce" });
+});
+
+test("native provider approvals are still shown to an away user; they cannot confirm blocking", async () => {
+  const h = harness({ away: true });
+  assert.deepEqual(await h.open("native"), { kind: "shown" });
 });
 
 test("a core reload hands pending approvals to the committed successor without retracting them", async () => {

@@ -28,6 +28,7 @@ export interface WorkbenchToolAdmissionOptions {
     subject: Extract<WorkbenchApprovalSubject, { kind: "command" }>;
     itemId: WorkbenchItemId | null;
     turnId: WorkbenchTurnId | null;
+    confirmBlockUntilUserAvailability?: true;
   }, signal: AbortSignal): Promise<WorkbenchApprovalDecision>;
   prepare: NonNullable<WorkbenchProviderTools["prepareExecution"]>;
   canonicalize?: (path: string) => Promise<string>;
@@ -92,6 +93,7 @@ export default class WorkbenchToolAdmissionController {
     cwd?: string;
     outsideSandbox?: boolean;
     justification?: string;
+    confirmBlockUntilUserAvailability?: true;
     timeoutMs?: number;
     expensive?: boolean;
     itemId?: WorkbenchItemId;
@@ -142,6 +144,7 @@ export default class WorkbenchToolAdmissionController {
         },
         itemId: input.itemId ?? null,
         turnId: input.turnId ?? null,
+        ...input.confirmBlockUntilUserAvailability ? { confirmBlockUntilUserAvailability: true } : {},
       }, signal);
       signal.throwIfAborted();
       if (decision.kind === "decline") throw new Error(decision.feedback ?? "Outside-sandbox execution was declined.");

@@ -125,12 +125,13 @@ export default class WorkbenchCoreSubagentsFeature {
           if (!result.ok) throw new Error("The subagent must compact before it can take the answer; try again.");
           return result;
         },
-        ask: async (parent, decision, signal, invocation) => {
+        ask: async (parent, decision, signal, invocation, asking = {}) => {
           if (decision.kind === "permission") {
             const { questions, permission } = decision.request;
             const response = await ports.questionnaires().request({
               callerThreadId: parent.threadId, cwd: parent.cwd, requestKey: forwardedPermissionRequestKey(decision.requestKey), permission,
               questions: questions.map(({ id, header, question, options }) => ({ id, header, question, options })),
+              confirmBlockUntilUserAvailability: asking.confirmBlockUntilUserAvailability,
             }, signal);
             return { kind: "permission", response };
           }
@@ -138,6 +139,7 @@ export default class WorkbenchCoreSubagentsFeature {
           const answered = await ports.approvals().request({
             harness: parent.harness, threadId: parent.threadId, itemId: null, subject: decision.subject,
             turnId: turn?.status === "inProgress" ? WorkbenchTurnIdSchema.parse(turn.id) : null,
+            confirmBlockUntilUserAvailability: asking.confirmBlockUntilUserAvailability,
           }, signal, invocation);
           return { kind: "approval", decision: answered };
         },

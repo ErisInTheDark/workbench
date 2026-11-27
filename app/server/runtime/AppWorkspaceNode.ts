@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default AppWorkspaceNode: own cross-daemon connections, queries, draft launch, thread pins and snoozes, peer Git sync, the agent
- *   relay and presentation import.
+ *   relay (telling daemons whenever the user's availability preference changes) and presentation import.
  */
 import ReloadableNode from "workbench-shared/reload/ReloadableNode";
 import WorkbenchDaemonSources from "../workspace/WorkbenchDaemonSources";
@@ -33,6 +33,9 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
     let agentRelay: WorkbenchAgentRelay | null = null;
     const relayStarting = (): never => { throw new Error("The app relay is starting."); };
     const database = build.get("database");
+    const state = build.get("state");
+    const userAvailable = () => state.readGlobalPreference("userAway") !== true;
+    let stopObservingAvailability: (() => void) | null = null;
     const sources = new WorkbenchDaemonSources({
       network: build.get("network"), log, traffic: socketTraffic,
       knownDaemons: { read: () => database.readKnownDaemons(), remember: daemon => database.rememberDaemon(daemon) },
@@ -61,9 +64,12 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
       sources, threads: workspaceThreads, workspace,
       fetchPeer: (daemonId, question) => peerSync.fetchForAgent(daemonId, question),
       sendArc: (daemonId, request) => peerSync.sendArcForAgent(daemonId, request),
+      userAvailable,
       signal: relayLifetime.signal,
     });
     const dispose = async () => {
+      stopObservingAvailability?.();
+      stopObservingAvailability = null;
       relayLifetime.abort(new Error("The app relay is reloading."));
       peerSync.dispose();
       gitPeerRelay.dispose();
@@ -105,6 +111,13 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
         presentationImport.start();
         workspaceDrafts.start();
         sources.start();
+        let presented = userAvailable();
+        stopObservingAvailability = state.subscribeBrowser(undefined, () => {
+          const next = userAvailable();
+          if (next === presented) return;
+          presented = next;
+          sources.resendPresence();
+        });
       },
       dispose,
     };
@@ -112,7 +125,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
   description: "Reload app-owned daemon connections, workspace queries and semantic operations.",
   lifecycle: "handoff",
   provides: ["sources", "socketTraffic", "workspace", "workspaceThreads", "threadPlacements", "workspaceDrafts", "gitPeers", "presentationImport", "agentRelay"],
-  requires: ["database", "network", "presentation", "logger"],
+  requires: ["database", "network", "presentation", "logger", "state"],
   safeAll: false,
   scope: "client:workspace",
 });

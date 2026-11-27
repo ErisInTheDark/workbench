@@ -3,7 +3,7 @@
  * - WorkbenchApprovalControllerOptions: lifecycle, presentation, saved-rule, delivery, and outcome ports.
  * - WorkbenchApprovalOpenResult: whether an opened approval was decided automatically, shown, or closed meanwhile.
  * - WorkbenchApprovalHandoff: opaque pending-approval state a successor controller adopts across core reloads.
- * - default WorkbenchApprovalController: own every live approval across providers, auto-allow patches inside approved claims, apply the thread's approval mode, wait in-process for Workbench-hosted ones (a reload's replay of the same invocation re-attaches instead of asking again), and expose shown requests a parent agent may decide for its child; transports only adapt native requests and decisions.
+ * - default WorkbenchApprovalController: own every live approval across providers, auto-allow patches inside approved claims, apply the thread's approval mode, fail hosted ones an away user would have to answer, wait in-process for Workbench-hosted ones (a reload's replay of the same invocation re-attaches instead of asking again), and expose shown requests a parent agent may decide for its child; transports only adapt native requests and decisions.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -23,6 +23,7 @@ import {
   WORKBENCH_APPROVAL_DECISION_QUESTION_ID,
   WORKBENCH_APPROVAL_DECLINE_LABEL,
 } from "workbench-shared/workbench/thread/thread-user-input-requests";
+import { UserAvailability } from "workbench-shared/workbench/thread/user-availability";
 import type WorkbenchCommandApprovalController from "./WorkbenchCommandApprovalController";
 import {
   canonicalApprovalWorkdir, COMMAND_APPROVAL_CONFIRMATION, hasApprovalConfirmation, matchesApprovalPrefix, parseApprovalCommand,
@@ -51,6 +52,8 @@ export interface WorkbenchApprovalControllerOptions {
   review(input: { threadId: WorkbenchThreadId; subject: WorkbenchApprovalSubject }, signal: AbortSignal): Promise<ApprovalReviewVerdict>;
   /** Whether the thread's approved claims already cover every path a file write touches; absent means never. */
   coveredByClaims?(threadId: WorkbenchThreadId, paths: readonly string[]): Promise<boolean>;
+  /** Whether some connected app marks the user available; hosted approvals an away user would have to answer fail. */
+  userAvailable(): boolean;
 }
 
 export type WorkbenchApprovalOpenResult =
@@ -132,6 +135,8 @@ export default class WorkbenchApprovalController {
     turnId: WorkbenchTurnId | null;
     itemId: string | null;
     subject: WorkbenchApprovalSubject;
+    /** The caller accepts waiting for an away user. */
+    confirmBlockUntilUserAvailability?: boolean;
   }, signal: AbortSignal, invocation: AbortSignal = signal): Promise<WorkbenchApprovalDecision> {
     signal.throwIfAborted();
     invocation.throwIfAborted();
@@ -156,7 +161,8 @@ export default class WorkbenchApprovalController {
         entry.waiter = waiter;
       } else {
         const requestKey = randomUUID();
-        const opened = this.show({ ...input, requestKey, allowSession: false }, waiter, invocation);
+        const { confirmBlockUntilUserAvailability, ...request } = input;
+        const opened = this.show({ ...request, requestKey, allowSession: false }, waiter, invocation, confirmBlockUntilUserAvailability === true);
         // `show` registers the entry before its first await.
         entry = this.pending.get(key(input.harness, requestKey)) ?? null;
         await opened;
@@ -210,6 +216,7 @@ export default class WorkbenchApprovalController {
 
   private async show(
     input: Parameters<WorkbenchApprovalController["open"]>[0], waiter: HostedWaiter | null, invocation?: AbortSignal,
+    confirmedBlocking = false,
   ): Promise<WorkbenchApprovalOpenResult> {
     this.lifetime.signal.throwIfAborted();
     const existing = this.pending.get(key(input.harness, input.requestKey));
@@ -251,6 +258,13 @@ export default class WorkbenchApprovalController {
         entry.remember = null;
         summary = "Saved command approvals are unavailable. Review this request manually.";
       }
+    }
+    // Native provider requests cannot confirm blocking, so only hosted ones fail for an away user. Failing rather than declining
+    // keeps a parent's forwarded request from settling its child's as denied.
+    if (waiter && !confirmedBlocking && !this.options.userAvailable()) {
+      this.forget(entry);
+      waiter.reject(UserAvailability.away());
+      return { kind: "closed" };
     }
 
     entry.request = buildWorkbenchApprovalPresentation({

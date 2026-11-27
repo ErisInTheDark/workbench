@@ -110,6 +110,7 @@ export type WorkbenchGlobalPreference =
       | "threadModeDenials"
       | "threadUnknownToolCalls"
       | "threadVisOpen"
+      | "userAway"
       | "voiceInputEnabled";
     value: boolean;
   }
@@ -277,7 +278,7 @@ const preferenceBoolean = z.object({
     "composerSpellCheck", "editorSpellCheck", "projectStatusCountsExpanded", "projectsOpen",
     "reactDevelopmentMode", "reloadNecessaryOpen", "showUnopenableFiles", "sidebarCollapsed",
     "threadAnimationPerParagraph", "threadCodeBlockWrap", "threadCodeDetails", "threadGitArcProposalsOpen", "threadVisOpen",
-    "threadModeDenials", "threadUnknownToolCalls", "voiceInputEnabled", "composerLimitsDetailed",
+    "threadModeDenials", "threadUnknownToolCalls", "voiceInputEnabled", "composerLimitsDetailed", "userAway",
   ]),
   value: z.boolean(),
 });
@@ -402,7 +403,7 @@ export const WorkbenchClientStateIdentitySchema = z.discriminatedUnion("kind", [
     "harness", "theme", "transcriptProjectionMode", "gitPeerSyncMode",
     "openMarkdownFilesWith", "openSvgFilesWith", "openOtherFilesWith", "userName", "markTags", "threadAnimationStyle",
     "threadAnimationPerParagraph", "threadModeDenials", "threadUnknownToolCalls", "composerLimitsDetailed",
-    "statsPricing", "statsRange",
+    "statsPricing", "statsRange", "userAway",
   ]) }),
   z.object({ kind: z.literal("logicalProjectPreference"), logicalProjectId: LogicalProjectIdSchema,
     key: z.enum(logicalProjectPreferenceKeys) }),

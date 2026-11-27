@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchSidebarPane: the workbench sidebar: a fixed header, a status-counts footer, and between them (and
+ * - default WorkbenchSidebarPane: the workbench sidebar: a fixed header (with the away toggle), a status-counts footer, and between them (and
  *   fading under both) the threads, git, explorer or reload panel, sliding towards the picked pill as it switches. On
  *   desktop the active tab brings its panel forward, and choosing the git panel or a folder in it opens that folder's git
  *   tab. A pointer moving over it holds thread placement.
@@ -28,6 +28,7 @@ import useSidebarPointerHold from "./sidebar/use-sidebar-pointer-hold";
 import useSidebarPanelSlide from "./sidebar/use-sidebar-panel-slide";
 import { useWorkbenchSearch } from "./search/workbench-search-context";
 import { sidebarPanelForRoute, type WorkbenchSidebarPanel } from "./sidebar/sidebar-panel";
+import WorkbenchAvailabilityButton from "./sidebar/WorkbenchAvailabilityButton";
 import WorkbenchSidebarFooter from "./sidebar/WorkbenchSidebarFooter";
 import { useProjects } from "./use-projects";
 import { useWorkbenchClientController } from "./workbench-client-context";
@@ -169,11 +170,12 @@ export default function WorkbenchSidebarPane ({
       overflow-hidden pr-5 text-[0.95rem] leading-6 md:sticky md:top-0 md:h-screen md:w-auto md:self-start md:pr-6
       ${collapsed ? "md:hidden" : ""}
     `}>
-      <header className="z-10 col-start-1 row-start-1 grid min-w-0 grid-cols-[1fr_auto_auto_auto] items-center gap-1 pt-3 pb-2 pl-5 pr-2">
+      <header className="z-10 col-start-1 row-start-1 grid min-w-0 grid-cols-[1fr_auto_auto_auto_auto] items-center gap-1 pt-3 pb-2 pl-5 pr-2">
         <span className="flex min-w-0 items-center gap-2 text-xl font-semibold leading-tight text-text">
           <span className="min-w-0 truncate">workbench</span>
           <WorkbenchConnectionSpinner />
         </span>
+        <WorkbenchAvailabilityButton />
         <IconButton label="Open workspace search" display="hover-border" onClick={() => search.open()} type="button">
           <SearchIcon size={20} />
         </IconButton>

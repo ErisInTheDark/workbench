@@ -2,7 +2,8 @@
  * Exports:
  * - default WorkbenchAgentRelay: answer daemons' agent relay requests (resolve targets, including other projects' named folders,
  *   read summaries, forward calls to their target
- *   daemon, fetch peer branches, send arc transfers) stamping each with the daemon whose connection asked; describe this app's reach to every daemon;
+ *   daemon, fetch peer branches, send arc transfers) stamping each with the daemon whose connection asked; describe this app's reach and
+ *   its user's availability to every daemon;
  *   and carry out users' network approvals and pill revocations, which write grants onto the daemons that enforce them.
  */
 import type { DaemonId } from "workbench-shared/workbench/identity";
@@ -36,6 +37,8 @@ export default class WorkbenchAgentRelay {
     workspace: { getSnapshot(): { projects: readonly WorkbenchLogicalProject[] } };
     fetchPeer(daemonId: DaemonId, question: GitPeerFetchQuestion): Promise<GitPeerFetchOutcome>;
     sendArc(daemonId: DaemonId, request: GitArcSendRequest): Promise<GitArcSendOutcome>;
+    /** Whether this app's user marked themselves available. */
+    userAvailable(): boolean;
     signal: AbortSignal;
   }) {}
 
@@ -44,11 +47,16 @@ export default class WorkbenchAgentRelay {
     return new Set(this.options.sources.all().filter(source => source.getSnapshot().connection !== "revoked").map(source => source.id));
   }
 
-  /** What one daemon learns from this app: its own identity, the daemons the app reaches, and whether it is only standing by. */
+  /**
+   * What one daemon learns from this app: its own identity, the daemons the app reaches, whether it is only standing by, and whether
+   * its user is available.
+   */
   presence(source: Source, standby: boolean): RelayPresence {
     const daemons = this.options.sources.all().filter(item => item.getSnapshot().connection !== "revoked")
       .map(item => ({ daemonId: item.id, hostname: item.getSnapshot().hostname }));
-    return { self: { daemonId: source.id, hostname: source.getSnapshot().hostname }, standby, daemons };
+    return {
+      self: { daemonId: source.id, hostname: source.getSnapshot().hostname }, standby, daemons, userAvailable: this.options.userAvailable(),
+    };
   }
 
   /**

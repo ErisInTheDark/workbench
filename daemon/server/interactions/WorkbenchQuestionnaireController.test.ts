@@ -11,6 +11,7 @@ import WorkbenchQuestionnaireController, {
   type WorkbenchQuestionnaire,
 } from "./WorkbenchQuestionnaireController";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
+import { UserAvailability } from "workbench-shared/workbench/thread/user-availability";
 
 const fixtureIdentityValues = {
   NativeThreadId: {
@@ -49,6 +50,7 @@ function createHarness(options: {
   beforePublish?: () => Promise<void>;
   publishUnrelatedStateFirst?: boolean;
   restoredQuestionnaire?: WorkbenchQuestionnaire;
+  away?: boolean;
 } = {}) {
   const listeners = new Set<Parameters<WorkbenchQuestionnaireControllerOptions["subscribePending"]>[0]>();
   const published = deferred<WorkbenchQuestionnaire>();
@@ -83,6 +85,7 @@ function createHarness(options: {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    userAvailable: () => !options.away,
   });
   return {
     clearCount: () => clearCount,
@@ -332,6 +335,35 @@ test("a resumed wait keeps the durable questionnaire identity and original turn"
   assert.equal(published.turnId, restored.turnId);
   assert.equal(answered?.itemId, restored.itemId);
   assert.equal(answered?.turnId, restored.turnId);
+});
+
+test("an away user fails new questions before anything is shown unless the caller confirms blocking", async () => {
+  const away = createHarness({ away: true });
+  await assert.rejects(away.controller.request(freeformInput, new AbortController().signal), error => UserAvailability.isAway(error));
+  assert.equal(away.readPending(), null);
+  assert.deepEqual(away.controller.list().data, []);
+
+  const confirmed = createHarness({ away: true });
+  const waiting = confirmed.controller.request({ ...freeformInput, confirmBlockUntilUserAvailability: true }, new AbortController().signal);
+  const questionnaire = await confirmed.published;
+  const response = { answers: { details: { answers: ["Later."] } } };
+  await confirmed.controller.respond({ requestKey: questionnaire.requestKey, response, threadId: fixtureIdentityValues.NativeThreadId["thread-one"] });
+  assert.deepEqual(await waiting, response);
+});
+
+test("a question already shown before the user went away resumes after a reload without confirming", async () => {
+  const original = createHarness();
+  const cancellation = new AbortController();
+  const waiting = original.controller.request(freeformInput, cancellation.signal);
+  const questionnaire = await original.published;
+  cancellation.abort(new Error("reload"));
+  await assert.rejects(waiting, /reload/u);
+  const resumed = createHarness({ away: true, restoredQuestionnaire: questionnaire });
+  const resumedWaiting = resumed.controller.request({ ...freeformInput, requestKey: questionnaire.requestKey }, new AbortController().signal);
+  assert.equal((await resumed.published).itemId, questionnaire.itemId);
+  const response = { answers: { details: { answers: ["Proceed."] } } };
+  await resumed.controller.respond({ requestKey: questionnaire.requestKey, response, threadId: fixtureIdentityValues.NativeThreadId["thread-one"] });
+  assert.deepEqual(await resumedWaiting, response);
 });
 
 test("caller cancellation releases the waiter while durable dismissal clears the question", async () => {

@@ -2,7 +2,7 @@
  * Exports:
  * - RELAY_PRESENCE_METHOD/RELAY_REQUEST_METHOD/RELAY_RESULT_METHOD: app↔daemon relay notifications.
  * - RELAY_EXECUTE_METHOD: the daemon request an app sends to execute a relayed call on its target.
- * - RelayPresenceSchema/RelayPresence: which daemons an app reaches, and whether its connection is only standby.
+ * - RelayPresenceSchema/RelayPresence: which daemons an app reaches, whether its connection is only standby, and whether its user is available.
  * - RelayResolveTargetSchema/RelayResolveTarget, RelayResolvedSchema/RelayResolved: an agent's target names and what an app resolved them to.
  * - RelayRemoteSummarySchema/RelayRemoteSummary: a reachable thread's summary located on its daemon.
  * - RelayedCallSchema/RelayedCall: a relayed call as apps forward it, opaque but for its kind.
@@ -29,6 +29,8 @@ export const RelayPresenceSchema = z.object({
   /** True while the app holds this connection only to relay; standby connections never keep a daemon awake. */
   standby: z.boolean(),
   daemons: z.array(z.object({ daemonId: DaemonIdSchema, hostname: z.string().max(512) }).strict()).max(256),
+  /** Whether the app's user marked themselves available; apps that predate availability omit it and count as available. */
+  userAvailable: z.boolean().optional(),
 }).strict();
 export type RelayPresence = z.infer<typeof RelayPresenceSchema>;
 

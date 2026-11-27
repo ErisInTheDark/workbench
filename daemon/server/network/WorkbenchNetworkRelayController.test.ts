@@ -47,6 +47,22 @@ test("an execute goes only to apps that reach its target, and answers from the f
   assert.deepEqual(await answer, { kind: "ok", text: "done", data: null });
 });
 
+test("the user is available while any connected app says so or predates availability, and away otherwise", () => {
+  const { kernel, relay } = harness();
+  assert.equal(relay.userAvailable(), false, "no connected app");
+  const away = {};
+  const older = {};
+  relay.acceptPresence(away, { ...presence([self]), userAvailable: false });
+  assert.equal(relay.userAvailable(), false);
+  relay.acceptPresence(older, presence([self]));
+  assert.equal(relay.userAvailable(), true, "an app without the field");
+  kernel.disconnect(older);
+  relay.acceptPresence(away, { ...presence([self], true), userAvailable: true });
+  assert.equal(relay.userAvailable(), true, "a standby app still carries its user's availability");
+  kernel.disconnect(away);
+  assert.equal(relay.userAvailable(), false);
+});
+
 test("an app that refuses before dispatching hands the request to the next app", async () => {
   const { relay, sent } = harness();
   const first = {};

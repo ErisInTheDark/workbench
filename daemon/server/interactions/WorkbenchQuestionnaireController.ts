@@ -3,7 +3,8 @@
  * - WorkbenchQuestionnaireControllerOptions: caller resolution, durable projection, and dismissal ports.
  * - WorkbenchQuestionnaire: durable questionnaire with WB transcript placement.
  * - WorkbenchAnsweredQuestionnaire: consumed WB questionnaire and response.
- * - default WorkbenchQuestionnaireController: own pending questionnaire waits, viability, delivery, correlation, and restart-preserving disposal.
+ * - default WorkbenchQuestionnaireController: own pending questionnaire waits, viability (including the away-user gate), delivery, correlation,
+ *   and restart-preserving disposal.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -13,6 +14,7 @@ import { WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX } from "workbench-shared
 import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
 import type { WorkbenchPendingUserInputRequest, WorkbenchUserInputResponse } from "workbench-shared/types";
 import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
+import { UserAvailability } from "workbench-shared/workbench/thread/user-availability";
 import type { WorkbenchRequestUserInputCommandInput } from "../lib/workbench/commands/questionnaire-command-definition";
 import type { WorkbenchThreadId, WorkbenchTurnId, ProjectId } from "workbench-shared/workbench/identity";
 
@@ -30,6 +32,8 @@ export interface WorkbenchQuestionnaireControllerOptions {
     pendingQuestionnaire?: WorkbenchQuestionnaire | null;
   }>;
   subscribePending(listener: (state: { projectId: ProjectId; requestKey: string | null; threadId: WorkbenchThreadId }) => void): () => void;
+  /** Whether some connected app marks the user available; new questions to an away user fail unless they confirm blocking. */
+  userAvailable(): boolean;
 }
 
 export interface WorkbenchAnsweredQuestionnaire extends WorkbenchQuestionnaire {
@@ -124,6 +128,7 @@ export default class WorkbenchQuestionnaireController {
     const requestKey = input.requestKey
       ?? (this.options.createRequestKey ?? (() => `${WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX}${randomUUID()}`))();
     const restored = pendingQuestionnaire?.requestKey === requestKey ? pendingQuestionnaire : null;
+    if (!restored && !input.confirmBlockUntilUserAvailability && !this.options.userAvailable()) throw UserAvailability.away();
     const questionnaire: WorkbenchQuestionnaire = {
       itemId: restored?.itemId ?? randomUUID(),
       request: buildWorkbenchQuestionnaireRequest({ id: requestKey, questions: input.questions, permission: input.permission }),
