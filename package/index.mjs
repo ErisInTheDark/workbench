@@ -94,9 +94,20 @@ async function resolveReferences(parsed, definitions, { policy, warn, ...lookupO
     }
   }
   const results = await runLookups(lookups, { ...lookupOptions, warn });
+  const failedGroups = new Map();
   for (const [id, lookup] of lookups) {
     const result = results.get(id);
-    if (!result.ok) warn(`The ${lookup.store} store lookup for ${lookup.owner} ${lookupFailureDetail(result)}.${policy ? "" : " The reference was left unchanged."}`);
+    if (result.ok) continue;
+    const detail = lookupFailureDetail(result);
+    const group = JSON.stringify([lookup.store, detail]);
+    if (!failedGroups.has(group)) failedGroups.set(group, { store: lookup.store, detail, owners: new Set() });
+    failedGroups.get(group).owners.add(lookup.owner);
+  }
+  for (const { store, detail, owners: ownerSet } of failedGroups.values()) {
+    const owners = Array.from(ownerSet);
+    const plural = owners.length > 1;
+    const unchanged = policy ? "" : plural ? " The references were left unchanged." : " The reference was left unchanged.";
+    warn(`The ${store} store lookup${plural ? "s" : ""} for ${owners.join(", ")} ${detail}${/[.!?]$/u.test(detail) ? "" : "."}${unchanged}`);
   }
   const resolved = Object.fromEntries(Object.entries(parsed).map(([name, value]) => {
     let next = "";
@@ -104,7 +115,10 @@ async function resolveReferences(parsed, definitions, { policy, warn, ...lookupO
     for (const reference of references.get(name)) {
       const result = results.get(JSON.stringify([reference.store, reference.key]));
       if (!result) fail(name, { store: reference.store, reason: "unknown-store" });
-      else if (!result.ok) fail(name, { store: reference.store, reason: result.reason, ...result.reason === "exit" ? { exitCode: result.exitCode } : {} });
+      else if (!result.ok) fail(name, {
+        store: reference.store, reason: result.reason,
+        ...result.reason === "exit" ? { exitCode: result.exitCode, ...result.detail ? { detail: result.detail } : {} } : {},
+      });
       next += value.slice(cursor, reference.start) + (result?.ok ? stripTerminalLineEnding(result.stdout) : reference.text);
       cursor = reference.end;
     }

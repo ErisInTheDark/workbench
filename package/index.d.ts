@@ -26,7 +26,7 @@ export type WorkbenchConfigOptions = {
   map?: (env: Record<string, string>) => Record<string, string> | Promise<Record<string, string>>;
   /** Aborting kills running store commands and rejects. */
   signal?: AbortSignal;
-  /** Opt into bounded lookup warnings that never contain command output. Silent by default. */
+  /** Opt into bounded lookup warnings, grouped by failure, carrying each command's stderr but never its stdout. Silent by default. */
   warn?: (message: string) => void;
   /**
    * Keep retrying store lookups that exit 75 (EX_TEMPFAIL: store temporarily unavailable, such as `wb store get` before
@@ -55,9 +55,11 @@ export type WorkbenchConfigLookupFailure = {
   reason: "exit" | "missing-command" | "spawn-failed" | "output-limit" | "unknown-store" | "invalid-definitions";
   /** Present when `reason` is `exit`; 75 means the store was temporarily unavailable. */
   exitCode?: number;
+  /** With `exit`: the command's bounded, single-line stderr explanation when it wrote one. Never stdout. */
+  detail?: string;
 };
 
-/** Missing required names, with the store lookup failures behind them. Messages never contain keys, values or output. */
+/** Missing required names, with the store lookup failures behind them. Messages carry lookup stderr, never values or stdout. */
 export class WorkbenchConfigError extends Error {
   readonly missing: readonly string[];
   readonly lookupFailures: readonly WorkbenchConfigLookupFailure[];

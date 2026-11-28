@@ -14,7 +14,7 @@ const node = `"${process.execPath.replaceAll("\\", "\\\\")}"`;
 const stores = [
   `echo: ${node} -e "process.stdout.write('<' + process.argv[1] + '>\\n')" {key}`,
   `ref: ${node} -e "process.stdout.write('$' + '{ref:again}')" {key}`,
-  `broken: ${node} -e "process.stdout.write('leak'); process.exit(4)" {key}`,
+  `broken: ${node} -e "process.stdout.write('leak'); process.stderr.write('store offline'); process.exit(4)" {key}`,
 ].join("; ");
 
 async function envFile(t: TestContext, text: string) {
@@ -43,6 +43,7 @@ test("resolved references are replaced once and unresolved ones stay literal", a
     "A=Bearer ${echo:token} and ${echo:token}",
     "B=${ref:x}",
     "C=${broken:k} ${unknown:k} ${PLAIN}",
+    "D=${broken:j}",
   ].join("\n"));
   const warnings: string[] = [];
   const processEnv: Record<string, string> = {};
@@ -51,9 +52,16 @@ test("resolved references are replaced once and unresolved ones stay literal", a
   assert.equal(parsed.B, "${ref:again}");
   assert.equal(parsed.C, "${broken:k} ${unknown:k} ${PLAIN}");
   assert.equal(processEnv.A, parsed.A);
-  assert.equal(warnings.length, 1);
-  assert.match(warnings[0]!, /broken store lookup for C exited with 4/);
-  assert.doesNotMatch(warnings[0]!, /leak|process/);
+  assert.deepEqual(warnings, ["The broken store lookups for C, D exited with 4: store offline. The references were left unchanged."]);
+});
+
+test("required failures carry the store's stderr explanation but never its stdout", async t => {
+  unmanaged(t);
+  const file = await envFile(t, `WB_STORES=\`${stores}\`\nC=\${broken:k}\n`);
+  const error = await rejectsWith(config({ path: file, processEnv: {}, required: ["C"] }));
+  assert.deepEqual(error.lookupFailures, [{ name: "C", store: "broken", reason: "exit", exitCode: 4, detail: "store offline" }]);
+  assert.match(error.message, /C \(broken exited with 4: store offline\)/);
+  assert.doesNotMatch(error.message, /leak/);
 });
 
 test("without Workbench or a reachable store the file still loads with literal references", async t => {

@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests the shell-free store lookup boundary.
+ * No production exports. Tests the shell-free store lookup boundary and its failure explanations.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -49,6 +49,18 @@ test("failures report only bounded reasons", async () => {
   assert.deepEqual(await runner.run([node, "-e", "process.stdout.write('secret'); process.exit(3)"]), { ok: false, reason: "exit", exitCode: 3 });
   assert.deepEqual(await runner.run([node, "-e", "process.stdout.write('x'.repeat(64))"]), { ok: false, reason: "output-limit" });
   assert.deepEqual(await runner.run(["workbench-missing-store-command-for-test"]), { ok: false, reason: "missing-command" });
+});
+
+test("failed lookups explain themselves through sanitised stderr, never stdout", async () => {
+  const runner = new StoreCommandRunner();
+  const explained = await runner.run([node, "-e", String.raw`
+    process.stdout.write('secret');
+    process.stderr.write('\x1b[31mStore key K\r\nis not set.\x1b[0m\n');
+    process.exit(1);
+  `]);
+  assert.deepEqual(explained, { ok: false, reason: "exit", exitCode: 1, detail: "Store key K is not set." });
+  const flooded = await runner.run([node, "-e", "process.stderr.write('x'.repeat(100000)); process.exit(1)"]);
+  assert.ok(!flooded.ok && flooded.detail && flooded.detail.length <= 300 && flooded.detail.endsWith("..."));
 });
 
 test("aborting kills the lookup and rejects", async () => {
