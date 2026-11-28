@@ -19,6 +19,7 @@ import type { DaemonTranscriptRegistration } from "../daemon-runtime-objects";
 import type { WorkbenchThreadMessage } from "workbench-shared/workbench/thread/thread-actions";
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
 import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
+import { isWorkbenchBareResumeInput } from "workbench-shared/workbench/thread/thread-recovery-message";
 import {
   WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchItemId, type WorkbenchThreadId, type WorkbenchTurnId,
 } from "workbench-shared/workbench/identity";
@@ -116,8 +117,13 @@ function mergeContexts(messages: readonly QueuedThreadMessage[]): WorkbenchMessa
   };
 }
 
-/** The agent receives everything queued as one message, in send order, under the first message's intent. */
-function mergeQueuedMessages(clientMessageId: string, messages: readonly QueuedThreadMessage[]): QueuedThreadMessage {
+/**
+ * The agent receives everything queued as one message, in send order, under the first message's intent. A bare resume queued
+ * beside other messages adds nothing they do not already say.
+ */
+function mergeQueuedMessages(clientMessageId: string, queued: readonly QueuedThreadMessage[]): QueuedThreadMessage {
+  const said = queued.filter(message => !isWorkbenchBareResumeInput(message.input));
+  const messages = said.length ? said : queued;
   const context = mergeContexts(messages);
   return {
     clientMessageId,

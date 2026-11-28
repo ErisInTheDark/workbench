@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests protect recovery identity, classification, collisions, and turn-end display cleanup.
+ * No production exports. Tests protect recovery identity, classification, collisions, bare resumes and per-part display hiding.
  */
 
 import assert from "node:assert/strict";
@@ -15,8 +15,7 @@ import {
   createWorkbenchThreadRecoveryId,
   createWorkbenchThreadRecoveryInput,
   createWorkbenchUnfinishedTurnInput,
-  isVisibleWorkbenchAgentMessageText,
-  stripWorkbenchTurnEndMarker,
+  isWorkbenchBareResumeInput,
   isWorkbenchHiddenSystemSteerInput,
   isWorkbenchQuestionnaireResponsePart,
   isWorkbenchQuestionnaireResponseInput,
@@ -43,21 +42,6 @@ function userItem(overrides: Partial<Extract<ThreadItem, { type: "userMessage" }
     ...overrides,
   };
 }
-
-test("trailing turn-end markers disappear without hiding the preceding reply", () => {
-  for (const text of ["done<wb:end />", "done\n<wb:end />\n", "done \r\n<wb:end />  "]) {
-    assert.equal(stripWorkbenchTurnEndMarker(text), "done");
-    assert.equal(isVisibleWorkbenchAgentMessageText(text), true);
-  }
-  assert.equal(stripWorkbenchTurnEndMarker("\n<wb:end />\n"), "");
-  assert.equal(isVisibleWorkbenchAgentMessageText("\n<wb:end />\n"), false);
-});
-
-test("turn-end cleanup preserves ordinary text and quoted or non-trailing markers", () => {
-  for (const text of ["  ordinary reply\n", "use `<wb:end />`", "<wb:end /> then continue", "<wb:end", "```\n<wb:end />\n```"]) {
-    assert.equal(stripWorkbenchTurnEndMarker(text), text);
-  }
-});
 
 test("deterministic seeds create stable provider-safe recovery ids", () => {
   assert.equal(createWorkbenchThreadRecoveryId("thread:turn"), createWorkbenchThreadRecoveryId("thread:turn"));
@@ -104,6 +88,24 @@ test("reserved resume wrappers stay hidden regardless of body wording", () => {
   assert.equal(isWorkbenchThreadRecoveryInput([input[0]!, { text: "ordinary", text_elements: [], type: "text" }]), false);
   assert.equal(isWorkbenchThreadRecoveryInput([{ ...input[0]!, text: `before\n${input[0]!.text}` }]), false);
   assert.equal(isWorkbenchThreadRecoveryInput([{ ...input[0]!, text: input[0]!.text.replace(/<\/wb:resume>$/u, "") }]), false);
+});
+
+test("only the reserved continue signal is a bare resume", () => {
+  const ordinary = { text: "ordinary", text_elements: [], type: "text" as const };
+  assert.equal(isWorkbenchBareResumeInput(createWorkbenchThreadRecoveryInput()), true);
+  for (const input of [
+    createWorkbenchUnfinishedTurnInput(), createCompactionContinueInput("continue"), [...createWorkbenchThreadRecoveryInput(), ordinary], [ordinary],
+  ]) assert.equal(isWorkbenchBareResumeInput(input), false);
+});
+
+test("hidden recovery parts disappear from a joined message while the rest stays visible", () => {
+  const steer = { text: "that bug is the coordinator's to fix", text_elements: [], type: "text" as const };
+  for (const hidden of [createWorkbenchThreadRecoveryInput(), createWorkbenchUnfinishedTurnInput(), createCompactionContinueInput("continue")]) {
+    assert.deepEqual(unwrapWorkbenchSteerDisplayInput([...hidden, steer]), [steer]);
+    assert.deepEqual(unwrapWorkbenchSteerDisplayInput([steer, ...hidden]), [steer]);
+  }
+  const quoted = { ...steer, text: `show ${WORKBENCH_THREAD_RECOVERY_MESSAGE} literally` };
+  assert.deepEqual(unwrapWorkbenchSteerDisplayInput([quoted]), [quoted]);
 });
 
 test("user messages hide exact recovery content regardless of provider identity", () => {

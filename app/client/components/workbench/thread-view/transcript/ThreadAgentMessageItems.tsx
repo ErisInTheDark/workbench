@@ -11,7 +11,7 @@ import { useCallback, useContext, useMemo } from "react";
 
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { findWorkbenchThreadItemTimelineEntry, type WorkbenchThreadItemTimelineEntry } from "workbench-shared/workbench/thread/thread-item-timeline";
-import { stripWorkbenchTurnEndMarker } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { stripWorkbenchTurnEndMarker } from "workbench-shared/workbench/thread/thread-turn-end-marker";
 import { readWorkbenchToolOutput } from "workbench-shared/workbench/thread/thread-tool-output";
 import { resolveWorkbenchSubagentCommandTargets } from "../../../../workbench/thread/thread-subagents";
 import MarkdownRender from "../../../ui/MarkdownRender";

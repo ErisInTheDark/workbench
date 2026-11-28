@@ -10,6 +10,7 @@ import {
   readWorkbenchAgentMessageInput,
   readWorkbenchAgentMessageItem,
   readWorkbenchAgentMessageText,
+  splitWorkbenchAgentMessageInput,
 } from "./thread-agent-message.ts";
 import { unwrapWorkbenchSteerDisplayText } from "./thread-steer-display.ts";
 
@@ -84,6 +85,21 @@ test("native agent attribution requires the named Workbench output boundary", ()
   assert.deepEqual(readWorkbenchAgentMessageItem({
     ...item, output: [{ type: "input_text", text: item.output }],
   }), message);
+});
+
+test("one message can carry agent messages beside user input; only a lone agent message reads as one", () => {
+  const part = (text: string) => ({ text, text_elements: [], type: "text" as const });
+  const first = { message: "bug report filed", senderName: "luna", senderThreadId: "coordinator" };
+  const second = { message: "lint pass done", senderName: "rose", senderThreadId: "child" };
+  const steer = part("that bug is the coordinator's to fix");
+  const carried = [part(createWorkbenchAgentMessageText(first)), part(createWorkbenchAgentMessageText(second)), steer];
+
+  assert.deepEqual(splitWorkbenchAgentMessageInput(carried), { messages: [first, second], rest: [steer] });
+  assert.equal(readWorkbenchAgentMessageInput(carried), null);
+  assert.equal(readWorkbenchAgentMessageInput(carried.slice(0, 2)), null);
+  assert.equal(readWorkbenchAgentMessageItem({ id: "user", type: "userMessage", clientId: null, content: carried }), null);
+  assert.deepEqual(readWorkbenchAgentMessageInput(carried.slice(0, 1)), first);
+  assert.deepEqual(splitWorkbenchAgentMessageInput([steer]), { messages: [], rest: [steer] });
 });
 
 test("agent messages reject malformed or incomplete envelopes", () => {

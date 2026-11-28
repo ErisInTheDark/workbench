@@ -8,7 +8,7 @@
 import { useContext, useId, useMemo } from "react";
 
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
-import { isVisibleWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { isVisibleWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-turn-end-marker";
 import type { RelatedThread } from "../../../../workbench/thread/ThreadStore";
 import { useThread } from "../../use-thread";
 import {

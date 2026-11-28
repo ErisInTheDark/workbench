@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkbenchItemIdSchema } from "workbench-shared/workbench/identity";
+import { WORKBENCH_THREAD_RECOVERY_MESSAGE } from "workbench-shared/workbench/thread/thread-recovery-message";
 import WorkbenchThreadAdmissionController, { WorkbenchAdmissionDrainingError } from "../thread/WorkbenchThreadAdmissionController";
 import WorkbenchThreadCompactionController, {
   type CompactionQueueHandoff, type QueuedThreadMessage,
@@ -99,6 +100,25 @@ test("messages sent during compaction are held, then delivered once as one merge
   // Every held copy names the merged message, so clients hide them once it lands.
   assert.ok(f.steers.every(steer => steer.clientUserMessageId === merged!.clientMessageId));
   assert.deepEqual(f.steers.slice(2).map(steer => [steer.entryKey, steer.status]), [["compaction:first", "dismissed"], ["compaction:second", "dismissed"]]);
+});
+
+test("a bare resume queued with other messages yields to them; alone it is delivered as is", async () => {
+  for (const [queued, expected] of [
+    [[message("resume", WORKBENCH_THREAD_RECOVERY_MESSAGE), message("steer", "that bug is the coordinator's")], ["that bug is the coordinator's"]],
+    [[message("resume", WORKBENCH_THREAD_RECOVERY_MESSAGE)], [WORKBENCH_THREAD_RECOVERY_MESSAGE]],
+  ] as const) {
+    const f = fixture();
+    const held = heldCompaction(f);
+    const operation = f.owner.compact(threadId, f.provider);
+    await held.entered;
+    const delivered: QueuedThreadMessage[] = [];
+    for (const queuedMessage of queued) await f.owner.enqueue(threadId, queuedMessage, async merged => { delivered.push(merged); });
+    held.release();
+    await operation;
+    await f.resolved;
+    assert.deepEqual(delivered.map(merged => merged.input.map(part => part.type === "text" ? part.text : part.type)), [expected]);
+    assert.equal(f.steers.filter(steer => steer.status === "dismissed").length, queued.length, "every held copy retires, the resume's too");
+  }
 });
 
 test("nothing queues when no compaction runs, or after it ends", async () => {

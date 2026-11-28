@@ -5,7 +5,7 @@
  * - default ClaudeCommentaryNudge: per-launch state deciding when Claude's plain assistant text earns a hint or refuses a questionnaire.
  */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { isVisibleWorkbenchAgentMessageText, WORKBENCH_TURN_END_MARKER } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { isVisibleWorkbenchAgentMessageText, WORKBENCH_TURN_END_MARKER } from "workbench-shared/workbench/thread/thread-turn-end-marker";
 import { CLAUDE_COMMENTARY_TOOL_NAME } from "./claude-commentary-tool";
 
 export const CLAUDE_COMMENTARY_HINT = "Workbench does not show plain assistant text to the user. Resend anything the user needs to read "

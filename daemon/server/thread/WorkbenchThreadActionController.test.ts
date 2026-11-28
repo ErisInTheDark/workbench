@@ -1,4 +1,4 @@
-/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, compaction opening before its questionnaire hold, queued messages kept for an answer, undelivered steer resend/dismiss, user shell stops, agent messages queued behind compaction and agent-message redelivery. */
+/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, compaction opening before its questionnaire hold, queued messages kept for an answer, undelivered steer resend/dismiss, user shell stops, agent messages queued behind compaction, held agent messages opening the next admitted input and agent-message redelivery. */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
@@ -6,9 +6,15 @@ import WorkbenchThreadActionController, { type WorkbenchThreadActionOwners } fro
 import { WorkbenchThreadCreationNotDispatchedError } from "workbench-shared/workbench/provider/provider-thread";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
 import { NativeThreadIdSchema, ProjectIdSchema, WorkbenchItemIdSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
-import { createWorkbenchAgentMessageText, readWorkbenchAgentMessageInput } from "workbench-shared/workbench/thread/thread-agent-message";
+import {
+  createWorkbenchAgentMessageText, readWorkbenchAgentMessageInput, readWorkbenchAgentMessageText,
+} from "workbench-shared/workbench/thread/thread-agent-message";
+import {
+  WORKBENCH_THREAD_RECOVERY_MESSAGE, WORKBENCH_UNFINISHED_TURN_MESSAGE, createWorkbenchThreadRecoveryInput, createWorkbenchUnfinishedTurnInput,
+} from "workbench-shared/workbench/thread/thread-recovery-message";
 import { HELD_STEER_ENTRY_PREFIXES } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import type { WorkbenchAdmissionHold } from "./WorkbenchInputAdmissionController";
+import WorkbenchThreadAdmissionController, { type WorkbenchThreadAdmissionTicket } from "./WorkbenchThreadAdmissionController";
 import { WorkbenchSkillActivationMismatchError } from "workbench-shared/workbench/thread/thread-skill-mentions";
 
 const review = { name: "review", description: "", path: "C:/skills/review/SKILL.md", relativePath: "skills/review/SKILL.md" };
@@ -50,7 +56,9 @@ function fixture(providerWarning?: string) {
   const admitted: Array<{ hold: WorkbenchAdmissionHold; route: () => Promise<void> }> = [];
   /** The thread's latest turn; a thread without one routes its first message before answering. */
   const history = { turnId: null as string | null, knownCause: null as "noCache" | null };
+  const admission = new WorkbenchThreadAdmissionController();
   const owners: WorkbenchThreadActionOwners = {
+    admission,
     components: { extensions: unused, images: unused, keep: unused, kept: unused, results: unused },
     questionnaireSteers: {
       hold: async () => false,
@@ -86,7 +94,14 @@ function fixture(providerWarning?: string) {
     },
     settlement: { settleIfOrphaned: async () => { stopOrder.push("settle"); return false; } },
     continuations: { cancel: async () => undefined },
-    providers: { get: key => { assert.equal(key, "codex"); return provider; }, submitWithinAdmission: unused },
+    providers: {
+      get: key => { assert.equal(key, "codex"); return provider; },
+      submitWithinAdmission: (async (key: string, input: Parameters<WorkbenchProvider["threads"]["submit"]>[0], ticket: WorkbenchThreadAdmissionTicket) => {
+        assert.equal(key, "codex");
+        assert.equal(admission.admits(input.threadId, ticket), true, "delivered inside the admission it holds");
+        return await provider.threads.submit(input);
+      }) as never,
+    },
     projects: { resolveProjectById: unused },
     identities: { resolveTurn: unused, resolve: async () => ({
       projectId, projectRoot: "C:/project", threadId,
@@ -124,7 +139,7 @@ function fixture(providerWarning?: string) {
   return {
     provider, owners,
     controller: new WorkbenchThreadActionController(owners), messages, connections, warnings, stops, mutations, stopOrder, recorded, releases,
-    admitted, history,
+    admitted, history, admission,
     failInterrupt: () => { interruptFailure = true; },
     failTitle: () => { titleFailure = true; },
   };
@@ -688,6 +703,81 @@ test("a held agent message is recorded pending on the latest turn, needs the use
     .map(message => [message.intent, message.input[0]!.text.includes("note waiting")]), [["steer", true]]);
   assert.deepEqual((next.recorded as Array<{ publicItemId: string; entry: { status: string } }>)
     .map(entry => [entry.publicItemId, entry.entry.status]), [["waiting", "dismissed"]]);
+});
+
+function texts(input: readonly { type: string; text?: string }[]) {
+  return input.map(part => part.type === "text" ? readWorkbenchAgentMessageText(part.text!)?.message ?? part.text : part.type);
+}
+
+test("the next admitted input opens with the thread's held and undelivered agent messages, oldest first, retiring their copies", async () => {
+  const f = fixture();
+  f.owners.transcripts.heldSteers = async () => [
+    agentSteer("later", "interrupted", 30),
+    { ...heldSteer("interrupted"), itemId: "user-steer" },
+    agentSteer("earlier", "failed", 10),
+    { ...agentSteer("waiting", "pending", 20), entryKey: `${HELD_STEER_ENTRY_PREFIXES.agentHold}waiting` },
+    agentSteer("other-pending", "pending", 2),
+    agentSteer("already-dismissed", "dismissed", 5),
+  ] as never;
+  const admitted: unknown[][] = [];
+  const steer = [{ type: "text" as const, text: "that bug is the coordinator's", text_elements: [] }];
+  const result = await f.controller.withHeldAgentMessages("wb-thread", steer, async input => {
+    admitted.push(texts(input));
+    return { result: "started", delivered: true };
+  });
+  assert.equal(result, "started");
+  assert.deepEqual(admitted, [["note earlier", "note waiting", "note later", "that bug is the coordinator's"]]);
+  assert.deepEqual((f.recorded as Array<{ publicItemId: string; entry: { status: string } }>)
+    .map(entry => [entry.publicItemId, entry.entry.status]), [["earlier", "dismissed"], ["waiting", "dismissed"], ["later", "dismissed"]]);
+});
+
+test("held agent messages replace a bare resume, and input without held messages passes through untouched", async () => {
+  const f = fixture();
+  f.owners.transcripts.heldSteers = async () => [agentSteer("only", "interrupted", 1)] as never;
+  const admitted: unknown[][] = [];
+  const admit = async (input: Parameters<Parameters<typeof f.controller.withHeldAgentMessages>[2]>[0]) => {
+    admitted.push(texts(input));
+    return { result: null, delivered: true };
+  };
+  await f.controller.withHeldAgentMessages("wb-thread", createWorkbenchThreadRecoveryInput(), admit);
+  const unfinished = createWorkbenchUnfinishedTurnInput();
+  await f.controller.withHeldAgentMessages("wb-thread", unfinished, admit);
+  f.owners.transcripts.heldSteers = async () => [];
+  await f.controller.withHeldAgentMessages("wb-thread", createWorkbenchThreadRecoveryInput(), admit);
+  assert.deepEqual(admitted, [["note only"], ["note only", WORKBENCH_UNFINISHED_TURN_MESSAGE], [WORKBENCH_THREAD_RECOVERY_MESSAGE]]);
+});
+
+test("held agent messages stay held when their input was not delivered or its admission failed", async () => {
+  const f = fixture();
+  f.owners.transcripts.heldSteers = async () => [agentSteer("held", "interrupted", 1)] as never;
+  assert.equal(await f.controller.withHeldAgentMessages("wb-thread", [], async () => ({ result: "superseded", delivered: false })), "superseded");
+  await assert.rejects(f.controller.withHeldAgentMessages("wb-thread", [], async () => { throw new Error("provider unavailable"); }), /provider unavailable/);
+  assert.deepEqual(f.recorded, []);
+});
+
+test("a turn start's redelivery waits for the admission carrying its agent messages, so none is sent twice", async () => {
+  const f = fixture();
+  f.provider.threads.isTurnLive = async () => true;
+  let steers = [agentSteer("only", "interrupted", 1)];
+  f.owners.transcripts.heldSteers = async () => steers as never;
+  f.owners.transcript.record = async observations => {
+    f.recorded.push(...observations);
+    steers = [];
+    return undefined as never;
+  };
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const carried = f.admission.run("wb-thread", () => f.controller.withHeldAgentMessages("wb-thread", [], async () => {
+    started.resolve();
+    await release.promise;
+    return { result: "started", delivered: true };
+  }));
+  await started.promise;
+  const redelivery = f.controller.resendUndeliveredAgentMessages("wb-thread", "new-turn");
+  release.resolve();
+  await Promise.all([carried, redelivery]);
+  assert.deepEqual(f.messages, []);
+  assert.equal(f.recorded.length, 1);
 });
 
 test("an agent message to a compacting thread joins its queue as agent-message input, delivered inside the compaction's admission", async () => {

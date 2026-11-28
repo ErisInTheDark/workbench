@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createWorkbenchAgentMessageOutput, createWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
+import { WORKBENCH_THREAD_RECOVERY_MESSAGE } from "workbench-shared/workbench/thread/thread-recovery-message";
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { deriveThreadMessageBoardHistory } from "./thread-message-board";
 
@@ -57,6 +58,19 @@ test("message history splits incoming from the thread agent's own messages, in t
     timestampSeconds: 20, userVisibleSimpleVersion: "Rebase on the new commit.",
   });
   assert.equal(history[4]?.userVisibleSimpleVersion, null);
+});
+
+test("a message carrying agent messages lists each of them before the user's words, without hidden recovery", () => {
+  const sender = { message: "Bug report filed.", senderName: "coordinator", senderThreadId: "coordinator-thread" };
+  const carried: ThreadItem = {
+    clientId: null, id: "opening", type: "userMessage",
+    content: [createWorkbenchAgentMessageText(sender), WORKBENCH_THREAD_RECOVERY_MESSAGE, "That bug is the coordinator's."]
+      .map(text => ({ text, text_elements: [], type: "text" as const })),
+  };
+  const history = deriveThreadMessageBoardHistory([turn("t1", [carried], 10)]);
+  assert.deepEqual(history.map(({ id, markdown, ...rest }) => [id, markdown, "sender" in rest ? rest.sender?.name ?? null : null]), [
+    ["opening:agent0", "Bug report filed.", "coordinator"], ["opening", "That bug is the coordinator's.", null],
+  ]);
 });
 
 test("phase-less providers report only their last completed-turn message as the final answer", () => {

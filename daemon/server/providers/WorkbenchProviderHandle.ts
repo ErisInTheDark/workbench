@@ -4,11 +4,12 @@
  * - WorkbenchAgentMessageTracking: an agent message tracked across provider admission, settled with whether it steered.
  * - WorkbenchProviderHiddenTurn: a Workbench-started hidden turn and its in-lane supersession check.
  * - WorkbenchProviderNativeLocations: pending native session moves after project merges, and their settlement.
- * - WorkbenchProviderHandleOptions: post-admission hooks, agent-message tracking, rendering and holds, instruction selection, native relocation and shared message admission policy.
+ * - WorkbenchProviderHandleOptions: post-admission hooks, agent-message tracking, rendering, holds and their delivery, instruction selection, native relocation and shared message admission policy.
  * - default WorkbenchProviderHandle: forward operations through the current definition lease, move a merged thread's native session
  *   before its next turn, supply thread instruction selections, admit compaction-queue deliveries and the hidden compaction turn inside
  *   their compaction's admission, hold agent messages for the user instead of compacting (MCP events compact instead) or dropping their
- *   held questionnaire, queue other agent messages that find compaction due at the head of its queue, wake waits after accepted steers,
+ *   held questionnaire, open admitted user and hidden-turn input with those held messages, queue other agent messages that find
+ *   compaction due at the head of its queue, wake waits after accepted steers,
  *   and probe whether the provider's service is reachable.
  */
 import { randomUUID } from "node:crypto";
@@ -71,6 +72,12 @@ export interface WorkbenchProviderHandleOptions {
   ) => Promise<WorkbenchAgentMessage>;
   /** Inside the thread's admission: keep a held agent message for its user's next running turn. */
   holdAgentMessage?: (threadId: string, message: WorkbenchAgentMessage) => Promise<void>;
+  /** Inside the thread's admission: open `input` with the thread's held agent messages, retiring them once `admit` delivered it. */
+  withHeldAgentMessages?: <T>(
+    threadId: string,
+    input: WorkbenchUserInput[],
+    admit: (input: WorkbenchUserInput[]) => Promise<{ result: T; delivered: boolean }>,
+  ) => Promise<T>;
   /** Inside the thread's admission: a started turn would drop a questionnaire that only an answer can continue. */
   awaitsQuestionnaireAnswer?: (threadId: string) => Promise<boolean>;
   /**
@@ -131,6 +138,18 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
     const result = await admit(resolved);
     await selection.record(id, context);
     return result;
+  }
+
+  /**
+   * Hidden compaction turns never come through here, so held agent messages always reach a session that keeps them. Explicit steers
+   * are Workbench redelivering those messages itself.
+   */
+  private withHeldAgentMessages<T>(
+    message: Pick<WorkbenchThreadMessage, "threadId" | "input" | "intent">,
+    admit: (input: WorkbenchUserInput[]) => Promise<{ result: T; delivered: boolean }>,
+  ) {
+    const carry = message.intent === "steer" ? undefined : this.options.withHeldAgentMessages;
+    return carry ? carry(message.threadId, message.input, admit) : admit(message.input).then(({ result }) => result);
   }
 
   private publishMessageAdmission(
@@ -277,9 +296,12 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
   private async submitUserMessage(input: WorkbenchThreadMessage, options: Omit<AutoCompactRunOptions<never>, "hold">) {
     const { skipAutoCompact: _policy, expectAutoCompact: _expected, ...providerInput } = input;
     const result = this.admitted(input.threadId, await this.run(providerRegistrations[this.key], provider => (
-      this.admitMessage(input.threadId, provider, () => this.withSelection(input.threadId, input.context, context => (
-        provider.threads.submit({ ...providerInput, ...(context ? { context } : {}) })
-      ), providerInput.input), options)
+      this.admitMessage(input.threadId, provider, () => this.withHeldAgentMessages(input, async carried => ({
+        result: await this.withSelection(input.threadId, input.context, context => (
+          provider.threads.submit({ ...providerInput, input: carried, ...(context ? { context } : {}) })
+        ), providerInput.input),
+        delivered: true,
+      })), options)
     ), `${this.key}: threads.submit`));
     return await this.publishAcceptedUserMessage(input, result);
   }
@@ -300,13 +322,18 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
 
   /** Start a Workbench-owned hidden turn with the thread's selection, unless newer work superseded it in the lane. */
   async admitHiddenTurn(turn: WorkbenchProviderHiddenTurn): Promise<"started" | "superseded" | "held"> {
-    const result = await this.run(providerRegistrations[this.key], provider => this.admitMessage<WorkbenchThreadMessageResult | null | "held">(turn.threadId, provider, async () => {
-      if (!await turn.isCurrent(provider.threads)) return null;
-      return await this.withSelection(turn.threadId, undefined, context => provider.threads.submit({
-        threadId: turn.threadId, clientMessageId: turn.clientMessageId, input: turn.input, intent: "newTurn",
-        ...(context ? { context } : {}),
-      }));
-    }, turn.whenCompactionDue
+    const result = await this.run(providerRegistrations[this.key], provider => this.admitMessage<WorkbenchThreadMessageResult | null | "held">(turn.threadId, provider, () => (
+      this.withHeldAgentMessages({ threadId: turn.threadId, input: turn.input, intent: "newTurn" }, async input => {
+        if (!await turn.isCurrent(provider.threads)) return { result: null, delivered: false };
+        return {
+          result: await this.withSelection(turn.threadId, undefined, context => provider.threads.submit({
+            threadId: turn.threadId, clientMessageId: turn.clientMessageId, input, intent: "newTurn",
+            ...(context ? { context } : {}),
+          })),
+          delivered: true,
+        };
+      })
+    ), turn.whenCompactionDue
       ? { whenDue: turn.whenCompactionDue, hold: async () => "held" }
       : { skipAutoCompact: true }), `${this.key}: threads.admitHiddenTurn`);
     if (!result) return "superseded";

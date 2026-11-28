@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default ThreadUserMessageItem: one user message as right-aligned bubbles (references, steer state, copy and undelivered-steer actions),
- *   or the agent message, screenshot steer or held questionnaire answer it carries.
+ *   led by the cards of agent messages it carries, or the agent message, screenshot steer or held questionnaire answer it is.
  * - ThreadUserMessageSequence: consecutive steers merged into one bubble stamped with the last one's time; held answers stay apart.
  * Keep runtime exports component-only for React Refresh.
  */
@@ -9,7 +9,9 @@
 
 import type { ThreadItem, UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { mapThreadComponentSources } from "workbench-shared/workbench/thread/thread-component-markup";
-import { readWorkbenchAgentMessageInput } from "workbench-shared/workbench/thread/thread-agent-message";
+import {
+  readWorkbenchAgentMessageInput, splitWorkbenchAgentMessageInput, type WorkbenchAgentMessage,
+} from "workbench-shared/workbench/thread/thread-agent-message";
 import { unwrapWorkbenchSteerDisplayInput } from "workbench-shared/workbench/thread/thread-steer-display";
 import {
   getAgentScreenshotSteerImages,
@@ -160,13 +162,25 @@ export default function ThreadUserMessageItem ({
 
   const steerState = getUserMessageDeliveryState(item);
   const isPendingInitial = isUndeliveredInitialOptimisticInputItem(item);
+  // Held agent messages can open the message; they show as their senders' cards ahead of the user's own words.
+  const { messages: carried, rest: ownInput } = splitWorkbenchAgentMessageInput(item.content);
   // `=====` lines split one stored message into several bubbles; the agent still receives the whole message.
-  const { bubbles, references } = layoutUserMessageBubbles(unwrapWorkbenchSteerDisplayInput(item.content));
-  const combined = getUserMessageCopyMarkdown(unwrapWorkbenchSteerDisplayInput(item.content)).replaceAll("\r\n", "\n");
+  const { bubbles, references } = layoutUserMessageBubbles(unwrapWorkbenchSteerDisplayInput(ownInput));
+  const combined = getUserMessageCopyMarkdown(unwrapWorkbenchSteerDisplayInput(ownInput)).replaceAll("\r\n", "\n");
   const sources = mapThreadComponentSources(combined, (sourceItems ?? []).map(source => ({
     itemId: source.id,
-    sourceText: getUserMessageCopyMarkdown(unwrapWorkbenchSteerDisplayInput(source.content)),
+    sourceText: getUserMessageCopyMarkdown(unwrapWorkbenchSteerDisplayInput(splitWorkbenchAgentMessageInput(source.content).rest)),
   })));
+  const carriedCards = groupBySender(carried).map((messages, index) => (
+    <ThreadIncomingAgentMessageItem
+      key={`${item.id}:agent:${index}`}
+      messages={messages}
+      steerState={steerState}
+      steerActions={steerState === "unsent" && !bubbles.length ? <UndeliveredSteerActions items={sourceItems ?? [item]} /> : undefined}
+      subagent={getSubagentSummary(transcript.subagents, messages[0].senderThreadId)}
+      timestamp={<ThreadMessageTimestamp className="mt-1" timestampSeconds={startedAt} />}
+    />
+  ));
   let displayOffset = 0;
   const contextFor = (content: UserInput): ThreadComponentContext => {
     if (sourceItems?.length === 1) {
@@ -184,34 +198,48 @@ export default function ThreadUserMessageItem ({
         .map(source => ({ ...source, start: source.start - start, end: source.end - start })),
     };
   };
-  if (!bubbles.length) return null;
+  if (!bubbles.length) return carriedCards.length ? <>{carriedCards}</> : null;
   return (
-    <section
-      className="flex flex-col items-end gap-2 py-3"
-      data-thread-user-message-state={isPendingInitial ? "pending-initial" : steerState ? `${steerState}-steer` : undefined}
-    >
-      {bubbles.map((bubble, bubbleIndex) => (
-        <div className="group/thread-bubble relative w-fit max-w-[min(100%,42rem)]" key={`${item.id}:bubble:${bubbleIndex}`}>
-          <ThreadSteerDecoration className="space-y-2 text-left" state={isPendingInitial ? "pending" : steerState}>
-            {/* References lead the first bubble like its opening paragraph. */}
-            {bubbleIndex === 0 ? <ComposerReferencePills references={references} /> : null}
-            {bubble.map((content, index) => (
-              <ThreadUserInputLine componentContext={contextFor(content)}
-                key={`${item.id}:content:${bubbleIndex}:${index}:${content.type}`} input={content} />
-            ))}
-          </ThreadSteerDecoration>
-          <ThreadBubbleCopyButton
-            actions={steerState === "unsent" && bubbleIndex === bubbles.length - 1
-              ? <UndeliveredSteerActions items={sourceItems ?? [item]} />
-              : undefined}
-            markdown={getUserMessageCopyMarkdown(bubble)}
-            side="right"
-          />
-        </div>
-      ))}
-      <ThreadMessageTimestamp align="right" className="-mt-1" timestampSeconds={startedAt} />
-    </section>
+    <>
+      {carriedCards}
+      <section
+        className="flex flex-col items-end gap-2 py-3"
+        data-thread-user-message-state={isPendingInitial ? "pending-initial" : steerState ? `${steerState}-steer` : undefined}
+      >
+        {bubbles.map((bubble, bubbleIndex) => (
+          <div className="group/thread-bubble relative w-fit max-w-[min(100%,42rem)]" key={`${item.id}:bubble:${bubbleIndex}`}>
+            <ThreadSteerDecoration className="space-y-2 text-left" state={isPendingInitial ? "pending" : steerState}>
+              {/* References lead the first bubble like its opening paragraph. */}
+              {bubbleIndex === 0 ? <ComposerReferencePills references={references} /> : null}
+              {bubble.map((content, index) => (
+                <ThreadUserInputLine componentContext={contextFor(content)}
+                  key={`${item.id}:content:${bubbleIndex}:${index}:${content.type}`} input={content} />
+              ))}
+            </ThreadSteerDecoration>
+            <ThreadBubbleCopyButton
+              actions={steerState === "unsent" && bubbleIndex === bubbles.length - 1
+                ? <UndeliveredSteerActions items={sourceItems ?? [item]} />
+                : undefined}
+              markdown={getUserMessageCopyMarkdown(bubble)}
+              side="right"
+            />
+          </div>
+        ))}
+        <ThreadMessageTimestamp align="right" className="-mt-1" timestampSeconds={startedAt} />
+      </section>
+    </>
   );
+}
+
+/** Each sender's consecutive messages share one card, as their own steers would. */
+function groupBySender(messages: readonly WorkbenchAgentMessage[]) {
+  const groups: Array<[WorkbenchAgentMessage, ...WorkbenchAgentMessage[]]> = [];
+  for (const message of messages) {
+    const last = groups.at(-1);
+    if (last?.[0].senderThreadId === message.senderThreadId) last.push(message);
+    else groups.push([message]);
+  }
+  return groups;
 }
 
 function mergeSteerUserMessages(items: readonly UserMessageItem[]): UserMessageItem {

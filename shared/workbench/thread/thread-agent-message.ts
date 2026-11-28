@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - WORKBENCH_AGENT_MESSAGE_TAG_WRAPPER: shared UI-visible wrapper owned by cross-agent messaging. Keywords: agent, message, tag, wrapper.
- * - WorkbenchAgentMessage/readWorkbenchAgentMessageText/readWorkbenchAgentMessageInput: parse attributed cross-agent messages, with optional user-visible simple versions, from thread input. Keywords: agent, message, parse, render, recall.
+ * - WorkbenchAgentMessage/readWorkbenchAgentMessageText/readWorkbenchAgentMessageInput: parse attributed cross-agent messages, with optional user-visible simple versions, from thread input; an input reads as one only when it is nothing else. Keywords: agent, message, parse, render, recall.
+ * - splitWorkbenchAgentMessageInput: separate the agent messages an input carries from the rest of it.
  * - createWorkbenchAgentMessageText: build an attributed cross-agent message with agent-facing context; messages from another daemon or
  *   carrying MCP server events are marked untrusted. Keywords: agent, message, envelope.
  * - readWorkbenchAgentMessageItem: read attribution from legacy or native incoming items.
@@ -118,13 +119,22 @@ export function readWorkbenchAgentMessageText(value: string): WorkbenchAgentMess
     : null;
 }
 
-export function readWorkbenchAgentMessageInput(input: readonly UserInput[]) {
-  for (const item of input) {
-    if (item.type !== "text") continue;
-    const message = readWorkbenchAgentMessageText(item.text);
-    if (message) return message;
+/** A turn's opening input can carry held agent messages ahead of what started it. */
+export function splitWorkbenchAgentMessageInput(input: readonly UserInput[]) {
+  const messages: WorkbenchAgentMessage[] = [];
+  const rest: UserInput[] = [];
+  for (const part of input) {
+    const message = part.type === "text" ? readWorkbenchAgentMessageText(part.text) : null;
+    if (message) messages.push(message);
+    else rest.push(part);
   }
-  return null;
+  return { messages, rest };
+}
+
+/** The agent message an input consists of; null when it carries anything else. */
+export function readWorkbenchAgentMessageInput(input: readonly UserInput[]) {
+  const { messages, rest } = splitWorkbenchAgentMessageInput(input);
+  return messages.length === 1 && !rest.length ? messages[0]! : null;
 }
 
 export function readWorkbenchAgentMessageItem(item: ThreadItem) {

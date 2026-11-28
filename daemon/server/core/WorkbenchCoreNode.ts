@@ -235,6 +235,7 @@ function createWorkbenchCoreFeature(
       return { ...message, message: await threadInstructions.renderAgentText(message.message, { harness, subagent }) };
     },
     holdAgentMessage: async (threadId, message) => await threadActions.holdAgentMessage(threadId, message),
+    withHeldAgentMessages: (threadId, input, admit) => threadActions.withHeldAgentMessages(threadId, input, admit),
     // A queue delivers by starting or steering a turn, which must never drop a held questionnaire.
     queueAgentMessage: async (threadId, message, { holds }) => (!holds || !await interactions.questionnaireSteers.awaitsAnswer(threadId))
       && await threadActions.queueAgentMessage(threadId, message, holds),
@@ -451,6 +452,7 @@ function createWorkbenchCoreFeature(
   const threadActions = new WorkbenchThreadActionController({
     questionnaireSteers,
     admissions: inputAdmissions,
+    admission,
     questionnaireAnswers: questionnaireResponses,
     autoCompact,
     compaction,

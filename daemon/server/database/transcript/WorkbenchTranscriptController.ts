@@ -10,10 +10,11 @@
 import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import {
-  readWorkbenchAgentMessageInput,
   readWorkbenchAgentMessageItem,
+  splitWorkbenchAgentMessageInput,
   type WorkbenchAgentMessage,
 } from "workbench-shared/workbench/thread/thread-agent-message";
+import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type WorkbenchDatabaseController from "../WorkbenchDatabaseController.ts";
 import WorkbenchTranscriptCaptureGapController from "./WorkbenchTranscriptCaptureGapController.ts";
 import WorkbenchTranscriptRecorder from "./WorkbenchTranscriptRecorder.ts";
@@ -189,16 +190,20 @@ export interface WorkbenchTranscriptAgentMessageDelivery {
   message: WorkbenchAgentMessage;
 }
 
-/** Codex delivers agent messages as completed tool-output items; Claude and OpenCode as sent steers or turn input. */
-function readDeliveredAgentMessage(observation: WorkbenchTranscriptObservation): WorkbenchTranscriptAgentMessageDelivery | null {
-  if (observation.kind === "steer") {
-    const message = observation.entry.status === "sent" ? readWorkbenchAgentMessageInput(observation.entry.input) : null;
-    return message ? { threadId: observation.entry.threadId, message } : null;
-  }
-  if (observation.kind !== "item" || observation.lifecycle !== "completed") return null;
+/**
+ * Codex delivers agent messages as completed tool-output items; Claude and OpenCode as sent steers or turn input. Input that opens a
+ * turn can carry several held ones.
+ */
+function readDeliveredAgentMessages(observation: WorkbenchTranscriptObservation): WorkbenchTranscriptAgentMessageDelivery[] {
+  const delivered = (threadId: WorkbenchThreadId, input: readonly UserInput[]) => (
+    splitWorkbenchAgentMessageInput(input).messages.map(message => ({ threadId, message }))
+  );
+  if (observation.kind === "steer") return observation.entry.status === "sent" ? delivered(observation.entry.threadId, observation.entry.input) : [];
+  if (observation.kind !== "item" || observation.lifecycle !== "completed") return [];
   const { item } = observation;
-  const message = item.type === "userMessage" || item.type === "functionCallOutput" ? readWorkbenchAgentMessageItem(item) : null;
-  return message ? { threadId: observation.threadId, message } : null;
+  if (item.type === "userMessage") return delivered(observation.threadId, item.content);
+  const message = item.type === "functionCallOutput" ? readWorkbenchAgentMessageItem(item) : null;
+  return message ? [{ threadId: observation.threadId, message }] : [];
 }
 
 /** Listener failure must never relabel a successful durable commit as a capture gap. */
@@ -580,8 +585,9 @@ export default class WorkbenchTranscriptController {
   #publishAgentMessageDeliveries(observations: readonly WorkbenchTranscriptObservation[]) {
     if (this.#disposed) return;
     for (const observation of observations) {
-      const delivery = readDeliveredAgentMessage(observation);
-      if (delivery) notifyListeners(this.#agentMessageDeliveryListeners, delivery, reportAgentMessageDeliveryFailure);
+      for (const delivery of readDeliveredAgentMessages(observation)) {
+        notifyListeners(this.#agentMessageDeliveryListeners, delivery, reportAgentMessageDeliveryFailure);
+      }
     }
   }
 

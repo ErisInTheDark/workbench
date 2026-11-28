@@ -22,12 +22,12 @@ import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import { findWorkbenchThreadItemTimelineEntry, type WorkbenchThreadItemTimelineEntry } from "workbench-shared/workbench/thread/thread-item-timeline";
 import type { WorkbenchSkillSummary } from "workbench-shared/types";
 import {
-  readWorkbenchAgentMessageInput, readWorkbenchAgentMessageItem, type WorkbenchAgentMessage,
+  readWorkbenchAgentMessageItem, splitWorkbenchAgentMessageInput, type WorkbenchAgentMessage,
 } from "workbench-shared/workbench/thread/thread-agent-message";
 import { isWorkbenchPendingSteerUserMessage } from "workbench-shared/workbench/thread/thread-steer-history";
 import { getWorkbenchInputState, type WorkbenchInputState } from "workbench-shared/workbench/thread/thread-input-item";
 import { getWorkbenchThreadItemIdentityKind } from "workbench-shared/workbench/thread/thread-item-identity";
-import { isVisibleWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { isVisibleWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-turn-end-marker";
 import { unwrapWorkbenchSteerDisplayInput } from "workbench-shared/workbench/thread/thread-steer-display";
 import { readComposerReferenceMessage } from "workbench-shared/workbench/thread/composer-reference";
 import { isAgentScreenshotSteerUserMessage, isHiddenAgentScreenshotContent } from "workbench-shared/workbench/thread/thread-steer-markers";
@@ -292,7 +292,7 @@ function getMergeableSteerState(item: UserMessageItem) {
   const isSteer = input?.kind === "steer"
     || (input?.kind === "optimistic" && input.placement === "steer");
   if (!isSteer
-    || readWorkbenchAgentMessageInput(item.content)
+    || splitWorkbenchAgentMessageInput(item.content).messages.length
     || isAgentScreenshotSteerUserMessage(item)) {
     return null;
   }

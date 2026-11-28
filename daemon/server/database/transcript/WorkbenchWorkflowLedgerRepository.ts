@@ -6,7 +6,7 @@
  */
 import type Database from "better-sqlite3";
 import { WORKBENCH_MCP_SERVER_NAME } from "workbench-shared/workbench/mcp/mcp-server-settings";
-import { WORKBENCH_TURN_END_MARKER } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { WORKBENCH_TURN_END_MARKER } from "workbench-shared/workbench/thread/thread-turn-end-marker";
 import {
   readWorkflowLedgerEntries, SUBAGENT_SETTLE_TOOLS, THREAD_STATE_TOOL, type WorkflowLedgerEntry,
 } from "workbench-shared/workbench/thread/workflow-modes";

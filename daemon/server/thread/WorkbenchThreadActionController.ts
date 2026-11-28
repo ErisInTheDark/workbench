@@ -1,13 +1,14 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause), full thread stop, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user, queued messages kept for a questionnaire's answer, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause), full thread stop, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, queued messages kept for a questionnaire's answer, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { ThreadPayload, WorkbenchHarness, WorkbenchPendingUserInputRequest, WorkbenchSkillSummary } from "workbench-shared/types";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
-import { createWorkbenchTextInput, WorkbenchUserInputSchema } from "workbench-shared/workbench/provider/provider-input";
+import { createWorkbenchTextInput, WorkbenchUserInputSchema, type WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
+import { isWorkbenchBareResumeInput } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { WorkbenchThreadCreationNotDispatchedError } from "workbench-shared/workbench/provider/provider-thread";
 import {
   workbenchThreadActions, type WorkbenchThreadActionMap, type WorkbenchThreadCreate,
@@ -48,6 +49,8 @@ import { heldSteerEntryKey, heldSteerOwner, isQuestionnaireAnswerHold } from "wo
 import { findPromotedChild } from "workbench-shared/workbench/subagent/subagent-promotion";
 import withSlowPhaseLog from "../lib/slow-phase-log";
 import type WorkbenchInputAdmissionController from "./WorkbenchInputAdmissionController";
+import type WorkbenchThreadAdmissionController from "./WorkbenchThreadAdmissionController";
+import type { WorkbenchThreadAdmissionTicket } from "./WorkbenchThreadAdmissionController";
 import type WorkbenchQuestionnaireResponseController from "../interactions/WorkbenchQuestionnaireResponseController";
 
 export interface WorkbenchThreadActionOwners {
@@ -56,6 +59,8 @@ export interface WorkbenchThreadActionOwners {
   questionnaireSteers: Pick<WorkbenchQuestionnaireSteerController, "hold" | "keep" | "release" | "awaitsAnswer">;
   /** Received messages show as holds before any routing work. */
   admissions: Pick<WorkbenchInputAdmissionController, "admit">;
+  /** The thread's admission lane: stranded agent messages are redelivered in it, as the input carrying them is admitted. */
+  admission: Pick<WorkbenchThreadAdmissionController, "run">;
   /** Resends a failed admitted questionnaire answer. */
   questionnaireAnswers: Pick<WorkbenchQuestionnaireResponseController, "resendAnswer">;
   autoCompact: Pick<WorkbenchThreadAutoCompactController, "observe" | "submit" | "adopt" | "queueBehindCompaction" | "knownCause">;
@@ -112,9 +117,6 @@ type Actions = {
 };
 
 export default class WorkbenchThreadActionController {
-  /** Per-thread redelivery chain, so overlapping turn starts never send one stranded message twice. */
-  private readonly redeliveries = new Map<string, Promise<void>>();
-
   constructor(private readonly owners: WorkbenchThreadActionOwners) {}
 
   async materialize(threadId: string, turnIds: string[], signal?: AbortSignal) {
@@ -642,20 +644,35 @@ export default class WorkbenchThreadActionController {
   }
 
   /**
-   * Agents cannot press resend, so their undelivered and held messages follow the thread into its next running turn,
-   * oldest first. They steer only a turn that is still running; one that already ended leaves them waiting
-   * for the next turn, so a thread waiting on its user is not woken. User steers keep their resend/dismiss controls.
+   * Agents cannot press resend, so their undelivered and held messages follow the thread into its next input, oldest first.
+   * Input Workbench admits carries them through `withHeldAgentMessages`; a turn started otherwise, such as by another agent's
+   * message, receives them here as steers. They steer only a turn that is still running; one that already ended leaves them
+   * waiting for the next turn, so a thread waiting on its user is not woken. User steers keep their resend/dismiss controls.
+   * Delivery runs in the thread's admission, like the input that carries them, so each message is sent once.
    */
-  resendUndeliveredAgentMessages(threadId: string, turnId: string) {
-    const run = (this.redeliveries.get(threadId) ?? Promise.resolve())
-      .catch(() => undefined)
-      .then(() => this.redeliverAgentMessages(threadId, turnId));
-    this.redeliveries.set(threadId, run);
-    // The caller owns run's failure; this chain only retires the slot.
-    void run.then(() => undefined, () => undefined).then(() => {
-      if (this.redeliveries.get(threadId) === run) this.redeliveries.delete(threadId);
-    });
-    return run;
+  async resendUndeliveredAgentMessages(threadId: string, turnId: string) {
+    const target = await this.target(threadId);
+    await this.owners.admission.run(target.identity.threadId, ticket => this.redeliverAgentMessages(target, turnId, ticket));
+  }
+
+  /**
+   * Inside the thread's admission: the input opens with its stranded agent messages, so the agent reads them before acting on it,
+   * and a bare resume gives way to them. Their copies retire once `admit` reports the input delivered; otherwise they stay held.
+   */
+  async withHeldAgentMessages<T>(
+    threadId: string,
+    input: WorkbenchUserInput[],
+    admit: (input: WorkbenchUserInput[]) => Promise<{ result: T; delivered: boolean }>,
+  ): Promise<T> {
+    const { identity } = await this.target(threadId);
+    const stranded = await this.strandedAgentMessages(identity.threadId);
+    if (!stranded.length) return (await admit(input)).result;
+    const held = stranded.flatMap(entry => WorkbenchUserInputSchema.array().parse(entry.input));
+    const { result, delivered } = await admit(isWorkbenchBareResumeInput(input) ? held : [...held, ...input]);
+    if (delivered) {
+      for (const entry of stranded) await this.recordDismissed({ identity, entry, itemId: WorkbenchItemIdSchema.parse(entry.itemId) });
+    }
+    return result;
   }
 
   /**
@@ -684,19 +701,23 @@ export default class WorkbenchThreadActionController {
     await this.owners.state.reportAgentMessageHeld(identity.projectId, identity.threadId);
   }
 
-  private async redeliverAgentMessages(threadId: string, turnId: string) {
-    const { identity, provider } = await this.target(threadId);
-    const stranded = (await this.owners.transcripts.heldSteers(identity.threadId))
+  /** Undelivered agent messages and agent holds, oldest first. */
+  private async strandedAgentMessages(threadId: WorkbenchThreadId) {
+    return (await this.owners.transcripts.heldSteers(threadId))
       .filter(entry => (entry.status === "failed" || entry.status === "interrupted"
           || (entry.status === "pending" && heldSteerOwner(entry) === "agentHold"))
         && entry.itemId && readWorkbenchAgentMessageInput(entry.input))
       .sort((left, right) => left.attemptedAt - right.attemptedAt);
+  }
+
+  private async redeliverAgentMessages({ identity, harness, provider }: ActionTarget, turnId: string, ticket: WorkbenchThreadAdmissionTicket) {
+    const stranded = await this.strandedAgentMessages(identity.threadId);
     if (!stranded.length || !await provider.threads.isTurnLive(identity.threadId, turnId)) return;
     for (const entry of stranded) {
-      await provider.threads.submit({
+      await this.owners.providers.submitWithinAdmission(this.providerKey(harness), {
         threadId: identity.threadId, clientMessageId: randomUUID(), intent: "steer", expectedTurnId: turnId,
         input: WorkbenchUserInputSchema.array().parse(entry.input),
-      });
+      }, ticket);
       await this.recordDismissed({ identity, entry, itemId: WorkbenchItemIdSchema.parse(entry.itemId) });
     }
   }

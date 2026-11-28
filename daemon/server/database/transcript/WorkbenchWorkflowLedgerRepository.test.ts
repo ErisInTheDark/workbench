@@ -8,7 +8,7 @@ import { test } from "node:test";
 import Database from "better-sqlite3";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import { WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
-import { WORKBENCH_TURN_END_MARKER } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { WORKBENCH_TURN_END_MARKER } from "workbench-shared/workbench/thread/thread-turn-end-marker";
 import type { WorkbenchTranscriptAtomicObservation } from "./workbench-transcript-types.ts";
 import { installWorkbenchDatabaseSchema } from "../workbench-database-schema.ts";
 import WorkbenchTranscriptRepository from "./WorkbenchTranscriptRepository.ts";

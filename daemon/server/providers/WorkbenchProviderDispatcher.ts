@@ -28,15 +28,8 @@ export default class WorkbenchProviderDispatcher {
 
   private handle(key: WorkbenchProviderKey) {
     return new WorkbenchProviderHandle(key, this.run, {
+      ...this.options,
       interruptSteerWaits: this.options.interruptSteerWaits ?? interruptSteerWaits,
-      nativeLocations: this.options.nativeLocations,
-      instructionSelection: this.options.instructionSelection,
-      messageAdmission: this.options.messageAdmission,
-      trackAgentMessage: this.options.trackAgentMessage,
-      renderAgentMessage: this.options.renderAgentMessage,
-      holdAgentMessage: this.options.holdAgentMessage,
-      awaitsQuestionnaireAnswer: this.options.awaitsQuestionnaireAnswer,
-      onMessageAdmitted: this.options.onMessageAdmitted,
     });
   }
 

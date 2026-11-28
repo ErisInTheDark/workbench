@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - unwrapWorkbenchSteerDisplayText/unwrapWorkbenchSteerDisplayInput: remove hidden Workbench control input and unwrap UI-visible steer envelopes.
+ * - unwrapWorkbenchSteerDisplayText/unwrapWorkbenchSteerDisplayInput: remove hidden Workbench control input, part by part, and unwrap
+ *   UI-visible steer envelopes.
  */
 
 import type { UserInput } from "./workbench-thread-items.ts";
@@ -28,12 +29,12 @@ export function unwrapWorkbenchSteerDisplayText(value: string) {
   );
 }
 
+/** Joined messages keep each sender's part, so a resume merged with a steer hides while the steer shows. */
 export function unwrapWorkbenchSteerDisplayInput(input: readonly UserInput[]): UserInput[] {
-  const displayInput = stripWorkbenchQuestionnaireResponseInput(stripWorkbenchActivatedSkillsInput(input));
-  if (isWorkbenchThreadRecoveryInput(displayInput)) return [];
-  return displayInput.map((item) => {
-    if (item.type !== "text") return item;
+  return stripWorkbenchQuestionnaireResponseInput(stripWorkbenchActivatedSkillsInput(input)).flatMap<UserInput>((item) => {
+    if (item.type !== "text") return [item];
+    if (isWorkbenchThreadRecoveryInput([item])) return [];
     const text = unwrapWorkbenchSteerDisplayText(item.text);
-    return text === item.text ? item : { ...item, text, text_elements: [] };
+    return [text === item.text ? item : { ...item, text, text_elements: [] }];
   });
 }

@@ -893,6 +893,16 @@ test("delivered agent messages notify delivery listeners, but held steers and co
     assert.deepEqual(delivered, [{ threadId, message: agentMessage }, { threadId, message: agentMessage }]);
     await owner.record([toolOutput("imported-delivery")], { source: "compatibility" });
     assert.equal(delivered.length, 2);
+    // A turn opening with held agent messages delivers every one it carries.
+    const second = { message: "lint done", senderName: "child", senderThreadId: "child" };
+    await owner.record([{
+      kind: "item", threadId, turnId, lifecycle: "completed", observedAt: 8,
+      item: {
+        id: "opening", type: "userMessage", clientId: null,
+        content: [text, createWorkbenchAgentMessageText(second), "that bug is the coordinator's"].map(part => ({ type: "text" as const, text: part, text_elements: [] })),
+      },
+    }], { source: "provider" });
+    assert.deepEqual(delivered.slice(2), [{ threadId, message: agentMessage }, { threadId, message: second }]);
   } finally {
     owner.dispose();
   }

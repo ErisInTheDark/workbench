@@ -151,7 +151,10 @@ export interface HistoryRow {
   excerpt?: string;
 }
 
-/** One user-visible conversation record in the narrative view. Derived plan records carry a `:plan<n>` ref suffix. */
+/**
+ * One user-visible conversation record in the narrative view. Derived plan records carry a `:plan<n>` ref suffix, agent messages a
+ * user message carries `:agent<n>`.
+ */
 export interface HistoryRecord {
   ref: string;
   itemId: string;
@@ -194,7 +197,7 @@ export interface HistoryPage {
 }
 
 export function readHistoryAnchor(value: string) {
-  const match = /^([^:@]+)(?::(plan\d+))?(?:@(\d+))?$/u.exec(value);
+  const match = /^([^:@]+)(?::((?:plan|agent)\d+))?(?:@(\d+))?$/u.exec(value);
   if (!match) throw new HistoryQueryError(`Invalid history reference: ${value.slice(0, 200)}`);
   return { itemId: match[1]!, part: match[2] ?? null, offset: match[3] === undefined ? null : Number(match[3]) };
 }

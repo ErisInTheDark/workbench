@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests protect provider handles across real graph replacement, account sign-in, shared message admission, instruction selection and hidden turns.
+ * No production exports. Tests protect provider handles across real graph replacement, account sign-in, shared message admission, held agent messages opening admitted input, option pass-through, instruction selection and hidden turns.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -282,6 +282,43 @@ test("user and agent messages on every provider share compact-before-start admis
       await admission.dispose();
     }
   }
+});
+
+test("admitted input opens with held agent messages, while Workbench's own redelivery steers pass straight through", async () => {
+  const received: string[][] = [];
+  const carried: string[] = [];
+  const provider = { threads: {
+    submit: async (input: { input: Array<{ text: string }> }) => {
+      received.push(input.input.map(part => part.text));
+      return { kind: "started", turn: { id: "turn" } };
+    },
+  } } as unknown as WorkbenchProvider;
+  const text = (value: string) => ({ type: "text" as const, text: value, text_elements: [] });
+  const dispatcher = new WorkbenchProviderDispatcher(async (_registration, operation) => operation(provider), {
+    interruptSteerWaits: () => undefined,
+    withHeldAgentMessages: async (threadId, input, admit) => {
+      carried.push(threadId);
+      return (await admit([text("held"), ...input])).result;
+    },
+  });
+  const handle = dispatcher.get("claude");
+  await handle.threads.submit({ threadId: "thread", clientMessageId: "user", input: [text("user")], intent: "continue" });
+  await dispatcher.admitHiddenTurn("claude", { threadId: "thread", clientMessageId: "hidden", input: [text("resume")], isCurrent: async () => true });
+  // Redelivery steers already carry the stranded messages themselves.
+  await handle.threads.submit({ threadId: "thread", clientMessageId: "redelivery", input: [text("stranded")], intent: "steer", expectedTurnId: "turn" });
+  assert.deepEqual(received, [["held", "user"], ["held", "resume"], ["stranded"]]);
+  assert.deepEqual(carried, ["thread", "thread"]);
+});
+
+test("every handle option reaches the dispatcher's handles, so agent messages join a running compaction's queue", async () => {
+  const provider = { threads: { messageAgent: async () => assert.fail("a compacting thread queues the message") } } as unknown as WorkbenchProvider;
+  const handle = new WorkbenchProviderDispatcher(async (_registration, operation) => operation(provider), {
+    interruptSteerWaits: () => undefined,
+    queueAgentMessage: async () => true,
+  }).get("codex");
+  assert.deepEqual(await handle.threads.messageAgent({
+    threadId: "thread", cwd: "C:/repo", message: { message: "done", senderName: "luna", senderThreadId: "child" },
+  }), { kind: "queued" });
 });
 
 test("user bypass skips Workbench compaction and is stripped before provider submission", async () => {

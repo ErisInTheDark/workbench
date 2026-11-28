@@ -13,7 +13,7 @@
  * - createProviderBoundaryJourney: build one ordered behavioural journey for every real provider, including agent-driven compaction
  *   between turns and inside a live turn.
  */
-import { WORKBENCH_TURN_END_MARKER } from "../../shared/workbench/thread/thread-recovery-message";
+import { WORKBENCH_TURN_END_MARKER } from "../../shared/workbench/thread/thread-turn-end-marker";
 import { CLAUDE_COMMENTARY_HINT } from "../../daemon/server/providers/claude/ClaudeCommentaryNudge";
 import type { FakeThreadAction } from "./FakeThreadModelServer";
 

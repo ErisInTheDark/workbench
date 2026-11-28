@@ -12,7 +12,7 @@ import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-tu
 import { isSyntheticQuestionnaireHistoryItem } from "workbench-shared/workbench/thread/thread-questionnaire-history";
 import { isWorkbenchMcpQuestionnaireRequestKey } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import { isWorkbenchSyntheticSteerUserMessage } from "workbench-shared/workbench/thread/thread-steer-history";
-import { isVisibleWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { isVisibleWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-turn-end-marker";
 
 function isQuestionnaireFallbackAnchorItem(item: ThreadItem) {
   if (isWorkbenchSyntheticSteerUserMessage(item)) return false;

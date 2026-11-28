@@ -1,16 +1,13 @@
 /*
  * Exports:
- * - WORKBENCH_THREAD_RECOVERY_MESSAGE/WORKBENCH_UNFINISHED_TURN_MESSAGE/WORKBENCH_THREAD_RECOVERY_ID_PREFIX/WORKBENCH_THREAD_WORKING_STATUS_MESSAGE/WORKBENCH_TURN_END_MARKER: reserved hidden continuation, status, and turn-end contracts.
- * - isVisibleWorkbenchAgentMessageText: recognize agent text that is neither blank nor the reserved turn-end marker.
- * - stripWorkbenchTurnEndMarker: remove the reserved trailing marker from displayed agent text.
+ * - WORKBENCH_THREAD_RECOVERY_MESSAGE/WORKBENCH_UNFINISHED_TURN_MESSAGE/WORKBENCH_THREAD_RECOVERY_ID_PREFIX/WORKBENCH_THREAD_WORKING_STATUS_MESSAGE: reserved hidden continuation and status contracts.
  * - createWorkbenchThreadRecoveryId/createWorkbenchThreadRecoveryInput/createWorkbenchUnfinishedTurnInput/createWorkbenchQuestionnaireResponseInput: construct provider-safe hidden Workbench steers.
  * - stripWorkbenchQuestionnaireResponseInput: remove valid hidden questionnaire answers, including one opening a joined message, while preserving visible input.
- * - isWorkbenchThreadRecoveryInput/isWorkbenchUnfinishedTurnInput/isWorkbenchUnfinishedContinuationTurn/isWorkbenchQuestionnaireResponsePart/isWorkbenchQuestionnaireResponseInput/isWorkbenchHiddenSystemSteerInput/isWorkbenchThreadRecoveryUserMessage: recognize reserved hidden Workbench content and continuation turns.
+ * - isWorkbenchThreadRecoveryInput/isWorkbenchBareResumeInput/isWorkbenchUnfinishedTurnInput/isWorkbenchQuestionnaireResponsePart/isWorkbenchQuestionnaireResponseInput/isWorkbenchHiddenSystemSteerInput/isWorkbenchThreadRecoveryUserMessage: recognize reserved hidden Workbench content.
  * - isWorkbenchThreadRecoveryEligible: derive the manual resume boundary from authoritative lifecycle and pending-input state.
  */
 
 import type { ThreadItem, UserInput } from "./workbench-thread-items.ts";
-import type { Turn } from "./workbench-thread-turn.ts";
 import { getCurrentInProgressTurn } from "./thread-runtime-state.ts";
 import type { ThreadPayload, WorkbenchUserInputResponse } from "../../types.ts";
 import { defineTagWrapper } from "./tag-wrapper.ts";
@@ -23,20 +20,6 @@ const WORKBENCH_RESUME_TAG_WRAPPER = defineTagWrapper("wb:resume", {
 });
 export const WORKBENCH_THREAD_RECOVERY_MESSAGE = "<wb:resume />";
 export const WORKBENCH_THREAD_WORKING_STATUS_MESSAGE = '<wb:thread-status value="working" />';
-/** Claude ends turns with this marker because its harness re-prompts after an empty final. */
-export const WORKBENCH_TURN_END_MARKER = "<wb:end />";
-
-export function stripWorkbenchTurnEndMarker(text: string): string {
-  const trimmed = text.trimEnd();
-  return trimmed.endsWith(WORKBENCH_TURN_END_MARKER)
-    ? trimmed.slice(0, -WORKBENCH_TURN_END_MARKER.length).trimEnd()
-    : text;
-}
-
-/** Agent text worth showing after removing the reserved trailing turn-end marker. */
-export function isVisibleWorkbenchAgentMessageText(text: string) {
-  return Boolean(stripWorkbenchTurnEndMarker(text).trim());
-}
 export const WORKBENCH_UNFINISHED_TURN_MESSAGE = WORKBENCH_RESUME_TAG_WRAPPER.wrap(
   `You inappropriately ended the turn without finishing the task. The correct next action could be: 
 1. continuing your work or
@@ -145,14 +128,15 @@ export function isWorkbenchThreadRecoveryInput(input: readonly UserInput[]) {
     );
 }
 
+/** Only says "continue", so any other input sent with it says it instead. */
+export function isWorkbenchBareResumeInput(input: readonly UserInput[]) {
+  return input.length === 1 && input[0]?.type === "text" && input[0].text === WORKBENCH_THREAD_RECOVERY_MESSAGE;
+}
+
 export function isWorkbenchUnfinishedTurnInput(input: readonly UserInput[]) {
   return input.length === 1
     && input[0]?.type === "text"
     && isWorkbenchResumeWrapper(input[0].text);
-}
-
-export function isWorkbenchUnfinishedContinuationTurn(turn: Pick<Turn, "items">) {
-  return turn.items.some(item => item.type === "userMessage" && isWorkbenchUnfinishedTurnInput(item.content));
 }
 
 /** An answer-only message: nothing stays visible once the answer and skill transport are removed. */

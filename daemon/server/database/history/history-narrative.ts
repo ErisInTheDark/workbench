@@ -2,14 +2,17 @@
  * Exports:
  * - HistoryNarrativeItem: one stored item with the facts narrative classification needs.
  * - isNarrativeUserMessage: whether a user message reads as user-visible conversation, deciding each turn's first message.
- * - narrativeRecords: the user-visible records of one item under selected kinds: messages, steers, agent messages,
- *   questionnaire answers, proof-of-work filings and extracted plans, with plans dropped when their parent message is already selected.
+ * - narrativeRecords: the user-visible records of one item under selected kinds: messages, steers, agent messages (`:agent<n>` for
+ *   those a user message carries), questionnaire answers, proof-of-work filings and extracted plans, with plans dropped when their
+ *   parent message is already selected.
  * - retainedNarrativeRecord: best-effort record for retained text of a retention-expired item.
  * - extractPlanBlocks: collect outer `<plan>` blocks from assistant Markdown, ignoring fenced code.
  */
 import type { WorkbenchUserInputRequest, WorkbenchUserInputResponse } from "workbench-shared/types";
 import type { WorkbenchProjectedTranscriptItem } from "workbench-shared/workbench/database/transcript/workbench-transcript-item-projection";
-import { readWorkbenchAgentMessageInput, readWorkbenchAgentMessageItem, type WorkbenchAgentMessage } from "workbench-shared/workbench/thread/thread-agent-message";
+import {
+  readWorkbenchAgentMessageInput, readWorkbenchAgentMessageItem, splitWorkbenchAgentMessageInput, type WorkbenchAgentMessage,
+} from "workbench-shared/workbench/thread/thread-agent-message";
 import { mergeProofs, presentProofOfWork, type ProofOfWork, type ProofOfWorkChecklist } from "workbench-shared/workbench/thread/proof-of-work";
 import { isThreadItemVisible } from "workbench-shared/workbench/thread/thread-item-visibility";
 import {
@@ -39,12 +42,12 @@ export interface HistoryNarrativeItem {
   hiddenChecklists: readonly ProofOfWorkChecklist[];
 }
 
+/** Held agent messages opening a turn are not the user's words. */
 export function isNarrativeUserMessage(item: WorkbenchProjectedTranscriptItem) {
   return item.type === "userMessage"
     && !isAgentScreenshotSteerUserMessage(item)
     && !isWorkbenchHiddenSystemSteerInput(item.content)
-    && !readWorkbenchAgentMessageInput(item.content)
-    && unwrapWorkbenchSteerDisplayInput(item.content).length > 0;
+    && unwrapWorkbenchSteerDisplayInput(splitWorkbenchAgentMessageInput(item.content).rest).length > 0;
 }
 
 function renderUserInput(input: readonly UserInput[]) {
@@ -125,43 +128,62 @@ function stripOuterPlanTag(value: string) {
   return /^<plan>\s*\n?([\s\S]*?)\n?\s*<\/plan>$/iu.exec(normalized)?.[1]?.trim() ?? normalized;
 }
 
-/** The item's own record before kind selection, or null when it is not user-visible narrative. */
-function primaryRecord(source: HistoryNarrativeItem): { kind: HistoryNarrativeKind; text: string } | null {
+interface PrimaryRecord {
+  kind: HistoryNarrativeKind;
+  text: string;
+  /** Ref suffix for a record that is one part of its item. */
+  part?: string;
+}
+
+/** A user message carrying agent messages reads as each of them, then the user's own words. */
+function userMessageRecords(source: HistoryNarrativeItem, content: readonly UserInput[]): PrimaryRecord[] {
+  const agentMessage = readWorkbenchAgentMessageInput(content);
+  if (agentMessage) return [{ kind: "agent-message", text: renderAgentMessage(agentMessage) }];
+  const { messages, rest } = splitWorkbenchAgentMessageInput(content);
+  const steer = source.inputKind === "steer" || !source.opensTurn;
+  return [
+    ...messages.map((message, index) => ({ kind: "agent-message" as const, text: renderAgentMessage(message), part: `agent${index}` })),
+    { kind: steer ? "user-steer" : "user-message", text: renderUserInput(rest) },
+  ];
+}
+
+/** The item's own records before kind selection; none when it is not user-visible narrative. */
+function primaryRecords(source: HistoryNarrativeItem): PrimaryRecord[] {
   const { item } = source;
-  if (!isThreadItemVisible(source.harness, item)) return null;
+  if (!isThreadItemVisible(source.harness, item)) return [];
   switch (item.type) {
-    case "userMessage": {
-      if (isAgentScreenshotSteerUserMessage(item) || isWorkbenchHiddenSystemSteerInput(item.content)) return null;
-      const agentMessage = readWorkbenchAgentMessageInput(item.content);
-      if (agentMessage) return { kind: "agent-message", text: renderAgentMessage(agentMessage) };
-      const steer = source.inputKind === "steer" || !source.opensTurn;
-      return { kind: steer ? "user-steer" : "user-message", text: renderUserInput(item.content) };
-    }
+    case "userMessage":
+      if (isAgentScreenshotSteerUserMessage(item) || isWorkbenchHiddenSystemSteerInput(item.content)) return [];
+      return userMessageRecords(source, item.content);
     case "functionCallOutput": {
       const message = readWorkbenchAgentMessageItem(item);
-      return message ? { kind: "agent-message", text: renderAgentMessage(message) } : null;
+      return message ? [{ kind: "agent-message", text: renderAgentMessage(message) }] : [];
     }
     case "questionnaire":
     case "approval":
-      return "request" in item ? { kind: "questionnaire", text: renderQuestionnaire(item.request, item.response) } : null;
+      return "request" in item ? [{ kind: "questionnaire", text: renderQuestionnaire(item.request, item.response) }] : [];
     case "agentMessage":
-      return { kind: item.phase === "final_answer" ? "final-answer" : "commentary", text: item.text };
+      return [{ kind: item.phase === "final_answer" ? "final-answer" : "commentary", text: item.text }];
     case "mcpToolCall": {
       const proof = readFiledProofs(item);
-      return proof ? { kind: "proof-of-work", text: renderProofOfWork(proof, source.hiddenChecklists) } : null;
+      return proof ? [{ kind: "proof-of-work", text: renderProofOfWork(proof, source.hiddenChecklists) }] : [];
     }
     default:
-      return null;
+      return [];
   }
 }
 
 export function narrativeRecords(source: HistoryNarrativeItem, kinds: ReadonlySet<HistoryNarrativeKind>): HistoryRecord[] {
-  const primary = primaryRecord(source);
+  const primaries = primaryRecords(source);
+  const primary = primaries.at(-1);
   if (!primary) return [];
   const base = { itemId: source.publicId, threadId: source.threadId, turnId: source.turnId, retained: false };
   const records: HistoryRecord[] = [];
-  const text = primary.text.trim();
-  if (text && kinds.has(primary.kind)) records.push({ ...base, kind: primary.kind, ref: source.publicId, text });
+  for (const record of primaries) {
+    const text = record.text.trim();
+    const ref = record.part ? `${source.publicId}:${record.part}` : source.publicId;
+    if (text && kinds.has(record.kind)) records.push({ ...base, kind: record.kind, ref, text });
+  }
   if (source.item.type === "agentMessage" && kinds.has("plan") && !kinds.has(primary.kind)) {
     extractPlanBlocks(source.item.text).forEach((block, index) => {
       const plan = stripOuterPlanTag(block);

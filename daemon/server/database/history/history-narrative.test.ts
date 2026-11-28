@@ -5,7 +5,9 @@ import test from "node:test";
 import { WORKBENCH_THREAD_RECALL_KINDS, type WorkbenchThreadRecallKind } from "workbench-shared/types";
 import { createWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
 import type { JsonValue, ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
-import { narrativeRecords, type HistoryNarrativeItem } from "./history-narrative";
+import { WORKBENCH_THREAD_RECOVERY_MESSAGE, createWorkbenchUnfinishedTurnInput } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { isNarrativeUserMessage, narrativeRecords, type HistoryNarrativeItem } from "./history-narrative";
+import { readHistoryAnchor } from "./history-query-contract";
 
 const ALL = new Set<WorkbenchThreadRecallKind>(WORKBENCH_THREAD_RECALL_KINDS);
 
@@ -53,6 +55,23 @@ test("a turn's opening user message is a message, later ones and stored steers a
   const [record] = narrativeRecords(source(user(envelope)), ALL);
   assert.equal(record?.kind, "agent-message");
   assert.match(record?.text ?? "", /Agent message from Fern \(child\)\n\nchild done/u);
+});
+
+test("a message carrying agent messages reads as each agent message, then the user's own words without hidden recovery", () => {
+  const envelope = createWorkbenchAgentMessageText({ message: "bug report filed", senderName: "Fern", senderThreadId: "coordinator" });
+  const item: ThreadItem = {
+    id: "user", type: "userMessage", clientId: null,
+    content: [envelope, WORKBENCH_THREAD_RECOVERY_MESSAGE, "that bug is the coordinator's"].map(text => ({ type: "text" as const, text, text_elements: [] })),
+  };
+  assert.deepEqual(narrativeRecords(source(item), ALL).map(record => [record.kind, record.ref, record.text]), [
+    ["agent-message", "item:agent0", "Agent message from Fern (coordinator)\n\nbug report filed"],
+    ["user-message", "item", "that bug is the coordinator's"],
+  ]);
+  assert.equal(isNarrativeUserMessage(item), true);
+  const carriedOnly: ThreadItem = { ...item, content: [item.content[0]!, ...createWorkbenchUnfinishedTurnInput()] };
+  assert.deepEqual(narrativeRecords(source(carriedOnly), ALL).map(record => record.kind), ["agent-message"]);
+  assert.equal(isNarrativeUserMessage(carriedOnly), false, "a turn opened only by agent messages has no user message");
+  assert.deepEqual(readHistoryAnchor("item:agent0@3"), { itemId: "item", part: "agent0", offset: 3 });
 });
 
 test("a filing reads as proof of work with its ids, leaving out hidden checklists", () => {
