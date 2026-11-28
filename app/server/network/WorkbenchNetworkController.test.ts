@@ -419,9 +419,9 @@ test("persisted owner can manage its network while disconnected but a member can
 test("the launch URL follows the chosen mode once ready, waits while it starts and otherwise stays local", async context => {
   const local = fixture();
   context.after(() => local.owner.close());
-  assert.equal(local.owner.launchUrl(), null, "unknown until networking configuration arrives");
+  assert.equal(local.owner.launch(), null, "unknown until networking configuration arrives");
   await local.start();
-  assert.equal(local.owner.launchUrl(), "http://127.0.0.1:4200/launch");
+  assert.deepEqual(local.owner.launch(), { url: "http://127.0.0.1:4200/launch", mode: "localhost" });
 
   const tailnet = fixture();
   context.after(() => tailnet.owner.close());
@@ -429,11 +429,11 @@ test("the launch URL follows the chosen mode once ready, waits while it starts a
   await tailnet.start();
   const runtime = () => tailnet.owner.snapshot().runtime;
   tailnet.publish({ ...runtime(), hostServe: { phase: "starting", message: null, url: null } });
-  assert.equal(tailnet.owner.launchUrl(), null);
+  assert.equal(tailnet.owner.launch(), null);
   tailnet.publish({ ...runtime(), hostServe: { phase: "ready", message: null, url: "http://100.80.0.2:8080" } });
-  assert.equal(tailnet.owner.launchUrl(), "http://100.80.0.2:8080/launch");
+  assert.deepEqual(tailnet.owner.launch(), { url: "http://100.80.0.2:8080/launch", mode: "tailnet-ip" });
   tailnet.publish({ ...runtime(), hostServe: { phase: "failed", message: "down", url: null } });
-  assert.equal(tailnet.owner.launchUrl(), "http://127.0.0.1:4200/launch");
+  assert.deepEqual(tailnet.owner.launch(), { url: "http://127.0.0.1:4200/launch", mode: "tailnet-ip" });
 
   const service = fixture();
   context.after(() => service.owner.close());
@@ -444,9 +444,9 @@ test("the launch URL follows the chosen mode once ready, waits while it starts a
   await service.start();
   const ready = { ...service.owner.snapshot().runtime, hostServe: { phase: "ready" as const, message: null, url: "http://100.80.0.2:8080" } };
   service.publish({ ...ready, privateAccess: { ...ready.privateAccess, phase: "login", url: null } });
-  assert.equal(service.owner.launchUrl(), "http://127.0.0.1:4200/launch", "private HTTPS never falls back to plain tailnet");
+  assert.deepEqual(service.owner.launch(), { url: "http://127.0.0.1:4200/launch", mode: "tailnet-service" }, "private HTTPS never falls back to plain tailnet");
   service.publish({ ...ready, privateAccess: { ...ready.privateAccess, phase: "ready", url: "https://desktop.wb.inthedark.boo" } });
-  assert.equal(service.owner.launchUrl(), "https://desktop.wb.inthedark.boo/launch");
+  assert.deepEqual(service.owner.launch(), { url: "https://desktop.wb.inthedark.boo/launch", mode: "tailnet-service" });
 });
 
 test("disabled defaults spawn nothing; independent modes follow port changes and close when disabled", async () => {

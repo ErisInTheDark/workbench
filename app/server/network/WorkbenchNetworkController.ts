@@ -1,10 +1,11 @@
 /*
  * Exports:
+ * - WorkbenchNetworkLaunch: browser launch URL with the connection mode that chose it.
  * - default WorkbenchNetworkController: own app settings handoff, the browser launch URL and a private service session, relaunching a lost host while the app runs; isolated multi-daemon scenarios add their loopback peer daemons.
  */
 import {
   WorkbenchNetworkActionSchema, workbenchNetworkMode,
-  type WorkbenchNetworkAction, type WorkbenchNetworkConfiguration,
+  WorkbenchNetworkModeSchema, type WorkbenchNetworkAction, type WorkbenchNetworkConfiguration,
   type WorkbenchNetworkResult, type WorkbenchNetworkRuntime, type WorkbenchNetworkSnapshot, type WorkbenchNetworkSettings,
 } from "workbench-shared/http/workbench-network";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -20,6 +21,7 @@ import detectHostCertificatePlatform from "workbench-shared/network/host-certifi
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import { z } from "workbench-shared/schema";
 
+export interface WorkbenchNetworkLaunch { url: string; mode: z.infer<typeof WorkbenchNetworkModeSchema> | null }
 type SettingsCaller = { deviceNodeId: string | null; origin: string };
 type ServiceClient = Pick<WorkbenchServiceClient, "start" | "close" | "reconnect" | "request" | "subscribe" | "getSnapshot">;
 /** Delays before each further relaunch attempt after a failed one; the last repeats while the app stays open. */
@@ -290,18 +292,20 @@ export default class WorkbenchNetworkController {
   }
 
   /**
-   * The address browsers should open for this installation's chosen connection mode; null while that mode is still
-   * starting. Modes waiting on the user, off or failed fall back to the loopback app, which always works on this machine.
+   * The address browsers should open for this installation's chosen connection mode, with that mode (null when its
+   * configuration never loaded); null while the mode is still starting. Modes waiting on the user, off or failed fall
+   * back to the loopback app, which always works on this machine.
    */
-  launchUrl(): string | null {
+  launch(): WorkbenchNetworkLaunch | null {
     const target = this.options.readTarget();
     const local = target ? new URL("/launch", target.appOrigin).href : null;
-    if (!this.configurationValue) return this.failure ? local : null;
+    if (!this.configurationValue) return this.failure && local ? { url: local, mode: null } : null;
     const mode = workbenchNetworkMode(this.configuration);
-    if (mode === "localhost") return local;
+    if (mode === "localhost") return local ? { url: local, mode } : null;
     const status = mode === "tailnet-service" ? this.runtime.privateAccess : this.runtime.hostServe;
     if (status.phase === "starting") return null;
-    return status.phase === "ready" && status.url ? new URL("/launch", status.url).href : local;
+    const url = status.phase === "ready" && status.url ? new URL("/launch", status.url).href : local;
+    return url ? { url, mode } : null;
   }
 
   discovery(deviceNodeId: string | null) {

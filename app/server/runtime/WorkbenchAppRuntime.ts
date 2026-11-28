@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchAppRuntimeOptions: process-owned compiler, database, logging, and port configuration.
- * - default WorkbenchAppRuntime: own the stable graph host, runtime facts, the relayed launch URL, reload operation wiring and its busy reason,
+ * - default WorkbenchAppRuntime: own the stable graph host, runtime facts, the relayed launch URL and mode, reload operation wiring and its busy reason,
  *   and the process-lifetime vis origin listener.
  */
 import { createRequire } from "node:module";
@@ -24,6 +24,7 @@ import type { AppProcessContext } from "./app-process-context.ts";
 import type { AppRuntimeObjects } from "./app-runtime-objects.ts";
 import { projectWorkbenchAppRuntimeSnapshot } from "./workbench-app-runtime-snapshot.ts";
 import type WorkbenchDaemonSource from "../workspace/WorkbenchDaemonSource";
+import type { WorkbenchNetworkLaunch } from "../network/WorkbenchNetworkController.ts";
 
 const requiredRegistrations = [
   "compiler", "database", "http", "logger", "network", "reloadController", "reloadDirt", "reloadOrchestrator", "state", "topology",
@@ -52,9 +53,9 @@ export default class WorkbenchAppRuntime {
   private lastRequestedReactDevelopmentMode = false;
   private runtimeSourcesReady = false;
   private readonly controlListeners = new Set<() => void>();
-  private readonly launchUrlListeners = new Set<() => void>();
-  /** Last resolved launch URL; graph swaps and still-starting networking keep it rather than falling back to unknown. */
-  private launchUrl: string | null = null;
+  private readonly launchListeners = new Set<() => void>();
+  /** Last resolved launch; graph swaps and still-starting networking keep it rather than falling back to unknown. */
+  private launch: WorkbenchNetworkLaunch | null = null;
   private controlSourceUnsubscribers: Array<() => void> = [];
   private controlDaemonId: string | null = null;
   private controlObservations: {
@@ -232,20 +233,20 @@ export default class WorkbenchAppRuntime {
     };
   }
 
-  readLaunchUrl() {
-    return this.launchUrl;
+  readLaunch() {
+    return this.launch;
   }
 
-  subscribeLaunchUrl(listener: () => void) {
-    this.launchUrlListeners.add(listener);
-    return () => { this.launchUrlListeners.delete(listener); };
+  subscribeLaunch(listener: () => void) {
+    this.launchListeners.add(listener);
+    return () => { this.launchListeners.delete(listener); };
   }
 
-  private refreshLaunchUrl() {
-    const next = this.host.get("network").launchUrl();
-    if (next === null || next === this.launchUrl) return;
-    this.launchUrl = next;
-    for (const listener of this.launchUrlListeners) {
+  private refreshLaunch() {
+    const next = this.host.get("network").launch();
+    if (next === null || areDeeplyEqual(next, this.launch)) return;
+    this.launch = next;
+    for (const listener of this.launchListeners) {
       try { listener(); }
       catch (error) {
         this.options.logger.log("app", { source: "APP", subject: "launch URL notice", status: "failed", error });
@@ -312,7 +313,7 @@ export default class WorkbenchAppRuntime {
     this.runtimeListeners.clear();
     this.releaseControlSources();
     this.controlListeners.clear();
-    this.launchUrlListeners.clear();
+    this.launchListeners.clear();
     this.visAddress = null;
     await Promise.all([this.visServer.close({ force: true }), this.host.dispose()]);
   }
@@ -348,16 +349,16 @@ export default class WorkbenchAppRuntime {
         this.publishRuntimeChange();
       }),
       network.subscribe(() => {
-        this.refreshLaunchUrl();
+        this.refreshLaunch();
         const next = network.hostReloadDirt();
         if (areDeeplyEqual(next, this.lastHostDirt)) return;
         this.lastHostDirt = next;
         this.publishRuntimeChange();
       }),
       // The loopback launch URL carries the listener port, which moves without a network change.
-      this.options.appPort.subscribe?.(async () => this.refreshLaunchUrl()) ?? (() => {}),
+      this.options.appPort.subscribe?.(async () => this.refreshLaunch()) ?? (() => {}),
     ];
-    this.refreshLaunchUrl();
+    this.refreshLaunch();
     this.bindControlSources();
   }
 

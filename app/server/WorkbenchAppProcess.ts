@@ -36,12 +36,22 @@ async function main() {
     dataRoot: resolveWorkbenchDataRoot(), holder: "app", warn: warnAbout("busy lease"),
   });
   process.once("exit", () => busy.close());
+  /** Tray readiness held until the first launch, whose network mode decides whether startup opens a tab. */
+  let pendingReady: { origin: string; randomPort: boolean } | null = null;
   // The tray learns the chosen browser address after readiness and whenever networking changes it.
-  const announceLaunchUrl = () => {
-    const url = runtime?.readLaunchUrl();
-    if (!protocol || !url) return;
-    try { protocol.announceLaunchUrl(url); }
-    catch (error) { processLogger.log("app", { source: "APP", subject: "launch URL announcement", status: "failed", error }); }
+  const announceLaunch = () => {
+    const launch = runtime?.readLaunch();
+    if (!protocol || !launch) return;
+    try {
+      const ready = pendingReady;
+      pendingReady = null;
+      if (ready) {
+        // Only a loopback launch carries the random port; tailnet modes have fixed addresses.
+        const loopback = launch.mode === "localhost" || launch.mode === null;
+        protocol.announceReady(ready.origin, ready.randomPort && loopback);
+      }
+      protocol.announceLaunchUrl(launch.url);
+    } catch (error) { processLogger.log("app", { source: "APP", subject: "launch URL announcement", status: "failed", error }); }
   };
   const control = new WorkbenchAppControl({
     endpointPath: path.join(resolveWorkbenchDataRoot(), "app", "runtime.json"),
@@ -51,7 +61,7 @@ async function main() {
     subscribeRuntime: listener => runtime?.subscribeControlRuntime(listener) ?? (() => {}),
     reloadAll: () => runtime?.admitReloadAll() ?? null,
     pull: reload => runtime?.admitPull(reload) ?? null,
-    readLaunchUrl: () => runtime?.readLaunchUrl() ?? null,
+    readLaunchUrl: () => runtime?.readLaunch()?.url ?? null,
     quit: () => {
       if (desktopProtocolEnabled) {
         if (!protocol) throw new Error("Desktop Quit is not ready.");
@@ -77,7 +87,7 @@ async function main() {
             }
           : {}),
       });
-      created.subscribeLaunchUrl(announceLaunchUrl);
+      created.subscribeLaunch(announceLaunch);
       runtime = created;
       return created;
     },
@@ -95,7 +105,8 @@ async function main() {
     environmentPort: commandLine.port,
     onAddressChange: async address => {
       await control.publish(address.url);
-      protocol?.announceReady(address.url, false);
+      if (pendingReady) pendingReady.origin = address.url;
+      else protocol?.announceReady(address.url, false);
     },
     onDiagnostic: warnAbout("listener"),
   });
@@ -129,8 +140,8 @@ async function main() {
       onQuit: close,
     });
     protocol.start();
-    protocol.announceReady(result.address.url, result.portSource === "random");
-    announceLaunchUrl();
+    pendingReady = { origin: result.address.url, randomPort: result.portSource === "random" };
+    announceLaunch();
   }
   await control.publish(result.address.url);
 }
