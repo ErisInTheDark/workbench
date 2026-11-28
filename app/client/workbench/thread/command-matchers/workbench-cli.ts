@@ -587,16 +587,24 @@ export const WORKBENCH_CLI_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
     match: ({ skillMcpMatchers, stage, summaryParts }) => {
       if (summaryParts.length) return null;
       const normalized = stage.text.trim();
-      const action = /^wb(?:\.cmd)?\s+mcp\s+(tools|request|call|authorize|connect|register|download|events|subscribe|unsubscribe)(?=\s|$)/iu
-        .exec(normalized)?.[1]?.toLowerCase();
+      const action = /^wb(?:\.cmd)?\s+mcp\s+(tools|request|call|authorize|connect|register|download|events|subscribe|unsubscribe|edit\s+subscription)(?=\s|$)/iu
+        .exec(normalized)?.[1]?.toLowerCase().replace(/\s+/gu, "_");
       if (!action) return null;
       if (action === "authorize" || action === "connect" || action === "register" || action === "subscribe") {
         return getWorkbenchCommandRendering(`mcp_${action}`, {})?.result ?? null;
       }
-      if (action === "events" || action === "unsubscribe") {
+      if (action === "events") {
         const server = readFlagValue(normalized, "server");
-        const event = readFlagValue(normalized, "event");
-        return getWorkbenchCommandRendering(`mcp_${action}`, { ...server ? { server } : {}, ...event ? { event } : {} })?.result ?? null;
+        return getWorkbenchCommandRendering("mcp_events", server ? { server } : {})?.result ?? null;
+      }
+      if (action === "unsubscribe") {
+        const ids = [...normalized.matchAll(/--id\s+(\S+)/gu)].map(match => match[1]!);
+        const server = readFlagValue(normalized, "server");
+        return getWorkbenchCommandRendering("mcp_unsubscribe", { ...ids.length ? { ids } : {}, ...server ? { server } : {} })?.result ?? null;
+      }
+      if (action === "edit_subscription") {
+        const id = readFlagValue(normalized, "id");
+        return getWorkbenchCommandRendering("mcp_edit_subscription", id ? { id } : {})?.result ?? null;
       }
       if (action === "download") {
         const name = readFlagValue(normalized, "name");

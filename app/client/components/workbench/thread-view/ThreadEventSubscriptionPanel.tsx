@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadEventSubscriptionPanel: the MCP event subscriptions a thread holds, each removable, with a hold-to-confirm
+ * - default ThreadEventSubscriptionPanel: the MCP event subscriptions a thread holds with their settings and delivery details, each removable, with a hold-to-confirm
  *   remove for all of them; without `onRemove` it is the read-only list the live status tooltip shows.
  */
 "use client";
@@ -71,6 +71,11 @@ export default function ThreadEventSubscriptionPanel({ onRemove, subscriptions }
             </p>
             {subscription.filter ? (
               <p className="m-0 truncate font-mono text-[0.72em] text-fg/muted" {...tooltip(subscription.filter)}>filter: {subscription.filter}</p>
+            ) : null}
+            {subscription.deliveryDetails ? (
+              <p className="m-0 truncate text-[0.72em] text-fg/muted" {...tooltip(subscription.deliveryDetails)}>
+                details: {subscription.deliveryDetails}
+              </p>
             ) : null}
           </div>
           {onRemove ? (

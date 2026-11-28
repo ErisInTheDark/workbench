@@ -11,7 +11,7 @@
  *   environment variables, OAuth sign-ins, cli servers agents added and per-turn thread servers agents connected, each with the user's
  *   approval; owns their live (meta-tool unwrapped) connections, recent raw traffic and connection lifetimes (project release, turn end,
  *   reload, held open by event subscriptions); answers settings reads/updates, stdio environment reads/updates, sign-in steps and agent
- *   tool listing, enable/connect/register requests, event listing and subscribe/unsubscribe requests (Workbench's own events included,
+ *   tool listing, enable/connect/register requests, event listing and subscribe/unsubscribe/edit requests (Workbench's own events included,
  *   as server `wb`), user subscription removals (noticed at the thread's next input), each thread's subscriptions for its views, whether
  *   a subscription keeps the daemon awake, calls, requests to open or download links a server sent, and `wb debug mcp`; routes the
  *   MCP SDK's warnings into the process log by server.
@@ -53,7 +53,7 @@ import WrappedMcpConnection from "./WrappedMcpConnection";
 import { formatMcpPackageArgs, parseMcpCliCommand } from "workbench-shared/workbench/mcp/mcp-package-command";
 import type { McpToolRequestDecision } from "workbench-shared/workbench/mcp/mcp-tool-request";
 import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
-import type { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
+import { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
 import McpServerEvents, { canonicalMcpEventArguments, type McpServerEventsOptions } from "./McpServerEvents";
 import { formatMcpEventListing } from "./mcp-event-listing";
 import type WorkbenchEventSources from "./workbench-events/WorkbenchEventSources";
@@ -297,6 +297,7 @@ export default class WorkbenchMcpServerController {
     return subscriptions.map(subscription => ({
       id: subscription.id, server: names.get(subscription.serverId) ?? "mcp", event: subscription.event,
       arguments: subscription.arguments, maxPerHour: subscription.maxPerHour, keepAwake: subscription.keepAwake, filter: subscription.filter,
+      deliveryDetails: subscription.deliveryDetails,
     }));
   }
 
@@ -681,7 +682,7 @@ export default class WorkbenchMcpServerController {
    * An already-enabled tool returns at once; an unoffered one is rejected without asking.
    */
   async requestTool(
-    input: { server: string; tool: string; reason: string },
+    input: { server: string; tool: string },
     caller: McpServerCaller | null,
     ask: McpPermissionAsk,
     signal: AbortSignal,
@@ -844,7 +845,7 @@ export default class WorkbenchMcpServerController {
   async subscribe(
     input: {
       server: string; event: string; arguments: Record<string, unknown>; maxPerHour: number;
-      keepAwake?: boolean | undefined; filter?: string | undefined;
+      keepAwake?: boolean | undefined; filter?: string | undefined; deliveryDetails?: string | undefined;
     },
     caller: McpServerCaller,
     ask: McpPermissionAsk,
@@ -883,10 +884,11 @@ export default class WorkbenchMcpServerController {
       }
     }
     signal.throwIfAborted();
-    const { renewed } = await owner.subscribe({
+    const { subscription, renewed } = await owner.subscribe({
       serverId: server.id, folderProjectId, event: type.name, delivery, threadId: caller.threadId,
-      arguments: args, maxPerHour: input.maxPerHour, keepAwake, filter,
+      arguments: args, maxPerHour: input.maxPerHour, keepAwake, filter, deliveryDetails: input.deliveryDetails?.trim() || null,
     });
+    const id = WorkbenchThreadEventSubscription.shortId(subscription.id);
     if (allowed) {
       await noteAllowed?.(subject).catch((error: unknown) => logProcess({
         source: "MCP", subject: "always-allowed subscription record", status: "failed", detail: label, error,
@@ -899,18 +901,34 @@ export default class WorkbenchMcpServerController {
     const filtering = filter
       ? " Each batch first runs your filter as this thread, with WB_EVENTS_FILE naming the batch's JSON: exit 0 sleeps through it, which your next input reports; anything else wakes this thread with the filter's output."
       : "";
+    const details = subscription.deliveryDetails === null ? "" : " Its delivery details arrive with each batch.";
     return renewed
-      ? `This thread was already subscribed to ${label} with these arguments; it now takes ${limit}. ${wakefulness}${filtering}\n`
-      : `Subscribed this thread to ${label} by ${delivery}, ${limit}. Each batch of events starts or steers this thread as an untrusted message from ${server.name}; more than the limit removes the subscription. ${wakefulness}${filtering} Remove it with mcp_unsubscribe.\n`;
+      ? `This thread was already subscribed to ${label} with these arguments as id ${id}; it now takes ${limit}. ${wakefulness}${filtering}${details}\n`
+      : `Subscribed this thread to ${label} by ${delivery} as id ${id}, ${limit}. Each batch of events starts or steers this thread as an untrusted message from ${server.name}; more than the limit removes the subscription. ${wakefulness}${filtering}${details} Remove it with mcp_unsubscribe.\n`;
   }
 
-  /** Remove the caller's subscriptions to a server: all of them, one event's, or one event with exactly these arguments. */
-  async unsubscribe(input: { server: string; event?: string | undefined; arguments?: Record<string, unknown> | undefined }, caller: McpServerCaller) {
-    const { server, owner } = await this.#eventServer(input.server, caller);
-    const removed = await owner.unsubscribe({ threadId: caller.threadId, serverId: server.id, event: input.event, arguments: input.arguments });
-    return removed.length
-      ? `Removed ${removed.length} subscription${removed.length === 1 ? "" : "s"} to ${server.name}.\n`
-      : `This thread had no matching subscription to ${server.name}.\n`;
+  /** Remove the caller's subscriptions with these ids, or every one to a server. */
+  async unsubscribe(input: { ids?: readonly string[] | undefined; server?: string | undefined }, caller: McpServerCaller) {
+    const owner = this.#events;
+    if (!owner) throw new Error("MCP events are not available here.");
+    if (!input.ids === !input.server) throw new Error("Give subscription ids, or a server.");
+    const removed = input.ids
+      ? await owner.unsubscribe({ threadId: caller.threadId, ids: input.ids })
+      : await owner.unsubscribe({ threadId: caller.threadId, serverId: (await this.#eventServer(input.server!, caller)).server.id });
+    if (!removed.length) return `This thread had no subscription to ${input.server}.\n`;
+    const ids = removed.map(subscription => WorkbenchThreadEventSubscription.shortId(subscription.id)).join(", ");
+    return `Removed ${removed.length} subscription${removed.length === 1 ? "" : "s"}: ${ids}.\n`;
+  }
+
+  /** Replace the delivery details of one of the caller's subscriptions. */
+  async editSubscription(input: { id: string; deliveryDetails: string }, caller: McpServerCaller) {
+    const owner = this.#events;
+    if (!owner) throw new Error("MCP events are not available here.");
+    const edited = await owner.editDeliveryDetails({ threadId: caller.threadId, id: input.id, deliveryDetails: input.deliveryDetails });
+    const id = WorkbenchThreadEventSubscription.shortId(edited.id);
+    return edited.deliveryDetails === null
+      ? `Cleared the delivery details of subscription ${id}.\n`
+      : `Subscription ${id} now delivers these details with each batch.\n`;
   }
 
   /** Workbench's own events, or a server the user added, which events can reach; thread servers live only for one turn. */
@@ -999,7 +1017,7 @@ export default class WorkbenchMcpServerController {
    * Links the server never sent are rejected without asking, so an agent cannot dress up an arbitrary page as this server's.
    */
   async authorizeLink(
-    input: { server: string; url: string; reason: string },
+    input: { server: string; url: string },
     caller: McpServerCaller | null,
     ask: McpPermissionAsk,
   ) {

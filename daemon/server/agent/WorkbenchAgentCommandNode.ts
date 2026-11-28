@@ -585,11 +585,11 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         /** Asks the calling thread's user about one permission subject, as a questionnaire of this kind. */
         const asker = (
           resolved: Awaited<ReturnType<typeof resolveCaller>>,
-          permissionRequest: { cwd: string; requestKey: string; reason: string; confirmBlockUntilUserAvailability?: true },
+          permissionRequest: { cwd: string; requestKey: string; justification: string; confirmBlockUntilUserAvailability?: true },
           kind?: Parameters<typeof mcpToolRequestQuestions>[1],
         ): McpPermissionAsk => async permission => mcpToolRequestDecision(await questionnaires.request({
           callerThreadId: resolved.identity.threadId, cwd: permissionRequest.cwd, requestKey: permissionRequest.requestKey, permission,
-          questions: mcpToolRequestQuestions(permissionRequest.reason, kind),
+          questions: mcpToolRequestQuestions(permissionRequest.justification, kind),
           confirmBlockUntilUserAvailability: permissionRequest.confirmBlockUntilUserAvailability,
         }, signal));
         try {
@@ -636,7 +636,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
                 entry: {
                   itemId: randomUUID(), requestKey: request.requestKey, turnId: WorkbenchTurnIdSchema.parse(turnId),
                   request: buildWorkbenchQuestionnaireRequest({
-                    id: request.requestKey, questions: mcpToolRequestQuestions(request.reason, "subscribe"), permission,
+                    id: request.requestKey, questions: mcpToolRequestQuestions(request.justification, "subscribe"), permission,
                   }),
                   response: mcpToolRequestResponse("always"), resolvedAt, threadId: identity.threadId,
                   insertAfterItemId: null, insertAfterItemIndex: null,
@@ -649,6 +649,9 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           }
           if (request.action === "unsubscribe") {
             return new Response(await mcpServers.unsubscribe(request, (await resolveCaller(request)).mcp), { headers });
+          }
+          if (request.action === "editSubscription") {
+            return new Response(await mcpServers.editSubscription(request, (await resolveCaller(request)).mcp), { headers });
           }
           const outcome = await mcpServers.call(request, await optionalCaller(), signal);
           return outcome.isError ? workbenchMcpFailure(outcome.text, 422) : new Response(outcome.text, { headers });

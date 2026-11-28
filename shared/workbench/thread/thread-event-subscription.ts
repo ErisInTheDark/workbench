@@ -1,10 +1,17 @@
 /*
  * Exports:
  * - WorkbenchThreadEventSubscriptionSchema/WorkbenchThreadEventSubscription: one MCP event subscription a thread holds, as thread views show it.
+ * - WorkbenchEventSubscriptionIdSchema: a subscription id as agents give it: its short form or the whole id.
  * - WORKBENCH_EVENT_SUBSCRIBER_ARGUMENTS: argument keys Workbench's own events add naming their subscriber.
- * - WorkbenchThreadEventSubscription: label helpers: the event with its arguments, and the one-line summary of a thread's whole list.
+ * - WorkbenchThreadEventSubscription: label helpers: the short id agents use, the event with its arguments, and the one-line summary
+ *   of a thread's whole list.
  */
 import { z } from "workbench-shared/schema";
+
+const SHORT_ID_LENGTH = 8;
+
+export const WorkbenchEventSubscriptionIdSchema = z.string().trim().toLowerCase()
+  .regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/u, "Give the subscription's 8-character id, or its whole id.");
 
 export const WorkbenchThreadEventSubscriptionSchema = z.object({
   id: z.uuid(),
@@ -17,6 +24,8 @@ export const WorkbenchThreadEventSubscriptionSchema = z.object({
   keepAwake: z.boolean(),
   /** Command run as the thread on each batch; exit 0 sleeps through it. */
   filter: z.string().nullable(),
+  /** The subscriber's own text delivered with each batch; absent from daemons that predate it. */
+  deliveryDetails: z.string().nullable().optional(),
 }).strict();
 export type WorkbenchThreadEventSubscription = z.infer<typeof WorkbenchThreadEventSubscriptionSchema>;
 
@@ -49,4 +58,9 @@ function summary(subscriptions: readonly WorkbenchThreadEventSubscription[]) {
   return `Listening to ${first.server} ${eventLabel(first)}${rest.length ? ` · +${rest.length} more` : ""}`;
 }
 
-export const WorkbenchThreadEventSubscription = { eventLabel, summary };
+/** The id agents read and give back: unique enough within one thread's subscriptions. */
+function shortId(id: string) {
+  return id.slice(0, SHORT_ID_LENGTH);
+}
+
+export const WorkbenchThreadEventSubscription = { shortId, eventLabel, summary };

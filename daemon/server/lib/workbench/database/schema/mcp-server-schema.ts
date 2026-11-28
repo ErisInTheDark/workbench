@@ -8,7 +8,8 @@
  * - mcpServerProjects: the daemon project a project-scoped server belongs to.
  * - mcpThreadServers: server URLs agents connected for their current turn, with the user's approval.
  * - mcpServerAllowed: individually allowed tools, and events agents subscribe to without asking, per server (including `wb`).
- * - mcpEventSubscriptions/mcpEventFeeds/mcpEventReceipts: threads' standing event subscriptions with their wake filters, each upstream
+ * - mcpEventSubscriptions/mcpEventFeeds/mcpEventReceipts: threads' standing event subscriptions with their wake filters and delivery
+ *   details, each upstream
  *   feed's cursor, and received events from storage until delivery (kept a day after for dedupe).
  * - mcpEventNotices: subscriptions the user removed and events filters let threads sleep through, until their thread's next input.
  * - mcpServerAuth: optional per-server credential header, sealed per device and user.
@@ -213,12 +214,7 @@ const eventSubscriptionsV1 = defineTable("mcp_event_subscriptions", {
   max_per_hour: integer().notNull().nonNegative(),
   created_at: integer().notNull().nonNegative(),
 }, table => ({ constraints: [unique([table.thread_id, table.feed_key])] }));
-/**
- * A thread's standing subscription to one server event with its canonical arguments JSON; `feed_key` names the upstream feed it shares
- * with every subscription of the same server, folder, event and arguments. Like allowed rows, server `wb` has no server row to reference.
- * `filter` is a command run as the thread on each batch, which exit 0 lets the thread sleep through.
- */
-const eventSubscriptions = defineTable("mcp_event_subscriptions", {
+const eventSubscriptionsV2 = defineTable("mcp_event_subscriptions", {
   id: text().primaryKey(),
   server_id: text().notNull(),
   folder_project_id: text(),
@@ -232,6 +228,13 @@ const eventSubscriptions = defineTable("mcp_event_subscriptions", {
   filter: text(),
   created_at: integer().notNull().nonNegative(),
 }, table => ({ constraints: [unique([table.thread_id, table.feed_key])] }));
+/**
+ * A thread's standing subscription to one server event with its canonical arguments JSON; `feed_key` names the upstream feed it shares
+ * with every subscription of the same server, folder, event and arguments. Like allowed rows, server `wb` has no server row to reference.
+ * `filter` is a command run as the thread on each batch, which exit 0 lets the thread sleep through. `delivery_details` is the
+ * subscriber's own text delivered with each batch, editable while subscribed.
+ */
+const eventSubscriptions = evolveTable(eventSubscriptionsV2, { add: { delivery_details: text() } });
 
 /** How far one upstream feed has delivered: the last cursor its server sent, null when it never sent one. */
 const eventFeeds = defineTable("mcp_event_feeds", {
@@ -275,8 +278,12 @@ const eventSubscriptionHistory = defineTableHistory({
   versions: [
     tableVersion({ schemaVersion: releases.mcpEvents.version, table: eventSubscriptionsV1, migration: createTable(eventSubscriptionsV1) }),
     tableVersion({
-      schemaVersion: releases.mcpWorkbenchEvents.version, table: eventSubscriptions,
-      migration: rebuildTable({ from: eventSubscriptionsV1, to: eventSubscriptions }),
+      schemaVersion: releases.mcpWorkbenchEvents.version, table: eventSubscriptionsV2,
+      migration: rebuildTable({ from: eventSubscriptionsV1, to: eventSubscriptionsV2 }),
+    }),
+    tableVersion({
+      schemaVersion: releases.mcpEventDeliveryDetails.version, table: eventSubscriptions,
+      migration: addColumns({ from: eventSubscriptionsV2, to: eventSubscriptions, columns: ["delivery_details"] }),
     }),
   ],
 });

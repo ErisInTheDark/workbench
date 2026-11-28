@@ -2,7 +2,8 @@
  * No production exports. Tests protect MCP event subscriptions: one feed per distinct server, folder, event and arguments shared by
  * every subscribed thread, repeats dropped, events batched while a delivery runs, the hourly limit, failed and crash-interrupted
  * deliveries, threads that are gone, subscriptions their server ends or that complete, filters that let a thread sleep through a
- * batch or wake it, and which subscriptions keep the daemon awake.
+ * batch or wake it, which subscriptions keep the daemon awake, delivery details riding with batches and surviving renewal, and ids
+ * resolving only among the caller's own subscriptions.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -90,12 +91,12 @@ const event = (eventId: string, data: Record<string, unknown> = {}) => ({ eventI
 /** Subscribe, letting the server accept a new stream the way it would. */
 async function subscribe(
   fixture: ReturnType<typeof setup>, events: McpServerEvents, threadId: string, args: Record<string, unknown>, maxPerHour = 10,
-  { keepAwake = false, filter = null }: { keepAwake?: boolean; filter?: string | null } = {},
+  { keepAwake = false, filter = null, deliveryDetails = null }: { keepAwake?: boolean; filter?: string | null; deliveryDetails?: string | null } = {},
 ) {
   const before = fixture.streams.length;
   const pending = events.subscribe({
     serverId: "discord-id", folderProjectId: null, event: "message.mention", delivery: "push", threadId, arguments: args, maxPerHour,
-    keepAwake, filter,
+    keepAwake, filter, deliveryDetails,
   });
   await settle();
   if (fixture.streams.length > before) fixture.streams.at(-1)!.listener.active({ cursor: "c0", truncated: false });
@@ -119,6 +120,72 @@ test("threads subscribing with equal arguments share one feed, each hears an eve
     assert.deepEqual(fixture.delivered.map(entry => entry.threadId).sort(), ["t1", "t2"]);
     assert.match(fixture.delivered[0]!.message, /1 event from discord[\s\S]*"m1"[\s\S]*"text":"hi"/u);
     assert.equal(fixture.database.prepare("SELECT cursor FROM mcp_event_feeds").all().length, 2);
+  } finally {
+    await events.dispose();
+    fixture.close();
+  }
+});
+
+test("delivery details ride with each batch, survive renewal without them, and edits by short id reach the next batch", async () => {
+  const fixture = setup();
+  const events = fixture.create();
+  try {
+    const { subscription } = await subscribe(fixture, events, "t1", { channel: "1" }, 10, { deliveryDetails: "check CI on PR 42" });
+    const shortId = subscription.id.slice(0, 8);
+    fixture.streams[0]!.listener.event(event("m1"));
+    await settle();
+    assert.match(fixture.delivered[0]!.message, new RegExp(`id ${shortId}\\nDelivery details you set:\\ncheck CI on PR 42\\nevent "m1"`, "u"));
+
+    await subscribe(fixture, events, "t1", { channel: "1" }, 20);
+    await events.editDeliveryDetails({ threadId: "t1", id: shortId.toUpperCase(), deliveryDetails: "  " });
+    assert.equal((await events.list({ threadId: "t1" }))[0]!.deliveryDetails, null, "empty text clears");
+    await subscribe(fixture, events, "t1", { channel: "1" }, 20, { deliveryDetails: "ping parent" });
+    assert.equal((await events.list({ threadId: "t1" }))[0]!.deliveryDetails, "ping parent", "renewal with details replaces them");
+    await events.editDeliveryDetails({ threadId: "t1", id: subscription.id, deliveryDetails: "merge it" });
+    fixture.streams[0]!.listener.event(event("m2"));
+    await settle();
+    assert.match(fixture.delivered[1]!.message, /Delivery details you set:\nmerge it\nevent "m2"/u);
+    assert.doesNotMatch(fixture.delivered[1]!.message, /ping parent/u);
+  } finally {
+    await events.dispose();
+    fixture.close();
+  }
+});
+
+test("renewing without delivery details keeps them", async () => {
+  const fixture = setup();
+  const events = fixture.create();
+  try {
+    await subscribe(fixture, events, "t1", { channel: "1" }, 10, { deliveryDetails: "check CI" });
+    await subscribe(fixture, events, "t1", { channel: "1" }, 20);
+    const [kept] = await events.list({ threadId: "t1" });
+    assert.equal(kept!.maxPerHour, 20);
+    assert.equal(kept!.deliveryDetails, "check CI");
+  } finally {
+    await events.dispose();
+    fixture.close();
+  }
+});
+
+test("ids resolve only among the caller's own subscriptions, and unknown ids reject before anything is removed", async () => {
+  const fixture = setup();
+  const events = fixture.create();
+  try {
+    const first = (await subscribe(fixture, events, "t1", { channel: "1" })).subscription;
+    const second = (await subscribe(fixture, events, "t1", { channel: "2" })).subscription;
+    const other = (await subscribe(fixture, events, "t2", { channel: "1" })).subscription;
+    await assert.rejects(events.editDeliveryDetails({ threadId: "t1", id: other.id.slice(0, 8), deliveryDetails: "x" }), /no subscription/u);
+    await assert.rejects(events.unsubscribe({ threadId: "t1", ids: [first.id.slice(0, 8), "deadbeef"] }), /no subscription deadbeef/u);
+    assert.equal((await events.list({ threadId: "t1" })).length, 2, "a rejected removal removes nothing");
+
+    const removed = await events.unsubscribe({ threadId: "t1", ids: [first.id.slice(0, 8), first.id] });
+    assert.deepEqual(removed.map(subscription => subscription.id), [first.id], "the same subscription named twice goes once");
+    assert.deepEqual((await events.list({ threadId: "t1" })).map(subscription => subscription.id), [second.id]);
+    assert.equal((await events.list({ threadId: "t2" })).length, 1);
+    assert.equal(fixture.streams[0]!.signal.aborted, false, "t2 still listens on the shared feed");
+
+    await events.unsubscribe({ threadId: "t1", serverId: "discord-id" });
+    assert.deepEqual(await events.list({ threadId: "t1" }), []);
   } finally {
     await events.dispose();
     fixture.close();
@@ -165,7 +232,7 @@ test("a new feed's first batch, stored before its subscription is, keeps the fee
   try {
     const pending = events.subscribe({
       serverId: "discord-id", folderProjectId: null, event: "message.mention", delivery: "push", threadId: "t1", arguments: {}, maxPerHour: 3,
-      keepAwake: false, filter: null,
+      keepAwake: false, filter: null, deliveryDetails: null,
     });
     await settle();
     fixture.streams[0]!.listener.active({ cursor: "c0", truncated: false });
@@ -370,7 +437,7 @@ test("a filter exiting 0 lets its thread sleep through the batch, which its next
     assert.equal(runs.length, 1);
     assert.equal(runs[0]!.command, "node triage.mjs");
     assert.deepEqual(JSON.parse(runs[0]!.batch), {
-      server: "discord", event: "message.mention", arguments: { channel: "1" },
+      server: "discord", event: "message.mention", arguments: { channel: "1" }, deliveryDetails: null,
       events: [{ eventId: "m1", occurredAt: "2026-11-13T00:00:00Z", data: { text: "hi" } }],
     });
 

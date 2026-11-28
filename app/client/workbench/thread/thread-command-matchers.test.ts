@@ -422,10 +422,10 @@ test("MCP server CLI and MCP calls read as their intent, and enable requests lea
   assert.equal(display("wb mcp tools --server pd-connect").summaryText, "Listed pd-connect MCP tools");
   assert.equal(display("wb mcp call --server pd-connect --tool google_drive-search-files --arguments-json '{}'").summaryText,
     "Ran Google drive search files on pd-connect");
-  assert.equal(display("wb mcp request --server pd-connect --tool google_drive-search-files --reason 'Find docs'").omitFromDisplay, true);
+  assert.equal(display("wb mcp request --server pd-connect --tool google_drive-search-files --justification 'Find docs'").omitFromDisplay, true);
   const call = getWorkbenchMcpCommandRoute({ argumentsValue: { server: "pd-connect", tool: "list_issues", arguments: {} }, server: "wb", tool: "mcp_call" });
   assert.ok(call?.kind === "simple");
-  assert.equal(getWorkbenchMcpCommandRoute({ argumentsValue: { server: "pd-connect", tool: "x", reason: "y" }, server: "wb", tool: "mcp_request" })
+  assert.equal(getWorkbenchMcpCommandRoute({ argumentsValue: { server: "pd-connect", tool: "x", justification: "y" }, server: "wb", tool: "mcp_request" })
     ?.rendering.result.omitFromDisplay, true);
   assert.equal(display("wb mcp download --server composio --url https://files.example.test/x --name 'Doc.html'").summaryText,
     "Downloaded Doc.html from composio");
@@ -436,17 +436,17 @@ test("MCP server CLI and MCP calls read as their intent, and enable requests lea
   assert.ok(download?.kind === "specialized" && download.operation.kind === "mcpDownload");
   assert.deepEqual(download.operation, { kind: "mcpDownload", server: "composio", url: "https://files.example.test/x", name: null });
   // Sign-in requests are owned by their composer request and decision card, whether run by CLI or deferred through mcp_call.
-  assert.equal(display("wb mcp authorize --server eris --url https://accounts.example.test/auth --reason 'Sign in'").omitFromDisplay, true);
+  assert.equal(display("wb mcp authorize --server eris --url https://accounts.example.test/auth --justification 'Sign in'").omitFromDisplay, true);
   assert.equal(getWorkbenchMcpCommandRoute({
-    argumentsValue: { server: "wb", tool: "mcp_authorize", arguments: { server: "eris", url: "https://accounts.example.test/auth", reason: "Sign in" } },
+    argumentsValue: { server: "wb", tool: "mcp_authorize", arguments: { server: "eris", url: "https://accounts.example.test/auth", justification: "Sign in" } },
     server: "wb", tool: "mcp_call",
   })?.rendering.result.omitFromDisplay, true);
   // Connect and register requests are owned the same way.
-  assert.equal(display("wb mcp connect --name scratch --url http://127.0.0.1:4100/mcp --reason 'Try it'").omitFromDisplay, true);
-  assert.equal(display("wb mcp register --name sim --command 'node sim.mjs' --reason 'Keep it'").omitFromDisplay, true);
+  assert.equal(display("wb mcp connect --name scratch --url http://127.0.0.1:4100/mcp --justification 'Try it'").omitFromDisplay, true);
+  assert.equal(display("wb mcp register --name sim --command 'node sim.mjs' --justification 'Keep it'").omitFromDisplay, true);
   for (const [tool, args] of [
-    ["mcp_connect", { name: "scratch", url: "http://127.0.0.1:4100/mcp", reason: "Try it" }],
-    ["mcp_register", { name: "sim", command: "node sim.mjs", reason: "Keep it" }],
+    ["mcp_connect", { name: "scratch", url: "http://127.0.0.1:4100/mcp", justification: "Try it" }],
+    ["mcp_register", { name: "sim", command: "node sim.mjs", justification: "Keep it" }],
   ] as const) {
     assert.equal(getWorkbenchMcpCommandRoute({ argumentsValue: { server: "wb", tool, arguments: args }, server: "wb", tool: "mcp_call" })
       ?.rendering.result.omitFromDisplay, true, tool);

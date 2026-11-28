@@ -484,7 +484,7 @@ test("an enable request asks only for offered disabled tools, and enables on the
       if (subject.kind === "mcpTool") asked.push(`${subject.server}/${subject.tool}: ${subject.description}`);
       return decide(enable);
     };
-    const request = (tool: string, enable = true) => owner.requestTool({ server: "docs", tool, reason: "Needed" }, null, answer(enable), signal());
+    const request = (tool: string, enable = true) => owner.requestTool({ server: "docs", tool },null, answer(enable), signal());
 
     assert.match(await request("SEARCH_FILES"), /already enabled/u);
     await assert.rejects(request("NOPE"), /does not offer/u);
@@ -514,7 +514,7 @@ test("a link request asks only about links the server itself sent, and tells the
       if (subject.kind === "mcpAuthorization") asked.push(`${subject.server} ${subject.host} ${subject.url}`);
       return decide(done);
     };
-    const authorize = (url: string, done = true) => owner.authorizeLink({ server: "docs", url, reason: "Sign in to search" }, null, answer(done));
+    const authorize = (url: string, done = true) => owner.authorizeLink({ server: "docs", url },null, answer(done));
 
     await assert.rejects(authorize(authorization), /did not send that link/u);
     docs.result = { isError: true, content: [{ type: "text", text: JSON.stringify({ authorization_url: authorization, message: "Sign in." }) }] };
@@ -664,8 +664,8 @@ test("a Composio server is unwrapped: meta tools hidden, inner tools searched, e
     assert.match(await owner.listTools({ query: "export a google doc", includeDisabled: true }, null, signal()), /^composio\/GOOGLEDRIVE_DOWNLOAD_FILE$/mu);
 
     await assert.rejects(owner.call({ server: "composio", tool: "GOOGLEDRIVE_DOWNLOAD_FILE", arguments: {} }, null, signal()), /not enabled/u);
-    await assert.rejects(owner.requestTool({ server: "composio", tool: "NOPE", reason: "r" }, null, approve, signal()), /does not offer/u);
-    assert.match(await owner.requestTool({ server: "composio", tool: "GOOGLEDRIVE_DOWNLOAD_FILE", reason: "r" }, null, approve, signal()), /^Enabled/u);
+    await assert.rejects(owner.requestTool({ server: "composio", tool: "NOPE" }, null, approve, signal()), /does not offer/u);
+    assert.match(await owner.requestTool({ server: "composio", tool: "GOOGLEDRIVE_DOWNLOAD_FILE" }, null, approve, signal()), /^Enabled/u);
     const catalog = (await owner.read()).servers[0]!.catalog;
     assert.ok(catalog.status === "ready" && catalog.search === true);
     assert.deepEqual(catalog.tools.map(entry => entry.name), ["GOOGLEDRIVE_DOWNLOAD_FILE"], "settings list the enabled inner tools");

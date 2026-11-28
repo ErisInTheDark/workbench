@@ -78,6 +78,7 @@ export const WORKBENCH_COMMAND_PRESENTATION_NAMES = [
   "mcp_events",
   "mcp_subscribe",
   "mcp_unsubscribe",
+  "mcp_edit_subscription",
   "network_request",
   // Vis is deferred; its CLI matcher and `mcp_call` on server wb render through these names, which also keep earlier MCP calls rendering.
   "vis_start",
@@ -1085,10 +1086,13 @@ export function getWorkbenchCommandRoute(
       return simple("workbench-cli.mcp", actionTarget("Listing ", scope), actionTarget("Listed ", scope));
     }
     case "mcp_unsubscribe": {
-      const server = readString(args.server);
-      const event = readString(args.event);
-      const target = [server, event].filter(Boolean).join(" ") || "MCP events";
+      const ids = readStringArray(args.ids);
+      const target = ids.length ? `subscription ${ids.join(", ")}` : readString(args.server) ?? "MCP events";
       return simple("workbench-cli.mcp", actionTarget("Unsubscribing from ", target), actionTarget("Unsubscribed from ", target));
+    }
+    case "mcp_edit_subscription": {
+      const target = `subscription ${readString(args.id) ?? ""}`.trim();
+      return simple("workbench-cli.mcp", actionTarget("Editing ", target), actionTarget("Edited ", target));
     }
     case "network_request":
       return hidden("workbench-cli.network-request");

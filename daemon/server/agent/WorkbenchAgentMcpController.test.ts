@@ -466,7 +466,7 @@ test("deferred commands are found and run through server wb without joining the 
       { server: "wb", tool: "mcp_tools", arguments: {} },
       { server: "wb", tool: "mcp_request", arguments: {} },
     ]) assert.equal((await call("mcp_call", args)).isError, true, JSON.stringify(args));
-    assert.equal((await call("mcp_request", { server: "wb", tool: "git_arc_tree", reason: "need it" })).isError, true);
+    assert.equal((await call("mcp_request", { server: "wb", tool: "git_arc_tree", justification: "need it" })).isError, true);
     assert.equal(executed.length, dispatchesBefore);
   } finally {
     await client.close();

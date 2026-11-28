@@ -6,7 +6,8 @@
  * - McpServerEventsOptions: database, server events, delivery, filter, text presentation and clock ports.
  * - canonicalMcpEventArguments: arguments JSON with object keys sorted, so equal arguments name one feed.
  * - default McpServerEvents: owner of MCP event subscriptions: runs one feed per distinct server, folder, event and arguments and fans
- *   its events out to every subscribed thread; stores each event before delivery, drops repeats, runs each subscription's filter on its
+ *   its events out to every subscribed thread with each subscription's delivery details; finds a thread's subscriptions by short or
+ *   whole id for edits and removal; stores each event before delivery, drops repeats, runs each subscription's filter on its
  *   batch, batches a thread's waking events into one untrusted message per server, removes subscriptions over their hourly limit, ended
  *   by their server or completed, and on start resumes feeds from their cursors, delivers what was pending and drops what a crash
  *   interrupted mid-delivery. User removals and filtered batches never wake a thread: they leave notices its next input carries, through
@@ -23,6 +24,7 @@ import {
   mcpEventFeeds, mcpEventNotices, mcpEventReceipts, mcpEventSubscriptions,
 } from "../lib/workbench/database/schema/mcp-server-schema";
 import type { WorkbenchAgentContextSource } from "../agent/WorkbenchAgentContextController";
+import { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
 import McpEventFeed, { type McpEventFeedBatch, type McpEventFeedOptions } from "./McpEventFeed";
 import { McpEventSubscriptionCompletedError, type McpServerEventsPort } from "./McpServerConnection";
 
@@ -42,6 +44,8 @@ export interface McpEventSubscription {
   keepAwake: boolean;
   /** Command run as the thread on each batch: exit 0 lets the thread sleep through it, anything else wakes it. */
   filter: string | null;
+  /** The subscriber's own text delivered with each batch. */
+  deliveryDetails: string | null;
 }
 
 /** What one filter run said about a batch; a filter that could not run reports a null exit code and why. */
@@ -105,6 +109,7 @@ function subscriptionOf(row: SubscriptionRow): McpEventSubscription {
   return {
     id: row.id, serverId: row.server_id, folderProjectId: row.folder_project_id, threadId: row.thread_id, event: row.event_name,
     arguments: row.arguments, maxPerHour: row.max_per_hour, keepAwake: row.keep_awake === 1, filter: row.filter,
+    deliveryDetails: row.delivery_details,
   };
 }
 
@@ -229,7 +234,9 @@ export default class McpServerEvents {
   /** Receipts as the thread reads them, under their server and subscription, with the filter's verdict when one ran. */
   #eventSection(server: string, subscription: McpEventSubscription, receipts: readonly ReceiptRow[], verdict: string | null) {
     return [
-      `### ${server} ${describe(subscription)}`,
+      `### ${server} ${describe(subscription)} · id ${WorkbenchThreadEventSubscription.shortId(subscription.id)}`,
+      // Ahead of the untrusted event data, so no payload can pose as it.
+      ...subscription.deliveryDetails === null ? [] : [`Delivery details you set:\n${subscription.deliveryDetails}`],
       ...receipts.map(receipt => [`event ${JSON.stringify(receipt.event_id)} at ${receipt.occurred_at}`, "```json", receipt.data, "```"].join("\n")),
       ...verdict === null ? [] : [["```text", verdict, "```"].join("\n")],
     ].join("\n");
@@ -244,17 +251,22 @@ export default class McpServerEvents {
 
   /**
    * Subscribe a thread, joining the feed other threads already share or opening one; a new feed must be accepted by the server first,
-   * so a refused subscription stores nothing. Subscribing again with the same arguments only updates its limit, wakefulness and filter.
+   * so a refused subscription stores nothing. Subscribing again with the same arguments only updates its limit, wakefulness and filter,
+   * and its delivery details when given.
    */
   async subscribe(input: Omit<McpEventFeedTarget, "arguments"> & {
     threadId: string; arguments: Record<string, unknown>; maxPerHour: number; keepAwake: boolean; filter: string | null;
+    deliveryDetails: string | null;
   }) {
     const target: McpEventFeedTarget = {
       serverId: input.serverId, folderProjectId: input.folderProjectId, event: input.event, delivery: input.delivery,
       arguments: canonicalMcpEventArguments(input.arguments),
     };
     const key = feedKey(target);
-    const settings = { max_per_hour: input.maxPerHour, keep_awake: input.keepAwake ? 1 as const : 0 as const, filter: input.filter };
+    const settings = {
+      max_per_hour: input.maxPerHour, keep_awake: input.keepAwake ? 1 as const : 0 as const, filter: input.filter,
+      ...input.deliveryDetails === null ? {} : { delivery_details: input.deliveryDetails },
+    };
     const [existing] = await this.options.database.query(selectRows(mcpEventSubscriptions, { where: { thread_id: input.threadId, feed_key: key } }));
     if (existing) {
       await this.options.database.executeTransaction([updateRows(mcpEventSubscriptions, settings, { id: existing.id })]);
@@ -268,7 +280,7 @@ export default class McpServerEvents {
       await live.feed.ready;
       const row = {
         id: randomUUID(), server_id: target.serverId, folder_project_id: target.folderProjectId, thread_id: input.threadId,
-        event_name: target.event, arguments: target.arguments, feed_key: key, delivery: target.delivery, ...settings,
+        event_name: target.event, arguments: target.arguments, feed_key: key, delivery: target.delivery, delivery_details: null, ...settings,
         created_at: this.#now(),
       };
       await this.options.database.executeTransaction([insertRow(mcpEventSubscriptions, row)]);
@@ -286,14 +298,34 @@ export default class McpServerEvents {
     }
   }
 
-  /** Remove a thread's subscriptions to one server, optionally only one event, or one event with exactly these arguments. */
-  async unsubscribe(input: { threadId: string; serverId: string; event?: string | undefined; arguments?: Record<string, unknown> | undefined }) {
-    const canonical = input.arguments === undefined ? null : canonicalMcpEventArguments(input.arguments);
-    const removed = (await this.list({ threadId: input.threadId })).filter(subscription => subscription.serverId === input.serverId
-      && (input.event === undefined || subscription.event === input.event)
-      && (canonical === null || subscription.arguments === canonical));
+  /** Remove a thread's subscriptions with these ids, short or whole, or every one to a server; unknown ids reject before any goes. */
+  async unsubscribe(input: { threadId: string } & ({ ids: readonly string[] } | { serverId: string })) {
+    const held = await this.list({ threadId: input.threadId });
+    const removed = "ids" in input
+      ? [...new Set(input.ids.map(id => this.#resolve(held, id)))]
+      : held.filter(subscription => subscription.serverId === input.serverId);
     await this.#remove(removed);
     return removed;
+  }
+
+  /** Replace the delivery details of one of a thread's subscriptions, by short or whole id; empty text clears them. */
+  async editDeliveryDetails(input: { threadId: string; id: string; deliveryDetails: string }) {
+    const subscription = this.#resolve(await this.list({ threadId: input.threadId }), input.id);
+    const deliveryDetails = input.deliveryDetails.trim() || null;
+    await this.options.database.executeTransaction([
+      updateRows(mcpEventSubscriptions, { delivery_details: deliveryDetails }, { id: subscription.id }),
+    ]);
+    this.options.changed?.([input.threadId]);
+    return { ...subscription, deliveryDetails };
+  }
+
+  /** The one subscription of these, a thread's own, that the id names. */
+  #resolve(held: readonly McpEventSubscription[], id: string) {
+    const wanted = id.trim().toLowerCase();
+    const matches = held.filter(subscription => subscription.id === wanted || WorkbenchThreadEventSubscription.shortId(subscription.id) === wanted);
+    if (matches.length === 1) return matches[0]!;
+    const ids = held.map(subscription => WorkbenchThreadEventSubscription.shortId(subscription.id)).join(", ") || "none";
+    throw new Error(`${matches.length ? `Subscription id ${id} is ambiguous` : `This thread has no subscription ${id}`}; its ids: ${ids}.`);
   }
 
   /** A thread settled or was deleted: its subscriptions and undelivered events go. */
@@ -520,7 +552,7 @@ export default class McpServerEvents {
       if (!this.options.filter || subscription.filter === null) throw new Error("Event filters cannot run here.");
       const batch = JSON.stringify({
         server: await this.options.serverName(subscription.serverId) ?? "mcp", event: subscription.event,
-        arguments: JSON.parse(subscription.arguments) as unknown,
+        arguments: JSON.parse(subscription.arguments) as unknown, deliveryDetails: subscription.deliveryDetails,
         events: receipts.map(receipt => ({ eventId: receipt.event_id, occurredAt: receipt.occurred_at, data: JSON.parse(receipt.data) as unknown })),
       });
       return await this.options.filter(threadId, subscription.filter, batch);
