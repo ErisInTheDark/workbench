@@ -8,7 +8,8 @@ description: Use when showing the user a visual draft (mockup, layout, chart, co
 <!-- Managed agents on harnesses that block the wb CLI get an error pointing at mcp_call; naming both routes avoids that wasted call. -->
 Run commands through your shell (`wb vis --help`), or via `mcp_call` server `wb` (`vis_*` tools) where the wb CLI is blocked.
 
-- `wb vis start [--project <.|folder|kit>] <path>` shows file live in user's thread until `wb vis end <path>`. Edits re-render automatically; last good render stays while next builds.
+<!-- Agents restarted sessions to force a rebuild when a screenshot looked stale; the session already re-renders. -->
+- `wb vis start [--project <.|folder|kit>] <path>` shows file live in user's thread until `wb vis end <path>`. Edits re-render automatically; last good render stays while next builds. Never restart a session to refresh it.
 - Write file in cwd project (`.html`, `.svg`, `.tsx`, `.jsx`). Gitignored location (e.g. `.workbench/`) unless user wants it kept.
 - One live session per file. End sessions when done; settling ends leftovers.
 - Start snapshot and end snapshot appear in transcript. User may end session themselves.
@@ -34,52 +35,66 @@ drew its menus and tooltips "pinned open" from surface classes. Those mockups lo
 real interactions were gone and drift was invisible. Making the real component renderable is the intended fix; the
 auto exception exists because users often want that untangling done quickly so the mockup can proceed. -->
 - **Hard rule: render real components; never redraw them.** Copying a component's markup or class names, or drawing its menus or tooltips pinned open, is a failure. Users must be able to press, hover and drag the real thing.
-- Real components: find where the live app renders them; pass fake data through their real data seams. Fake `useSyncExternalStore` stores must return stable snapshots.
+<!-- Mockups showed "a card that actually has stuff in it" only after the user asked; empty or placeholder fields hide
+what each option really costs. -->
+- Real components: find where the live app renders them; pass fake data through their real data seams. Fake `useSyncExternalStore` stores must return stable snapshots. Fake data fills every field each option draws.
 - Project instructions may name its mockup helpers (fake data providers, option tabs); use them.
 <!-- Agents read "build new UI from real primitives" as licence to assemble lookalikes in the vis file: a fake transcript
 from step rows, a picker popover, a confirm dialog. Users could not judge the product, and mobile showed UI kinds the app
-never uses. Agents also gated every real-component edit behind a full brief, or asked again after the user had already
-said to iterate; mockup work is exploratory, so one agreement covers it. Moving designs into real owners then
-collapsed every alternative into one design with no tabs; variants read from a mockup-only seam keep options alive.
-After a pick, agents also reverted silently, so users read mockup edits as throwaway; the keep/remove split and saying
-why makes the judgement visible. -->
-- **Hard rule: proposed UI lives in its real owner.** New or changed UI (a transcript card, a menu item, a row control) is an edit to the component owning that surface, shown through the real surface (`ThreadPreview`, project providers). The vis file only mounts surfaces and feeds fake data; assembling lookalikes there is redrawing. Alternatives stay tabs: each is a variant the owner reads from a mockup-only seam (Workbench: `useVisVariant`), never collapsed into one design. Mockup edits are real work, not scaffolding: after the pick, keep the picked design, renderability fixes and mockup tooling; remove unpicked variants and product surfaces nothing will wire; record deferred ones as todos. Tell the user what you kept and removed, and why. Same for components unusable in a mockup (prop drilling, context only one parent provides): fix the real component.
+never uses. Moving designs into real owners then collapsed every alternative into one design with no tabs; variants read
+through `useVisVariant` keep options alive. After a pick, agents also reverted silently, so users read mockup edits as
+throwaway; the keep/remove split and saying why makes the judgement visible. -->
+- **Hard rule: proposed UI lives in its real owner.** New or changed UI (a transcript card, a menu item, a row control) is an edit to the component owning that surface, shown through the real surface (`ThreadPreview`, project providers). The vis file only mounts surfaces and feeds fake data; assembling lookalikes there is redrawing. Each alternative is a variant the owner reads with `useVisVariant(id, variants)`, picked by a `Question` with that id. Mockup edits are real work, not scaffolding: after the pick, keep the picked design, renderability fixes and mockup tooling; remove unpicked variants and product surfaces nothing will wire; record deferred ones as todos. Tell the user what you kept and removed, and why. Same for components unusable in a mockup (prop drilling, context only one parent provides): fix the real component.
 - Use only interaction kinds the product already has; never invent dialogs, popovers or flows it lacks.
-<!-- Agents treated mockup component edits as exploratory scaffolding and skipped the frontend skills those files trigger.
-After the user picked, agents also closed the task: they entered review and proposed the mockup edits as a commit, as
-if the mockup were the deliverable. The pick is input to the real build, so it routes back to inspection and a brief. -->
-- Editing real components needs the user's agreement to iterate on them, once: their instruction to do so, the `auto` skill, or one questionnaire. On it, enter the workflow's implementation mode and iterate: show renders, never plans or briefs. Those edits follow every rule real edits do, including skills their files trigger. The agreement ends at the pick: then enter the workflow's inspection mode and brief building the picked design for real, mockup edits included. A pick never closes the task; never propose mockup edits alone.
 - Style with Tailwind classes; both contexts compile them. Theme tokens: `text-text`, `text-fg/muted`, `bg-fg/5`, `border-fg/10`; support light and dark.
-- Frame height follows page content: no viewport-height sizing (`h-screen`, `min-h-screen`, `100vh`). Leave page background transparent.
+- Frame height follows page content: no viewport-height sizing (`h-screen`, `min-h-screen`, `100vh`). Leave page background transparent. Frames stop at 6000px; split taller pages.
 - `.html`/`.svg`: add `<link rel="workbench-css">` in `<head>` for project CSS.
 <!-- Pages used to run in an opaque srcdoc sandbox with no network, so agents base64-inlined every asset, gzipped
 documents to fit the size cap and shimmed storage; real app code crashed on storage access and agent checks ran
 unsandboxed, so they never saw it. Pages now load from a dedicated vis origin that serves the build root. -->
 - Page is a normal page on its own origin, served from the build root: relative URLs (`static/a.png`, never `/static/a.png`) load project files; storage, `indexedDB`, eval and workers work. Other origins are blocked.
 - Reference assets by URL; never inline them. Documents over 1 MB wait for the user to tap load.
+<!-- Without a labelled question control, agents hand-built knob grids, wrote "closed:" into every tab title and copied
+picks into a context by hand; users could not tell what each row of tabs asked. -->
 - Kit (`workbench/kit`):
   - layout: `Section`, `Compare` (columns 2-4), `Stat`, `Table`, `Swatch`, `Callout` (Markdown in thread notice style)
-  - options: `Options label id?` wrapping direct `Option title value?` children (children = that option's preview)
+  - questions: `Question id label options` (`[value, label, hint?]` tuples; real components read the pick with `useVisVariant(id, variants)`); `Questions layout?="row"|"side" mockup?` groups a story's questions in a row above it or a column beside `mockup`, stacking in narrow frames; `Options label id?` wrapping `Option title value? hint?` (children = that option's full-size preview)
   - Workbench UI: `Disclosure`, `MarkdownRender`, `IconButton`, `PrimaryButton`, `RadioRow`, `{...tooltip(content, options?)}` (hover content, spread on the element), `PressDragMenu`, `PressDragSlider`, `StepSlider`, `OptionCards`/`OptionCard`, `FormSection`, `Tabs`/`Tab`, `ShareList`, `Sparkline`, `StreamChart`, `LineChart`, `Skeleton`, all icons (`XIcon`, ...), `SvgIcon size? mode?="stroke"|"fill" viewBox?` for other icons (children = paths)
   - state: `useVisState(id, initial)`
-- Transcript (`workbench/kit/thread`): `ThreadPreview items matchers? components?`, real Workbench transcript from render-lab shorthand items (command strings, `{ type: "userMessage" | "agentMessage", text }`, `{ type: "mcpToolCall", server, tool, arguments, result?, status?, error? }`); pass a skill's matcher files and components to preview its MCP calls. Your screenshots/snapshots show every card and step open; the user's view stays collapsed like the app
+- Transcript (`workbench/kit/thread`): `ThreadPreview items matchers? components?`, real Workbench transcript from render-lab shorthand items (command strings, `{ type: "userMessage" | "agentMessage", text }`, `{ type: "mcpToolCall", server, tool, arguments, result?, status?, error? }`); pass a skill's matcher files and components to preview its MCP calls. Your checks show every card and step open unless `asUser`; the user's view stays collapsed like the app
+
+## Design each option
+
+<!-- Agents restyled surfaces nobody asked about (an event card dressed as a git arc card), flattened displays that
+differed on purpose while merging them into one component, dropped components that clashed with their neighbours, and
+abandoned an idea after one badly spaced render. They also described a preferred design in chat without mocking it.
+Users had to point out each one. -->
+- Before mocking, find how the product shows similar things nearby; each option fits them and never repeats what the view already says.
+- Change only what the request or an option covers; surrounding look and family stay. A change you think it also needs becomes an option beside the unchanged version.
+- Merging displays into one component keeps their intentional differences: the component adapts.
+- An option that looks wrong gets its execution fixed (spacing, sizing, frame, placement) before its idea is dropped.
+- Never describe a design in chat that the vis doesn't show.
 
 ## Show options
 
 <!-- Agents invented their own layouts for "pick between options": side-by-side grids squashed every preview to a column,
-one tab per component hid the comparison, and send buttons made users answer twice. These three shapes cover every case;
+one tab per component hid the comparison, and send buttons made users answer twice. These shapes cover every case;
 naming them stops the improvising. -->
-<!-- Agents also split one design into independent tab sets (layout × entry × destination) whose combinations
-contradicted each other, left per-story tab sets unlinked so each section showed a different design, and repeated the
-same resting preview under every story with only the caption changed. Users could not compare anything. -->
+<!-- Agents also left per-story tab sets unlinked so each section showed a different design, and repeated the same resting
+preview under every story with only the caption changed. Users could not compare anything. -->
 <!-- Asked for more experiments, agents also shipped rounds whose options were the same rows with new labels, headings or
 order; users saw nothing to choose between. -->
+<!-- An older rule forbade splitting one design across tab sets; agents then bundled independent choices into each tab,
+so nothing could be mixed. One question per set, with coherent combinations, keeps both failures out. Controls parked
+far from their stories, or on the first story only, made users scroll to compare. -->
 **Hard rule: alternatives are always tabs, one full-size preview at a time.**
 
-- One thing, 2-5 alternatives: one `Options` set. Previews real, not placeholder boxes.
-- Several similar things, each with alternatives: list the things one after another down the page, each with its own `Options`. Same designs judged across things (stories, screens, states): give those `Options` one shared `id`, so picking a design anywhere switches every section. Never grid alternatives side by side; never make the things themselves tabs.
-- Each option is one complete design that changes what the user sees or does; relabelled or reordered copies of one design are one option. Never split a design into separate tab sets whose combinations can conflict.
-- Each section shows a distinct real state of its thing, reached through fake data, route or the user's own interaction. Same preview with another caption is a failure; drop sections that would not differ.
+- One `Question` per design question (layout, wording, size, when it collapses): independent questions never share one, and one question never splits across several. Every combination must render coherently.
+- A question whose answers are whole previews: one `Options` set. Previews real, not placeholder boxes.
+- Several similar things (stories, screens, states): list them one after another down the page. Same questions judged across things: repeat the `Questions` above or beside each with shared ids, so a pick anywhere switches every one. Never grid alternatives side by side; never make the things themselves tabs.
+- Each option changes what the user sees or does; relabelled or reordered copies of one design are one option.
+- Each section shows a distinct real state of its thing, reached through fake data, route or the user's own interaction, and every option visibly changes at least one section; add the section that shows it. Same preview with another caption is a failure.
+- Surfaces start as the app starts them (collapsed where it collapses). Changes over time (live updates, animation) get a replay or step control on each story.
 - Outer tabs (an `Options` around the page) only for genuinely separate mockups or states (empty, error, held key).
 - Tell user in chat what differs between options.
 
@@ -87,26 +102,37 @@ order; users saw nothing to choose between. -->
 
 <!-- A vis rebuilds its frame on every edit, so page-local state resets; synced controls are what lets the agent keep
 iterating without wiping the user's picks, and lets the agent read picks without a send step. -->
-- What the user sets syncs to Workbench and survives your edits: `Options` picks (id = `label`), plain-text-summary `Disclosure`s (or `stateId`), and `useVisState(id, initial)` for anything else. Plain `useState` resets on every edit.
+- What the user sets syncs to Workbench and survives your edits: `Question` and `Options` picks (id, else `Options` label), plain-text-summary `Disclosure`s (or `stateId`), and `useVisState(id, initial)` for anything else. Plain `useState` resets on every edit.
 - Ids hold the user's state: keep them stable; rename one only to reset it.
 - No send buttons. `wb vis read <path>` returns the state as JSON by control id. Ask via questionnaire whether they're done (plus freeform notes), then read.
 - Builds without the kit: `window.wb.state` with `get(id)`, `set(id, json)` (≤16 KB), `subscribe(fn)`.
 
+## Rounds
+
+<!-- Agents treated mockup component edits as exploratory scaffolding and skipped the frontend skills those files trigger.
+They answered detailed notes with one design and zero tabs, dropped question sets and story controls while fixing an
+unrelated note, called a pick when the answer asked for changes, and wrote plans mid-iteration. After a pick, agents
+also closed the task: they entered review and proposed the mockup edits as a commit, as if the mockup were the
+deliverable. The pick is input to the real build, so it routes back to inspection and a brief. -->
+- Editing real components needs the user's agreement to iterate on them, once: their instruction to do so, the `auto` skill, or one questionnaire. On it, enter the workflow's implementation mode and iterate: show renders, never plans or briefs. Those edits follow every rule real edits do, including skills their files trigger.
+- **Hard rule: every round offers choices.** A round applies every note, keeps every unsettled question, story and control as it was, and offers alternatives for every change with more than one plausible shape. One design after detailed notes is still a failure.
+- Notes settle only the question they answer. Questions you spot become new `Question`s.
+- Revise by editing file; same session re-renders. Verify again, then name each change and each added or removed question in chat.
+- Build/CSS failures show on card and in `wb vis start` output; fix and save.
+- **The pick:** the user chooses shown options without asking for changes. Notes, change requests or "more options" start another round; never declare the pick yourself. The agreement ends at the pick: enter the workflow's inspection mode and brief building the picked design for real, mockup edits included. A pick never closes the task; never propose mockup edits alone.
+- `wb vis end <path>` when approved or abandoned.
+
 ## Verify before handoff
 
-**Hard rule: check every render against your intent before pointing user at it.**
+<!-- Checks used to show only the user's picks, painted blank past the first screen and opened every transcript card, so
+agents handed over unchecked options, inverted light modes and noise the user saw collapsed. Users asked for real
+review passes before each handoff. -->
+**Hard rule: hand over only polished rounds.** Check every option of every question on every story, in light and dark, as the user sees it, against their notes and neighbouring product UI (alignment, widths, spacing, contrast, icons, redundancy). Fix, then check again; say in chat what you could not check.
 
-- `wb vis screenshot <path>`: full-page image of current render, sent to you; user sees it only inside that call's row. `wb vis snapshot <path>`: accessibility tree.
-- Both run in the session's headless Browse session (`vis-…`, 870px square: vis panel's widest) with the user's synced state, opened with the vis, stopped when it ends. Clicks there change nothing.
+- `wb vis screenshot <path>`: whole-page image of current render, sent to you; user sees it only inside that call's row. `wb vis snapshot <path>`: accessibility tree.
+- Both show the user's current picks unless `controls` replaces some for that check only (`{"<id>": value}`); `colorScheme` picks light or dark; `asUser` draws transcript previews collapsed as the user sees them.
+- Both run in the session's headless Browse session (`vis-…`, 870px wide: vis panel's widest), opened with the vis, stopped when it ends.
 - Blank render means a runtime error: wrap frames in an error boundary that prints it. A blank page with no boundary output means a module-level throw: move fixture setup into a component.
-- Before handoff: every section visibly differs from its neighbours under every option.
-- Fix layout, content or styling gaps, then check again.
-
-## Iterate and end
-
-- Revise by editing file; same session re-renders. Verify again, then name changes in chat.
-- Build/CSS failures show on card and in `wb vis start` output; fix and save.
-- `wb vis end <path>` when approved or abandoned.
 
 ## Configure a project (`.wb.json`)
 
