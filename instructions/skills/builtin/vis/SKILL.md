@@ -23,7 +23,7 @@ Run commands through your shell (`wb vis --help`), or via `mcp_call` server `wb`
 | relative folder | that folder's `.wb.json` | another project's components |
 | `kit` | Workbench kit | presenting info, choices, comparisons; no project setup |
 
-**Hard rule: mock product UI in project context, built from its real components.** Use `kit` only to present info or choices, or when the project has no vis build. Show proposed UI inside the real surface around it, mark what is new, and caption each frame with the user story it serves.
+**Hard rule: mock product UI in project context, built from its real components.** Use `kit` only to present info or choices, or when the project has no vis build. Show proposed UI inside the real surface around it, mark what is new, and make each frame a `Story` captioned with the user story it serves.
 
 Project context without needed `.wb.json` command fails with a clear error: configure it (below) or use `kit`.
 
@@ -58,7 +58,7 @@ unsandboxed, so they never saw it. Pages now load from a dedicated vis origin th
 picks into a context by hand; users could not tell what each row of tabs asked. -->
 - Kit (`workbench/kit`):
   - layout: `Section`, `Compare` (columns 2-4), `Stat`, `Table`, `Swatch`, `Callout` (Markdown in thread notice style)
-  - questions: `Question id label options` (`[value, label, hint?]` tuples; real components read the pick with `useVisVariant(id, variants)`); `Questions layout?="row"|"side" mockup?` groups a story's questions in a row above it or a column beside `mockup`, stacking in narrow frames; `Options label id?` wrapping `Option title value? hint?` (children = that option's full-size preview)
+  - stories and questions: `Story title description? questions? layout?="row"|"side"` (children = the mockup, drawn in a framed stage under the story's collapsible questions; `row` puts questions side by side, `side` beside the mockup, narrow frames stack); `Question id label options` (`[value, label, hint?]` tuples; real components read the pick with `useVisVariant(id, variants)`); `Options label id?` wrapping `Option title value? hint?` (children = that option's full-size preview)
   - Workbench UI: `Disclosure`, `MarkdownRender`, `IconButton`, `PrimaryButton`, `RadioRow`, `{...tooltip(content, options?)}` (hover content, spread on the element), `PressDragMenu`, `PressDragSlider`, `StepSlider`, `OptionCards`/`OptionCard`, `FormSection`, `Tabs`/`Tab`, `ShareList`, `Sparkline`, `StreamChart`, `LineChart`, `Skeleton`, all icons (`XIcon`, ...), `SvgIcon size? mode?="stroke"|"fill" viewBox?` for other icons (children = paths)
   - state: `useVisState(id, initial)`
 - Transcript (`workbench/kit/thread`): `ThreadPreview items matchers? components?`, real Workbench transcript from render-lab shorthand items (command strings, `{ type: "userMessage" | "agentMessage", text }`, `{ type: "mcpToolCall", server, tool, arguments, result?, status?, error? }`); pass a skill's matcher files and components to preview its MCP calls. Your checks show every card and step open unless `asUser`; the user's view stays collapsed like the app
@@ -86,12 +86,14 @@ preview under every story with only the caption changed. Users could not compare
 order; users saw nothing to choose between. -->
 <!-- An older rule forbade splitting one design across tab sets; agents then bundled independent choices into each tab,
 so nothing could be mixed. One question per set, with coherent combinations, keeps both failures out. Controls parked
-far from their stories, or on the first story only, made users scroll to compare. -->
+far from their stories, or on the first story only, made users scroll to compare. Even with a "repeat above each story"
+rule, agents parked one question block at the page top, because repeating a tall block was costly and nothing tied
+questions to stories; `Story` owns them, collapses them, and frames the mockup apart from the vis scaffolding. -->
 **Hard rule: alternatives are always tabs, one full-size preview at a time.**
 
 - One `Question` per design question (layout, wording, size, when it collapses): independent questions never share one, and one question never splits across several. Every combination must render coherently.
 - A question whose answers are whole previews: one `Options` set. Previews real, not placeholder boxes.
-- Several similar things (stories, screens, states): list them one after another down the page. Same questions judged across things: repeat the `Questions` above or beside each with shared ids, so a pick anywhere switches every one. Never grid alternatives side by side; never make the things themselves tabs.
+- Several similar things (stories, screens, states): one `Story` each, one after another down the page. Each story's `questions` holds every question it is judged by, with ids shared across stories, so a pick anywhere switches every one; never park questions outside a story. Never grid alternatives side by side; never make the things themselves tabs.
 - Each option changes what the user sees or does; relabelled or reordered copies of one design are one option.
 - Each section shows a distinct real state of its thing, reached through fake data, route or the user's own interaction, and every option visibly changes at least one section; add the section that shows it. Same preview with another caption is a failure.
 - Surfaces start as the app starts them (collapsed where it collapses). Changes over time (live updates, animation) get a replay or step control on each story.
