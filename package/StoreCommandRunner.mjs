@@ -11,12 +11,15 @@ const MAX_STDERR_BYTES = 4096;
 const MAX_DETAIL_LENGTH = 300;
 const ANSI_ESCAPE = /\x1b\[[0-9;?]*[A-Za-z]/gu;
 const CONTROL_OR_SPACE = /[\s\x00-\x1f\x7f]+/gu;
+const NODE_RUNTIME_WARNING = /^\(node:\d+\) \w*Warning: |^\(Use `node --trace-\w+/u;
 const PACKAGED_WB = path.join(path.dirname(fileURLToPath(import.meta.url)), "wb");
 const DANGEROUS_ACCESS = "DANGEROUSLY_ACCESS_ENV_VARS";
 
-/** One line of a failed lookup's own stderr explanation, or undefined when it wrote none. */
+/** One line of a failed lookup's own stderr explanation without node runtime warnings, or undefined when it wrote none. */
 function stderrDetail(chunks) {
-  const text = Buffer.concat(chunks).toString("utf8").replace(ANSI_ESCAPE, "").replace(CONTROL_OR_SPACE, " ").trim();
+  const text = Buffer.concat(chunks).toString("utf8").replace(ANSI_ESCAPE, "")
+    .split(/\r?\n/u).filter(line => !NODE_RUNTIME_WARNING.test(line.trim())).join(" ")
+    .replace(CONTROL_OR_SPACE, " ").trim();
   if (!text) return undefined;
   return text.length > MAX_DETAIL_LENGTH ? `${text.slice(0, MAX_DETAIL_LENGTH - 3)}...` : text;
 }
@@ -32,7 +35,9 @@ export default class StoreCommandRunner {
     signal?.throwIfAborted();
     // `wb` means this package's own bootstrap so lookups work without PATH setup.
     const packaged = argv[0] === "wb";
-    const [executable, ...args] = packaged ? [process.execPath, this.packagedWb, ...argv.slice(1)] : argv;
+    const [executable, ...args] = packaged
+      ? [process.execPath, "--disable-warning=ExperimentalWarning", this.packagedWb, ...argv.slice(1)]
+      : argv;
     return await new Promise((resolve, reject) => {
       const child = spawn(executable, args, {
         env: packaged ? { ...process.env, [DANGEROUS_ACCESS]: "1" } : process.env,

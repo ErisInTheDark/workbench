@@ -197,7 +197,7 @@ test("an overridden data root owns installation state across bootstrap invocatio
   f.calls.length = 0;
   await next.run(["view"]);
   assert.equal(f.calls.length, 1);
-  assert.equal(f.calls[0].args[0], path.join(f.checkout, "cli", "dispatch.mjs"));
+  assert.ok(f.calls[0].args.includes(path.join(f.checkout, "cli", "dispatch.mjs")));
 });
 
 test("a deleted ready checkout is reinstalled at its recorded location", async context => {

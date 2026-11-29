@@ -59,6 +59,13 @@ test("failed lookups explain themselves through sanitised stderr, never stdout",
     process.exit(1);
   `]);
   assert.deepEqual(explained, { ok: false, reason: "exit", exitCode: 1, detail: "Store key K is not set." });
+  const warned = await runner.run([node, "-e", String.raw`
+    process.stderr.write('(node:123) ExperimentalWarning: SQLite is an experimental feature\n(Use \x60node --trace-warnings ...\x60 to show where the warning was created)\n');
+    process.stderr.write('(node:456) ExperimentalWarning: SQLite is an experimental feature\n(Use \x60node --trace-warnings ...\x60 to show where the warning was created)\n');
+    process.stderr.write('Store key K is not set.\n');
+    process.exit(1);
+  `]);
+  assert.deepEqual(warned, { ok: false, reason: "exit", exitCode: 1, detail: "Store key K is not set." });
   const flooded = await runner.run([node, "-e", "process.stderr.write('x'.repeat(100000)); process.exit(1)"]);
   assert.ok(!flooded.ok && flooded.detail && flooded.detail.length <= 300 && flooded.detail.endsWith("..."));
 });

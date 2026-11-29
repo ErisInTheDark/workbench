@@ -157,7 +157,7 @@ export default class WorkbenchBootstrap {
   /** Resolves the checkout CLI's exit code; it already reported its own failure. */
   async delegate(root, args) {
     try {
-      await this.commands.run(process.execPath, [path.join(root, "cli", "dispatch.mjs"), ...args], { interactive: true });
+      await this.commands.run(process.execPath, ["--disable-warning=ExperimentalWarning", path.join(root, "cli", "dispatch.mjs"), ...args], { interactive: true });
       return 0;
     } catch (error) {
       if (error instanceof WorkbenchChildExitError) return error.exitCode;
