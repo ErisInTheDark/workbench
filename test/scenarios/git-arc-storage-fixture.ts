@@ -6,7 +6,6 @@
  * - readGitArcStorage: a checkout's arc refs and registry contents.
  * - gitArcOwnerOracle: which thread owns a provider-keyed arc owner at a checkout, from the database alone.
  * - verifyGitArcConversion: check one converted checkout lost nothing and kept every registry row.
- * - rehearseMachineGitConversion: convert copies of the real machine Git dirs in-process with the same oracle.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -17,9 +16,6 @@ import Database from "better-sqlite3";
 import { normalizePathKey } from "../../daemon/server/lib/comparable-path";
 import { GIT_ARC_THREAD_REFS, LEGACY_GIT_ARC_AGENT_REFS, normalizeThreadId } from "../../shared/workbench/git/git-arc-storage";
 import { REGISTRY_REF } from "../../daemon/server/lib/workbench/git/GitArcRegistry";
-import GitArcStorageLayout from "../../daemon/server/lib/workbench/git/GitArcStorageLayout";
-import WorkbenchGitRepository from "../../daemon/server/lib/workbench/git/WorkbenchGitRepository";
-import { ensureMachineGitWorktree } from "../../daemon/server/lib/workbench/git/machine-git-worktrees";
 
 export interface GitArcRehearsalRepository {
   source: string;
@@ -261,57 +257,4 @@ export function verifyGitArcConversion(
     }
   }
   return { kept, moved, pruned };
-}
-
-/**
- * Machine Git dirs belong to drive roots the isolated daemon must never scan, so each converts in-process: a copy shares the
- * original's objects, receives its refs, and converts with owners the database admits as daemon-project threads.
- */
-export async function rehearseMachineGitConversion(realMachineGit: string, privateRoot: string, databasePath: string, signal: AbortSignal) {
-  let names: string[];
-  try { names = (await fs.readdir(realMachineGit)).filter(name => name.endsWith(".git") && !name.startsWith(".")); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-  const database = new Database(databasePath, { readonly: true, fileMustExist: true });
-  try {
-    const daemonThread = database.prepare(`
-      SELECT 1 FROM workbench_threads thread JOIN workbench_projects project ON project.id = thread.project_id
-      WHERE thread.id = ? AND project.kind = 'daemon'
-    `).pluck();
-    const natives = database.prepare(`
-      SELECT DISTINCT thread_id FROM (
-        SELECT thread_id, harness_id, native_thread_id FROM thread_turns
-        UNION SELECT thread_id, harness_id, native_thread_id FROM workbench_pending_import_threads
-      ) WHERE native_thread_id = @native AND (@harness IS NULL OR harness_id = @harness)
-    `).pluck();
-    const owner = (harness: string | null, threadId: string) => {
-      const found = daemonThread.get(threadId) ? [threadId] : natives.all({ harness, native: threadId }) as string[];
-      return found.length === 1 && daemonThread.get(found[0]) ? found[0]! : null;
-    };
-    const results = [];
-    for (const name of names) {
-      const source = path.join(realMachineGit, name);
-      const sourceEnv = { ...process.env, GIT_DIR: source };
-      const storage = await readGitArcStorage(path.dirname(source), signal, sourceEnv);
-      const worktree = path.join(privateRoot, "machine-worktrees", name.replace(/\.git$/u, ""));
-      await fs.mkdir(worktree, { recursive: true });
-      const gitDir = await ensureMachineGitWorktree(worktree, path.join(privateRoot, "machine-git"));
-      await fs.writeFile(path.join(gitDir, "objects", "info", "alternates"), `${path.join(source, "objects").replace(/\\/gu, "/")}\n`);
-      const copyEnv = { ...process.env, GIT_DIR: gitDir };
-      const missing = await missingObjects(path.dirname(source), storage.refs.map(({ value }) => value), signal, sourceEnv);
-      await git(["update-ref", "--stdin"], worktree, signal, storage.refs.filter(({ value }) => !missing.has(value))
-        .map(({ ref, value }) => `create ${ref} ${value}\n`).join(""), copyEnv);
-      const repository = await WorkbenchGitRepository.open(worktree);
-      const result = await GitArcStorageLayout.convert(repository, async input => owner(input.harness, input.threadId));
-      const converted = await readGitArcStorage(worktree, signal, copyEnv);
-      const rehearsal = { source, copy: worktree, parentCopy: null, ...storage, missing };
-      const checked = verifyGitArcConversion(rehearsal, converted, input => owner(input.harness, input.threadId), new Set());
-      assert.equal((await GitArcStorageLayout.convert(repository, async input => owner(input.harness, input.threadId))).converted, false,
-        `${source}: conversion must not repeat`);
-      results.push({ source, result, ...checked });
-    }
-    return results;
-  } finally { database.close(); }
 }

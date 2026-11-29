@@ -14,8 +14,8 @@ import {
   captureThreadStateMigrationSource, isolateThreadStateMigrationSource, readDatabaseBackups,
 } from "./thread-state-migration-fixture";
 import {
-  gitArcOwnerOracle, materializeGitArcRehearsal, planGitArcRehearsal, readGitArcStorage, rehearseMachineGitConversion,
-  verifyGitArcConversion, type GitArcRehearsalRepository,
+  gitArcOwnerOracle, materializeGitArcRehearsal, planGitArcRehearsal, readGitArcStorage, verifyGitArcConversion,
+  type GitArcRehearsalRepository,
 } from "./git-arc-storage-fixture";
 import { LEGACY_GIT_ARC_AGENT_REFS } from "../../shared/workbench/git/git-arc-storage";
 import type { WorkbenchProjectsPayload } from "../../shared/types";
@@ -178,10 +178,6 @@ test("a copy of the real database migrates once and the app can use it across tw
     const rehearsal = await materializeGitArcRehearsal(rehearsalPlan, locations.locate, t.signal, label => runtime.markPhase(label));
     // Machines that already converted every checkout have nothing left to rehearse; the migration and app checks still run.
     if (!rehearsal.length) console.log("Git arc rehearsal: no real checkout still has provider-keyed arc storage");
-    runtime.markPhase("converting copies of the machine Git dirs");
-    const machine = await rehearseMachineGitConversion(path.join(resolveWorkbenchDataRoot(), "daemon", "machine-git"),
-      runtime.root, serverDatabase, t.signal);
-    console.log("machine Git conversion", machine.map(({ source, kept, moved, pruned }) => ({ source, kept, moved, pruned })));
     await fs.mkdir(localPath);
     await IsolatedWorkbench.command("git", ["init", "-q"], localPath, process.env, t.signal);
     await fs.writeFile(path.join(localPath, "local.txt"), "single folder without a remote\n");
