@@ -1,10 +1,15 @@
 /*
  * Exports:
- * - WorkbenchVisRequestSchema: validate a managed caller's vis session, component markup check or MCP matcher check.
+ * - WorkbenchVisRequestSchema: validate a managed caller's vis session, check (with its control overrides, colour scheme
+ *   and user's-eye view), component markup check or MCP matcher check.
+ * - visCheckView: a check request's view for the vis page: overrides as the JSON text it holds, colour scheme, user's eye.
  * - WORKBENCH_VIS_COMMANDS: `wb vis start|end|read|snapshot|screenshot|test|match`, deferred: most threads never use vis, so
  *   its tools stay out of every thread's preloaded MCP list and the /vis and skill-extensions skills teach them when needed.
  */
 import { z } from "workbench-shared/schema";
+import {
+  VIS_MAX_CONTROL_VALUE_LENGTH, VisColorSchemeSchema, VisControlIdSchema, VisControlsSchema, type VisCheckView, type VisColorScheme,
+} from "workbench-shared/workbench/vis/vis-contract";
 import { WorkbenchAgentCommandFlags, WorkbenchCommandArgumentError, preservePowerShellTrailingPaths } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
 
@@ -25,13 +30,30 @@ const matchInputSchema = z.object({
   error: z.string().max(4_000).optional(),
   keep: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u).optional(),
 }).strict();
+/** One check's control values (by control id, as the page would set them), colour scheme and user's-eye view. */
+const checkView = {
+  controls: z.record(VisControlIdSchema, json).optional(),
+  colorScheme: VisColorSchemeSchema.optional(),
+  asUser: z.boolean().optional(),
+};
 export const WorkbenchVisRequestSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.enum(["start", "end", "read", "snapshot", "screenshot"]), path: visPath, project: visProject.optional(), ...caller }).strict(),
+  z.object({ action: z.enum(["start", "end", "read"]), path: visPath, project: visProject.optional(), ...caller }).strict(),
+  z.object({ action: z.enum(["snapshot", "screenshot"]), path: visPath, ...checkView, ...caller }).strict(),
   z.object({ action: z.literal("test"), markup, ...caller }).strict(),
   matchInputSchema.extend({ action: z.literal("match"), ...caller }).strict(),
 ]);
 
 const inputSchema = z.object({ path: visPath }).strict();
+const checkInputSchema = z.object({ path: visPath, ...checkView }).strict();
+
+/** The page-ready view of a check: each control value as the JSON text the bridge holds. */
+export function visCheckView({ asUser, controls, colorScheme }: {
+  asUser?: boolean; controls?: Record<string, unknown>; colorScheme?: VisColorScheme;
+}): VisCheckView {
+  const texts = controls ? VisControlsSchema.safeParse(Object.fromEntries(Object.entries(controls).map(([id, value]) => [id, JSON.stringify(value)]))) : null;
+  if (texts && !texts.success) throw new Error(`Each control value must be JSON of at most ${VIS_MAX_CONTROL_VALUE_LENGTH} characters.`);
+  return { ...(texts ? { controls: texts.data } : {}), ...(colorScheme ? { colorScheme } : {}), ...(asUser ? { asUser } : {}) };
+}
 const startInputSchema = z.object({ path: visPath, project: visProject.optional() }).strict();
 const testInputSchema = z.object({ markup }).strict();
 
@@ -71,7 +93,50 @@ function parseStart(args: readonly string[]) {
   return { path: flags.trailing[0]!, ...(project ? { project } : {}) };
 }
 
-function visCommand(action: Exclude<VisAction, "start">, description: string, readOnly: boolean) {
+function parseCheck(args: readonly string[]) {
+  const values = ["--controls-json", "--color-scheme"];
+  const boolean = ["--as-user"];
+  const flags = new WorkbenchAgentCommandFlags(preservePowerShellTrailingPaths([...args], { boolean, values }), { boolean, trailing: true, values });
+  if (flags.trailing.length !== 1) throw new WorkbenchCommandArgumentError("missingArgument", "<path>", "Name exactly one vis file.");
+  const scheme = flags.optional("--color-scheme");
+  const colorScheme = VisColorSchemeSchema.safeParse(scheme);
+  if (scheme !== null && !colorScheme.success) {
+    throw new WorkbenchCommandArgumentError("unexpectedArgument", "--color-scheme", "--color-scheme must be light or dark.");
+  }
+  const controlsJson = flags.optional("--controls-json");
+  let controls: unknown;
+  try { controls = controlsJson === null ? undefined : JSON.parse(controlsJson); }
+  catch { throw new WorkbenchCommandArgumentError("unexpectedArgument", "--controls-json", "--controls-json must be JSON."); }
+  if (controls !== undefined && (typeof controls !== "object" || controls === null || Array.isArray(controls))) {
+    throw new WorkbenchCommandArgumentError("unexpectedArgument", "--controls-json", "--controls-json must be an object of control id to value.");
+  }
+  return {
+    path: flags.trailing[0]!,
+    ...(controls ? { controls: controls as Record<string, z.infer<typeof json>> } : {}),
+    ...(colorScheme.success ? { colorScheme: colorScheme.data } : {}),
+    ...(flags.has("--as-user") ? { asUser: true } : {}),
+  };
+}
+
+const CHECK_VIEW = "Shows the user's control picks unless `controls` replaces some (by control id, this check only, never the user's); "
+  + "`colorScheme` emulates light or dark; `asUser` keeps transcript previews collapsed as the user sees them instead of opening every body.";
+
+function checkCommand(action: "snapshot" | "screenshot", description: string) {
+  return defineWorkbenchAgentCommand({
+    words: ["vis", action],
+    usage: `wb vis ${action} [--controls-json <json>] [--color-scheme <light|dark>] [--as-user] <path>`,
+    description,
+    effects: { readOnly: true },
+    helpGroups: ["vis"],
+    mcpDeferred: true,
+    mcpWorkdir: true,
+    inputSchema: checkInputSchema,
+    parseCliArgs: parseCheck,
+    buildRequest: (input, context) => postWorkbenchAgentCommand("/internal/vis", { action, ...input, ...managedWorkbenchAgentCommandBody(context) }),
+  });
+}
+
+function visCommand(action: Exclude<VisAction, "start" | "snapshot" | "screenshot">, description: string, readOnly: boolean) {
   return defineWorkbenchAgentCommand({
     words: ["vis", action],
     usage: `wb vis ${action} <path>`,
@@ -131,6 +196,6 @@ export const WORKBENCH_VIS_COMMANDS = [
   match,
   visCommand("end", "End a live vis session and snapshot its final content.", false),
   visCommand("read", "Read a vis file's synced control state (tab picks and other controls the user set), by control id.", true),
-  visCommand("snapshot", "Accessibility snapshot of a live vis's latest render, from its headless browser, once any rebuild finishes and the page settles; notes a failed build or a page still changing.", true),
-  visCommand("screenshot", "Full-page screenshot of a live vis's latest render, from its headless browser, once any rebuild finishes and the page settles; notes a failed build or a page still changing. The image is sent to you.", true),
+  checkCommand("snapshot", `Accessibility snapshot of a live vis's latest render, from its headless browser, once any rebuild finishes and the page settles; notes a failed build or a page still changing. ${CHECK_VIEW}`),
+  checkCommand("screenshot", `Whole-page screenshot of a live vis's latest render, from its headless browser, once any rebuild finishes and the page settles; notes a failed build, a page still changing or one taller than the frame. The image is sent to you. ${CHECK_VIEW}`),
 ] as const;

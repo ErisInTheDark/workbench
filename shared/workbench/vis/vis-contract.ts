@@ -12,6 +12,8 @@
  * - VisProject/parseVisProject: the build context a session renders in: the caller's project, another folder's `.wb.json`, or Workbench's kit.
  * - VIS_MAX_CONTROL_ID_LENGTH/VIS_MAX_CONTROL_VALUE_LENGTH/VIS_MAX_CONTROLS: bounds of a vis file's synced control state.
  * - VisControlIdSchema/VisControlValueSchema/VisControlsSchema/VisControls: synced control state, by control id, as JSON text.
+ * - VisColorSchemeSchema/VisColorScheme: the colour scheme an agent's check emulates.
+ * - VisCheckView: one agent check's control overrides and colour scheme.
  * - formatVisControls: the `wb vis read` text for one file's control state.
  * - formatVisScreenshotResult/parseVisScreenshotImage: the `wb vis screenshot` text and the stored image it names.
  */
@@ -48,6 +50,20 @@ export const VisControlValueSchema = z.string().min(1).max(VIS_MAX_CONTROL_VALUE
 /** Every synced control of one vis file, by control id, as JSON text. */
 export const VisControlsSchema = z.record(VisControlIdSchema, VisControlValueSchema);
 export type VisControls = z.infer<typeof VisControlsSchema>;
+
+/** The colour scheme an agent's check emulates; unset keeps the browser default. */
+export const VisColorSchemeSchema = z.enum(["light", "dark"]);
+export type VisColorScheme = z.infer<typeof VisColorSchemeSchema>;
+
+/**
+ * How one agent check sees a page: control values replacing the user's, the colour scheme, and whether it draws as for
+ * the user (transcript previews collapsed like the app) instead of opening every body for the agent.
+ */
+export interface VisCheckView {
+  controls?: VisControls;
+  colorScheme?: VisColorScheme;
+  asUser?: boolean;
+}
 
 export const VisSnapshotKindSchema = z.enum(["start", "end"]);
 export type VisSnapshotKind = z.infer<typeof VisSnapshotKindSchema>;

@@ -1,4 +1,4 @@
-/* No production exports. Protect the vis frame bridge: the app's palette, injected control state, page-set controls and parent-synced controls, which frame messages become control changes (own focused frame, bounded id and JSON), frame heights, and when an agent's check page counts as settled. */
+/* No production exports. Protect the vis frame bridge: the app's palette, injected control state, page-set controls and parent-synced controls, which frame messages become control changes (own focused frame, bounded id and JSON), frame heights, when an agent's check page counts as settled, and the control overrides a check page hands its frame. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
@@ -84,9 +84,15 @@ function bridge(controls: Record<string, string>, options: Parameters<typeof fra
 }
 
 /** Runs the check page's script, as the headless browser would. */
-function host() {
-  const script = /<script>([\s\S]*?)<\/script>/u.exec(hostVisFrame("http://127.0.0.1:4000/daemon/vis/x/live/"))![1]!;
-  const frame = { contentWindow: {}, style: {} };
+function host(controls: Record<string, string> = {}) {
+  const script = /<script>([\s\S]*?)<\/script>/u.exec(hostVisFrame("http://127.0.0.1:4000/daemon/vis/x/live/", controls))![1]!;
+  const received: unknown[] = [];
+  const loads: Array<() => void> = [];
+  const frame = {
+    contentWindow: { postMessage: (message: unknown) => received.push(message) },
+    style: {},
+    addEventListener: (kind: string, handler: () => void) => { if (kind === "load") loads.push(handler); },
+  };
   const handlers: Array<(event: { source: unknown; data: unknown }) => void> = [];
   const time = clock();
   const page: Record<string, unknown> = {
@@ -97,7 +103,8 @@ function host() {
   page.window = page;
   runInNewContext(script, page);
   return {
-    frame, clock: time,
+    frame, clock: time, received,
+    load: () => loads.forEach(handler => handler()),
     settled: page[VIS_HOST_SETTLED_GLOBAL] as Promise<VisFrameSettle>,
     deliver: (source: unknown, data: unknown) => handlers.forEach(handler => handler({ source, data })),
   };
@@ -159,11 +166,16 @@ test("an in-flight fetch or request holds settling until it finishes, failed or 
   assert.equal(page.settledCount(), 1);
 });
 
-test("the user's card frame never watches for settling", () => {
+test("the user's card frame never watches for settling, but a check drawing as the user does", () => {
   const page = bridge({});
   page.dispatch("load");
   page.clock.advance(VIS_FRAME_QUIET_MS * 4);
   assert.deepEqual([page.watching, page.settledCount()], [false, 0]);
+
+  const check = bridge({}, { check: true });
+  check.dispatch("load");
+  check.clock.advance(VIS_FRAME_QUIET_MS);
+  assert.deepEqual([check.audience, check.settledCount()], ["user", 1]);
 });
 
 test("the check page settles on its own frame's word, or gives up as busy at the limit", async () => {
@@ -177,6 +189,19 @@ test("the check page settles on its own frame's word, or gives up as busy at the
   busy.deliver(busy.frame.contentWindow, { kind: "workbench-vis-height", height: 100 });
   busy.clock.advance(VIS_FRAME_SETTLE_LIMIT_MS);
   assert.equal(await busy.settled, "busy", "only its own frame's settled message counts");
+});
+
+test("a check page hands its control overrides to its frame once loaded, and a plain check page sends none", () => {
+  const overrides = { "closed record": "\"line\"", note: JSON.stringify("</script>") };
+  const overridden = host(overrides);
+  assert.deepEqual(overridden.received, []);
+  overridden.load();
+  // The page script runs in its own realm, so compare as data.
+  assert.deepEqual(JSON.parse(JSON.stringify(overridden.received)), [visFrameControlsMessage(overrides)]);
+
+  const plain = host();
+  plain.load();
+  assert.deepEqual(plain.received, []);
 });
 
 test("a framed page paints in the app's palette from the start and follows the card's changes, never another window's", () => {

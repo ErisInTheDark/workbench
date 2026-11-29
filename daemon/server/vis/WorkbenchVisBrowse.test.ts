@@ -1,4 +1,4 @@
-/* No production exports. Protect the vis browser's page (the served render framed in the card's sandbox; previews standalone with no network), waiting for the page to settle before a check, snapshot text, screenshot image references, surfaced Browse failures, and cleanup on end. */
+/* No production exports. Protect the vis browser's page (the served render framed in the card's sandbox; previews standalone with no network), waiting for the page to settle before a check, whole-height screenshots, per-check control overrides and colour scheme, snapshot text, screenshot image references, surfaced Browse failures, and cleanup on end. */
 import assert from "node:assert/strict";
 import { plainProcessLog } from "workbench-shared/process/process-log";
 import { access, readFile } from "node:fs/promises";
@@ -7,7 +7,8 @@ import test, { type TestContext } from "node:test";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import type { WorkbenchBrowseAgentScriptInlineRequest } from "workbench-shared/types";
 import { parseVisScreenshotImage } from "workbench-shared/workbench/vis/vis-contract";
-import { VIS_FRAME_SANDBOX, type VisFrameSettle } from "workbench-shared/workbench/vis/vis-frame";
+import { VIS_FRAME_MAX_HEIGHT, VIS_FRAME_SANDBOX, visFrameControlsMessage, type VisFrameSettle } from "workbench-shared/workbench/vis/vis-frame";
+import { readVisFrameQuery } from "workbench-shared/workbench/vis/vis-url";
 import WorkbenchVisBrowse from "./WorkbenchVisBrowse";
 
 const SESSION = "01234567-89ab-4cde-8f01-23456789abcd";
@@ -36,13 +37,20 @@ const reply = (stdout: string) => Response.json({ ok: true, durationMs: 1, exitC
 const json = (value: object) => `${JSON.stringify(value, null, 2)}\n`;
 
 const stepOf = (request: WorkbenchBrowseAgentScriptInlineRequest) =>
-  request.script.startsWith("open ") ? "open" : request.script.startsWith("```js") ? "settle" : "check";
+  request.script.startsWith("open ") ? "open"
+    : request.script.startsWith("```js") ? "settle"
+    : request.script.startsWith("viewport ") ? "size"
+    : "check";
 
-/** Answers each step of a check: opening the page, waiting for it to settle, then the snapshot or screenshot itself. */
-const steps = (check: object, settle: VisFrameSettle = "quiet") => (request: WorkbenchBrowseAgentScriptInlineRequest) => {
+/**
+ * Answers each step of a check: opening the page, waiting for it to settle (reporting the frame's height), sizing the
+ * viewport, then the snapshot or screenshot itself.
+ */
+const steps = (check: object, settle: VisFrameSettle = "quiet", height = 1_200) => (request: WorkbenchBrowseAgentScriptInlineRequest) => {
   const step = stepOf(request);
   if (step === "open") return reply(`${json({ url: "file:///page" })}${json({ viewport: true })}`);
-  return reply(json(step === "settle" ? { result: settle } : check));
+  if (step === "size") return reply(json({ viewport: true }));
+  return reply(json(step === "settle" ? { result: { settled: settle, height } } : check));
 };
 
 async function openedPage(request: WorkbenchBrowseAgentScriptInlineRequest) {
@@ -112,13 +120,54 @@ test("a check captures once the page settles, and says when it never did", async
   const assetUrl = "/api/transcript-assets/thread/shot.png";
   const quiet = await fixture(context, steps({ screenshot: "captured", assetUrl }));
   const settled = await quiet.browse.inspect(quiet.target, "screenshot");
-  assert.deepEqual(quiet.requests.map(stepOf), ["open", "settle", "check"]);
+  assert.deepEqual(quiet.requests.map(stepOf), ["open", "settle", "size", "check"]);
   assert.doesNotMatch(settled, /still changing/u);
 
   const busy = await fixture(context, steps({ tree: "[0-1] RootWebArea" }, "busy"));
   const snapshot = await busy.browse.inspect(busy.target, "snapshot");
   assert.ok(snapshot.startsWith("[0-1] RootWebArea\n"));
   assert.match(snapshot, /still changing/u);
+});
+
+test("a screenshot holds the whole frame in the viewport instead of stitching a full-page capture", async context => {
+  const assetUrl = "/api/transcript-assets/thread/shot.png";
+  const f = await fixture(context, steps({ screenshot: "captured", assetUrl }, "quiet", 2_480));
+  const output = await f.browse.inspect(f.target, "screenshot");
+  const [size, capture] = f.requests.slice(-2);
+  assert.equal(size!.script, "viewport 870 2480");
+  assert.equal(capture!.script, "screenshot");
+  assert.doesNotMatch(output, /taller/u);
+
+  const tall = await fixture(context, steps({ screenshot: "captured", assetUrl }, "quiet", VIS_FRAME_MAX_HEIGHT));
+  assert.match(await tall.browse.inspect(tall.target, "screenshot"), new RegExp(`taller than the ${VIS_FRAME_MAX_HEIGHT}px frame`, "u"));
+});
+
+test("a check emulates its asked colour scheme, and the next check clears it", async context => {
+  const f = await fixture(context, steps({ tree: "[0-1] RootWebArea" }));
+  await f.browse.inspect(f.target, "snapshot", { colorScheme: "dark" });
+  await f.browse.inspect(f.target, "snapshot");
+  const opens = f.requests.filter(request => stepOf(request) === "open").map(request => request.script.split("\n").at(-1));
+  assert.deepEqual(opens, ["emulate color-scheme dark", "emulate color-scheme clear"]);
+});
+
+test("a check can draw as the user sees the page while still waiting for it to settle", async context => {
+  const f = await fixture(context, steps({ tree: "[0-1] RootWebArea" }));
+  await f.browse.inspect(f.target, "snapshot", { asUser: true });
+  const frame = new URL(/<iframe [^>]*src="([^"]*)"/u.exec((await openedPage(f.requests[0]!)).html)![1]!.replaceAll("&amp;", "&"));
+  const query = readVisFrameQuery(frame.searchParams);
+  assert.equal(query.audience, "user");
+  assert.equal(query.check, true);
+  assert.deepEqual(f.requests.map(stepOf), ["open", "settle", "check"]);
+});
+
+test("control overrides reach only the check page that asked for them", async context => {
+  const f = await fixture(context, steps({ tree: "[0-1] RootWebArea" }));
+  await f.browse.inspect(f.target, "snapshot", { controls: { "closed record": "\"line\"" } });
+  const overridden = (await openedPage(f.requests[0]!)).html;
+  assert.ok(overridden.includes(JSON.stringify(visFrameControlsMessage({ "closed record": "\"line\"" }))));
+  await f.browse.inspect(f.target, "snapshot");
+  const plain = (await openedPage(f.requests.filter(request => stepOf(request) === "open")[1]!)).html;
+  assert.doesNotMatch(plain, /postMessage\(\{"kind"/u);
 });
 
 test("a screenshot without an image reports failure", async context => {

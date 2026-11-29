@@ -7,7 +7,7 @@
  *   last render and marks one in flight, and only a finished render replaces it. Live sessions survive reloads
  *   through storage and resume on start. Each session builds in its caller's project, another folder's `.wb.json`,
  *   or Workbench's kit, keeps its file's synced control state (which outlives the session), and has a headless browser
- *   agents check it in with that state, whose page follows every render. Observers see only render metadata; the
+ *   agents check it in with that state (or per-check overrides and colour scheme), whose page follows every render. Observers see only render metadata; the
  *   documents and the build root they load files from are served on request. Also screenshots skill component markup
  *   and MCP matcher tests in throwaway pages.
  */
@@ -16,7 +16,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import {
   isVisPath, VIS_MAX_DOCUMENT_LENGTH, VIS_MAX_SOURCE_BYTES, VisControlIdSchema, VisControlValueSchema,
-  type VisControls, type VisLiveSession, type VisProject, type VisSnapshot, type VisSnapshotKind, type VisThread,
+  type VisCheckView, type VisControls, type VisLiveSession, type VisProject, type VisSnapshot, type VisSnapshotKind, type VisThread,
 } from "workbench-shared/workbench/vis/vis-contract";
 import type { VisVariant } from "workbench-shared/workbench/vis/vis-url";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -157,7 +157,7 @@ export default class WorkbenchVisController {
    * Checks the session's latest render in its headless browser: an accessibility snapshot, or a screenshot sent to the
    * agent. A check right after an edit waits for its rebuild, and says when that build failed.
    */
-  async inspect(input: { threadId: string; cwd: string; rootPath: string; path: string }, kind: "snapshot" | "screenshot") {
+  async inspect(input: { threadId: string; cwd: string; rootPath: string; path: string }, kind: "snapshot" | "screenshot", view: VisCheckView = {}) {
     await this.start();
     const { display } = await this.#resolve(input.rootPath, input.cwd, input.path, false);
     const live = this.#findLive(input.threadId, display);
@@ -167,7 +167,7 @@ export default class WorkbenchVisController {
     if (!live.state.render) throw new Error(`${display} has not rendered yet; try again once it has.`);
     if (!this.#options.browse) throw new Error("Vis browser checks are unavailable.");
     const failure = live.state.failure;
-    const result = await this.#options.browse.inspect(this.#browseTarget(live), kind);
+    const result = await this.#options.browse.inspect(this.#browseTarget(live), kind, view);
     return failure ? `${result}The latest build failed, so this shows the last good render:\n${failure}\n` : result;
   }
 

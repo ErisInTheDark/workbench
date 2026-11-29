@@ -4,9 +4,11 @@
  * - VIS_FRAME_SANDBOX/VIS_STANDALONE_SANDBOX: frame sandboxes for served pages (same-origin only with the vis origin,
  *   never the app's) and for standalone documents (opaque).
  * - frameVisDocument: prepend the `window.wb` bridge, seeded with the file's synced control state, the app's palette and
- *   who is looking (VisAudience), to a rendered vis document; standalone pages also get a no-network policy.
- * - hostVisFrame: a page holding one served vis in the card's sandbox, sized by the height it reports, for headless checks;
- *   its VIS_HOST_SETTLED_GLOBAL promise resolves (VisFrameSettle) once the frame goes quiet or VIS_FRAME_SETTLE_LIMIT_MS passes.
+ *   who it draws for (VisAudience) and whether it reports settling for a check, to a rendered vis document; standalone
+ *   pages also get a no-network policy.
+ * - hostVisFrame: a page holding one served vis in the card's sandbox, sized by the height it reports, for headless checks,
+ *   optionally overriding control values for that page only; its VIS_HOST_SETTLED_GLOBAL promise resolves (VisFrameSettle)
+ *   once the frame goes quiet or VIS_FRAME_SETTLE_LIMIT_MS passes.
  * - VIS_FRAME_QUIET_MS: how long an agent's check frame must stay unchanged after load to count as settled.
  * - visFrameControlsMessage: the card's message relaying the file's control state into a running frame.
  * - visFrameThemeMessage: the card's message repainting a running frame in the app's palette.
@@ -72,7 +74,7 @@ const SETTLE_SCRIPT = `var nativeSet=window.setTimeout,nativeClear=window.clearT
  * an unchanged control keeps its identity for React's external-store reads. Embedded pages also report their content
  * height, since the opaque-origin frame cannot be measured from outside.
  */
-const BRIDGE_SCRIPT = (initial: string, theme: WorkbenchTheme | null, audience: VisAudience) => `<script>(function(){function post(m){parent.postMessage(m,"*");}`
+const BRIDGE_SCRIPT = (initial: string, theme: WorkbenchTheme | null, audience: VisAudience, check: boolean) => `<script>(function(){function post(m){parent.postMessage(m,"*");}`
   + `var root=document.documentElement;function theme(name){if(root&&typeof name==="string"&&/^[a-z-]{1,32}$/.test(name))root.setAttribute("data-workbench-theme",name);}`
   + `theme(${JSON.stringify(theme)});`
   + `var has=Object.prototype.hasOwnProperty;var values=${initial};var listeners=[];`
@@ -91,7 +93,7 @@ const BRIDGE_SCRIPT = (initial: string, theme: WorkbenchTheme | null, audience: 
   + `var next=Object.assign({},values);var changed=false;`
   + `Object.keys(data.controls).forEach(function(id){var json=data.controls[id];if(typeof json!=="string"||JSON.stringify(next[id])===json)return;`
   + `try{next[id]=JSON.parse(json);changed=true;}catch(error){}});if(changed){values=next;notify();}});`
-  + `if(parent===window)return;${audience === "agent" ? SETTLE_SCRIPT : ""}`
+  + `if(parent===window)return;${check ? SETTLE_SCRIPT : ""}`
   + `if(typeof ResizeObserver!=="function")return;var last=-1;`
   + `function report(){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==last){last=h;post({kind:"${HEIGHT_KIND}",height:h});}}`
   + `var observer=new ResizeObserver(report);observer.observe(document.documentElement);`
@@ -105,19 +107,23 @@ function controlsLiteral(controls: VisControls) {
   return `{${Object.entries(controls).map(([id, value]) => `${JSON.stringify(id)}:${value}`).join(",")}}`.replaceAll("<", "\\u003c");
 }
 
-/** Who looks at a framed page: the user's card, or the agent's headless checks. */
+/**
+ * Who a framed page draws for: the user's card, or the agent's headless checks (transcript previews open every body).
+ * An agent's check may also look as the user does.
+ */
 export type VisAudience = "user" | "agent";
 
 /**
  * The policy and bridge must come before anything the document runs, but after a doctype, which must stay first.
  * `theme` paints the page in the app's palette from its first frame; without one the page keeps the default palette.
+ * `check` makes the page report when it settles, for an agent's headless check; agent pages always do.
  * Served pages take their policy from the response header instead, which a meta policy could only narrow.
  */
-export function frameVisDocument(document: string, controls: VisControls, { audience = "user", served = false, theme = null }: {
-  audience?: VisAudience; served?: boolean; theme?: WorkbenchTheme | null;
+export function frameVisDocument(document: string, controls: VisControls, { audience = "user", check = audience === "agent", served = false, theme = null }: {
+  audience?: VisAudience; check?: boolean; served?: boolean; theme?: WorkbenchTheme | null;
 } = {}) {
   const doctype = /^\s*<!doctype[^>]*>/iu.exec(document);
-  const head = `${served ? "" : STANDALONE_CONTENT_POLICY}${BRIDGE_SCRIPT(controlsLiteral(controls), theme, audience)}`;
+  const head = `${served ? "" : STANDALONE_CONTENT_POLICY}${BRIDGE_SCRIPT(controlsLiteral(controls), theme, audience, check)}`;
   return doctype ? `${doctype[0]}${head}${document.slice(doctype[0].length)}` : `${head}${document}`;
 }
 
@@ -125,11 +131,17 @@ function attribute(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("\"", "&quot;").replaceAll("<", "&lt;");
 }
 
-/** Hosts the page the way the card does, so a check sees the card's origin rules and content height. */
-export function hostVisFrame(url: string) {
+/**
+ * Hosts the page the way the card does, so a check sees the card's origin rules and content height. `controls` replace
+ * synced values for this page only, relayed once the frame loads; the host never forwards control changes anywhere.
+ */
+export function hostVisFrame(url: string, controls: VisControls = {}) {
+  const relay = Object.keys(controls).length
+    ? `frame.addEventListener("load",function(){frame.contentWindow.postMessage(${JSON.stringify(visFrameControlsMessage(controls)).replaceAll("<", "\\u003c")},"*");});`
+    : "";
   return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}iframe{display:block;width:100%;height:${VIS_FRAME_MIN_HEIGHT}px;border:0}</style></head>`
     + `<body><iframe sandbox="${VIS_FRAME_SANDBOX}" src="${attribute(url)}" title="vis"></iframe>`
-    + `<script>(function(){var frame=document.querySelector("iframe");addEventListener("message",function(event){`
+    + `<script>(function(){var frame=document.querySelector("iframe");${relay}addEventListener("message",function(event){`
     + `var data=event.data;if(event.source!==frame.contentWindow||!data||data.kind!=="${HEIGHT_KIND}"||typeof data.height!=="number"||!isFinite(data.height))return;`
     + `frame.style.height=Math.min(${VIS_FRAME_MAX_HEIGHT},Math.max(${VIS_FRAME_MIN_HEIGHT},Math.ceil(data.height)))+"px";});`
     + `window.${VIS_HOST_SETTLED_GLOBAL}=new Promise(function(resolve){setTimeout(function(){resolve("busy");},${VIS_FRAME_SETTLE_LIMIT_MS});`
