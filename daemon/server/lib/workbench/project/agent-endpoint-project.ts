@@ -1,8 +1,8 @@
 /*
  * Exports:
- * - AgentEndpointProjectResolution: validated cwd, project, and owning root.
+ * - AgentEndpointProjectResolution: validated cwd, project, owning root, and other projects sharing that deepest root.
  * - resolveAgentEndpointProjectFromProjects: resolve cwd against a supplied catalogue without admitting excluded checkouts;
- *   an owner project breaks ties between projects sharing the deepest matching root.
+ *   an owner project breaks ties between projects sharing the deepest matching root, and the rest are reported.
  * - AgentEndpointProjectResolverOptions: endpoint label and the thread whose project wins shared-root ties.
  * - AgentEndpointProjectResolver: catalogue-owned cwd resolution port.
  */
@@ -19,6 +19,8 @@ export interface AgentEndpointProjectResolution {
   cwd: string;
   project: ResolvedProject;
   root: ResolvedProject["roots"][number];
+  /** Other projects whose root ties with the deepest root containing cwd, such as a workspace including a git checkout. Absent means none. */
+  sharedRootProjectIds?: ProjectId[];
 }
 
 export interface AgentEndpointProjectResolverOptions {
@@ -87,10 +89,12 @@ async function findProjectMatchForCwd(
 
   const [deepest, ...rest] = matches.sort((left, right) => right.rootPath.length - left.rootPath.length);
   if (!deepest) return null;
-  const tied = rest.filter(match => match.rootPath.length === deepest.rootPath.length);
-  if (!tied.length || !ownerProjectId) return deepest;
-  const owner = await ownerProjectId();
-  return [deepest, ...tied].find(match => match.project.id === owner) ?? deepest;
+  const tied = [deepest, ...rest.filter(match => match.rootPath.length === deepest.rootPath.length)];
+  const owner = tied.length > 1 && ownerProjectId ? await ownerProjectId() : null;
+  const chosen = tied.find(match => match.project.id === owner) ?? deepest;
+  const shared = new Set(tied.map(match => match.project.id));
+  shared.delete(chosen.project.id);
+  return { match: chosen, sharedRootProjectIds: Array.from(shared) };
 }
 
 async function findOwningResolvedRoot(project: ResolvedProject, cwd: string) {
@@ -133,10 +137,11 @@ export async function resolveAgentEndpointProjectFromProjects(
     if (parent === ancestor) break;
     ancestor = parent;
   }
-  const projectMatch = await findProjectMatchForCwd(projects, resolvedCwd, ownerProjectId);
-  if (!projectMatch) {
+  const found = await findProjectMatchForCwd(projects, resolvedCwd, ownerProjectId);
+  if (!found) {
     throw new Error(`${endpointName} cwd must be inside a discovered Workbench project.`);
   }
+  const projectMatch = found.match;
   if (linkedRoot && !projectMatch.project.roots.some(root =>
     normalizeComparablePath(root.rootPath) === normalizeComparablePath(linkedRoot))) {
     throw new Error(`${endpointName} cwd belongs to an unregistered project location.`);
@@ -152,5 +157,6 @@ export async function resolveAgentEndpointProjectFromProjects(
     cwd: resolvedCwd,
     project,
     root,
+    sharedRootProjectIds: found.sharedRootProjectIds,
   };
 }

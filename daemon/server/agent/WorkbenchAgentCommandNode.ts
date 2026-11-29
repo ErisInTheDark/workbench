@@ -718,13 +718,16 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         const request = WorkbenchStoreCommandRequestSchema.parse(body);
         signal.throwIfAborted();
         if (request.action === "set") {
-          await projectStore.setFromCwd(request.cwd, request.key, request.value);
-          return new Response(`Saved ${request.key}.\n`, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+          const projectId = await projectStore.setFromCwd(request.cwd, request.key, request.value);
+          return new Response(`Saved ${request.key} to project ${projectId}.\n`, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
         }
-        const value = await projectStore.getFromCwd(request.cwd, request.key);
-        return value === null
-          ? Response.json({ error: `Store key ${request.key} is not set for this project.` }, { status: 404 })
-          : new Response(`${value}\n`, { headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" } });
+        const found = await projectStore.getFromCwd(request.cwd, request.key);
+        if (found.value !== null) {
+          return new Response(`${found.value}\n`, { headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" } });
+        }
+        const [checked, ...alsoChecked] = found.projectIds;
+        const also = alsoChecked.length ? ` (also checked ${alsoChecked.join(", ")})` : "";
+        return Response.json({ error: `Store key ${request.key} is not set in project ${checked}${also}.` }, { status: 404 });
       },
       executeRepoWarm: async (body, signal) => await repo.warm(body, signal),
       executeWebRequest: async (body, signal) => {
