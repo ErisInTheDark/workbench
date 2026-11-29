@@ -52,6 +52,7 @@ export type WorkbenchAgentCommandResponseKind =
   | "json"
   | "native"
   | "reload-dirt"
+  | "reload-ownership"
   | "daemon-reload"
   | "subagent-create"
   | "subagent-list"

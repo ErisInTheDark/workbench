@@ -63,6 +63,8 @@ import { formatUntrustedRemoteOutput } from "../network/network-untrusted-output
 import { WorkbenchNetworkRequestSchema } from "../lib/workbench/commands/network-command-definitions";
 import { WebCommandRequestSchema } from "../lib/workbench/commands/web-command-definitions";
 import { HtmlCommandRequestSchema } from "../lib/workbench/commands/html-command-definitions";
+import { WorkbenchReloadOwnershipRequestSchema } from "../lib/workbench/commands/reload-command-definitions";
+import path from "node:path";
 
 const ThreadSummaryRequestSchema = z.object({ threadIds: z.array(z.string().trim().min(1)).min(1).max(64) }).passthrough();
 
@@ -761,6 +763,33 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         };
       },
       readReloadDirtSnapshot: () => reloadDirt.getSnapshot(),
+      executeReloadOwnership: async (body, signal) => {
+        const request = WorkbenchReloadOwnershipRequestSchema.parse(body);
+        if (request.action === "owns") {
+          const owned = reloadDirt.ownedSources(request.scope);
+          if (owned) return Response.json({ kind: "owns", ...owned });
+          const scopes = reloadDirt.getCatalog().map(({ scope }) => scope).join(", ");
+          return Response.json({ error: `Unknown reload scope ${request.scope}. Loaded scopes: ${scopes}.` }, { status: 400 });
+        }
+        let absolutePaths = request.action === "paths" ? request.paths : [];
+        if (request.action === "claimed") {
+          const { identity } = await nativeTarget(request.threadId, request.cwd);
+          const arc = await gitArc.findLifecycleState(identity.projectId, identity.threadId);
+          if (arc?.phase !== "active") return Response.json({ error: "This thread has no active Git arc claims." }, { status: 400 });
+          absolutePaths = arc.members.flatMap(member => member.claimedPaths.map(claimedPath => path.resolve(member.repoRoot, claimedPath)));
+        }
+        signal.throwIfAborted();
+        // Reload ownership is the running checkout's; files of other repositories cannot dirty it.
+        const checkout = context.legacyMigrationProjectRoot;
+        const sourcePaths: string[] = [];
+        const outside: string[] = [];
+        for (const absolutePath of absolutePaths) {
+          const relative = path.relative(checkout, absolutePath).replace(/\\/gu, "/");
+          if (!relative || relative.startsWith("../") || path.isAbsolute(relative)) outside.push(absolutePath);
+          else sourcePaths.push(relative);
+        }
+        return Response.json({ kind: "owners", ...reloadDirt.owners(sourcePaths), outside });
+      },
       requestManagedThread: async (request, signal, lifetimeSignal) => request.method?.startsWith("workbench/thread/")
         ? await threadState.handleManagedThreadRequest(request)
         : request.method === "workbench/message"

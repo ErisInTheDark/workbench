@@ -11,6 +11,7 @@ import type { WorkbenchSubagentSummary } from "workbench-shared/types";
 import { createGitArcOperationRejected, formatGitArcFailureReceipt, GitArcFailureEnvelopeSchema } from "workbench-shared/workbench/git/git-arc-failures";
 import type { GitArcMcpResult } from "workbench-shared/workbench/git/git-arc-mcp-result";
 import { SUBAGENT_IDENTITIES_KEY } from "workbench-shared/workbench/thread/subagent-identity";
+import { z } from "workbench-shared/schema";
 
 /** JSON answers up to this size print indented; larger ones print as the daemon sent them. */
 const PRETTY_JSON_MAX_CHARS = 256 * 1_024;
@@ -73,6 +74,10 @@ function adaptResponse({ formatTool = id => `\`${id}\``, httpOk, request, text }
         return scope ? [scope] : [];
       }) : [];
       return succeeded(scopes.join("\n"));
+    }
+    case "reload-ownership": {
+      const ownership = ReloadOwnershipResponseSchema.safeParse(payload);
+      return ownership.success ? succeeded(renderReloadOwnership(ownership.data)) : raw(text);
     }
     case "thread-title-get": {
       const title = readString(payload, "title");
@@ -157,6 +162,40 @@ function adaptBrowseSessionControl(
     return succeeded(`Browse session ${session} was already stopped.`);
   }
   return succeeded(action === "forget" ? `Forgot Browse session ${session}` : `Stopped Browse session ${session}`);
+}
+
+const ReloadOwnerScopeSchema = z.object({
+  dependantScopes: z.array(z.string()).optional(),
+  description: z.string(),
+  destructive: z.boolean(),
+  paths: z.array(z.string()),
+  scope: z.string(),
+});
+const ReloadOwnershipResponseSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("owners"), outside: z.array(z.string()), owners: z.array(ReloadOwnerScopeSchema), unowned: z.array(z.string()) }),
+  ReloadOwnerScopeSchema.extend({ kind: z.literal("owns"), boundaryPatterns: z.array(z.string()) }),
+]);
+type ReloadOwnershipResponse = z.infer<typeof ReloadOwnershipResponseSchema>;
+
+function renderReloadOwnership(response: ReloadOwnershipResponse) {
+  const heading = ({ dependantScopes = [], description, destructive, scope }: z.infer<typeof ReloadOwnerScopeSchema>) => [
+    scope,
+    ...destructive ? [`DESTRUCTIVE: ${description}`] : [],
+    ...dependantScopes.length ? [`(also reloads ${dependantScopes.join(", ")})`] : [],
+  ].join("  ");
+  const group = (title: string, paths: readonly string[]) => paths.length ? [title, ...paths.map(sourcePath => `  ${sourcePath}`)] : [];
+  if (response.kind === "owns") {
+    return [
+      ...group(heading(response), response.paths.length ? response.paths : ["(no loaded files)"]),
+      ...group("boundary patterns (any matching file):", response.boundaryPatterns),
+    ].join("\n");
+  }
+  const lines = [
+    ...response.owners.flatMap(owner => group(heading(owner), owner.paths)),
+    ...group("no reload scope:", response.unowned),
+    ...group("outside the running Workbench checkout:", response.outside),
+  ];
+  return lines.length ? lines.join("\n") : "No files given.";
 }
 
 function adaptDaemonReload(payload: Record<string, unknown> | null, fallback: string) {

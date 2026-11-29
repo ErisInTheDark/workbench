@@ -76,6 +76,7 @@ also available:
 
 ### Other available wb cli useful for workbench dev
 
+- `wb dirt [--claimed | --owns <scope> | -- <path>...]` lists reload scopes the workspace, your claims or given files need; `--owns` lists a scope's files
 - `wb ports` lists active Workbench listeners by port, domain, and protocol
 - `wb transcript` read-only search and inspection of stored canonical transcripts, INCLUDING tool calls. less token efficient than thread recall, but thread recall is narrative-only
 - `wb stats` diagnostics for claim, feedback, and tool-usage

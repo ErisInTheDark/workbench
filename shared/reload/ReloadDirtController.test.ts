@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests protect transferred pending state, stale-refresh cancellation, completed-scope cleanup, watcher coalescing, Git-backed partial baselines, deletion, and dependency dirt.
+ * No production exports. Tests protect transferred pending state, stale-refresh cancellation, completed-scope cleanup, watcher coalescing, Git-backed partial baselines, deletion, dependency dirt, and source ownership queries.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -302,6 +302,39 @@ test("an incoming lockfile predicts the install scope even though no source path
   });
   assert.deepEqual((await controller.predict(["pnpm-lock.yaml"], "upstream")).map(({ scope }) => scope), ["client:install"]);
   assert.deepEqual(await controller.predict(["docs/notes.md"], "upstream"), []);
+  await controller.dispose();
+});
+
+test("ownership queries name the scopes a path would dirty by sources, boundary patterns and the install lockfile", async () => {
+  const process: ReloadDirtSourceDescriptor = {
+    ...descriptor, description: "Process", destructive: true, paths: [], scope: "client:process",
+    boundaryPatterns: ["/package.json", "!**/node_modules/**"],
+  };
+  const install: ReloadDirtSourceDescriptor = { ...descriptor, description: "Install", paths: [], scope: "client:install" };
+  const descriptors = [descriptor, process, install];
+  const controller = new ReloadDirtController({
+    dependencySources: [{ kind: "install", scope: "client:install" }],
+    getSourceState: () => ({ dependantClosure: scopes => scopes.includes("client:core") ? [...scopes, "client:view"] : [...scopes], descriptors }),
+    repoRoot: "C:/repo",
+    repository: new ControlledRepository(),
+    snapshotRef: "refs/worktree/workbench/test-reload-snapshot",
+    watchSource: (() => ({ close: () => {}, on: () => {} })) as never,
+  }, {
+    ...transferredState(),
+    baselines: new Map(descriptors.map(({ scope }) => [scope, "base-snapshot"])),
+    descriptors: new Map(descriptors.map(entry => [entry.scope, entry])),
+  });
+  assert.deepEqual(controller.owners(["app/core.ts", "package.json", "pnpm-lock.yaml", "package/package.json"]), {
+    owners: [
+      { dependantScopes: ["client:view"], description: "Core", destructive: false, scope: "client:core", paths: ["app/core.ts"] },
+      { dependantScopes: [], description: "Process", destructive: true, scope: "client:process", paths: ["package.json"] },
+      { dependantScopes: [], description: "Install", destructive: false, scope: "client:install", paths: ["pnpm-lock.yaml"] },
+    ],
+    unowned: ["package/package.json"],
+  });
+  assert.deepEqual(controller.ownedSources("client:install")?.paths, ["pnpm-lock.yaml"]);
+  assert.deepEqual(controller.ownedSources("client:process")?.boundaryPatterns, ["/package.json", "!**/node_modules/**"]);
+  assert.equal(controller.ownedSources("client:missing"), null);
   await controller.dispose();
 });
 

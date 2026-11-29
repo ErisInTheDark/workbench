@@ -1,7 +1,10 @@
 /*
  * Exports:
+ * - WorkbenchReloadOwnershipRequestSchema/WorkbenchReloadOwnershipRequest: the daemon's reload ownership query, by claims, paths or scope.
  * - createWorkbenchReloadCommands: build hidden user-owned reload and dirt CLI contracts from the live dirt catalog.
  */
+import path from "node:path";
+
 import { z } from "workbench-shared/schema";
 
 import type { DaemonReloadScope } from "workbench-shared/types";
@@ -10,9 +13,48 @@ import {
   type DaemonReloadScopeDescriptor,
   resolveDaemonReloadSelections,
 } from "workbench-shared/workbench/daemon-reload";
-import { defineWorkbenchAgentCommand, getWorkbenchAgentCommand, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
+import {
+  defineWorkbenchAgentCommand, getWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand,
+} from "./workbench-agent-command-definition";
 
 type ReloadAccess = DaemonReloadScopeDescriptor["access"];
+
+const MAX_OWNERSHIP_PATHS = 500;
+
+/** `paths` are absolute; the daemon reads them against the checkout it runs from. */
+export const WorkbenchReloadOwnershipRequestSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("claimed"), cwd: z.string().min(1), threadId: z.string().min(1) }).strict(),
+  z.object({ action: z.literal("paths"), paths: z.array(z.string().min(1)).min(1).max(MAX_OWNERSHIP_PATHS) }).strict(),
+  z.object({ action: z.literal("owns"), scope: z.string().min(1) }).strict(),
+]);
+export type WorkbenchReloadOwnershipRequest = z.infer<typeof WorkbenchReloadOwnershipRequestSchema>;
+
+const dirtInput = z.object({
+  claimed: z.boolean().optional(),
+  owns: z.string().min(1).optional(),
+  paths: z.array(z.string().min(1)).min(1).max(MAX_OWNERSHIP_PATHS).optional(),
+}).strict();
+
+function parseDirtCliArgs(args: string[]) {
+  const paths: string[] = [];
+  let claimed = false;
+  let owns: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index]!;
+    if (argument === "--") {
+      paths.push(...args.slice(index + 1));
+      break;
+    }
+    if (argument === "--claimed") claimed = true;
+    else if (argument === "--owns") {
+      owns = args[index + 1];
+      if (!owns || owns.startsWith("--")) throw new Error("--owns needs a scope.");
+      index += 1;
+    } else if (argument.startsWith("--")) throw new Error(`Unexpected argument: ${argument}`);
+    else paths.push(argument);
+  }
+  return { ...(claimed ? { claimed } : {}), ...(owns ? { owns } : {}), ...(paths.length ? { paths } : {}) };
+}
 
 function buildReloadRequest(input: { all?: boolean; scopes?: readonly DaemonReloadScope[]; unsafe?: boolean }) {
   return {
@@ -75,18 +117,26 @@ export function createWorkbenchReloadCommands(catalog: readonly DaemonReloadScop
     buildRequest(input) { return buildReloadRequest(input); },
   });
   const dirt = defineWorkbenchAgentCommand({
-    description: "List reload scopes required by the current workspace dirt.",
+    description: "List reload scopes the workspace's current changes need, or that claimed or given files would need once edited, or the files one scope owns.",
     helpGroups: [],
     mcpDeferred: true,
     hideFromRootHelp: true,
-    inputSchema: z.object({}).strict(),
-    usage: "wb dirt",
+    inputSchema: dirtInput,
+    usage: "wb dirt [--claimed | --owns <scope> | [--] <path>...]",
     words: ["dirt"],
-    parseCliArgs(args) {
-      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
-      return {};
+    parseCliArgs: parseDirtCliArgs,
+    buildRequest(input, context) {
+      if ([input.claimed, input.owns, input.paths].filter(Boolean).length > 1) throw new Error("Use only one of --claimed, --owns or paths.");
+      if (input.claimed) {
+        return postWorkbenchAgentCommand("/api/daemon/dirt/owners", { action: "claimed", ...managedWorkbenchAgentCommandBody(context) }, "reload-ownership");
+      }
+      if (input.owns) return postWorkbenchAgentCommand("/api/daemon/dirt/owners", { action: "owns", scope: input.owns }, "reload-ownership");
+      if (input.paths) {
+        const paths = input.paths.map(sourcePath => path.resolve(context.cwd, sourcePath));
+        return postWorkbenchAgentCommand("/api/daemon/dirt/owners", { action: "paths", paths }, "reload-ownership");
+      }
+      return getWorkbenchAgentCommand("/api/daemon/dirt", "reload-dirt");
     },
-    buildRequest() { return getWorkbenchAgentCommand("/api/daemon/dirt", "reload-dirt"); },
   });
   return [reload, dirt] as const;
 }

@@ -5,8 +5,9 @@
  * - ReloadDependencySource: dependency-backed dirt; `loaded` closures that lost a package since process start (added packages
  *   are never stale), `install` lockfile drift.
  * - ReloadDirtControllerOptions: snapshot, watcher, dependency, schema manifest and dynamic-source ports.
+ * - ReloadDirtOwnership/ReloadDirtOwnedSources: which loaded scopes own given paths, and what one scope owns.
  * - default ReloadDirtController: reconcile source content against per-scope Git baselines, mark schema migrations a
- *   reload would apply, and predict the dirt an incoming change set would cause.
+ *   reload would apply, predict the dirt an incoming change set would cause, and answer source ownership queries.
  */
 import { type watch } from "node:fs";
 
@@ -58,6 +59,16 @@ export type ReloadDependencySource =
   | { kind: "install"; scope: WorkbenchReloadScope };
 
 const DEPENDENCY_LOCKFILES = ["pnpm-lock.yaml", "node_modules/.pnpm/lock.yaml"];
+const WANTED_LOCKFILE = "pnpm-lock.yaml";
+
+/** Each owning scope lists the given paths it owns; `unowned` paths would dirty no scope. */
+export interface ReloadDirtOwnership {
+  owners: Array<ReloadDirtScope & { paths: string[] }>;
+  unowned: string[];
+}
+
+/** One scope's loaded sources; boundary patterns also claim any worktree path they match. */
+export type ReloadDirtOwnedSources = ReloadDirtScope & { boundaryPatterns: string[]; paths: string[] };
 
 export interface ReloadDirtControllerOptions {
   connectSourceObserver?(observe: (scope: WorkbenchReloadScope, sourcePath: string) => void): () => void;
@@ -113,6 +124,14 @@ function mergeDescriptorSources(
 function boundaryMatcher(descriptor: ReloadDirtSourceDescriptor) {
   const patterns = descriptor.boundaryPatterns ?? [];
   return patterns.length ? createGitignoreMatcher(patterns.join("\n")) : null;
+}
+
+/** Whether a changed path would dirty the scope: a loaded source, a boundary-pattern match, or the lockfile its install reads. */
+function sourceOwner(descriptor: ReloadDirtSourceDescriptor, installs: boolean) {
+  const matcher = boundaryMatcher(descriptor);
+  return (sourcePath: string) => descriptor.paths.includes(sourcePath)
+    || Boolean(matcher?.matches(sourcePath))
+    || (installs && sourcePath === WANTED_LOCKFILE);
 }
 
 export default class ReloadDirtController {
@@ -461,20 +480,56 @@ export default class ReloadDirtController {
     const state = this.requireState();
     const sourceState = this.options.getSourceState();
     const incoming = new Set(incomingPaths);
-    const installScopes = new Set(incoming.has("pnpm-lock.yaml")
-      ? (this.options.dependencySources ?? []).filter(({ kind }) => kind === "install").map(({ scope }) => scope)
-      : []);
+    const installScopes = this.installScopes();
     const predicted: ReloadDirtScope[] = [];
     for (const descriptor of state.descriptors.values()) {
-      const matcher = boundaryMatcher(descriptor);
-      const owns = (sourcePath: string) => descriptor.paths.includes(sourcePath) || Boolean(matcher?.matches(sourcePath));
-      if (!installScopes.has(descriptor.scope) && !incomingPaths.some(owns)) continue;
+      const owns = sourceOwner(descriptor, installScopes.has(descriptor.scope));
+      if (!incomingPaths.some(owns)) continue;
       const baseline = state.baselines.get(descriptor.scope) ?? state.snapshotCommit;
       predicted.push(await this.describeDirtyScope(sourceState, descriptor, baseline, target,
         manifest => incoming.has(manifest.path) && owns(manifest.path), signal));
       signal?.throwIfAborted();
     }
     return predicted;
+  }
+
+  /** The loaded scopes that changing these repository-relative paths would dirty, by the same ownership `predict` uses. */
+  owners(sourcePaths: readonly string[]): ReloadDirtOwnership {
+    const sourceState = this.options.getSourceState();
+    const installScopes = this.installScopes();
+    const owned = new Set<string>();
+    const owners: ReloadDirtOwnership["owners"] = [];
+    for (const descriptor of this.requireState().descriptors.values()) {
+      const paths = sourcePaths.filter(sourceOwner(descriptor, installScopes.has(descriptor.scope)));
+      if (!paths.length) continue;
+      for (const sourcePath of paths) owned.add(sourcePath);
+      owners.push({ ...this.describeScope(sourceState, descriptor), paths });
+    }
+    return { owners, unowned: sourcePaths.filter(sourcePath => !owned.has(sourcePath)) };
+  }
+
+  /** What one loaded scope owns, or null when no such scope is loaded. */
+  ownedSources(scope: WorkbenchReloadScope): ReloadDirtOwnedSources | null {
+    const descriptor = this.requireState().descriptors.get(scope);
+    if (!descriptor) return null;
+    return {
+      ...this.describeScope(this.options.getSourceState(), descriptor),
+      boundaryPatterns: [...descriptor.boundaryPatterns ?? []],
+      paths: [...descriptor.paths, ...this.installScopes().has(scope) ? [WANTED_LOCKFILE] : []],
+    };
+  }
+
+  private installScopes() {
+    return new Set((this.options.dependencySources ?? []).filter(({ kind }) => kind === "install").map(({ scope }) => scope));
+  }
+
+  private describeScope(sourceState: ReloadDirtSourceState, descriptor: ReloadDirtSourceDescriptor): ReloadDirtScope {
+    return {
+      dependantScopes: sourceState.dependantClosure([descriptor.scope]).filter((candidate) => candidate !== descriptor.scope),
+      description: descriptor.description,
+      destructive: descriptor.destructive === true,
+      scope: descriptor.scope,
+    };
   }
 
   private async describeDirtyScope(
@@ -485,12 +540,7 @@ export default class ReloadDirtController {
     migrates: (manifest: ReloadSchemaManifest) => boolean,
     signal?: AbortSignal,
   ): Promise<ReloadDirtScope> {
-    const scope: ReloadDirtScope = {
-      dependantScopes: sourceState.dependantClosure([descriptor.scope]).filter((candidate) => candidate !== descriptor.scope),
-      description: descriptor.description,
-      destructive: descriptor.destructive === true,
-      scope: descriptor.scope,
-    };
+    const scope = this.describeScope(sourceState, descriptor);
     for (const manifest of this.options.schemaManifests ?? []) {
       if (!migrates(manifest)) continue;
       const migration = schemaMigrationBetween(manifest,

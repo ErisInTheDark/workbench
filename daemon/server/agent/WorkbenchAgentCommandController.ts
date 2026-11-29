@@ -84,6 +84,8 @@ interface WorkbenchAgentDirectPort {
   executeSessionRequest(request: { body: Buffer; method: string; url: string }, signal: AbortSignal): Promise<Response>;
   getReloadScopeCatalog?: () => readonly DaemonReloadScopeDescriptor[];
   readReloadDirtSnapshot?: () => WorkbenchReloadDirtSnapshot;
+  /** `wb dirt` ownership queries: which scopes claimed or given files need, or what one scope owns. */
+  executeReloadOwnership?: (body: object, signal: AbortSignal) => Promise<Response>;
   /** `signal` is the caller's; a subagent wait ends as soon as it aborts. */
   requestManagedThread?: (message: JsonRpcRequest, signal?: AbortSignal, lifetimeSignal?: AbortSignal) => Promise<JsonRpcResponse>;
   workbenchProjectRoot?: string;
@@ -540,6 +542,10 @@ export default class WorkbenchAgentCommandController {
     if (request.path === "/api/daemon/dirt") {
       if (!this.direct.readReloadDirtSnapshot) throw new Error("Reload dirt is not configured.");
       return Response.json(this.direct.readReloadDirtSnapshot());
+    }
+    if (request.path === "/api/daemon/dirt/owners" && request.body) {
+      if (!this.direct.executeReloadOwnership) throw new Error("Reload dirt is not configured.");
+      return await this.direct.executeReloadOwnership(request.body, signal);
     }
     if (request.path === "/api/daemon/reload" && request.body) {
       const admission = await this.fetchRequest(this.resolveUrl(request.path), this.buildRequestInit(request, signal));
