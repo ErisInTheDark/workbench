@@ -1,12 +1,14 @@
 /*
  * Exports:
- * - foldCardBlocks: fold the steps leading into a card into that card's history (retried arc starts, restacks and
- *   proposals, proposal lead-ins, the todo listing before a change), then stitch back-to-back cards of one family (Git arc,
+ * - foldCardBlocks: fold the steps leading into a card into that card's history (failed attempts right before a card's
+ *   success, retried arc starts, restacks and proposals, proposal lead-ins, the todo listing before a change), then stitch
+ *   back-to-back cards of one family (Git arc,
  *   todo, one skill's card family) into one card.
  * - isCardBlock: a block drawn as one foldable card, which a later fold or stitch may absorb.
  * - getCardFoldAnchor: the card a folded or stitched block grew from.
  */
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
+import { foldCardRetries } from "./thread-card-retries";
 import { foldGitArcHistories, isGitArcCall } from "./thread-git-arc-retries";
 import { getRenderableBlockItems, type ThreadRenderableBlock } from "./thread-render-blocks";
 import { foldTodoLeadIns, isTodoCall } from "./thread-todo-folds";
@@ -49,7 +51,7 @@ function stitchCards(blocks: readonly ThreadRenderableBlock[]): ThreadRenderable
 }
 
 export function foldCardBlocks(blocks: readonly ThreadRenderableBlock[]): ThreadRenderableBlock[] {
-  return stitchCards(foldTodoLeadIns(foldGitArcHistories(blocks)));
+  return stitchCards(foldTodoLeadIns(foldGitArcHistories(foldCardRetries(blocks))));
 }
 
 /** The card a folded or stitched block grew from, so it can move in from where that card sat. */

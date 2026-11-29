@@ -3,7 +3,7 @@
  * - ThreadStepProgress: a step's state and timing, which the row turns into a spinner or a (live) duration.
  * - default ThreadStepRow: one step of work as a single line: kind icon, what happened (a tensed label and its subject, or a
  *   custom summary), then trailing meta ending in the step's progress; a step with detail opens it on tap (or starts open
- *   under ThreadExpandedContext), and its line may be a drag source. Its lead and
+ *   under ThreadExpandedContext; or as its owner controls it), and its line may be a drag source. Its lead and
  *   meta are marked `data-thread-step-part` for entry motion; while in progress its words shimmer at medium weight.
  */
 "use client";
@@ -59,6 +59,8 @@ export default function ThreadStepRow({
   lineDrag,
   live = false,
   meta,
+  onOpenChange,
+  open,
   progress,
   renderContent,
   subject,
@@ -81,6 +83,9 @@ export default function ThreadStepRow({
   live?: boolean;
   /** Trailing details before the progress (totals, counts), dot-separated; they never wrap under the summary. */
   meta?: readonly ReactNode[];
+  /** Controls the detail's open state, for owners that also open it from elsewhere; `onOpenChange` hears taps on the line. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   progress?: ThreadStepProgress;
   renderContent?: () => ReactNode;
   /** What the label happened to; truncates first. */
@@ -141,6 +146,8 @@ export default function ThreadStepRow({
       leading={marker}
       leadingClassName={iconClassName}
       leadingLabel={iconLabel}
+      onToggle={onOpenChange ? event => onOpenChange(event.currentTarget.open) : undefined}
+      open={open}
       renderContent={renderContent}
       summary={line}
       summaryClassName={SUMMARY_CLASS}

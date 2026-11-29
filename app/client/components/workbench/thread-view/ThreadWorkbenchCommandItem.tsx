@@ -41,7 +41,8 @@ import {
 } from "./ThreadGitArcCollapsedSummary";
 import ThreadGitArcItem from "./ThreadGitArcItem";
 import ThreadGitArcWaitItem from "./ThreadGitArcWaitItem";
-import { ThreadMcpDownloadCard } from "./ThreadPermissionRequest";
+import { ThreadMcpDownloadCard, ThreadMcpEditSubscriptionCard } from "./ThreadPermissionRequest";
+import { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import ThreadAgentMessageBody from "./ThreadAgentMessageBody";
 import ThreadAgentMessageItem, { ThreadAgentMessageBubble, ThreadAgentMessageTarget } from "./ThreadAgentMessageItem";
 import MarkdownRender from "../../ui/MarkdownRender";
@@ -170,6 +171,13 @@ export default function ThreadWorkbenchCommandItem({
       <ThreadMcpDownloadCard server={operation.server} url={operation.url} name={operation.name} output={output}
         outcome={outcome === "inProgress" ? "inProgress" : outcome === "completed" ? "completed" : "failed"} />
     </div>;
+  }
+  if (operation.kind === "mcpEditSubscription" && (outcome === "inProgress" || outcome === "completed")) {
+    const subject = WorkbenchPermissionSubject.read(item.result?.structuredContent);
+    return (
+      <ThreadMcpEditSubscriptionCard agents={{ threadId, subagents: subagentScope.subagents }} deliveryDetails={operation.deliveryDetails}
+        outcome={outcome} subscription={subject?.kind === "mcpSubscription" ? subject : null} />
+    );
   }
   if (operation.kind === "threadTitle") {
     return <ThreadTitleCommandItem failureText={output} outcome={outcome} title={operation.title} />;

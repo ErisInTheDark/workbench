@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadEventSubscriptionPanel: the MCP event subscriptions a thread holds with their settings and delivery details, each removable, with a hold-to-confirm
+ * - default ThreadEventSubscriptionPanel: the MCP event subscriptions a thread holds, by title when they have one, with their settings and delivery details, each removable, with a hold-to-confirm
  *   remove for all of them; without `onRemove` it is the read-only list the live status tooltip shows.
  */
 "use client";
@@ -62,7 +62,8 @@ export default function ThreadEventSubscriptionPanel({ onRemove, subscriptions }
         return <li className={`flex min-w-0 items-center gap-2 px-2 ${pending ? "opacity-60" : ""}`} key={subscription.id}>
           <CalendarClockIcon className="shrink-0 text-fg/muted" size={14} />
           <div className="min-w-0 flex-1 py-1">
-            <p className="m-0 truncate text-[0.86em] text-text">
+            {subscription.title ? <p className="m-0 truncate text-[0.86em] font-medium text-text">{subscription.title}</p> : null}
+            <p className={`m-0 truncate ${subscription.title ? "text-[0.72em] text-fg/muted" : "text-[0.86em] text-text"}`}>
               <span className="font-medium">{subscription.server}</span>{" "}
               <span className="font-mono text-[0.92em]">{WorkbenchThreadEventSubscription.eventLabel(subscription)}</span>
             </p>

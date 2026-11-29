@@ -653,7 +653,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
             return new Response(await mcpServers.unsubscribe(request, (await resolveCaller(request)).mcp), { headers });
           }
           if (request.action === "editSubscription") {
-            return new Response(await mcpServers.editSubscription(request, (await resolveCaller(request)).mcp), { headers });
+            return Response.json(await mcpServers.editSubscription(request, (await resolveCaller(request)).mcp));
           }
           const outcome = await mcpServers.call(request, await optionalCaller(), signal);
           return outcome.isError ? workbenchMcpFailure(outcome.text, 422) : new Response(outcome.text, { headers });

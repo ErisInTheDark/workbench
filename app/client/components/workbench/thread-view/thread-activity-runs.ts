@@ -1,8 +1,9 @@
 /*
  * Exports:
  * - buildActivityRuns: fold consecutive reasoning, plain commands (Browse included), sleeps, file changes, web searches,
- *   code-mode executions and subagent coordination (with delivered agent messages, except the parent's) into activity
- *   runs; screenshot steers a Browse step already shows fold away; every other block stays a boundary.
+ *   code-mode executions, failed calls of retry cards, and subagent coordination (with delivered agent messages, except the
+ *   parent's) into activity runs; screenshot steers a Browse step already shows fold away; every other block stays a boundary.
+ * - RETRY_CARD_KINDS: cards whose failed calls are run steps, folded into the card when a success follows.
  * - RUN_SEGMENT_KINDS: every run step kind's merge, prose, tint and step-chrome rules, in one table.
  * - getSettledActivitySegments: a run's steps without the running ones, for its summary.
  * - getActivityRunPresentation: whether a run shows as a card or as its one step.
@@ -14,7 +15,10 @@
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { getAgentScreenshotSteerImages, isAgentScreenshotSteerUserMessage } from "workbench-shared/workbench/thread/thread-steer-markers";
 import { matchThreadGenericItem } from "../../../workbench/thread/thread-generic-item-matchers";
-import { getNativeFileChanges } from "../../../workbench/thread/thread-command-matchers";
+import {
+  getNativeFileChanges, getThreadMcpToolCallOutcome, getWorkbenchMcpCommandRoute, shouldUseWorkbenchMcpSpecializedRenderer,
+  type WorkbenchSpecializedOperation,
+} from "../../../workbench/thread/thread-command-matchers";
 import { stitchFileOperationRows } from "./thread-file-change-stitching";
 import {
   buildCommandSequenceRenderSegments,
@@ -77,6 +81,19 @@ function toCodeModePiece(block: Extract<ThreadRenderableBlock, { kind: "item" }>
   return block.hasCapturedChildren && !failed && !context.codeDetails ? { item, kind: "hidden" } : { item, kind: "code" };
 }
 
+/**
+ * Cards whose failed calls are plain run steps, folded into the card's history when a success follows; each card opens onto
+ * that history (`ThreadCardHistoryContext`), or folded failures would vanish.
+ */
+export const RETRY_CARD_KINDS: ReadonlySet<WorkbenchSpecializedOperation["kind"]> = new Set(["mcpEditSubscription"]);
+
+function isFailedCardCall(item: Extract<ThreadItem, { type: "mcpToolCall" }>) {
+  if (getThreadMcpToolCallOutcome(item) !== "failed") return false;
+  const route = getWorkbenchMcpCommandRoute({ argumentsValue: item.arguments, server: item.server, tool: item.tool });
+  return route?.kind === "specialized" && RETRY_CARD_KINDS.has(route.operation.kind)
+    && !shouldUseWorkbenchMcpSpecializedRenderer(route, true);
+}
+
 /** A provider's sleep item is the same run step as a sleep command. */
 function toSleepPiece(block: Extract<ThreadRenderableBlock, { kind: "item" }>): Piece | null {
   if (block.item.type !== "generic") return null;
@@ -93,6 +110,7 @@ function toPieces(block: ThreadRenderableBlock, context: CommandContext): Piece[
     case "agentMessageSequence": return [toIncomingPiece(block, context.parentThreadId ?? null)];
     case "item": {
       const { item } = block;
+      if (item.type === "mcpToolCall" && isFailedCardCall(item)) return [{ items: [item], kind: "commands" }];
       return [toCodeModePiece(block, context) ?? toSleepPiece(block)
         ?? (item.type === "mcpToolCall" && isThreadSubagentCoordinationStep(item) ? coordinationPiece(item) : block)];
     }

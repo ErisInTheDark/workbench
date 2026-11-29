@@ -208,6 +208,24 @@ function threadServerId(threadId: string, name: string) {
   return `thread\0${threadId}\0${name}`;
 }
 
+type SubscriptionSubject = Extract<WorkbenchPermissionSubject, { kind: "mcpSubscription" }>;
+
+/**
+ * The subscription as the user approves it and as an edit's card draws it: server and event, the event's description, canonical
+ * arguments, limits, filter, notes and title, and what Workbench's own events' arguments mean.
+ */
+function subscriptionSubject(input: {
+  server: string; event: string; description: string; arguments: string; maxPerHour: number; keepAwake: boolean;
+  filter: string | null; deliveryDetails: string | null; title: string | null; presentation: SubscriptionSubject["presentation"] | null;
+}): SubscriptionSubject {
+  return {
+    kind: "mcpSubscription", server: input.server, event: input.event, description: input.description, arguments: input.arguments,
+    maxPerHour: input.maxPerHour, ...input.keepAwake ? { keepAwake: true } : {}, ...input.filter ? { filter: input.filter } : {},
+    ...input.deliveryDetails ? { deliveryDetails: input.deliveryDetails } : {}, ...input.title ? { title: input.title } : {},
+    ...input.presentation ? { presentation: input.presentation } : {},
+  };
+}
+
 interface LiveConnection {
   serverId: string;
   connection: McpServerConnectionPort;
@@ -297,7 +315,7 @@ export default class WorkbenchMcpServerController {
     return subscriptions.map(subscription => ({
       id: subscription.id, server: names.get(subscription.serverId) ?? "mcp", event: subscription.event,
       arguments: subscription.arguments, maxPerHour: subscription.maxPerHour, keepAwake: subscription.keepAwake, filter: subscription.filter,
-      deliveryDetails: subscription.deliveryDetails,
+      deliveryDetails: subscription.deliveryDetails, title: subscription.title,
     }));
   }
 
@@ -845,7 +863,7 @@ export default class WorkbenchMcpServerController {
   async subscribe(
     input: {
       server: string; event: string; arguments: Record<string, unknown>; maxPerHour: number;
-      keepAwake?: boolean | undefined; filter?: string | undefined; deliveryDetails?: string | undefined;
+      keepAwake?: boolean | undefined; filter?: string | undefined; deliveryDetails?: string | undefined; title?: string | undefined;
     },
     caller: McpServerCaller,
     ask: McpPermissionAsk,
@@ -865,12 +883,13 @@ export default class WorkbenchMcpServerController {
     const presentation = workbench?.present(type.name, args) ?? null;
     const keepAwake = input.keepAwake === true;
     const filter = input.filter?.trim() || null;
+    const deliveryDetails = input.deliveryDetails?.trim() || null;
+    const title = input.title?.trim() || null;
     const label = `${server.name}/${type.name}`;
-    const subject: WorkbenchPermissionSubject = {
-      kind: "mcpSubscription", server: server.name, event: type.name, description: type.description,
-      arguments: canonicalMcpEventArguments(args), maxPerHour: input.maxPerHour,
-      ...keepAwake ? { keepAwake } : {}, ...filter ? { filter } : {}, ...presentation ? { presentation } : {},
-    };
+    const subject = subscriptionSubject({
+      server: server.name, event: type.name, description: type.description, arguments: canonicalMcpEventArguments(args),
+      maxPerHour: input.maxPerHour, keepAwake, filter, deliveryDetails, title, presentation,
+    });
     const allowed = server.allowedEvents.includes(type.name);
     if (!allowed) {
       const decision = await ask(subject);
@@ -886,7 +905,7 @@ export default class WorkbenchMcpServerController {
     signal.throwIfAborted();
     const { subscription, renewed } = await owner.subscribe({
       serverId: server.id, folderProjectId, event: type.name, delivery, threadId: caller.threadId,
-      arguments: args, maxPerHour: input.maxPerHour, keepAwake, filter, deliveryDetails: input.deliveryDetails?.trim() || null,
+      arguments: args, maxPerHour: input.maxPerHour, keepAwake, filter, deliveryDetails, title, eventDescription: type.description,
     });
     const id = WorkbenchThreadEventSubscription.shortId(subscription.id);
     if (allowed) {
@@ -920,15 +939,26 @@ export default class WorkbenchMcpServerController {
     return `Removed ${removed.length} subscription${removed.length === 1 ? "" : "s"}: ${ids}.\n`;
   }
 
-  /** Replace the delivery details of one of the caller's subscriptions. */
+  /**
+   * Replace the delivery details of one of the caller's subscriptions; answers the agent's text, and the subscription as approved
+   * with its new notes for the edit's card.
+   */
   async editSubscription(input: { id: string; deliveryDetails: string }, caller: McpServerCaller) {
     const owner = this.#events;
     if (!owner) throw new Error("MCP events are not available here.");
     const edited = await owner.editDeliveryDetails({ threadId: caller.threadId, id: input.id, deliveryDetails: input.deliveryDetails });
     const id = WorkbenchThreadEventSubscription.shortId(edited.id);
-    return edited.deliveryDetails === null
+    const workbench = edited.serverId === WORKBENCH_MCP_SERVER_NAME ? this.#workbenchEvents() : null;
+    const structuredContent = subscriptionSubject({
+      server: (await this.#serverNames()).get(edited.serverId) ?? "mcp", event: edited.event, description: edited.eventDescription ?? "",
+      arguments: edited.arguments, maxPerHour: edited.maxPerHour, keepAwake: edited.keepAwake, filter: edited.filter,
+      deliveryDetails: edited.deliveryDetails, title: edited.title,
+      presentation: workbench?.present(edited.event, z.record(z.string(), z.unknown()).parse(JSON.parse(edited.arguments))) ?? null,
+    });
+    const text = edited.deliveryDetails === null
       ? `Cleared the delivery details of subscription ${id}.\n`
       : `Subscription ${id} now delivers these details with each batch.\n`;
+    return { text, structuredContent };
   }
 
   /** Workbench's own events, or a server the user added, which events can reach; thread servers live only for one turn. */

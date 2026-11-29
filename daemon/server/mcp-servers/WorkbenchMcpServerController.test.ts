@@ -1294,7 +1294,9 @@ test("Workbench's own events subscribe as server wb: asked about with their stor
   const caller = inProject("thread-a", "project-a");
   const subscribe = async (ask: McpPermissionAsk) => {
     const before = streams.length;
-    const pending = owner.subscribe({ server: "wb", event: "timer", arguments: { in: "2h" }, maxPerHour: 3 }, caller, ask, signal());
+    const pending = owner.subscribe({
+      server: "wb", event: "timer", arguments: { in: "2h" }, maxPerHour: 3, title: "Morning check", deliveryDetails: "Check CI.",
+    }, caller, ask, signal());
     for (let round = 0; round < 20 && streams.length === before; round += 1) await settle();
     streams.at(-1)?.listener.active({ cursor: null, truncated: false });
     return await pending;
@@ -1303,12 +1305,22 @@ test("Workbench's own events subscribe as server wb: asked about with their stor
     const asked: unknown[] = [];
     assert.match(await subscribe(async subject => { asked.push(subject); return "always"; }), /^Subscribed this thread to wb\/timer/u);
     assert.deepEqual(accepted, [{ event: "timer", args: { in: "2h" }, caller }]);
-    assert.deepEqual(asked, [{
+    const subject = {
       kind: "mcpSubscription", server: "wb", event: "timer", description: "Fires once", arguments: "{\"at\":\"2026-11-14T09:00:00.000Z\"}", maxPerHour: 3,
-      presentation: { at: "2026-11-14T09:00:00.000Z" },
-    }], "the user approves the arguments as they will be stored, presented from those stored arguments");
+      deliveryDetails: "Check CI.", title: "Morning check", presentation: { at: "2026-11-14T09:00:00.000Z" },
+    };
+    assert.deepEqual(asked, [subject],
+      "the user approves the arguments as they will be stored, presented from those stored arguments, under its title with its notes");
     assert.deepEqual(streams[0]!.request, { name: "timer", arguments: { at: "2026-11-14T09:00:00.000Z" }, cursor: null });
-    assert.deepEqual((await owner.threadSubscriptions("thread-a")).map(subscription => subscription.server), ["wb"]);
+    const [held] = await owner.threadSubscriptions("thread-a");
+    assert.deepEqual({ server: held?.server, title: held?.title }, { server: "wb", title: "Morning check" });
+    // An edit answers with the subscription as approved, carrying its new notes, so its card draws it without the server.
+    const edited = await owner.editSubscription({ id: held!.id.slice(0, 8), deliveryDetails: "Merge it." }, caller);
+    assert.match(edited.text, /now delivers these details/u);
+    assert.deepEqual(edited.structuredContent, { ...subject, deliveryDetails: "Merge it." });
+    const cleared = await owner.editSubscription({ id: held!.id, deliveryDetails: "" }, caller);
+    const { deliveryDetails: _gone, ...withoutNotes } = subject;
+    assert.deepEqual(cleared.structuredContent, withoutNotes);
     assert.deepEqual((await owner.read({ configuredOnly: true })).workbench?.events, { allowed: ["timer"], subscriptions: 1, failure: null });
 
     await owner.update({ action: "setEvents", id: "wb", events: [] });

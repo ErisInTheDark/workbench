@@ -6,13 +6,19 @@
  *   (Shift: Stop) render into the composer's action slot. Network requests show the target as the app draws it and what each side gets
  *   instead of the agent's reason; approval stays disabled when this app cannot reach the target's daemon. Register requests warn that
  *   the command runs unsandboxed. A forwarded request names its subagent beside the title; event subscriptions carry a help button
- *   opening MCP server settings, and Workbench's own events show their icon, a plain summary and what their arguments mean.
- * - ThreadPermissionDecisionCard: the transcript's record of an answered permission request.
+ *   opening MCP server settings, and Workbench's own events show their icon, a plain summary and what their arguments mean;
+ *   subscriptions read by their title after their event, with their notes as a quote clamped until tapped.
+ * - ThreadPermissionDecisionCard: the transcript's record of an answered permission request; a subscription's record shows its
+ *   heading closed and opens on tap to the rest.
  * - ThreadMcpDownloadCard: the transcript's record of an `mcp_download`: status and server, then the file name and source URL.
+ * - ThreadMcpEditSubscriptionCard: a completed or running `mcp_edit_subscription`, drawn as the subscribe record is, with the
+ *   subscription's new notes; failed attempts folded before it open on request.
  */
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import {
+  useContext, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type KeyboardEvent, type MouseEvent, type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import type { NetworkTarget } from "workbench-shared/workbench/network/network-access";
 import type { McpToolRequestDecision } from "workbench-shared/workbench/mcp/mcp-tool-request";
@@ -31,12 +37,15 @@ import { openCenteredMcpSignInPopup } from "../../../workbench/mcp-sign-in-popup
 import MarkdownRender from "../../ui/MarkdownRender";
 import PrimaryButton from "../../ui/PrimaryButton";
 import {
-  AlarmClockIcon, BookBookmarkIcon, BotIcon, CheckCheckIcon, CheckIcon, ChevronDownIcon, CircleQuestionMarkIcon, ClockIcon, DownloadIcon,
+  AlarmClockIcon, BookBookmarkIcon, BotIcon, CheckCheckIcon, CheckIcon, CircleQuestionMarkIcon, ClockIcon, DownloadIcon,
   GitArcWaitIcon, GitCommitIcon, HomeIcon, KeyRoundIcon, LockIcon, MegaphoneIcon, NetworkIcon, ProjectIcon, RefreshCwIcon,
-  SendHorizontalIcon, ShieldAlertIcon, SquareIcon, TerminalIcon, XIcon, ZapIcon, type IconProps,
+  SendHorizontalIcon, ShieldAlertIcon, SquareIcon, SquarePenIcon, TerminalIcon, XIcon, ZapIcon, type IconProps,
 } from "../workbench-icons";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import NetworkTargetDisplay from "./NetworkTargetDisplay";
+import ThreadCardHistoryContext from "./ThreadCardHistoryContext";
+import ThreadExpandedContext from "./ThreadExpandedContext";
+import ThreadStepRow from "./ThreadStepRow";
 
 type Subject<Kind extends WorkbenchPermissionSubject["kind"]> = Extract<WorkbenchPermissionSubject, { kind: Kind }>;
 
@@ -79,9 +88,7 @@ const NETWORK_HEADINGS: Record<NetworkTarget["kind"], (hostname: string) => stri
 function NetworkGrants({ kind }: { kind: NetworkTarget["kind"] }) {
   const line = (who: string, capabilities: Capability[]) => <div className="flex min-w-0 flex-wrap items-center gap-1.5">
     <span className="text-[0.8rem] text-fg/muted">{who}</span>
-    {capabilities.map(({ Icon, label }) => <span className="inline-flex items-center gap-1 rounded-full bg-fg/6 px-2 py-0.5 text-[0.78rem] text-text" key={label}>
-      <Icon className="text-fg/72" size={12} />{label}
-    </span>)}
+    {capabilities.map(({ Icon, label }) => <Chip icon={Icon} key={label}>{label}</Chip>)}
   </div>;
   return <div className="flex flex-col gap-1.5 px-1">
     {line("This agent gets:", NETWORK_GRANTS[kind].agent)}
@@ -113,9 +120,7 @@ function McpRegistrationCard({ registration, rounded = true }: { registration: S
   return <div className={`flex flex-col gap-2 bg-recess px-3.5 py-3 ${rounded ? "rounded-[0.9rem]" : ""}`}>
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
       <span className="min-w-0 break-all text-base font-semibold text-text">{registration.server}</span>
-      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-fg/6 px-2 py-0.5 text-[0.78rem] text-text" {...tooltip(scope.detail)}>
-        <scope.Icon className="text-fg/72" size={12} />{scope.label}
-      </span>
+      <Chip className="shrink-0" icon={scope.Icon} {...tooltip(scope.detail)}>{scope.label}</Chip>
     </div>
     <div className="flex min-w-0 items-start gap-2 rounded-[0.6rem] bg-fg/4 px-2.5 py-2 font-mono text-[0.8rem] leading-[1.55] text-text">
       <TerminalIcon className="mt-[0.2em] shrink-0 text-fg/60" size={14} />
@@ -150,8 +155,11 @@ function SubscriptionCommand({ command }: { command: string }) {
   return <ThreadCommandDisplay command={command} display={display} previewHeight="auto" />;
 }
 
-function Chip({ children }: { children: ReactNode }) {
-  return <span className="inline-flex items-center gap-1 rounded-full bg-fg/6 px-2 py-0.5 text-[0.78rem] text-text">{children}</span>;
+/** A small pill: optional icon, then trimmed text, so icon and letters centre on each other; a fixed height keeps icon-less pills level. */
+function Chip({ icon: Icon, children, className = "", ...props }: ComponentProps<"span"> & { icon?: ComponentType<IconProps> }) {
+  return <span className={`inline-flex h-5 items-center gap-1 rounded-full bg-fg/6 px-2 text-[0.78rem] text-text ${className}`} {...props}>
+    {Icon ? <Icon className="shrink-0 text-fg/72" size={12} /> : null}<span className="text-trim">{children}</span>
+  </span>;
 }
 
 function timeLabel(at: string) {
@@ -165,50 +173,107 @@ function PresentationRows({ presentation, agents }: {
 }) {
   return <>
     {presentation.command ? <SubscriptionCommand command={presentation.command} /> : null}
-    {presentation.threads?.length ? <p className="m-0 flex min-w-0 gap-1 text-sm text-fg/muted">
+    {presentation.threads?.length ? <p className="m-0 flex min-w-0 items-baseline gap-1 text-sm text-fg/muted">
       <span className="shrink-0">Watches</span><SubscriptionAgents agents={agents} threadIds={presentation.threads} />
     </p> : null}
   </>;
 }
 
+/** What the agent wants told with each batch (its delivery details): a quote clamped to two lines until its text is tapped. */
+function Notes({ text }: { text: string }) {
+  return <ClampedText className="whitespace-pre-wrap border-l-2 border-fg/15 pl-2.5 text-sm leading-[1.6] text-text [overflow-wrap:anywhere]"
+    contentKey={text} lines={2}>{text}</ClampedText>;
+}
+
 /**
- * The event an agent asks to subscribe its thread to: server and event, its hourly limit, whether it keeps the daemon awake, what its
- * arguments mean (Workbench's own events) or the raw arguments (other servers), and the filter command it would run on each batch.
+ * A subscription's heading: its event (icon, name and, from other servers, the server) small and muted before its bold title, in one
+ * trimmed run so both share a baseline and centre on the icon; untitled, the event stands as the heading.
  */
-function McpSubscriptionCard({ subscription, agents, rounded = true }: {
+function SubscriptionHeading({ subscription }: { subscription: Subject<"mcpSubscription"> }) {
+  const workbench = workbenchEvent(subscription);
+  const Icon = workbench?.Icon ?? ZapIcon;
+  if (!subscription.title) {
+    return <span className="inline-flex min-w-0 items-center gap-1.5 text-base font-semibold leading-snug text-text">
+      <Icon className="shrink-0 text-fg/72" size={16} />
+      <span className="min-w-0 break-all text-trim">
+        {subscription.event}{workbench ? null : <> <code className="text-[0.8rem] font-normal text-fg/muted">{subscription.server}</code></>}
+      </span>
+    </span>;
+  }
+  return <span className="inline-flex min-w-0 items-center gap-1.5">
+    <Icon className="shrink-0 text-fg/72" size={14} />
+    <span className="min-w-0 text-trim">
+      <span className="break-all text-[0.8rem] text-fg/muted">
+        {subscription.event}{workbench ? null : <> <code>{subscription.server}</code></>}
+      </span>
+      <span aria-hidden className="text-fg/40"> · </span>
+      <span className="break-words text-base font-semibold leading-snug text-text">{subscription.title}</span>
+    </span>
+  </span>;
+}
+
+/** The parts of a subscription card: inside a record, all but the head show only once it opens. */
+type CardSection = "head" | "description" | "trigger" | "filter" | "notes";
+
+function workbenchEvent(subscription: Subject<"mcpSubscription">) {
+  return subscription.server === WORKBENCH_MCP_SERVER_NAME ? WORKBENCH_EVENTS[subscription.event] ?? null : null;
+}
+
+/** The sections this subscription has something to draw in. */
+function presentSections(subscription: Subject<"mcpSubscription">): ReadonlySet<CardSection> {
+  const { presentation } = subscription;
+  const present: CardSection[] = ["head"];
+  if (workbenchEvent(subscription)?.summary ?? subscription.description) present.push("description");
+  if (presentation ? presentation.command || presentation.threads?.length : subscription.arguments !== "{}") present.push("trigger");
+  if (subscription.filter) present.push("filter");
+  if (subscription.deliveryDetails) present.push("notes");
+  return new Set(present);
+}
+
+const CODE_BLOCK_CLASS = `
+  min-w-0 whitespace-pre-wrap rounded-[0.6rem] bg-fg/4 px-2.5 py-2 font-mono text-[0.8rem] leading-[1.55] text-text
+  [overflow-wrap:anywhere]
+`;
+
+/**
+ * The subscription as one recessed card; inside a record, all but its head (and any failed attempts folded in first) show only once
+ * it opens, so opening only adds sections and never redraws the ones already shown.
+ */
+function McpSubscriptionCard({ subscription, agents, rounded = true, inRecord = false, failures = null }: {
   subscription: Subject<"mcpSubscription">;
   agents: ThreadPermissionAgents | null;
   rounded?: boolean;
+  inRecord?: boolean;
+  /** Failed attempts folded into a record, drawn first while the record shows them. */
+  failures?: ReactNode;
 }) {
   const presentation = subscription.presentation;
-  const workbench = subscription.server === WORKBENCH_MCP_SERVER_NAME ? WORKBENCH_EVENTS[subscription.event] ?? null : null;
+  const workbench = workbenchEvent(subscription);
   const description = workbench?.summary ?? subscription.description;
+  const present = presentSections(subscription);
+  const openOnly = inRecord ? "" : undefined;
   return <div className={`flex flex-col gap-2 bg-recess px-3.5 py-3 ${rounded ? "rounded-[0.9rem]" : ""}`}>
+    {failures ? <div className="min-w-0" data-record-detail={openOnly}>{failures}</div> : null}
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-      <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-        {workbench ? <workbench.Icon className="shrink-0 text-fg/72" size={16} /> : null}
-        <span className="break-all text-base font-semibold text-text">{subscription.event}</span>
-        {workbench ? null : <code className="break-all text-[0.8rem] text-fg/muted">{subscription.server}</code>}
-      </span>
+      <SubscriptionHeading subscription={subscription} />
       <span className="flex shrink-0 flex-wrap items-center gap-1">
-        {presentation?.every ? <Chip><RefreshCwIcon className="text-fg/72" size={12} />every {presentation.every}</Chip> : null}
-        {presentation?.at ? <Chip><ClockIcon className="text-fg/72" size={12} />{timeLabel(presentation.at)}</Chip> : null}
+        {presentation?.every ? <Chip icon={RefreshCwIcon}>every {presentation.every}</Chip> : null}
+        {presentation?.at ? <Chip icon={ClockIcon}>{timeLabel(presentation.at)}</Chip> : null}
         {subscription.keepAwake ? <Chip>keeps the daemon awake</Chip> : null}
-        {workbench ? null : <Chip><ZapIcon className="text-fg/72" size={12} />up to {subscription.maxPerHour}/hour</Chip>}
+        {workbench ? null : <Chip icon={ZapIcon}>up to {subscription.maxPerHour}/hour</Chip>}
       </span>
     </div>
-    {description ? <p className="m-0 text-sm text-fg/muted">{description}</p> : null}
-    {presentation ? <PresentationRows agents={agents} presentation={presentation} />
-      : subscription.arguments !== "{}" ? <code className={`
-        min-w-0 whitespace-pre-wrap rounded-[0.6rem] bg-fg/4 px-2.5 py-2 font-mono text-[0.8rem] leading-[1.55] text-text
-        [overflow-wrap:anywhere]
-      `}>{subscription.arguments}</code> : null}
-    {subscription.filter ? <div className="flex min-w-0 flex-col gap-1">
+    {description ? <p className="m-0 text-sm text-fg/muted" data-record-detail={openOnly}>{description}</p> : null}
+    {present.has("trigger") ? <div className="flex min-w-0 flex-col gap-2" data-record-detail={openOnly}>
+      {presentation ? <PresentationRows agents={agents} presentation={presentation} />
+        : <code className={CODE_BLOCK_CLASS}>{subscription.arguments}</code>}
+    </div> : null}
+    {subscription.filter ? <div className="flex min-w-0 flex-col gap-1" data-record-detail={openOnly}>
       <span className="text-[0.78rem] text-fg/muted">Runs as this thread on each batch; exit 0 sleeps through it</span>
-      <code className={`
-        min-w-0 whitespace-pre-wrap rounded-[0.6rem] bg-fg/4 px-2.5 py-2 font-mono text-[0.8rem] leading-[1.55] text-text
-        [overflow-wrap:anywhere]
-      `}>{subscription.filter}</code>
+      <code className={CODE_BLOCK_CLASS}>{subscription.filter}</code>
+    </div> : null}
+    {subscription.deliveryDetails ? <div className="min-w-0" data-record-detail={openOnly}>
+      <Notes text={subscription.deliveryDetails} />
     </div> : null}
   </div>;
 }
@@ -229,33 +294,67 @@ function SubjectCard({ subject, agents, rounded, onOpen }: {
   }
 }
 
-export function McpToolCard({ tool, rounded = true }: { tool: Subject<"mcpTool">; rounded?: boolean }) {
-  const description = useRef<HTMLDivElement>(null);
+const LINE_CLAMPS = { 1: "line-clamp-1", 2: "line-clamp-2", 3: "line-clamp-3", 4: "line-clamp-4" } as const;
+
+/** A click that means "toggle": not the end of a text selection, and not on a link inside. */
+function isToggleClick(event: MouseEvent<HTMLElement>) {
+  return !window.getSelection()?.toString() && !(event.target instanceof Element && event.target.closest("a"));
+}
+
+/**
+ * Content clamped to `lines`; once something is cut off, the text itself toggles it open and shut, as disclosure lines do.
+ * `contentKey` remeasures when content changes.
+ */
+function ClampedText({ lines, className, contentKey, children }: {
+  lines: keyof typeof LINE_CLAMPS;
+  className: string;
+  contentKey: string;
+  children: ReactNode;
+}) {
+  const content = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [clamped, setClamped] = useState(false);
   useLayoutEffect(() => {
-    const element = description.current;
+    const element = content.current;
     if (!element || open) return;
     const measure = () => setClamped(element.scrollHeight > element.clientHeight + 1);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [open, tool.description]);
+  }, [open, lines, contentKey]);
+  const toggles = clamped || open;
+  const toggle = () => setOpen(value => !value);
+  return <div
+    ref={content}
+    className={`
+      ${className}
+      ${open ? "" : LINE_CLAMPS[lines]}
+      ${toggles ? "cursor-pointer" : ""}
+    `}
+    {...toggles ? {
+      role: "button",
+      tabIndex: 0,
+      "aria-expanded": open,
+      onClick: (event: MouseEvent<HTMLElement>) => { if (isToggleClick(event)) toggle(); },
+      onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        toggle();
+      },
+    } : {}}
+  >{children}</div>;
+}
+
+export function McpToolCard({ tool, rounded = true }: { tool: Subject<"mcpTool">; rounded?: boolean }) {
   return <div className={`bg-recess px-3.5 py-3 ${rounded ? "rounded-[0.9rem]" : ""}`}>
     <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
       <span className="text-base font-semibold text-text">{mcpToolLabel({ name: tool.tool, title: tool.title })}</span>
       <code className="break-all text-[0.8rem] text-fg/muted">{tool.server}/{tool.tool}</code>
     </div>
-    {tool.description ? <>
-      <div ref={description} className={`mt-1 text-sm text-fg/muted [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 ${open ? "" : "line-clamp-3"}`}>
-        <MarkdownRender markdown={tool.description} />
-      </div>
-      {clamped || open ? <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
-        className="mt-1 inline-flex items-center gap-1 text-[0.8rem] text-fg/muted hover:text-text">
-        {open ? "Show less" : "Show more"}<ChevronDownIcon className={`size-3.5 transition ${open ? "rotate-180" : ""}`} />
-      </button> : null}
-    </> : null}
+    {tool.description ? <ClampedText className="mt-1 text-sm text-fg/muted [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1" contentKey={tool.description} lines={3}>
+      <MarkdownRender markdown={tool.description} />
+    </ClampedText> : null}
   </div>;
 }
 
@@ -335,7 +434,8 @@ export function ThreadPermissionRequestPanel({
     <div className="flex items-center justify-between gap-2">
       <h3 className="m-0 flex min-w-0 flex-wrap items-center gap-x-2 text-[1.02em] font-semibold leading-[1.35] text-text">
         {network ? <NetworkIcon className="shrink-0 text-fg/72" size={18} /> : null}
-        {network ? NETWORK_HEADINGS[network.kind](network.hostname) : PANEL_TITLES[subject.kind]}
+        {network ? NETWORK_HEADINGS[network.kind](network.hostname)
+          : PANEL_TITLES[subject.kind]}
         {subject.requester && subject.requester !== agents?.threadId ? <span className="font-normal text-fg/muted">
           for <ThreadRequester agents={agents} threadId={subject.requester} />
         </span> : null}
@@ -379,20 +479,124 @@ export function ThreadMcpDownloadCard({ server, url, name, outcome, output }: {
 }) {
   const file = (outcome === "completed" ? savedFileName(output) : null) ?? name;
   const status = outcome === "inProgress" ? "Downloading a file" : outcome === "completed" ? "Downloaded a file" : "Download failed";
-  return <div className="overflow-hidden rounded-[0.95rem] border border-fg-alpha/10">
-    <div className="flex items-center gap-1.5 px-3.5 py-2 text-sm">
-      <span className={`inline-flex shrink-0 items-center gap-1.5 font-medium ${outcome === "failed" ? "text-danger" : "text-text"}`}>
-        <DownloadIcon size={14} />{status}
-      </span>
-      <span className="text-fg/muted">from</span>
-      <code className="min-w-0 truncate text-[0.85em] text-fg/muted">{server}</code>
-    </div>
+  return <RecordCard header={<span className="flex min-w-0 items-center gap-1.5">
+    <span className={`inline-flex shrink-0 items-center gap-1.5 font-medium ${outcome === "failed" ? "text-danger" : "text-text"}`}>
+      <DownloadIcon size={14} />{status}
+    </span>
+    <span className="text-fg/muted">from</span>
+    <code className="min-w-0 truncate text-[0.85em] text-fg/muted">{server}</code>
+  </span>}>
     <div className="flex flex-col gap-1 bg-recess px-3.5 py-3">
       {file ? <span className="break-all text-base font-semibold text-text">{file}</span> : null}
       <code className="break-all text-[0.8rem] text-fg/muted">{url}</code>
       {outcome === "failed" && output.trim() ? <p role="alert" className="m-0 mt-1 text-sm text-danger">{output.trim()}</p> : null}
     </div>
+  </RecordCard>;
+}
+
+/** The transcript's frame for an MCP permission, download or subscription record: a status line over its recessed subject. */
+function RecordCard({ header, children }: { header: ReactNode; children: ReactNode }) {
+  return <div className="overflow-hidden rounded-[0.95rem] border border-fg-alpha/10">
+    <div className="flex items-center gap-3 px-3.5 py-2 text-sm">{header}</div>
+    {children}
   </div>;
+}
+
+function attemptsLabel(count: number) {
+  return `${count} failed ${count === 1 ? "attempt" : "attempts"}`;
+}
+
+/**
+ * The step row's disclosure only toggles: its own body stays empty, and the frame's `data-open` reveals the `data-record-detail`
+ * parts in the body below, so the line and everything already shown keep their place and size.
+ */
+const RECORD_FRAME_CLASS = `
+  w-full overflow-hidden rounded-[0.95rem] border border-fg-alpha/10 px-3.5 [--thread-step-row-py:initial]
+  [&>details>div]:hidden
+  [&:not([data-open])_[data-record-detail]]:hidden
+`;
+
+/**
+ * A transcript record: a step line over a body that only grows while `open`. A `toggle` makes the line a disclosure that drives
+ * it, as every transcript card opens; without one the line is static.
+ */
+function RecordFrame({ step, open, toggle, children }: {
+  step: Omit<ComponentProps<typeof ThreadStepRow>, "children" | "bodyInset" | "open" | "onOpenChange">;
+  open: boolean;
+  toggle: ((open: boolean) => void) | null;
+  children: ReactNode;
+}) {
+  return <article className={RECORD_FRAME_CLASS} data-open={open ? "" : undefined} data-thread-card="true">
+    {toggle ? <ThreadStepRow {...step} onOpenChange={toggle} open={open}><></></ThreadStepRow> : <ThreadStepRow {...step} />}
+    <div className="-mx-3.5">{children}</div>
+  </article>;
+}
+
+/**
+ * A subscription's transcript record (subscribed or edited): one step line over the subscription card, whose head shows closed and
+ * whose other sections open with the line; failed attempts folded before it show at its top through their own count in the line.
+ */
+function SubscriptionRecord({ icon, iconClassName, label, subscription, agents, reason }: {
+  icon: ReactNode;
+  iconClassName?: string;
+  label: string;
+  subscription: Subject<"mcpSubscription">;
+  agents: ThreadPermissionAgents | null;
+  reason?: ReactNode;
+}) {
+  const history = useContext(ThreadCardHistoryContext);
+  /**
+   * Two independent toggles: the line opens the record, the attempts count shows the failures; details show while either is on.
+   * While failures hold the details open the line would change nothing visible, so it stays static.
+   */
+  const [recordOpen, setRecordOpen] = useState(useContext(ThreadExpandedContext));
+  const [failuresShown, setFailuresShown] = useState(false);
+  const openable = Boolean(history) || presentSections(subscription).size > 1;
+  const attempts = history?.failedAttempts ? attemptsLabel(history.failedAttempts) : null;
+  return <RecordFrame open={recordOpen || failuresShown} toggle={openable && !failuresShown ? setRecordOpen : null} step={{
+    icon,
+    ...iconClassName ? { iconClassName } : {},
+    label,
+    meta: [attempts ? <button aria-expanded={failuresShown} className="cursor-pointer hover:text-text" key="attempts"
+      onClick={() => setFailuresShown(shown => !shown)} type="button">{attempts}</button> : null],
+    ...reason ? { subject: <span className="flex min-w-0 items-center gap-1.5">{reason}</span> } : {},
+  }}>
+    <McpSubscriptionCard agents={agents} failures={history && failuresShown ? history.content : null} inRecord rounded={false}
+      subscription={subscription} />
+  </RecordFrame>;
+}
+
+const EDIT_SUBSCRIPTION_STATUS = {
+  inProgress: { edited: "Editing notes", cleared: "Clearing notes" },
+  completed: { edited: "Edited notes", cleared: "Cleared notes" },
+} as const;
+
+/**
+ * A completed edit, drawn as the subscription's record with its new notes; while running, only the notes it sends. Failed edits are
+ * run steps, never this card.
+ */
+export function ThreadMcpEditSubscriptionCard({ agents = null, deliveryDetails, outcome, subscription }: {
+  agents?: ThreadPermissionAgents | null;
+  deliveryDetails: string;
+  outcome: "inProgress" | "completed";
+  subscription: Subject<"mcpSubscription"> | null;
+}) {
+  const label = EDIT_SUBSCRIPTION_STATUS[outcome][deliveryDetails ? "edited" : "cleared"];
+  if (subscription && outcome === "completed") {
+    return <SubscriptionRecord agents={agents} icon={<SquarePenIcon size={16} />} label={label} subscription={subscription} />;
+  }
+  return <RunningEdit deliveryDetails={deliveryDetails} label={label} outcome={outcome} />;
+}
+
+/** An edit with no subscription to draw yet (running, or from a daemon that returns none): its line over the notes it sends. */
+function RunningEdit({ deliveryDetails, label, outcome }: { deliveryDetails: string; label: string; outcome: "inProgress" | "completed" }) {
+  return <RecordFrame open={false} toggle={null} step={{
+    icon: <SquarePenIcon size={16} />,
+    label,
+    ...outcome === "inProgress" ? { progress: { state: "inProgress" } } : {},
+  }}>
+    {deliveryDetails ? <div className="bg-recess px-3.5 py-3"><Notes text={deliveryDetails} /></div> : null}
+  </RecordFrame>;
 }
 
 export function ThreadPermissionDecisionCard({ subject, agents = null, reason, approved }: {
@@ -402,16 +606,21 @@ export function ThreadPermissionDecisionCard({ subject, agents = null, reason, a
   approved: boolean;
 }) {
   const labels = DECISION_LABELS[subject.kind];
-  return <div className="overflow-hidden rounded-[0.95rem] border border-fg-alpha/10">
-    <div className="flex items-center gap-3 px-3.5 py-2 text-sm">
-      <span className={`inline-flex shrink-0 items-center gap-1 font-medium ${approved ? "text-success" : "text-danger"}`}>
-        {approved ? <CheckIcon size={14} /> : <XIcon size={14} />}{approved ? labels.approved : labels.denied}
-      </span>
-      {subject.requester && subject.requester !== agents?.threadId ? <span className="shrink-0 text-fg/muted">
-        for <ThreadRequester agents={agents} threadId={subject.requester} />
-      </span> : null}
-      {reason && subject.kind !== "network" ? <span className="min-w-0 flex-1 truncate text-fg/muted" {...tooltip(reason)}>{reason}</span> : null}
-    </div>
+  const status = <span className={`inline-flex shrink-0 items-center gap-1 font-medium ${approved ? "text-success" : "text-danger"}`}>
+    {approved ? <CheckIcon size={14} /> : <XIcon size={14} />}{approved ? labels.approved : labels.denied}
+  </span>;
+  const rest = <>
+    {subject.requester && subject.requester !== agents?.threadId ? <span className="shrink-0 text-fg/muted">
+      for <ThreadRequester agents={agents} threadId={subject.requester} />
+    </span> : null}
+    {reason && subject.kind !== "network" ? <span className="min-w-0 flex-1 truncate text-fg/muted" {...tooltip(reason)}>{reason}</span> : null}
+  </>;
+  if (subject.kind === "mcpSubscription") {
+    return <SubscriptionRecord agents={agents} icon={approved ? <CheckIcon size={16} /> : <XIcon size={16} />}
+      iconClassName={approved ? "text-success" : "text-danger"} label={approved ? labels.approved : labels.denied}
+      reason={rest} subscription={subject} />;
+  }
+  return <RecordCard header={<>{status}{rest}</>}>
     <SubjectCard agents={agents} subject={subject} rounded={false} />
-  </div>;
+  </RecordCard>;
 }

@@ -228,13 +228,15 @@ const eventSubscriptionsV2 = defineTable("mcp_event_subscriptions", {
   filter: text(),
   created_at: integer().notNull().nonNegative(),
 }, table => ({ constraints: [unique([table.thread_id, table.feed_key])] }));
+const eventSubscriptionsV3 = evolveTable(eventSubscriptionsV2, { add: { delivery_details: text() } });
 /**
  * A thread's standing subscription to one server event with its canonical arguments JSON; `feed_key` names the upstream feed it shares
  * with every subscription of the same server, folder, event and arguments. Like allowed rows, server `wb` has no server row to reference.
  * `filter` is a command run as the thread on each batch, which exit 0 lets the thread sleep through. `delivery_details` is the
- * subscriber's own text delivered with each batch, editable while subscribed.
+ * subscriber's own text delivered with each batch, editable while subscribed. `title` is the subscriber's short name for it, and
+ * `event_description` the event's description as the user approved it, so later views need no server; both are null on older rows.
  */
-const eventSubscriptions = evolveTable(eventSubscriptionsV2, { add: { delivery_details: text() } });
+const eventSubscriptions = evolveTable(eventSubscriptionsV3, { add: { title: text(), event_description: text() } });
 
 /** How far one upstream feed has delivered: the last cursor its server sent, null when it never sent one. */
 const eventFeeds = defineTable("mcp_event_feeds", {
@@ -282,8 +284,12 @@ const eventSubscriptionHistory = defineTableHistory({
       migration: rebuildTable({ from: eventSubscriptionsV1, to: eventSubscriptionsV2 }),
     }),
     tableVersion({
-      schemaVersion: releases.mcpEventDeliveryDetails.version, table: eventSubscriptions,
-      migration: addColumns({ from: eventSubscriptionsV2, to: eventSubscriptions, columns: ["delivery_details"] }),
+      schemaVersion: releases.mcpEventDeliveryDetails.version, table: eventSubscriptionsV3,
+      migration: addColumns({ from: eventSubscriptionsV2, to: eventSubscriptionsV3, columns: ["delivery_details"] }),
+    }),
+    tableVersion({
+      schemaVersion: releases.mcpEventTitles.version, table: eventSubscriptions,
+      migration: addColumns({ from: eventSubscriptionsV3, to: eventSubscriptions, columns: ["title", "event_description"] }),
     }),
   ],
 });

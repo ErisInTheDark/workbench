@@ -331,7 +331,9 @@ export type WorkbenchSpecializedOperation =
   | { kind: "threadRecall"; operation: WorkbenchThreadRecallOperation }
   | { kind: "threadStatus"; status: "blocked" | "completed" }
   | { kind: "threadTitle"; title: string }
-  | { kind: "mcpDownload"; server: string; url: string; name: string | null };
+  | { kind: "mcpDownload"; server: string; url: string; name: string | null }
+  /** Empty `deliveryDetails` clears them. */
+  | { kind: "mcpEditSubscription"; deliveryDetails: string };
 
 export interface WorkbenchCommandRendering {
   claimedBy: string;
@@ -1091,8 +1093,10 @@ export function getWorkbenchCommandRoute(
       return simple("workbench-cli.mcp", actionTarget("Unsubscribing from ", target), actionTarget("Unsubscribed from ", target));
     }
     case "mcp_edit_subscription": {
-      const target = `subscription ${readString(args.id) ?? ""}`.trim();
-      return simple("workbench-cli.mcp", actionTarget("Editing ", target), actionTarget("Edited ", target));
+      const deliveryDetails = readString(args.deliveryDetails)?.trim() ?? "";
+      return specializedWithSummary("workbench-cli.mcp-edit-subscription", { kind: "mcpEditSubscription", deliveryDetails },
+        actionTarget(deliveryDetails ? "Editing " : "Clearing ", "subscription notes"),
+        actionTarget(deliveryDetails ? "Edited " : "Cleared ", "subscription notes"));
     }
     case "network_request":
       return hidden("workbench-cli.network-request");

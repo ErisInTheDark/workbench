@@ -103,7 +103,9 @@ export default function ThreadMcpToolCallItem ({
   item: McpToolCallItem;
   route: WorkbenchCommandRoute | null;
 }) {
-  const commandDisplay = getWorkbenchCommandRouteSummaryDisplay(route);
+  // A specialized call drawn as a plain row (its card does not draw failures) still reads by its own summary.
+  const commandDisplay = getWorkbenchCommandRouteSummaryDisplay(route?.kind === "specialized" && !route.rendering.result.omitFromDisplay
+    ? { kind: "simple", rendering: route.rendering } : route);
   const outcome = getMcpCallOutcome(item);
   const outcomeDisplay = commandDisplay ? getThreadCommandOutcomeDisplay(commandDisplay, outcome) : null;
   const Icon = getCommandIcon(outcomeDisplay?.summaryStats, commandDisplay?.skillMcp?.icon);
@@ -113,8 +115,9 @@ export default function ThreadMcpToolCallItem ({
     <ThreadStepRow
       icon={<Icon size={16} />}
       meta={[
-        // A live call already reads as ongoing in its summary; only settled non-success outcomes need naming.
-        item.status !== "completed" && item.status !== "inProgress" ? <ThreadSummaryText key="status" text={humanizeThreadLabel(item.status)} /> : null,
+        // A summary already reads in the outcome's tense; a bare server/tool line names only settled non-success outcomes.
+        !outcomeDisplay && item.status !== "completed" && item.status !== "inProgress"
+          ? <ThreadSummaryText key="status" text={humanizeThreadLabel(item.status)} /> : null,
       ]}
       progress={{ durationMs, state: outcome }}
       summary={outcomeDisplay ? (

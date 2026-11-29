@@ -46,6 +46,10 @@ export interface McpEventSubscription {
   filter: string | null;
   /** The subscriber's own text delivered with each batch. */
   deliveryDetails: string | null;
+  /** The subscriber's short name for it; null on subscriptions older than titles. */
+  title: string | null;
+  /** The event's description as the user approved it; null on subscriptions older than that. */
+  eventDescription: string | null;
 }
 
 /** What one filter run said about a batch; a filter that could not run reports a null exit code and why. */
@@ -109,7 +113,7 @@ function subscriptionOf(row: SubscriptionRow): McpEventSubscription {
   return {
     id: row.id, serverId: row.server_id, folderProjectId: row.folder_project_id, threadId: row.thread_id, event: row.event_name,
     arguments: row.arguments, maxPerHour: row.max_per_hour, keepAwake: row.keep_awake === 1, filter: row.filter,
-    deliveryDetails: row.delivery_details,
+    deliveryDetails: row.delivery_details, title: row.title, eventDescription: row.event_description,
   };
 }
 
@@ -251,12 +255,12 @@ export default class McpServerEvents {
 
   /**
    * Subscribe a thread, joining the feed other threads already share or opening one; a new feed must be accepted by the server first,
-   * so a refused subscription stores nothing. Subscribing again with the same arguments only updates its limit, wakefulness and filter,
-   * and its delivery details when given.
+   * so a refused subscription stores nothing. Subscribing again with the same arguments only updates its limit, wakefulness, filter and
+   * event description, and its delivery details and title when given.
    */
   async subscribe(input: Omit<McpEventFeedTarget, "arguments"> & {
     threadId: string; arguments: Record<string, unknown>; maxPerHour: number; keepAwake: boolean; filter: string | null;
-    deliveryDetails: string | null;
+    deliveryDetails: string | null; title: string | null; eventDescription: string;
   }) {
     const target: McpEventFeedTarget = {
       serverId: input.serverId, folderProjectId: input.folderProjectId, event: input.event, delivery: input.delivery,
@@ -265,7 +269,9 @@ export default class McpServerEvents {
     const key = feedKey(target);
     const settings = {
       max_per_hour: input.maxPerHour, keep_awake: input.keepAwake ? 1 as const : 0 as const, filter: input.filter,
+      event_description: input.eventDescription,
       ...input.deliveryDetails === null ? {} : { delivery_details: input.deliveryDetails },
+      ...input.title === null ? {} : { title: input.title },
     };
     const [existing] = await this.options.database.query(selectRows(mcpEventSubscriptions, { where: { thread_id: input.threadId, feed_key: key } }));
     if (existing) {
@@ -280,7 +286,8 @@ export default class McpServerEvents {
       await live.feed.ready;
       const row = {
         id: randomUUID(), server_id: target.serverId, folder_project_id: target.folderProjectId, thread_id: input.threadId,
-        event_name: target.event, arguments: target.arguments, feed_key: key, delivery: target.delivery, delivery_details: null, ...settings,
+        event_name: target.event, arguments: target.arguments, feed_key: key, delivery: target.delivery, delivery_details: null, title: null,
+        ...settings,
         created_at: this.#now(),
       };
       await this.options.database.executeTransaction([insertRow(mcpEventSubscriptions, row)]);

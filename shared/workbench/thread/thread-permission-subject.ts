@@ -31,13 +31,17 @@ export const WorkbenchPermissionSubjectSchema = z.discriminatedUnion("kind", [
     requester,
   }).strict(),
   /**
-   * The MCP event an agent asks to subscribe its thread to, with its canonical arguments JSON and hourly delivery limit, whether it would
-   * keep the daemon awake, and the filter command it would run as the thread on each batch. Workbench's own events add `presentation`:
-   * what their arguments mean, so the request draws commands, times and threads instead of raw JSON.
+   * The MCP event an agent asks to subscribe its thread to, under its short title, with its canonical arguments JSON and hourly delivery limit, whether it would
+   * keep the daemon awake, the filter command it would run as the thread on each batch, and the subscriber's own text delivered with
+   * each batch. Workbench's own events add `presentation`: what their arguments mean, so the request draws commands, times and threads
+   * instead of raw JSON.
    */
   z.object({
     kind: z.literal("mcpSubscription"), server: z.string().min(1), event: z.string().min(1), description: z.string(),
     arguments: z.string(), maxPerHour: z.number().int().positive(), keepAwake: z.literal(true).optional(), filter: z.string().min(1).optional(),
+    deliveryDetails: z.string().min(1).optional(),
+    /** The agent's short name for what the subscription is for. */
+    title: z.string().min(1).optional(),
     presentation: z.object({
       /** Shell command run as the subscriber on each interval. */
       command: z.string().min(1).optional(),

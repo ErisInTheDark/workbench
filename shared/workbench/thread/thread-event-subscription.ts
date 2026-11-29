@@ -26,6 +26,8 @@ export const WorkbenchThreadEventSubscriptionSchema = z.object({
   filter: z.string().nullable(),
   /** The subscriber's own text delivered with each batch; absent from daemons that predate it. */
   deliveryDetails: z.string().nullable().optional(),
+  /** The subscriber's short name for it; null on older subscriptions, absent from daemons that predate titles. */
+  title: z.string().nullable().optional(),
 }).strict();
 export type WorkbenchThreadEventSubscription = z.infer<typeof WorkbenchThreadEventSubscriptionSchema>;
 

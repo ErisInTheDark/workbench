@@ -435,6 +435,16 @@ test("MCP server CLI and MCP calls read as their intent, and enable requests lea
   });
   assert.ok(download?.kind === "specialized" && download.operation.kind === "mcpDownload");
   assert.deepEqual(download.operation, { kind: "mcpDownload", server: "composio", url: "https://files.example.test/x", name: null });
+  // A subscription note edit is its own card carrying the new notes; empty notes clear them.
+  const editNotes = (deliveryDetails: string) => getWorkbenchMcpCommandRoute({
+    argumentsValue: { server: "wb", tool: "mcp_edit_subscription", arguments: { id: "bf236c31", deliveryDetails } }, server: "wb", tool: "mcp_call",
+  });
+  const edited = editNotes(" Post the lanes table. ");
+  assert.ok(edited?.kind === "specialized");
+  assert.deepEqual(edited.operation, { kind: "mcpEditSubscription", deliveryDetails: "Post the lanes table." });
+  const cleared = editNotes("");
+  assert.ok(cleared?.kind === "specialized");
+  assert.deepEqual(cleared.operation, { kind: "mcpEditSubscription", deliveryDetails: "" });
   // Sign-in requests are owned by their composer request and decision card, whether run by CLI or deferred through mcp_call.
   assert.equal(display("wb mcp authorize --server eris --url https://accounts.example.test/auth --justification 'Sign in'").omitFromDisplay, true);
   assert.equal(getWorkbenchMcpCommandRoute({

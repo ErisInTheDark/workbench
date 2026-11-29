@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - formatMcpEventListing: agent-facing text of a server's event types (delivery, argument schema, always-allowed) and the calling
- *   thread's subscriptions to it, each with its short id and settings.
+ *   thread's subscriptions to it, each with its short id, title and settings.
  */
 import { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
 import type { McpEventType } from "./mcp-events-protocol";
@@ -21,7 +21,8 @@ export function formatMcpEventListing(input: {
     `Arguments: ${formatMcpInputSchema(type.inputSchema)}`,
   ].join("\n"));
   const subscriptions = input.subscriptions.map(subscription => [
-    `- id ${WorkbenchThreadEventSubscription.shortId(subscription.id)}: ${subscription.event} ${subscription.arguments}, up to ${subscription.maxPerHour}/hour`,
+    `- id ${WorkbenchThreadEventSubscription.shortId(subscription.id)}${subscription.title === null ? "" : ` ${JSON.stringify(subscription.title)}`}: `,
+    `${subscription.event} ${subscription.arguments}, up to ${subscription.maxPerHour}/hour`,
     ...subscription.keepAwake ? [", keeps the daemon awake"] : [],
     ...subscription.filter === null ? [] : [`, filter ${JSON.stringify(subscription.filter)}`],
     ...subscription.deliveryDetails === null ? [] : [`\n  delivery details: ${subscription.deliveryDetails.replace(/\n/gu, "\n  ")}`],

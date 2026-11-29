@@ -91,12 +91,14 @@ const event = (eventId: string, data: Record<string, unknown> = {}) => ({ eventI
 /** Subscribe, letting the server accept a new stream the way it would. */
 async function subscribe(
   fixture: ReturnType<typeof setup>, events: McpServerEvents, threadId: string, args: Record<string, unknown>, maxPerHour = 10,
-  { keepAwake = false, filter = null, deliveryDetails = null }: { keepAwake?: boolean; filter?: string | null; deliveryDetails?: string | null } = {},
+  { keepAwake = false, filter = null, deliveryDetails = null, title = null, eventDescription = "A mention." }: {
+    keepAwake?: boolean; filter?: string | null; deliveryDetails?: string | null; title?: string | null; eventDescription?: string;
+  } = {},
 ) {
   const before = fixture.streams.length;
   const pending = events.subscribe({
     serverId: "discord-id", folderProjectId: null, event: "message.mention", delivery: "push", threadId, arguments: args, maxPerHour,
-    keepAwake, filter, deliveryDetails,
+    keepAwake, filter, deliveryDetails, title, eventDescription,
   });
   await settle();
   if (fixture.streams.length > before) fixture.streams.at(-1)!.listener.active({ cursor: "c0", truncated: false });
@@ -161,6 +163,24 @@ test("renewing without delivery details keeps them", async () => {
     const [kept] = await events.list({ threadId: "t1" });
     assert.equal(kept!.maxPerHour, 20);
     assert.equal(kept!.deliveryDetails, "check CI");
+  } finally {
+    await events.dispose();
+    fixture.close();
+  }
+});
+
+test("a subscription keeps its title and the event description it was approved with; renewing retitles, edits return both", async () => {
+  const fixture = setup();
+  const events = fixture.create();
+  try {
+    await subscribe(fixture, events, "t1", { channel: "1" }, 10, { title: "Deploy failures", eventDescription: "A mention in a channel." });
+    await subscribe(fixture, events, "t1", { channel: "1" }, 10);
+    assert.equal((await events.list({ threadId: "t1" }))[0]!.title, "Deploy failures", "renewing without a title keeps it");
+    const { subscription } = await subscribe(fixture, events, "t1", { channel: "1" }, 10, { title: "Deploy triage", eventDescription: "Mentions." });
+    assert.equal(subscription.title, "Deploy triage");
+    const edited = await events.editDeliveryDetails({ threadId: "t1", id: subscription.id, deliveryDetails: "Triage it." });
+    assert.deepEqual({ title: edited.title, eventDescription: edited.eventDescription, deliveryDetails: edited.deliveryDetails },
+      { title: "Deploy triage", eventDescription: "Mentions.", deliveryDetails: "Triage it." });
   } finally {
     await events.dispose();
     fixture.close();
@@ -232,7 +252,7 @@ test("a new feed's first batch, stored before its subscription is, keeps the fee
   try {
     const pending = events.subscribe({
       serverId: "discord-id", folderProjectId: null, event: "message.mention", delivery: "push", threadId: "t1", arguments: {}, maxPerHour: 3,
-      keepAwake: false, filter: null, deliveryDetails: null,
+      keepAwake: false, filter: null, deliveryDetails: null, title: null, eventDescription: "A mention.",
     });
     await settle();
     fixture.streams[0]!.listener.active({ cursor: "c0", truncated: false });
@@ -391,7 +411,8 @@ test("upgrading keeps stored subscriptions, their receipts and removal notices, 
 
     installWorkbenchDatabaseSchema(database);
 
-    assert.deepEqual(database.prepare("SELECT id, keep_awake, filter FROM mcp_event_subscriptions").all(), [{ id: "s1", keep_awake: 0, filter: null }]);
+    assert.deepEqual(database.prepare("SELECT id, keep_awake, filter, title, event_description FROM mcp_event_subscriptions").all(),
+      [{ id: "s1", keep_awake: 0, filter: null, title: null, event_description: null }]);
     assert.deepEqual(database.prepare("SELECT event_id FROM mcp_event_receipts").all(), [{ event_id: "m1" }]);
     assert.deepEqual(database.prepare("SELECT id, kind, detail FROM mcp_event_removal_notices").all(), [{ id: "n1", kind: "removed", detail: null }]);
     assert.deepEqual(database.prepare("SELECT server_id FROM mcp_server_allowed").all(), [{ server_id: "discord-id" }]);
