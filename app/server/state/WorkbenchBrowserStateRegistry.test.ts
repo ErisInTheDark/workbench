@@ -485,18 +485,32 @@ test("portable settings refresh the seed, drafts do not, and new browsers wait f
       value: { attachments: [], text: "private draft", updatedAt: 10 },
     },
   });
-  await registry.mutateBrowser(BROWSER_A, {
-    action: "put",
-    record: { kind: "globalPreference", preference: { key: "appPort", value: 43_210 } },
-  });
-  await registry.mutateBrowser(BROWSER_A, {
-    action: "put",
-    record: { kind: "globalPreference", preference: { key: "reactDevelopmentMode", value: true } },
-  });
   const browserD = records(await registry.readBrowser(BROWSER_D));
   assert.equal(browserD.some((record) => record.kind === "composerDraft"), false);
-  assert.equal(globalPreference(browserD, "appPort"), undefined);
-  assert.equal(globalPreference(browserD, "reactDevelopmentMode"), undefined);
+});
+
+test("browsers cannot write app-wide preferences into any store", async context => {
+  const { registry } = await fixture(context);
+  const appWide = [
+    { key: "appPort", value: 43_210 },
+    { key: "reactDevelopmentMode", value: true },
+    { key: "userAway", value: true },
+  ] as const;
+  for (const browserStateId of [BROWSER_A, undefined]) {
+    for (const preference of appWide) {
+      await assert.rejects(registry.mutateBrowser(browserStateId, {
+        action: "put", record: { kind: "globalPreference", preference },
+      }), /app-wide/u);
+      await assert.rejects(registry.mutateBrowser(browserStateId, {
+        action: "delete", identity: { kind: "globalPreference", key: preference.key },
+      }), /app-wide/u);
+    }
+  }
+  const browserA = records(await registry.readBrowser(BROWSER_A));
+  for (const { key } of appWide) {
+    assert.equal(globalPreference(browserA, key), undefined);
+    assert.equal(registry.readGlobalPreference(key), null);
+  }
 });
 
 test("remote daemon preferences keep their registration and do not become the local seed", async context => {

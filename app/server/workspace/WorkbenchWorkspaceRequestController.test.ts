@@ -388,6 +388,7 @@ async function fixture(
     sources: requestSources,
     network: { read: () => ({ kind: "network", phase: "pending", failure: null, data: null }), subscribe: () => () => {} },
     runtime: { read: () => null, subscribe: () => () => {} },
+    userAvailability: { read: () => ({ away: false }), subscribe: () => () => {} },
     appState: { read: () => read(), subscribe: (_id, listener) => {
       changes.add(listener); return () => { changes.delete(listener); };
     } },

@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchBrowserStateRegistryOptions: browser-state storage and diagnostic seams.
  * - default WorkbenchBrowserStateRegistry: own browser stores, shared revision-bound workspace reads, cloning, project
- *   adoption, forgetting removed logical projects, seed refresh, and disposal.
+ *   adoption, forgetting removed logical projects, seed refresh, refusing browser writes of app-wide preferences, and disposal.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -16,6 +16,7 @@ import {
   type WorkbenchClientStateRecord,
   type WorkbenchClientStateResponse,
   type WorkbenchClientStateAttachmentIdentity,
+  type WorkbenchGlobalPreference,
 } from "workbench-shared/state/workbench-client-state";
 
 import WorkbenchAppStateController from "./WorkbenchAppStateController.ts";
@@ -37,17 +38,20 @@ export interface WorkbenchBrowserStateRegistryOptions {
   onDiagnostic?: (message: string) => void;
 }
 
+/** Global preferences describing the whole app, not one browser; only their app owners write them, to the shared store. */
+const APP_SCOPED_GLOBAL_PREFERENCES: ReadonlySet<WorkbenchGlobalPreference["key"]> = new Set([
+  "appPort", "reactDevelopmentMode", "userAway",
+]);
+
+function globalPreferenceKey(mutation: WorkbenchClientStateMutation) {
+  if (mutation.action === "put") return mutation.record.kind === "globalPreference" ? mutation.record.preference.key : null;
+  return mutation.identity.kind === "globalPreference" ? mutation.identity.key : null;
+}
+
 function isPortableSeedMutation(mutation: WorkbenchClientStateMutation) {
   const kind = mutation.action === "put" ? mutation.record.kind : mutation.identity.kind;
-  if (kind === "composerDraft" || kind === "fileDraft" || kind === "lastProjectSelection"
-    || kind === "questionnaireDraft") return false;
-  if (kind !== "globalPreference") return true;
-  const key = mutation.action === "put" && mutation.record.kind === "globalPreference"
-    ? mutation.record.preference.key
-    : mutation.action === "delete" && mutation.identity.kind === "globalPreference"
-      ? mutation.identity.key
-      : null;
-  return key !== "appPort" && key !== "reactDevelopmentMode";
+  return kind !== "composerDraft" && kind !== "fileDraft" && kind !== "lastProjectSelection"
+    && kind !== "questionnaireDraft";
 }
 
 async function removeFailedClone(filePath: string, cause: unknown) {
@@ -226,6 +230,10 @@ export default class WorkbenchBrowserStateRegistry {
   }
 
   async mutateBrowser(browserStateId: string | undefined, mutation: WorkbenchClientStateMutation, attachmentsAsUrls = false) {
+    const key = globalPreferenceKey(mutation);
+    if (key && APP_SCOPED_GLOBAL_PREFERENCES.has(key)) {
+      throw new Error(`The ${key} preference is app-wide; browsers change it through its app owner.`);
+    }
     const controller = await this.#controllerFor(browserStateId);
     const response = await controller.mutate(mutation, {
       attachmentsAsUrls, browserStateId: browserStateId ?? "shared",

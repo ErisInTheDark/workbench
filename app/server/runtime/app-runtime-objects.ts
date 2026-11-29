@@ -8,6 +8,7 @@ import type WorkbenchAppStateRepository from "../state/WorkbenchAppStateReposito
 import type WorkbenchPresentationRepository from "../state/WorkbenchPresentationRepository.ts";
 import type WorkbenchPresentationController from "../state/WorkbenchPresentationController.ts";
 import type WorkbenchBrowserStateRegistry from "../state/WorkbenchBrowserStateRegistry.ts";
+import type WorkbenchUserAvailability from "../state/WorkbenchUserAvailability.ts";
 import type WorkbenchProcessLogger from "workbench-shared/process/WorkbenchProcessLogger";
 import type WorkbenchAppHttpRouter from "./WorkbenchAppHttpRouter.ts";
 import type WorkbenchAppReloadController from "./WorkbenchAppReloadController.ts";
@@ -36,6 +37,7 @@ export interface AppRuntimeObjects {
   reloadOrchestrator: WorkbenchAppReloadOrchestrator;
   updatePrediction: WorkbenchAppUpdatePrediction;
   state: WorkbenchBrowserStateRegistry;
+  userAvailability: WorkbenchUserAvailability;
   topology: object;
   sources: WorkbenchDaemonSources;
   socketTraffic: WebSocketTrafficBuffer;

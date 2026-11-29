@@ -5,8 +5,8 @@
  *   git facts, sidebar threads (any status, settled, archived, snoozed, event-listening, with claims and todos), saved
  *   sidebar folders and stats sections.
  * - VisWorldPayload: one observation payload as the app server would publish it, minus its subscription envelope.
- * - default VisWorld: resolve an input into stable ids, answer workspace queries, daemon commands, thread actions and
- *   layout edits, git ref changes and reloads with schema-shaped payloads, change threads, folder git facts, device reload
+ * - default VisWorld: resolve an input into stable ids, answer workspace queries, daemon commands, thread actions,
+ *   layout edits, the away toggle, git ref changes and reloads with schema-shaped payloads, change threads, folder git facts, device reload
  *   dirt, connections and pairing as agents and devices would, and name folders and daemons for the vis
  *   file. Wrap real components in VisProviders to feed them.
  */
@@ -168,6 +168,7 @@ export default class VisWorld {
   private daemons: Daemon[];
   private addedDaemons = 0;
   private operation: DeviceReloadOperation = IDLE_DEVICE_RELOAD_OPERATION;
+  private userAway = false;
   private threads: VisThread[];
   private placement: WorkspaceThreadPlacement;
   private readonly listeners = new Set<() => void>();
@@ -332,6 +333,13 @@ export default class VisWorld {
     return true;
   }
 
+  /** The app server's answer to the viewer's away toggle. */
+  setUserAway(away: boolean) {
+    this.userAway = away;
+    this.notify();
+    return { away };
+  }
+
   /** The app server's answer to the viewer's layout edit: the world takes the same placement. */
   layout(request: WorkspaceLayoutRequest) {
     const input = request.action === "homeEdit" ? { kind: "homeLayout" as const, intent: request.intent }
@@ -484,6 +492,7 @@ export default class VisWorld {
         updateScopes: this.daemons[0]?.input.update ? [] : null,
       } };
       case "reloadOperation": return { ...current, kind: "reloadOperation", data: this.operation };
+      case "userAvailability": return { ...current, kind: "userAvailability", data: { away: this.userAway } };
       case "daemonRuntime": {
         // Without a daemon id the query asks for this device's daemon.
         const daemon = query.daemonId ? this.daemons.find(item => item.id === query.daemonId) : this.daemons[0];

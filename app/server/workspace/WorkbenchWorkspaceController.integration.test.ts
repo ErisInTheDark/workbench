@@ -350,6 +350,10 @@ test("real app sockets share daemon interests, route mutations and isolate a hel
       mutateBrowser: async () => { throw new Error("Unexpected browser-state mutation."); },
       subscribeBrowser: () => () => {},
     },
+    userAvailability: {
+      read: () => ({ away: false }), subscribe: () => () => {},
+      setAway: async () => { throw new Error("Unexpected availability change."); },
+    },
   });
   const server = createServer((_request, response) => { response.writeHead(404); response.end(); });
   server.on("upgrade", (request, socket, head) => appSockets.handleUpgrade(request, socket, head));

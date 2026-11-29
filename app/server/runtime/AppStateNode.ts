@@ -1,12 +1,13 @@
 /*
  * Default export:
- * - AppStateNode: own typed app-state reads and mutations over the active database node, forgetting app-state for
- *   logical projects the presentation removed.
+ * - AppStateNode: own typed app-state reads and mutations over the active database node, the app-wide user availability,
+ *   and forgetting app-state for logical projects the presentation removed.
  */
 import ReloadableNode from "workbench-shared/reload/ReloadableNode";
 
 import WorkbenchBrowserStateRegistry from "../state/WorkbenchBrowserStateRegistry.ts";
 import WorkbenchPresentationController from "../state/WorkbenchPresentationController.ts";
+import WorkbenchUserAvailability from "../state/WorkbenchUserAvailability.ts";
 import { formatWorkbenchAppLogMessage } from "../workbench-app-log-format.ts";
 import type { AppProcessContext } from "./app-process-context.ts";
 import type { AppRuntimeObjects } from "./app-runtime-objects.ts";
@@ -28,6 +29,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
         else logger.line(domain, message.trimStart());
       },
     });
+    const userAvailability = new WorkbenchUserAvailability(state);
     const presentation = new WorkbenchPresentationController(build.get("presentationDatabase"));
     // App-state keyed to a logical project the presentation no longer has is unreachable; keep the stores in step.
     const forgetRemovedProjects = () => {
@@ -38,7 +40,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
     let unsubscribe: (() => void) | null = null;
     return {
       dispose: async () => { unsubscribe?.(); presentation.close(); await state.close(); },
-      registrations: { logger, state, presentation },
+      registrations: { logger, state, presentation, userAvailability },
       start: () => {
         state.start();
         unsubscribe = presentation.subscribe(forgetRemovedProjects);
@@ -48,7 +50,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
   },
   description: "Reload typed app-state reads, projections, and mutations without replacing SQLite.",
   lifecycle: "atomic",
-  provides: ["logger", "state", "presentation"],
+  provides: ["logger", "state", "presentation", "userAvailability"],
   requires: ["database", "presentationDatabase"],
   safeAll: false,
   scope: "client:state",

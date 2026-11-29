@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchAppRpcRequestSchema/WorkbenchAppRpcRequest/WorkbenchAppRpcIntent: bounded browser-to-app JSON intents (incl. peer Pull/Push,
- *   folder clones, and agent network approvals and grants).
+ *   folder clones, agent network approvals and grants, and the user's away toggle).
  * - WorkbenchAppRuntimeResponseSchema: validated app reload and frontend projection.
  * - WorkbenchPresentationIntent/WorkbenchPresentationIntentSchema: browser-owned draft edits only.
  * - WorkbenchAppReloadAllRequestSchema/WorkbenchAppReloadScopesRequestSchema/WorkbenchAppPullRequestSchema/WorkbenchAppOperationAdmissionSchema:
@@ -92,6 +92,10 @@ export const WorkbenchAppRpcRequestSchema = z.discriminatedUnion("method", [
   z.object({
     id, method: z.literal("app/settings/update"),
     params: WorkbenchAppSettingsUpdateRequestSchema,
+  }).strict(),
+  z.object({
+    id, method: z.literal("app/availability/set"),
+    params: z.object({ away: z.boolean() }).strict(),
   }).strict(),
   z.object({
     id, method: z.literal("app/port/read"),

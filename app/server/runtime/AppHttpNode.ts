@@ -32,6 +32,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
       readAppliedReactDevelopmentMode: context.readAppliedReactDevelopmentMode,
       sourceRootPath: context.repositoryRootPath,
       state: build.get("state"),
+      userAvailability: build.get("userAvailability"),
       presentation: build.get("presentation"),
       sources: build.get("sources"),
       socketTraffic: build.get("socketTraffic"),
@@ -61,7 +62,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
   description: "Reload app routes, static SPA serving, and browser diagnostic admission.",
   lifecycle: "handoff",
   provides: ["http"],
-  requires: ["updatePrediction", "logger", "state", "presentation", "network", "sources", "socketTraffic", "workspace", "workspaceThreads", "threadPlacements", "workspaceDrafts", "gitPeers", "agentRelay", "presentationImport"],
+  requires: ["updatePrediction", "logger", "state", "userAvailability", "presentation", "network", "sources", "socketTraffic", "workspace", "workspaceThreads", "threadPlacements", "workspaceDrafts", "gitPeers", "agentRelay", "presentationImport"],
   safeAll: false,
   scope: "client:http",
 });

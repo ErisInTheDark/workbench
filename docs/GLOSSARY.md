@@ -44,6 +44,7 @@
 | provider | A harness integrated by Workbench, such as Codex, OpenCode or Copilot. Provider and harness are interchangeable here; Workbench is the enclosing harness. |
 | provider runtime | Workbench-installed Claude Code or OpenCode executable pinned to the checkout's SDK version, under the data root; installed from Settings › Agents › Providers. |
 | app | Sometimes "app server"; not the Codex harness. App server owns SPA serving, app-local state, cross-daemon workspace subscriptions and routing. Daemons own local data and execution; browser owns rendering and interaction. |
+| browser state | Per-browser-identity (origin/port) app-state store; its "global" preferences are global only within that browser. App-wide facts live with an app server owner |
 | Git transition | A worktree-keyed shared-read/exclusive-write lease that coordinates Git arc and thread-state decisions across reload generations |
 | active claim | A thread’s current editable file ownership. It may overlap the thread’s baseline claims. |
 | baseline claim | A collision guard for a path represented by the thread’s pending sealed proposals. It is hidden from default status and ends only when no pending layer or transferred owner still guards the path. |

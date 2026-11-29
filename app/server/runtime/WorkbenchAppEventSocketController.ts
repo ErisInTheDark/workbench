@@ -37,6 +37,7 @@ import type WorkbenchNetworkRoutes from "../network/WorkbenchNetworkRoutes.ts";
 import type WorkbenchPresentationController from "../state/WorkbenchPresentationController.ts";
 import type WorkbenchPresentationImportController from "../state/WorkbenchPresentationImportController.ts";
 import type WorkbenchBrowserStateRegistry from "../state/WorkbenchBrowserStateRegistry.ts";
+import type WorkbenchUserAvailability from "../state/WorkbenchUserAvailability.ts";
 import { readAppRpcFailure } from "./app-rpc-failure.ts";
 import type WorkbenchAppSettingsController from "./WorkbenchAppSettingsController.ts";
 import type WorkbenchAppPortRoutes from "./WorkbenchAppPortRoutes.ts";
@@ -153,6 +154,7 @@ export default class WorkbenchAppEventSocketController {
     mcpSignIn?: Pick<WorkbenchMcpSignInRoutes, "subscribe">;
     state?: Pick<WorkbenchBrowserStateRegistry,
       "readWorkspaceBrowser" | "mutateBrowser" | "subscribeBrowser">;
+    userAvailability?: Pick<WorkbenchUserAvailability, "read" | "subscribe" | "setAway">;
     settings?: Pick<WorkbenchAppSettingsController, "read" | "update"> | null;
     port?: Pick<WorkbenchAppPortRoutes, "read">;
     runtime?: {
@@ -245,6 +247,7 @@ export default class WorkbenchAppEventSocketController {
     };
     const workspace = this.options.workspace && this.options.sources && this.options.workspaceThreads
       && this.options.threadPlacements && this.options.presentation && this.options.runtime && this.options.state
+      && this.options.userAvailability
       ? new WorkbenchWorkspaceRequestController({
         workspace: this.options.workspace, sources: this.options.sources, threads: this.options.workspaceThreads,
         placements: this.options.threadPlacements,
@@ -259,6 +262,7 @@ export default class WorkbenchAppEventSocketController {
           subscribe: listener => this.options.runtime!.subscribe(listener),
         },
         reloadOperation: this.options.runtime.operations,
+        userAvailability: this.options.userAvailability,
         gitPeers: this.options.gitPeers,
         ...(this.options.agentRelay ? { reach: () => this.options.agentRelay!.reach() } : {}),
         appState: {
@@ -429,6 +433,10 @@ export default class WorkbenchAppEventSocketController {
           if (!this.options.settings) throw new Error("App settings are unavailable.");
           if (!this.options.routes.canManageApp(request)) throw new Error("This device cannot change app settings.");
           return await this.options.settings.update(input.params);
+        }
+        if (input.method === "app/availability/set") {
+          if (!this.options.userAvailability) throw new Error("User availability is unavailable.");
+          return await this.options.userAvailability.setAway(input.params.away);
         }
         if (input.method === "app/port/read") {
           if (!this.options.port) throw new Error("App port is unavailable.");

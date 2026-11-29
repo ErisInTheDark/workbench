@@ -115,6 +115,7 @@ export default class WorkbenchAppHttpRouter {
     readAppliedReactDevelopmentMode?: () => boolean;
     sourceRootPath?: string;
     state: WorkbenchBrowserStateRegistry;
+    userAvailability?: import("../state/WorkbenchUserAvailability.ts").default;
     presentation?: WorkbenchPresentationController;
     sources?: WorkbenchDaemonSources;
     socketTraffic?: Pick<WebSocketTrafficBuffer, "record">;
@@ -194,7 +195,7 @@ export default class WorkbenchAppHttpRouter {
           logger: options.logger, network: options.network, routes: this.networkRoutes,
           presentation: options.presentation, presentationImport: this.importController ?? undefined,
           mcpSignIn: this.mcpSignIn ?? undefined,
-          state: options.state, runtime: options.runtime,
+          state: options.state, userAvailability: options.userAvailability, runtime: options.runtime,
           settings: this.settingsRoutes, port: this.portRoutes,
           sources: options.sources, workspace: options.workspace,
           workspaceThreads: options.workspaceThreads, threadPlacements: options.threadPlacements,

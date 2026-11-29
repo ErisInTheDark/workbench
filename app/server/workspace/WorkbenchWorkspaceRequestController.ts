@@ -150,6 +150,10 @@ export default class WorkbenchWorkspaceRequestController {
       subscribe(listener: () => void): () => void;
     };
     reloadOperation?: Pick<WorkbenchAppReloadOrchestrator, "read" | "subscribe">;
+    userAvailability: {
+      read(): Extract<WorkspaceObservation, { kind: "userAvailability" }>["data"];
+      subscribe(listener: () => void): () => void;
+    };
     gitPeers?: Pick<WorkbenchGitPeerSync, "observe">;
     /** Daemons this app reaches; threads networked beyond them show only their summaries. */
     reach?: () => ReadonlySet<DaemonId>;
@@ -581,6 +585,7 @@ export default class WorkbenchWorkspaceRequestController {
       }
       case "network": interest.stop.push(this.options.network.subscribe(refresh)); break;
       case "runtime": interest.stop.push(this.options.runtime.subscribe(refresh)); break;
+      case "userAvailability": interest.stop.push(this.options.userAvailability.subscribe(refresh)); break;
       case "presentation": interest.stop.push(this.options.presentation.subscribe(refresh)); break;
       case "appState": {
         const browserStateId = request.query.browserStateId;
@@ -743,6 +748,7 @@ export default class WorkbenchWorkspaceRequestController {
       case "reloadOperation": return { ...base, kind: "reloadOperation", data: this.options.reloadOperation?.read() ?? IDLE_DEVICE_RELOAD_OPERATION };
       case "network": return this.options.network.read();
       case "runtime": return { ...base, kind: "runtime", data: this.options.runtime.read() };
+      case "userAvailability": return { phase: "current", failure: null, kind: "userAvailability", data: this.options.userAvailability.read() };
       case "presentation": return { phase: "current", failure: null, kind: "presentation", data: this.options.presentation.read() };
       case "projects": return { ...base, kind: "projects", data: this.options.workspace.getSnapshot() };
       case "projectSelection": return { ...base, kind: "projectSelection" };
@@ -837,6 +843,8 @@ export default class WorkbenchWorkspaceRequestController {
         failure: null, data: this.options.reloadOperation?.read() ?? IDLE_DEVICE_RELOAD_OPERATION }); return;
       case "network": this.update(interest, this.options.network.read()); return;
       case "runtime": this.update(interest, { kind: "runtime", phase: "current", failure: null, data: this.options.runtime.read() }); return;
+      case "userAvailability": this.update(interest, { kind: "userAvailability", phase: "current", failure: null,
+        data: this.options.userAvailability.read() }); return;
       case "presentation": this.update(interest, { kind: "presentation", phase: "current", failure: null, data: this.options.presentation.read() }); return;
       case "appState": return;
       case "projects": {

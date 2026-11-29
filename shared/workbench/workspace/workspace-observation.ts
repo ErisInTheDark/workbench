@@ -6,7 +6,7 @@
  * - DaemonWorkspaceObserveSchema/DaemonWorkspaceObserve: named daemon observation arguments.
  * - DaemonWorkspaceObservationSchema/DaemonWorkspaceObservation: versioned partial daemon results.
  * - WorkspaceProjectReferenceSchema/WorkspaceProjectReference: registered project or explicit observed location.
- * - WorkspaceQuerySchema/WorkspaceQuery: browser workspace intents without transport destinations (incl. relayed `daemonUpdate`, the app's `reloadOperation`, a folder's `gitPeers`, its paged `gitHistory`, `gitBranches` and `gitStashes`).
+ * - WorkspaceQuerySchema/WorkspaceQuery: browser workspace intents without transport destinations (incl. relayed `daemonUpdate`, the app's `reloadOperation` and `userAvailability`, a folder's `gitPeers`, its paged `gitHistory`, `gitBranches` and `gitStashes`).
  * - WorkspaceDaemonFactSchema/WorkspaceDaemonFact: app-owned daemon connection facts.
  * - WorkspaceProjectsSchema/WorkspaceProjects: merged and not-yet-registered projects.
  * - WorkspaceProjectGroupsSchema/WorkspaceProjectGroups: app-owned cross-daemon sidebar project pools.
@@ -308,6 +308,8 @@ export const WorkspaceQuerySchema = z.discriminatedUnion("kind", [
     schemaVersion: revision.optional(),
   }).strict(),
   z.object({ kind: z.literal("runtime") }).strict(),
+  /** The app's one away/available fact, shared by every browser and told to every daemon. */
+  z.object({ kind: z.literal("userAvailability") }).strict(),
   z.object({ kind: z.literal("reloadOperation") }).strict(),
   /** Merged across every daemon holding the referenced projects; null reads every project on every daemon. */
   z.object({
@@ -557,6 +559,7 @@ export const WorkspaceObservationSchema = z.discriminatedUnion("kind", [
   z.object({ ...envelope, kind: z.literal("presentation"), data: PresentationSnapshotSchema.nullable() }).strict(),
   z.object({ ...envelope, kind: z.literal("appState"), data: appState.nullable() }).strict(),
   z.object({ ...envelope, kind: z.literal("runtime"), data: runtime.nullable() }).strict(),
+  z.object({ ...envelope, kind: z.literal("userAvailability"), data: z.object({ away: z.boolean() }).strict() }).strict(),
   z.object({ ...envelope, kind: z.literal("reloadOperation"), data: DeviceReloadOperationSchema }).strict(),
   z.object({ ...envelope, kind: z.literal("stats"), ...statsObservation }).strict(),
   z.object({ ...envelope, kind: z.literal("archivedThreads"), data: WorkspaceArchivedThreadsSchema }).strict(),
