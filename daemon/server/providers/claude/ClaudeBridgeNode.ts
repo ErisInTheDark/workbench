@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ClaudeBridgeNode: own reloadable Claude turn logic, placement of Workbench-built instructions, input-time agent context, lifecycle publication, native edit claim gating, tool batch ordering, model configuration probes, and canonical transcript adapter while preserving the parent harness's live processes.
+ * - default ClaudeBridgeNode: own reloadable Claude turn logic, placement of Workbench-built instructions, input-time agent context, lifecycle publication, the session policy live processes reach through the harness (native hooks, commentary hints, edit claim gating, tool batch ordering), model configuration probes, and canonical transcript adapter while preserving the parent harness's live processes.
  */
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import ReloadableNode from "../../runtime/ReloadableNode";
@@ -12,6 +12,7 @@ import ClaudeProviderNode from "./ClaudeProviderNode";
 import ClaudeThreadOperations, { type ClaudeTurnHandoff } from "./ClaudeThreadOperations";
 import ClaudeTranscriptAdapter from "./ClaudeTranscriptAdapter";
 import { getProcessWorkbenchAgentMcpRequestRegistry } from "../../agent/workbench-agent-mcp-request-registry";
+import { createClaudeSessionHandlers } from "./claude-session-hooks";
 
 interface ClaudeBridgeHandoff {
   turns: ClaudeTurnHandoff[];
@@ -61,15 +62,16 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     });
     const gitArc = build.get("gitArc");
     const threadWorkflow = build.get("threadWorkflow");
+    const policy = createClaudeSessionHandlers({
+      turn: scope => threads.sessionTurn(scope),
+      checkFileClaims: ({ cwd, threadId, paths }) => gitArc.checkActiveClaimPaths(cwd, threadId, paths),
+      recordNativeToolDenial: (turnId, toolUseId) => transcript.recordNativeToolDenial(turnId, toolUseId),
+      readModeToolDenial: ({ threadId, toolName }) => threadWorkflow.readToolDenial(threadId, toolName),
+      toolBatch: getProcessWorkbenchAgentMcpRequestRegistry(),
+    });
     let detachHooks: (() => Promise<void>) | null = null;
-    const attachHooks = () => {
-      detachHooks = sessions.attach({
-        checkFileClaims: ({ cwd, threadId, paths }) => gitArc.checkActiveClaimPaths(cwd, threadId, paths),
-        recordNativeToolDenial: (turnId, toolUseId) => transcript.recordNativeToolDenial(turnId, toolUseId),
-        readModeToolDenial: ({ threadId, toolName }) => threadWorkflow.readToolDenial(threadId, toolName),
-        toolBatch: getProcessWorkbenchAgentMcpRequestRegistry(),
-      });
-    };
+    // Live sessions reach this generation's policy only while attached, after its turns exist and before they are snapshotted.
+    const attachHooks = () => { detachHooks = sessions.attach(policy); };
     const releaseHooks = async () => {
       const detach = detachHooks;
       detachHooks = null;
@@ -86,8 +88,8 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       registrations: { claudeThreadOperations: threads, claudeTranscriptAdapter: transcript, claudeConfiguration: configuration },
       hasPendingWork: () => threads.hasPendingWork(),
       start: async () => {
-        attachHooks();
         await threads.adopt(inherited);
+        attachHooks();
       },
       beginHandoff: replacement => {
         const restartingHarness = replacement.isReplacing("harness:claude");
@@ -97,9 +99,15 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           expire: () => undefined,
           detach: async () => {
             let turns: ClaudeTurnHandoff[] = [];
-            if (restartingHarness) await threads.interruptAll();
-            else turns = await threads.pause();
-            await releaseHooks();
+            if (restartingHarness) {
+              // Interrupted turns read their sessions to the end, which needs output observation still attached.
+              await threads.interruptAll();
+              await releaseHooks();
+            } else {
+              // Detached first, so no hook changes a turn after its snapshot; observation waits for the next generation.
+              await releaseHooks();
+              turns = await threads.pause();
+            }
             return { turns } satisfies ClaudeBridgeHandoff;
           },
           resume: () => {

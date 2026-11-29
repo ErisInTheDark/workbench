@@ -1,5 +1,6 @@
 /*
- * No production exports. Node tests protect the production graph's parent-owned declarations and shared-child identity.
+ * No production exports. Node tests protect the production graph's parent-owned declarations, shared-child identity and process-only
+ * provider harness ownership.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -226,8 +227,87 @@ test("loaded modules and hostile boundaries generate narrow source ownership wit
   );
   assert.equal(descriptors.get("server:commands")!.paths.some((sourcePath) => sourcePath.endsWith(".test.ts")), false);
   assert.equal(descriptors.get("server:process")!.paths.includes("daemon/server/core/WorkbenchCoreNode.ts"), false);
-  // Editing an evolving shared contract must never ask to restart live Claude sessions.
-  assert.equal(descriptors.get("harness:claude")!.paths.includes("shared/workbench/thread/thread-state.ts"), false);
+});
+
+/** Shared process and reload plumbing any provider harness may own. */
+const HARNESS_PLUMBING = [
+  "daemon/server/runtime/ReloadableNode.ts",
+  "shared/process/process-log.ts",
+  "shared/process/terminal-style.ts",
+  "shared/reload/ReloadableNode.ts",
+];
+
+/** Process lifetime only: spawning, I/O, process environment and disposal. Grow only deliberately. */
+const HARNESS_FILES: Readonly<Record<string, readonly string[]>> = {
+  "harness:claude": [
+    "daemon/server/LinuxProcessGroupRetirement.ts",
+    "daemon/server/process-helpers.ts",
+    "daemon/server/providers/claude/ClaudeConfigView.ts",
+    "daemon/server/providers/claude/ClaudeSessionHost.ts",
+    "daemon/server/providers/claude/ClaudeSessionNode.ts",
+  ],
+  "harness:codex": [
+    "daemon/server/LinuxProcessGroupRetirement.ts",
+    "daemon/server/process-helpers.ts",
+    "daemon/server/providers/codex/CodexAppServer.ts",
+    "daemon/server/providers/codex/CodexAppServerNode.ts",
+    "daemon/server/providers/codex/CodexAppServerRuntime.ts",
+  ],
+  // The Workbench plugin runs inside the OpenCode process, so its code is that process's code.
+  "harness:opencode": [
+    "daemon/server/agent/workbench-user-message-tool.ts",
+    "daemon/server/lib/managed-npm-install.ts",
+    "daemon/server/lib/workbench/WorkbenchTemporaryDirectory.ts",
+    "daemon/server/providers/opencode/OpenCodeServiceController.ts",
+    "daemon/server/providers/opencode/OpenCodeServiceNode.ts",
+    "daemon/server/providers/opencode/opencode-workbench-rpc.ts",
+    "daemon/server/providers/opencode/workbench-plugin/OpenCodeCompanionToolsController.ts",
+    "daemon/server/providers/opencode/workbench-plugin/OpenCodeFileEvidenceController.ts",
+    "daemon/server/providers/opencode/workbench-plugin/OpenCodePatchStreamController.ts",
+    "daemon/server/providers/opencode/workbench-plugin/OpenCodeSseTap.ts",
+    "daemon/server/providers/opencode/workbench-plugin/OpenCodeStreamCutController.ts",
+    "daemon/server/providers/opencode/workbench-plugin/index.ts",
+    "daemon/server/providers/opencode/workbench-plugin/open-code-commentary-tool.ts",
+    "daemon/server/providers/opencode/workbench-plugin/open-code-content-diff.ts",
+    "daemon/server/providers/opencode/workbench-plugin/open-code-end-turn-tool.ts",
+    "daemon/server/providers/opencode/workbench-plugin/open-code-patch-preview.ts",
+    "daemon/server/providers/opencode/workbench-plugin/open-code-stream-cut.ts",
+    "daemon/server/providers/opencode/workbench-plugin/open-code-tool-stream.ts",
+    "daemon/server/providers/opencode/workbench-plugin/quota/CommandCodeQuotaController.ts",
+    "daemon/server/providers/opencode/workbench-plugin/quota/command-code-billing.ts",
+    "daemon/server/providers/opencode/workbench-plugin/quota/opencode-go-quota.ts",
+    "daemon/server/providers/opencode/workbench-plugin/quota/provider-credential.ts",
+    "daemon/server/providers/opencode/workbench-plugin/quota/synthetic-quota.ts",
+    "daemon/server/providers/provider-account-fingerprint.ts",
+    "daemon/server/providers/provider-runtimes.ts",
+    "package/workbench-daemon.d.mts",
+    "package/workbench-data-root.d.mts",
+    "package/workbench-data-root.mjs",
+    "shared/WorkbenchTemporaryDirectory.ts",
+    "shared/http/workbench-daemon-endpoint.ts",
+    "shared/process/workbench-daemon-endpoint.ts",
+    "shared/project-root.ts",
+    "shared/schema/SchemaNode.ts",
+    "shared/schema/index.ts",
+    "shared/schema/schema-compiler.ts",
+    "shared/schema/schema-shadow.ts",
+    "shared/schema/schema-zod.ts",
+    "shared/schema/z.ts",
+    "shared/workbench-data-root.ts",
+    "shared/workbench/commands/workbench-tool-audience.ts",
+    "shared/workbench/provider/provider-runtime.ts",
+    "shared/workbench/thread/tool-patch-preview.ts",
+    "shared/workbench/zod-schema-conformer.ts",
+  ],
+};
+
+test("provider harnesses own only process lifetime, so editing policy never restarts live agent processes", () => {
+  const descriptors = new Map(readReloadNodeSourceState().descriptors.map((descriptor) => [descriptor.scope, descriptor]));
+  const owned = Object.fromEntries(Object.keys(HARNESS_FILES).map(scope => [
+    scope, descriptors.get(scope)!.paths.filter(sourcePath => !sourcePath.endsWith(".test.ts") && !HARNESS_PLUMBING.includes(sourcePath)).sort(),
+  ]));
+  assert.deepEqual(owned, HARNESS_FILES,
+    "Route policy through the attached reloadable generation (docs/invariants/hot-reload.md); grow a harness only with process lifetime.");
 });
 
 test("server branch and topology closures never acquire harness roots", () => {

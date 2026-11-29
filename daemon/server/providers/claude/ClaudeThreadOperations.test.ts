@@ -35,6 +35,13 @@ interface Captured {
   instructionNames?: Array<string | null>;
 }
 
+/** Live sessions deliver output only to an attached bridge's session policy, as the bridge node always provides. */
+function attachedSessions(options: ConstructorParameters<typeof ClaudeSessionHost>[0]) {
+  const sessions = new ClaudeSessionHost(options);
+  sessions.attach({ observe: () => undefined, hook: async () => ({ output: {} }) });
+  return sessions;
+}
+
 function messageText(content: unknown) {
   if (typeof content === "string") return content;
   return (content as { type: string; text?: string }[]).map(block => block.text ?? "").join("\n");
@@ -71,7 +78,7 @@ function fixture({
   let reads = 0;
   const profile = contextWindowTokens === undefined ? selection
     : { ...selection, settings: { ...selection.settings, contextWindowTokens } };
-  const sessions = new ClaudeSessionHost({
+  const sessions = attachedSessions({
     viewsRoot: null,
     createQuery: ({ options }) => {
       if (failNative) throw new Error("native start failed");
@@ -341,7 +348,7 @@ test("a Claude turn is live only while this daemon runs it or still owns its tra
   let owned = false;
   const owner = new ClaudeThreadOperations({
     daemonOrigin: "http://127.0.0.1:1",
-    sessions: new ClaudeSessionHost({ viewsRoot: null }),
+    sessions: attachedSessions({ viewsRoot: null }),
     signal: new AbortController().signal,
     transcript: { ownsTurn: () => owned },
   } as never);
@@ -425,7 +432,8 @@ test("a Claude turn adopted across a database reload is known to the replacement
     await owner.adopt([{
       turn: {
         scope: "previous-generation", cwd: "C:/repo", projectId, threadId, turnId,
-        launchedContextWindow: null, undelivered: [], total: empty, last: null, contextWindow: null,
+        launchedContextWindow: null, commentary: { strayText: false, hintedLastStop: false },
+        undelivered: [], total: empty, last: null, contextWindow: null,
       },
       transcript: {} as never,
     }]);
@@ -441,7 +449,7 @@ test("a Claude thread without native history renames and deletes without its unw
   const observed: string[] = [];
   const owner = new ClaudeThreadOperations({
     daemonOrigin: "http://127.0.0.1:1",
-    sessions: new ClaudeSessionHost({ viewsRoot: null }),
+    sessions: attachedSessions({ viewsRoot: null }),
     signal: new AbortController().signal,
     transcript: { rename: async (_threadId: string, _project: unknown, title: string) => { titles.push(title); } },
     identities: { observe: async ({ title }: { title: string }) => { observed.push(title); } },
@@ -479,7 +487,7 @@ test("a compacted Claude thread renames and deletes its written session, not the
   const titles: string[] = [];
   const owner = new ClaudeThreadOperations({
     daemonOrigin: "http://127.0.0.1:1",
-    sessions: new ClaudeSessionHost({ viewsRoot: null }),
+    sessions: attachedSessions({ viewsRoot: null }),
     signal: new AbortController().signal,
     transcript: { rename: async (_threadId: string, _project: unknown, title: string) => { titles.push(title); } },
     identities: { observe: async () => {} },

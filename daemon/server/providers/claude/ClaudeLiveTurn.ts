@@ -4,7 +4,7 @@
  * - ClaudeLiveTurnSnapshot: plain turn state a reloading bridge hands to its replacement.
  * - ClaudeLiveTurnCollaborators: bridge-generation collaborators one live turn needs.
  * - ClaudeLiveTurnOptions: identity, launch usage, and collaborators for a new turn.
- * - default ClaudeLiveTurn: drive one Claude session from start to its single settlement, including steer (refused once the turn is ending), context delivery and context usage; it pauses and restores across bridge reloads, signals when billing usage changed, reports a rejected rate limit or a transient API error with its failure, and reports settlement before observing it.
+ * - default ClaudeLiveTurn: drive one Claude session from start to its single settlement, owning its commentary nudge, including steer (refused once the turn is ending), context delivery and context usage; it pauses and restores across bridge reloads, signals when billing usage changed, reports a rejected rate limit or a transient API error with its failure, and reports settlement before observing it.
  */
 import type { SDKAssistantMessageError, SDKResultMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
@@ -21,6 +21,7 @@ import type ClaudeTranscriptAdapter from "./ClaudeTranscriptAdapter";
 import { claudeTokenBreakdown } from "./ClaudeTranscriptAdapter";
 import { prefixClaudePrompt, type ClaudePromptContent } from "./claude-prompt-content";
 import type { ClaudeSession } from "./ClaudeSessionHost";
+import ClaudeCommentaryNudge, { type ClaudeCommentaryNudgeState } from "./ClaudeCommentaryNudge";
 
 type Breakdown = ThreadTokenUsage["total"];
 type Settlement = "completed" | "failed" | "interrupted";
@@ -73,6 +74,7 @@ interface ClaudeLiveTurnIdentity {
 
 export interface ClaudeLiveTurnSnapshot extends ClaudeLiveTurnIdentity {
   launchedContextWindow: number | null;
+  commentary: ClaudeCommentaryNudgeState;
   undelivered: WorkbenchSteerHistoryEntry[];
   total: Breakdown;
   last: Breakdown | null;
@@ -112,6 +114,8 @@ export default class ClaudeLiveTurn {
   readonly cwd: string;
   readonly threadId: WorkbenchThreadId;
   readonly turnId: WorkbenchTurnId;
+  /** Decides the hints this turn's session hooks give; it outlives bridge reloads with the turn. */
+  readonly commentary: ClaudeCommentaryNudge;
   private readonly undelivered = new Map<string, WorkbenchSteerHistoryEntry>();
   /** Input that arrives while start() publishes acceptance; null once the first prompt is admitted. */
   private beforePrompt: { context: string[]; steers: SDKUserMessage[] } | null = { context: [], steers: [] };
@@ -137,6 +141,7 @@ export default class ClaudeLiveTurn {
     this.cwd = options.cwd;
     this.threadId = options.threadId;
     this.turnId = options.turnId;
+    this.commentary = new ClaudeCommentaryNudge(restored?.commentary);
     this.total = restored?.total ?? options.usage?.total ?? EMPTY;
     this.last = restored ? restored.last : options.usage?.last ?? null;
     this.contextWindow = options.contextWindow
@@ -154,6 +159,7 @@ export default class ClaudeLiveTurn {
       scope: this.scope, cwd: this.cwd, projectId: this.options.projectId, threadId: this.threadId,
       turnId: this.turnId,
       launchedContextWindow: this.options.contextWindow,
+      commentary: this.commentary.snapshot(),
       undelivered: [...this.undelivered.values()],
       total: this.total, last: this.last, contextWindow: this.contextWindow,
     };

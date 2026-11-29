@@ -3,7 +3,7 @@
  * - ClaudeTurnHandoff: one paused live turn's turn and transcript state for the next bridge generation.
  * - ClaudeInstructionInput: thread facts one managed Claude prompt build reads.
  * - ClaudeThreadOperationsOptions: bind host-owned Claude sessions to Workbench identity, state, lifecycle publication, and managed MCP.
- * - default ClaudeThreadOperations: own Claude admission, thread interruption, reload handoff (re-admitting adopted turn identities), context and native sessions, including relocating them and reading their latest refusal.
+ * - default ClaudeThreadOperations: own Claude admission, thread interruption, reload handoff (re-admitting adopted turn identities), context and native sessions, including relocating them and reading their latest refusal, and name the live turn behind a session scope.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import withSlowPhaseLog from "../../lib/slow-phase-log";
@@ -220,9 +220,14 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
   }
 
   resolveScope(scope: string) {
-    const runtime = this.scopes.get(scope);
+    const runtime = this.sessionTurn(scope);
     if (!runtime) throw new Error("Claude MCP client scope is not active.");
     return runtime;
+  }
+
+  /** The live turn running in a session scope; null once it settled or before this generation adopted it. */
+  sessionTurn(scope: string) {
+    return this.scopes.get(scope) ?? null;
   }
 
   readonly context: WorkbenchProviderContext = {
@@ -420,11 +425,10 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     const { sessions } = this.options;
     let session: Awaited<ReturnType<ClaudeSessionHost["launch"]>>;
     try {
-      // Hooks still run under bypassPermissions: compact recovery, the plain-text hint and claim-gated edits. The host
-      // builds them from this binding, so a session outliving this bridge generation never holds its code.
+      // Hooks still run under bypassPermissions: the plain-text hint and claim-gated edits. The host forwards them by
+      // scope to whichever bridge generation is attached, so a session outliving this one never holds its code.
       session = await sessions.launch({
         scope, captureStderr: Boolean(fakeEndpoint),
-        binding: { cwd: binding.nativeLocation, threadId: identity.threadId, turnId },
         options: viewEnv => ({
           cwd: binding.nativeLocation,
           pathToClaudeCodeExecutable: executable,

@@ -2,7 +2,8 @@
  * Exports:
  * - CLAUDE_COMMENTARY_HINT: hidden context telling Claude its plain text is not shown and where user-visible text goes.
  * - CLAUDE_QUESTIONNAIRE_CONTEXT_HINT: why a questionnaire was refused while the text introducing it went unseen.
- * - default ClaudeCommentaryNudge: per-launch state deciding when Claude's plain assistant text earns a hint or refuses a questionnaire.
+ * - ClaudeCommentaryNudgeState: the nudge's plain state, carried across bridge reloads with its turn.
+ * - default ClaudeCommentaryNudge: per-turn state deciding when Claude's plain assistant text earns a hint or refuses a questionnaire.
  */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { isVisibleWorkbenchAgentMessageText, WORKBENCH_TURN_END_MARKER } from "workbench-shared/workbench/thread/thread-turn-end-marker";
@@ -13,9 +14,24 @@ export const CLAUDE_COMMENTARY_HINT = "Workbench does not show plain assistant t
 export const CLAUDE_QUESTIONNAIRE_CONTEXT_HINT = "Questionnaire not shown: the plain text before it never reached the user, so they would "
   + `answer without its context. Send that text with \`${CLAUDE_COMMENTARY_TOOL_NAME}\`, then ask again.`;
 
+export interface ClaudeCommentaryNudgeState {
+  strayText: boolean;
+  hintedLastStop: boolean;
+}
+
 export default class ClaudeCommentaryNudge {
-  private strayText = false;
-  private hintedLastStop = false;
+  private strayText: boolean;
+  private hintedLastStop: boolean;
+
+  constructor(restored?: ClaudeCommentaryNudgeState) {
+    this.strayText = restored?.strayText ?? false;
+    this.hintedLastStop = restored?.hintedLastStop ?? false;
+  }
+
+  /** Plain state a reloading bridge hands its replacement with the turn. */
+  snapshot(): ClaudeCommentaryNudgeState {
+    return { strayText: this.strayText, hintedLastStop: this.hintedLastStop };
+  }
 
   /** Must see every output message as it arrives, ahead of the hooks that follow it. */
   observe(message: SDKMessage) {

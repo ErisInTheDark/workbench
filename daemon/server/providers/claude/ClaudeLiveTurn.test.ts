@@ -6,6 +6,7 @@ import { ProjectIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from 
 import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
 import ClaudeLiveTurn, { type ClaudeLiveTurnCollaborators } from "./ClaudeLiveTurn";
 import { ClaudeProcessSession, ClaudePromptQueue } from "./ClaudeSessionHost";
+import { CLAUDE_COMMENTARY_HINT } from "./ClaudeCommentaryNudge";
 
 const threadId = WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-000000000001");
 const turnId = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000002");
@@ -62,7 +63,7 @@ function fixture(
   const liveUsage: Array<{ input: number | null; window: number | null }> = [];
   const session = new ClaudeProcessSession("scope", query as never, queue, {
     exit: async () => undefined, stderr: () => "", release: async () => undefined,
-  }, () => undefined);
+  }, async () => undefined);
   let turn!: ClaudeLiveTurn;
   const collaborators: ClaudeLiveTurnCollaborators = {
     session,
@@ -332,9 +333,11 @@ test("a bridge reload pauses the turn without settling it and its restored succe
   push(ack(steerId));
   await tick();
   assert.equal(steers.length, 0, "a paused turn must leave output for its successor");
+  turn.commentary.observe({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: "Unseen." }] } } as never);
   const snapshot = turn.snapshot();
   assert.ok(snapshot);
   const restored = ClaudeLiveTurn.restore(snapshot, collaborators);
+  assert.equal(restored.commentary.afterToolBatch(), CLAUDE_COMMENTARY_HINT, "unseen text still earns its hint after the reload");
   const task = restored.continue();
   push(result());
   await task;

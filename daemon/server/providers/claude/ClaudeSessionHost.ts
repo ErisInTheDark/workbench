@@ -5,23 +5,22 @@
  * - ClaudeSessionRead: one consumer read from a session's buffered output.
  * - ClaudeSession: the process surface a live turn drives.
  * - ENDED_CLAUDE_SESSION: inert session for a turn whose process is already gone.
- * - ClaudeSessionHandlers: bridge-generation collaborators that native hooks reach through the host.
+ * - CLAUDE_SESSION_HOOK_EVENTS: native hook events every process registers.
+ * - ClaudeSessionHookStep/ClaudeSessionHookContext: one hook's answer or wait, and what the bridge learns about the call.
+ * - ClaudeSessionHandlers: the attached bridge generation's session policy: output observation and native hooks.
  * - ClaudeSessionLaunch: one live process launch request.
  * - ClaudeProcessSession: one live Claude Code process, its input queue, buffered output, and config view.
- * - default ClaudeSessionHost: own live Claude Code processes, their commentary nudge, hooks, tool batch declarations and commentary
- *   server across bridge reloads, routing hook collaborators to the attached bridge.
+ * - default ClaudeSessionHost: own live Claude Code processes across bridge reloads, forwarding their output and native hooks to
+ *   the attached bridge and performing hook waits outside it.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import {
-  query, type Options, type Query, type SDKMessage, type SDKUserMessage, type SpawnOptions,
+  query, type HookCallbackMatcher, type HookEvent, type HookInput, type HookJSONOutput, type Options, type Query, type SDKMessage,
+  type SDKUserMessage, type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
 import { spawn } from "node:child_process";
 import { lowerAgentProcessPriority } from "../../process-helpers";
-import type { WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
-import ClaudeCommentaryNudge from "./ClaudeCommentaryNudge";
 import ClaudeConfigView from "./ClaudeConfigView";
-import { claudeToolBatchCalls, claudeToolResults, createClaudeSessionHooks } from "./claude-session-hooks";
-import type { WorkbenchAgentMcpRequestRegistry } from "../../agent/workbench-agent-mcp-request-registry";
 
 export class ClaudePromptQueue implements AsyncIterable<SDKUserMessage> {
   private readonly values: SDKUserMessage[] = [];
@@ -81,20 +80,30 @@ export const ENDED_CLAUDE_SESSION: ClaudeSession = {
   stderr: () => "",
 };
 
+/** Native hook events every process registers; each reaches the attached bridge. Grow additively. */
+export const CLAUDE_SESSION_HOOK_EVENTS = ["PreToolUse", "PostToolBatch", "Stop"] as const satisfies readonly HookEvent[];
+
+/** A hook's answer, or a wait the host performs outside the bridge before asking again with its result. */
+export type ClaudeSessionHookStep = { output: HookJSONOutput } | { wait: Promise<unknown> };
+
+export interface ClaudeSessionHookContext {
+  toolUseId: string | undefined;
+  signal: AbortSignal;
+  /** Set when the hook re-enters after its `wait` step settled. */
+  waited?: { value: unknown };
+}
+
+/** The attached bridge generation's session policy; live processes reach it only through the host. */
 export interface ClaudeSessionHandlers {
-  checkFileClaims(request: { cwd: string; threadId: WorkbenchThreadId; paths: string[] }): Promise<{ allowed: boolean; uncoveredPaths: string[] }>;
-  recordNativeToolDenial(turnId: WorkbenchTurnId, toolUseId: string): void;
-  /** Why the thread's workflow mode denies a tool, by its deny token, or null. */
-  readModeToolDenial(request: { threadId: WorkbenchThreadId; toolName: string }): Promise<string | null>;
-  /** The thread's provider tool batch, which orders serial wb shells and skips calls after a failure. */
-  toolBatch: Pick<WorkbenchAgentMcpRequestRegistry, "awaitBatchTurn" | "declareToolBatch" | "endToolBatch" | "settleToolUse">;
+  /** Each output message as the SDK yields it, before buffering, so hooks that follow it see its effect. */
+  observe(scope: string, message: SDKMessage): void;
+  hook(scope: string, input: HookInput, context: ClaudeSessionHookContext): Promise<ClaudeSessionHookStep>;
 }
 
 export interface ClaudeSessionLaunch {
+  /** Names the session to the bridge's handlers. */
   scope: string;
   captureStderr: boolean;
-  /** Plain facts the host's own session hooks need; the host builds them so no bridge generation's code outlives it. */
-  binding: { cwd: string; threadId: WorkbenchThreadId; turnId: WorkbenchTurnId };
   /** SDK options for this process; the host owns process spawning, stderr capture and session hooks. */
   options(viewEnv: NodeJS.ProcessEnv | undefined): Omit<Options, "spawnClaudeCodeProcess" | "stderr" | "hooks">;
 }
@@ -112,7 +121,7 @@ export class ClaudeProcessSession implements ClaudeSession {
     private readonly queue: ClaudePromptQueue,
     private readonly runtime: { exit(): Promise<void>; stderr(): string; release(): Promise<void> },
     /** Sees each output message as the SDK yields it, before buffering, so hooks that follow it see its effect. */
-    private readonly observe: (message: SDKMessage) => void,
+    private readonly observe: (message: SDKMessage) => Promise<void>,
   ) {
     void this.pump();
   }
@@ -121,7 +130,7 @@ export class ClaudeProcessSession implements ClaudeSession {
   private async pump() {
     try {
       for await (const message of this.sdkQuery as AsyncIterable<SDKMessage>) {
-        this.observe(message);
+        await this.observe(message);
         this.buffered.push(message);
         this.notify();
       }
@@ -244,45 +253,45 @@ export default class ClaudeSessionHost {
       await view?.dispose();
       throw error;
     }
-    const { cwd, threadId, turnId } = input.binding;
-    return await this.start(input.scope, input.captureStderr, cwd, threadId, turnId, options, view);
+    return await this.start(input.scope, input.captureStderr, options, view);
+  }
+
+  /**
+   * One native hook: ask the attached bridge, performing any wait it returns here, outside `call`, so a bridge reload
+   * never waits on it and the code that continues after it is the current generation's.
+   */
+  private async hook(scope: string, input: HookInput, toolUseId: string | undefined, signal: AbortSignal): Promise<HookJSONOutput> {
+    let waited: ClaudeSessionHookContext["waited"];
+    for (;;) {
+      const context: ClaudeSessionHookContext = { toolUseId, signal, ...(waited ? { waited } : {}) };
+      const step = await this.call(handlers => handlers.hook(scope, input, context));
+      if ("output" in step) return step.output;
+      waited = { value: await step.wait };
+    }
   }
 
   /**
    * Sessions outlive the bridge generation that launched them. Every closure here shares one context, so none of
    * them may see the launch request: its `options` builder belongs to that generation and would pin all of it.
-   * For the same reason the nudge and hooks are built here from plain facts, reaching the
-   * attached bridge through `call`.
+   * Hooks and observation therefore name only the session scope and reach the attached bridge through `call`.
    */
   private async start(
     scope: string,
     captureStderr: boolean,
-    cwd: string,
-    threadId: WorkbenchThreadId,
-    turnId: WorkbenchTurnId,
     sdkOptions: ReturnType<ClaudeSessionLaunch["options"]>,
     view: ClaudeConfigView | null,
   ) {
     const queue = new ClaudePromptQueue();
-    const nudge = new ClaudeCommentaryNudge();
-    const batchCall = (operation: (batch: ClaudeSessionHandlers["toolBatch"]) => void) => {
-      void this.call(async handlers => operation(handlers.toolBatch)).catch((error: unknown) => {
-        logProcess({ source: "CLAUDE", subject: "tool batch update record", status: "failed", error });
-      });
-    };
-    // Claude yields a message before running its calls, and each call's result as it ends: the batch's one source of
-    // order and outcomes, covering failures Claude raises without running a hook.
-    const observe = (message: SDKMessage) => {
-      nudge.observe(message);
-      if (message.type === "assistant" && !message.parent_tool_use_id) {
-        const { keys, fileEdits } = claudeToolBatchCalls(message.message.content);
-        if (keys.length) batchCall(batch => batch.declareToolBatch(threadId, message.message.id, keys, fileEdits));
-      } else if (message.type === "user" && !message.parent_tool_use_id && !("isReplay" in message && message.isReplay)) {
-        for (const { key, failed } of claudeToolResults(message.message.content)) batchCall(batch => batch.settleToolUse(key, failed));
-      } else if (message.type === "result") {
-        batchCall(batch => batch.endToolBatch(threadId));
+    const observe = async (message: SDKMessage) => {
+      try {
+        await this.call(async handlers => handlers.observe(scope, message));
+      } catch (error) {
+        logProcess({ source: "CLAUDE", subject: "session output observation", status: "failed", error });
       }
     };
+    const hooks = Object.fromEntries(CLAUDE_SESSION_HOOK_EVENTS.map(event => [event, [{
+      hooks: [(input: HookInput, toolUseId: string | undefined, { signal }: { signal: AbortSignal }) => this.hook(scope, input, toolUseId, signal)],
+    }]])) satisfies Partial<Record<HookEvent, HookCallbackMatcher[]>>;
     let exit: Promise<void> | null = null;
     let stderr = "";
     let session: ClaudeProcessSession;
@@ -291,24 +300,7 @@ export default class ClaudeSessionHost {
         prompt: queue,
         options: {
           ...sdkOptions,
-          hooks: createClaudeSessionHooks({
-            cwd, nudge,
-            check: paths => this.call(handlers => handlers.checkFileClaims({ cwd, threadId, paths })),
-            readModeToolDenial: toolName => this.call(handlers => handlers.readModeToolDenial({ threadId, toolName })),
-            onDenied: toolUseId => {
-              void this.call(async handlers => handlers.recordNativeToolDenial(turnId, toolUseId)).catch((error: unknown) => {
-                logProcess({ source: "CLAUDE", subject: "native tool denial record", status: "failed", error });
-              });
-            },
-            batch: {
-              // The wait runs outside `call`, so a bridge reload never waits on it. A hook follows its observed
-              // message, so a call it finds undeclared belongs to no batch.
-              turn: async (toolUseId, toolName, signal) => (
-                await this.call(async handlers => handlers.toolBatch)
-              ).awaitBatchTurn(toolUseId, signal, toolName, 0),
-              end: () => batchCall(batch => batch.endToolBatch(threadId)),
-            },
-          }),
+          hooks,
           spawnClaudeCodeProcess: options => spawnTrackedClaude(options, value => { exit = value; }),
           ...(captureStderr ? { stderr: (data: string) => { stderr = (stderr + data).slice(-2000); } } : {}),
         },

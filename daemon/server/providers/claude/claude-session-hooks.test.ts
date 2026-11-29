@@ -1,125 +1,135 @@
-/* No production exports. Tests protect commentary hint delivery, refusing questionnaires with unseen context, the Claude Edit/Write claim gate, mode-denied native reads, and tool batch failure skipping. */
+/* No production exports. Tests protect the bridge's Claude session policy: commentary hint delivery, refusing questionnaires with unseen context, the Edit/Write claim gate behind its batch wait, mode-denied native reads, and tool batches built from session output. */
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { HookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import ClaudeCommentaryNudge, { CLAUDE_COMMENTARY_HINT, CLAUDE_QUESTIONNAIRE_CONTEXT_HINT } from "./ClaudeCommentaryNudge";
-import type { WorkbenchAgentBatchTurn } from "../../agent/workbench-agent-mcp-request-registry";
-import {
-  claudeToolBatchCalls, claudeToolResults, createClaudeSessionHooks, type ClaudeFileClaimCheck, type ClaudeToolBatchPort,
-} from "./claude-session-hooks";
+import { WorkbenchAgentMcpRequestRegistry, type WorkbenchAgentBatchTurn } from "../../agent/workbench-agent-mcp-request-registry";
+import type { WorkbenchFileClaimCheckResult } from "../../lib/workbench/file-claim-check";
+import { claudeToolBatchCalls, claudeToolResults, createClaudeSessionHandlers, type ClaudeSessionPolicyOptions } from "./claude-session-hooks";
+import type { ClaudeSessionHookStep } from "./ClaudeSessionHost";
 
 const cwd = path.resolve("/repo");
+const threadId = WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-000000000001");
+const turnId = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000002");
+const allowed: WorkbenchFileClaimCheckResult = { allowed: true, pendingProposals: [], uncoveredPaths: [] };
+const base = { session_id: "session", transcript_path: "", cwd };
 
-function recordingBatch(turn: WorkbenchAgentBatchTurn = "ready") {
-  let ended = 0;
-  const batch: ClaudeToolBatchPort = { turn: async () => turn, end: () => { ended += 1; } };
-  return { batch, ended: () => ended };
-}
-
-function run(check: ClaudeFileClaimCheck, toolInput: object, tool = "Edit", batch = recordingBatch()) {
+function policy(overrides: Partial<ClaudeSessionPolicyOptions> & { batchTurn?: WorkbenchAgentBatchTurn } = {}) {
+  const commentary = new ClaudeCommentaryNudge();
   const denied: string[] = [];
   const checked: string[][] = [];
-  const hooks = createClaudeSessionHooks({
-    cwd, onDenied: id => denied.push(id), nudge: new ClaudeCommentaryNudge(), batch: batch.batch,
-    check: async paths => { checked.push(paths); return check(paths); }, readModeToolDenial: async () => null,
+  const asked: string[] = [];
+  let ended = 0;
+  const { batchTurn = "ready", ...rest } = overrides;
+  const handlers = createClaudeSessionHandlers({
+    turn: scope => scope === "scope" ? { cwd, threadId, turnId, commentary } : null,
+    checkFileClaims: async ({ paths }) => { checked.push(paths); return allowed; },
+    recordNativeToolDenial: (_turn, toolUseId) => { denied.push(toolUseId); },
+    readModeToolDenial: async ({ toolName }) => { asked.push(toolName); return null; },
+    toolBatch: {
+      awaitBatchTurn: async () => batchTurn,
+      declareToolBatch: () => undefined, settleToolUse: () => undefined, endToolBatch: () => { ended += 1; },
+    },
+    ...rest,
   });
-  const hook = hooks.PreToolUse.find(({ matcher }) => matcher === "Edit|Write")!.hooks[0]!;
-  const output = hook({
-    hook_event_name: "PreToolUse", tool_name: tool, tool_input: toolInput, tool_use_id: "tool-1",
-    session_id: "session", transcript_path: "", cwd,
-  } as never, "tool-1", { signal: new AbortController().signal });
-  return output.then(result => ({ result, denied, checked }));
+  /** Runs a hook to its answer, performing any wait step as the host would. */
+  const hook = async (input: object, scope = "scope") => {
+    const signal = new AbortController().signal;
+    let step: ClaudeSessionHookStep = await handlers.hook(scope, { ...base, ...input } as HookInput, { toolUseId: "tool-1", signal });
+    if ("wait" in step) {
+      const value = await step.wait;
+      step = await handlers.hook(scope, { ...base, ...input } as HookInput, { toolUseId: "tool-1", signal, waited: { value } });
+    }
+    assert.ok("output" in step);
+    return step.output as { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string; additionalContext?: string } };
+  };
+  return { handlers, hook, commentary, denied, checked, asked, ended: () => ended };
 }
 
-const decision = (result: unknown) =>
-  (result as { hookSpecificOutput?: { permissionDecision?: string } }).hookSpecificOutput?.permissionDecision;
+const edit = (toolInput: object, tool = "Edit") => ({ hook_event_name: "PreToolUse", tool_name: tool, tool_input: toolInput, tool_use_id: "tool-1" });
+const decision = (output: { hookSpecificOutput?: { permissionDecision?: string } }) => output.hookSpecificOutput?.permissionDecision;
+const text = (words: string) => ({
+  type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: words }, { type: "tool_use", id: "t", name: "Read", input: {} }] },
+}) as unknown as SDKMessage;
 
-test("plain assistant text reaches Claude as hint context after its tool batch and at a prose stop", async () => {
-  const nudge = new ClaudeCommentaryNudge();
-  const hooks = createClaudeSessionHooks({
-    cwd, onDenied: () => undefined, nudge, batch: recordingBatch().batch,
-    check: async () => ({ allowed: true, pendingProposals: [], uncoveredPaths: [] }), readModeToolDenial: async () => null,
-  });
-  const base = { session_id: "session", transcript_path: "", cwd };
-  const context = (result: unknown) =>
-    (result as { hookSpecificOutput?: { hookEventName?: string; additionalContext?: string } }).hookSpecificOutput;
-  const batch = () => hooks.PostToolBatch[0]!.hooks[0]!(
-    { ...base, hook_event_name: "PostToolBatch", tool_calls: [] } as never, undefined, { signal: new AbortController().signal });
-  const stop = (text: string) => hooks.Stop[0]!.hooks[0]!(
-    { ...base, hook_event_name: "Stop", stop_hook_active: false, last_assistant_message: text } as never,
-    undefined, { signal: new AbortController().signal });
-
+test("plain assistant text the session showed reaches Claude as hint context after its tool batch and at a prose stop", async () => {
+  const f = policy();
+  const batch = () => f.hook({ hook_event_name: "PostToolBatch", tool_calls: [] });
+  const stop = (last: string) => f.hook({ hook_event_name: "Stop", stop_hook_active: false, last_assistant_message: last });
   assert.deepEqual(await batch(), {});
-  nudge.observe({
-    type: "assistant", parent_tool_use_id: null,
-    message: { content: [{ type: "text", text: "Checking." }, { type: "tool_use", id: "t", name: "Read", input: {} }] },
-  } as unknown as SDKMessage);
-  assert.deepEqual(context(await batch()), { hookEventName: "PostToolBatch", additionalContext: CLAUDE_COMMENTARY_HINT });
+  f.handlers.observe("scope", text("Checking."));
+  assert.equal((await batch()).hookSpecificOutput?.additionalContext, CLAUDE_COMMENTARY_HINT);
   assert.deepEqual(await stop("<wb:end />"), {});
-  assert.deepEqual(context(await stop("Done.")), { hookEventName: "Stop", additionalContext: CLAUDE_COMMENTARY_HINT });
+  assert.equal((await stop("Done.")).hookSpecificOutput?.additionalContext, CLAUDE_COMMENTARY_HINT);
+  assert.equal(f.ended(), 2, "each finished batch ends");
 });
 
 test("a questionnaire is refused only while the text introducing it went unseen", async () => {
-  const nudge = new ClaudeCommentaryNudge();
-  const hooks = createClaudeSessionHooks({
-    cwd, onDenied: () => undefined, nudge, batch: recordingBatch().batch,
-    check: async () => ({ allowed: true, pendingProposals: [], uncoveredPaths: [] }), readModeToolDenial: async () => null,
-  });
-  const hook = hooks.PreToolUse.find(({ matcher }) => matcher === "mcp__wb__request_user_input")!.hooks[0]!;
-  const ask = () => hook({
-    hook_event_name: "PreToolUse", tool_name: "mcp__wb__request_user_input", tool_input: {}, tool_use_id: "ask",
-    session_id: "session", transcript_path: "", cwd,
-  } as never, "ask", { signal: new AbortController().signal });
-  const reason = (result: unknown) =>
-    (result as { hookSpecificOutput?: { permissionDecisionReason?: string } }).hookSpecificOutput?.permissionDecisionReason;
-
+  const f = policy();
+  const ask = () => f.hook({ hook_event_name: "PreToolUse", tool_name: "mcp__wb__request_user_input", tool_input: {}, tool_use_id: "ask" });
   assert.equal(decision(await ask()), undefined, "a questionnaire after messaged context goes through");
-  nudge.observe({
-    type: "assistant", parent_tool_use_id: null,
-    message: { content: [{ type: "text", text: "Here is the plan." }, { type: "tool_use", id: "ask", name: "mcp__wb__request_user_input", input: {} }] },
-  } as unknown as SDKMessage);
+  f.handlers.observe("scope", text("Here is the plan."));
   const refused = await ask();
   assert.equal(decision(refused), "deny");
-  assert.equal(reason(refused), CLAUDE_QUESTIONNAIRE_CONTEXT_HINT);
+  assert.equal(refused.hookSpecificOutput?.permissionDecisionReason, CLAUDE_QUESTIONNAIRE_CONTEXT_HINT);
   assert.equal(decision(await ask()), undefined, "asking again after resending goes through");
-  assert.equal(nudge.afterToolBatch(), null, "the refusal already said why, so the batch adds no second hint");
+  assert.equal(f.commentary.afterToolBatch(), null, "the refusal already said why, so the batch adds no second hint");
 });
 
-test("a claimed path passes without a decision, resolved against the thread cwd", async () => {
-  const { result, denied, checked } = await run(async () => ({ allowed: true, pendingProposals: [], uncoveredPaths: [] }), { file_path: "src/a.ts" });
-  assert.equal(decision(result), undefined);
-  assert.deepEqual(checked, [[path.resolve(cwd, "src/a.ts")]]);
-  assert.deepEqual(denied, []);
+test("a session this generation holds no turn for gets no decision and changes nothing", async () => {
+  const f = policy();
+  f.handlers.observe("other", text("Elsewhere."));
+  assert.deepEqual(await f.hook(edit({ file_path: "a.ts" }), "other"), {});
+  assert.deepEqual([f.checked, f.ended(), f.commentary.afterToolBatch()], [[], 0, null]);
+});
+
+test("a claimed path passes without a decision, resolved against the turn's cwd", async () => {
+  const f = policy();
+  assert.equal(decision(await f.hook(edit({ file_path: "src/a.ts" }))), undefined);
+  assert.deepEqual(f.checked, [[path.resolve(cwd, "src/a.ts")]]);
+  assert.deepEqual(f.denied, []);
 });
 
 test("an unclaimed path is denied and reported for transcript presentation", async () => {
   const target = path.resolve(cwd, "b.ts");
-  const { result, denied } = await run(async () => ({ allowed: false, pendingProposals: [], uncoveredPaths: [target] }), { file_path: target }, "Write");
-  assert.equal(decision(result), "deny");
-  assert.deepEqual(denied, ["tool-1"]);
+  const f = policy({ checkFileClaims: async () => ({ allowed: false, pendingProposals: [], uncoveredPaths: [target] }) });
+  assert.equal(decision(await f.hook(edit({ file_path: target }, "Write"))), "deny");
+  assert.deepEqual(f.denied, ["tool-1"]);
 });
 
 test("an edit whose batch turn was skipped or interrupted is denied without a claim check", async () => {
-  for (const turn of ["skipped", "interrupted"] as const) {
-    const { result, checked } = await run(
-      async () => ({ allowed: true, pendingProposals: [], uncoveredPaths: [] }), { file_path: "a.ts" }, "Edit", recordingBatch(turn),
-    );
-    assert.equal(decision(result), "deny");
-    assert.deepEqual(checked, []);
+  for (const batchTurn of ["skipped", "interrupted"] as const) {
+    const f = policy({ batchTurn });
+    assert.equal(decision(await f.hook(edit({ file_path: "a.ts" }))), "deny");
+    assert.deepEqual(f.checked, []);
   }
 });
 
-test("a resolved batch ends", async () => {
-  const batch = recordingBatch();
-  const hooks = createClaudeSessionHooks({
-    cwd, onDenied: () => undefined, nudge: new ClaudeCommentaryNudge(), batch: batch.batch,
-    check: async () => ({ allowed: true, pendingProposals: [], uncoveredPaths: [] }), readModeToolDenial: async () => null,
-  });
-  await hooks.PostToolBatch[0]!.hooks[0]!(
-    { session_id: "session", transcript_path: "", cwd, hook_event_name: "PostToolBatch", tool_calls: [] } as never,
-    undefined, { signal: new AbortController().signal });
-  assert.equal(batch.ended(), 1);
+test("an edit waits for its batch turn as a step, before any claim check", async () => {
+  const f = policy();
+  const step = await f.handlers.hook("scope", { ...base, ...edit({ file_path: "a.ts" }) } as HookInput, { toolUseId: "tool-1", signal: new AbortController().signal });
+  assert.ok("wait" in step);
+  assert.equal(await step.wait, "ready");
+  assert.deepEqual(f.checked, []);
+});
+
+test("a message's calls become its batch and their streamed results settle it, so an edit after a failed edit still runs", async () => {
+  const toolBatch = new WorkbenchAgentMcpRequestRegistry();
+  const f = policy({ toolBatch });
+  f.handlers.observe("scope", { type: "assistant", parent_tool_use_id: null, message: { id: "msg", content: [
+    { type: "tool_use", id: "edit-1", name: "Edit", input: { file_path: "a.ts" } },
+    { type: "tool_use", id: "tool-1", name: "Edit", input: { file_path: "a.ts" } },
+  ] } } as unknown as SDKMessage);
+  // A rejected input fails before any hook runs; only its result block reports it.
+  f.handlers.observe("scope", { type: "user", parent_tool_use_id: null, message: { role: "user", content: [
+    { type: "tool_result", tool_use_id: "edit-1", is_error: true, content: "String to replace not found in file." },
+  ] } } as unknown as SDKMessage);
+  assert.equal(decision(await f.hook(edit({ file_path: "a.ts" }))), undefined);
+  assert.deepEqual(f.checked, [[path.resolve(cwd, "a.ts")]]);
+  f.handlers.observe("scope", { type: "result" } as unknown as SDKMessage);
+  assert.equal(await toolBatch.awaitBatchTurn("tool-1", new AbortController().signal, "Edit", 0), "ready", "the finished batch holds nothing");
 });
 
 test("a message's call ids keep their order with its native file edits marked, and every result block reports its call's outcome", () => {
@@ -139,38 +149,28 @@ test("a message's call ids keep their order with its native file edits marked, a
 
 test("a pending proposal's file is denied without the unclaimed transcript marker", async () => {
   const target = path.resolve(cwd, "b.ts");
-  const { result, denied } = await run(async () => ({
-    allowed: false, pendingProposals: [{ paths: [target], proposalId: "p1" }], uncoveredPaths: [],
-  }), { file_path: target });
-  assert.equal(decision(result), "deny");
-  assert.deepEqual(denied, []);
+  const f = policy({ checkFileClaims: async () => ({ allowed: false, pendingProposals: [{ paths: [target], proposalId: "p1" }], uncoveredPaths: [] }) });
+  assert.equal(decision(await f.hook(edit({ file_path: target }))), "deny");
+  assert.deepEqual(f.denied, []);
 });
 
 test("claim check failures and unreadable paths deny rather than letting the edit through", async context => {
   context.mock.method(console, "error", () => undefined);
-  const failed = await run(async () => { throw new Error("git unavailable"); }, { file_path: "c.ts" });
-  assert.equal(decision(failed.result), "deny");
+  const failed = policy({ checkFileClaims: async () => { throw new Error("git unavailable"); } });
+  assert.equal(decision(await failed.hook(edit({ file_path: "c.ts" }))), "deny");
   assert.deepEqual(failed.denied, [], "a broken check is not a claim denial");
-  const missing = await run(async () => ({ allowed: true, pendingProposals: [], uncoveredPaths: [] }), { path: "opencode-shape.ts" });
-  assert.equal(decision(missing.result), "deny");
+  const missing = policy();
+  assert.equal(decision(await missing.hook(edit({ path: "opencode-shape.ts" }))), "deny");
   assert.deepEqual(missing.checked, []);
 });
 
 test("native Read follows the mode's read denial, and a failed mode check denies", async context => {
   context.mock.method(console, "error", () => undefined);
-  const read = async (readModeToolDenial: (token: string) => Promise<string | null>) => {
+  const read = async (readModeToolDenial: () => Promise<string | null>) => {
     const asked: string[] = [];
-    const hooks = createClaudeSessionHooks({
-      cwd, onDenied: () => undefined, nudge: new ClaudeCommentaryNudge(), batch: recordingBatch().batch,
-      check: async () => ({ allowed: true, pendingProposals: [], uncoveredPaths: [] }),
-      readModeToolDenial: async token => { asked.push(token); return await readModeToolDenial(token); },
-    });
-    const hook = hooks.PreToolUse.find(({ matcher }) => matcher === "Read")!.hooks[0]!;
-    const result = await hook({
-      hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: "a.ts" }, tool_use_id: "tool-1",
-      session_id: "session", transcript_path: "", cwd,
-    } as never, "tool-1", { signal: new AbortController().signal });
-    return { asked, decision: decision(result) };
+    const f = policy({ readModeToolDenial: async ({ toolName }) => { asked.push(toolName); return await readModeToolDenial(); } });
+    const output = await f.hook({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: "a.ts" }, tool_use_id: "tool-1" });
+    return { asked, decision: decision(output) };
   };
   assert.deepEqual(await read(async () => "Review mode denies read."), { asked: ["read"], decision: "deny" });
   assert.deepEqual(await read(async () => null), { asked: ["read"], decision: undefined });
@@ -178,7 +178,7 @@ test("native Read follows the mode's read denial, and a failed mode check denies
 });
 
 test("tools that merely resemble Edit or Write are not judged", async () => {
-  const { result, checked } = await run(async () => ({ allowed: false, pendingProposals: [], uncoveredPaths: [] }), { notebook_path: "a.ipynb" }, "NotebookEdit");
-  assert.equal(decision(result), undefined);
-  assert.deepEqual(checked, []);
+  const f = policy({ checkFileClaims: async () => ({ allowed: false, pendingProposals: [], uncoveredPaths: [] }) });
+  assert.equal(decision(await f.hook(edit({ notebook_path: "a.ipynb" }, "NotebookEdit"))), undefined);
+  assert.deepEqual(f.checked, []);
 });
