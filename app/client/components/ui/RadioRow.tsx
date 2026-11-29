@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default RadioRow: render a compact or comfortable pill row of mutually exclusive Workbench modes.
+ * - default RadioRow: render a compact or comfortable pill row of mutually exclusive Workbench modes, truncating or
+ *   wrapping long rows.
  */
 "use client";
 
@@ -24,6 +25,7 @@ export default function RadioRow<T extends string>({
   options,
   size = "compact",
   value,
+  wrap = false,
 }: {
   ariaLabel: string;
   disabled?: boolean;
@@ -32,6 +34,8 @@ export default function RadioRow<T extends string>({
   /** `compact` shrinks with toolbar text; `comfortable` stays readable inside settings rows. */
   size?: "compact" | "comfortable";
   value: T;
+  /** Wrap onto more lines instead of truncating labels: each option becomes its own pill, since a shared track can't wrap. */
+  wrap?: boolean;
 }) {
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const selectedIndex = Math.max(0, options.findIndex((option) => option.value === value));
@@ -54,7 +58,10 @@ export default function RadioRow<T extends string>({
   return (
     <div
       aria-label={ariaLabel}
-      className="inline-flex max-w-full items-center gap-0.5 rounded-full bg-fg/5 text-fg/muted p-1"
+      className={`
+        inline-flex max-w-full items-center text-fg/muted
+        ${wrap ? "flex-wrap gap-1" : "gap-0.5 rounded-full bg-fg/5 p-1"}
+      `}
       role="radiogroup"
     >
       {options.map((option, index) => {
@@ -73,6 +80,7 @@ export default function RadioRow<T extends string>({
                 ${selected
                   ? "border-[color-mix(in_srgb,var(--text)_22%,transparent)] bg-[color-mix(in_srgb,var(--bg)_82%,transparent)] text-text"
                   : "border-transparent hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:text-text"}
+                ${wrap && !selected ? "bg-fg/5" : ""}
               `}
               disabled={disabled || option.disabled}
               onClick={() => onChange(option.value)}
@@ -82,7 +90,7 @@ export default function RadioRow<T extends string>({
               tabIndex={index === selectedIndex ? 0 : -1}
             >
               {option.icon ?? null}
-              <span className="-my-[0.15em] truncate py-[0.15em]">{option.label}</span>
+              <span className={`-my-[0.15em] py-[0.15em] ${wrap ? "whitespace-nowrap" : "truncate"}`}>{option.label}</span>
             </button>
         );
       })}

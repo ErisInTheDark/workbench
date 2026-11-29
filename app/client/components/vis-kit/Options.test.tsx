@@ -1,4 +1,4 @@
-/* No production exports. Protect that an Options set shows exactly one option's preview: the synced pick, or the first. */
+/* No production exports. Protect that an Options set names its question and shows exactly one option's preview: the synced pick, or the first. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
@@ -17,6 +17,7 @@ const set = (stored: Record<string, unknown>) => {
 
 test("the user's synced pick is the one preview shown, and an unpicked set shows its first option", () => {
   const picked = set({ "git arc": "card" });
+  assert.match(picked, />git arc</u, "the question is on screen, not only in aria");
   assert.match(picked, /card preview/u);
   assert.doesNotMatch(picked, /keep preview/u);
   const fresh = set({});
