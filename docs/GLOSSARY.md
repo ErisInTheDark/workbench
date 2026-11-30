@@ -56,7 +56,7 @@
 | claim traffic | Distinct managed threads whose active Git arc checkpoints declared each file in a selected period; directory scopes expand to contained files, including unchanged files, while inactive plan scope does not count. Unambiguous committed rename chains within one root combine under their latest path; reused names remain separate. |
 | questionnaire | A form delivered to the user via request_user_input, appearing within the same UI as the composer |
 | approval questionnaire | A questionnaire form shown due to an agent attempting to escalate a tool call outside the sandbox. |
-| away | No connected app marks the user available (sidebar moon toggle); agent asks fail fast unless they confirm blocking |
+| away | No connected app marks the user available (presence pip on the sidebar threads tab; drag or right-click it); agent asks fail fast unless they confirm blocking |
 | interrupt | Ends the live turn but keeps its pending questionnaire; the thread needs attention. |
 | stop | Interrupts the live turn, dismisses its pending questionnaire and sets status to stopped. |
 | auto resume | Workbench continuing a thread after a usage-limit failure once quota returns, after a connection failure once the provider is reachable, or after its process ended; the lifecycle is the arm, so any continuation or stop cancels it |

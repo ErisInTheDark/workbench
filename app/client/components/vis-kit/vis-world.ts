@@ -64,6 +64,8 @@ export interface VisWorldInput {
   threadFolders?: Array<{ id: string; title: string; section: "pinned" | "snoozed" | "settled"; threads: string[] }>;
   /** The answer to each stats section, whatever its scope, range or filters. */
   stats?: { [Section in WorkbenchStatsSection]?: WorkbenchStatsSectionData<Section> };
+  /** The user starts marked away. */
+  userAway?: boolean;
 }
 
 export interface VisWorldDaemon {
@@ -168,7 +170,7 @@ export default class VisWorld {
   private daemons: Daemon[];
   private addedDaemons = 0;
   private operation: DeviceReloadOperation = IDLE_DEVICE_RELOAD_OPERATION;
-  private userAway = false;
+  private userAway: boolean;
   private threads: VisThread[];
   private placement: WorkspaceThreadPlacement;
   private readonly listeners = new Set<() => void>();
@@ -176,7 +178,8 @@ export default class VisWorld {
   latencyMs = 0;
 
   constructor(readonly input: VisWorldInput) {
-    this.daemons = input.daemons.map(daemon => this.visDaemon(daemon));
+    this.userAway = input.userAway ?? false;
+    this.daemons =input.daemons.map(daemon => this.visDaemon(daemon));
     this.folders = input.projects.flatMap((project, projectIndex) => {
       const logicalProjectId = LogicalProjectIdSchema.parse(uuid(2, projectIndex + 1));
       const identityKey = ProjectIdentityKeySchema.parse(project.origin
@@ -691,6 +694,20 @@ export default class VisWorld {
     };
   }
 
+  /** A logical project's sidebar counts, from its unsettled, unarchived threads. */
+  private summary(logicalProjectId: LogicalProjectId): WorkspaceProjects["summaries"][string] {
+    const live = this.threads.filter(thread => thread.folder.logicalProjectId === logicalProjectId
+      && thread.row.entryKind === "thread" && !thread.row.lifecycle.settled && !thread.row.metadata.archived);
+    const count = (kind: string) => live.filter(thread => thread.row.lifecycle.kind === kind).length;
+    return {
+      counts: {
+        completed: count("completed"), needsAttention: count("needsAttention"), needsAttentionActive: count("needsAttention"),
+        proposedCommit: 0, stopped: count("stopped"), working: count("working"),
+      },
+      lastThreadUpdateAt: null, pinnedThreads: [], unsettledThreads: [],
+    };
+  }
+
   private projects(): WorkspaceProjects {
     const ids = [...new Set(this.folders.map(folder => folder.logicalProjectId))];
     return {
@@ -706,7 +723,7 @@ export default class VisWorld {
         };
       }),
       observedProjects: [],
-      summaries: {},
+      summaries: Object.fromEntries(ids.map(id => [id, this.summary(id)])),
       sources: this.daemons.map(daemon => ({
         daemonId: daemon.id, hostname: daemon.hostname, connection: this.connection(daemon), generation: 1, failure: null,
       })),

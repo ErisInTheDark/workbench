@@ -2,8 +2,8 @@
  * Exports:
  * - default WorkbenchReloadFooterPill: the sidebar footer's reload control. This device's next action as one talking pill
  *   ("Reload", "Restart app", "↓3", "Refresh tab", "Resolve conflicts") joined to a devices button that opens the reload
- *   panel; the footer's indicators wrap the whole pill. With nothing to do, only the devices button shows. A dot on it
- *   says another device needs something.
+ *   panel; the footer's indicators wrap the whole pill. With nothing to do, only the devices button shows. A dot cut
+ *   into its corner says another device needs something.
  */
 "use client";
 
@@ -12,10 +12,9 @@ import type { ReactNode } from "react";
 import IconButton from "../../ui/IconButton";
 import PrimaryButton from "../../ui/PrimaryButton";
 import { tooltip } from "../../ui/tooltip-attributes";
-import {
-  presenceHiddenClassName, presenceMotionClassName, presenceShownClassName, textSwapMotionClassName,
-} from "../../../tailwind/enter-motion-classes";
+import { textSwapMotionClassName } from "../../../tailwind/enter-motion-classes";
 import { sidebarPanelTab } from "../sidebar/sidebar-panel";
+import WorkbenchCornerBadge, { SIDEBAR_TAB_ICON_SIZE } from "../sidebar/WorkbenchCornerBadge";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import WorkbenchSpinningBorder from "../WorkbenchSpinningBorder";
 import { ArrowDownIcon, BotIcon, ComputerIcon, RefreshCwIcon } from "../workbench-icons";
@@ -59,14 +58,11 @@ function DevicesButton({ attention, joined, afterDisabled, pressed, onOpen }: {
   onOpen(): void;
 }) {
   const glyph = (
-    <span className="relative inline-flex">
-      <ComputerIcon size={14} />
-      <span className={`
-        absolute -right-1 -top-1 size-2 rounded-full transition-colors duration-surface ${presenceMotionClassName}
-        ${attention.some(restarts) ? "bg-danger" : "bg-accent"}
-        ${attention.length ? `block ${presenceShownClassName}` : presenceHiddenClassName}
-      `} />
-    </span>
+    <WorkbenchCornerBadge
+      badge={<span className={`size-full rounded-full transition-colors duration-surface ${attention.some(restarts) ? "bg-danger" : "bg-accent"}`} />}
+      icon={<ComputerIcon size={SIDEBAR_TAB_ICON_SIZE} />}
+      shown={attention.length > 0}
+    />
   );
   const hover = attention.length ? <DeviceAttention devices={attention} /> : "Every device's reloads and updates";
   return joined ? (

@@ -1,8 +1,9 @@
 /*
  * Exports:
  * - default WorkbenchSidebarFooter: the sidebar's footer: one-signal threads, git and explorer pills that switch the panel
- *   above them, their signals easing in and out, then the reload pill with this device's next reload action. An
- *   underline at the screen's edge and a glow slide to whichever pill picked the shown panel; a fainter one follows hover.
+ *   above them, their signals easing in and out (the threads pill also carries the app's presence pip, set by press-drag
+ *   or right-click), then the reload pill with this device's next reload action. An underline at the screen's edge and a
+ *   glow slide to whichever pill picked the shown panel; a fainter one follows hover.
  */
 "use client";
 
@@ -12,11 +13,10 @@ import type { PresentationDraftReference } from "workbench-shared/state/workbenc
 import type { WorkbenchAppRuntimeStore, WorkbenchDaemonRuntimeStore } from "workbench-shared/types";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { useGitPeerState } from "../../../workbench/git/WorkbenchGitPeerState";
-import IconButton from "../../ui/IconButton";
-import TickText from "../../ui/TickText";
-import {
-  presenceHiddenClassName, presenceMotionClassName, presenceShownClassName, swapMotionClassName,
-} from "../../../tailwind/enter-motion-classes";
+import useUserAvailability from "../../../workbench/app/use-user-availability";
+import IconButton, { iconButtonClassName } from "../../ui/IconButton";
+import PressDragMenu from "../../ui/PressDragMenu";
+import { swapMotionClassName } from "../../../tailwind/enter-motion-classes";
 import { useWorkingTree, useWorkingTreeSnapshot } from "../git/WorkbenchWorkingTreeProvider";
 import { useLocalReloadDevice, useReloadSources, useRemoteReloadDevices } from "../reload/use-reload-devices";
 import WorkbenchReloadFooterPill from "../reload/WorkbenchReloadFooterPill";
@@ -24,10 +24,14 @@ import { useWorkbenchClientController } from "../workbench-client-context";
 import { DraftThreadIcon, FolderOpenIcon, GitGraphIcon, NeedsAttentionThreadIcon } from "../workbench-icons";
 import { useWorkbenchWorkspace } from "../WorkbenchWorkspaceContext";
 import { sidebarPanelTab, type WorkbenchSidebarPanel } from "./sidebar-panel";
+import WorkbenchAvailabilityGlyph from "./WorkbenchAvailabilityGlyph";
+import WorkbenchCornerBadge, { SIDEBAR_TAB_ICON_SIZE } from "./WorkbenchCornerBadge";
 import usePanelTabIndicators, { panelTabIndicatorClassName } from "./use-panel-tab-indicators";
 
 const NO_SUBSCRIPTION = () => () => undefined;
 const ATTENTION = "text-amber-600 dark:text-amber-300";
+
+const PILL_CONTENT = "inline-flex items-center gap-0.5 px-1.5 text-[0.8rem]";
 
 function Pill ({ id, label, panel, onPanel, children }: {
   id: WorkbenchSidebarPanel; label: string; panel: WorkbenchSidebarPanel;
@@ -43,8 +47,52 @@ function Pill ({ id, label, panel, onPanel, children }: {
       shape="pill"
       size="small"
     >
-      <span className="inline-flex items-center gap-0.5 px-1.5 text-[0.8rem]">{children}</span>
+      <span className={PILL_CONTENT}>{children}</span>
     </IconButton>
+  );
+}
+
+/** The threads tab carrying the app's presence: click shows threads, press-drag or right-click sets available or away. */
+function PresenceThreadsPill ({ label, panel, onPanel, icon }: {
+  label: string; panel: WorkbenchSidebarPanel; onPanel (panel: WorkbenchSidebarPanel): void;
+  /** The glyph the presence pip is cut into. */
+  icon: ReactNode;
+}) {
+  const availability = useUserAvailability();
+  const option = (away: boolean, name: string, hint: string) => ({
+    id: away ? "away" : "available",
+    checked: availability.away === away,
+    content: <span className="flex items-center gap-2.5">
+      <WorkbenchAvailabilityGlyph away={away} />
+      <span className="min-w-0">
+        <span className="block font-semibold text-text">{name}</span>
+        <span className="block text-xs text-fg/muted">{hint}</span>
+      </span>
+    </span>,
+  });
+  // Until presence is known the tab stays a plain panel switch.
+  if (!availability.known) return <Pill id="threads" label={label} onPanel={onPanel} panel={panel}>{icon}</Pill>;
+  return (
+    <PressDragMenu
+      align="start"
+      items={[
+        option(false, "Available", "Agents may ask you questions"),
+        option(true, "Away", "Agents keep working without asking"),
+      ]}
+      label={`${label} (${availability.away ? "away" : "available"}); drag or right-click to change`}
+      onActivate={() => onPanel("threads")}
+      onSelect={id => availability.setAway(id === "away")}
+      triggerAppearance="plain"
+      triggerAttributes={{ ...sidebarPanelTab("threads"), "aria-pressed": panel === "threads" }}
+      triggerClassName={iconButtonClassName({ shape: "pill", size: "small", display: "bare" })}
+    >
+      <span className={PILL_CONTENT}>
+        <WorkbenchCornerBadge
+          badge={<WorkbenchAvailabilityGlyph away={availability.away} className="size-full" pip />}
+          icon={icon}
+        />
+      </span>
+    </PressDragMenu>
   );
 }
 
@@ -85,8 +133,13 @@ export default function WorkbenchSidebarFooter ({
   const sources = useReloadSources(appRuntime);
   const local = useLocalReloadDevice({ appRuntime, daemonRuntime, sources, onAskAgent });
   const remotes = useRemoteReloadDevices({ appRuntime, sources });
+  const iconSize = SIDEBAR_TAB_ICON_SIZE;
   const shared = { panel, onPanel };
   const indicators = usePanelTabIndicators(panel);
+  const threadsLabel = waiting ? `Threads: ${waiting} waiting on you` : "Threads";
+  const threadsIcon = waiting
+    ? <NeedsAttentionThreadIcon className={`${ATTENTION} ${swapMotionClassName}`} key="waiting" size={iconSize} />
+    : <DraftThreadIcon className={swapMotionClassName} key="idle" size={iconSize} />;
   return (
     <footer
       className={`
@@ -99,22 +152,15 @@ export default function WorkbenchSidebarFooter ({
     >
       <span aria-hidden="true" className={`${panelTabIndicatorClassName} opacity-45`} data-shown="false" ref={indicators.hovered} />
       <span aria-hidden="true" className={panelTabIndicatorClassName} data-shown="false" ref={indicators.picked} />
-      <Pill {...shared} id="threads" label={waiting ? `Threads: ${waiting} waiting on you` : "Threads"}>
-        {waiting ? <>
-          <NeedsAttentionThreadIcon className={`${ATTENTION} ${swapMotionClassName}`} key="waiting" size={14} />
-          <TickText className={ATTENTION} text={String(waiting)} />
-        </> : <DraftThreadIcon className={swapMotionClassName} key="idle" size={14} />}
-      </Pill>
+      <PresenceThreadsPill {...shared} icon={threadsIcon} label={threadsLabel} />
       <Pill {...shared} id="git" label={gitHasWork ? "Git: changes to claim, push or send" : "Git"}>
-        <span className="relative inline-flex">
-          <GitGraphIcon size={14} />
-          <span className={`
-            absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-accent ${presenceMotionClassName}
-            ${gitHasWork ? `block ${presenceShownClassName}` : presenceHiddenClassName}
-          `} />
-        </span>
+        <WorkbenchCornerBadge
+          badge={<span className="size-full rounded-full bg-accent" />}
+          icon={<GitGraphIcon size={iconSize} />}
+          shown={gitHasWork}
+        />
       </Pill>
-      <Pill {...shared} id="explorer" label="Explorer"><FolderOpenIcon size={14} /></Pill>
+      <Pill {...shared} id="explorer" label="Explorer"><FolderOpenIcon size={iconSize} /></Pill>
       <span className="ml-auto flex min-w-0 justify-end">
         <WorkbenchReloadFooterPill
           local={local}

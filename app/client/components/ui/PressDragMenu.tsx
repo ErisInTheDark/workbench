@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default PressDragMenu: fit-content anchored menu (centred by default, opening above or below by room) with press-drag, click, touch and keyboard selection, an optional heading, and optional edge-to-edge item rows.
+ * - default PressDragMenu: fit-content anchored menu (centred by default, opening above or below by room) with press-drag, click, touch and keyboard selection (right-click opens it when click is the trigger's action), an optional heading, and optional edge-to-edge item rows.
  * - PressDragMenuItem/PressDragMenuGroup: stable action and optional grouped navigation content.
  * - getPressDragGroupItems: items available from a saved-open group.
  */
@@ -47,7 +47,7 @@ function viewportBounds () {
 type MenuPlacement = { style: CSSProperties; below: boolean };
 
 export default function PressDragMenu ({
-  children, label, heading, getItems, items: suppliedItems, groups, groupNavigationLabel = "Menu sections", onOpen, onSelect, onActivate, triggerAppearance = "default", triggerClassName, align = "center", disabled = false,
+  children, label, heading, getItems, items: suppliedItems, groups, groupNavigationLabel = "Menu sections", onOpen, onSelect, onActivate, triggerAppearance = "default", triggerClassName, triggerAttributes, align = "center", disabled = false,
   flushItems = false, maxHeight = 480,
 }: {
   children: ReactNode;
@@ -68,6 +68,8 @@ export default function PressDragMenu ({
   onActivate?: (trigger: HTMLButtonElement) => void;
   triggerAppearance?: "default" | "plain";
   triggerClassName?: string;
+  /** Data and pressed-state attributes for a trigger that also serves as a tab or toggle. */
+  triggerAttributes?: { [attribute: `data-${string}`]: string } & { "aria-pressed"?: boolean };
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
@@ -234,6 +236,7 @@ export default function PressDragMenu ({
 
   return <>
     <button
+      {...triggerAttributes}
       {...tooltip(label, { ref: trigger })}
       type="button"
       aria-label={label}
@@ -308,6 +311,12 @@ export default function PressDragMenu ({
         // Functional update observes the completed release before the browser's capture-loss event.
         const pointerId = event.pointerId;
         setMenu(current => current.interaction.kind === "dragging" && current.interaction.pointerId === pointerId ? { ...current, interaction: { kind: "closed" } } : current);
+      }}
+      onContextMenu={event => {
+        // When click is the trigger's own action, a mouse or pen secondary click is the menu's way in; touch long-press already press-drags.
+        if (!onActivate || (event.nativeEvent as Partial<PointerEvent>).pointerType === "touch") return;
+        event.preventDefault();
+        begin({ kind: "open", activeId: null });
       }}
       onClick={event => {
         // Physical clicks already completed on pointerup; retain assistive click activation.

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchSidebarPane: the workbench sidebar: a fixed header (with the away toggle), a status-counts footer, and between them (and
+ * - default WorkbenchSidebarPane: the workbench sidebar: a fixed header, a panel-tabs footer, and between them (and
  *   fading under both) the threads, git, explorer or reload panel, sliding towards the picked pill as it switches. On
  *   desktop the active tab brings its panel forward, and choosing the git panel or a folder in it opens that folder's git
  *   tab. A pointer moving over it holds thread placement.
@@ -11,13 +11,12 @@ import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
 
 import type { WorkbenchLogicalThreadRow } from "workbench-shared/types";
 import {
-  createNewProjectRoute, createSettingsRoute, createStatsRoute, createToggledProjectSelectionRoute, type WorkbenchRoute,
+  createNewProjectRoute, createToggledProjectSelectionRoute, type WorkbenchRoute,
 } from "workbench-shared/workbench/navigation/workbench-route";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import useMediaQuery from "../../workbench/dom/layout/use-media-query";
 import { useWorkbenchNavigate, useWorkbenchProjectNavigation } from "../../workbench/navigation/use-workbench-project-navigation";
 import { MOBILE_MEDIA_QUERY } from "../../workbench/state/mobile-pane-url-state";
-import IconButton from "../ui/IconButton";
 import DropTargetBoundary from "./drag/DropTargetBoundary";
 import { useWorkbenchExplorer } from "./explorer/workbench-explorer-context";
 import WorkbenchExplorerSection from "./explorer/WorkbenchExplorerSection";
@@ -26,15 +25,13 @@ import ProjectSidebar from "./ProjectSidebar";
 import WorkbenchReloadPanel from "./reload/WorkbenchReloadPanel";
 import useSidebarPointerHold from "./sidebar/use-sidebar-pointer-hold";
 import useSidebarPanelSlide from "./sidebar/use-sidebar-panel-slide";
-import { useWorkbenchSearch } from "./search/workbench-search-context";
 import { sidebarPanelForRoute, type WorkbenchSidebarPanel } from "./sidebar/sidebar-panel";
-import WorkbenchAvailabilityButton from "./sidebar/WorkbenchAvailabilityButton";
 import WorkbenchSidebarFooter from "./sidebar/WorkbenchSidebarFooter";
+import WorkbenchSidebarHeader from "./sidebar/WorkbenchSidebarHeader";
 import { useProjects } from "./use-projects";
 import { useWorkbenchClientController } from "./workbench-client-context";
-import { DraftThreadIcon, GearIcon, SearchIcon, StatsIcon } from "./workbench-icons";
+import { DraftThreadIcon } from "./workbench-icons";
 import { useWorkbenchSidebarPreferences } from "./workbench-sidebar-preferences-context";
-import WorkbenchConnectionSpinner from "./WorkbenchConnectionSpinner";
 import WorkbenchFolderSidebar from "./WorkbenchFolderSidebar";
 import WorkbenchSidebarSectionDisclosure from "./WorkbenchSidebarSectionDisclosure";
 import WorkbenchThreadSidebar from "./WorkbenchThreadSidebar";
@@ -88,7 +85,6 @@ export default function WorkbenchSidebarPane ({
   const physicalProjects = explorer.projects;
   const browseLocation = explorer.browseLocation ?? null;
   const browseProjectId = browseLocation?.projectId ?? explorer.currentProjectId;
-  const search = useWorkbenchSearch();
   const projectHref = useWorkbenchProjectNavigation();
   const navigate = useWorkbenchNavigate();
   const { preferences, setPanel } = useWorkbenchSidebarPreferences();
@@ -170,22 +166,7 @@ export default function WorkbenchSidebarPane ({
       overflow-hidden pr-5 text-[0.95rem] leading-6 md:sticky md:top-0 md:h-screen md:w-auto md:self-start md:pr-6
       ${collapsed ? "md:hidden" : ""}
     `}>
-      <header className="z-10 col-start-1 row-start-1 grid min-w-0 grid-cols-[1fr_auto_auto_auto_auto] items-center gap-1 pt-3 pb-2 pl-5 pr-2">
-        <span className="flex min-w-0 items-center gap-2 text-xl font-semibold leading-tight text-text">
-          <span className="min-w-0 truncate">workbench</span>
-          <WorkbenchConnectionSpinner />
-        </span>
-        <WorkbenchAvailabilityButton />
-        <IconButton label="Open workspace search" display="hover-border" onClick={() => search.open()} type="button">
-          <SearchIcon size={20} />
-        </IconButton>
-        <IconButton as="a" label="Open statistics" display="hover-border" href={projectHref(createStatsRoute(null))}>
-          <StatsIcon size={20} />
-        </IconButton>
-        <IconButton as="a" label="Open settings" display="hover-border" href={projectHref(createSettingsRoute(""))}>
-          <GearIcon size={20} />
-        </IconButton>
-      </header>
+      <WorkbenchSidebarHeader />
       <DropTargetBoundary className={`
         scrollbar-hover-reveal scroll-fade-y col-start-1 row-[1/4] flex min-h-0 min-w-0 flex-col
         overflow-x-hidden overflow-y-auto pr-2 pt-16 pb-16 [--scroll-fade-top:2.75rem] [--scroll-fade-bottom:2.5rem]
