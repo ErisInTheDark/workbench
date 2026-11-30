@@ -1,6 +1,7 @@
 /* No production exports. Tests protect Command Code billing cadence, account isolation, staleness and disposal. */
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { ConnectionInfo } from "@opencode/client";
 import CommandCodeQuotaController from "./CommandCodeQuotaController";
 
 type Route = (url: URL) => Response | Promise<Response>;
@@ -22,7 +23,7 @@ function harness(routes: Record<string, Route> = {}) {
   };
   const controller = new CommandCodeQuotaController({
     now: () => now,
-    resolveCredential: async () => token ? { token, type: "key", metadata: {} } : undefined,
+    resolveCredential: async () => token ? { token, type: "key", metadata: {}, connection: { type: "credential", id: token } as ConnectionInfo } : undefined,
     fetch: (input, init) => {
       const url = new URL(String(input));
       calls.push(url.pathname);

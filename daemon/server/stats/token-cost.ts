@@ -7,6 +7,7 @@
 import type { StatsPricing } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import type { WorkbenchCumulativeTokenUsage } from "workbench-shared/workbench/stats/workbench-stats-usage";
 import { estimateApiTokenCost, type ApiCostEstimate, type TokenCostInput } from "./api-pricing.ts";
+import { modelVariant } from "./model-identity.ts";
 import { planScale, subscriptionPlanFor } from "./pricing/subscription-plans.ts";
 
 const rounded = (value: number) => Number(value.toFixed(8));
@@ -15,7 +16,7 @@ export function estimateTokenCost(input: TokenCostInput, pricing: StatsPricing):
   const api = estimateApiTokenCost(input);
   const plan = api && pricing === "subscription" ? subscriptionPlanFor(api.billing) : null;
   if (!api || !plan) return api;
-  const scale = planScale(plan, api.model, api.peak);
+  const scale = planScale(plan, api.model, input.model ? modelVariant(input.model) : null, api.peak);
   if (scale === null) return null;
   const byTokenType = {
     input: rounded(api.byTokenType.input * scale),

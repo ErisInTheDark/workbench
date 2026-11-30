@@ -13,7 +13,9 @@ import OpenCodeStreamCutController from "./OpenCodeStreamCutController";
 import { OPENCODE_COMMENTARY_HINT, registerOpenCodeCommentaryTool } from "./open-code-commentary-tool";
 import { registerOpenCodeEndTurnTool } from "./open-code-end-turn-tool";
 import CommandCodeQuotaController from "./quota/CommandCodeQuotaController";
+import OpenDesignGoController, { OPENDESIGN_GO_PROVIDER_ID } from "./opendesign/OpenDesignGoController";
 import { readOpenCodeGoQuota, resolveOpenCodeGoCredential } from "./quota/opencode-go-quota";
+import { readOpenDesignGoQuota } from "./quota/opendesign-go-quota";
 import { readSyntheticQuota } from "./quota/synthetic-quota";
 import { resolveOpenCodeProviderCredential } from "./quota/provider-credential";
 import {
@@ -83,6 +85,10 @@ export function createOpenCodeWorkbenchPlugin(
       const commandCode = new CommandCodeQuotaController({
         resolveCredential: () => resolveOpenCodeProviderCredential(context, "commandcode"),
       });
+      const openDesign = new OpenDesignGoController({
+        resolveCredential: () => resolveOpenCodeProviderCredential(context, OPENDESIGN_GO_PROVIDER_ID),
+        reloadProviders: () => context.provider.reload(),
+      });
       const rpc = await context.rpc.register(openCodeWorkbenchRpc, {
         goQuota: async (_input, { signal }) => readOpenCodeGoQuota({
           signal,
@@ -93,8 +99,12 @@ export function createOpenCodeWorkbenchPlugin(
           signal,
           resolveCredential: () => resolveOpenCodeProviderCredential(context, "synthetic"),
         }),
+        openDesignGoQuota: async (_input, { signal }) => readOpenDesignGoQuota({
+          signal,
+          resolveCredential: () => resolveOpenCodeProviderCredential(context, OPENDESIGN_GO_PROVIDER_ID),
+        }),
       }).catch(async error => {
-        const closed = await Promise.allSettled([tools.dispose(), commandCode.dispose()]);
+        const closed = await Promise.allSettled([tools.dispose(), commandCode.dispose(), openDesign.dispose()]);
         throw new AggregateError([error, ...closed.flatMap(result => result.status === "rejected" ? [result.reason] : [])],
           "Workbench companion RPC registration failed.");
       });
@@ -126,6 +136,9 @@ export function createOpenCodeWorkbenchPlugin(
               || event.type === "session.execution.interrupted") {
               cuts.settleSession(event.data.sessionID);
               await Promise.all([patches.settleSession(event.data.sessionID), files.settleSession(event.data.sessionID)]);
+            } else if (event.type === "credential.updated"
+              || (event.type === "credential.switched" && event.data.integrationID === OPENDESIGN_GO_PROVIDER_ID)) {
+              void openDesign.refresh();
             }
           }
           if (!sessionLifetime.signal.aborted) {
@@ -204,11 +217,14 @@ export function createOpenCodeWorkbenchPlugin(
           await files.before(input);
         }),
         context.tool.hook("execute.after", input => files.after(input)),
+        context.integration.transform(editor => openDesign.integrations(editor)),
+        context.provider.transform(editor => openDesign.providers(editor)),
       ]);
+      void openDesign.refresh();
       const dispose = async () => {
         sessionLifetime.abort();
         cuts.dispose();
-        await Promise.all([sessionEvents, patches.dispose(), files.dispose(), commandCode.dispose()]);
+        await Promise.all([sessionEvents, patches.dispose(), files.dispose(), commandCode.dispose(), openDesign.dispose()]);
         const closed = await Promise.allSettled([
           ...registrations.flatMap(result => result.status === "fulfilled" ? [result.value.dispose()] : []),
         ]);

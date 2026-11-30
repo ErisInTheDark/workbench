@@ -2,7 +2,7 @@
  * Exports:
  * - isDeepSeekPeak: DeepSeek peak hours (01-04 and 06-10 UTC, Monday to Friday); public holidays are not modelled.
  * - DEEPSEEK_FLASH_PRICE: DeepSeek v4.1 Flash at DeepSeek's list price, halved outside peak hours.
- * - COMMANDCODE_PRICES/SYNTHETIC_PRICES: subscription routes billing DeepSeek v4.1 Flash.
+ * - COMMANDCODE_PRICES/SYNTHETIC_PRICES/OPENDESIGN_GO_PRICES: subscription routes billing DeepSeek v4.1 Flash (and its tiers).
  */
 import { createPriceCatalogue, rates, scaleRates, type ModelPrice } from "./model-price.ts";
 
@@ -24,3 +24,4 @@ export const DEEPSEEK_FLASH_PRICE: ModelPrice = {
 
 export const COMMANDCODE_PRICES = createPriceCatalogue("Command Code", [DEEPSEEK_FLASH_PRICE]);
 export const SYNTHETIC_PRICES = createPriceCatalogue("Synthetic", [DEEPSEEK_FLASH_PRICE]);
+export const OPENDESIGN_GO_PRICES = createPriceCatalogue("OpenDesign Go", [DEEPSEEK_FLASH_PRICE]);

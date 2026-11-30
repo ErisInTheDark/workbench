@@ -8,7 +8,7 @@
 import type { ReactNode } from "react";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { formatRateLimitIdentity } from "../../workbench/rate-limit-display";
-import QuotaSourceIcon from "./opencode-provider-icons";
+import QuotaSourceIcon from "./opencode-providers";
 
 export default function RateLimitIdentityLabel({ detail = null, harness, limitId, limitName }: {
   /** A line under the name, such as the machines that report the source. */

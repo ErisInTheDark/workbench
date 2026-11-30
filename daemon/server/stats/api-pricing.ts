@@ -9,13 +9,13 @@
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { ANTHROPIC_PRICES } from "./pricing/anthropic-prices.ts";
-import { COMMANDCODE_PRICES, SYNTHETIC_PRICES } from "./pricing/deepseek-flash-prices.ts";
+import { COMMANDCODE_PRICES, OPENDESIGN_GO_PRICES, SYNTHETIC_PRICES } from "./pricing/deepseek-flash-prices.ts";
 import { scaleRates, type ModelPrice, type PriceCatalogue, type TokenRates } from "./pricing/model-price.ts";
 import { OPENAI_PRICES } from "./pricing/openai-prices.ts";
 import { OPENCODE_GO_PRICES } from "./pricing/opencode-go-prices.ts";
 import { OPENCODE_ZEN_PRICES } from "./pricing/opencode-zen-prices.ts";
 
-export const API_PRICING_CATALOG_DATE = "2026-11-21";
+export const API_PRICING_CATALOG_DATE = "2026-12-01";
 export const API_PRICING_POLICY_VERSION = 3;
 export type ApiPricingModelSource = "exact" | "inferred";
 /** A bare id bills through the harness's own account; a `namespace/model` id bills through that named source. */
@@ -51,6 +51,7 @@ const NAMESPACE_CATALOGUES: Readonly<Record<string, PriceCatalogue>> = {
   openai: OPENAI_PRICES,
   opencode: OPENCODE_ZEN_PRICES,
   "opencode-go": OPENCODE_GO_PRICES,
+  "opendesign-go": OPENDESIGN_GO_PRICES,
   synthetic: SYNTHETIC_PRICES,
 };
 const HARNESS_CATALOGUES: Partial<Record<WorkbenchHarness, PriceCatalogue>> = {
@@ -66,7 +67,8 @@ function resolveModelPrice(
   const slash = requested.indexOf("/");
   const namespace = slash > 0 ? requested.slice(0, slash).toLowerCase() : null;
   const catalogue = namespace === null ? HARNESS_CATALOGUES[provider] : NAMESPACE_CATALOGUES[namespace];
-  const price = catalogue?.find(namespace === null ? requested : requested.slice(slash + 1)) ?? null;
+  // The whole id, so the catalogue's identity lookup resolves variants its namespace declares.
+  const price = catalogue?.find(requested) ?? null;
   if (!catalogue || !price) return null;
   const billing: ApiBillingSource = namespace === null ? { route: "harness", harness: provider } : { route: "namespace", namespace };
   return { billing, catalogue, price };

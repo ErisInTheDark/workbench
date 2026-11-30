@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - OpenCodeProviderCredential: the token, metadata and private account identity a quota read sends.
+ * - OpenCodeProviderCredential: the token and metadata a provider read sends, and the connection it came from.
  * - OpenCodeCredentialContext: the companion context calls credential resolution needs.
  * - resolveOpenCodeProviderCredential: the credential of the integration OpenCode binds a provider's models to.
  */
@@ -12,6 +12,8 @@ export interface OpenCodeProviderCredential {
   type: "key" | "oauth";
   /** OAuth metadata strings, such as the Console login's org, account and email. */
   metadata: Record<string, string>;
+  /** The connection the credential came from, which account-specific inventories bind to. */
+  connection: ConnectionInfo;
 }
 
 type ResolvedCredential = { type: string; key?: string; access?: string; metadata?: Record<string, unknown> };
@@ -43,10 +45,11 @@ export async function resolveOpenCodeProviderCredential(
       .filter(candidate => candidate.type === "credential");
     connection = credentials.length === 1 ? credentials[0] : undefined;
   }
-  const credential = connection ? await integration.connection.resolve(connection) : undefined;
-  if (credential?.type === "key" && credential.key) return { token: credential.key, type: "key", metadata: {} };
+  if (!connection) return undefined;
+  const credential = await integration.connection.resolve(connection);
+  if (credential?.type === "key" && credential.key) return { token: credential.key, type: "key", metadata: {}, connection };
   if (credential?.type !== "oauth" || !credential.access) return undefined;
   const metadata = Object.fromEntries(Object.entries(credential.metadata ?? {})
     .flatMap(([key, value]) => typeof value === "string" ? [[key, value]] : []));
-  return { token: credential.access, type: "oauth", metadata };
+  return { token: credential.access, type: "oauth", metadata, connection };
 }

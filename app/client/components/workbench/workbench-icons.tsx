@@ -13,7 +13,7 @@
  * - BotIcon: composer profile glyph.
  * - BotCreateIcon/BotStopIcon/BotSettleIcon: subagent create, stop and settle glyphs.
  * - CodexIcon/CopilotIcon/OpenCodeIcon/ClaudeIcon/HarnessIcon: harness identity glyphs.
- * - CommandCodeIcon/SyntheticIcon: brand glyphs of providers reached through OpenCode.
+ * - CommandCodeIcon/OpenDesignIcon/SyntheticIcon: brand glyphs of providers reached through OpenCode.
  * - BookIcon/BookBookmarkIcon/BookSearchIcon and dashed variants: Thread Recall activity and empty-result glyphs.
  * - SaveIcon: save glyph with disabled slash.
  * - ResetIcon: counterclockwise reset arrow.
@@ -432,6 +432,15 @@ export function CommandCodeIcon(props: IconProps) {
         <path d="M2051 2550c-59-22-68-27-129-84-178-167-127-463 98-574 48-24 67-27 150-27 114 0 162 18 241 92 99 92 119 165 119 428l0 185-212 0c-184-1-220-3-267-20z" />
         <path d="M4432 2348l3-224 33-66c38-77 92-130 171-167 48-22 70-26 146-26 82 0 97 3 157 33 77 38 130 92 167 171 22 47 26 70 26 146 0 76-4 99-26 146-37 79-90 133-167 171l-66 33-224 3-223 3 3-223z" />
       </g>
+    </BrandIcon>
+  );
+}
+
+export function OpenDesignIcon(props: IconProps) {
+  return (
+    <BrandIcon {...props} fill="currentColor" viewBox="0 0 291 291">
+      <path fillRule="evenodd" clipRule="evenodd" d="M145.5 0C225.857 0 291 65.1426 291 145.5C291 225.857 225.857 291 145.5 291H19.3581C8.64385 291 0.000681982 282.358 0.000616442 271.644C0.000417939 239.193 1.50624e-09 174.523 0 145.5C0 65.1426 65.1426 5.2069e-06 145.5 0ZM145.501 29.1004C81.2147 29.1004 29.1004 81.2147 29.1004 145.501C29.1005 209.786 81.2147 261.9 145.501 261.9C209.786 261.9 261.9 209.786 261.9 145.501C261.9 81.2147 209.786 29.1004 145.501 29.1004Z" />
+      <path d="M137.934 215.04L94.3119 100.247C92.9002 96.5317 96.5286 92.8895 100.219 94.3172L215.067 138.749C219.793 140.578 218.491 147.633 213.427 147.633H146.769V213.4C146.769 218.499 139.744 219.804 137.934 215.04Z" />
     </BrandIcon>
   );
 }

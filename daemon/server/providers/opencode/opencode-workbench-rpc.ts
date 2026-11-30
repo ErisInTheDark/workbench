@@ -6,6 +6,8 @@
  * - CommandCodeQuotaResultSchema/CommandCodeQuotaResult: bounded Command Code quota success or failure facts.
  * - SyntheticQuotaSchema/SyntheticQuota: normalised credential-free Synthetic weekly bucket and its refills.
  * - SyntheticQuotaResultSchema/SyntheticQuotaResult: bounded Synthetic quota success or failure facts.
+ * - OpenDesignGoQuotaSchema/OpenDesignGoQuota: normalised credential-free OpenDesign Go plan windows and wallet.
+ * - OpenDesignGoQuotaResultSchema/OpenDesignGoQuotaResult: bounded OpenDesign Go quota success or failure facts.
  * - openCodeWorkbenchRpc: typed private RPC between the companion and daemon adapter.
  * - OpenCodePatchObservationSchema/OpenCodePatchObservation: transient request-fenced file previews.
  * - OpenCodeToolContextSchema/OpenCodeToolContext: exact companion child and parent identities.
@@ -165,6 +167,27 @@ export const SyntheticQuotaResultSchema = z.discriminatedUnion("ok", [
 ]);
 export type SyntheticQuotaResult = z.infer<typeof SyntheticQuotaResultSchema>;
 
+/** OpenDesign Go's Design Plan windows (5h and 7d today) and the wallet turns draw on once they run out. */
+export const OpenDesignGoQuotaSchema = z.object({
+  accountFingerprint: z.string().regex(/^[0-9a-f]{16,64}$/u),
+  accountLabel: z.string().min(1).max(320).nullable(),
+  observedAt: z.number().int().nonnegative(),
+  windows: z.array(z.object({
+    durationMins: z.number().int().positive(),
+    usedPercent: z.number().finite().min(0).max(100),
+    /** Epoch ms. */
+    resetsAt: z.number().int().nonnegative(),
+  })).max(8),
+  walletUsd: z.number().finite().nonnegative().nullable(),
+});
+export type OpenDesignGoQuota = z.infer<typeof OpenDesignGoQuotaSchema>;
+
+export const OpenDesignGoQuotaResultSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), quota: OpenDesignGoQuotaSchema }),
+  quotaFailure,
+]);
+export type OpenDesignGoQuotaResult = z.infer<typeof OpenDesignGoQuotaResultSchema>;
+
 export const openCodeWorkbenchRpc = {
   id: "workbench",
   methods: {
@@ -179,6 +202,10 @@ export const openCodeWorkbenchRpc = {
     syntheticQuota: {
       input: z.object({}),
       output: SyntheticQuotaResultSchema,
+    },
+    openDesignGoQuota: {
+      input: z.object({}),
+      output: OpenDesignGoQuotaResultSchema,
     },
   },
   events: { patchPreview: { schema: OpenCodePatchObservationSchema } },

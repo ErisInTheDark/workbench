@@ -6,6 +6,7 @@
  */
 import type { WorkbenchHarness, WorkbenchModelOption } from "workbench-shared/types";
 import type { WorkbenchClientStateSnapshot } from "../../workbench/state/WorkbenchClientStateController";
+import { openCodeProviderLabel } from "./opencode-providers";
 
 export function selectFavouriteModels(state: WorkbenchClientStateSnapshot) {
   return state.records.flatMap(record => record.kind === "modelPreference" && record.favourite
@@ -41,12 +42,6 @@ function modelKey(harness: WorkbenchHarness, modelId: string) {
 function openCodeProviderId(modelId: string) {
   const slash = modelId.indexOf("/");
   return slash > 0 ? modelId.slice(0, slash) : "opencode";
-}
-
-function openCodeLabel(providerId: string) {
-  if (providerId === "opencode-go") return "OpenCode Go";
-  if (providerId === "opencode-zen") return "OpenCode Zen";
-  return providerId === "opencode" ? "OpenCode" : `OpenCode / ${providerId}`;
 }
 
 export function groupWorkbenchModels({
@@ -93,7 +88,7 @@ export function groupWorkbenchModels({
       });
       providers.push({
         id: `provider:opencode:${providerId}`, kind: "provider",
-        label: openCodeLabel(providerId), harness, providerId, models: entries,
+        label: openCodeProviderLabel(providerId), harness, providerId, models: entries,
       });
     }
   }

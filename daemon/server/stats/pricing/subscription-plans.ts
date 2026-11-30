@@ -5,7 +5,8 @@
  * - SUBSCRIPTION_PLANS: plans by billing source: subscription harnesses and namespaced subscription routes.
  * - subscriptionPlanFor: the plan a usage fact bills through, or null for pay-as-you-go sources.
  * - poolScale: the factor turning API-priced usage into plan cost across plans that share one model.
- * - planScale: the factor for one model on a plan, pooled with every plan listing it; null when the plan holds no value.
+ * - planScale: the factor for one model (or its variant) on a plan, pooled with every plan listing it; null when the plan holds
+ *   no value.
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { ApiBillingSource } from "../api-pricing.ts";
@@ -16,6 +17,8 @@ export interface SubscriptionPlanValue {
   apiUsd: number;
   /** API-priced usage bought outside the model's peak hours, when the allowance ignores the API's off-peak discount. */
   offPeakApiUsd?: number;
+  /** What the plan buys of each declared variant (MODEL_VARIANTS) that draws its allowance at another rate. */
+  variants?: Readonly<Record<string, Omit<SubscriptionPlanValue, "variants">>>;
 }
 
 export interface SubscriptionPlan {
@@ -78,6 +81,11 @@ export const SUBSCRIPTION_PLANS: {
     commandcode: { models: { "deepseek-v4.1-flash": { planUsd: 10, apiUsd: 100 } } },
     // Counts tokens, so DeepSeek's off-peak discount halves what the allowance is worth at API prices.
     synthetic: { models: { "deepseek-v4.1-flash": { planUsd: 30, apiUsd: 251, offPeakApiUsd: 125.5 } } },
+    "opendesign-go": {
+      models: {
+        "deepseek-v4.1-flash": { planUsd: 10, apiUsd: 120, variants: { "deepseek-v4.1-flash-eco": { planUsd: 10, apiUsd: 220 } } },
+      },
+    },
   },
 };
 
@@ -94,9 +102,14 @@ export function poolScale(values: readonly SubscriptionPlanValue[], peak: boolea
   return planUsd / apiUsd;
 }
 
-export function planScale(plan: SubscriptionPlan, catalogueModelId: string, peak: boolean): number | null {
-  const values = plan.models[catalogueModelId]
-    ? EVERY_PLAN.flatMap((other) => other?.models[catalogueModelId] ?? [])
-    : plan.fallback ? [plan.fallback] : [];
-  return values.length ? poolScale(values, peak) : null;
+/** A variant the plan prices pools only with plans pricing that variant; one it does not price bills as the model itself. */
+export function planScale(plan: SubscriptionPlan, catalogueModelId: string, variant: string | null, peak: boolean): number | null {
+  const listed = plan.models[catalogueModelId];
+  if (!listed) return plan.fallback ? poolScale([plan.fallback], peak) : null;
+  const priced = variant !== null && listed.variants?.[variant] ? variant : null;
+  const values = EVERY_PLAN.flatMap((other) => {
+    const value = other?.models[catalogueModelId];
+    return (priced === null ? value : value?.variants?.[priced]) ?? [];
+  });
+  return poolScale(values, peak);
 }

@@ -9,15 +9,17 @@ import { logProcess, type ProcessLogPort } from "workbench-shared/process/proces
 import type {
   WorkbenchAccountIdentity, WorkbenchAccountLimits, WorkbenchRateLimitSnapshot,
 } from "workbench-shared/workbench/provider/provider-account";
-import { RATE_LIMIT_WINDOWS, rateLimitWindow } from "../rate-limit-windows";
+import { RATE_LIMIT_WINDOWS, rateLimitWindow, rateLimitWindowKind } from "../rate-limit-windows";
 import type {
-  CommandCodeQuota, CommandCodeQuotaResult, OpenCodeGoQuota, OpenCodeGoQuotaResult, SyntheticQuota, SyntheticQuotaResult,
+  CommandCodeQuota, CommandCodeQuotaResult, OpenCodeGoQuota, OpenCodeGoQuotaResult, OpenDesignGoQuota, OpenDesignGoQuotaResult,
+  SyntheticQuota, SyntheticQuotaResult,
 } from "./opencode-workbench-rpc";
 
 export interface OpenCodeQuotaRpc {
   goQuota(input: Record<string, never>): Promise<OpenCodeGoQuotaResult>;
   commandCodeQuota(input: Record<string, never>): Promise<CommandCodeQuotaResult>;
   syntheticQuota(input: Record<string, never>): Promise<SyntheticQuotaResult>;
+  openDesignGoQuota(input: Record<string, never>): Promise<OpenDesignGoQuotaResult>;
 }
 
 type Failure = { ok: false; error: { kind: "credential" | "request" | "response"; message: string } };
@@ -96,11 +98,21 @@ const syntheticSnapshot = (quota: SyntheticQuota, base: Pick<WorkbenchRateLimitS
   identity: { fingerprint: quota.accountFingerprint, label: null },
 });
 
+const openDesignGoSnapshot = (quota: OpenDesignGoQuota, base: Pick<WorkbenchRateLimitSnapshot, "limitId" | "limitName">): Read => ({
+  rateLimits: {
+    ...base, capped: false, stale: false,
+    windows: quota.windows.map(window => rateLimitWindow(rateLimitWindowKind(window.durationMins, "allowance"), window)),
+    extraCredits: quota.walletUsd,
+  },
+  identity: { fingerprint: quota.accountFingerprint, label: quota.accountLabel },
+});
+
 /** Go first, so callers that cannot name a model keep it as before. */
 const SOURCES: readonly Source[] = [
   source("opencode-go", "OpenCode Go", rpc => rpc.goQuota({}), goSnapshot),
   source("commandcode", "Command Code", rpc => rpc.commandCodeQuota({}), commandCodeSnapshot),
   source("synthetic", "Synthetic", rpc => rpc.syntheticQuota({}), syntheticSnapshot),
+  source("opendesign-go", "OpenDesign Go", rpc => rpc.openDesignGoQuota({}), openDesignGoSnapshot),
 ];
 
 /** A companion that predates a method, or a failed call, is one source's failure, never another's. */

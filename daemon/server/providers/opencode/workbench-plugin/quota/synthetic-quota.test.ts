@@ -4,9 +4,12 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { ConnectionInfo } from "@opencode/client";
 import { readSyntheticQuota } from "./synthetic-quota";
 
-const credential = async () => ({ token: "syn_secret", type: "key" as const, metadata: {} });
+const credential = async () => ({
+  token: "syn_secret", type: "key" as const, metadata: {}, connection: { type: "credential", id: "cred_1" } as ConnectionInfo,
+});
 const respond = (status: number, body: unknown): typeof fetch => async () => new Response(JSON.stringify(body), { status });
 
 /** Synthetic's live response: a legacy request counter, search quota, and the weekly bucket that limits turns. */

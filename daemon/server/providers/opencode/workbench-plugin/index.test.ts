@@ -70,6 +70,16 @@ async function fixture(options: {
       },
     },
     permission: { hook: register },
+    provider: {
+      get: async () => ({ data: {} }),
+      reload: async () => undefined,
+      transform: async () => register("providers"),
+    },
+    integration: {
+      get: async () => ({ data: { connections: [] } }),
+      connection: { active: async () => undefined },
+      transform: async () => register("integrations"),
+    },
     websearch: {
       transform: async (edit: (editor: { default: { get(): string | false | undefined; set(value: string | false): void } }) => void) => {
         edit({ default: { get: () => websearchDefault, set: value => { websearchDefault = value; } } });

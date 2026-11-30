@@ -30,11 +30,19 @@ const syntheticQuota = {
   ok: true as const,
   quota: { accountFingerprint: "c".repeat(32), observedAt: 1, weekly: { usedPercent: 37, nextRefillAt: 5_000, refillPercent: 2 } },
 };
+const openDesignGoQuota = {
+  ok: true as const,
+  quota: {
+    accountFingerprint: "d".repeat(32), accountLabel: "me@example.com", observedAt: 1, walletUsd: 1.2,
+    windows: [{ durationMins: 300, usedPercent: 25, resetsAt: 6_000 }, { durationMins: 10_080, usedPercent: 0, resetsAt: 7_000 }],
+  },
+};
 const disconnected = { ok: false as const, error: { kind: "credential" as const, message: "Command Code has no available credential." } };
 
 function rpc(overrides: Partial<OpenCodeQuotaRpc> = {}): OpenCodeQuotaRpc {
   return {
     goQuota: async () => goQuota, commandCodeQuota: async () => commandCodeQuota, syntheticQuota: async () => syntheticQuota,
+    openDesignGoQuota: async () => openDesignGoQuota,
     ...overrides,
   };
 }
@@ -61,15 +69,31 @@ test("Synthetic's weekly bucket refills in steps that regenerate the whole week"
   assert.deepEqual(weekly?.refill, { percent: 2, everyMins: 201.6 });
 });
 
+test("OpenDesign Go's plan windows land on the standard window kinds, with its wallet as extra credits", async () => {
+  const limits = openCodeAccountLimits(await readOpenCodeQuotaSources(rpc()));
+  const openDesign = WorkbenchAccountLimits.select(limits, { model: "opendesign-go/deepseek-v4.1-flash-eco" });
+  assert.deepEqual(openDesign?.rateLimits.windows.map(({ key, usedPercent }) => ({ key, usedPercent })), [
+    { key: "5h", usedPercent: 25 }, { key: "weekly", usedPercent: 0 },
+  ]);
+  assert.equal(openDesign?.rateLimits.extraCredits, 1.2);
+  assert.equal(openDesign?.identity?.label, "me@example.com");
+});
+
 test("one source failing, disconnected or missing from the companion leaves the others working", async () => {
   const logged: string[] = [];
   const log = (entry: { subject?: string }) => { logged.push(entry.subject ?? ""); };
-  const missing = rpc({ commandCodeQuota: async () => disconnected, syntheticQuota: async () => { throw new Error("unknown method"); } });
+  const missing = rpc({
+    commandCodeQuota: async () => disconnected, syntheticQuota: async () => { throw new Error("unknown method"); },
+    openDesignGoQuota: async () => disconnected,
+  });
   const limits = openCodeAccountLimits(await readOpenCodeQuotaSources(missing, log));
   assert.deepEqual(limits.sources.map(({ rateLimits }) => rateLimits.limitId), ["opencode-go"]);
   assert.equal(WorkbenchAccountLimits.select(limits, { model: "commandcode/model" }), null);
   assert.deepEqual(logged, ["Synthetic quota read"], "a disconnected source is not a failure worth logging");
   const none = await readOpenCodeQuotaSources(
-    rpc({ goQuota: async () => disconnected, commandCodeQuota: async () => disconnected, syntheticQuota: async () => disconnected }), log);
+    rpc({
+      goQuota: async () => disconnected, commandCodeQuota: async () => disconnected, syntheticQuota: async () => disconnected,
+      openDesignGoQuota: async () => disconnected,
+    }), log);
   assert.throws(() => openCodeAccountLimits(none), /no available credential/u);
 });

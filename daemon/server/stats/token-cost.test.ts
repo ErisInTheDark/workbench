@@ -1,6 +1,7 @@
 /*
  * No production exports. Node tests protect which usage plan value scales, that scaling keeps API price ratios,
- * that models shared by plans pool them, that plan routes without a value go unpriced, and that API pricing never scales.
+ * that models shared by plans pool them, that declared variants cost their own plan value, that plan routes without a value go
+ * unpriced, and that API pricing never scales.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -55,6 +56,20 @@ test("DeepSeek Flash costs one price pooled over every plan listing it, at peak 
       close(estimateTokenCost({ ...at, model }, "subscription")?.totalUsd, api.totalUsd * poolScale(plans, peak));
     }
   }
+});
+
+test("a declared variant shares its model's API price but costs what its own plan value buys", () => {
+  const at = { ...usage, provider: "opencode" as const, occurredAt: Date.UTC(2026, 10, 10, 7) };
+  const flash = estimateApiTokenCost({ ...at, model: "opendesign-go/deepseek-v4.1-flash" })!;
+  const eco = estimateApiTokenCost({ ...at, model: "opendesign-go/deepseek-v4.1-flash-eco" })!;
+  assert.equal(eco.totalUsd, flash.totalUsd);
+  const variant = SUBSCRIPTION_PLANS.namespace["opendesign-go"]!.models["deepseek-v4.1-flash"]!.variants!["deepseek-v4.1-flash-eco"]!;
+  close(estimateTokenCost({ ...at, model: "opendesign-go/deepseek-v4.1-flash-eco" }, "subscription")?.totalUsd,
+    eco.totalUsd * variant.planUsd / variant.apiUsd);
+  // The model itself still pools with every plan listing it.
+  const plans = Object.values(SUBSCRIPTION_PLANS.namespace).flatMap(({ models }) => models["deepseek-v4.1-flash"] ?? []);
+  close(estimateTokenCost({ ...at, model: "opendesign-go/deepseek-v4.1-flash" }, "subscription")?.totalUsd,
+    flash.totalUsd * poolScale(plans, true));
 });
 
 test("a model on a subscription route its plan holds no value for is unpriced under subscription pricing", () => {

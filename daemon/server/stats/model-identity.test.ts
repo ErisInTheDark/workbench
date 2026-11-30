@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { modelIdentity } from "./model-identity.ts";
+import { modelIdentity, modelVariant } from "./model-identity.ts";
 
 test("source namespaces, casing, context tags and snapshot suffixes name the same model", () => {
   for (const [spelling, identity] of [
@@ -17,7 +17,15 @@ test("source namespaces, casing, context tags and snapshot suffixes name the sam
     ["claude-opus-4-5@20251101", "claude-opus-4-5"],
     ["claude-sonnet-4-6[1m]", "claude-sonnet-4-6"],
     ["codex-mini-latest", "codex-mini"],
+    ["opendesign-go/deepseek-v4.1-flash-eco", "deepseek-v4.1-flash"],
   ]) assert.equal(modelIdentity(spelling!), identity, spelling);
+});
+
+test("a variant merges into its model only where its own provider declares it, staying readable for plans", () => {
+  assert.equal(modelVariant("opendesign-go/DeepSeek-V4.1-Flash-Eco"), "deepseek-v4.1-flash-eco");
+  assert.equal(modelVariant("opendesign-go/deepseek-v4.1-flash"), null);
+  assert.equal(modelIdentity("elsewhere/deepseek-v4.1-flash-eco"), "deepseek-v4.1-flash-eco");
+  assert.equal(modelVariant("deepseek-v4.1-flash-eco"), null);
 });
 
 test("different versions and variants stay different models", () => {
