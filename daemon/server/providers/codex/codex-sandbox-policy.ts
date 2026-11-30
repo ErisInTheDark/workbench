@@ -3,7 +3,7 @@
  * - applyServerCodexPermissions: apply platform-appropriate Workbench filesystem and network authority to one Codex turn.
  * - applyServerCodexSandboxPolicy: overwrite one Codex turn with the legacy server-owned workspace sandbox policy.
  * - applyServerCodexApprovalPolicy: let daemon-project turns ask before out-of-sandbox patches.
- * - withWorkbenchCodexSandboxConfig: install Linux managed-network profiles into thread configuration.
+ * - withWorkbenchCodexSandboxConfig: install Linux managed-network profiles into thread configuration, beneath the app-server's feature flags.
  */
 import type { SandboxPolicy } from "workbench-shared/codex/generated/app-server/v2/SandboxPolicy";
 import type { JsonRpcRequest } from "../../bridge-types";
@@ -49,7 +49,6 @@ export function withWorkbenchCodexSandboxConfig(
 ) {
   if (platform !== "linux") return params;
   const config = record(params.config);
-  const features = record(config.features);
   const permissions = record(config.permissions);
   const { permissions: _callerPermissions, sandbox: _callerSandbox, sandboxPolicy: _callerPolicy, ...owned } = params;
   return {
@@ -58,10 +57,8 @@ export function withWorkbenchCodexSandboxConfig(
     config: {
       ...config,
       default_permissions: LOOPBACK_PERMISSIONS,
-      features: {
-        ...features,
-        network_proxy: { enabled: true },
-      },
+      // Codex applies request keys as dotted paths after its `--config` flags; a whole `features` table would replace them all.
+      "features.network_proxy": { enabled: true },
       permissions: {
         ...permissions,
         [LOOPBACK_PERMISSIONS]: networkProfile(LOOPBACK_DOMAINS),

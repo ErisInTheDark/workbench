@@ -11,6 +11,7 @@ import {
   ProjectIdSchema, ThreadReferenceSchema, TurnReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId,
 } from "workbench-shared/workbench/identity";
 import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
+import { readCompactionWindow } from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import providerRegistrations, { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { WorkbenchHarnessSchema, type ThreadRuntime, type WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
@@ -199,8 +200,8 @@ export default class WorkbenchTurnRuntimeFeature {
         }, harness))?.settings;
         if (!settings?.model) return null;
         const models = await providers().get(installedProvider(harness)).configuration.models.read();
-        const fullTokens = models.find(model => matchesWorkbenchModelOption(model, settings.model!))?.maxContextWindowTokens ?? null;
-        return fullTokens ? { fullTokens, selectedTokens: settings.contextWindowTokens ?? null } : null;
+        const model = models.find(option => matchesWorkbenchModelOption(option, settings.model!));
+        return model ? readCompactionWindow(model, settings.contextWindowTokens ?? null) : null;
       },
       now: Date.now,
       log,

@@ -3941,7 +3941,7 @@ test("managed unloaded turn start resolves when MCP preparation requests a provi
       events.push("prepare:profile");
       const adapter = codexInstructions("ws://127.0.0.1:1", root);
       const configuration = {
-        cwd: root, projectId: fixtureIdentityValues.ProjectId.project, roots: [], subagentName: null, threadId: thread.id,
+        cwd: root, projectId: fixtureIdentityValues.ProjectId.project, roots: [], subagentName: null, threadId: thread.id, maxContextWindowTokens: null,
         settings: {
           harness: "codex" as const, agentPath: "library:agents/lily.md", agentSource: "library" as const,
           model: "saved-model", reasoningEffort: null, serviceTier: null,

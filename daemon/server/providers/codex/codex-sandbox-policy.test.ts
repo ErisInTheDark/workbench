@@ -1,10 +1,22 @@
 /*
- * No production exports. Tests protect authoritative server replacement of browser-supplied Codex sandbox policy. Keywords: Codex, sandbox, network, policy, security, test.
+ * No production exports. Tests protect authoritative server replacement of browser-supplied Codex sandbox policy, and that Linux
+ * thread configuration never replaces the app-server's own policy tables.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { applyServerCodexApprovalPolicy, applyServerCodexSandboxPolicy } from "./codex-sandbox-policy";
+import { getCodexAppServerArgs } from "./CodexAppServer";
+import { applyServerCodexApprovalPolicy, applyServerCodexSandboxPolicy, withWorkbenchCodexSandboxConfig } from "./codex-sandbox-policy";
+
+test("Linux thread config only adds beneath app-server overrides; Codex replaces a table a request key names whole", () => {
+  const args = getCodexAppServerArgs();
+  const overridePaths = args.flatMap((arg, index) => args[index - 1] === "--config" ? [arg.slice(0, arg.indexOf("="))] : []);
+  const { config } = withWorkbenchCodexSandboxConfig({ config: {} }, "linux") as { config: Record<string, unknown> };
+  for (const key of Object.keys(config)) {
+    const clobbered = overridePaths.filter(path => path.startsWith(`${key}.`));
+    assert.deepEqual(clobbered, [], `thread config key "${key}" would replace these app-server overrides`);
+  }
+});
 
 test("only daemon-project turns may ask before out-of-sandbox patches; other turns keep the user's settings", () => {
   const daemon = { id: 1, method: "turn/start", params: { threadId: "thread" } };

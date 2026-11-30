@@ -16,7 +16,7 @@ import type { ContextCompactionProviderSwitch, UserInput } from "workbench-share
 import {
   COMPACTION_FORCE_HEADROOM_TOKENS, COMPACTION_INCLUDED_RESULT_CHARACTERS, COMPACTION_NARRATIVE_PAGES,
   createCompactionContinueInput, createCompactionRequestInput, readCompactionPressure, wrapCompactionHandoff, wrapCompactionHandoffSection,
-  wrapCompactionRecovery, wrapCompactionReminder, wrapCompactionResult, type ContextCompactionHandoff,
+  wrapCompactionRecovery, wrapCompactionReminder, wrapCompactionResult, type CompactionWindow, type ContextCompactionHandoff,
 } from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import type { WorkbenchThreadAdmissionTicket } from "../thread/WorkbenchThreadAdmissionController";
 import { COMPACTION_RECOVERY_TOOLS } from "../lib/workbench/commands/compaction-command-definitions";
@@ -68,8 +68,8 @@ export interface WorkbenchThreadHandoffPorts {
   threadState(threadId: WorkbenchThreadId): Promise<string>;
   /** One of the thread's transcript items as its agent reads it; throws when the thread has no such stored item. */
   readResult(threadId: WorkbenchThreadId, itemId: string): Promise<string>;
-  /** The model's full window and the profile's selected one; null when the full window is unknown. */
-  readWindow(threadId: WorkbenchThreadId): Promise<{ fullTokens: number; selectedTokens: number | null } | null>;
+  /** The model's full window and where reminders start; null when the full window is unknown. */
+  readWindow(threadId: WorkbenchThreadId): Promise<CompactionWindow | null>;
   now(): number;
   itemId?(): string;
   log: ProcessLogPort;
@@ -157,7 +157,9 @@ export default class WorkbenchThreadHandoffController {
     if (this.#sessions.get(threadId)?.mode === "turn") return;
     const window = await this.ports.readWindow(threadId);
     if (!this.#isCurrent()) return;
-    const fullTokens = window?.fullTokens ?? event.modelContextWindow;
+    // Never wait past the window the provider says this step runs in; a native edge below the catalogue's would win otherwise.
+    const reported = event.modelContextWindow && event.modelContextWindow > 0 ? event.modelContextWindow : null;
+    const fullTokens = window && reported ? Math.min(window.fullTokens, reported) : window?.fullTokens ?? reported;
     if (!fullTokens) return;
     const pressure = readCompactionPressure(event.contextTokens, { fullTokens, selectedTokens: window?.selectedTokens ?? null });
     if (pressure === "none") return;

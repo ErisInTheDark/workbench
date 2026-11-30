@@ -81,6 +81,7 @@ test("Codex admission saves the configured selection, never resends on snapshot 
         }),
       },
       codexSandboxNetwork: { resolve: async () => false },
+      codexConfiguration: { read: async () => [] },
       agentContext: { collect: async () => undefined },
       daemonRequests, toolRevision: { revision: "catalogue" },
       threadIdentity: fixture.identities.threads, transcriptIdentity: fixture.identities.items,

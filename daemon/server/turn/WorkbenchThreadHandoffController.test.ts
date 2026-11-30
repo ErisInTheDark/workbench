@@ -137,6 +137,13 @@ test("reminders start at the notice threshold and the force threshold stops the 
   assert.deepEqual(f.events, ["interrupt", "compact", "continue after live:true"]);
 });
 
+test("a smaller window the provider reports for the step forces before the catalogue's full window would", async () => {
+  const f = fixture({ fullTokens: 1_000_000 });
+  await f.owner.observeUsage({ threadId, contextTokens: 430_000, modelContextWindow: 475_000 });
+  await f.until("continue after live:true");
+  assert.deepEqual(f.events, ["interrupt", "compact", "continue after live:true"]);
+});
+
 test("a live compaction carries included results verbatim, notes and state, and completes before the turn stops", async () => {
   const f = fixture();
   assert.equal(f.owner.isCompacting(threadId), false);

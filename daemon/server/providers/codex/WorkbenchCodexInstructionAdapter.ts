@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchCodexInstructionSource: request-inherited or cwd-owned context for internal resume configuration.
  * - WorkbenchCodexInstructionPort: request-augmentation boundary consumed by the bridge.
- * - WorkbenchCodexThreadConfiguration: daemon-resolved settings and validated thread ownership.
+ * - WorkbenchCodexThreadConfiguration: daemon-resolved settings, the model's maximum window and validated thread ownership.
  * - default WorkbenchCodexInstructionAdapter: place Workbench-built thread instructions, settings and project-local MCP config into Codex requests.
  */
 import path from "node:path";
@@ -23,6 +23,8 @@ export type WorkbenchCodexInstructionSource =
 
 export interface WorkbenchCodexThreadConfiguration {
   cwd: string;
+  /** The model's largest window from Codex's catalogue; null when the catalogue does not know the model. */
+  maxContextWindowTokens: number | null;
   projectId: string;
   roots: readonly WorkbenchProjectRoot[];
   settings: WorkbenchComposerSettings;
@@ -100,7 +102,7 @@ export default class WorkbenchCodexInstructionAdapter implements WorkbenchCodexI
   }
 
   withThreadConfiguration(message: JsonRpcRequest, configuration: WorkbenchCodexThreadConfiguration): JsonRpcRequest {
-    const { settings, ...ownership } = configuration;
+    const { settings, maxContextWindowTokens, ...ownership } = configuration;
     if (settings.harness !== "codex") throw new Error("Codex admission requires a Codex composer profile.");
     const params = asRecord(message.params);
     const caller = readWorkbenchPromptContext(message);
@@ -126,9 +128,11 @@ export default class WorkbenchCodexInstructionAdapter implements WorkbenchCodexI
         // Workbench spills oversized wb output itself, so Codex's own cut is only a crash guard.
         tool_output_token_limit: 50_000,
         ...asRecord(params.config), model: settings.model, model_reasoning_effort: settings.reasoningEffort,
-        ...(settings.contextWindowTokens != null ? { model_context_window: settings.contextWindowTokens } : {}),
-        // Workbench owns compaction: it hands the thread to a fresh session before the window fills.
+        // Workbench owns compaction from the selected window, so Codex always runs at the largest one and never needs its own.
+        ...(maxContextWindowTokens !== null ? { model_context_window: maxContextWindowTokens } : {}),
+        // The body scope stops Codex clamping this limit to 90% of the window, leaving only its hard window edge.
         model_auto_compact_token_limit: Number.MAX_SAFE_INTEGER,
+        model_auto_compact_token_limit_scope: "body_after_prefix",
       },
     });
     return {

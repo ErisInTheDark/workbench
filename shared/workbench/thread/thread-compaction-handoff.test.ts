@@ -8,6 +8,7 @@ import {
   isRecoveredCompactionHandoff,
   isWorkbenchCompactionRequestInput,
   readCompactionPressure,
+  readCompactionWindow,
   splitCompactionHandoff,
   wrapCompactionHandoff,
   wrapCompactionHandoffSection,
@@ -30,6 +31,14 @@ test("reminders start at the lower of the selected window and 100k below the ful
   assert.equal(readCompactionPressure(399_999, selected), "none");
   assert.equal(readCompactionPressure(400_000, selected), "notice");
   assert.equal(readCompactionPressure(400_000, { fullTokens: 1_000_000, selectedTokens: 1_000_000 }), "none");
+});
+
+test("an unselected window reminds at the model's default; no maximum means no window", () => {
+  const model = { maxContextWindowTokens: 1_000_000, contextWindow: { defaultTokens: 500_000, maximumTokens: 1_000_000 } };
+  assert.deepEqual(readCompactionWindow(model, null), { fullTokens: 1_000_000, selectedTokens: 500_000 });
+  assert.deepEqual(readCompactionWindow(model, 800_000), { fullTokens: 1_000_000, selectedTokens: 800_000 });
+  assert.deepEqual(readCompactionWindow({ maxContextWindowTokens: 272_000, contextWindow: null }, null), { fullTokens: 272_000, selectedTokens: null });
+  assert.equal(readCompactionWindow({ maxContextWindowTokens: null }, 400_000), null);
 });
 
 test("force starts 50k below the full window even when a selected window is larger", () => {

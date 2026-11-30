@@ -72,6 +72,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     const codexMcpGeneration = new WorkbenchCodexMcpGenerationController(() => toolRevision.revision);
     const codexSandboxNetwork = build.get("codexSandboxNetwork");
     const codexInstructions = build.get("codexInstructions");
+    const codexModelContext = build.get("codexConfiguration");
     const projectCatalog = build.get("projectCatalog");
     const questionnaires = build.get("questionnaires");
     const transcript = build.get("transcript");
@@ -160,10 +161,18 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       signal: AbortSignal,
     ): Promise<T> => {
         signal.throwIfAborted();
-        const project = await projectCatalog.resolveProjectById(profile.projectId);
+        const [project, contexts] = await Promise.all([
+          projectCatalog.resolveProjectById(profile.projectId),
+          // An unreadable catalogue leaves Codex on its own window rather than refusing the turn.
+          codexModelContext.read().catch(error => {
+            logProcess({ source: "CODEX", subject: "model context catalogue", status: "unavailable", detail: "Codex keeps its own window", error });
+            return [];
+          }),
+        ]);
         signal.throwIfAborted();
         const configuration = {
           cwd: profile.cwd, projectId: profile.projectId,
+          maxContextWindowTokens: contexts.find(context => context.model === profile.selection.settings.model)?.maximumTokens ?? null,
           roots: project.roots.map((root, index) => ({
             id: root.id, isPrimary: index === 0, name: root.name,
             relativePath: root.relativePath ?? ".", rootPath: root.rootPath,
@@ -406,7 +415,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload Codex bridge code without restarting the Codex app-server.",
   lifecycle: "handoff",
   provides: ["codexBridge", "codexThreadOperations", "codexNativeConfiguration", "codexWindowsSandbox"],
-  requires: ["daemonRequests", "codexAppServer", "codexLifecycle", "codexInstructions", "toolRevision", "codexSandboxNetwork", "database", "approvals", "projectCatalog", "questionnaires", "threadState", "threadIdentity", "transcriptIdentity", "transcript", "transcriptReader", "transcriptReconciliation", "providerObservations", "agentContext"],
+  requires: ["daemonRequests", "codexAppServer", "codexLifecycle", "codexInstructions", "codexConfiguration", "toolRevision", "codexSandboxNetwork", "database", "approvals", "projectCatalog", "questionnaires", "threadState", "threadIdentity", "transcriptIdentity", "transcript", "transcriptReader", "transcriptReconciliation", "providerObservations", "agentContext"],
   safeAll: true,
   scope: "server:codex",
 });

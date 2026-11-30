@@ -2,6 +2,7 @@
  * Exports:
  * - COMPACTION_NOTICE_HEADROOM_TOKENS/COMPACTION_FORCE_HEADROOM_TOKENS: context headroom below the model's full window.
  * - CompactionPressure/readCompactionPressure: whether one model step's context needs nothing, a compaction reminder, or a forced compaction.
+ * - CompactionWindow/readCompactionWindow: a thread's hard window edge and where reminders start, from its model and selection.
  * - COMPACTION_NARRATIVE_PAGES: recall page caps for the default and an agent-chosen narrative start.
  * - COMPACTION_INCLUDED_RESULT_CHARACTERS: total verbatim tool result text one handoff may carry.
  * - COMPACTION_TOOL_TIMEOUT_MS/compactionShellTimeoutMs/COMPACTION_TOOL_STOP_TEXT: how long a compacting thread's tools and shells may run,
@@ -17,6 +18,7 @@
  * - isWorkbenchCompactionRequestInput/isWorkbenchCompactionContinueInput: recognise those hidden openings.
  */
 import { z } from "workbench-shared/schema";
+import type { WorkbenchModelOption } from "../provider/provider-model.ts";
 import type { UserInput } from "./workbench-thread-items.ts";
 import { defineTagWrapper } from "./tag-wrapper.ts";
 
@@ -24,14 +26,26 @@ export const COMPACTION_NOTICE_HEADROOM_TOKENS = 100_000;
 export const COMPACTION_FORCE_HEADROOM_TOKENS = 50_000;
 
 export type CompactionPressure = "none" | "notice" | "force";
+export type CompactionWindow = { fullTokens: number; selectedTokens: number | null };
 
 /** Reminders start at the lower of the selected window and 100k below the full window; 50k below it Workbench compacts by force. */
-export function readCompactionPressure(contextTokens: number, window: { fullTokens: number; selectedTokens: number | null }): CompactionPressure {
+export function readCompactionPressure(contextTokens: number, window: CompactionWindow): CompactionPressure {
   if (!Number.isFinite(contextTokens) || window.fullTokens <= 0) return "none";
   const forceAt = window.fullTokens - COMPACTION_FORCE_HEADROOM_TOKENS;
   const noticeAt = Math.min(window.fullTokens - COMPACTION_NOTICE_HEADROOM_TOKENS, window.selectedTokens ?? window.fullTokens);
   if (contextTokens >= forceAt) return "force";
   return contextTokens >= noticeAt ? "notice" : "none";
+}
+
+/**
+ * The window a thread compacts within: the model's largest as the hard edge, and the selection (else the model's default) as where
+ * reminders start. Null when the model's largest window is unknown.
+ */
+export function readCompactionWindow(
+  model: Pick<WorkbenchModelOption, "maxContextWindowTokens" | "contextWindow">, selectedTokens: number | null,
+): CompactionWindow | null {
+  if (!model.maxContextWindowTokens) return null;
+  return { fullTokens: model.maxContextWindowTokens, selectedTokens: selectedTokens ?? model.contextWindow?.defaultTokens ?? null };
 }
 
 export const COMPACTION_NARRATIVE_PAGES = { default: 5, explicit: 10 } as const;

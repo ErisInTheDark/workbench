@@ -99,7 +99,7 @@ test("configured creation, resume and fork retain tool docs and workspace mechan
     for (const method of ["thread/start", "thread/resume", "thread/fork"]) {
       for (const subagentName of [null, "Akari"]) {
         const configured = adapter.withThreadConfiguration({ method, params: {} }, {
-          cwd: process.cwd(), projectId: "project", roots: [], subagentName,
+          cwd: process.cwd(), projectId: "project", roots: [], subagentName, maxContextWindowTokens: null,
           threadId: method === "thread/start" ? null : "thread",
           settings: { harness: "codex", model: "model", agentPath: null, agentSource: null, reasoningEffort: null, serviceTier: null },
         });
@@ -118,19 +118,20 @@ test("configured creation, resume and fork retain tool docs and workspace mechan
   }
 });
 
-test("context settings configure thread admission without leaking unsupported config into turns", () => {
+test("Codex runs at the model's maximum window whatever is selected, and admission config never leaks into turns", () => {
   const adapter = codexAdapter("ws://127.0.0.1:1", process.cwd());
   const configuration = {
-    cwd: process.cwd(), projectId: "project", roots: [], subagentName: null, threadId: "thread",
+    cwd: process.cwd(), projectId: "project", roots: [], subagentName: null, threadId: "thread", maxContextWindowTokens: 1_000_000,
     settings: { agentPath: null, agentSource: null, harness: "codex" as const, model: "model", reasoningEffort: null, serviceTier: null, contextWindowTokens: 600_000 },
   };
   for (const method of ["thread/start", "thread/resume"]) {
     const configured = adapter.withThreadConfiguration({ method, params: { config: { unrelated: true } } }, configuration);
     const config = (configured.params as { config: Record<string, number | boolean> }).config;
-    assert.equal(config.model_context_window, 600_000);
-    assert.ok(Number(config.model_auto_compact_token_limit) > 600_000, "Codex never compacts on its own");
+    assert.equal(config.model_context_window, 1_000_000, "the selection only moves Workbench's own compaction");
     assert.equal(config.unrelated, true);
   }
+  const unknown = adapter.withThreadConfiguration({ method: "thread/start", params: {} }, { ...configuration, maxContextWindowTokens: null });
+  assert.equal("model_context_window" in (unknown.params as { config: object }).config, false, "an unknown maximum keeps Codex's own window");
   const turn = adapter.withThreadConfiguration({ method: "turn/start", params: { input: [] } }, configuration);
   assert.equal("config" in (turn.params as object), false);
 });
@@ -143,7 +144,7 @@ test("daemon thread configuration replaces stale caller settings while preservin
     params: { input, model: "stale", serviceTier: "fast", effort: "high", collaborationMode: { mode: "plan", settings: { model: "stale", reasoning_effort: "high" } } },
     workbenchPromptContext: { agentPath: "wrong.md", cwd: "wrong", projectId: "wrong", activatedSkillPaths: ["skill.md"], workflowIds: ["custom"] },
   }, {
-    cwd: process.cwd(), projectId: "owned", roots: [], threadId: "thread", subagentName: null,
+    cwd: process.cwd(), projectId: "owned", roots: [], threadId: "thread", subagentName: null, maxContextWindowTokens: null,
     settings: { agentPath: null, agentSource: null, harness: "codex", model: "owned-model", reasoningEffort: null, serviceTier: null },
   });
   const params = result.params as Record<string, unknown>;
