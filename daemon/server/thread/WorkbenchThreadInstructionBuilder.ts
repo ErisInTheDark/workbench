@@ -3,7 +3,7 @@
  * - WorkbenchThreadInstructionRequest: what a provider knows about one launch; the builder supplies roots, origin and tools.
  * - WorkbenchThreadInstructionBuilderPorts: project roots, tool catalogue, capabilities, local origin and the thread's pins.
  * - default WorkbenchThreadInstructionBuilder: own building a managed thread's instructions (with its frozen skill list) and activated
- *   skill bodies, pinning what each build delivers, rendering agent message tool markup for a recipient, rendering one Library instruction file
+ *   skill bodies, pinning what each build delivers, rendering agent message tool markup (and templated messages' selectors) for a recipient, rendering one Library instruction file
  *   for a thread, rebuilding a stored prefix's hash, and showing what a thread was last given.
  */
 import type { WorkbenchLocalCapabilitySettings, WorkbenchProjectRoot } from "workbench-shared/types";
@@ -81,6 +81,12 @@ export default class WorkbenchThreadInstructionBuilder {
       this.#context(request).then(context => createManagedThreadFilter(context, () => this.ports.readLocalCapabilities())),
     ]);
     return (filter(template, `instruction:${relativePath}`) ?? "").trim();
+  }
+
+  /** Templated agent message text as this recipient's instructions would read: comments, selectors and tool markup resolved. */
+  async renderAgentTemplate(text: string, recipient: WorkbenchThreadInstructionRequest) {
+    const filter = await createManagedThreadFilter(await this.#context(recipient), () => this.ports.readLocalCapabilities());
+    return (filter(text, "agentMessage") ?? "").trim();
   }
 
   /** Agent message text with its tool markup rendered as calls this recipient can make. */

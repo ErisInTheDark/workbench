@@ -1,7 +1,10 @@
 /*
  * Exports:
+ * - GitArcWaitPhase: hears when a caller starts (true) and stops (false) waiting on other threads.
  * - default GitArcMutations: own the Git arc mutation revision that wakes blocked lifecycle checks without polling.
  */
+export type GitArcWaitPhase = (waiting: boolean) => void;
+
 export default class GitArcMutations {
   private revision = 0;
   private readonly waiters = new Set<() => void>();
@@ -13,18 +16,24 @@ export default class GitArcMutations {
 
   /**
    * Repeat `attempt` until it is no longer blocked, waiting for a Git arc mutation between attempts. A mutation that
-   * lands while an attempt runs triggers the next attempt immediately.
+   * lands while an attempt runs triggers the next attempt immediately. `waitPhase` brackets each wait.
    */
   async waitUntil<Result extends { kind: string }>(
     attempt: () => Promise<Result | { kind: "blocked" }>,
     signal: AbortSignal,
+    waitPhase?: GitArcWaitPhase,
   ): Promise<Exclude<Result, { kind: "blocked" }>> {
     while (true) {
       signal.throwIfAborted();
       const revision = this.revision;
       const result = await attempt();
       if (result.kind !== "blocked") return result as Exclude<Result, { kind: "blocked" }>;
-      await this.waitForChange(revision, signal);
+      waitPhase?.(true);
+      try {
+        await this.waitForChange(revision, signal);
+      } finally {
+        waitPhase?.(false);
+      }
     }
   }
 

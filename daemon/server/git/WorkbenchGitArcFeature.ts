@@ -69,7 +69,7 @@ import {
 } from "workbench-shared/workbench/thread/thread-state";
 import { ThreadReferenceSchema, WorkbenchThreadIdSchema, type ProjectId, type WorkbenchThreadId, type WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import GitArcProposalDiffController, { type GitArcProposalDiffStore } from "../lib/workbench/git/GitArcProposalDiffController";
-import GitArcMutations from "./GitArcMutations";
+import GitArcMutations, { type GitArcWaitPhase } from "./GitArcMutations";
 import WorkbenchGitArcWaitController from "./WorkbenchGitArcWaitController";
 import type { GitArcEditOwner, GitArcEditPendingCheck } from "../lib/workbench/git/GitArcEditSessionController";
 import {
@@ -672,7 +672,8 @@ export default class WorkbenchGitArcFeature {
    * The one entry for CLI and websocket arc operations; a slow one logs where its time went.
    * `invocation` is the original agent call a reload replays; approvals this request opens belong to it.
    */
-  async executeRequest(input: object, signal?: AbortSignal, invocation?: AbortSignal) {
+  /** `waitPhase` hears when an edit apply starts and stops waiting on other threads' claims, so only those stretches take steers. */
+  async executeRequest(input: object, signal?: AbortSignal, invocation?: AbortSignal, waitPhase?: GitArcWaitPhase) {
     const action = Reflect.get(input, "action");
     const cwd = Reflect.get(input, "cwd");
     const threadId = Reflect.get(input, "threadId");
@@ -680,7 +681,7 @@ export default class WorkbenchGitArcFeature {
     const caller = typeof threadId === "string" && threadId ? ` (thread ${threadId.split(":").at(-1)!.slice(0, 8)})` : "";
     const label = `arc ${typeof action === "string" ? action : "unknown"}${caller}`;
     const startedAt = performance.now();
-    const { usage, completion } = operationUsage.track(label, async () => await this.dispatchRequest(input, signal, invocation));
+    const { usage, completion } = operationUsage.track(label, async () => await this.dispatchRequest(input, signal, invocation, waitPhase));
     let ok = false;
     try {
       const response = await completion;
@@ -698,7 +699,7 @@ export default class WorkbenchGitArcFeature {
     }
   }
 
-  private async dispatchRequest(input: object, signal?: AbortSignal, invocation?: AbortSignal) {
+  private async dispatchRequest(input: object, signal?: AbortSignal, invocation?: AbortSignal, waitPhase?: GitArcWaitPhase) {
     // Packages and clients keep sending a provider while older daemons still need it; the thread id alone decides here.
     const parsed = GitCheckpointRequestSchema.safeParse(withoutLegacyProvider(input));
     if (!parsed.success) return failureResponse(createGitArcFailureFromError("unknown", parsed.error));
@@ -779,7 +780,7 @@ export default class WorkbenchGitArcFeature {
       }
       if (isGitArcEditRequest(effectiveRequest)) {
         try {
-          return Response.json(await this.executeEdit(project, effectiveRequest, owner, signal));
+          return Response.json(await this.executeEdit(project, effectiveRequest, owner, signal, waitPhase));
         } catch (error) {
           throw new GitArcFailureException(await this.createFailure(project.project.id, effectiveRequest, error));
         }
@@ -805,6 +806,7 @@ export default class WorkbenchGitArcFeature {
                 destination: transferDestination, paths: effectiveRequest.paths,
                 ...(effectiveRequest.fromPlan ? { fromPlan: effectiveRequest.fromPlan } : {}),
                 transferStash: effectiveRequest.transferStash,
+                ...(effectiveRequest.transferDirty === undefined ? {} : { transferDirty: effectiveRequest.transferDirty }),
               }, async () => {
                 const [parent, child] = await Promise.all([
                   this.options.getThreadClaimContext(project.project.id, owner.threadId),
@@ -1064,6 +1066,7 @@ export default class WorkbenchGitArcFeature {
     request: GitArcEditRequest,
     owner: { threadId: WorkbenchThreadId },
     callerSignal?: AbortSignal,
+    waitPhase?: GitArcWaitPhase,
   ) {
     // Daemon scratch is no repository: machine edit sessions default to the first machine root.
     const machine = project.project.kind === "daemon";
@@ -1108,7 +1111,7 @@ export default class WorkbenchGitArcFeature {
           const attempt = await sessions.tryApply({ checkPending, owner: editOwner, signal });
           if (attempt.kind === "applied") this.fencePendingCardReads(project.cwd);
           return attempt;
-        }), signal);
+        }), signal, waitPhase);
         this.mutations.notify();
         await this.observeLocalClaimSnapshot(project, owner.threadId);
         await this.refreshThreadGitArcState(project.project.id, owner.threadId);

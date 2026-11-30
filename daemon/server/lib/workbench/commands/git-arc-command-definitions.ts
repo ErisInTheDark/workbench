@@ -211,7 +211,8 @@ function editStep(step: "apply" | "revert" | "end", description: string, effects
   const action = step === "apply" ? "arcEditApply" : step === "revert" ? "arcEditRevert" : "arcEditEnd";
   return defineWorkbenchAgentCommand({
     // Apply waits for sibling claims exactly like git_arc_wait.
-    ...(step === "apply" ? { mcpCodeModeEligible: true, mcpRuntimeDrainPolicy: "preserve-across-reload" as const, mcpSteerInterruptible: true } : {}),
+    // Apply waits only while other threads hold its files; its own write never yields to a steer.
+    ...(step === "apply" ? { mcpCodeModeEligible: true, mcpRuntimeDrainPolicy: "preserve-across-reload" as const, mcpSteerInterruptible: "while-waiting" as const } : {}),
     description,
     effects: { idempotent: false, ...effects },
     helpGroups: ["git-arc-edit"],
@@ -239,7 +240,7 @@ const release = defineWorkbenchAgentCommand({
   effects: { destructive: true },
   helpGroups: ["git-arc"],
   words: ["git", "arc", "release"],
-  usage: "wb git arc release [--disown [-- <claim-path>...]] | wb git arc release --to-subagent <name> [--transfer-stash|--leave-stash] [-- <claim-path>...] | wb git arc release --to-subagent <name> --from-plan [--transfer-stash|--leave-stash] [-- <add-path> -<remove-path>...]",
+  usage: "wb git arc release [--disown [-- <claim-path>...]] | wb git arc release --to-subagent <name> [--transfer-stash|--leave-stash] [--transfer-dirty|--keep-dirty] [-- <claim-path>...] | wb git arc release --to-subagent <name> --from-plan [--transfer-stash|--leave-stash] [--transfer-dirty|--keep-dirty] [-- <add-path> -<remove-path>...]",
   inputSchema: z.object({
     disown: z.boolean().default(false).describe("Release ownership of dirty claims without changing their workspace or Git content."),
     toSubagent: requiredText.optional().describe("Owned unsettled subagent receiving selected live claims."),
@@ -248,9 +249,11 @@ const release = defineWorkbenchAgentCommand({
     addPaths: paths.default([]).describe("With fromPlan: widen the subagent's plan with these, transferring the claims they cover."),
     removePaths: paths.default([]).describe("With fromPlan: narrow the subagent's plan by these; their claims stay with the caller."),
     transferStash: z.boolean().optional().describe("Required when saved stash exists: true transfers it; false leaves it."),
+    transferDirty: z.boolean().optional()
+      .describe("Required when selected claims hold your changed files: true hands them over as the child's work; false keeps them and moves the rest."),
   }).strict().superRefine((input, context) => {
     if (input.toSubagent && ((!input.paths.length && !input.fromPlan && input.transferStash !== true) || input.disown)
-      || !input.toSubagent && (input.paths.length && !input.disown || input.transferStash !== undefined)) {
+      || !input.toSubagent && (input.paths.length && !input.disown || input.transferStash !== undefined || input.transferDirty !== undefined)) {
       context.addIssue({ code: "custom", message: "A subagent transfer requires paths, fromPlan or transferStash: true and cannot use disown; disown accepts paths; ordinary release accepts neither." });
     }
     if (input.fromPlan ? !input.toSubagent || input.paths.length : input.addPaths.length || input.removePaths.length) {
@@ -258,11 +261,12 @@ const release = defineWorkbenchAgentCommand({
     }
   }),
   parseCliArgs(args) {
-    const boolean = ["--disown", "--from-plan", "--leave-stash", "--transfer-stash"];
+    const boolean = ["--disown", "--from-plan", "--leave-stash", "--transfer-stash", "--transfer-dirty", "--keep-dirty"];
     const flags = new WorkbenchAgentCommandFlags(preservePowerShellTrailingPaths(args, {
       boolean, values: ["--to-subagent"],
     }), { boolean, trailing: true, values: ["--to-subagent"] });
     if (flags.has("--leave-stash") && flags.has("--transfer-stash")) throw new Error("Choose either --leave-stash or --transfer-stash.");
+    if (flags.has("--keep-dirty") && flags.has("--transfer-dirty")) throw new Error("Choose either --keep-dirty or --transfer-dirty.");
     const fromPlan = flags.has("--from-plan");
     const edit = fromPlan ? parseGitClaimOperands(flags.trailing) : null;
     if (edit?.adoptPaths.length) throw new Error("--from-plan accepts add and -remove paths, not *adopt paths.");
@@ -270,6 +274,7 @@ const release = defineWorkbenchAgentCommand({
       disown: flags.has("--disown"), toSubagent: flags.optional("--to-subagent") ?? undefined,
       ...(edit ? { addPaths: edit.addPaths, fromPlan, paths: [], removePaths: edit.removePaths } : { paths: flags.trailing }),
       ...(flags.has("--leave-stash") ? { transferStash: false } : flags.has("--transfer-stash") ? { transferStash: true } : {}),
+      ...(flags.has("--keep-dirty") ? { transferDirty: false } : flags.has("--transfer-dirty") ? { transferDirty: true } : {}),
     };
   },
   buildRequest(input, { callerThreadId, cwd }) {
@@ -281,6 +286,7 @@ const release = defineWorkbenchAgentCommand({
           paths: input.paths,
           ...(input.fromPlan ? { fromPlan: { addPaths: input.addPaths, removePaths: input.removePaths } } : {}),
           ...(input.transferStash === undefined ? {} : { transferStash: input.transferStash }),
+          ...(input.transferDirty === undefined ? {} : { transferDirty: input.transferDirty }),
         }
         : { action: "arcRelease" as const }),
       ...baseBody(callerThreadId, cwd),
@@ -785,11 +791,10 @@ const held = defineWorkbenchAgentCommand({
 });
 
 const check = defineWorkbenchAgentCommand({
-  description: "Print JSON with each path's claim state for the caller, for tools that write files from an agent's shell and must pick what they may touch: `denial` (workflow mode or no active arc: write nothing Git-visible) and `paths` of `{ path, state }` echoing each given path (absolute or project-root-relative), state `claimed`, `ignored` (writable now), `unclaimed` (writable after `wb git arc claims --inherit -- <path>`, including new files), `held` (another thread, with `threadId` and `owner`), `dirty` (unowned changes), `frozen` (in the caller's unsealed pending proposal, with `proposalId`) or `sliced` (a task slice holds it, with `sliceId`). Changes nothing; a tool writing every path should claim directly, since claims are atomic.",
+  description: "Print JSON with each path's claim state for the caller, for tools that write files from an agent's shell and must pick what they may touch, and for coordinators checking a brief's files before spawning: `denial` (workflow mode or no active arc: write nothing Git-visible) and `paths` of `{ path, state }` echoing each given path (absolute or project-root-relative), state `claimed`, `ignored` (writable now), `unclaimed` (writable after `wb git arc claims --inherit -- <path>`, including new files), `held` (another thread, with `threadId` and `owner`), `planned` (unclaimed, but another thread's inactive plan covers it, with `threadId` and `owner`), `dirty` (unowned changes), `frozen` (in the caller's unsealed pending proposal, with `proposalId`) or `sliced` (a task slice holds it, with `sliceId`). Changes nothing; a tool writing every path should claim directly, since claims are atomic.",
   effects: { idempotent: true, readOnly: true },
-  // CLI-only and out of root help: tool authors find it in `wb git arc --help`; no MCP tool list carries it.
+  // Deferred: no preloaded tool list carries it, but mcp_call and tool authors' scripts reach it.
   helpGroups: ["git-arc"],
-  hideFromRootHelp: true,
   mcpDeferred: true,
   words: ["git", "arc", "check"],
   usage: "wb git arc check -- <path> [<path>...]",

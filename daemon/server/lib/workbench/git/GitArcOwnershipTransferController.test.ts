@@ -333,7 +333,11 @@ test("selected release returns dirty claims to a resolved child without exposing
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).pending.map(({ proposalId }) => proposalId),
     [moved.proposalId, kept.proposalId], "a rejected transfer leaves every proposal pending");
   await controller.rescindProposal({ cwd, proposalId: moved.proposalId, threadId: "parent" });
-  const released = await (await controller.prepareReleaseToChild(selection)).apply();
+  await assert.rejects(controller.prepareReleaseToChild(selection), (error: GitArcRejectionError) => {
+    assert.deepEqual(error.rejection, { reason: "dirtyTransfer", paths: ["one.txt"] }, "changed files never move without an explicit choice");
+    return true;
+  });
+  const released = await (await controller.prepareReleaseToChild({ ...selection, transferDirty: true })).apply();
   assert.deepEqual(released.releasedClaims, ["one.txt"]);
   assert.deepEqual(released.invalidatedProposals, [], "a rescinded proposal no longer guards its files");
   const parentStatus = await controller.readStatus({ cwd, threadId: "parent" });
@@ -369,7 +373,7 @@ test("selected release preserves the child's ordinary stash under its side addre
   await fs.writeFile(path.join(cwd, "two.txt"), "parent gives this\n");
   await (await controller.prepareReleaseToChild({
     cwd, threadId: "child", source: { threadId: "parent" },
-    selectedPaths: ["two.txt"], transferStash: false,
+    selectedPaths: ["two.txt"], transferStash: false, transferDirty: true,
   })).apply();
   assert.equal(await repository.readRef("refs/worktree/workbench/threads/child/arc-stash"), frozen?.commit);
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, ["one.txt"]);
@@ -393,7 +397,7 @@ test("returning adopted live claims leaves the parent's saved stash with the par
   await fs.writeFile(path.join(cwd, "two.txt"), "returned dirty work\n");
   await (await controller.prepareReleaseToChild({
     cwd, threadId: "child", source: { threadId: "parent" },
-    selectedPaths: ["two.txt"], transferStash: false,
+    selectedPaths: ["two.txt"], transferStash: false, transferDirty: true,
   })).apply();
   assert.equal(await repository.readRef(savedRef), savedCommit);
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).stashedClaims, ["one.txt"]);
@@ -414,7 +418,7 @@ test("selected release keeps a parent's inactive plan while narrowing its retain
     addPaths: [], removePaths: [], adoptPaths: [],
   });
   const result = await (await controller.prepareReleaseToChild({
-    cwd, threadId: "child", source: { threadId: "parent" }, selectedPaths: ["one.txt"],
+    cwd, threadId: "child", source: { threadId: "parent" }, selectedPaths: ["one.txt"], transferDirty: true,
   })).apply();
   assert.deepEqual(result.plannedPaths, ["one.txt", "two.txt"]);
   const parent = await controller.readScope({ cwd, threadId: "parent" });
@@ -466,7 +470,7 @@ test("a child's inherited baseline guard outside its republished plan does not b
   await planChild(controller, cwd, ["two.txt"]);
 
   const released = await (await controller.prepareReleaseToChild({
-    cwd, threadId: "child", source: PLAN_SOURCE, selectedPaths: ["two.txt"],
+    cwd, threadId: "child", source: PLAN_SOURCE, selectedPaths: ["two.txt"], transferDirty: true,
   })).apply();
 
   assert.deepEqual(released.releasedClaims, ["two.txt"]);
@@ -489,9 +493,32 @@ async function releaseFromPlan(controller: WorkbenchGitCheckpointController, cwd
   const resolved = await controller.resolvePlanTransfer({ cwd, threadId: "child", source: PLAN_SOURCE, ...planEdit });
   assert.ok(resolved, "the child has an inactive plan");
   return await (await controller.prepareReleaseToChild({
-    cwd, threadId: "child", source: PLAN_SOURCE, selectedPaths: resolved.selectedPaths, planEdit,
+    cwd, threadId: "child", source: PLAN_SOURCE, selectedPaths: resolved.selectedPaths, planEdit, transferDirty: true,
   })).apply();
 }
+
+test("a plan-selected release keeps the releaser's changed files when told to, moving only clean claims", async context => {
+  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  context.after(() => fixture.dispose());
+  const cwd = fixture.root;
+  const controller = new WorkbenchGitCheckpointController();
+  await start(controller, cwd, "parent", ["one.txt", "two.txt"]);
+  await fs.writeFile(path.join(cwd, "one.txt"), "adopted half-done work\n");
+  await planChild(controller, cwd, ["one.txt", "two.txt"]);
+  const resolved = await controller.resolvePlanTransfer({ cwd, threadId: "child", source: PLAN_SOURCE, addPaths: [], removePaths: [] });
+  assert.ok(resolved);
+  const release = { cwd, threadId: "child", source: PLAN_SOURCE, selectedPaths: resolved.selectedPaths };
+
+  await assert.rejects(controller.prepareReleaseToChild(release), (error: GitArcRejectionError) => {
+    assert.deepEqual(error.rejection, { reason: "dirtyTransfer", paths: ["one.txt"] });
+    return true;
+  });
+  const released = await (await controller.prepareReleaseToChild({ ...release, transferDirty: false })).apply();
+
+  assert.deepEqual(released.releasedClaims, ["two.txt"]);
+  assert.deepEqual((await controller.readScope({ cwd, threadId: "parent" }))?.claimedPaths, ["one.txt"]);
+  assert.equal(await fs.readFile(path.join(cwd, "one.txt"), "utf8"), "adopted half-done work\n");
+});
 
 test("plan-selected release widens the plan without refreshing the baselines of paths already in it", async context => {
   const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);

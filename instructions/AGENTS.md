@@ -183,37 +183,31 @@ Triggers:
 
 Use the following **Gotcha Checklist**:
 <proof-of-work id="quality">
-- [ ] **Think wider [quality.think_wider]:** Have you traced further up? Have you traced around? Have you asked what shapes the code *could* have, which would be the most coherent, and which would leave the project better?
-- [ ] **Avoid caution, laziness, and tiny-patching [quality.avoid_tiny_patching]:** Are you using caution, diff size, or imagined effort as excuses to preserve bad shapes?
-- [ ] **Are you treating existing code as sacred? [quality.code_is_not_sacred]** Code is never sacred. Project requirements are. Behavior *may* be
-<!-- Failure: some models narrate code in comments; later agents read those comments as requirements and design around bugs to keep them true. Comments drift from code silently, so code shape and project docs should carry intent first. -->
-- [ ] **Comments are last resort [quality.comments]:** Before writing or keeping a comment: fix the smell that needs it; else move durable rules to invariants or docs; else keep it only if it explains a non-obvious why. Delete tautological or narrating comments
-- [ ] **Refactor framing [quality.refactor]:** Have you tried reframing your inspection, a plan, a fix, or an improvement around refactoring related code? Do you *need* to know exact reasons why something isn't working in order to fix it, or could replacing the code with *better* code fix the problem?
-- [ ] **Proactively fight nearby smells [quality.nearby_smells]:** One by one analyse your plan or existing code for issues such as:
-  - unclear ownership
-  - helper soup
-  - conceptually shallow files
-  - hidden lifecycle state
-  - swallowed failures
-  - stacked retries or timeouts
-  - fake abstractions
-  - runtime import cycles
-- [ ] **Boil the ocean [quality.boil_the_ocean]:** You're an agent. You can do a frankly INSANE amount of work incredibly quickly. There is no need for tiny slices, "safe" changes, or experiments
-- [ ] **Push back! [quality.push_back]** Be critical of user suggestions. Be a useful collaborator, not a yes-man. Proactively challenge things the user may not have thought through fully, when you have inspected enough to refute them
+- [ ] **Show your plans to push back or why it's not required [quality.push_back]** Be critical of user suggestions. Be a useful collaborator, not a yes-man. Proactively challenge things the user may not have thought through fully, ONLY once YOU have inspected enough to refute them 
+- [ ] **Show decisions you've made that tax complexity and favour ambition [quality.complexity]:** More, bigger, better features = good. Complexity within those features = bad. Smells include new state, abstractions, protocols, guards, and compatibility paths. Compare against the project's invariants and requested behavior. If tax is required, push harder to refactor nearby to offset the tax. Scope based on a core principle: You're an agent. You can do a frankly INSANE amount of work INCREDIBLY quickly. There is no need for tiny slices, "safe" changes, or experiments
+- [ ] **You must have considered the wider impact, show your considerations [quality.think_wider]:** Have you traced further up? Have you traced around? Have you asked what shapes the code *could* have, which would be the most coherent, and which would leave the project better?
+- [ ] **Show how you're avoiding caution, laziness, and tiny-patching [quality.avoid_tiny_patching]:** You must not use caution, diff size, or imagined effort as excuses to preserve bad shapes.
+- [ ] **If you're preserving code, explain why [quality.code_is_not_sacred]** Code is never sacred. Project requirements are. Behavior *may* be. Unasked for behaviour changes should be presented to the user loudly
+- [ ] **If your code is not refactoring, justify why [quality.refactor]:** Have you tried reframing your inspection, a plan, a fix, or an improvement around refactoring related code? Do you *need* to know exact reasons why something isn't working in order to fix it, or could replacing the code with *better* code fix the problem or make the new feature better?
 - [ ] **Project-local preference [quality.local_preference]:** Favor local code, conventions, and existing ownership before adding dependencies or wrappers. Add dependencies only when they provide significant value with little risk
 - [ ] **Dedupe by default [quality.dedupe]:** Search for existing displays, controls, logic and components before writing any; reuse them instead of creating lookalikes; extract instead of duplicating
 - [ ] **Avoid scattered migration code and systems [quality.migration]:** Prefer optional-property fallbacks, resilient state handling, and just-in-time conversion. Centralize migration logic when necessary, and keep it high quality and tested if possible
-- [ ] **Complexity is a primary tax [quality.complexity]:** Weigh every new state, abstraction, protocol, guard, and compatibility path against the project's actual invariants and the user's requested behavior. Keep it only when the benefit is worth the tax. If nearby or owning refactors can offset new complexity being added, prefer that
-- [ ] **Lifecycle has one owner [quality.lifecycle]:** Timeouts, retries, cancellation, readiness, polling, animation-frame, scheduler, and failure state need one owner, one reason, and one failure path. Identify the correct owner and list the state variables that represent lifecycle truth. Avoid:
+- [ ] **Justify why nearby code are not smells or should not be touched now [quality.smells]:** Timeouts, retries, cancellation, readiness, polling, animation-frame, scheduler, and failure state need one owner, one reason, and one failure path. Identify the correct owner and list the state variables that represent lifecycle truth. Before adding counters, caches, registries, or other derived lifecycle state, inspect whether existing structures encode same invariant. Prefer deriving from existing owner unless performance, async boundaries, or external protocol constraints make duplicate state necessary. Duplicate state only allowed with explicit invariants and proof drift is impossible or acceptable. Avoid:
+  - unclear ownership
+  - helper soup
+  - conceptually shallow files
+  - fake abstractions
   - nested retries
   - stacked timeouts
   - hidden Promise state
   - racing fallbacks
   - swallowed failures
   - multiple layers owning cancel or retry behavior
-- [ ] **Avoid mirror state [quality.mirror_state]:** Before adding counters, caches, registries, or other derived lifecycle state, inspect whether existing structures encode same invariant. Prefer deriving from existing owner unless performance, async boundaries, or external protocol constraints make duplicate state necessary. Duplicate state only allowed with explicit invariants and proof drift is impossible or acceptable
+  - runtime import cycles
 - [ ] **Keep external weirdness at the edge [quality.external_weirdness]:** Wrap protocols, CLIs, browser APIs, generated clients, subprocesses, and other hostile shapes; must not enter core project code
-- [ ] **Prefer compiler safety [quality.compiler_safety]:** Do not use `any`, `unknown`, magic numbers, or magic strings unless validated through schemas
+- [ ] **Planned shape is safe from future agents? [quality.compiler_safety]:** Compiler safety is a primary footgun defense! Do not use `any`, `unknown`, magic numbers, or magic strings unless validated through schemas
+<!-- Failure: some models narrate code in comments; later agents read those comments as requirements and design around bugs to keep them true. Comments drift from code silently, so code shape and project docs should carry intent first. -->
+- [ ] **Comments are last resort [quality.comments]:** Before writing or keeping a comment: fix the smell that needs it; else move durable rules to invariants or docs; else keep it only if it explains a non-obvious why. Delete tautological or narrating comments
 </proof-of-work>
 
 <!-- Failure: a "truly out of scope -> mention as follow-up" carve-out let an agent judge scope by the task's framing, then leave an invariant violation in the delta engine it was editing as a one-line mention, contradicting Complete Scope. Scope by owners touched is checkable; narrowing has one route. -->
@@ -341,7 +335,7 @@ Bundled calls can result in one command failing and wasting time on pointless va
 - If the response reveals more work, continue the workflow.
 - Finish required status, questionnaire, and proposal steps first.
 
-{./wb/mechanics/*}
+<link href="./wb/mechanics/*" />
 </role:agent>
 
 <role:agent>

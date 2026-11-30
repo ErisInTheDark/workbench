@@ -385,7 +385,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         );
       },
       executeBrowseRequest: context.executeBrowseRequest,
-      executeGitArcRequest: async (body, signal, lifetimeSignal) => await gitArc.executeRequest(body, signal, lifetimeSignal),
+      executeGitArcRequest: async (body, signal, lifetimeSignal, waitPhase) => await gitArc.executeRequest(body, signal, lifetimeSignal, waitPhase),
       executeQuestionnaireRequest: async (body, signal) => {
         const request = WorkbenchRequestUserInputCommandSchema.parse(body);
         const { identity } = await nativeTarget(request.callerThreadId, request.cwd);
@@ -539,6 +539,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         }
       },
       readModeToolDenial: async (threadId, toolName, input) => await threadWorkflow.readToolDenial(threadId, toolName, input),
+      checkToolGuards: async (threadId, toolName, input) => await build.get("toolGuards").check(threadId, toolName, input),
       executeTodoRequest: async (body, signal) => {
         const parsed = WorkbenchTodoRequestSchema.safeParse(body);
         if (!parsed.success) {
@@ -873,7 +874,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload shared wb CLI and MCP command execution without replacing core state.",
   lifecycle: "atomic",
   provides: ["agentCommand"],
-  requires: ["daemonRequests", "database", "gitArc", "harnesses", "html", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadGit", "threadHandoffs", "threadInstructions", "threadSkills", "threadState", "threadTodos", "threadWorkflow", "transcript", "threadIdentity", "vis", "web"],
+  requires: ["daemonRequests", "database", "gitArc", "harnesses", "html", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadGit", "threadHandoffs", "threadInstructions", "threadSkills", "threadState", "threadTodos", "threadWorkflow", "toolGuards", "transcript", "threadIdentity", "vis", "web"],
   safeAll: true,
   scope: "server:commands",
 });

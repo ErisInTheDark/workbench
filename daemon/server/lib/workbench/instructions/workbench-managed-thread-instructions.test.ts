@@ -243,13 +243,13 @@ test("slash-activated skills render source-relative imports and overrides before
     fs.writeFile(projectSkillPath, "---\nname: expand\ndescription: Project expansion.\n---\nbase body\n"),
     fs.writeFile(path.join(projectSkillDirectory, "SKILL.override.md"), [
       "---", "name: expand", "description: Project expansion.", "---",
-      "project {./reference.md}",
+      "project <link href=\"./reference.md\" />",
       "<!-- private note -->",
       "<harness:opencode>call <tool id=\"rg\" /></harness:opencode>",
       "<model:gpt-other>wrong model</model:gpt-other>",
     ].join("\n")),
     fs.writeFile(path.join(projectSkillDirectory, "reference.md"), "project reference content\n"),
-    fs.writeFile(librarySkillPath, "---\nname: library-expand\ndescription: Library expansion.\n---\nlibrary {./reference.md}\n"),
+    fs.writeFile(librarySkillPath, "---\nname: library-expand\ndescription: Library expansion.\n---\nlibrary <link href=\"./reference.md\" />\n"),
     fs.writeFile(path.join(librarySkillDirectory, "reference.md"), "library reference content\n"),
   ]);
 
@@ -263,7 +263,7 @@ test("slash-activated skills render source-relative imports and overrides before
     assert.doesNotMatch(output ?? "", /base body|private note|wrong model|\{\.\/reference\.md\}|name: expand/u);
     assert.equal((output ?? "").split("<skill ").length - 1, 2);
 
-    await fs.writeFile(path.join(projectSkillDirectory, "SKILL.override.md"), "---\nname: expand\n---\n{./../../../../outside.md}\n");
+    await fs.writeFile(path.join(projectSkillDirectory, "SKILL.override.md"), "---\nname: expand\n---\n<link href=\"./../../../../outside.md\" />\n");
     await assert.rejects(
       managed.buildWorkbenchManagedThreadActivatedSkills(
         createContext([projectSkillPath]), readNoLocalCapabilities,

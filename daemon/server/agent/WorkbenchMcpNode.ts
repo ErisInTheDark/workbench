@@ -22,6 +22,7 @@ const REQUIRED_REGISTRATIONS = [
   "mcpServers",
   "toolReveals",
   "threadWorkflow",
+  "toolGuards",
   "approvals",
   "toolRevision",
   "database",
@@ -83,6 +84,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       isWorkbenchRootCaller: caller => isSamePath(caller.cwd, context.legacyMigrationProjectRoot),
       readLocalCapabilities: () => settings.readLocalCapabilities(),
       readModeToolDenial: async (threadId, toolName, input) => await build.get("threadWorkflow").readToolDenial(threadId, toolName, input),
+      checkToolGuards: async (threadId, toolName, input) => await build.get("toolGuards").check(threadId, toolName, input),
       isCompacting: threadId => build.get("threadHandoffs").isCompacting(threadId),
       readShellLimit: async (threadId, command) => {
         const rule = matchSubagentShellRule(await build.get("database").readSubagentShellLimitRules(threadId), command);

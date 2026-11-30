@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - ThreadTimelineWindow: the time bounds one timeline read honours.
- * - ThreadActivity/ThreadActivityCall: what a thread is doing now, including each unfinished call, for the live subagent list.
+ * - ThreadActivity/ThreadActivityCall: what a thread is doing now (each unfinished call, newest edit, current mode and newest message
+ *   to its parent), for the live subagent list.
  * - default WorkbenchThreadTimelineRepository: one bounded classified read of a thread's recent work, one turn's classified items, and live activity facts.
  */
 import type Database from "better-sqlite3";
@@ -34,6 +35,10 @@ export interface ThreadTimelineWindow {
 export interface ThreadActivity {
   /** Epoch ms of the newest applied edit; null when the thread never edited. */
   lastEditAt: number | null;
+  /** The workflow mode its latest successful mode switch entered, and when; null before any. */
+  mode: { name: string; since: number } | null;
+  /** Epoch ms of its newest delivered message to its parent; null when it never sent one. */
+  lastParentMessageAt: number | null;
   /** Unfinished calls of the thread's live turns, oldest first. */
   runningCalls: ThreadActivityCall[];
 }
@@ -54,6 +59,7 @@ const RUNNING_CALL_LIMIT = 10;
 /** Newest items this read analyses, so a long thread still explains its end. */
 const ITEM_BOUND = 4_000;
 const LEGACY_MODE_TOOL = "mode_set";
+const MESSAGE_AGENT_TOOL = "message_agent";
 const toolArgumentsSchema = z.record(z.string(), z.json());
 
 interface ItemRow {
@@ -264,7 +270,7 @@ export default class WorkbenchThreadTimelineRepository {
    * left in progress never reads as current work.
    */
   readActivity(threadId: string): ThreadActivity {
-    const empty: ThreadActivity = { lastEditAt: null, runningCalls: [] };
+    const empty: ThreadActivity = { lastEditAt: null, lastParentMessageAt: null, mode: null, runningCalls: [] };
     if (!this.database.prepare("SELECT 1 FROM workbench_threads WHERE id = ?").get(threadId)) return empty;
     const running = this.database.prepare(`
       SELECT i.public_id, p.command, tool.tool_name, callable.arguments_json,
@@ -286,8 +292,28 @@ export default class WorkbenchThreadTimelineRepository {
       LEFT JOIN thread_item_timelines tl ON tl.item_id = i.id
       WHERE i.thread_id = @threadId AND (i.type = 'fileChange' OR i.type = 'operation') AND (${editedInSql()})`)
       .get({ threadId }) as { at: number | null };
+    // Successful calls only, as the workflow ledger counts them; `mcp_call` reaches either tool too.
+    const call = (tool: string, field: string) => `c.server_name IN (${sqlList(WORKBENCH_TOOL_SERVERS)})
+      AND c.state = 'completed' AND c.error_text IS NULL AND (
+        (c.tool_name = '${tool}' AND json_extract(c.arguments_json, '$.${field}') IS NOT NULL)
+        OR (c.tool_name = 'mcp_call' AND json_extract(c.arguments_json, '$.tool') = '${tool}'
+          AND json_extract(c.arguments_json, '$.arguments.${field}') IS NOT NULL))`;
+    const at = "COALESCE(tl.completed_at, tl.last_seen_at, i.created_at)";
+    const from = `FROM thread_items i
+      JOIN thread_turns tr ON tr.id = i.turn_id
+      JOIN thread_operation_callable_tool_sources c ON c.item_id = i.id
+      LEFT JOIN thread_item_timelines tl ON tl.item_id = i.id
+      WHERE i.thread_id = @threadId`;
+    const mode = this.database.prepare(`
+      SELECT COALESCE(json_extract(c.arguments_json, '$.mode'), json_extract(c.arguments_json, '$.arguments.mode')) AS name, ${at} AS since
+      ${from} AND ${call(THREAD_STATE_TOOL, "mode")}
+      ORDER BY tr.turn_index DESC, i.item_position DESC LIMIT 1`).get({ threadId }) as { name: string; since: number } | undefined;
+    const parentMessage = this.database.prepare(`
+      SELECT MAX(${at}) AS at ${from} AND ${call(MESSAGE_AGENT_TOOL, "parent")}`).get({ threadId }) as { at: number | null };
     return {
       lastEditAt: edit.at,
+      lastParentMessageAt: parentMessage.at,
+      mode: mode ? { name: mode.name, since: mode.since } : null,
       runningCalls: running.map((row): ThreadActivityCall => row.command !== null
         ? { itemId: row.public_id, kind: "shell", label: row.command, since: row.since }
         : {

@@ -28,6 +28,7 @@ import {
   type SubagentSettleReceipt,
 } from "../lib/workbench/subagent/subagent-output";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
+import { hasRecipientSelectors } from "../lib/workbench/messages/message-template";
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
 import type { WorkbenchThreadSettlementHold, WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
 import { gitArcPreventsThreadSettlement, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
@@ -475,7 +476,11 @@ export default class WorkbenchSubagentController {
     if (relationships.subagents.some(({ threadId }) => threadId === caller.callerThreadId)) {
       throw new Error("Workbench subagents cannot create their own subagents.");
     }
+    const template = params.template === true;
     if (typeof params.folder === "string") {
+      if (template && hasRecipientSelectors(requiredString(params, "message"))) {
+        throw new Error("Template selectors resolve only for subagents in this folder; render them out of briefs sent with folder.");
+      }
       return await this.requireRemote().create(await this.remoteCaller(params), {
         address: params.folder, profileId: requiredString(params, "profileId"), name: requiredString(params, "name"),
         title: requiredString(params, "title"), message: requiredString(params, "message"),
@@ -522,6 +527,7 @@ export default class WorkbenchSubagentController {
             senderName: PARENT_AGENT_NAME,
             senderThreadId: caller.callerThreadId,
             userVisibleSimpleVersion,
+            ...(template ? { template: true as const } : {}),
           },
         });
         result = { threadId: childId, [SUBAGENT_IDENTITIES_KEY]: [subagentIdentity(record)] };

@@ -118,7 +118,7 @@ test("counts the fresh AGENTS chain from the catalog-owned root", async () => {
   try {
     await mkdir(cwd);
     await Promise.all([
-      writeFile(path.join(root, "AGENTS.md"), "root rule\n<!-- source note -->\n{./leaf}"),
+      writeFile(path.join(root, "AGENTS.md"), "root rule\n<!-- source note -->\n<link href=\"./leaf\" />"),
       writeFile(path.join(root, "leaf.md"), "base leaf"),
       writeFile(path.join(root, "leaf.override.md"), "active leaf"),
       writeFile(path.join(cwd, "AGENTS.md"), "nested rule"),
@@ -147,7 +147,7 @@ test("counts the fresh AGENTS chain from the catalog-owned root", async () => {
     assert.match(tocOutput, /nested\/AGENTS\.md:/u);
     assert.doesNotMatch(tocOutput, /leaf\.md:/u);
 
-    await writeFile(path.join(root, "AGENTS.md"), "{./missing}");
+    await writeFile(path.join(root, "AGENTS.md"), "<link href=\"./missing\" />");
     const invalidGraph = await controller.execute({
       cwd: root,
       kind: "projectInstructions",

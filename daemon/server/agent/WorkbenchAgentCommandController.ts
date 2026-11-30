@@ -7,6 +7,8 @@ import type http from "node:http";
 import { requestDisconnectAbort } from "workbench-shared/http/request-disconnect-abort";
 import type { NativeThreadId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { SUBAGENT_IDENTITIES_KEY } from "workbench-shared/workbench/thread/subagent-identity";
+import { createUserFileMessageResult } from "workbench-shared/workbench/thread/user-file-message";
+import { WORKBENCH_USER_FILE_MESSAGE_PATH } from "../lib/workbench/commands/message-command-definitions";
 
 import {
   parseWorkbenchAgentCliCommand,
@@ -38,7 +40,7 @@ interface WorkbenchAgentDirectPort {
   patchClaims?: (harness: string, input: { raw: string; callerThreadId: string | null }, signal: AbortSignal) => Promise<string>;
   executeBrowseRequest(body: Buffer, signal: AbortSignal): Promise<Response>;
   /** `lifetimeSignal` is the original invocation a reload replays; approvals it opens belong to it. */
-  executeGitArcRequest?: (body: object, signal: AbortSignal, lifetimeSignal?: AbortSignal) => Promise<Response>;
+  executeGitArcRequest?: (body: object, signal: AbortSignal, lifetimeSignal?: AbortSignal, waitPhase?: (waiting: boolean) => void) => Promise<Response>;
   executeQuestionnaireRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeThreadGitRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeThreadRecallRequest?: (request: WorkbenchAgentCliRequest, signal: AbortSignal) => Promise<Response>;
@@ -63,6 +65,8 @@ interface WorkbenchAgentDirectPort {
   executeCompactionRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   /** Why the caller's current workflow mode denies a tool, or null. */
   readModeToolDenial?: (threadId: string, toolName: string, input?: unknown) => Promise<string | null>;
+  /** The caller's tool guards on one call's rendered input: null lets it through, otherwise the refusal. */
+  checkToolGuards?: (threadId: string, toolName: string, input: object) => Promise<string | null>;
   executeMcpRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeVisRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   /** Hands piped project-command output to the vis run waiting on `runId`; false when no run waits. */
@@ -295,6 +299,7 @@ export default class WorkbenchAgentCommandController {
         subagent: caller?.subagent ?? false,
         ...(this.direct.readLocalCapabilities ? { readCapabilities: this.direct.readLocalCapabilities } : {}),
         ...(this.direct.readModeToolDenial ? { readModeToolDenial: this.direct.readModeToolDenial } : {}),
+        ...(this.direct.checkToolGuards ? { checkToolGuards: this.direct.checkToolGuards } : {}),
         workbenchOrigin,
       });
       if (parsed.kind === "help") {
@@ -397,6 +402,9 @@ export default class WorkbenchAgentCommandController {
     if (request.path === "/api/message" && request.body) {
       return await this.dispatchMessageRequest(request.body, signal);
     }
+    if (request.path === WORKBENCH_USER_FILE_MESSAGE_PATH && typeof request.body?.markdown === "string") {
+      return Response.json(createUserFileMessageResult(request.body.markdown));
+    }
     if (request.path === "/api/subagent-queue" && request.body) {
       if (!this.direct.executeSubagentQueueRequest) throw new Error("Subagent queues are not configured.");
       return await this.direct.executeSubagentQueueRequest(request.body, signal);
@@ -406,7 +414,7 @@ export default class WorkbenchAgentCommandController {
       return await this.dispatchManagedThreadRequest(request.path, request.body, signal);
     }
     if (request.path === "/api/git-checkpoint" && request.body && this.direct.executeGitArcRequest) {
-      return await this.direct.executeGitArcRequest(request.body, signal, request.lifetimeSignal);
+      return await this.direct.executeGitArcRequest(request.body, signal, request.lifetimeSignal, request.waitPhase);
     }
     if (request.path === "/api/request-user-input" && request.body && this.direct.executeQuestionnaireRequest) {
       return await this.direct.executeQuestionnaireRequest(request.body, signal);

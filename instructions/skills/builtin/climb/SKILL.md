@@ -33,6 +33,18 @@ goals:
 
 you (coordinator) own everything else and can freely step in to complete subagent work where it would be cheaper. no worker for a tiny change you know how to make
 
+<!-- Coordinators repeated the same mechanical mistakes (self-correcting briefs, placeholder spawns, wrong paths, dirty claims handed to the wrong child, sealing on the wrong gate) many times each, despite written rules. Checks that refuse the call stopped repeats where rules never did. -->
+<docs tools="subagent_create">
+### mechanical checks
+repeat mistakes stop at scripts, not at more rules. when the user corrects the same coordination mistake twice, write a check that refuses it:
+- **brief templates**: keep briefs as template files beside your notes. shared parts (footer, proof rules, profile quirks) as `<link href="./lane-footer" />`, per-lane facts as `{slots}`. send with <tool id="subagent_create" /> or <tool id="message_agent" /> `messageFile` + `messageArgs`; a missing or unused arg refuses the send, so a half-filled brief never leaves. `<model matches="…">` and `<harness:…>` blocks adapt one template to each profile's known failure modes
+- **guards**: register checks as thread guards with <tool id="thread_state" /> `guards`, e.g. a brief checker on `subagent_create` + `message_agent`, a gate-stamp checker on `git_arc_propose`. a guard reads `WB_GUARD_FILE` (tool, rendered input, thread id); any exit but 0 refuses the call with its output. guards may run wb CLI commands with `THIS_IS_A_MANAGED_SCRIPT=1`
+- **file overlap**: before spawning, check the brief's files with <tool id="git_arc_check" />: `held` and `planned` rows name the lane already on a file. a brief guard can run `wb git arc check -- <files>` to refuse overlapping briefs
+- **handoffs**: when a release to a child selects your changed files, it refuses until you choose `transferDirty`: true hands the child your half-done work, false keeps it with you and moves the rest. default to false unless the child exists to finish exactly that work
+- **status reports**: generate tables with a project script into a file, then show it with <tool id="message_user_file" />; nothing retyped, no rows merged, none of it in your context
+- **lane health**: <tool id="subagent_list" /> shows each working child's mode and time in it, last edit and last message to you. a long Inspect with no edits, or a standing child silent past its report interval, is a finding to act on
+</docs>
+
 ## notes
 - treat notes like an uncommitted wiki written in markdown
 - keep at least one evolving uncommitted **Process Document** (wiki home, covering your process, linking to other relevant notes)

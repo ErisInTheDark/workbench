@@ -101,7 +101,7 @@ test("accepted agent messages wake matching message waits and end others without
     const threadId = WorkbenchThreadIdSchema.parse(`message-caller-${harness}`);
     const registry = getProcessWorkbenchAgentMcpRequestRegistry();
     const registration = registry.register(`message-test-${harness}`, "wait", {
-      owner: {}, toolName: getWorkbenchAgentCommandToolName(definition), steerInterruptible: definition.mcpSteerInterruptible,
+      owner: {}, toolName: getWorkbenchAgentCommandToolName(definition), steerInterruptible: definition.mcpSteerInterruptible === true,
     });
     registration.setWorkbenchThreadId(threadId);
     const owner = new WorkbenchMessageWaitController();

@@ -25,13 +25,15 @@ AGENTS.override.md replaces AGENTS.md when present.
 
 ## Relative Imports
 
-Use `{./path/to/file}` or `{./path/to/file.md}` to import one Workbench Library Markdown file relative to the containing file.
+Use `<link href="./path/to/file" />` or `<link href="./path/to/file.md" />` to import one Workbench Library Markdown file relative to the containing file.
 
-Use `{./path/to/folder/*}` to import every direct active Markdown file in deterministic filename order. Globs ignore `.template.md` files.
+Use `<link href="./path/to/folder/*" />` to import every direct active Markdown file in deterministic filename order. Globs ignore `.template.md` files.
 
 Imported files can import more files. Every imported file independently prefers adjacent `X.override.md` over `X.md`.
 
-Imports cannot leave the Workbench Library. Missing files, empty globs, and cycles fail assembly with the import chain.
+Links inside fenced or inline code are examples and stay literal. Braces never import: `{...}` only ever names a runtime slot.
+
+Imports cannot leave the Workbench Library. Missing files, empty globs, cycles, and leftover retired `{./path}` imports fail assembly with the import chain.
 
 ## Runtime Slots
 
@@ -56,7 +58,7 @@ The old composite slots `{agent.definition}`, `{workflow.active}`, `{workbench.r
 A typical AGENTS.md should include:
 
 - universal base behavior
-- `{./wb/mechanics/*}`
+- `<link href="./wb/mechanics/*" />`
 - agent framing around the `{agent.*}` slots
 - `{subagent.identity}`
 - workflow framing around `{workflow.content}`

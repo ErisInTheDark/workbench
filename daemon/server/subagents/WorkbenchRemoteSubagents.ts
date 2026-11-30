@@ -260,7 +260,12 @@ export default class WorkbenchRemoteSubagents {
         const outcome = await this.ports.network.family(caller, daemonId, { kind: "childActivity", threadIds: group.map(record => record.threadId) }, signal);
         for (const row of conformRemote(RemoteChildActivitySchema.array(), outcome.data, "child activity")) {
           if (!group.some(record => record.threadId === row.threadId)) continue;
-          activity.set(row.threadId, { kind: "reported", lastEditAt: row.lastEditAt, runningCalls: row.runningCalls });
+          // Daemons predating mode and parent-message facts omit them, so the list leaves those lines out instead of saying "none".
+          activity.set(row.threadId, {
+            kind: "reported", lastEditAt: row.lastEditAt, runningCalls: row.runningCalls,
+            ...row.mode !== undefined ? { mode: row.mode } : {},
+            ...row.lastParentMessageAt !== undefined ? { lastParentMessageAt: row.lastParentMessageAt } : {},
+          });
         }
       } catch (error) {
         signal.throwIfAborted();

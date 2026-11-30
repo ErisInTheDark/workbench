@@ -2,8 +2,8 @@
  * Exports:
  * - WorkbenchThreadStateCommandPorts: caller, workflow, process document, turn transcript, title and status ports.
  * - default WorkbenchThreadStateCommandController: answer one thread_state call: file its proofs, refuse its mode or status
- *   without applying anything else, or list process documents (naming any the new list drops), retitle, set status and back
- *   documents up on a mode switch; every answer reports the full state.
+ *   without applying anything else, or list process documents (naming any the new list drops), replace tool guards, retitle,
+ *   set status and back documents up on a mode switch; every answer reports the full state.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import {
@@ -126,6 +126,7 @@ export default class WorkbenchThreadStateCommandController {
     if (applied && state.status) await this.ports.setStatus(caller, state.status);
     const documents = applied && state.processDocuments ? state.processDocuments : workflow.processDocuments;
     const removed = applied && state.processDocuments ? droppedDocuments(workflow.processDocuments, state.processDocuments) : [];
+    const guards = applied && state.guards ? state.guards : workflow.guards;
     const backup = applied && state.mode ? await this.backup(callerInput, documents) : null;
 
     const entered = applied && state.mode ? state.mode : workflow.mode;
@@ -142,6 +143,7 @@ export default class WorkbenchThreadStateCommandController {
       `Mode: ${shownMode}. Status: ${status}${applied && state.status ? ` (${state.status} applies when the turn ends)` : ""}. Title: ${title || "none"}.`,
       `Process documents: ${documents.length ? documents.join(", ") : "none"}.`,
       ...removed.length ? [`Removed from process documents, so no longer hidden from commits: ${removed.join(", ")}.`] : [],
+      ...guards.length ? ["Tool guards:", ...guards.map(guard => `- ${guard.tools.join(", ")}: ${guard.command}`)] : [],
       ...backup ? [backup] : [],
       ...proof ? [this.proofReport(proof, items, ledger, workflow)] : [],
       ...this.owed(applied && state.mode ? [...ledger, { kind: "mode", mode: state.mode }] : ledger, workflow, mode),

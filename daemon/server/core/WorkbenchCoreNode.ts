@@ -56,6 +56,8 @@ import createMcpEventFilter, { MCP_EVENT_SCRIPT_TIMEOUT_MS } from "../mcp-server
 import WorkbenchEventSources from "../mcp-servers/workbench-events/WorkbenchEventSources";
 import createWorkbenchEventEnvironment from "../mcp-servers/workbench-events/workbench-event-environment";
 import { runThreadShellCommand } from "../exec/thread-sandbox-runner";
+import createThreadJsonScriptRunner from "../exec/thread-json-script";
+import WorkbenchToolGuards from "../agent/WorkbenchToolGuards";
 import { spillText } from "../agent/workbench-tool-output-spill";
 import { logProcess } from "workbench-shared/process/process-log";
 import WorkbenchNativeFileController from "../project/WorkbenchNativeFileController";
@@ -229,7 +231,18 @@ function createWorkbenchCoreFeature(
       // Settles on the current generation's owner, so waits attached after a reload still wake.
       return { settle: steered => run("messages", owner => { owner.admitted(admission, steered); }, "agent message admission") };
     },
-    renderAgentMessage: async (harness, threadId, message, messageContext) => {
+    renderAgentMessage: async (harness, threadId, { template, ...message }, messageContext) => {
+      if (template) {
+        const [identity, entry] = await Promise.all([lookup.identity(threadId), lookup.entry(threadId)]);
+        const subagentName = messageContext?.subagentName ?? (entry?.entryKind === "subagent" ? entry.name : null);
+        return {
+          ...message,
+          message: await threadInstructions.renderAgentTemplate(message.message, {
+            harness, threadId, projectId: identity?.projectId ?? null, cwd: identity?.projectRoot ?? null,
+            model: entry?.profile?.settings.model ?? null, ...(subagentName ? { subagentName } : {}),
+          }),
+        };
+      }
       if (!hasWorkbenchToolReferences(message.message)) return message;
       const subagent = Boolean(messageContext?.subagentName) || (await lookup.entry(threadId))?.entryKind === "subagent";
       return { ...message, message: await threadInstructions.renderAgentText(message.message, { harness, subagent }) };
@@ -389,6 +402,14 @@ function createWorkbenchCoreFeature(
     if (!identity || !entry) return null;
     return { threadId: identity.threadId, projectId: identity.projectId, entry, cwd: entry.entryKind === "subagent" ? entry.cwd : identity.projectRoot };
   };
+  const toolGuards = new WorkbenchToolGuards({
+    readGuards: async (threadId, toolName) => await threadWorkflow.readToolGuards(threadId, toolName),
+    run: createThreadJsonScriptRunner({
+      scratchDirectory: path.join(context.dataRootPath, "daemon", "tool-guards"),
+      thread: threadFolder,
+      run: facts.runAsThread,
+    }),
+  });
   const workbenchEvents = new WorkbenchEventSources(createWorkbenchEventEnvironment({
     thread: async threadId => await threadFolder(threadId),
     subscribe: listener => threadStateController.subscribe(listener),
@@ -575,6 +596,7 @@ function createWorkbenchCoreFeature(
     browseSessionCleanup, daemonRequests, gitArc, gitPeer, branchPositions, harnesses, mcpServers, messages, modules, network, projectCatalog, projectSnapshot, projectStore, questionnaires, stats, subagents, subagentQueues: queues, threadGit, threadState: threadStateFeature, threadActions, threadSkills: facts.skills, threadTodos: facts.todos, taskSlices, threadWorkflow, threadInstructions, transcriptReader, transcriptReconciliation,
     vis,
     threadHandoffs,
+    toolGuards,
     toolReveals,
     workingTree,
     accountLimits,

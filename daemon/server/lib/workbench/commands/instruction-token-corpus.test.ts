@@ -47,7 +47,7 @@ test("builds one deterministic corpus without authoring or control syntax", asyn
       "<available:thing>",
       "Keep z.",
       "</available:thing>",
-      "{./nested/*}",
+      "<link href=\"./nested/*\" />",
       "{workbench.rendering}",
     ].join("\n"));
     await writeFile(path.join(root, "nested", "a.md"), [
@@ -110,12 +110,12 @@ test("builds the active cwd-owned AGENTS tree without source comments", async ()
   try {
     await mkdir(cwd);
     await Promise.all([
-      writeFile(path.join(root, "AGENTS.md"), "root rule\n<!-- source note -->\n{./leaf}\n```md\n<!-- literal example -->\n```"),
+      writeFile(path.join(root, "AGENTS.md"), "root rule\n<!-- source note -->\n<link href=\"./leaf\" />\n```md\n<!-- literal example -->\n```"),
       writeFile(path.join(root, "leaf.md"), "# Inactive\nbase leaf"),
       writeFile(path.join(root, "leaf.override.md"), "leaf preamble\n## Active leaf\nactive leaf"),
       writeFile(path.join(cwd, "AGENTS.md"), "nested base"),
       writeFile(path.join(cwd, "AGENTS.override.md"), "## Nested\nnested active"),
-      writeFile(path.join(cwd, "AGENTS.local.md"), "local rule\n<!-- local source note -->\n{./local-leaf}"),
+      writeFile(path.join(cwd, "AGENTS.local.md"), "local rule\n<!-- local source note -->\n<link href=\"./local-leaf\" />"),
       writeFile(path.join(cwd, "local-leaf.md"), "imported local rule"),
     ]);
 

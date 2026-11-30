@@ -7,8 +7,9 @@
  * - WorkbenchAgentCommandContext/WorkbenchAgentCommandDefinition: invocation context and registry definitions.
  * - WorkbenchCommandAudienceRule: declarative harness, root-only and local-capability gates a definition places on its callers.
  * - WorkbenchLocalCapability: a local capability setting a command can require.
- * - defineWorkbenchAgentCommand: preserve schema inference at the registry boundary, refuse root-only input from other callers and invalid
- *   tool markup in agent-facing input, keep capability-gated commands deferred and CLI-open commands read-only and idempotent.
+ * - defineWorkbenchAgentCommand: preserve schema inference at the registry boundary, render `messageFile` templates into their text field,
+ *   refuse root-only input from other callers, invalid tool markup in agent-facing input and calls the caller's guards refuse, keep
+ *   capability-gated commands deferred and CLI-open commands read-only and idempotent.
  * - getWorkbenchAgentCommandToolName: canonical MCP command name.
  * - isWorkbenchAgentCommandOnMcp: whether the wb MCP server offers a command at all.
  * - getWorkbenchAgentCommand/postWorkbenchAgentCommand/queryWorkbenchAgentCommandPath: request construction.
@@ -19,6 +20,7 @@ import { z } from "workbench-shared/schema";
 import type { ProviderKey } from "workbench-shared/workbench/provider/provider-key";
 import type { WorkbenchLocalCapabilitySettings } from "workbench-shared/types";
 import { findWorkbenchToolReferenceProblems } from "../instructions/tool-reference-markup";
+import { MessageTemplateInputSchema, renderWorkbenchMessageTemplate } from "../messages/message-template";
 
 export type WorkbenchLocalCapability = keyof WorkbenchLocalCapabilitySettings;
 
@@ -73,6 +75,8 @@ export interface WorkbenchAgentCommandRequest {
   waitForReload?: boolean;
   /** Original invocation lifetime, distinct from a replaceable command-generation signal. Never transported. */
   lifetimeSignal?: AbortSignal;
+  /** For waits-while-waiting commands: brackets each stretch spent waiting on other threads. Never transported. */
+  waitPhase?: (waiting: boolean) => void;
 }
 
 export interface WorkbenchAgentCommandContext {
@@ -86,6 +90,8 @@ export interface WorkbenchAgentCommandContext {
   /** May use root-only commands and input: a managed thread at the Workbench repository root, or an unmanaged caller. */
   workbenchRoot: boolean;
   workbenchOrigin: string | null;
+  /** The caller's tool guards on one call's rendered input: null lets it through, otherwise the refusal. */
+  checkGuards?: (toolName: string, input: object) => Promise<string | null>;
 }
 
 export interface WorkbenchAgentCommandEffects {
@@ -148,7 +154,8 @@ export interface WorkbenchAgentCommandDefinition {
   /** Its output never spills: the text is the point, or the tool budgets its own pages close to the limit. */
   mcpFullOutput?: true;
   mcpRuntimeDrainPolicy?: WorkbenchAgentMcpRuntimeDrainPolicy;
-  mcpSteerInterruptible?: boolean;
+  /** A long wait that steers interrupt; `while-waiting` only for the stretches its request's `waitPhase` brackets. */
+  mcpSteerInterruptible?: boolean | "while-waiting";
   /** The command owns its bounded wait; do not add an MCP-only deadline. */
   mcpWaitTimeout?: false;
   /**
@@ -181,7 +188,7 @@ interface TypedWorkbenchAgentCommandDefinition<TSchema extends z.ZodType<object>
   mcpCodeModeEligible?: boolean;
   mcpFullOutput?: true;
   mcpRuntimeDrainPolicy?: WorkbenchAgentMcpRuntimeDrainPolicy;
-  mcpSteerInterruptible?: boolean;
+  mcpSteerInterruptible?: boolean | "while-waiting";
   mcpWaitTimeout?: false;
   mcpShellPolicyCommand?: (input: z.output<TSchema>) => string;
   mcpWorkdir?: true;
@@ -191,9 +198,19 @@ interface TypedWorkbenchAgentCommandDefinition<TSchema extends z.ZodType<object>
   rootOnlyInput?: readonly (keyof z.output<TSchema> & string)[];
   /** Agent-facing text fields whose `<tool id>` markup must parse and name a known tool before anything is sent. */
   toolReferenceInput?: readonly (keyof z.output<TSchema> & string)[];
+  /** The text field a `messageFile` template renders into before checks and guards; the schema spreads `MessageTemplateFields`. */
+  templateInput?: string;
   usage: string;
   workbenchRootUsage?: string;
   words: readonly string[];
+}
+
+/** The input with its template rendered into `field`, so markup checks, guards and the request all see the text that is sent. */
+async function withRenderedTemplate<Input extends object>(parsed: Input, field: string | undefined, cwd: string): Promise<Input> {
+  if (!field) return parsed;
+  const { messageFile, messageArgs } = MessageTemplateInputSchema.parse(parsed);
+  if (!messageFile) return parsed;
+  return { ...parsed, [field]: await renderWorkbenchMessageTemplate(cwd, messageFile, messageArgs) };
 }
 
 export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
@@ -206,7 +223,7 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
     throw new Error(`CLI-open command ${definition.words.join(" ")} must be read-only and idempotent.`);
   }
   const buildValidatedRequest = async (input: unknown, context: WorkbenchAgentCommandContext) => {
-    const parsed = definition.inputSchema.parse(input);
+    const parsed = await withRenderedTemplate(definition.inputSchema.parse(input), definition.templateInput, context.cwd);
     const rootOnly = context.workbenchRoot ? undefined : definition.rootOnlyInput?.find(field => Boolean(parsed[field]));
     if (rootOnly) throw new Error(`${rootOnly} is available only to threads at the Workbench repository root.`);
     const markupProblems = (definition.toolReferenceInput ?? []).flatMap((field) => {
@@ -215,6 +232,8 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
       return problems.map(problem => `${field}: ${problem}`);
     });
     if (markupProblems.length) throw new Error(`Invalid tool markup:\n- ${markupProblems.join("\n- ")}`);
+    const refusal = await context.checkGuards?.(getWorkbenchAgentCommandToolName(definition), parsed);
+    if (refusal) throw new Error(refusal);
     const request = await definition.buildRequest(parsed, context);
     Object.defineProperty(request, "commandName", {
       enumerable: false,

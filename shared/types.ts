@@ -962,6 +962,10 @@ export interface WorkbenchSubagentRelationship {
 /** What a subagent thread is doing now, derived from its stored transcript. */
 export interface WorkbenchSubagentActivityFacts {
   lastEditAt: number | null;
+  /** The mode it last entered and since when (epoch ms); null before any, absent from daemons that predate it. */
+  mode?: { name: string; since: number } | null;
+  /** Epoch ms of its newest message to its parent; null when none, absent from daemons that predate it. */
+  lastParentMessageAt?: number | null;
   /** Unfinished calls of the child's live turns, oldest first; `since` is epoch ms, `itemId` its transcript item. */
   runningCalls: Array<{ itemId: string; kind: "shell" | "tool"; label: string; since: number }>;
 }

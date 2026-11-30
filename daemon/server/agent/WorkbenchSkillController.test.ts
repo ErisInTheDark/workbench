@@ -23,7 +23,7 @@ test("selected skill returns only filtered body with relative imports", async ()
       "<!-- hidden note -->",
       "<harness:opencode>",
       "call <tool id=\"rg\" />.",
-      "{./notes.md}",
+      "<link href=\"./notes.md\" />",
       "</harness:opencode>",
       "<model:gpt-other>wrong model</model:gpt-other>",
       "<docs tools=\"browse_raw\">raw browse enabled</docs>",
@@ -81,7 +81,7 @@ test("missing skill and escaping import fail rather than returning partial instr
     const relativePath = ".agents/skills/spark/SKILL.md";
     const skillPath = path.join(temporary.path, relativePath);
     await fs.mkdir(path.dirname(skillPath), { recursive: true });
-    await fs.writeFile(skillPath, "---\nname: spark\n---\n{./../../../../outside.md}\n");
+    await fs.writeFile(skillPath, "---\nname: spark\n---\n<link href=\"./../../../../outside.md\" />\n");
     const controller = new WorkbenchSkillController({
       listSkills: async () => [{
         content: "unused catalogue body", description: "", name: "spark",

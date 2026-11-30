@@ -4,9 +4,35 @@
  * - readMarkdownFence: the fence a line opens, or null.
  * - closesMarkdownFence: whether a line closes an open fence.
  * - skipMarkdownCodeSpan: the index after an inline code span starting at a backtick run, so markup scanners leave examples alone.
+ * - listMarkdownProseRanges: `[start, end)` offsets of text outside fences and code spans, one or more per line, newlines excluded.
  */
 
 export interface MarkdownFence { marker: "`" | "~"; size: number }
+
+export function listMarkdownProseRanges(content: string): Array<readonly [number, number]> {
+  const ranges: Array<readonly [number, number]> = [];
+  let fence: MarkdownFence | null = null;
+  let lineStart = 0;
+  for (const line of content.split("\n")) {
+    const start = lineStart;
+    lineStart += line.length + 1;
+    if (fence) {
+      if (closesMarkdownFence(line, fence)) fence = null;
+      continue;
+    }
+    fence = readMarkdownFence(line);
+    if (fence) continue;
+    let proseStart = 0;
+    let tick = line.indexOf("`");
+    while (tick >= 0) {
+      if (tick > proseStart) ranges.push([start + proseStart, start + tick]);
+      proseStart = skipMarkdownCodeSpan(line, tick);
+      tick = line.indexOf("`", proseStart);
+    }
+    if (line.length > proseStart) ranges.push([start + proseStart, start + line.length]);
+  }
+  return ranges;
+}
 
 export function readMarkdownFence(line: string): MarkdownFence | null {
   const match = /^(?: {0,3})(`{3,}|~{3,})/u.exec(line);

@@ -414,7 +414,7 @@ test("transferred claims keep sealed proposals committable, never lower a stack 
   await fs.writeFile(path.join(cwd, "one.txt"), "handed over\n");
   await commit("parent", later.proposalId, "parent three");
   await (await controller.prepareReleaseToChild({
-    cwd, threadId: "child", source: { threadId: "parent" }, selectedPaths: ["one.txt"],
+    cwd, threadId: "child", source: { threadId: "parent" }, selectedPaths: ["one.txt"], transferDirty: true,
   })).apply();
   assert.match((await controller.diff({ cwd, threadId: "child", paths: ["one.txt"] })).diff, /-parent three\n\+handed over/u);
   await controller.editArcClaims({ cwd, threadId: "child", inherit: true });

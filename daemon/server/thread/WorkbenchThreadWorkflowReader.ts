@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadWorkflowPorts: where one thread's instruction selection, skills, pinned instructions and workflow ledger come from.
- * - WorkbenchThreadWorkflow: a thread's resolved overlays, ledger, current mode and process documents.
+ * - WorkbenchThreadWorkflow: a thread's resolved overlays, ledger, current mode, process documents and tool guards.
  * - default WorkbenchThreadWorkflowReader: own reading a thread's workflow state from the instructions it was given, and the edit and
  *   tool denials its lock state, running compaction, coordination gate and current mode impose.
  */
@@ -15,8 +15,9 @@ import {
   PRE_MODE_DENIAL,
 } from "workbench-shared/workbench/thread/workflow-denials";
 import {
-  awaitsFirstMode, compactionRecoveryNeeds, currentProcessDocuments, currentWorkflowMode, effectiveWorkflowMode, findWorkflowMode,
-  coordinationWaitNeeds, PRE_MODE_TOOLS, SUBAGENT_WAIT_TOOL, THREAD_STATE_TOOL, type WorkflowLedgerEntry, type WorkflowMode,
+  awaitsFirstMode, compactionRecoveryNeeds, currentProcessDocuments, currentToolGuards, currentWorkflowMode, effectiveWorkflowMode,
+  findWorkflowMode, coordinationWaitNeeds, PRE_MODE_TOOLS, SUBAGENT_WAIT_TOOL, THREAD_STATE_TOOL,
+  type ThreadToolGuard, type WorkflowLedgerEntry, type WorkflowMode,
 } from "workbench-shared/workbench/thread/workflow-modes";
 import {
   mergeWorkbenchInstructionLayers, readWorkbenchInstructionBaseLayers, readWorkbenchSkillLayers, type WorkbenchInstructionOverlays,
@@ -45,6 +46,7 @@ export interface WorkbenchThreadWorkflow {
   mode: string | null;
   definition: WorkflowMode | null;
   processDocuments: readonly string[];
+  guards: readonly ThreadToolGuard[];
   projectRoot: string | null;
 }
 
@@ -97,7 +99,16 @@ export default class WorkbenchThreadWorkflowReader {
   async read(threadId: string): Promise<WorkbenchThreadWorkflow> {
     const [ledger, { overlays, projectRoot }] = await Promise.all([this.ports.readLedger(threadId), this.readOverlays(threadId)]);
     const mode = currentWorkflowMode(ledger);
-    return { overlays, ledger, mode, definition: findWorkflowMode(overlays.modes, mode), processDocuments: currentProcessDocuments(ledger), projectRoot };
+    return {
+      overlays, ledger, mode, definition: findWorkflowMode(overlays.modes, mode),
+      processDocuments: currentProcessDocuments(ledger), guards: currentToolGuards(ledger), projectRoot,
+    };
+  }
+
+  /** The thread's guards that check `toolName`, read from its ledger alone; thread_state stays unguarded so guards can always be cleared. */
+  async readToolGuards(threadId: string, toolName: string) {
+    if (toolName === THREAD_STATE_TOOL) return [];
+    return currentToolGuards(await this.ports.readLedger(threadId)).filter(guard => guard.tools.includes(toolName));
   }
 
   async #state(threadId: string): Promise<GateState> {

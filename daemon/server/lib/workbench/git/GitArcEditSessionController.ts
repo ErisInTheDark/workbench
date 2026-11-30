@@ -45,6 +45,8 @@ export interface GitArcClaimPathStates {
   /** Unowned uncommitted changes: claiming them needs explicit adoption. */
   dirty: string[];
   ignored: string[];
+  /** Inside other threads' inactive plans, which hold nothing yet; a path appears under each planner. */
+  planned: GitArcEditCollision[];
   /** Nobody holds them and they match HEAD, or do not exist. */
   unclaimed: string[];
 }

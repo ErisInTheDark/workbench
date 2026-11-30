@@ -3,13 +3,16 @@
  * - InstructionFile/InstructionFileGeneration: active instruction file and per-generation resolver contracts. Keywords: instructions, files, generation.
  * - InstructionSourceSpan/RenderedInstructionContent: rendered text provenance back to active source files.
  * - trimRenderedContent: trim rendered text while keeping its source spans aligned.
- * - createInstructionFileGeneration: resolve root-bounded Markdown files, recursive imports, globs, overrides, and opaque runtime slots;
- *   fails when the root is missing, and reads files asynchronously so slow file opens never hold the event loop. Keywords: imports, glob, cycle, runtime, root.
+ * - InstructionRenderOptions: `strict` refuses unfilled prose slots and unused slot values instead of leaving them.
+ * - createInstructionFileGeneration: resolve root-bounded Markdown files, recursive `<link href="./x" />` imports outside code, globs,
+ *   overrides, and opaque runtime slots; fails when the root is missing or a retired `{./x}` import remains, and reads files
+ *   asynchronously so slow file opens never hold the event loop. Keywords: imports, glob, cycle, runtime, root.
  */
 
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { listMarkdownProseRanges } from "./markdown-code";
 
 export interface InstructionFile {
   readonly absolutePath: string;
@@ -18,11 +21,17 @@ export interface InstructionFile {
   readonly relativePath: string;
 }
 
+type InstructionSlots = Readonly<Record<string, string | null | undefined>>;
+
+export interface InstructionRenderOptions {
+  readonly strict?: boolean;
+}
+
 export interface InstructionFileGeneration {
   list(relativeDirectory: string): Promise<InstructionFile[]>;
   read(relativePath: string): Promise<InstructionFile>;
-  render(relativePath: string, slots?: Readonly<Record<string, string | null | undefined>>): Promise<string>;
-  renderWithSources(relativePath: string, slots?: Readonly<Record<string, string | null | undefined>>): Promise<RenderedInstructionContent>;
+  render(relativePath: string, slots?: InstructionSlots, options?: InstructionRenderOptions): Promise<string>;
+  renderWithSources(relativePath: string, slots?: InstructionSlots, options?: InstructionRenderOptions): Promise<RenderedInstructionContent>;
 }
 
 export interface InstructionSourceSpan {
@@ -46,8 +55,35 @@ interface InstructionFileGenerationOptions {
 const MARKDOWN_SUFFIX = ".md";
 const OVERRIDE_SUFFIX = ".override.md";
 const TEMPLATE_SUFFIX = ".template.md";
-const RELATIVE_IMPORT = /\{(\.\/[^{}\r\n]+)\}/gu;
+const LINK_TAG = /<link\s+href="([^"\r\n]*)"\s*\/>/gu;
+const RETIRED_IMPORT = /\{(\.\/[^{}\r\n]+)\}/u;
 const RUNTIME_SLOT = /\{([a-z][a-z0-9 .-]*)\}/giu;
+
+interface InstructionLink {
+  readonly end: number;
+  readonly href: string;
+  readonly start: number;
+}
+
+/** Links in prose only: fenced and inline code show markup as examples. */
+function findInstructionLinks(content: string): InstructionLink[] {
+  const links: InstructionLink[] = [];
+  for (const [start, end] of listMarkdownProseRanges(content)) {
+    const prose = content.slice(start, end);
+    const retired = RETIRED_IMPORT.exec(prose);
+    if (retired) throw new Error(`Imports use <link href="${retired[1]}" />, not ${retired[0]}.`);
+    for (const match of prose.matchAll(LINK_TAG)) {
+      const href = match[1] ?? "";
+      if (!href.startsWith("./")) throw new Error(`Instruction links need a relative href starting with ./: ${match[0]}`);
+      links.push({ start: start + match.index, end: start + match.index + match[0].length, href });
+    }
+  }
+  return links;
+}
+
+function isInsideRanges(ranges: ReadonlyArray<readonly [number, number]>, index: number) {
+  return ranges.some(([start, end]) => index >= start && index < end);
+}
 
 function sliceRenderedContent(rendered: RenderedInstructionContent, start: number, end: number): RenderedInstructionContent {
   return {
@@ -274,10 +310,13 @@ export async function createInstructionFileGeneration(
         outputStart: outputStart + source.outputStart,
       })));
     };
-    for (const match of file.content.matchAll(RELATIVE_IMPORT)) {
-      const matchIndex = match.index;
-      const importPath = match[1];
-      if (matchIndex === undefined || !importPath) continue;
+    let links: InstructionLink[];
+    try {
+      links = findInstructionLinks(file.content);
+    } catch (error) {
+      throw formatImportFailure(error instanceof Error ? error.message : String(error), nextChain);
+    }
+    for (const { start: matchIndex, end: matchEnd, href: importPath } of links) {
       appendSource(cursor, matchIndex);
       const resolvedPath = resolveImportPath(file.relativePath, importPath, nextChain);
       try {
@@ -300,7 +339,7 @@ export async function createInstructionFileGeneration(
           [...nextChain, resolvedPath],
         );
       }
-      cursor = matchIndex + match[0].length;
+      cursor = matchEnd;
     }
     appendSource(cursor, file.content.length);
     const expanded = { content: output, sources };
@@ -310,12 +349,14 @@ export async function createInstructionFileGeneration(
 
   const renderWithSources = async (
     relativePath: string,
-    slots: Readonly<Record<string, string | null | undefined>> = {},
+    slots: InstructionSlots = {},
+    options: InstructionRenderOptions = {},
   ): Promise<RenderedInstructionContent> => {
     const normalizedSlots = new Map(
       Object.entries(slots).map(([key, value]) => [normalizeRuntimeSlot(key), value] as const),
     );
     const expanded = await expandFile(await read(relativePath), []);
+    if (options.strict) assertSlotsMatch(relativePath, expanded.content, normalizedSlots);
     let output = "";
     const sources: InstructionSourceSpan[] = [];
     let cursor = 0;
@@ -342,8 +383,27 @@ export async function createInstructionFileGeneration(
     return { content: output, sources };
   };
 
-  const render: InstructionFileGeneration["render"] = async (relativePath, slots) => (
-    (await renderWithSources(relativePath, slots)).content
+  const assertSlotsMatch = (relativePath: string, content: string, slots: ReadonlyMap<string, string | null | undefined>) => {
+    const prose = listMarkdownProseRanges(content);
+    const used = new Set<string>();
+    const unfilled = new Set<string>();
+    for (const match of content.matchAll(RUNTIME_SLOT)) {
+      const slot = normalizeRuntimeSlot(match[1] ?? "");
+      if (slots.get(slot) !== null && slots.get(slot) !== undefined) used.add(slot);
+      else if (isInsideRanges(prose, match.index)) unfilled.add(match[0]);
+    }
+    const unused = [...slots.keys()].filter(slot => !used.has(slot));
+    const problems = [
+      ...[...unfilled].map(slot => `${slot} has no value`),
+      ...unused.map(slot => `${slot} is never used`),
+    ];
+    if (problems.length) {
+      throw new Error(`Slots in ${options.scopeLabel} ${relativePath} do not match:\n- ${problems.join("\n- ")}`);
+    }
+  };
+
+  const render: InstructionFileGeneration["render"] = async (relativePath, slots, renderOptions) => (
+    (await renderWithSources(relativePath, slots, renderOptions)).content
   );
 
   return { list, read, render, renderWithSources };

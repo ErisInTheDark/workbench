@@ -14,25 +14,35 @@ export const WorkbenchThreadStateRequestSchema = z.object({
   threadId: z.string().trim().min(1),
 }).strict();
 
+/** `tool,tool=command`: the first `=` splits, so commands keep their own. */
+function parseGuardFlag(value: string) {
+  const split = value.indexOf("=");
+  if (split < 1) throw new Error(`--guard takes <tool,tool>=<command>: ${value}`);
+  return { tools: value.slice(0, split).split(",").map(tool => tool.trim()).filter(Boolean), command: value.slice(split + 1) };
+}
+
 const threadState = defineWorkbenchAgentCommand({
   words: ["thread", "state"],
   usage: "wb thread state [--proofs-json <json-object>] [--not-applicable <id>]... [--mode <name>] "
-    + "[--title <text> [--current-title <text>]] [--status completed|blocked] [--process-document <path>]... [--clear-process-documents]",
+    + "[--title <text> [--current-title <text>]] [--status completed|blocked] [--process-document <path>]... [--clear-process-documents] "
+    + "[--guard <tool,tool>=<command>]... [--clear-guards]",
   description: "Read this thread's state, or change it in one call: file Gotcha Checklist proofs (what each item found, "
-    + "or not-applicable ids), enter a mode, retitle, set status, and set its process documents. "
+    + "or not-applicable ids), enter a mode, retitle, set status, and set its process documents and tool guards. "
     + "Proofs always file; a refused mode or status applies nothing else. Every result reports the full state.",
   helpGroups: ["thread"],
   inputSchema: ThreadStateSchema,
   parseCliArgs(args) {
     const flags = new WorkbenchAgentCommandFlags(args, {
       values: ["--proofs-json", "--mode", "--title", "--current-title", "--status"],
-      repeatable: ["--not-applicable", "--process-document"],
-      boolean: ["--clear-process-documents"],
+      repeatable: ["--not-applicable", "--process-document", "--guard"],
+      boolean: ["--clear-process-documents", "--clear-guards"],
     });
     const proofs = flags.optional("--proofs-json");
     const notApplicable = flags.repeated("--not-applicable");
     const processDocuments = flags.repeated("--process-document");
+    const guards = flags.repeated("--guard").map(parseGuardFlag);
     return ThreadStateSchema.parse({
+      ...(guards.length || flags.has("--clear-guards") ? { guards } : {}),
       ...(proofs === null ? {} : { proofs: JSON.parse(proofs) }),
       ...(notApplicable.length ? { notApplicable } : {}),
       ...(flags.optional("--mode") ? { mode: flags.optional("--mode") } : {}),

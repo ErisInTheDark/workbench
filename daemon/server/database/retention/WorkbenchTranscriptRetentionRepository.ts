@@ -3,12 +3,13 @@
  * - WorkbenchTranscriptRetentionCutoffs: expiry clocks and observed threads excluded from whole-turn expiry.
  * - default WorkbenchTranscriptRetentionRepository: aggregate durable tool facts, record expiring turns' work, keep expiring narrative searchable, and expire
  *   eligible result payloads in one atomic step and whole turns in bounded atomic batches. Results expire once their thread
- *   settles, or once old and superseded by a later meaningful turn.
+ *   settles, or once old and superseded by a later meaningful turn; user file messages' results are narrative and stay with their turn.
  */
 import type Database from "better-sqlite3";
 import { purgeArchivedSearchNarrative, retainSearchNarrative } from "../history/WorkbenchHistoryIndex.ts";
 import { WORKBENCH_TOOL_SERVERS } from "../stats/WorkbenchToolStatsRepository.ts";
 import WorkbenchTurnWorkRepository from "../stats/WorkbenchTurnWorkRepository.ts";
+import { USER_FILE_MESSAGE_TOOL } from "workbench-shared/workbench/thread/user-file-message";
 import {
   agentMessageInputSql,
   agentMessageOutputSql,
@@ -34,6 +35,10 @@ const TRIVIAL_ITEM_SQL = `(
     WHERE task.item_id = later_item.id AND task.server_name IN (${WORKBENCH_TOOL_SERVERS_SQL}) AND (task.tool_name = 'task_completed'
       OR (task.tool_name = 'thread_state' AND json_extract(task.arguments_json, '$.status') = 'completed'))))
 )`;
+
+/** A user file message's result is what the user read, so it stays like commentary text. */
+const USER_FILE_MESSAGE_SQL = `COALESCE(callable.server_name IN (${WORKBENCH_TOOL_SERVERS_SQL}) AND (callable.tool_name = '${USER_FILE_MESSAGE_TOOL}'
+  OR (callable.tool_name = 'mcp_call' AND json_extract(callable.arguments_json, '$.tool') = '${USER_FILE_MESSAGE_TOOL}')), 0)`;
 
 const LATEST_MEANINGFUL_TURN_SQL = `(
   SELECT later.turn_index FROM thread_turns later
@@ -102,7 +107,7 @@ export default class WorkbenchTranscriptRetentionRepository {
       LEFT JOIN thread_item_tool_outputs output ON output.item_id = item.id
       WHERE retained.item_id IS NULL AND (
         (process.output_text IS NOT NULL AND process.state NOT IN ('queued', 'inProgress'))
-        OR (mcp.item_id IS NOT NULL AND callable.state IN ('completed', 'failed'))
+        OR (mcp.item_id IS NOT NULL AND callable.state IN ('completed', 'failed') AND NOT ${USER_FILE_MESSAGE_SQL})
         OR (dynamic.item_id IS NOT NULL AND callable.state IN ('completed', 'failed'))
         OR output.item_id IS NOT NULL
       ) AND (

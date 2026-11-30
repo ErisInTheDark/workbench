@@ -965,6 +965,45 @@ test("a wait attaching while its thread holds an undelivered message is interrup
   }
 });
 
+test("a call that waits only part-time runs through undelivered mail and steers, and only its waits end on them", async () => {
+  const registry = new WorkbenchAgentMcpRequestRegistry();
+  const owner = {};
+  const threadId = WorkbenchThreadIdSchema.parse("caller");
+  registry.activateUndeliveredMessages(owner, async () => [{ senderThreadId: WorkbenchThreadIdSchema.parse("parent") }]);
+  const waits: string[][] = [];
+  const unsubscribe = registry.subscribeThreadWaits(state => { if (state.threadId === threadId) waits.push(state.toolNames); });
+  const apply = () => {
+    const call = registry.register("client", `apply-${waits.length}`, { owner, toolName: "git_arc_edit_apply" });
+    call.setWorkbenchThreadId(threadId);
+    return call;
+  };
+  try {
+    const unblocked = apply();
+    await settle();
+    assert.equal(unblocked.signal.aborted, false, "an apply that never waits is never interrupted by mail its agent has not read yet");
+    registry.interruptThreadWaits(threadId);
+    assert.equal(unblocked.signal.aborted, false, "a steer is held behind the write, not thrown at it");
+    unblocked.unregister();
+
+    const blocked = apply();
+    blocked.waitPhase(true);
+    await settle();
+    assert.equal(isWorkbenchAgentMcpSteerInterruption(blocked.signal.reason), true, "waiting on claims is a long wait, so pending mail ends it");
+    assert.ok(waits.some(names => names.includes("git_arc_edit_apply")), "the thread shows as waiting while blocked");
+    blocked.unregister();
+
+    const resumed = apply();
+    resumed.waitPhase(true);
+    resumed.waitPhase(false);
+    assert.deepEqual(waits.at(-1) ?? [], [], "leaving the wait stops counting as one");
+    resumed.unregister();
+  } finally {
+    unsubscribe();
+    registry.releaseUndeliveredMessages(owner);
+    registry.dispose();
+  }
+});
+
 test("released runtime owners reject late request admission", () => {
   const registry = new WorkbenchAgentMcpRequestRegistry();
   const owner = {};

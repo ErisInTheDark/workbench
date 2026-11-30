@@ -2,7 +2,7 @@
  * Exports:
  * - default WorkbenchWorkflowLedgerRepository: read what a thread's recent settled Workbench workflow calls, messages to its parent,
  *   subagent settles, completed compactions and user-visible agent messages contributed, in transcript order,
- *   anchored by its latest mode and process document list however old.
+ *   anchored by its latest mode, process document list and tool guards however old.
  */
 import type Database from "better-sqlite3";
 import { WORKBENCH_MCP_SERVER_NAME } from "workbench-shared/workbench/mcp/mcp-server-settings";
@@ -37,6 +37,7 @@ interface Anchor {
 const ANCHORS: readonly Anchor[] = [
   { kind: "mode", tools: [THREAD_STATE_TOOL, LEGACY_MODE_TOOL], fields: ["mode"] },
   { kind: "processDocuments", tools: [THREAD_STATE_TOOL], fields: ["processDocuments", "alwaysEditable"] },
+  { kind: "guards", tools: [THREAD_STATE_TOOL], fields: ["guards"] },
 ];
 
 type CallRow = { kind: "call"; tool_name: string; arguments_json: string; failed: number };

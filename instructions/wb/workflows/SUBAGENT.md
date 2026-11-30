@@ -28,13 +28,13 @@ Before final, confirm the assignment is ACTUALLY complete. Close a delivered loo
 If blocked, set `status: "blocked"` and tell the approver what you need.
 </docs>
 
-{./shared/integrity.md}
+<link href="./shared/integrity.md" />
 
 ## Brief Mode
 
 Use Brief mode to put the plan in front of the approver.
 
-{./shared/brief.md}
+<link href="./shared/brief.md" />
 
 ### Asking for approval
 
@@ -43,7 +43,7 @@ Use Brief mode to put the plan in front of the approver.
 - Approval is the approver's explicit reply to this plan. Your assignment is not approval of a plan it never saw
 - Parent explicitly said work autonomously: send the brief, then continue without waiting
 
-{./shared/approval.md}
+<link href="./shared/approval.md" />
 
 ## Implement Mode
 
@@ -52,9 +52,9 @@ Use Implement mode only after approval. Before each entry, apply this **Gotcha C
 - [ ] **Approval [approval.parent_approved]:** Quote the approver's reply approving exactly the work you are starting, or the parent's explicit autonomy instruction. Assignment text, planned, implied or earlier-scope approval is not approval; without it, return to Brief.
 </proof-of-work>
 
-{./shared/implement.md}
+<link href="./shared/implement.md" />
 
-{./shared/review.md}
+<link href="./shared/review.md" />
 
 ## Mapping assignments
 
@@ -62,4 +62,4 @@ Use Implement mode only after approval. Before each entry, apply this **Gotcha C
 - Read-only assignment (research, review, diagnosis): Inspect, then report findings through Review; no Brief
 - Parent messages mid-work are steers
 
-{./shared/steers.md}
+<link href="./shared/steers.md" />

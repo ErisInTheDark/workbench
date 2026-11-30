@@ -3,8 +3,8 @@
  * - HistoryNarrativeItem: one stored item with the facts narrative classification needs.
  * - isNarrativeUserMessage: whether a user message reads as user-visible conversation, deciding each turn's first message.
  * - narrativeRecords: the user-visible records of one item under selected kinds: messages, steers, agent messages (`:agent<n>` for
- *   those a user message carries), questionnaire answers, proof-of-work filings and extracted plans, with plans dropped when their
- *   parent message is already selected.
+ *   those a user message carries), questionnaire answers, proof-of-work filings, user file messages as commentary and extracted plans,
+ *   with plans dropped when their parent message is already selected.
  * - retainedNarrativeRecord: best-effort record for retained text of a retention-expired item.
  * - extractPlanBlocks: collect outer `<plan>` blocks from assistant Markdown, ignoring fenced code.
  */
@@ -25,6 +25,7 @@ import { unwrapWorkbenchSteerDisplayInput } from "workbench-shared/workbench/thr
 import { isAgentScreenshotSteerUserMessage } from "workbench-shared/workbench/thread/thread-steer-markers";
 import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { readFiledProofs } from "workbench-shared/workbench/thread/workflow-modes";
+import { readUserFileMessage } from "workbench-shared/workbench/thread/user-file-message";
 import type { HistoryNarrativeKind, HistoryRecord } from "./history-query-contract.ts";
 
 const IMAGE_PLACEHOLDER = "<an image was sent>";
@@ -165,6 +166,8 @@ function primaryRecords(source: HistoryNarrativeItem): PrimaryRecord[] {
     case "agentMessage":
       return [{ kind: item.phase === "final_answer" ? "final-answer" : "commentary", text: item.text }];
     case "mcpToolCall": {
+      const shown = readUserFileMessage(item);
+      if (shown !== null) return [{ kind: "commentary", text: shown }];
       const proof = readFiledProofs(item);
       return proof ? [{ kind: "proof-of-work", text: renderProofOfWork(proof, source.hiddenChecklists) }] : [];
     }

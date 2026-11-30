@@ -1743,7 +1743,7 @@ test("claim checks tell a shell tool which paths it may write, claim, or must le
   const repo = await realpath(temporary.path);
   const git = async (...args: string[]) => await execFileAsync("git", ["-C", repo, ...args], { windowsHide: true });
   await git("init", "-q");
-  for (const file of ["mine.ts", "theirs.ts", "loose.ts", "proposed.ts", "sliced.ts", "free.ts"]) await writeFile(path.join(repo, file), "export {};\n", "utf8");
+  for (const file of ["mine.ts", "theirs.ts", "loose.ts", "proposed.ts", "sliced.ts", "free.ts", "briefed.ts"]) await writeFile(path.join(repo, file), "export {};\n", "utf8");
   await writeFile(path.join(repo, ".gitignore"), "*.log\n", "utf8");
   await git("add", ".");
   await git("-c", "user.name=fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "-m", "base");
@@ -1757,12 +1757,15 @@ test("claim checks tell a shell tool which paths it may write, claim, or must le
     action: "planStart", cwd: repo, intentName, paths, threadId,
   }));
   await start("other", "their work", ["theirs.ts"]);
+  await controller.execute(project, GitCheckpointRequestSchema.parse({
+    action: "plan", cwd: repo, intentName: "briefed lane", paths: ["briefed.ts"], threadId: "planner",
+  }));
   await start("caller", "my work", ["mine.ts", "proposed.ts", "sliced.ts"]);
   await writeFile(path.join(repo, "proposed.ts"), "export const proposed = 1;\n", "utf8");
   const proposal = await local.createProposal({ cwd: repo, threadId: "caller", title: "propose", description: "" });
   await writeFile(path.join(repo, "loose.ts"), "export const loose = 1;\n", "utf8");
   const moved = path.join(repo, "src", "moved.wts");
-  const requested = ["mine.ts", "theirs.ts", "loose.ts", "proposed.ts", "sliced.ts", "free.ts", moved, "debug.log"];
+  const requested = ["mine.ts", "theirs.ts", "loose.ts", "proposed.ts", "sliced.ts", "free.ts", "briefed.ts", moved, "debug.log"];
   const thread = (denial: string | null) => ({
     editDenial: async () => denial,
     sliceHolds: async (paths: string[]) => [{ paths: paths.filter(candidate => candidate.endsWith("sliced.ts")), sliceId: "slice-1" }],
@@ -1777,6 +1780,7 @@ test("claim checks tell a shell tool which paths it may write, claim, or must le
       { path: "proposed.ts", proposalId: proposal.proposalId, state: "frozen" },
       { path: "sliced.ts", sliceId: "slice-1", state: "sliced" },
       { path: "free.ts", state: "unclaimed" },
+      { owner: "briefed lane", path: "briefed.ts", state: "planned", threadId: "planner" },
       { path: moved, state: "unclaimed" },
       { path: "debug.log", state: "ignored" },
     ],

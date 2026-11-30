@@ -360,6 +360,7 @@ export default class WorkbenchWorkspaceGitArcController {
       dirty: new Set(state.dirty),
       holders: new Map(state.collisions.flatMap((holder) => holder.paths.map((heldPath) => [heldPath, holder] as const))),
       ignored: new Set(state.ignored),
+      planners: new Map(state.planned.flatMap((planner) => planner.paths.map((plannedPath) => [plannedPath, planner] as const))),
     }]));
     const frozen = new Map((admission.pendingProposals ?? []).flatMap(({ paths, proposalId }) => paths.map((absolute) => [comparable(absolute), proposalId] as const)));
     const paths = requested.map(({ absolute, member, raw, relative }): GitArcClaimCheckPath => {
@@ -371,6 +372,8 @@ export default class WorkbenchWorkspaceGitArcController {
       if (state.claimed.has(relative)) return { path: raw, state: "claimed" };
       const holder = state.holders.get(relative);
       if (holder) return { owner: holder.owner, path: raw, state: "held", threadId: holder.threadId };
+      const planner = state.dirty.has(relative) || state.ignored.has(relative) ? undefined : state.planners.get(relative);
+      if (planner) return { owner: planner.owner, path: raw, state: "planned", threadId: planner.threadId };
       return { path: raw, state: state.dirty.has(relative) ? "dirty" : state.ignored.has(relative) ? "ignored" : "unclaimed" };
     });
     const visible = requested.filter((_entry, index) => paths[index]!.state !== "ignored").map(({ absolute }) => absolute);
@@ -1475,6 +1478,7 @@ export default class WorkbenchWorkspaceGitArcController {
       paths: string[];
       fromPlan?: GitArcPlanTransferEdit;
       transferStash?: boolean;
+      transferDirty?: boolean | undefined;
     },
     beforeTransfer?: () => Promise<void>,
   ) {
@@ -1535,6 +1539,7 @@ export default class WorkbenchWorkspaceGitArcController {
           selectedPaths: paths ?? [],
           ...(planEdit ? { planEdit } : {}),
           transferStash: transferStashForMember(input.transferStash, stashMembers.has(member.repoRoot)),
+          ...(input.transferDirty === undefined ? {} : { transferDirty: input.transferDirty }),
         });
         const scope = await this.local.readScope({
           cwd: member.repoRoot, threadId: input.threadId,

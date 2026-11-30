@@ -31,13 +31,13 @@ Before final, apply Workbench Task Completion to the current request and unresol
 If user input or an external change blocks progress, set `status: "blocked"` and continue through commentary or a questionnaire.
 </docs>
 
-{./shared/integrity.md}
+<link href="./shared/integrity.md" />
 
 ## Brief Mode
 
 Use Brief mode to put the plan in front of the user.
 
-{./shared/brief.md}
+<link href="./shared/brief.md" />
 
 Plans and substantial findings must be inside <plan></plan> tags.
 
@@ -53,7 +53,7 @@ After the plan is visible:
 - do not treat vague agreement as approval
 - do not edit files
 
-{./shared/approval.md}
+<link href="./shared/approval.md" />
 
 ## Implement Mode
 
@@ -63,9 +63,9 @@ Use Implement mode only after approval. Before each entry, apply this **Gotcha C
 - [ ] **Approval [approval.user_approved]:** Quote the user's approval, or explicit autonomy instruction, covering exactly the work you are starting. Planned, implied or earlier-scope approval is not approval; without it, return to Brief.
 </proof-of-work>
 
-{./shared/implement.md}
+<link href="./shared/implement.md" />
 
-{./shared/review.md}
+<link href="./shared/review.md" />
 
 ## Mapping User Prompts Into The Workflow
 
@@ -100,4 +100,4 @@ Use Implement mode only after approval. Before each entry, apply this **Gotcha C
 - Action likely: Brief concrete fix plan; none needed: Review completion path
 - Ask only genuine decisions; apply higher-priority and project review-quality rules
 
-{./shared/steers.md}
+<link href="./shared/steers.md" />

@@ -18,6 +18,8 @@ async function write(rootPath: string, relativePath: string, content: string) {
   await fs.writeFile(filePath, content, "utf8");
 }
 
+const link = (href: string) => `<link href="./${href}" />`;
+
 async function withProject(run: (rootPath: string) => Promise<void>) {
   const temporary = await WorkbenchTemporaryDirectory.create("project-instruction-files-");
   const rootPath = temporary.path;
@@ -42,7 +44,7 @@ test("resolves the owning root-to-cwd chain with active imports and no source na
   await withProject(async (rootPath) => {
     const cwd = path.join(rootPath, "packages", "app");
     await Promise.all([
-      write(rootPath, "AGENTS.md", "root\n{./rules/base}\n{./rules/*}"),
+      write(rootPath, "AGENTS.md", `root\n${link("rules/base")}\n${link("rules/*")}`),
       write(rootPath, "rules/base.md", "base rule"),
       write(rootPath, "rules/base.override.md", "overridden base"),
       write(rootPath, "rules/a.md", "glob a"),
@@ -91,10 +93,10 @@ test("appends local instructions after each selected main file, including local-
   await withProject(async (rootPath) => {
     const cwd = path.join(rootPath, "nested");
     await Promise.all([
-      write(rootPath, "AGENTS.md", "{./missing-inactive-import}"),
-      write(rootPath, "AGENTS.override.md", "root override\n{./main-rule}"),
+      write(rootPath, "AGENTS.md", link("missing-inactive-import")),
+      write(rootPath, "AGENTS.override.md", `root override\n${link("main-rule")}`),
       write(rootPath, "main-rule.md", "imported main rule"),
-      write(rootPath, "AGENTS.local.md", "root local\n{./local-rule}"),
+      write(rootPath, "AGENTS.local.md", `root local\n${link("local-rule")}`),
       write(rootPath, "local-rule.md", "imported local rule"),
       write(rootPath, "nested/AGENTS.local.md", "nested local"),
     ]);
@@ -124,7 +126,7 @@ test("appends local instructions after each selected main file, including local-
 test("loads a standalone override through the normal import parser", async () => {
   await withProject(async (rootPath) => {
     await Promise.all([
-      write(rootPath, "AGENTS.override.md", "{./rule}"),
+      write(rootPath, "AGENTS.override.md", link("rule")),
       write(rootPath, "rule.md", "standalone override rule"),
     ]);
     assert.equal(await buildProjectInstructionContent({ cwd: rootPath, roots: [root(rootPath)] }), "standalone override rule");
@@ -134,12 +136,12 @@ test("loads a standalone override through the normal import parser", async () =>
 test("local imports retain missing-file and root-boundary failures", async () => {
   await withProject(async (rootPath) => {
     const context = { cwd: rootPath, roots: [root(rootPath)] };
-    await write(rootPath, "AGENTS.local.md", "{./missing}");
+    await write(rootPath, "AGENTS.local.md", link("missing"));
     await assert.rejects(
       buildProjectInstructionContent(context),
       /does not exist in project instructions[\s\S]*AGENTS\.local\.md -> missing/u,
     );
-    await write(rootPath, "AGENTS.local.md", "{./../outside}");
+    await write(rootPath, "AGENTS.local.md", link("../outside"));
     await assert.rejects(buildProjectInstructionContent(context), /escapes project instructions/u);
     await write(rootPath, "AGENTS.local.md", " \n ");
     assert.equal(await buildProjectInstructionContent(context), null);
@@ -165,7 +167,7 @@ test("uses the deepest overlapping workspace root", async () => {
 
 test("reads project instructions fresh for each generation", async () => {
   await withProject(async (rootPath) => {
-    await write(rootPath, "AGENTS.md", "{./current}");
+    await write(rootPath, "AGENTS.md", link("current"));
     await write(rootPath, "current.md", "revision one");
     const context = { cwd: rootPath, roots: [root(rootPath)] };
 
@@ -179,29 +181,29 @@ test("reports missing imports, cycles, empty globs, and root escapes with their 
   await withProject(async (rootPath) => {
     const context = { cwd: rootPath, roots: [root(rootPath)] };
 
-    await write(rootPath, "AGENTS.md", "{./missing}");
+    await write(rootPath, "AGENTS.md", link("missing"));
     await assert.rejects(
       buildProjectInstructionContent(context),
       /does not exist in project instructions[\s\S]*AGENTS\.md -> missing/u,
     );
 
     await Promise.all([
-      write(rootPath, "AGENTS.md", "{./cycle-a}"),
-      write(rootPath, "cycle-a.md", "{./cycle-b}"),
-      write(rootPath, "cycle-b.md", "{./cycle-a}"),
+      write(rootPath, "AGENTS.md", link("cycle-a")),
+      write(rootPath, "cycle-a.md", link("cycle-b")),
+      write(rootPath, "cycle-b.md", link("cycle-a")),
     ]);
     await assert.rejects(
       buildProjectInstructionContent(context),
       /cycle detected in project instructions[\s\S]*AGENTS\.md -> cycle-a\.md -> cycle-b\.md -> cycle-a\.md/u,
     );
 
-    await write(rootPath, "AGENTS.md", "{./empty/*}");
+    await write(rootPath, "AGENTS.md", link("empty/*"));
     await assert.rejects(
       buildProjectInstructionContent(context),
       /glob is empty in project instructions[\s\S]*AGENTS\.md -> empty\/\*/u,
     );
 
-    await write(rootPath, "AGENTS.md", "{./../outside}");
+    await write(rootPath, "AGENTS.md", link("../outside"));
     await assert.rejects(
       buildProjectInstructionContent(context),
       /escapes project instructions[\s\S]*AGENTS\.md -> \.\/\.\.\/outside/u,

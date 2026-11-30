@@ -399,6 +399,28 @@ test("consecutive non-final agent messages share one commentary block until anot
   ]);
 });
 
+test("completed user file messages join commentary as the Markdown the user read; unfinished ones stay calls", () => {
+  const shown = (id: string, tool: string, args: JsonValue, status: "completed" | "inProgress" = "completed") => ({
+    ...mcp(id, tool, args), status,
+    result: status === "completed" ? { _meta: null, content: [{ text: "Delivered 2 lines to the user.", type: "text" as const }], structuredContent: { markdown: `${id}\nreport` } } : null,
+  });
+  const reply: ThreadItem = { type: "agentMessage", id: "note", text: "note", phase: "commentary", memoryCitation: null, delivery: null, questions: null };
+  const items: ThreadItem[] = [
+    reply,
+    shown("direct", "message_user_file", { messageFile: "report.md" }),
+    shown("deferred", "mcp_call", { server: "wb", tool: "message_user_file", arguments: { messageFile: "report.md" } }),
+    shown("running", "message_user_file", { messageFile: "report.md" }, "inProgress"),
+  ];
+  const blocks = buildRenderableBlocks(items);
+
+  assert.equal(blocks[0]?.kind, "agentCommentarySequence");
+  assert.deepEqual(getRenderableBlockItems(blocks[0]!).map(item => item.type === "agentMessage" ? item.text : null), [
+    "note", "direct\nreport", "deferred\nreport",
+  ]);
+  assert.notEqual(blocks.at(-1)?.kind, "agentCommentarySequence");
+  assert.equal(getRenderableBlockItems(buildRenderableBlocks(items)[0]!)[1], getRenderableBlockItems(blocks[0]!)[1], "rebuilds keep each message's identity");
+});
+
 test("every CLI command with a dedicated renderer stays visible", () => {
   for (const command of [
     ...["start", "end", "read", "snapshot", "screenshot"].map(action => `wb vis ${action} mockups/chart.tsx`),

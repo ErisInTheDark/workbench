@@ -23,7 +23,7 @@ function fixture(ledger: WorkflowLedgerEntry[] = [], {
   const controller = new WorkbenchThreadStateCommandController({
     resolveCaller: async ({ threadId }) => ({ threadId }),
     readWorkflow: async () => ({
-      overlays: { checklists: [review, compaction], modes: [reviewMode, implementMode] }, ledger, mode: "Implement", definition: null, processDocuments: listed, projectRoot: null,
+      overlays: { checklists: [review, compaction], modes: [reviewMode, implementMode] }, ledger, mode: "Implement", definition: null, processDocuments: listed, guards: [], projectRoot: null,
     }),
     admitProcessDocuments: async (_caller, paths) => {
       if (admitFails) throw new Error("Tracked files cannot be process documents.");

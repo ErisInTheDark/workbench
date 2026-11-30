@@ -145,6 +145,8 @@ export const GitCheckpointRequestSchema = z.discriminatedUnion("action", [
     }).strict().optional(),
     /** Required when the source has saved stash: true moves it; false leaves it. */
     transferStash: z.boolean().optional(),
+    /** Required when the selection holds the source's changed files: true moves them; false keeps them and moves the rest. */
+    transferDirty: z.boolean().optional(),
     ...checkpointBaseRequest,
   }).strict()
     .refine(input => input.paths.length > 0 || input.fromPlan || input.transferStash === true,
@@ -487,6 +489,8 @@ export type GitArcHeldPathsResult = z.infer<typeof GitArcHeldPathsResultSchema>;
 export const GitArcClaimCheckPathSchema = z.discriminatedUnion("state", [
   z.object({ path: nonEmptyString, state: z.enum(["claimed", "unclaimed", "dirty", "ignored"]) }).strict(),
   z.object({ owner: nonEmptyString, path: nonEmptyString, state: z.literal("held"), threadId: nonEmptyString }).strict(),
+  /** Writable now, but another thread's inactive plan covers it, so its work would collide later. */
+  z.object({ owner: nonEmptyString, path: nonEmptyString, state: z.literal("planned"), threadId: nonEmptyString }).strict(),
   z.object({ path: nonEmptyString, proposalId: nonEmptyString, state: z.literal("frozen") }).strict(),
   z.object({ path: nonEmptyString, sliceId: nonEmptyString, state: z.literal("sliced") }).strict(),
 ]);

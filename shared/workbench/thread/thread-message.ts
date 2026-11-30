@@ -16,6 +16,8 @@ export const WorkbenchThreadMessageRequestSchema = z.object({
   name: requiredText.optional(),
   parent: z.literal(true).optional(),
   threadId: ThreadReferenceSchema.optional(),
+  /** The message came from a template, so delivery resolves its selectors for the recipient. */
+  template: z.literal(true).optional(),
   userVisibleSimpleVersion: requiredText,
   workbenchOrigin: requiredText.optional(),
 }).strict().superRefine(({ name, parent, threadId }, context) => {

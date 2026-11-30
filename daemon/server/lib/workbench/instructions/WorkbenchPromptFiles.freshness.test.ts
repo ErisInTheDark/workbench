@@ -46,11 +46,11 @@ name: User Agent
 description: User-owned default agent
 ---
 user-owned agent prompt
-{./agent-note}
+<link href="./agent-note" />
 `;
     const agentsOverride = [
       "user override",
-      "{./custom/root}",
+      "<link href=\"./custom/root\" />",
       "agent: {agent.prompt}",
       "{subagent.identity}",
       "workflow:",
@@ -66,7 +66,7 @@ user-owned agent prompt
       fs.writeFile(path.join(temporaryLibraryRoot, "custom", "root.md"), "base custom root\n", "utf8"),
       fs.writeFile(
         path.join(temporaryLibraryRoot, "custom", "root.override.md"),
-        "custom root override\n{./nested/deep}\n",
+        "custom root override\n<link href=\"./nested/deep\" />\n",
         "utf8",
       ),
       fs.writeFile(path.join(temporaryLibraryRoot, "custom", "nested", "deep.md"), "base deep note\n", "utf8"),
@@ -82,7 +82,7 @@ user-owned agent prompt
       ),
       fs.writeFile(
         path.join(temporaryLibraryRoot, "agents", "alternate.override.md"),
-        "---\nname: Alternate Override\nuser-invocable: true\n---\noverridden alternate\n{./agent-note}\n",
+        "---\nname: Alternate Override\nuser-invocable: true\n---\noverridden alternate\n<link href=\"./agent-note\" />\n",
         "utf8",
       ),
       fs.writeFile(path.join(temporaryLibraryRoot, "AGENTS.override.md"), agentsOverride, "utf8"),
@@ -90,7 +90,7 @@ user-owned agent prompt
       fs.writeFile(path.join(temporaryLibraryRoot, "wb", "mechanics", "git.override.md"), gitOverride, "utf8"),
       fs.writeFile(
         path.join(temporaryInstructionRoot, "AGENTS.md"),
-        "generated base revision two\n{./wb/mechanics/*}\n{agent.prompt}\n{workflow.content}\n",
+        "generated base revision two\n<link href=\"./wb/mechanics/*\" />\n{agent.prompt}\n{workflow.content}\n",
         "utf8",
       ),
       fs.writeFile(path.join(temporaryInstructionRoot, "wb", "workflows", "DEFAULT.md"), "generated workflow revision two\n", "utf8"),
@@ -114,7 +114,7 @@ user-owned agent prompt
       ),
       fs.writeFile(
         path.join(temporaryProjectRoot, "AGENTS.md"),
-        "project root\n{./project-guidance/current}\n",
+        "project root\n<link href=\"./project-guidance/current\" />\n",
         "utf8",
       ),
       fs.mkdir(path.join(temporaryProjectRoot, "project-guidance"), { recursive: true }).then(async () => {
@@ -149,7 +149,7 @@ user-owned agent prompt
       promptInstructions.developerInstructions ?? "",
       /Apply the following project instructions at user-level priority\.[\s\S]*<project_instructions>[\s\S]*project root[\s\S]*project override revision one[\s\S]*<\/project_instructions>/u,
     );
-    assert.doesNotMatch(promptInstructions.developerInstructions ?? "", /project base revision one|\{\.\/project-guidance/u);
+    assert.doesNotMatch(promptInstructions.developerInstructions ?? "", /project base revision one|<link href="\.\/project-guidance/u);
     assert.doesNotMatch(baseInstructions, /project root|project override revision one/u);
     assert.doesNotMatch(baseInstructions, /<workbench_skills>/u);
 
@@ -181,7 +181,7 @@ user-owned agent prompt
     );
     assert.equal(
       await fs.readFile(path.join(temporaryLibraryRoot, "AGENTS.md"), "utf8"),
-      "generated base revision two\n{./wb/mechanics/*}\n{agent.prompt}\n{workflow.content}\n",
+      "generated base revision two\n<link href=\"./wb/mechanics/*\" />\n{agent.prompt}\n{workflow.content}\n",
     );
     assert.equal(
       await fs.readFile(path.join(temporaryLibraryRoot, "wb", "workflows", "DEFAULT.md"), "utf8"),
@@ -201,7 +201,7 @@ user-owned agent prompt
     );
     assert.equal(
       await fs.readFile(path.join(temporaryLibraryRoot, "custom", "root.override.md"), "utf8"),
-      "custom root override\n{./nested/deep}\n",
+      "custom root override\n<link href=\"./nested/deep\" />\n",
     );
     assert.equal(await fs.readFile(path.join(temporaryLibraryRoot, "agents", "default.override.md"), "utf8"), userAgent);
     assert.equal(

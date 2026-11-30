@@ -80,7 +80,7 @@ const simpleMessages = {
 export const GitArcRejectionSchema = z.discriminatedUnion("reason", [
   z.object({ reason: z.enum(Object.keys(simpleMessages) as [keyof typeof simpleMessages, ...(keyof typeof simpleMessages)[]]) }).strict(),
   z.object({
-    reason: z.enum(["unclaimedRemoval", "conflictingClaimOperations", "adoptionRequiresUnclaimed", "adoptionRequiresDirty", "uncoveredDirtyClaims", "pathsOutsideClaims", "pathsInPendingProposal", "baselineChanged", "sealedStackContent", "restorePathsOutsideProposal", "restackChangedTip"]),
+    reason: z.enum(["unclaimedRemoval", "conflictingClaimOperations", "adoptionRequiresUnclaimed", "adoptionRequiresDirty", "uncoveredDirtyClaims", "pathsOutsideClaims", "pathsInPendingProposal", "dirtyTransfer", "baselineChanged", "sealedStackContent", "restorePathsOutsideProposal", "restackChangedTip"]),
     paths: facts,
   }).strict(),
   z.object({ reason: z.literal("proposalNotFound"), proposalId: fact }).strict(),
@@ -111,6 +111,7 @@ const humanMessages = {
   pathsOutsideClaims: "These files are outside this arc's claims.",
   restorePathsOutsideProposal: "That proposal did not change these files.",
   pathsInPendingProposal: "These files are already in another pending proposal.",
+  dirtyTransfer: "These selected files hold your changes; say whether the subagent takes them with transferDirty.",
   baselineChanged: "The selected files changed since the arc's baseline.",
   sealedStackContent: "These files hold sealed stack-layer content that hasn't landed, so a thread must keep claiming them until the layer commits.",
   proposalNotFound: "The requested proposal could not be found.",

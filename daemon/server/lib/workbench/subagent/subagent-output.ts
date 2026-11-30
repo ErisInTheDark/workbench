@@ -146,16 +146,19 @@ function describeCall(call: ReportedActivity["runningCalls"][number], now: numbe
   return `- ${label} for ${formatDuration(now - call.since)} (item ${call.itemId})`;
 }
 
-/** Edit recency only matters while a child still works or waits on its parent. */
+/** Progress facts (mode, edits, reports) only matter while a child still works or waits on its parent. */
 function renderActivity(activity: WorkbenchSubagentActivity | undefined, status: WorkbenchThreadLifecycle["kind"], now: number) {
   if (!activity) return [];
   if (activity.kind === "unavailable") return [`Activity: unavailable from ${activity.hostname}`];
   const calls = longCalls(activity, now);
+  const ago = (at: number | null) => at === null ? "none" : `${formatDuration(now - at)} ago`;
   return [
     ...calls.length ? ["Running over 2m:", ...calls.map(call => describeCall(call, now))] : [],
-    ...status === "working" || status === "needsAttention"
-      ? [`Last edit: ${activity.lastEditAt === null ? "none" : `${formatDuration(now - activity.lastEditAt)} ago`}`]
-      : [],
+    ...status === "working" || status === "needsAttention" ? [
+      ...activity.mode ? [`Mode: ${activity.mode.name} (${formatDuration(now - activity.mode.since)})`] : [],
+      `Last edit: ${ago(activity.lastEditAt)}`,
+      ...activity.lastParentMessageAt === undefined ? [] : [`Last message to you: ${ago(activity.lastParentMessageAt)}`],
+    ] : [],
   ];
 }
 

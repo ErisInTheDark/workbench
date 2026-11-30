@@ -53,6 +53,8 @@ export interface WorkbenchAgentMessage {
   senderServer?: string;
   /** One or two plain sentences the user can skim instead of the full agent-facing message. */
   userVisibleSimpleVersion?: string;
+  /** In flight only: delivery renders the text as instruction Markdown for its recipient, then drops this flag. */
+  template?: true;
 }
 
 function normalizeRequired(value: string, label: string) {

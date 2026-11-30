@@ -4,7 +4,7 @@
  * - GitArcSelectedTransferInput: selected live claims released to a child, optionally editing its inactive plan.
  * - GitArcPlanTransferEdit/GitArcPlanTransferInput: edits a parent applies to a child's inactive plan, and the input resolving what that plan selects.
  * - gitArcAdoptionHandlesStash/assertGitArcAdoptionStashChoice: classify and validate the source-stash move, leave or discard choice.
- * - default GitArcOwnershipTransferController: resolve plan-selected transfers and prepare atomic claim/stash ownership transfers, widening a recipient's inactive plan to cover incoming claims and optionally discarding the source stash; children inherit stack baselines (fast-forwarding from the releaser's lower layers), sealed proposals survive and selected transfers reject unsealed ones.
+ * - default GitArcOwnershipTransferController: resolve plan-selected transfers and prepare atomic claim/stash ownership transfers, widening a recipient's inactive plan to cover incoming claims, moving a releaser's changed files only on an explicit transferDirty, and optionally discarding the source stash; children inherit stack baselines (fast-forwarding from the releaser's lower layers), sealed proposals survive and selected transfers reject unsealed ones.
  */
 import type { GitArcInvalidatedProposal } from "workbench-shared/workbench/git/git-arc-receipts";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
@@ -43,6 +43,8 @@ export interface GitArcSelectedTransferInput extends GitArcAdoptionInput {
   selectedPaths: string[];
   /** Applied to the recipient's inactive plan in the same ref transaction. */
   planEdit?: GitArcPlanTransferEdit;
+  /** Required when selected claims hold the source's changed files: true moves them; false keeps them and moves the rest. */
+  transferDirty?: boolean;
 }
 
 export type GitArcPlanTransferInput = Pick<GitArcAdoptionInput, "cwd" | "source" | "threadId"> & GitArcPlanTransferEdit;
@@ -113,7 +115,7 @@ export default class GitArcOwnershipTransferController {
   }
 
   async prepareReleaseToChild(input: GitArcSelectedTransferInput): Promise<GitArcPreparedOperation<GitArcReleaseResult>> {
-    const { operation, sourceResult } = await this.prepareTransfer(input, input.selectedPaths, input.planEdit);
+    const { operation, sourceResult } = await this.prepareTransfer(input, input.selectedPaths, input.planEdit, { transferDirty: input.transferDirty });
     return {
       result: sourceResult,
       apply: async () => { await operation.apply(); return sourceResult; },
@@ -154,7 +156,14 @@ export default class GitArcOwnershipTransferController {
     return { caller, source };
   }
 
-  private async prepareTransfer(input: GitArcAdoptionInput, selectedPaths: string[] | null, planEdit?: GitArcPlanTransferEdit) {
+  /**
+   * `dirty` (releases to a child only): selected claims holding the releaser's changed files, measured from its sealed
+   * baseline, move only with an explicit `transferDirty`; a child handed half-done work sees it as its own, and the
+   * releaser's view loses it. False keeps them with the releaser.
+   */
+  private async prepareTransfer(
+    input: GitArcAdoptionInput, selectedPaths: string[] | null, planEdit?: GitArcPlanTransferEdit, dirty?: { transferDirty: boolean | undefined },
+  ) {
     const repository = await WorkbenchGitRepository.open(input.cwd);
     const { caller, source } = await this.resolveOwners(repository, input);
     const registry = new GitArcRegistry(repository, this.resolveThreadIdentity);
@@ -201,8 +210,17 @@ export default class GitArcOwnershipTransferController {
     const recipientStackTip = sourceTip && (!targetPendingTip || fastForward) ? sourceTip : undefined;
     const sourceSealed = new Set(sourceOwn.flatMap(({ layer }) => layer.proposalIds));
     const sourceLive = sourceOwnership?.guardClaims ?? [];
-    const requested = selectedPaths?.length ? repository.normalizePaths(selectedPaths) : [];
-    assertSelectedLiveClaims(requested, sourceLive);
+    const selected = selectedPaths?.length ? repository.normalizePaths(selectedPaths) : [];
+    assertSelectedLiveClaims(selected, sourceLive);
+    const changed = dirty && dirty.transferDirty !== true && selected.length
+      ? new GitArcPathSet(await repository.listWorktreeChangedPaths(await stack.sealedBaseline(origin ?? undefined, await repository.headOrNull())
+        ?? await repository.headOrNull(), selected))
+      : null;
+    const dirtySelected = changed ? selected.filter(value => changed.overlaps(value)) : [];
+    const requested = dirty?.transferDirty === false ? selected.filter(value => !dirtySelected.includes(value)) : selected;
+    if (selected.length && !requested.length && !input.transferStash && !planEdit) {
+      throw new Error("Every selected claim holds your changed files and transferDirty is false, so nothing would move.");
+    }
     const incoming = selectedPaths ? requested : sourceLive;
     const incomingSet = new Set(incoming);
     const remaining = sourceLive.filter(value => !incomingSet.has(value));
@@ -242,6 +260,10 @@ export default class GitArcOwnershipTransferController {
           `Selected claims are in the releasing thread's unsealed pending proposals ${covering.map(({ proposalId }) => proposalId).join(", ")}. Stack them to keep them and let the recipient build on the layer, or rescind them, before transferring.`,
         );
       }
+    }
+    if (dirtySelected.length && dirty?.transferDirty === undefined) {
+      throw new GitArcRejectionError({ reason: "dirtyTransfer", paths: dirtySelected },
+        `Selected claims hold your changed files: ${dirtySelected.join(", ")}. Set transferDirty true to hand them over as the subagent's own work, or false to keep them and move the rest.`);
     }
     const claimedPaths = [...new Set([...existing, ...incoming])].sort();
     const plan = await readRecipientPlan(store, caller.threadId, target);

@@ -1073,11 +1073,12 @@ export default class WorkbenchGitCheckpointController {
       registry.find({ threadId }),
     ]);
     const active = entry?.phase === "active";
-    if (!visible.length) return { active, claimed: [], collisions: [], dirty: [], ignored: skippedIgnoredPaths, unclaimed: [] };
+    if (!visible.length) return { active, claimed: [], collisions: [], dirty: [], ignored: skippedIgnoredPaths, planned: [], unclaimed: [] };
     // Empty scopes would list the whole worktree, so changed paths are only read for requested visible paths.
-    const [collisions, changed] = await Promise.all([
+    const [collisions, changed, planned] = await Promise.all([
       registry.collisions({ threadId }, visible),
       repository.listWorktreeChangedPaths(await repository.headOrNull(), visible),
+      this.plannedPaths(repository, registry, threadId, visible),
     ]);
     const own = new GitArcPathSet(entry?.phase === "active" ? getGitArcLiveClaimPaths(entry) : []);
     const owners = collisions.map(({ entry: holder, overlaps }) => ({
@@ -1087,7 +1088,7 @@ export default class WorkbenchGitCheckpointController {
     }));
     const held = new Set(owners.flatMap(({ paths: heldPaths }) => heldPaths));
     const dirty = new Set(changed);
-    const states: GitArcClaimPathStates = { active, claimed: [], collisions: owners, dirty: [], ignored: skippedIgnoredPaths, unclaimed: [] };
+    const states: GitArcClaimPathStates = { active, claimed: [], collisions: owners, dirty: [], ignored: skippedIgnoredPaths, planned, unclaimed: [] };
     for (const candidate of visible) {
       if (own.covers(candidate)) states.claimed.push(candidate);
       else if (held.has(candidate)) continue;
@@ -1095,6 +1096,21 @@ export default class WorkbenchGitCheckpointController {
       else states.unclaimed.push(candidate);
     }
     return states;
+  }
+
+  /** Other threads' inactive plans covering `paths`: work briefed onto those files that has not started yet. */
+  private async plannedPaths(repository: WorkbenchGitRepository, registry: GitArcRegistry, threadId: string, paths: readonly string[]) {
+    const self = normalizeThreadId(threadId);
+    const planners = (await registry.list()).filter(entry => entry.phase === "plan" && normalizeThreadId(entry.threadId) !== self);
+    const store = this.store(repository);
+    const found = await Promise.all(planners.map(async (planner) => {
+      const plan = await store.readCheckpoint(planner.threadId, planner.checkpointCommit);
+      if (plan.metadata?.kind !== "plan") return null;
+      const scope = new GitArcPathSet(plan.metadata.scopePaths);
+      const covered = paths.filter(candidate => scope.overlaps(candidate));
+      return covered.length ? { owner: planner.intentName || planner.threadId, paths: covered, threadId: planner.threadId } : null;
+    }));
+    return found.filter((planner): planner is NonNullable<typeof planner> => planner !== null);
   }
 
   /**

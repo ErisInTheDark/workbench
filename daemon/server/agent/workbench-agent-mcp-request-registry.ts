@@ -456,6 +456,16 @@ export class WorkbenchAgentMcpRequestRegistry {
       },
       earlyYield: entry.yieldWindow?.signal,
       markDrainIndependent: () => { entry.drainIndependent = true; },
+      /**
+       * A call that waits only part of the time (an edit apply blocked by claims) is a long wait only while waiting, as a queued shell
+       * is: steers and undelivered messages end that stretch, never the work around it.
+       */
+      waitPhase: (waiting: boolean) => {
+        if (entry.controller.signal.aborted || entry.steerInterruptible === waiting) return;
+        entry.steerInterruptible = waiting;
+        if (entry.workbenchThreadId) this.notifyThreadWaits(entry.workbenchThreadId);
+        if (waiting) this.replayUndeliveredMessages(entry);
+      },
       /** Lets the user stop this request from the transcript item these references name. */
       setStopReferences: (references: readonly string[]) => {
         if (references.length) entry.stopReferences = [...references];

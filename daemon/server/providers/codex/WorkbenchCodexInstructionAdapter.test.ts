@@ -172,7 +172,7 @@ test("start, resume, and fork rebuild one filtered project prefix and disable na
   try {
     await fs.writeFile(
       path.join(root, "AGENTS.md"),
-      "project root\n<!-- source-only note -->\n{./project-rule}\n",
+      "project root\n<!-- source-only note -->\n<link href=\"./project-rule\" />\n",
       "utf8",
     );
     await fs.writeFile(path.join(root, "project-rule.md"), "project rule revision one\n", "utf8");

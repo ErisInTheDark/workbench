@@ -359,6 +359,24 @@ test("activity reports a live turn's running calls and the newest edit", () => {
   } finally { db.close(); }
 });
 
+test("activity reports the mode last entered and the newest message to the parent, ignoring failed calls", () => {
+  const { addTurn, call, db } = fixture();
+  try {
+    addTurn("turn", 0);
+    const activity = () => new WorkbenchThreadTimelineRepository(db).readActivity("thread");
+    assert.deepEqual([activity().mode, activity().lastParentMessageAt], [null, null]);
+    call(1, "turn", 0, 100, "thread_state", { server: "wb", args: { mode: "Inspect" }, completedAt: 110 });
+    call(2, "turn", 1, 200, "message_agent", { server: "wb", args: { parent: true, message: "brief" }, completedAt: 210 });
+    call(3, "turn", 2, 300, "mcp_call", { server: "wb", args: { server: "wb", tool: "thread_state", arguments: { mode: "Implement" } }, completedAt: 310 });
+    call(4, "turn", 3, 400, "thread_state", { server: "wb", args: { mode: "Review" }, completedAt: 410, state: "failed" });
+    call(5, "turn", 4, 500, "message_agent", { server: "wb", args: { name: "sibling", message: "hi" }, completedAt: 510 });
+    call(6, "turn", 5, 600, "thread_state", { server: "wb", args: { proofs: { "plan.result": "x" } }, completedAt: 610 });
+
+    assert.deepEqual(activity().mode, { name: "Implement", since: 310 }, "a refused switch and a proof-only call leave the mode");
+    assert.equal(activity().lastParentMessageAt, 210, "messages to siblings are not reports to the parent");
+  } finally { db.close(); }
+});
+
 test("a newest edit is found even behind many more recent reads", () => {
   const { addTurn, call, db } = fixture();
   try {
@@ -384,7 +402,7 @@ test("activity never reports a command a settled turn left in progress", () => {
 test("activity for an unknown thread is empty rather than a failure", () => {
   const { db } = fixture();
   try {
-    assert.deepEqual(new WorkbenchThreadTimelineRepository(db).readActivity("missing"), { lastEditAt: null, runningCalls: [] });
+    assert.deepEqual(new WorkbenchThreadTimelineRepository(db).readActivity("missing"), { lastEditAt: null, lastParentMessageAt: null, mode: null, runningCalls: [] });
     assert.equal(new WorkbenchThreadTimelineRepository(db).read("missing", { since: null, until: null }), null);
   } finally { db.close(); }
 });

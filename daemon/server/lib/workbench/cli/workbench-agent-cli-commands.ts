@@ -379,7 +379,10 @@ export async function parseWorkbenchAgentCliCommand(
     managedScript = false,
     readCapabilities = async () => DEFAULT_WORKBENCH_LOCAL_CAPABILITY_SETTINGS,
     readModeToolDenial = async () => null,
+    checkToolGuards,
   }: {
+    /** The caller's tool guards on one call's rendered input: null lets it through, otherwise the refusal. */
+    checkToolGuards?: (threadId: string, toolName: string, input: object) => Promise<string | null>;
     /** Live local capability settings, read only when help or the matched command depends on them. */
     readCapabilities?: () => Promise<WorkbenchLocalCapabilitySettings>;
     /** Why the managed caller's current workflow mode denies a tool, or null. */
@@ -454,6 +457,9 @@ export async function parseWorkbenchAgentCliCommand(
       request: await matched.definition.buildRequestFromCli(argv.slice(matched.words.length), {
         callerHarness, callerThreadId, cwd, workbenchOrigin, allowStoreRead, workbenchRoot: audience.workbenchRoot,
         knownToolIds: new Set(listWorkbenchInstructionTools(commands).map(tool => tool.id)),
+        ...(callerThreadId && checkToolGuards
+          ? { checkGuards: async (toolName: string, input: object) => await checkToolGuards(callerThreadId, toolName, input) }
+          : {}),
       }),
     };
   } catch (error) {

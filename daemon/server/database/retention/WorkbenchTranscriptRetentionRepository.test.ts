@@ -337,6 +337,34 @@ test("result expiry removes every supported result family while preserving invoc
   } finally { database.close(); }
 });
 
+test("user file messages keep their results while other Workbench results expire", () => {
+  const database = new Database(":memory:");
+  try {
+    database.pragma("foreign_keys = ON");
+    installWorkbenchDatabaseSchema(database);
+    seed(database, "files", 1);
+    turn(database, { threadId: "files", turnId: "files-turn", createdAt: 10 });
+    const call = (id: string, tool: string, args: { [key: string]: string | { [key: string]: string } }, markdown: string): FixtureItem => ({
+      type: "mcpToolCall", id, server: "wb", tool, arguments: args,
+      status: "completed", result: { content: [{ type: "text", text: "Delivered" }], structuredContent: { markdown }, _meta: null },
+      error: null, durationMs: 1, appContext: null, pluginId: null, readOnlyHint: false,
+    });
+    settleItems(database, "files", "files-turn", 10, [
+      call("direct", "message_user_file", { messageFile: "report.md" }, "direct report"),
+      call("deferred", "mcp_call", { server: "wb", tool: "message_user_file", arguments: { messageFile: "report.md" } }, "deferred report"),
+      call("other", "rg", { query: "needle" }, "not narrative"),
+    ]);
+
+    assert.equal(new WorkbenchTranscriptRetentionRepository(database).expireResultPayloads({ expiredAt: 1_000, resultCutoff: 100 }), 1);
+    const snapshot = new WorkbenchTranscriptRepository(database).read({ threadId: "files", turnLimit: 1 });
+    const projection = snapshot ? projectWorkbenchTranscript(snapshot) : null;
+    assert.ok(projection?.success);
+    assert.deepEqual(projection.data.turns[0]?.items.map(item => item.type === "mcpToolCall" ? item.result?.structuredContent ?? null : null), [
+      { markdown: "direct report" }, { markdown: "deferred report" }, null,
+    ]);
+  } finally { database.close(); }
+});
+
 function expiredProcessIds(database: Database.Database) {
   return database.prepare(`
     SELECT retained.item_id FROM thread_item_payload_retention retained

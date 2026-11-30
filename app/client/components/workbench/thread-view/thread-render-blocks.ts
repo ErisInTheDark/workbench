@@ -5,7 +5,8 @@
  * - IncomingAgentMessageItem: an attributed cross-agent message item.
  * - AgentCommentaryItem: a non-final agent message grouped into a commentary sequence block.
  * - ContextCompactionItem/foldsCompactionWork: a compaction item, and whether the turn's items after it are its handoff work.
- * - buildRenderableBlocks: group visible provider items (hiding agent-only patch recovery context and calls a batch never started, drawing each shell wait as the command it collects, even with that shell's row out of view, and placing calls active skills present as steps, cards or nothing), preserve wait folds, then give qualifying subagent coordination one outer render block.
+ * - buildRenderableBlocks: group visible provider items (hiding agent-only patch recovery context and calls a batch never started, drawing completed
+ *   user file messages as commentary, drawing each shell wait as the command it collects, even with that shell's row out of view, and placing calls active skills present as steps, cards or nothing), preserve wait folds, then give qualifying subagent coordination one outer render block.
  * - SubagentWaitItem: a settled subagent wait as a CLI command or wb MCP call.
  * - IncomingAgentMessageRun/groupIncomingAgentMessageRuns: bundle every same-sender, same-state incoming message in a group into one bubble.
  * - getUserMessageDeliveryState: classify held (pending or undelivered) user-message input.
@@ -18,6 +19,7 @@
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { proofFamily, readProofOfWorkCompletion, readProofOfWorkSubmission } from "workbench-shared/workbench/thread/proof-of-work";
 import { readFiledProofs, readModeEntered, readThreadStateCall } from "workbench-shared/workbench/thread/workflow-modes";
+import { readUserFileMessage } from "workbench-shared/workbench/thread/user-file-message";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import { findWorkbenchThreadItemTimelineEntry, type WorkbenchThreadItemTimelineEntry } from "workbench-shared/workbench/thread/thread-item-timeline";
 import type { WorkbenchSkillSummary } from "workbench-shared/types";
@@ -67,6 +69,22 @@ import { readThreadSubagentCoordinationQueueCheck } from "./thread-subagent-coor
 import { formatToolCallOutput } from "./format-thread-tool-call";
 
 const TASK_TITLE_ALREADY_MATCHES_OUTPUT = "Task title already matches";
+
+/** One commentary item per file message call, so unchanged calls keep their identity across rebuilds. */
+const userFileCommentary = new WeakMap<ThreadItem, AgentCommentaryItem>();
+
+/** A completed `message_user_file` call drawn as the commentary the user read. */
+function readUserFileCommentary(item: ThreadItem): AgentCommentaryItem | null {
+  const cached = userFileCommentary.get(item);
+  if (cached) return cached;
+  const text = readUserFileMessage(item);
+  if (text === null) return null;
+  const commentary: AgentCommentaryItem = {
+    type: "agentMessage", id: item.id, text, phase: "commentary", memoryCitation: null, delivery: null, questions: null,
+  };
+  userFileCommentary.set(item, commentary);
+  return commentary;
+}
 
 /**
  * `workbenchShell` marks a command derived from a wb shell call, which Workbench owns and the user can stop; such a call
@@ -414,6 +432,14 @@ export function buildRenderableBlocks(
       }
     }
     if (isUnstartedToolCall(item)) continue;
+    const shownFile = readUserFileCommentary(item);
+    if (shownFile) {
+      flush();
+      const previous = blocks.at(-1);
+      if (previous?.kind === "agentCommentarySequence") previous.items.push(shownFile);
+      else blocks.push({ items: [shownFile], kind: "agentCommentarySequence" });
+      continue;
+    }
     const stateCall = item.type === "mcpToolCall" ? readThreadStateCall(item) : null;
     if (item.type === "mcpToolCall" && stateCall) {
       const filesProofs = Boolean(readFiledProofs(item));

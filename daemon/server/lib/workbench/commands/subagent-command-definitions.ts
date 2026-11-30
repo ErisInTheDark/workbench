@@ -12,6 +12,7 @@ import {
   WorkbenchSubagentQueueInputSchema,
 } from "../subagent/subagent-queue-contract";
 import { WORKBENCH_TOOL_REFERENCE_INPUT_DESCRIPTION } from "../instructions/tool-reference-markup";
+import { MessageTemplateFields, parseMessageTemplateFlags, refineMessageTemplateInput } from "../messages/message-template";
 import { SUBAGENT_SHELL_POLICY_MAX_RULES, SubagentShellRuleInputSchema } from "../subagent/subagent-shell-policy";
 import { WorkbenchAgentCommandFlags, WorkbenchCommandArgumentError } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
@@ -108,23 +109,27 @@ const create = defineWorkbenchAgentCommand({
   helpGroups: ["subagent"],
   mcpWorkdir: true,
   words: ["subagent", "create"],
-  usage: "wb subagent create --profile <profile-id> --name <name> --title <title> --message <message> --user-visible-simple-version <text> [--folder <host>[:<folder>]]",
+  usage: "wb subagent create --profile <profile-id> --name <name> --title <title> (--message <message> | --message-file <file> [--arg <key>=<value>]...) "
+    + "--user-visible-simple-version <text> [--folder <host>[:<folder>]]",
   inputSchema: z.object({
     folder: folder.optional(),
-    message: requiredText.describe(WORKBENCH_TOOL_REFERENCE_INPUT_DESCRIPTION),
+    message: requiredText.describe(WORKBENCH_TOOL_REFERENCE_INPUT_DESCRIPTION).optional(),
+    ...MessageTemplateFields,
     name: requiredText,
     profileId: requiredText,
     title: requiredText,
     userVisibleSimpleVersion: requiredText.describe("One or two plain sentences summarising the task for the user, without technical detail."),
-  }).strict(),
+  }).strict().superRefine(refineMessageTemplateInput),
+  templateInput: "message",
   toolReferenceInput: ["message"],
   parseCliArgs(args) {
     const flags = new WorkbenchAgentCommandFlags(args, {
-      values: ["--profile", "--name", "--title", "--message", "--user-visible-simple-version", "--folder"],
+      values: ["--profile", "--name", "--title", "--message", "--message-file", "--user-visible-simple-version", "--folder"],
+      repeatable: ["--arg"],
     });
     return {
       folder: flags.optional("--folder") ?? undefined,
-      message: flags.required("--message"),
+      ...parseMessageTemplateFlags(flags),
       name: flags.required("--name"),
       profileId: flags.required("--profile"),
       title: flags.required("--title"),
@@ -132,9 +137,10 @@ const create = defineWorkbenchAgentCommand({
     };
   },
   buildRequest(input, { callerThreadId, cwd, workbenchOrigin }) {
-    const { folder: target, ...rest } = input;
+    const { folder: target, messageFile, messageArgs: _args, ...rest } = input;
     return postWorkbenchAgentCommand("/api/subagents", {
       action: "create", callerThreadId: requireCallerThreadId(callerThreadId), cwd, ...rest,
+      ...(messageFile ? { template: true } : {}),
       ...(target ? { folder: target } : {}),
       ...(workbenchOrigin ? { workbenchOrigin } : {}),
     }, "subagent-create");

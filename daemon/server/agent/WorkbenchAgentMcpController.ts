@@ -134,6 +134,8 @@ export interface WorkbenchAgentMcpControllerOptions {
   isSubagentCaller?: (caller: WorkbenchProviderCaller) => Promise<boolean>;
   /** Why the caller's current workflow mode denies a tool, or null. */
   readModeToolDenial?: (threadId: string, toolName: string, input?: unknown) => Promise<string | null>;
+  /** The caller's tool guards on one call's rendered input: null lets it through, otherwise the refusal. */
+  checkToolGuards?: (threadId: string, toolName: string, input: object) => Promise<string | null>;
   /** The parent's shell policy cap on a subagent's command, or null for every other thread and command. */
   readShellLimit?: (threadId: WorkbenchThreadId, command: string) => Promise<WorkbenchAgentMcpShellLimit | null>;
   /** The thread is compacting now, so its tools and shells run on a short clock. */
@@ -280,6 +282,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
   private readonly isWorkbenchRootCaller: NonNullable<WorkbenchAgentMcpControllerOptions["isWorkbenchRootCaller"]>;
   private readonly readLocalCapabilities: NonNullable<WorkbenchAgentMcpControllerOptions["readLocalCapabilities"]>;
   private readonly readModeToolDenial: NonNullable<WorkbenchAgentMcpControllerOptions["readModeToolDenial"]>;
+  private readonly checkToolGuards: NonNullable<WorkbenchAgentMcpControllerOptions["checkToolGuards"]>;
   private readonly readShellLimit: NonNullable<WorkbenchAgentMcpControllerOptions["readShellLimit"]>;
   private readonly isCompacting: NonNullable<WorkbenchAgentMcpControllerOptions["isCompacting"]>;
   private readonly keepToolResult: NonNullable<WorkbenchAgentMcpControllerOptions["keepToolResult"]>;
@@ -301,6 +304,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     isWorkbenchRootCaller = () => false,
     readLocalCapabilities = async () => DEFAULT_WORKBENCH_LOCAL_CAPABILITY_SETTINGS,
     readModeToolDenial = async () => null,
+    checkToolGuards = async () => null,
     readShellLimit = async () => null,
     isCompacting = () => false,
     keepToolResult = async () => { throw new Error("Kept results are not available here."); },
@@ -309,6 +313,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     createWaitDeadline = createWorkbenchMcpWaitDeadline,
   }: WorkbenchAgentMcpControllerOptions) {
     this.readModeToolDenial = readModeToolDenial;
+    this.checkToolGuards = checkToolGuards;
     this.revealTools = revealTools;
     this.readShellLimit = readShellLimit;
     this.isCompacting = isCompacting;
@@ -694,7 +699,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     const registration = this.requestRegistry.register(clientScope, requestId, {
       owner: this.runtimeOwner,
       policy: definition.mcpRuntimeDrainPolicy,
-      steerInterruptible: definition.mcpSteerInterruptible,
+      steerInterruptible: definition.mcpSteerInterruptible === true,
       toolName: getWorkbenchAgentCommandToolName(definition),
     });
     // The ingress keeps this signal across reloads, so the deadline runs from the original call.
@@ -1135,7 +1140,11 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
         knownToolIds: new Set(this.listInstructionTools().map(tool => tool.id)),
         workbenchRoot,
         workbenchOrigin: this.daemonOrigin,
+        checkGuards: async (guardedTool, guardedInput) => await this.checkToolGuards(caller.threadId, guardedTool, guardedInput),
       });
+      if (definition.mcpSteerInterruptible === "while-waiting") {
+        Object.defineProperty(request, "waitPhase", { configurable: true, enumerable: false, value: registration.waitPhase });
+      }
       if (
         request.waitForReload
         || definition.mcpRuntimeDrainPolicy === "preserve-across-reload"

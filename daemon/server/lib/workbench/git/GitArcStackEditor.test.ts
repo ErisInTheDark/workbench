@@ -236,7 +236,7 @@ async function transferBranch(name: string) {
   const repository = await WorkbenchGitRepository.open(cwd);
   const tip = async (threadId: string) => (await new GitArcRegistry(repository).find({ threadId }))?.stackTip ?? null;
   const hand = async (from: string, to: string, selectedPaths: string[]) => await (await controller.prepareReleaseToChild({
-    cwd, threadId: to, source: { threadId: from }, selectedPaths,
+    cwd, threadId: to, source: { threadId: from }, selectedPaths, transferDirty: true,
   })).apply();
   const refs = async () => await repository.listRefsWithValues("refs/worktree");
   const write = async (file: string, content: string) => await fs.writeFile(path.join(cwd, file), content);

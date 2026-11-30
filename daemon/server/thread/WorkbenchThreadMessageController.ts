@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - WorkbenchThreadMessageControllerOptions: provider, identity, project, relationship, thread-state and shell policy stop ports.
- * - default WorkbenchThreadMessageController: own message admission (including messages to and from threads on other daemons and the
- *   shell policy stops a child's message to its parent carries), Workbench
+ * - default WorkbenchThreadMessageController: own message admission (including messages to and from threads on other daemons, refusing
+ *   templated ones whose selectors only a local recipient can resolve, and the shell policy stops a child's message to its parent carries), Workbench
  *   notices, MCP server event deliveries, sender lookup, message waits and their undelivered mail, parent questionnaire settlement,
  *   holding messages for users whose sidebar thread is due to compact or awaits a questionnaire answer, and reload drain.
  */
@@ -34,6 +34,7 @@ import type {
   AgentEndpointProjectResolver,
 } from "../lib/workbench/project/agent-endpoint-project";
 import { createEmptySubagentQuestionnaireResponse } from "../lib/workbench/subagent/subagent-output";
+import { hasRecipientSelectors } from "../lib/workbench/messages/message-template";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
 import type WorkbenchThreadIdentityController from "./WorkbenchThreadIdentityController";
 import type WorkbenchQuestionnaireController from "../interactions/WorkbenchQuestionnaireController";
@@ -327,16 +328,22 @@ export default class WorkbenchThreadMessageController {
   ) {
     const network = this.options.network;
     if (!network) return false;
-    const message = { message: request.message, userVisibleSimpleVersion: request.userVisibleSimpleVersion };
+    /** Only the recipient's daemon knows its harness and model, and the remote call carries plain text. */
+    const message = () => {
+      if (request.template && hasRecipientSelectors(request.message)) {
+        throw new Error("Template selectors resolve only for threads on this daemon; render them out of messages to other daemons.");
+      }
+      return { message: request.message, userVisibleSimpleVersion: request.userVisibleSimpleVersion };
+    };
     const self = network.self();
     const callerRelationship = relationships.find(record => record.threadId === caller.threadId) ?? null;
     const family = async (daemonId: DaemonId, threadId: WorkbenchThreadId, senderName: string) => {
-      await network.messageFamily({ threadId: caller.threadId, title: caller.name }, daemonId, { ...message, threadId, senderName });
+      await network.messageFamily({ threadId: caller.threadId, title: caller.name }, daemonId, { ...message(), threadId, senderName });
       return true;
     };
     if (request.parent) {
       if (!callerRelationship?.parent) return false;
-      const noted = this.withShellPolicyNote(caller.threadId, message);
+      const noted = this.withShellPolicyNote(caller.threadId, message());
       await network.messageFamily({ threadId: caller.threadId, title: caller.name }, callerRelationship.parent.daemonId,
         { ...noted, threadId: callerRelationship.parentThreadId, senderName: callerRelationship.name });
       return true;
@@ -359,7 +366,7 @@ export default class WorkbenchThreadMessageController {
     if (!request.threadId) return false;
     if (await this.options.identities.resolve({ threadId: ThreadReferenceSchema.parse(request.threadId) })) return false;
     await network.messageThread({ threadId: caller.threadId, cwd: caller.thread.cwd, title: caller.name, projectId: caller.projectId },
-      request.threadId, { ...message, senderName: callerRelationship?.name ?? caller.name }, this.lifetime.signal);
+      request.threadId, { ...message(), senderName: callerRelationship?.name ?? caller.name }, this.lifetime.signal);
     return true;
   }
 
@@ -386,13 +393,16 @@ export default class WorkbenchThreadMessageController {
     target: Awaited<ReturnType<WorkbenchThreadMessageController["resolveThread"]>>,
     sender: { senderName: string; senderThreadId: WorkbenchThreadId; senderHost?: string },
     directChild: WorkbenchSubagentRelationship | null,
-    request: { message: string; userVisibleSimpleVersion: string; workbenchOrigin?: string | undefined },
+    request: { message: string; userVisibleSimpleVersion: string; workbenchOrigin?: string | undefined; template?: true | undefined },
   ): Promise<WorkbenchThreadMessageSendResult> {
     const provider = this.options.provider(target.harness);
     const input = {
       cwd: target.thread.cwd,
       threadId: target.threadId,
-      message: { message: request.message, ...sender, userVisibleSimpleVersion: request.userVisibleSimpleVersion },
+      message: {
+        message: request.message, ...sender, userVisibleSimpleVersion: request.userVisibleSimpleVersion,
+        ...(request.template ? { template: true as const } : {}),
+      },
     };
     const active = isThreadStatusActive(target.thread.status);
     const entry = await this.options.threadState.getEntry(target.projectId, target.threadId);

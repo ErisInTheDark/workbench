@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WORKBENCH_CORE_FEATURE_KEYS: feature keys owned by the core lifecycle node.
- * - default WorkbenchCoreFeature: core node value and lifecycle owner for state, Git (incl. peer transfers and branch positions), thread skills, todos, workflow modes, managed instruction builds and vis sessions, user-added MCP servers, questionnaire waits, live approvals, harness routing, and supervisors.
+ * - default WorkbenchCoreFeature: core node value and lifecycle owner for state, Git (incl. peer transfers and branch positions), thread skills, todos, workflow modes, tool guards, managed instruction builds and vis sessions, user-added MCP servers, questionnaire waits, live approvals, harness routing, and supervisors.
  */
 import type { ReloadableNodeInstance } from "../runtime/ReloadableNode";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../daemon-runtime-objects";
@@ -38,6 +38,7 @@ export const WORKBENCH_CORE_FEATURE_KEYS = [
   "taskSlices",
   "threadWorkflow",
   "threadInstructions",
+  "toolGuards",
   "toolReveals",
   "vis",
   "transcriptReader",
