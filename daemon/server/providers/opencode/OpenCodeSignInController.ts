@@ -52,7 +52,7 @@ export default class OpenCodeSignInController implements ProviderSignInAdapter {
     const { data: attempt } = await client.integration.oauth.connect({ integrationID, methodID });
     const { attemptID } = attempt;
     return {
-      url: attempt.url, userCode: null, acceptsCode: attempt.mode === "code",
+      url: attempt.url, userCode: null, instructions: attempt.instructions.trim() || null, acceptsCode: attempt.mode === "code",
       // OpenCode reports its own expiry through status, which ends the attempt sooner.
       expiresAt: null,
       settled: this.follow(client, integrationID, attemptID, signal),

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ProviderSignInPanel: a provider row's body: the pending sign-in link, code and paste box, the primary key form, and its
+ * - default ProviderSignInPanel: a provider row's body: the pending sign-in link, code, provider guidance and paste box, the primary key form, and its
  *   folded list of sub-providers with their accounts and models.
  */
 "use client";
@@ -16,7 +16,8 @@ import ProviderKeyForm, { type ProviderKeyTarget } from "./ProviderKeyForm";
 import { IconLabel } from "./settings-row-labels";
 import WorkbenchCopyButton from "./WorkbenchCopyButton";
 import WorkbenchTextField from "./WorkbenchTextField";
-import { ExternalLinkIcon } from "./workbench-icons";
+import { tooltip } from "../ui/tooltip-attributes";
+import { CircleQuestionMarkIcon, ExternalLinkIcon } from "./workbench-icons";
 
 type Props = { provider: string; controller: ProviderAccountController; busy: boolean };
 
@@ -34,6 +35,10 @@ function PendingAttempt({ provider, controller, busy, attempt }: Props & { attem
       <a className={linkClassName} href={attempt.url} target="_blank" rel="noreferrer">
         <IconLabel icon={<ExternalLinkIcon size={14} />}>Open sign-in page</IconLabel>
       </a>
+      {attempt.instructions ? <span role="img" aria-label={attempt.instructions} className="inline-flex text-fg/muted hover:text-text"
+        {...tooltip(<span className="whitespace-pre-wrap">{attempt.instructions}</span>)}>
+        <CircleQuestionMarkIcon size={16} />
+      </span> : null}
       {attempt.userCode ? <span className="inline-flex items-center gap-1">
         <code className="rounded-md bg-fg/6 px-2 py-1 font-mono text-[0.95em] tracking-wider text-text">{attempt.userCode}</code>
         <WorkbenchCopyButton text={attempt.userCode} label="Copy sign-in code" />

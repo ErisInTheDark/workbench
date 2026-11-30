@@ -14,6 +14,8 @@ import type {
 export interface ProviderSignInFlow {
   url: string;
   userCode: string | null;
+  /** The provider's own guidance for the sign-in page, when it gives any. */
+  instructions?: string | null;
   acceptsCode: boolean;
   /** Epoch milliseconds the provider gives up; null uses the session default. */
   expiresAt: number | null;
@@ -120,8 +122,8 @@ export default class ProviderSignInSession {
     const expiresAt = flow.expiresAt ?? this.now() + DEFAULT_EXPIRY_MS;
     const active: ActiveAttempt = {
       attempt: {
-        id: this.createId(), integrationId, url: flow.url, userCode: flow.userCode, acceptsCode: flow.acceptsCode,
-        state: "pending", error: null, expiresAt,
+        id: this.createId(), integrationId, url: flow.url, userCode: flow.userCode, instructions: flow.instructions ?? null,
+        acceptsCode: flow.acceptsCode, state: "pending", error: null, expiresAt,
       },
       flow, lifetime, ended, end, clearExpiry: () => undefined,
     };

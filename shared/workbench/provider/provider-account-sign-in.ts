@@ -39,6 +39,8 @@ export const ProviderSignInAttemptSchema = z.object({
   url: z.string(),
   /** One-time code the user enters on that page; null when the page needs none. */
   userCode: z.string().nullable(),
+  /** The provider's own guidance for that page, such as a code it shows to confirm; null when it gives none. */
+  instructions: z.string().max(2000).nullable().default(null),
   /** Whether the provider accepts a code pasted back from that page. */
   acceptsCode: z.boolean(),
   state: ProviderSignInAttemptStateSchema,
