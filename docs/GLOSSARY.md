@@ -58,7 +58,7 @@
 | approval questionnaire | A questionnaire form shown due to an agent attempting to escalate a tool call outside the sandbox. |
 | away | No connected app marks the user available (presence pip on the sidebar threads tab; drag or right-click it); agent asks fail fast unless they confirm blocking |
 | interrupt | Ends the live turn but keeps its pending questionnaire; the thread needs attention. |
-| stop | Interrupts the live turn, dismisses its pending questionnaire and sets status to stopped. |
+| stop | Interrupts the live turn, dismisses its pending questionnaire, sets status to stopped and stops its working or listening subagents; its MCP events wait until it resumes. |
 | auto resume | Workbench continuing a thread after a usage-limit failure once quota returns, after a connection failure once the provider is reachable, or after its process ended; the lifecycle is the arm, so any continuation or stop cancels it |
 | held questionnaire | A questionnaire form that is no longer attached to a request_user_input tool call due to an interruption; the thread is stopped, but the form remains answerable by the user. (Response admitted via normal user message) |
 | mark tag | Suggest-mode review label on words, saved as `<u data-mark="name">`; names, colours and Alt+digit order come from the `markTags` setting, global with logical-project overrides |

@@ -37,6 +37,7 @@ import createWorkbenchCoreTaskSlices from "./WorkbenchCoreTaskSlices";
 import type WorkbenchTaskSliceController from "../thread/WorkbenchTaskSliceController";
 import WorkbenchProjectCreationController from "../project/WorkbenchProjectCreationController";
 import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
+import { WorkbenchThreadEventHold } from "workbench-shared/workbench/thread/thread-event-hold";
 import WorkbenchHarnessController from "../providers/WorkbenchHarnessController";
 import { isThreadStatusActive } from "workbench-shared/workbench/thread/thread-runtime-state";
 import WorkbenchDaemonRequestController from "../transport/WorkbenchDaemonRequestController";
@@ -366,7 +367,8 @@ function createWorkbenchCoreFeature(
   const { subagents, messages, queues } = collaboration;
   const { controller: taskSlices, stop: stopObservingTaskSliceRuns } = createWorkbenchCoreTaskSlices({
     database, lookup, gitArc, subagents, threadState: threadStateController,
-    stopThread: threadId => threadActions.stopThread(threadId),
+    // Only the user's recall of a run stops it.
+    stopThread: threadId => threadActions.stopThread(threadId, "userStopped"),
     publishRuntime: (threadId, change) => turns.publish(threadId, change),
     setSummaryFacts,
   });
@@ -434,6 +436,7 @@ function createWorkbenchCoreFeature(
       deliver: async (threadId, input) => await messages.sendEvents({ threadId: WorkbenchThreadIdSchema.parse(threadId), ...input }),
       present: async (threadId, text) => await spillText(text, { save: async body => await threadFiles.spill(threadId, body) }),
       isLive: async threadId => (await lookup.entry(threadId))?.lifecycle.settled === false,
+      held: async threadId => WorkbenchThreadEventHold.of((await lookup.entry(threadId))?.lifecycle ?? null) !== null,
       filter: createMcpEventFilter({
         scratchDirectory: path.join(context.dataRootPath, "daemon", "event-filters"),
         thread: threadFolder,
@@ -448,8 +451,12 @@ function createWorkbenchCoreFeature(
       },
     },
   });
-  const stopForgettingSettledSubscriptions = threadStateController.subscribe((_projectId, entry) => {
-    if (entry.entryKind === "draft" || !entry.lifecycle.settled) return;
+  const stopFollowingSubscribedThreads = threadStateController.subscribe((_projectId, entry) => {
+    if (entry.entryKind === "draft") return;
+    if (!entry.lifecycle.settled) {
+      if (!WorkbenchThreadEventHold.of(entry.lifecycle)) mcpServers.releaseHeldEvents(entry.threadId);
+      return;
+    }
     void mcpServers.forgetThread(entry.threadId).catch((error: unknown) =>
       logProcess({ source: "MCP", subject: "settled thread event subscriptions", status: "failed", error }));
   });
@@ -704,7 +711,7 @@ function createWorkbenchCoreFeature(
       unsubscribeAgentMessageDelivery();
       busyThreads.dispose();
       mcpProjectServers.dispose();
-      stopForgettingSettledSubscriptions();
+      stopFollowingSubscribedThreads();
       stopObservingTaskSliceRuns();
       summaries.dispose();
       facts.disposeVis();

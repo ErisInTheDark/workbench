@@ -51,7 +51,7 @@ export default class WorkbenchCoreSubagentsFeature {
     projectCatalog: WorkbenchProjectCatalogController;
     profileStore: WorkbenchComposerProfileStore;
     threadState: WorkbenchThreadStateFeature;
-    facts: Pick<WorkbenchThreadFactsFeature, "settlementHold" | "todos" | "networkHistory" | "instructionSelection">;
+    facts: Pick<WorkbenchThreadFactsFeature, "settlementHold" | "todos" | "networkHistory" | "instructionSelection" | "agentContext">;
     gitArc: Pick<WorkbenchGitArcFeature, "executeRequest" | "waits">;
     /** Built after this feature, read at call time. */
     approvals: () => Pick<WorkbenchApprovalController, "list" | "pendingFor" | "decide" | "request">;
@@ -173,7 +173,12 @@ export default class WorkbenchCoreSubagentsFeature {
       resolveProjectFromCwd: async (cwd, options) => await projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, options),
       profileStore: ports.profileStore,
       persistence: ports.database,
-      stopThread: threadId => ports.threadActions().stopThread(threadId),
+      stopThread: (threadId, cause) => ports.threadActions().stopThread(threadId, cause),
+      listening: threadId => threadState.controller.isThreadListening(threadId),
+      notify: async (threadId, text) => {
+        const harness = identities.provider(threadId);
+        if (harness) await facts.agentContext.publish({ harness, threadId }, text);
+      },
       threadState: {
         getEntry: async (projectId, threadId) => threadState.controller.getThreadEntry(projectId, threadId),
         mutate: async (request: WorkbenchThreadStateRequest) => {

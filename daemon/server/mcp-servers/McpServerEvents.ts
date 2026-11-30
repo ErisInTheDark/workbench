@@ -8,7 +8,8 @@
  * - default McpServerEvents: owner of MCP event subscriptions: runs one feed per distinct server, folder, event and arguments and fans
  *   its events out to every subscribed thread with each subscription's delivery details; finds a thread's subscriptions by short or
  *   whole id for edits and removal; stores each event before delivery, drops repeats, runs each subscription's filter on its
- *   batch, batches a thread's waking events into one untrusted message per server, removes subscriptions over their hourly limit, ended
+ *   batch, batches a thread's waking events into one untrusted message per server, keeps them pending while the thread is held
+ *   (stopped or out of usage) until it is released, removes subscriptions over their hourly limit, ended
  *   by their server or completed, and on start resumes feeds from their cursors, delivers what was pending and drops what a crash
  *   interrupted mid-delivery. User removals and filtered batches never wake a thread: they leave notices its next input carries, through
  *   `contextSource`. Only feeds a subscription asked to keep awake hold the daemon awake.
@@ -81,6 +82,8 @@ export interface McpServerEventsOptions {
   present(threadId: string, text: string): Promise<string>;
   /** Whether the thread still exists unsettled; subscriptions of any other thread are removed. */
   isLive(threadId: string): Promise<boolean>;
+  /** Whether the thread cannot take events now, being stopped or out of usage; they wait for `release`. Absent means never. */
+  held?(threadId: string): Promise<boolean>;
   /** Run a subscription's filter as its thread on one batch, given as JSON; rejects when it cannot run. */
   filter?(threadId: string, command: string, batch: string): Promise<McpEventFilterOutcome>;
   /** These threads' subscriptions changed, so their views and listening state follow. */
@@ -143,6 +146,11 @@ export default class McpServerEvents {
   readonly #feeds = new Map<string, LiveFeed>();
   /** Each thread's deliveries run one at a time, in order. */
   readonly #lanes = new Map<string, Promise<void>>();
+  /**
+   * Threads whose last delivery found them held, with the notes waiting beside their pending events. Pending events are stored;
+   * like any undelivered note these are not, and `start` holds each thread again on its first delivery.
+   */
+  readonly #held = new Map<string, readonly string[]>();
   #disposed = false;
 
   constructor(private readonly options: McpServerEventsOptions) {}
@@ -335,8 +343,14 @@ export default class McpServerEvents {
     throw new Error(`${matches.length ? `Subscription id ${id} is ambiguous` : `This thread has no subscription ${id}`}; its ids: ${ids}.`);
   }
 
+  /** A thread that may have been held can take events again: deliver what waited for it, or hold it again if it still cannot. */
+  release(threadId: string) {
+    if (this.#held.has(threadId)) this.#schedule(threadId, []);
+  }
+
   /** A thread settled or was deleted: its subscriptions and undelivered events go. */
   async removeThread(threadId: string) {
+    this.#held.delete(threadId);
     await this.#remove(await this.list({ threadId }));
     await this.options.database.executeTransaction([deleteRows(mcpEventNotices, { thread_id: threadId })]);
   }
@@ -507,13 +521,20 @@ export default class McpServerEvents {
    * Send a thread its pending events, one message per server, with any notes; failed sends return their events to pending. Filtered
    * subscriptions first run their filter on their batch: exit 0 turns it into a notice for the thread's next input instead.
    */
-  async #deliver(threadId: string, notes: readonly string[]) {
+  async #deliver(threadId: string, arrived: readonly string[]) {
     const subscriptions = await this.list({ threadId });
     // A thread deleted or settled without its settle reaching us would otherwise keep its feeds running and its events pending.
     if (!await this.options.isLive(threadId)) {
+      this.#held.delete(threadId);
       await this.#remove(subscriptions);
       return;
     }
+    const notes = [...this.#held.get(threadId) ?? [], ...arrived];
+    if (await this.options.held?.(threadId)) {
+      this.#held.set(threadId, notes);
+      return;
+    }
+    this.#held.delete(threadId);
     const pending = subscriptions.length ? await this.options.database.query(selectRows(mcpEventReceipts, {
       where: { state: "pending" }, whereIn: { subscription_id: subscriptions.map(subscription => subscription.id) },
       orderBy: [{ column: "received_at" }],

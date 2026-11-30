@@ -1,10 +1,10 @@
 /*
  * Exports:
  * - WorkbenchSubagentFeatureContext: current-generation project, relationship, settle handover, promotion, user decision, parent
- *   message, shell policy stop, command audit and thread-state ports.
+ *   message, stop, listening, next-input notice, shell policy stop, command audit and thread-state ports.
  * - default WorkbenchSubagentFeature: own the reloadable subagent controller, its cross-folder and cross-daemon children, the
- *   durable relationship-store wrapper, the children a shell audit reads, the user taking a promoted child back, and telling
- *   parents when a child waits on them.
+ *   durable relationship-store wrapper, the children a shell audit reads, the user taking a promoted child back, telling
+ *   parents when a child waits on them, and halting a stopped or out-of-usage thread's subagents.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type {
@@ -23,7 +23,11 @@ import type { WorkbenchSubagentPersistence } from "../database/thread-state/work
 import type { ProjectId, ThreadReference, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { NetworkHistoryEntry, NetworkTarget } from "workbench-shared/workbench/network/network-access";
 import WorkbenchRemoteSubagents, { type RemoteSubagentNetwork } from "./WorkbenchRemoteSubagents";
+import WorkbenchSubagentHalt, { type SubagentHaltCause, type SubagentStopCause } from "./WorkbenchSubagentHalt";
 import type { RemoteCommandAuditQuery, RemoteCommandAuditResult } from "workbench-shared/workbench/network/network-remote-calls";
+
+/** A halt waits this long on other daemons; their children stay as they are past it. */
+const REMOTE_HALT_TIMEOUT_MS = 30_000;
 
 export interface WorkbenchSubagentFeatureContext {
   identities: WorkbenchThreadIdentityController;
@@ -32,7 +36,12 @@ export interface WorkbenchSubagentFeatureContext {
   profileStore: WorkbenchComposerProfileStore;
   resolveProjectFromCwd: AgentEndpointProjectResolver;
   persistence: WorkbenchSubagentPersistence;
-  stopThread: WorkbenchSubagentControllerOptions["stopThread"];
+  /** Stop a thread on this daemon, halting its own children with it; a parent's stop by default. */
+  stopThread(threadId: WorkbenchThreadId, cause?: SubagentStopCause): Promise<void>;
+  /** Whether the thread holds MCP event subscriptions, so events would start its turns. */
+  listening(threadId: WorkbenchThreadId): boolean;
+  /** Tell a thread something at its next input, without starting a turn. */
+  notify(threadId: WorkbenchThreadId, text: string): Promise<void>;
   queueReleaseNote: NonNullable<WorkbenchSubagentControllerOptions["queueReleaseNote"]>;
   takeShellPolicyNote: NonNullable<WorkbenchSubagentControllerOptions["takeShellPolicyNote"]>;
   /** This daemon's recorded commands of some threads, for shell audits relayed from their parents. */
@@ -72,6 +81,7 @@ export default class WorkbenchSubagentFeature {
   /** Children whose parent and child live in different folders or daemons. */
   readonly remote: WorkbenchRemoteSubagents;
   private readonly attention: WorkbenchSubagentAttention;
+  private readonly halt: WorkbenchSubagentHalt;
 
   constructor(private readonly context: WorkbenchSubagentFeatureContext) {
     this.store = new WorkbenchSubagentStore(context.persistence);
@@ -155,6 +165,26 @@ export default class WorkbenchSubagentFeature {
       tellParent: context.tellParent,
       log: logProcess,
     });
+    this.halt = new WorkbenchSubagentHalt({
+      children: async parentThreadId => {
+        const identity = await context.identities.resolve({ threadId: parentThreadId });
+        return identity ? (await this.store.list({ parentThreadId, projectId: identity.projectId })).subagents : [];
+      },
+      entry: async threadId => {
+        const identity = await context.identities.resolve({ threadId });
+        return identity ? await context.threadState.getEntry(identity.projectId, threadId) : null;
+      },
+      listening: context.listening,
+      stop: threadId => context.stopThread(threadId, "ancestorStopped"),
+      haltRemote: async (parentThreadId, children) => {
+        const harness = context.identities.provider(parentThreadId);
+        const thread = harness ? await context.provider(harness).threads.read(parentThreadId, { background: true }) : null;
+        const title = thread?.name?.trim() || thread?.agentNickname?.trim() || "agent";
+        return await this.remote.halt({ threadId: parentThreadId, title }, children, AbortSignal.timeout(REMOTE_HALT_TIMEOUT_MS));
+      },
+      notify: context.notify,
+      log: logProcess,
+    });
   }
 
   beginRuntimeDrain() { this.controller.beginRuntimeDrain(); }
@@ -167,6 +197,10 @@ export default class WorkbenchSubagentFeature {
     return this.controller.handleRequest(request, signal, invocation);
   }
   listRelationships(projectId: ProjectId) { return this.store.list({ projectId }); }
+  /** The thread stopped or ran out of usage: its subagents that would run again stop too, and it hears which at its next input. */
+  haltChildren(parentThreadId: WorkbenchThreadId, cause: SubagentHaltCause) { return this.halt.haltChildren(parentThreadId, cause); }
+  /** A remote parent's halt of its children on this daemon; resolves the ones stopped. */
+  haltThreads(threadIds: readonly WorkbenchThreadId[]) { return this.halt.haltThreads(threadIds); }
   takeBack(input: Parameters<WorkbenchSubagentController["takeBack"]>[0]) { return this.controller.takeBack(input); }
   readRoster(threadId: WorkbenchThreadId) { return this.store.readRoster(threadId); }
   auditChildren(input: Parameters<WorkbenchSubagentController["auditChildren"]>[0]) { return this.controller.auditChildren(input); }

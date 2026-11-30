@@ -184,7 +184,7 @@ const wait = defineWorkbenchAgentCommand({
 });
 
 const stop = defineWorkbenchAgentCommand({
-  description: "Stop one or more direct child threads.",
+  description: "Stop one or more direct child threads, with their working or listening subagents; their MCP events wait until they resume.",
   effects: { destructive: true },
   helpGroups: ["subagent"],
   words: ["subagent", "stop"],

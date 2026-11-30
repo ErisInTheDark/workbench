@@ -2,7 +2,8 @@
  * Exports:
  * - getThreadStatusAttention: the panel a thread opens by itself: pending proposals (kept open while its turn waits on acceptance), then required todos or addressed feedback, then dirty claims.
  * - default ThreadStatusArea: compose a thread's status row from its live verb, skills, live vis (and its theatre width),
- *   Git arc work (claim intersections, proposals, claims, stash, accepted commits) and goal/todos with addressed feedback.
+ *   Git arc work (claim intersections, proposals, claims, stash, accepted commits), event subscriptions (and whether they are paused)
+ *   and goal/todos with addressed feedback.
  */
 "use client";
 
@@ -22,7 +23,8 @@ import { tooltip } from "../../ui/tooltip-attributes";
 import WorkbenchRelativeTime from "../WorkbenchRelativeTime";
 import ThreadNetworkPanel from "./ThreadNetworkPill";
 import type { NetworkHistoryEntry } from "workbench-shared/workbench/network/network-access";
-import { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
+import type { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
+import { WorkbenchThreadEventHold } from "workbench-shared/workbench/thread/thread-event-hold";
 import { useThread } from "../use-thread";
 import ThreadEventSubscriptionPanel from "./ThreadEventSubscriptionPanel";
 import {
@@ -157,7 +159,8 @@ export default function ThreadStatusArea({
   const visRendering = vis?.sessions.some(({ rendering }) => rendering) ?? false;
 
   const subscriptions = events?.subscriptions ?? [];
-  const listeningSummary = WorkbenchThreadEventSubscription.summary(subscriptions);
+  const eventHold = WorkbenchThreadEventHold.of(threadLifecycle);
+  const listeningSummary = WorkbenchThreadEventHold.summary(subscriptions, eventHold);
 
   const activeNetworkCount = network?.history.filter(entry => entry.revokedAt === null).length ?? 0;
   const activeNetwork = activeNetworkCount ? network : null;
@@ -209,8 +212,8 @@ export default function ThreadStatusArea({
     }] : []),
     ...(subscriptions.length ? [{
       id: "events",
-      label: `${subscriptions.length} event subscriptions`,
-      render: () => <ThreadEventSubscriptionPanel onRemove={events!.onRemove} subscriptions={subscriptions} />,
+      label: `${subscriptions.length} event subscriptions${eventHold ? `, ${WorkbenchThreadEventHold.label(eventHold).toLowerCase()}` : ""}`,
+      render: () => <ThreadEventSubscriptionPanel hold={eventHold} onRemove={events!.onRemove} subscriptions={subscriptions} />,
       segments: [{ key: "events", content: <><CalendarClockIcon size={14} />{count(subscriptions.length)}</> }],
     }] : []),
     ...(todos ? [{
@@ -277,7 +280,7 @@ export default function ThreadStatusArea({
       } : !liveVerb && listeningSummary ? {
         content: (
           <span className="flex min-w-0 items-center gap-2" data-thread-listening-status="true" {...tooltip(
-            <ThreadEventSubscriptionPanel subscriptions={subscriptions} />,
+            <ThreadEventSubscriptionPanel hold={eventHold} subscriptions={subscriptions} />,
             { interactive: true, placement: "top", surfaceClassName: "!px-0 !py-0 !backdrop-blur-none !bg-[var(--app-bg-solid)]" },
           )}>
             <CalendarClockIcon className="shrink-0" size={16} />

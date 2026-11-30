@@ -1,12 +1,13 @@
 /*
  * Exports:
  * - default ThreadEventSubscriptionPanel: the MCP event subscriptions a thread holds, by title when they have one, with their settings and delivery details, each removable, with a hold-to-confirm
- *   remove for all of them; without `onRemove` it is the read-only list the live status tooltip shows.
+ *   remove for all of them, saying when they are paused; without `onRemove` it is the read-only list the live status tooltip shows.
  */
 "use client";
 
 import { useState } from "react";
 import { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
+import { WorkbenchThreadEventHold } from "workbench-shared/workbench/thread/thread-event-hold";
 import IconButton from "../../ui/IconButton";
 import PrimaryButton from "../../ui/PrimaryButton";
 import { CalendarClockIcon, XIcon } from "../workbench-icons";
@@ -14,7 +15,9 @@ import { tooltip } from "../../ui/tooltip-attributes";
 
 const BULK_HOLD_MS = 700;
 
-export default function ThreadEventSubscriptionPanel({ onRemove, subscriptions }: {
+export default function ThreadEventSubscriptionPanel({ hold = null, onRemove, subscriptions }: {
+  /** Why the thread's events wait instead of starting its turns, if they do. */
+  hold?: WorkbenchThreadEventHold | null;
   /** Absent where the list is only read, such as the live status tooltip. */
   onRemove?(subscription: WorkbenchThreadEventSubscription): Promise<void>;
   subscriptions: readonly WorkbenchThreadEventSubscription[];
@@ -22,7 +25,8 @@ export default function ThreadEventSubscriptionPanel({ onRemove, subscriptions }
   const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState("");
   if (!subscriptions.length) return null;
-  const remove = async (selected: readonly WorkbenchThreadEventSubscription[]) => {
+  const subscriptionCount = `${subscriptions.length} ${subscriptions.length === 1 ? "subscription" : "subscriptions"}`;
+  const remove =async (selected: readonly WorkbenchThreadEventSubscription[]) => {
     if (!onRemove) return;
     const ids = selected.map(subscription => subscription.id);
     setRemoving(current => new Set([...current, ...ids]));
@@ -42,7 +46,9 @@ export default function ThreadEventSubscriptionPanel({ onRemove, subscriptions }
   return <div className="space-y-1 px-2 py-2" data-thread-event-subscriptions="true">
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2">
       <p className="m-0 min-w-0 text-[0.72em] text-fg/muted">
-        Events start this thread's turns from {subscriptions.length} {subscriptions.length === 1 ? "subscription" : "subscriptions"}
+        {hold
+          ? `${WorkbenchThreadEventHold.label(hold)}: events from ${subscriptionCount} wait until this thread ${hold === "stopped" ? "is messaged" : "resumes"}`
+          : `Events start this thread's turns from ${subscriptionCount}`}
       </p>
       {onRemove && subscriptions.length > 1 ? (
         <PrimaryButton

@@ -1,7 +1,7 @@
 /*
  * No production exports. Tests protect MCP event subscriptions: one feed per distinct server, folder, event and arguments shared by
  * every subscribed thread, repeats dropped, events batched while a delivery runs, the hourly limit, failed and crash-interrupted
- * deliveries, threads that are gone, subscriptions their server ends or that complete, filters that let a thread sleep through a
+ * deliveries, held threads' events waiting for release, threads that are gone, subscriptions their server ends or that complete, filters that let a thread sleep through a
  * batch or wake it, which subscriptions keep the daemon awake, delivery details riding with batches and surviving renewal, and ids
  * resolving only among the caller's own subscriptions.
  */
@@ -313,6 +313,41 @@ test("a subscription over its hourly limit delivers what fits, then is removed w
     assert.equal(fixture.streams[0]!.signal.aborted, true, "a feed nobody subscribes to stops");
   } finally {
     await events.dispose();
+    fixture.close();
+  }
+});
+
+test("a held thread's events and notes wait, survive a restart, and go out together once it is released", async () => {
+  const held = new Set(["t1"]);
+  const fixture = setup({ held: async threadId => held.has(threadId) });
+  const first = fixture.create();
+  await subscribe(fixture, first, "t1", {}, 10);
+  fixture.streams[0]!.listener.event(event("m1"));
+  await settle();
+  first.release("t1");
+  await settle();
+  assert.equal(fixture.delivered.length, 0, "released while still held, nothing goes");
+  await first.dispose();
+
+  const second = fixture.create();
+  try {
+    await second.start();
+    await settle();
+    fixture.streams.at(-1)!.listener.active({ cursor: "c1", truncated: true });
+    fixture.streams.at(-1)!.listener.event(event("m2"));
+    await settle();
+    assert.equal(fixture.delivered.length, 0);
+    second.release("t2");
+    held.delete("t1");
+    second.release("t1");
+    await settle();
+    assert.equal(fixture.delivered.length, 1);
+    assert.match(fixture.delivered[0]!.message, /^2 events from discord[\s\S]*"m1"[\s\S]*"m2"[\s\S]*may have missed events/u);
+    second.release("t1");
+    await settle();
+    assert.equal(fixture.delivered.length, 1, "a release with nothing held sends nothing");
+  } finally {
+    await second.dispose();
     fixture.close();
   }
 });

@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause), full thread stop, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, queued messages kept for a questionnaire's answer, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause), full thread stop halting the thread's subagents, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, queued messages kept for a questionnaire's answer, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -52,6 +52,7 @@ import type WorkbenchInputAdmissionController from "./WorkbenchInputAdmissionCon
 import type WorkbenchThreadAdmissionController from "./WorkbenchThreadAdmissionController";
 import type { WorkbenchThreadAdmissionTicket } from "./WorkbenchThreadAdmissionController";
 import type WorkbenchQuestionnaireResponseController from "../interactions/WorkbenchQuestionnaireResponseController";
+import type { SubagentStopCause } from "../subagents/WorkbenchSubagentHalt";
 
 export interface WorkbenchThreadActionOwners {
   components: Pick<import("../skills/WorkbenchComponentsController").default, "extensions" | "images" | "keep" | "kept" | "results">;
@@ -91,8 +92,8 @@ export interface WorkbenchThreadActionOwners {
   addressedFeedback: Pick<WorkbenchThreadAddressedFeedbackController, "detach">;
   taskSlices: Pick<WorkbenchTaskSliceController, "start" | "stopRun" | "resolve">;
   vis: Pick<import("../vis/WorkbenchVisController").default, "setControl" | "endById">;
-  /** Same-folder subagent relationships, for the user taking a promoted child back. */
-  subagents: Pick<import("../subagents/WorkbenchSubagentFeature").default, "takeBack">;
+  /** Same-folder subagent relationships, for the user taking a promoted child back; a stop halts the stopped thread's subagents. */
+  subagents: Pick<import("../subagents/WorkbenchSubagentFeature").default, "takeBack" | "haltChildren">;
   /** Skills the thread's messages can activate; claimed activations are checked against them. */
   readSkills(threadId: string): Promise<readonly WorkbenchSkillSummary[]>;
   log: ProcessLogPort;
@@ -467,8 +468,11 @@ export default class WorkbenchThreadActionController {
     return { ...thread, autoCompactCause };
   }
 
-  /** Stop on a parent agent's behalf: interrupt the live turn, then mark stopped, dismissing the questionnaire that interruption retains. */
-  async stopThread(threadId: WorkbenchThreadId) {
+  /**
+   * Stop on another's behalf (a parent agent, an ancestor's halt or the user recalling a task slice run): interrupt the live turn,
+   * then mark stopped, dismissing the questionnaire that interruption retains, and halt the thread's subagents.
+   */
+  async stopThread(threadId: WorkbenchThreadId, cause: SubagentStopCause = "parentStopped") {
     const target = await this.target(threadId);
     await this.owners.continuations.cancel(target.identity.threadId);
     const turn = await target.provider.threads.latestTurn(target.identity.threadId);
@@ -477,6 +481,7 @@ export default class WorkbenchThreadActionController {
     const requestKey = entry && entry.entryKind !== "draft" ? entry.pendingQuestionnaire?.requestKey : undefined;
     await this.markStopped(target, requestKey, "");
     await this.owners.questionnaireSteers.release(target.identity.threadId);
+    await this.owners.subagents.haltChildren(target.identity.threadId, cause);
   }
 
   private async stop(input: WorkbenchThreadStop, connectionId?: string): Promise<{ ok: true }> {
@@ -486,6 +491,7 @@ export default class WorkbenchThreadActionController {
     await this.markStopped(target, input.requestKey, connectionId ?? "");
     // Stop dismissed the questionnaire, so steers waiting on its answer become undelivered.
     await this.owners.questionnaireSteers.release(target.identity.threadId);
+    await this.owners.subagents.haltChildren(target.identity.threadId, "userStopped");
     return { ok: true };
   }
 

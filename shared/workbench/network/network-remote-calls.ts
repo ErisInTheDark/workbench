@@ -90,6 +90,8 @@ export const RemoteCallSchema = z.discriminatedUnion("kind", [
   }).strict(),
   z.object({ kind: z.literal("childRead"), threadIds: z.array(WorkbenchThreadIdSchema).min(1) }).strict(),
   z.object({ kind: z.literal("childStop"), threadIds: z.array(WorkbenchThreadIdSchema).min(1) }).strict(),
+  /** The parent stopped or ran out of usage: the child's daemon stops those that would run again and halts the rest's children. */
+  z.object({ kind: z.literal("childHalt"), threadIds: z.array(WorkbenchThreadIdSchema).min(1) }).strict(),
   z.object({ kind: z.literal("childSettle"), threadId: WorkbenchThreadIdSchema }).strict(),
   z.object({ kind: z.literal("siblingRoster"), threadId: WorkbenchThreadIdSchema, siblings: z.array(SiblingRosterEntrySchema) }).strict(),
   /** The parent's shell policy resolved for one child, in match order; replaces what the child's daemon held. */

@@ -48,6 +48,7 @@ import {
   sortThreadSidebarEntries,
   type WorkbenchThreadDisplayOrder,
 } from "workbench-shared/workbench/thread/thread-display-order";
+import { WorkbenchThreadEventHold } from "workbench-shared/workbench/thread/thread-event-hold";
 import {
   createWorkbenchProjectThreadSummary,
   WorkbenchComposerProfileSelectionSchema,
@@ -1863,9 +1864,10 @@ export default class WorkbenchThreadStateController {
       if (!projected || projected.entryKind === "draft") return projected ? [projected] : [];
       const key = entryKey(projected);
       const listening = projected.entryKind === "thread" && this.listeningThreadKeys.has(key);
-      // A long wait inside a turn says more than listening; idle, a listening thread waits for its next event.
+      // A long wait inside a turn says more than listening; idle, a listening thread waits for its next event unless its events are held.
       const waitingFor = this.waitingByThreadKey.get(key)
-        ?? (listening && !isWorkbenchThreadStatusProviderOwned(projected.lifecycle) ? "events" : undefined);
+        ?? (listening && !isWorkbenchThreadStatusProviderOwned(projected.lifecycle) && !WorkbenchThreadEventHold.of(projected.lifecycle)
+          ? "events" : undefined);
       return [{ ...projected, ...waitingFor ? { waitingFor } : {}, ...listening ? { listening: true as const } : {} }];
     });
     const order: NaturalOrder = {

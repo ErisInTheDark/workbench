@@ -4,7 +4,7 @@
  * - RemoteSubagentCaller: the local parent thread behind one cross-folder subagent command.
  * - adoptablePromotedThread: a promoted thread's title and profile, if it may become a subagent again.
  * - default WorkbenchRemoteSubagents: own subagents whose parent and child live in different folders or daemons: the parent side
- *   creates, reads, stops, settles, promotes, takes back, decides user decisions (approvals and permission requests), audits commands and pushes sibling rosters and shell
+ *   creates, reads, stops, halts (with their stopping parent), settles, promotes, takes back, decides user decisions (approvals and permission requests), audits commands and pushes sibling rosters and shell
  *   policies through relayed calls; the child side executes those calls and tells the parent's daemon when a child changes. The
  *   child's daemon owns its lifecycle and enforces pushed shell policy; the parent's owns the relationship and the policy.
  */
@@ -297,6 +297,24 @@ export default class WorkbenchRemoteSubagents {
     for (const [daemonId, group] of Map.groupBy(records.filter(record => record.location), record => record.location!.daemonId)) {
       await this.ports.network.family(caller, daemonId, { kind: "childStop", threadIds: group.map(record => record.threadId) }, signal);
     }
+  }
+
+  /**
+   * Halts remote children on their own daemons, which stop those that would run again; resolves the ones stopped. A daemon that
+   * cannot answer, or predates halting, stops none of its children and is logged.
+   */
+  async halt(caller: { threadId: WorkbenchThreadId; title: string }, records: readonly WorkbenchSubagentRelationship[], signal: AbortSignal) {
+    const stopped: WorkbenchThreadId[] = [];
+    for (const [daemonId, group] of Map.groupBy(records.filter(record => record.location), record => record.location!.daemonId)) {
+      try {
+        const outcome = await this.ports.network.family(caller, daemonId, { kind: "childHalt", threadIds: group.map(record => record.threadId) }, signal);
+        const halted = conformRemote(WorkbenchThreadIdSchema.array(), outcome.data, "halted children");
+        stopped.push(...halted.filter(threadId => group.some(record => record.threadId === threadId)));
+      } catch (error) {
+        this.ports.log({ source: "SUBAGENT", subject: `subagent halt on ${group[0]!.location!.hostname}`, status: "failed", error });
+      }
+    }
+    return stopped;
   }
 
   /** Settles one remote child on its own daemon; a refusal names why. */

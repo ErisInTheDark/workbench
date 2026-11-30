@@ -1,4 +1,4 @@
-/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, compaction opening before its questionnaire hold, queued messages kept for an answer, undelivered steer resend/dismiss, user shell stops, agent messages queued behind compaction, held agent messages opening the next admitted input and agent-message redelivery. */
+/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, stops halting the stopped thread's subagents with their cause, compaction opening before its questionnaire hold, queued messages kept for an answer, undelivered steer resend/dismiss, user shell stops, agent messages queued behind compaction, held agent messages opening the next admitted input and agent-message redelivery. */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
@@ -29,6 +29,8 @@ function fixture(providerWarning?: string) {
   const stops: string[] = [];
   const mutations: object[] = [];
   const stopOrder: string[] = [];
+  /** Subagent halts each stop asked for, with what the stop had done by then. */
+  const halts: string[] = [];
   let interruptFailure = false;
   let titleFailure = false;
   const provider: WorkbenchProvider = {
@@ -117,7 +119,7 @@ function fixture(providerWarning?: string) {
     addressedFeedback: { detach: unused },
     taskSlices: { start: unused, stopRun: unused, resolve: unused },
     vis: { setControl: unused, endById: unused },
-    subagents: { takeBack: unused },
+    subagents: { takeBack: unused, haltChildren: async (threadId, cause) => { halts.push(`${threadId}:${cause}:${stopOrder.join(",")}`); } },
     readSkills: async () => [review],
     state: {
       getCanonicalThreadEntry: async () => null,
@@ -138,7 +140,7 @@ function fixture(providerWarning?: string) {
   };
   return {
     provider, owners,
-    controller: new WorkbenchThreadActionController(owners), messages, connections, warnings, stops, mutations, stopOrder, recorded, releases,
+    controller: new WorkbenchThreadActionController(owners), messages, connections, warnings, stops, mutations, stopOrder, halts, recorded, releases,
     admitted, history, admission,
     failInterrupt: () => { interruptFailure = true; },
     failTitle: () => { titleFailure = true; },
@@ -491,6 +493,7 @@ test("stop without a questionnaire still marks the thread stopped after interrup
   assert.ok("method" in f.mutations[0]!);
   assert.equal(f.mutations[0].method, "workbench/thread-state/stop");
   assert.equal("requestKey" in f.mutations[0], false);
+  assert.deepEqual(f.halts, ["wb-thread:userStopped:interrupt,settle,mutation"], "the user's stop halts subagents once it is stopped");
 });
 
 test("interrupt holds the questionnaire it names without stopping the thread", async () => {
@@ -581,13 +584,15 @@ test("parent-agent stop interrupts the live turn, then dismisses the questionnai
   assert.deepEqual(f.stopOrder, ["interrupt", "settle", "mutation"]);
   assert.ok("requestKey" in f.mutations[0]!);
   assert.equal(f.mutations[0].requestKey, "waiting-question");
+  assert.deepEqual(f.halts, ["wb-thread:parentStopped:interrupt,settle,mutation"]);
 });
 
 test("parent-agent stop dismisses a questionnaire whose turn already ended", async () => {
   const f = agentStopFixture("interrupted");
-  await f.controller.stopThread(WorkbenchThreadIdSchema.parse("wb-thread"));
+  await f.controller.stopThread(WorkbenchThreadIdSchema.parse("wb-thread"), "ancestorStopped");
   assert.deepEqual(f.interrupts, []);
   assert.deepEqual(f.stopOrder, ["mutation"]);
+  assert.deepEqual(f.halts, ["wb-thread:ancestorStopped:mutation"], "a stop for an ancestor's halt passes that on to its own subagents");
 });
 
 function heldSteer(status: string) {

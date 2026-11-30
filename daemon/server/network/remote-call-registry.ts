@@ -35,6 +35,8 @@ export interface RemoteCallPorts {
   subagentCreate(caller: RemoteCaller, input: Extract<RemoteCall, { kind: "subagentCreate" }>): Promise<{ threadId: WorkbenchThreadId; cwd: string }>;
   childRead(threadIds: readonly WorkbenchThreadId[]): Promise<RemoteChildRow[]>;
   childStop(threadIds: readonly WorkbenchThreadId[]): Promise<void>;
+  /** Stop those of these children that would run again, halting the rest's children; resolves the ones it stopped. */
+  childHalt(threadIds: readonly WorkbenchThreadId[]): Promise<WorkbenchThreadId[]>;
   childSettle(threadId: WorkbenchThreadId, parentThreadId: WorkbenchThreadId, signal: AbortSignal): Promise<string>;
   writeRoster(threadId: WorkbenchThreadId, siblings: readonly SiblingRosterEntry[]): Promise<void>;
   childShellPolicy(threadId: WorkbenchThreadId, rules: Extract<RemoteCall, { kind: "childShellPolicy" }>["rules"]): Promise<void>;
@@ -151,6 +153,10 @@ export const remoteCallRegistry: { [Kind in RemoteCall["kind"]]: RemoteCallEntry
       await ports.childStop(call.threadIds);
       return text("Stopped.");
     },
+  },
+  childHalt: {
+    authorize: (ports, caller, call) => ownChildren(ports, caller, call.threadIds),
+    execute: async (ports, _caller, call) => data(await ports.childHalt(call.threadIds)),
   },
   childSettle: {
     authorize: (ports, caller, call) => ownChildren(ports, caller, [call.threadId]),

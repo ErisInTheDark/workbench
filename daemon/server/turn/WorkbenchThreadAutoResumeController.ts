@@ -3,7 +3,7 @@
  * - AutoResumeThread: the saved facts one auto resume decision reads.
  * - countEndedAlike: how many of a thread's latest turns in a row ended this way.
  * - default WorkbenchThreadAutoResumeController: own when threads auto resume: attribute failed turns to usage limits by the provider's
- *   word or the cap of the quota the thread's model spends, wait for that quota, spread resumes out, re-gate that quota's threads when
+ *   word or the cap of the quota the thread's model spends (reporting each such failure, so its subagents stop), wait for that quota, spread resumes out, re-gate that quota's threads when
  *   one fails on the limit again; resume failures the provider calls transient once it is reachable again; and apply the user's
  *   settings, except to threads listening for MCP events, which always resume and compact. The thread's lifecycle is the durable arm,
  *   so this only holds timing, rebuilt each generation.
@@ -98,6 +98,8 @@ export default class WorkbenchThreadAutoResumeController {
     reachable(harness: WorkbenchHarness): Promise<boolean | null>;
     /** Every turn's status, oldest first. */
     readTurnStatuses(threadId: WorkbenchThreadId): Promise<readonly string[]>;
+    /** The thread's turn failed on a usage limit, whether or not it will resume; its subagents stop with it. */
+    outOfUsage(thread: AutoResumeThread): void;
     /** Saves what this failed turn's resume waits for, or null to leave it a plain thread error. */
     setResume(thread: AutoResumeThread, turnId: WorkbenchTurnId, resume: WorkbenchAutoResumeArm | null): Promise<void>;
     /** Whether this thread's cache will have expired by then, going by its size and activity now. */
@@ -189,23 +191,24 @@ export default class WorkbenchThreadAutoResumeController {
     return selected ? WorkbenchAccountLimits.usageCap(selected) : null;
   }
 
+  /** Attributes the ended turn, reports a usage limit whatever the settings say, then arms the thread if they let it resume. */
   private async arm(threadId: WorkbenchThreadId, event: TurnCompleted) {
     const { turnId, usageLimit: signal } = event;
-    const settings = this.settingsFor(threadId, await this.ports.readSettings());
-    if (!settings.enabled) return;
     const thread = await this.ports.readThread(threadId);
     // A held question keeps its lifecycle through a turn's end, so that thread never reads as armed or failed here.
     if (!thread || getWorkbenchLifecycleTurnId(thread.lifecycle) !== turnId) return;
+    const readSettings = async () => this.settingsFor(threadId, await this.ports.readSettings());
     const source = await this.source(thread);
     if (event.status === "interrupted") {
-      if (getWorkbenchAutoResumeCause(thread.lifecycle) !== "interrupted") return;
+      if (!(await readSettings()).enabled || getWorkbenchAutoResumeCause(thread.lifecycle) !== "interrupted") return;
       this.track(thread, source, this.ports.now() + INTERRUPTED_GRACE_MS);
       this.kick();
       return;
     }
     if (thread.lifecycle.kind !== "needsAttention" || thread.lifecycle.reason !== "providerFailed") return;
-    const attempts = await this.attempts(threadId, "failed");
     if (!signal && event.transient) {
+      if (!(await readSettings()).enabled) return;
+      const attempts = await this.attempts(threadId, "failed");
       if (attempts >= GIVE_UP_AFTER.transient) return;
       await this.ports.setResume(thread, turnId, "whenReachable");
       if (this.retired) return;
@@ -213,9 +216,13 @@ export default class WorkbenchThreadAutoResumeController {
       this.kick();
       return;
     }
-    if (attempts >= GIVE_UP_AFTER.usageLimit) return;
     const cap = signal?.resumeAt ? null : await this.usageCap(thread.harness, source);
     if (!signal && !cap) return;
+    this.ports.outOfUsage(thread);
+    const settings = await readSettings();
+    if (!settings.enabled) return;
+    const attempts = await this.attempts(threadId, "failed");
+    if (attempts >= GIVE_UP_AFTER.usageLimit) return;
     const now = this.ports.now();
     const resumeAt = signal?.resumeAt ?? cap?.resumeAt ?? now + Math.min(RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1), RETRY_MAX_MS);
     this.gate(source, resumeAt);

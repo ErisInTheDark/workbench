@@ -12,7 +12,8 @@
  *   approval; owns their live (meta-tool unwrapped) connections, recent raw traffic and connection lifetimes (project release, turn end,
  *   reload, held open by event subscriptions); answers settings reads/updates, stdio environment reads/updates, sign-in steps and agent
  *   tool listing, enable/connect/register requests, event listing and subscribe/unsubscribe/edit requests (Workbench's own events included,
- *   as server `wb`), user subscription removals (noticed at the thread's next input), each thread's subscriptions for its views, whether
+ *   as server `wb`), user subscription removals (noticed at the thread's next input), releasing events held while a thread could not take them,
+ *   each thread's subscriptions for its views, whether
  *   a subscription keeps the daemon awake, calls, requests to open or download links a server sent, and `wb debug mcp`; routes the
  *   MCP SDK's warnings into the process log by server.
  */
@@ -75,7 +76,7 @@ export interface WorkbenchMcpServerOptions {
   /** Installs and launches npm-packaged stdio servers; absent where they are not offered. */
   packages?: Pick<McpPackageInstaller, "state" | "install" | "launch" | "remove">;
   /** Delivers MCP events to subscribed threads and runs their filters; absent where events are not offered. */
-  events?: Pick<McpServerEventsOptions, "deliver" | "present" | "isLive" | "wait" | "changed" | "filter">;
+  events?: Pick<McpServerEventsOptions, "deliver" | "present" | "isLive" | "held" | "wait" | "changed" | "filter">;
   /** Workbench's own events, offered as server `wb`; absent where they are not offered. */
   workbenchEvents?: Pick<WorkbenchEventSources, "accept" | "present" | "port">;
   user?: () => string;
@@ -305,6 +306,11 @@ export default class WorkbenchMcpServerController {
   /** A thread settled or was deleted: its event subscriptions go. */
   async forgetThread(threadId: string) {
     await this.#events?.removeThread(threadId);
+  }
+
+  /** The thread can take events again: those held while it was stopped or out of usage go out now. */
+  releaseHeldEvents(threadId: string) {
+    this.#events?.release(threadId);
   }
 
   /** The thread's event subscriptions as its views show them, oldest first. */

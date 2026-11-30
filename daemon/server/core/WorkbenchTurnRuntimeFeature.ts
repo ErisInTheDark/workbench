@@ -289,6 +289,10 @@ export default class WorkbenchTurnRuntimeFeature {
       cacheExpiredBy: (threadId, at) => autoCompact.cacheExpiredBy(threadId, at),
       reachable: async harness => await lookup.provider(harness).reachability?.probe() ?? null,
       readTurnStatuses: async threadId => (await transcriptReader.readPage({ threadId, cursor: null })).thread.turnHistory.flatMap(turn => turn.status ?? []),
+      outOfUsage: ({ threadId }) => {
+        void ports.run("subagents", subagents => subagents.haltChildren(threadId, "outOfUsage"), "usage limit subagent halt")
+          .catch((error: unknown) => log({ source: "THREAD", subject: `${threadId} usage limit subagent halt`, status: "failed", error }));
+      },
       setResume: async (thread, turnId, resume) => {
         const identity = await lookup.identity(thread.threadId);
         if (identity) await lookup.requireThreadState().controller.reportAutoResume(identity.projectId, thread.threadId, turnId, resume);

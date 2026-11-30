@@ -1,5 +1,6 @@
 /*
- * No production exports. Regression wards for when threads auto resume: attribution, waiting, spreading, re-gating, due compaction and giving up.
+ * No production exports. Regression wards for when threads auto resume: attribution (and reporting usage limits whatever the
+ * settings), waiting, spreading, re-gating, due compaction and giving up.
  */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
@@ -47,6 +48,7 @@ function harness(options: {
   const threads = new Map(Object.entries(options.threads).map(([id, lifecycle]) => [id, { lifecycle }]));
   const resumed: string[] = [];
   const held: string[] = [];
+  const outOfUsage: string[] = [];
   const onFailed = new Map<string, () => void>();
   const timers = new Set<{ at: number; run: () => void }>();
   const warnings: string[] = [];
@@ -77,6 +79,7 @@ function harness(options: {
       return state.reachable;
     },
     readTurnStatuses: async () => options.statuses ?? ["failed"],
+    outOfUsage: thread => { outOfUsage.push(thread.threadId); },
     setResume: async (thread, _turn, resume) => {
       const { resumeAt: _at, resumeWhenReachable: _reachable, ...lifecycle } = thread.lifecycle as Extract<WorkbenchThreadLifecycle, { reason: "providerFailed" }>;
       threads.get(thread.threadId)!.lifecycle = resume === null ? lifecycle
@@ -99,7 +102,7 @@ function harness(options: {
   });
   const settle = async () => { for (let index = 0; index < 20; index += 1) await new Promise(resolve => { setImmediate(resolve); }); };
   return {
-    controller, resumed, held, threads, onFailed, settle, state, warnings,
+    controller, resumed, held, outOfUsage, threads, onFailed, settle, state, warnings,
     fail(id: string, usageLimit?: { resumeAt: number | null }) {
       threads.get(id)!.lifecycle = failed();
       controller.observe({ turnStarted: null, displayLabel: null, lifecycle: {
@@ -158,6 +161,26 @@ test("the provider's word arms a failure when limits cannot answer, backing off 
   assert.deepEqual(run.resumed, []);
   await run.advance(2 * MINUTE);
   assert.deepEqual(run.resumed, ["a"]);
+});
+
+test("only usage-limit failures report running out of usage, by the provider's word or the cap, even with auto resume off", async () => {
+  const off = harness({ threads: { word: failed(), plain: failed(), outage: failed(), stale: failed() }, enabled: false });
+  off.fail("word", { resumeAt: START + MINUTE });
+  off.fail("plain");
+  off.failTransiently("outage");
+  off.controller.observe({ turnStarted: null, displayLabel: null, lifecycle: {
+    threadId: WorkbenchThreadIdSchema.parse("stale"),
+    event: { kind: "turnCompleted", status: "failed", turnId: WorkbenchTurnIdSchema.parse("older"), usageLimit: { resumeAt: null } },
+  } });
+  await off.settle();
+  assert.deepEqual(off.outOfUsage, ["word"], "a turn that is no longer the thread's latest reports nothing");
+  assert.deepEqual(off.resumed, []);
+
+  const gaveUp = harness({ threads: { a: failed() }, limits: capped(START + MINUTE), statuses: Array<string>(7).fill("failed") });
+  gaveUp.fail("a");
+  await gaveUp.settle();
+  assert.deepEqual(gaveUp.outOfUsage, ["a"], "reported even once auto resume gave up on it");
+  assert.equal(gaveUp.controller.hasPendingWork(), false);
 });
 
 test("a thread holding a question is never armed or resumed", async () => {
