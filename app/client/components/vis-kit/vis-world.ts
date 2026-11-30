@@ -34,6 +34,7 @@ import type {
 import { IDLE_DEVICE_RELOAD_OPERATION, type DeviceReloadOperation } from "workbench-shared/reload/device-reload-operation";
 import { getProjectQualifiedThreadDisplayKey, getThreadDisplayThreadKey } from "workbench-shared/workbench/thread/thread-display-layout";
 import { WorkbenchThreadSidebarThreadRowSchema, type WorkbenchThreadSidebarThreadRow } from "workbench-shared/workbench/thread/thread-sidebar-row";
+import { WorkbenchProjectThreadSummaryEntrySchema } from "workbench-shared/workbench/thread/thread-state";
 
 export interface VisWorldInput {
   /** `roots` are its project discovery folders; `dirs` are extra plain folders the folder picker lists. */
@@ -704,7 +705,18 @@ export default class VisWorld {
         completed: count("completed"), needsAttention: count("needsAttention"), needsAttentionActive: count("needsAttention"),
         proposedCommit: 0, stopped: count("stopped"), working: count("working"),
       },
-      lastThreadUpdateAt: null, pinnedThreads: [], unsettledThreads: [],
+      lastThreadUpdateAt: null, pinnedThreads: [],
+      unsettledThreads: live.flatMap(({ folder, row }) => {
+        const kind = row.lifecycle.kind;
+        // Waiting on the user unsnoozed is the active kind, as the daemon's projection reports it.
+        const status = kind === "needsAttention" ? "needsAttentionActive" : kind === "completed" || kind === "stopped" || kind === "working" ? kind : null;
+        return status ? [{
+          location: { daemonId: folder.daemon.id, projectId: folder.projectId },
+          entry: WorkbenchProjectThreadSummaryEntrySchema.parse({
+            activityAt: row.activityAt, provider: row.provider, status, threadId: row.threadId, title: row.title,
+          }),
+        }] : [];
+      }).sort((left, right) => right.entry.activityAt - left.entry.activityAt),
     };
   }
 

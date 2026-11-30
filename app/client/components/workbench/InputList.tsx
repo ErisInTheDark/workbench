@@ -237,7 +237,6 @@ export default function InputList<Extra extends object = Record<never, never>>({
             {reorderable ? (filled ? (
               <button
                 aria-label={`Move ${label}`}
-                {...tooltip("Drag, or use the arrow keys, to reorder")}
                 className={`${rowButtonClassName} cursor-grab touch-none active:cursor-grabbing`}
                 disabled={disabled}
                 onKeyDown={event => {

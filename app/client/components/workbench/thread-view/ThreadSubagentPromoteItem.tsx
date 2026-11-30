@@ -44,7 +44,7 @@ function TakeBack({ child, itemId, named }: { child: Promoted; itemId: string; n
   if (!actions || returned) return null;
   return (
     <span className="flex min-w-0 items-center gap-2">
-      {error ? <span className="min-w-0 truncate text-danger" role="alert" {...tooltip(error)}>{error}</span> : null}
+      {error ? <span className="min-w-0 truncate text-danger" role="alert" {...tooltip(error, { whenClipped: true })}>{error}</span> : null}
       <PrimaryButton
         disabled={busy}
         holdToConfirmMs={TAKE_BACK_HOLD_MS}
@@ -57,9 +57,7 @@ function TakeBack({ child, itemId, named }: { child: Promoted; itemId: string; n
             .finally(() => setBusy(false));
         }}
         pendingHalo={busy}
-        shape="compact"
-        {...tooltip(`Hold to make ${child.name} this thread's subagent again`)}
-      >
+        shape="compact"      >
         <Undo2Icon className="mr-1.5" size={14} />{named ? `Take back ${child.name}` : "Take back"}
       </PrimaryButton>
     </span>

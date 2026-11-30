@@ -43,7 +43,7 @@ function ThreadItemActionError({ error }: { error: string | null }) {
     <span
       className="max-w-[18rem] truncate rounded-full bg-[color-mix(in_srgb,var(--text)_4%,var(--bg))] px-2 py-1 text-[0.72em] leading-tight text-danger"
       role="alert"
-      {...tooltip(error)}
+      {...tooltip(error, { whenClipped: true })}
     >
       {error}
     </span>

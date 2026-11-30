@@ -50,7 +50,6 @@ export default function ThreadEventSubscriptionPanel({ onRemove, subscriptions }
           holdToConfirmMs={BULK_HOLD_MS}
           onClick={() => void remove(subscriptions)}
           shape="compact"
-          {...tooltip("Hold to remove all of this thread's event subscriptions")}
         >
           <XIcon className="mr-1.5" size={14} />Remove all
         </PrimaryButton>
@@ -71,10 +70,10 @@ export default function ThreadEventSubscriptionPanel({ onRemove, subscriptions }
               up to {subscription.maxPerHour} an hour{subscription.keepAwake ? " · keeps the daemon awake" : ""}
             </p>
             {subscription.filter ? (
-              <p className="m-0 truncate font-mono text-[0.72em] text-fg/muted" {...tooltip(subscription.filter)}>filter: {subscription.filter}</p>
+              <p className="m-0 truncate font-mono text-[0.72em] text-fg/muted" {...tooltip(subscription.filter, { whenClipped: true })}>filter: {subscription.filter}</p>
             ) : null}
             {subscription.deliveryDetails ? (
-              <p className="m-0 truncate text-[0.72em] text-fg/muted" {...tooltip(subscription.deliveryDetails)}>
+              <p className="m-0 truncate text-[0.72em] text-fg/muted" {...tooltip(subscription.deliveryDetails, { whenClipped: true })}>
                 details: {subscription.deliveryDetails}
               </p>
             ) : null}

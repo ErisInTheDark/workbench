@@ -5,9 +5,14 @@
  */
 "use client";
 
+import StateTooltip from "../../ui/StateTooltip";
 import { tooltip } from "../../ui/tooltip-attributes";
 import { DatabaseArrowUpIcon, ResetIcon } from "../workbench-icons";
 import type { ReloadImpact } from "./reload-device";
+
+const MIGRATES_TOOLTIP = <StateTooltip states={[{
+  icon: <DatabaseArrowUpIcon className="text-fg/muted" size={14} />, label: "Migrates a database",
+}]} />;
 
 export default function ReloadImpactChips({ impact, named = true }: {
   impact: ReloadImpact;
@@ -19,12 +24,15 @@ export default function ReloadImpactChips({ impact, named = true }: {
     <span className="inline-flex shrink-0 items-center gap-1.5 text-[0.7rem] font-semibold leading-none">
       {(named ? impact.restarts : impact.restarts.slice(0, 1)).map(name => (
         <span className="inline-flex items-center gap-0.5 text-danger" key={name}
-          {...tooltip(named ? `Restarts ${name}` : "Restarts its process", { placement: "right" })}>
+          {...tooltip(<StateTooltip states={[{
+            icon: <ResetIcon className="text-danger" size={14} />,
+            label: named ? `Restarts ${name}` : "Restarts its process",
+          }]} />, { placement: "right" })}>
           <ResetIcon size={12} />{named ? name : null}
         </span>
       ))}
       {impact.migrates ? (
-        <span className="inline-flex items-center text-fg/muted" {...tooltip("Migrates a database", { placement: "right" })}>
+        <span className="inline-flex items-center text-fg/muted" {...tooltip(MIGRATES_TOOLTIP, { placement: "right" })}>
           <DatabaseArrowUpIcon size={12} />
         </span>
       ) : null}

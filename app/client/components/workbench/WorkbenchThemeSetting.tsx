@@ -46,6 +46,7 @@ export default function WorkbenchThemeSetting({ logicalProjectId, onError }: {
     <h3 className="m-0 text-sm font-semibold text-text">{definition.label}</h3>
     <PressDragMenu
       label={`Theme: ${current?.label ?? value}`}
+      tooltip={null}
       align="start"
       disabled={unavailable}
       flushItems

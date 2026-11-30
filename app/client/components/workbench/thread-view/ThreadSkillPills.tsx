@@ -53,7 +53,7 @@ export default function ThreadSkillPills ({
             onRemove={() => { void deactivate(skill.path); }}
             pending={pendingPaths.includes(skill.path)}
             removeLabel={`Deactivate the ${skill.name} skill`}
-            tooltip={`/${skill.name}, activated by ${skill.source === "agent" ? "the agent" : "you"}`}
+            tooltip={skill.source === "agent" ? "Activated by the agent" : "Activated by you"}
           >
             /{skill.name}
           </WorkbenchPill>

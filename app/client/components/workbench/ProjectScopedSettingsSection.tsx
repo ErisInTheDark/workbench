@@ -50,6 +50,7 @@ export default function ProjectScopedSettingsSection<Id extends string>({
       <h2 className="m-0 text-base font-semibold text-text">{title}</h2>
       {available.length ? <PressDragMenu
         label={addLabel}
+        tooltip={null}
         align="end"
         triggerClassName="text-sm text-fg/muted"
         items={available.map(project => ({ id: project.id, checked: false, content: <ProjectLabel project={project} /> }))}

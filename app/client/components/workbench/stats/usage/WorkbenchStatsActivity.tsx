@@ -122,7 +122,7 @@ export default function WorkbenchStatsActivity() {
                 `}
                 key={key}
                 onClick={() => toggle(key)}
-                {...tooltip(`${description}. ${on ? "Hide" : "Show"} ${label.toLowerCase()}.`)}
+                {...tooltip(description)}
                 type="button"
               >
                 <Icon size={14} />{label}

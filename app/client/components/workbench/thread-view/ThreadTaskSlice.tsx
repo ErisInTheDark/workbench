@@ -22,6 +22,7 @@ import FlushTextArea from "../../ui/FlushTextArea";
 import MarkdownRender from "../../ui/MarkdownRender";
 import PrimaryButton from "../../ui/PrimaryButton";
 import Tabs from "../../ui/Tabs";
+import StateTooltip from "../../ui/StateTooltip";
 import { tooltip } from "../../ui/tooltip-attributes";
 import { AlertBubbleCard } from "../AlertBubble";
 import ProjectFilePath from "../ProjectFilePath";
@@ -71,7 +72,9 @@ function Claims({ claims, held }: { claims: readonly string[]; held: boolean }) 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1">
       <span aria-label={held ? "Held files" : "Returned files"} className="inline-flex size-5 shrink-0 items-center justify-center text-fg/muted" role="img" tabIndex={0}
-        {...tooltip(held ? "Held by this slice; the agent cannot touch them until it resolves" : "Returned to the agent")}>
+        {...tooltip(<StateTooltip states={[held
+          ? { icon: <Icon className="text-fg/muted" size={14} />, label: "Held files", detail: "The agent can't touch them until this slice resolves" }
+          : { icon: <Icon className="text-fg/muted" size={14} />, label: "Returned files", detail: "Back with the agent" }]} />)}>
         <Icon size={16} />
       </span>
       {claims.map(path => <ProjectFilePath className="max-w-full shrink" key={path} path={path} targetType="file" />)}

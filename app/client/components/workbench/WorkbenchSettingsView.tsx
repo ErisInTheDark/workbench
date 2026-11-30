@@ -201,7 +201,7 @@ export default function WorkbenchSettingsView({
           </div>;
         })}
         {daemons.map(item => <div key={item.id} className="pt-3">
-          <button type="button" aria-expanded={!collapsed.has(item.id)} {...tooltip(item.hostname)}
+          <button type="button" aria-expanded={!collapsed.has(item.id)}
             onClick={() => setCollapsed(current => {
               const next = new Set(current);
               if (!next.delete(item.id)) next.add(item.id);
@@ -209,7 +209,7 @@ export default function WorkbenchSettingsView({
             })}
             className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-xs font-medium text-fg/muted hover:bg-fg/5 hover:text-text">
             <ComputerIcon size={14} className="shrink-0" />
-            <span className="min-w-0 flex-1 truncate text-left">{item.hostname}</span>
+            <span className="min-w-0 flex-1 truncate text-left" {...tooltip(item.hostname, { whenClipped: true })}>{item.hostname}</span>
             <ChevronIcon size={14} className={`shrink-0 transition-transform ${collapsed.has(item.id) ? "-rotate-90" : ""}`} />
           </button>
           {collapsed.has(item.id) ? null : machinePages.map(page => {

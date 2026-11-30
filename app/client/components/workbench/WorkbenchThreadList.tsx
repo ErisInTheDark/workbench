@@ -65,7 +65,6 @@ import WorkbenchThreadPriorityDropZone from "./WorkbenchThreadPriorityDropZone";
 import WorkbenchThreadSidebarActionsProvider from "./WorkbenchThreadSidebarActions";
 import useSidebarMotion from "./sidebar/use-sidebar-motion";
 import SidebarLoadingSkeleton from "./SidebarLoadingSkeleton";
-import { tooltip } from "../ui/tooltip-attributes";
 
 const SETTLED_THREAD_PAGE_SIZE = 50;
 const THREAD_ORDER_DROP_RANGE = { x: 24, y: 100_000 } as const;
@@ -400,7 +399,6 @@ export default function WorkbenchThreadList ({
         href={getThreadHref ? getThreadHref(target, item.projectId) : projectHref(logicalProject
           ? createLogicalThreadRoute(null, logicalProject.id, location, target)
           : createHomeThreadRoute(item.projectId, target))}
-        {...tooltip(createThreadLabel)}
         aria-current={selected ? "page" : undefined}
         className={`
           ${workbenchOptionRowClassName} min-h-9 w-full md:min-h-8
@@ -536,7 +534,6 @@ export default function WorkbenchThreadList ({
         href={getThreadHref ? getThreadHref({ kind: "new" }, createProjectId) : projectHref("matchKey" in resolvedCreateProject
           ? createLogicalThreadRoute(null, resolvedCreateProject.id, createLocation, { kind: "new" })
           : createHomeThreadRoute(resolvedCreateProject.id, { kind: "new" }))}
-        {...tooltip(createThreadLabel)}
         aria-current={blankThreadSelected ? "page" : undefined}
         className={`
           ${workbenchOptionRowClassName} min-h-9 w-full md:min-h-8

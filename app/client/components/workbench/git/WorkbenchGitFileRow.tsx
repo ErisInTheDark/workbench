@@ -7,6 +7,7 @@
 "use client";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { GitChangesetFile } from "../../../workbench/git/git-changeset";
+import StateTooltip from "../../ui/StateTooltip";
 import { tooltip } from "../../ui/tooltip-attributes";
 import { FileAddIcon, FileDeleteIcon, FileMoveIcon, FileUpdateIcon } from "../workbench-icons";
 
@@ -71,7 +72,9 @@ export default function WorkbenchGitFileRow({ file, active, highlighted = false,
           {file.additions ? <span className="text-emerald-700 dark:text-emerald-300">+{file.additions}</span> : null}
           {file.deletions ? <span className="text-red-700 dark:text-red-300">−{file.deletions}</span> : null}
         </>}
-        <span className="inline-flex text-fg/muted" {...tooltip(file.binary ? `${label} · binary` : label)}><Icon size={12} /></span>
+        <span className="inline-flex text-fg/muted" {...tooltip(<StateTooltip states={[{
+          icon: <Icon className="text-fg/muted" size={14} />, label, detail: file.binary ? "Binary file" : undefined,
+        }]} />)}><Icon size={12} /></span>
       </span>
     </button>
   </div>;

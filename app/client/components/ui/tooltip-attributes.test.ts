@@ -72,6 +72,18 @@ test("rich content registers on its element until the ref releases it", () => {
   unsubscribe();
 });
 
+test("rich content can be hovered by default while plain text cannot", () => {
+  const anchor = fakeElement();
+  const release = bind(tooltip(createElement("b", null, "card")), anchor);
+  assert.equal(readDelegatedTooltip(anchor)?.interactive, true);
+  release();
+  const fixed = fakeElement();
+  const releaseFixed = bind(tooltip(createElement("b", null, "card"), { interactive: false }), fixed);
+  assert.equal(readDelegatedTooltip(fixed)?.interactive, false);
+  releaseFixed();
+  assert.equal(readDelegatedTooltip(fakeElement(tooltip("Copy") as Record<string, string>))?.interactive, false);
+});
+
 test("a re-render's binding survives the previous render's late cleanup", () => {
   const anchor = fakeElement();
   const second = createElement("b", null, "second");
@@ -104,6 +116,31 @@ test("the element's own ref stays bound beside rich content and passes through u
   release();
   assert.equal(own.current, null);
   assert.equal(tooltip("Plain", { ref: own }).ref, own);
+});
+
+test("clipped-only tooltips read while their text overflows and vanish once it fits", () => {
+  const box = { scrollWidth: 240, clientWidth: 120, scrollHeight: 20, clientHeight: 20 };
+  const measured = (element: Element) => Object.defineProperties(element, {
+    scrollWidth: { get: () => box.scrollWidth }, clientWidth: { get: () => box.clientWidth },
+    scrollHeight: { get: () => box.scrollHeight }, clientHeight: { get: () => box.clientHeight },
+  });
+  const attributes = tooltip("app/client/components/ui/Tooltip.tsx", { whenClipped: true });
+  const plain = measured(fakeElement(attributes as Record<string, string>));
+  const rich = measured(fakeElement());
+  const release = bind(tooltip(createElement("b", null, "full"), { whenClipped: true }), rich);
+
+  assert.equal(readDelegatedTooltip(plain)?.content, "app/client/components/ui/Tooltip.tsx");
+  assert.deepEqual(tooltipAnchorChain(plain), [plain]);
+  assert.notEqual(readDelegatedTooltip(rich), null);
+
+  box.scrollWidth = 120;
+  assert.equal(readDelegatedTooltip(plain), null);
+  assert.deepEqual(tooltipAnchorChain(plain), []);
+  assert.equal(readDelegatedTooltip(rich), null);
+
+  box.scrollHeight = 40;
+  assert.notEqual(readDelegatedTooltip(plain), null);
+  release();
 });
 
 test("anchors inside a tooltip surface open one layer above it", () => {

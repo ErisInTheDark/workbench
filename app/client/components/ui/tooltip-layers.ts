@@ -1,17 +1,23 @@
 /*
  * Exports:
- * - TooltipNode: one open tooltip's place among layers.
- * - TooltipLayers: own which tooltips are open, per-layer exclusivity, cascading closes, and the pointer safe-area chain.
+ * - TooltipNode: one open tooltip's place among layers, and the warm section its anchor sits in.
+ * - TooltipLayers: own which tooltips are open, per-layer exclusivity, cascading closes, the pointer safe-area chain, and
+ *   which warm section skips the show delay.
  * - tooltipLayers: the registry shared by every tooltip in the document.
  *
  * A tooltip whose anchor sits inside another tooltip's surface is owned by it and opens one layer higher.
  */
+
+/** How long a warm section stays warm after its last tooltip closes, so gliding between neighbours skips the delay. */
+const WARM_GRACE_MS = 400;
 
 export interface TooltipNode {
   id: symbol;
   layer: number;
   /** The tooltip whose surface holds this anchor, one layer below. */
   owner: symbol | null;
+  /** The nearest warm section around the anchor, if any. */
+  section?: Element | null;
 }
 
 interface OpenTooltip extends TooltipNode {
@@ -21,9 +27,19 @@ interface OpenTooltip extends TooltipNode {
 
 export class TooltipLayers {
   #open = new Map<symbol, OpenTooltip>();
+  #cooling: { section: Element; at: number } | null = null;
+
+  constructor(private readonly now: () => number = Date.now) {}
 
   isOpen(id: symbol) {
     return this.#open.has(id);
+  }
+
+  /** A section is warm while one of its tooltips shows, and briefly after the last closes. */
+  isWarm(section: Element | null) {
+    if (!section) return false;
+    if ([...this.#open.values()].some(tooltip => tooltip.section === section)) return true;
+    return this.#cooling?.section === section && this.now() - this.#cooling.at < WARM_GRACE_MS;
   }
 
   /** Opening a tooltip closes every other tooltip on its layer, and with them everything they hold open. */
@@ -39,6 +55,7 @@ export class TooltipLayers {
     const tooltip = this.#open.get(id);
     if (!tooltip) return;
     this.#open.delete(id);
+    if (tooltip.section) this.#cooling = { section: tooltip.section, at: this.now() };
     for (const child of this.#children(id)) this.close(child.id);
     tooltip.close();
   }

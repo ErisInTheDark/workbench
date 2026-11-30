@@ -113,7 +113,7 @@ function Row({ bucketStarts, maxCost, row, threads, unit }: {
   return (
     <li className={`${columns} list-none rounded-md px-2 py-1 hover:bg-fg/4`}>
       <span className="flex min-w-0 items-center gap-2">
-        <span className="min-w-0 truncate font-mono text-[0.78rem] text-text" {...tooltip(row.tool)}>{row.tool}</span>
+        <span className="min-w-0 truncate font-mono text-[0.78rem] text-text" {...tooltip(row.tool, { whenClipped: true })}>{row.tool}</span>
         {row.retired ? <span className="shrink-0 rounded-full bg-fg/7 px-1.5 text-[0.64rem] font-medium text-fg/muted" {...tooltip("No provider serves this tool any more; calls are from history.")}>retired</span> : null}
       </span>
       <span className="hidden min-w-0 items-center gap-3 sm:flex">
@@ -177,7 +177,6 @@ export default function WorkbenchStatsToolValue() {
               `}
               key={key}
               onClick={() => setSort((current) => ({ key, descending: current.key === key ? !current.descending : firstDescending }))}
-              {...tooltip(`Order by ${label.toLowerCase()}`)}
               type="button"
             >
               {label}

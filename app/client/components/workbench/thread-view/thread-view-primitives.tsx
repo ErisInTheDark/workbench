@@ -18,6 +18,7 @@ import type { ThreadItemApprovalState } from "../../../workbench/thread/thread-i
 import ProjectFilePath from "../ProjectFilePath";
 import WorkbenchThreadButton from "../WorkbenchThreadButton";
 import { ArrowRightIcon, HourglassIcon, ShieldCheckIcon, ShieldCogCornerIcon, ShieldMinusIcon, ShieldQuestionIcon, WeightIcon } from "../workbench-icons";
+import StateTooltip from "../../ui/StateTooltip";
 import { tooltip } from "../../ui/tooltip-attributes";
 import ThreadInlineCode from "./ThreadInlineCode";
 import { useThreadSkillInlineParts } from "./ThreadSkillInlineParts";
@@ -109,7 +110,7 @@ function ThreadCommandPattern({ pattern, syntax }: { pattern: string; syntax: "l
     <span className="contents" data-thread-command-pattern={syntax}>
       <ThreadInlineCode
         className="inline-block shrink-1 min-w-0 max-w-full overflow-hidden text-ellipsis whitespace-nowrap align-bottom text-text [font-variant-ligatures:none]"
-        tooltip={pattern}
+        fullText={pattern}
       >
         {tokens.map((token, index) => (
           <span
@@ -202,11 +203,11 @@ function ThreadCommandStageParts ({
         ) : (
           <span key={`text:${index}`} className="contents">
             {part.variant === "code" && plainCode ? (
-              <span className={`min-w-0 truncate font-mono text-[0.92em] ${danger ? "text-danger" : "text-text"}`} {...tooltip(part.text)}>{part.text}</span>
+              <span className={`min-w-0 truncate font-mono text-[0.92em] ${danger ? "text-danger" : "text-text"}`} {...tooltip(part.text, { whenClipped: true })}>{part.text}</span>
             ) : part.variant === "code" ? (
               <ThreadInlineCode
                 className={part.clamp ? "inline-block shrink-1 min-w-0 max-w-full overflow-hidden text-ellipsis whitespace-nowrap align-bottom" : ""}
-                tooltip={part.clamp ? part.text : undefined}
+                fullText={part.clamp ? part.text : undefined}
               >
                 {part.text}
               </ThreadInlineCode>
@@ -224,16 +225,19 @@ function ThreadCommandStageParts ({
   );
 }
 
-const APPROVAL_GLYPHS: Record<ThreadItemApprovalState, { Icon: typeof ShieldCheckIcon; label: string }> = {
+interface SummaryGlyph { Icon: typeof ShieldCheckIcon; label: string; detail?: string }
+
+const APPROVAL_GLYPHS: Record<ThreadItemApprovalState, SummaryGlyph> = {
   pending: { Icon: ShieldQuestionIcon, label: "Requesting approval" },
   approved: { Icon: ShieldCheckIcon, label: "Approved" },
-  autoApproved: { Icon: ShieldCogCornerIcon, label: "Approved automatically by a saved preference" },
+  autoApproved: { Icon: ShieldCogCornerIcon, label: "Auto-approved", detail: "By a saved preference" },
   denied: { Icon: ShieldMinusIcon, label: "Denied" },
 };
 
-function ThreadSummaryGlyph ({ Icon, label }: { Icon: typeof ShieldCheckIcon; label: string }) {
+function ThreadSummaryGlyph ({ Icon, label, detail }: SummaryGlyph) {
   return (
-    <span className="inline-flex shrink-0 items-center text-fg/muted" role="img" aria-label={label} {...tooltip(label)}>
+    <span className="inline-flex shrink-0 items-center text-fg/muted" role="img" aria-label={detail ? `${label}: ${detail}` : label}
+      {...tooltip(<StateTooltip states={[{ icon: <Icon className="text-fg/muted" size={14} />, label, detail }]} />)}>
       <Icon size={16} />
     </span>
   );
@@ -244,11 +248,11 @@ export function ThreadApprovalGlyph ({ state }: { state: ThreadItemApprovalState
 }
 
 export function ThreadExpensiveGlyph () {
-  return <ThreadSummaryGlyph Icon={WeightIcon} label="Expensive: queued for a machine-wide slot" />;
+  return <ThreadSummaryGlyph Icon={WeightIcon} label="Expensive" detail="Queued for a machine-wide slot" />;
 }
 
 function ThreadWaitsGlyph () {
-  return <ThreadSummaryGlyph Icon={HourglassIcon} label="Yields or waits for a background shell" />;
+  return <ThreadSummaryGlyph Icon={HourglassIcon} label="Waits" detail="Yields or waits for a background shell" />;
 }
 
 /** `line` fits the summary on one clipped step-row line: no shell label, and an unmatched command reads as its own text. */

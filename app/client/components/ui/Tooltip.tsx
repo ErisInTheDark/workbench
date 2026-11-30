@@ -2,7 +2,8 @@
  * Exports:
  * - default Tooltip: the delayed, surface-styleable portal tooltip DelegatedTooltips binds to one hovered anchor element,
  *   opening right of, above or below it. A context menu on the anchor closes it; empty content never opens. An anchor
- *   inside another tooltip's surface opens one layer higher and keeps that tooltip open while the pointer is on it.
+ *   inside another tooltip's surface opens one layer higher and keeps that tooltip open while the pointer is on it. Inside
+ *   a warm section that just showed a tooltip, it opens without the delay.
  *   Open state, exclusivity and pointer safety live in tooltip-layers. Hover content comes from `tooltip()`.
  */
 "use client";
@@ -19,7 +20,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import { TOOLTIP_SURFACE_ATTRIBUTE, tooltipAnchorLayer } from "./tooltip-attributes";
+import { TOOLTIP_SURFACE_ATTRIBUTE, TOOLTIP_WARM_SECTION_ATTRIBUTE, tooltipAnchorLayer } from "./tooltip-attributes";
 import {
   getTooltipPosition,
   isTooltipPointerSupported,
@@ -62,6 +63,10 @@ function viewport() {
     viewportHeight: window.visualViewport?.height ?? document.documentElement.clientHeight ?? window.innerHeight,
     viewportWidth: window.visualViewport?.width ?? document.documentElement.clientWidth ?? window.innerWidth,
   };
+}
+
+function warmSection(anchor: Element) {
+  return anchor.closest(`[${TOOLTIP_WARM_SECTION_ATTRIBUTE}]`);
 }
 
 function anchorOwner(anchor: Element) {
@@ -127,7 +132,7 @@ export default function Tooltip({
     if (!enabled) return;
     clearShowTimer();
     if (tooltipLayers.isOpen(id)) return;
-    tooltipLayers.open({ id, layer: tooltipAnchorLayer(anchor), owner: anchorOwner(anchor) }, { close: reset, isPointerLocallySafe });
+    tooltipLayers.open({ id, layer: tooltipAnchorLayer(anchor), owner: anchorOwner(anchor), section: warmSection(anchor) }, { close: reset, isPointerLocallySafe });
     setPosition({
       ...getTooltipPosition({ placement, tooltipHeight: 0, triggerRect: anchor.getBoundingClientRect(), ...viewport() }),
       ready: false,
@@ -140,8 +145,9 @@ export default function Tooltip({
     if (!enabled) return;
     setTrackingPointer(true);
     if (visible || showTimerRef.current !== null) return;
-    showTimerRef.current = window.setTimeout(show, Math.max(0, delayMs));
-  }, [delayMs, enabled, show, visible]);
+    if (tooltipLayers.isWarm(warmSection(anchor))) show();
+    else showTimerRef.current = window.setTimeout(show, Math.max(0, delayMs));
+  }, [anchor, delayMs, enabled, show, visible]);
 
   const reconcilePointer = useCallback((x: number, y: number) => {
     if (tooltipLayers.isOpen(id) ? !tooltipLayers.isPointerSafe(id, x, y) : !isPointerLocallySafe(x, y)) hide();

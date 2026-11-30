@@ -9,6 +9,7 @@ import type { StatsActivityMetric } from "../WorkbenchStatsStore";
 import useStats from "../use-stats";
 import { statsReloadingClassName } from "../../../ui/Skeleton";
 import ShareList, { type StatsShareRow } from "../../../ui/ShareList";
+import StateTooltip from "../../../ui/StateTooltip";
 import { tooltip } from "../../../ui/tooltip-attributes";
 import WorkbenchStatsThreadRanking from "./WorkbenchStatsThreadRanking";
 import { compactNumber, formatMoney, providerLabel, statsModelName, statsModelSource } from "../stats-formatters";
@@ -32,6 +33,10 @@ function rows<T extends Share>(metric: StatsActivityMetric, items: readonly T[] 
       : compactNumber(item.tokens),
   }));
 }
+
+const INFERRED_TOOLTIP = <StateTooltip states={[{
+  icon: <span className="text-fg/muted">~</span>, label: "Inferred model", detail: "From thread or project settings",
+}]} />;
 
 function Panel({ children, title }: { children: ReactNode; title: string }) {
   return (
@@ -67,7 +72,7 @@ export default function WorkbenchStatsBreakdowns() {
                 key: item.logicalProjectId ?? `${item.daemonId ?? ""}/${item.projectId}`,
                 label: item.logicalProjectId ? filters.projectName(item.logicalProjectId) : filters.projectName(item.projectId, item.daemonId),
                 detail: threadCount(item.threadCount),
-                onSelect: () => filters.focusProject(item), tooltip: "Show only this project",
+                onSelect: () => filters.focusProject(item),
               }))}
             />
           </Panel>
@@ -80,7 +85,6 @@ export default function WorkbenchStatsBreakdowns() {
               key: item.provider, label: providerLabel(item.provider), detail: threadCount(item.threadCount),
               selected: provider === item.provider,
               onSelect: () => filters.setProvider(provider === item.provider ? null : item.provider),
-              tooltip: provider === item.provider ? "Clear provider filter" : "Show only this provider",
             }))}
           />
         </Panel>
@@ -89,7 +93,7 @@ export default function WorkbenchStatsBreakdowns() {
             empty="No model usage."
             rows={rows(metric, stats?.models ?? null, 8, (item) => ({
               key: `${item.provider}:${item.model ?? ""}`,
-              label: <>{statsModelName(item.model)}{item.inferredModelTokens ? <span className="text-fg/muted" {...tooltip("Model inferred from thread or project settings")}>~</span> : null}</>,
+              label: <>{statsModelName(item.model)}{item.inferredModelTokens ? <span className="text-fg/muted" {...tooltip(INFERRED_TOOLTIP)}>~</span> : null}</>,
               detail: statsModelSource(item.provider, item.model),
               ...(item.model && modelHues.has(item.model) ? {
                 barClassName: "bg-hue-[var(--model-hue)] [--hue-chroma:55%]",
@@ -97,10 +101,7 @@ export default function WorkbenchStatsBreakdowns() {
               } : {}),
               tooltip: item.model ?? undefined,
               selected: item.model !== null && model === item.model,
-              ...(item.model ? {
-                onSelect: () => filters.setModel(item.provider, model === item.model ? null : item.model),
-                tooltip: model === item.model ? "Clear model filter" : "Show only this model",
-              } : {}),
+              ...(item.model ? { onSelect: () => filters.setModel(item.provider, model === item.model ? null : item.model) } : {}),
             }))}
           />
         </Panel>

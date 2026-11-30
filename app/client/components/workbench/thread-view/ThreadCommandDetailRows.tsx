@@ -34,7 +34,7 @@ function ThreadCommandDetailTargetView({ line, target }: { line: boolean; target
       href={target.text} rel="noreferrer" target="_blank" {...tooltip(target.text)}>{formatThreadDetailUrlLabel(target.text)}</a>
   );
   if (target.kind === "code") return (
-    <code className={`${THREAD_DETAIL_INLINE_CODE_CLASS} inline-block max-w-full overflow-hidden text-ellipsis whitespace-nowrap align-bottom`} {...tooltip(target.text)}>{target.text}</code>
+    <code className={`${THREAD_DETAIL_INLINE_CODE_CLASS} inline-block max-w-full overflow-hidden text-ellipsis whitespace-nowrap align-bottom`} {...tooltip(target.text, { whenClipped: true })}>{target.text}</code>
   );
   return <span className={`min-w-0 ${line ? "truncate" : "break-words"} font-medium text-text`}>{target.text}</span>;
 }
@@ -49,7 +49,7 @@ function ThreadCommandDetailMeta({ row }: { row: ThreadCommandDetailRow }) {
       {hasDuration && hasDetailText ? <span aria-hidden="true">·</span> : null}
       {hasDetailText ? <span className="inline-flex min-w-0 max-w-full items-baseline gap-x-1">
         {row.detailLabel ? <span>{row.detailLabel}:</span> : null}
-        <span className={`min-w-0 max-w-[36rem] truncate ${row.detailKind === "error" ? "text-danger" : "text-fg/muted"}`} {...tooltip(row.detailText)}>{row.detailText}</span>
+        <span className={`min-w-0 max-w-[36rem] truncate ${row.detailKind === "error" ? "text-danger" : "text-fg/muted"}`} {...tooltip(row.detailText, { whenClipped: true })}>{row.detailText}</span>
       </span> : null}
     </span>
   );

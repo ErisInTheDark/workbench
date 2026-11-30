@@ -11,6 +11,7 @@ import { useState, type ReactNode } from "react";
 import IconButton from "../../ui/IconButton";
 import PressDragMenu from "../../ui/PressDragMenu";
 import RadioRow from "../../ui/RadioRow";
+import TooltipWarmSection from "../../ui/TooltipWarmSection";
 import {
   CircleDotIcon, CircleIcon, FlipHorizontalIcon, FlipVerticalIcon, Grid3x3Icon, MagnetIcon, MagnetOffIcon, MousePointerIcon,
   PaletteIcon, PenToolIcon, RulerIcon, SlashIcon, SquareIcon,
@@ -113,7 +114,7 @@ export default function WorkbenchSvgToolbar({
       onClick={() => onOptionsChange({ ...options, [key]: !options[key] })}>{icon}</IconButton>
   );
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5 py-2">
+    <TooltipWarmSection className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5 py-2">
       <RadioRow<SvgCanvasTool> ariaLabel="Canvas tool" value={tool} onChange={onToolChange}
         options={TOOLS.map(item => ({ value: item.tool, label: item.icon, ariaLabel: item.label, tooltip: item.label }))} />
       <span aria-hidden="true" className="mx-1 h-5 w-px bg-fg/10" />
@@ -146,6 +147,6 @@ export default function WorkbenchSvgToolbar({
         <span aria-hidden="true" className="mx-1 h-5 w-px bg-fg/10" />
         {fileActions}
       </div>
-    </div>
+    </TooltipWarmSection>
   );
 }

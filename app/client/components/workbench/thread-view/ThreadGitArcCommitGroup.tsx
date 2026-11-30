@@ -53,7 +53,7 @@ export default function ThreadGitArcCommitGroup({
       leadingLabel={iconLabel}
       summary={(
         <span className="flex min-w-0 w-full items-center gap-2">
-          <span className="min-w-0 truncate font-medium text-text" {...tooltip(title)}>{title}</span>
+          <span className="min-w-0 truncate font-medium text-text" {...tooltip(title, { whenClipped: true })}>{title}</span>
           <span className="shrink-0 text-fg/muted">{count}</span>
           {action ? <span className="ml-auto shrink-0 pl-1">{action}</span> : null}
         </span>

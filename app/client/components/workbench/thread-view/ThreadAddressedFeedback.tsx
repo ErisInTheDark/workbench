@@ -70,7 +70,6 @@ export default function ThreadAddressedFeedback ({ feedback, onDetach, selection
               holdToConfirmMs={BULK_HOLD_MS}
               onClick={() => void run(feedback, false)}
               shape="compact"
-              {...tooltip("Hold to detach every report from this thread; the reports stay open")}
             >
               <UnlinkIcon className="mr-1.5" size={14} />Detach all
             </PrimaryButton>
@@ -79,7 +78,6 @@ export default function ThreadAddressedFeedback ({ feedback, onDetach, selection
               holdToConfirmMs={BULK_HOLD_MS}
               onClick={() => void run(feedback, true)}
               shape="compact"
-              {...tooltip("Hold to resolve every report and detach them from this thread")}
             >
               <CheckIcon className="mr-1.5" size={14} />Resolve all
             </PrimaryButton>

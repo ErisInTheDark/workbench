@@ -74,15 +74,13 @@ export default function VoiceInputControl({ voice }: { voice: ReturnType<typeof 
     text-[length:var(--voice-field-font-size)] opacity-0
     group-hover/voice-field:opacity-100 group-focus-within/voice-field:opacity-100
   ">
-    {voice.state !== "idle" ? <span role={voice.error ? "alert" : "status"} className="max-w-48 truncate text-xs text-fg/muted" {...tooltip(voice.error)}>
+    {voice.state !== "idle" ? <span role={voice.error ? "alert" : "status"} className="max-w-48 truncate text-xs text-fg/muted" {...tooltip(voice.error, { whenClipped: true })}>
       {voice.error || voice.state}
     </span> : null}
     <IconButton
       label="Hold to dictate" size="font" display="hover-border"
       pendingHalo={voice.locked}
-      aria-pressed={voice.state === "listening"} aria-busy={voice.locked} disabled={voice.busy}
-      tooltip={voice.error || "Hold to dictate. Release to finish. Escape to cancel."}
-      className="touch-none"
+      aria-pressed={voice.state === "listening"} aria-busy={voice.locked} disabled={voice.busy}      className="touch-none"
       onPointerDown={event => {
         if (event.button !== 0 || voice.locked) return;
         event.preventDefault();

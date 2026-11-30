@@ -9,8 +9,9 @@ import { contextWindowFloor } from "workbench-shared/workbench/thread/thread-pro
 import { ZapIcon } from "../workbench-icons";
 import PressDragSlider from "../../ui/PressDragSlider";
 import { sliderAccentColour, sliderSpectrumColour } from "../../ui/slider-colours";
-import { formatProfileContext } from "./ThreadProfileEditor";
+import { FastModeTooltip, formatProfileContext } from "./ThreadProfileEditor";
 import { tooltip } from "../../ui/tooltip-attributes";
+import TooltipWarmSection from "../../ui/TooltipWarmSection";
 
 export default function ThreadComposerRibbon({
   agentControl,
@@ -48,7 +49,7 @@ export default function ThreadComposerRibbon({
   showsReasoningEffortControl: boolean;
 }) {
   return (
-    <div className="inline-flex min-w-0 max-w-full items-center overflow-x-auto whitespace-nowrap text-[0.78em] font-medium text-text *:shrink-0 [&>button]:touch-pan-x [&>span[aria-hidden]]:h-4">
+    <TooltipWarmSection className="inline-flex min-w-0 max-w-full items-center overflow-x-auto whitespace-nowrap text-[0.78em] font-medium text-text *:shrink-0 [&>button]:touch-pan-x [&>span[aria-hidden]]:h-4">
       {targetControl ? <>{targetControl}<span className="w-px bg-[color-mix(in_srgb,var(--text)_10%,transparent)]" aria-hidden="true" /></> : null}
       {showsProfileControl && profileControl ? <>{profileControl}
       {!selectedProfileLabel ? <span className="w-px bg-[color-mix(in_srgb,var(--text)_10%,transparent)]" aria-hidden="true" /> : null}</> : null}
@@ -72,7 +73,7 @@ export default function ThreadComposerRibbon({
             aria-label={isFastModeEnabled ? "Turn fast mode off" : "Turn fast mode on"}
             aria-pressed={isFastModeEnabled}
             className="enabled:cursor-pointer relative isolate inline-flex shrink-0 items-center justify-center bg-transparent px-2.5 py-2 text-text transition before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-lg before:transition-colors before:content-[''] enabled:hover:before:bg-fg/6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-soft"
-            {...tooltip(isFastModeEnabled ? "Fast mode is on" : "Fast mode is off")}
+            {...tooltip(<FastModeTooltip on={isFastModeEnabled} />)}
             onClick={onFastModeToggle}
           >
             <ZapIcon size={18} className={isFastModeEnabled ? "fill-current" : undefined} />
@@ -82,6 +83,6 @@ export default function ThreadComposerRibbon({
       <span className="w-px bg-[color-mix(in_srgb,var(--text)_10%,transparent)]" aria-hidden="true" />
       {agentControl}
       </> : null}
-    </div>
+    </TooltipWarmSection>
   );
 }

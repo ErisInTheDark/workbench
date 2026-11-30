@@ -1,25 +1,26 @@
 /*
  * Exports:
- * - default ThreadInlineCode: render the shared inline-code surface used throughout thread content. Keywords: thread, inline code, markdown, typography.
+ * - default ThreadInlineCode: the shared inline-code surface of thread content; a clipped one reveals its full text on hover.
  */
 import type { ReactNode } from "react";
 
-import { tooltip as tooltipFor } from "../../ui/tooltip-attributes";
+import { tooltip } from "../../ui/tooltip-attributes";
 
 export default function ThreadInlineCode({
   children,
   className = "",
-  tooltip,
+  fullText,
 }: {
   children: ReactNode;
   className?: string;
-  tooltip?: ReactNode;
+  /** Shown on hover while a clamped class cuts the code short. */
+  fullText?: string;
 }) {
   return (
     <code
       className={`rounded-[0.35rem] bg-[color-mix(in_srgb,var(--text)_7%,transparent)] px-[0.34em] py-[0.08em] font-mono not-italic text-[0.94em]${className ? ` ${className}` : ""}`}
       data-thread-inline-code="true"
-      {...tooltipFor(tooltip)}
+      {...tooltip(fullText, { whenClipped: true })}
     >
       {children}
     </code>

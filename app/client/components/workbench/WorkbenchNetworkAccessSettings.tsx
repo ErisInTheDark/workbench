@@ -13,14 +13,24 @@ import WorkbenchCheckbox from "./WorkbenchCheckbox";
 import PrimaryButton from "../ui/PrimaryButton";
 import { SettingsCardRow } from "../ui/SettingsCard";
 import { ChevronDownIcon, HomeIcon, LockIcon, SaveIcon, ResetIcon, XIcon } from "./workbench-icons";
+import StateTooltip from "../ui/StateTooltip";
 import { tooltip } from "../ui/tooltip-attributes";
 
-type AvailabilityState = "running" | "connecting" | "node online" | "node offline" | "availability unknown";
+type AvailabilityState = "running" | "connecting" | "online" | "offline" | "unknown";
+
+const AVAILABILITY: Record<AvailabilityState, { label: string; detail?: string; tone: string }> = {
+  running: { label: "Running", detail: "This app's private access is ready", tone: "bg-success" },
+  connecting: { label: "Connecting", detail: "This app's private access is starting", tone: "bg-fg/40" },
+  online: { label: "Online", tone: "bg-success" },
+  offline: { label: "Offline", tone: "bg-danger" },
+  unknown: { label: "Availability unknown", detail: "Not among the devices this app can see", tone: "bg-fg/40" },
+};
 
 function Availability({ state }: { state: AvailabilityState }) {
-  const tone = state === "running" || state === "node online" ? "bg-success"
-    : state === "node offline" ? "bg-danger" : "bg-fg/40";
-  return <span role="img" aria-label={state} {...tooltip(state)} className={`inline-block size-1.5 shrink-0 rounded-full ${tone}`} />;
+  const { detail, label, tone } = AVAILABILITY[state];
+  const dot = (size: string) => <span className={`inline-block ${size} shrink-0 rounded-full ${tone}`} />;
+  return <span role="img" aria-label={label} className="inline-flex"
+    {...tooltip(<StateTooltip states={[{ icon: dot("size-2"), label, detail }]} />)}>{dot("size-1.5")}</span>;
 }
 
 export default function WorkbenchNetworkAccessSettings() {
@@ -46,7 +56,7 @@ export default function WorkbenchNetworkAccessSettings() {
   function availability(nodeId: string): AvailabilityState {
     if (nodeId === snapshot!.runtime.privateAccess.nodeId) return snapshot!.runtime.privateAccess.phase === "ready" ? "running" : "connecting";
     const device = snapshot!.runtime.privateAccess.devices?.find(device => device.nodeId === nodeId);
-    return device ? device.online ? "node online" : "node offline" : "availability unknown";
+    return device ? device.online ? "online" : "offline" : "unknown";
   }
   const devices = [...(snapshot.runtime.privateAccess.devices ?? [])].filter(device => !members.some(app => app.nodeId === device.nodeId));
   for (const grant of policy.grants) {
@@ -95,7 +105,7 @@ export default function WorkbenchNetworkAccessSettings() {
         const id = kind === "dns" ? group.dnsNodeId : group.ownerNodeId;
         const name = members.find(member => member.nodeId === id)?.label ?? "Unavailable";
         return <SettingsCardRow key={kind} label={kind === "dns" ? "DNS setup default" : "Network owner"}><span className="flex items-center gap-2">
-          {canManage && !busy ? <PressDragMenu label={`Choose ${kind === "dns" ? "DNS setup default" : "network owner"}`}
+          {canManage && !busy ? <PressDragMenu label={`Choose ${kind === "dns" ? "DNS setup default" : "network owner"}`} tooltip={null}
             triggerClassName="-mx-2.5 text-text"
             items={members.map(member => ({ id: member.nodeId, checked: member.nodeId === id, content: <span className="inline-flex items-center gap-2">{member.label}<Availability state={availability(member.nodeId)} /></span> }))}
             onSelect={nodeId => choose(kind, nodeId)}>

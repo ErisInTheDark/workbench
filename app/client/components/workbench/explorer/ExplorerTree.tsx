@@ -186,8 +186,7 @@ export default function ExplorerTree({
                     type="button"
                     aria-disabled={!isOpenable}
                     disabled={!isOpenable}
-                    {...tooltip(!isOpenable ? `${node.name} can't be opened in the workbench`
-                      : isNewDraft ? `${node.name} (not saved yet)` : node.name)}
+                    {...tooltip(!isOpenable ? "Can't be opened in Workbench" : isNewDraft ? "Not saved yet" : null)}
                     aria-current={isCurrent ? "page" : undefined}
                     className={`
                       ${workbenchOptionRowClassName} max-w-full
@@ -199,7 +198,7 @@ export default function ExplorerTree({
                     <span data-role="tree-spacer" aria-hidden="true" className="flex size-[1.1rem] shrink-0 items-center justify-center">
                       <FileKindIcon path={node.path} size={16} />
                     </span>
-                    <span data-role="tree-label" className={`min-w-0 truncate ${isNewDraft ? "italic" : ""}`}>{node.name}</span>
+                    <span data-role="tree-label" className={`min-w-0 truncate ${isNewDraft ? "italic" : ""}`} {...tooltip(node.name, { whenClipped: true })}>{node.name}</span>
                     <ExplorerModifiedDot hidden={!isModified} />
                     <ExplorerChangeSummary summary={changeSummary} />
                   </button>

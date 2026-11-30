@@ -68,7 +68,7 @@ export default function WorkbenchGitObjectHeader({ detail, onLeave }: {
             <GitStashIcon size={14} className="mr-1" />Restore
           </PrimaryButton>
           <PrimaryButton shape="compact" tone="danger" holdToConfirmMs={HOLD_MS} disabled={busy !== null} pendingHalo={busy === "dropStash"}
-            aria-label="Drop stash" {...tooltip("Hold to drop")} onClick={() => void run({ ...base, action: "dropStash", sha: object.sha })}>
+            aria-label="Drop stash" {...tooltip("Drop stash")} onClick={() => void run({ ...base, action: "dropStash", sha: object.sha })}>
             <Trash2Icon size={14} />
           </PrimaryButton>
         </> : null}

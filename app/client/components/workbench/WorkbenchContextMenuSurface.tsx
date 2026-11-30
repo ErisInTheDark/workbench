@@ -206,12 +206,12 @@ export default function WorkbenchContextMenuSurface({
                           role="menuitemcheckbox"
                           aria-checked={entry.checked}
                           disabled={entry.disabled}
-                          {...tooltip(entry.tooltip ?? entry.label, { placement: "right" })}
+                          {...tooltip(entry.tooltip, { placement: "right" })}
                           className="!py-1.5 pl-9"
                           onClick={() => { if (!entry.disabled) item.onToggle([entry.id], !entry.checked); }}
                         >
                           <WorkbenchCheckboxMarker checked={entry.checked} disabled={entry.disabled} />
-                          <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+                          <span className="min-w-0 flex-1 truncate" {...tooltip(entry.label, { placement: "right", whenClipped: true })}>{entry.label}</span>
                           {entry.note ? <span className="shrink-0 text-[0.7rem] text-fg/muted">{entry.note}</span> : null}
                         </WorkbenchMenuAction>
                       ))}

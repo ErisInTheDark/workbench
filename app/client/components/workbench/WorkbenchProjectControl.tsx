@@ -33,6 +33,7 @@ export default function WorkbenchProjectControl({
   return (
     <PressDragMenu
       label={`${action} ${label}. Click for the next selected project, or drag to choose one.`}
+      tooltip="Click for the next project, drag to pick one"
       disabled={disabled}
       triggerAppearance="plain"
       triggerClassName="min-w-28! max-w-48 shrink-0 justify-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--text)_10%,transparent)] px-3 py-1.5 font-semibold text-text hover:border-[color-mix(in_srgb,var(--text)_18%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] disabled:cursor-wait disabled:opacity-60"

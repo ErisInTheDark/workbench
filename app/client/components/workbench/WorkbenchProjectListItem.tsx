@@ -13,8 +13,8 @@ import type { DisplaySidebarProject, LogicalSidebarProject, ProjectSidebarProjec
 import WorkbenchProjectLabel from "./WorkbenchProjectLabel";
 import WorkbenchRelativeTime from "./WorkbenchRelativeTime";
 import { textSwapMotionClassName } from "../../tailwind/enter-motion-classes";
-import { getWorkbenchThreadStatusClassName } from "./workbench-thread-status-colors";
 import WorkbenchThreadStatusCounts from "./WorkbenchThreadStatusCounts";
+import WorkbenchThreadSummaryRow from "./WorkbenchThreadSummaryRow";
 import ContextMenuCapability from "./ContextMenuCapability";
 import WorkbenchContextMenuContext, { type WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
 import { MoreVerticalIcon } from "./workbench-icons";
@@ -25,10 +25,10 @@ function ProjectTooltipContent({ entry }: { entry: DisplaySidebarProject }) {
   const logical = "matchKey" in project;
   const unsettledThreads = logical
     ? (summary as LogicalSidebarProject["summary"])?.unsettledThreads.map(item => ({
-      entry: item.entry, source: item.location,
+      entry: item.entry, source: item.location, projectId: item.location.projectId,
     })) ?? []
     : (summary as ProjectSidebarProject["summary"])?.unsettledThreads.map(item => ({
-      entry: item, source: null,
+      entry: item, source: null, projectId: project.id,
     })) ?? [];
   return (
     <div className="flex max-h-full min-w-0 max-w-[min(30rem,calc(100vw-2rem))] flex-col gap-2">
@@ -48,18 +48,10 @@ function ProjectTooltipContent({ entry }: { entry: DisplaySidebarProject }) {
         )}
       </div>
       <div className="scrollbar-hover-reveal flex max-h-64 min-h-0 flex-col gap-1 overflow-y-auto">
-        {unsettledThreads.map(({ entry: thread, source }) => {
-          const status = WorkbenchThreadStatusCounts.itemsByKey.get(thread.status) ?? WorkbenchThreadStatusCounts.items.at(-1)!;
-          return (
-            <div className="flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-[0.76rem]" key={`${source ? `${source.daemonId}:${source.projectId}:` : ""}${thread.provider}:${thread.threadId}`}>
-              <span aria-label={status.label} className="inline-flex shrink-0" {...tooltip(status.label)}>
-                <status.Icon className={`size-3.5 ${getWorkbenchThreadStatusClassName(status.tone)}`} />
-              </span>
-              <span className="min-w-0 flex-1 truncate text-text">{thread.title}</span>
-              <WorkbenchRelativeTime className="shrink-0 text-fg/muted" timestampMs={thread.activityAt} />
-            </div>
-          );
-        })}
+        {unsettledThreads.map(({ entry: thread, projectId, source }) => (
+          <WorkbenchThreadSummaryRow key={`${source ? `${source.daemonId}:${source.projectId}:` : ""}${thread.provider}:${thread.threadId}`}
+            projectId={projectId} thread={thread} />
+        ))}
         {!unsettledThreads.length ? <p className="m-0 px-1.5 text-[0.76rem] text-fg/muted">No unsettled threads.</p> : null}
       </div>
     </div>

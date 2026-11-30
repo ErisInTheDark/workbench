@@ -374,7 +374,7 @@ function AddServerCard({ controller, busy, projectId, onAdded }: {
         <RadioRow<AddMode> ariaLabel="Server type" value={mode} disabled={busy} onChange={setMode}
           options={(Object.keys(addModes) as AddMode[]).map(value => ({ value, label: addModes[value].label }))} />
         <PrimaryButton type="submit" shape="compact" disabled={busy || !next || "error" in next} pendingHalo={adding}
-          {...npm ? { tone: "danger", holdToConfirmMs: 1000, ...tooltip("Hold to install and run this npm package on this computer") } : {}}>
+          {...npm ? { tone: "danger", holdToConfirmMs: 1000, ...tooltip("Runs this npm package on this computer") } : {}}>
           <IconLabel icon={npm ? <DownloadIcon size={14} /> : <SparklesIcon size={14} />}>{npm ? "Install" : "Add"}</IconLabel>
         </PrimaryButton>
       </div>

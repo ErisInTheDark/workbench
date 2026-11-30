@@ -3,8 +3,10 @@
  * - TooltipOptions: placement, interactivity, show delay and surface classes for `tooltip()`.
  * - TooltipAttributes: props `tooltip()` returns for spreading onto the hovered element.
  * - DelegatedTooltip: one anchor's current content and options.
- * - tooltip: bind hover content to an element; plain text becomes `data-tooltip`, anything richer registers through a ref.
- * - readDelegatedTooltip: an anchor's current tooltip, or null once it has none.
+ * - tooltip: bind hover content to an element; plain text becomes `data-tooltip`, anything richer registers through a ref
+ *   and can be hovered unless told otherwise.
+ * - TOOLTIP_SURFACE_ATTRIBUTE / TOOLTIP_WARM_SECTION_ATTRIBUTE: markers for tooltip surfaces and warm sections.
+ * - readDelegatedTooltip: an anchor's current tooltip, or null once it has none or its `whenClipped` content fits.
  * - tooltipAnchorChain: the anchors at and around a pointer target on its layer, outermost first; their contents stack.
  * - tooltipAnchorLayer: the tooltip layer an anchor opens on; one above the tooltip surface holding it.
  * - subscribeDelegatedTooltips: hear rich content registering on or leaving an element.
@@ -15,15 +17,18 @@ import type { TooltipPlacement } from "./tooltip-geometry";
 
 export interface TooltipOptions {
   placement?: TooltipPlacement;
-  /** The pointer may move onto the tooltip to use controls inside it. */
+  /** The pointer may move onto the tooltip to select text or use controls and tooltips inside it; rich content defaults to it. */
   interactive?: boolean;
   delayMs?: number;
   surfaceClassName?: string;
+  /** Repeats the anchor's own text, so it shows only while that text overflows the anchor's box. */
+  whenClipped?: boolean;
 }
 
 export interface TooltipAttributes {
   "aria-haspopup"?: "dialog";
   "data-tooltip"?: string;
+  "data-tooltip-clipped"?: "";
   "data-tooltip-placement"?: TooltipPlacement;
   ref?: RefCallback<Element>;
 }
@@ -36,10 +41,18 @@ export interface DelegatedTooltip extends Required<Pick<TooltipOptions, "placeme
 
 const PLACEMENTS: ReadonlySet<string> = new Set<TooltipPlacement>(["right", "top", "bottom"]);
 const DEFAULT_PLACEMENT: TooltipPlacement = "top";
+const CLIPPED_ATTRIBUTE = "data-tooltip-clipped";
 /** Tooltip surfaces carry this; anchors inside one belong to a higher layer than anchors around it. */
 export const TOOLTIP_SURFACE_ATTRIBUTE = "data-tooltip-surface";
+/** `TooltipWarmSection` carries this; once one tooltip inside shows, its neighbours skip the show delay. */
+export const TOOLTIP_WARM_SECTION_ATTRIBUTE = "data-tooltip-warm-section";
 
 const rich = new WeakMap<Element, DelegatedTooltip>();
+const clippedEntries = new WeakSet<DelegatedTooltip>();
+
+function overflows(anchor: Element) {
+  return anchor.scrollWidth > anchor.clientWidth || anchor.scrollHeight > anchor.clientHeight;
+}
 const listeners = new Set<(anchor: Element) => void>();
 
 function changed(anchor: Element) {
@@ -67,14 +80,19 @@ export function tooltip<T extends Element>(
 ): Omit<TooltipAttributes, "ref"> & { ref?: Ref<T> | RefCallback<T> };
 export function tooltip<T extends Element>(
   content: ReactNode,
-  { delayMs, interactive = false, placement, ref, surfaceClassName }: TooltipOptions & { ref?: Ref<T> } = {},
+  { delayMs, interactive: requestedInteractive, placement, ref, surfaceClassName, whenClipped = false }: TooltipOptions & { ref?: Ref<T> } = {},
 ): Omit<TooltipAttributes, "ref"> & { ref?: Ref<T> | RefCallback<T> } {
   if (content === null || content === undefined || content === false || content === "") return ref ? { ref } : {};
   const plain = typeof content === "string" || typeof content === "number";
+  const interactive = requestedInteractive ?? !plain;
   if (plain && !interactive && delayMs === undefined && surfaceClassName === undefined) {
-    return { "data-tooltip": String(content), "data-tooltip-placement": placement, ...(ref ? { ref } : {}) };
+    return {
+      "data-tooltip": String(content), "data-tooltip-placement": placement,
+      ...(whenClipped ? { "data-tooltip-clipped": "" as const } : {}), ...(ref ? { ref } : {}),
+    };
   }
   const entry: DelegatedTooltip = { content, delayMs, interactive, placement: placement ?? DEFAULT_PLACEMENT, surfaceClassName };
+  if (whenClipped) clippedEntries.add(entry);
   return {
     ...(interactive ? { "aria-haspopup": "dialog" as const } : {}),
     ref: (element: T | null) => {
@@ -96,9 +114,9 @@ export function tooltip<T extends Element>(
 
 export function readDelegatedTooltip(anchor: Element): DelegatedTooltip | null {
   const registered = rich.get(anchor);
-  if (registered) return registered;
+  if (registered) return clippedEntries.has(registered) && !overflows(anchor) ? null : registered;
   const text = anchor.getAttribute("data-tooltip");
-  if (!text) return null;
+  if (!text || (anchor.getAttribute(CLIPPED_ATTRIBUTE) !== null && !overflows(anchor))) return null;
   const placement = anchor.getAttribute("data-tooltip-placement");
   return {
     content: text,

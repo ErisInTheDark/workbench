@@ -18,6 +18,7 @@ import type { EditorToolbarState } from "../../../workbench/WorkbenchEditorClien
 import type { WorkbenchFilePanelClient } from "../../../workbench/WorkbenchFilePanelClient";
 import IconButton from "../../ui/IconButton";
 import Keybind, { isApplePlatform } from "../../ui/Keybind";
+import TooltipWarmSection from "../../ui/TooltipWarmSection";
 import PressDragMenu from "../../ui/PressDragMenu";
 import RotatorButton, { type RotatorOption } from "../../ui/RotatorButton";
 import {
@@ -199,7 +200,7 @@ export default function MarkdownEditorToolbar({
   );
 
   return (
-    <div
+    <TooltipWarmSection><div
       role="toolbar"
       aria-label="Markdown formatting"
       className={`flex min-w-0 items-center gap-0.5 overflow-x-auto py-1.5 [scrollbar-width:none] ${className}`}
@@ -247,6 +248,6 @@ export default function MarkdownEditorToolbar({
         {commandButton({ command: "redo", icon: <Redo2Icon size={16} /> })}
         {trailing ? <><ToolbarDivider />{trailing}</> : null}
       </span>
-    </div>
+    </div></TooltipWarmSection>
   );
 }

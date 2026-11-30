@@ -1,23 +1,49 @@
 /*
- * No exports. Tests protect per-layer exclusivity, cascading closes, and the safe-area chain across layers.
+ * No exports. Tests protect per-layer exclusivity, cascading closes, the safe-area chain across layers, and section warmth.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { TooltipLayers } from "./tooltip-layers.ts";
 
 function harness() {
-  const layers = new TooltipLayers();
+  const clock = { now: 0 };
+  const layers = new TooltipLayers(() => clock.now);
   const closed: string[] = [];
-  const open = (name: string, node: { layer?: number; owner?: symbol | null }, safeX?: number) => {
+  const open = (name: string, node: { layer?: number; owner?: symbol | null; section?: Element }, safeX?: number) => {
     const id = Symbol(name);
     layers.open(
-      { id, layer: node.layer ?? 0, owner: node.owner ?? null },
+      { id, layer: node.layer ?? 0, owner: node.owner ?? null, section: node.section ?? null },
       { close: () => closed.push(name), isPointerLocallySafe: (x) => x === safeX },
     );
     return id;
   };
-  return { closed, layers, open };
+  return { clock, closed, layers, open };
 }
+
+test("a section warms while its tooltip shows and cools shortly after, without warming its neighbours", () => {
+  const { clock, layers, open } = harness();
+  const toolbar = {} as Element;
+  const footer = {} as Element;
+  assert.equal(layers.isWarm(toolbar), false);
+  const bold = open("bold", { section: toolbar });
+  assert.equal(layers.isWarm(toolbar), true);
+  assert.equal(layers.isWarm(footer), false);
+  assert.equal(layers.isWarm(null), false);
+
+  clock.now = 1_000;
+  layers.close(bold);
+  clock.now = 1_200;
+  assert.equal(layers.isWarm(toolbar), true);
+  clock.now = 2_000;
+  assert.equal(layers.isWarm(toolbar), false);
+
+  open("italic", { section: toolbar });
+  clock.now = 2_100;
+  open("pill", { section: footer });
+  assert.equal(layers.isWarm(footer), true);
+  clock.now = 3_000;
+  assert.equal(layers.isWarm(toolbar), false);
+});
 
 test("a new tooltip closes other tooltips on its layer only", () => {
   const { closed, layers, open } = harness();

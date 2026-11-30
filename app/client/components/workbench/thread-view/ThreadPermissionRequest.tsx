@@ -423,7 +423,7 @@ export function ThreadPermissionRequestPanel({
     {shift && stop
       ? <PrimaryButton type="button" shape="circle" aria-label={stop.label} {...tooltip(stop.label)} disabled={stop.disabled}
         pendingHalo={stop.pending} onClick={stop.run}><SquareIcon size={18} /></PrimaryButton>
-      : <PrimaryButton type="button" shape="circle" aria-label="Deny" {...tooltip(stop ? "Deny (hold Shift to stop)" : "Deny")}
+      : <PrimaryButton type="button" shape="circle" aria-label="Deny" {...tooltip(stop ? "Deny · Shift to stop" : "Deny")}
         disabled={Boolean(deciding)} pendingHalo={deciding === "deny"} onClick={() => { void decide("deny"); }}>
         <XIcon size={20} />
       </PrimaryButton>}
@@ -613,7 +613,7 @@ export function ThreadPermissionDecisionCard({ subject, agents = null, reason, a
     {subject.requester && subject.requester !== agents?.threadId ? <span className="shrink-0 text-fg/muted">
       for <ThreadRequester agents={agents} threadId={subject.requester} />
     </span> : null}
-    {reason && subject.kind !== "network" ? <span className="min-w-0 flex-1 truncate text-fg/muted" {...tooltip(reason)}>{reason}</span> : null}
+    {reason && subject.kind !== "network" ? <span className="min-w-0 flex-1 truncate text-fg/muted" {...tooltip(reason, { whenClipped: true })}>{reason}</span> : null}
   </>;
   if (subject.kind === "mcpSubscription") {
     return <SubscriptionRecord agents={agents} icon={approved ? <CheckIcon size={16} /> : <XIcon size={16} />}

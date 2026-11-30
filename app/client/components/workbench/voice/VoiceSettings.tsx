@@ -6,6 +6,7 @@ import { useContext, useEffect, useSyncExternalStore } from "react";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
 import type VoiceSettingsController from "../../../workbench/voice/VoiceSettingsController";
+import type { VoiceSettingsSnapshot } from "../../../workbench/voice/VoiceSettingsController";
 import WorkbenchClientContext from "../workbench-client-context";
 import LoaderIcon from "../LoaderIcon";
 import { OptionCard } from "../../ui/OptionCards";
@@ -13,7 +14,13 @@ import SettingsCard, { SettingsCardRow } from "../../ui/SettingsCard";
 import WorkbenchCheckbox from "../WorkbenchCheckbox";
 import WorkbenchModelMenu from "../WorkbenchModelMenu";
 import { CheckIcon, ChevronDownIcon, HarnessIcon } from "../workbench-icons";
+import StateTooltip from "../../ui/StateTooltip";
 import { tooltip } from "../../ui/tooltip-attributes";
+
+/** States the status glyph shows; off and failed show none (failures say why in their own row). */
+const VOICE_STATUS_LABELS: Partial<Record<VoiceSettingsSnapshot["status"], string>> = {
+  loading: "Loading voice settings", saving: "Saving", preparing: "Preparing the model", ready: "Ready to dictate",
+};
 
 function useVoiceSettings() {
   return useContext(WorkbenchClientContext)?.mounted?.voice?.settings ?? null;
@@ -51,6 +58,7 @@ function VoiceModel({ controller }: { controller: VoiceSettingsController }) {
     ? state.catalogues[selection.harness]?.find(option => matchesWorkbenchModelOption(option, selection.model))
     : undefined;
   const pending = state.status === "loading" || state.status === "saving" || state.status === "preparing";
+  const statusLabel = VOICE_STATUS_LABELS[state.status];
   return <SettingsCard label="Voice">
     <SettingsCardRow label="Model">
       <WorkbenchModelMenu
@@ -66,8 +74,11 @@ function VoiceModel({ controller }: { controller: VoiceSettingsController }) {
         </span>
         <ChevronDownIcon size={14} className="shrink-0 text-fg/muted" />
       </WorkbenchModelMenu>
-      <span role="status" aria-label={`Voice ${state.status}`} {...tooltip(state.status)}
-        className="inline-flex size-4 items-center justify-center text-fg/muted">
+      <span role="status" aria-label={`Voice ${state.status}`} className="inline-flex size-4 items-center justify-center text-fg/muted"
+        {...tooltip(statusLabel ? <StateTooltip states={[{
+          icon: pending ? <LoaderIcon className="text-fg/muted" size={14} /> : <CheckIcon className="text-success" size={14} />,
+          label: statusLabel,
+        }]} /> : null)}>
         {pending ? <LoaderIcon size={12} /> : state.status === "ready" ? <CheckIcon size={14} className="text-success" /> : null}
       </span>
       <span className="ml-auto text-base">

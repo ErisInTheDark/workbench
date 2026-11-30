@@ -184,7 +184,7 @@ export default function WorkbenchNewProjectView ({ route }: WorkbenchRouteViewPr
       <div className="mt-6 flex items-center justify-between gap-3 pb-10 pt-3">
         <p
           role={error ? "alert" : "status"}
-          {...tooltip(error || status || shownDestination)}
+          {...tooltip(error || status || shownDestination, { whenClipped: true })}
           className={`m-0 min-w-0 truncate ${error ? "text-danger" : "text-fg/muted"}`}
         >{error || status || shownDestination}</p>
         <PrimaryButton type="submit" className="shrink-0" disabled={!destination || creating} pendingHalo={creating}>

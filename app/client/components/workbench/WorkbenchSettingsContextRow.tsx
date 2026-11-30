@@ -20,6 +20,7 @@ export default function WorkbenchSettingsContextRow ({
 }) {
   return <PressDragMenu
     label={`Choose ${label.toLowerCase()}`}
+    tooltip={null}
     items={options.map(option => ({
       id: option.id,
       checked: option.id === value,

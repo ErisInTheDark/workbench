@@ -20,7 +20,7 @@ export default function ComposerAttachments({ attachments, compact, disabled, on
       <ThreadLightboxImage alt={`Attached image ${index + 1}`} buttonClassName="h-full w-full rounded-[0.95rem]"
         imageClassName="h-full w-full object-cover" src={attachment.url} />
       <button type="button" disabled={disabled || !onReference} draggable={!disabled && Boolean(onReference)}
-        aria-label={`Mention attachment ${index + 1}`} {...tooltip(`Insert or drag #[attach:${index + 1}]`)}
+        aria-label={`Mention attachment ${index + 1}`} {...tooltip(`Mention attachment ${index + 1}`)}
         className="
           absolute top-1.5 left-1.5 z-10 inline-flex h-7 min-w-7 items-center justify-center rounded-full px-1.5
           text-sm font-medium text-black/65 cursor-grab transition

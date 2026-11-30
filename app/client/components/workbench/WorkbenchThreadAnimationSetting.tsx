@@ -58,6 +58,7 @@ export default function WorkbenchThreadAnimationSetting({ onError }: { onError: 
     </div>
     <PressDragMenu
       label={`Thread animation: ${current?.label ?? value}`}
+      tooltip={null}
       align="start"
       disabled={unavailable}
       flushItems

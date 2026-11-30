@@ -8,22 +8,21 @@ import type { ReactNode } from "react";
 import type { WorkbenchStatsTab } from "workbench-shared/workbench/navigation/workbench-route";
 import type { StatsPricing, WorkbenchStatsRange } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import RadioRow from "../../ui/RadioRow";
-import { tooltip } from "../../ui/tooltip-attributes";
 import WorkbenchProjectControl from "../WorkbenchProjectControl";
 import useStats from "./use-stats";
 import WorkbenchStatsStatus from "./WorkbenchStatsStatus";
 import { formatStatsBucket, providerLabel } from "./stats-formatters";
 
-const RANGES: ReadonlyArray<{ label: string; tooltip: string; value: WorkbenchStatsRange }> = [
-  { label: "7d", tooltip: "Last 7 days", value: "7d" },
-  { label: "2w", tooltip: "Last 2 weeks", value: "14d" },
-  { label: "30d", tooltip: "Last 30 days", value: "30d" },
-  { label: "90d", tooltip: "Last 90 days", value: "90d" },
-  { label: "1y", tooltip: "Last year, by week", value: "365d" },
+const RANGES: ReadonlyArray<{ label: string; ariaLabel: string; value: WorkbenchStatsRange }> = [
+  { label: "7d", ariaLabel: "Last 7 days", value: "7d" },
+  { label: "2w", ariaLabel: "Last 2 weeks", value: "14d" },
+  { label: "30d", ariaLabel: "Last 30 days", value: "30d" },
+  { label: "90d", ariaLabel: "Last 90 days", value: "90d" },
+  { label: "1y", ariaLabel: "Last year, by week", value: "365d" },
 ];
 
-const PRICINGS: ReadonlyArray<{ label: string; tooltip: string; value: StatsPricing }> = [
-  { label: "API prices", tooltip: "Every model at its API list price", value: "api" },
+const PRICINGS: ReadonlyArray<{ label: string; tooltip?: string; value: StatsPricing }> = [
+  { label: "API prices", value: "api" },
   { label: "Sub prices", tooltip: "Subscription models scaled to what their plan bought", value: "subscription" },
 ];
 
@@ -32,7 +31,6 @@ function FilterChip({ children, onClear }: { children: ReactNode; onClear: () =>
     <button
       className="group inline-flex max-w-64 items-center gap-1.5 rounded-full bg-fg/7 py-0.5 pl-2.5 pr-1.5 text-[0.74rem] font-medium text-text hover:bg-fg/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
       onClick={onClear}
-      {...tooltip("Remove filter")}
       type="button"
     >
       <span className="truncate">{children}</span>
@@ -72,9 +70,10 @@ export default function WorkbenchStatsControls({ error, tab }: { error: string; 
             options={[
               {
                 disabled: !scope.references.length, label: `Selected · ${selectedLabel}`,
-                tooltip: scope.labels.join(", ") || "No selected projects", value: "selected",
+                tooltip: !scope.labels.length ? "No selected projects" : scope.labels.length > 1 ? scope.labels.join(", ") : undefined,
+                value: "selected",
               },
-              { label: "All projects", tooltip: "Every project on every machine", value: "all" },
+              { label: "All projects", value: "all" },
             ]}
             value={mode}
           />
@@ -82,7 +81,7 @@ export default function WorkbenchStatsControls({ error, tab }: { error: string; 
         <RadioRow
           ariaLabel="Statistics range"
           onChange={stats.setRange}
-          options={RANGES.map(({ label, tooltip: hover, value }) => ({ ariaLabel: hover, label, tooltip: hover, value }))}
+          options={RANGES}
           value={range}
         />
         {usageFilters ? (

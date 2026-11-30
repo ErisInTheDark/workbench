@@ -38,7 +38,7 @@ export function WorkbenchSearchExcerpt({ result }: { result: Extract<WorkbenchSe
   const text = result.excerpt?.text ?? result.detail;
   if (!text) return null;
   return (
-    <span className="line-clamp-2 break-words leading-[1.45]" {...tooltip(text)}>
+    <span className="line-clamp-2 break-words leading-[1.45]" {...tooltip(text, { whenClipped: true })}>
       {result.excerpt ? <span className="font-medium text-text/80">{result.excerpt.role === "user" ? "You" : "Agent"} · </span> : null}
       {text}
     </span>
@@ -71,7 +71,6 @@ export default function WorkbenchSearchResultItem({
       id={id}
       onClick={onActivate}
       role="option"
-      {...tooltip(thread ? undefined : result.detail)}
       type="button"
     >
       <svg
@@ -87,7 +86,7 @@ export default function WorkbenchSearchResultItem({
       <span className="relative flex min-w-0 items-center gap-1.5">
         <span aria-hidden="true" className="inline-flex shrink-0 items-center text-fg/muted"><Icon size={iconSize} /></span>
         <span className={`min-w-0 truncate ${selected ? "font-semibold" : "font-medium"}`}>{result.title}</span>
-        {thread ? null : <span className="min-w-0 flex-1 truncate text-[0.72rem] text-fg/muted">{result.detail}</span>}
+        {thread ? null : <span className="min-w-0 flex-1 truncate text-[0.72rem] text-fg/muted" {...tooltip(result.detail, { whenClipped: true })}>{result.detail}</span>}
       </span>
       {thread ? (
         <span className="relative min-w-0 pb-0.5 pl-[1.375rem] text-[0.72rem] text-fg/muted">

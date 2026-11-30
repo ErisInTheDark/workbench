@@ -60,7 +60,7 @@ function LiveSkillCallComponent({ fallback, item, skill }: SkillCallComponentPro
   } : null);
   if (state.status === "failed") {
     return <>
-      <p className="m-0 text-[0.78em] leading-[1.6] text-fg/muted" {...tooltip(state.error)}>{skill.component} could not render: {state.error.slice(0, 300)}</p>
+      <p className="m-0 text-[0.78em] leading-[1.6] text-fg/muted" {...tooltip(state.error.length > 300 ? state.error : null)}>{skill.component} could not render: {state.error.slice(0, 300)}</p>
       {fallback}
     </>;
   }

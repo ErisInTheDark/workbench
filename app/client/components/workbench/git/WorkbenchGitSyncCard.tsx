@@ -11,7 +11,9 @@ import type { PresentationDraftReference } from "workbench-shared/state/workbenc
 import { WorkspaceGitPeers, type GitPeerPullMode, type GitPeerStatus } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { useGitPeerState, type WorkbenchGitPeerOutcome, type WorkbenchGitUpstreamOutcome } from "../../../workbench/git/WorkbenchGitPeerState";
+import Keybind from "../../ui/Keybind";
 import PrimaryButton from "../../ui/PrimaryButton";
+import StateTooltip from "../../ui/StateTooltip";
 import { tooltip } from "../../ui/tooltip-attributes";
 import { displayFolderPath } from "../new-project/folder-picker-state";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
@@ -25,6 +27,11 @@ import WorkbenchGitSyncButton from "./WorkbenchGitSyncButton";
 import TickText from "../../ui/TickText";
 import { swapMotionClassName } from "../../../tailwind/enter-motion-classes";
 import useSidebarMotion from "../sidebar/use-sidebar-motion";
+
+const REWRITTEN_TOOLTIP = <StateTooltip
+  states={[{ icon: <TriangleAlertIcon className="text-attention" size={14} />, label: "History rewritten here" }]}
+  hint={<><Keybind keys={["Shift"]} /> force pushes</>}
+/>;
 
 const SYNC_ROW = "flex min-h-8 items-center gap-2 px-1 text-[0.84rem] leading-5";
 const BUTTON = "!shrink-0 [&>span:first-of-type]:!inset-[3px]";
@@ -166,7 +173,7 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
           {label(`${peer.hostname}:${displayFolderPath(peer.rootPath)}`, problem ?? `${peer.hostname}:${peer.rootPath}`, "text-fg/muted")}
           {force && peer.state === "current" ? (
             <span className={`inline-flex shrink-0 text-attention ${swapMotionClassName}`} aria-label="Rewritten history"
-              {...tooltip("History was rewritten here. Hold Shift to force push.", { placement: "right" })}>
+              {...tooltip(REWRITTEN_TOOLTIP, { placement: "right" })}>
               <TriangleAlertIcon size={14} />
             </span>
           ) : null}

@@ -2,6 +2,7 @@
  * Exports:
  * - default ThreadProfileEditor: profile customisation popup sharing authoritative profile settings.
  * - formatProfileContext: context cap label without losing 1K precision.
+ * - FastModeTooltip: hover content naming whether a fast mode toggle is on.
  */
 "use client";
 import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -16,6 +17,7 @@ import { useWorkbenchClientState, useWorkbenchClientStateController } from "../w
 import { ReloadIcon, ZapIcon } from "../workbench-icons";
 import { useWorkbenchComposerProfiles } from "../WorkbenchComposerProfileContext";
 import IconButton from "../../ui/IconButton";
+import StateTooltip from "../../ui/StateTooltip";
 import WorkbenchPopover from "../WorkbenchPopover";
 import PressDragSlider from "../../ui/PressDragSlider";
 import { sliderAccentColour, sliderSpectrumColour } from "../../ui/slider-colours";
@@ -26,6 +28,10 @@ import ThreadModelPicker from "./ThreadModelPicker";
 import type ThreadProfileEditorController from "./ThreadProfileEditorController";
 import type { ProfileEditorSection } from "./ThreadProfileEditorController";
 import ThreadProfilePicker from "./ThreadProfilePicker";
+
+export function FastModeTooltip ({ on }: { on: boolean }) {
+  return <StateTooltip states={[{ icon: <ZapIcon className={on ? "fill-current text-text" : "text-fg/muted"} size={14} />, label: on ? "Fast mode on" : "Fast mode off" }]} />;
+}
 
 export function formatProfileContext (tokens: number) {
   return tokens >= 1_000_000 ? `${Number((tokens / 1_000_000).toFixed(3))}M` : `${Math.round(tokens / 1000)}K`;
@@ -183,7 +189,7 @@ export default function ThreadProfileEditor ({
           {showsFastMode ? <IconButton
             size="small"
             label={settings.serviceTier === "fast" ? "Turn fast mode off" : "Turn fast mode on"}
-            tooltip={settings.serviceTier === "fast" ? "Fast mode is on" : "Fast mode is off"}
+            tooltip={<FastModeTooltip on={settings.serviceTier === "fast"} />}
             aria-pressed={settings.serviceTier === "fast"}
             className="row-span-2 self-center ml-auto text-text"
             onClick={() => update({ serviceTier: settings.serviceTier === "fast" ? null : "fast" })}
