@@ -1,17 +1,24 @@
 /*
  * Exports:
  * - QuestionOption: one answer to a Question: `[value, label]` or `[value, label, hint]`.
+ * - QuestionRange: a Question's continuous answer: bounds, step, starting value and shown unit.
  * - QuestionRow: a question's label and its answer pills; shared by Question and Options.
- * - Question: one labelled design question; its pick is synced under `id`, which `useVisVariant(id, ...)` in real
- *   components reads directly, so a mockup needs no glue between the question and what it changes.
+ * - Question: one labelled design question answered by option pills or a slider; its pick is synced under `id`, which
+ *   `useVisVariant(id, ...)` or `useVisValue(id, ...)` in real components reads directly, so a mockup needs no glue
+ *   between the question and what it changes.
  * - QuestionGroup: lays out one story's questions, stacked or in a row, or shrunk to their current picks on one line.
  * - questionCount: how many Questions a questions node holds, through fragments.
  */
 import { Children, createContext, Fragment, isValidElement, useContext, type ReactNode } from "react";
+import PressDragSlider from "../ui/PressDragSlider";
 import RadioRow from "../ui/RadioRow";
+import { sliderAccentColour } from "../ui/slider-colours";
 import { useVisState } from "./vis-bridge";
 
 export type QuestionOption = readonly [value: string, label: ReactNode, hint?: string];
+
+/** A continuous answer: the picked number is synced under the question's id; `unit` suffixes its shown value. */
+export interface QuestionRange { min: number; max: number; step: number; initial: number; unit?: string }
 
 type QuestionMode = "stack" | "row" | "line";
 
@@ -54,17 +61,51 @@ function QuestionPick({ label, picked }: { label: string; picked: ReactNode }) {
   );
 }
 
-export function Question({ id, label, options }: {
-  /** The control id, and the exploration id real components pass to `useVisVariant`. */
-  id: string;
-  label: string;
-  options: readonly QuestionOption[];
-}) {
+function OptionsQuestion({ id, label, options }: { id: string; label: string; options: readonly QuestionOption[] }) {
   const mode = useContext(QuestionModeContext);
   const [picked, setPicked] = useVisState(id, options[0]?.[0] ?? "");
   const shown = options.find(([value]) => value === picked) ?? options[0];
   if (mode === "line") return <QuestionPick label={label} picked={shown?.[1]} />;
   return <QuestionRow label={label} onPick={setPicked} options={options} picked={shown?.[0] ?? ""} />;
+}
+
+function RangeQuestion({ id, label, range }: { id: string; label: string; range: QuestionRange }) {
+  const mode = useContext(QuestionModeContext);
+  const [value, setValue] = useVisState(id, range.initial);
+  const decimals = String(range.step).split(".")[1]?.length ?? 0;
+  const format = (next: number) => `${Number(next.toFixed(decimals))}${range.unit ?? ""}`;
+  if (mode === "line") return <QuestionPick label={label} picked={format(value)} />;
+  const column = mode === "stack";
+  return (
+    <div className={`
+      flex min-w-0 flex-col gap-0.5
+      ${column ? "@md/questions:grid @md/questions:grid-cols-[minmax(6rem,9rem)_1fr] @md/questions:items-center @md/questions:gap-3" : "min-w-48"}
+    `}>
+      <span className="text-[0.84rem] font-semibold leading-5 text-text">{label}</span>
+      <PressDragSlider
+        colour={sliderAccentColour}
+        format={format}
+        label={label}
+        max={range.max}
+        min={range.min}
+        onChange={setValue}
+        presentation="inline"
+        step={range.step}
+        value={value}
+        valueOptions={[range.min, range.max, range.max - range.step].map(format)}
+      />
+    </div>
+  );
+}
+
+export function Question({ id, label, ...answers }: {
+  /** The control id, and the exploration id real components pass to `useVisVariant` or `useVisValue`. */
+  id: string;
+  label: string;
+} & ({ options: readonly QuestionOption[] } | { range: QuestionRange })) {
+  return "range" in answers
+    ? <RangeQuestion id={id} label={label} range={answers.range} />
+    : <OptionsQuestion id={id} label={label} options={answers.options} />;
 }
 
 export function QuestionGroup({ children, mode }: { children: ReactNode; mode: QuestionMode }) {
