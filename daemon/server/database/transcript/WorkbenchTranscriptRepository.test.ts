@@ -3360,6 +3360,20 @@ test("an unreferenced start adopts the running echo instead of duplicating it", 
   }
 });
 
+test("a Workbench compaction retires an older one left open in its turn instead of adopting it", () => {
+  const { database, repository } = createRepository();
+  const stranded = fixtureIdentitySchemas.WorkbenchItemIdSchema.parse("00000000-0000-4000-8000-000000000097");
+  const next = fixtureIdentitySchemas.WorkbenchItemIdSchema.parse("00000000-0000-4000-8000-000000000096");
+  try {
+    repository.settle([threadObservation(), liveTurn("live", 0), compaction("started", 100, { itemId: stranded })]);
+    repository.settle([compaction("started", 200, { itemId: next })]);
+    repository.settle([compaction("completed", 250, { itemId: next })]);
+    assert.deepEqual(readCompactions(repository).map(({ status }) => status), ["failed", "completed"]);
+  } finally {
+    database.close();
+  }
+});
+
 test("a turn's end is reported once, whether it arrives alone or inside a provider scope", () => {
   const { database, repository } = createRepository();
   try {

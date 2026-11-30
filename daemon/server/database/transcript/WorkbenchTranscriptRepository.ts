@@ -1801,8 +1801,8 @@ export default class WorkbenchTranscriptRepository {
   }
 
   /**
-   * Workbench owns compaction items. A report lands on its referenced item; an unreferenced start adopts its
-   * turn's running echo and an unreferenced end settles the thread's open compaction; otherwise it creates the
+   * Workbench owns compaction items. A report lands on the item its item id or reference names; an anonymous start adopts
+   * its turn's running echo and an anonymous end settles the thread's open compaction; otherwise it creates the
    * item. Settled compactions never change again, an end with nothing open needs a reference or a measured
    * duration as evidence before it creates one, and a new start retires any older compaction left open.
    */
@@ -1838,8 +1838,10 @@ export default class WorkbenchTranscriptRepository {
       threadId, turnId, itemId: ItemReferenceSchema.parse(reference),
     });
     const openItems = this.#openContextCompactions(threadId);
-    const open = reference !== null ? null
-      : (phase === "started" ? openItems.filter(item => item.turn_id === turnId) : openItems).at(-1) ?? null;
+    const anonymous = !observation.itemId && reference === null;
+    const open = anonymous
+      ? (phase === "started" ? openItems.filter(item => item.turn_id === turnId) : openItems).at(-1) ?? null
+      : null;
     const existing = referenced ? this.#findItem(threadId, referenced.itemId) : open;
     const failedReplacement = existing && observation.itemId && phase === "failed" && settlementMode === "live"
       && this.#contextCompactionState(existing.id) === "completed"
