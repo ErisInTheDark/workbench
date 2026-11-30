@@ -77,6 +77,7 @@
  * - TagIcon: markdown mark tag glyph.
  * - GripVerticalIcon: drag handle for reorderable rows.
  * - FileIcon/FileTextIcon/FileCodeIcon/FileImageIcon: file kind glyphs for tabs and explorer rows.
+ * - FileImportIcon: something that comes from a file outside Workbench.
  * - DiffIcon: git change markers toggle.
  * - FoldVerticalIcon/UnfoldVerticalIcon/Undo2Icon/FlagIcon, with FoldWorkedRunIcon/UnfoldWorkedRunIcon/ReapplyTitleIcon/TitleCommandIcon aliases: thread workflow glyphs.
  * - FlagFilledIcon: thread goal glyph once a goal is set.
@@ -1139,6 +1140,16 @@ function FileOutlineIcon({ children, ...props }: IconProps) {
 
 export function FileIcon(props: IconProps) {
   return <FileOutlineIcon {...props} />;
+}
+
+export function FileImportIcon(props: IconProps) {
+  return <SvgIcon {...props}>
+    <path d="M14 2a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2" />
+    <path d="M4 9V4a2 2 0 0 1 2-2h8" />
+    <path d="M14 2v5a1 1 0 0 0 1 1h5" />
+    <path d="M4 14.5h8" />
+    <path d="M7.5 11 4 14.5 7.5 18" />
+  </SvgIcon>;
 }
 
 export function FileTextIcon(props: IconProps) {

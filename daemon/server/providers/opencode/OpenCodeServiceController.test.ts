@@ -440,6 +440,35 @@ test("raises OpenCode's tool output cut unless the user's inline config already 
   assert.deepEqual(await toolOutput({ tool_output: { max_lines: 10 } }), { max_lines: 10 });
 });
 
+test("layers Workbench's generated provider config over the user's, unless the user already chose an explicit config file", async () => {
+  const launch = async (environment: NodeJS.ProcessEnv) => {
+    let ensureOptions: EnsureOptions | undefined;
+    const controller = new OpenCodeServiceController({ resolveRuntime: testRuntime,
+      prepareServiceDirectory: async () => undefined,
+      environment,
+      ensureService: async options => {
+        ensureOptions = options;
+        return { url: "http://127.0.0.1:4096" };
+      },
+      createClient: () => ({
+        model: modelApi,
+        plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) },
+      } as never),
+      stopService: async () => undefined,
+    });
+    await controller.acquire();
+    await controller.dispose();
+    return { env: ensureOptions?.env, config: controller.workbenchConfig };
+  };
+  const dataRoot = path.resolve("workbench-opencode-config-test");
+  const owned = await launch({ WORKBENCH_DATA_ROOT: dataRoot });
+  assert.deepEqual(owned.config, { file: path.join(dataRoot, "daemon", "providers", "opencode", "workbench-opencode.json") });
+  assert.equal(owned.env?.OPENCODE_CONFIG, path.join(dataRoot, "daemon", "providers", "opencode", "workbench-opencode.json"));
+  const user = await launch({ WORKBENCH_DATA_ROOT: dataRoot, OPENCODE_CONFIG: "/home/me/team-opencode.json" });
+  assert.equal(user.env?.OPENCODE_CONFIG, undefined);
+  assert.equal("blocked" in user.config, true);
+});
+
 test("stops a dedicated service that did not load the Workbench companion", async () => {
   const controller = new OpenCodeServiceController({ resolveRuntime: testRuntime,
     prepareServiceDirectory: async () => undefined,

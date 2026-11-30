@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - providerRequestHandlers: daemon handlers for provider models, context capabilities, account limits, account sign-in, sandbox
+ * - providerRequestHandlers: daemon handlers for provider models, user-configured models and providers, context capabilities, account limits, account sign-in, sandbox
  *   networking, Windows sandbox setup, provider runtime installs, installation updates and installation records.
  */
 import type { z } from "workbench-shared/schema";
@@ -9,6 +9,7 @@ import {
   ProviderAccountRequestSchema, ProviderSignInAttemptRequestSchema, ProviderSignInCodeRequestSchema,
   ProviderSignInStartRequestSchema, ProviderSignOutRequestSchema,
 } from "workbench-shared/workbench/provider/provider-account-sign-in";
+import { ProviderCustomModelsUpdateSchema } from "workbench-shared/workbench/provider/provider-custom-models";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { ProviderRuntimeInstallRequestSchema } from "workbench-shared/workbench/provider/provider-runtime";
 import { WorkbenchSandboxNetworkUpdateSchema } from "workbench-shared/workbench/provider/provider-settings";
@@ -101,6 +102,17 @@ export const providerRequestHandlers = defineDaemonRequestHandlers({
       ? await capability.update({ scope: "global", enabled: input.enabled, ...(projectId ? { projectId } : {}) })
       : await capability.update({ scope: "project", enabled: input.enabled, projectId: projectId! });
     return { data: [{ ...updated, provider: key }] };
+  },
+  "provider/custom-models/read": async (params, context) => {
+    parse(ProviderAccountRequestSchema, params);
+    return { data: await provider(params, context).provider.configuration.customModels?.read() ?? null };
+  },
+  "provider/custom-models/update": async (params, context) => {
+    const parsed = ProviderCustomModelsUpdateSchema.safeParse(params);
+    if (!parsed.success) throw new InvalidParamsError(parsed.error.issues[0]?.message ?? "Invalid model settings update.");
+    const capability = provider(params, context).provider.configuration.customModels;
+    if (!capability) throw new InvalidParamsError("The provider has no configurable models.");
+    return await capability.update(parsed.data.edits);
   },
   "windows-sandbox/read": async (_params, context) => await windowsSandbox(context).status(),
   "windows-sandbox/set-up": async (_params, context) => await windowsSandbox(context).setUp(),

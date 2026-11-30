@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchProviderSettings: one row per provider on the selected daemon: install its Workbench-managed runtime when it has one
- *   (through the daemon's shared runtime store, so other rows see the same installs), then sign its accounts in and out.
+ *   (through the daemon's shared runtime store, so other rows see the same installs), sign its accounts in and out, and edit its
+ *   user-configured models and providers.
  */
 "use client";
 
@@ -18,7 +19,9 @@ import { iconButtonClassName } from "../ui/IconButton";
 import PressDragMenu from "../ui/PressDragMenu";
 import PrimaryButton from "../ui/PrimaryButton";
 import ProviderRuntimeStatusRow from "./ProviderRuntimeStatusRow";
-import ProviderSignInPanel, { type ProviderKeyTarget } from "./ProviderSignInPanel";
+import ProviderCustomModelsController from "../../workbench/ProviderCustomModelsController";
+import type { ProviderKeyTarget } from "./ProviderKeyForm";
+import ProviderSignInPanel from "./ProviderSignInPanel";
 import SettingsRecheckButton from "./SettingsRecheckButton";
 import { IconLabel, SettingsMenuItem } from "./settings-row-labels";
 import useProviderRuntimes from "./use-provider-runtimes";
@@ -53,8 +56,9 @@ function accountView(provider: WorkbenchProviderKey, account: ProviderAccountSta
   return { tone: "action", status: `Not signed in${build}`, detail: `Sign in to use ${label} in threads on this daemon.` };
 }
 
-function ProviderRow({ provider, runtime, installing, checking, account, controller, onInstall, onRecheck }: {
+function ProviderRow({ provider, runtime, installing, checking, account, controller, models, onInstall, onRecheck }: {
   provider: WorkbenchProviderKey;
+  models: ProviderCustomModelsController;
   /** Null for providers without a Workbench-installed runtime. */
   runtime: ProviderRuntimeStatus | null;
   installing: boolean;
@@ -65,6 +69,7 @@ function ProviderRow({ provider, runtime, installing, checking, account, control
   onRecheck: () => void;
 }) {
   const [keyTarget, setKeyTarget] = useState<ProviderKeyTarget | null>(null);
+  const modelState = useSyncExternalStore(models.subscribe, models.getSnapshot, models.getSnapshot);
   const label = providerLabels[provider];
   const runtimeReady = !runtime || (runtime.state === "ready" && !installing);
   if (!runtimeReady && runtime) {
@@ -94,7 +99,7 @@ function ProviderRow({ provider, runtime, installing, checking, account, control
   return <WorkbenchSettingsStatusRow label={label} tone={view.tone} status={view.status} detail={view.detail} error={error}
     body={<ProviderSignInPanel provider={provider} controller={controller} busy={busy} attempt={attempt}
       integrations={snapshot?.integrations.filter(integration => !integration.primary) ?? []}
-      keyTarget={keyTarget} onKey={setKeyTarget} onKeyDone={() => setKeyTarget(null)} />}>
+      models={modelState.snapshot ? models : null} keyTarget={keyTarget} onKeyDone={() => setKeyTarget(null)} />}>
     {primary?.signedIn && primary.accountLabel
       ? <WorkbenchAccountName name={AccountName.mask(primary.accountLabel)} className="text-[0.78em] text-success" />
       : null}
@@ -124,6 +129,12 @@ export default function WorkbenchProviderSettings({ daemon }: { daemon: Workbenc
   const runtimes = useProviderRuntimes(daemon);
   const accounts = useMemo(() => new ProviderAccountController(daemon.providerAccounts), [daemon]);
   useEffect(() => () => accounts.dispose(), [accounts]);
+  const customModels = useMemo(() => Object.fromEntries(installedProviderKeys.map(provider =>
+    [provider, new ProviderCustomModelsController({
+      ...daemon.providerCustomModels,
+      catalogue: async (key, forceRefresh) => (await daemon.models.list(key, { forceRefresh })).data,
+    }, provider)])) as Record<WorkbenchProviderKey, ProviderCustomModelsController>, [daemon]);
+  useEffect(() => () => { for (const models of Object.values(customModels)) models.dispose(); }, [customModels]);
   const states = useSyncExternalStore(accounts.subscribe, accounts.getSnapshot, accounts.getSnapshot);
   const runtimeOf = (provider: WorkbenchProviderKey) => {
     const key = runtimeKey(provider);
@@ -135,11 +146,16 @@ export default function WorkbenchProviderSettings({ daemon }: { daemon: Workbenc
     return !key || (runtimeOf(provider)?.state === "ready" && !runtimes.installing.has(key));
   }).join(",");
   useEffect(() => {
-    for (const provider of readyKey ? readyKey.split(",") : []) void accounts.refresh(provider);
-  }, [accounts, readyKey]);
+    for (const provider of readyKey ? readyKey.split(",") as WorkbenchProviderKey[] : []) {
+      void accounts.refresh(provider);
+      void customModels[provider].refresh();
+    }
+  }, [accounts, customModels, readyKey]);
   const recheck = (provider: WorkbenchProviderKey) => {
     runtimes.check();
-    if (readyKey.split(",").includes(provider)) void accounts.refresh(provider);
+    if (!readyKey.split(",").includes(provider)) return;
+    void accounts.refresh(provider);
+    void customModels[provider].refresh();
   };
 
   if (!runtimes.snapshot) {
@@ -154,6 +170,7 @@ export default function WorkbenchProviderSettings({ daemon }: { daemon: Workbenc
       return <ProviderRow key={provider} provider={provider} runtime={runtimeOf(provider)}
         installing={key !== null && runtimes.installing.has(key)} checking={runtimes.checking}
         account={states[provider] ?? accounts.state(provider)} controller={accounts}
+        models={customModels[provider]}
         onInstall={() => { if (key) runtimes.install(key); }} onRecheck={() => recheck(provider)} />;
     })}
     {runtimes.error ? <p role="alert" className="m-0 px-3 text-[0.78em] leading-[1.55] text-danger">{runtimes.error}</p> : null}

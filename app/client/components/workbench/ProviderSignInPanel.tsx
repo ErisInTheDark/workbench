@@ -1,23 +1,22 @@
 /*
  * Exports:
- * - ProviderKeyTarget: the integration and key method a key form connects.
- * - default ProviderSignInPanel: a provider row's body: the pending sign-in link, code and paste box, a key form, and other integrations.
+ * - default ProviderSignInPanel: a provider row's body: the pending sign-in link, code and paste box, the primary key form, and its
+ *   folded list of sub-providers with their accounts and models.
  */
 "use client";
 
 import { useState } from "react";
 import type { ProviderAccountIntegration, ProviderSignInAttempt } from "workbench-shared/workbench/provider/provider-account-sign-in";
 import type ProviderAccountController from "../../workbench/ProviderAccountController";
-import { AccountName } from "../../workbench/account-name";
+import type ProviderCustomModelsController from "../../workbench/ProviderCustomModelsController";
 import Disclosure from "../ui/Disclosure";
 import PrimaryButton from "../ui/PrimaryButton";
+import ProviderIntegrationList from "./ProviderIntegrationList";
+import ProviderKeyForm, { type ProviderKeyTarget } from "./ProviderKeyForm";
 import { IconLabel } from "./settings-row-labels";
 import WorkbenchCopyButton from "./WorkbenchCopyButton";
 import WorkbenchTextField from "./WorkbenchTextField";
 import { ExternalLinkIcon } from "./workbench-icons";
-import WorkbenchAccountName from "./WorkbenchAccountName";
-
-export interface ProviderKeyTarget { integrationId: string; methodId: string; label: string }
 
 type Props = { provider: string; controller: ProviderAccountController; busy: boolean };
 
@@ -53,61 +52,24 @@ function PendingAttempt({ provider, controller, busy, attempt }: Props & { attem
   </div>;
 }
 
-function KeyForm({ provider, controller, busy, target, onDone }: Props & { target: ProviderKeyTarget; onDone: () => void }) {
-  const [key, setKey] = useState("");
-  return <form className={`${section} sm:flex-row sm:flex-wrap sm:items-center`} onSubmit={event => {
-    event.preventDefault();
-    void controller.start(provider, target.integrationId, target.methodId, key.trim()).then(saved => { if (saved) onDone(); });
-  }}>
-    <WorkbenchTextField variant="dotted" type="password" className="min-w-0 flex-1 font-mono" aria-label={target.label}
-      placeholder={target.label} autoComplete="off" spellCheck={false} disabled={busy} value={key} onChange={event => setKey(event.target.value)} />
-    <span className="flex items-center gap-2">
-      <PrimaryButton type="submit" shape="compact" disabled={busy || !key.trim()}>Save</PrimaryButton>
-      <PrimaryButton shape="compact" disabled={busy} onClick={onDone}>Cancel</PrimaryButton>
-    </span>
-  </form>;
-}
-
-/** Every non-primary integration as a compact connect/disconnect list. */
-function OtherIntegrations({ provider, controller, busy, integrations, onKey }: Props & {
-  integrations: ProviderAccountIntegration[];
-  onKey: (target: ProviderKeyTarget) => void;
-}) {
-  return <Disclosure className="mt-2.5 border-t border-fg/8 pt-2" compactSummary stateId={`provider-integrations-${provider}`}
-    summary={<span className="text-[0.8rem]">Other integrations</span>}>
-    <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0 text-[0.82em]">
-      {integrations.map(integration => <li key={integration.id} className="flex flex-wrap items-center gap-2 rounded-lg px-1 py-1">
-        <span className="min-w-0 flex-1 text-text">
-          {integration.label}
-          {integration.signedIn ? <span className="ml-2 text-success">
-            {integration.accountLabel
-              ? <WorkbenchAccountName name={AccountName.mask(integration.accountLabel)} />
-              : "Connected"}
-          </span> : null}
-        </span>
-        {integration.signedIn
-          ? <PrimaryButton shape="compact" disabled={busy} onClick={() => { void controller.signOut(provider, integration.id); }}>Disconnect</PrimaryButton>
-          : integration.methods.map(method => <PrimaryButton key={method.id} shape="compact" disabled={busy} onClick={() => {
-            if (method.kind === "key") onKey({ integrationId: integration.id, methodId: method.id, label: `${integration.label} ${method.label}` });
-            else void controller.start(provider, integration.id, method.id);
-          }}>{method.label}</PrimaryButton>)}
-      </li>)}
-    </ul>
-  </Disclosure>;
-}
-
-export default function ProviderSignInPanel({ provider, controller, busy, attempt, integrations, keyTarget, onKey, onKeyDone }: Props & {
+export default function ProviderSignInPanel({ provider, controller, busy, attempt, integrations, models, keyTarget, onKeyDone }: Props & {
   attempt: ProviderSignInAttempt | null;
   /** Non-primary integrations; listed only when the provider has some. */
   integrations: ProviderAccountIntegration[];
+  /** The provider's configurable models; absent when it has none. */
+  models: ProviderCustomModelsController | null;
+  /** The primary integration's key form, opened from the row menu. */
   keyTarget: ProviderKeyTarget | null;
-  onKey: (target: ProviderKeyTarget) => void;
   onKeyDone: () => void;
 }) {
   const props = { provider, controller, busy };
+  const connected = integrations.filter(integration => integration.signedIn).length;
   return <>
     {attempt?.state === "pending" ? <PendingAttempt {...props} attempt={attempt} /> : null}
-    {keyTarget ? <KeyForm {...props} target={keyTarget} onDone={onKeyDone} /> : null}
-    {integrations.length ? <OtherIntegrations {...props} integrations={integrations} onKey={onKey} /> : null}
+    {keyTarget ? <ProviderKeyForm {...props} target={keyTarget} onDone={onKeyDone} /> : null}
+    {integrations.length || models ? <Disclosure className="mt-2.5 border-t border-fg/8 pt-2" compactSummary stateId={`provider-integrations-${provider}`}
+      summary={<span className="text-[0.8rem]">Providers{connected ? <span className="text-fg/muted"> · {connected} connected</span> : null}</span>}>
+      <ProviderIntegrationList provider={provider} accounts={controller} busy={busy} integrations={integrations} models={models} />
+    </Disclosure> : null}
   </>;
 }

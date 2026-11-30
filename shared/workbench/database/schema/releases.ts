@@ -145,6 +145,7 @@ const databaseReleases = Object.freeze({
   compactionProviderSwitches: release(135, "a7a9ba6eff9f3a24d5083fa31123f1d215905b65f004854026a449939527d866"),
   mcpEventDeliveryDetails: release(136, "705e597d8d4e2318fda9983f1b72b45a61f1978e02637160e6e6e6517201ca38"),
   mcpEventTitles: release(137, "fb16d105cf9a4eecbb9b580e049de79dd97f682ff48bb6f247b4ab7d422e5848"),
+  openCodeProviderConfig: release(138, "71f68f034fb7890ab3d49cd43d8c6b57266380f7687358aa8f53e3f76768886d"),
 });
 
 export default databaseReleases;

@@ -5,6 +5,7 @@
  */
 import type { WorkbenchListModelsOptions, WorkbenchModelContextCapability, WorkbenchModelOption } from "workbench-shared/types";
 import type { WorkbenchProviderRegistration } from "workbench-shared/workbench/provider/provider-registrations";
+import type { ProviderCustomModelEdit, ProviderCustomModelsSnapshot } from "workbench-shared/workbench/provider/provider-custom-models";
 import type { WorkbenchProviderThreads } from "workbench-shared/workbench/provider/provider-thread";
 import type { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
 import type { WorkbenchProviderInteractions } from "workbench-shared/workbench/provider/provider-interaction";
@@ -42,6 +43,11 @@ export default interface WorkbenchProvider {
       read(): Promise<WorkbenchModelContextCapability[]>;
     };
     readonly models: { read(options?: WorkbenchListModelsOptions): Promise<WorkbenchModelOption[]> };
+    /** Models and providers the user adds to, overrides in or erases from the provider's own config, through a Workbench layer. */
+    readonly customModels?: {
+      read(): Promise<ProviderCustomModelsSnapshot>;
+      update(edits: readonly ProviderCustomModelEdit[]): Promise<ProviderCustomModelsSnapshot>;
+    };
     readonly guidance: { contains(sections: string[]): Promise<boolean[]> };
   };
 }

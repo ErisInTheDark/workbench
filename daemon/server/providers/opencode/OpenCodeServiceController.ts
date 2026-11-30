@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - WorkbenchOpenCodeClient: typed client for the user's companion-capable shared OpenCode service.
+ * - OpenCodeWorkbenchConfig: where the service loads Workbench's generated provider config from, or why it can't.
  * - OpenCodeServiceControllerOptions: injectable service discovery and client construction.
  * - default OpenCodeServiceController: own reload-safe companion service startup, suspension until rollback, replacement of
  *   an unreachable service, and model warming.
@@ -15,6 +16,8 @@ import resolveWorkbenchDataRoot from "workbench-shared/workbench-data-root";
 import type { WorkbenchListModelsOptions } from "workbench-shared/types";
 
 export type WorkbenchOpenCodeClient = OpenCodeClient;
+/** Workbench's generated provider config file, or why the service can't load one. */
+export type OpenCodeWorkbenchConfig = { file: string } | { blocked: string };
 type OpenCodeModelCatalog = {
   defaultModel: Awaited<ReturnType<WorkbenchOpenCodeClient["model"]["default"]>>["data"];
   models: Awaited<ReturnType<WorkbenchOpenCodeClient["model"]["list"]>>["data"];
@@ -39,6 +42,7 @@ function serviceEnvironment(
   environment: NodeJS.ProcessEnv,
   pluginSource: string,
   serviceStateHome: string,
+  workbenchConfig: OpenCodeWorkbenchConfig,
 ): Record<string, string> {
   const existing = environment.OPENCODE_CONFIG_CONTENT?.trim();
   let config: Record<string, unknown> = {};
@@ -60,6 +64,7 @@ function serviceEnvironment(
     ...(environment.OPENCODE_CONFIG_DIR ? { OPENCODE_CONFIG_DIR: environment.OPENCODE_CONFIG_DIR } : {}),
     ...(environment.OPENCODE_DB ? { OPENCODE_DB: environment.OPENCODE_DB } : {}),
     OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
+    ...("file" in workbenchConfig ? { OPENCODE_CONFIG: workbenchConfig.file } : {}),
     WORKBENCH_DATA_ROOT: resolveWorkbenchDataRoot({ environment }),
     XDG_STATE_HOME: serviceStateHome,
   };
@@ -150,12 +155,18 @@ export default class OpenCodeServiceController {
   private readonly dataRoot: string;
   private readonly serviceStateHome: string;
   private readonly serviceFile: string;
+  readonly workbenchConfig: OpenCodeWorkbenchConfig;
   private readonly modelCatalogs = new Map<string, OpenCodeModelCatalogEntry>();
 
   constructor(private readonly options: OpenCodeServiceControllerOptions) {
     const dataRoot = this.dataRoot = resolveWorkbenchDataRoot({ environment: options.environment ?? process.env });
     this.serviceStateHome = path.join(dataRoot, "daemon", "providers", "opencode", "state");
     this.serviceFile = path.join(this.serviceStateHome, "opencode", "service.json");
+    // OpenCode loads one explicit config file; a user's own choice keeps it and Workbench's layer steps aside.
+    const userFile = (options.environment ?? process.env).OPENCODE_CONFIG;
+    this.workbenchConfig = userFile
+      ? { blocked: `OpenCode already loads OPENCODE_CONFIG=${userFile}, so Workbench can't add its own provider config.` }
+      : { file: path.join(dataRoot, "daemon", "providers", "opencode", "workbench-opencode.json") };
   }
 
   async acquire(signal?: AbortSignal): Promise<WorkbenchOpenCodeClient> {
@@ -262,7 +273,7 @@ export default class OpenCodeServiceController {
     try {
       const endpoint = await (this.options.ensureService ?? Service.ensure)({
         command: [runtime.executable, "serve", "--service", "--port", "0"],
-        env: serviceEnvironment(this.options.environment ?? process.env, pluginSource, this.serviceStateHome),
+        env: serviceEnvironment(this.options.environment ?? process.env, pluginSource, this.serviceStateHome, this.workbenchConfig),
         file: this.serviceFile,
         onStart: () => {
           this.active = true;

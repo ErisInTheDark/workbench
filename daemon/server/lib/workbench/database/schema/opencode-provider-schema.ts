@@ -1,0 +1,45 @@
+/*
+ * Exports:
+ * - openCodeProviders: each OpenCode provider Workbench's config layer touches: `extend` adds to or overrides a provider defined
+ *   elsewhere, `custom` registers one, `erased` hides one.
+ * - openCodeProviderEndpoints: a provider's API style and base URL; required for `custom`, an override for `extend`.
+ * - openCodeProviderModels: models Workbench adds or renames (`set`), or hides (`erased`).
+ * - openCodeProviderSchemaHistory: OpenCode provider config storage history.
+ */
+import { defineTable, enumText, integer, primaryKey, text } from "workbench-shared/database/schema/schema-definition";
+import { createTable, defineSubsystemHistory, defineTableHistory, tableVersion } from "workbench-shared/database/schema/schema-history";
+import releases from "workbench-shared/workbench/database/schema/releases";
+
+const providers = defineTable("opencode_providers", {
+  provider_id: text().primaryKey(),
+  kind: enumText("extend", "custom", "erased").notNull(),
+  /** Display name override; null keeps the name defined elsewhere, or the id. */
+  name: text(),
+  created_at: integer().notNull().nonNegative(),
+});
+
+const endpoints = defineTable("opencode_provider_endpoints", {
+  provider_id: text().primaryKey().references(providers.name, "provider_id", { onDelete: "CASCADE" }),
+  api_style: enumText("openai-chat", "openai-responses", "anthropic").notNull(),
+  base_url: text().notNull(),
+});
+
+const models = defineTable("opencode_provider_models", {
+  provider_id: text().notNull().references(providers.name, "provider_id", { onDelete: "CASCADE" }),
+  model_id: text().notNull(),
+  state: enumText("set", "erased").notNull(),
+  name: text(),
+}, table => ({ constraints: [primaryKey([table.provider_id, table.model_id])] }));
+
+const created = <Table extends typeof providers | typeof endpoints | typeof models>(table: Table) => defineTableHistory({
+  current: table,
+  versions: [tableVersion({ schemaVersion: releases.openCodeProviderConfig.version, table, migration: createTable(table) })],
+});
+const providerHistory = created(providers);
+const endpointHistory = created(endpoints);
+const modelHistory = created(models);
+
+export const openCodeProviders = providerHistory.current;
+export const openCodeProviderEndpoints = endpointHistory.current;
+export const openCodeProviderModels = modelHistory.current;
+export const openCodeProviderSchemaHistory = defineSubsystemHistory([providerHistory, endpointHistory, modelHistory]);

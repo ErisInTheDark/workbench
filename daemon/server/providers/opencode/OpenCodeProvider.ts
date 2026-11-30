@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - openCodeModelOption: expose native model metadata and the selectable context window Workbench compacts against.
- * - default OpenCodeProvider: bind graph-owned OpenCode capabilities, including integration sign-in, to the daemon provider contract.
+ * - default OpenCodeProvider: bind graph-owned OpenCode capabilities, including integration sign-in and Workbench's provider config
+ *   layer, to the daemon provider contract.
  */
 import ReloadableNode from "../../runtime/ReloadableNode";
 import type { DaemonProcessContext } from "../../daemon-process-context";
@@ -58,6 +59,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       provider: "opencode",
       adapter: new OpenCodeSignInController(() => service.acquire()),
     });
+    const customModels = get("openCodeCustomModels");
     return {
       registrations: {
         openCodeProvider: {
@@ -91,6 +93,10 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
               },
             },
             guidance: { contains: async sections => sections.map(() => false) },
+            customModels: {
+              read: () => customModels.read(),
+              update: edits => customModels.update(edits),
+            },
           },
         },
       },
@@ -101,7 +107,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload the OpenCode provider definition.",
   lifecycle: "atomic",
   provides: ["openCodeProvider"],
-  requires: ["openCodeService", "openCodeModelCatalog", "openCodeThreadOperations", ...WORKBENCH_SANDBOX_SHELL_REQUIRES],
+  requires: ["openCodeService", "openCodeModelCatalog", "openCodeCustomModels", "openCodeThreadOperations", ...WORKBENCH_SANDBOX_SHELL_REQUIRES],
   safeAll: true,
   scope: "server:opencode/def",
 });

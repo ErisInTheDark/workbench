@@ -187,6 +187,7 @@ export interface DaemonRuntimeObjects {
     read: import("./providers/opencode/OpenCodeServiceController").default["readModelCatalog"];
   };
   openCodeThreadOperations: import("./providers/opencode/OpenCodeThreadOperations").default;
+  openCodeCustomModels: import("./providers/opencode/OpenCodeCustomModelsController").default;
   openCodeProvider: WorkbenchProvider;
   claudeSessions: import("./providers/claude/ClaudeSessionHost").default;
   claudeThreadOperations: import("./providers/claude/ClaudeThreadOperations").default;

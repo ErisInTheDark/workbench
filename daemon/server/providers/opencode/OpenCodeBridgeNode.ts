@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default OpenCodeBridgeNode: own OpenCode event subscription, canonical reconciliation, WB thread operations, and the
- *   once-per-lifetime turn usage backfill.
+ * - default OpenCodeBridgeNode: own OpenCode event subscription, canonical reconciliation, WB thread operations, Workbench's
+ *   provider config layer, and the once-per-lifetime turn usage backfill.
  */
 import ReloadableNode from "../../runtime/ReloadableNode";
 import OpenCodeProvider from "./OpenCodeProvider";
@@ -10,6 +10,7 @@ import OpenCodeEventStreamController from "./OpenCodeEventStreamController";
 import OpenCodeThreadOperations from "./OpenCodeThreadOperations";
 import OpenCodeTranscriptAdapter from "./OpenCodeTranscriptAdapter";
 import OpenCodeManagedSessionController from "./OpenCodeManagedSessionController";
+import OpenCodeCustomModelsController from "./OpenCodeCustomModelsController";
 import type { DaemonProcessContext } from "../../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../../daemon-runtime-objects";
 import { logProcess } from "workbench-shared/process/process-log";
@@ -150,9 +151,15 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       waitBeforeRetry: signal => delay(1000, undefined, { signal }),
       log: logProcess,
     });
+    const customModels = new OpenCodeCustomModelsController({
+      database: build.get("database"),
+      layer: () => service.workbenchConfig,
+      client: () => service.acquire(lifetime.signal),
+    });
     return {
       hasPendingWork: () => stream.hasPendingWork() || threads.hasPendingWork(),
       registrations: {
+        openCodeCustomModels: customModels,
         openCodeThreadOperations: threads,
         openCodeModelCatalog: {
           read: async (directory, options) => {
@@ -162,6 +169,8 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         },
       },
       start: async () => {
+        // SQLite is the truth; the file OpenCode loads is regenerated in case it was lost or edited by hand.
+        void customModels.publish().catch(error => logProcess({ source: "OPENCODE", subject: "provider config publish", status: "failed", error }));
         if ((await readWorkingRecords()).length) stream.start();
       },
       dispose: async () => {
@@ -173,7 +182,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   },
   description: "Reload OpenCode request and event translation.",
   lifecycle: "atomic",
-  provides: ["openCodeThreadOperations", "openCodeModelCatalog"],
+  provides: ["openCodeThreadOperations", "openCodeModelCatalog", "openCodeCustomModels"],
   requires: [
     "openCodeService", "projectCatalog", "questionnaires", "threadIdentity", "transcriptIdentity",
     "threadState", "transcript", "transcriptReader", "providerObservations", "transcriptReconciliation", "database",

@@ -86,6 +86,11 @@ class WorkbenchDaemonClient {
     signOut: (params: WorkbenchDaemonParams<"provider/account/sign-out">) => this.request("provider/account/sign-out", params),
   };
 
+  readonly providerCustomModels = {
+    read: async (provider: string) => (await this.request("provider/custom-models/read", { provider })).data,
+    update: (params: WorkbenchDaemonParams<"provider/custom-models/update">) => this.request("provider/custom-models/update", params),
+  };
+
   readonly voice = {
     configuration: {
       read: () => this.request("voice/configuration/read", {}),

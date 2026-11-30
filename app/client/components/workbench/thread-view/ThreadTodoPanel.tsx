@@ -7,104 +7,22 @@
  */
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useState } from "react";
 
 import { WORKBENCH_THREAD_GOAL_MAX_LENGTH, type WorkbenchThreadGoal } from "workbench-shared/workbench/thread/thread-goal";
 import {
   WORKBENCH_THREAD_TODO_MAX_LENGTH, workbenchThreadTodoReference, type WorkbenchThreadTodo,
 } from "workbench-shared/workbench/thread/thread-todo";
 import IconButton from "../../ui/IconButton";
+import LiveTextField, { InlineTextField as InlineField, liveRowClassNames } from "../LiveTextField";
 import { AsteriskIcon, AsteriskOffIcon, FlagFilledIcon, FlagIcon, XIcon } from "../workbench-icons";
-import PlaintextEditable, { threadPlaintextEditableClassName } from "./PlaintextEditable";
 import ThreadReferenceDraggable from "./ThreadReferenceDraggable";
 import type { ThreadTodoControls } from "./thread-todo-controls";
 
-const rowClassName = "group/row flex min-w-0 items-start gap-1 rounded-[0.6rem] px-1 transition-colors";
-const textClassName = "min-w-0 flex-1 py-1 text-[0.86em] leading-[1.6] text-text";
-const fieldClassName = `${threadPlaintextEditableClassName} ${textClassName} whitespace-pre-wrap break-words outline-none`;
-// One text line tall (0.86em at 1.6 leading, plus its padding), so markers centre on the first line.
-const markerClassName = "flex h-[calc(1.376em+0.5rem)] min-w-7 shrink-0 items-center justify-center text-fg/muted";
+const { row: rowClassName, marker: markerClassName, reveal: revealClassName } = liveRowClassNames;
 const serialClassName = "text-[0.72em] font-semibold tabular-nums";
-const revealClassName = "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 coarse-touch:opacity-100";
 /** Row geometry the addressed feedback rows under the todos share, so both lists line up. */
-export const threadTodoRowClassNames = { marker: markerClassName, reveal: revealClassName, row: rowClassName, text: textClassName };
-
-/** Plain text field: Enter or leaving commits, Escape reverts. */
-function InlineField ({ ariaLabel, autoFocus, draft, onCommit, onDraft, onEnter, onFocus, onRevert, placeholder }: {
-  ariaLabel: string;
-  autoFocus?: boolean;
-  draft: string;
-  /** Leaving the field. */
-  onCommit: () => void;
-  onDraft: (text: string) => void;
-  /** Replaces leaving the field on Enter. */
-  onEnter?: () => void;
-  onFocus?: () => void;
-  onRevert: () => void;
-  placeholder: string;
-}) {
-  const reverting = useRef(false);
-  return (
-    <div className="min-w-0 flex-1" onFocus={onFocus}>
-      <PlaintextEditable
-        ariaLabel={ariaLabel}
-        autoFocus={autoFocus}
-        className={fieldClassName}
-        onBlur={() => {
-          if (reverting.current) reverting.current = false;
-          else onCommit();
-        }}
-        onChange={onDraft}
-        onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
-          if (event.key === "Escape") {
-            reverting.current = true;
-            onRevert();
-            event.currentTarget.blur();
-            return;
-          }
-          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-          event.preventDefault();
-          if (onEnter) onEnter();
-          else event.currentTarget.blur();
-        }}
-        placeholder={placeholder}
-        spellCheck
-        value={draft}
-      />
-    </div>
-  );
-}
-
-/** A stored value that is always its own editor, so focusing never swaps layout; leaving saves a changed, trimmed value. */
-function LiveTextField ({ ariaLabel, onSave, placeholder, value }: {
-  ariaLabel: string;
-  onSave: (text: string) => void;
-  placeholder: string;
-  value: string;
-}) {
-  const [draft, setDraft] = useState(value);
-  const [focused, setFocused] = useState(false);
-  // Observed changes replace the draft only while it is not being edited.
-  useEffect(() => { if (!focused) setDraft(value); }, [focused, value]);
-  return (
-    <InlineField
-      ariaLabel={ariaLabel}
-      draft={draft}
-      onCommit={() => {
-        setFocused(false);
-        const text = draft.trim();
-        if (text !== value.trim()) onSave(text);
-      }}
-      onDraft={setDraft}
-      onFocus={() => setFocused(true)}
-      onRevert={() => {
-        setFocused(false);
-        setDraft(value);
-      }}
-      placeholder={placeholder}
-    />
-  );
-}
+export const threadTodoRowClassNames = liveRowClassNames;
 
 function RowButtons ({ onRemove, onToggleRequired, removeLabel, required }: {
   onRemove: () => void;

@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - providerDaemonRequests: daemon requests for provider models, context capabilities, account limits, account sign-in, sandbox
+ * - providerDaemonRequests: daemon requests for provider models, user-configured models and providers, context capabilities, account
+ *   limits, account sign-in, sandbox
  *   networking, Windows sandbox setup, provider runtime installs, installation updates and records, and the virtual repository runtime.
  */
 import { z } from "workbench-shared/schema";
@@ -13,6 +14,9 @@ import {
   ProviderAccountSnapshotSchema, type ProviderAccountRequest, type ProviderAccountSnapshot, type ProviderSignInAttemptRequest,
   type ProviderSignInCodeRequest, type ProviderSignInStartRequest, type ProviderSignOutRequest,
 } from "../../provider/provider-account-sign-in.ts";
+import {
+  ProviderCustomModelsSnapshotSchema, type ProviderCustomModelsSnapshot, type ProviderCustomModelsUpdate,
+} from "../../provider/provider-custom-models.ts";
 import { WorkbenchModelOptionSchema, type WorkbenchModelOption } from "../../provider/provider-model.ts";
 import {
   ProviderRuntimesSnapshotSchema, type ProviderRuntimeInstallRequest, type ProviderRuntimesSnapshot,
@@ -61,6 +65,13 @@ export const providerDaemonRequests = {
   }),
   "provider/account/sign-out": defineDaemonRequest<ProviderSignOutRequest, ProviderAccountSnapshot>()({
     route: "installation", result: ProviderAccountSnapshotSchema,
+  }),
+  /** `data` is null when the provider has no user-configurable models. */
+  "provider/custom-models/read": defineDaemonRequest<ProviderAccountRequest, { data: ProviderCustomModelsSnapshot | null }>()({
+    route: "installation", result: z.object({ data: ProviderCustomModelsSnapshotSchema.nullable() }).strict(),
+  }),
+  "provider/custom-models/update": defineDaemonRequest<ProviderCustomModelsUpdate, ProviderCustomModelsSnapshot>()({
+    route: "installation", result: ProviderCustomModelsSnapshotSchema,
   }),
   "provider/runtime/read": defineDaemonRequest<object, ProviderRuntimesSnapshot>()({ route: "installation", result: ProviderRuntimesSnapshotSchema }),
   "provider/runtime/install": defineDaemonRequest<ProviderRuntimeInstallRequest, ProviderRuntimesSnapshot>()({
