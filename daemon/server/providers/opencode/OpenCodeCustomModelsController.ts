@@ -11,9 +11,8 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 import { z } from "workbench-shared/schema";
-import {
-  deleteRows, insertRow, selectRows, type WorkbenchDatabaseMutation, type WorkbenchDatabaseQuery, type WorkbenchDatabaseRow,
-} from "workbench-shared/database/workbench-database-statements";
+import { deleteRows, insertRow, selectRows } from "workbench-shared/database/workbench-database-statements";
+import type WorkbenchDatabaseController from "../../database/WorkbenchDatabaseController";
 import type {
   CustomModelProvider, CustomModelRow, ProviderApiStyle, ProviderCustomModelEdit, ProviderCustomModelsSnapshot,
 } from "workbench-shared/workbench/provider/provider-custom-models";
@@ -23,10 +22,7 @@ import {
 import type { WorkbenchOpenCodeClient } from "./OpenCodeServiceController";
 
 export interface OpenCodeCustomModelsOptions {
-  database: {
-    executeTransaction(statements: readonly WorkbenchDatabaseMutation[]): Promise<{ changes: number }>;
-    query<Row extends WorkbenchDatabaseRow>(statement: WorkbenchDatabaseQuery<Row>): Promise<Row[]>;
-  };
+  database: Pick<WorkbenchDatabaseController, "query" | "executeTransaction">;
   /** Where the generated layer goes, or why Workbench can't add one. */
   layer: () => { file: string } | { blocked: string };
   client: () => Promise<Pick<WorkbenchOpenCodeClient, "config" | "provider">>;

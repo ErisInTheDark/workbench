@@ -5,9 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import Database from "better-sqlite3";
-import { compileWorkbenchDatabaseStatement, type WorkbenchDatabaseRow } from "workbench-shared/database/workbench-database-statements";
-import { renderCreateTable } from "workbench-shared/database/schema/schema-definition";
+import { memoryWorkbenchDatabase } from "../../database/workbench-database.test.fixtures";
 import {
   openCodeProviderEndpoints, openCodeProviderModels, openCodeProviders,
 } from "../../lib/workbench/database/schema/opencode-provider-schema";
@@ -17,29 +15,13 @@ const LAYER = "/data/daemon/providers/opencode/workbench-opencode.json";
 const USER = "/home/me/.config/opencode/opencode.json";
 
 function setup(options: { documents?: object[]; providers?: { id: string; name: string }[]; layer?: OpenCodeCustomModelsOptions["layer"] } = {}) {
-  const database = new Database(":memory:");
-  database.pragma("foreign_keys = ON");
-  const tables = Object.fromEntries([openCodeProviders, openCodeProviderEndpoints, openCodeProviderModels].map(table => [table.name, table] as const));
-  for (const table of Object.values(tables)) database.exec(renderCreateTable(table));
+  const database = memoryWorkbenchDatabase([openCodeProviders, openCodeProviderEndpoints, openCodeProviderModels]);
   const written: string[] = [];
   let failWrite = false;
   /** What OpenCode would read; null when the file is missing. */
   let onDisk: string | null = null;
   const create = () => new OpenCodeCustomModelsController({
-    database: {
-      query: async <Row extends WorkbenchDatabaseRow>(query: Parameters<OpenCodeCustomModelsOptions["database"]["query"]>[0]) => {
-        const compiled = compileWorkbenchDatabaseStatement(tables, query);
-        return database.prepare(compiled.sql).all(...compiled.parameters) as Row[];
-      },
-      executeTransaction: async statements => database.transaction(() => {
-        let changes = 0;
-        for (const statement of statements) {
-          const compiled = compileWorkbenchDatabaseStatement(tables, statement);
-          changes += database.prepare(compiled.sql).run(...compiled.parameters).changes;
-        }
-        return { changes };
-      })(),
-    },
+    database,
     layer: options.layer ?? (() => ({ file: LAYER })),
     client: async () => ({
       config: { get: async () => [...options.documents ?? [], { type: "document", path: LAYER, info: { providers: { stale: {} } } }] },

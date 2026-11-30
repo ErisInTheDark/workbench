@@ -88,7 +88,12 @@ export interface WorkbenchProviderHandleOptions {
   onMessageAdmitted?: (admission: WorkbenchProviderMessageAdmission) => Promise<void> | void;
 }
 
-export default class WorkbenchProviderHandle implements WorkbenchProvider {
+/** Every capability the provider declares, optional ones included, so the handle cannot leave one unforwarded. */
+type ForwardedWorkbenchProvider = { readonly [Key in keyof WorkbenchProvider]-?: NonNullable<WorkbenchProvider[Key]> } & {
+  readonly configuration: Required<WorkbenchProvider["configuration"]>;
+};
+
+export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvider {
   constructor(
     private readonly key: WorkbenchProviderKey,
     private readonly run: WorkbenchProviderOperation,
@@ -194,9 +199,7 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
     ), `${this.key}: context.inject`),
   };
 
-  readonly configuration: WorkbenchProvider["configuration"] & {
-    sandboxNetwork: NonNullable<WorkbenchProvider["configuration"]["sandboxNetwork"]>;
-  } = {
+  readonly configuration: ForwardedWorkbenchProvider["configuration"] = {
     sandboxNetwork: {
       read: projectId => this.run(providerRegistrations[this.key], provider => (
         provider.configuration.sandboxNetwork?.read(projectId) ?? null
@@ -205,6 +208,15 @@ export default class WorkbenchProviderHandle implements WorkbenchProvider {
         if (!provider.configuration.sandboxNetwork) throw new Error(`Provider ${this.key} does not support sandbox network settings.`);
         return provider.configuration.sandboxNetwork.update(input);
       }, `${this.key}: configuration.sandboxNetwork.update`),
+    },
+    customModels: {
+      read: () => this.run(providerRegistrations[this.key], provider => (
+        provider.configuration.customModels?.read() ?? null
+      ), `${this.key}: configuration.customModels.read`),
+      update: edits => this.run(providerRegistrations[this.key], provider => {
+        if (!provider.configuration.customModels) throw new Error(`Provider ${this.key} has no configurable models.`);
+        return provider.configuration.customModels.update(edits);
+      }, `${this.key}: configuration.customModels.update`),
     },
     modelContext: {
       read: () => this.run(

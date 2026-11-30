@@ -45,7 +45,8 @@ export default interface WorkbenchProvider {
     readonly models: { read(options?: WorkbenchListModelsOptions): Promise<WorkbenchModelOption[]> };
     /** Models and providers the user adds to, overrides in or erases from the provider's own config, through a Workbench layer. */
     readonly customModels?: {
-      read(): Promise<ProviderCustomModelsSnapshot>;
+      /** Null when the provider has no configurable models. */
+      read(): Promise<ProviderCustomModelsSnapshot | null>;
       update(edits: readonly ProviderCustomModelEdit[]): Promise<ProviderCustomModelsSnapshot>;
     };
     readonly guidance: { contains(sections: string[]): Promise<boolean[]> };

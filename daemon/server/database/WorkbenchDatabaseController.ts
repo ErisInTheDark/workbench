@@ -280,29 +280,30 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
     catch (failure) { if (failure !== error && failure !== this.#failure) throw failure; }
   }
 
-  async query<Row extends WorkbenchDatabaseRow>(statement: WorkbenchDatabaseQuery<Row>): Promise<Row[]> {
-    return await this.readRows(statement) as Row[];
-  }
+  // Bound like the generated request methods, so callers and narrowed ports can pull any data method off the controller.
+  readonly query = async <Row extends WorkbenchDatabaseRow>(statement: WorkbenchDatabaseQuery<Row>): Promise<Row[]> => (
+    await this.readRows(statement) as Row[]
+  );
 
   /** Search reads the search worker's history index; every other history action runs on the reader pool. */
-  async queryHistory(request: HistoryQuery) {
+  readonly queryHistory = async (request: HistoryQuery) => {
     const result = request.action === "search" ? await this.searchHistory(request) : await this.readHistory(request);
     if (result.ok === false) throw new HistoryQueryError(result.error);
     return result.page;
-  }
+  };
 
-  async readStats<Section extends WorkbenchStoredStatsSection>(
+  readonly readStats = async <Section extends WorkbenchStoredStatsSection>(
     request: WorkbenchStatsReadRequest & { section: Section },
     now?: number,
     renames: readonly WorkbenchGitClaimRename[] = [],
     workbenchProjectId: string | null = null,
     /** Abandons the read while it still waits for a reader. */
     signal?: AbortSignal,
-  ): Promise<WorkbenchStatsSectionData<Section>> {
+  ): Promise<WorkbenchStatsSectionData<Section>> => {
     const result = await this.#call("readStatsSection", [request, now, renames, workbenchProjectId], signal);
     if (result.section !== request.section) throw new WorkbenchDatabaseFailure(`Unexpected stats response: ${result.section}`);
     return result as WorkbenchStatsSectionData<Section>;
-  }
+  };
 
   /**
    * Runs retention as a sequence of short atomic writer steps so queued writes (and the thread-state reads gated
