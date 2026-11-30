@@ -66,6 +66,7 @@ function builder(context: TestContext, root: string) {
     pins: {
       pin: async (threadId, pin) => { pins.push({ threadId, pin }); await storedPins.pin(threadId, pin); },
       readSkills: threadId => storedPins.readSkills(threadId),
+      readPrefix: threadId => storedPins.readPrefix(threadId),
     },
   });
   return { owner, pins, roots, storedPins };
@@ -98,6 +99,27 @@ test("a build pins the prefix its stored input rebuilds, and a build without a t
 
   await owner.build({ ...request, threadId: null });
   assert.equal(pins.length, 1);
+});
+
+test("delivered instructions rebuild the thread's pinned input and tell whether current files still match it", async context => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-instruction-builder-delivered-");
+  context.after(() => temporary.dispose());
+  const agents = path.join(temporary.path, "AGENTS.md");
+  await fs.writeFile(agents, "project rule\n", "utf8");
+  const { owner } = builder(context, temporary.path);
+  assert.equal(await owner.delivered("thread"), null, "a thread never pinned has nothing delivered");
+
+  const request = { harness: "claude" as const, model: "model", projectId: "project", cwd: temporary.path, threadId: "thread", workflowIds: ["default"] };
+  const built = await owner.build(request);
+  const delivered = await owner.delivered("thread");
+  assert.equal(delivered?.matches, true);
+  assert.equal(delivered?.context.workflowIds?.[0], "default");
+  assert.equal(delivered?.rebuilt.developerInstructions, built.developerInstructions);
+
+  await fs.writeFile(agents, "edited rule\n", "utf8");
+  const edited = await owner.delivered("thread");
+  assert.equal(edited?.matches, false);
+  assert.match(edited?.rebuilt.developerInstructions ?? "", /edited rule/u);
 });
 
 test("a thread's skill list stays as its prefix froze it, keeps what the agent was told, and refreezes after compaction", async context => {

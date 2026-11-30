@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchTranscriptCommandController: answer `wb transcript` with one history query in the items view per
- *   request, or one bounded timeline analysis of one thread, reading what Thread Recall reaches for named threads and the
+ *   request, one bounded timeline analysis of one thread, or one thread's delivered instructions, reading what Thread Recall reaches for named threads and the
  *   caller's own thread otherwise, widened only by an explicit scope to its subagents or project; a failed provider
  *   recovery warns and still reads stored history.
  */
@@ -18,6 +18,7 @@ import {
 } from "../database/history/history-query-contract";
 import type { ThreadTimelineFacts } from "./thread-timeline";
 import { analyseThreadTimeline, renderThreadTimeline } from "./thread-timeline";
+import { renderThreadInstructions, type ThreadInstructionsFacts } from "./thread-instructions";
 import { renderTranscriptPage, transcriptPageOutput } from "./transcript-command-markdown";
 
 interface Options {
@@ -25,6 +26,8 @@ interface Options {
   read(query: HistoryQuery): Promise<HistoryPage>;
   /** One bounded timeline read of a named thread; null when the thread is unknown. */
   readTimeline(threadId: string, window: { since: number | null; until: number | null }): Promise<ThreadTimelineFacts | null>;
+  /** What a named thread's current session was given; null when it was never pinned. */
+  readInstructions(threadId: string): Promise<ThreadInstructionsFacts | null>;
   /** The caller's project; fails when its folder belongs to none. */
   resolveProjectId(cwd: string): Promise<string>;
   /** Fails for a thread Thread Recall would refuse. */
@@ -70,6 +73,16 @@ export default class WorkbenchTranscriptCommandController {
       signal.throwIfAborted();
       const scoped = await this.#scoped(query, cwd, callerThreadId, allProjects, scope);
       signal.throwIfAborted();
+      if (query.action === "instructions") {
+        const threadId = scoped.threads[0]!;
+        const facts = await this.options.readInstructions(threadId);
+        signal.throwIfAborted();
+        if (!facts) throw new HistoryQueryError(`Thread ${threadId} has no pinned instructions on this daemon yet.`);
+        const headers = { "Cache-Control": "no-store" };
+        return query.json
+          ? Response.json({ threadId, ...facts }, { headers })
+          : new Response(renderThreadInstructions(threadId, facts), { headers: { ...headers, "Content-Type": "text/markdown; charset=utf-8" } });
+      }
       if (query.action === "timeline") {
         const facts = await this.options.readTimeline(scoped.threads[0]!, { since: query.since, until: query.until });
         signal.throwIfAborted();

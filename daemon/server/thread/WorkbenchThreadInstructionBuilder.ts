@@ -4,7 +4,7 @@
  * - WorkbenchThreadInstructionBuilderPorts: project roots, tool catalogue, capabilities, local origin and the thread's pins.
  * - default WorkbenchThreadInstructionBuilder: own building a managed thread's instructions (with its frozen skill list) and activated
  *   skill bodies, pinning what each build delivers, rendering agent message tool markup for a recipient, rendering one Library instruction file
- *   for a thread, and rebuilding a stored prefix's hash.
+ *   for a thread, rebuilding a stored prefix's hash, and showing what a thread was last given.
  */
 import type { WorkbenchLocalCapabilitySettings, WorkbenchProjectRoot } from "workbench-shared/types";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -41,7 +41,7 @@ export interface WorkbenchThreadInstructionBuilderPorts {
   readInstructionTools(): Promise<readonly WorkbenchInstructionTool[]>;
   readLocalCapabilities(): Promise<WorkbenchLocalCapabilitySettings>;
   workbenchOrigin: string;
-  pins: Pick<WorkbenchThreadInstructionPins, "pin" | "readSkills">;
+  pins: Pick<WorkbenchThreadInstructionPins, "pin" | "readSkills" | "readPrefix">;
 }
 
 export default class WorkbenchThreadInstructionBuilder {
@@ -94,11 +94,26 @@ export default class WorkbenchThreadInstructionBuilder {
 
   /** The hash a build from a stored input would deliver now; the stored input is rebuilt exactly, never re-resolved. */
   async prefixHash(context: WorkbenchInstructionPrefixContext) {
-    const { prefix } = await workbenchPromptFiles.buildWorkbenchManagedThreadInstructions(
+    return (await this.#rebuild(context)).hash;
+  }
+
+  /**
+   * What the thread was last given: its pinned input, that input rebuilt from current files, and whether the rebuild still matches
+   * the delivered prefix. Null when the thread was never pinned.
+   */
+  async delivered(threadId: string) {
+    const prefix = await this.ports.pins.readPrefix(threadId);
+    if (!prefix) return null;
+    const rebuilt = await this.#rebuild(prefix.context);
+    return { context: prefix.context, hash: prefix.hash, matches: rebuilt.hash === prefix.hash, rebuilt };
+  }
+
+  async #rebuild(context: WorkbenchInstructionPrefixContext) {
+    const built = await workbenchPromptFiles.buildWorkbenchManagedThreadInstructions(
       { ...context, readInstructionTools: () => this.ports.readInstructionTools() }, () => this.ports.readLocalCapabilities(),
     );
-    if (!prefix) throw new Error("The rebuilt prefix has no storable input.");
-    return prefix.hash;
+    if (!built.prefix) throw new Error("The rebuilt prefix has no storable input.");
+    return { hash: built.prefix.hash, baseInstructions: built.baseInstructions, developerInstructions: built.developerInstructions };
   }
 
   async #context(request: WorkbenchThreadInstructionRequest) {

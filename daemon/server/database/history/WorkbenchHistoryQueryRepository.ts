@@ -146,8 +146,9 @@ export default class WorkbenchHistoryQueryRepository {
       case "show": return this.show(query, cursor, coverage);
       case "search": return this.search(query, cursor, coverage);
       case "read": return query.view === "narrative" ? this.readNarrative(query, coverage) : this.readItems(query, coverage);
-      // Timeline reads its own bounded analysis rather than a paged history window, so it never reaches this reader.
+      // These read their own owners rather than a paged history window, so they never reach this reader.
       case "timeline": throw new HistoryQueryError("Timeline queries are answered by the thread timeline reader.");
+      case "instructions": throw new HistoryQueryError("Instruction queries are answered by the thread instruction builder.");
     }
   }
 

@@ -17,6 +17,7 @@ const access = {
   resolveProjectId: async (cwd: string) => `project-of:${cwd}`,
   readCallerThreads: async (caller: string, _cwd: string, subagents: boolean) => subagents ? [`own:${caller}`, "child-a", "child-b"] : [`own:${caller}`],
   readTimeline: async () => null,
+  readInstructions: async () => null,
 };
 
 function scopeHarness() {

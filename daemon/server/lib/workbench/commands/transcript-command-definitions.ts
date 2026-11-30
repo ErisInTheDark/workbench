@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - WORKBENCH_TRANSCRIPT_COMMANDS: deferred stored-history discovery, search and reading; each action's CLI options and tool schema come from one field table.
+ * - WORKBENCH_TRANSCRIPT_COMMANDS: deferred stored-history discovery, search and reading, and a thread's delivered instructions; each action's CLI
+ *   options and tool schema come from one field table.
  * - parseCommandTimestamp: read a CLI time flag as epoch milliseconds.
  */
 import {
@@ -24,6 +25,7 @@ const DESCRIPTIONS: Record<Action, string> = {
   show: "Expand complete item data through bounded pages; your own thread unless --thread names another. Follow the returned continuation.",
   stats: "Count stored threads, turns, materialised turns and item kinds.",
   timeline: "Explain one thread's recorded work: phases, model roundtrips, tokens, cost and waste. Work time excludes Workbench long waits and between-turn idle; raw elapsed time and missing timing remain visible. Bounded to its newest items.",
+  instructions: "Show what one thread's current session was given: its pinned instruction input (agent, workflows, model, skills) and the base and developer instructions that input rebuilds from current files, noting whether they still match what was delivered.",
 };
 
 const common = ["threads", "scope", "project", "allProjects", "harness", "since", "until", "archived", "settled", "json"] as const;
@@ -40,6 +42,7 @@ const ACTION_FIELDS: Record<Action, readonly HistoryCommandField[]> = {
   show: [...common, "turn", "item", ...recovery, "cursor"],
   stats: [...common, ...itemFilters],
   timeline: ["threads", "since", "until", "json", "summary"],
+  instructions: ["threads", "json"],
 };
 
 type FlagValue = string | number | boolean | string[] | undefined;
@@ -122,6 +125,7 @@ const USAGE: Record<Action, string> = {
   show: " [--thread <wb-id>] --item <item-id>",
   stats: " [--scope thread|subagents|project]",
   timeline: " [--thread <wb-id>] [--summary]",
+  instructions: " [--thread <wb-id>]",
 };
 
 export const WORKBENCH_TRANSCRIPT_COMMANDS = HISTORY_QUERY_ACTIONS.map(action => {

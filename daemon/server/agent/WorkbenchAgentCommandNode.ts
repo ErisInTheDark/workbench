@@ -308,6 +308,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       materializeTurn: async (threadId, turnId, signal) => await materializeTurn(threadId, turnId, signal),
       read: async (query) => await database.queryHistory(query),
       readTimeline: (threadId, window) => database.readThreadTimeline(threadId, window),
+      readInstructions: threadId => build.get("threadInstructions").delivered(threadId),
       resolveProjectId: async (cwd) => (await projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, { endpointName: "Transcripts" })).project.id,
       requireThreadProject: async (threadId) => {
         const stored = (await transcript.read({ threadId, turnIds: [], turnLimit: 1 }))?.thread;
@@ -872,7 +873,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload shared wb CLI and MCP command execution without replacing core state.",
   lifecycle: "atomic",
   provides: ["agentCommand"],
-  requires: ["daemonRequests", "database", "gitArc", "harnesses", "html", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadGit", "threadHandoffs", "threadSkills", "threadState", "threadTodos", "threadWorkflow", "transcript", "threadIdentity", "vis", "web"],
+  requires: ["daemonRequests", "database", "gitArc", "harnesses", "html", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadGit", "threadHandoffs", "threadInstructions", "threadSkills", "threadState", "threadTodos", "threadWorkflow", "transcript", "threadIdentity", "vis", "web"],
   safeAll: true,
   scope: "server:commands",
 });

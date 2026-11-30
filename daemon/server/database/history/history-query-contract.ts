@@ -26,7 +26,7 @@ export const HISTORY_ITEM_KINDS = [
 export type HistoryItemKind = typeof HISTORY_ITEM_KINDS[number];
 export const HISTORY_NARRATIVE_KINDS = WORKBENCH_THREAD_RECALL_KINDS satisfies readonly HistoryItemKind[];
 export type HistoryNarrativeKind = WorkbenchThreadRecallKind;
-export const HISTORY_QUERY_ACTIONS = ["projects", "threads", "turns", "search", "read", "show", "stats", "timeline"] as const;
+export const HISTORY_QUERY_ACTIONS = ["projects", "threads", "turns", "search", "read", "show", "stats", "timeline", "instructions"] as const;
 
 const queryFields = {
   view: z.enum(["items", "narrative"]).default("items"),
@@ -65,7 +65,7 @@ const HistoryQueryObjectSchema = z.object({
 }).strict();
 
 /** Single-thread actions need their thread only once scoping has filled it; commands may still leave it to the caller's own. */
-export const HISTORY_SINGLE_THREAD_ACTIONS = ["read", "show", "turns", "timeline"] as const;
+export const HISTORY_SINGLE_THREAD_ACTIONS = ["read", "show", "turns", "timeline", "instructions"] as const;
 
 function checkHistoryQuery(
   query: z.output<typeof HistoryQueryObjectSchema>, context: z.RefinementCtx, threads: "resolved" | "optional",

@@ -5,7 +5,7 @@
  * - PinnedInstructions: one thread's validated pins; skills keyed by comparable path.
  * - PinnedSkills: a thread's frozen skill list, what the agent was last told, and whether compaction asked for a refreeze.
  * - comparableSkillPath: the key a skill's pinned layer is stored and found under.
- * - default WorkbenchThreadInstructionPins: own what instructions each thread was last given, what its current context was told since
+ * - default WorkbenchThreadInstructionPins: own what instructions each thread was last given (and the input that rebuilds them), what its current context was told since
  *   (skills and revealed tools) until a fresh session forgets it, and whether its next prefix would differ.
  */
 import path from "node:path";
@@ -106,6 +106,12 @@ export default class WorkbenchThreadInstructionPins {
       if (layer.success) skills.set(key, layer.data);
     }
     return { base: base.success ? base.data : null, skills };
+  }
+
+  /** The prefix the thread was last given and the input that rebuilds it; null when never pinned or stored in a shape no longer read. */
+  async readPrefix(threadId: string): Promise<WorkbenchInstructionPrefix | null> {
+    const stored = StoredPrefixSchema.safeParse((await this.ports.execute({ kind: "read", threadId }))?.prefix);
+    return stored.success ? { hash: stored.data.hash, context: stored.data.context } : null;
   }
 
   /** Null when the thread has no prefix that froze a skill list, or it cannot be read; such threads list current skills. */
