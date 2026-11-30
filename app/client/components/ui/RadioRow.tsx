@@ -8,6 +8,7 @@
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 
 import { tooltip } from "./tooltip-attributes";
+import type { TooltipPlacement } from "./tooltip-geometry";
 
 type RadioRowOption<T extends string> = {
   ariaLabel?: string;
@@ -24,6 +25,7 @@ export default function RadioRow<T extends string>({
   onChange,
   options,
   size = "compact",
+  tooltipPlacement = "right",
   value,
   wrap = false,
 }: {
@@ -33,6 +35,8 @@ export default function RadioRow<T extends string>({
   options: readonly RadioRowOption<T>[];
   /** `compact` shrinks with toolbar text; `comfortable` stays readable inside settings rows. */
   size?: "compact" | "comfortable";
+  /** Where option tooltips open; narrow columns need `top` so they don't squeeze against the edge. */
+  tooltipPlacement?: TooltipPlacement;
   value: T;
   /** Wrap onto more lines instead of truncating labels: each option becomes its own pill, since a shared track can't wrap. */
   wrap?: boolean;
@@ -68,7 +72,7 @@ export default function RadioRow<T extends string>({
         const selected = option.value === value;
         return (
             <button
-              {...tooltip(option.tooltip, { placement: "right" })}
+              {...tooltip(option.tooltip, { placement: tooltipPlacement })}
               key={option.value}
               type="button"
               aria-checked={selected}

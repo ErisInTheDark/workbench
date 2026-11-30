@@ -45,6 +45,7 @@ export function QuestionRow({ label, onPick, options, picked }: {
         onChange={onPick}
         options={options.map(([value, title, hint]) => ({ value, label: title, tooltip: hint }))}
         size="comfortable"
+        tooltipPlacement="top"
         value={picked}
         wrap
       />
