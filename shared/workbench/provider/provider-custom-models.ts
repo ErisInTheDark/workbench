@@ -2,6 +2,7 @@
  * Exports:
  * - ProviderApiStyleSchema/ProviderApiStyle: the wire protocol a user-registered provider speaks.
  * - CustomProviderIdSchema/CustomModelIdSchema: ids a provider config accepts; model references split on the first `/` and on `#`.
+ * - CustomModelContextWindowSchema: a positive, safe integer token limit.
  * - CustomModelRowSchema/CustomModelRow: one configured model, where it comes from and whether Workbench erased it.
  * - CustomModelProviderSchema/CustomModelProvider: one configured provider with its endpoint, sources and models.
  * - ProviderCustomModelsSnapshotSchema/ProviderCustomModelsSnapshot: the merged view of the user's provider config and Workbench's layer.
@@ -19,12 +20,16 @@ export const CustomProviderIdSchema = z.string().trim().min(1, "Enter a provider
 export const CustomModelIdSchema = z.string().trim().min(1, "Enter a model id.").max(200)
   .regex(/^[^\s#]+$/u, "Model ids can't contain spaces or #.");
 
+export const CustomModelContextWindowSchema = z.number().int().positive();
+
 const SourcesSchema = z.array(z.string()).describe("Config files outside Workbench that define this entry.");
 
 export const CustomModelRowSchema = z.object({
   id: z.string(),
   /** The name OpenCode shows; null falls back to the id. */
   name: z.string().nullable(),
+  /** Workbench's override; null uses OpenCode's own limit, absent if the daemon cannot edit it. */
+  contextWindowOverrideTokens: CustomModelContextWindowSchema.nullable().optional(),
   sources: SourcesSchema,
   /** Workbench's layer adds or overrides this model. */
   workbench: z.boolean(),
@@ -61,8 +66,10 @@ const providerId = { providerId: CustomProviderIdSchema };
 const modelId = { ...providerId, modelId: CustomModelIdSchema };
 
 export const ProviderCustomModelEditSchema = z.discriminatedUnion("kind", [
-  /** Add a model, or override one's name; a null name keeps any name defined elsewhere. */
+  /** Add or rename a model; a null name keeps any name defined elsewhere. */
   z.object({ kind: z.literal("setModel"), ...modelId, name: z.string().trim().max(200).nullable() }).strict(),
+  /** Change only the context limit; null drops this override without changing the model's name or id. */
+  z.object({ kind: z.literal("setModelContextWindow"), ...modelId, tokens: CustomModelContextWindowSchema.nullable() }).strict(),
   z.object({ kind: z.literal("eraseModel"), ...modelId }).strict(),
   /** Drop Workbench's addition, override or erasure of a model. */
   z.object({ kind: z.literal("resetModel"), ...modelId }).strict(),

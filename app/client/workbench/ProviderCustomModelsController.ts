@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - ProviderCatalogueModel: one model the provider harness offers now, as `subprovider/model`.
- * - ProviderCustomModelsState: one provider harness's merged model config, its live model catalogue, busy flag and last error.
+ * - ProviderCustomModelsState: one harness's merged model config, live catalogue and separate read/write errors.
  * - ProviderCustomModelsPort: the daemon calls the model config editor needs.
  * - default ProviderCustomModelsController: own one provider harness's custom model reads and edits on one daemon, with the
  *   catalogue they change; newer operations fence older replies out.
@@ -10,7 +10,12 @@ import type {
   ProviderCustomModelEdit, ProviderCustomModelsSnapshot, ProviderCustomModelsUpdate,
 } from "workbench-shared/workbench/provider/provider-custom-models";
 
-export interface ProviderCatalogueModel { id: string; displayName: string; hidden: boolean }
+export interface ProviderCatalogueModel {
+  id: string;
+  displayName: string;
+  hidden: boolean;
+  maxContextWindowTokens?: number | null;
+}
 
 export interface ProviderCustomModelsState {
   /** Undefined until the first read; null when the provider has no configurable models. */
@@ -18,6 +23,7 @@ export interface ProviderCustomModelsState {
   catalogue: readonly ProviderCatalogueModel[];
   busy: boolean;
   error: string;
+  catalogueError: string;
 }
 
 export interface ProviderCustomModelsPort {
@@ -28,9 +34,10 @@ export interface ProviderCustomModelsPort {
 }
 
 export default class ProviderCustomModelsController {
-  private state: ProviderCustomModelsState = { snapshot: undefined, catalogue: [], busy: false, error: "" };
+  private state: ProviderCustomModelsState = { snapshot: undefined, catalogue: [], busy: false, error: "", catalogueError: "" };
   private readonly listeners = new Set<() => void>();
-  private generation = 0;
+  private configGeneration = 0;
+  private catalogueGeneration = 0;
   private disposed = false;
 
   constructor(private readonly port: ProviderCustomModelsPort, private readonly provider: string) {}
@@ -46,6 +53,20 @@ export default class ProviderCustomModelsController {
     return this.perform(() => this.port.update({ provider: this.provider, edits }), true, "Couldn't save model settings.");
   }
 
+  /** Read the native catalogue without replacing the saved configuration or clearing its errors. */
+  async refreshCatalogue(forceRefresh = false) {
+    if (this.disposed || !this.state.snapshot) return;
+    const generation = ++this.catalogueGeneration;
+    try {
+      const catalogue = await this.port.catalogue(this.provider, forceRefresh);
+      if (generation === this.catalogueGeneration) this.update({ catalogue, catalogueError: "" });
+    } catch (error) {
+      if (generation === this.catalogueGeneration) this.update({
+        catalogueError: (error instanceof Error ? error.message : "Couldn't read the model catalogue.").slice(0, 500),
+      });
+    }
+  }
+
   dispose() {
     this.disposed = true;
     this.listeners.clear();
@@ -53,17 +74,24 @@ export default class ProviderCustomModelsController {
 
   private async perform(operation: () => Promise<ProviderCustomModelsSnapshot | null>, forceRefresh: boolean, fallback: string) {
     if (this.disposed) return false;
-    const generation = ++this.generation;
+    const generation = ++this.configGeneration;
     this.update({ busy: true, error: "" });
+    let snapshot: ProviderCustomModelsSnapshot | null;
     try {
-      const snapshot = await operation();
-      const catalogue = snapshot ? await this.port.catalogue(this.provider, forceRefresh) : [];
-      if (generation === this.generation) this.update({ snapshot, catalogue, busy: false });
-      return true;
+      snapshot = await operation();
     } catch (error) {
-      if (generation === this.generation) this.update({ busy: false, error: (error instanceof Error ? error.message : fallback).slice(0, 500) });
+      if (generation === this.configGeneration) this.update({ busy: false, error: (error instanceof Error ? error.message : fallback).slice(0, 500) });
       return false;
     }
+    if (generation !== this.configGeneration || this.disposed) return true;
+    if (!snapshot) {
+      this.catalogueGeneration++;
+      this.update({ snapshot, busy: false, catalogue: [], catalogueError: "" });
+    } else {
+      this.update({ snapshot, busy: false });
+      await this.refreshCatalogue(forceRefresh);
+    }
+    return true;
   }
 
   private update(patch: Partial<ProviderCustomModelsState>) {

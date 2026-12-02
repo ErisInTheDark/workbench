@@ -40,7 +40,7 @@ const packages: Record<ProviderApiStyle, string> = {
 };
 const styleOf = (pkg: string) => (Object.keys(packages) as ProviderApiStyle[]).find(style => packages[style] === pkg) ?? null;
 
-type LayerModel = { state: "set" | "erased"; name: string | null };
+type LayerModel = { state: "set" | "erased"; name: string | null; contextWindowTokens: number | null };
 type LayerProvider = {
   kind: "extend" | "custom" | "erased";
   name: string | null;
@@ -123,7 +123,10 @@ function render(layer: Layer) {
       continue;
     }
     const models = Object.fromEntries([...provider.models].map(([modelId, model]) =>
-      [modelId, model.state === "erased" ? { disabled: true } : model.name ? { name: model.name } : {}]));
+      [modelId, model.state === "erased" ? { disabled: true } : {
+        ...model.name ? { name: model.name } : {},
+        ...model.contextWindowTokens === null ? {} : { limit: { context: model.contextWindowTokens } },
+      }]));
     providers[id] = {
       ...provider.name ? { name: provider.name } : {},
       ...provider.endpoint ? { package: packages[provider.endpoint.apiStyle], settings: { baseURL: provider.endpoint.baseUrl } } : {},
@@ -179,7 +182,9 @@ export default class OpenCodeCustomModelsController {
           ...provider.endpoint
             ? [insertRow(openCodeProviderEndpoints, { provider_id: id, api_style: provider.endpoint.apiStyle, base_url: provider.endpoint.baseUrl })] : [],
           ...[...provider.models].map(([modelId, model]) =>
-            insertRow(openCodeProviderModels, { provider_id: id, model_id: modelId, state: model.state, name: model.name })),
+            insertRow(openCodeProviderModels, {
+              provider_id: id, model_id: modelId, state: model.state, name: model.name, context_window_tokens: model.contextWindowTokens,
+            })),
         ]),
       ]);
       await this.write(location.file, layer);
@@ -230,8 +235,28 @@ export default class OpenCodeCustomModelsController {
       return created;
     };
     switch (edit.kind) {
-      case "setModel": provider().models.set(edit.modelId, { state: "set", name: edit.name || null }); return;
-      case "eraseModel": provider().models.set(edit.modelId, { state: "erased", name: null }); return;
+      case "setModel": {
+        const models = provider().models;
+        models.set(edit.modelId, {
+          state: "set", name: edit.name || null, contextWindowTokens: models.get(edit.modelId)?.contextWindowTokens ?? null,
+        });
+        return;
+      }
+      case "setModelContextWindow": {
+        const model = existing?.models.get(edit.modelId);
+        const defined = live.user.get(id)?.models.has(edit.modelId);
+        if (existing?.kind === "erased") throw new Error(`Restore ${id} before changing it.`);
+        if (model?.state === "erased") throw new Error(`Restore ${edit.modelId} before changing it.`);
+        if (!model && !defined) throw new Error(`${edit.modelId} is no longer configured.`);
+        if (edit.tokens === null && defined && !model?.name) {
+          existing?.models.delete(edit.modelId);
+          prune(layer, id);
+        } else {
+          provider().models.set(edit.modelId, { state: "set", name: model?.name ?? null, contextWindowTokens: edit.tokens });
+        }
+        return;
+      }
+      case "eraseModel": provider().models.set(edit.modelId, { state: "erased", name: null, contextWindowTokens: null }); return;
       case "resetModel": existing?.models.delete(edit.modelId); prune(layer, id); return;
       case "setProvider": {
         const custom = edit.custom || existing?.kind === "custom";
@@ -265,7 +290,9 @@ export default class OpenCodeCustomModelsController {
       const provider = layer.get(row.provider_id);
       if (provider) provider.endpoint = { apiStyle: row.api_style, baseUrl: row.base_url };
     }
-    for (const row of models) layer.get(row.provider_id)?.models.set(row.model_id, { state: row.state, name: row.name });
+    for (const row of models) layer.get(row.provider_id)?.models.set(row.model_id, {
+      state: row.state, name: row.name, contextWindowTokens: row.context_window_tokens,
+    });
     return layer;
   }
 
@@ -309,6 +336,7 @@ export default class OpenCodeCustomModelsController {
         const defined = theirs?.models.get(modelId);
         return {
           id: modelId, name: mine?.name ?? defined?.name ?? null, sources: defined?.sources ?? [],
+          contextWindowOverrideTokens: mine?.contextWindowTokens ?? null,
           workbench: Boolean(mine), erased: mine?.state === "erased",
         };
       });

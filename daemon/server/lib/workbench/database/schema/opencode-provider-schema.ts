@@ -3,11 +3,11 @@
  * - openCodeProviders: each OpenCode provider Workbench's config layer touches: `extend` adds to or overrides a provider defined
  *   elsewhere, `custom` registers one, `erased` hides one.
  * - openCodeProviderEndpoints: a provider's API style and base URL; required for `custom`, an override for `extend`.
- * - openCodeProviderModels: models Workbench adds or renames (`set`), or hides (`erased`).
+ * - openCodeProviderModels: models Workbench adds or overrides (`set`), or hides (`erased`).
  * - openCodeProviderSchemaHistory: OpenCode provider config storage history.
  */
-import { defineTable, enumText, integer, primaryKey, text } from "workbench-shared/database/schema/schema-definition";
-import { createTable, defineSubsystemHistory, defineTableHistory, tableVersion } from "workbench-shared/database/schema/schema-history";
+import { defineTable, enumText, evolveTable, integer, primaryKey, text } from "workbench-shared/database/schema/schema-definition";
+import { addColumns, createTable, defineSubsystemHistory, defineTableHistory, tableVersion } from "workbench-shared/database/schema/schema-history";
 import releases from "workbench-shared/workbench/database/schema/releases";
 
 const providers = defineTable("opencode_providers", {
@@ -24,20 +24,31 @@ const endpoints = defineTable("opencode_provider_endpoints", {
   base_url: text().notNull(),
 });
 
-const models = defineTable("opencode_provider_models", {
+const modelsV1 = defineTable("opencode_provider_models", {
   provider_id: text().notNull().references(providers.name, "provider_id", { onDelete: "CASCADE" }),
   model_id: text().notNull(),
   state: enumText("set", "erased").notNull(),
   name: text(),
 }, table => ({ constraints: [primaryKey([table.provider_id, table.model_id])] }));
+const models = evolveTable(modelsV1, { add: { context_window_tokens: integer().nonNegative() } });
 
-const created = <Table extends typeof providers | typeof endpoints | typeof models>(table: Table) => defineTableHistory({
+const created = <Table extends typeof providers | typeof endpoints>(table: Table) => defineTableHistory({
   current: table,
   versions: [tableVersion({ schemaVersion: releases.openCodeProviderConfig.version, table, migration: createTable(table) })],
 });
 const providerHistory = created(providers);
 const endpointHistory = created(endpoints);
-const modelHistory = created(models);
+const modelHistory = defineTableHistory({
+  current: models,
+  versions: [
+    tableVersion({ schemaVersion: releases.openCodeProviderConfig.version, table: modelsV1, migration: createTable(modelsV1) }),
+    tableVersion({
+      schemaVersion: releases.openCodeModelContextWindow.version,
+      table: models,
+      migration: addColumns({ from: modelsV1, to: models, columns: ["context_window_tokens"] }),
+    }),
+  ],
+});
 
 export const openCodeProviders = providerHistory.current;
 export const openCodeProviderEndpoints = endpointHistory.current;

@@ -872,16 +872,21 @@ stream_max_retries = 0
     });
   }
 
-  async waitForFact<T>(read: () => Promise<T>, ready: (value: T) => boolean, signal = this.signal): Promise<T> {
+  async waitForFact<T>(
+    read: () => Promise<T>,
+    ready: (value: T) => boolean,
+    signal = this.signal,
+    wakeOn: (event: Message) => boolean = event =>
+      ["questionnaire/requested", "questionnaire/resolved", "turn/completed", "item/completed", "item/started"]
+        .includes(event.method ?? "")
+      || event.method === workbenchTranscriptNotifications.streamed.method
+      || event.method === "workspace/delta",
+  ): Promise<T> {
     for (;;) {
       const offset = this.events.length;
       const value = await read();
       if (ready(value)) return value;
-      await this.until(() => this.events.slice(offset).some(event =>
-        ["questionnaire/requested", "questionnaire/resolved", "turn/completed", "item/completed", "item/started"]
-          .includes(event.method ?? "")
-        || event.method === workbenchTranscriptNotifications.streamed.method
-        || event.method === "workspace/delta"), signal);
+      await this.until(() => this.events.slice(offset).some(wakeOn), signal);
     }
   }
 

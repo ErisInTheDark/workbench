@@ -137,6 +137,50 @@ test("the layer survives restarts and is regenerated from SQLite on publish", as
   assert.deepEqual(first.layer().providers, { anthropic: { models: { "claude-lab": { name: "Lab" } } } });
 });
 
+test("a custom model's context override survives rename and restart, and clearing leaves the model configured", async () => {
+  const { controller, restart, layer } = setup({ providers: [{ id: "anthropic", name: "Anthropic" }] });
+  const target = { providerId: "anthropic", modelId: "long-model" };
+  await controller.update([
+    { kind: "setModel", ...target, name: null },
+    { kind: "setModelContextWindow", ...target, tokens: 1_000_000 },
+    { kind: "setModel", ...target, name: "Long model" },
+  ]);
+  const fresh = restart();
+  const [saved] = (await fresh.read()).providers[0]!.models;
+  assert.equal(saved?.contextWindowOverrideTokens, 1_000_000);
+  assert.deepEqual(layer().providers?.anthropic, {
+    models: { "long-model": { name: "Long model", limit: { context: 1_000_000 } } },
+  });
+  const [cleared] = (await fresh.update([{ kind: "setModelContextWindow", ...target, tokens: null }])).providers[0]!.models;
+  assert.equal(cleared?.contextWindowOverrideTokens, null);
+  assert.deepEqual(layer().providers?.anthropic, { models: { "long-model": { name: "Long model" } } });
+});
+
+test("a context-only override of a model from user config can be removed without leaving a layer entry", async () => {
+  const { controller, layer } = setup({ documents: [userDocument] });
+  const target = { providerId: "umans-ai-coding-plan", modelId: "mimo-lab" };
+  const readModel = async () => (await controller.read()).providers
+    .find(provider => provider.id === target.providerId)?.models.find(model => model.id === target.modelId);
+  await controller.update([{ kind: "setModelContextWindow", ...target, tokens: 1_000_000 }]);
+  assert.equal((await readModel())?.contextWindowOverrideTokens, 1_000_000);
+  assert.deepEqual(layer().providers?.[target.providerId], { models: { "mimo-lab": { limit: { context: 1_000_000 } } } });
+  await controller.update([{ kind: "setModelContextWindow", ...target, tokens: null }]);
+  assert.equal((await readModel())?.name, "MiMo");
+  assert.equal((await readModel())?.contextWindowOverrideTokens, null);
+  assert.equal(layer().providers?.[target.providerId], undefined);
+});
+
+test("a late context edit cannot create a missing model or restore an erased one", async () => {
+  const { controller, layer } = setup({ documents: [userDocument] });
+  const hidden = { providerId: "umans-ai-coding-plan", modelId: "old-lab" };
+  await controller.update([{ kind: "eraseModel", ...hidden }]);
+  await assert.rejects(controller.update([{ kind: "setModelContextWindow", ...hidden, tokens: 1_000_000 }]), /restore/i);
+  await assert.rejects(controller.update([{
+    kind: "setModelContextWindow", providerId: hidden.providerId, modelId: "removed", tokens: 1_000_000,
+  }]), /no longer configured/i);
+  assert.deepEqual(layer().providers?.[hidden.providerId], { models: { "old-lab": { disabled: true } } });
+});
+
 test("a failed config write keeps the saved edit and reports that OpenCode has not seen it", async () => {
   const { controller, failWrites } = setup({ providers: [{ id: "anthropic", name: "Anthropic" }] });
   failWrites(true);

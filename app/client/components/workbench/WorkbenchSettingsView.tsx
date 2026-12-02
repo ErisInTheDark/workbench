@@ -265,7 +265,7 @@ export default function WorkbenchSettingsView({
           {withDaemon((client, id) => <ThreadAutoCompactSettings key={id} daemon={client} />)}
         </FormSection>
         <FormSection id="settings-providers" title="Providers">
-          {withDaemon((client, id) => <WorkbenchProviderSettings key={id} daemon={client} />)}
+          {withDaemon((client, id) => <WorkbenchProviderSettings key={id} daemon={client} daemonId={id} />)}
         </FormSection>
         <FormSection id="settings-capabilities" title="Capabilities">
           {withDaemon((client, id) => <div key={id}>

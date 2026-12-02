@@ -22,19 +22,17 @@ import Disclosure from "../ui/Disclosure";
 import IconButton, { iconButtonClassName } from "../ui/IconButton";
 import PressDragMenu from "../ui/PressDragMenu";
 import RadioRow from "../ui/RadioRow";
-import { tooltip } from "../ui/tooltip-attributes";
 import LiveTextField, { InlineTextField, liveRowClassNames as row } from "./LiveTextField";
 import ProviderKeyForm from "./ProviderKeyForm";
+import ProviderModelRow, { type ProviderModelLine } from "./ProviderModelRow";
 import { SettingsMenuItem } from "./settings-row-labels";
 import {
-  ChevronDownIcon, EyeOffIcon, FileImportIcon, KeyRoundIcon, KeyRoundOffIcon, LinkIcon, PlusIcon, SearchIcon, SquarePenIcon, Undo2Icon, XIcon,
+  ChevronDownIcon, EyeOffIcon, KeyRoundIcon, KeyRoundOffIcon, LinkIcon, PlusIcon, SearchIcon, Undo2Icon, XIcon,
 } from "./workbench-icons";
 import WorkbenchAccountName from "./WorkbenchAccountName";
 
 type Apply = (edits: ProviderCustomModelEdit[]) => Promise<boolean>;
 type Row = { id: string; label: string; integration: ProviderAccountIntegration | null; config: CustomModelProvider | null; catalogue: ProviderCatalogueModel[] };
-/** One model as the list shows it: the provider's own, from the user's config, or added in Workbench. */
-type ModelLine = { id: string; name: string | null; yours: boolean; workbench: boolean; hidden: boolean };
 /** A provider added here but not saved yet: it needs a base URL first; its models are sent with it. */
 type Draft = { id: string; name: string | null; models: readonly string[] };
 
@@ -54,58 +52,25 @@ function providerIdFor(name: string, taken: (id: string) => boolean) {
   return id;
 }
 
-function modelLines(entry: Row): ModelLine[] {
-  const lines = new Map<string, ModelLine>();
+function modelLines(entry: Row): ProviderModelLine[] {
+  const lines = new Map<string, ProviderModelLine>();
   for (const model of entry.catalogue) {
     const id = model.id.slice(entry.id.length + 1);
-    lines.set(id, { id, name: model.displayName, yours: false, workbench: false, hidden: model.hidden });
+    lines.set(id, {
+      id, name: model.displayName, yours: false, workbench: false, hidden: model.hidden,
+      reportedContextWindow: model.maxContextWindowTokens ?? null,
+    });
   }
   for (const model of entry.config?.models ?? []) {
     const current = lines.get(model.id);
     lines.set(model.id, {
       id: model.id, name: model.name ?? current?.name ?? null, yours: model.sources.length > 0, workbench: model.workbench,
       hidden: model.erased || (current?.hidden ?? false),
+      reportedContextWindow: current?.reportedContextWindow ?? null,
+      contextWindowOverrideTokens: model.contextWindowOverrideTokens,
     });
   }
   return [...lines.values()].sort((left, right) => (left.name ?? left.id).localeCompare(right.name ?? right.id));
-}
-
-function ModelRow({ providerId, line, busy, apply }: { providerId: string; line: ModelLine; busy: boolean; apply: Apply | null }) {
-  const ref = { providerId, modelId: line.id };
-  const edit = (change: ProviderCustomModelEdit) => { void apply?.([change]); };
-  // The live catalogue already holds Workbench's additions, so Workbench's own entries are the ones no config file defines;
-  // removing one that renamed a built-in model just brings its own name back.
-  const own = line.workbench && !line.yours;
-  const origin = line.yours ? { label: "From your opencode.json", icon: <FileImportIcon size={14} /> }
-    : own ? { label: "Added in Workbench", icon: <SquarePenIcon size={14} /> } : null;
-  return <li className={`${row.row} hover:bg-fg/4 focus-within:bg-fg/5`}>
-    <span className={row.marker}>
-      {origin ? <span aria-label={origin.label} {...tooltip(origin.label)}>{origin.icon}</span> : null}
-    </span>
-    {apply && !line.hidden
-      ? <span className="min-w-[4ch] max-w-[60%] shrink">
-        <LiveTextField fit className={row.dotted} ariaLabel={`${line.id} name`} placeholder={line.id} value={line.name ?? ""}
-          spellCheck={false} onSave={text => edit(text ? { kind: "setModel", ...ref, name: text } : { kind: "resetModel", ...ref })} />
-      </span>
-      : <span className={`${row.text} flex-none truncate ${line.hidden ? "text-fg/muted line-through" : ""}`}>{line.name ?? line.id}</span>}
-    <span className={`
-      min-w-0 flex-1 truncate py-1 pl-2 font-mono text-[0.8em] leading-[1.72] text-fg/muted
-      ${line.hidden ? "line-through" : ""}
-    `}>{line.id}</span>
-    {!apply ? null : line.hidden
-      ? <IconButton size="small" display="hover-border" label={`Restore ${line.id}`} disabled={busy} onClick={() => edit({ kind: "resetModel", ...ref })}>
-        <Undo2Icon size={16} />
-      </IconButton>
-      : <span className={`flex shrink-0 items-center ${row.reveal}`}>
-        {line.workbench && line.yours ? <IconButton size="small" display="hover-border" label={`Undo rename of ${line.id}`} disabled={busy}
-          onClick={() => edit({ kind: "resetModel", ...ref })}><Undo2Icon size={16} /></IconButton> : null}
-        {own
-          ? <IconButton size="small" display="hover-border" tone="danger" label={`Remove ${line.id}`} disabled={busy}
-            onClick={() => edit({ kind: "resetModel", ...ref })}><XIcon size={16} /></IconButton>
-          : <IconButton size="small" display="hover-border" label={`Hide ${line.id}`} disabled={busy}
-            onClick={() => edit({ kind: "eraseModel", ...ref })}><EyeOffIcon size={16} /></IconButton>}
-      </span>}
-  </li>;
 }
 
 /** A blank row: once it holds text, Enter or leaving turns it into an entry; Escape clears it. */
@@ -212,7 +177,9 @@ function ProviderRow({ entry, draft, provider, accounts, busy, apply, open, onTo
   const integration = entry.integration ?? (config?.custom && !draft
     ? { id: entry.id, label: entry.label, primary: false, signedIn: false, accountLabel: null, methods: [{ id: "key", label: "API key", kind: "key" as const }] }
     : null);
-  const lines = draft ? draft.models.map((id): ModelLine => ({ id, name: null, yours: false, workbench: true, hidden: false })) : modelLines(entry);
+  const lines = draft ? draft.models.map((id): ProviderModelLine => ({
+    id, name: null, yours: false, workbench: true, hidden: false, reportedContextWindow: null,
+  })) : modelLines(entry);
   const shown = lines.filter(line => !line.hidden);
   const hidden = lines.filter(line => line.hidden);
   const keyMethod = integration?.methods.find(method => method.id === keyMethodId && method.kind === "key") ?? null;
@@ -228,7 +195,7 @@ function ProviderRow({ entry, draft, provider, accounts, busy, apply, open, onTo
     onDraft({ ...draft, models });
     return true;
   } : apply;
-  const modelRow = (line: ModelLine) => <ModelRow key={line.id} providerId={entry.id} line={line} busy={busy} apply={modelApply} />;
+  const modelRow = (line: ProviderModelLine) => <ProviderModelRow key={line.id} providerId={entry.id} line={line} busy={busy} apply={modelApply} />;
   const button = (label: string, icon: ReactNode, onClick: () => void, tone: "danger" | undefined = undefined) =>
     <IconButton size="small" display="hover-border" label={label} tone={tone} disabled={busy} onClick={onClick}>{icon}</IconButton>;
   const renameInline = apply && config?.custom;
@@ -350,10 +317,11 @@ export default function ProviderIntegrationList({ provider, accounts, busy, inte
     setQuery("");
   };
   const rowBusy = busy || Boolean(modelState?.busy);
+  const error = modelState?.error || modelState?.catalogueError;
   return <div className="mt-1 flex flex-col">
     {snapshot?.blocked ? <p role="alert" className="m-0 px-2 pb-1 text-[0.82em] text-attention">{snapshot.blocked}</p> : null}
     {snapshot?.pending ? <p role="alert" className="m-0 px-2 pb-1 text-[0.82em] text-attention">{snapshot.pending}</p> : null}
-    {modelState?.error ? <p role="alert" className="m-0 px-2 pb-1 text-[0.82em] text-danger">{modelState.error}</p> : null}
+    {error ? <p role="alert" className="m-0 px-2 pb-1 text-[0.82em] text-danger">{error}</p> : null}
     <label className={`${row.row} items-center`}>
       <span aria-hidden="true" className={row.marker}><SearchIcon size={14} /></span>
       <input className={`${row.text} bg-transparent outline-none placeholder:text-fg/muted`} aria-label="Search providers"

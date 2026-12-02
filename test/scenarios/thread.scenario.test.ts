@@ -652,6 +652,30 @@ test("selected providers complete the shared thread boundary journey in one clon
             && content.text.includes(PROVIDER_SEARCH_PROOF))),
         "OpenCode must complete WB search and preserve its result");
       },
+      verifyCapabilities: async () => {
+        if (mode !== "fake") return;
+        runtime.markPhase("opencode: checking the native context limit");
+        const target = { providerId: "workbench-fake", modelId: "context-limit-check" };
+        const id = `${target.providerId}/${target.modelId}`;
+        const readMax = async () => (await runtime.daemon.models.list("opencode")).data
+          .find(model => model.id === id)?.maxContextWindowTokens;
+        const waitForMax = (ready: (tokens: number | null | undefined) => boolean) =>
+          runtime.waitForFact(readMax, ready, scenarioSignal, event => event.method === "models/updated");
+        const setContext = (tokens: number | null) => runtime.daemon.providerCustomModels.update({
+          provider: "opencode", edits: [{ kind: "setModelContextWindow", ...target, tokens }],
+        });
+        await runtime.daemon.providerCustomModels.update({
+          provider: "opencode", edits: [{ kind: "setModel", ...target, name: null }],
+        });
+        const million = 1_000_000;
+        const automatic = await waitForMax(tokens => typeof tokens === "number" && tokens > 0);
+        assert.notEqual(automatic, million, "The override must change the native maximum, not already match it");
+        await setContext(million);
+        await waitForMax(tokens => tokens === million);
+        await setContext(null);
+        await waitForMax(tokens => tokens === automatic);
+        runtime.markPhase(`opencode: native context limit changed ${automatic} -> ${million} -> ${automatic}`);
+      },
       verifyNativeDeletion: async (id: string) => {
         const privateDatabase = new Database(path.join(runtime.root, "data", "opencode", "opencode.db"), {
           readonly: true, fileMustExist: true,

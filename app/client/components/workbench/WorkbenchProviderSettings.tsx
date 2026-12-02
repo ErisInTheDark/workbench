@@ -8,6 +8,7 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type WorkbenchDaemonClient from "workbench-shared/workbench/daemon/WorkbenchDaemonClient";
+import type { DaemonId } from "workbench-shared/workbench/identity";
 import { installedProviderKeys, type WorkbenchProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 import {
   ProviderRuntimeKeySchema, type ProviderRuntimeKey, type ProviderRuntimeStatus,
@@ -28,6 +29,7 @@ import useProviderRuntimes from "./use-provider-runtimes";
 import { KeyRoundIcon, KeyRoundOffIcon, MoreVerticalIcon } from "./workbench-icons";
 import WorkbenchSettingsStatusRow, { type WorkbenchSettingsStatusTone } from "./WorkbenchSettingsStatusRow";
 import WorkbenchAccountName from "./WorkbenchAccountName";
+import { useWorkbenchWorkspace } from "./WorkbenchWorkspaceContext";
 
 
 interface RowView { tone: WorkbenchSettingsStatusTone; status: string; detail: string }
@@ -125,7 +127,8 @@ function ProviderRow({ provider, runtime, installing, checking, account, control
   </WorkbenchSettingsStatusRow>;
 }
 
-export default function WorkbenchProviderSettings({ daemon }: { daemon: WorkbenchDaemonClient }) {
+export default function WorkbenchProviderSettings({ daemon, daemonId }: { daemon: WorkbenchDaemonClient; daemonId: DaemonId }) {
+  const workspace = useWorkbenchWorkspace();
   const runtimes = useProviderRuntimes(daemon);
   const accounts = useMemo(() => new ProviderAccountController(daemon.providerAccounts), [daemon]);
   useEffect(() => () => accounts.dispose(), [accounts]);
@@ -135,6 +138,11 @@ export default function WorkbenchProviderSettings({ daemon }: { daemon: Workbenc
       catalogue: async (key, forceRefresh) => (await daemon.models.list(key, { forceRefresh })).data,
     }, provider)])) as Record<WorkbenchProviderKey, ProviderCustomModelsController>, [daemon]);
   useEffect(() => () => { for (const models of Object.values(customModels)) models.dispose(); }, [customModels]);
+  useEffect(() => workspace.onThreadEvent((notification, harness, source) => {
+    if (source !== daemonId || notification.method !== "models/updated") return;
+    const provider = installedProviderKeys.find(key => key === harness);
+    if (provider) void customModels[provider].refreshCatalogue();
+  }), [workspace, daemonId, customModels]);
   const states = useSyncExternalStore(accounts.subscribe, accounts.getSnapshot, accounts.getSnapshot);
   const runtimeOf = (provider: WorkbenchProviderKey) => {
     const key = runtimeKey(provider);
