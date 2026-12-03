@@ -147,6 +147,7 @@ const databaseReleases = Object.freeze({
   mcpEventTitles: release(137, "fb16d105cf9a4eecbb9b580e049de79dd97f682ff48bb6f247b4ab7d422e5848"),
   openCodeProviderConfig: release(138, "71f68f034fb7890ab3d49cd43d8c6b57266380f7687358aa8f53e3f76768886d"),
   openCodeModelContextWindow: release(139, "213eb4f495dacba9657752eec498d04cf28e318a5de036273be1d0a69454a7a7"),
+  modelResponseTimings: release(140, "dd58080e98147698e8c69f3bd82ec068c3674bca8b41418c7693c268abdc4fa8"),
 });
 
 export default databaseReleases;

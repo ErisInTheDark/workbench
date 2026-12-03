@@ -51,9 +51,39 @@ function output(turn: string, at: number, endsAt: number): ThreadTimelineEvent {
 function facts(events: readonly ThreadTimelineEvent[], overrides: Partial<ThreadTimelineFacts> = {}): ThreadTimelineFacts {
   return {
     baselineUsage: null, compactions: 0, context: null, events, expiredTurns: 0, harness: "opencode",
-    threadId: "thread", title: "Lovage", truncated: false, turns: [], ...overrides,
+    responses: [], threadId: "thread", title: "Lovage", truncated: false, turns: [], ...overrides,
   };
 }
+
+test("first-output latency covers only responses with both ends, and each step carries its own response's latency", () => {
+  const response = (modelResponse: string, requestedAt: number | null, firstOutputAt: number | null, completedAt: number | null) => ({
+    completedAt, firstOutputAt, modelResponse, requestedAt, turnId: "t1",
+  });
+  const analysis = analyseThreadTimeline(facts([
+    call("t1", "r1", 12 * SECOND, "read"),
+    call("t1", "r2", 40 * SECOND, "read"),
+    call("t1", "r3", 70 * SECOND, "read"),
+  ], {
+    responses: [
+      response("r1", 0, 10 * SECOND, 12 * SECOND),
+      response("r2", 13 * SECOND, 38 * SECOND, 40 * SECOND),
+      response("r3", null, 69 * SECOND, 70 * SECOND),
+      response("r4", 71 * SECOND, null, null),
+    ],
+  }));
+  assert.deepEqual(analysis.totals.latency, {
+    responses: 4, timed: 2,
+    firstOutput: { p50Ms: 10 * SECOND, p90Ms: 25 * SECOND },
+    generate: { p50Ms: 2 * SECOND, p90Ms: 2 * SECOND },
+  });
+  assert.deepEqual(analysis.steps.map(step => step.firstOutputMs), [10 * SECOND, 25 * SECOND, null]);
+});
+
+test("a window with no recorded responses reports no latency rather than zero", () => {
+  const analysis = analyseThreadTimeline(facts([call("t1", "r1", SECOND, "read")]));
+  assert.deepEqual(analysis.totals.latency, { responses: 0, timed: 0, firstOutput: null, generate: null });
+  assert.equal(analysis.steps[0]!.firstOutputMs, null);
+});
 
 test("calls sharing one recorded response are one step, separate responses split, each unrecorded call stands alone", () => {
   const analysis = analyseThreadTimeline(facts([

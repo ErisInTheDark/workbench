@@ -167,6 +167,9 @@ export function mapNativeTranscriptObservation(
     turnTokenUsage: (input) => ({
       ...input, threadId: threadId(input.threadId), turnId: turnId(input.threadId, input.turnId),
     }),
+    modelResponseTiming: (input) => ({
+      ...input, threadId: threadId(input.threadId), turnId: turnId(input.threadId, input.turnId),
+    }),
     item: (input) => {
       const destination = {
         ...native, nativeThreadId: input.threadId, nativeTurnId: input.turnId,

@@ -60,7 +60,7 @@ function fixture() {
   db.prepare("INSERT INTO workbench_projects (id) VALUES (?)").run(testProjectIds.project);
   db.prepare(`INSERT INTO workbench_threads(id, project_id, project_root, title, transcript_content_version, created_at, updated_at, activity_at)
     VALUES ('thread', ?, '/project', 'Lovage', 3, 1, 1, 1)`).run(testProjectIds.project);
-  const addTurn = (id: string, index: number, state = "completed", endedAt = 1_000) => {
+  const addTurn = (id: string, index: number, state = "completed", endedAt: number | null = 1_000) => {
     db.prepare(`INSERT INTO thread_turns(id, thread_id, turn_index, harness_id, native_location, native_thread_id, state, created_at, ended_at)
       VALUES (?, 'thread', ?, 'claude', '/', ?, ?, 1, ?)`).run(id, index, `native-${index}`, state, endedAt);
   };
@@ -321,6 +321,26 @@ test("a running call in a live turn measures to this read, while a settled turn'
     assert.ok((live?.endedAt ?? 0) >= before, "a live turn's running call is current work");
     const over = new WorkbenchThreadTimelineRepository(db).readTurn("live");
     assert.equal(over?.events[0]?.call?.endedAt, 200, "one turn read as over never grows its unfinished call to now");
+  } finally { db.close(); }
+});
+
+test("a live turn's work runs to this read, while an unended settled turn and a turn read as over never grow", () => {
+  const { addTurn, db, shell } = fixture();
+  try {
+    addTurn("stopped", 0, "interrupted", null);
+    shell(1, "stopped", 0, 100);
+    addTurn("live", 1, "inProgress", null);
+    shell(2, "live", 0, 200);
+    db.prepare(`INSERT INTO thread_turn_model_responses(turn_id, model_response, requested_at, first_output_at, completed_at)
+      VALUES ('live', 'r1', 150, 190, NULL)`).run();
+    const before = Date.now();
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
+    assert.ok(facts);
+    const [stopped, live] = facts.turns;
+    assert.equal(stopped?.endedAt, 1, "a settled turn without an end never grows to now");
+    assert.ok((live?.endedAt ?? 0) >= before, "a live turn is current work");
+    assert.deepEqual(facts.responses, [{ completedAt: null, firstOutputAt: 190, modelResponse: "r1", requestedAt: 150, turnId: "live" }]);
+    assert.equal(new WorkbenchThreadTimelineRepository(db).readTurn("live")?.turns[0]?.endedAt, 1);
   } finally { db.close(); }
 });
 

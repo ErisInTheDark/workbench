@@ -151,6 +151,16 @@ export type WorkbenchTranscriptAtomicObservation<ThreadId extends string = Workb
     usageDataVersion: number;
   }
   | {
+    /** One model response's timing; null times are unknown, never zero. */
+    kind: "modelResponseTiming";
+    threadId: ThreadId;
+    turnId: TurnId;
+    modelResponse: string;
+    requestedAt: number | null;
+    firstOutputAt: number | null;
+    completedAt: number | null;
+  }
+  | {
     kind: "item";
     threadId: ThreadId;
     turnId: TurnId;

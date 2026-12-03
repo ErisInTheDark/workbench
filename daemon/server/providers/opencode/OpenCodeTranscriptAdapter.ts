@@ -5,7 +5,7 @@
  * - subtractOpenCodeTokenBreakdowns: derive one turn or baseline from cumulative usage.
  * - openCodeToolContentItems: preserve provider tool content or its bounded structured failure.
  * - isOpenCodeTurnRoot: distinguish a new user turn from an in-turn Workbench steer.
- * - default OpenCodeTranscriptAdapter: translate canonical OpenCode sessions/messages (commentary-tool input as exact commentary) into ordered WB transcript facts, report compaction lifecycle, and record hydrated turn usage.
+ * - default OpenCodeTranscriptAdapter: translate canonical OpenCode sessions/messages (commentary-tool input as exact commentary) into ordered WB transcript facts, report compaction lifecycle, and record hydrated turn usage and per-step response timing.
  */
 import type {
   SessionInfo, SessionMessageAssistant, SessionMessageInfo, SessionMessageUser,
@@ -687,7 +687,16 @@ export default class OpenCodeTranscriptAdapter {
           lifecycle,
           observedAt: completedAt ?? message.time.created,
         };
-      })];
+      }), ...group.messages.flatMap(message => message.type === "assistant" ? [{
+        // OpenCode creates the step before its own pre-request work, so this measures harness ready to first token.
+        kind: "modelResponseTiming" as const,
+        threadId: identity.threadId,
+        turnId: turn.turnId,
+        modelResponse: message.id,
+        requestedAt: message.time.created,
+        firstOutputAt: message.time.streamed ?? null,
+        completedAt: message.time.completed ?? null,
+      }] : [])];
     }), ...usageObservations];
     const window = options.window;
     // Admit chronological interaction slots before reconciling the provider-only body scope.

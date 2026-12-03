@@ -1595,6 +1595,24 @@ test("a thread's native sessions list once each, in the order its turns first ra
   }
 });
 
+test("re-recording a model response keeps its earliest request and first output while filling completion", () => {
+  const { database, repository } = createRepository();
+  try {
+    const timing = (requestedAt: number | null, firstOutputAt: number | null, completedAt: number | null) => ({
+      kind: "modelResponseTiming" as const, modelResponse: "r1", requestedAt, firstOutputAt, completedAt,
+      threadId: fixtureIdentityValues.WorkbenchThreadId["thread"], turnId: fixtureIdentityValues.WorkbenchTurnId["turn"],
+    });
+    repository.settle([threadObservation(), turnObservation("turn", 0), timing(null, 40, null)]);
+    repository.settle([timing(10, 50, 90)]);
+    repository.settle([timing(30, null, 120)]);
+    assert.deepEqual(database.prepare(`
+      SELECT model_response, requested_at, first_output_at, completed_at FROM thread_turn_model_responses WHERE turn_id = ?
+    `).all("turn"), [{ model_response: "r1", requested_at: 10, first_output_at: 40, completed_at: 90 }]);
+  } finally {
+    database.close();
+  }
+});
+
 test("turn usage settlement keeps context while replacing cumulative token updates", () => {
   const { database, repository } = createRepository();
   try {

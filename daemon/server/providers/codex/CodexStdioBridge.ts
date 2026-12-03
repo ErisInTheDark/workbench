@@ -95,6 +95,7 @@ import {
 import { CODEX_TRANSCRIPT_DIAGNOSTIC_INTERVAL_MS, createCodexTranscriptDiagnostic } from "./codex-transcript-diagnostics";
 import { shouldRecordDurableTranscriptNotification } from "./codex-transcript-event-routing";
 import externalizeCodexTranscriptInlineImages from "../../transcript/codex-transcript-image-assets";
+import ModelResponseTimingTracker from "../../transcript/model-response-timing";
 import {
   extractItem,
 } from "./codex-transcript-normalizers";
@@ -234,6 +235,11 @@ const UNCONFIGURED_WORKBENCH_QUESTIONNAIRES: CodexQuestionnairePort = {
   list: () => ({ data: [] }),
   respond: async () => null,
 };
+
+/** Items that feed the model rather than come from it; any other started item is a response's output. */
+const CODEX_INPUT_ITEM_TYPES: ReadonlySet<string> = new Set(["userMessage", "hookPrompt", "contextCompaction"]);
+/** Model-authored items; any other completed item is a tool result handed back for the next request. */
+const CODEX_MODEL_TEXT_ITEM_TYPES: ReadonlySet<string> = new Set(["agentMessage", "reasoning", "plan"]);
 
 const TRANSCRIPT_TEXT_NOTIFICATIONS: Readonly<Record<string, { field: TranscriptTextField; index?: string }>> = {
   "item/agentMessage/delta": { field: "agentMessageText" },
@@ -671,6 +677,8 @@ export default class CodexStdioBridge {
   private transcriptSqliteFailureReported = false;
   private readonly transcriptActiveTurns: Map<string, string>;
   private readonly transcriptModelResponses: Map<string, number>;
+  /** Not carried across reloads: a response caught mid-flight just reports its request start as unknown. */
+  private readonly responseTiming = new ModelResponseTimingTracker();
   private readonly transcriptThreadContexts: Map<string, CodexTranscriptThreadContext>;
   private readonly transcriptSteers: Map<string, WorkbenchSteerHistoryEntry>;
   private readonly unmaterializedThreadIds: Set<string>;
@@ -2087,10 +2095,22 @@ export default class CodexStdioBridge {
           ?? asString(asRecord(asRecord(message.params)?.turn)?.id);
         if (threadId) this.unmaterializedThreadIds.delete(threadId);
         if (threadId && turnId) this.rememberTranscriptActiveTurn(threadId, turnId);
+        if (turnId) this.responseTiming.ready(turnId, Date.now());
       }
       // Upstream completes a response, then reports its tokens; the next items belong to the next response.
+      let responseTiming: NativeTranscriptObservation | null = null;
       if (message.method === "thread/tokenUsage/updated") {
         const completedTurnId = asString(asRecord(message.params)?.turnId);
+        const completedThreadId = asString(asRecord(message.params)?.threadId);
+        const completedResponse = this.readTranscriptModelResponse(completedTurnId);
+        if (completedTurnId && completedThreadId && completedResponse) {
+          responseTiming = {
+            kind: "modelResponseTiming",
+            threadId: NativeThreadIdSchema.parse(completedThreadId),
+            turnId: NativeTurnIdSchema.parse(completedTurnId),
+            ...this.responseTiming.completed(completedTurnId, completedResponse, Date.now()),
+          };
+        }
         if (completedTurnId) this.noteTranscriptResponseCompleted(completedTurnId);
       }
       const liveItemModelResponse = message.method === "item/started" || message.method === "item/completed"
@@ -2102,6 +2122,15 @@ export default class CodexStdioBridge {
         const item = params?.item as WorkbenchFileChangeItem | undefined;
         const threadId = asString(params?.threadId);
         const turnId = asString(params?.turnId);
+        if (turnId && item?.type) {
+          const input = CODEX_INPUT_ITEM_TYPES.has(item.type);
+          if (message.method === "item/started" && !input && liveItemModelResponse) {
+            this.responseTiming.output(turnId, liveItemModelResponse, Date.now());
+          } else if (message.method === "item/started" ? input : !CODEX_MODEL_TEXT_ITEM_TYPES.has(item.type)) {
+            // A delivered steer or a finished tool result is the harness becoming ready for the next request.
+            this.responseTiming.ready(turnId, Date.now());
+          }
+        }
         if (message.method === "item/completed" && item?.type === "fileChange" && item.status === "failed" && threadId && turnId) {
           const remembered = this.fileChanges.get(threadId, turnId, item.id)?.item ?? item;
           const recovering = [...this.pendingResponses.values()].some((pending) => (
@@ -2120,6 +2149,7 @@ export default class CodexStdioBridge {
         if (turnId) {
           this.transcriptActiveTurns.delete(turnId);
           this.transcriptModelResponses.delete(turnId);
+          this.responseTiming.forget(turnId);
         }
         const threadId = asString(asRecord(message.params)?.threadId);
         for (const [key, pending] of this.pendingApprovals) {
@@ -2221,6 +2251,7 @@ export default class CodexStdioBridge {
         const providerObservations = await this.createSqliteProviderNotificationObservations(
           normalisedMessage, settingsTurnId, liveItemModelResponse,
         );
+        if (responseTiming) providerObservations.push(responseTiming);
         if (syntheticFileChangeNotification) {
           providerObservations.push(
             ...await this.createSqliteProviderNotificationObservations(syntheticFileChangeNotification),
@@ -3354,6 +3385,7 @@ export default class CodexStdioBridge {
       if (knownThreadId !== threadId) continue;
       this.transcriptActiveTurns.delete(knownTurnId);
       this.transcriptModelResponses.delete(knownTurnId);
+      this.responseTiming.forget(knownTurnId);
     }
     this.transcriptActiveTurns.set(turnId, threadId);
     this.transcriptModelResponses.set(turnId, 1);

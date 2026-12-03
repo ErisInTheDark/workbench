@@ -1584,6 +1584,24 @@ export default class WorkbenchTranscriptRepository {
       }));
       return observation.threadId;
     }
+    if (observation.kind === "modelResponseTiming") {
+      this.#requiredTurn(observation.threadId, observation.turnId);
+      const key = { turn_id: observation.turnId, model_response: observation.modelResponse };
+      const existing = this.#one(selectRows(usageTables.threadTurnModelResponses, { where: key }));
+      const earliest = (stored: number | null | undefined, observed: number | null) =>
+        stored === null || stored === undefined ? observed : observed === null ? stored : Math.min(stored, observed);
+      this.#run(upsertRow(usageTables.threadTurnModelResponses, {
+        ...key,
+        // Re-reads never move a response's start later; a completion only fills in once known.
+        requested_at: earliest(existing?.requested_at, observation.requestedAt),
+        first_output_at: earliest(existing?.first_output_at, observation.firstOutputAt),
+        completed_at: existing?.completed_at ?? observation.completedAt,
+      }, {
+        conflictColumns: ["turn_id", "model_response"],
+        updateColumns: ["requested_at", "first_output_at", "completed_at"],
+      }));
+      return observation.threadId;
+    }
     if (observation.kind === "item") {
       if (!isSupportedWorkbenchTranscriptItem(observation.item)) return observation.threadId;
       if (this.#one(selectRows(threadPayloadRetentionTables.turnPayloadRetention, {

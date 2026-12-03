@@ -249,6 +249,7 @@ function requestsSubscriptionRefresh(
       case "turnCatalog":
       case "turnUsageContext":
       case "turnTokenUsage":
+      case "modelResponseTiming":
       case "threadContextUsage":
         return false;
     }

@@ -12,6 +12,7 @@
  * - threadTurnWork: ended turns whose work is recorded, with the user messages and steers they received.
  * - threadTurnModeWork: wait-excluded work time per workflow mode a recorded turn passed through.
  * - threadTurnModeEdits: files a recorded turn edited, per mode work segment.
+ * - threadTurnModelResponses: request, first-output and completion times per model response.
  * - usageTables: current usage table registry.
  * - UsageSchemaRows: usage row types.
  * - usageSchemaHistory: additive and conversion steps.
@@ -639,6 +640,19 @@ const threadTurnModeEditsV1 = defineTable("thread_turn_mode_edits", {
 const threadTurnModeEditsHistory = initialHistory(threadTurnModeEditsV1, databaseReleases.turnEdits.version);
 export const threadTurnModeEdits = threadTurnModeEditsHistory.current;
 
+/** When each model response was requested, first produced output and completed; a null time is unknown, never zero. */
+const threadTurnModelResponsesV1 = defineTable("thread_turn_model_responses", {
+  turn_id: text().notNull().references("thread_turns", "id", { onDelete: "CASCADE" }),
+  model_response: text().notNull(),
+  requested_at: integer().nonNegative(),
+  first_output_at: integer().nonNegative(),
+  completed_at: integer().nonNegative(),
+}, (table) => ({
+  constraints: [primaryKey([table.turn_id, table.model_response])],
+}));
+const threadTurnModelResponsesHistory = initialHistory(threadTurnModelResponsesV1, databaseReleases.modelResponseTimings.version);
+export const threadTurnModelResponses = threadTurnModelResponsesHistory.current;
+
 const gitProposalSizesV1 = defineTable("git_proposal_sizes", {
   thread_id: text().notNull(),
   root_id: text().notNull(),
@@ -678,6 +692,7 @@ export const usageTables = Object.freeze({
   threadToolDailyAggregates,
   threadTurnModeEdits,
   threadTurnModeWork,
+  threadTurnModelResponses,
   threadTurnWork,
   threadUsageModelAttributions,
   threadTurnUsage,
@@ -700,5 +715,6 @@ export const usageSchemaHistory = defineSubsystemHistory([
   threadTurnWorkHistory,
   threadTurnModeWorkHistory,
   threadTurnModeEditsHistory,
+  threadTurnModelResponsesHistory,
   gitProposalSizesHistory,
 ]);

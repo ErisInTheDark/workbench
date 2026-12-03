@@ -114,6 +114,40 @@ test("streamed text shows each delta once and settles into one durable body with
   assert.equal(bodies.at(-1)?.item?.text, "Hello");
 });
 
+test("each response times from the last harness boundary to its first block, tool time excluded, unstreamed output unknown", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  const { adapter, records } = fixture();
+  await adapter.startTurn({ threadId, sessionId: "session", cwd: "C:/repo", clientMessageId: turnId, content: [] });
+  t.mock.timers.tick(1_000);
+  await adapter.recordStreamEvent(threadId, turnId, stream({ type: "message_start", message: { id: "msg_1" } }));
+  t.mock.timers.tick(2_000);
+  await adapter.recordStreamEvent(threadId, turnId, stream({
+    type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "native", name: "Bash", input: {} },
+  }));
+  t.mock.timers.tick(500);
+  await adapter.recordAssistant(threadId, turnId, assistant([{ type: "tool_use", id: "native", name: "Bash", input: { command: "pwd" } }]));
+  t.mock.timers.tick(500);
+  await adapter.recordStreamEvent(threadId, turnId, stream({ type: "message_stop" }));
+  t.mock.timers.tick(6_000);
+  await adapter.recordNativeToolResults(threadId, toolResult("native", false));
+  t.mock.timers.tick(1_000);
+  await adapter.recordStreamEvent(threadId, turnId, stream({ type: "message_start", message: { id: "msg_2" } }));
+  t.mock.timers.tick(2_000);
+  await adapter.recordStreamEvent(threadId, turnId, stream({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }));
+  t.mock.timers.tick(1_000);
+  await adapter.recordStreamEvent(threadId, turnId, stream({ type: "message_stop" }));
+  t.mock.timers.tick(6_000);
+  await adapter.recordAssistant(threadId, turnId, assistant([{ type: "text", text: "whole" }], "msg_3"));
+  assert.deepEqual(records.filter(record => record.kind === "modelResponseTiming").map(record => {
+    const { modelResponse, requestedAt, firstOutputAt, completedAt } = record as unknown as Record<string, unknown>;
+    return [modelResponse, requestedAt, firstOutputAt, completedAt];
+  }), [
+    ["msg_1", 0, 3_000, 4_000],
+    ["msg_2", 10_000, 13_000, 14_000],
+    ["msg_3", 14_000, null, 20_000],
+  ]);
+});
+
 test("an unstreamed reply records its text without a live append", async () => {
   const { adapter, items, live } = fixture();
   await adapter.recordAssistant(threadId, turnId, assistant([{ type: "text", text: "Whole" }]));

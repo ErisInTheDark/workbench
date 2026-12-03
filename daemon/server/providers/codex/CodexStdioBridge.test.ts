@@ -5437,6 +5437,52 @@ test("caller cancellation clears a pending internal app-server response", async 
   }
 });
 
+test("codex times each live response from the last boundary to its first item, excluding tool runtime", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  const sql = await recordingFixture();
+  const bridge = new CodexStdioBridge({
+    ...sql.ports,
+    appServer: { send() { throw new Error("This test sends only notifications."); } } as unknown as CodexAppServer,
+    handleWorkbenchRequest: rejectWorkbenchRequest, onNotification() {},
+  });
+  const reasoning = (id: string): ThreadItem => ({ type: "reasoning", id, summary: [], content: [] });
+  const tokens = { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0, cacheWriteInputTokens: 0, reasoningOutputTokens: 0, totalTokens: 2 };
+  const usage = { method: "thread/tokenUsage/updated" as const,
+    params: { threadId: "thread", turnId: "turn", tokenUsage: { last: tokens, total: tokens, modelContextWindow: null } } };
+  const tool: ThreadItem = {
+    type: "dynamicToolCall", id: "tool", namespace: null, tool: "lookup", arguments: {}, status: "inProgress",
+    contentItems: null, success: null, durationMs: null,
+  };
+  try {
+    await bridge.handleUpstreamMessage({ method: "thread/started", params: { thread: { ...bridgeThread(), turns: [] } } });
+    await bridge.handleUpstreamMessage({ method: "turn/started", params: { threadId: "thread", turn: bridgeThread().turns[0] } });
+    // Small steps: queued captures stay younger than the transcript backlog alarm.
+    t.mock.timers.tick(300);
+    await bridge.handleUpstreamMessage({ method: "item/started", params: { threadId: "thread", turnId: "turn", item: reasoning("think-1") } });
+    await bridge.handleUpstreamMessage({ method: "item/started", params: { threadId: "thread", turnId: "turn", item: tool } });
+    t.mock.timers.tick(100);
+    await bridge.handleUpstreamMessage(usage);
+    t.mock.timers.tick(600);
+    await bridge.handleUpstreamMessage({ method: "item/completed", params: { threadId: "thread", turnId: "turn", item: tool } });
+    t.mock.timers.tick(200);
+    await bridge.handleUpstreamMessage({ method: "item/started", params: { threadId: "thread", turnId: "turn", item: reasoning("think-2") } });
+    t.mock.timers.tick(100);
+    await bridge.handleUpstreamMessage(usage);
+    await bridge.detachForReload();
+    assert.deepEqual(sql.database.prepare(`
+      SELECT model_response, requested_at, first_output_at, completed_at FROM thread_turn_model_responses ORDER BY model_response
+    `).all(), [
+      { model_response: "codex:1", requested_at: 0, first_output_at: 300, completed_at: 400 },
+      { model_response: "codex:2", requested_at: 1_000, first_output_at: 1_200, completed_at: 1_300 },
+    ]);
+  } finally {
+    await bridge.disposeImmediately();
+    sql.ports.identities.items.dispose();
+    sql.ports.identities.threads.dispose();
+    sql.database.close();
+  }
+});
+
 test("codex stamps live calls with their model response, survives reload, and resets each turn", async () => {
   const sql = await recordingFixture();
   const createBridge = (initialState?: ConstructorParameters<typeof CodexStdioBridge>[0]["initialState"]) => new CodexStdioBridge({

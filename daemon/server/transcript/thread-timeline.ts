@@ -5,8 +5,10 @@
  * - ThreadTimelineEvent: one ordered call, input, mode, compaction or output fact.
  * - ThreadTimelineTurn: one turn's admission, saved profile, observed model and cumulative usage.
  * - ThreadTimelineTurnSummary: one turn's saved profile, observed model and usage delta.
+ * - ThreadTimelineResponse: one model response's recorded request, first-output and completion times.
  * - ThreadTimelineFacts: one bounded repository read, ready for analysis.
- * - ThreadTimelineStep: calls one recorded model response issued.
+ * - ThreadTimelineStep: calls one recorded model response issued, with that response's first-output latency.
+ * - ThreadTimelineLatency: first-output and generation percentiles over timed responses, with the untimed count.
  * - ThreadTimelineTotals: measured work and usage totals with explicit missing-evidence counts.
  * - ThreadTimelinePhase: work between two conversation boundaries, with its own wall time.
  * - ThreadTimelineWaste: one waste finding.
@@ -79,6 +81,15 @@ export interface ThreadTimelineTurnSummary extends Omit<ThreadTimelineTurn, "usa
   costUsd: number | null;
 }
 
+export interface ThreadTimelineResponse {
+  completedAt: number | null;
+  firstOutputAt: number | null;
+  modelResponse: string;
+  /** When the harness was ready to call the model; includes local pre-request work, so it is not pure provider latency. */
+  requestedAt: number | null;
+  turnId: string;
+}
+
 export interface ThreadTimelineFacts {
   /** Cumulative usage of the last turn before the window, so the first window turn prices only its own work. */
   baselineUsage: WorkbenchCumulativeTokenUsage | null;
@@ -89,6 +100,8 @@ export interface ThreadTimelineFacts {
   /** Turns whose stored payload expired, so their items are absent rather than empty. */
   expiredTurns: number;
   harness: WorkbenchHarness | null;
+  /** Recorded model response timing for the window's turns; responses the provider never timed are absent. */
+  responses: readonly ThreadTimelineResponse[];
   threadId: string;
   title: string;
   /** Older items exist beyond this bounded window. */
@@ -99,6 +112,8 @@ export interface ThreadTimelineFacts {
 export interface ThreadTimelineStep {
   calls: ThreadTimelineCall[];
   endedAt: number;
+  /** Request to first output of the response that issued these calls; null when either end is unknown. */
+  firstOutputMs: number | null;
   modelResponse: string | null;
   /** Working time since earlier-starting steps ended, excluding waits and turn gaps; null for the earliest step. */
   thinkMs: number | null;
@@ -108,10 +123,21 @@ export interface ThreadTimelineStep {
   turnId: string;
 }
 
+export interface ThreadTimelineLatency {
+  /** Recorded responses, timed or not. */
+  responses: number;
+  /** Responses with both a request start and a first output; the rest stay out of the percentiles. */
+  timed: number;
+  firstOutput: { p50Ms: number; p90Ms: number } | null;
+  /** First output to completion, for responses with both. */
+  generate: { p50Ms: number; p90Ms: number } | null;
+}
+
 export interface ThreadTimelineTotals {
   calls: number;
   costUsd: number | null;
   edits: number;
+  latency: ThreadTimelineLatency;
   steps: number;
   thinkMs: number;
   tokens: { input: number; output: number };
@@ -199,7 +225,7 @@ function groupSteps(events: readonly ThreadTimelineEvent[]): ThreadTimelineStep[
     const startedAt = Math.min(...group.calls.map(call => call.startedAt));
     const endedAt = Math.max(...group.calls.map(call => call.endedAt));
     return {
-      calls: group.calls, endedAt, modelResponse: group.response,
+      calls: group.calls, endedAt, firstOutputMs: null, modelResponse: group.response,
       startedAt, thinkMs: null, toolsMs: Math.max(0, endedAt - startedAt), turnId: group.turnId,
     };
   });
@@ -216,8 +242,34 @@ function countEdits(calls: readonly ThreadTimelineCall[]) {
   return calls.filter(call => call.activity === "edit").length;
 }
 
+function span(from: number | null, to: number | null) {
+  return from === null || to === null ? null : Math.max(0, to - from);
+}
+
+/** Nearest-rank percentiles; null when nothing was measured, so an empty sample never reads as zero. */
+function percentiles(values: readonly number[]) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((left, right) => left - right);
+  const at = (fraction: number) => sorted[Math.max(0, Math.ceil(fraction * sorted.length) - 1)]!;
+  return { p50Ms: at(0.5), p90Ms: at(0.9) };
+}
+
+function readLatency(responses: readonly ThreadTimelineResponse[]): ThreadTimelineLatency {
+  const firstOutput = responses.flatMap(response => span(response.requestedAt, response.firstOutputAt) ?? []);
+  const generate = responses.flatMap(response => span(response.firstOutputAt, response.completedAt) ?? []);
+  return {
+    responses: responses.length, timed: firstOutput.length,
+    firstOutput: percentiles(firstOutput), generate: percentiles(generate),
+  };
+}
+
 export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelineAnalysis {
   const steps = groupSteps(facts.events);
+  const responseTiming = new Map(facts.responses.map(response => [`${response.turnId}\0${response.modelResponse}`, response]));
+  for (const step of steps) {
+    const response = step.modelResponse === null ? undefined : responseTiming.get(`${step.turnId}\0${step.modelResponse}`);
+    step.firstOutputMs = response ? span(response.requestedAt, response.firstOutputAt) : null;
+  }
   const calls = facts.events.flatMap(event => event.call ? [event.call] : []);
   const wallStart = facts.events.length
     ? facts.events.reduce((earliest, event) => Math.min(earliest, event.call?.startedAt ?? event.at), Number.POSITIVE_INFINITY)
@@ -352,7 +404,7 @@ export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelin
     title: facts.title,
     turns,
     totals: {
-      calls: calls.length, costUsd, edits: countEdits(calls),
+      calls: calls.length, costUsd, edits: countEdits(calls), latency: readLatency(facts.responses),
       steps: steps.length, thinkMs, tokens, toolsMs, unpricedTurns,
       unrecorded: steps.filter(step => step.modelResponse === null).length,
       unreportedTurns,
@@ -473,6 +525,19 @@ function cost(value: number | null) {
   return value === null ? "unpriced" : `~$${value.toFixed(2)}`;
 }
 
+/** First output runs from the harness being ready to the first token, so it includes local pre-request work. */
+function renderLatency(latency: ThreadTimelineLatency) {
+  if (!latency.responses) return [];
+  const unknown = latency.responses - latency.timed;
+  const parts = [`model latency: ${latency.timed} of ${latency.responses} responses timed`
+    + (unknown ? ` (${unknown} unknown)` : "")];
+  if (latency.firstOutput) {
+    parts.push(`first output p50 ${formatDuration(latency.firstOutput.p50Ms)} p90 ${formatDuration(latency.firstOutput.p90Ms)}`);
+  }
+  if (latency.generate) parts.push(`generate p50 ${formatDuration(latency.generate.p50Ms)} p90 ${formatDuration(latency.generate.p90Ms)}`);
+  return [parts.join(" | ")];
+}
+
 export function renderThreadTimeline(analysis: ThreadTimelineAnalysis, options: { summary: boolean }) {
   const { totals } = analysis;
   const lines = [
@@ -481,6 +546,7 @@ export function renderThreadTimeline(analysis: ThreadTimelineAnalysis, options: 
       + `${compact(totals.tokens.input)} in / ${compact(totals.tokens.output)} out | ${cost(totals.costUsd)}`
       + (analysis.context ? ` | context now ${compact(analysis.context.used)}/${compact(analysis.context.window)}` : " | context not reported"),
     `excluded: ${formatDuration(analysis.timing.waitMs)} Workbench waits / ${formatDuration(analysis.timing.idleMs)} between-turn idle`,
+    ...renderLatency(totals.latency),
     ...analysis.timing.unmeasuredWaits ? [`${analysis.timing.unmeasuredWaits} waits lack timing; work time may include them`] : [],
     ...analysis.truncated ? ["older items are outside this window"] : [],
     ...analysis.expiredTurns ? [`${analysis.expiredTurns} turns expired; their item history is unavailable`] : [],
@@ -537,7 +603,8 @@ export function renderThreadTimeline(analysis: ThreadTimelineAnalysis, options: 
   if (!options.summary) {
     for (const step of analysis.steps) {
       lines.push(
-        `  ${clock(step.startedAt)}  think ${step.thinkMs === null ? "-" : formatDuration(step.thinkMs)}  tools ${formatDuration(step.toolsMs)}`
+        `  ${clock(step.startedAt)}  first ${step.firstOutputMs === null ? "-" : formatDuration(step.firstOutputMs)}`
+          + `  think ${step.thinkMs === null ? "-" : formatDuration(step.thinkMs)}  tools ${formatDuration(step.toolsMs)}`
           + (step.modelResponse === null ? "  response unrecorded" : ""),
       );
       for (const call of step.calls) {

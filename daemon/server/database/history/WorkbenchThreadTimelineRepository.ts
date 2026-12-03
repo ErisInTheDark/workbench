@@ -20,6 +20,7 @@ import type {
   ThreadTimelineCall,
   ThreadTimelineEvent,
   ThreadTimelineFacts,
+  ThreadTimelineResponse,
   ThreadTimelineTurn,
 } from "../../transcript/thread-timeline.ts";
 import {
@@ -232,7 +233,7 @@ export default class WorkbenchThreadTimelineRepository {
     const items = rows.slice(0, ITEM_BOUND).reverse();
     const actions = this.#commandActions(items);
     const edits = this.#editPaths(items);
-    const turns = this.#turns(items);
+    const turns = this.#turns(items, now);
     return {
       baselineUsage: this.#baselineUsage(threadId, items),
       compactions: items.filter(row => row.type === "contextCompaction").length,
@@ -242,6 +243,7 @@ export default class WorkbenchThreadTimelineRepository {
         "SELECT COUNT(*) AS count FROM thread_turn_payload_retention r JOIN thread_turns t ON t.id = r.turn_id WHERE t.thread_id = ?",
       ).get(threadId) as { count: number }).count,
       harness: thread.harness_id as WorkbenchHarness | null,
+      responses: this.#responses(turns),
       threadId,
       title: thread.title,
       truncated: rows.length > ITEM_BOUND,
@@ -261,7 +263,7 @@ export default class WorkbenchThreadTimelineRepository {
     const items = this.database.prepare(turnItemQuery).all({ turnId }) as ItemRow[];
     return {
       events: this.#events(items, this.#commandActions(items), this.#editPaths(items), 0),
-      turns: this.#turnRange(turn.thread_id, turn.turn_index, turn.turn_index),
+      turns: this.#turnRange(turn.thread_id, turn.turn_index, turn.turn_index, null),
     };
   }
 
@@ -514,21 +516,40 @@ export default class WorkbenchThreadTimelineRepository {
   }
 
   /** Usage for the turns this window actually shows, with their real end, so cost lands where each turn ended. */
-  #turns(items: readonly ItemRow[]): ThreadTimelineTurn[] {
+  #turns(items: readonly ItemRow[], now: number): ThreadTimelineTurn[] {
     if (!items.length) return [];
-    return this.#turnRange(items[0]!.thread_id, items[0]!.turn_index, items.at(-1)!.turn_index);
+    return this.#turnRange(items[0]!.thread_id, items[0]!.turn_index, items.at(-1)!.turn_index, now);
   }
 
-  #turnRange(threadId: string, firstIndex: number, lastIndex: number): ThreadTimelineTurn[] {
+  /** Recorded timing of every model response in these turns, oldest request first. */
+  #responses(turns: readonly ThreadTimelineTurn[]): ThreadTimelineResponse[] {
+    if (!turns.length) return [];
+    const rows = this.database.prepare(`
+      SELECT turn_id, model_response, requested_at, first_output_at, completed_at
+      FROM thread_turn_model_responses WHERE turn_id IN (${turns.map(() => "?").join(", ")})
+      ORDER BY COALESCE(requested_at, first_output_at, completed_at)`).all(...turns.map(turn => turn.turnId)) as Array<{
+        completed_at: number | null; first_output_at: number | null; model_response: string; requested_at: number | null; turn_id: string;
+      }>;
+    return rows.map(row => ({
+      completedAt: row.completed_at, firstOutputAt: row.first_output_at, modelResponse: row.model_response,
+      requestedAt: row.requested_at, turnId: row.turn_id,
+    }));
+  }
+
+  /** `now` lets a live turn's work run up to this read, like its running calls; null reads turns as they ended. */
+  #turnRange(threadId: string, firstIndex: number, lastIndex: number, now: number | null): ThreadTimelineTurn[] {
     const rows = this.database.prepare(`
       SELECT tr.id turn_id, tr.turn_index, tr.harness_id, COALESCE(tr.started_at, tr.created_at) admitted_at,
-        COALESCE(tr.ended_at, tr.started_at, tr.created_at) ended_at, u.model, u.model_is_mixed,
+        CASE WHEN tr.ended_at IS NULL AND @now IS NOT NULL AND tr.state IN ('admitted', 'inProgress')
+          THEN MAX(@now, COALESCE(tr.started_at, tr.created_at))
+          ELSE COALESCE(tr.ended_at, tr.started_at, tr.created_at) END ended_at,
+        u.model, u.model_is_mixed,
         u.cumulative_input_tokens, u.cumulative_cached_input_tokens, u.cumulative_cache_write_input_tokens,
         u.cumulative_output_tokens, u.cumulative_reasoning_output_tokens, u.cumulative_total_tokens
       FROM thread_turns tr
       LEFT JOIN thread_turn_usage u ON u.turn_id = tr.id
       WHERE tr.thread_id = @threadId AND tr.turn_index BETWEEN @firstIndex AND @lastIndex
-      ORDER BY tr.turn_index`).all({ firstIndex, lastIndex, threadId }) as UsageRow[];
+      ORDER BY tr.turn_index`).all({ firstIndex, lastIndex, now, threadId }) as UsageRow[];
     const profiles = new Map(new WorkbenchTurnProfileRepository(this.database)
       .read(threadId, rows.map(row => row.turn_id)).map(snapshot => [snapshot.turnId, snapshot]));
     return rows.map(row => ({

@@ -3,7 +3,7 @@
  * - claudeTokenBreakdown: convert one Claude usage record into Workbench token accounting.
  * - ClaudeTranscriptTurnState: plain in-flight transcript state of one live turn, handed across bridge reloads.
  * - default ClaudeTranscriptAdapter: admit Claude session, turn, streamed item, live exact commentary-tool message, wb call
- *   (placed where the model wrote it, its request recording over that place), native tool (with effective Edit/Write diffs and claim denials), steer, screenshot steer, context and billing usage to canonical history, recover a settled turn with logged tool timing, and expose which turns this daemon still owns.
+ *   (placed where the model wrote it, its request recording over that place), native tool (with effective Edit/Write diffs and claim denials), steer, screenshot steer, context and billing usage, live response timing to canonical history, recover a settled turn with logged tool timing, and expose which turns this daemon still owns.
  */
 import path from "node:path";
 import { logProcess } from "workbench-shared/process/process-log";
@@ -33,6 +33,7 @@ import type { DaemonTranscriptRegistration } from "../../daemon-runtime-objects"
 import type { WorkbenchTranscriptAtomicObservation, WorkbenchTranscriptItemLifecycle } from "../../database/transcript/workbench-transcript-types";
 import { CLAUDE_COMMENTARY_TOOL_NAME, CLAUDE_LEGACY_COMMENTARY_TOOL_NAME, readStreamedCommentaryText } from "./claude-commentary-tool";
 import type { ClaudeSessionLogRecord } from "./claude-session-log";
+import ModelResponseTimingTracker from "../../transcript/model-response-timing";
 
 interface TurnScope {
   threadId: WorkbenchThreadId;
@@ -159,6 +160,8 @@ function blockItem(kind: StreamedKind, text: string): ThreadItem {
 export default class ClaudeTranscriptAdapter {
   private readonly turns = new Map<WorkbenchTurnId, TurnScope>();
   private readonly streams = new Map<WorkbenchTurnId, TurnStream>();
+  /** Not carried across bridge reloads: a response caught mid-flight just reports its request start as unknown. */
+  private readonly responseTiming = new ModelResponseTimingTracker();
   private readonly nativeTools = new Map<string, NativeToolCall>();
   /** Claim denials arrive from the in-process hook, independently of when the tool_use message is consumed. */
   private readonly nativeToolDenials = new Map<string, WorkbenchTurnId>();
@@ -249,6 +252,7 @@ export default class ClaudeTranscriptAdapter {
       nativeLocation: input.cwd, createdAt: now, startedAt: now, turnIndex: turn.turnIndex,
     };
     this.turns.set(turn.turnId, scope);
+    this.responseTiming.ready(turn.turnId, now);
     await this.owners.transcript.record([{
       kind: "turn", ...scope, harnessId: "claude", state: "inProgress", endedAt: null, durationMs: null,
     }], { source: "provider" });
@@ -306,7 +310,12 @@ export default class ClaudeTranscriptAdapter {
       return;
     }
     if (!stream.messageId) return;
+    if (event.type === "message_stop") {
+      await this.recordResponseTiming(threadId, turnId, stream.messageId);
+      return;
+    }
     if (event.type === "content_block_start") {
+      this.responseTiming.output(turnId, stream.messageId, Date.now());
       const block = event.content_block;
       // Commentary is served by wb MCP, yet it is the agent's message, not a recorded wb call.
       if (block.type === "tool_use" && block.name !== CLAUDE_COMMENTARY_TOOL_NAME && block.name.startsWith(WORKBENCH_TOOL_PREFIX)) {
@@ -364,6 +373,8 @@ export default class ClaudeTranscriptAdapter {
     if (message.parent_tool_use_id) return;
     const modelResponse = message.message.id;
     const streamed = this.streams.get(turnId)?.streamedMessageIds.has(message.message.id) ?? false;
+    // A response whose message_start never streamed gets no message_stop; the whole message arriving is its completion.
+    if (this.streams.get(turnId)?.messageId !== modelResponse) await this.recordResponseTiming(threadId, turnId, modelResponse);
     for (const [index, block] of message.message.content.entries()) {
       if (block.type === "text" && !streamed) {
         await this.recordItem(threadId, turnId, `assistant:${message.uuid}:text:${index}`, blockItem("text", block.text));
@@ -387,6 +398,11 @@ export default class ClaudeTranscriptAdapter {
         });
       }
     }
+  }
+
+  private async recordResponseTiming(threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, modelResponse: string) {
+    const timing = this.responseTiming.completed(turnId, modelResponse, Date.now());
+    await this.owners.transcript.record([{ kind: "modelResponseTiming", threadId, turnId, ...timing }], { source: "provider" });
   }
 
   /** Hold a wb call's place where the model wrote it; its request, once it lands, records over this in place. */
@@ -431,6 +447,9 @@ export default class ClaudeTranscriptAdapter {
     if (!Array.isArray(message.message.content)) return;
     for (const block of message.message.content) {
       if (block.type !== "tool_result") continue;
+      // A result handed back is the harness becoming ready for the next request.
+      const resultTurnId = this.nativeTools.get(block.tool_use_id)?.turnId ?? this.workbenchCalls.get(block.tool_use_id)?.turnId;
+      if (resultTurnId) this.responseTiming.ready(resultTurnId, Date.now());
       const text = typeof block.content === "string" ? block.content
         : Array.isArray(block.content) ? block.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n") : "";
       await this.settleReservedWorkbenchCall(block.tool_use_id, block.is_error ? "failed" : "completed", text);
@@ -501,6 +520,7 @@ export default class ClaudeTranscriptAdapter {
       durationMs: Math.max(0, endedAt - scope.startedAt),
     }], { source: "provider" });
     this.turns.delete(turnId);
+    this.responseTiming.forget(turnId);
     for (const [toolId, tool] of this.nativeTools) {
       if (tool.turnId === turnId) this.nativeTools.delete(toolId);
     }
