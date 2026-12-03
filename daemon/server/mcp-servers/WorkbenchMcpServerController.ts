@@ -78,7 +78,7 @@ export interface WorkbenchMcpServerOptions {
   /** Delivers MCP events to subscribed threads and runs their filters; absent where events are not offered. */
   events?: Pick<McpServerEventsOptions, "deliver" | "present" | "isLive" | "held" | "wait" | "changed" | "filter">;
   /** Workbench's own events, offered as server `wb`; absent where they are not offered. */
-  workbenchEvents?: Pick<WorkbenchEventSources, "accept" | "present" | "port">;
+  workbenchEvents?: Pick<WorkbenchEventSources, "accept" | "present" | "port" | "coalesces">;
   user?: () => string;
   homeDirectory?: () => string;
   now?: () => number;
@@ -265,6 +265,7 @@ export default class WorkbenchMcpServerController {
         return port;
       },
       serverName: async serverId => (await this.#serverNames()).get(serverId) ?? null,
+      coalesces: (serverId, event) => serverId === WORKBENCH_MCP_SERVER_NAME && (this.options.workbenchEvents?.coalesces(event) ?? false),
     }) : null;
   }
 

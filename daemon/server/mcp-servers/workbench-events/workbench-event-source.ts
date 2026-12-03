@@ -5,7 +5,8 @@
  * - WorkbenchEventEnvironment: clock, thread, feedback and sandbox ports Workbench's own event sources watch.
  * - WorkbenchEventStream: what one source stream gets: its folder, cursor, listener and lifetime.
  * - WorkbenchEventPresentation: what a subscription's arguments mean to the person approving it.
- * - WorkbenchEventSource: one Workbench event type: its listing, subscribe-time validation and normalisation, presentation and stream.
+ * - WorkbenchEventSource: one Workbench event type: its listing, whether undelivered events coalesce, subscribe-time validation and
+ *   normalisation, presentation and stream.
  * - defineWorkbenchEventSource: declare a source from zod argument and payload schemas, which it lists and validates with.
  * - WorkbenchEventDurationSchema: a duration such as 90s, 15m, 2h or 1d.
  * - parseWorkbenchEventDuration: "90s"/"15m"/"2h"/"1d" as milliseconds.
@@ -63,6 +64,8 @@ export type WorkbenchEventPresentation = NonNullable<Extract<WorkbenchPermission
 
 export interface WorkbenchEventSource {
   type: McpEventType;
+  /** Its events carry nothing but their time, so a thread's undelivered ones collapse into the newest and a count. */
+  coalesces: boolean;
   /** Validate subscribe arguments and return them as stored; throws a message for the agent when they are invalid. */
   accept(args: Record<string, unknown>, caller: { threadId: string }, now: number): Record<string, unknown>;
   /** What accepted arguments mean, for the permission request; null when the event and its description say it all. */
@@ -82,6 +85,7 @@ export function defineWorkbenchEventSource<Schema extends z.ZodType<Record<strin
   description: string;
   arguments: Schema;
   payload: z.ZodType;
+  coalesce?: true;
   /** Rewrites accepted arguments as stored, such as a relative time made absolute or the subscriber's own id added. */
   normalize?(args: z.infer<Schema>, caller: { threadId: string }, now: number): z.infer<Schema>;
   present?(args: z.infer<Schema>): WorkbenchEventPresentation;
@@ -93,6 +97,7 @@ export function defineWorkbenchEventSource<Schema extends z.ZodType<Record<strin
       inputSchema: z.toJSONSchema(source.arguments, { io: "input" }) as Record<string, unknown>,
       payloadSchema: z.toJSONSchema(source.payload) as Record<string, unknown>,
     },
+    coalesces: source.coalesce ?? false,
     accept: (args, caller, now) => {
       const parsed = parse(source.arguments, source.name, args);
       return source.normalize ? source.normalize(parsed, caller, now) : parsed;

@@ -3,12 +3,13 @@
  * - McpEventSubscription: one thread's standing subscription as stored.
  * - McpEventFilterOutcome: what one filter run said about a batch.
  * - McpEventFeedTarget: what one upstream feed listens to: server, folder, event, canonical arguments and delivery mode.
- * - McpServerEventsOptions: database, server events, delivery, filter, text presentation and clock ports.
+ * - McpServerEventsOptions: database, server events, delivery, filter, coalescing, text presentation and clock ports.
  * - canonicalMcpEventArguments: arguments JSON with object keys sorted, so equal arguments name one feed.
  * - default McpServerEvents: owner of MCP event subscriptions: runs one feed per distinct server, folder, event and arguments and fans
  *   its events out to every subscribed thread with each subscription's delivery details; finds a thread's subscriptions by short or
  *   whole id for edits and removal; stores each event before delivery, drops repeats, runs each subscription's filter on its
- *   batch, batches a thread's waking events into one untrusted message per server, keeps them pending while the thread is held
+ *   batch, batches a thread's waking events into one untrusted message per server (a coalescing event's batch read as its newest and
+ *   a count), keeps them pending while the thread is held
  *   (stopped or out of usage) until it is released, removes subscriptions over their hourly limit, ended
  *   by their server or completed, and on start resumes feeds from their cursors, delivers what was pending and drops what a crash
  *   interrupted mid-delivery. User removals and filtered batches never wake a thread: they leave notices its next input carries, through
@@ -84,6 +85,8 @@ export interface McpServerEventsOptions {
   isLive(threadId: string): Promise<boolean>;
   /** Whether the thread cannot take events now, being stopped or out of usage; they wait for `release`. Absent means never. */
   held?(threadId: string): Promise<boolean>;
+  /** Whether a batch of this event reads as only its newest event and a count of the earlier ones. Absent means never. */
+  coalesces?(serverId: string, event: string): boolean;
   /** Run a subscription's filter as its thread on one batch, given as JSON; rejects when it cannot run. */
   filter?(threadId: string, command: string, batch: string): Promise<McpEventFilterOutcome>;
   /** These threads' subscriptions changed, so their views and listening state follow. */
@@ -243,13 +246,19 @@ export default class McpServerEvents {
     },
   };
 
-  /** Receipts as the thread reads them, under their server and subscription, with the filter's verdict when one ran. */
+  /**
+   * Receipts as the thread reads them, under their server and subscription, with the filter's verdict when one ran. A coalescing
+   * event shows only its newest receipt, after how many earlier ones it stands for.
+   */
   #eventSection(server: string, subscription: McpEventSubscription, receipts: readonly ReceiptRow[], verdict: string | null) {
+    const coalesced = receipts.length > 1 && (this.options.coalesces?.(subscription.serverId, subscription.event) ?? false);
+    const shown = coalesced ? receipts.slice(-1) : receipts;
     return [
       `### ${server} ${describe(subscription)} · id ${WorkbenchThreadEventSubscription.shortId(subscription.id)}`,
       // Ahead of the untrusted event data, so no payload can pose as it.
       ...subscription.deliveryDetails === null ? [] : [`Delivery details you set:\n${subscription.deliveryDetails}`],
-      ...receipts.map(receipt => [`event ${JSON.stringify(receipt.event_id)} at ${receipt.occurred_at}`, "```json", receipt.data, "```"].join("\n")),
+      ...coalesced ? [`${receipts.length - 1} earlier event${receipts.length === 2 ? "" : "s"} since ${receipts[0]!.occurred_at} coalesced into the newest:`] : [],
+      ...shown.map(receipt => [`event ${JSON.stringify(receipt.event_id)} at ${receipt.occurred_at}`, "```json", receipt.data, "```"].join("\n")),
       ...verdict === null ? [] : [["```text", verdict, "```"].join("\n")],
     ].join("\n");
   }

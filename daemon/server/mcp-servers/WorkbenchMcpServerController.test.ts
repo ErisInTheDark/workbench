@@ -1276,6 +1276,7 @@ test("Workbench's own events subscribe as server wb: asked about with their stor
       return { at: "2026-11-14T09:00:00.000Z" };
     },
     present: (_event: string, args: Record<string, unknown>) => ({ at: String(args.at) }),
+    coalesces: () => false,
     port: (): McpServerEventsPort => ({
       heartbeats: false,
       list: async () => [{ name: "timer", description: "Fires once", delivery: ["push"], inputSchema: {}, payloadSchema: {} }],

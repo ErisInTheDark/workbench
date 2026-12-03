@@ -2,7 +2,8 @@
  * Exports:
  * - default timerEventSource: `timer`, one event at an absolute time or after a delay made absolute at subscribe time, firing at once
  *   when already due, such as after the daemon slept through it, then ending; or a recurring event every interval on slots anchored at
- *   subscribe time, firing once for slots it slept through and resuming after the last slot it reported.
+ *   subscribe time, firing once for slots it slept through and resuming after the last slot it reported. Its events coalesce:
+ *   a thread receives only the newest it missed, with a count.
  */
 import { z } from "workbench-shared/schema";
 import { McpEventSubscriptionCompletedError } from "../McpServerConnection";
@@ -59,9 +60,10 @@ function normalize(args: TimerArguments, now: number): TimerArguments {
 
 export default defineWorkbenchEventSource({
   name: "timer",
-  description: "Fires once at a time or after a delay, then ends; or every interval until unsubscribed. Fires late, on wake, when the daemon slept through it without keepAwake.",
+  description: "Fires once at a time or after a delay, then ends; or every interval until unsubscribed. Fires late, on wake, when the daemon slept through it without keepAwake. Firings missed while the thread could not take them arrive as the newest with a count.",
   arguments: TimerArgumentsSchema,
   payload: z.object({ at: z.string(), firedAt: z.string() }),
+  coalesce: true,
   normalize: (args, _caller, now) => normalize(args, now),
   present: args => args.every !== undefined ? { every: args.every } : args.at !== undefined ? { at: args.at } : {},
   stream: async (args, stream, environment) => {

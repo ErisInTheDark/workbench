@@ -1,7 +1,7 @@
 /*
  * No production exports. Tests protect MCP event subscriptions: one feed per distinct server, folder, event and arguments shared by
  * every subscribed thread, repeats dropped, events batched while a delivery runs, the hourly limit, failed and crash-interrupted
- * deliveries, held threads' events waiting for release, threads that are gone, subscriptions their server ends or that complete, filters that let a thread sleep through a
+ * deliveries, held threads' events waiting for release, coalescing events read as their newest and a count, threads that are gone, subscriptions their server ends or that complete, filters that let a thread sleep through a
  * batch or wake it, which subscriptions keep the daemon awake, delivery details riding with batches and surviving renewal, and ids
  * resolving only among the caller's own subscriptions.
  */
@@ -348,6 +348,28 @@ test("a held thread's events and notes wait, survive a restart, and go out toget
     assert.equal(fixture.delivered.length, 1, "a release with nothing held sends nothing");
   } finally {
     await second.dispose();
+    fixture.close();
+  }
+});
+
+test("a coalescing event's held batch goes out as only its newest event with a count, and every event is delivered", async () => {
+  const held = new Set(["t1"]);
+  const fixture = setup({ held: async threadId => held.has(threadId), coalesces: () => true });
+  const events = fixture.create();
+  try {
+    await subscribe(fixture, events, "t1", {}, 10);
+    for (const id of ["m1", "m2", "m3"]) fixture.streams[0]!.listener.event(event(id));
+    await settle();
+    held.delete("t1");
+    events.release("t1");
+    await settle();
+    assert.equal(fixture.delivered.length, 1);
+    const message = fixture.delivered[0]!.message;
+    assert.match(message, /2 earlier events[\s\S]*"m3"/u);
+    assert.ok(!message.includes("\"m1\"") && !message.includes("\"m2\""), "earlier events are counted, not listed");
+    assert.deepEqual(fixture.database.prepare("SELECT DISTINCT state FROM mcp_event_receipts").all(), [{ state: "delivered" }]);
+  } finally {
+    await events.dispose();
     fixture.close();
   }
 });
