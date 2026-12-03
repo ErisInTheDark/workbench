@@ -3,7 +3,8 @@
  * - WorkbenchThreadRecallControllerRequest/WorkbenchThreadRecallControllerOptions: platform-neutral Thread Recall request and history ports.
  * - default WorkbenchThreadRecallController: read or search one thread's narrative through the history engine, recovering
  *   missing turns of the read window and any named expired turn from the provider once per request, and render bounded Markdown
- *   with its structured result; and read a compaction handoff's narrative back to a named record or the latest brief.
+ *   with its structured result; and read a compaction handoff's narrative back to a named record or the latest brief, naming where
+ *   it starts and why.
  */
 import { describeErrorCauseChain } from "workbench-shared/process/error-cause-chain";
 import { z } from "workbench-shared/schema";
@@ -18,7 +19,8 @@ import {
   type HistoryRecord,
 } from "../../../database/history/history-query-contract.ts";
 import {
-  renderThreadRecallHistory, renderThreadRecallNarrative, renderThreadRecallSearch, threadRecallTurnCommand, type ThreadRecallWalk,
+  renderThreadRecallHistory, renderThreadRecallNarrative, renderThreadRecallSearch, threadRecallTurnCommand, type ThreadRecallNarrativeReach,
+  type ThreadRecallWalk,
 } from "./thread-context-recall-markdown.ts";
 
 /** Recovery reads providers turn by turn; a page recovers at most this many, newest first, and reports the rest. */
@@ -169,7 +171,8 @@ export default class WorkbenchThreadRecallController {
 
   /**
    * Newest narrative pages back to the record `from` names, or by default back to the latest brief and the proofs of work filed just
-   * before it, reading at most `maxPages` pages; without either start it is simply the newest pages. Never recovers turns.
+   * before it, reading at most `maxPages` pages; without either start it is simply the newest pages. Also names that start and why.
+   * Never recovers turns.
    */
   async narrative(threadId: string, start: { from: string | null; maxPages: number }, signal: AbortSignal) {
     const { hiddenChecklists, storedId } = await this.#prepare(threadId, signal);
@@ -177,6 +180,7 @@ export default class WorkbenchThreadRecallController {
     const from = start.from?.replace(/^ref:/u, "").trim() || null;
     let records: HistoryRecord[] = [];
     let older = false;
+    let reach: ThreadRecallNarrativeReach = "capped";
     for (let page = 0; page < start.maxPages; page += 1) {
       const before = records[0]?.ref;
       const read = await this.options.queryHistory({ ...query, hiddenChecklists, ...(before ? { before } : {}) });
@@ -188,11 +192,15 @@ export default class WorkbenchThreadRecallController {
       if (cut > 0 || (cut === 0 && (from !== null || !older))) {
         records = records.slice(cut);
         older = older || cut > 0;
+        reach = from ? "chosen" : "brief";
         break;
       }
-      if (!older) break;
+      if (!older) {
+        reach = "beginning";
+        break;
+      }
     }
-    return renderThreadRecallNarrative({ records, threadId: storedId, older });
+    return renderThreadRecallNarrative({ records, threadId: storedId, older, reach, maxPages: start.maxPages });
   }
 
   /** One page as agent-facing Markdown and its structured result; rejects invalid requests before any history work. */

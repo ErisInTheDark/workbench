@@ -1,4 +1,7 @@
-/* Exports: none. Tests protect bounded narrative pages and their structured results, provider recovery limits, search output and request validation. */
+/*
+ * Exports: none. Tests protect bounded narrative pages and their structured results, handoff narrative starts and how they are named,
+ * provider recovery limits, search output and request validation.
+ */
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -52,7 +55,8 @@ function narrativeHarness(pages: Array<{ records: HistoryRecord[]; older: boolea
       } satisfies HistoryPage;
     },
   });
-  return { queries, read: (from: string | null, maxPages: number) => controller.narrative(threadId, { from, maxPages }, new AbortController().signal) };
+  const narrative = (from: string | null, maxPages: number) => controller.narrative(threadId, { from, maxPages }, new AbortController().signal);
+  return { queries, narrative, read: async (from: string | null, maxPages: number) => (await narrative(from, maxPages)).text };
 }
 
 test("handoff narrative includes the latest brief's preceding proofs across a page boundary, not the superseded brief", async () => {
@@ -88,6 +92,32 @@ test("a capped narrative retains the newest pages and a continuation cursor, eve
     assert.ok(text.includes("content-newest") && text.includes("content-oldest-kept"));
     assert.ok(text.indexOf("content-oldest-kept") < text.indexOf("content-newest"));
     assert.ok(text.includes("--before") && text.includes("oldest-kept"), "the next agent must be able to continue the truncated walk");
+  }
+});
+
+test("the narrative start names exactly the first record the narrative carries, with commands only toward records that exist", async () => {
+  const cases = [
+    { name: "latest brief", from: null, maxPages: 5, pages: [
+      { records: [narrativeRecord("before"), narrativeRecord("proof", "proof-of-work"), narrativeRecord("plan", "plan"), narrativeRecord("after")], older: true },
+    ], first: "proof", later: true, earlier: true },
+    { name: "later chosen start shrinking it to one record", from: "ref:newest", maxPages: 10, pages: [
+      { records: [narrativeRecord("plan", "plan"), narrativeRecord("newest", "user-message")], older: true },
+    ], first: "newest", later: false, earlier: true },
+    { name: "page cap without a brief", from: null, maxPages: 1, pages: [
+      { records: [narrativeRecord("capped"), narrativeRecord("newer")], older: true },
+    ], first: "capped", later: true, earlier: true },
+    { name: "thread beginning without a brief", from: null, maxPages: 5, pages: [
+      { records: [narrativeRecord("first", "user-message"), narrativeRecord("second")], older: false },
+    ], first: "first", later: true, earlier: false },
+  ];
+  for (const entry of cases) {
+    const f = narrativeHarness(entry.pages);
+    const { text, startRef, start } = await f.narrative(entry.from, entry.maxPages);
+    assert.equal(startRef, entry.first, entry.name);
+    assert.equal(/^<[a-z-]+ id="ref:([^"]+)"/mu.exec(text)?.[1], entry.first, `${entry.name}: the narrative's first record`);
+    assert.ok(start.startsWith(`\`ref:${entry.first}\``), entry.name);
+    assert.equal(start.includes(`--after ${entry.first}`), entry.later, `${entry.name}: later records command`);
+    assert.equal(start.includes(`--before ${entry.first}`), entry.earlier, `${entry.name}: earlier records command`);
   }
 });
 

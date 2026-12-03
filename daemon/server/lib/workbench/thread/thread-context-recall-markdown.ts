@@ -5,7 +5,10 @@
  * - ThreadRecallPage: a rendered page's Markdown and the structured result describing what it shows.
  * - renderThreadRecallHistory: fit one chronological narrative window into the response budget, splitting an oversized
  *   record at newline-preferred offsets, with exact older/newer continuation commands and adjacent-turn links.
- * - renderThreadRecallNarrative: render whole narrative records, unbudgeted, with the command reading older narrative.
+ * - ThreadRecallNarrativeReach: why a handoff narrative starts where it does.
+ * - ThreadRecallNarrative: a handoff narrative's text, its first record's ref, and one line naming that start, why, and the commands
+ *   listing records after and before it.
+ * - renderThreadRecallNarrative: render whole narrative records, unbudgeted, with the command reading older narrative and its start line.
  * - renderThreadRecallSearch: render ranked search hits with match evidence and one exact `--around` command per hit.
  */
 import {
@@ -161,17 +164,47 @@ export function renderThreadRecallHistory({ kinds, page, threadId, turn, walk, w
   return { text: render(chunks), result: { recordKinds: chunks.map(chunk => chunk.record.kind), matches: null } };
 }
 
-/** Whole records in order, with the command reading what precedes them when older narrative exists. */
-export function renderThreadRecallNarrative({ records, threadId, older }: {
+export type ThreadRecallNarrativeReach = "brief" | "chosen" | "capped" | "beginning";
+
+export interface ThreadRecallNarrative { text: string; startRef: string | null; start: string }
+
+const EXCERPT_CHARACTERS = 100;
+
+function narrativeReason(reach: ThreadRecallNarrativeReach, maxPages: number) {
+  switch (reach) {
+    case "brief": return "your latest brief with the proofs filed before it";
+    case "chosen": return "the record you chose";
+    case "capped": return `the oldest record ${maxPages} recall pages reach; no brief or chosen start within them`;
+    case "beginning": return "the thread's first visible record; no brief or chosen start found";
+  }
+}
+
+function excerpt(text: string) {
+  const line = text.split("\n").map(part => part.trim()).find(Boolean) ?? "";
+  return line.length > EXCERPT_CHARACTERS ? `${line.slice(0, EXCERPT_CHARACTERS - 3)}...` : line;
+}
+
+/** Whole records in order, with the command reading what precedes them when older narrative exists, and the line naming their start. */
+export function renderThreadRecallNarrative({ records, threadId, older, reach, maxPages }: {
   records: readonly HistoryRecord[];
   threadId: string;
   older: boolean;
-}) {
+  reach: ThreadRecallNarrativeReach;
+  maxPages: number;
+}): ThreadRecallNarrative {
   const first = records[0];
-  return join([
-    ...(first && older ? [`Older: \`${historyCommand(threadId, null, { anchor: { flag: "before", ref: first.ref } })}\``] : []),
+  const before = first ? historyCommand(threadId, null, { anchor: { flag: "before", ref: first.ref } }) : null;
+  const text = join([
+    ...(before && older ? [`Older: \`${before}\``] : []),
     ...records.map(record => recordTag(record, record.text)),
   ]);
+  if (!first) return { text, startRef: null, start: "nothing yet: this thread has no visible history." };
+  const start = [
+    `\`ref:${first.ref}\` (${first.kind}: ${JSON.stringify(excerpt(first.text))}), ${narrativeReason(reach, maxPages)}.`,
+    ...(records.length > 1 ? [`Later records: \`${historyCommand(threadId, null, { anchor: { flag: "after", ref: first.ref } })}\`.`] : []),
+    ...(older ? [`Earlier records: \`${before}\`.`] : []),
+  ].join(" ");
+  return { text, startRef: first.ref, start };
 }
 
 function searchCommand(threadId: string, query: string, kinds: readonly WorkbenchThreadRecallKind[] | null, limit: number, cursor: string) {

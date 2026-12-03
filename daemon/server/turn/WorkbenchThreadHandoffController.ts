@@ -64,7 +64,8 @@ export interface WorkbenchThreadHandoffPorts {
   record(observation: WorkbenchTranscriptContextCompactionObservation): Promise<void>;
   /** A Library instruction file rendered for this thread's agent, runtime slots left as `{name}`. */
   instruction(threadId: WorkbenchThreadId, relativePath: string): Promise<string>;
-  narrative(threadId: WorkbenchThreadId, start: { from: string | null; maxPages: number }): Promise<string>;
+  /** Narrative text, its first record's ref, and a line naming that start, why, and how to list records after and before it. */
+  narrative(threadId: WorkbenchThreadId, start: { from: string | null; maxPages: number }): Promise<{ text: string; startRef: string | null; start: string }>;
   threadState(threadId: WorkbenchThreadId): Promise<string>;
   /** One of the thread's transcript items as its agent reads it; throws when the thread has no such stored item. */
   readResult(threadId: WorkbenchThreadId, itemId: string): Promise<string>;
@@ -93,6 +94,8 @@ interface Session {
   resumed: boolean;
   /** The agent called `compaction_start`. */
   started: boolean;
+  /** Where `compaction_start` told the agent its narrative starts; finishing without a choice keeps that start. */
+  narrativeStart: string | null;
   /** Completion is under way; later tool calls and turn ends change nothing. */
   closing: boolean;
   /** Live mode: the agent was stopped mid-task, so a turn continues its work on the fresh session. */
@@ -195,7 +198,12 @@ export default class WorkbenchThreadHandoffController {
       this.#track(this.ports.queueBehind(threadId, session.done.promise));
     }
     session.started = true;
-    return await this.ports.instruction(threadId, INSTRUCTIONS.procedure);
+    const [procedure, narrative] = await Promise.all([
+      this.ports.instruction(threadId, INSTRUCTIONS.procedure),
+      this.ports.narrative(threadId, { from: null, maxPages: COMPACTION_NARRATIVE_PAGES.default }),
+    ]);
+    session.narrativeStart = narrative.startRef;
+    return fill(procedure, { "narrative.start": narrative.start });
   }
 
   /** `compaction_include`: carry these tool results verbatim, within the total size cap. */
@@ -372,7 +380,8 @@ export default class WorkbenchThreadHandoffController {
     const session: Session = {
       threadId, itemTurnId: turnId, turnId, mode, target, providerSwitch, admission, resumed: false, itemId: this.#newItemId(), recovery,
       // A recovery has no handoff to build, so it is under way from its first step.
-      started: recovery !== null, closing: false, continues: false, results: new Map(), notes: [], done: Promise.withResolvers<void>(),
+      started: recovery !== null, narrativeStart: null, closing: false, continues: false, results: new Map(), notes: [],
+      done: Promise.withResolvers<void>(),
     };
     // Settled by whoever finishes or fails the session; its waiter may already be gone.
     session.done.promise.catch(() => {});
@@ -420,7 +429,7 @@ export default class WorkbenchThreadHandoffController {
     return {
       narrativeFrom: null,
       text: wrapCompactionRecovery(fill(template, {
-        narrative: wrapCompactionHandoffSection("narrative", narrative), state: wrapCompactionHandoffSection("state", state),
+        narrative: wrapCompactionHandoffSection("narrative", narrative.text), state: wrapCompactionHandoffSection("state", state),
       })),
     };
   }
@@ -447,19 +456,21 @@ export default class WorkbenchThreadHandoffController {
     await this.ports.record({ ...base, phase: "completed", observedAt: this.ports.now() });
   }
 
+  /** The narrative starts where the agent chose, else where `compaction_start` said, so a brief posted since cannot move it. */
   async #handoff(session: Session, narrativeFrom: string | null): Promise<ContextCompactionHandoff> {
     const { threadId } = session;
+    const from = narrativeFrom ?? session.narrativeStart;
     const [template, narrative, state] = await Promise.all([
       this.ports.instruction(threadId, INSTRUCTIONS.handoff),
       this.ports.narrative(threadId, {
-        from: narrativeFrom,
-        maxPages: narrativeFrom ? COMPACTION_NARRATIVE_PAGES.explicit : COMPACTION_NARRATIVE_PAGES.default,
+        from,
+        maxPages: from ? COMPACTION_NARRATIVE_PAGES.explicit : COMPACTION_NARRATIVE_PAGES.default,
       }),
       this.ports.threadState(threadId),
     ]);
     const results = [...session.results].map(([id, text]) => wrapCompactionResult(id, text)).join("\n\n");
     const text = wrapCompactionHandoff(fill(template, {
-      narrative: wrapCompactionHandoffSection("narrative", narrative),
+      narrative: wrapCompactionHandoffSection("narrative", narrative.text),
       results: wrapCompactionHandoffSection("results", results),
       notes: wrapCompactionHandoffSection("notes", session.notes.join("\n\n")),
       state: wrapCompactionHandoffSection("state", state),

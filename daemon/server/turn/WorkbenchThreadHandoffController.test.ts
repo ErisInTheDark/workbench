@@ -94,8 +94,12 @@ function fixture({
     },
     instruction: async (_threadId, path) => path.endsWith("recovered-handoff.md") ? "Recover.\n\n{narrative}\n\n{state}"
       : path.endsWith("handoff.md") ? "Compacted.\n\n{narrative}\n\n{results}\n\n{notes}\n\n{state}"
-      : path.endsWith("reminder.md") ? "at {context.tokens} of {window.tokens}, forced at {force.tokens}" : `body of ${path}`,
-    narrative: async (_threadId, start) => { narratives.push(start); return "<user-message>ship it</user-message>"; },
+      : path.endsWith("reminder.md") ? "at {context.tokens} of {window.tokens}, forced at {force.tokens}"
+      : path.endsWith("procedure.md") ? `body of ${path}; starts at {narrative.start}` : `body of ${path}`,
+    narrative: async (_threadId, start) => {
+      narratives.push(start);
+      return { text: "<user-message>ship it</user-message>", startRef: "named-start", start: "`ref:named-start`" };
+    },
     threadState: async () => "Mode: Implement.",
     readResult: async (_threadId, itemId) => {
       if (itemId === "missing") throw new Error("no such item");
@@ -147,7 +151,7 @@ test("a smaller window the provider reports for the step forces before the catal
 test("a live compaction carries included results verbatim, notes and state, and completes before the turn stops", async () => {
   const f = fixture();
   assert.equal(f.owner.isCompacting(threadId), false);
-  assert.match(await f.owner.start(threadId), /body of wb\/compaction\/procedure\.md/u);
+  assert.match(await f.owner.start(threadId), /body of wb\/compaction\/procedure\.md; starts at `ref:named-start`/u);
   assert.deepEqual(f.events, ["record:started", "queue opened"]);
   assert.equal(f.owner.isCompacting(threadId), true);
   await f.owner.observeUsage({ threadId, contextTokens: 960_000, modelContextWindow: null });
@@ -166,7 +170,7 @@ test("a live compaction carries included results verbatim, notes and state, and 
     "record:started", "queue opened", "record:completed", "interrupt", "replaceSession", "freshSession", "queue delivered",
     "continue after live:true",
   ]);
-  assert.deepEqual(f.narratives, [{ from: "ref:abc", maxPages: 10 }]);
+  assert.deepEqual(f.narratives, [{ from: null, maxPages: 5 }, { from: "ref:abc", maxPages: 10 }], "the agent's choice wins over the named start");
   const handoff = f.records.at(-1)!.handoff!;
   assert.equal(handoff.narrativeFrom, "ref:abc");
   assert.deepEqual(section(handoff.text, "results"), [
@@ -177,12 +181,13 @@ test("a live compaction carries included results verbatim, notes and state, and 
   assert.equal(sectionText(handoff.text, "state"), "Mode: Implement.");
 });
 
-test("a live compaction whose turn just ends completes with the default narrative and does not restart the work", async () => {
+test("a live compaction whose turn just ends keeps the narrative start it named and does not restart the work", async () => {
   const f = fixture();
   await f.owner.start(threadId);
   await f.endTurn("completed");
   await f.settled();
-  assert.deepEqual(f.narratives, [{ from: null, maxPages: 5 }]);
+  assert.deepEqual(f.narratives, [{ from: null, maxPages: 5 }, { from: "named-start", maxPages: 10 }]);
+  assert.equal(f.records.at(-1)!.handoff!.narrativeFrom, null, "the handoff records only the agent's own choice");
   assert.deepEqual(f.events, ["record:started", "queue opened", "record:completed", "replaceSession", "freshSession", "queue delivered"]);
 });
 
