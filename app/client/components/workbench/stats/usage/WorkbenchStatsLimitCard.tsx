@@ -9,8 +9,9 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import {
-  compareLimitRelevance, formatLimitMoment, formatLimitMomentExact, isLimitConcerning, refillOutlook, windowPace, windowVerdict,
+  compareLimitRelevance, formatLimitMomentExact, isLimitConcerning, limitMoment, windowPace, windowVerdict,
 } from "../../../../workbench/rate-limit-pace";
+import RateLimitMoment, { RateLimitMomentDetails } from "../../RateLimitMoment";
 import RadioRow from "../../../ui/RadioRow";
 import Sparkline from "../../../ui/Sparkline";
 import { tooltip } from "../../../ui/tooltip-attributes";
@@ -36,29 +37,18 @@ function concernOf({ window, spentPerDay }: LimitCardWindow, now: number): Limit
 
 const TEXT_TONES: Record<LimitConcern, string> = { bad: "text-hue-25", warn: "text-hue-75", ok: "text-hue-150" };
 
-function Exact({ at, children }: { at: number | null; children: ReactNode }) {
-  if (at === null) return <>{children}</>;
-  return <span className="cursor-default" {...tooltip(formatLimitMomentExact(at), { placement: "right" })}>{children}</span>;
-}
-
-/** The moment that matters: running out before the reset, the next refill, or the reset once anything is used. */
+/** The moment that matters, the runout and dates on hover; a draining refill reads brighter. */
 function Moment({ card, now }: { card: LimitCardWindow; now: number }) {
-  const { window, spentPerDay } = card;
-  if (window.resetsAt === null) return null;
-  if (window.refill) {
-    const outlook = refillOutlook(window, now, spentPerDay);
-    if (outlook?.verdict === "runsOut" && outlook.runsOutAt !== null) {
-      return <Exact at={outlook.runsOutAt}><span className="text-text">empty {formatLimitMoment(outlook.runsOutAt, now)}</span></Exact>;
-    }
-    return outlook?.nextPercent
-      ? <Exact at={outlook.nextAt}>+{Math.round(outlook.nextPercent)}% {formatLimitMoment(outlook.nextAt, now)}</Exact>
-      : <>full</>;
-  }
-  const pace = windowPace(window, now);
-  if (pace.verdict === "runsOut" && pace.runsOutAt !== null) {
-    return <Exact at={pace.runsOutAt}><span className="text-text">out {formatLimitMoment(pace.runsOutAt, now)}</span></Exact>;
-  }
-  return window.usedPercent > 0 ? <Exact at={window.resetsAt}>{formatLimitMoment(window.resetsAt, now)}</Exact> : null;
+  const moment = limitMoment(card.window, now, card.spentPerDay);
+  if (!moment) return null;
+  return (
+    <span
+      className={`cursor-default ${moment.kind === "empty" ? "text-text" : ""}`}
+      {...(moment.kind === "full" ? {} : tooltip(<RateLimitMomentDetails moment={moment} now={now} />, { placement: "right" }))}
+    >
+      <RateLimitMoment moment={moment} now={now} />
+    </span>
+  );
 }
 
 function Readout({ card, now }: { card: LimitCardWindow; now: number }) {

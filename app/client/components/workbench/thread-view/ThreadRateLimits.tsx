@@ -2,8 +2,8 @@
  * Exports:
  * - default ThreadRateLimits: render composer controls, the provider (or the source another harness reaches, named as
  *   stats names it), its windows (a stacked bar per
- *   window with the most relevant one's readout, or every window; pressing them swaps and the choice persists), extra
- *   credits, staleness and trailing status, with one tooltip that expands what is shown.
+ *   window with the most relevant one's readout and reset, or every window; pressing them swaps and the choice persists),
+ *   extra credits, staleness and trailing status, with one tooltip that expands what is shown, runouts included.
  */
 "use client";
 
@@ -16,11 +16,12 @@ import type {
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { formatRateLimitCredits, formatRateLimitSource } from "../../../workbench/rate-limit-display";
 import {
-  compareLimitRelevance, formatLimitMoment, formatLimitMomentExact, refillOutlook, windowPace, windowVerdict, type PaceVerdict,
+  compareLimitRelevance, formatLimitMomentDates, limitMoment, windowPace, windowVerdict, type PaceVerdict,
 } from "../../../workbench/rate-limit-pace";
 import useMinuteClock from "../../../workbench/use-minute-clock";
 import { tooltip } from "../../ui/tooltip-attributes";
 import RateLimitIdentityLabel from "../RateLimitIdentityLabel";
+import RateLimitMoment from "../RateLimitMoment";
 import RateLimitPaceTrend from "../RateLimitPaceTrend";
 import { useWorkbenchGlobalPreference } from "../workbench-client-state-context";
 import ThreadHarnessControl from "./ThreadHarnessControl";
@@ -42,19 +43,6 @@ function barToneOf(verdict: PaceVerdict) {
   return "bg-fg/35";
 }
 
-/** The moment worth showing beside a window: running out before its reset, its next refill, or its reset once used. */
-function momentOf(window: WorkbenchRateLimitWindow, now: number) {
-  if (window.resetsAt === null) return null;
-  if (window.refill) {
-    const outlook = refillOutlook(window, now);
-    return outlook && outlook.nextPercent > 0
-      ? { text: `+${percent(outlook.nextPercent)} ${formatLimitMoment(outlook.nextAt, now)}`, at: outlook.nextAt } : null;
-  }
-  const pace = windowPace(window, now);
-  if (pace.verdict === "runsOut" && pace.runsOutAt !== null) return { text: `out ${formatLimitMoment(pace.runsOutAt, now)}`, at: pace.runsOutAt };
-  return window.usedPercent > 0 ? { text: formatLimitMoment(window.resetsAt, now), at: window.resetsAt } : null;
-}
-
 function MiniBar({ now, window }: { now: number; window: WorkbenchRateLimitWindow }) {
   const left = Math.max(0, 100 - window.usedPercent);
   const pace = window.refill ? null : windowPace(window, now);
@@ -68,23 +56,40 @@ function MiniBar({ now, window }: { now: number; window: WorkbenchRateLimitWindo
   );
 }
 
-/**
- * Label, what is left, headroom against an even pace and the moment that matters. `exact` adds that moment's date and
- * keeps every cell, empty or not, so tooltip rows line up as grid columns.
- */
-function WindowText({ bar = false, exact = false, now, window }: {
-  bar?: boolean; exact?: boolean; now: number; window: WorkbenchRateLimitWindow;
-}) {
-  const moment = momentOf(window, now);
-  const cell = (content: ReactNode) => exact ? <span>{content}</span> : content;
+/** A full refilling window says nothing; a limit only speaks up when something is used. */
+function shownMoment(window: WorkbenchRateLimitWindow, now: number) {
+  const moment = limitMoment(window, now);
+  return moment && moment.kind !== "full" ? moment : null;
+}
+
+/** Label, what is left, headroom against an even pace and the moment that matters, kept on one line. */
+function WindowText({ bar = false, now, window }: { bar?: boolean; now: number; window: WorkbenchRateLimitWindow }) {
+  const moment = shownMoment(window, now);
   return (
-    <span className={exact ? "contents" : "inline-flex items-baseline gap-1.5 whitespace-nowrap"}>
+    <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
       <span className="font-semibold text-text">{window.label}</span>
-      {bar ? cell(<MiniBar now={now} window={window} />) : null}
+      {bar ? <MiniBar now={now} window={window} /> : null}
       <span className={textToneOf(windowVerdict(window, now))}>{percent(100 - window.usedPercent)}</span>
-      {cell(<RateLimitPaceTrend now={now} quiet window={window} />)}
-      {cell(moment?.text ?? null)}
-      {exact ? <span className="opacity-60">{moment ? formatLimitMomentExact(moment.at) : null}</span> : null}
+      <RateLimitPaceTrend now={now} quiet window={window} />
+      {moment ? <RateLimitMoment moment={moment} now={now} /> : null}
+    </span>
+  );
+}
+
+/** One tooltip row: the window and its waits, unbreakable parts wrapping between them, over their dates right-aligned. */
+function WindowDetail({ now, window }: { now: number; window: WorkbenchRateLimitWindow }) {
+  const moment = shownMoment(window, now);
+  const dates = moment ? formatLimitMomentDates(moment) : null;
+  return (
+    <span className="block">
+      <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
+        <span className="font-semibold text-text">{window.label}</span>
+        <MiniBar now={now} window={window} />
+        <span className={textToneOf(windowVerdict(window, now))}>{percent(100 - window.usedPercent)}</span>
+        <RateLimitPaceTrend now={now} quiet window={window} />
+      </span>
+      {moment ? <>{" "}<span className="whitespace-nowrap"><RateLimitMoment detailed moment={moment} now={now} /></span></> : null}
+      {dates ? <span className="block whitespace-nowrap text-right opacity-60">{dates}</span> : null}
     </span>
   );
 }
@@ -93,9 +98,7 @@ function WindowText({ bar = false, exact = false, now, window }: {
 function Expanded({ credits, now, windows }: { credits: string | null; now: number; windows: readonly WorkbenchRateLimitWindow[] }) {
   return (
     <span className="flex flex-col gap-1 text-[0.78rem] text-fg/muted">
-      <span className="grid grid-cols-[repeat(6,auto)] items-baseline gap-x-1.5 gap-y-1 whitespace-nowrap">
-        {windows.map(window => <WindowText bar exact key={window.key} now={now} window={window} />)}
-      </span>
+      {windows.map(window => <WindowDetail key={window.key} now={now} window={window} />)}
       {credits ? <span>{credits}</span> : null}
     </span>
   );

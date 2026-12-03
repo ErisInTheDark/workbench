@@ -9,7 +9,9 @@
  * - paceHeadroom: headroom against a sustainable pace, positive when spending slower than the window can sustain.
  * - isLimitConcerning: whether a window deserves attention now.
  * - compareLimitRelevance: order windows most relevant first, by pace, so a surface can lead with the one that matters.
- * - formatLimitMoment/formatLimitMomentExact: a reset or refill moment, as a wait or in full.
+ * - LimitMoment/limitMoment: the moment worth showing beside a window, a runout carrying when it comes back.
+ * - formatLimitMomentDates: a LimitMoment's dates in full.
+ * - formatLimitMoment/formatLimitMomentExact: a moment as a wait, or in full.
  */
 import type { WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
 
@@ -35,9 +37,11 @@ export interface WindowPace {
   evenLeftPercent: number | null;
   /** When the average burn since the window opened empties it, only when that lands before the reset. */
   runsOutAt: number | null;
+  /** The same projection before the window is old enough to judge by it; for detail surfaces only. */
+  projectedOutAt: number | null;
 }
 
-const UNKNOWN: WindowPace = { verdict: "unknown", aheadBy: null, evenLeftPercent: null, runsOutAt: null };
+const UNKNOWN: WindowPace = { verdict: "unknown", aheadBy: null, evenLeftPercent: null, runsOutAt: null, projectedOutAt: null };
 
 export function windowPace(window: WorkbenchRateLimitWindow, now: number): WindowPace {
   if (window.usedPercent >= 100) return { ...UNKNOWN, verdict: "capped" };
@@ -46,10 +50,10 @@ export function windowPace(window: WorkbenchRateLimitWindow, now: number): Windo
   const elapsedMs = Math.min(durationMs, Math.max(0, now - (window.resetsAt - durationMs)));
   const elapsed = elapsedMs / durationMs;
   const aheadBy = window.usedPercent - elapsed * 100;
-  const pace = { aheadBy, evenLeftPercent: 100 - elapsed * 100 };
-  const projectable = elapsed >= MIN_PROJECTION_ELAPSED && window.usedPercent > 0;
-  const runsOutAt = projectable ? now + (100 - window.usedPercent) * elapsedMs / window.usedPercent : null;
-  if (runsOutAt !== null && runsOutAt < window.resetsAt) return { ...pace, verdict: "runsOut", runsOutAt };
+  const emptiesAt = window.usedPercent > 0 && elapsedMs > 0 ? now + (100 - window.usedPercent) * elapsedMs / window.usedPercent : null;
+  const projectedOutAt = emptiesAt !== null && emptiesAt < window.resetsAt ? emptiesAt : null;
+  const pace = { aheadBy, evenLeftPercent: 100 - elapsed * 100, projectedOutAt };
+  if (projectedOutAt !== null && elapsed >= MIN_PROJECTION_ELAPSED) return { ...pace, verdict: "runsOut", runsOutAt: projectedOutAt };
   const verdict = aheadBy > EVEN_TOLERANCE ? "over" : aheadBy < -EVEN_TOLERANCE ? "under" : "even";
   return { ...pace, verdict, runsOutAt: null };
 }
@@ -123,18 +127,47 @@ export function compareLimitRelevance(left: Ranked, right: Ranked, now: number) 
     || (tier(left) ? right.window.usedPercent - left.window.usedPercent : (right.window.durationMins ?? 0) - (left.window.durationMins ?? 0));
 }
 
-/** A wait reads in its two largest units while they matter, so near waits stay precise and far ones short. */
+export type LimitMoment =
+  /** Projected to run out before its reset, which brings it back. */
+  | { kind: "out"; at: number; backAt: number }
+  | { kind: "reset"; at: number }
+  | { kind: "refill"; at: number; percent: number }
+  /** A refilling window draining faster than it refills. No comeback: once empty it trickles back one step at a time. */
+  | { kind: "empty"; at: number }
+  | { kind: "full" };
+
+/** The moment worth showing beside a window: running out and coming back, the next refill, or the reset once used. */
+export function limitMoment(window: WorkbenchRateLimitWindow, now: number, spentPerDay: number | null = null): LimitMoment | null {
+  if (window.resetsAt === null) return null;
+  if (window.refill) {
+    const outlook = refillOutlook(window, now, spentPerDay);
+    if (!outlook) return null;
+    if (outlook.verdict === "runsOut" && outlook.runsOutAt !== null) return { kind: "empty", at: outlook.runsOutAt };
+    return outlook.nextPercent > 0 ? { kind: "refill", at: outlook.nextAt, percent: outlook.nextPercent } : { kind: "full" };
+  }
+  const pace = windowPace(window, now);
+  if (pace.projectedOutAt !== null) return { kind: "out", at: pace.projectedOutAt, backAt: window.resetsAt };
+  return window.usedPercent > 0 ? { kind: "reset", at: window.resetsAt } : null;
+}
+
+/** A wait reads in its two largest units; seconds only in the final minute. */
 export function formatLimitMoment(at: number, now: number) {
-  const minutes = Math.max(0, Math.round((at - now) / MINUTE));
+  if (at - now < MINUTE) return `in ${Math.max(0, Math.ceil((at - now) / 1000))}s`;
+  const minutes = Math.round((at - now) / MINUTE);
   if (minutes < 60) return `in ${minutes}m`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `in ${minutes % 60 && hours < 10 ? `${hours}h ${minutes % 60}m` : `${hours}h`}`;
-  const days = Math.floor(hours / 24);
-  return `in ${hours % 24 && days < 3 ? `${days}d ${hours % 24}h` : `${days}d`}`;
+  if (hours < 24) return `in ${hours}h ${minutes % 60}m`;
+  return `in ${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
 export function formatLimitMomentExact(at: number) {
   return new Date(at).toLocaleString([], {
     weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false,
   });
+}
+
+/** A moment's dates in full; a runout spans to its comeback. */
+export function formatLimitMomentDates(moment: LimitMoment) {
+  if (moment.kind === "full") return null;
+  return moment.kind === "out" ? `${formatLimitMomentExact(moment.at)} → ${formatLimitMomentExact(moment.backAt)}` : formatLimitMomentExact(moment.at);
 }

@@ -1,11 +1,11 @@
 /*
  * No production exports. Regression wards for judging a limit window's pace: against an even pace to its reset, or a
- * refilling window's spend against its refill, and for which window a surface leads with.
+ * refilling window's spend against its refill, for which window a surface leads with, and for the moment it shows.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
-import { compareLimitRelevance, isLimitConcerning, paceHeadroom, refillOutlook, windowPace } from "./rate-limit-pace";
+import { compareLimitRelevance, formatLimitMoment, isLimitConcerning, limitMoment, paceHeadroom, refillOutlook, windowPace } from "./rate-limit-pace";
 
 const hour = 3_600_000;
 const day = 24 * hour;
@@ -43,6 +43,32 @@ test("a worrying window leads; while all keep pace the longest leads", () => {
   assert.equal(lead([comfortableFiveHour, window("weekly", week, 2, 6.8 * day), window("monthly", 30 * 24 * 60, 16, 23 * day)]), "monthly");
   assert.equal(lead([window("5h", 300, 100, hour), window("weekly", week, 86, day)]), "5h");
   assert.equal(lead([comfortableFiveHour, window("weekly", week, 62, 3.5 * day)]), "weekly");
+});
+
+test("a window's moment is its reset, and a runout says when it comes back", () => {
+  const burning = window("weekly", week, 62, 3.5 * day);
+  assert.deepEqual(limitMoment(burning, 0), { kind: "out", at: windowPace(burning, 0).runsOutAt, backAt: 3.5 * day });
+  assert.deepEqual(limitMoment(window("5h", 300, 100, hour), 0), { kind: "reset", at: hour });
+  assert.deepEqual(limitMoment(window("5h", 300, 30, 3 * hour), 0), { kind: "reset", at: 3 * hour });
+  assert.equal(limitMoment(window("5h", 300, 0, 5 * hour), 0), null, "an untouched window has nothing to reset");
+});
+
+test("early in a window a fast pace is no verdict yet, but its runout still shows in detail", () => {
+  // Five hours into the week with 4% used: too early to judge, yet that pace empties it in about five days.
+  const early = window("weekly", week, 4, 7 * day - 5 * hour);
+  assert.notEqual(windowPace(early, 0).verdict, "runsOut");
+  const moment = limitMoment(early, 0);
+  assert.equal(moment?.kind, "out");
+  assert.equal(moment?.kind === "out" ? Math.round(moment.at / hour) : null, Math.round(96 * 5 / 4));
+});
+
+test("a wait reads in its two largest units, then minutes, then seconds in the final minute", () => {
+  assert.equal(formatLimitMoment(6 * day + 18 * hour, 0), "in 6d 18h");
+  assert.equal(formatLimitMoment(6 * day, 0), "in 6d 0h");
+  assert.equal(formatLimitMoment(14 * hour + 5 * 60_000, 0), "in 14h 5m");
+  assert.equal(formatLimitMoment(45 * 60_000 + 20_000, 0), "in 45m");
+  assert.equal(formatLimitMoment(42_300, 0), "in 43s");
+  assert.equal(formatLimitMoment(-5_000, 0), "in 0s", "a passed moment waits for nothing");
 });
 
 test("little left is worth a look whatever the pace", () => {
