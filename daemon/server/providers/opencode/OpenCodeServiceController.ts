@@ -60,6 +60,8 @@ function serviceEnvironment(
   config.tool_output ??= { max_bytes: 200 * 1024, max_lines: 20_000 };
   // Workbench owns compaction: it hands the thread to a fresh session before the window fills.
   config.compaction = { ...(config.compaction && typeof config.compaction === "object" ? config.compaction : {}), auto: false };
+  // Workbench owns history through git arcs; OpenCode's per-step worktree snapshot serialises every session behind one git queue.
+  config.snapshots = false;
   return {
     ...(environment.OPENCODE_CONFIG_DIR ? { OPENCODE_CONFIG_DIR: environment.OPENCODE_CONFIG_DIR } : {}),
     ...(environment.OPENCODE_DB ? { OPENCODE_DB: environment.OPENCODE_DB } : {}),
