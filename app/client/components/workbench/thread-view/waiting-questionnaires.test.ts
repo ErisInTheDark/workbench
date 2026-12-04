@@ -52,6 +52,11 @@ test("a questionnaire the thread waits on, or whose answer is on its way, is nei
   assert.deepEqual([sorted.open, sorted.kept, sorted.stale], [[], [], []]);
 });
 
+test("a questionnaire whose wait never took hold stays open in the row", () => {
+  const sorted = sortWaitingQuestionnaires({ background: [asked("away", true)], pendingRequestKey: null, submitted: none, drafts: [] });
+  assert.deepEqual(sorted.open.map(({ requestKey }) => requestKey), ["away"]);
+});
+
 test("a kept answer is sent quoting each question it answers, and becomes a titled todo", () => {
   const request = buildWorkbenchQuestionnaireRequest({ id: "kept", questions });
   const response = { answers: { db: { answers: ["Postgres", "custom pool"] }, notes: { answers: [" "] } } };

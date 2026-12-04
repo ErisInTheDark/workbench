@@ -219,7 +219,7 @@ export default function ThreadComposer ({
   const threadQuestionnaireDraft = questionnaire.getDraft();
   // A background questionnaire the agent now waits on was asked further up; an ordinary one was asked right here.
   const waitedQuestionnaireItemId = threadController.head?.backgroundQuestionnaires
-    ?.find(({ requestKey, waiting }) => waiting && requestKey === questionnaire.requestKey)?.askedAfterItemId ?? null;
+    ?.find(({ requestKey }) => requestKey === questionnaire.requestKey)?.askedAfterItemId ?? null;
   const composerTarget = useMemo<WorkbenchThreadTarget>(() => thread.isDraft
     ? threadTarget ?? { kind: "draft", draftId: thread.id }
     : { kind: "provider", threadId: thread.id },

@@ -26,8 +26,8 @@ export interface KeptQuestionnaire {
 }
 
 /**
- * A draft carrying its questions outlives the questionnaire it answers. While the daemon still has that questionnaire, or the
- * thread waits on it, or its answer is on its way, it is open; afterwards it is kept only for typed words or attachments.
+ * A draft carrying its questions outlives the questionnaire it answers. While the daemon still has that questionnaire, or it is
+ * the thread's pending one, or its answer is on its way, it is open; afterwards it is kept only for typed words or attachments.
  */
 export function sortWaitingQuestionnaires({ background, drafts, pendingRequestKey, submitted }: {
   background: readonly WorkbenchBackgroundQuestionnaire[];
@@ -52,7 +52,8 @@ export function sortWaitingQuestionnaires({ background, drafts, pendingRequestKe
     });
   }
   return {
-    open: background.filter(({ requestKey, waiting }) => !waiting && requestKey !== pendingRequestKey),
+    // Only the pending questionnaire moves to the composer; a wait that failed to take hold leaves its row open here.
+    open: background.filter(({ requestKey }) => requestKey !== pendingRequestKey),
     kept,
     stale,
   };

@@ -25,6 +25,7 @@
  * - ZoomInIcon: text-size control.
  * - ChevronLeftIcon/BackArrowIcon: left chevron and its mobile back-navigation alias.
  * - ChevronRightIcon/CornerLeftUpIcon: next and up-a-level glyphs.
+ * - ReturnUpIcon: jump back up to where something was said.
  * - SidebarCollapseIcon/SidebarExpandIcon: sidebar visibility controls.
  * - PanelCloseIcon: close glyph for dismissable panes and pickers.
  * - HomeIcon/StatsIcon/GearIcon: main navigation glyphs.
@@ -547,6 +548,15 @@ export function ChevronRightIcon(props: IconProps) {
 
 export function CornerLeftUpIcon(props: IconProps) {
   return <SvgIcon {...props}><path d="M14 9 9 4 4 9" /><path d="M20 20h-7a4 4 0 0 1-4-4V4" /></SvgIcon>;
+}
+
+export function ReturnUpIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M13.5 16 L13.5 4" /><path d="M13.5 4 L18.5 9" /><path d="M13.5 4 L8.5 9" /><path d="M5.5 20 L9.5 20" />
+      <path d="M9.5 20 A4 4 0 0 0 13.5 16" />
+    </SvgIcon>
+  );
 }
 
 export function PanelLeftCloseIcon(props: IconProps) {
