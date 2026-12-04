@@ -1446,7 +1446,7 @@ test("maps composable reload switches to one deduplicated fixed request", async 
   });
 });
 
-test("keeps reload and dirt hidden while direct reload help explains user ownership", async () => {
+test("keeps reload hidden while direct reload help explains user ownership", async () => {
   const unmanaged = { callerThreadId: null, reloadCatalog };
   const parsed = await parseWorkbenchAgentCliCommand(["reload", "--all"], unmanaged);
   assert.equal(parsed.kind, "request", parsed.kind === "error" ? parsed.error : undefined);
@@ -1477,7 +1477,7 @@ test("keeps reload and dirt hidden while direct reload help explains user owners
   const help = await parseWorkbenchAgentCliCommand(["--help"], unmanaged);
   assert.equal(help.kind, "help");
   if (help.kind === "help") {
-    assert.doesNotMatch(help.help, /wb reload|wb dirt|--hard|--unsafe|server:process|harness:(?:codex|opencode)/u);
+    assert.doesNotMatch(help.help, /wb reload|--hard|--unsafe|server:process|harness:(?:codex|opencode)/u);
   }
   const reloadHelp = await parseWorkbenchAgentCliCommand(["reload", "--help"], unmanaged);
   assert.equal(reloadHelp.kind, "help");

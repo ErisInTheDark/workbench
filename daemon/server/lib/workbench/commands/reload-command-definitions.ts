@@ -120,7 +120,7 @@ export function createWorkbenchReloadCommands(catalog: readonly DaemonReloadScop
     description: "List reload scopes the workspace's current changes need, or that claimed or given files would need once edited, or the files one scope owns.",
     helpGroups: [],
     mcpDeferred: true,
-    hideFromRootHelp: true,
+    audience: { rootOnly: true },
     inputSchema: dirtInput,
     usage: "wb dirt [--claimed | --owns <scope> | [--] <path>...]",
     words: ["dirt"],
