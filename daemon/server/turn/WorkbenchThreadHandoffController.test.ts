@@ -52,6 +52,7 @@ function fixture({
   let latest: { id: typeof liveTurn; live: boolean } | null = { id: liveTurn, live: true };
   const queued: Array<Promise<void>> = [];
   const openings: string[] = [];
+  const keptApplied: boolean[] = [];
   const replacedOn: string[] = [];
   const startedTurns = [workTurn, resumeTurn, recoveryTurn];
   let starts = 0;
@@ -71,8 +72,9 @@ function fixture({
     cacheCold: async () => isCold,
     observeFreshSession: async () => { log("freshSession"); },
     revealTools: async (_threadId, toolIds) => `revealed ${toolIds.join(",")}`,
-    startCompactionTurn: async (_threadId, input) => {
+    startCompactionTurn: async (startedThreadId, input) => {
       openings.push(input[0]?.type === "text" ? input[0].text : "");
+      keptApplied.push(owner.keepsAppliedProfile(startedThreadId));
       log(`startCompactionTurn:${input[0]?.type === "text" && input[0].text.startsWith("<wb:compaction-request>")}`);
       const turnId = startedTurns[starts++] ?? workTurn;
       if (reportsWorkTurn) latest = { id: turnId, live: true };
@@ -112,7 +114,7 @@ function fixture({
   };
   const owner = new WorkbenchThreadHandoffController(ports);
   return {
-    owner, ports, events, records, offers, narratives, openings, until, replacedOn,
+    owner, ports, events, records, offers, narratives, openings, keptApplied, until, replacedOn,
     /** The hidden turn's start is recorded and its opening has finished, so turn ends reach the session directly. */
     opened: async () => {
       await until("record:started");
@@ -275,6 +277,25 @@ test("a hidden compaction turn failing again, or once the cache is cold, recover
     assert.equal(f.records.at(-1)!.phase, "completed");
     assert.deepEqual(f.events.filter(event => event === "replaceSession"), ["replaceSession"], route);
   }
+});
+
+test("hidden turns on the warm session keep the applied profile; recovery turns on the fresh session resolve the selection", async () => {
+  const warm = fixture();
+  const warmWork = warm.owner.compactInTurn(threadId, Object.freeze({ threadId }));
+  await warm.opened();
+  assert.equal(warm.owner.keepsAppliedProfile(threadId), false, "only while the hidden turn starts");
+  await warm.endTurn("failed", workTurn);
+  await warm.endTurn("failed", resumeTurn);
+  await warm.endTurn("completed", recoveryTurn);
+  await warmWork;
+  assert.deepEqual(warm.keptApplied, [true, true, false], "work and resume stay warm; the recovery runs on the fresh session");
+
+  const cold = fixture({ cold: true });
+  const coldWork = cold.owner.compactInTurn(threadId, Object.freeze({ threadId }));
+  await cold.until("record:started");
+  await cold.endTurn("completed", workTurn);
+  await coldWork;
+  assert.deepEqual(cold.keptApplied, [false]);
 });
 
 test("a recovery after a failed compaction turn that cannot start leaves its handoff pending on the same item", async () => {

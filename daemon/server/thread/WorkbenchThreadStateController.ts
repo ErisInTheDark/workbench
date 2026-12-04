@@ -172,6 +172,8 @@ export interface WorkbenchThreadStateControllerOptions {
   readComposerProfiles?: () => Promise<WorkbenchComposerProfileStorePayload>;
   /** The profile the thread's newest turn on `harness` applied; null when none ran there. */
   readLatestTurnProfile?: (threadId: WorkbenchThreadId, harness: WorkbenchHarness) => Promise<WorkbenchComposerProfileTargetSelection | null>;
+  /** A turn starting now runs on a session whose provider cache must stay warm, such as a compaction's hidden turn. */
+  keepsAppliedProfile?: (threadId: WorkbenchThreadId) => boolean;
   recordComposerProfileUsage?: (profileId: string, at: number) => Promise<void>;
   recordComposerModelUsage?: (harness: WorkbenchHarnessId, modelId: string, at: number) => Promise<void>;
   getProjectCatalog: () => WorkbenchProjectsPayload;
@@ -246,8 +248,8 @@ type WorkbenchThreadProfileSlot = Extract<WorkbenchComposerProfileSlot, { kind: 
 /** The profile one new turn applies, and the saved selection it resolved from. */
 interface WorkbenchTurnProfile {
   selection: WorkbenchComposerProfileTargetSelection;
-  /** A selection staged on another provider: the turn applies this provider's last applied profile and saves nothing. */
-  staged: boolean;
+  /** The turn keeps an earlier applied profile instead of the selection (see `resolveAppliedProfile`), so it saves nothing. */
+  kept: boolean;
   saved: WorkbenchComposerProfileTargetSelection | null;
   subagentName: string | null;
 }
@@ -804,14 +806,23 @@ export default class WorkbenchThreadStateController {
   }
 
   /**
-   * What a turn on `harness` applies: the selection when it runs there; while a selection staged on another provider waits for the
-   * compaction that switches the thread, the profile the thread's last turn on `harness` applied, which is never saved over the selection.
+   * What a turn on `harness` applies: the selection when it runs there. The profile the thread's last turn on `harness` applied, never
+   * saved over the selection (`kept`), while a selection staged on another provider waits for the compaction that switches the
+   * thread, or while the turn must keep its session's cache warm; the latter falls back to the unrefreshed selection.
    */
   private async resolveAppliedProfile(state: ProjectState, slot: WorkbenchComposerProfileSlot, harness: WorkbenchHarness, refresh: boolean) {
+    const threadId = slot.kind === "thread" ? slot.threadId : null;
+    const latest = async () => {
+      const applied = threadId ? await this.options.readLatestTurnProfile?.(threadId, harness) ?? null : null;
+      return applied && WorkbenchComposerProfileSelectionSchema.parse(applied);
+    };
+    if (threadId && this.options.keepsAppliedProfile?.(threadId)) {
+      const saved = await this.resolveComposerProfileTarget(state, slot, false);
+      return { selection: await latest() ?? (saved?.settings.harness === harness ? saved : null), kept: true };
+    }
     const selection = await this.resolveComposerProfileTarget(state, slot, refresh);
-    if (!selection || slot.kind !== "thread" || selection.settings.harness === harness) return { selection, staged: false };
-    const applied = await this.options.readLatestTurnProfile?.(slot.threadId, harness) ?? null;
-    return { selection: applied && WorkbenchComposerProfileSelectionSchema.parse(applied), staged: true };
+    if (!selection || !threadId || selection.settings.harness === harness) return { selection, kept: false };
+    return { selection: await latest(), kept: true };
   }
 
   setComposerProfileTarget(slot: WorkbenchComposerProfileSlot, selection: WorkbenchComposerProfileTargetSelection) {
@@ -863,26 +874,26 @@ export default class WorkbenchThreadStateController {
     return this.enqueue(key, async () => {
       await pending;
       const state = await this.getProject(slot.projectId);
-      const { selection, staged } = await this.resolveAppliedProfile(state, slot, harness, refresh);
+      const { selection, kept } = await this.resolveAppliedProfile(state, slot, harness, refresh);
       if (!selection) throw new Error("The thread has no available daemon composer profile.");
       if (!selection.settings.model.trim()) throw new Error("The thread has no available daemon composer model.");
       const entry = state.entries.get(getThreadDisplayThreadKey(slot.threadId));
       const saved = entry && entry.entryKind !== "draft" ? entry.profile ?? null : null;
-      return { selection, staged, saved, subagentName: entry?.entryKind === "subagent" ? entry.name : null };
+      return { selection, kept, saved, subagentName: entry?.entryKind === "subagent" ? entry.name : null };
     });
   }
 
   /**
-   * Save an accepted turn's applied profile as the thread's selection and record its use. A staged turn saves nothing, and a selection
-   * changed since the turn resolved stays: that newer choice is the next turn's. Returns the failure text, never throws, because native
-   * acceptance is irreversible and a failed write must never turn it into an unsent message.
+   * Save an accepted turn's applied profile as the thread's selection and record its use. A turn that kept an earlier profile saves
+   * nothing, and a selection changed since the turn resolved stays: that newer choice is the next turn's. Returns the failure text, never
+   * throws, because native acceptance is irreversible and a failed write must never turn it into an unsent message.
    */
   private acceptTurnProfile(slot: WorkbenchThreadProfileSlot, resolved: WorkbenchTurnProfile): Promise<string | null> {
     const key = `${slot.projectId}:profiles`;
     const pending = this.previousOperation(key);
     return this.enqueue(key, async () => {
       await pending;
-      if (resolved.staged) return null;
+      if (resolved.kept) return null;
       const state = await this.getProject(slot.projectId);
       const entry = state.entries.get(getThreadDisplayThreadKey(slot.threadId));
       const changed = entry && entry.entryKind !== "draft" && !areDeeplyEqual(entry.profile ?? null, resolved.saved);

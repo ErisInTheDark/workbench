@@ -6,7 +6,8 @@
  *   turn), completion with a durable handoff before any interrupt, the move to a fresh native session, and the turn that continues the work.
  *   On a cold provider cache it builds the handoff itself and runs the hidden turn on the fresh session, recovering context there;
  *   a failed hidden turn resumes once while warm, then recovers the same way. The fresh session runs on the provider the thread's
- *   selection names, so compaction is also how a thread switches provider. Also answers whether a thread is compacting now.
+ *   selection names, so compaction is also how a thread switches provider. Also answers whether a thread is compacting now, and
+ *   whether a starting hidden turn must keep the applied profile because it runs on the session being compacted.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -123,6 +124,8 @@ export default class WorkbenchThreadHandoffController {
   readonly #opening = new Map<WorkbenchThreadId, Promise<void>>();
   /** Threads starting a hidden compaction turn whose id is not known yet. */
   readonly #unbound = new Set<WorkbenchThreadId>();
+  /** Threads starting a hidden compaction turn on the session being compacted, whose provider cache must stay warm. */
+  readonly #warm = new Set<WorkbenchThreadId>();
   /** Turn ends seen while a hidden compaction turn was opening; replayed once its session is open, so a quick turn still completes. */
   readonly #endedWhileOpening = new Map<WorkbenchThreadId, WorkbenchTranscriptTurnSettlement[]>();
   readonly #pending = new Set<Promise<unknown>>();
@@ -143,6 +146,14 @@ export default class WorkbenchThreadHandoffController {
     if (this.#unbound.has(threadId)) return true;
     const session = this.#sessions.get(threadId);
     return session?.mode === "turn" && (session.turnId === turnId || session.itemTurnId === turnId);
+  }
+
+  /**
+   * A hidden turn starting on the session being compacted applies the profile the thread's last turn applied: another model would
+   * replay that session uncached, and a smaller window might not hold it. Recovery turns run on the fresh session and resolve normally.
+   */
+  keepsAppliedProfile(threadId: WorkbenchThreadId) {
+    return this.#warm.has(threadId);
   }
 
   /** Each live model step: remind past the notice threshold until compaction starts, and compact by force past the last headroom. */
@@ -265,7 +276,7 @@ export default class WorkbenchThreadHandoffController {
       : createCompactionRequestInput(await this.ports.instruction(threadId, INSTRUCTIONS.request));
     const opened: { session?: Session } = {};
     try {
-      await this.#startHiddenTurn(threadId, input, admission, async turnId => {
+      await this.#startHiddenTurn(threadId, input, admission, !recovery, async turnId => {
         opened.session = this.#open(threadId, turnId, "turn", { target, providerSwitch, recovery, admission });
         await this.#mark(opened.session, "started");
       });
@@ -282,26 +293,30 @@ export default class WorkbenchThreadHandoffController {
   }
 
   /**
-   * Start a hidden turn inside `admission`. Until `bind` has taken its id, any turn the thread starts counts as compaction work, and
-   * turn ends seen meanwhile are replayed after, so a quick turn still completes.
+   * Start a hidden turn inside `admission`, on the session being compacted when `warm`. Until `bind` has taken its id, any turn the
+   * thread starts counts as compaction work, and turn ends seen meanwhile are replayed after, so a quick turn still completes.
    */
   async #startHiddenTurn(
     threadId: WorkbenchThreadId,
     input: UserInput[],
     admission: WorkbenchThreadAdmissionTicket,
+    warm: boolean,
     bind: (turnId: WorkbenchTurnId) => void | Promise<void>,
   ) {
     const opened = Promise.withResolvers<void>();
     this.#opening.set(threadId, opened.promise);
     this.#endedWhileOpening.set(threadId, []);
     this.#unbound.add(threadId);
+    if (warm) this.#warm.add(threadId);
     let ended: WorkbenchTranscriptTurnSettlement[] = [];
     try {
       const turnId = await this.ports.startCompactionTurn(threadId, input, admission);
       this.#unbound.delete(threadId);
+      this.#warm.delete(threadId);
       await bind(turnId);
     } finally {
       this.#unbound.delete(threadId);
+      this.#warm.delete(threadId);
       ended = this.#endedWhileOpening.get(threadId) ?? [];
       this.#endedWhileOpening.delete(threadId);
       this.#opening.delete(threadId);
@@ -322,7 +337,7 @@ export default class WorkbenchThreadHandoffController {
       session.resumed = true;
       try {
         const input = createCompactionRequestInput(await this.ports.instruction(threadId, INSTRUCTIONS.resume));
-        await this.#startHiddenTurn(threadId, input, admission, turnId => { session.turnId = turnId; });
+        await this.#startHiddenTurn(threadId, input, admission, true, turnId => { session.turnId = turnId; });
         return;
       } catch (error) {
         if (!this.#owns(session)) return;
@@ -335,7 +350,7 @@ export default class WorkbenchThreadHandoffController {
     session.recovery = recovery;
     session.started = true;
     try {
-      await this.#startHiddenTurn(threadId, await this.#recoveryInput(threadId, recovery), admission, async turnId => {
+      await this.#startHiddenTurn(threadId, await this.#recoveryInput(threadId, recovery), admission, false, async turnId => {
         session.turnId = turnId;
         await this.#mark(session, "started");
       });

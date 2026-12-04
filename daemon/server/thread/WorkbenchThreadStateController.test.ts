@@ -3925,6 +3925,38 @@ test("a selection staged on another provider admits that provider's last applied
   assert.deepEqual(usage, [], "a fallback turn never counts as using the selection");
 });
 
+test("a warm compaction turn admits the thread's last applied profile instead of a linked edit, and saves nothing", async context => {
+  const original = { kind: "profile" as const, profileId: "named", settings: { ...EMPTY_CODEX_SETTINGS, model: "old" } };
+  const edited = { ...original.settings, model: "edited" };
+  const applied = { ...original, settings: { ...original.settings, model: "applied" } };
+  let warm = true;
+  let hasApplied = true;
+  const usage: string[] = [];
+  const controller = new WorkbenchThreadStateController({
+    storageRoot: "warm-compaction", threadStateStore: new MemoryThreadStatePersistence(),
+    getProjectCatalog: projectCatalog, reconcileProject: async () => [],
+    keepsAppliedProfile: () => warm,
+    readLatestTurnProfile: async (_threadId, harness) => hasApplied && harness === "codex" ? applied : null,
+    readComposerProfiles: async () => ({ profiles: [{ ...edited, id: "named", name: "Named", scope: { kind: "global" }, createdAt: 1, updatedAt: 1 }] }),
+    recordComposerModelUsage: async (_harness, model) => { usage.push(model); },
+  });
+  context.after(() => controller.dispose());
+  const slot = { kind: "thread" as const, projectId: fixtureProjectIds["project"], threadId: fixtureThreadIds["existing"] };
+  await controller.ensureProviderEntry(slot.projectId, pinnedRecord("existing", "Existing"));
+  await controller.setComposerProfileTarget(slot, original);
+  const admit = () => controller.withComposerProfileAdmission(slot, "codex", async ({ selection }) => (
+    { accepted: true, result: selection.settings.model }
+  ), new AbortController().signal);
+
+  assert.equal((await admit()).result, "applied", "the warm session keeps the settings its cache was built with");
+  hasApplied = false;
+  assert.equal((await admit()).result, "old", "without an applied record it keeps the saved snapshot, unrefreshed");
+  assert.deepEqual(await controller.readComposerProfileSnapshot(slot), original, "a compaction turn never saves its profile");
+  assert.deepEqual(usage, [], "nor counts as using the selection");
+  warm = false;
+  assert.equal((await admit()).result, "edited", "the next ordinary turn picks up the edit");
+});
+
 test("approval selections survive provider observations, accepted turns and controller recreation", async context => {
   const persistence = new MemoryThreadStatePersistence();
   const create = () => new WorkbenchThreadStateController({

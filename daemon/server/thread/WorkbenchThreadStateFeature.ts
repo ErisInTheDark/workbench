@@ -102,6 +102,8 @@ export interface WorkbenchThreadStateFeatureContext {
   listSubagents(projectId: ProjectId): Promise<SubagentRelationshipList>;
   /** Hidden compaction turns, whose provider facts never move thread lifecycle. */
   isCompactionTurn?(threadId: WorkbenchThreadId, turnId: WorkbenchTurnId): boolean;
+  /** A starting hidden compaction turn runs on the session being compacted, so it keeps the applied profile. */
+  keepsAppliedProfile?(threadId: WorkbenchThreadId): boolean;
   /** Schedule interrupting the live turn and resuming it with current instructions; rejects only when not scheduled. */
   refreshThread?(harness: WorkbenchHarness, target: { threadId: WorkbenchThreadId; turnId: WorkbenchTurnId }): void;
   log?: ProcessLogPort;
@@ -204,6 +206,7 @@ export default class WorkbenchThreadStateFeature {
           ? [{ daemonId: record.location.daemonId, threadId: record.threadId, name: record.name }] : []),
       readComposerProfiles: context.readComposerProfiles,
       readLatestTurnProfile: (threadId, harness) => context.database.readLatestTurnProfile(threadId, harness),
+      keepsAppliedProfile: threadId => context.keepsAppliedProfile?.(threadId) ?? false,
       recordComposerProfileUsage: context.recordComposerProfileUsage,
       recordComposerModelUsage: context.recordComposerModelUsage,
       log: context.log,

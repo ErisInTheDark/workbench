@@ -310,6 +310,7 @@ function createWorkbenchCoreFeature(
     settlementHold: async threadId => await facts.settlementHold(threadId)
       ?? (await taskSlicesBuilt?.holdsSettlement(threadId) ? "taskSlices" : null),
     isCompactionTurn: (threadId, turnId) => threadHandoffs.isCompactionTurn(threadId, turnId),
+    keepsAppliedProfile: threadId => threadHandoffs.keepsAppliedProfile(threadId),
     refreshThread: (harness, target) => continuations.refresh(harness, target),
     listSubagents: (projectId) => collaboration.subagents.listRelationships(projectId),
     log: logProcess,
