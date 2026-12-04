@@ -2,13 +2,15 @@
 
 /*
  * Exports:
- * - LimitConcern: how worrying a window's pace is, which tones its gauge.
+ * - LimitMark: a stretch of a gauge drawn in another allowance's colour.
  * - default WorkbenchStatsLimitMeter: one limit window's what-is-left gauge with even-rationing notches (none for a
  *   refilling window); hovering or stepping through it by keyboard highlights a notch or the share between notches, and
- *   its header compares them with an even pace.
+ *   its header compares them with an even pace. Marks draw the share an allowance inside it may still take, parted
+ *   from its own colour by a line.
  */
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
+import type { LimitTone } from "../../../../workbench/limit-tones";
 import { formatPercent } from "../stats-formatters";
 import StatsTrend from "../StatsTrend";
 import { CircleIcon, MinusIcon } from "../../workbench-icons";
@@ -17,14 +19,8 @@ import { rationParts, rationStepMinutes, type RationPart, type RationShare } fro
 /** Pointer distance, in pixels, within which a notch wins over the share around it. */
 const MARK_REACH_PX = 5;
 
-export type LimitConcern = "ok" | "warn" | "bad";
-
-/** Highlights are a brighter, more vivid take on the bar's hue, shared by a highlighted share and its notch circles. */
-const TONES: Record<LimitConcern, { bar: string; highlight: string; border: string }> = {
-  bad: { bar: "bg-hue-25", highlight: "bg-hue-bright-25", border: "border-hue-bright-25" },
-  warn: { bar: "bg-hue-75", highlight: "bg-hue-bright-75", border: "border-hue-bright-75" },
-  ok: { bar: "bg-hue-150", highlight: "bg-hue-bright-150", border: "border-hue-bright-150" },
-};
+/** A stretch of the gauge drawn in another allowance's colour, in this window's percent from the empty end. */
+export interface LimitMark { key: string; from: number; width: number; className: string }
 
 const DAY_MS = 86_400_000;
 
@@ -61,20 +57,23 @@ function Item({ durationMinutes, focused, now, part }: { durationMinutes: number
   );
 }
 
-export default function WorkbenchStatsLimitMeter({ concern, label, now, onLabelPress, readout, window }: {
-  concern: LimitConcern;
+export default function WorkbenchStatsLimitMeter({ label, marks = [], marksNote, now, onLabelPress, readout, tone, window }: {
   label: string;
+  /** Stretches an allowance inside this one may still take. */
+  marks?: readonly LimitMark[];
+  /** What the marks say, for the gauge's accessible name. */
+  marksNote?: string;
   /** Makes the label a control, such as folding the window away, for keyboards and assistive technology. */
   onLabelPress?: { action: string; press(): void };
   now: number;
   /** What the right of the label line says while nothing is inspected. */
   readout: ReactNode;
+  tone: LimitTone;
   window: WorkbenchRateLimitWindow;
 }) {
   const track = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState<number | null>(null);
   const left = Math.max(0, 100 - window.usedPercent);
-  const tone = TONES[concern];
   // A refilling window has no single reset to ration what is left towards.
   const parts = window.refill ? [] : rationParts({ durationMinutes: window.durationMins, leftPercent: left, resetsAt: window.resetsAt }, now);
   const durationMinutes = window.durationMins ?? 0;
@@ -150,13 +149,26 @@ export default function WorkbenchStatsLimitMeter({ concern, label, now, onLabelP
         tabIndex={parts.length ? 0 : undefined}
       >
         <div
-          aria-label={`${label} ${formatPercent(left)} left`}
+          aria-label={`${label} ${formatPercent(left)} left${marksNote ? `, ${marksNote}` : ""}`}
           aria-valuemax={100} aria-valuemin={0} aria-valuenow={Math.round(left)}
           className="relative h-1.5 overflow-hidden rounded-full bg-fg/8"
           ref={track}
           role="meter"
         >
           <div className={`h-full rounded-full ${tone.bar}`} style={{ width: `${Math.max(1, left)}%` }} />
+          {marks.map((mark) => mark.width > 0 ? (
+            <span
+              aria-hidden="true" className={`absolute inset-y-0 ${mark.className}`} key={mark.key}
+              style={{ left: `${mark.from}%`, width: `${mark.width}%` }}
+            />
+          ) : null)}
+          {/* A line in the page colour, wider than a ration notch, parts a mark from the window's own colour before it. */}
+          {marks.map((mark) => mark.width > 0 && mark.from > 0 ? (
+            <span
+              aria-hidden="true" className="absolute inset-y-0 w-1 -translate-x-1/2 bg-bg" key={mark.key}
+              style={{ left: `${mark.from}%` }}
+            />
+          ) : null)}
           {near.map((index) => parts[index]!.kind === "share" ? (
             <span
               aria-hidden="true"

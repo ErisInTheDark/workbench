@@ -1,7 +1,7 @@
 /*
  * No production exports. Protect that limit use is inferred only from climbs within one window (stale and older-window
- * readings never count), that a refilling window's refills are neither resets nor spend, that passed resets stand
- * reset, that use spreads over the time it accrued, nests fine buckets inside days, scales to a week of allowance, and
+ * readings never count), that a refilling window's refills are neither resets nor spend, that an allowance's early
+ * reset frees its share of the wider window, that passed resets stand reset, that use spreads over the time it accrued, nests fine buckets inside days, scales to a week of allowance, and
  * names accounts privately per provider.
  */
 import assert from "node:assert/strict";
@@ -105,6 +105,18 @@ test("a usage reset spent early is not spend, and a refilling window gains the r
   assert.deepEqual(round(limitUsageByBucket(samples, "weekly", hours)), [0, 2, 2, 0, 0, 0]);
   // Two refills since the last reading, one at 3h and one at 5h.
   assert.deepEqual(currentLimitWindow(samples, "weekly", 5.5 * hour), window(0, 7 * hour, week, { refill }));
+});
+
+test("an allowance reset early gives its share of the wider window back, which is neither stale nor spend", () => {
+  const fable = (usedPercent: number) => window(usedPercent, 10 * day, week, { key: "weekly-fable", label: "Fable", models: "Fable", within: { key: "weekly", percent: 50 } });
+  const both = (observedAt: number, weekly: number, inner: number) => ({ observedAt, windows: [window(weekly, 10 * day, week), fable(inner)] });
+  // Fable's reset returns its 80% (40 weekly points); the week fell by only 25, less than an early reset of its own.
+  const samples = [both(0.5 * hour, 60, 80), both(1.5 * hour, 35, 0), both(2.5 * hour, 37, 4)];
+  assert.equal(currentLimitWindow(samples, "weekly", 3 * hour)?.usedPercent, 37);
+  assert.deepEqual(round(limitUsageByBucket(samples, "weekly", hours)), [0, 1, 1, 0, 0, 0]);
+  // Without an allowance resetting, the same lower readings stay stale.
+  const lagging = [both(0.5 * hour, 60, 80), both(1.5 * hour, 35, 80), both(2.5 * hour, 37, 80)];
+  assert.equal(currentLimitWindow(lagging, "weekly", 3 * hour)?.usedPercent, 60);
 });
 
 test("only the newest sample decides which windows a card shows", () => {

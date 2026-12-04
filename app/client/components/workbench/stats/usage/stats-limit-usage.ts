@@ -4,7 +4,8 @@
  * - limitResolution: the finest hour-aligned buckets that cover a span within a fixed bucket budget.
  * - largestLimitWindow: the longest window in a limit's newest sample.
  * - StatsLimitWindow: one stored window reading.
- * - currentLimitWindow: where one window stands now, ignoring stale readings and rolling past resets and refills.
+ * - currentLimitWindow: where one window stands now, ignoring stale readings, rolling past resets and refills, and
+ *   taking back what an allowance inside it returned by resetting early.
  * - LimitWindowState/currentLimitWindows: every window the newest sample reports, where it stands, its readings and spend.
  * - limitUsageByBucket: how much of one window was used within each bucket, inferred from its climbs and spread over time.
  * - limitSpentPerDay: one window's use per day over the last day of readings.
@@ -30,6 +31,8 @@ const MAX_FINE_BUCKETS = 720;
 const SPREAD_CAP_MS = 3 * HOUR_MS;
 /** Lagging readings dip a few points at most; a spent plan reset drops far more without moving the reset time. */
 const EARLY_RESET_DROP = 20;
+/** Readings round, so a wider window may fall a point further than its allowance's reset returned. */
+const RETURN_SLACK = 1;
 
 export interface StatsLimitBuckets {
   startedAt: number;
@@ -70,16 +73,31 @@ interface Climb {
 
 type Climbed = (amount: number, from: number, to: number) => void;
 
+/** Reset times jitter between readings of one window; beyond this they name different windows. */
+function resetTolerance(reading: StatsLimitWindow) {
+  return Math.min(HOUR_MS, (reading.durationMinutes ?? 0) * 60_000 / 10);
+}
+
+/** Whether both readings name one window, as far as their reset times can say. */
+function sameReset(state: StatsLimitWindow, reading: StatsLimitWindow) {
+  return reading.resetsAt === null || state.resetsAt === null || Math.abs(reading.resetsAt - state.resetsAt) <= resetTolerance(reading);
+}
+
+/** A large drop while the reset time stays put: a reset spent before the window's end. */
+function resetEarly(state: StatsLimitWindow, reading: StatsLimitWindow) {
+  return sameReset(state, reading) && reading.usedPercent < state.usedPercent / 2 && state.usedPercent - reading.usedPercent >= EARLY_RESET_DROP;
+}
+
 /**
  * A fixed window's use only climbs until it resets: older windows and slightly lower readings are stale, a later reset
  * or a large drop starts a new window, and that window's use since it opened counts.
  */
 function advanceFixed(state: FollowedWindow, reading: StatsLimitWindow, at: number, climb: Climbed): FollowedWindow {
   const durationMs = (reading.durationMinutes ?? 0) * 60_000;
-  const tolerance = Math.min(HOUR_MS, durationMs / 10);
+  const tolerance = resetTolerance(reading);
   const known = reading.resetsAt !== null && state.resetsAt !== null;
   if (known && reading.resetsAt! < state.resetsAt! - tolerance) return state;
-  const dropped = reading.usedPercent < state.usedPercent / 2 && state.usedPercent - reading.usedPercent >= EARLY_RESET_DROP;
+  const dropped = resetEarly(state, reading);
   const renewed = (known && reading.resetsAt! > state.resetsAt! + tolerance) || dropped;
   if (renewed) {
     const startedAt = reading.resetsAt !== null && durationMs ? reading.resetsAt - durationMs : state.seenAt;
@@ -120,16 +138,36 @@ function followWindow(samples: readonly Sample[], key: string, onClimb?: (climb:
   const climb: Climbed = (amount, from, to) => {
     if (amount > 0) onClimb?.({ amount, from: Math.min(from, to), to });
   };
+  const inner = new Map<string, StatsLimitWindow>();
+  /** Points of this window that allowances inside it gave back by resetting early, until a reading shows them returned. */
+  let returned = 0;
   for (const sample of samples) {
+    for (const allowance of sample.windows) {
+      if (allowance.within?.key !== key) continue;
+      const before = inner.get(allowance.key);
+      if (before && resetEarly(before, allowance)) returned += (before.usedPercent - allowance.usedPercent) * allowance.within.percent / 100;
+      inner.set(allowance.key, allowance);
+    }
     const reading = sample.windows.find((window) => window.key === key);
     const at = sample.observedAt;
     if (!reading) continue;
     // Nothing earlier compares across a changed length or refill, so such a reading only sets where it stands.
     if (!state || reading.durationMinutes !== state.durationMinutes || Boolean(reading.refill) !== Boolean(state.refill)) {
       state = { ...reading, changedAt: at, seenAt: at };
+      returned = 0;
       continue;
     }
+    // A lower reading within what an allowance returned is that return landing, not a stale reading.
+    const fell = state.usedPercent - reading.usedPercent;
+    if (returned > 0 && fell > 0 && fell <= returned + RETURN_SLACK && sameReset(state, reading)) {
+      state = { ...state, usedPercent: reading.usedPercent, changedAt: at, seenAt: at };
+      returned = 0;
+      continue;
+    }
+    const stood = state.usedPercent;
     state = reading.refill ? advanceRefilling(state, { ...reading, refill: reading.refill }, at, climb) : advanceFixed(state, reading, at, climb);
+    // A window that started over already holds whatever its allowances returned.
+    if (state.usedPercent < stood) returned = 0;
   }
   return state;
 }
@@ -170,7 +208,7 @@ export function currentLimitWindows(limit: Limit, now: number): LimitWindowState
     return [{
       window: {
         key, label: window.label, usedPercent: window.usedPercent, durationMins: window.durationMinutes,
-        resetsAt: window.resetsAt, refill: window.refill,
+        resetsAt: window.resetsAt, refill: window.refill, models: window.models, within: window.within,
       },
       history: limit.samples.flatMap((sample) => {
         const reading = sample.windows.find((candidate) => candidate.key === key);

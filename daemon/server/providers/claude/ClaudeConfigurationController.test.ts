@@ -157,6 +157,29 @@ test("Claude plan usage maps 5h, weekly and extra-usage windows, and an exhauste
   assert.deepEqual(WorkbenchAccountLimits.usageCap(selected), { resumeAt: Date.parse("2026-10-01T05:00:00.000Z") });
 });
 
+test("model allowances map to weekly windows only their models spend, inside the week where their share is known", () => {
+  const resets_at = "2026-10-05T00:00:00.000Z";
+  const selected = WorkbenchAccountLimits.select(claudeAccountLimits({
+    rate_limits: {
+      seven_day: { utilization: 60, resets_at },
+      model_scoped: [
+        { display_name: "Fable", utilization: 100, resets_at },
+        { display_name: "Some New Model", utilization: 5, resets_at: null },
+        { display_name: "Unread", utilization: null, resets_at: null },
+      ],
+    },
+  }))!;
+  assert.deepEqual(selected.rateLimits.windows.slice(1), [
+    {
+      key: "weekly-fable", label: "Fable", usedPercent: 100, durationMins: 10_080, resetsAt: Date.parse(resets_at), refill: null,
+      models: "Fable", within: { key: "weekly", percent: 50 },
+    },
+    { key: "weekly-some-new-model", label: "Some New Model", usedPercent: 5, durationMins: 10_080, resetsAt: null, refill: null, models: "Some New Model" },
+  ]);
+  assert.equal(WorkbenchAccountLimits.usageCap(selected, { model: "claude-sonnet-5" }), null);
+  assert.deepEqual(WorkbenchAccountLimits.usageCap(selected, { model: "claude-fable-5-2" }), { resumeAt: Date.parse(resets_at) });
+});
+
 test("sessions without plan limits report no windows instead of failing", () => {
   const selected = WorkbenchAccountLimits.select(claudeAccountLimits({ rate_limits: null }))!;
   assert.deepEqual(selected.rateLimits.windows, []);

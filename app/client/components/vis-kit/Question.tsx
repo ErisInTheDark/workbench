@@ -5,12 +5,13 @@
  * - QuestionRow: a question's label, lock and answer pills; shared by Question and Options.
  * - Question: one labelled design question answered by option pills or a slider; its pick is synced under `id`, which
  *   `useVisVariant(id, ...)` or `useVisValue(id, ...)` in real components reads directly, so a mockup needs no glue
- *   between the question and what it changes. The user locks a settled question, which shrinks it to its pick.
+ *   between the question and what it changes; a dragged slider is followed live. The user locks a settled question,
+ *   which shrinks it to its pick.
  * - QuestionGroup: lays out one story's questions, stacked or in a row, or shrunk to their current picks on one line.
  * - questionIds: the ids of the Questions a questions node holds, through fragments.
  * - useLockedCount: how many of the given question ids the user has locked.
  */
-import { Children, createContext, Fragment, isValidElement, useContext, useSyncExternalStore, type ReactNode } from "react";
+import { Children, createContext, Fragment, isValidElement, useCallback, useContext, useSyncExternalStore, type ReactNode } from "react";
 import { visLockId } from "workbench-shared/workbench/vis/vis-contract";
 import { ControlStateContext } from "../ui/control-state";
 import IconButton from "../ui/IconButton";
@@ -19,6 +20,7 @@ import RadioRow from "../ui/RadioRow";
 import { sliderAccentColour } from "../ui/slider-colours";
 import { LockIcon, UnlockIcon } from "../workbench/workbench-icons";
 import { isAgentCheck, useVisState } from "./vis-bridge";
+import { previewVisValue } from "./vis-variants";
 
 export type QuestionOption = readonly [value: string, label: ReactNode, hint?: string];
 
@@ -156,6 +158,7 @@ function RangeQuestion({ id, label, range }: { id: string; label: string; range:
   const [value, setValue] = useVisState(id, range.initial);
   const decimals = String(range.step).split(".")[1]?.length ?? 0;
   const format = (next: number) => `${Number(next.toFixed(decimals))}${range.unit ?? ""}`;
+  const preview = useCallback((next: number | null) => previewVisValue(id, next), [id]);
   return (
     <QuestionFrame id={id} kind="slider" label={label} onLock={() => setValue(value)} picked={format(value)}>
       <PressDragSlider
@@ -165,6 +168,7 @@ function RangeQuestion({ id, label, range }: { id: string; label: string; range:
         max={range.max}
         min={range.min}
         onChange={setValue}
+        onPreview={preview}
         presentation="inline"
         step={range.step}
         value={value}

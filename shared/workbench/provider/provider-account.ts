@@ -1,11 +1,12 @@
 /*
  * Exports:
  * - WorkbenchRateLimitWindowSchema/WorkbenchRateLimitWindow: one keyed, provider-labelled quota window: use, reset or
- *   next refill, and how it refills.
+ *   next refill, how it refills, which models spend it and the wider window it sits within; whether a model spends it
+ *   and how much of that wider window it may still take.
  * - WorkbenchRateLimitSnapshotSchema/WorkbenchRateLimitSnapshot: one quota source's windows, extra credits and cap.
  * - WorkbenchAccountIdentitySchema/WorkbenchAccountIdentity: which signed-in account a limits read belongs to.
  * - WorkbenchAccountLimitsSchema/WorkbenchAccountLimits: every quota source with its account; which source a model
- *   spends; whether a source shows a usage cap.
+ *   spends; whether a source caps a model's turns.
  * - WorkbenchSelectedRateLimits: one selected source, its limit id and its account.
  */
 import { z } from "workbench-shared/schema";
@@ -23,8 +24,31 @@ export const WorkbenchRateLimitWindowSchema = z.object({
     percent: z.number().finite().positive().max(100),
     everyMins: z.number().finite().positive(),
   }).nullable().default(null),
+  /** The models that spend this window, as the provider names them ("Fable"); absent when every model does. */
+  models: z.string().min(1).max(40).nullish(),
+  /** Its use also spends the window keyed `key`, and its whole allowance is `percent` of that window's. */
+  within: z.object({
+    key: z.string().min(1).max(40),
+    percent: z.number().finite().positive().max(100),
+  }).nullish(),
 });
 export type WorkbenchRateLimitWindow = z.infer<typeof WorkbenchRateLimitWindowSchema>;
+
+export const WorkbenchRateLimitWindow = {
+  /** Whether a turn on `model` spends the window; an unknown model is taken to. */
+  spentBy(window: Pick<WorkbenchRateLimitWindow, "models">, model: string | null | undefined) {
+    return !window.models || !model || model.toLowerCase().includes(window.models.toLowerCase());
+  },
+
+  /**
+   * How much of `wider` the allowance `inner` may still take, in `wider`'s percent: what `inner` has left at its share
+   * of `wider`, never more than `wider` has left.
+   */
+  openShare(inner: Pick<WorkbenchRateLimitWindow, "usedPercent" | "within">, wider: Pick<WorkbenchRateLimitWindow, "usedPercent">) {
+    const own = Math.max(0, 100 - inner.usedPercent) * (inner.within?.percent ?? 100) / 100;
+    return Math.min(own, Math.max(0, 100 - wider.usedPercent));
+  },
+};
 
 export const WorkbenchRateLimitSnapshotSchema = z.object({
   limitId: z.string().min(1),
@@ -91,11 +115,13 @@ export const WorkbenchAccountLimits = {
   },
 
   /**
-   * Null below the cap. At it, when quota returns in ms: the latest exhausted window's reset (a refilling window's next
-   * refill), or null when none says.
+   * Null below the cap for a turn on `model`, which only the windows that model spends decide. At it, when quota returns
+   * in ms: the latest exhausted window's reset (a refilling window's next refill), or null when none says.
    */
-  usageCap({ rateLimits }: Pick<WorkbenchSelectedRateLimits, "rateLimits">): { resumeAt: number | null } | null {
-    const exhausted = rateLimits.windows.filter(window => window.usedPercent >= 100);
+  usageCap(
+    { rateLimits }: Pick<WorkbenchSelectedRateLimits, "rateLimits">, { model }: { model?: string | null } = {},
+  ): { resumeAt: number | null } | null {
+    const exhausted = rateLimits.windows.filter(window => window.usedPercent >= 100 && WorkbenchRateLimitWindow.spentBy(window, model));
     if (!exhausted.length && !rateLimits.capped) return null;
     const resets = exhausted.flatMap(window => window.resetsAt === null ? [] : [window.resetsAt]);
     return { resumeAt: resets.length ? Math.max(...resets) : null };

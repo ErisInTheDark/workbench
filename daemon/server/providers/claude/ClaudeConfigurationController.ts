@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - claudeAccountLimits: map Claude plan usage windows and the signed-in account into the shared account-limit contract.
+ * - claudeAccountLimits: map Claude plan usage windows, per-model weekly allowances and the signed-in account into the
+ *   shared account-limit contract.
  * - default ClaudeConfigurationController: read Claude Code model choices, context window bounds and defaults, and plan usage through idle control queries.
  */
 import { type query, type AccountInfo, type ModelInfo, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -43,6 +44,9 @@ function modelOption(model: ModelInfo): WorkbenchModelOption {
   };
 }
 
+/** The shared limits contract carries no more windows than this for one source. */
+const MAX_WINDOWS = 8;
+
 /** Extra usage is billed per month but reported without a reset, so it is named rather than timed. */
 const EXTRA_USAGE = { key: "extra", label: "Extra usage", durationMins: 43_200 };
 
@@ -50,6 +54,22 @@ function usageWindow(value: ClaudeUsageWindow, kind: Parameters<typeof rateLimit
   if (!value || value.utilization === null) return null;
   const resetsAt = value.resets_at ? Date.parse(value.resets_at) : Number.NaN;
   return rateLimitWindow(kind, { usedPercent: value.utilization, resetsAt: Number.isFinite(resetsAt) ? resetsAt : null });
+}
+
+/**
+ * Model allowances whose use also spends the week, by Claude's name for them in lower case, as the percent of the
+ * week's allowance they may take. Claude reports no ratio, so an allowance not listed here stands alone.
+ */
+const WEEKLY_SHARE_PERCENT: Readonly<Record<string, number>> = { fable: 50 };
+
+/** A model's own weekly allowance, keyed by Claude's name for it so its history follows it. */
+function modelWindow(row: NonNullable<NonNullable<ClaudeUsage["rate_limits"]>["model_scoped"]>[number]): WorkbenchRateLimitWindow | null {
+  const label = row.display_name.trim().slice(0, 40);
+  const slug = label.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-|-$/gu, "");
+  const window = slug ? usageWindow(row, { ...RATE_LIMIT_WINDOWS.weekly, key: `weekly-${slug}`.slice(0, 40), label }) : null;
+  if (!window) return null;
+  const percent = WEEKLY_SHARE_PERCENT[label.toLowerCase()];
+  return { ...window, models: label, ...(percent ? { within: { key: RATE_LIMIT_WINDOWS.weekly.key, percent } } : {}) };
 }
 
 /** A login is its email within its organization; API keys and cloud backends report no account. */
@@ -68,8 +88,9 @@ export function claudeAccountLimits(
   const windows = [
     usageWindow(limits?.five_hour, RATE_LIMIT_WINDOWS.fiveHour),
     usageWindow(limits?.seven_day, RATE_LIMIT_WINDOWS.weekly),
+    ...(limits?.model_scoped ?? []).map(modelWindow),
     limits?.extra_usage?.is_enabled ? usageWindow({ utilization: limits.extra_usage.utilization, resets_at: null }, EXTRA_USAGE) : null,
-  ].flatMap(window => window ? [window] : []);
+  ].flatMap(window => window ? [window] : []).slice(0, MAX_WINDOWS);
   return {
     sources: [{
       rateLimits: { limitId: "claude", limitName: "Claude", windows, extraCredits: null, capped: false, stale: false },

@@ -243,6 +243,7 @@ export default function ThreadViewComposer ({
           <ThreadRateLimits
             harness={activeThread.harness}
             leadingContent={threadOwnerContent}
+            model={resolvedActiveThread?.model}
             rateLimits={rateLimits}
             trailingContent={(
               <ThreadContextStatus
@@ -269,6 +270,7 @@ export default function ThreadViewComposer ({
         <ThreadRateLimits
           harness={harness}
           leadingContent={draftLeadingContent}
+          model={resolvedActiveThread?.model}
           rateLimits={rateLimits}
           trailingContent={<ThreadContextStatus holdableQuestionnaire={holdableQuestionnaire} lifecycle={activeSidebarEntry?.lifecycle} onCompactThread={handleCompactThread} sendHolding={isCompactSendHolding} thread={activeThread} />}
         />

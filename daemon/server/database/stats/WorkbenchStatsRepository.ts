@@ -41,7 +41,12 @@ type StoredWindow = WorkbenchStatsSectionData<"limits">["rateLimits"][number]["s
 interface WindowRow {
   window_key: string; label: string; used_basis_points: number; duration_minutes: number | null; resets_at: number | null;
   refill_basis_points: number | null; refill_every_seconds: number | null;
+  models: string | null; within_key: string | null; within_basis_points: number | null;
 }
+
+/** In `WindowRow` order, which an unchanged reading is recognised by. */
+const WINDOW_COLUMNS = `window_key, label, used_basis_points, duration_minutes, resets_at, refill_basis_points, refill_every_seconds,
+  models, within_key, within_basis_points`;
 
 const basisPoints = (percent: number) => Math.round(Math.min(100, Math.max(0, Number.isFinite(percent) ? percent : 0)) * 100);
 
@@ -51,6 +56,9 @@ function storedWindow(row: WindowRow): StoredWindow {
     resetsAt: row.resets_at,
     refill: row.refill_basis_points === null || row.refill_every_seconds === null
       ? null : { percent: row.refill_basis_points / 100, everyMins: row.refill_every_seconds / 60 },
+    ...(row.models === null ? {} : { models: row.models }),
+    ...(row.within_key === null || row.within_basis_points === null
+      ? {} : { within: { key: row.within_key, percent: row.within_basis_points / 100 } }),
   };
 }
 
@@ -61,6 +69,8 @@ function windowRow(window: WorkbenchRateLimitWindow): WindowRow {
     duration_minutes: window.durationMins === null ? null : Math.round(window.durationMins), resets_at: window.resetsAt,
     refill_basis_points: window.refill ? basisPoints(window.refill.percent) : null,
     refill_every_seconds: window.refill ? Math.round(window.refill.everyMins * 60) : null,
+    models: window.models ?? null,
+    within_key: window.within?.key ?? null, within_basis_points: window.within ? basisPoints(window.within.percent) : null,
   };
 }
 
@@ -105,8 +115,7 @@ export default class WorkbenchStatsRepository {
         const rows = snapshot.windows.map(windowRow);
         if (latest) {
           const previous = this.database.prepare(`
-            SELECT window_key, label, used_basis_points, duration_minutes, resets_at, refill_basis_points, refill_every_seconds
-            FROM account_rate_limit_windows WHERE sample_id = ? ORDER BY rowid
+            SELECT ${WINDOW_COLUMNS} FROM account_rate_limit_windows WHERE sample_id = ? ORDER BY rowid
           `).all(latest.id) as WindowRow[];
           if (JSON.stringify(previous) === JSON.stringify(rows)) {
             this.database.prepare(`UPDATE account_rate_limit_samples SET confirmed_at = MAX(COALESCE(confirmed_at, observed_at), ?) WHERE id = ?`)
@@ -119,13 +128,11 @@ export default class WorkbenchStatsRepository {
           VALUES (?, ?, ?, ?, ?)
         `).run(observation.harness, accountId, snapshot.limitId, snapshot.limitName, observation.observedAt);
         const insertWindow = this.database.prepare(`
-          INSERT INTO account_rate_limit_windows (
-            sample_id, window_key, label, used_basis_points, duration_minutes, resets_at, refill_basis_points, refill_every_seconds
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO account_rate_limit_windows (sample_id, ${WINDOW_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         for (const row of rows) {
           insertWindow.run(Number(result.lastInsertRowid), row.window_key, row.label, row.used_basis_points, row.duration_minutes,
-            row.resets_at, row.refill_basis_points, row.refill_every_seconds);
+            row.resets_at, row.refill_basis_points, row.refill_every_seconds, row.models, row.within_key, row.within_basis_points);
         }
       }
     })();
@@ -228,7 +235,8 @@ export default class WorkbenchStatsRepository {
         FROM candidates
       )
       SELECT s.*, a.fingerprint account_fingerprint, a.label account_label,
-        w.window_key, w.label, w.used_basis_points, w.duration_minutes, w.resets_at, w.refill_basis_points, w.refill_every_seconds
+        w.window_key, w.label, w.used_basis_points, w.duration_minutes, w.resets_at, w.refill_basis_points, w.refill_every_seconds,
+        w.models, w.within_key, w.within_basis_points
       FROM account_rate_limit_samples s
       JOIN ranked r ON r.id = s.id AND (r.sample_count <= ? OR r.sample_rank = 1)
       LEFT JOIN account_rate_limit_accounts a ON a.id = s.account_id

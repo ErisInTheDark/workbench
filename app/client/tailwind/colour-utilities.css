@@ -95,22 +95,22 @@
 }
 
 /* Hue degrees: text-hue-210, border-hue-300/35, bg-hue-(--identity-hue)/22.
- * Set --hue-chroma to a percentage to override 90%; lightness follows the theme.
+ * Set --hue-chroma to a percentage to override 90%; lightness follows the theme's text unless --hue-lightness says.
  * Keep each colour local so text, border, and background can use different hues.
  */
 @utility text-hue-* {
-  color: oklch(var(--oklch-text-lightness) var(--hue-chroma, 90%) --value(number, [*]));
-  color: color-mix(in srgb, oklch(var(--oklch-text-lightness) var(--hue-chroma, 90%) --value(number, [*])) calc(--modifier(number, [*]) * 1%), var(--fg-bg, var(--bg)));
+  color: oklch(var(--hue-lightness, var(--oklch-text-lightness)) var(--hue-chroma, 90%) --value(number, [*]));
+  color: color-mix(in srgb, oklch(var(--hue-lightness, var(--oklch-text-lightness)) var(--hue-chroma, 90%) --value(number, [*])) calc(--modifier(number, [*]) * 1%), var(--fg-bg, var(--bg)));
 }
 
 @utility border-hue-* {
-  border-color: oklch(var(--oklch-text-lightness) var(--hue-chroma, 90%) --value(number, [*]));
-  border-color: color-mix(in srgb, oklch(var(--oklch-text-lightness) var(--hue-chroma, 90%) --value(number, [*])) calc(--modifier(number, [*]) * 1%), transparent);
+  border-color: oklch(var(--hue-lightness, var(--oklch-text-lightness)) var(--hue-chroma, 90%) --value(number, [*]));
+  border-color: color-mix(in srgb, oklch(var(--hue-lightness, var(--oklch-text-lightness)) var(--hue-chroma, 90%) --value(number, [*])) calc(--modifier(number, [*]) * 1%), transparent);
 }
 
 @utility bg-hue-* {
-  background-color: oklch(var(--oklch-text-lightness) var(--hue-chroma, 90%) --value(number, [*]));
-  background-color: color-mix(in srgb, oklch(var(--oklch-text-lightness) var(--hue-chroma, 90%) --value(number, [*])) calc(--modifier(number, [*]) * 1%), transparent);
+  background-color: oklch(var(--hue-lightness, var(--oklch-text-lightness)) var(--hue-chroma, 90%) --value(number, [*]));
+  background-color: color-mix(in srgb, oklch(var(--hue-lightness, var(--oklch-text-lightness)) var(--hue-chroma, 90%) --value(number, [*])) calc(--modifier(number, [*]) * 1%), transparent);
 }
 
 /* Brighter, more vivid hues for highlighting part of something drawn in the plain hue: bg-hue-bright-150. */

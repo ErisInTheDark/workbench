@@ -3,11 +3,14 @@
 /*
  * Exports:
  * - default WorkbenchStatsLimitCard: one account's limit. Windows that bind or worry open as segmented gauges and the rest
- *   fold into chips; pressing either swaps it as the card's height glides. A mode row swaps the open gauges for their
+ *   fold into chips; pressing either swaps it as the card's height glides. An allowance inside a wider window takes its
+ *   own colours, and that window's gauge marks the share it may still take. A mode row swaps the open gauges for their
  *   burndowns or the longest window's history; the title's tooltip names the account and when it was last read.
  */
 import { useId, useRef, useState, type ReactNode } from "react";
 import type { WorkbenchHarness } from "workbench-shared/types";
+import { WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
+import { LIMIT_BAR_SURFACES, LimitConcern, LimitTone } from "../../../../workbench/limit-tones";
 import {
   compareLimitRelevance, formatLimitMomentExact, isLimitConcerning, limitMoment, windowPace, windowVerdict,
 } from "../../../../workbench/rate-limit-pace";
@@ -22,7 +25,7 @@ import useHeightTransition from "../../thread-view/use-height-transition";
 import WorkbenchAccountName from "../../WorkbenchAccountName";
 import { formatPercent } from "../stats-formatters";
 import type { LimitAccountName, LimitWindowState } from "./stats-limit-usage";
-import WorkbenchStatsLimitMeter, { type LimitConcern } from "./WorkbenchStatsLimitMeter";
+import WorkbenchStatsLimitMeter, { type LimitMark } from "./WorkbenchStatsLimitMeter";
 
 type Mode = "now" | "burndown" | "history";
 const MODES = [{ value: "now", label: "Now" }, { value: "burndown", label: "Burndown" }, { value: "history", label: "History" }] as const;
@@ -30,12 +33,17 @@ const DAY_MS = 86_400_000;
 
 type LimitCardWindow = LimitWindowState;
 
-function concernOf({ window, spentPerDay }: LimitCardWindow, now: number): LimitConcern {
-  const verdict = windowVerdict(window, now, spentPerDay);
-  return verdict === "capped" || verdict === "runsOut" ? "bad" : verdict === "over" ? "warn" : "ok";
+/** An allowance inside a wider window that has less left than it does is as worrying as that window. */
+function concernOf({ window, spentPerDay }: LimitCardWindow, now: number, parent: LimitCardWindow | null = null): LimitConcern {
+  const own = LimitConcern.of(windowVerdict(window, now, spentPerDay));
+  if (!parent || WorkbenchRateLimitWindow.openShare(window, parent.window) < 100 - parent.window.usedPercent) return own;
+  return LimitConcern.worse(own, concernOf(parent, now));
 }
 
-const TEXT_TONES: Record<LimitConcern, string> = { bad: "text-hue-25", warn: "text-hue-75", ok: "text-hue-150" };
+/** A window's bar colours: its own family when it is an allowance inside a wider window. */
+function toneOf(card: LimitCardWindow, now: number, parent: LimitCardWindow | null) {
+  return LimitTone.of(concernOf(card, now, parent), Boolean(parent));
+}
 
 /** The moment that matters, the runout and dates on hover; a draining refill reads brighter. */
 function Moment({ card, now }: { card: LimitCardWindow; now: number }) {
@@ -51,16 +59,24 @@ function Moment({ card, now }: { card: LimitCardWindow; now: number }) {
   );
 }
 
-function Readout({ card, now }: { card: LimitCardWindow; now: number }) {
+/**
+ * What is left; `parent` is the wider window this one sits within, when the card has it. Figures keep the green, amber
+ * and red every window shares, so a number's worry never depends on whose bar it sits by.
+ */
+function Left({ card, now, parent }: { card: LimitCardWindow; now: number; parent: LimitCardWindow | null }) {
+  return <span className={LimitTone.of(concernOf(card, now, parent)).text}>{formatPercent(100 - card.window.usedPercent)}</span>;
+}
+
+function Readout({ card, now, parent }: { card: LimitCardWindow; now: number; parent: LimitCardWindow | null }) {
   return <>
-    <span className={`font-semibold ${TEXT_TONES[concernOf(card, now)]}`}>{formatPercent(100 - card.window.usedPercent)}</span>
+    <span className="font-semibold"><Left card={card} now={now} parent={parent} /></span>
     <RateLimitPaceTrend now={now} spentPerDay={card.spentPerDay} window={card.window} />
     <Moment card={card} now={now} />
   </>;
 }
 
 /** Left over time: readings, the even pace to the reset, and where the current pace heads. */
-function Burndown({ card, fold, now }: { card: LimitCardWindow; fold: () => void; now: number }) {
+function Burndown({ card, fold, now, parent }: { card: LimitCardWindow; fold: () => void; now: number; parent: LimitCardWindow | null }) {
   const { window, history } = card;
   const refilling = Boolean(window.refill);
   const endsAt = refilling ? now : window.resetsAt ?? now;
@@ -86,9 +102,9 @@ function Burndown({ card, fold, now }: { card: LimitCardWindow; fold: () => void
           }}
           type="button"
         >{window.label}</button>
-        <span className="inline-flex items-center gap-1.5 text-fg/muted"><Readout card={card} now={now} /></span>
+        <span className="inline-flex items-center gap-1.5 text-fg/muted"><Readout card={card} now={now} parent={parent} /></span>
       </div>
-      <svg aria-hidden="true" className={`block h-10 w-full overflow-visible ${TEXT_TONES[concernOf(card, now)]}`} preserveAspectRatio="none" viewBox="0 0 100 100">
+      <svg aria-hidden="true" className={`block h-10 w-full overflow-visible ${toneOf(card, now, parent).text}`} preserveAspectRatio="none" viewBox="0 0 100 100">
         <defs>
           <linearGradient id={fade} x1="0" x2="0" y1="0" y2="1">
             <stop offset="0" stopColor="currentColor" stopOpacity="0.22" />
@@ -111,7 +127,7 @@ function Burndown({ card, fold, now }: { card: LimitCardWindow; fold: () => void
 }
 
 /** A folded window; pressing it opens the full gauge again. It eases in where it lands. */
-function Chip({ card, now, open }: { card: LimitCardWindow; now: number; open: () => void }) {
+function Chip({ card, now, open, parent }: { card: LimitCardWindow; now: number; open: () => void; parent: LimitCardWindow | null }) {
   return (
     <button
       aria-label={`Open ${card.window.label}`}
@@ -123,10 +139,24 @@ function Chip({ card, now, open }: { card: LimitCardWindow; now: number; open: (
       onClick={open}
       type="button"
     >
-      {card.window.label} <span className={TEXT_TONES[concernOf(card, now)]}>{formatPercent(100 - card.window.usedPercent)}</span>
+      {card.window.label} <Left card={card} now={now} parent={parent} />
       <RateLimitPaceTrend now={now} spentPerDay={card.spentPerDay} window={card.window} />
     </button>
   );
+}
+
+/**
+ * The share of what `card` has left that each allowance inside it may still take, as marks on its gauge and words for
+ * them. The next spend comes off the fill's end, so the share sits there.
+ */
+function innerMarks(card: LimitCardWindow, inner: readonly LimitCardWindow[], now: number) {
+  const left = Math.max(0, 100 - card.window.usedPercent);
+  const marks: LimitMark[] = inner.map((child) => {
+    const take = WorkbenchRateLimitWindow.openShare(child.window, card.window);
+    return { key: child.window.key, from: left - take, width: take, className: `rounded-r-full ${toneOf(child, now, card).bar}` };
+  });
+  const note = inner.map((child, index) => `${child.window.label} may take ${formatPercent(marks[index]!.width)}`).join(", ");
+  return { marks, note: note || undefined };
 }
 
 /**
@@ -138,6 +168,8 @@ function Windows({ history, mode, now, windows }: {
 }) {
   const list = useRef<HTMLUListElement>(null);
   const [shown, setShown] = useState<Readonly<Record<string, boolean>>>({});
+  const marksOf = (card: LimitCardWindow) => innerMarks(card, windows.filter((other) => other.window.within?.key === card.window.key), now);
+  const parentOf = (card: LimitCardWindow) => windows.find(({ window }) => window.key === card.window.within?.key) ?? null;
   const ranked = [...windows].sort((left, right) => compareLimitRelevance(left, right, now));
   const opensByDefault = (card: LimitCardWindow) => card === ranked[0] || isLimitConcerning(card.window, now, card.spentPerDay);
   const isOpen = (card: LimitCardWindow) => shown[card.window.key] ?? opensByDefault(card);
@@ -146,7 +178,10 @@ function Windows({ history, mode, now, windows }: {
   const chips = ranked.filter((card) => !isOpen(card));
   useHeightTransition(list, `${mode}:${opened.map(({ window }) => window.key).join(",")}`);
   return (
-    <ul className="m-0 space-y-2 p-0 transition-[height] duration-surface ease-surface [--hue-chroma:60%] motion-reduce:transition-none" ref={list}>
+    <ul
+      className={`m-0 space-y-2 p-0 transition-[height] duration-surface ease-surface motion-reduce:transition-none ${LIMIT_BAR_SURFACES.gauge}`}
+      ref={list}
+    >
       {mode === "history" ? <li className="list-none">{history}</li> : opened.map((card) => (
         // The whole open window folds back into its chip; its label is the same control for keyboards.
         <li
@@ -158,18 +193,19 @@ function Windows({ history, mode, now, windows }: {
           key={card.window.key}
           onClick={() => show(card, false)}
         >
-          {mode === "burndown" ? <Burndown card={card} fold={() => show(card, false)} now={now} /> : (
+          {mode === "burndown" ? <Burndown card={card} fold={() => show(card, false)} now={now} parent={parentOf(card)} /> : (
             <WorkbenchStatsLimitMeter
-              concern={concernOf(card, now)} label={card.window.label} now={now}
+              label={card.window.label} marks={marksOf(card).marks} marksNote={marksOf(card).note} now={now}
               onLabelPress={{ action: "Fold", press: () => show(card, false) }}
-              readout={<Readout card={card} now={now} />} window={card.window}
+              readout={<Readout card={card} now={now} parent={parentOf(card)} />}
+              tone={toneOf(card, now, parentOf(card))} window={card.window}
             />
           )}
         </li>
       ))}
       {chips.length ? (
         <li className="flex list-none flex-wrap gap-1.5">
-          {chips.map((card) => <Chip card={card} key={card.window.key} now={now} open={() => show(card, true)} />)}
+          {chips.map((card) => <Chip card={card} key={card.window.key} now={now} open={() => show(card, true)} parent={parentOf(card)} />)}
         </li>
       ) : null}
     </ul>

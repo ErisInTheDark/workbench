@@ -282,8 +282,15 @@ const accountRateLimitWindowsV3 = defineTable("account_rate_limit_windows", {
     check(sql`(${table.refill_basis_points} IS NULL) = (${table.refill_every_seconds} IS NULL)`),
   ],
 }));
+/**
+ * `models` names the models that spend a window, null when every model does. A window inside a wider one names it by
+ * `within_key`, and its whole allowance is `within_basis_points` of that window's.
+ */
+const accountRateLimitWindowsV4 = evolveTable(accountRateLimitWindowsV3, {
+  add: { models: text(), within_key: text(), within_basis_points: integer().nonNegative() },
+});
 const accountRateLimitWindowsHistory = defineTableHistory({
-  current: accountRateLimitWindowsV3,
+  current: accountRateLimitWindowsV4,
   versions: [
     tableVersion({ migration: createTable(accountRateLimitWindowsV1), schemaVersion: databaseReleases.usage.version, table: accountRateLimitWindowsV1 }),
     tableVersion({
@@ -305,6 +312,13 @@ const accountRateLimitWindowsHistory = defineTableHistory({
       }),
       schemaVersion: databaseReleases.keyedRateLimitWindows.version,
       table: accountRateLimitWindowsV3,
+    }),
+    tableVersion({
+      migration: addColumns({
+        from: accountRateLimitWindowsV3, to: accountRateLimitWindowsV4, columns: ["models", "within_key", "within_basis_points"],
+      }),
+      schemaVersion: databaseReleases.modelRateLimitWindows.version,
+      table: accountRateLimitWindowsV4,
     }),
   ],
 });

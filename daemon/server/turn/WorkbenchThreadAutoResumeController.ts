@@ -11,7 +11,7 @@
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
-import { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
+import { WorkbenchAccountLimits, WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
 import type { WorkbenchProviderObservation } from "workbench-shared/workbench/provider/provider-observation";
 import type { ThreadAutoCompactAction, ThreadAutoCompactCause } from "workbench-shared/workbench/settings/thread-auto-compact";
 import { ThreadAutoResumeRules, type ThreadAutoResumeSettings } from "workbench-shared/workbench/settings/thread-auto-resume";
@@ -29,7 +29,10 @@ export interface AutoResumeThread {
 type Cause = NonNullable<ReturnType<typeof getWorkbenchAutoResumeCause>>;
 type TurnCompleted = Extract<WorkbenchLifecycleEvent, { kind: "turnCompleted" }>;
 
-/** The quota a thread's turns spend: its provider, narrowed by the model's provider where one provider fronts several. */
+/**
+ * The quota a thread's turns spend: its provider, narrowed by the model's provider where one provider fronts several,
+ * and by the model allowances its model spends.
+ */
 interface QuotaSource {
   model: string | null;
   key: string;
@@ -179,16 +182,22 @@ export default class WorkbenchThreadAutoResumeController {
     this.tracked.set(thread.threadId, { harness: thread.harness, threadId: thread.threadId, source, dueAt });
   }
 
+  private async selected(harness: WorkbenchHarness, model: string | null) {
+    const limits = await this.ports.readLimits(harness);
+    return limits && WorkbenchAccountLimits.select(limits, { model });
+  }
+
   private async source(thread: AutoResumeThread): Promise<QuotaSource> {
     const model = await this.ports.readModel(thread).catch(() => null);
-    return { model, key: `${thread.harness}\0${WorkbenchAccountLimits.modelProvider(model) ?? ""}` };
+    const windows = (await this.selected(thread.harness, model).catch(() => null))?.rateLimits.windows ?? [];
+    const allowances = windows.flatMap(window => window.models && WorkbenchRateLimitWindow.spentBy(window, model) ? [window.models] : []);
+    return { model, key: [thread.harness, WorkbenchAccountLimits.modelProvider(model) ?? "", ...allowances.sort()].join("\0") };
   }
 
   /** The cap of the quota this source spends, if its provider can say. */
   private async usageCap(harness: WorkbenchHarness, source: QuotaSource) {
-    const limits = await this.ports.readLimits(harness);
-    const selected = limits && WorkbenchAccountLimits.select(limits, { model: source.model });
-    return selected ? WorkbenchAccountLimits.usageCap(selected) : null;
+    const selected = await this.selected(harness, source.model);
+    return selected ? WorkbenchAccountLimits.usageCap(selected, { model: source.model }) : null;
   }
 
   /** Attributes the ended turn, reports a usage limit whatever the settings say, then arms the thread if they let it resume. */

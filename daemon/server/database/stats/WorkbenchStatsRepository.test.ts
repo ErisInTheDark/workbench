@@ -611,6 +611,29 @@ test("an unchanged reading confirms the latest sample instead of repeating it, a
   }
 });
 
+test("a window's models and the wider window it sits within round-trip, and a changed scope is a new reading", () => {
+  const database = createDatabase();
+  try {
+    const repository = new WorkbenchStatsRepository(database);
+    const now = Date.UTC(2026, 8, 4, 12);
+    const record = (observedAt: number, extra: Partial<WorkbenchRateLimitWindow>) => repository.recordRateLimits({
+      harness: "claude", observedAt,
+      snapshots: [{ limitId: "claude", limitName: "Claude", windows: [rateWindow("weekly", 10_080, 60, now), rateWindow("weekly-fable", 10_080, 80, now, extra)] }],
+    });
+    record(now - 2_000, {});
+    record(now - 1_000, { models: "Fable", within: { key: "weekly", percent: 50 } });
+    const samples = repository.read({ projectIds: null, range: "7d", section: "limits" }, now).rateLimits[0]?.samples;
+    assert.equal(samples?.length, 2);
+    const [weekly, fable] = samples!.at(-1)!.windows;
+    assert.equal(weekly?.models ?? null, null);
+    assert.equal(weekly?.within ?? null, null);
+    assert.equal(fable?.models, "Fable");
+    assert.deepEqual(fable?.within, { key: "weekly", percent: 50 });
+  } finally {
+    database.close();
+  }
+});
+
 test("each account keeps its own limit history, and readings before an account was known join the next account named", () => {
   const database = createDatabase();
   try {

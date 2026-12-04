@@ -254,6 +254,26 @@ test("each thread waits on the quota its own model spends, and a limit failure r
   assert.deepEqual(run.resumed, ["goPeer"], "the Command Code cap never holds a Go thread");
 });
 
+test("a spent model allowance holds only threads on the models that spend it", async () => {
+  const reset = START + 300 * MINUTE;
+  const rateLimits = quota("claude", 10, null);
+  rateLimits.windows.push({ key: "weekly-fable", label: "Fable", usedPercent: 100, durationMins: 10_080, resetsAt: reset, refill: null, models: "Fable" });
+  const run = harness({
+    threads: { sonnet: failed(), fable: failed(), sonnetPeer: failed(START + MINUTE) },
+    models: { sonnet: "claude-sonnet-5", fable: "claude-fable-5-2", sonnetPeer: "claude-sonnet-5" },
+    limits: { sources: [{ rateLimits, identity: null }], preferredLimitId: null, limitIdByModelProvider: null },
+  });
+  run.fail("sonnet");
+  run.fail("fable");
+  await run.advance(MINUTE);
+  assert.deepEqual(run.outOfUsage, ["fable"]);
+  assert.deepEqual(run.threads.get("sonnet")!.lifecycle, failed(), "Sonnet does not spend Fable's allowance, so its failure is a plain error");
+  assert.deepEqual(run.threads.get("fable")!.lifecycle, failed(reset));
+  await run.controller.start();
+  await run.advance(MINUTE);
+  assert.deepEqual(run.resumed, ["sonnetPeer"], "Fable's cap never holds a Sonnet thread");
+});
+
 test("a process death resumes after its grace, past any split-second stop", async () => {
   const run = harness({ threads: { a: interrupted, b: interrupted } });
   await run.controller.start();

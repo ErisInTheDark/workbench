@@ -92,6 +92,10 @@ const RateWindowSchema = z.object({
   resetsAt: timestamp.nullable(),
   usedPercent: finiteNonNegative.max(100),
   refill: z.object({ percent: finiteNonNegative.max(100), everyMins: finiteNonNegative }).strict().nullable(),
+  /** The models that spend the window; absent when every model does. */
+  models: z.string().min(1).max(40).nullish(),
+  /** The wider window its use also spends, and its allowance as a share of that window's. */
+  within: z.object({ key: z.string().min(1).max(40), percent: finiteNonNegative.max(100) }).strict().nullish(),
 }).strict();
 /** Unpriced tokens count toward token totals but never toward any cost. */
 const UsageShareSchema = {

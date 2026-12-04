@@ -7,3 +7,4 @@
 - Workbench signs providers in and out through each provider's native login mechanism with the user's real environment, so credentials land in the same stores native clients use.
 - The daemon captures provider pins and loads provider client packages once per process; checkout dependency installs activate only on daemon restart. Codex runs from a data-root copy of its pinned platform package, so installs never touch a running executable.
 - Claude prompts never carry the account email: threads run on `ClaudeConfigView`, whose sanitized account stops the CLI restoring it; account identity and limits read through viewless control processes, which never take prompts. `pnpm test:claude-account` proves this and must pass on every Claude pin change.
+- A quota window may meter only some models; usage caps and auto resume count only the windows the turn's model spends.
