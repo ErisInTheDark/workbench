@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchTranscriptCommandController: answer `wb transcript` with one history query in the items view per
- *   request, one bounded timeline analysis of one thread, or one thread's delivered instructions, reading what Thread Recall reaches for named threads and the
+ *   request, one bounded timeline analysis of one thread, or one thread's delivered instructions with their token breakdown, reading what Thread Recall reaches for named threads and the
  *   caller's own thread otherwise, widened only by an explicit scope to its subagents or project; a failed provider
  *   recovery warns and still reads stored history.
  */
@@ -18,7 +18,8 @@ import {
 } from "../database/history/history-query-contract";
 import type { ThreadTimelineFacts } from "./thread-timeline";
 import { analyseThreadTimeline, renderThreadTimeline } from "./thread-timeline";
-import { renderThreadInstructions, type ThreadInstructionsFacts } from "./thread-instructions";
+import type { ServedToolSpec } from "../stats/WorkbenchToolCatalogueTokens";
+import { countThreadInstructionTokens, renderThreadInstructions, type ThreadInstructionsFacts } from "./thread-instructions";
 import { renderTranscriptPage, transcriptPageOutput } from "./transcript-command-markdown";
 
 interface Options {
@@ -28,6 +29,8 @@ interface Options {
   readTimeline(threadId: string, window: { since: number | null; until: number | null }): Promise<ThreadTimelineFacts | null>;
   /** What a named thread's current session was given; null when it was never pinned. */
   readInstructions(threadId: string): Promise<ThreadInstructionsFacts | null>;
+  /** The wb tool specs the audience of that pinned input preloads; absent leaves tool specs out of the token breakdown. */
+  readServedToolSpecs?(context: ThreadInstructionsFacts["context"]): Promise<readonly ServedToolSpec[]>;
   /** The caller's project; fails when its folder belongs to none. */
   resolveProjectId(cwd: string): Promise<string>;
   /** Fails for a thread Thread Recall would refuse. */
@@ -78,10 +81,13 @@ export default class WorkbenchTranscriptCommandController {
         const facts = await this.options.readInstructions(threadId);
         signal.throwIfAborted();
         if (!facts) throw new HistoryQueryError(`Thread ${threadId} has no pinned instructions on this daemon yet.`);
+        const toolSpecs = await this.options.readServedToolSpecs?.(facts.context) ?? null;
+        signal.throwIfAborted();
+        const tokens = countThreadInstructionTokens(facts.rebuilt, toolSpecs);
         const headers = { "Cache-Control": "no-store" };
         return query.json
-          ? Response.json({ threadId, ...facts }, { headers })
-          : new Response(renderThreadInstructions(threadId, facts), { headers: { ...headers, "Content-Type": "text/markdown; charset=utf-8" } });
+          ? Response.json({ threadId, ...facts, tokens }, { headers })
+          : new Response(renderThreadInstructions(threadId, facts, tokens), { headers: { ...headers, "Content-Type": "text/markdown; charset=utf-8" } });
       }
       if (query.action === "timeline") {
         const facts = await this.options.readTimeline(scoped.threads[0]!, { since: query.since, until: query.until });

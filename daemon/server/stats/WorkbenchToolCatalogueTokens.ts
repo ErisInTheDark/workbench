@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - WorkbenchToolPromptCost: average always-on prompt tokens per wb tool (served spec and `<docs>` text) across providers.
+ * - ServedToolSpec/servedToolSpecText: one preloaded tool as its MCP listing serves it, and the text its prompt cost is counted from.
  * - WorkbenchToolCatalogueTokensOptions: tool spec, instruction catalogue, instruction source and tokenizer ports.
  * - default WorkbenchToolCatalogueTokens: count each wb tool's prompt cost, recounting only when specs or instruction sources change.
  */
@@ -15,10 +16,14 @@ export interface WorkbenchToolPromptCost {
   readonly tools: ReadonlyMap<string, { readonly docsTokens: number; readonly specTokens: number }>;
 }
 
-interface ServedToolSpec {
+export interface ServedToolSpec {
   readonly description?: string;
   readonly inputSchema: unknown;
   readonly name: string;
+}
+
+export function servedToolSpecText(spec: ServedToolSpec) {
+  return `${spec.name}\n${spec.description ?? ""}\n${JSON.stringify(spec.inputSchema)}`;
 }
 
 export interface WorkbenchToolCatalogueTokensOptions {
@@ -50,7 +55,7 @@ export default class WorkbenchToolCatalogueTokens {
     // A typical root thread has no optional local capabilities enabled.
     const instructionTools = catalogue.filter(({ requiresCapability }) => !requiresCapability);
     // Counting is the expensive part; the inputs are cheap to read and compare as one signature.
-    const specTexts = served.map((specs) => specs.map((spec) => `${spec.name}\n${spec.description ?? ""}\n${JSON.stringify(spec.inputSchema)}`));
+    const specTexts = served.map((specs) => specs.map(servedToolSpecText));
     const key = [
       this.options.harnesses.join(","),
       instructionTools.map(({ id }) => id).join(","),

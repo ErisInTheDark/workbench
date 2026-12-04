@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchAgentMcpControllerOptions: inject trusted identity resolution, caller audience, cancellation, wait deadlines, hosted-shell approval, subagent shell policy caps, compaction state, and command execution ports.
- * - default WorkbenchAgentMcpController: one MCP generation's short steps (list, call, finish) for typed wb tools, served through the thin ingress, including any Workbench tool found and run at its current schema on server `wb` of `mcp_tools`/`mcp_call`, with its result kept on request, per-caller audience gates, wait timeouts with non-error timed-out results, short time caps on a compacting thread's tools and shells, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled except where a code-mode script reads them whole (its shell results naming their structured streams instead of repeating them), plus the served tool specs for prompt-cost accounting and their per-audience content fingerprint for prefix staleness.
+ * - default WorkbenchAgentMcpController: one MCP generation's short steps (list, call, finish) for typed wb tools, served through the thin ingress, including any Workbench tool found and run at its current schema on server `wb` of `mcp_tools`/`mcp_call`, with its result kept on request, per-caller audience gates, wait timeouts with non-error timed-out results, short time caps on a compacting thread's tools and shells, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled except where a code-mode script reads them whole (its shell results naming their structured streams instead of repeating them), plus each audience's served tool specs for prompt-cost accounting and their content fingerprint for prefix staleness.
  */
 import { createHash } from "node:crypto";
 import type http from "node:http";
@@ -1000,15 +1000,16 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
 
   /** The exact tool list a root Workbench-project thread on this provider is served, for prompt-cost accounting. */
   async listToolSpecs(provider: string, signal: AbortSignal = new AbortController().signal) {
-    return await this.listAudienceToolSpecs({ provider, subagent: false, projectLocal: true }, signal);
+    return await this.audienceToolSpecs({ provider, subagent: false, projectLocal: true }, signal);
   }
 
   /** Hash of the tool specs one audience is served; equal across restarts and reloads unless a served spec changed. */
   async toolFingerprint(audience: Omit<WorkbenchMcpScope, "clientScope">) {
-    return createHash("sha256").update(JSON.stringify(await this.listAudienceToolSpecs(audience))).digest("hex");
+    return createHash("sha256").update(JSON.stringify(await this.audienceToolSpecs(audience))).digest("hex");
   }
 
-  private async listAudienceToolSpecs(audience: Omit<WorkbenchMcpScope, "clientScope">, signal: AbortSignal = new AbortController().signal) {
+  /** The tool specs one audience's sessions preload. */
+  async audienceToolSpecs(audience: Omit<WorkbenchMcpScope, "clientScope">, signal: AbortSignal = new AbortController().signal) {
     return (await this.describe({ clientScope: LEGACY_MCP_CLIENT_SCOPE, ...audience }, signal, { batchTurns: true, shellYields: true })).tools;
   }
 

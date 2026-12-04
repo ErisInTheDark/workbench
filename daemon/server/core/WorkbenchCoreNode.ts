@@ -9,7 +9,7 @@
 import path from "node:path";
 import { ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
-import { isSamePath } from "workbench-shared/same-path";
+import { instructionPrefixToolAudience } from "../lib/workbench/instructions/instruction-prefix-tool-audience";
 import * as workbenchPromptFiles from "../lib/workbench/instructions/WorkbenchPromptFiles";
 import type { WorkbenchProjectStartup } from "../database/project/workbench-project-persistence";
 import BrowseSessionCleanupSupervisor from "../browse/BrowseSessionCleanupSupervisor";
@@ -154,11 +154,9 @@ function createWorkbenchCoreFeature(
   const lookup = new WorkbenchCoreThreadLookup({ identities: threadIdentity, providers: () => providers, threadState: () => threadState });
   const threadInstructionPins = new WorkbenchThreadInstructionPins({
     execute: async command => await database.executeThreadInstructionOverlays(command),
-    readToolFingerprint: async prefixContext => await run("mcp", mcp => mcp.toolFingerprint({
-      provider: prefixContext.harness,
-      subagent: Boolean(prefixContext.subagentName?.trim()),
-      projectLocal: Boolean(prefixContext.cwd?.trim()) && isSamePath(prefixContext.cwd ?? "", context.legacyMigrationProjectRoot),
-    }), "Thread prefix tool fingerprint"),
+    readToolFingerprint: async prefixContext => await run("mcp", mcp => mcp.toolFingerprint(
+      instructionPrefixToolAudience(prefixContext, context.legacyMigrationProjectRoot),
+    ), "Thread prefix tool fingerprint"),
     rebuildPrefixHash: async prefixContext => await threadInstructions.prefixHash(prefixContext),
   });
   const toolReveals = new WorkbenchToolReveals({

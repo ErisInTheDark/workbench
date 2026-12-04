@@ -64,6 +64,7 @@ import { WorkbenchNetworkRequestSchema } from "../lib/workbench/commands/network
 import { WebCommandRequestSchema } from "../lib/workbench/commands/web-command-definitions";
 import { HtmlCommandRequestSchema } from "../lib/workbench/commands/html-command-definitions";
 import { WorkbenchReloadOwnershipRequestSchema } from "../lib/workbench/commands/reload-command-definitions";
+import { instructionPrefixToolAudience } from "../lib/workbench/instructions/instruction-prefix-tool-audience";
 import path from "node:path";
 
 const ThreadSummaryRequestSchema = z.object({ threadIds: z.array(z.string().trim().min(1)).min(1).max(64) }).passthrough();
@@ -309,6 +310,9 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       read: async (query) => await database.queryHistory(query),
       readTimeline: (threadId, window) => database.readThreadTimeline(threadId, window),
       readInstructions: threadId => build.get("threadInstructions").delivered(threadId),
+      readServedToolSpecs: prefixContext => build.run("mcp", mcp => mcp.audienceToolSpecs(
+        instructionPrefixToolAudience(prefixContext, context.legacyMigrationProjectRoot),
+      ), "Thread instruction tool specs"),
       resolveProjectId: async (cwd) => (await projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, { endpointName: "Transcripts" })).project.id,
       requireThreadProject: async (threadId) => {
         const stored = (await transcript.read({ threadId, turnIds: [], turnLimit: 1 }))?.thread;
