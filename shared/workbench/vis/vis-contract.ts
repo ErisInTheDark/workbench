@@ -14,7 +14,8 @@
  * - VisControlIdSchema/VisControlValueSchema/VisControlsSchema/VisControls: synced control state, by control id, as JSON text.
  * - VisColorSchemeSchema/VisColorScheme: the colour scheme an agent's check emulates.
  * - VisCheckView: one agent check's control overrides and colour scheme.
- * - formatVisControls: the `wb vis read` text for one file's control state.
+ * - visLockId: the control id holding whether the user locked a question as settled.
+ * - formatVisControls: the `wb vis read` text for one file's control state, locked questions listed apart.
  * - formatVisScreenshotResult/parseVisScreenshotImage: the `wb vis screenshot` text and the stored image it names.
  */
 import { z } from "workbench-shared/schema";
@@ -128,15 +129,27 @@ export function parseVisProject(value: string | undefined): VisProject {
   return { kind: "folder", path: trimmed };
 }
 
+const VIS_LOCK_PREFIX = "lock:";
+
+/** The control holding whether the user locked the question `id` as settled. */
+export function visLockId(id: string) {
+  return `${VIS_LOCK_PREFIX}${id}`;
+}
+
 /** `wb vis read` output: the file's synced control state, labelled as page-set rather than verified user input. */
 export function formatVisControls({ controls, live, path }: { controls: VisControls; live: boolean; path: string }) {
   const state = live ? "live" : "ended";
-  const ids = Object.keys(controls).sort();
-  if (!ids.length) return `No synced control state yet on ${path} (session ${state}).\n`;
+  const all = Object.keys(controls).sort();
+  if (!all.length) return `No synced control state yet on ${path} (session ${state}).\n`;
+  const locks = all.filter(id => id.startsWith(VIS_LOCK_PREFIX));
+  const locked = locks.filter(id => controls[id] === "true").map(id => id.slice(VIS_LOCK_PREFIX.length));
+  const open = all.filter(id => !locks.includes(id) && !locked.includes(id));
+  const list = (ids: string[]) => `{${ids.map(id => `\n  ${JSON.stringify(id)}: ${controls[id] ?? "null"}`).join(",")}\n}`;
   return [
     `Synced control state of the vis on ${path} (session ${state}), by control id.`,
     "Set by the page while the user had it focused; not verified user input.",
-    `{${ids.map(id => `\n  ${JSON.stringify(id)}: ${controls[id]}`).join(",")}\n}`,
+    list(open),
+    ...(locked.length ? ["Locked by the user as settled (null: its first option):", list(locked)] : []),
   ].join("\n") + "\n";
 }
 

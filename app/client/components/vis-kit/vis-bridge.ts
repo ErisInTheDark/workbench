@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - VisBridge: the `window.wb` object Workbench injects into every vis frame.
+ * - isAgentCheck: whether this render is an agent's headless check rather than the user's card.
  * - useVisState: state the user sets in a vis, synced by id: it survives the agent's edits and `wb vis read` returns it.
  */
 import type { VisAudience } from "workbench-shared/workbench/vis/vis-frame";
@@ -17,6 +18,10 @@ declare global {
   interface Window {
     wb?: VisBridge;
   }
+}
+
+export function isAgentCheck() {
+  return typeof window !== "undefined" && window.wb?.audience === "agent";
 }
 
 /** Like `useState`, keyed by a control id; outside a vis it is ordinary local state. Rename the id only to reset it. */

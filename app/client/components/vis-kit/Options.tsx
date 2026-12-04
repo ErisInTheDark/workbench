@@ -46,10 +46,12 @@ export default function Options({ children, id, label }: {
     <section aria-label={label} className="flex flex-col gap-3" data-vis-options={id ?? label}>
       <QuestionGroup mode="stack">
         <QuestionRow
+          id={id ?? label}
           label={label}
           onPick={setPicked}
           options={options.map((option, index) => [values[index]!, option.props.title, option.props.hint] as const)}
           picked={values[shown] ?? ""}
+          stale={values[shown] === picked ? null : picked}
         />
       </QuestionGroup>
       {holdsStories(preview) ? <div className="min-w-0">{preview}</div> : <MockupStage>{preview}</MockupStage>}

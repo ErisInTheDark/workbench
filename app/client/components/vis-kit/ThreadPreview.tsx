@@ -20,6 +20,7 @@ import { withThreadRenderStatus, type ThreadRenderContext } from "../workbench/t
 import { ThreadSkillComponentPreviewContext, type ThreadSkillComponentPreview } from "../workbench/thread-view/ThreadSkillCallComponent";
 import StaticSkillMcpMatchers, { type SkillMcpMatcherFunction } from "./StaticSkillMcpMatchers";
 import { tooltip } from "../ui/tooltip-attributes";
+import { isAgentCheck } from "./vis-bridge";
 
 const PRESENTATION_SOURCE = { kind: "json" as const, sourceKey: "vis-preview" };
 
@@ -80,7 +81,7 @@ export default function ThreadPreview({ agentExpanded = true, components = {}, c
             <ThreadRenderSurface
               context={context}
               // The agent's headless checks cannot click rows open, so they see every body; the user's card stays as the app.
-              expanded={open ? "runs" : agentExpanded && typeof window !== "undefined" && window.wb?.audience === "agent"}
+              expanded={open ? "runs" : agentExpanded && isAgentCheck()}
               presentationSource={PRESENTATION_SOURCE}
               skillMcpMatchers={skillMcpMatchers}
               thread={fixture.thread}

@@ -2,11 +2,12 @@
  * Exports:
  * - holdsStories: whether a node lays out Stories itself, so a wrapper must not frame it as one mockup.
  * - MockupStage: the dashed frame around a story's or an Options preview's product surface, set apart from the vis.
- * - default Story: one user story of a mockup: its caption, its collapsible design questions, then its mockup stage.
+ * - default Story: one user story of a mockup, folding under its caption: its collapsible design questions, then its
+ *   mockup stage.
  */
 import { Children, Fragment, isValidElement, type ReactNode } from "react";
 import Disclosure from "../ui/Disclosure";
-import { QuestionGroup, questionCount } from "./Question";
+import { QuestionGroup, questionIds, useLockedCount } from "./Question";
 import { useVisState } from "./vis-bridge";
 
 /** Whether a node lays out Stories itself (through fragments), so it brings its own stages. */
@@ -19,10 +20,17 @@ export function MockupStage({ children }: { children: ReactNode }) {
   return <div className="min-w-0 rounded-2xl border-2 border-dashed border-fg/15 p-4">{children}</div>;
 }
 
+/** How many questions a story has, and how many of them the user locked. */
+function tally(count: number, locked: number) {
+  if (!locked) return count === 1 ? "1 question" : `${count} questions`;
+  return count === locked ? `${locked} locked` : `${count - locked} open · ${locked} locked`;
+}
+
 /** Opens and closes by itself; closed, each question shrinks to its pick on one line. */
 function StoryQuestions({ id, layout, questions }: { id: string; layout: "row" | "stack"; questions: ReactNode }) {
   const [open, setOpen] = useVisState(`story-questions:${id}`, true);
-  const count = questionCount(questions);
+  const ids = questionIds(questions);
+  const heading = tally(ids.length, useLockedCount(ids));
   return (
     <Disclosure
       onToggle={event => setOpen(event.currentTarget.open)}
@@ -30,9 +38,7 @@ function StoryQuestions({ id, layout, questions }: { id: string; layout: "row" |
       summaryClassName="items-start! [&>svg]:mt-0.5"
       summary={
         <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1">
-          <span className="whitespace-nowrap py-0.5 text-[0.8rem] font-semibold uppercase leading-5 tracking-wider">
-            {count === 1 ? "1 question" : `${count} questions`}
-          </span>
+          <span className="whitespace-nowrap py-0.5 text-[0.8rem] font-semibold uppercase leading-5 tracking-wider">{heading}</span>
           {open ? null : <QuestionGroup mode="line">{questions}</QuestionGroup>}
         </div>
       }
@@ -60,24 +66,34 @@ export default function Story({ children, description, id, layout = "stack", que
     ? <StoryQuestions id={id ?? title} layout={layout === "row" ? "row" : "stack"} questions={questions} />
     : null;
   return (
-    <section aria-label={title} className="flex flex-col gap-3 p-4">
-      <header>
-        <h2 className="text-lg font-semibold text-text">{title}</h2>
-        {description ? <p className="mt-0.5 text-sm text-fg/muted">{description}</p> : null}
-      </header>
-      {layout === "side" && panel ? (
-        <div className="@container/story">
-          <div className="flex flex-col gap-4 @2xl/story:grid @2xl/story:grid-cols-[1fr_minmax(13rem,17rem)] @2xl/story:items-start">
-            <div className="min-w-0 @2xl/story:order-last">{panel}</div>
-            <MockupStage>{children}</MockupStage>
+    <section aria-label={title} className="p-4">
+      <Disclosure
+        contentClassName="flex flex-col gap-3 pt-3"
+        defaultOpen
+        stateId={`story:${id ?? title}`}
+        // The chevron hangs in the section's padding, so the title lines up with the stage below it.
+        summaryClassName="-ml-4 items-start! gap-0! [&>svg]:mt-1.5"
+        summary={
+          <header>
+            <h2 className="text-lg font-semibold text-text">{title}</h2>
+            {description ? <p className="mt-0.5 text-sm text-fg/muted">{description}</p> : null}
+          </header>
+        }
+      >
+        {layout === "side" && panel ? (
+          <div className="@container/story">
+            <div className="flex flex-col gap-4 @2xl/story:grid @2xl/story:grid-cols-[1fr_minmax(13rem,17rem)] @2xl/story:items-start">
+              <div className="min-w-0 @2xl/story:order-last">{panel}</div>
+              <MockupStage>{children}</MockupStage>
+            </div>
           </div>
-        </div>
-      ) : (
-        <>
-          {panel}
-          <MockupStage>{children}</MockupStage>
-        </>
-      )}
+        ) : (
+          <>
+            {panel}
+            <MockupStage>{children}</MockupStage>
+          </>
+        )}
+      </Disclosure>
     </section>
   );
 }

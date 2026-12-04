@@ -4,7 +4,7 @@ import test from "node:test";
 import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ControlStateContext, type ControlStateStore } from "../ui/control-state";
-import { Question, QuestionGroup, questionCount } from "./Question";
+import { Question, QuestionGroup, questionIds } from "./Question";
 
 const questions = createElement(Fragment, null,
   createElement(Question, { id: "frame", key: "frame", label: "Frame", options: [["window", "window strip"], ["dashed", "dashed outline"]] }),
@@ -19,6 +19,6 @@ test("closed questions show each current pick and no other answer", () => {
   assert.doesNotMatch(html, /window strip|start closed/u);
 });
 
-test("a story counts its questions through fragments", () => {
-  assert.equal(questionCount(createElement(Fragment, null, questions, createElement(Question, { id: "x", label: "X", options: [["a", "a"]] }))), 3);
+test("a story finds its questions through fragments", () => {
+  assert.deepEqual(questionIds(createElement(Fragment, null, questions, createElement(Question, { id: "x", label: "X", options: [["a", "a"]] }))), ["frame", "start", "x"]);
 });
