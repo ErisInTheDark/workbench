@@ -19,4 +19,4 @@ Recovered means you can state from evidence, not memory:
 - work done since: files changed, latest validation results and failures
 - half-finished work and the exact next step with its inputs
 
-Also check live workspace state, such as <tool id="git_arc_status" />, and reread every process document. Then file the compaction checklist with <tool id="thread_state" /> and run <tool id="compaction_finish" />.
+Also check live workspace state, such as <tool id="git_arc_status" />, and reread the process documents your next step needs. Then file the compaction checklist with <tool id="thread_state" /> and run <tool id="compaction_finish" />.

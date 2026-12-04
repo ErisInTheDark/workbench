@@ -28,7 +28,7 @@
 | held steer | An admitted steer awaiting delivery (pending) or never delivered (undelivered). Stored outside the transcript and shown as an overlay at the thread bottom until delivered, dismissed, or resent |
 | admission hold | Pending held steer recorded the moment Workbench receives a user message or questionnaire answer, before routing; whichever owner routes it adopts it |
 | spill | Automatic save of an oversized wb tool result to a thread-owned file, leaving the model a head, tail and path. `keep` is the agent-requested form |
-| process document | File a thread keeps current to run long work (rules, status, decisions, questions). Editable in every mode, hidden from commits while listed, backed up on mode switch, reread after compaction |
+| process document | File a thread keeps current to run long work (rules, status, decisions, questions). Editable in every mode, hidden from commits while listed, backed up on mode switch, reread as needed after compaction |
 | compaction queue | User messages sent while a thread compacts. Held as pending steers on the latest turn, delivered as one merged message when compaction ends |
 | virtual steer | Pending held steer on an ended turn while its thread holds a pending questionnaire. Never sent to the provider; delivered after the answer in the continuation's first user message |
 | transcripts | Actual thread data instead of just the visible narrative. `wb transcript --help` for looking through them |
