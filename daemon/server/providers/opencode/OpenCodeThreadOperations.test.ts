@@ -230,12 +230,33 @@ test("a fresh session is created in the current folder with the profile's model 
   assert.deepEqual((created[0] as { model: object }).model, { providerID: "openai", id: "gpt", variant: "high" });
 });
 
-/** Fixture entries hold the selection an OpenCode turn applies, as the real state controller answers for its own provider. */
-function withAppliedProfile<State extends { controller: { getCanonicalThreadEntry: () => Promise<{ profile?: unknown } | null> } }>(state: State) {
+/**
+ * Fixture entries hold the selection an OpenCode turn applies, as the real state controller answers for its own provider; its admission
+ * saves accepted turns through `recordAcceptedSelection`, reporting a failure as the controller does.
+ */
+function withAppliedProfile<State extends { controller: {
+  getCanonicalThreadEntry: () => Promise<{ profile?: unknown } | null>;
+  recordAcceptedSelection?: (selection: never) => Promise<void>;
+} }>(state: State) {
+  const saved = async () => (await state.controller.getCanonicalThreadEntry())?.profile ?? null;
   return {
     ...state,
     controller: {
-      readComposerProfileSnapshot: async () => (await state.controller.getCanonicalThreadEntry())?.profile ?? null,
+      readComposerProfileSnapshot: saved,
+      withComposerProfileAdmission: async (
+        _slot: unknown, _harness: string,
+        admit: (resolved: { selection: unknown; subagentName: null }) => Promise<{ accepted: boolean; result: unknown }>,
+      ) => {
+        const selection = await saved();
+        const outcome = await admit({ selection, subagentName: null });
+        if (!outcome.accepted) return { ...outcome, profilePersistenceError: null };
+        try {
+          await state.controller.recordAcceptedSelection?.(selection as never);
+          return { ...outcome, profilePersistenceError: null };
+        } catch (error) {
+          return { ...outcome, profilePersistenceError: `Turn accepted, but its profile could not be saved: ${(error as Error).message}` };
+        }
+      },
       ...state.controller,
     },
   };
@@ -766,6 +787,33 @@ test("a profile with no model leaves the session's choice alone", async () => {
   const { calls, submit } = profiledOperations({ sessionModel: { providerID: "go", id: "flash", variant: "low" }, effort: "high", model: null });
   await submit("newTurn");
   assert.deepEqual(calls, [{ method: "prompt" }]);
+});
+
+test("a new turn applies the profile its admission resolves, not a stale saved snapshot of the linked profile", async () => {
+  const switched: object[] = [];
+  const settings = { harness: "opencode", agentPath: null, agentSource: null, reasoningEffort: null, serviceTier: null };
+  const owner = operations({
+    session: {
+      get: async () => ({ ...session, model: { providerID: "go", id: "flash" } }),
+      prompt: async () => ({}),
+      switchModel: async (input: { model: object }) => { switched.push(input.model); },
+    },
+  }, { record: async () => ({ threadId, latestTurnId: turnId }) }, {
+    controller: {
+      getCanonicalThreadEntry: async () => ({ entryKind: "thread", profile: { kind: "profile", profileId: "linked", settings: { ...settings, model: "go/flash" } } }),
+      withComposerProfileAdmission: async (
+        _slot: unknown, _harness: string,
+        admit: (resolved: { selection: object; subagentName: null }) => Promise<{ accepted: boolean; result: unknown }>,
+      ) => ({
+        ...await admit({ selection: { kind: "profile", profileId: "linked", settings: { ...settings, model: "go/pro" } }, subagentName: null }),
+        profilePersistenceError: null,
+      }),
+    },
+  }, { readPage: async () => ({ thread: { turns: [] } }) });
+  Object.assign(owner, { read: async () => ({ turns: [{ id: turnId, items: [], status: "inProgress" }] }) });
+  await owner.submit({ threadId, clientMessageId: "linked", intent: "newTurn", input: [{ type: "text", text: "work", text_elements: [] }] });
+  await owner.settle();
+  assert.deepEqual(switched, [{ providerID: "go", id: "pro" }]);
 });
 
 test("a steer keeps the running turn's model and effort", async () => {

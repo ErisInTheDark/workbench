@@ -23,7 +23,7 @@ import type { WorkbenchUserInput } from "workbench-shared/workbench/provider/pro
 import { createWorkbenchTextInput, WorkbenchUserInputSchema } from "workbench-shared/workbench/provider/provider-input";
 import { createWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
 import { createAgentScreenshotSteerText } from "workbench-shared/workbench/thread/thread-steer-markers";
-import type { ThreadPayload, WorkbenchSteerHistoryEntry } from "workbench-shared/types";
+import type { ThreadPayload, WorkbenchComposerProfileTargetSelection, WorkbenchSteerHistoryEntry } from "workbench-shared/types";
 import type WorkbenchThreadIdentityController from "../../thread/WorkbenchThreadIdentityController";
 import type WorkbenchProjectCatalogController from "../../project/WorkbenchProjectCatalogController";
 import type WorkbenchQuestionnaireController from "../../interactions/WorkbenchQuestionnaireController";
@@ -469,11 +469,39 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     }
     const activeTurn = execution.active ? execution.turn : null;
     const delivery = input.intent === "newTurn" || !activeTurn ? "queue" : "steer";
-    const applied = entry && entry.entryKind !== "draft" ? await this.options.state.controller.readComposerProfileSnapshot({
-      kind: "thread", projectId: identity.projectId, threadId: identity.threadId,
-    }, "opencode") : null;
-    const settings = applied?.settings;
     const subagentName = entry?.entryKind === "subagent" ? entry.name : null;
+    const deliver = (applied: WorkbenchComposerProfileTargetSelection | null) => this.deliverNative({
+      input, binding, identity, execution, client, session, activeTurn, delivery, subagentName, applied,
+    });
+    if (!entry || entry.entryKind === "draft") return await deliver(null);
+    const slot = { kind: "thread" as const, projectId: identity.projectId, threadId: identity.threadId };
+    // A steer joins a turn that already applied its profile; a thread with no selection to resolve keeps the session's own choice.
+    if (delivery === "steer" || (!entry.profile && !(entry.entryKind === "subagent" && entry.profileId))) {
+      return await deliver(await this.options.state.controller.readComposerProfileSnapshot(slot, "opencode"));
+    }
+    const admitted = await this.options.state.controller.withComposerProfileAdmission(
+      slot, "opencode", async ({ selection }) => ({ accepted: true, result: await deliver(selection) }), this.options.signal,
+    );
+    if (admitted.result.kind !== "started" || !admitted.profilePersistenceError) return admitted.result;
+    const warning = [admitted.result.warning, admitted.profilePersistenceError].filter(Boolean).join(" ");
+    return { ...admitted.result, warning };
+  }
+
+  /** Deliver one prompt with the profile its admission resolved: a steer into the running turn, or a new turn. */
+  private async deliverNative({ input, binding, identity, execution, client, session: current, activeTurn, delivery, subagentName, applied }: {
+    input: Parameters<WorkbenchProviderThreads["submit"]>[0];
+    binding: Awaited<ReturnType<OpenCodeThreadOperations["native"]>>["binding"];
+    identity: Awaited<ReturnType<OpenCodeThreadOperations["native"]>>["identity"];
+    execution: SessionExecution;
+    client: WorkbenchOpenCodeClient;
+    session: SessionInfo;
+    activeTurn: SessionExecution["turn"] | null;
+    delivery: "queue" | "steer";
+    subagentName: string | null;
+    applied: WorkbenchComposerProfileTargetSelection | null;
+  }): Promise<WorkbenchThreadMessageResult> {
+    let session = current;
+    const settings = applied?.settings;
     await this.options.managed.refresh({
       sessionID: binding.nativeThreadId,
       cwd: session.location.directory,
@@ -588,15 +616,10 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     const turn = (await this.read(identity.threadId)).turns.at(-1);
     if (!turn) throw new Error("OpenCode accepted a root intent without materialising its Workbench turn.");
     try {
-      if (applied) {
-        await this.options.state.recordAppliedTurnProfile(identity.threadId, turn.id, applied);
-        if (entry?.entryKind !== "draft" && applied.settings.harness === entry?.profile?.settings.harness) {
-          await this.options.state.controller.recordAcceptedSelection(applied, Date.now());
-        }
-      }
+      if (applied) await this.options.state.recordAppliedTurnProfile(identity.threadId, turn.id, applied);
       return { kind: "started", turn };
     } catch (error) {
-      const warning = `Turn accepted, but its profile history or recency could not be saved: ${
+      const warning = `Turn accepted, but its profile history could not be saved: ${
         error instanceof Error ? error.message.slice(0, 300) : "unknown failure"
       }`;
       logProcess({ source: "OPENCODE", subject: "turn start", status: "warning", detail: warning });

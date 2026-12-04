@@ -50,9 +50,11 @@ function messageText(content: unknown) {
 function fixture({
   failNative = false, failUsage = false, usage, contextWindowTokens, launches = [], starts = [], windows = [], defaults = [],
   captured, hold, subagentName, interrupt, signal, missingRuntime = false, profiles = [], failProfile = false,
-  workbenchRoot = "C:/workbench",
+  workbenchRoot = "C:/workbench", saved,
 }: {
   workbenchRoot?: string;
+  /** The thread's saved selection when it differs from what admission resolves, as a stale linked snapshot does. */
+  saved?: typeof selection & { settings: { contextWindowTokens?: number } };
   failNative?: boolean;
   missingRuntime?: boolean;
   failUsage?: boolean;
@@ -151,12 +153,16 @@ function fixture({
     }, controller: {
       getCanonicalThreadEntry: async () => ({
         entryKind: subagentName ? "subagent" : "thread", name: subagentName,
-        lifecycle: { kind: "working" }, profile,
+        lifecycle: { kind: "working" }, profile: saved ?? profile,
       }),
-      readComposerProfileSnapshot: async () => profile,
-      recordAcceptedSelection: async (applied: typeof selection) => {
-        usage.push(applied.settings.model);
-        if (failUsage) throw new Error("history unavailable");
+      // The controller resolves linked definitions and saves accepted selections; this stands in for both.
+      withComposerProfileAdmission: async (
+        _slot: unknown, _harness: string,
+        admit: (resolved: { selection: typeof profile; subagentName: string | null }) => Promise<{ accepted: boolean; result: unknown }>,
+      ) => {
+        const outcome = await admit({ selection: profile, subagentName: subagentName ?? null });
+        if (outcome.accepted) usage.push(profile.settings.model);
+        return { ...outcome, profilePersistenceError: outcome.accepted && failUsage ? "history unavailable" : null };
       },
     } },
     transcript: {
@@ -309,6 +315,19 @@ test("Claude launches with the configured window, or the model's default, and re
   assert.deepEqual(configured.defaults, []);
   assert.deepEqual(configured.launches, ["300000"]);
   assert.equal(configured.windows[0], 300_000);
+});
+
+test("Claude launches with the profile admission resolves, not a stale saved snapshot of the linked profile", async () => {
+  const launches: (string | undefined)[] = [];
+  const owner = fixture({
+    usage: [], launches, contextWindowTokens: 599_000,
+    saved: { ...selection, settings: { ...selection.settings, contextWindowTokens: 401_000 } },
+  });
+  try {
+    await owner.submit({ threadId, clientMessageId: "linked", intent: "newTurn",
+      input: [{ type: "text", text: "hello", text_elements: [] }] });
+    assert.deepEqual(launches, ["599000"]);
+  } finally { await owner.dispose(); }
 });
 
 test("context is refused without a live turn, and context collected at launch rides in the prompt, not the cached system prompt", async () => {

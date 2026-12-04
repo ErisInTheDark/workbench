@@ -4,8 +4,7 @@
  * - WorkbenchThreadStateControllerOptions: catalogue, persistence and lifecycle ports.
  * - WorkbenchThreadReconciliationFailure: bounded provider reconciliation failure.
  * - WorkbenchThreadGitArcSnapshot: project Git arc projection.
- * - WorkbenchThreadClaimContext: thread-owned claim context.
- * - WorkbenchObservedLifecycleEvent: identity-owned provider lifecycle input.
+ * - WorkbenchThreadClaimContext: thread-owned claim context. * - WorkbenchObservedLifecycleEvent: identity-owned provider lifecycle input.
  * - default WorkbenchThreadStateController: coordinate admission, provider observation, cross-project operations, publication (with live
  *   long-wait and MCP-event listening projections), owned project stores, project-merge absorption, and on-demand accepted-commit refs and details.
  */
@@ -240,6 +239,17 @@ export interface WorkbenchThreadGitArcSnapshot {
 export interface WorkbenchThreadClaimContext {
   lifecycle: WorkbenchThreadLifecycle;
   title: string;
+}
+
+type WorkbenchThreadProfileSlot = Extract<WorkbenchComposerProfileSlot, { kind: "thread" }>;
+
+/** The profile one new turn applies, and the saved selection it resolved from. */
+interface WorkbenchTurnProfile {
+  selection: WorkbenchComposerProfileTargetSelection;
+  /** A selection staged on another provider: the turn applies this provider's last applied profile and saves nothing. */
+  staged: boolean;
+  saved: WorkbenchComposerProfileTargetSelection | null;
+  subagentName: string | null;
 }
 
 export type WorkbenchObservedLifecycleEvent =
@@ -827,32 +837,59 @@ export default class WorkbenchThreadStateController {
     });
   }
 
-  /** Admit a turn on `harness` with the profile it applies; only a turn that applied the selection saves it back. */
-  withComposerProfileAdmission<Result>(
-    slot: Extract<WorkbenchComposerProfileSlot, { kind: "thread" }>,
+  /**
+   * Admit a turn on `harness` with the profile it applies; only a turn that applied the selection saves it back. The profile queue is
+   * held only to resolve and to save, never across the native launch, so other profile reads never wait on a provider.
+   */
+  async withComposerProfileAdmission<Result>(
+    slot: WorkbenchThreadProfileSlot,
     harness: WorkbenchHarness,
     admit: (profile: { selection: WorkbenchComposerProfileTargetSelection; subagentName: string | null }) => Promise<{ accepted: boolean; result: Result }>,
     signal: AbortSignal,
     refresh = true,
   ): Promise<{ accepted: boolean; result: Result; profilePersistenceError: string | null }> {
+    signal.throwIfAborted();
+    const resolved = await this.resolveTurnProfile(slot, harness, refresh);
+    signal.throwIfAborted();
+    const outcome = await admit({ selection: resolved.selection, subagentName: resolved.subagentName });
+    if (!outcome.accepted) return { ...outcome, profilePersistenceError: null };
+    return { ...outcome, profilePersistenceError: await this.acceptTurnProfile(slot, resolved) };
+  }
+
+  /** The profile a new turn on `harness` applies, from current linked definitions unless `refresh` is off. */
+  private resolveTurnProfile(slot: WorkbenchThreadProfileSlot, harness: WorkbenchHarness, refresh: boolean): Promise<WorkbenchTurnProfile> {
     const key = `${slot.projectId}:profiles`;
     const pending = this.previousOperation(key);
     return this.enqueue(key, async () => {
       await pending;
-      signal.throwIfAborted();
       const state = await this.getProject(slot.projectId);
       const { selection, staged } = await this.resolveAppliedProfile(state, slot, harness, refresh);
       if (!selection) throw new Error("The thread has no available daemon composer profile.");
       if (!selection.settings.model.trim()) throw new Error("The thread has no available daemon composer model.");
       const entry = state.entries.get(getThreadDisplayThreadKey(slot.threadId));
-      const outcome = await admit({ selection, subagentName: entry?.entryKind === "subagent" ? entry.name : null });
-      if (!outcome.accepted || staged) return { ...outcome, profilePersistenceError: null };
-      const acceptedAt = this.now();
-      // Native acceptance is irreversible. A failed snapshot write must never turn it into an unsent message.
+      const saved = entry && entry.entryKind !== "draft" ? entry.profile ?? null : null;
+      return { selection, staged, saved, subagentName: entry?.entryKind === "subagent" ? entry.name : null };
+    });
+  }
+
+  /**
+   * Save an accepted turn's applied profile as the thread's selection and record its use. A staged turn saves nothing, and a selection
+   * changed since the turn resolved stays: that newer choice is the next turn's. Returns the failure text, never throws, because native
+   * acceptance is irreversible and a failed write must never turn it into an unsent message.
+   */
+  private acceptTurnProfile(slot: WorkbenchThreadProfileSlot, resolved: WorkbenchTurnProfile): Promise<string | null> {
+    const key = `${slot.projectId}:profiles`;
+    const pending = this.previousOperation(key);
+    return this.enqueue(key, async () => {
+      await pending;
+      if (resolved.staged) return null;
+      const state = await this.getProject(slot.projectId);
+      const entry = state.entries.get(getThreadDisplayThreadKey(slot.threadId));
+      const changed = entry && entry.entryKind !== "draft" && !areDeeplyEqual(entry.profile ?? null, resolved.saved);
       try {
         const [snapshot, usage] = await Promise.allSettled([
-          this.persistComposerProfileTarget(state, slot, selection),
-          this.recordAcceptedSelection(selection, acceptedAt),
+          changed ? Promise.resolve(true) : this.persistComposerProfileTarget(state, slot, resolved.selection),
+          this.recordAcceptedSelection(resolved.selection, this.now()),
         ] as const);
         const failures = [
           snapshot.status === "rejected" ? sanitizeError(snapshot.reason)
@@ -860,13 +897,13 @@ export default class WorkbenchThreadStateController {
           usage.status === "rejected" ? sanitizeError(usage.reason) : null,
         ].filter((message): message is string => message !== null);
         if (failures.length) throw new Error(failures.join(" / "));
-        return { ...outcome, profilePersistenceError: null };
+        return null;
       } catch (error) {
         const profilePersistenceError = `Turn accepted, but its profile could not be saved: ${sanitizeError(error)}`;
         this.options.log?.({ source: "THREAD", subject: "turn profile save", status: "failed", detail: "turn still accepted", error });
         state.error = profilePersistenceError;
         this.publish(slot.projectId, state);
-        return { ...outcome, profilePersistenceError };
+        return profilePersistenceError;
       }
     });
   }

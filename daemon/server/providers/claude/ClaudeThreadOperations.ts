@@ -14,8 +14,9 @@ import { createWorkbenchMcpEndpointUrl } from "workbench-shared/workbench/mcp/wo
 import {
     NativeThreadIdSchema, NativeTurnIdSchema, ProjectIdSchema, ThreadReferenceSchema, WorkbenchItemIdSchema,
     WorkbenchThreadIdSchema, WorkbenchTurnIdSchema,
-    type WorkbenchThreadId, type WorkbenchTurnId,
+    type ProjectId, type WorkbenchThreadId, type WorkbenchTurnId,
 } from "workbench-shared/workbench/identity";
+import type { WorkbenchComposerProfileTargetSelection } from "workbench-shared/types";
 import type { WorkbenchContextTrigger, WorkbenchProviderContext } from "workbench-shared/workbench/provider/provider-context";
 import { toWorkbenchThreadUserInput } from "workbench-shared/workbench/provider/provider-input";
 import type { WorkbenchProviderInteractions } from "workbench-shared/workbench/provider/provider-interaction";
@@ -393,13 +394,40 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
       throw new Error("Claude native session history is unavailable for continuation.");
     }
     mark("history");
-    const entry = await this.options.state.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId);
-    const applied = entry && entry.entryKind !== "draft" ? await this.options.state.controller.readComposerProfileSnapshot({
-      kind: "thread", projectId: identity.projectId, threadId: identity.threadId,
-    }, "claude") : null;
+    const projectId = ProjectIdSchema.parse(identity.projectId);
+    const entry = await this.options.state.controller.getCanonicalThreadEntry(projectId, identity.threadId);
+    const launch = (applied: WorkbenchComposerProfileTargetSelection | null) => this.launchTurn({
+      identity, projectId, binding, thread, nativeHistoryExists, input, content,
+      subagentName: entry?.entryKind === "subagent" ? entry.name : null, applied, mark,
+    });
+    // A thread with no saved selection, and no linked subagent profile to recover one from, keeps Claude's own defaults.
+    if (!entry || entry.entryKind === "draft" || (!entry.profile && !(entry.entryKind === "subagent" && entry.profileId))) {
+      return await launch(null);
+    }
+    const admitted = await this.options.state.controller.withComposerProfileAdmission(
+      { kind: "thread", projectId, threadId: identity.threadId }, "claude",
+      async ({ selection }) => ({ accepted: true, result: await launch(selection) }), this.options.signal,
+    );
+    const warnings = [admitted.result.warning, admitted.profilePersistenceError].filter((warning): warning is string => Boolean(warning));
+    return { ...admitted.result, ...(warnings.length ? { warning: warnings.join(" ") } : {}) };
+  }
+
+  /** Launch one new turn with the profile its admission resolved; null launches with Claude's own defaults. */
+  private async launchTurn({ identity, projectId, binding, thread, nativeHistoryExists, input, content, subagentName, applied, mark }: {
+    identity: Awaited<ReturnType<ClaudeThreadOperations["identity"]>>;
+    projectId: ProjectId;
+    binding: Awaited<ReturnType<ClaudeThreadOperations["identity"]>>["bindings"][number];
+    thread: Awaited<ReturnType<ClaudeThreadOperations["read"]>>;
+    nativeHistoryExists: boolean;
+    input: Parameters<WorkbenchProviderThreads["submit"]>[0];
+    content: Awaited<ReturnType<typeof claudePromptContent>>;
+    subagentName: string | null;
+    applied: WorkbenchComposerProfileTargetSelection | null;
+    mark: (phase: string) => void;
+  }) {
     const settings = applied?.settings ?? null;
     const contextWindow = await this.launchContextWindow(settings);
-    const instructionInput = this.instructionInputFor(identity, binding, settings, input.context ?? {}, entry?.entryKind === "subagent" ? entry.name : null);
+    const instructionInput = this.instructionInputFor(identity, binding, settings, input.context ?? {}, subagentName);
     const instructions = await this.options.buildInstructions(instructionInput);
     if (!instructions.trim()) throw new Error("Claude managed instructions are unavailable.");
     mark("instructions");
@@ -466,8 +494,7 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     }
     mark("session-launch");
     const live = new ClaudeLiveTurn({
-      session, scope, cwd: binding.nativeLocation,
-      projectId: ProjectIdSchema.parse(identity.projectId),
+      session, scope, cwd: binding.nativeLocation, projectId,
       threadId: identity.threadId, turnId, usage, contextWindow,
       ...this.collaborators(identity.threadId, turnId, scope),
     });
@@ -483,14 +510,9 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     if (!turn) throw new Error("Claude turn admission did not materialise a turn.");
     const warnings = started.warning ? [started.warning] : [];
     try {
-      if (applied) {
-        await this.options.state.recordAppliedTurnProfile(identity.threadId, turnId, applied);
-        if (entry && entry.entryKind !== "draft" && applied.settings.harness === entry.profile?.settings.harness) {
-          await this.options.state.controller.recordAcceptedSelection(applied, Date.now());
-        }
-      }
+      if (applied) await this.options.state.recordAppliedTurnProfile(identity.threadId, turnId, applied);
     } catch (error) {
-      const warning = `Turn accepted, but its profile history or recency could not be saved: ${
+      const warning = `Turn accepted, but its profile history could not be saved: ${
         error instanceof Error ? error.message.slice(0, 300) : "unknown failure"
       }`;
       logProcess({ source: "CLAUDE", subject: "turn start", status: "warning", detail: warning });

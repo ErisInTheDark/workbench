@@ -3888,11 +3888,11 @@ test("profile admission publishes only accepted candidates and orders later edit
   }, signal);
   await entered;
   const edited = { kind: "custom" as const, settings: { ...latest, model: "user-edit" }, approvalMode: "auto" as const };
-  const edit = controller.setComposerProfileTarget(slot, edited);
+  assert.equal(await controller.setComposerProfileTarget(slot, edited), true, "a profile edit never waits on a native launch");
   await controller.setTitle(slot.projectId, slot.threadId, "Event update");
   release();
-  await Promise.all([admission, edit]);
-  assert.deepEqual(await controller.readComposerProfileTarget(slot), edited);
+  await admission;
+  assert.deepEqual(await controller.readComposerProfileTarget(slot), edited, "an edit made during the launch outlives its acceptance");
 });
 
 test("a selection staged on another provider admits that provider's last applied profile and is never saved over", async context => {
