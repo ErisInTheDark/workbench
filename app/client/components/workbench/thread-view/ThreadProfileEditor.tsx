@@ -55,11 +55,10 @@ export default function ThreadProfileEditor ({
   const profile = profiles.controller.getSelectedProfile(slot);
   const settings = profile ? copyComposerSettings(profile) : profiles.controller.resolveSettings(slot) ?? fallbackSettings;
   const favouriteKeys = new Set(favourites.map(item => `${item.harness}\0${item.modelId}`));
-  const allowedHarnesses = slot.kind === "thread" ? [settings.harness] : [...installedProviderKeys];
   const groups = groupWorkbenchModels({
     catalogues: state.modelsByHarness,
     favourites,
-    allowedHarnesses,
+    allowedHarnesses: installedProviderKeys,
     now: Date.now(),
   });
   const toggleFavourite = async ({ harness, model }: WorkbenchGroupedModel) => {
@@ -132,7 +131,7 @@ export default function ThreadProfileEditor ({
     </section>;
   };
   const refresh = state.activeSection === "model"
-    ? { label: "Refresh models", loading: allowedHarnesses.some(harness => state.modelsLoadingByHarness[harness]), run: () => allowedHarnesses.forEach(onRefreshModels) }
+    ? { label: "Refresh models", loading: installedProviderKeys.some(harness => state.modelsLoadingByHarness[harness]), run: () => installedProviderKeys.forEach(onRefreshModels) }
     : state.activeSection === "agent"
       ? { label: "Refresh agents", loading: state.agentsLoading, run: onRefreshAgents }
       : null;

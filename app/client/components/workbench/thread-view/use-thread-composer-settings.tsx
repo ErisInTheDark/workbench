@@ -7,7 +7,7 @@
  */
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
 import { areWorkbenchAgentPathsEqual, getWorkbenchAgentPathLabel } from "workbench-shared/workbench/agent-paths";
@@ -71,8 +71,6 @@ export default function useThreadComposerSettings({
   const [editorAnchor, setEditorAnchor] = useState<{ trigger: HTMLElement; ribbon: HTMLElement } | null>(null);
   const resolvedComposerSettings = slot ? composerProfileController.resolveSettings(slot) : null;
   const activeHarness = resolvedComposerSettings?.harness ?? source.harness;
-  const allowedHarnesses = useMemo<readonly WorkbenchHarness[]>(() => slot?.kind === "thread"
-    ? [activeHarness] : installedProviderKeys, [slot?.kind, activeHarness]);
   const availableModels = editorState.modelsByHarness[activeHarness] ?? [];
   const availableAgents = editorState.agents;
   const hasEffectiveProfile = !slot || Boolean(resolvedComposerSettings?.model);
@@ -128,7 +126,7 @@ export default function useThreadComposerSettings({
     setEditorAnchor({ trigger, ribbon });
     profileEditor.toggle(section);
     void composerProfileController.refreshProfiles();
-    if (section === "model") void Promise.all(allowedHarnesses.map(harness => loadAvailableModels(harness, true)));
+    if (section === "model") void Promise.all(installedProviderKeys.map(harness => loadAvailableModels(harness, true)));
   };
 
   useEffect(() => {
@@ -142,12 +140,12 @@ export default function useThreadComposerSettings({
   }, [enabled, profileEditor, loadAvailableAgents]);
   useEffect(() => {
     profileEditor.resetModels();
-    if (enabled) void Promise.all(allowedHarnesses.map(harness => loadAvailableModels(harness)));
+    if (enabled) void Promise.all(installedProviderKeys.map(harness => loadAvailableModels(harness)));
     return () => profileEditor.resetModels();
-  }, [allowedHarnesses, enabled, profileEditor, loadAvailableModels]);
+  }, [enabled, profileEditor, loadAvailableModels]);
   useEffect(() => subscribeModelUpdates?.((harness) => {
-    if (enabled && allowedHarnesses.includes(harness)) void loadAvailableModels(harness);
-  }), [subscribeModelUpdates, enabled, allowedHarnesses, loadAvailableModels]);
+    if (enabled) void loadAvailableModels(harness);
+  }), [subscribeModelUpdates, enabled, loadAvailableModels]);
   const wasEditorOpenRef = useRef(false);
   useEffect(() => {
     if (wasEditorOpenRef.current && !editorState.open) void loadAvailableModels(activeHarness);
@@ -214,7 +212,7 @@ export default function useThreadComposerSettings({
         currentReasoningEffort={currentReasoningEffort ?? "default"}
         isFastModeEnabled={isFastModeEnabled}
         modelControl={<WorkbenchModelQuickPicker
-          allowedHarnesses={allowedHarnesses}
+          allowedHarnesses={installedProviderKeys}
           harness={currentComposerSettings.harness}
           modelName={modelButtonLabel}
           providerLabel={formatHarnessLabel(currentComposerSettings.harness)}
@@ -222,7 +220,7 @@ export default function useThreadComposerSettings({
           threadId={source.id}
           onOpen={() => {
             profileEditor.close();
-            void Promise.all(allowedHarnesses.map(harness => loadAvailableModels(harness, true)));
+            void Promise.all(installedProviderKeys.map(harness => loadAvailableModels(harness, true)));
           }}
           onSelect={({ harness, model }) => selectQuickModel(harness, model)}
         />}
