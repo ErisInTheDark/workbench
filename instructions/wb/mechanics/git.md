@@ -84,7 +84,7 @@ activating:
 
 <docs tools="git_arc_wait">
 waiting:
-- For an inactive plan blocked by sibling claims, use <tool id="git_arc_wait" /> instead of republishing; waiting never refreshes baselines.
+- Sibling claims block a plan or a needed addition: put the paths in an inactive plan (from an active arc: inherited <tool id="git_plan_claims" />), then <tool id="git_arc_wait" />. Never republish for collisions alone, sleep or poll; waiting never refreshes baselines.
 - After proposing, pass its returned id; use `"*"` only when every pending proposal must land before continuing.
 - Treat this as a Workbench Long Wait.
 </docs>
