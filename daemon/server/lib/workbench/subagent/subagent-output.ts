@@ -8,7 +8,8 @@
  * - renderSubagentListOutput/renderSubagentSettleOutput: render relationship lists, unsettled rows' lock, calls running over two
  *   minutes by transcript item and, while working or needing attention, their last edit; and per-child settlement receipts with lanes.
  * - renderSubagentClaimWait: group a child's blocked paths by their owning agent.
- * - renderSubagentProfilesOutput: list profiles for a parent agent, subagent profiles first and the user's own apart.
+ * - renderSubagentProfilesOutput: list profiles for a parent agent, subagent profiles first and the user's own apart, each
+ *   naming its quota, then what each quota has left.
  */
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
@@ -19,6 +20,7 @@ import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-tu
 import { formatDuration } from "workbench-shared/workbench/format-duration";
 import { getWorkbenchAgentPathLabel } from "workbench-shared/workbench/agent-paths";
 import { isSubagentProfile } from "workbench-shared/workbench/state/composer-profile-state";
+import { renderSubagentProfileUsage, type SubagentProfileUsage } from "./subagent-profile-usage";
 import type {
   WorkbenchComposerProfile, WorkbenchSubagentActivity, WorkbenchSubagentSummary, WorkbenchUserInputRequest, WorkbenchUserInputResponse,
 } from "workbench-shared/types";
@@ -226,7 +228,7 @@ function formatContextTokens(tokens: number) {
   return tokens >= 1_000_000 ? `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/u, "")}M` : `${Math.round(tokens / 1000)}k`;
 }
 
-function renderProfile(profile: WorkbenchComposerProfile) {
+function renderProfile(profile: WorkbenchComposerProfile, quota: string | undefined) {
   const agent = getWorkbenchAgentPathLabel(profile.agentPath);
   const facts = [
     profile.model,
@@ -234,6 +236,7 @@ function renderProfile(profile: WorkbenchComposerProfile) {
     profile.contextWindowTokens ? `${formatContextTokens(profile.contextWindowTokens)} context` : null,
     profile.serviceTier === "fast" ? "fast mode" : null,
     agent ? `agent ${agent}` : null,
+    quota ? `quota ${quota}` : null,
   ].filter(Boolean).join(", ");
   return [
     `- ${profile.name || profile.model} (${facts})`,
@@ -242,15 +245,23 @@ function renderProfile(profile: WorkbenchComposerProfile) {
   ].join("\n");
 }
 
-/** With no described profile, every profile is offered: an unmarked library must not leave agents without one. */
-export function renderSubagentProfilesOutput(profiles: readonly WorkbenchComposerProfile[]) {
+/**
+ * With no described profile, every profile is offered: an unmarked library must not leave agents without one. Each
+ * profile names the quota it spends, and one block after them says what each quota has left.
+ */
+export function renderSubagentProfilesOutput(
+  profiles: readonly WorkbenchComposerProfile[], usage: SubagentProfileUsage | null = null, now = Date.now(),
+) {
   if (!profiles.length) return "No profiles exist. Ask the user to create one in the composer's profile editor.";
   const described = profiles.filter(isSubagentProfile);
   const offered = described.length ? described : profiles;
   const own = profiles.filter(profile => !offered.includes(profile));
+  const render = (profile: WorkbenchComposerProfile) => renderProfile(profile, usage?.sourceByProfile[profile.id]);
+  const usageBlock = usage ? renderSubagentProfileUsage(usage, profiles, now) : null;
   return [
-    ["Subagent profiles; pass an id as profileId:", ...offered.map(renderProfile)].join("\n"),
-    ...(own.length ? [["The user's own profiles; use only when the user names one:", ...own.map(renderProfile)].join("\n")] : []),
+    ["Subagent profiles; pass an id as profileId:", ...offered.map(render)].join("\n"),
+    ...(own.length ? [["The user's own profiles; use only when the user names one:", ...own.map(render)].join("\n")] : []),
+    ...(usageBlock ? [usageBlock] : []),
   ].join("\n\n");
 }
 

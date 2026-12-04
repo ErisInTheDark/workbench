@@ -1891,6 +1891,23 @@ const modelGroupDisclosuresHistory = defineTableHistory({
   })],
 });
 
+/** Model allowances (quota windows only some models spend) this browser hides from its usage surfaces. */
+const hiddenLimitAllowances = defineTable("hidden_limit_allowances", {
+  harness: text().notNull().references("workbench_harnesses", "id"),
+  models: text().notNull(),
+  ...revisionColumns(),
+}, table => ({
+  constraints: [primaryKey([table.harness, table.models])],
+}));
+const hiddenLimitAllowancesHistory = defineTableHistory({
+  current: hiddenLimitAllowances,
+  versions: [tableVersion({
+    migration: createTable(hiddenLimitAllowances),
+    schemaVersion: appStateReleases.hiddenLimitAllowances.version,
+    table: hiddenLimitAllowances,
+  })],
+});
+
 const projectAliases = defineTable("project_aliases", {
   daemon_registration_id: registrationForeignKey(),
   alias: text().notNull(),
@@ -1925,6 +1942,7 @@ const histories = [
   workbenchHarnessesHistory,
   modelPreferencesHistory,
   modelGroupDisclosuresHistory,
+  hiddenLimitAllowancesHistory,
   appStateMetadataHistory,
   daemonRegistrationsHistory,
   projectAliasesHistory,
@@ -1960,6 +1978,7 @@ const histories = [
 export const appStateClientTables = Object.freeze({
   modelPreferences: modelPreferencesHistory.current,
   modelGroupDisclosures: modelGroupDisclosuresHistory.current,
+  hiddenLimitAllowances: hiddenLimitAllowancesHistory.current,
   composerDraftAttachments: composerDraftAttachmentsHistory.current,
   composerDraftReferences: composerDraftReferencesHistory.current,
   composerDrafts: composerDraftsHistory.current,

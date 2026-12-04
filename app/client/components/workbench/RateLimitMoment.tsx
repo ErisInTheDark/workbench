@@ -6,7 +6,7 @@
  */
 "use client";
 
-import { formatLimitMoment, formatLimitMomentDates, type LimitMoment } from "../../workbench/rate-limit-pace";
+import { formatLimitMoment, formatLimitMomentDates, type LimitMoment } from "workbench-shared/workbench/provider/rate-limit-pace";
 import { useTime } from "../../workbench/time/use-time";
 
 /** The minute clock can lag a minute behind, so a wait goes live one minute before its final one. */

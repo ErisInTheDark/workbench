@@ -45,6 +45,7 @@ const appStateReleases = Object.freeze({
   statsPreferences: release(35, "0b31860b8558710013c73f8d3d0e55353611f4d64c2acad55092f01ee6c5d056"),
   userAway: release(36, "a0d5cb26126a694ceb4edaee3fa4317bbad4103c7ca0f31de3af4c74cb10597f"),
   questionnaireDraftSources: release(37, "1760b00b9faf018b979d0ed3ae3f3f3740790c8f30fc0b7865526882895c9867"),
+  hiddenLimitAllowances: release(38, "11c5f05ac361f042f66f0a2eda25e71fe40a6260c73470d72ef6fdb2607bc736"),
 });
 
 export default appStateReleases;

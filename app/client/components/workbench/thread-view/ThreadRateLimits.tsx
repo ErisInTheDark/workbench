@@ -5,7 +5,7 @@
  *   thread's model spends, or every window; pressing them swaps and the choice persists),
  *   extra credits, staleness and trailing status, with one tooltip that expands what is shown, runouts included. Bars
  *   take the stats gauges' colours made quieter, and a wider window's bar marks the share an allowance inside it may
- *   still take.
+ *   still take. Model allowances the browser hides are left out entirely.
  */
 "use client";
 
@@ -19,8 +19,9 @@ import type { WorkbenchHarness } from "workbench-shared/types";
 import { formatRateLimitCredits, formatRateLimitSource } from "../../../workbench/rate-limit-display";
 import {
   compareLimitRelevance, formatLimitMomentDates, limitMoment, windowPace, windowVerdict, type PaceVerdict,
-} from "../../../workbench/rate-limit-pace";
+} from "workbench-shared/workbench/provider/rate-limit-pace";
 import { LIMIT_BAR_SURFACES, LimitConcern, LimitTone } from "../../../workbench/limit-tones";
+import useHiddenLimitAllowances from "../../../workbench/use-hidden-limit-allowances";
 import useMinuteClock from "../../../workbench/use-minute-clock";
 import { tooltip } from "../../ui/tooltip-attributes";
 import RateLimitIdentityLabel from "../RateLimitIdentityLabel";
@@ -136,7 +137,9 @@ export default function ThreadRateLimits ({
 }) {
   const now = useMinuteClock();
   const [detailed, setDetailed] = useWorkbenchGlobalPreference("composerLimitsDetailed", false, appStateReleases.composerLimitsDetailed.version);
-  const windows = rateLimits?.windows ?? [];
+  const allowances = useHiddenLimitAllowances();
+  // A hidden allowance is gone from the strip: no bar, no readout and no mark on the wider window's bar.
+  const windows = (rateLimits?.windows ?? []).filter(window => !allowances.hides(harness, window));
   if (!leadingContent && !trailingContent && !windows.length && !rateLimits?.limitName) {
     return null;
   }

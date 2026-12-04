@@ -437,6 +437,7 @@ export default class WorkbenchAppStateController {
       globalPreferences,
       modelPreferences: changed(this.#repository.query(selectRows(appStateClientTables.modelPreferences))),
       modelGroupDisclosures: changed(this.#repository.query(selectRows(appStateClientTables.modelGroupDisclosures))),
+      hiddenLimitAllowances: changed(this.#repository.query(selectRows(appStateClientTables.hiddenLimitAllowances))),
       lastLaunchTarget: changed(this.#repository.query(selectRows(appStateClientTables.lastLaunchTarget))),
       lastProjectSelectionProjects: lastProjectSelections.length
         ? this.#repository.query(selectRows(appStateClientTables.lastProjectSelectionProjects))
@@ -497,6 +498,13 @@ export default class WorkbenchAppStateController {
         return [upsertRow(appStateTables.modelGroupDisclosures, {
           group_id: record.groupId, open: Number(record.open) as 0 | 1, deleted: 0, revision,
         }, { conflictColumns: ["group_id"], updateColumns: ["open", "deleted", "revision"] })];
+      case "hiddenLimitAllowance":
+        return [
+          upsertRow(appStateTables.workbenchHarnesses, { id: record.harness }, { conflictColumns: ["id"], updateColumns: ["id"] }),
+          upsertRow(appStateTables.hiddenLimitAllowances, {
+            harness: record.harness, models: record.models, deleted: 0, revision,
+          }, { conflictColumns: ["harness", "models"], updateColumns: ["deleted", "revision"] }),
+        ];
       case "globalPreference": {
         const tags = record.preference.key === "markTags" ? record.preference.value : null;
         return [
@@ -648,6 +656,10 @@ export default class WorkbenchAppStateController {
       case "modelGroupDisclosure":
         return [updateRows(appStateTables.modelGroupDisclosures, { deleted: 1, revision }, {
           group_id: identity.groupId,
+        })];
+      case "hiddenLimitAllowance":
+        return [updateRows(appStateTables.hiddenLimitAllowances, { deleted: 1, revision }, {
+          harness: identity.harness, models: identity.models,
         })];
       case "globalPreference":
         return [

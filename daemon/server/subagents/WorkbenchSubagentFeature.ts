@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchSubagentFeatureContext: current-generation project, relationship, settle handover, promotion, user decision, parent
- *   message, stop, listening, next-input notice, shell policy stop, command audit and thread-state ports.
+ *   message, stop, listening, next-input notice, shell policy stop, command audit, account limits and thread-state ports.
  * - default WorkbenchSubagentFeature: own the reloadable subagent controller, its cross-folder and cross-daemon children, the
  *   durable relationship-store wrapper, the children a shell audit reads, the user taking a promoted child back, telling
  *   parents when a child waits on them, and halting a stopped or out-of-usage thread's subagents.
@@ -15,6 +15,7 @@ import type { WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "w
 import type { AgentEndpointProjectResolver } from "../lib/workbench/project/agent-endpoint-project";
 import type { JsonRpcRequest, JsonRpcResponse } from "../bridge-types";
 import type WorkbenchComposerProfileStore from "../store/WorkbenchComposerProfileStore";
+import type { SubagentLimitsRead } from "../lib/workbench/subagent/subagent-profile-usage";
 import WorkbenchSubagentController from "./WorkbenchSubagentController";
 import WorkbenchSubagentStore from "./WorkbenchSubagentStore";
 import type WorkbenchThreadIdentityController from "../thread/WorkbenchThreadIdentityController";
@@ -34,6 +35,8 @@ export interface WorkbenchSubagentFeatureContext {
   provider: WorkbenchSubagentControllerOptions["provider"];
   onRelationshipCommitted(record: WorkbenchSubagentRelationship): Promise<void>;
   profileStore: WorkbenchComposerProfileStore;
+  /** One provider's account limits, for the quota usage profile listings show. */
+  readLimits: SubagentLimitsRead;
   resolveProjectFromCwd: AgentEndpointProjectResolver;
   persistence: WorkbenchSubagentPersistence;
   /** Stop a thread on this daemon, halting its own children with it; a parent's stop by default. */
@@ -100,6 +103,7 @@ export default class WorkbenchSubagentFeature {
       store: this.store,
       provider: context.provider,
       profiles: () => context.profileStore.read(),
+      readLimits: context.readLimits,
       resolveProject: context.resolveProject,
       publicThreadId,
       resolveThread: async threadId => {
@@ -146,6 +150,7 @@ export default class WorkbenchSubagentFeature {
       promoteThread: threadId => context.promoteThread(threadId, null),
       decisions: context.decisions,
       taskSlices: context.taskSlices,
+      readLimits: context.readLimits,
     });
     this.attention = new WorkbenchSubagentAttention({
       subscribe: listener => context.threadState.subscribe(listener),

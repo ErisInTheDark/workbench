@@ -243,6 +243,31 @@ test("model group disclosures persist independently across browser reopening", a
   } finally { await reopened.close(); }
 });
 
+test("hidden limit allowances persist per browser across reopening until shown again", async context => {
+  const { directory, registry, shared } = await fixture(context);
+  await registry.readBrowser(BROWSER_A);
+  await registry.readBrowser(BROWSER_B);
+  const fable = { kind: "hiddenLimitAllowance", harness: "claude", models: "fable" } as const;
+  const sonnet = { kind: "hiddenLimitAllowance", harness: "claude", models: "sonnet" } as const;
+  await registry.mutateBrowser(BROWSER_A, { action: "put", record: fable });
+  await registry.mutateBrowser(BROWSER_A, { action: "put", record: sonnet });
+  const hidden = async (owner: WorkbenchBrowserStateRegistry, browser: string) =>
+    records(await owner.readBrowser(browser))
+      .filter(record => record.kind === "hiddenLimitAllowance")
+      .sort((a, b) => a.models.localeCompare(b.models));
+  assert.deepEqual(await hidden(registry, BROWSER_B), []);
+  await registry.close();
+  const reopened = new WorkbenchBrowserStateRegistry(shared, { browserStateDirectoryPath: path.join(directory, "browser-state") });
+  reopened.start();
+  try {
+    assert.deepEqual(await hidden(reopened, BROWSER_A), [fable, sonnet]);
+    await reopened.mutateBrowser(BROWSER_A, { action: "delete", identity: fable });
+    assert.deepEqual(await hidden(reopened, BROWSER_A), [sonnet]);
+    await reopened.mutateBrowser(BROWSER_A, { action: "put", record: fable });
+    assert.deepEqual(await hidden(reopened, BROWSER_A), [fable, sonnet]);
+  } finally { await reopened.close(); }
+});
+
 test("committed browser-state writes notify both tabs of that browser without waking another browser", async context => {
   const { registry } = await fixture(context);
   await registry.readBrowser(BROWSER_A);

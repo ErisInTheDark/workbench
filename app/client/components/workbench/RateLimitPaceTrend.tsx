@@ -6,7 +6,7 @@
 "use client";
 
 import type { WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
-import { paceHeadroom, refillOutlook, windowPace } from "../../workbench/rate-limit-pace";
+import { paceHeadroom, refillOutlook, windowPace } from "workbench-shared/workbench/provider/rate-limit-pace";
 import { tooltip } from "../ui/tooltip-attributes";
 import StatsTrend from "./stats/StatsTrend";
 

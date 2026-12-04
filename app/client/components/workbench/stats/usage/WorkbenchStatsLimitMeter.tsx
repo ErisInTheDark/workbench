@@ -6,7 +6,7 @@
  * - default WorkbenchStatsLimitMeter: one limit window's what-is-left gauge with even-rationing notches (none for a
  *   refilling window); hovering or stepping through it by keyboard highlights a notch or the share between notches, and
  *   its header compares them with an even pace. Marks draw the share an allowance inside it may still take, parted
- *   from its own colour by a line.
+ *   from its own colour by a line. Its label may carry an icon and a hint tooltip.
  */
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
@@ -14,6 +14,7 @@ import type { LimitTone } from "../../../../workbench/limit-tones";
 import { formatPercent } from "../stats-formatters";
 import StatsTrend from "../StatsTrend";
 import { CircleIcon, MinusIcon } from "../../workbench-icons";
+import { tooltip } from "../../../ui/tooltip-attributes";
 import { rationParts, rationStepMinutes, type RationPart, type RationShare } from "./stats-ration";
 
 /** Pointer distance, in pixels, within which a notch wins over the share around it. */
@@ -57,8 +58,14 @@ function Item({ durationMinutes, focused, now, part }: { durationMinutes: number
   );
 }
 
-export default function WorkbenchStatsLimitMeter({ label, marks = [], marksNote, now, onLabelPress, readout, tone, window }: {
+export default function WorkbenchStatsLimitMeter({
+  label, labelHint, labelIcon, marks = [], marksNote, now, onLabelPress, readout, tone, window,
+}: {
   label: string;
+  /** Drawn before the label, such as a hidden allowance's eye. */
+  labelIcon?: ReactNode;
+  /** The label's tooltip, for gestures nothing else shows. */
+  labelHint?: ReactNode;
   /** Stretches an allowance inside this one may still take. */
   marks?: readonly LimitMark[];
   /** What the marks say, for the gauge's accessible name. */
@@ -121,14 +128,22 @@ export default function WorkbenchStatsLimitMeter({ label, marks = [], marksNote,
         {onLabelPress ? (
           <button
             aria-label={`${onLabelPress.action} ${label}`}
-            className="cursor-pointer rounded-sm font-medium text-text outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
+            className={`
+              inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium text-text outline-none
+              focus-visible:ring-2 focus-visible:ring-accent-soft
+            `}
             onClick={(event) => {
               event.stopPropagation();
               onLabelPress.press();
             }}
             type="button"
-          >{label}</button>
-        ) : <span className="font-medium text-text">{label}</span>}
+            {...(labelHint ? tooltip(labelHint) : {})}
+          >{labelIcon}{label}</button>
+        ) : (
+          <span className="inline-flex items-center gap-1 font-medium text-text" {...(labelHint ? tooltip(labelHint) : {})}>
+            {labelIcon}{label}
+          </span>
+        )}
         {focus === null ? <span className="inline-flex items-center gap-1.5 text-fg/muted">{readout}</span> : (
           <span aria-live="polite" className="flex min-w-0 items-center gap-3 text-[0.68rem] text-fg/muted">
             {near.map((index) => <Item durationMinutes={durationMinutes} focused={index === focus} key={index} now={now} part={parts[index]!} />)}

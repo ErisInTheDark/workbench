@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchSubagentControllerOptions: provider operations, durable store, message/claim-wait observations, settle handover ports and validated project dependencies.
- * - default WorkbenchSubagentController: own durable parent-child metadata, authorization, cross-harness lifecycle, per-child settlement with optional handover and the lanes left working after it, promotion into top-level threads and the user taking a promoted child back, forwarding or denying children's user decisions (approvals and permission requests), parents' shell policies and the children a shell audit reads, the live facts an unsettled list shows, and waits that end on caller abort or runtime drain, reporting shell policy stops; children in other folders or on other daemons go through WorkbenchRemoteSubagents.
+ * - default WorkbenchSubagentController: own durable parent-child metadata, authorization, cross-harness lifecycle, per-child settlement with optional handover and the lanes left working after it, promotion into top-level threads and the user taking a promoted child back, forwarding or denying children's user decisions (approvals and permission requests), parents' shell policies and the children a shell audit reads, the live facts an unsettled list shows, the quota usage a profile listing shows, and waits that end on caller abort or runtime drain, reporting shell policy stops; children in other folders or on other daemons go through WorkbenchRemoteSubagents.
  */
 import { randomUUID } from "node:crypto";
 
@@ -28,6 +28,7 @@ import {
   type SubagentSettleHandover,
   type SubagentSettleReceipt,
 } from "../lib/workbench/subagent/subagent-output";
+import { readSubagentProfileUsage, type SubagentLimitsRead } from "../lib/workbench/subagent/subagent-profile-usage";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
 import { hasRecipientSelectors } from "../lib/workbench/messages/message-template";
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
@@ -135,6 +136,8 @@ export interface WorkbenchSubagentControllerOptions {
   };
   /** Task slices the caller handed to the user; a wait may name them beside or instead of children. */
   taskSlices?: () => Pick<WorkbenchTaskSliceController, "wait"> | null;
+  /** One provider's account limits, for the quota usage a profile listing shows; absent lists profiles without usage. */
+  readLimits?: SubagentLimitsRead;
 }
 
 function renderTaskSliceWaitOutput(sliceId: string, title: string, state: WorkbenchTaskSliceState, runName: string | null) {
@@ -212,6 +215,7 @@ export default class WorkbenchSubagentController {
   private readonly network: WorkbenchSubagentControllerOptions["network"];
   private readonly promoteThread: WorkbenchSubagentControllerOptions["promoteThread"];
   private readonly decisions: WorkbenchSubagentControllerOptions["decisions"];
+  private readonly readLimits: WorkbenchSubagentControllerOptions["readLimits"];
   /** Aborts every wait when the runtime drains, so long waits re-enter the next generation. */
   private readonly lifetime = new AbortController();
   private active = true;
@@ -242,7 +246,9 @@ export default class WorkbenchSubagentController {
     promoteThread,
     decisions,
     taskSlices,
+    readLimits,
   }: WorkbenchSubagentControllerOptions) {
+    this.readLimits = readLimits;
     this.remote = remote;
     this.network = network;
     this.promoteThread = promoteThread;
@@ -452,8 +458,8 @@ export default class WorkbenchSubagentController {
 
   private async profiles(params: Record<string, unknown>, signal: AbortSignal) {
     if (typeof params.folder === "string") {
-      const { target, profiles } = await this.requireRemote().profiles(await this.remoteCaller(params), params.folder, signal);
-      const listing = `Profiles for ${target.rootPath} on ${target.hostname}.\n${renderSubagentProfilesOutput(profiles)}`;
+      const { target, profiles, usage } = await this.requireRemote().profiles(await this.remoteCaller(params), params.folder, signal);
+      const listing = `Profiles for ${target.rootPath} on ${target.hostname}.\n${renderSubagentProfilesOutput(profiles, usage)}`;
       return { text: target.daemonId === this.network?.self()?.daemonId ? listing
         : formatUntrustedRemoteOutput({ hostname: target.hostname, source: `profiles for ${target.rootPath}` }, listing) };
     }
@@ -461,7 +467,9 @@ export default class WorkbenchSubagentController {
     await this.resolveProjectFromCwd(cwd, {
       endpointName: "Workbench subagent profiles", ownerThreadId: typeof params.callerThreadId === "string" ? params.callerThreadId : null,
     });
-    return { text: renderSubagentProfilesOutput((await this.profileStore.read()).profiles) };
+    const { profiles } = await this.profileStore.read();
+    const usage = this.readLimits ? await readSubagentProfileUsage(profiles, this.readLimits) : null;
+    return { text: renderSubagentProfilesOutput(profiles, usage) };
   }
 
   private buildPromptContext(name: string, workbenchOrigin: string | undefined): WorkbenchMessageContext {

@@ -7,7 +7,7 @@
  * - LIMIT_BAR_SURFACES: the class an element takes so limit bars under it share one look: gauges at full strength, quiet
  *   surfaces such as the composer in the same colours scaled down, so a glance there is not pulled to them.
  */
-import type { PaceVerdict } from "./rate-limit-pace";
+import type { PaceVerdict } from "workbench-shared/workbench/provider/rate-limit-pace";
 
 export type LimitConcern = "ok" | "warn" | "bad";
 

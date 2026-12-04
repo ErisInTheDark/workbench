@@ -11,6 +11,7 @@
  * - compareLimitRelevance: order windows most relevant first, by pace, so a surface can lead with the one that matters.
  * - LimitMoment/limitMoment: the moment worth showing beside a window, a runout carrying when it comes back.
  * - formatLimitMomentDates: a LimitMoment's dates in full.
+ * - formatLimitSpan: a span of time in its two largest units.
  * - formatLimitMoment/formatLimitMomentExact: a moment as a wait, or in full.
  */
 import type { WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
@@ -150,14 +151,18 @@ export function limitMoment(window: WorkbenchRateLimitWindow, now: number, spent
   return window.usedPercent > 0 ? { kind: "reset", at: window.resetsAt } : null;
 }
 
-/** A wait reads in its two largest units; seconds only in the final minute. */
-export function formatLimitMoment(at: number, now: number) {
-  if (at - now < MINUTE) return `in ${Math.max(0, Math.ceil((at - now) / 1000))}s`;
-  const minutes = Math.round((at - now) / MINUTE);
-  if (minutes < 60) return `in ${minutes}m`;
+/** A span reads in its two largest units; seconds only in the final minute. */
+export function formatLimitSpan(ms: number) {
+  if (ms < MINUTE) return `${Math.max(0, Math.ceil(ms / 1000))}s`;
+  const minutes = Math.round(ms / MINUTE);
+  if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `in ${hours}h ${minutes % 60}m`;
-  return `in ${Math.floor(hours / 24)}d ${hours % 24}h`;
+  if (hours < 24) return `${hours}h ${minutes % 60}m`;
+  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+}
+
+export function formatLimitMoment(at: number, now: number) {
+  return `in ${formatLimitSpan(at - now)}`;
 }
 
 export function formatLimitMomentExact(at: number) {

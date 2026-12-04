@@ -359,6 +359,7 @@ function createWorkbenchCoreFeature(
   const collaboration = new WorkbenchCoreSubagentsFeature({
     network, workbenchOrigin: context.localDaemonOrigin,
     database, transcript, identities: threadIdentity, lookup, projectCatalog, profileStore, threadState: threadStateFeature, facts, gitArc,
+    accountLimits,
     approvals: () => interactions.approvals,
     questionnaires: () => interactions.questionnaires,
     questionnaireResponses: () => interactions.questionnaireResponses,

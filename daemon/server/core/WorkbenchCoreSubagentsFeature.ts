@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchCoreSubagentsFeature: build subagent relationships and settle/handover, promotion, user decision forwarding (approvals and permission questionnaires), parent notices of waiting children, agent messages and their waits, subagent turn queues, the live facts an unsettled list shows, and the shell policy stops children owe their parents.
+ * - default WorkbenchCoreSubagentsFeature: build subagent relationships and settle/handover, promotion, user decision forwarding (approvals and permission questionnaires), parent notices of waiting children, agent messages and their waits, subagent turn queues, the live facts an unsettled list shows, the account limits profile listings show, and the shell policy stops children owe their parents.
  */
 import { ThreadReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { getProcessWorkbenchAgentMcpRequestRegistry } from "../agent/workbench-agent-mcp-request-registry";
@@ -10,6 +10,7 @@ import type { WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "w
 import type { DaemonDatabaseRegistration, DaemonRuntimeObjects } from "../daemon-runtime-objects";
 import type WorkbenchApprovalController from "../interactions/WorkbenchApprovalController";
 import type WorkbenchComposerProfileStore from "../store/WorkbenchComposerProfileStore";
+import type WorkbenchAccountLimitsController from "../providers/WorkbenchAccountLimitsController";
 import type WorkbenchGitArcFeature from "../git/WorkbenchGitArcFeature";
 import type { WorkbenchMessageWaitHandoff } from "../agent/WorkbenchMessageWaitController";
 import type WorkbenchProjectCatalogController from "../project/WorkbenchProjectCatalogController";
@@ -50,6 +51,7 @@ export default class WorkbenchCoreSubagentsFeature {
     lookup: WorkbenchCoreThreadLookup;
     projectCatalog: WorkbenchProjectCatalogController;
     profileStore: WorkbenchComposerProfileStore;
+    accountLimits: Pick<WorkbenchAccountLimitsController, "fresh">;
     threadState: WorkbenchThreadStateFeature;
     facts: Pick<WorkbenchThreadFactsFeature, "settlementHold" | "todos" | "networkHistory" | "instructionSelection" | "agentContext">;
     gitArc: Pick<WorkbenchGitArcFeature, "executeRequest" | "waits">;
@@ -172,6 +174,13 @@ export default class WorkbenchCoreSubagentsFeature {
       },
       resolveProjectFromCwd: async (cwd, options) => await projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, options),
       profileStore: ports.profileStore,
+      // A stale last good read still says roughly what is left; a failed or unreported one says nothing.
+      readLimits: async harness => {
+        const fact = await ports.accountLimits.fresh(harness);
+        return fact?.limits && (fact.phase === "current" || fact.phase === "stale")
+          ? { limits: fact.limits, stale: fact.phase === "stale" }
+          : null;
+      },
       persistence: ports.database,
       stopThread: (threadId, cause) => ports.threadActions().stopThread(threadId, cause),
       listening: threadId => threadState.controller.isThreadListening(threadId),

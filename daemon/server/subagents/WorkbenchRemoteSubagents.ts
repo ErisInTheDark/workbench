@@ -4,7 +4,7 @@
  * - RemoteSubagentCaller: the local parent thread behind one cross-folder subagent command.
  * - adoptablePromotedThread: a promoted thread's title and profile, if it may become a subagent again.
  * - default WorkbenchRemoteSubagents: own subagents whose parent and child live in different folders or daemons: the parent side
- *   creates, reads, stops, halts (with their stopping parent), settles, promotes, takes back, decides user decisions (approvals and permission requests), audits commands and pushes sibling rosters and shell
+ *   lists profiles with their quota usage, creates, reads, stops, halts (with their stopping parent), settles, promotes, takes back, decides user decisions (approvals and permission requests), audits commands and pushes sibling rosters and shell
  *   policies through relayed calls; the child side executes those calls and tells the parent's daemon when a child changes. The
  *   child's daemon owns its lifecycle and enforces pushed shell policy; the parent's owns the relationship and the policy.
  */
@@ -31,6 +31,9 @@ import type { WorkbenchMessageContext } from "workbench-shared/workbench/provide
 import type { WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
 import { copyComposerSettings } from "workbench-shared/workbench/thread/thread-profile";
 import { renderSubagentQuestionnaireOutput, renderSubagentTurnOutput } from "../lib/workbench/subagent/subagent-output";
+import {
+  readSubagentProfileUsage, SubagentProfileUsageSchema, type SubagentLimitsRead, type SubagentProfileUsage,
+} from "../lib/workbench/subagent/subagent-profile-usage";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
 import type WorkbenchSubagentStore from "./WorkbenchSubagentStore";
 import type WorkbenchGitArcWaitController from "../git/WorkbenchGitArcWaitController";
@@ -102,6 +105,8 @@ export default class WorkbenchRemoteSubagents {
     messageWaits?: Pick<WorkbenchMessageWaitController, "isWaitingFor">;
     provider(harness: WorkbenchHarness): Pick<WorkbenchProvider, "threads" | "interactions">;
     profiles(): Promise<{ profiles: WorkbenchComposerProfile[] }>;
+    /** One provider's account limits, for the quota usage a profile listing shows; absent lists profiles without usage. */
+    readLimits?: SubagentLimitsRead;
     resolveProject(projectId: ProjectId): Promise<{ id: ProjectId; rootPath: string; daemonProject: boolean }>;
     publicThreadId(threadId: WorkbenchThreadId | ThreadReference, projectId: ProjectId): Promise<WorkbenchThreadId>;
     resolveThread(threadId: WorkbenchThreadId): Promise<{ projectId: ProjectId; harness: WorkbenchHarness } | null>;
@@ -179,7 +184,7 @@ export default class WorkbenchRemoteSubagents {
 
   async profiles(caller: RemoteSubagentCaller, address: string, signal: AbortSignal) {
     const target = await this.ports.network.resolveFolder(caller, address, signal);
-    return { target, profiles: await this.remoteProfiles(caller, target, signal) };
+    return { target, ...await this.remoteProfiles(caller, target, signal) };
   }
 
   async create(caller: RemoteSubagentCaller, input: {
@@ -401,12 +406,15 @@ export default class WorkbenchRemoteSubagents {
     });
   }
 
+  /** A daemon predating usage, or sending a malformed one, lists its profiles without usage. */
   private async remoteProfiles(caller: RemoteSubagentCaller, target: FolderTarget, signal: AbortSignal) {
     const outcome = await this.ports.network.call(caller, {
       daemonId: target.daemonId, target: async () => target, reason: this.reason(caller, target),
       call: { kind: "subagentProfiles", projectId: target.projectId },
     }, signal);
-    return ((outcome.data as { profiles?: WorkbenchComposerProfile[] } | null)?.profiles ?? []);
+    const data = outcome.data as { profiles?: WorkbenchComposerProfile[]; usage?: unknown } | null;
+    const usage = conformToZodSchema(SubagentProfileUsageSchema, data?.usage);
+    return { profiles: data?.profiles ?? [], usage: usage.success ? usage.data : null };
   }
 
   private reason(caller: RemoteSubagentCaller, target: FolderTarget) {
@@ -415,10 +423,12 @@ export default class WorkbenchRemoteSubagents {
 
   // Child side: calls a parent's daemon relayed here, already authorized by WorkbenchRemoteCallController.
 
-  /** This daemon's profiles a folder's children may use. */
+  /** This daemon's profiles a folder's children may use, with the quota usage they spend here. */
   async profilesFor(projectId: ProjectId) {
     await this.ports.resolveProject(projectId);
-    return { profiles: (await this.ports.profiles()).profiles };
+    const { profiles } = await this.ports.profiles();
+    const usage: SubagentProfileUsage | null = this.ports.readLimits ? await readSubagentProfileUsage(profiles, this.ports.readLimits) : null;
+    return { profiles, usage };
   }
 
   async createForRemoteParent(caller: RemoteCaller, call: Extract<RemoteCall, { kind: "subagentCreate" }>) {

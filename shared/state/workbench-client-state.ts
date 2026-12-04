@@ -35,6 +35,7 @@
  * - WorkbenchDaemonRegistrationRequestSchema/WorkbenchDaemonRegistrationSchema: durable peer-to-browser registration mapping.
  * - WorkbenchClientStateProjectAliasesSchema: app-owned source-qualified canonical project addresses.
  * - modelGroupDisclosure records: browser-scoped model section visibility.
+ * - hiddenLimitAllowance records: model allowances, by provider and lower-cased model name, this browser hides from usage surfaces.
  */
 import { appStateClientTables } from "./workbench-app-state-schema.ts";
 import appStateReleases from "./workbench-app-state-releases.ts";
@@ -218,6 +219,7 @@ export interface WorkbenchQuestionnaireDraftValue {
 export type WorkbenchClientStateRecord =
   | { kind: "modelPreference"; harness: WorkbenchHarnessValue; modelId: string; favourite: boolean }
   | { kind: "modelGroupDisclosure"; groupId: string; open: boolean }
+  | { kind: "hiddenLimitAllowance"; harness: WorkbenchHarnessValue; models: string }
   | { kind: "globalPreference"; preference: WorkbenchGlobalPreference }
   | { kind: "logicalProjectPreference"; logicalProjectId: LogicalProjectId; preference: WorkbenchLogicalProjectPreference }
   | (ProjectScoped & { kind: "projectPreference"; preference: WorkbenchProjectPreference })
@@ -233,6 +235,7 @@ export type WorkbenchClientStateRecord =
 export type WorkbenchClientStateIdentity =
   | { kind: "modelPreference"; harness: WorkbenchHarnessValue; modelId: string }
   | { kind: "modelGroupDisclosure"; groupId: string }
+  | { kind: "hiddenLimitAllowance"; harness: WorkbenchHarnessValue; models: string }
   | { kind: "globalPreference"; key: WorkbenchGlobalPreference["key"] }
   | { kind: "logicalProjectPreference"; logicalProjectId: LogicalProjectId; key: WorkbenchLogicalProjectPreference["key"] }
   | (ProjectScoped & { key: WorkbenchProjectPreference["key"]; kind: "projectPreference" })
@@ -353,11 +356,13 @@ const logicalProjectPreferenceKeys = [
   ...projectPreferenceKeys, "markTags",
 ] as const satisfies readonly WorkbenchLogicalProjectPreference["key"][];
 const attachment = z.object({ id: address, url: z.string() });
+const hiddenLimitAllowance = { harness: ProviderKeySchema, models: z.string().min(1).max(40) };
 
 export const WorkbenchClientStateRecordSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("modelPreference"), harness: ProviderKeySchema,
     modelId: z.string(), favourite: z.boolean() }),
   z.object({ kind: z.literal("modelGroupDisclosure"), groupId: z.string().min(1).max(600), open: z.boolean() }),
+  z.object({ kind: z.literal("hiddenLimitAllowance"), ...hiddenLimitAllowance }),
   z.object({ kind: z.literal("globalPreference"), preference: GlobalPreferenceSchema }),
   z.object({ kind: z.literal("logicalProjectPreference"), logicalProjectId: LogicalProjectIdSchema,
     preference: LogicalProjectPreferenceSchema }),
@@ -412,6 +417,7 @@ export const WorkbenchClientStateRecordSchema = z.discriminatedUnion("kind", [
 export const WorkbenchClientStateIdentitySchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("modelPreference"), harness: ProviderKeySchema, modelId: z.string() }),
   z.object({ kind: z.literal("modelGroupDisclosure"), groupId: z.string().min(1).max(600) }),
+  z.object({ kind: z.literal("hiddenLimitAllowance"), ...hiddenLimitAllowance }),
   z.object({ kind: z.literal("globalPreference"), key: z.enum([
     "composerSpellCheck", "editorSpellCheck", "projectStatusCountsExpanded", "projectsOpen",
     "reactDevelopmentMode", "reloadNecessaryOpen", "showUnopenableFiles", "sidebarCollapsed",
@@ -478,6 +484,7 @@ export function isWorkbenchBrowserStateId(value: string): boolean {
 const mutationPathByKind = {
   modelPreference: "/api/workbench-client-state/model-preference",
   modelGroupDisclosure: "/api/workbench-client-state/model-group-disclosure",
+  hiddenLimitAllowance: "/api/workbench-client-state/hidden-limit-allowance",
   composerDraft: "/api/workbench-client-state/composer-draft",
   expandedDirectory: "/api/workbench-client-state/expanded-directory",
   fileDraft: "/api/workbench-client-state/file-draft",

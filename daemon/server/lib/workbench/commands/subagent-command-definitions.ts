@@ -85,7 +85,7 @@ const list = defineWorkbenchAgentCommand({
 const folder = requiredText.describe("`<host>[:<folder>]`: another folder of this or another project, on this or another daemon; other projects need `<folder>`. Needs the user's approval.");
 
 const profiles = defineWorkbenchAgentCommand({
-  description: "List the subagent profiles available to this thread, or to another folder's daemon with folder.",
+  description: "List the subagent profiles available to this thread, or to another folder's daemon with folder, with what each profile's quota has left against an even pace.",
   effects: { idempotent: true, readOnly: true },
   helpGroups: ["subagent"],
   words: ["subagent", "profiles"],

@@ -46,6 +46,7 @@ export function workbenchClientStateRecordIdentity(
   switch (record.kind) {
     case "modelPreference": return { kind: record.kind, harness: record.harness, modelId: record.modelId };
     case "modelGroupDisclosure": return { kind: record.kind, groupId: record.groupId };
+    case "hiddenLimitAllowance": return record;
     case "globalPreference": return { key: record.preference.key, kind: record.kind };
     case "logicalProjectPreference": return { key: record.preference.key, kind: record.kind,
       logicalProjectId: record.logicalProjectId };
@@ -88,6 +89,9 @@ export function projectWorkbenchClientStateRows(
     add(row.revision, row.deleted, {
       kind: "modelGroupDisclosure", groupId: row.group_id, open: row.open === 1,
     });
+  }
+  for (const row of rows.hiddenLimitAllowances) {
+    add(row.revision, row.deleted, { kind: "hiddenLimitAllowance", harness: row.harness, models: row.models });
   }
   const byPosition = <Row extends { position: number }>(left: Row, right: Row) => left.position - right.position;
   const globalMarkTags = [...rows.globalMarkTags].sort(byPosition).map(({ color, name }) => ({ color, name }));

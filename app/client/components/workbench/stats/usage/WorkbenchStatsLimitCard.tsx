@@ -6,14 +6,16 @@
  *   fold into chips; pressing either swaps it as the card's height glides. An allowance inside a wider window takes its
  *   own colours, and that window's gauge marks the share it may still take. A mode row swaps the open gauges for their
  *   burndowns or the longest window's history; the title's tooltip names the account and when it was last read.
+ *   Middle-clicking a model allowance hides it: it stays a chip by default, marks an eye and takes no share of the wider
+ *   window's gauge.
  */
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
 import { LIMIT_BAR_SURFACES, LimitConcern, LimitTone } from "../../../../workbench/limit-tones";
 import {
   compareLimitRelevance, formatLimitMomentExact, isLimitConcerning, limitMoment, windowPace, windowVerdict,
-} from "../../../../workbench/rate-limit-pace";
+} from "workbench-shared/workbench/provider/rate-limit-pace";
 import RateLimitMoment, { RateLimitMomentDetails } from "../../RateLimitMoment";
 import RadioRow from "../../../ui/RadioRow";
 import Sparkline from "../../../ui/Sparkline";
@@ -22,6 +24,8 @@ import { formatRateLimitIdentity } from "../../../../workbench/rate-limit-displa
 import RateLimitIdentityLabel from "../../RateLimitIdentityLabel";
 import RateLimitPaceTrend from "../../RateLimitPaceTrend";
 import useHeightTransition from "../../thread-view/use-height-transition";
+import useHiddenLimitAllowances from "../../../../workbench/use-hidden-limit-allowances";
+import { EyeOffIcon } from "../../workbench-icons";
 import WorkbenchAccountName from "../../WorkbenchAccountName";
 import { formatPercent } from "../stats-formatters";
 import type { LimitAccountName, LimitWindowState } from "./stats-limit-usage";
@@ -43,6 +47,33 @@ function concernOf({ window, spentPerDay }: LimitCardWindow, now: number, parent
 /** A window's bar colours: its own family when it is an allowance inside a wider window. */
 function toneOf(card: LimitCardWindow, now: number, parent: LimitCardWindow | null) {
   return LimitTone.of(concernOf(card, now, parent), Boolean(parent));
+}
+
+/** A model allowance's hide toggle; null for windows every model spends, which never hide. */
+interface AllowanceControl { hidden: boolean; toggle(): void }
+
+function AllowanceIcon({ control }: { control: AllowanceControl | null }) {
+  return control?.hidden ? <EyeOffIcon className="shrink-0" size={12} /> : null;
+}
+
+function allowanceHint(control: AllowanceControl) {
+  return control.hidden ? "Middle-click to show again" : "Middle-click to hide";
+}
+
+/** Middle-click toggles the hide; its press would otherwise start the browser's autoscroll. */
+function allowanceGesture(control: AllowanceControl | null) {
+  if (!control) return {};
+  return {
+    onMouseDown: (event: MouseEvent) => {
+      if (event.button === 1) event.preventDefault();
+    },
+    onAuxClick: (event: MouseEvent) => {
+      if (event.button !== 1) return;
+      event.preventDefault();
+      event.stopPropagation();
+      control.toggle();
+    },
+  };
 }
 
 /** The moment that matters, the runout and dates on hover; a draining refill reads brighter. */
@@ -76,7 +107,9 @@ function Readout({ card, now, parent }: { card: LimitCardWindow; now: number; pa
 }
 
 /** Left over time: readings, the even pace to the reset, and where the current pace heads. */
-function Burndown({ card, fold, now, parent }: { card: LimitCardWindow; fold: () => void; now: number; parent: LimitCardWindow | null }) {
+function Burndown({ card, control, fold, now, parent }: {
+  card: LimitCardWindow; control: AllowanceControl | null; fold: () => void; now: number; parent: LimitCardWindow | null;
+}) {
   const { window, history } = card;
   const refilling = Boolean(window.refill);
   const endsAt = refilling ? now : window.resetsAt ?? now;
@@ -95,13 +128,17 @@ function Burndown({ card, fold, now, parent }: { card: LimitCardWindow; fold: ()
       <div className="flex items-baseline justify-between gap-2 text-[0.74rem] tabular-nums">
         <button
           aria-label={`Fold ${window.label}`}
-          className="cursor-pointer rounded-sm font-medium text-text outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
+          className={`
+            inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium text-text outline-none
+            focus-visible:ring-2 focus-visible:ring-accent-soft
+          `}
           onClick={(event) => {
             event.stopPropagation();
             fold();
           }}
           type="button"
-        >{window.label}</button>
+          {...(control ? tooltip(allowanceHint(control)) : {})}
+        ><AllowanceIcon control={control} />{window.label}</button>
         <span className="inline-flex items-center gap-1.5 text-fg/muted"><Readout card={card} now={now} parent={parent} /></span>
       </div>
       <svg aria-hidden="true" className={`block h-10 w-full overflow-visible ${toneOf(card, now, parent).text}`} preserveAspectRatio="none" viewBox="0 0 100 100">
@@ -127,10 +164,12 @@ function Burndown({ card, fold, now, parent }: { card: LimitCardWindow; fold: ()
 }
 
 /** A folded window; pressing it opens the full gauge again. It eases in where it lands. */
-function Chip({ card, now, open, parent }: { card: LimitCardWindow; now: number; open: () => void; parent: LimitCardWindow | null }) {
+function Chip({ card, control, now, open, parent }: {
+  card: LimitCardWindow; control: AllowanceControl | null; now: number; open: () => void; parent: LimitCardWindow | null;
+}) {
   return (
     <button
-      aria-label={`Open ${card.window.label}`}
+      aria-label={`Open ${card.window.label}${control?.hidden ? ", hidden" : ""}`}
       className={`
         inline-flex cursor-pointer items-center gap-1 rounded-md bg-fg/5 px-1.5 text-[0.7rem] tabular-nums text-fg/muted
         transition-[opacity,scale,background-color] duration-surface ease-surface hover:bg-fg/10
@@ -138,8 +177,10 @@ function Chip({ card, now, open, parent }: { card: LimitCardWindow; now: number;
       `}
       onClick={open}
       type="button"
+      {...allowanceGesture(control)}
+      {...(control ? tooltip(allowanceHint(control)) : {})}
     >
-      {card.window.label} <Left card={card} now={now} parent={parent} />
+      <AllowanceIcon control={control} />{card.window.label} <Left card={card} now={now} parent={parent} />
       <RateLimitPaceTrend now={now} spentPerDay={card.spentPerDay} window={card.window} />
     </button>
   );
@@ -163,15 +204,29 @@ function innerMarks(card: LimitCardWindow, inner: readonly LimitCardWindow[], no
  * The window that stops use first and any other worrying window open by default; pressing one swaps it. Like the
  * composer's surfaces, the list's height glides to what it now holds while opened windows and chips ease in.
  */
-function Windows({ history, mode, now, windows }: {
-  history: ReactNode; mode: Mode; now: number; windows: readonly LimitCardWindow[];
+function Windows({ harness, history, mode, now, windows }: {
+  harness: WorkbenchHarness; history: ReactNode; mode: Mode; now: number; windows: readonly LimitCardWindow[];
 }) {
   const list = useRef<HTMLUListElement>(null);
   const [shown, setShown] = useState<Readonly<Record<string, boolean>>>({});
-  const marksOf = (card: LimitCardWindow) => innerMarks(card, windows.filter((other) => other.window.within?.key === card.window.key), now);
+  const allowances = useHiddenLimitAllowances();
+  const hidden = (card: LimitCardWindow) => allowances.hides(harness, card.window);
+  // Toggling drops any open or fold choice, so the window lands where its new default puts it.
+  const controlOf = (card: LimitCardWindow): AllowanceControl | null => card.window.models && (allowances.canToggle || hidden(card))
+    ? {
+      hidden: hidden(card),
+      toggle: () => {
+        allowances.toggle(harness, card.window);
+        setShown(({ [card.window.key]: _choice, ...rest }) => rest);
+      },
+    }
+    : null;
+  // A hidden allowance takes no share of the wider window's gauge, so that window reads as if it stood alone.
+  const marksOf = (card: LimitCardWindow) => innerMarks(card, windows.filter((other) => other.window.within?.key === card.window.key && !hidden(other)), now);
   const parentOf = (card: LimitCardWindow) => windows.find(({ window }) => window.key === card.window.within?.key) ?? null;
   const ranked = [...windows].sort((left, right) => compareLimitRelevance(left, right, now));
-  const opensByDefault = (card: LimitCardWindow) => card === ranked[0] || isLimitConcerning(card.window, now, card.spentPerDay);
+  const leading = ranked.find((card) => !hidden(card));
+  const opensByDefault = (card: LimitCardWindow) => !hidden(card) && (card === leading || isLimitConcerning(card.window, now, card.spentPerDay));
   const isOpen = (card: LimitCardWindow) => shown[card.window.key] ?? opensByDefault(card);
   const show = (card: LimitCardWindow, open: boolean) => setShown((current) => ({ ...current, [card.window.key]: open }));
   const opened = ranked.filter(isOpen);
@@ -182,30 +237,40 @@ function Windows({ history, mode, now, windows }: {
       className={`m-0 space-y-2 p-0 transition-[height] duration-surface ease-surface motion-reduce:transition-none ${LIMIT_BAR_SURFACES.gauge}`}
       ref={list}
     >
-      {mode === "history" ? <li className="list-none">{history}</li> : opened.map((card) => (
+      {mode === "history" ? <li className="list-none">{history}</li> : opened.map((card) => {
+        const control = controlOf(card);
         // The whole open window folds back into its chip; its label is the same control for keyboards.
-        <li
-          className={`
-            -mx-1.5 cursor-pointer list-none rounded-md px-1.5 py-0.5 hover:bg-fg/5
-            transition-[opacity,translate,background-color] duration-surface ease-surface
-            starting:(-translate-y-1 opacity-0) motion-reduce:transition-none
-          `}
-          key={card.window.key}
-          onClick={() => show(card, false)}
-        >
-          {mode === "burndown" ? <Burndown card={card} fold={() => show(card, false)} now={now} parent={parentOf(card)} /> : (
-            <WorkbenchStatsLimitMeter
-              label={card.window.label} marks={marksOf(card).marks} marksNote={marksOf(card).note} now={now}
-              onLabelPress={{ action: "Fold", press: () => show(card, false) }}
-              readout={<Readout card={card} now={now} parent={parentOf(card)} />}
-              tone={toneOf(card, now, parentOf(card))} window={card.window}
-            />
-          )}
-        </li>
-      ))}
+        return (
+          <li
+            className={`
+              -mx-1.5 cursor-pointer list-none rounded-md px-1.5 py-0.5 hover:bg-fg/5
+              transition-[opacity,translate,background-color] duration-surface ease-surface
+              starting:(-translate-y-1 opacity-0) motion-reduce:transition-none
+            `}
+            key={card.window.key}
+            onClick={() => show(card, false)}
+            {...allowanceGesture(control)}
+          >
+            {mode === "burndown" ? (
+              <Burndown card={card} control={control} fold={() => show(card, false)} now={now} parent={parentOf(card)} />
+            ) : (
+              <WorkbenchStatsLimitMeter
+                label={card.window.label} marks={marksOf(card).marks} marksNote={marksOf(card).note} now={now}
+                labelHint={control ? allowanceHint(control) : undefined}
+                labelIcon={<AllowanceIcon control={control} />}
+                onLabelPress={{ action: "Fold", press: () => show(card, false) }}
+                readout={<Readout card={card} now={now} parent={parentOf(card)} />}
+                tone={toneOf(card, now, parentOf(card))} window={card.window}
+              />
+            )}
+          </li>
+        );
+      })}
       {chips.length ? (
         <li className="flex list-none flex-wrap gap-1.5">
-          {chips.map((card) => <Chip card={card} key={card.window.key} now={now} open={() => show(card, true)} parent={parentOf(card)} />)}
+          {chips.map((card) => (
+            <Chip card={card} control={controlOf(card)} key={card.window.key} now={now} open={() => show(card, true)} parent={parentOf(card)} />
+          ))}
         </li>
       ) : null}
     </ul>
@@ -271,7 +336,7 @@ export default function WorkbenchStatsLimitCard({
           <div className="relative h-12 [--hue-chroma:50%]"><Sparkline className="text-hue-210" values={history} /></div>
           <p className="m-0 text-[0.66rem] text-fg/muted">{historyTitle}</p>
         </>}
-        mode={mode} now={now} windows={windows}
+        harness={harness} mode={mode} now={now} windows={windows}
       />
     </div>
   );
