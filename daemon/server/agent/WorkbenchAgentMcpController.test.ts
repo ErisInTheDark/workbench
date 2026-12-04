@@ -2394,7 +2394,10 @@ test("only Workbench-root callers read stats across projects", async () => {
 });
 
 /** `printed` is what each command printed before a stop ends it, carried on the stop as the shell runner does. */
-async function yieldingShellServer(yieldsLongWaits = false, printed?: string) {
+async function yieldingShellServer(
+  yieldsLongWaits = false, printed?: string,
+  checkToolGuards?: WorkbenchAgentMcpControllerOptions["checkToolGuards"],
+) {
   const requestRegistry = new WorkbenchAgentMcpRequestRegistry();
   const threadId = WorkbenchThreadIdSchema.parse("thread");
   const finished: Array<{ tool: string; result: ProviderToolResult }> = [];
@@ -2417,6 +2420,7 @@ async function yieldingShellServer(yieldsLongWaits = false, printed?: string) {
   };
   const controller = new WorkbenchAgentMcpController({
     tools: () => tools, daemonOrigin: "http://127.0.0.1:4500", requestRegistry,
+    ...(checkToolGuards ? { checkToolGuards } : {}),
     executeShell: async (_run, signal) => await new Promise((resolve, reject) => {
       runs.push(resolve);
       runStarted.resolve();
@@ -2545,6 +2549,40 @@ test("shell_stop ends the agent's own yielded shell like a user stop and hands b
     assert.deepEqual(row?.structuredContent, { shellId }, "the stopped row still records that it yielded");
     const again = await client.callTool({ name: "shell_wait", arguments: { shellId } });
     assert.equal(again.isError, true, "a stopped shell's result was already handed back");
+  } finally {
+    await close();
+  }
+});
+
+test("thread guards refuse shell, shell_wait and shell_stop on their own input before anything runs", async () => {
+  const guarded: Array<{ tool: string; input: object }> = [];
+  let refusing = new Set(["shell"]);
+  const { client, close, fireNextDeadline, runs } = await yieldingShellServer(false, undefined, async (_threadId, tool, input) => {
+    guarded.push({ tool, input });
+    return refusing.has(tool) ? `Tool guard \`gate\` refused ${tool} (exit 1):\nlanes idle` : null;
+  });
+  try {
+    const refused = await client.callTool({ name: "shell", arguments: { command: "pnpm run agents:oracle" } });
+    assert.equal(refused.isError, true);
+    assert.match(responseText(refused), /refused shell \(exit 1\):\nlanes idle/u);
+    assert.equal(runs.length, 0, "a refused shell never starts");
+    assert.equal((guarded[0]?.input as { command?: string }).command, "pnpm run agents:oracle");
+
+    refusing = new Set(["shell_wait", "shell_stop"]);
+    const call = client.callTool({ name: "shell", arguments: { command: "build", yield_ms: 1_000 } });
+    await fireNextDeadline();
+    const { shellId } = (await call).structuredContent as { shellId: string };
+    for (const tool of ["shell_wait", "shell_stop"]) {
+      const waited = await client.callTool({ name: tool, arguments: { shellId } });
+      assert.equal(waited.isError, true, tool);
+      assert.match(responseText(waited), new RegExp(`refused ${tool} \\(exit 1\\)`, "u"));
+      assert.deepEqual(guarded.at(-1), { tool, input: { shellId } });
+    }
+
+    refusing = new Set();
+    const collected = client.callTool({ name: "shell_wait", arguments: { shellId } });
+    runs[0]!({ exitCode: 0, stdout: "built", stderr: "" });
+    assert.match(responseText(await collected), /Exit code: 0\nOutput:\nbuilt/u, "refused waits left the shell running and collectable");
   } finally {
     await close();
   }

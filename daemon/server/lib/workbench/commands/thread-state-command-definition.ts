@@ -1,10 +1,12 @@
 /*
  * Exports:
  * - WorkbenchThreadStateRequestSchema: validate one managed caller's thread_state call.
- * - WORKBENCH_THREAD_STATE_COMMANDS: expose the thread_state tool through MCP and CLI.
+ * - WORKBENCH_THREAD_STATE_COMMANDS: expose the thread_state tool through MCP and CLI, refusing guards on ids no guard can check.
  */
 import { z } from "workbench-shared/schema";
-import { ThreadStateSchema } from "workbench-shared/workbench/thread/workflow-modes";
+import { WORKBENCH_SHELL_STOP_MCP_TOOL_NAME, WORKBENCH_SHELL_WAIT_MCP_TOOL_NAME } from "workbench-shared/workbench/commands/workbench-shell-command";
+import { THREAD_STATE_TOOL, ThreadStateSchema, type ThreadState } from "workbench-shared/workbench/thread/workflow-modes";
+import { describeUnknownWorkbenchToolId } from "../instructions/tool-reference-markup";
 import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
 
@@ -19,6 +21,17 @@ function parseGuardFlag(value: string) {
   const split = value.indexOf("=");
   if (split < 1) throw new Error(`--guard takes <tool,tool>=<command>: ${value}`);
   return { tools: value.slice(0, split).split(",").map(tool => tool.trim()).filter(Boolean), command: value.slice(split + 1) };
+}
+
+/** A guard on an id no call dispatches under would never run, so registering it fails instead of enforcing nothing. */
+function refuseUnguardableTools(guards: ThreadState["guards"], knownToolIds: ReadonlySet<string>) {
+  const guardable = new Set([...knownToolIds, WORKBENCH_SHELL_WAIT_MCP_TOOL_NAME, WORKBENCH_SHELL_STOP_MCP_TOOL_NAME]);
+  guardable.delete(THREAD_STATE_TOOL);
+  const problems = [...new Set((guards ?? []).flatMap(guard => guard.tools))].flatMap(tool => {
+    if (tool === THREAD_STATE_TOOL) return [`${JSON.stringify(tool)} is never guarded, so guards can always be cleared.`];
+    return guardable.has(tool) ? [] : [describeUnknownWorkbenchToolId(tool, guardable)];
+  });
+  if (problems.length) throw new Error(`Guards can check only Workbench tools:\n- ${problems.join("\n- ")}`);
 }
 
 const threadState = defineWorkbenchAgentCommand({
@@ -53,6 +66,7 @@ const threadState = defineWorkbenchAgentCommand({
     });
   },
   buildRequest(input, context) {
+    refuseUnguardableTools(input.guards, context.knownToolIds);
     return postWorkbenchAgentCommand("/internal/thread-state", { state: input, ...managedWorkbenchAgentCommandBody(context) });
   },
 });

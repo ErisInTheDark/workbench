@@ -5,6 +5,7 @@
  * - WORKBENCH_TOOL_REFERENCE_TAG/isJsonObjectText: the sticky `<tool id args>` pattern and its args check, shared with instruction files.
  * - hasWorkbenchToolReferences: whether text may hold tool markup, so callers skip catalogue reads.
  * - findWorkbenchToolReferenceProblems: send-time problems with markup outside code: malformed tags, unknown ids and non-object args.
+ * - describeUnknownWorkbenchToolId: how to fix an id no known tool answers to, pointing harness-prefixed names at their bare id.
  * - replaceWorkbenchToolReferences: render each well-formed reference outside code; malformed or unrendered markup stays as written.
  */
 import { closesMarkdownFence, readMarkdownFence, skipMarkdownCodeSpan, type MarkdownFence } from "./markdown-code";
@@ -88,6 +89,14 @@ export function hasWorkbenchToolReferences(text: string) {
   return text.includes("<tool");
 }
 
+export function describeUnknownWorkbenchToolId(id: string, knownToolIds: ReadonlySet<string>) {
+  const bare = id.replace(HARNESS_PREFIX, "");
+  const hint = bare !== id && knownToolIds.has(bare)
+    ? `use ${JSON.stringify(bare)}`
+    : "name tools by their bare Workbench id, such as \"git_arc_status\"";
+  return `Unknown Workbench tool id ${JSON.stringify(id)}; ${hint}.`;
+}
+
 export function findWorkbenchToolReferenceProblems(text: string, knownToolIds: ReadonlySet<string>): string[] {
   const problems = new Set<string>();
   for (const tag of scanToolReferences(text)) {
@@ -98,11 +107,7 @@ export function findWorkbenchToolReferenceProblems(text: string, knownToolIds: R
     }
     const { id } = tag.reference;
     if (!knownToolIds.has(id)) {
-      const bare = id.replace(HARNESS_PREFIX, "");
-      const hint = bare !== id && knownToolIds.has(bare)
-        ? `use ${JSON.stringify(bare)}`
-        : "name tools by their bare Workbench id, such as \"git_arc_status\"";
-      problems.add(`Unknown Workbench tool id ${JSON.stringify(id)}; ${hint}.`);
+      problems.add(describeUnknownWorkbenchToolId(id, knownToolIds));
     } else if (!tag.argsValid) {
       problems.add(`Tool markup args for ${JSON.stringify(id)} must be one JSON object.`);
     }

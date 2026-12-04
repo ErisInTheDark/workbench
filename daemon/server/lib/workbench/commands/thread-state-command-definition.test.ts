@@ -21,3 +21,17 @@ test("CLI and MCP calls dispatch the same thread state change", async () => {
   );
   await assert.rejects(command.buildRequestFromCli(["--status", "done"], context));
 });
+
+test("guards may name only tools a guard can check", async () => {
+  const command = WORKBENCH_THREAD_STATE_COMMANDS[0];
+  const context = {
+    callerHarness: "claude", callerThreadId: "thread", cwd: ".", knownToolIds: new Set(["shell", "subagent_wait", "thread_state"]),
+    workbenchOrigin: null, workbenchRoot: false,
+  };
+  const guard = (...tools: string[]) => ({ guards: [{ tools, command: "gate" }] });
+  await command.buildRequestFromJson(guard("shell", "shell_wait", "shell_stop", "subagent_wait"), context);
+  await command.buildRequestFromJson({ guards: [] }, context);
+  await assert.rejects(command.buildRequestFromJson(guard("shell", "mcp__wb__shell"), context), /"mcp__wb__shell".*use "shell"/u);
+  await assert.rejects(command.buildRequestFromCli(["--guard", "Bash=gate"], context), /"Bash"/u);
+  await assert.rejects(command.buildRequestFromJson(guard("thread_state"), context), /"thread_state"/u);
+});

@@ -790,7 +790,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       registration.unregister();
       return { kind: "result", result: await this.finishTranscript(tools, started.reference, this.shellWaitFailure(error, signal)) };
     }
-    const denial = await this.readModeToolDenial(threadId, call.name, input);
+    const denial = await this.refuseShellCall(threadId, call.name, input);
     if (denial) {
       registration.unregister();
       return { kind: "result", result: await this.finishTranscript(tools, started.reference, { isError: true, content: [{ type: "text", text: denial }] }) };
@@ -805,6 +805,11 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
         unregister: registration.unregister,
       },
     };
+  }
+
+  /** Shell tools bypass command definitions, so they apply the mode and the thread's guards here. */
+  private async refuseShellCall(threadId: string, toolName: string, input: object) {
+    return await this.readModeToolDenial(threadId, toolName, input) ?? await this.checkToolGuards(threadId, toolName, input);
   }
 
   /** A missing or foreign shell id is the agent's mistake, not a Workbench failure, so it is not logged. */
@@ -849,8 +854,8 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       kind: "result", result: await this.finishTranscript(tools, started.reference, this.shellFailure(error, signal)),
     });
     // The recorded call already names its Workbench thread; unrecorded shells have no thread to restrict.
-    const denial = started.reference ? await this.readModeToolDenial(started.reference.threadId, WORKBENCH_SHELL_MCP_TOOL_NAME) : null;
-    if (denial) return await finishFailure(new Error(denial), call.signal);
+    const denial = started.reference ? await this.refuseShellCall(started.reference.threadId, WORKBENCH_SHELL_MCP_TOOL_NAME, input) : null;
+    if (denial) return { kind: "result", result: await this.finishTranscript(tools, started.reference, { isError: true, content: [{ type: "text", text: denial }] }) };
     let limit: WorkbenchAgentMcpShellLimit | null;
     try {
       limit = started.reference ? await this.readShellLimit(started.reference.threadId, input.command) : null;
