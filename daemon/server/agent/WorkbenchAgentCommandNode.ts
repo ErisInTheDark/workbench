@@ -5,7 +5,9 @@
  */
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../daemon-runtime-objects";
-import { WorkbenchRequestUserInputCommandSchema } from "../lib/workbench/commands/questionnaire-command-definition";
+import {
+  WorkbenchQuestionnaireCommandSchema, type WorkbenchRequestUserInputCommandInput,
+} from "../lib/workbench/commands/questionnaire-command-definition";
 import { WorkbenchCompactionRequestSchema } from "../lib/workbench/commands/compaction-command-definitions";
 import { WorkbenchStoreCommandRequestSchema } from "../lib/workbench/commands/store-command-definitions";
 import { WorkbenchTodoRequestSchema } from "../lib/workbench/commands/todo-command-definitions";
@@ -284,6 +286,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       setStatus: async ({ cwd, threadId }, status) => {
         await managedThread("workbench/thread/status", { callerThreadId: threadId, cwd, status });
       },
+      readOpenBackgroundQuestionnaires: async threadId => (await build.get("backgroundQuestionnaires").read(threadId)).map(({ id }) => id),
       readTurnItems: async (threadId, signal) => {
         const snapshot = await transcript.read({ threadId, turnLimit: 1 });
         signal.throwIfAborted();
@@ -391,14 +394,42 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       executeBrowseRequest: context.executeBrowseRequest,
       executeGitArcRequest: async (body, signal, lifetimeSignal, waitPhase) => await gitArc.executeRequest(body, signal, lifetimeSignal, waitPhase),
       executeQuestionnaireRequest: async (body, signal) => {
-        const request = WorkbenchRequestUserInputCommandSchema.parse(body);
+        const request = WorkbenchQuestionnaireCommandSchema.parse(body);
         const { identity } = await nativeTarget(request.callerThreadId, request.cwd);
-        try {
-          return Response.json(await questionnaires.request({ ...request, callerThreadId: identity.threadId }, signal));
-        } catch (error) {
-          if (!UserAvailability.isAway(error)) throw error;
-          return Response.json({ error: error.message }, { status: 409 });
+        const threadId = identity.threadId;
+        const backgroundQuestionnaires = build.get("backgroundQuestionnaires");
+        /** Background refusals and unknown ids are the agent's to read, never a failed call. */
+        const agentFacing = async (run: () => Promise<Response>) => {
+          try { return await run(); }
+          catch (error) {
+            if (signal.aborted) throw error;
+            return plainText(`${error instanceof Error ? error.message : String(error)}\n`, 400);
+          }
+        };
+        const blocking = async (requestKey: string | undefined, questions: WorkbenchRequestUserInputCommandInput["questions"], confirm: true | undefined) => {
+          try {
+            return Response.json(await questionnaires.request({
+              cwd: request.cwd, callerThreadId: threadId, questions, ...requestKey ? { requestKey } : {},
+              ...confirm ? { confirmBlockUntilUserAvailability: true } : {},
+            }, signal));
+          } catch (error) {
+            if (!UserAvailability.isAway(error)) throw error;
+            return Response.json({ error: error.message }, { status: 409 });
+          }
+        };
+        if (request.action === "cancel") return await agentFacing(async () => plainText(await backgroundQuestionnaires.renderCancel(threadId, request.ids)));
+        if (request.action === "wait") {
+          // The row stays, marked waiting, until the answer resolves it, so a reload replays this wait with the same questions.
+          const waited = await backgroundQuestionnaires.beginWait(threadId, request.id).catch((error: unknown) => error instanceof Error ? error : new Error(String(error)));
+          if (waited instanceof Error) return plainText(`${waited.message}\n`, 400);
+          return await blocking(waited.requestKey, waited.request.questions, request.confirmBlockUntilUserAvailability);
         }
+        if (request.background) {
+          const requestKey = request.requestKey;
+          if (!requestKey) throw new Error("A background questionnaire needs its request key.");
+          return await agentFacing(async () => plainText(await backgroundQuestionnaires.renderAsk({ threadId, requestKey, questions: request.questions })));
+        }
+        return await blocking(request.requestKey, request.questions, request.confirmBlockUntilUserAvailability);
       },
       executeThreadGitRequest: async (body, signal) => {
         signal.throwIfAborted();
@@ -876,7 +907,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload shared wb CLI and MCP command execution without replacing core state.",
   lifecycle: "atomic",
   provides: ["agentCommand"],
-  requires: ["daemonRequests", "database", "gitArc", "harnesses", "html", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadGit", "threadHandoffs", "threadInstructions", "threadSkills", "threadState", "threadTodos", "threadWorkflow", "toolGuards", "transcript", "threadIdentity", "vis", "web"],
+  requires: ["backgroundQuestionnaires", "daemonRequests", "database", "gitArc", "harnesses", "html", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadGit", "threadHandoffs", "threadInstructions", "threadSkills", "threadState", "threadTodos", "threadWorkflow", "toolGuards", "transcript", "threadIdentity", "vis", "web"],
   safeAll: true,
   scope: "server:commands",
 });

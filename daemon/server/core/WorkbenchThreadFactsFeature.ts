@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchThreadFactsFeature: build the thread-owned facts (activatable skills, components, instruction selection, goals, todos,
- *   addressed feedback, network history, vis sessions, sandboxed runs as a thread and agent context, which opens a fresh session with its
+ *   background questionnaires (cleared when their thread stops or settles), addressed feedback, network history, vis sessions, sandboxed runs as a thread and agent context, which opens a fresh session with its
  *   pending compaction handoff),
  *   fan their changes out to runtime observers and thread summaries, reset what a fresh native session was told, and answer which
  *   thread-owned work holds settlement.
@@ -48,6 +48,8 @@ import WorkbenchThreadGoalController from "../thread/WorkbenchThreadGoalControll
 import WorkbenchThreadInstructionSelectionController from "../thread/WorkbenchThreadInstructionSelectionController";
 import WorkbenchThreadSkillsController from "../thread/WorkbenchThreadSkillsController";
 import WorkbenchThreadTodoController from "../thread/WorkbenchThreadTodoController";
+import WorkbenchThreadBackgroundQuestionnaireController from "../thread/WorkbenchThreadBackgroundQuestionnaireController";
+import { HistoryQuerySchema } from "../database/history/history-query-contract";
 import type WorkbenchCoreThreadLookup from "./WorkbenchCoreThreadLookup";
 
 /** Bounds one component image fetch; kept snapshots and browser image requests have no caller signal. */
@@ -60,6 +62,7 @@ export default class WorkbenchThreadFactsFeature {
   readonly components: WorkbenchComponentsController;
   readonly goals: WorkbenchThreadGoalController;
   readonly todos: WorkbenchThreadTodoController;
+  readonly backgroundQuestionnaires: WorkbenchThreadBackgroundQuestionnaireController;
   readonly addressedFeedback: WorkbenchThreadAddressedFeedbackController;
   /**
    * Remote targets the user approved for each thread; changes refresh its networked-daemon summary fact, as does `refresh`
@@ -185,6 +188,17 @@ export default class WorkbenchThreadFactsFeature {
         ports.setSummaryFacts(threadId, { requiredTodoCount: todos.filter(({ required }) => required).length });
         ports.publishRuntime(threadId, { todos });
       },
+    });
+    const backgroundQuestionnaires = this.backgroundQuestionnaires = new WorkbenchThreadBackgroundQuestionnaireController({
+      store: command => database.executeThreadBackgroundQuestionnaires(command),
+      thread: async threadId => {
+        const identity = await lookup.identity(threadId);
+        return identity ? { threadId: identity.threadId, entry: await lookup.entry(identity.threadId) } : null;
+      },
+      latestNarrativeItemId: async threadId => (await database.queryHistory(HistoryQuerySchema.parse({
+        action: "read", view: "narrative", threads: [threadId], limit: 1,
+      }))).records.at(-1)?.itemId ?? null,
+      changed: (threadId, questionnaires) => ports.publishRuntime(threadId, { backgroundQuestionnaires: questionnaires }),
     });
     const visBrowseLifetime = this.#visBrowseLifetime;
     const workbenchRoot = path.resolve(import.meta.dirname, "..", "..", "..");
@@ -354,7 +368,7 @@ export default class WorkbenchThreadFactsFeature {
       collect: async (thread, trigger, signal) => await ports.eventRemovals()?.collect(thread, trigger, signal) ?? [],
     };
     const agentContext: WorkbenchAgentContextController = this.agentContext = new WorkbenchAgentContextController({
-      sources: [skills.contextSource, goals.contextSource, compactionHandoff, eventRemovals],
+      sources: [skills.contextSource, goals.contextSource, compactionHandoff, backgroundQuestionnaires.contextSource, eventRemovals],
       inject: async (thread, text, signal) => {
         if (!lease.isCurrent()) throw new Error("Agent context generation has retired.");
         return await providers().get(thread.harness).context?.inject({ threadId: thread.threadId, text }, signal) ?? "unsupported";
@@ -364,11 +378,26 @@ export default class WorkbenchThreadFactsFeature {
     });
   }
 
-  /** Compaction moved the thread to a fresh native session: its next admission re-sends skills and goal, and nothing was revealed to it. */
+  /**
+   * Compaction moved the thread to a fresh native session: its next admission re-sends skills, goal and open background
+   * questionnaires, and nothing was revealed to it.
+   */
   async observeFreshSession(threadId: string) {
     if (!this.#lease.isCurrent()) return;
     await this.skills.observeCompaction(threadId);
     if (this.#lease.isCurrent()) await this.goals.observeCompaction(threadId);
+    if (this.#lease.isCurrent()) await this.backgroundQuestionnaires.observeCompaction(threadId);
+  }
+
+  /** Stopping or completing a thread drops its background questionnaires; interruption keeps them. */
+  clearBackgroundQuestionnairesOnEnd(subscribe: (listener: (projectId: string, entry: WorkbenchThreadSidebarEntry) => void) => () => void) {
+    this.#stops.push(subscribe((_projectId, entry) => {
+      if (!this.#lease.isCurrent() || entry.entryKind === "draft") return;
+      if (entry.lifecycle.kind !== "stopped" && !entry.lifecycle.settled) return;
+      void this.backgroundQuestionnaires.clear(entry.threadId).catch(error => logProcess({
+        source: "THREAD", subject: `${entry.threadId} background questionnaire clear`, status: "failed", error,
+      }));
+    }));
   }
 
   /** The skills a thread's messages can activate: its project's catalog, as the composer reads it. */

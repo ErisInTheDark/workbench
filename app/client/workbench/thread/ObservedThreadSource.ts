@@ -96,7 +96,8 @@ function statusOf(entry: ThreadEntry) {
       : "idle";
 }
 
-function headOf(entry: ThreadEntry, runtime: ThreadRuntime | undefined, cwd: string): ThreadHead {
+/** `answering`: request keys whose admitted answer shows in the thread, so they no longer ask. */
+function headOf(entry: ThreadEntry, runtime: ThreadRuntime | undefined, cwd: string, answering?: ReadonlySet<string>): ThreadHead {
   const settings = entry.profile?.settings;
   return {
     id: entry.threadId, harness: entry.provider, isDraft: false, name: entry.title,
@@ -111,6 +112,10 @@ function headOf(entry: ThreadEntry, runtime: ThreadRuntime | undefined, cwd: str
     goal: runtime?.goal ?? null,
     skills: runtime?.skills ?? [],
     todos: runtime?.todos ?? [],
+    // Unknown until the runtime arrives, so a kept draft is never mistaken for one whose questionnaire was cancelled.
+    ...(runtime ? {
+      backgroundQuestionnaires: (runtime.backgroundQuestionnaires ?? []).filter(({ requestKey }) => !answering?.has(requestKey)),
+    } : {}),
     addressedFeedback: runtime?.addressedFeedback ?? [],
     taskSlices: runtime?.taskSlices ?? [],
     networkHistory: runtime?.networkHistory ?? [],
@@ -278,8 +283,11 @@ export default function createObservedThreadSource(
     }
     const runtime = state.observation?.runtime ?? {};
     const current = projection();
+    // An admitted answer shows in the thread, so its questionnaire no longer asks.
+    const answering = new Set(current?.steerEntries.flatMap(steer => isQuestionnaireAnswerHold(steer) && steer.status !== "dismissed"
+      && steer.clientUserMessageId ? [steer.clientUserMessageId] : []));
     // Without a transcript the owning project's root stands in: Git arc endpoints resolve the project from cwd.
-    const head = entry ? headOf(entry, runtime[threadId], current?.thread.cwd || ports.projectRootPath?.() || "") : null;
+    const head = entry ? headOf(entry, runtime[threadId], current?.thread.cwd || ports.projectRootPath?.() || "", answering) : null;
     // Proposal reads are demand-driven, so summary leases (such as tooltips) read only the cards they show.
     gitArc.sync(entry, head?.cwd || null);
     gitArcClaims.sync(entry, views && head?.cwd ? head.cwd : null);
@@ -293,9 +301,7 @@ export default function createObservedThreadSource(
     // The observation computes intersections for its root only.
     const claimIntersections = entry?.entryKind === "thread" ? state.observation?.claimIntersections ?? null : null;
     const asked = pendingOf(entry, runtime[threadId]);
-    // An admitted answer shows in the thread, so the composer no longer asks.
-    const pendingQuestionnaire = asked && current?.steerEntries.some(steer => isQuestionnaireAnswerHold(steer)
-      && steer.clientUserMessageId === asked.requestKey && steer.status !== "dismissed") ? null : asked;
+    const pendingQuestionnaire = asked && answering.has(asked.requestKey) ? null : asked;
     publish({
       summary: {
         status: failure ? "failed" : entry ? "ready" : "loading", error: failure, head, entry,
@@ -327,6 +333,12 @@ export default function createObservedThreadSource(
   const readPending = () => {
     const { state, entry } = readEntry();
     return pendingOf(entry, state.observation?.runtime?.[threadId]);
+  };
+  /** A background questionnaire answered like a pending one; nothing in the transcript places it. */
+  const readBackground = (requestKey: string) => {
+    const background = readEntry().state.observation?.runtime?.[threadId]?.backgroundQuestionnaires
+      ?.find(questionnaire => questionnaire.requestKey === requestKey);
+    return background ? { requestKey, request: background.request, itemId: null, turnId: null } : null;
   };
 
   return {
@@ -415,8 +427,9 @@ export default function createObservedThreadSource(
         catch (error) { throw new Error(sanitize(error instanceof Error ? error.message : String(error)).slice(0, 300)); }
       },
       async submitQuestionnaire(response, options = {}) {
-        const durable = readPending();
-        if (!durable) throw new Error("There is no pending question for this thread.");
+        const pending = readPending();
+        const durable = !options.requestKey || options.requestKey === pending?.requestKey ? pending : readBackground(options.requestKey);
+        if (!durable) throw new Error(options.requestKey ? "That question is no longer open." : "There is no pending question for this thread.");
         if (isWorkbenchApprovalRequest(durable.request) && !hasWorkbenchApprovalDecisionSelection(durable.request, response)) {
           throw new Error("Choose one of the approval options before submitting.");
         }

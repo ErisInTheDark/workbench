@@ -1111,6 +1111,8 @@ export interface WorkbenchQuestionnaireDraft {
   attachments: WorkbenchThreadComposerAttachmentDraft[];
   customValues: Record<string, string>;
   selectedValues: Record<string, string[]>;
+  /** The questions a status-row questionnaire's draft answers; absent from every other draft. */
+  source?: import("./state/workbench-client-state.ts").WorkbenchQuestionnaireDraftSource | null;
   updatedAt: number;
 }
 

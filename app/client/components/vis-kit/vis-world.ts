@@ -2,7 +2,7 @@
  * Exports:
  * - VisWorldInput/VisWorldDaemon/VisWorldThread: a declarative fake workspace for vis mockups: devices (the first is this
  *   tab's), projects with folders per device,
- *   git facts, sidebar threads (any status, settled, archived, snoozed, event-listening, with claims and todos), saved
+ *   git facts, sidebar threads (any status, settled, archived, snoozed, event-listening, with claims, todos and plan overlaps with other threads), saved
  *   sidebar folders and stats sections.
  * - VisWorldPayload: one observation payload as the app server would publish it, minus its subscription envelope.
  * - default VisWorld: resolve an input into stable ids, answer workspace queries, daemon commands, thread actions,
@@ -112,6 +112,8 @@ export interface VisWorldThread {
   requiredTodos?: number;
   /** Holds MCP event subscriptions; reads as waiting for events unless working. */
   listening?: boolean;
+  /** Its plan's files that other threads claim (`active`) or plan to claim, by thread id. */
+  overlaps?: Array<{ thread: string; paths: string[]; planned?: boolean }>;
 }
 
 type VisThread = { folder: Folder; row: WorkbenchThreadSidebarThreadRow; key: string; requiredTodos: number };
@@ -485,7 +487,18 @@ export default class VisWorld {
       })) };
       case "thread": {
         const thread = this.thread(query.threadId);
-        return { ...current, kind: "thread", data: null, runtime: {}, owner: thread ? {
+        const overlaps = this.input.threads?.find(item => item.id === query.threadId)?.overlaps;
+        const matches = (planned: boolean) => (overlaps ?? []).filter(overlap => Boolean(overlap.planned) === planned)
+          .map(overlap => ({ threadId: WorkbenchThreadIdSchema.parse(overlap.thread), paths: overlap.paths }));
+        // Only the facts a mockup feeds are observed; a thread without them stays as bare as before.
+        const data = thread && overlaps ? {
+          claimIntersections: { plan: { active: matches(false), planned: matches(true) }, stashed: null },
+          // A sidebar row's lean arc and plan are not an entry's full ones, and no mockup reads them from here yet.
+          entries: [{ ...thread.row, gitArc: null, gitArcPlan: null }], error: null, freshness: "fresh" as const, projectId: thread.folder.projectId, revision: 1,
+          subscriptionId: uuid(3, 1), target: { kind: "provider" as const, threadId: thread.row.threadId },
+          updateKind: "threadObservation" as const, version: 2 as const,
+        } : null;
+        return { ...current, kind: "thread", data, runtime: {}, owner: thread ? {
           phase: "current", logicalProjectId: thread.folder.logicalProjectId,
           location: { daemonId: thread.folder.daemon.id, projectId: thread.folder.projectId },
           identity: { provider: thread.row.provider, projectId: thread.folder.projectId, threadId: thread.row.threadId },

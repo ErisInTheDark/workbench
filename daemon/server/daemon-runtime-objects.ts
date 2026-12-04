@@ -155,6 +155,7 @@ export interface DaemonRuntimeObjects {
   toolGuards: import("./agent/WorkbenchToolGuards").default;
   threadInstructions: import("./thread/WorkbenchThreadInstructionBuilder").default;
   threadTodos: import("./thread/WorkbenchThreadTodoController").default;
+  backgroundQuestionnaires: import("./thread/WorkbenchThreadBackgroundQuestionnaireController").default;
   taskSlices: import("./thread/WorkbenchTaskSliceController").default;
   mcpServers: import("./mcp-servers/WorkbenchMcpServerController").default;
   vis: import("./vis/WorkbenchVisController").default;

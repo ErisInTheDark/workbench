@@ -2,6 +2,7 @@
  * Exports:
  * - ThreadRecallWalk: which way a history page reads from its anchor.
  * - threadRecallTurnCommand: the exact command reading one turn.
+ * - threadRecallAroundCommand: the exact command reading one record with its neighbours.
  * - ThreadRecallPage: a rendered page's Markdown and the structured result describing what it shows.
  * - renderThreadRecallHistory: fit one chronological narrative window into the response budget, splitting an oversized
  *   record at newline-preferred offsets, with exact older/newer continuation commands and adjacent-turn links.
@@ -45,6 +46,11 @@ function historyCommand(threadId: string, kinds: readonly WorkbenchThreadRecallK
 /** The command that reads one turn, recovering it when retention expired it. */
 export function threadRecallTurnCommand(threadId: string, turn: string) {
   return historyCommand(threadId, null, { turn });
+}
+
+/** The command that reads one record with its neighbours. */
+export function threadRecallAroundCommand(threadId: string, ref: string) {
+  return historyCommand(threadId, null, { anchor: { flag: "around", ref } });
 }
 
 function escapeAttribute(value: string) {

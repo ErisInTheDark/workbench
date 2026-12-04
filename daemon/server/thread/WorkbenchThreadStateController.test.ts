@@ -1065,6 +1065,25 @@ test("a child on another daemon holds its parent's task status until it settles"
   }
 });
 
+test("an open background questionnaire holds the agent's task status until it is waited on or cancelled", async () => {
+  let open: number[] = [4];
+  const controller = new WorkbenchThreadStateController({
+    storageRoot: "task-background-questionnaire", threadStateStore: new MemoryThreadStatePersistence(),
+    getProjectCatalog: projectCatalog, reconcileProject: async () => [], readOpenBackgroundQuestionnaires: async () => open,
+  });
+  try {
+    const thread = pinnedRecord("thread", "Thread");
+    await controller.ensureProviderEntry(fixtureProjectIds.project, thread);
+    for (const status of ["completed", "blocked"] as const) {
+      await assert.rejects(controller.setAgentStatus(fixtureProjectIds.project, thread.threadId, status), /open background questionnaires: 4/u);
+    }
+    open = [];
+    await controller.setAgentStatus(fixtureProjectIds.project, thread.threadId, "blocked");
+  } finally {
+    await controller.dispose();
+  }
+});
+
 test("status notices follow committed input transitions, not repeats or notification success", async () => {
   const notices: string[] = [];
   const statesAtPublication: Array<string | null> = [];

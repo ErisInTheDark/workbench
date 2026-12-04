@@ -8,7 +8,13 @@ Trigger criteria:
 
 Process:
 1. Ensure the context of the impending questionnaire is fully presented to the user BEFORE invoking the tool, in commentary.
-2. Call <tool id="request_user_input" />. In Codex, use one Code mode cell. Treat it as a Workbench Long Wait.
+<!-- The blocking/background choice sits at the moment of asking so agents decide it per question instead of defaulting to a
+long wait while independent approved work remains. Settling before mode, status or turn end mirrors daemon refusals: an open
+background questionnaire refuses mode and status changes, and a turn ending with one open is resumed as unfinished. -->
+2. Reason: does the answer block your next work?
+   - **Blocks now:** call <tool id="request_user_input" />. In Codex, use one Code mode cell. Treat it as a Workbench Long Wait.
+   - **Needed later:** add `background: true`; it returns an id at once. Continue independent approved work. The answer arrives as a user message; apply it before dependent work.
+3. **Settle every background questionnaire before changing mode, setting status or ending the turn:** <tool id="request_user_input_wait" /> (Workbench Long Wait) once work depends on it, <tool id="request_user_input_cancel" /> once it no longer matters.
 
 Constraints:
 - Must faithfully represent the plan or choice explained in commentary

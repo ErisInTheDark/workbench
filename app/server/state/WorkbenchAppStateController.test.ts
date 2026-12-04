@@ -651,6 +651,30 @@ test("composer and questionnaire draft children hydrate with their owning draft"
   await controller.close();
 });
 
+test("a questionnaire draft keeps the questions it answers until it is saved without them or deleted", async (context) => {
+  const { controller, daemonRegistrationId } = await controllerFixture(context);
+  const identity = { daemonRegistrationId, kind: "questionnaireDraft" as const, projectId: "project", requestKey: "kept", threadId: "thread" };
+  const source = {
+    askedAfterItemId: "lead-in",
+    questions: [
+      { id: "db", header: "Database", question: "Which database?", options: [{ label: "Postgres", description: "Relational" }, { label: "SQLite", description: "" }] },
+      { id: "notes", header: "", question: "Anything else?", options: [] },
+    ],
+  };
+  const value = { attachments: [], customValues: { notes: "use WAL" }, selectedValues: {}, updatedAt: 1 };
+  const sourceOf = () => projectedRecords(controller.read()).flatMap(record => record.kind === "questionnaireDraft" ? [record.value.source] : []);
+  await controller.mutate({ action: "put", record: { ...identity, value: { ...value, source } } });
+  assert.deepEqual(sourceOf(), [source]);
+  await controller.mutate({ action: "put", record: { ...identity, value: { ...value, source, updatedAt: 2 } } });
+  assert.deepEqual(sourceOf(), [source], "a later save rewrites the same questions instead of adding them twice");
+  await controller.mutate({ action: "put", record: { ...identity, value: { ...value, updatedAt: 3 } } });
+  assert.deepEqual(sourceOf(), [null]);
+  await controller.mutate({ action: "put", record: { ...identity, value: { ...value, source, updatedAt: 4 } } });
+  await controller.mutate({ action: "delete", identity });
+  assert.deepEqual(sourceOf(), []);
+  await controller.close();
+});
+
 test("full reads leave deletion tombstones out while deltas still carry them", async (context) => {
   const { controller, daemonRegistrationId } = await controllerFixture(context);
   const identity = { daemonRegistrationId, kind: "composerDraft" as const, projectId: "project", threadId: "gone" };

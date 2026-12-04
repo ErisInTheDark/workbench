@@ -466,6 +466,15 @@ export default class WorkbenchAppStateController {
       questionnaireDraftSelections: owned(questionnaireDrafts, questionnaireKey,
         () => this.#repository.query(selectRows(appStateClientTables.questionnaireDraftSelections)),
         draft => this.#repository.query(selectRows(appStateClientTables.questionnaireDraftSelections, { where: questionnaireOwner(draft) }))),
+      questionnaireDraftSources: owned(questionnaireDrafts, questionnaireKey,
+        () => this.#repository.query(selectRows(appStateClientTables.questionnaireDraftSources)),
+        draft => this.#repository.query(selectRows(appStateClientTables.questionnaireDraftSources, { where: questionnaireOwner(draft) }))),
+      questionnaireDraftQuestions: owned(questionnaireDrafts, questionnaireKey,
+        () => this.#repository.query(selectRows(appStateClientTables.questionnaireDraftQuestions)),
+        draft => this.#repository.query(selectRows(appStateClientTables.questionnaireDraftQuestions, { where: questionnaireOwner(draft) }))),
+      questionnaireDraftQuestionOptions: owned(questionnaireDrafts, questionnaireKey,
+        () => this.#repository.query(selectRows(appStateClientTables.questionnaireDraftQuestionOptions)),
+        draft => this.#repository.query(selectRows(appStateClientTables.questionnaireDraftQuestionOptions, { where: questionnaireOwner(draft) }))),
       questionnaireDrafts,
     };
   }
@@ -624,6 +633,7 @@ export default class WorkbenchAppStateController {
             daemon_registration_id: record.daemonRegistrationId, key, owner_deleted: 0,
             project_id: record.projectId, request_key: record.requestKey, thread_id: record.threadId, value,
           }))),
+          ...this.#insertQuestionnaireSource(record),
           ...this.#replaceQuestionnaireAttachments(record),
         ];
     }
@@ -724,7 +734,31 @@ export default class WorkbenchAppStateController {
     return [
       deleteRows(appStateTables.questionnaireDraftAnswers, where),
       deleteRows(appStateTables.questionnaireDraftSelections, where),
+      deleteRows(appStateTables.questionnaireDraftQuestionOptions, where),
+      deleteRows(appStateTables.questionnaireDraftQuestions, where),
+      deleteRows(appStateTables.questionnaireDraftSources, where),
       ...(includeAttachments ? [deleteRows(appStateTables.questionnaireDraftAttachments, where)] : []),
+    ];
+  }
+
+  /** The questions a status-row questionnaire's draft answers, rewritten with every save. */
+  #insertQuestionnaireSource(record: Extract<WorkbenchClientStateRecord, { kind: "questionnaireDraft" }>): WorkbenchDatabaseMutation[] {
+    const source = record.value.source;
+    if (!source) return [];
+    const owner = {
+      daemon_registration_id: record.daemonRegistrationId, owner_deleted: 0 as const,
+      project_id: record.projectId, request_key: record.requestKey, thread_id: record.threadId,
+    };
+    return [
+      insertRow(appStateTables.questionnaireDraftSources, { ...owner, asked_after_item_id: source.askedAfterItemId }),
+      ...source.questions.flatMap((question, position) => [
+        insertRow(appStateTables.questionnaireDraftQuestions, {
+          ...owner, position, question_id: question.id, header: question.header, question: question.question,
+        }),
+        ...question.options.map((option, optionPosition) => insertRow(appStateTables.questionnaireDraftQuestionOptions, {
+          ...owner, question_position: position, position: optionPosition, label: option.label, description: option.description,
+        })),
+      ]),
     ];
   }
 

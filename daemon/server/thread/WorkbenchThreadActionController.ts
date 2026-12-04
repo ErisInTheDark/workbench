@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause), full thread stop halting the thread's subagents, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, queued messages kept for a questionnaire's answer, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way), full thread stop halting the thread's subagents, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, queued messages kept for a questionnaire's answer, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -397,6 +397,11 @@ export default class WorkbenchThreadActionController {
     const result = await this.owners.autoCompact.submit(threadId, this.runningProvider(threadId), message, this.delivery(threadId), options);
     options.mark("delivered");
     return result;
+  }
+
+  /** A background questionnaire's answer, already held by its owner, routes exactly as a received user message does. */
+  async routeAnswer(threadId: WorkbenchThreadId, message: QueuedThreadMessage) {
+    return await this.routeMessage(threadId, message, { mark: () => undefined });
   }
 
   /** The current generation delivers a compaction queue a retiring generation could not. */

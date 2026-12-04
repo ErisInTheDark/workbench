@@ -1,8 +1,9 @@
 /*
  * Exports:
- * - WorkbenchThreadStateCommandPorts: caller, workflow, process document, turn transcript, title and status ports.
+ * - WorkbenchThreadStateCommandPorts: caller, workflow, process document, turn transcript, title, status and open background
+ *   questionnaire ports.
  * - default WorkbenchThreadStateCommandController: answer one thread_state call: file its proofs, refuse its mode or status
- *   without applying anything else, or list process documents (naming any the new list drops), replace tool guards, retitle,
+ *   (also while background questionnaires are open, except re-entering the current mode) without applying anything else, or list process documents (naming any the new list drops), replace tool guards, retitle,
  *   set status and back documents up on a mode switch; every answer reports the full state.
  */
 import { logProcess } from "workbench-shared/process/process-log";
@@ -35,6 +36,8 @@ export interface WorkbenchThreadStateCommandPorts {
   setTitle(caller: { cwd: string; threadId: string }, title: string, currentTitle: string | undefined): Promise<void>;
   readStatus(threadId: string): Promise<string>;
   setStatus(caller: { cwd: string; threadId: string }, status: "completed" | "blocked"): Promise<void>;
+  /** Serials of the thread's open background questionnaires. */
+  readOpenBackgroundQuestionnaires(threadId: string): Promise<readonly number[]>;
 }
 
 const TEXT_HEADERS = { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" };
@@ -82,7 +85,9 @@ export default class WorkbenchThreadStateCommandController {
     const proof = filed?.data ?? null;
     const { threadId } = await this.ports.resolveCaller(callerInput, signal);
     const caller = { cwd: callerInput.cwd, threadId };
-    const [workflow, items] = await Promise.all([this.ports.readWorkflow(threadId), this.ports.readTurnItems(threadId, signal)]);
+    const [workflow, items, openQuestionnaires] = await Promise.all([
+      this.ports.readWorkflow(threadId), this.ports.readTurnItems(threadId, signal), this.ports.readOpenBackgroundQuestionnaires(threadId),
+    ]);
     signal.throwIfAborted();
     const { checklists, modes } = workflow.overlays;
 
@@ -90,10 +95,15 @@ export default class WorkbenchThreadStateCommandController {
     const ledger: WorkflowLedgerEntry[] = proof ? [...workflow.ledger, { kind: "proof", proof }] : workflow.ledger;
     const transition = evaluateThreadStateTransition(ledger, modes, checklists, state);
     const message = transition.needsMessage ? messageNeed(transition.target) : null;
+    const leavesMode = Boolean(state.mode) && state.mode!.toLowerCase() !== transition.current?.toLowerCase();
+    const questionnaireBlock = openQuestionnaires.length && (leavesMode || state.status)
+      ? `${leavesMode ? "Mode changes" : "Status"} wait${leavesMode ? "" : "s"} on open background questionnaire${openQuestionnaires.length === 1 ? "" : "s"} ${openQuestionnaires.join(", ")}: request_user_input_wait once work depends on an answer, request_user_input_cancel once it no longer matters.`
+      : null;
     if (transition.undeclared.length) {
       logProcess({ source: "THREAD", subject: `mode ${state.mode}`, status: "invalid", detail: `requires undeclared checklists: ${transition.undeclared.join(", ")}` });
     }
     const refusals = [
+      ...questionnaireBlock ? [questionnaireBlock] : [],
       ...unknown.length ? [`Unknown checklist ids: ${unknown.join(", ")}.`] : [],
       ...transition.unknown ? [`Unknown mode "${state.mode}"; declared: ${modes.map(mode => mode.name).join(", ")}.`] : [],
       ...transition.unresolved.length ? [

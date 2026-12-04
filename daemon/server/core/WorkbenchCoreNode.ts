@@ -309,6 +309,7 @@ function createWorkbenchCoreFeature(
     gitArcs: gitArc,
     settlementHold: async threadId => await facts.settlementHold(threadId)
       ?? (await taskSlicesBuilt?.holdsSettlement(threadId) ? "taskSlices" : null),
+    readOpenBackgroundQuestionnaires: async threadId => (await facts.backgroundQuestionnaires.read(threadId)).map(({ id }) => id),
     isCompactionTurn: (threadId, turnId) => threadHandoffs.isCompactionTurn(threadId, turnId),
     keepsAppliedProfile: threadId => threadHandoffs.keepsAppliedProfile(threadId),
     refreshThread: (harness, target) => continuations.refresh(harness, target),
@@ -347,6 +348,7 @@ function createWorkbenchCoreFeature(
     log: logProcess,
   });
   facts.endVisOnSettlement(listener => threadStateController.subscribe(listener));
+  facts.clearBackgroundQuestionnairesOnEnd(listener => threadStateController.subscribe(listener));
   const network = new WorkbenchCoreNetworkFeature({
     database,
     questionnaires: () => interactions.questionnaires,
@@ -381,6 +383,7 @@ function createWorkbenchCoreFeature(
     gitArc,
     knownAutoCompactCause: threadId => autoCompact.knownCause(threadId),
     compactionSettled: threadId => compaction.settled(threadId),
+    routeMessage: (threadId, message) => threadActions.routeAnswer(threadId, message),
     log: logProcess,
   });
   const { approvalReview, approvals, questionnaires, questionnaireSteers, questionnaireResponses, admissions: inputAdmissions } = interactions;
@@ -601,7 +604,7 @@ function createWorkbenchCoreFeature(
     agentContext,
     approvals,
     voiceSettings,
-    browseSessionCleanup, daemonRequests, gitArc, gitPeer, branchPositions, harnesses, mcpServers, messages, modules, network, projectCatalog, projectSnapshot, projectStore, questionnaires, stats, subagents, subagentQueues: queues, threadGit, threadState: threadStateFeature, threadActions, threadSkills: facts.skills, threadTodos: facts.todos, taskSlices, threadWorkflow, threadInstructions, transcriptReader, transcriptReconciliation,
+    browseSessionCleanup, daemonRequests, gitArc, gitPeer, branchPositions, harnesses, mcpServers, messages, modules, network, projectCatalog, projectSnapshot, projectStore, questionnaires, stats, subagents, subagentQueues: queues, threadGit, threadState: threadStateFeature, threadActions, threadSkills: facts.skills, threadTodos: facts.todos, backgroundQuestionnaires: facts.backgroundQuestionnaires, taskSlices, threadWorkflow, threadInstructions, transcriptReader, transcriptReconciliation,
     vis,
     threadHandoffs,
     toolGuards,

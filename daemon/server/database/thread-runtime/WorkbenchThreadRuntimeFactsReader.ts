@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - WorkbenchThreadRuntimeFacts: one thread's stored runtime facts: goal, skills, todos, addressed feedback, task slices, network history, usage
- *   and latest turn.
+ * - WorkbenchThreadRuntimeFacts: one thread's stored runtime facts: goal, skills, todos, background questionnaires, addressed feedback,
+ *   task slices, network history, usage and latest turn.
  * - default WorkbenchThreadRuntimeFactsReader: read many threads' runtime facts in one transaction through their owning stores.
  */
 import type Database from "better-sqlite3";
@@ -9,6 +9,7 @@ import type { WorkbenchThreadGoal } from "workbench-shared/workbench/thread/thre
 import type { WorkbenchThreadSkill } from "workbench-shared/workbench/thread/thread-skill-state";
 import type { WorkbenchThreadTodo } from "workbench-shared/workbench/thread/thread-todo";
 import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbench/thread/thread-addressed-feedback";
+import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
 import type { NetworkHistoryEntry } from "workbench-shared/workbench/network/network-access";
 import type { ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-context-usage";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
@@ -16,6 +17,7 @@ import { projectWorkbenchTranscriptTurnRow } from "workbench-shared/workbench/tr
 import WorkbenchThreadGoalStore from "../goals/WorkbenchThreadGoalStore.ts";
 import WorkbenchThreadSkillStore from "../skills/WorkbenchThreadSkillStore.ts";
 import WorkbenchThreadTodoStore from "../todos/WorkbenchThreadTodoStore.ts";
+import WorkbenchThreadBackgroundQuestionnaireStore from "../questionnaires/WorkbenchThreadBackgroundQuestionnaireStore.ts";
 import WorkbenchThreadAddressedFeedbackStore from "../feedback/WorkbenchThreadAddressedFeedbackStore.ts";
 import WorkbenchTaskSliceStore from "../task-slice/WorkbenchTaskSliceStore.ts";
 import type { WorkbenchTaskSlice } from "workbench-shared/workbench/thread/thread-task-slice";
@@ -27,6 +29,7 @@ export interface WorkbenchThreadRuntimeFacts {
   goal: WorkbenchThreadGoal | null;
   skills: WorkbenchThreadSkill[];
   todos: WorkbenchThreadTodo[];
+  backgroundQuestionnaires: WorkbenchBackgroundQuestionnaire[];
   addressedFeedback: WorkbenchThreadAddressedFeedback[];
   taskSlices: WorkbenchTaskSlice[];
   networkHistory: NetworkHistoryEntry[];
@@ -47,6 +50,7 @@ export default class WorkbenchThreadRuntimeFactsReader {
       const goals = new WorkbenchThreadGoalStore(this.database).readMany(ids);
       const skills = new WorkbenchThreadSkillStore(this.database).readMany(ids);
       const todos = new WorkbenchThreadTodoStore(this.database).readMany(ids);
+      const questionnaires = new WorkbenchThreadBackgroundQuestionnaireStore(this.database).readMany(ids);
       const feedback = new WorkbenchThreadAddressedFeedbackStore(this.database).readMany(ids);
       const slices = new WorkbenchTaskSliceStore(this.database).readMany(ids);
       const network = new WorkbenchNetworkHistoryStore(this.database).readMany(ids);
@@ -59,6 +63,7 @@ export default class WorkbenchThreadRuntimeFactsReader {
           goal: goals.get(threadId) ?? null,
           skills: skills.get(threadId) ?? [],
           todos: todos.get(threadId) ?? [],
+          backgroundQuestionnaires: questionnaires.get(threadId) ?? [],
           addressedFeedback: feedback.get(threadId) ?? [],
           taskSlices: slices.get(threadId) ?? [],
           networkHistory: network.get(threadId) ?? [],

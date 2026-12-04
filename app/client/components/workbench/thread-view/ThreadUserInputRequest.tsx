@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default ThreadUserInputRequest: render full or compact questionnaires, including loading, live answers, previews, and history;
- *   a compact-first answer needs Enter held, or on touch a choice from the submit menu.
+ *   a compact-first answer needs Enter held, or on touch a choice from the submit menu; hosts may put controls beside the title.
  * Local components bind a keyed editing session; approval command, path and auto-review context render through ThreadApprovalContext,
  * and a forwarded approval names the subagent it is for beside its title.
  */
@@ -52,7 +52,6 @@ import { getQuestionnaireEnterAction } from "./thread-composer-controls";
 import useCompactSendHold, { COMPACT_SEND_HOLD_MS } from "./use-compact-send-hold";
 import { questionnaireDraftResponse } from "./questionnaire-draft-response";
 import { tooltip } from "../../ui/tooltip-attributes";
-
 function joinClasses (...values: Array<string | false | null | undefined>) {
   return values.filter(Boolean).join(" ");
 }
@@ -135,7 +134,13 @@ type ThreadUserInputRequestProps = (
 ) & {
   /** Names the subagent a forwarded approval is for. */
   agents?: ThreadPermissionAgents | null;
+  /** The agent cancelled this question; it stays answerable for what the user wrote, and reads as withdrawn. */
+  cancelled?: boolean;
   contentClassName?: string;
+  /** Host controls at the title's right, such as paging between waiting questionnaires; history shows its status there instead. */
+  headerActions?: ReactNode;
+  /** Host actions beside a live form's submit control, such as what else to do with a kept answer. */
+  submitActions?: ReactNode;
 };
 
 type LoadingThreadUserInputRequestProps = {
@@ -265,11 +270,6 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
     && !hasCustomResponseContent,
   );
 
-  const resetAnswers = () => {
-    void editing.session.reset();
-    setError("");
-  };
-
   const submitResponse = async (
     response: WorkbenchUserInputResponse,
     responseAttachments: WorkbenchThreadComposerAttachmentDraft[],
@@ -357,7 +357,10 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
   };
   const submitLabel = isSubmitting ? "Submitting..." : isAttaching ? "Attaching..."
     : autoCompactSendLabel("Submit", submitCompactCause);
-  const renderSubmitButton = () => submitCompactCause && autoCompactSkippable && isMobileTextInput && !isSubmitting && !isAttaching ? (
+  const renderSubmitButton = () => props.submitActions
+    ? <span className="flex items-center gap-2 justify-self-end">{renderSubmitControl()}{props.submitActions}</span>
+    : renderSubmitControl();
+  const renderSubmitControl = () => submitCompactCause && autoCompactSkippable && isMobileTextInput && !isSubmitting && !isAttaching ? (
     <span className="justify-self-end" data-thread-questionnaire-submit="true">
       <AutoCompactSendMenu label="Submit" cause={submitCompactCause} onSend={skipAutoCompact => { void handleSubmit(skipAutoCompact); }} />
     </span>
@@ -381,6 +384,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
       {submitCompactCause && !isSubmitting && !isAttaching ? <AutoCompactSendBadge cause={submitCompactCause} /> : null}
     </PrimaryButton>
   );
+  const cancelledTextClassName = props.cancelled ? "!text-fg/muted line-through" : "";
   const lastAnswerKeyProps = {
     onBlur: compactSubmitHold.cancel,
     onKeyDown: handleLastQuestionKeyDown,
@@ -390,10 +394,10 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
   return (
     <ThreadUserInputRequestFrame compact={compact}>
       <div className={joinClasses("thread-user-input-request-content", compact ? "space-y-2.5" : "space-y-4", props.contentClassName)}>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-2">
+        <div className={`flex items-start justify-between gap-3 ${props.headerActions ? "" : "flex-wrap"}`}>
+          <div className="min-w-0 space-y-2">
             <div className="space-y-1">
-              <h3 className="m-0 flex flex-wrap items-center gap-x-2 text-[1.02em] font-semibold leading-[1.35] text-text">
+              <h3 className={`m-0 flex flex-wrap items-center gap-x-2 text-[1.02em] font-semibold leading-[1.35] text-text ${cancelledTextClassName}`}>
                 {requestTitle}
                 {requester && requester !== props.agents?.threadId ? <span className="font-normal text-fg/muted">
                   for <ThreadRequester agents={props.agents ?? null} threadId={requester} />
@@ -410,19 +414,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
             historyProps?.statusLabel ? (
               <p className="m-0 text-[0.76em] font-medium leading-[1.6] text-fg/muted">{historyProps.statusLabel}</p>
             ) : null
-          ) : (
-            <>{/*
-          <button
-            type="button"
-            onClick={() => {
-              resetAnswers();
-            }}
-            className="rounded-full border border-[color-mix(in srgb, var(--text) 10%, transparent)] px-3 py-2 text-[0.76em] font-medium text-text transition hover:bg-[color-mix(in srgb, var(--text) 4%, transparent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
-          >
-            Clear answers
-              </button>
-              */}</>
-          )}
+          ) : props.headerActions ?? null}
         </div>
 
         <ThreadApprovalCommand request={request} />
@@ -469,7 +461,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
                       </p>
                     ) : null}
                     {showQuestionText ? (
-                      <p className="m-0 whitespace-pre-wrap break-words text-[0.92em] leading-[1.65] text-text">
+                      <p className={`m-0 whitespace-pre-wrap break-words text-[0.92em] leading-[1.65] text-text ${cancelledTextClassName}`}>
                         {questionText}
                       </p>
                     ) : null}

@@ -370,11 +370,13 @@ export default memo(function ThreadViewContent ({
                   )) : null}
                   <ThreadViewStatus
                     checkpointCommitActions={checkpointCommitActions}
+                    highlightSources={inlineMentionSources}
                     isMessageBoardOpen={isMessageBoardOpen}
                     projectId={projectId}
                     projectRootPath={projectRootPath}
                     referenceSelection={referenceSelection}
                     skills={workbenchSkills}
+                    spellCheck={composerSpellCheck}
                     target={activeTarget}
                     threadId={activeThreadId}
                     todoControls={todoControls}

@@ -323,6 +323,24 @@ export function projectWorkbenchClientStateRows(
     values.push({ id: row.key, url: row.url });
     questionnaireAttachments.set(key, values);
   }
+  const groupBy = <Row extends { position: number }>(items: readonly Row[], keyOf: (row: Row) => string) => {
+    const groups = new Map<string, Row[]>();
+    for (const row of [...items].sort((a, b) => a.position - b.position)) {
+      const key = keyOf(row);
+      groups.set(key, [...groups.get(key) ?? [], row]);
+    }
+    return groups;
+  };
+  const questionnaireOptions = groupBy(rows.questionnaireDraftQuestionOptions, row => `${questionnaireKey(row)}\0${row.question_position}`);
+  const questionnaireQuestions = groupBy(rows.questionnaireDraftQuestions, questionnaireKey);
+  const questionnaireSources = new Map(rows.questionnaireDraftSources.map(row => [questionnaireKey(row), {
+    askedAfterItemId: row.asked_after_item_id,
+    questions: (questionnaireQuestions.get(questionnaireKey(row)) ?? []).map(question => ({
+      id: question.question_id, header: question.header, question: question.question,
+      options: (questionnaireOptions.get(`${questionnaireKey(row)}\0${question.position}`) ?? [])
+        .map(option => ({ label: option.label, description: option.description })),
+    })),
+  }]));
   for (const row of rows.questionnaireDrafts) {
     const identity = {
       daemonRegistrationId: row.daemon_registration_id,
@@ -340,6 +358,7 @@ export function projectWorkbenchClientStateRows(
           attachments: questionnaireAttachments.get(key) ?? [],
           customValues: questionnaireAnswers.get(key) ?? {},
           selectedValues: questionnaireSelections.get(key) ?? {},
+          source: questionnaireSources.get(key) ?? null,
           updatedAt: row.updated_at!,
         },
       });

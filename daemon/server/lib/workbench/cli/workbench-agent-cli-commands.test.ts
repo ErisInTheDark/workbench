@@ -773,6 +773,7 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
   assert.match(String(questionnaireRequestKey), /^workbench-mcp:/u);
   assert.deepEqual(questionnaire.request, {
     body: {
+      action: "ask",
       callerThreadId: "thread/1",
       cwd: "C:/workspace",
       questions,

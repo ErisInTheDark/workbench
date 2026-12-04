@@ -7,12 +7,13 @@
  * - WorkbenchSidebarGitArcSchema/WorkbenchSidebarGitArc: the lean Git work sidebar rows and pinned summaries carry.
  * - WorkbenchGitArcProposalState/WorkbenchGitArcProposalSummary: one observed lifecycle proposal and its Git-derived message and totals.
  * - WorkbenchDurableQuestionnaire/WorkbenchQuestionnaireHistoryEntryState: saved pending and answered questions.
+ * - WorkbenchBackgroundQuestionnaireSchema/WorkbenchBackgroundQuestionnaire: a questionnaire asked without waiting, kept as a thread fact.
  * - CommandActionSchema: one parsed action of an approval's command.
  * - WorkbenchPendingApprovalSchema: a live, non-durable approval prompt.
  * - WorkbenchShellQueueEntrySchema/WorkbenchShellQueueEntry: one live wb shell's expensive-queue timing.
  * - WorkbenchShellOutputEntrySchema/WorkbenchShellOutputEntry: one running wb shell's newest output.
  * - WorkbenchBackgroundShellSchema/WorkbenchBackgroundShell: one running wb shell whose call already answered, with its command.
- * - ThreadRuntimeSchema/ThreadRuntime/ThreadRuntimeRecordSchema: per-thread live facts (token usage, auto-compaction, turn liveness, pending approval, shell queue, shell output, background shells, goal, skills, todos, addressed feedback, network history, event subscriptions) on thread observations.
+ * - ThreadRuntimeSchema/ThreadRuntime/ThreadRuntimeRecordSchema: per-thread live facts (token usage, auto-compaction, turn liveness, pending approval, shell queue, shell output, background shells, goal, skills, todos, background questionnaires, addressed feedback, network history, event subscriptions) on thread observations.
  * - WorkbenchThreadSidebarEntry/WorkbenchTopLevelThreadSidebarEntry/WorkbenchThreadSidebarGroup: row variants and display groups.
  * - WorkbenchThreadSidebarEntryVariants: unrefined entry variant schemas for derived row contracts, plus the subagent refinement they reapply.
  * - settleWorkbenchQuestionnaireWait/withWorkbenchThreadLifecycle: repair entries so a questionnaire exists only with its pendingInput wait, and move lifecycles under that rule.
@@ -537,6 +538,20 @@ export const WorkbenchDurableQuestionnaireSchema = z.object({
 }).strict();
 export type WorkbenchDurableQuestionnaire = z.infer<typeof WorkbenchDurableQuestionnaireSchema>;
 
+/** A questionnaire the agent asked without waiting: a thread fact, never pending input. */
+export const WorkbenchBackgroundQuestionnaireSchema = z.object({
+  /** Serial within its thread, as agents name it. */
+  id: z.number().int().positive(),
+  requestKey: z.string().min(1),
+  request: WorkbenchUserInputRequestSchema,
+  /** The newest narrative item when it was asked (the agent's lead-in); null when the thread had none. */
+  askedAfterItemId: z.string().min(1).nullable(),
+  createdAt: z.number().int().nonnegative(),
+  /** The agent waits on it now, so it is also the thread's pending questionnaire under the same request key. */
+  waiting: z.boolean(),
+}).strict();
+export type WorkbenchBackgroundQuestionnaire = z.infer<typeof WorkbenchBackgroundQuestionnaireSchema>;
+
 export const CommandActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("read"), command: z.string(), name: z.string(), path: z.string() }).strict(),
   z.object({ type: z.literal("listFiles"), command: z.string(), path: z.string().nullable() }).strict(),
@@ -608,6 +623,8 @@ export const ThreadRuntimeSchema = z.object({
   skills: z.array(WorkbenchThreadSkillSchema).optional(),
   /** Follow-up todos; absent from daemons that predate todos. */
   todos: z.array(WorkbenchThreadTodoSchema).optional(),
+  /** Questionnaires the agent asked without waiting, by serial; absent from daemons that predate them. */
+  backgroundQuestionnaires: z.array(WorkbenchBackgroundQuestionnaireSchema).optional(),
   /** Feedback the thread was launched to address; absent from daemons that predate it. */
   addressedFeedback: z.array(WorkbenchThreadAddressedFeedbackSchema).optional(),
   /** Tasks the thread sliced up to the user, pending first; absent from daemons that predate them. */

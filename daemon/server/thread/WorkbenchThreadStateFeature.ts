@@ -98,6 +98,8 @@ export interface WorkbenchThreadStateFeatureContext {
   getProjectCatalog(): WorkbenchProjectsPayload;
   /** Thread-owned work that still keeps the thread from settling, if any. */
   settlementHold?(threadId: WorkbenchThreadId): Promise<WorkbenchThreadSettlementHold | null>;
+  /** Serials of the thread's open background questionnaires, which keep its agent from reporting a status. */
+  readOpenBackgroundQuestionnaires?(threadId: WorkbenchThreadId): Promise<readonly number[]>;
   providers: Pick<WorkbenchProviderDispatcher, "get">;
   listSubagents(projectId: ProjectId): Promise<SubagentRelationshipList>;
   /** Hidden compaction turns, whose provider facts never move thread lifecycle. */
@@ -204,6 +206,8 @@ export default class WorkbenchThreadStateFeature {
       readRemoteSubagents: async (projectId, parentThreadId) => (await context.listSubagents(projectId)).subagents
         .flatMap(record => record.parentThreadId === parentThreadId && record.location && record.location.settledAt === null
           ? [{ daemonId: record.location.daemonId, threadId: record.threadId, name: record.name }] : []),
+      ...(context.readOpenBackgroundQuestionnaires
+        ? { readOpenBackgroundQuestionnaires: (threadId: WorkbenchThreadId) => context.readOpenBackgroundQuestionnaires!(threadId) } : {}),
       readComposerProfiles: context.readComposerProfiles,
       readLatestTurnProfile: (threadId, harness) => context.database.readLatestTurnProfile(threadId, harness),
       keepsAppliedProfile: threadId => context.keepsAppliedProfile?.(threadId) ?? false,

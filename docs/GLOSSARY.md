@@ -60,6 +60,8 @@
 | stop | Interrupts the live turn, dismisses its pending questionnaire, sets status to stopped and stops its working or listening subagents; its MCP events wait until it resumes. |
 | auto resume | Workbench continuing a thread after a usage-limit failure once quota returns, after a connection failure once the provider is reachable, or after its process ended; the lifecycle is the arm, so any continuation or stop cancels it |
 | held questionnaire | A questionnaire form that is no longer attached to a request_user_input tool call due to an interruption; the thread is stopped, but the form remains answerable by the user. (Response admitted via normal user message) |
+| background questionnaire | Questionnaire asked with `background`: the agent keeps working, the user answers from the thread status row, the answer arrives as a message |
+| kept questionnaire | Cancelled background questionnaire an app keeps because its draft holds typed text or attachments |
 | mark tag | Suggest-mode review label on words, saved as `<u data-mark="name">`; names, colours and Alt+digit order come from the `markTags` setting, global with logical-project overrides |
 | tool docs | `<docs tools="a b">` instruction regions for specific wb tools; render only when a listed tool is visible to the caller; Stats → Tools charges their tokens evenly to those tools |
 | MCP server | User-configured external MCP server (http, npm or cli), global or scoped to one project; agents may add cli ones with `mcp_register` after user approval; agents reach its allowed tools only through `mcp_tools`/`mcp_call`, identically across providers |

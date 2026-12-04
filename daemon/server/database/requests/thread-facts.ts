@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - threadFactRequests: database requests for thread-owned facts: skills, instruction selection and pinned layers, goals, vis, todos, addressed feedback, task slices,
+ * - threadFactRequests: database requests for thread-owned facts: skills, instruction selection and pinned layers, goals, vis, todos, background questionnaires, addressed feedback, task slices,
  *   summary fact seeds (including networked daemons and held agent messages) and batched runtime facts.
  */
 import type { ThreadSummaryFacts } from "workbench-shared/workbench/thread/thread-summary";
@@ -15,6 +15,9 @@ import WorkbenchThreadInstructionSelectionStore, { type ThreadInstructionSelecti
 import WorkbenchThreadInstructionOverlayStore, { type ThreadInstructionOverlayCommand } from "../thread-state/WorkbenchThreadInstructionOverlayStore.ts";
 import WorkbenchThreadRuntimeFactsReader from "../thread-runtime/WorkbenchThreadRuntimeFactsReader.ts";
 import WorkbenchThreadTodoStore, { type ThreadTodoCommand } from "../todos/WorkbenchThreadTodoStore.ts";
+import WorkbenchThreadBackgroundQuestionnaireStore, {
+  type ThreadBackgroundQuestionnaireCommand,
+} from "../questionnaires/WorkbenchThreadBackgroundQuestionnaireStore.ts";
 import WorkbenchThreadVisStore, { type ThreadVisCommand } from "../vis/WorkbenchThreadVisStore.ts";
 import { defineDatabaseRequest } from "./define-database-request.ts";
 
@@ -36,6 +39,9 @@ export const threadFactRequests = {
   }),
   executeThreadTodos: defineDatabaseRequest({
     run: ({ database }, command: ThreadTodoCommand) => new WorkbenchThreadTodoStore(database).execute(command),
+  }),
+  executeThreadBackgroundQuestionnaires: defineDatabaseRequest({
+    run: ({ database }, command: ThreadBackgroundQuestionnaireCommand) => new WorkbenchThreadBackgroundQuestionnaireStore(database).execute(command),
   }),
   executeThreadAddressedFeedback: defineDatabaseRequest({
     run: ({ database }, command: ThreadAddressedFeedbackCommand) => new WorkbenchThreadAddressedFeedbackStore(database).execute(command),

@@ -13,6 +13,7 @@
  * - WorkbenchFileDraftValue: recoverable file edits.
  * - WorkbenchFileDraftHistory/WorkbenchFileDraftHistoryFrame: persisted undo history of one file draft.
  * - WorkbenchComposerDraftValue: recoverable composer input.
+ * - WorkbenchQuestionnaireDraftSource: the questions a status-row questionnaire's draft answers, kept beside it.
  * - WorkbenchQuestionnaireDraftValue: recoverable questionnaire answers.
  * - WorkbenchClientStateRecord: persisted browser state variants.
  * - WorkbenchClientStateIdentity: browser state addresses.
@@ -198,10 +199,19 @@ export interface WorkbenchComposerDraftValue {
   updatedAt: number;
 }
 
+/** What a status-row questionnaire's draft answers, kept so the app can still show it once its daemon forgot the questionnaire. */
+export interface WorkbenchQuestionnaireDraftSource {
+  /** Where it was asked in its thread; null when the thread had nothing to jump to. */
+  askedAfterItemId: string | null;
+  questions: Array<{ id: string; header: string; question: string; options: Array<{ label: string; description: string }> }>;
+}
+
 export interface WorkbenchQuestionnaireDraftValue {
   attachments: Array<{ id: string; url: string }>;
   customValues: Record<string, string>;
   selectedValues: Record<string, string[]>;
+  /** Absent from composer drafts and from apps that predate kept questionnaires. */
+  source?: WorkbenchQuestionnaireDraftSource | null;
   updatedAt: number;
 }
 
@@ -382,6 +392,13 @@ export const WorkbenchClientStateRecordSchema = z.discriminatedUnion("kind", [
       attachments: z.array(attachment),
       customValues: z.record(address, z.string()),
       selectedValues: z.record(address, z.array(z.string())),
+      source: z.object({
+        askedAfterItemId: address.nullable(),
+        questions: z.array(z.object({
+          id: address, header: z.string(), question: z.string(),
+          options: z.array(z.object({ label: z.string(), description: z.string() })),
+        })).min(1).max(100),
+      }).nullable().default(null),
       updatedAt: z.number(),
     }) }),
   z.object({

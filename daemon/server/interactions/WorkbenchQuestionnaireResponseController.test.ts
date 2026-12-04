@@ -1,5 +1,6 @@
 /*
- * No production exports. Tests protect daemon-owned questionnaire response routing, waiter liveness, delivery fencing, and settlement order.
+ * No production exports. Tests protect daemon-owned questionnaire response routing, waiter liveness, delivery fencing, and settlement order,
+ * plus background answers delivered as messages that keep their questionnaire until accepted.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -23,6 +24,7 @@ import {
 } from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import type {
+  WorkbenchBackgroundQuestionnaire,
   WorkbenchThreadLifecycle,
 } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
@@ -81,6 +83,10 @@ function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
   heldSteers?: WorkbenchSteerHistoryEntry[];
   /** The thread compacts when the answer routes; its hold releases the live waiter before it settles. */
   compacting?: true;
+  /** A questionnaire the agent asked without waiting. */
+  background?: WorkbenchBackgroundQuestionnaire;
+  /** Routing the background answer as a message fails. */
+  routeError?: string;
 } = {}) {
   const events: string[] = [];
   let deliverable = options.deliverable ?? true;
@@ -213,6 +219,19 @@ function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
       events.push("compacted");
       deliverable = false;
     },
+    backgroundQuestionnaires: {
+      find: async (_thread, key) => options.background?.requestKey === key ? options.background : null,
+      remove: async (_thread, key) => {
+        if (options.background?.requestKey !== key) return null;
+        events.push("removed");
+        return options.background;
+      },
+    },
+    routeMessage: async (_thread, message) => {
+      observe("route", message);
+      if (options.routeError) throw new Error(options.routeError);
+    },
+    recallCommand: (_thread, itemId) => `recall ${itemId}`,
   });
   return { controller, events, admitted, historyTurnId: () => historyTurnId, requests, settled: () => settled };
 }
@@ -297,6 +316,9 @@ test("admitted native turns settle questionnaire history under SQLite canonical 
       readPendingQuestionnaire: unused,
       knownAutoCompactCause: () => null,
       compactionSettled: async () => {},
+      backgroundQuestionnaires: { find: async () => null, remove: async () => null },
+      routeMessage: unused,
+      recallCommand: () => "",
     });
     await controller.route({ ...request(), threadId: thread.threadId });
     const stored = repository.read(thread.threadId);
@@ -637,6 +659,47 @@ test("a badge-less answer that would start a turn bounces on the published cause
   const live = createHarness({ kind: "needsAttention", reason: "pendingInput", requestKey: questionnaire.requestKey, settled: false, turnId },
     { knownCause: "noCache" });
   assert.deepEqual(await live.controller.respond({ ...request(), expectAutoCompact: false }), { ok: true, route: "admitted" });
+});
+
+const background: WorkbenchBackgroundQuestionnaire = {
+  id: 3, requestKey: "workbench-mcp:background", request: { ...questionnaire.request, id: "workbench-mcp:background" },
+  askedAfterItemId: "item-7", createdAt: 1, waiting: false,
+};
+const working = { agent: { agentStatus: "working", turnId }, kind: "working", reason: "acceptedIntent", settled: false } as const;
+
+test("a background answer is held, then routed as a message naming its questionnaire and where it was asked, leaving once accepted", async () => {
+  const harness = createHarness(working, { background, requestKey: "workbench-mcp:blocking" });
+  const answer = { ...request(), requestKey: background.requestKey, activatedSkillPaths: undefined };
+  assert.deepEqual(await harness.controller.respond(answer), { ok: true, route: "admitted" });
+  const [{ hold, route }] = harness.admitted as [typeof harness.admitted[number]];
+  assert.equal(hold.clientId, background.requestKey, "the delivered message replaces the hold");
+  assert.deepEqual(readQuestionnaireAnswerHoldInput(hold.input)?.response, response);
+  await route();
+  assert.deepEqual(harness.events.slice(1), ["route", "removed", "record"]);
+  const routed = harness.requests.find(({ method }) => method === "route")?.params as { clientMessageId: string; input: WorkbenchUserInput[] };
+  assert.equal(routed.clientMessageId, background.requestKey);
+  const [text, image] = routed.input;
+  assert.ok(text?.type === "text");
+  const body = JSON.parse(text.text.slice(text.text.indexOf("{"), text.text.lastIndexOf("}") + 1)) as Record<string, unknown>;
+  assert.deepEqual(body, { questionnaire: 3, questions: { route: "continue?" }, ...response, context: "recall item-7" });
+  assert.match(text.text, /extra context$/u);
+  assert.deepEqual(image, request().supplementalInput[1]);
+  assert.equal(harness.requests.some(({ method }) => method === "submit"), false, "nothing waits on it, so no continuation is admitted");
+});
+
+test("a background answer whose delivery fails keeps its questionnaire for the resend", async () => {
+  const harness = createHarness(working, { background, requestKey: "workbench-mcp:blocking", routeError: "provider unavailable" });
+  await harness.controller.respond({ ...request(), requestKey: background.requestKey, activatedSkillPaths: undefined });
+  await assert.rejects(harness.admitted[0]!.route(), /provider unavailable/u);
+  assert.equal(harness.events.includes("removed"), false);
+});
+
+test("a waited-on background questionnaire leaves with its blocking answer", async () => {
+  const harness = createHarness({
+    kind: "needsAttention", reason: "pendingInput", requestKey: background.requestKey, settled: false, turnId,
+  }, { background: { ...background, waiting: true }, requestKey: background.requestKey });
+  await harness.controller.route({ ...request(), requestKey: background.requestKey, activatedSkillPaths: undefined, supplementalInput: undefined });
+  assert.deepEqual(harness.events, ["waiter", "settled", "removed", "record"]);
 });
 
 test("live approvals are answered at once without an admission hold", async () => {

@@ -30,7 +30,7 @@ import type { WorkbenchTaskSlice } from "workbench-shared/workbench/thread/threa
 import type { NetworkHistoryEntry } from "workbench-shared/workbench/network/network-access";
 import type { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
 import type {
-  WorkbenchBackgroundShell, WorkbenchObservedClaimIntersections, WorkbenchShellOutputEntry, WorkbenchShellQueueEntry,
+  WorkbenchBackgroundQuestionnaire, WorkbenchBackgroundShell, WorkbenchObservedClaimIntersections, WorkbenchShellOutputEntry, WorkbenchShellQueueEntry,
   WorkbenchThreadSidebarEntry, WorkbenchThreadRouteTarget,
 } from "workbench-shared/workbench/thread/thread-state";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
@@ -69,6 +69,8 @@ interface ThreadHeadFields {
   skills?: readonly WorkbenchThreadSkill[];
   /** Follow-up todos; drafts have none. */
   todos?: readonly WorkbenchThreadTodo[];
+  /** Questionnaires the agent asked without waiting, minus those whose answer already shows in the thread; drafts have none. */
+  backgroundQuestionnaires?: readonly WorkbenchBackgroundQuestionnaire[];
   /** Feedback the thread was launched to address, until the user deletes or clears it. */
   addressedFeedback?: readonly WorkbenchThreadAddressedFeedback[];
   /** Tasks the thread sliced up to the user, pending first; drafts have none. */
@@ -181,7 +183,8 @@ export interface ThreadStoreActions {
   takeBackPromotedSubagent(itemId: string, childThreadId: string): Promise<void>;
   /** Lists the family's settled subagents active since `since` (epoch ms); 0 lists every one. */
   showSettledSubagentsSince(since: number): void;
-  submitQuestionnaire(response: WorkbenchUserInputResponse, options?: WorkbenchSubmitUserInputRequestOptions): Promise<void>;
+  /** Answers the pending questionnaire, or the open background questionnaire `requestKey` names. */
+  submitQuestionnaire(response: WorkbenchUserInputResponse, options?: WorkbenchSubmitUserInputRequestOptions & { requestKey?: string }): Promise<void>;
   snooze(requestKey?: string): Promise<void>;
   changeAgent(value: string | null): void;
   changeModel(value: string): void;

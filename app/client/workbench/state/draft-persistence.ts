@@ -9,7 +9,7 @@
  * - attachComposerDraftReference: append one reference to a composer draft without duplicating its identity.
  * - saveComposerDraft: merge edits and materialise eligible app drafts.
  * - clearComposerDraft: remove only the captured composer destination.
- * - saveQuestionnaireDraft: merge edits into the latest questionnaire record.
+ * - saveQuestionnaireDraft: merge edits into the latest questionnaire record, keeping or setting what it answers.
  * - clearQuestionnaireDraft: remove only the captured questionnaire record.
  */
 import type {
@@ -30,6 +30,7 @@ import type { WorkbenchClientStateSnapshot } from "./WorkbenchClientStateControl
 import type WorkbenchPresentationClient from "./WorkbenchPresentationClient";
 import type { DraftId, ProjectId, ThreadReference, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { PresentationDraftReference } from "workbench-shared/state/workbench-presentation-state";
+import type { WorkbenchQuestionnaireDraftSource } from "workbench-shared/state/workbench-client-state";
 import { composerReferenceKey } from "workbench-shared/workbench/thread/composer-reference";
 
 export interface ClientDraftIdentity {
@@ -270,6 +271,7 @@ export async function saveQuestionnaireDraft(
   state: WorkbenchClientStateController,
   resolveIdentity: QuestionnaireDraftIdentityResolver,
   update: (draft: WorkbenchQuestionnaireDraft) => WorkbenchQuestionnaireDraft,
+  source?: WorkbenchQuestionnaireDraftSource,
 ): Promise<WorkbenchQuestionnaireDraft> {
   const identity = resolveIdentity();
   if (!identity) throw new Error("The questionnaire draft owner is unavailable.");
@@ -277,7 +279,8 @@ export async function saveQuestionnaireDraft(
     record.daemonRegistrationId === identity.daemonRegistrationId && record.projectId === identity.projectId
     && record.threadId === identity.threadId && record.requestKey === identity.requestKey
   ))?.value ?? { attachments: [], customValues: {}, selectedValues: {}, updatedAt: 0 };
-  const draft = { ...update(current), updatedAt: Date.now() };
+  const updated = update(current);
+  const draft = { ...updated, source: source ?? updated.source ?? current.source ?? null, updatedAt: Date.now() };
   const hasContent = draft.attachments.length
     || Object.values(draft.customValues).some((value) => value.trim())
     || Object.values(draft.selectedValues).some((values) => values.some((value) => value.trim()));

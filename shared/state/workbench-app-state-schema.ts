@@ -1772,6 +1772,73 @@ const questionnaireDraftImageContentHistory = defineTableHistory({
   })],
 });
 
+/** A status-row questionnaire's draft keeps what it answers, so the app can keep showing it once its daemon forgot it. */
+const questionnaireDraftSources = defineTable("questionnaire_draft_sources", {
+  daemon_registration_id: text().notNull(),
+  project_id: text().notNull(),
+  thread_id: text().notNull(),
+  request_key: text().notNull(),
+  owner_deleted: booleanInteger().notNull().default(0),
+  /** Where it was asked in its thread, for jumping back there. */
+  asked_after_item_id: text(),
+}, (table) => ({
+  constraints: [
+    primaryKey([table.daemon_registration_id, table.project_id, table.thread_id, table.request_key]),
+    ...questionnaireOwnerConstraints(table),
+  ],
+}));
+const questionnaireDraftQuestions = defineTable("questionnaire_draft_questions", {
+  daemon_registration_id: text().notNull(),
+  project_id: text().notNull(),
+  thread_id: text().notNull(),
+  request_key: text().notNull(),
+  owner_deleted: booleanInteger().notNull().default(0),
+  position: integer().notNull().nonNegative(),
+  question_id: text().notNull(),
+  header: text().notNull(),
+  question: text().notNull(),
+}, (table) => ({
+  constraints: [
+    primaryKey([table.daemon_registration_id, table.project_id, table.thread_id, table.request_key, table.position]),
+    ...questionnaireOwnerConstraints(table),
+  ],
+}));
+const questionnaireDraftQuestionOptions = defineTable("questionnaire_draft_question_options", {
+  daemon_registration_id: text().notNull(),
+  project_id: text().notNull(),
+  thread_id: text().notNull(),
+  request_key: text().notNull(),
+  owner_deleted: booleanInteger().notNull().default(0),
+  question_position: integer().notNull().nonNegative(),
+  position: integer().notNull().nonNegative(),
+  label: text().notNull(),
+  description: text().notNull(),
+}, (table) => ({
+  constraints: [
+    primaryKey([table.daemon_registration_id, table.project_id, table.thread_id, table.request_key, table.question_position, table.position]),
+    ...questionnaireOwnerConstraints(table),
+  ],
+}));
+const questionnaireDraftSourcesHistory = defineTableHistory({
+  current: questionnaireDraftSources,
+  versions: [tableVersion({
+    migration: createTable(questionnaireDraftSources), schemaVersion: appStateReleases.questionnaireDraftSources.version, table: questionnaireDraftSources,
+  })],
+});
+const questionnaireDraftQuestionsHistory = defineTableHistory({
+  current: questionnaireDraftQuestions,
+  versions: [tableVersion({
+    migration: createTable(questionnaireDraftQuestions), schemaVersion: appStateReleases.questionnaireDraftSources.version, table: questionnaireDraftQuestions,
+  })],
+});
+const questionnaireDraftQuestionOptionsHistory = defineTableHistory({
+  current: questionnaireDraftQuestionOptions,
+  versions: [tableVersion({
+    migration: createTable(questionnaireDraftQuestionOptions), schemaVersion: appStateReleases.questionnaireDraftSources.version,
+    table: questionnaireDraftQuestionOptions,
+  })],
+});
+
 const modelPreferences = defineTable("model_preferences", {
   harness: enumText("codex", "copilot", "opencode").notNull(),
   model_id: text().notNull(),
@@ -1885,6 +1952,9 @@ const histories = [
   questionnaireDraftSelectionsHistory,
   questionnaireDraftAttachmentsHistory,
   questionnaireDraftImageContentHistory,
+  questionnaireDraftSourcesHistory,
+  questionnaireDraftQuestionsHistory,
+  questionnaireDraftQuestionOptionsHistory,
 ] as const;
 
 export const appStateClientTables = Object.freeze({
@@ -1909,7 +1979,10 @@ export const appStateClientTables = Object.freeze({
   projectSidebarPreferences: projectSidebarPreferencesHistory.current,
   questionnaireDraftAnswers: questionnaireDraftAnswersHistory.current,
   questionnaireDraftAttachments: questionnaireDraftAttachmentsHistory.current,
+  questionnaireDraftQuestionOptions: questionnaireDraftQuestionOptionsHistory.current,
+  questionnaireDraftQuestions: questionnaireDraftQuestionsHistory.current,
   questionnaireDraftSelections: questionnaireDraftSelectionsHistory.current,
+  questionnaireDraftSources: questionnaireDraftSourcesHistory.current,
   questionnaireDrafts: questionnaireDraftsHistory.current,
 });
 

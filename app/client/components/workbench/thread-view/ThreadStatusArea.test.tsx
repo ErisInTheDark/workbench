@@ -1,4 +1,4 @@
-/* No production exports. Protect addressed feedback lifecycle visibility, planned-claim intersection status states, idle auto-open priority and a proposal acceptance wait holding the arc panel open. */
+/* No production exports. Protect addressed feedback lifecycle visibility, planned-claim intersection status states, idle auto-open priority, questionnaire auto-open order and a proposal acceptance wait holding the arc panel open. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
@@ -66,6 +66,25 @@ test("a proposal acceptance wait holds its proposal panel open beside a running 
   assert.equal(getThreadStatusAttention({ ...idle, pendingProposalIds: ["p"] })?.whileBusy, undefined);
   // The wait alone decides nothing: without pending proposals there is no panel to keep open.
   assert.equal(getThreadStatusAttention({ ...idle, waitingForProposalAcceptance: true }), null);
+});
+
+test("background questionnaires open beside the running turn unless it waits on proposals; kept ones open only after everything else", () => {
+  const idle: Parameters<typeof getThreadStatusAttention>[0] = {
+    dirtyClaimedPaths: null, feedbackCount: 0, pendingProposalIds: [], requiredTodoCount: 0, waitingForProposalAcceptance: false,
+  };
+  const background = getThreadStatusAttention({ ...idle, backgroundQuestionnaireKeys: ["q1"], pendingProposalIds: ["p"] });
+  assert.deepEqual([background?.panel, background?.whileBusy], ["questions", true]);
+  assert.equal(getThreadStatusAttention({
+    ...idle, backgroundQuestionnaireKeys: ["q1"], pendingProposalIds: ["p"], waitingForProposalAcceptance: true,
+  })?.panel, "arc");
+  assert.notEqual(
+    getThreadStatusAttention({ ...idle, backgroundQuestionnaireKeys: ["q1"] })?.key,
+    getThreadStatusAttention({ ...idle, backgroundQuestionnaireKeys: ["q1", "q2"] })?.key,
+    "a new question reopens a panel the user closed",
+  );
+  assert.equal(getThreadStatusAttention({ ...idle, keptQuestionnaireKeys: ["q1"], dirtyClaimedPaths: ["a.ts"] })?.panel, "arc");
+  const kept = getThreadStatusAttention({ ...idle, keptQuestionnaireKeys: ["q1"] });
+  assert.deepEqual([kept?.panel, kept?.whileBusy], ["questions", undefined]);
 });
 
 type ThreadEntry = Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }>;

@@ -1,0 +1,112 @@
+/*
+ * Exports:
+ * - ThreadWaitingQuestionnaire: one questionnaire waiting on the user, how the agent stands to it, where it was asked, and its draft
+ *   and answer intents.
+ * - default ThreadQuestionnairePanel: the status row's questions panel: every waiting questionnaire answerable in any order
+ *   through the real form, one page at a time, each with a jump to where it was asked; hidden pages stay mounted so typing
+ *   survives a switch.
+ */
+"use client";
+
+import { useState } from "react";
+import type {
+  WorkbenchQuestionnaireDraft, WorkbenchSubmitUserInputRequestOptions, WorkbenchUserInputRequest, WorkbenchUserInputResponse,
+} from "workbench-shared/types";
+import type { InlineMentionHighlightSources } from "../../../workbench/thread/inline-mention-highlights";
+import IconButton from "../../ui/IconButton";
+import PrimaryButton from "../../ui/PrimaryButton";
+import { tooltip } from "../../ui/tooltip-attributes";
+import { ChevronLeftIcon, ChevronRightIcon, ClipboardListIcon, XIcon } from "../workbench-icons";
+import type { DraftUpdate } from "./DraftSessionController";
+import ThreadQuestionnaireJumpButton from "./ThreadQuestionnaireJumpButton";
+import ThreadUserInputRequest from "./ThreadUserInputRequest";
+
+export interface ThreadWaitingQuestionnaire {
+  key: string;
+  request: WorkbenchUserInputRequest;
+  /**
+   * `background`: the agent keeps working meanwhile. `kept`: it cancelled the question, which stays for the answer the user
+   * was writing; that answer is sent as a message.
+   */
+  state: "background" | "kept";
+  /** Where the agent asked it; null when there is nothing to jump to. */
+  askedAfterItemId: string | null;
+  draft: WorkbenchQuestionnaireDraft | null;
+  onDraftChange(update: DraftUpdate<WorkbenchQuestionnaireDraft>): Promise<WorkbenchQuestionnaireDraft> | WorkbenchQuestionnaireDraft;
+  onDraftClear(): Promise<void> | void;
+  onSubmit(
+    response: WorkbenchUserInputResponse,
+    options: Pick<WorkbenchSubmitUserInputRequestOptions, "activatedSkillPaths" | "skipAutoCompact" | "expectAutoCompact" | "supplementalInput">,
+  ): Promise<void>;
+  /** Throws a kept questionnaire away, with what was written in it. */
+  onDismiss?(): void;
+  /** Saves what was written in a kept questionnaire as a thread todo and removes the questionnaire. */
+  onConvertToTodo?(): void;
+}
+
+export default function ThreadQuestionnairePanel({ highlightSources, items, spellCheck }: {
+  highlightSources?: InlineMentionHighlightSources;
+  items: readonly ThreadWaitingQuestionnaire[];
+  spellCheck: boolean;
+}) {
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const selectedIndex = Math.max(0, items.findIndex(({ key }) => key === selectedKey));
+  const page = (offset: number) => setSelectedKey(items[selectedIndex + offset]?.key ?? null);
+  const pager = items.length > 1 ? (
+    <span className="flex shrink-0 items-center whitespace-nowrap">
+      <IconButton disabled={selectedIndex === 0} display="hover-border" label="Previous question" onClick={() => page(-1)} size="small">
+        <ChevronLeftIcon size={16} />
+      </IconButton>
+      <span className="px-0.5 text-[0.76em] font-medium tabular-nums text-fg/muted">{selectedIndex + 1} / {items.length}</span>
+      <IconButton
+        disabled={selectedIndex === items.length - 1} display="hover-border" label="Next question" onClick={() => page(1)} size="small"
+      >
+        <ChevronRightIcon size={16} />
+      </IconButton>
+    </span>
+  ) : null;
+  const headerActions = (item: ThreadWaitingQuestionnaire) => item.askedAfterItemId || pager ? (
+    <span className="flex shrink-0 items-center gap-1">
+      {item.askedAfterItemId ? <ThreadQuestionnaireJumpButton itemId={item.askedAfterItemId} /> : null}
+      {pager}
+    </span>
+  ) : undefined;
+
+  return (
+    <div data-thread-questionnaires="true">
+      {items.map((item, index) => (
+        <div className="px-3 py-2.5" hidden={index !== selectedIndex} key={item.key}>
+          <ThreadUserInputRequest
+            cancelled={item.state === "kept"}
+            draft={item.draft}
+            headerActions={headerActions(item)}
+            highlightSources={highlightSources}
+            mode="live"
+            onDraftChange={item.onDraftChange}
+            onDraftClear={item.onDraftClear}
+            onSubmit={item.onSubmit}
+            presentation="compact"
+            request={item.request}
+            spellCheck={spellCheck}
+            submitActions={item.onDismiss || item.onConvertToTodo ? (
+              // The same round buttons, in the same order, as an approval's approve, always and deny.
+              <>
+                {item.onConvertToTodo ? (
+                  <PrimaryButton aria-label="Turn what you wrote into a todo" onClick={item.onConvertToTodo} shape="circle"
+                    {...tooltip("Turn what you wrote into a todo")}>
+                    <ClipboardListIcon size={20} />
+                  </PrimaryButton>
+                ) : null}
+                {item.onDismiss ? (
+                  <PrimaryButton aria-label="Dismiss question" onClick={item.onDismiss} shape="circle" {...tooltip("Dismiss question")}>
+                    <XIcon size={20} />
+                  </PrimaryButton>
+                ) : null}
+              </>
+            ) : undefined}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}

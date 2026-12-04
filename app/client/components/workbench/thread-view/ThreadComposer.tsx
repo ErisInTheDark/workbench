@@ -70,6 +70,7 @@ import ComposerThreadDropTarget from "./ComposerThreadDropTarget";
 import ThreadLightboxImage from "./ThreadLightboxImage";
 import ComposerAttachments from "./ComposerAttachments";
 import { applyAttachmentTextEdits, renumberAttachmentReferences } from "workbench-shared/workbench/thread/attachment-references";
+import ThreadQuestionnaireJumpButton from "./ThreadQuestionnaireJumpButton";
 import ThreadUserInputRequest from "./ThreadUserInputRequest";
 import { ThreadPermissionRequestPanel, type ThreadPermissionRequestSubject } from "./ThreadPermissionRequest";
 import type { ThreadPermissionAgents } from "./ThreadRequester";
@@ -216,6 +217,9 @@ export default function ThreadComposer ({
   const threadLifecycle = sidebarEntry?.lifecycle ?? null;
   const pendingUserInputRequest = questionnaire.getRequest();
   const threadQuestionnaireDraft = questionnaire.getDraft();
+  // A background questionnaire the agent now waits on was asked further up; an ordinary one was asked right here.
+  const waitedQuestionnaireItemId = threadController.head?.backgroundQuestionnaires
+    ?.find(({ requestKey, waiting }) => waiting && requestKey === questionnaire.requestKey)?.askedAfterItemId ?? null;
   const composerTarget = useMemo<WorkbenchThreadTarget>(() => thread.isDraft
     ? threadTarget ?? { kind: "draft", draftId: thread.id }
     : { kind: "provider", threadId: thread.id },
@@ -674,6 +678,9 @@ export default function ThreadComposer ({
                   agents={agents}
                   contentClassName={stickyMode ? stickyComposerContentClassName : undefined}
                   draft={threadQuestionnaireDraft}
+                  headerActions={waitedQuestionnaireItemId
+                    ? <ThreadQuestionnaireJumpButton itemId={waitedQuestionnaireItemId} />
+                    : undefined}
                   highlightSources={highlightSources}
                   spellCheck={composerSpellCheck}
                   submitTarget={questionnaireSubmitTarget}

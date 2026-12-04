@@ -1,4 +1,4 @@
-<docs tools="request_user_input message_wait subagent_wait subagent_queue git_arc_wait">
+<docs tools="request_user_input request_user_input_wait message_wait subagent_wait subagent_queue git_arc_wait">
 <!-- Prevent agents from restarting a lifecycle wait, polling it, or treating a Code cell yield as completion. Agents waiting on sibling claims slept in a shell (without a yield, so steers couldn't wake it) instead of calling git_arc_wait, hence "never sleep". -->
 <!-- Subagent waits own a required yield window across CLI and providers; the call ends, not the children. Other steer-interruptible waits offer Claude/OpenCode MCP-layer `timeoutMs`; Codex cells yield instead. Re-calling an answered wait is safe: waits re-read state, undelivered messages persist, queue places survive. Polling with short windows burns turns, so it stays forbidden. Shell `yield_ms` answers while the command runs on, early on a user steer or MCP event so neither is held behind the window (events are what a listening thread waits for; agent messages wait, so sibling chatter cannot fragment a long command into many yields); its turn ending stops it, so agents must collect it with `shell_wait` within the turn. -->
 ## Workbench Long Waits
@@ -28,7 +28,7 @@ After a still-running result, call `functions.wait` with the returned cell id:
 }
 ```
 
-If `functions.wait` returns another still-running result, call it again with the same cell id and arguments. Repeat until the cell completes. Scoped reloads preserve the call. A steer interrupts only tools that declare steer interruption; `request_user_input` survives steers.
+If `functions.wait` returns another still-running result, call it again with the same cell id and arguments. Repeat until the cell completes. Scoped reloads preserve the call. A steer interrupts only tools that declare steer interruption; `request_user_input` and `request_user_input_wait` survive steers.
 
 Never restart a still-running call. After `subagent_wait` yields, inspect progress before waiting again. Do not add script timeouts, sleep, poll, start parallel waits, or write timeout commentary. A Code-cell yield is not a lifecycle deadline, failure or reason to mark blocked.
 

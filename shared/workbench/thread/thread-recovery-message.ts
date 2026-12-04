@@ -2,6 +2,7 @@
  * Exports:
  * - WORKBENCH_THREAD_RECOVERY_MESSAGE/WORKBENCH_UNFINISHED_TURN_MESSAGE/WORKBENCH_THREAD_RECOVERY_ID_PREFIX/WORKBENCH_THREAD_WORKING_STATUS_MESSAGE: reserved hidden continuation and status contracts.
  * - createWorkbenchThreadRecoveryId/createWorkbenchThreadRecoveryInput/createWorkbenchUnfinishedTurnInput/createWorkbenchQuestionnaireResponseInput: construct provider-safe hidden Workbench steers.
+ * - WorkbenchBackgroundQuestionnaireAnswerContext: what a background questionnaire's answer carries beside the response.
  * - stripWorkbenchQuestionnaireResponseInput: remove valid hidden questionnaire answers, including one opening a joined message, while preserving visible input.
  * - isWorkbenchThreadRecoveryInput/isWorkbenchBareResumeInput/isWorkbenchUnfinishedTurnInput/isWorkbenchQuestionnaireResponsePart/isWorkbenchQuestionnaireResponseInput/isWorkbenchHiddenSystemSteerInput/isWorkbenchThreadRecoveryUserMessage: recognize reserved hidden Workbench content.
  * - isWorkbenchThreadRecoveryEligible: derive the manual resume boundary from authoritative lifecycle and pending-input state.
@@ -24,7 +25,7 @@ export const WORKBENCH_UNFINISHED_TURN_MESSAGE = WORKBENCH_RESUME_TAG_WRAPPER.wr
   `You inappropriately ended the turn without finishing the task. The correct next action could be: 
 1. continuing your work or
 2. sending a questionnaire or
-3. marking the task blocked or completed before ending.
+3. marking the task blocked or completed before ending, after waiting on or cancelling any background questionnaire still open.
 Determine the correct action. Do not commentate on this resumption. Do not repeat this mistake.`,
   {},
 );
@@ -65,9 +66,25 @@ export function createWorkbenchUnfinishedTurnInput(): UserInput[] {
   return [{ text: WORKBENCH_UNFINISHED_TURN_MESSAGE, text_elements: [], type: "text" }];
 }
 
-export function createWorkbenchQuestionnaireResponseInput(response: WorkbenchUserInputResponse): UserInput[] {
+/**
+ * A background questionnaire's answer arrives without the call that asked it, so it names the questionnaire, its questions and the
+ * command recalling where it was asked.
+ */
+export interface WorkbenchBackgroundQuestionnaireAnswerContext {
+  questionnaire: number;
+  questions: Record<string, string>;
+  /** Null when the thread had no narrative when it was asked. */
+  context: string | null;
+}
+
+export function createWorkbenchQuestionnaireResponseInput(
+  response: WorkbenchUserInputResponse, background?: WorkbenchBackgroundQuestionnaireAnswerContext,
+): UserInput[] {
+  const body = background
+    ? { questionnaire: background.questionnaire, questions: background.questions, ...response, ...background.context ? { context: background.context } : {} }
+    : response;
   return [{
-    text: WORKBENCH_QUESTIONNAIRE_RESPONSE_TAG_WRAPPER.wrap(JSON.stringify(response, null, 2), {}),
+    text: WORKBENCH_QUESTIONNAIRE_RESPONSE_TAG_WRAPPER.wrap(JSON.stringify(body, null, 2), {}),
     text_elements: [],
     type: "text",
   }];

@@ -1,5 +1,6 @@
 /*
- * No production exports. Tests thread_state ordering: a refused, undeclared, unpaired, unannounced or unrecovered mode or status applies nothing else, a refused title
+ * No production exports. Tests thread_state ordering: a refused, undeclared, unpaired, unannounced or unrecovered mode or status (including one an
+ * open background questionnaire blocks) applies nothing else, a refused title
  * stops the status, an accepted call retitles before setting status, and process documents are admitted first, name any the new list drops, and are
  * backed up on a mode switch.
  */
@@ -18,6 +19,7 @@ const implementMode: WorkflowMode = { name: "Implement", icon: "pen", color: nul
 
 function fixture(ledger: WorkflowLedgerEntry[] = [], {
   titleFails = false, listed = [] as readonly string[], admitFails = false, backupFails = false, backedUp = true,
+  openQuestionnaires = [] as readonly number[],
 } = {}) {
   const applied: string[] = [];
   const controller = new WorkbenchThreadStateCommandController({
@@ -42,6 +44,7 @@ function fixture(ledger: WorkflowLedgerEntry[] = [], {
     },
     readStatus: async () => "working",
     setStatus: async (_caller, status) => { applied.push(`status:${status}`); },
+    readOpenBackgroundQuestionnaires: async () => openQuestionnaires,
   });
   const call = async (state: object) => {
     const response = await controller.execute({ cwd: "C:/project", threadId: "thread", state }, new AbortController().signal);
@@ -64,6 +67,19 @@ test("entering the paired mode needs completion in the same call, and completion
   assert.equal((await call({ status: "completed" })).status, 400);
   assert.equal((await call({ status: "blocked" })).status, 200);
   assert.deepEqual(applied, ["status:blocked"]);
+});
+
+test("open background questionnaires refuse leaving the mode and any status, applying nothing; re-entering the mode stays allowed", async () => {
+  const ledger: WorkflowLedgerEntry[] = [{ kind: "mode", mode: "Implement" }];
+  const open = fixture(ledger, { openQuestionnaires: [3, 5] });
+  const leaving = await open.call({ proofs: { "review.coverage": "ok" }, mode: "Review", status: "completed", title: "New" });
+  assert.equal(leaving.status, 400);
+  assert.match(leaving.body, /background questionnaires 3, 5/u);
+  const status = await open.call({ status: "blocked" });
+  assert.equal(status.status, 400);
+  assert.match(status.body, /background questionnaires 3, 5/u);
+  assert.deepEqual(open.applied, []);
+  assert.doesNotMatch((await open.call({ mode: "Implement" })).body, /background questionnaire/u);
 });
 
 test("after a compaction a checklist-gated mode is refused until the compaction checklist follows it, applying nothing else", async () => {

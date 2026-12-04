@@ -14,12 +14,10 @@ import Disclosure from "../../ui/Disclosure";
 import { GitArcUnclaimIcon } from "./GitArcIcon";
 import WorkbenchThreadReferenceList from "../WorkbenchThreadReferenceList";
 import { useThread } from "../use-thread";
-import { getThreadMarkdownEmphasisColors } from "./thread-markdown-emphasis-colors";
+import { claimOverlapTone as tone } from "./claim-overlap-tone";
 
 /** Wait lists only the claim holders: its host card already says it is waiting. */
 type IntersectionMode = "plan" | "wait" | "stashed";
-
-const activeNotice = getThreadMarkdownEmphasisColors("yellow")!;
 
 function formatThreadCount(count: number, state: "active" | "snoozed") {
   return `${count} ${state} ${count === 1 ? "thread" : "threads"}`;
@@ -71,21 +69,21 @@ export default function ThreadGitArcIntersectionCard({
     <section
       className={chrome === "card"
         ? `my-2 w-full overflow-hidden rounded-[0.9rem] border ${overlapsActive
-          ? "border-amber-500/35 bg-amber-500/6"
+          ? `${tone.border} ${tone.tint}`
           : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] bg-fg/2"}`
         : notice
-          ? `relative w-full [&_[data-thread-reference-list]]:px-3 ${activeNotice.background}`
-          : `w-full ${chrome === "flush" && overlapsActive ? "bg-amber-500/6" : ""}`}
+          ? `relative w-full [&_[data-thread-reference-list]]:px-3 ${tone.notice}`
+          : `w-full ${chrome === "flush" && overlapsActive ? tone.tint : ""}`}
       data-thread-git-arc-intersection-card={mode}
       data-thread-git-arc-intersection-tone={overlapsActive ? "active" : undefined}
       data-thread-plan-conflict-card={mode === "plan" ? "true" : undefined}
     >
-      {notice ? <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-[0.22rem] bg-current opacity-60 ${activeNotice.text}`} /> : null}
+      {notice ? <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-[0.22rem] bg-current opacity-60 ${tone.text}`} /> : null}
       {waiting ? null : (
         <h2 className={`
           m-0 flex min-w-0 items-center gap-2 px-3 pt-2 text-[0.82em] leading-[1.45]
           ${visibleThreadCount ? "" : "pb-2"}
-          ${overlapsActive ? "text-amber-600 dark:text-amber-300" : ""}
+          ${overlapsActive ? tone.text : ""}
         `}>
           <GitArcUnclaimIcon className="shrink-0" size={16} />
           <span className={`min-w-0 flex-1 truncate font-medium ${overlapsActive ? "" : "text-text"}`}>

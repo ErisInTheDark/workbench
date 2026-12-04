@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default useComposer: one composer's input draft, saved and cleared at its owner's address; `.questionnaire` binds a
- *   thread's pending questionnaire and its answer draft; `.references` attaches references to any thread's composer;
+ *   thread's pending questionnaire and its answer draft; `.waitingQuestionnaires` binds a thread's status-row questionnaires
+ *   (open background ones and kept cancelled ones) to their drafts and answers; `.references` attaches references to any thread's composer;
  *   `.send` sends a composer's message, carrying a launched draft's view and url on to its thread; `.settings` applies
  *   composer settings.
  *   Drafts and requests are read through getters with a content key for dependencies; draft identities change only
@@ -9,13 +10,19 @@
  */
 "use client";
 
-import { useCallback, useContext, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type {
   ThreadPayload, WorkbenchComposerInputDraft, WorkbenchComposerSettings, WorkbenchQuestionnaireDraft,
   WorkbenchSendThreadMessageOptions, WorkbenchSubmitUserInputRequestOptions, WorkbenchUserInputResponse,
 } from "workbench-shared/types";
 import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
+import type { WorkbenchQuestionnaireDraftSource } from "workbench-shared/state/workbench-client-state";
+import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
+import { createWorkbenchTextInput } from "workbench-shared/workbench/provider/provider-input";
+import type { ThreadWaitingQuestionnaire } from "./thread-view/ThreadQuestionnairePanel";
+import { questionnaireDraftResponse } from "./thread-view/questionnaire-draft-response";
+import { keptQuestionnaireMessage, keptQuestionnaireTodo, sortWaitingQuestionnaires } from "./thread-view/waiting-questionnaires";
 import {
   createHomeThreadRoute, createLogicalExistingThreadRoute, createPinnedThreadRoute, createThreadRoute,
   isSameWorkbenchRoute, isWorkbenchRouteOwnerOfThread,
@@ -194,6 +201,117 @@ useComposer.questionnaire = function useComposerQuestionnaire(
   const getDraft = useCallback(() => draft.value, [draft]);
   return useMemo(() => ({ requestKey, getRequest, draftKey: draft.key, getDraft, save, clear, submit }),
     [clear, draft.key, getDraft, getRequest, requestKey, save, submit]);
+};
+
+function questionnaireDraftSource(questionnaire: WorkbenchBackgroundQuestionnaire): WorkbenchQuestionnaireDraftSource {
+  return {
+    askedAfterItemId: questionnaire.askedAfterItemId,
+    questions: questionnaire.request.questions.map(({ id, header, question, options }) => ({
+      id, header, question, options: options.map(({ label, description }) => ({ label, description })),
+    })),
+  };
+}
+
+/**
+ * The status row's questionnaires for an existing thread (`thread` is the caller's `useThread`): open background ones,
+ * whose drafts carry their questions, and cancelled ones kept for a typed answer. Kept-worthless drafts are deleted.
+ */
+useComposer.waitingQuestionnaires = function useWaitingQuestionnaires(
+  threadId: string, thread: ThreadController,
+): ThreadWaitingQuestionnaire[] {
+  const client = useWorkbenchClientController();
+  const state = useWorkbenchClientStateController();
+  const background = thread.head?.backgroundQuestionnaires ?? null;
+  const pendingRequestKey = useThread.questionnaire(thread.store).pending?.requestKey ?? null;
+  const subscribe = useDraftSources(client.mounted, state);
+  const readDrafts = useCallback(() => {
+    const owner = client.mounted?.threadDraftIdentityFor(threadId);
+    return owner ? state.records("questionnaireDraft").flatMap(({ daemonRegistrationId, projectId, requestKey, threadId: draftThreadId, value }) =>
+      daemonRegistrationId === owner.daemonRegistrationId && projectId === owner.projectId && draftThreadId === owner.threadId
+        && value.source ? [{ requestKey, value }] : []) : [];
+  }, [client.mounted, state, threadId]);
+  const drafts = useRetained(subscribe, readDrafts).value;
+  const [submitted, setSubmitted] = useState<ReadonlySet<string>>(() => new Set());
+  // Unknown until the thread's runtime arrives: nothing shows and nothing is deleted before then.
+  const sorted = useMemo(() => background
+    ? sortWaitingQuestionnaires({ background, drafts, pendingRequestKey, submitted })
+    : null, [background, drafts, pendingRequestKey, submitted]);
+  const reported = useReportedWrite();
+  const identityFor = useCallback((requestKey: string) => () => {
+    const owner = client.mounted?.threadDraftIdentityFor(threadId);
+    return owner ? { ...owner, requestKey } : null;
+  }, [client.mounted, threadId]);
+  const actions = useRef(thread.actions);
+  actions.current = thread.actions;
+  const staleKey = sorted?.stale.join("\n") ?? "";
+  useEffect(() => {
+    for (const requestKey of staleKey ? staleKey.split("\n") : []) {
+      void clearQuestionnaireDraft(state, identityFor(requestKey))
+        .catch((error: unknown) => console.error("Deleting a questionnaire draft failed.", error));
+    }
+  }, [identityFor, staleKey, state]);
+
+  return useMemo(() => {
+    if (!sorted) return [];
+    const draftOf = (requestKey: string) => drafts.find(draft => draft.requestKey === requestKey)?.value ?? null;
+    const markSubmitted = (requestKey: string, on: boolean) => setSubmitted(current => {
+      const next = new Set(current);
+      if (on) next.add(requestKey);
+      else next.delete(requestKey);
+      return next;
+    });
+    const resolveImages = (input: readonly UserInput[] | undefined) => Promise.all((input ?? []).map(async item =>
+      item.type === "image" ? { ...item, url: await state.resolveDraftAttachmentUrl(item.url) } : item));
+    const clear = (requestKey: string) => reported(() => clearQuestionnaireDraft(state, identityFor(requestKey)),
+      "Unable to clear questionnaire draft.");
+    const open = sorted.open.map((questionnaire): ThreadWaitingQuestionnaire => ({
+      key: questionnaire.requestKey,
+      request: questionnaire.request,
+      state: "background",
+      askedAfterItemId: questionnaire.askedAfterItemId,
+      draft: draftOf(questionnaire.requestKey),
+      onDraftChange: update => reported(() => saveQuestionnaireDraft(state, identityFor(questionnaire.requestKey), update,
+        questionnaireDraftSource(questionnaire)), "Unable to save questionnaire draft."),
+      onDraftClear: () => clear(questionnaire.requestKey),
+      onSubmit: async (response, options) => {
+        markSubmitted(questionnaire.requestKey, true);
+        try {
+          const supplementalInput = options.supplementalInput ? await resolveImages(options.supplementalInput) : undefined;
+          await actions.current.submitQuestionnaire(response, {
+            ...options, ...(supplementalInput ? { supplementalInput } : {}), requestKey: questionnaire.requestKey,
+          });
+        } catch (error) {
+          markSubmitted(questionnaire.requestKey, false);
+          throw error;
+        }
+      },
+    }));
+    const kept = sorted.kept.map((questionnaire): ThreadWaitingQuestionnaire => ({
+      key: questionnaire.requestKey,
+      request: questionnaire.request,
+      state: "kept",
+      askedAfterItemId: questionnaire.askedAfterItemId,
+      draft: questionnaire.draft,
+      onDraftChange: update => reported(() => saveQuestionnaireDraft(state, identityFor(questionnaire.requestKey), update),
+        "Unable to save questionnaire draft."),
+      onDraftClear: () => clear(questionnaire.requestKey),
+      onSubmit: async (response, options) => {
+        await actions.current.send([
+          createWorkbenchTextInput(keptQuestionnaireMessage(questionnaire.request, response)),
+          ...await resolveImages(options.supplementalInput),
+        ], options.activatedSkillPaths ? { activatedSkillPaths: options.activatedSkillPaths } : undefined);
+      },
+      onConvertToTodo: () => {
+        const response = questionnaireDraftResponse(questionnaire.request, questionnaire.draft);
+        void reported(async () => {
+          await actions.current.addTodo(keptQuestionnaireTodo(questionnaire.request, response), false);
+          await clearQuestionnaireDraft(state, identityFor(questionnaire.requestKey));
+        }, "Unable to turn the question into a todo.").catch(() => {});
+      },
+      onDismiss: () => { void clear(questionnaire.requestKey).catch(() => {}); },
+    }));
+    return [...open, ...kept];
+  }, [drafts, identityFor, reported, sorted, state]);
 };
 
 /**

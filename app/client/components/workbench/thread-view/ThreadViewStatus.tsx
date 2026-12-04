@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadViewStatus: the shown thread's status row (live verb, git arc work, vis, skills, network access, todos and feedback, with
+ * - default ThreadViewStatus: the shown thread's status row (live verb, waiting questionnaires, git arc work, vis, skills, network access, todos and feedback, with
  *   its Git arc panel opened while the live turn waits for proposal acceptance) and its error card.
  */
 "use client";
@@ -12,6 +12,8 @@ import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkspaceFileLinkRoot } from "../../../workbench/markdown/markdown-links";
 import useWorkspaceObservation from "../../../workbench/app/use-workspace-observation";
+import type { InlineMentionHighlightSources } from "../../../workbench/thread/inline-mention-highlights";
+import useComposer from "../use-composer";
 import { useProject } from "../use-projects";
 import { useThread } from "../use-thread";
 import { useTranscript } from "../use-transcript";
@@ -29,11 +31,13 @@ import { readActiveTranscript } from "./ThreadViewTranscript";
 
 export default function ThreadViewStatus ({
   checkpointCommitActions,
+  highlightSources,
   isMessageBoardOpen,
   projectId,
   projectRootPath,
   referenceSelection,
   skills,
+  spellCheck,
   target,
   threadId,
   todoControls,
@@ -41,11 +45,14 @@ export default function ThreadViewStatus ({
 }: {
   /** Owned by the view, so pending commit state outlives the composer remount on a tab switch. */
   checkpointCommitActions: ThreadCheckpointCommitActions;
+  /** The composer's mention sources and spell check, shared by the status row's questionnaire answers. */
+  highlightSources: InlineMentionHighlightSources;
   isMessageBoardOpen: boolean;
   projectId: string;
   projectRootPath: string;
   referenceSelection: ThreadReferenceSelection;
   skills: WorkbenchSkillSummary[];
+  spellCheck: boolean;
   /** The shown thread: the root, or the selected subagent. */
   target: WorkbenchThreadRouteTarget;
   /** The shown thread's id, known before its head loads. */
@@ -57,6 +64,7 @@ export default function ThreadViewStatus ({
   const workspace = useContext(WorkbenchWorkspaceContext);
   const active = useThread(projectId, target, "view");
   const activeThread = active.head;
+  const waitingQuestionnaires = useComposer.waitingQuestionnaires(threadId, active);
   const turns = useTranscript.turns(active.store);
   const { pending: pendingUserInputRequest } = useThread.questionnaire(active.store);
   const visQuery = useMemo(() => ({ kind: "threadVis" as const, threadId: ThreadReferenceSchema.parse(threadId) }), [threadId]);
@@ -112,6 +120,7 @@ export default function ThreadViewStatus ({
         gitCommitHistory={gitCommitHistory}
         key={activeThread.id}
         liveVerb={liveVerb}
+        questionnaires={entry && !isDraftThreadView ? { highlightSources, items: waitingQuestionnaires, spellCheck } : null}
         skills={entry && !isDraftThreadView ? { onDeactivate: active.actions.deactivateSkill, skills: active.head?.skills ?? [] } : null}
         threadId={activeThread.id}
         threadLifecycle={entry?.lifecycle ?? null}

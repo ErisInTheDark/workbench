@@ -89,6 +89,8 @@ export const WORKBENCH_COMMAND_PRESENTATION_NAMES = [
   "vis_test",
   "vis_match",
   "request_user_input",
+  "request_user_input_wait",
+  "request_user_input_cancel",
   "message_agent",
   // Former name of `message_agent`; keeps earlier calls rendering.
   "message",
@@ -949,8 +951,15 @@ export function getWorkbenchCommandRoute(
       }
       return specialized("git-arc.wait", { kind: "gitArcWait", ref: readString(args.ref) }, "Waiting for claims");
     }
+    // A waited-on questionnaire shows as the pending one, as an ordinary ask does.
     case "request_user_input":
+    case "request_user_input_wait":
       return hidden("workbench-cli.questionnaire");
+    case "request_user_input_cancel": {
+      const count = Array.isArray(args.ids) ? args.ids.length : 0;
+      const target = count > 1 ? `${count} questions` : "a question";
+      return simple("workbench-cli.questionnaire-cancel", actionTarget("Withdrawing ", target), actionTarget("Withdrew ", target));
+    }
     case "toc": {
       const file = readString(args.file) || "Markdown file";
       return simple(
