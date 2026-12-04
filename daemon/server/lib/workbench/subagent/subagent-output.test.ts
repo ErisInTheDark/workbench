@@ -1,6 +1,6 @@
 /*
  * No production exports. Tests subagent questionnaire, approval, permission, turn and wait output, empty questionnaire responses, the lanes
- * a settle reports, which long-running calls, edit recency and lock a live list row states, and how the profile list groups profiles.
+ * a settle reports, which long-running calls, edit recency and lock a live list row states, and how the profile list groups profiles and which quotas it shows.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -205,26 +205,45 @@ test("the live list names edit recency only while a child works or needs attenti
   assert.doesNotMatch(row("Posy"), /Control/u, "parent control is the default, so it is never stated");
 });
 
-test("the profile list leads with described profiles and keeps the user's own apart, unless none is described", () => {
-  const profile = (id: string, description?: string): WorkbenchComposerProfile => ({
-    agentPath: null, createdAt: 1, harness: "codex", id, model: "gpt-5.6", name: id, reasoningEffort: null, serviceTier: null, updatedAt: 1,
-    ...(description ? { description } : {}),
-  });
-  const blocks = (output: string) => output.trimEnd().split("\n\n");
+const listedProfile = (id: string, description?: string): WorkbenchComposerProfile => ({
+  agentPath: null, createdAt: 1, harness: "codex", id, model: "gpt-5.6", name: id, reasoningEffort: null, serviceTier: null, updatedAt: 1,
+  ...(description ? { description } : {}),
+});
+const profileBlocks = (output: string) => output.trimEnd().split("\n\n");
 
-  const mixed = blocks(renderSubagentProfilesOutput([profile("own-a"), profile("worker", "use for small edits"), profile("own-b")]));
+test("the profile list leads with described profiles and keeps the user's own apart with all, unless none is described", () => {
+  const library = [listedProfile("own-a"), listedProfile("worker", "use for small edits"), listedProfile("own-b")];
+
+  const mixed = profileBlocks(renderSubagentProfilesOutput(library, null, { all: true }));
   assert.equal(mixed.length, 2);
   assert.match(mixed[0]!, /worker[\s\S]*use for small edits/u);
   assert.doesNotMatch(mixed[0]!, /own-/u);
   assert.match(mixed[1]!, /own-a[\s\S]*own-b/u);
   assert.doesNotMatch(mixed[1]!, /worker/u);
 
-  const undescribed = blocks(renderSubagentProfilesOutput([profile("own-a"), profile("own-b")]));
+  const hidden = renderSubagentProfilesOutput(library);
+  assert.match(hidden, /worker/u);
+  assert.doesNotMatch(hidden, /own-/u, "the user's own profiles show only with all");
+  assert.match(hidden, /\ball\b/u, "hidden own profiles say how to list them");
+
+  const undescribed = profileBlocks(renderSubagentProfilesOutput([listedProfile("own-a"), listedProfile("own-b")]));
   assert.equal(undescribed.length, 1);
   assert.equal(undescribed[0]!.split("\n")[0], mixed[0]!.split("\n")[0]);
   assert.match(undescribed[0]!, /own-a[\s\S]*own-b/u);
 
   assert.doesNotMatch(renderSubagentProfilesOutput([]), /profileId/u);
+});
+
+test("the profile list shows usage only for quotas a shown profile spends", () => {
+  const library = [{ ...listedProfile("worker", "use for small edits"), harness: "claude" as const }, listedProfile("own-a")];
+  const usage = {
+    sources: ["claude", "codex"].map(key => ({ key, stale: false, capped: false, windows: [] })),
+    sourceByProfile: { worker: "claude", "own-a": "codex" },
+  };
+  const hidden = renderSubagentProfilesOutput(library, usage);
+  assert.match(hidden, /^## claude$/mu);
+  assert.doesNotMatch(hidden, /^## codex$/mu, "a quota only hidden profiles spend is not shown");
+  assert.match(renderSubagentProfilesOutput(library, usage, { all: true }), /^## codex$/mu);
 });
 
 test("identifies multiplexed wait results while preserving singular output", () => {

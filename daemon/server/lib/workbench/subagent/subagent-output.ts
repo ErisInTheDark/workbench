@@ -8,8 +8,8 @@
  * - renderSubagentListOutput/renderSubagentSettleOutput: render relationship lists, unsettled rows' lock, calls running over two
  *   minutes by transcript item and, while working or needing attention, their last edit; and per-child settlement receipts with lanes.
  * - renderSubagentClaimWait: group a child's blocked paths by their owning agent.
- * - renderSubagentProfilesOutput: list profiles for a parent agent, subagent profiles first and the user's own apart, each
- *   naming its quota, then what each quota has left.
+ * - renderSubagentProfilesOutput: list subagent profiles for a parent agent (the user's own only with all), each naming its
+ *   quota, then what each shown quota has left.
  */
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
@@ -246,21 +246,28 @@ function renderProfile(profile: WorkbenchComposerProfile, quota: string | undefi
 }
 
 /**
- * With no described profile, every profile is offered: an unmarked library must not leave agents without one. Each
- * profile names the quota it spends, and one block after them says what each quota has left.
+ * With no described profile, every profile is offered: an unmarked library must not leave agents without one. The user's
+ * own profiles show only with `all`. Each shown profile names the quota it spends, and one block after them says what
+ * each quota a shown profile spends has left.
  */
 export function renderSubagentProfilesOutput(
-  profiles: readonly WorkbenchComposerProfile[], usage: SubagentProfileUsage | null = null, now = Date.now(),
+  profiles: readonly WorkbenchComposerProfile[],
+  usage: SubagentProfileUsage | null = null,
+  { all = false, now = Date.now() }: { all?: boolean; now?: number } = {},
 ) {
   if (!profiles.length) return "No profiles exist. Ask the user to create one in the composer's profile editor.";
   const described = profiles.filter(isSubagentProfile);
   const offered = described.length ? described : profiles;
   const own = profiles.filter(profile => !offered.includes(profile));
+  const shown = all ? profiles : offered;
   const render = (profile: WorkbenchComposerProfile) => renderProfile(profile, usage?.sourceByProfile[profile.id]);
-  const usageBlock = usage ? renderSubagentProfileUsage(usage, profiles, now) : null;
+  const usageBlock = usage ? renderSubagentProfileUsage(usage, shown, now) : null;
+  const ownBlock = !own.length ? []
+    : all ? [["The user's own profiles; use only when the user names one:", ...own.map(render)].join("\n")]
+      : [`${own.length} of the user's own profiles hidden; list them with all only when the user names one.`];
   return [
     ["Subagent profiles; pass an id as profileId:", ...offered.map(render)].join("\n"),
-    ...(own.length ? [["The user's own profiles; use only when the user names one:", ...own.map(render)].join("\n")] : []),
+    ...ownBlock,
     ...(usageBlock ? [usageBlock] : []),
   ].join("\n\n");
 }

@@ -85,19 +85,23 @@ const list = defineWorkbenchAgentCommand({
 const folder = requiredText.describe("`<host>[:<folder>]`: another folder of this or another project, on this or another daemon; other projects need `<folder>`. Needs the user's approval.");
 
 const profiles = defineWorkbenchAgentCommand({
-  description: "List the subagent profiles available to this thread, or to another folder's daemon with folder, with what each profile's quota has left against an even pace.",
+  description: "List the subagent profiles available to this thread, or to another folder's daemon with folder, with what each shown profile's quota has left against an even pace.",
   effects: { idempotent: true, readOnly: true },
   helpGroups: ["subagent"],
   words: ["subagent", "profiles"],
-  usage: "wb subagent profiles [--folder <host>[:<folder>]]",
-  inputSchema: z.object({ folder: folder.optional() }).strict(),
+  usage: "wb subagent profiles [--all] [--folder <host>[:<folder>]]",
+  inputSchema: z.object({
+    all: z.boolean().default(false).describe("Also list the user's own profiles."),
+    folder: folder.optional(),
+  }).strict(),
   parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(args, { values: ["--folder"] });
-    return { folder: flags.optional("--folder") ?? undefined };
+    const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--all"], values: ["--folder"] });
+    return { all: flags.has("--all"), folder: flags.optional("--folder") ?? undefined };
   },
   buildRequest(input, { callerThreadId, cwd, workbenchOrigin }) {
     return postWorkbenchAgentCommand("/api/subagents", {
       action: "profiles", callerThreadId: requireCallerThreadId(callerThreadId), cwd,
+      ...(input.all ? { all: true } : {}),
       ...(input.folder ? { folder: input.folder } : {}),
       ...(workbenchOrigin ? { workbenchOrigin } : {}),
     }, "tool-result");

@@ -457,9 +457,10 @@ export default class WorkbenchSubagentController {
   }
 
   private async profiles(params: Record<string, unknown>, signal: AbortSignal) {
+    const all = params.all === true;
     if (typeof params.folder === "string") {
       const { target, profiles, usage } = await this.requireRemote().profiles(await this.remoteCaller(params), params.folder, signal);
-      const listing = `Profiles for ${target.rootPath} on ${target.hostname}.\n${renderSubagentProfilesOutput(profiles, usage)}`;
+      const listing = `Profiles for ${target.rootPath} on ${target.hostname}.\n${renderSubagentProfilesOutput(profiles, usage, { all })}`;
       return { text: target.daemonId === this.network?.self()?.daemonId ? listing
         : formatUntrustedRemoteOutput({ hostname: target.hostname, source: `profiles for ${target.rootPath}` }, listing) };
     }
@@ -469,7 +470,7 @@ export default class WorkbenchSubagentController {
     });
     const { profiles } = await this.profileStore.read();
     const usage = this.readLimits ? await readSubagentProfileUsage(profiles, this.readLimits) : null;
-    return { text: renderSubagentProfilesOutput(profiles, usage) };
+    return { text: renderSubagentProfilesOutput(profiles, usage, { all }) };
   }
 
   private buildPromptContext(name: string, workbenchOrigin: string | undefined): WorkbenchMessageContext {
