@@ -1,10 +1,10 @@
 /*
  * Exports:
- * - default ThreadAgentPicker: agent radio cards with descriptions and catalogue status.
+ * - default ThreadAgentPicker: agent rows with descriptions and catalogue status.
  */
 "use client";
 import type { WorkbenchAgentOption } from "workbench-shared/types";
-import { OptionCard } from "../../ui/OptionCards";
+import ThreadPickerRow from "./ThreadPickerRow";
 
 export default function ThreadAgentPicker ({
 	agents,
@@ -19,32 +19,27 @@ export default function ThreadAgentPicker ({
 	onSelectAgent: (agentPath: string | null) => void;
 	selectedAgentPath: string | null;
 }) {
+	const note = "m-0 px-2 text-[0.84em] leading-[1.6]";
 	return (
 		<>
-			{error ? (
-				<p className="mt-3 mb-0 text-[0.84em] leading-[1.6] text-danger">{error}</p>
-			) : null}
+			{error ? <p className={`${note} text-danger`}>{error}</p> : null}
 			{isLoading ? (
-				<p className="mt-3 mb-0 text-[0.84em] leading-[1.6] text-fg/muted">Loading agents...</p>
+				<p className={`${note} text-fg/muted`}>Loading agents...</p>
 			) : (
-				<div className="mt-1 grid gap-2">
-					<OptionCard density="tight" isChecked={selectedAgentPath === null} label="Default agent" onClick={() => onSelectAgent(null)} />
-					{agents.map((agent) => (
-						<OptionCard
-							key={agent.path}
-							density="tight"
-							showMarker={false}
-							isChecked={selectedAgentPath === agent.path}
-							onClick={() => onSelectAgent(agent.path)}
-							label={<span className="grid gap-1">
-								<span>{agent.name}</span>
-								<span className="break-all text-[0.9em] font-normal leading-[1.6] text-fg/muted">{agent.sourceLabel ? `${agent.sourceLabel} - ` : ""}{agent.path}</span>
-								{agent.description ? <span className="whitespace-pre-wrap text-[0.9em] font-normal leading-[1.6] text-fg/muted">{agent.description}</span> : null}
-							</span>}
-						/>
-					))}
+				<div className="grid grid-cols-1 gap-px">
+					<ThreadPickerRow selected={selectedAgentPath === null} label="Default agent" onClick={() => onSelectAgent(null)} />
+					{agents.map((agent) => <ThreadPickerRow
+						key={agent.path}
+						selected={selectedAgentPath === agent.path}
+						onClick={() => onSelectAgent(agent.path)}
+						label={agent.name}
+						description={<>
+							<span className="block truncate">{agent.path}</span>
+							{agent.description ? <span className="line-clamp-3 whitespace-pre-wrap">{agent.description}</span> : null}
+						</>}
+					/>)}
 					{!agents.length && !error ? (
-						<p className="m-0 text-[0.84em] leading-[1.6] text-fg/muted">No user-invocable agent files are available in this workspace.</p>
+						<p className={`${note} text-fg/muted`}>No user-invocable agent files are available in this workspace.</p>
 					) : null}
 				</div>
 			)}

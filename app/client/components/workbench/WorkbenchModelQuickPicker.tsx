@@ -6,7 +6,7 @@
 
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { useThread } from "./use-thread";
-import { HarnessIcon } from "./workbench-icons";
+import ModelLabel from "./ModelLabel";
 import type { WorkbenchGroupedModel } from "./workbench-model-groups";
 import WorkbenchModelMenu from "./WorkbenchModelMenu";
 
@@ -32,5 +32,5 @@ export default function WorkbenchModelQuickPicker ({
     selected={{ harness, modelId }}
     onOpen={onOpen}
     onSelect={onSelect}
-  ><HarnessIcon harness={harness} size={18} className="shrink-0" /><span className="truncate">{modelName}</span></WorkbenchModelMenu>;
+  ><ModelLabel harness={harness} modelId={modelId} name={modelName} size={18} /></WorkbenchModelMenu>;
 }

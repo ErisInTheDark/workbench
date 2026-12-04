@@ -17,7 +17,6 @@ interface ThreadAgentQuickChoice {
   description: string;
   name: string;
   path: string | null;
-  sourceLabel: string | null;
 }
 
 export function getThreadAgentQuickChoices(
@@ -33,7 +32,6 @@ export function getThreadAgentQuickChoices(
       description: "",
       name: "Default agent",
       path: null,
-      sourceLabel: null,
     },
     ...agents.map((agent) => ({
       id: `agent:${agent.path}`,
@@ -43,7 +41,6 @@ export function getThreadAgentQuickChoices(
       description: agent.description,
       name: agent.name,
       path: agent.path,
-      sourceLabel: agent.sourceLabel ?? null,
     })),
   ];
 }
@@ -76,9 +73,7 @@ export default function ThreadAgentQuickPicker({
       checked: choice.checked,
       content: choice.path ? <>
         <span className="block w-full truncate font-semibold text-text">{choice.name}</span>
-        <span className="block w-full truncate text-xs leading-snug text-fg/muted">
-          {choice.sourceLabel ? `${choice.sourceLabel} - ` : ""}{choice.path}
-        </span>
+        <span className="block w-full truncate text-xs leading-snug text-fg/muted">{choice.path}</span>
         {choice.description ? <span className="line-clamp-2 w-full whitespace-pre-wrap text-xs leading-snug text-fg/muted">{choice.description}</span> : null}
       </> : choice.name,
     })),

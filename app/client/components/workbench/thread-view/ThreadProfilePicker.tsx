@@ -1,22 +1,31 @@
 /*
  * Exports:
- * - default ThreadProfilePicker: profile cards containing selection, editing, scope and deletion.
+ * - ComposerProfileCreateButton: save the current custom settings as a new profile and select it.
+ * - ThreadProfileDetails: the selected profile's name and description editors.
+ * - default ThreadProfilePicker: profile rows containing selection, cloning and deletion.
  */
 "use client";
 
 import { useEffect, useState } from "react";
 import FlushInput from "../../ui/FlushInput";
-import type { WorkbenchAgentOption, WorkbenchComposerProfile, WorkbenchComposerProfileSlot, WorkbenchComposerSettings, WorkbenchModelOption } from "workbench-shared/types";
+import type {
+  WorkbenchAgentOption, WorkbenchComposerProfile, WorkbenchComposerProfileSlot, WorkbenchComposerSettings, WorkbenchHarness,
+  WorkbenchModelOption,
+} from "workbench-shared/types";
+import { getWorkbenchAgentPathLabel } from "workbench-shared/workbench/agent-paths";
 import { useWorkbenchComposerProfiles } from "../WorkbenchComposerProfileContext";
 import IconButton from "../../ui/IconButton";
-import { OptionCard } from "../../ui/OptionCards";
-import { BinIcon, SparkleIcon } from "../workbench-icons";
+import { ModelProviderIcon } from "../opencode-providers";
+import { BinIcon, CopyIcon, SparkleIcon } from "../workbench-icons";
+import { liveRowClassNames } from "../LiveTextField";
 import PlaintextEditable from "./PlaintextEditable";
-import ThreadPickerGroupMoveButton from "./ThreadPickerGroupMoveButton";
 import ComposerProfileLabel from "./ComposerProfileLabel";
+import ComposerProfileSummary from "./ComposerProfileSummary";
 import { getComposerProfileDisplayLabel, getComposerProfileDisplayParts } from "./composer-profile-label";
 import { orderComposerProfiles } from "./composer-profile-order";
-import { tooltip } from "../../ui/tooltip-attributes";
+import ThreadPickerRow from "./ThreadPickerRow";
+
+type ModelsByHarness = Partial<Record<WorkbenchHarness, readonly WorkbenchModelOption[]>>;
 
 function normalizeProfileDescription (value: string) {
   return value.replace(/\r\n?/gu, "\n").trim();
@@ -35,72 +44,99 @@ function ProfileDescriptionEditable ({ description = "", onCommit }: { descripti
     if (normalized !== description) onCommit(normalized || undefined);
   };
 
-  return <div>
-    <PlaintextEditable
-      ariaLabel="Profile description"
-      className="min-h-[1.45rem] whitespace-pre-wrap break-words text-[0.78em] leading-[1.6] text-fg/muted outline-none before:pointer-events-none before:text-fg/muted-soft data-[empty=true]:before:content-[attr(data-placeholder)]"
-      onBlur={(event) => commit(event.currentTarget.innerText)}
-      onChange={setDraft}
-      placeholder="Describe when this profile should be used as a subagent…"
-      spellCheck
-      value={draft}
-    />
+  return <PlaintextEditable
+    ariaLabel="Profile description"
+    className="min-h-[1.45rem] whitespace-pre-wrap break-words text-[0.78em] leading-[1.6] text-fg/muted outline-none before:pointer-events-none before:text-fg/muted-soft data-[empty=true]:before:content-[attr(data-placeholder)]"
+    onBlur={(event) => commit(event.currentTarget.innerText)}
+    onChange={setDraft}
+    placeholder="Describe when this profile should be used as a subagent…"
+    spellCheck
+    value={draft}
+  />;
+}
+
+function profileLabels(agents: readonly WorkbenchAgentOption[], modelsByHarness: ModelsByHarness) {
+  return (profile: WorkbenchComposerProfile) => {
+    const agent = agents.find(({ path }) => path === profile.agentPath) ?? null;
+    const model = modelsByHarness[profile.harness]?.find(({ id }) => id === profile.model) ?? null;
+    return {
+      agent: agent?.name ?? getWorkbenchAgentPathLabel(profile.agentPath) ?? "Default agent",
+      model: model?.displayName ?? profile.model,
+      text: getComposerProfileDisplayLabel(profile, agent?.name, model?.displayName),
+      parts: getComposerProfileDisplayParts(profile, agent?.name, model?.displayName),
+    };
+  };
+}
+
+export function ComposerProfileCreateButton({ currentSettings, slot }: { currentSettings: WorkbenchComposerSettings; slot: WorkbenchComposerProfileSlot }) {
+  const { controller } = useWorkbenchComposerProfiles();
+  return <IconButton size="compact" display="hover-border" label="New profile" disabled={!currentSettings.model} onClick={() => {
+    // Profiles running a project's agent file cannot be global.
+    const scope = currentSettings.agentSource === "project" && slot.projectId
+      ? { kind: "project" as const, projectId: slot.projectId } : { kind: "global" as const };
+    void controller.createProfile({ ...currentSettings, name: "", scope }).then((profile) => {
+      if (profile) controller.selectProfile(slot, profile.id);
+    });
+  }}><SparkleIcon size={16} /></IconButton>;
+}
+
+export function ThreadProfileDetails({ agents, modelsByHarness, profile }: {
+  agents: readonly WorkbenchAgentOption[];
+  modelsByHarness: ModelsByHarness;
+  profile: WorkbenchComposerProfile;
+}) {
+  const { controller } = useWorkbenchComposerProfiles();
+  const label = profileLabels(agents, modelsByHarness)(profile);
+  return <div className="grid min-w-0 gap-0.5">
+    <FlushInput ariaLabel="Profile name" placeholder={label.text} value={profile.name}
+      className="text-[1.05em] font-semibold text-text"
+      onCommit={(name) => { void controller.updateProfile(profile.id, { name }); }} />
+    <ProfileDescriptionEditable description={profile.description} onCommit={(description) => { void controller.updateProfile(profile.id, { description }); }} />
   </div>;
 }
 
-export default function ThreadProfilePicker ({ agents, currentSettings, models, projectId, slot }: {
-  agents: WorkbenchAgentOption[]; currentSettings: WorkbenchComposerSettings;
-  models: WorkbenchModelOption[];
+export default function ThreadProfilePicker ({ agents, currentSettings, modelsByHarness, projectId, slot }: {
+  agents: readonly WorkbenchAgentOption[]; currentSettings: WorkbenchComposerSettings;
+  modelsByHarness: ModelsByHarness;
   projectId: string | null; slot: WorkbenchComposerProfileSlot;
 }) {
   const { controller, snapshot } = useWorkbenchComposerProfiles();
+  const clone = (profile: WorkbenchComposerProfile) => {
+    void controller.createProfile({ ...profile, name: profile.name ? `${profile.name} copy` : "" }).then((copy) => {
+      if (copy) controller.selectProfile(slot, copy.id);
+    });
+  };
+  const labelOf = profileLabels(agents, modelsByHarness);
   const selection = controller.getSelection(slot);
   const selectedProfile = selection.kind === "profile" ? controller.getProfile(selection.profileId) : null;
   const visible = controller.getVisibleProfiles(projectId);
   const profiles = orderComposerProfiles(selectedProfile && !visible.some(({ id }) => id === selectedProfile.id) ? [selectedProfile, ...visible] : visible, "newest");
-  const globals = profiles.filter(({ scope }) => scope.kind === "global");
-  const projects = profiles.filter(({ scope }) => scope.kind === "project");
   void snapshot;
 
-  const renderProfile = (profile: WorkbenchComposerProfile) => {
-    const model = models.find(({ id }) => id === profile.model) ?? null;
-    const agent = agents.find(({ path }) => path === profile.agentPath) ?? null;
-    const label = getComposerProfileDisplayLabel(profile, agent?.name, model?.displayName);
-    const active = selection.kind === "profile" && selection.profileId === profile.id;
-    return <OptionCard
-      key={profile.id}
-      density="tight"
-      isChecked={active}
-      showMarker={false}
-      label={<ComposerProfileLabel label={getComposerProfileDisplayParts(profile, agent?.name, model?.displayName)} />}
-      onClick={() => controller.selectProfile(slot, profile.id)}
-      labelEditor={active ? <span className="inline-block min-w-[8ch] max-w-full" onClick={(event) => event.stopPropagation()}>
-        <FlushInput ariaLabel="Profile name" placeholder={label} value={profile.name}
-          className="text-[0.96em] font-semibold text-text"
-          onCommit={(name) => { void controller.updateProfile(profile.id, { name }); }} />
-      </span> : undefined}
-      actions={<>
-        {projectId ? <ThreadPickerGroupMoveButton direction={profile.scope.kind === "global" ? "down" : "up"} disabled={profile.scope.kind === "project" && profile.agentSource === "project"} label={profile.scope.kind === "global" ? `Move ${label} to this project` : `Promote ${label} globally`} onClick={() => { void controller.updateProfile(profile.id, { scope: profile.scope.kind === "global" ? { kind: "project", projectId } : { kind: "global" } }); }} /> : null}
-        <IconButton size="small" tone="danger" label={`Remove ${label}`} onClick={() => { void controller.deleteProfile(profile.id); }}><BinIcon size={16} /></IconButton>
-      </>}
-      description={!active ? <span className="line-clamp-2">{profile.description}</span> : undefined}
-    >
-      {active ? <ProfileDescriptionEditable description={profile.description} onCommit={(description) => { void controller.updateProfile(profile.id, { description }); }} /> : null}
-    </OptionCard>;
-  };
-
-  return <section aria-label="Composer profiles">
-    <div role="group" aria-label="Composer profiles" className="mt-1 grid gap-2">
-      <OptionCard density="tight" isChecked={selection.kind === "custom"} label="Custom" onClick={() => { void controller.selectCustom(slot, currentSettings); }} />
-      <p className="mt-2 mb-0 px-1 text-[0.78em] font-semibold uppercase tracking-[0.12em] text-fg/muted">Global</p>{globals.map(renderProfile)}
-      {projectId ? <><p className="mt-2 mb-0 px-1 text-[0.78em] font-semibold uppercase tracking-[0.12em] text-fg/muted">Project</p>{projects.map(renderProfile)}</> : null}
-    </div>
-    <div className="mt-4 flex items-center justify-end gap-2 text-[0.78em] text-fg/muted">
-      <button type="button" disabled={!currentSettings.model} aria-label="Create profile" {...tooltip("Create profile")} className="inline-flex items-center gap-2 rounded-md px-2 py-1 hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] disabled:cursor-not-allowed disabled:opacity-40" onClick={() => {
-        void controller.createProfile({ ...currentSettings, name: "", scope: projectId ? { kind: "project", projectId } : { kind: "global" } }).then((profile) => {
-          if (profile) controller.selectProfile(slot, profile.id);
-        });
-      }}><SparkleIcon size={16} /><span>New</span></button>
-    </div>
-  </section>;
+  return <div role="group" aria-label="Composer profiles" className="grid grid-cols-1 gap-px">
+    <ThreadPickerRow selected={selection.kind === "custom"} onClick={() => { void controller.selectCustom(slot, currentSettings); }} label="Custom"
+      leading={<ModelProviderIcon harness={currentSettings.harness} modelId={currentSettings.model} size={16} />} />
+    {profiles.map((profile) => {
+      const label = labelOf(profile);
+      const active = selection.kind === "profile" && selection.profileId === profile.id;
+      return <ThreadPickerRow
+        key={profile.id}
+        selected={active}
+        ariaLabel={label.text}
+        onClick={() => controller.selectProfile(slot, profile.id)}
+        leading={<ModelProviderIcon harness={profile.harness} modelId={profile.model} size={16} />}
+        label={<ComposerProfileLabel label={label.parts} className="max-w-full font-semibold" />}
+        description={<>
+          <ComposerProfileSummary agent={label.agent} model={label.model} settings={profile} />
+          {profile.description ? <span className="block truncate italic">{profile.description}</span> : null}
+        </>}
+        actions={<span className={`flex items-center ${active ? "" : liveRowClassNames.reveal}`}>
+          <IconButton size="compact" display="bare" label={`Clone ${label.text}`}
+            onClick={() => clone(profile)}><CopyIcon size={16} /></IconButton>
+          <IconButton size="compact" display="bare" tone="danger" label={`Remove ${label.text}`}
+            onClick={() => { void controller.deleteProfile(profile.id); }}><BinIcon size={16} /></IconButton>
+        </span>}
+      />;
+    })}
+  </div>;
 }

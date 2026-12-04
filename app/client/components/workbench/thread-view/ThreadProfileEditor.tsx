@@ -1,7 +1,6 @@
 /*
  * Exports:
  * - default ThreadProfileEditor: profile customisation popup sharing authoritative profile settings.
- * - formatProfileContext: context cap label without losing 1K precision.
  * - FastModeTooltip: hover content naming whether a fast mode toggle is on.
  */
 "use client";
@@ -13,6 +12,7 @@ import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider
 import { contextWindowFloor, copyComposerSettings } from "workbench-shared/workbench/thread/thread-profile";
 import { groupWorkbenchModels, selectFavouriteModels, type WorkbenchGroupedModel } from "../workbench-model-groups";
 import ChevronIcon from "../ChevronIcon";
+import ModelLabel from "../ModelLabel";
 import { useWorkbenchClientState, useWorkbenchClientStateController } from "../workbench-client-state-context";
 import { ReloadIcon, ZapIcon } from "../workbench-icons";
 import { useWorkbenchComposerProfiles } from "../WorkbenchComposerProfileContext";
@@ -21,20 +21,16 @@ import StateTooltip from "../../ui/StateTooltip";
 import WorkbenchPopover from "../WorkbenchPopover";
 import PressDragSlider from "../../ui/PressDragSlider";
 import { sliderAccentColour, sliderSpectrumColour } from "../../ui/slider-colours";
-import { formatHarnessLabel } from "./harness-label";
 import ThreadAgentPicker from "./ThreadAgentPicker";
 import ThreadComposerPickerHeader from "./ThreadComposerPickerHeader";
 import ThreadModelPicker from "./ThreadModelPicker";
 import type ThreadProfileEditorController from "./ThreadProfileEditorController";
 import type { ProfileEditorSection } from "./ThreadProfileEditorController";
-import ThreadProfilePicker from "./ThreadProfilePicker";
+import ThreadProfilePicker, { ComposerProfileCreateButton, ThreadProfileDetails } from "./ThreadProfilePicker";
+import { formatProfileContext } from "./composer-profile-label";
 
 export function FastModeTooltip ({ on }: { on: boolean }) {
   return <StateTooltip states={[{ icon: <ZapIcon className={on ? "fill-current text-text" : "text-fg/muted"} size={14} />, label: on ? "Fast mode on" : "Fast mode off" }]} />;
-}
-
-export function formatProfileContext (tokens: number) {
-  return tokens >= 1_000_000 ? `${Number((tokens / 1_000_000).toFixed(3))}M` : `${Math.round(tokens / 1000)}K`;
 }
 
 export default function ThreadProfileEditor ({
@@ -96,7 +92,12 @@ export default function ThreadProfileEditor ({
     if (profile) void profiles.controller.updateProfile(profile.id, changes);
     else onCustomChange({ ...settings, ...changes });
   };
-  const block = (section: ProfileEditorSection, title: string, value: ReactNode, content: ReactNode) => {
+  const profileValue = profile?.name || (profile ? profile.model : "Custom");
+  const modelValue = modelsLoading ? "Loading..." : modelError ? "Unavailable"
+    : <ModelLabel harness={settings.harness} modelId={settings.model} name={model?.displayName ?? settings.model} showProvider />;
+  const agentValue = state.agents.find((entry) => entry.path === settings.agentPath)?.name ?? getWorkbenchAgentPathLabel(settings.agentPath) ?? "Default agent";
+  /** `scrolls` is false for content that brings its own scroller, so only one scrollbar gutter is reserved. */
+  const block = (section: ProfileEditorSection, title: string, value: ReactNode, content: ReactNode, scrolls = true) => {
     const active = state.activeSection === section;
     return <section key={section} className={`
       grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden
@@ -109,24 +110,24 @@ export default function ThreadProfileEditor ({
         aria-expanded={active}
         aria-controls={`${sectionId}-${section}-content`}
         className={`
-          enabled:cursor-pointer flex min-w-0 items-center gap-2 px-4 py-1.5 text-left text-sm text-fg/muted hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-soft
+          enabled:cursor-pointer flex min-w-0 items-center gap-2 px-3 py-1.5 text-left text-sm text-fg/muted hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-soft
           ${active ? "border-b border-fg/10" : ""}
         `}
         onClick={() => controller.disclose(section, !active)}
       >
         <ChevronIcon className={`shrink-0 transition-transform ${active ? "" : "-rotate-90"}`} size={16} />
         <span className="shrink-0">{title}</span>
-        <span className={`
-          ml-auto truncate text-text
-          ${section === "profile" || section === "model" || section === "agent" ? "font-semibold" : ""}
-        `}>{value}</span>
+        <span className="ml-auto flex min-w-0 truncate font-semibold text-text">{value}</span>
       </button>
       <div
         id={`${sectionId}-${section}-content`}
         role="region"
         aria-labelledby={`${sectionId}-${section}-summary`}
         hidden={!active}
-        className={`min-h-0 scrollbar-hover-reveal overflow-y-auto overscroll-contain px-4 py-3 border-b border-fg/10 bg-fg/0.5`}
+        className={`
+          min-h-0 border-b border-fg/10 py-1 pl-1
+          ${scrolls ? "scrollbar-hover-reveal overflow-y-auto overscroll-contain" : "overflow-hidden"}
+        `}
       >{content}</div>
     </section>;
   };
@@ -135,9 +136,10 @@ export default function ThreadProfileEditor ({
     : state.activeSection === "agent"
       ? { label: "Refresh agents", loading: state.agentsLoading, run: onRefreshAgents }
       : null;
+  const slider = "col-span-3 grid min-w-0 grid-cols-subgrid items-center gap-3 px-3 py-1 text-sm";
   return <WorkbenchPopover anchor={anchor} trigger={trigger} label="Profile customisation" onClose={controller.close} width={780}>
-    <div className="row-span-2 grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[minmax(0,330px)_minmax(0,1fr)]">
-      <header className="min-w-0 px-4 py-3 col-span-full row-1 border-b border-fg/10 bg-alpha/30">
+    <div className="row-span-2 grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-2">
+      <header className="col-span-full row-1 min-w-0 px-3 pb-1 pt-2">
         <ThreadComposerPickerHeader
           title="Profile customisation"
           closeLabel="Close profile customisation"
@@ -151,23 +153,24 @@ export default function ThreadProfileEditor ({
         />
         {profiles.snapshot.error ? <p role="alert" className="m-0 pt-2 text-sm text-danger">{profiles.snapshot.error}</p> : null}
       </header>
-      <aside aria-label="Profiles" className="hidden min-h-0 min-w-0 scrollbar-hover-reveal overflow-y-auto overscroll-contain border-r border-fg/10 bg-fg/3 pl-4 pr-2 py-3 md:col-start-1 md:block">
-        <h2 className="m-0 text-sm font-semibold text-fg/muted">Profiles</h2>
-        <ThreadProfilePicker
-          agents={state.agents} currentSettings={settings} models={visibleModels} projectId={slot.projectId} slot={slot}
-        />
+      <aside aria-label="Profiles" className="hidden min-h-0 min-w-0 scrollbar-hover-reveal overflow-y-auto overscroll-contain py-1 pl-1 md:col-start-1 md:block">
+        <ThreadProfilePicker agents={state.agents} currentSettings={settings} modelsByHarness={state.modelsByHarness} projectId={slot.projectId} slot={slot} />
       </aside>
-      <div
-        className="flex min-h-0 min-w-0 flex-col overflow-hidden pb-2 md:col-start-2 md:row-start-2 bg-alpha/50"
-      >
-        {block("profile", "Profile", profile?.name || (profile ? profile.model : "Custom"), <ThreadProfilePicker
-          agents={state.agents} currentSettings={settings} models={visibleModels} projectId={slot.projectId} slot={slot}
+      <div className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-recess pb-1 md:col-start-2 md:row-start-2 md:m-1 md:rounded-xl md:border md:border-fg/10">
+        <div className="flex min-w-0 items-start gap-2 px-3 pb-1 pt-2">
+          <div className="min-w-0 flex-1">{profile
+            ? <ThreadProfileDetails agents={state.agents} modelsByHarness={state.modelsByHarness} profile={profile} />
+            : <p className="m-0 text-[1.05em] font-semibold text-fg/muted">Custom</p>}</div>
+          {!profile ? <ComposerProfileCreateButton currentSettings={settings} slot={slot} /> : null}
+        </div>
+        {block("profile", "Profile", profileValue, <ThreadProfilePicker
+          agents={state.agents} currentSettings={settings} modelsByHarness={state.modelsByHarness} projectId={slot.projectId} slot={slot}
         />)}
-        {block("model", "Model", `${formatHarnessLabel(settings.harness)} · ${modelsLoading ? "Loading..." : modelError ? "Unavailable" : model?.displayName ?? settings.model}`, <div className="flex h-full min-h-0 flex-col gap-2">
-          {!canSaveFavourites ? <p className="text-xs text-fg/muted">Reload the app database to enable saving model favourites.</p> : null}
-          {favouriteError ? <p role="alert" className="text-sm text-danger">{favouriteError}</p> : null}
+        {block("model", "Model", modelValue, <div className="flex h-full min-h-0 flex-col gap-2">
+          {!canSaveFavourites ? <p className="m-0 px-2 text-xs text-fg/muted">Reload the app database to enable saving model favourites.</p> : null}
+          {favouriteError ? <p role="alert" className="m-0 px-2 text-sm text-danger">{favouriteError}</p> : null}
           <div className="min-h-0 flex-1"><ThreadModelPicker
-            appliesOnNextTurnOnly={slot.kind === "thread"} favouriteKeys={favouriteKeys}
+            favouriteKeys={favouriteKeys}
             favouritesDisabled={!canSaveFavourites}
             groups={groups} loadingByHarness={state.modelsLoadingByHarness} errorByHarness={state.modelsErrorByHarness}
             selectedHarness={settings.harness} selectedModelId={settings.model}
@@ -180,9 +183,9 @@ export default function ThreadProfileEditor ({
               contextWindowTokens: selected.contextWindow?.defaultTokens ?? null,
             })}
           /></div>
-        </div>)}
+        </div>, false)}
         {showsEffort || showsFastMode || capability ? <div className="grid [grid-template-columns:auto_1fr_auto_auto] pr-3">
-          {showsEffort ? <div className="grid grid-cols-subgrid col-span-3 min-w-0 items-center gap-3 px-4 py-0.5 text-sm">
+          {showsEffort ? <div className={slider}>
             <span className="text-fg/muted">Effort</span>
             <PressDragSlider presentation="inline" subgrid={true} key={`${settings.harness}:${settings.model}:effort`} label="Reasoning effort" min={0} max={efforts.length - 1} step={1} value={Math.max(0, efforts.indexOf(settings.reasoningEffort ?? ""))} valueText={settings.reasoningEffort ?? "Default"} valueOptions={["Default", ...efforts]} format={(index) => efforts[index] ?? ""} colour={sliderAccentColour} onChange={(index) => update({ reasoningEffort: efforts[index] })} />
           </div> : null}
@@ -194,12 +197,12 @@ export default function ThreadProfileEditor ({
             className="row-span-2 self-center ml-auto text-text"
             onClick={() => update({ serviceTier: settings.serviceTier === "fast" ? null : "fast" })}
           ><ZapIcon size={16} className={settings.serviceTier === "fast" ? "fill-current" : undefined} /></IconButton> : null}
-          {capability ? <div className="grid grid-cols-subgrid col-span-3 min-w-0 items-center gap-3 px-4 py-0.5 text-sm">
+          {capability ? <div className={slider}>
             <span className="text-fg/muted">Context</span>
             <PressDragSlider presentation="inline" subgrid={true} key={`${settings.harness}:${settings.model}:context`} label="Context window" min={contextWindowFloor(capability)} max={capability.maximumTokens} step={1000} value={settings.contextWindowTokens ?? capability.defaultTokens} format={formatProfileContext} colour={sliderSpectrumColour} onChange={(contextWindowTokens) => update({ contextWindowTokens })} />
           </div> : null}
         </div> : null}
-        {block("agent", "Agent definition", state.agents.find((entry) => entry.path === settings.agentPath)?.name ?? getWorkbenchAgentPathLabel(settings.agentPath) ?? "Default agent", <ThreadAgentPicker
+        {block("agent", "Agent definition", agentValue, <ThreadAgentPicker
           agents={state.agents} error={state.agentsError} isLoading={state.agentsLoading}
           selectedAgentPath={settings.agentPath}
           onSelectAgent={(agentPath) => update({ agentPath, agentSource: state.agents.find((agent) => agent.path === agentPath)?.source ?? null })}

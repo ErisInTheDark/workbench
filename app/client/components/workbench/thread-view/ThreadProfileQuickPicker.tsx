@@ -9,12 +9,11 @@ import type { WorkbenchComposerProfileSlot } from "workbench-shared/types";
 import { getWorkbenchAgentPathLabel } from "workbench-shared/workbench/agent-paths";
 import { useWorkbenchComposerProfiles } from "../WorkbenchComposerProfileContext";
 import PressDragMenu, { type PressDragMenuItem } from "../../ui/PressDragMenu";
-import { BotIcon, ZapIcon } from "../workbench-icons";
+import { BotIcon } from "../workbench-icons";
 import ComposerProfileLabel from "./ComposerProfileLabel";
+import ComposerProfileSummary from "./ComposerProfileSummary";
 import { getComposerProfileDisplayParts, type ComposerProfileDisplayParts } from "./composer-profile-label";
 import { composerProfileRecency, orderComposerProfiles } from "./composer-profile-order";
-import ThreadHarnessControl from "./ThreadHarnessControl";
-import { formatProfileContext } from "./ThreadProfileEditor";
 import WorkbenchRelativeTime from "../WorkbenchRelativeTime";
 
 export default function ThreadProfileQuickPicker({
@@ -58,12 +57,7 @@ export default function ThreadProfileQuickPicker({
                 <WorkbenchRelativeTime label={profile.lastUsedAt == null ? "Last edited" : "Last used"} timestampMs={recency} />
               </span>
             </span>
-            <span className="block w-full truncate text-xs leading-snug text-fg/muted">
-              <span className="font-semibold">{agent}</span> via {profile.serviceTier === "fast" ? <><ZapIcon className="inline align-[-0.1em]" size={12} /><span className="sr-only">fast</span>{" "}</> : null}
-              <span className="font-semibold">{model?.displayName ?? profile.model}</span>
-              {profile.reasoningEffort ? <> <span className="font-semibold capitalize">{profile.reasoningEffort}</span></> : null}
-              {profile.contextWindowTokens ? <> <span className="font-semibold tabular-nums">{formatProfileContext(profile.contextWindowTokens)}</span></> : null} via <ThreadHarnessControl harness={profile.harness} inline />
-            </span>
+            <ComposerProfileSummary agent={agent} model={model?.displayName ?? profile.model} settings={profile} />
           </>,
         };
       }),

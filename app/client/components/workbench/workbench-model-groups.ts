@@ -6,7 +6,7 @@
  */
 import type { WorkbenchHarness, WorkbenchModelOption } from "workbench-shared/types";
 import type { WorkbenchClientStateSnapshot } from "../../workbench/state/WorkbenchClientStateController";
-import { openCodeProviderLabel } from "./opencode-providers";
+import { openCodeProviderId, openCodeProviderLabel } from "./opencode-providers";
 
 export function selectFavouriteModels(state: WorkbenchClientStateSnapshot) {
   return state.records.flatMap(record => record.kind === "modelPreference" && record.favourite
@@ -37,11 +37,6 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 function modelKey(harness: WorkbenchHarness, modelId: string) {
   return `${harness}\0${modelId}`;
-}
-
-function openCodeProviderId(modelId: string) {
-  const slash = modelId.indexOf("/");
-  return slash > 0 ? modelId.slice(0, slash) : "opencode";
 }
 
 export function groupWorkbenchModels({

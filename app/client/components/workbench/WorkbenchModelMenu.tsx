@@ -8,7 +8,8 @@ import type { ReactNode } from "react";
 import type { WorkbenchHarness, WorkbenchModelOption } from "workbench-shared/types";
 import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
 import { useWorkbenchClientState } from "./workbench-client-state-context";
-import { ClockIcon, HarnessIcon, StarIcon } from "./workbench-icons";
+import ModelGroupIcon, { modelGroupHasOwnIcon } from "./ModelGroupIcon";
+import { ModelProviderIcon } from "./opencode-providers";
 import {
   groupWorkbenchModels, selectFavouriteModels, selectModelGroupDisclosures, type WorkbenchGroupedModel,
 } from "./workbench-model-groups";
@@ -37,10 +38,7 @@ export default function WorkbenchModelMenu ({
     id: group.id,
     label: group.label,
     open: disclosureOpen.get(group.id) ?? true,
-    navigation: group.providerId && group.providerId !== "opencode" ? undefined
-      : group.kind === "favourites" ? <StarIcon size={20} />
-        : group.kind === "recent" ? <ClockIcon size={20} />
-          : <HarnessIcon harness={group.harness!} size={20} />,
+    navigation: modelGroupHasOwnIcon(group) ? <ModelGroupIcon group={group} size={20} /> : undefined,
     items: group.models.map(entry => {
       const id = `${group.id}\0${entry.harness}\0${entry.model.id}`;
       choices.set(id, entry);
@@ -48,7 +46,7 @@ export default function WorkbenchModelMenu ({
         id,
         checked: selected?.harness === entry.harness && matchesWorkbenchModelOption(entry.model, selected.modelId),
         content: <span className="flex min-w-0 items-center gap-2">
-          <HarnessIcon harness={entry.harness} size={16} className="shrink-0" />
+          <ModelProviderIcon harness={entry.harness} modelId={entry.model.id} size={16} className="shrink-0" />
           <span className="truncate">{entry.model.displayName}</span>
         </span>,
       };

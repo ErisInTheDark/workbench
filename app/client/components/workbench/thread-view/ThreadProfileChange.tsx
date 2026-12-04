@@ -6,14 +6,15 @@
 "use client";
 
 import type { ThreadProfileSnapshot } from "workbench-shared/workbench/thread/workbench-thread-items";
-import { ArrowRightIcon, HarnessIcon } from "../workbench-icons";
+import { ModelProviderIcon } from "../opencode-providers";
+import { ArrowRightIcon } from "../workbench-icons";
 import ComposerProfileLabel from "./ComposerProfileLabel";
 import { getComposerProfileDisplayParts } from "./composer-profile-label";
 
 function ProfileSide ({ muted = false, snapshot }: { muted?: boolean; snapshot: ThreadProfileSnapshot }) {
   return (
     <span className={`inline-flex items-center gap-1 leading-none ${muted ? "opacity-60" : "font-semibold"}`}>
-      <HarnessIcon className="shrink-0" harness={snapshot.harness} size={14} />
+      <ModelProviderIcon className="shrink-0" harness={snapshot.harness} modelId={snapshot.model} size={14} />
       <ComposerProfileLabel label={getComposerProfileDisplayParts(snapshot, snapshot.agentLabel, snapshot.modelLabel)} />
     </span>
   );

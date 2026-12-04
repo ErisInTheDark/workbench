@@ -9,7 +9,8 @@ import { contextWindowFloor } from "workbench-shared/workbench/thread/thread-pro
 import { ZapIcon } from "../workbench-icons";
 import PressDragSlider from "../../ui/PressDragSlider";
 import { sliderAccentColour, sliderSpectrumColour } from "../../ui/slider-colours";
-import { FastModeTooltip, formatProfileContext } from "./ThreadProfileEditor";
+import { formatProfileContext } from "./composer-profile-label";
+import { FastModeTooltip } from "./ThreadProfileEditor";
 import { tooltip } from "../../ui/tooltip-attributes";
 import TooltipWarmSection from "../../ui/TooltipWarmSection";
 

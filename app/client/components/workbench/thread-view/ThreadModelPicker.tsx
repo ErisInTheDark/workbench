@@ -1,21 +1,23 @@
 /*
  * Exports:
- * - default ThreadModelPicker: grouped model cards with sticky provider navigation and favourites.
+ * - default ThreadModelPicker: grouped model rows in their own scroller, with provider navigation and favourites.
  */
 "use client";
 
-import { JSX, useRef, useState } from "react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import type { WorkbenchHarness, WorkbenchModelOption } from "workbench-shared/types";
 import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
+import { prefersReducedMotion } from "../../../tailwind/motion-timing";
+import ModelGroupIcon, { modelGroupHasOwnIcon } from "../ModelGroupIcon";
+import { ModelProviderIcon, modelProviderLabel } from "../opencode-providers";
 import { useWorkbenchClientState, useWorkbenchClientStateController } from "../workbench-client-state-context";
-import { ClockIcon, HarnessIcon, StarIcon } from "../workbench-icons";
+import { StarIcon } from "../workbench-icons";
 import IconButton from "../../ui/IconButton";
-import { OptionCard } from "../../ui/OptionCards";
-import WorkbenchTag from "../WorkbenchTag";
 import { selectModelGroupDisclosures, type WorkbenchGroupedModel, type WorkbenchModelGroup } from "../workbench-model-groups";
 import Disclosure from "../../ui/Disclosure";
 import { tooltip } from "../../ui/tooltip-attributes";
+import ThreadPickerRow from "./ThreadPickerRow";
 
 function formatContextWindow (tokens: number | null) {
 	if (!tokens) {
@@ -34,7 +36,7 @@ function formatContextWindow (tokens: number | null) {
 }
 
 function buildFeatureList (model: WorkbenchModelOption) {
-	const features: (string | JSX.Element)[] = [];
+	const features: ReactNode[] = [];
 
 	if (model.billingMultiplier !== undefined && model.billingMultiplier !== null) {
 		features.push(<span className={
@@ -50,24 +52,14 @@ function buildFeatureList (model: WorkbenchModelOption) {
 		features.push(contextWindow);
 	}
 
-	if (model.isDefault) {
-		features.push("Default");
-	}
 	if (model.supportsVision) {
 		features.push("Vision");
-	}
-	if (model.supportsReasoningEffort) {
-		features.push(`Effort`);
-	}
-	if (model.supportsPersonality) {
-		features.push("Personality");
 	}
 
 	return features;
 }
 
 export default function ThreadModelPicker ({
-	appliesOnNextTurnOnly,
 	favouriteKeys,
 	groups,
 	loadingByHarness,
@@ -78,7 +70,6 @@ export default function ThreadModelPicker ({
 	selectedHarness,
 	favouritesDisabled = false,
 }: {
-	appliesOnNextTurnOnly: boolean;
 	favouriteKeys: ReadonlySet<string>;
 	groups: readonly WorkbenchModelGroup[];
 	loadingByHarness: Partial<Record<WorkbenchHarness, boolean>>;
@@ -104,82 +95,78 @@ export default function ThreadModelPicker ({
 	const scrollToGroup = (id: string) => {
 		const section = [...(scroll.current?.querySelectorAll<HTMLElement>("[data-model-group]") ?? [])]
 			.find(candidate => candidate.dataset.modelGroup === id);
-		if (scroll.current && section) {
-			scroll.current.scrollTop += section.getBoundingClientRect().top - scroll.current.getBoundingClientRect().top;
-		}
+		if (!scroll.current || !section) return;
+		// Opening fires the group's toggle, which remembers it like a press on its heading.
+		if (section instanceof HTMLDetailsElement) section.open = true;
+		scroll.current.scrollTo({
+			top: scroll.current.scrollTop + section.getBoundingClientRect().top - scroll.current.getBoundingClientRect().top,
+			behavior: prefersReducedMotion() ? "auto" : "smooth",
+		});
 	};
 
-	const renderModelCard = (entry: WorkbenchGroupedModel, special: boolean) => {
+	const renderModel = (entry: WorkbenchGroupedModel, mixed: boolean) => {
 		const { harness, model } = entry;
-		const featureList = buildFeatureList(model);
+		const facts = buildFeatureList(model).map((feature, index) => <Fragment key={index}>
+			{index ? " · " : null}{feature}
+		</Fragment>);
 		const isSelected = selectedHarness === harness && selectedModelId !== null
 			&& matchesWorkbenchModelOption(model, selectedModelId);
 		const favourite = [model.id, ...(model.aliases ?? [])]
 			.some(id => favouriteKeys.has(`${harness}\0${id}`));
-
-		return (
-			<OptionCard
-				key={`${harness}:${model.id}`}
-				density="tight"
-				className="min-w-0"
-				showMarker={false}
-				isChecked={isSelected}
-				onClick={() => onSelectModel(entry)}
-				label={<span className="grid gap-1">
-					<span className="inline-flex min-w-0 items-center gap-2">
-						{special ? <HarnessIcon harness={harness} size={16} className="shrink-0" /> : null}
-						<span className="truncate">{model.displayName}</span>
-					</span>
-					{featureList.length ? <span className="mb-1 flex flex-wrap gap-1.5">
-						{featureList.map((feature, index) => <WorkbenchTag key={index}>{feature}</WorkbenchTag>)}
-					</span> : null}
-				</span>}
-				actions={<IconButton
-					size="small"
-					disabled={favouritesDisabled}
-					label={`${favourite ? "Unfavourite" : "Favourite"} ${model.displayName}`}
-					aria-pressed={favourite}
-					onClick={() => onToggleFavourite(entry)}
-				><StarIcon size={16} className={favourite ? "fill-current" : undefined} /></IconButton>}
-			/>
-		);
+		return <ThreadPickerRow
+			key={`${harness}:${model.id}`}
+			selected={isSelected}
+			onClick={() => onSelectModel(entry)}
+			leading={<ModelProviderIcon harness={harness} modelId={model.id} size={16} className="shrink-0" />}
+			label={mixed
+				? <>{model.displayName} <span className="pl-1 text-[0.9em] font-normal text-fg/muted">{modelProviderLabel(harness, model.id)}</span></>
+				: model.displayName}
+			description={facts.length ? facts : undefined}
+			actions={<IconButton
+				size="compact"
+				display="bare"
+				disabled={favouritesDisabled}
+				label={`${favourite ? "Unfavourite" : "Favourite"} ${model.displayName}`}
+				aria-pressed={favourite}
+				onClick={() => onToggleFavourite(entry)}
+			><StarIcon size={16} className={favourite ? "fill-current" : undefined} /></IconButton>}
+		/>;
 	};
 
 	return (
-		<div className="flex min-h-0 flex-col -ml-2 -mt-1 -mr-1">
+		<div className="flex h-full min-h-0 flex-col">
 			{disclosureError ? <p role="alert" className="m-0 px-2 pb-2 text-xs text-danger">{disclosureError}</p> : null}
-			<div ref={scroll} className="min-h-0 flex-1 flex items-start gap-2">
-				<nav aria-label="Model providers" className="sticky -top-1 flex max-h-full flex-col items-center overflow-y-auto overscroll-contain">
-					{groups.filter(group => !group.providerId || group.providerId === "opencode").map(group => <button
+			<div className="flex min-h-0 flex-1 items-stretch gap-1">
+				<nav aria-label="Model providers" className="scrollbar-hover-reveal flex shrink-0 flex-col items-center overflow-y-auto overscroll-contain">
+					{groups.filter(modelGroupHasOwnIcon).map(group => <button
 						key={group.id}
 						type="button"
 						aria-label={group.label}
 						{...tooltip(group.label, { placement: "right" })}
-						className="enabled:cursor-pointer flex size-9 shrink-0 items-center justify-center rounded-lg text-fg/muted hover:bg-fg/6 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
+						className="enabled:cursor-pointer flex size-8 shrink-0 items-center justify-center rounded-lg text-fg/muted hover:bg-fg/6 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
 						onClick={() => scrollToGroup(group.id)}
 					>
-						{group.kind === "favourites" ? <StarIcon size={20} />
-							: group.kind === "recent" ? <ClockIcon size={20} />
-								: <HarnessIcon harness={group.harness!} size={20} />}
+						<ModelGroupIcon group={group} size={18} />
 					</button>)}
 				</nav>
-				<div className="min-w-0 flex-grow">
+				<div ref={scroll} className="scrollbar-hover-reveal min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
 					{groups.map(group => <Disclosure key={group.id}
 						data-model-group={group.id}
 						role="group" aria-label={group.label}
-						className="pb-3"
+						className="pb-1"
+						summaryClassName="pl-2 pr-1"
 						defaultOpen={true}
 						open={canPersistDisclosures ? disclosureOpen.get(group.id) ?? true : undefined}
 						onToggle={canPersistDisclosures ? event => {
 							const open = event.currentTarget.open;
 							if (open !== (disclosureOpen.get(group.id) ?? true)) toggleDisclosure(group.id, open);
 						} : undefined}
-						summary={<div className="flex items-center gap-2 py-2 text-[0.68rem] font-semibold uppercase tracking-widest text-fg/muted">
-							<span>{group.label}</span><span className="h-px min-w-2 flex-1 bg-[color-mix(in_srgb,var(--text)_12%,transparent)]" />
+						summary={<div className="flex items-center gap-2 py-1 text-[0.78rem] font-semibold text-fg/muted">
+							<span>{group.label}</span><span className="h-px min-w-2 flex-1 bg-fg/12" />
 						</div>}
 					>
-						{group.models.length ? <div className="grid gap-2">
-							{group.models.map(entry => renderModelCard(entry, group.kind !== "provider"))}
+						{group.models.length ? <div className="grid grid-cols-1 gap-px">
+							{group.models.map(entry => renderModel(entry, group.kind !== "provider"))}
 						</div> : group.harness && loadingByHarness[group.harness] ? <p role="status" className="m-0 text-xs text-fg/muted">Loading models...</p>
 							: group.harness && errorByHarness[group.harness] ? <p role="alert" className="m-0 text-xs text-danger">{errorByHarness[group.harness]}</p>
 								: <p className="m-0 text-xs text-fg/muted">No models here yet.</p>}
