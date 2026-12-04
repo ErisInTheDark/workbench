@@ -9,6 +9,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import ChevronIcon from "../workbench/ChevronIcon";
+import DividerHeading from "./DividerHeading";
 import { getPressDragTouchIntent, transitionPressDragMenu, type PressDragMenuEvent, type PressDragMenuState, type PressDragTouchIntent } from "./press-drag-menu-state";
 import { tooltip } from "./tooltip-attributes";
 import { positionWorkbenchPopover } from "../workbench/workbench-popover-geometry";
@@ -26,6 +27,8 @@ export interface PressDragMenuGroup {
   label: string;
   navigation?: ReactNode;
   open?: boolean;
+  /** Shown in place of an open group's items when it has none. */
+  empty?: string;
   items: readonly PressDragMenuItem[];
 }
 
@@ -380,18 +383,15 @@ export default function PressDragMenu ({
                 onPointerMove={event => { if (event.pointerType !== "touch" && menu.interaction.kind === "open") dispatch({ kind: "highlight", id: item.id }); }}
                 onClick={() => dispatch({ kind: "select", id: item.id })}
               ><span className="block w-full min-w-0">{item.content}</span></WorkbenchMenuAction>;
-            }) : <p className="m-0 px-3 py-2 text-xs text-fg/muted">No models here yet.</p>}
-            <div className="flex items-center gap-2 px-3 py-2 text-[0.68rem] font-semibold uppercase tracking-widest text-fg/muted">
-              {typeof group.open === "boolean" ? <ChevronIcon
-                aria-hidden="true"
-                className={`shrink-0 ${group.open ? "rotate-180" : "-rotate-90"}`}
-                size={16}
-              /> : null}
-              <span>{group.label}</span><span className="h-px min-w-2 flex-1 bg-[color-mix(in_srgb,var(--text)_12%,transparent)]" />
-            </div>
+            }) : group.empty ? <p className="m-0 px-3 py-2 text-xs text-fg/muted">{group.empty}</p> : null}
+            <DividerHeading className="px-3 py-2" leading={typeof group.open === "boolean" ? <ChevronIcon
+              aria-hidden="true"
+              className={`shrink-0 ${group.open ? "rotate-180" : "-rotate-90"}`}
+              size={16}
+            /> : null}>{group.label}</DividerHeading>
           </section>)}
         </div>
-      </> : <>{heading ? <p className="m-0 px-3 py-2 text-[0.68rem] font-semibold uppercase tracking-widest text-fg/muted">{heading}</p> : null}
+      </> : <>{heading ? <p className="m-0 px-3 py-2 text-xs font-semibold text-fg/muted">{heading}</p> : null}
       {items.map((item, index) => <WorkbenchMenuAction
         key={item.id}
         id={`${menuId}-${index}`}

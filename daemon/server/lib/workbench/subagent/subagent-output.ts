@@ -8,6 +8,7 @@
  * - renderSubagentListOutput/renderSubagentSettleOutput: render relationship lists, unsettled rows' lock, calls running over two
  *   minutes by transcript item and, while working or needing attention, their last edit; and per-child settlement receipts with lanes.
  * - renderSubagentClaimWait: group a child's blocked paths by their owning agent.
+ * - renderSubagentProfilesOutput: list profiles for a parent agent, subagent profiles first and the user's own apart.
  */
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
@@ -16,8 +17,10 @@ import { isWorkbenchApprovalRequest } from "workbench-shared/workbench/thread/th
 import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import { formatDuration } from "workbench-shared/workbench/format-duration";
+import { getWorkbenchAgentPathLabel } from "workbench-shared/workbench/agent-paths";
+import { isSubagentProfile } from "workbench-shared/workbench/state/composer-profile-state";
 import type {
-  WorkbenchSubagentActivity, WorkbenchSubagentSummary, WorkbenchUserInputRequest, WorkbenchUserInputResponse,
+  WorkbenchComposerProfile, WorkbenchSubagentActivity, WorkbenchSubagentSummary, WorkbenchUserInputRequest, WorkbenchUserInputResponse,
 } from "workbench-shared/types";
 
 export function createEmptySubagentQuestionnaireResponse(request: WorkbenchUserInputRequest): WorkbenchUserInputResponse {
@@ -217,6 +220,38 @@ export function renderSubagentListOutput(
   if (settled) hints.push("in order to resume a settled thread, use `--id <id>` instead of `--name <name>`");
   if (settled && nextCursor) hints.push(`Next cursor: ${nextCursor}`);
   return [...rows, ...hints].join("\n\n");
+}
+
+function formatContextTokens(tokens: number) {
+  return tokens >= 1_000_000 ? `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/u, "")}M` : `${Math.round(tokens / 1000)}k`;
+}
+
+function renderProfile(profile: WorkbenchComposerProfile) {
+  const agent = getWorkbenchAgentPathLabel(profile.agentPath);
+  const facts = [
+    profile.model,
+    profile.reasoningEffort ? `${profile.reasoningEffort} effort` : null,
+    profile.contextWindowTokens ? `${formatContextTokens(profile.contextWindowTokens)} context` : null,
+    profile.serviceTier === "fast" ? "fast mode" : null,
+    agent ? `agent ${agent}` : null,
+  ].filter(Boolean).join(", ");
+  return [
+    `- ${profile.name || profile.model} (${facts})`,
+    ...(profile.description ? [`  ${profile.description.replace(/\s*\n\s*/gu, " ")}`] : []),
+    `  id ${profile.id}`,
+  ].join("\n");
+}
+
+/** With no described profile, every profile is offered: an unmarked library must not leave agents without one. */
+export function renderSubagentProfilesOutput(profiles: readonly WorkbenchComposerProfile[]) {
+  if (!profiles.length) return "No profiles exist. Ask the user to create one in the composer's profile editor.";
+  const described = profiles.filter(isSubagentProfile);
+  const offered = described.length ? described : profiles;
+  const own = profiles.filter(profile => !offered.includes(profile));
+  return [
+    ["Subagent profiles; pass an id as profileId:", ...offered.map(renderProfile)].join("\n"),
+    ...(own.length ? [["The user's own profiles; use only when the user names one:", ...own.map(renderProfile)].join("\n")] : []),
+  ].join("\n\n");
 }
 
 export interface SubagentSettleHandover {

@@ -1296,7 +1296,7 @@ test("parses the cwd-owned subagent suite and requires managed thread identity",
     },
     method: "POST",
     path: "/api/subagents",
-    responseKind: "json",
+    responseKind: "tool-result",
   });
 
   const create = await parseWorkbenchAgentCliCommand([

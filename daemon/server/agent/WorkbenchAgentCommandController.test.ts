@@ -616,7 +616,7 @@ test("dispatches native subagent commands directly without waiting on Next fetch
       ...createBrowsePort(async () => { throw new Error("unexpected Browse dispatch"); }),
       requestManagedThread: async (request) => {
         receivedRequest = request;
-        return { id: request.id ?? null, result: { profiles: [] } };
+        return { id: request.id ?? null, result: { text: "profile listing" } };
       },
     },
     async () => { throw new Error("unexpected internal fetch"); },
@@ -630,7 +630,7 @@ test("dispatches native subagent commands directly without waiting on Next fetch
       method: "POST",
     });
     assert.equal(response.status, 200);
-    assert.deepEqual(JSON.parse(await response.text()), { profiles: [] });
+    assert.equal((await response.text()).trim(), "profile listing");
     assert.equal(receivedRequest?.method, "workbench/subagent/profiles");
     assert.deepEqual(receivedRequest?.params, {
       action: "profiles",

@@ -38,6 +38,7 @@ export default function WorkbenchModelMenu ({
     id: group.id,
     label: group.label,
     open: disclosureOpen.get(group.id) ?? true,
+    empty: "No models here yet.",
     navigation: modelGroupHasOwnIcon(group) ? <ModelGroupIcon group={group} size={20} /> : undefined,
     items: group.models.map(entry => {
       const id = `${group.id}\0${entry.harness}\0${entry.model.id}`;

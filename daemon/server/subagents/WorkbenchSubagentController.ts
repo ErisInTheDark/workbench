@@ -20,6 +20,7 @@ import {
 import {
   countSubagentLanes,
   renderSubagentClaimWait,
+  renderSubagentProfilesOutput,
   renderSubagentQuestionnaireOutput,
   renderSubagentSettleOutput,
   renderSubagentTurnOutput,
@@ -452,13 +453,15 @@ export default class WorkbenchSubagentController {
   private async profiles(params: Record<string, unknown>, signal: AbortSignal) {
     if (typeof params.folder === "string") {
       const { target, profiles } = await this.requireRemote().profiles(await this.remoteCaller(params), params.folder, signal);
-      return { folder: { hostname: target.hostname, rootPath: target.rootPath }, profiles };
+      const listing = `Profiles for ${target.rootPath} on ${target.hostname}.\n${renderSubagentProfilesOutput(profiles)}`;
+      return { text: target.daemonId === this.network?.self()?.daemonId ? listing
+        : formatUntrustedRemoteOutput({ hostname: target.hostname, source: `profiles for ${target.rootPath}` }, listing) };
     }
     const cwd = requiredString(params, "cwd");
     await this.resolveProjectFromCwd(cwd, {
       endpointName: "Workbench subagent profiles", ownerThreadId: typeof params.callerThreadId === "string" ? params.callerThreadId : null,
     });
-    return { profiles: (await this.profileStore.read()).profiles };
+    return { text: renderSubagentProfilesOutput((await this.profileStore.read()).profiles) };
   }
 
   private buildPromptContext(name: string, workbenchOrigin: string | undefined): WorkbenchMessageContext {

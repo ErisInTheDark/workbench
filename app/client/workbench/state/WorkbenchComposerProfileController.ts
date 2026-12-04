@@ -61,6 +61,7 @@ export default class WorkbenchComposerProfileController {
   private stableProfileGeneration = 0;
   private stableProfiles: WorkbenchComposerProfile[] = [];
   private profiles: WorkbenchComposerProfile[] = [];
+  private readonly descriptionPreviews = new Map<string, string | undefined>();
   private readonly selectionGenerations = new Map<string, number>();
   private readonly slots = new Map<string, WorkbenchComposerProfileSlot>();
   private readonly stableSelections = new Map<string, { generation: number; selection: WorkbenchComposerProfileTargetSelection }>();
@@ -155,7 +156,17 @@ export default class WorkbenchComposerProfileController {
       ? withApprovalMode({ kind: "custom", settings: selection.settings }, selection.approvalMode)
       : selection;
   }
-  getProfile(profileId: string) { return this.profiles.find((profile) => profile.id === profileId) ?? null; }
+  getProfile(profileId: string) {
+    const profile = this.profiles.find((entry) => entry.id === profileId);
+    return profile ? this.withPreview(profile) : null;
+  }
+
+  /** Shows a description still being typed wherever the profile is read; null drops it once saved or abandoned. */
+  previewDescription(profileId: string, description: string | undefined | null) {
+    if (description === null) this.descriptionPreviews.delete(profileId);
+    else this.descriptionPreviews.set(profileId, description);
+    this.publish();
+  }
   getLinkedProfile(slot: WorkbenchComposerProfileSlot) {
     const selection = this.selections[getSlotKey(slot)];
     return selection?.kind === "profile" ? this.getProfile(selection.profileId) : null;
@@ -203,7 +214,7 @@ export default class WorkbenchComposerProfileController {
   }
 
   async updateProfile(profileId: string, update: WorkbenchComposerProfileChanges) {
-    const existing = this.getProfile(profileId);
+    const existing = this.profiles.find((entry) => entry.id === profileId);
     if (!existing) return null;
     const normalized = normalizeComposerProfile({ ...existing, ...update, createdAt: existing.createdAt, id: existing.id, updatedAt: Date.now() });
     const profile = normalized ? { ...normalized, ...(existing.lastUsedAt != null ? { lastUsedAt: existing.lastUsedAt } : {}) } : null;
@@ -574,6 +585,14 @@ export default class WorkbenchComposerProfileController {
   }
 
   private createSnapshot(): WorkbenchComposerProfileSnapshot {
-    return { error: this.error, profiles: this.profiles, selections: this.selections };
+    const profiles = this.descriptionPreviews.size ? this.profiles.map(this.withPreview) : this.profiles;
+    return { error: this.error, profiles, selections: this.selections };
   }
+
+  private withPreview = (profile: WorkbenchComposerProfile): WorkbenchComposerProfile => {
+    if (!this.descriptionPreviews.has(profile.id)) return profile;
+    const { description: _saved, ...rest } = profile;
+    const description = this.descriptionPreviews.get(profile.id);
+    return description ? { ...rest, description } : rest;
+  };
 }

@@ -100,7 +100,7 @@ const profiles = defineWorkbenchAgentCommand({
       action: "profiles", callerThreadId: requireCallerThreadId(callerThreadId), cwd,
       ...(input.folder ? { folder: input.folder } : {}),
       ...(workbenchOrigin ? { workbenchOrigin } : {}),
-    }, "json");
+    }, "tool-result");
   },
 });
 

@@ -1,6 +1,6 @@
 /*
  * No production exports. Tests subagent questionnaire, approval, permission, turn and wait output, empty questionnaire responses, the lanes
- * a settle reports, and which long-running calls, edit recency and lock a live list row states.
+ * a settle reports, which long-running calls, edit recency and lock a live list row states, and how the profile list groups profiles.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -8,12 +8,13 @@ import { test } from "node:test";
 import { WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
-import type { WorkbenchSubagentSummary, WorkbenchUserInputRequest } from "workbench-shared/types";
+import type { WorkbenchComposerProfile, WorkbenchSubagentSummary, WorkbenchUserInputRequest } from "workbench-shared/types";
 import { buildWorkbenchApprovalPresentation } from "../approval-presentation.ts";
 import {
   countSubagentLanes,
   createEmptySubagentQuestionnaireResponse,
   renderSubagentListOutput,
+  renderSubagentProfilesOutput,
   renderSubagentQuestionnaireOutput,
   renderSubagentSettleOutput,
   renderSubagentTurnOutput,
@@ -202,6 +203,28 @@ test("the live list names edit recency only while a child works or needs attenti
   for (const name of ["Aspen", "Lost"]) assert.doesNotMatch(row(name), /Last edit/u, name);
   assert.match(row("Hazel"), /Control: Locked/u);
   assert.doesNotMatch(row("Posy"), /Control/u, "parent control is the default, so it is never stated");
+});
+
+test("the profile list leads with described profiles and keeps the user's own apart, unless none is described", () => {
+  const profile = (id: string, description?: string): WorkbenchComposerProfile => ({
+    agentPath: null, createdAt: 1, harness: "codex", id, model: "gpt-5.6", name: id, reasoningEffort: null, serviceTier: null, updatedAt: 1,
+    ...(description ? { description } : {}),
+  });
+  const blocks = (output: string) => output.trimEnd().split("\n\n");
+
+  const mixed = blocks(renderSubagentProfilesOutput([profile("own-a"), profile("worker", "use for small edits"), profile("own-b")]));
+  assert.equal(mixed.length, 2);
+  assert.match(mixed[0]!, /worker[\s\S]*use for small edits/u);
+  assert.doesNotMatch(mixed[0]!, /own-/u);
+  assert.match(mixed[1]!, /own-a[\s\S]*own-b/u);
+  assert.doesNotMatch(mixed[1]!, /worker/u);
+
+  const undescribed = blocks(renderSubagentProfilesOutput([profile("own-a"), profile("own-b")]));
+  assert.equal(undescribed.length, 1);
+  assert.equal(undescribed[0]!.split("\n")[0], mixed[0]!.split("\n")[0]);
+  assert.match(undescribed[0]!, /own-a[\s\S]*own-b/u);
+
+  assert.doesNotMatch(renderSubagentProfilesOutput([]), /profileId/u);
 });
 
 test("identifies multiplexed wait results while preserving singular output", () => {

@@ -303,7 +303,7 @@ test("creates with the selected profile and delivers attributed initial input", 
 
   await controller.mutateProfile({ kind: "upsert", profile: profile() });
   const profiles = await controller.handleRequest({ id: 2, method: "workbench/subagent/profiles", params: { cwd } });
-  assert.deepEqual(profiles, { id: 2, result: { profiles: [profile()] } });
+  assert.match((profiles.result as { text: string }).text, new RegExp(profile().id, "u"));
   const created = await controller.handleRequest({
     id: 3,
     method: "workbench/subagent/create",

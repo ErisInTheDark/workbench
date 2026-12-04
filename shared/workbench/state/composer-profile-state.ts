@@ -1,5 +1,6 @@
 /*
  * Exports:
+ * - isSubagentProfile: whether a profile is offered to parent agents for their subagents.
  * - normalizeComposerProfile/normalizeComposerProfileMutation: daemon profile boundary normalization.
  * - applyComposerProfileMutation: deterministic daemon profile mutation semantics.
  */
@@ -55,6 +56,11 @@ function normalizeSettings(value: unknown): WorkbenchComposerSettings | null {
     reasoningEffort: typeof value.reasoningEffort === "string" && value.reasoningEffort.trim() ? value.reasoningEffort.trim() : null,
     serviceTier: value.serviceTier === "fast" ? "fast" : null,
   };
+}
+
+/** A description says when agents should use a profile, so having one is what offers it to them. */
+export function isSubagentProfile(profile: Pick<WorkbenchComposerProfile, "description">) {
+  return Boolean(profile.description);
 }
 
 export function normalizeComposerProfile(value: unknown): WorkbenchComposerProfile | null {

@@ -228,7 +228,7 @@ export default function useThreadComposerSettings({
           slot={slot}
           fallbackSettings={currentComposerSettings}
           agents={availableAgents}
-          models={availableModels}
+          modelsByHarness={editorState.modelsByHarness}
           label={profileButtonLabel}
           selectedLabel={profileButtonParts}
           onOpen={profileEditor.close}

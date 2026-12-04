@@ -16,6 +16,7 @@ import { StarIcon } from "../workbench-icons";
 import IconButton from "../../ui/IconButton";
 import { selectModelGroupDisclosures, type WorkbenchGroupedModel, type WorkbenchModelGroup } from "../workbench-model-groups";
 import Disclosure from "../../ui/Disclosure";
+import DividerHeading from "../../ui/DividerHeading";
 import { tooltip } from "../../ui/tooltip-attributes";
 import ThreadPickerRow from "./ThreadPickerRow";
 
@@ -161,9 +162,7 @@ export default function ThreadModelPicker ({
 							const open = event.currentTarget.open;
 							if (open !== (disclosureOpen.get(group.id) ?? true)) toggleDisclosure(group.id, open);
 						} : undefined}
-						summary={<div className="flex items-center gap-2 py-1 text-[0.78rem] font-semibold text-fg/muted">
-							<span>{group.label}</span><span className="h-px min-w-2 flex-1 bg-fg/12" />
-						</div>}
+						summary={<DividerHeading className="py-1">{group.label}</DividerHeading>}
 					>
 						{group.models.length ? <div className="grid grid-cols-1 gap-px">
 							{group.models.map(entry => renderModel(entry, group.kind !== "provider"))}

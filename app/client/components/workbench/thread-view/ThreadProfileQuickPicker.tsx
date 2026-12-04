@@ -1,15 +1,19 @@
 /*
  * Exports:
- * - default ThreadProfileQuickPicker: compact profile actions using authoritative composer selection.
+ * - default ThreadProfileQuickPicker: compact profile actions using authoritative composer selection, grouping the
+ *   user's own profiles apart from subagent ones.
  */
 "use client";
 
-import type { WorkbenchAgentOption, WorkbenchComposerSettings, WorkbenchModelOption } from "workbench-shared/types";
-import type { WorkbenchComposerProfileSlot } from "workbench-shared/types";
+import type {
+  WorkbenchAgentOption, WorkbenchComposerProfile, WorkbenchComposerProfileSlot, WorkbenchComposerSettings, WorkbenchHarness,
+  WorkbenchModelOption,
+} from "workbench-shared/types";
 import { getWorkbenchAgentPathLabel } from "workbench-shared/workbench/agent-paths";
+import { isSubagentProfile } from "workbench-shared/workbench/state/composer-profile-state";
 import { useWorkbenchComposerProfiles } from "../WorkbenchComposerProfileContext";
-import PressDragMenu, { type PressDragMenuItem } from "../../ui/PressDragMenu";
-import { BotIcon } from "../workbench-icons";
+import PressDragMenu, { type PressDragMenuGroup, type PressDragMenuItem } from "../../ui/PressDragMenu";
+import { BotIcon, SparkleIcon } from "../workbench-icons";
 import ComposerProfileLabel from "./ComposerProfileLabel";
 import ComposerProfileSummary from "./ComposerProfileSummary";
 import { getComposerProfileDisplayParts, type ComposerProfileDisplayParts } from "./composer-profile-label";
@@ -17,12 +21,13 @@ import { composerProfileRecency, orderComposerProfiles } from "./composer-profil
 import WorkbenchRelativeTime from "../WorkbenchRelativeTime";
 
 export default function ThreadProfileQuickPicker({
-  slot, fallbackSettings, agents, models, label, selectedLabel, onEdit, onOpen,
+  slot, fallbackSettings, agents, modelsByHarness, label, selectedLabel, onEdit, onOpen,
 }: {
   slot: WorkbenchComposerProfileSlot;
   fallbackSettings: WorkbenchComposerSettings;
   agents: readonly WorkbenchAgentOption[];
-  models: readonly WorkbenchModelOption[];
+  /** Every loaded catalogue, so profiles on other providers show their model's name. */
+  modelsByHarness: Partial<Record<WorkbenchHarness, readonly WorkbenchModelOption[]>>;
   /** Plain text naming the selection for its accessible name. */
   label: string;
   selectedLabel: ComposerProfileDisplayParts | null;
@@ -34,38 +39,45 @@ export default function ThreadProfileQuickPicker({
     const ribbon = trigger.parentElement;
     if (ribbon) onEdit(trigger, ribbon);
   };
-  const getItems = (): PressDragMenuItem[] => {
+  const getGroups = (): PressDragMenuGroup[] => {
     const selection = profiles.controller.getDisplaySelection(slot);
-    return [
-      { id: "edit", content: "Edit profiles" },
-      ...orderComposerProfiles(profiles.snapshot.profiles, "oldest").map(profile => {
-        const agent = agents.find(entry => entry.path === profile.agentPath)?.name
-          ?? getWorkbenchAgentPathLabel(profile.agentPath) ?? "Default agent";
-        const model = profile.harness === fallbackSettings.harness ? models.find(entry => entry.id === profile.model) : null;
-        const name = getComposerProfileDisplayParts(profile, agent, model?.displayName);
-        const recency = composerProfileRecency(profile);
-        return {
-          id: `profile:${profile.id}`,
-          checked: selection.kind === "profile" && selection.profileId === profile.id,
-          content: <>
-            <span className="flex w-full min-w-0 items-baseline gap-3">
-              <ComposerProfileLabel className="font-semibold text-text" label={name} />
-              <span className="ml-auto shrink-0 text-xs font-normal text-fg/muted">
-                <WorkbenchRelativeTime label={profile.lastUsedAt == null ? "Last edited" : "Last used"} timestampMs={recency} />
-              </span>
+    const selectedId = selection.kind === "profile" ? selection.profileId : null;
+    const item = (profile: WorkbenchComposerProfile): PressDragMenuItem => {
+      const agent = agents.find(entry => entry.path === profile.agentPath)?.name
+        ?? getWorkbenchAgentPathLabel(profile.agentPath) ?? "Default agent";
+      const model = modelsByHarness[profile.harness]?.find(entry => entry.id === profile.model);
+      const name = getComposerProfileDisplayParts(profile, agent, model?.displayName);
+      const recency = composerProfileRecency(profile);
+      return {
+        id: `profile:${profile.id}`,
+        checked: selectedId === profile.id,
+        content: <>
+          <span className="flex w-full min-w-0 items-baseline gap-3">
+            <ComposerProfileLabel className="font-semibold text-text" label={name} />
+            <span className="ml-auto shrink-0 text-xs font-normal text-fg/muted">
+              <WorkbenchRelativeTime label={profile.lastUsedAt == null ? "Last edited" : "Last used"} timestampMs={recency} />
             </span>
-            <ComposerProfileSummary agent={agent} model={model?.displayName ?? profile.model} settings={profile} />
-          </>,
-        };
-      }),
-      { id: "custom", content: "Custom", checked: selection.kind === "custom" },
+          </span>
+          <ComposerProfileSummary agent={agent} model={model?.displayName ?? profile.model} settings={profile} />
+        </>,
+      };
+    };
+    const ordered = orderComposerProfiles(profiles.snapshot.profiles, "oldest");
+    const edit: PressDragMenuItem = { id: "edit", content: "Edit profiles" };
+    const custom: PressDragMenuItem = { id: "custom", content: "Custom", checked: selection.kind === "custom" };
+    const mine = ordered.filter(profile => !isSubagentProfile(profile));
+    const subagent = ordered.filter(isSubagentProfile);
+    return [
+      ...(subagent.length ? [{ id: "subagent", label: "For subagents", navigation: <BotIcon size={20} />, items: subagent.map(item) }] : []),
+      { id: "user", label: "Yours", navigation: <SparkleIcon size={20} />, items: [edit, ...mine.map(item), custom] },
     ];
   };
   return <PressDragMenu
     label={`Composer profile: ${label}`}
     align="end"
     triggerClassName="text-text"
-    getItems={getItems}
+    groupNavigationLabel="Profile kinds"
+    groups={getGroups()}
     onOpen={() => { onOpen(); void profiles.controller.refreshProfiles(); }}
     onActivate={openEditor}
     onSelect={(id, trigger) => {

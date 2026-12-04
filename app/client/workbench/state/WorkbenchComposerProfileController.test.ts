@@ -473,6 +473,25 @@ test("profile descriptions preserve multiline text and clear to an absent option
   controller.dispose();
 });
 
+test("a description being typed shows everywhere without being saved, even by another field's save", async () => {
+  const { controller, persistence } = await createController([profile({ description: "saved" })]);
+
+  controller.previewDescription("profile-a", "typing");
+  assert.equal(controller.getProfile("profile-a")?.description, "typing");
+  assert.equal(controller.getSnapshot().profiles[0]?.description, "typing");
+  await controller.updateProfile("profile-a", { name: "Renamed" });
+  assert.equal(persistence.profiles[0]?.description, "saved");
+
+  controller.previewDescription("profile-a", undefined);
+  assert.equal("description" in (controller.getProfile("profile-a") ?? {}), false);
+  assert.equal(persistence.profiles[0]?.description, "saved");
+
+  controller.previewDescription("profile-a", null);
+  assert.equal(controller.getProfile("profile-a")?.description, "saved");
+  assert.equal(controller.getSnapshot().profiles[0]?.name, "Renamed");
+  controller.dispose();
+});
+
 test("profile resolution preserves the thread payload contract", async () => {
   const slot = { kind: "new-thread" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a") };
   const { controller } = await createController([profile()]);
