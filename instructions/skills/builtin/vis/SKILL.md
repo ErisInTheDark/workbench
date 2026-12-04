@@ -107,7 +107,10 @@ iterating without wiping the user's picks, and lets the agent read picks without
 - What the user sets syncs to Workbench and survives your edits: `Question` and `Options` picks (id, else `Options` label), plain-text-summary `Disclosure`s (or `stateId`), and `useVisState(id, initial)` for anything else. Plain `useState` resets on every edit.
 - Ids hold the user's state: never rename one or change its option values; a changed question gets a new id.
 - Users lock questions they have settled; `wb vis read` lists them. Bake a locked pick into its owner and remove the question.
-- No send buttons. `wb vis read <path>` returns the state as JSON by control id. Ask via questionnaire whether they're done (plus freeform notes), then read.
+<!-- Agents read state only on "done": an answer with notes sent them straight to editing, so locks and picks the user
+had set that round went unseen until the user asked. The answer is the notes plus the state, whatever it says, and
+however it arrives (a resumed or recovered turn included). -->
+- No send buttons. `wb vis read <path>` returns the state as JSON by control id. Ask via questionnaire whether they're done (plus freeform notes). **EVERY answer, notes or done: read before any edit**; picks and locks are part of it.
 - Builds without the kit: `window.wb.state` with `get(id)`, `set(id, json)` (≤16 KB), `subscribe(fn)`.
 
 ## Rounds
